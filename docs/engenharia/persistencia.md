@@ -27,7 +27,7 @@ As mensagens citam só o nome do arquivo, nunca o caminho. Na API, `config_ia.js
 
 Depois que uma versão nova grava o envelope, uma versão anterior do Sift não lê mais `config_ia.json`, `resultado.json` nem `portfolio.json`. O [rollback](runbooks/rollback.md) cobre isso: restaura o backup de `saida/` feito na implantação antes de voltar o código. Fora dele, restaure o backup à mão (veja [restore](runbooks/restore.md)).
 
-A escrita atômica vale para os quatro. `python -m raio_x.coleta` (caminho legado em `LINHA_DE_BASE`) ainda grava a lista sem envelope, que segue legível como versão 1, e não confere a versão do arquivo existente; migrar esse caminho para o helper versionado fica fora deste PR.
+A escrita atômica vale para os quatro. `python -m raio_x.coleta` grava `resultado.json` pelo mesmo helper (`gravar_json_resultado`: envelope versão 2, escrita atômica) e confere `conferir_resultado_gravavel` antes de abrir o navegador e de gravar os `.md`: com versão mais nova, mostra `Execução recusada: <mensagem>` no stderr, sai com código 1 e não altera a pasta; arquivo legado (versão 1, sem envelope), vigente ou ilegível é substituído. Planilha ausente ou sem a coluna `url_bruta` e argumentos errados saem com código 2, sem traceback.
 
 ## Migrações
 
