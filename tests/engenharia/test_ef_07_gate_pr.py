@@ -136,6 +136,322 @@ def test_exige_revisor_distinto_e_veredito(checar, corpo_ok, revisao, mensagem):
     assert mensagem in resultado.stderr
 
 
+REVISAO_OK = "Revisão independente: Modelo B — aprovado"
+ZWSP = chr(0x200B)  # espaço de largura zero: invisível no texto do PR
+
+
+@pytest.mark.parametrize(
+    "revisao",
+    [
+        # Formato usado nos pareceres do QA: veredito do laudo.
+        "Revisão independente: QA (modelo-b) — APROVADO PARA MERGE",
+        "Revisão independente: QA — BLOQUEADO (2 achados médios a corrigir)",
+        "Revisão independente: QA — REPROVADO",
+        # Marcador só aparece no meio do veredito: não é pendência.
+        "Revisão independente: Modelo B — aprovado, sem pendências",
+        "Revisão independente: Modelo B — aprovado; nada aguardando",
+        "Revisão independente: Todorov — aprovado",
+        "Revisão independente: Modelo B — aprovado após TODO resolvido",
+    ],
+)
+def test_aceita_revisao_com_revisor_e_veredito_reais(checar, corpo_ok, revisao):
+    resultado = checar(body=corpo_ok.replace(REVISAO_OK, revisao))
+    assert resultado.returncode == 0, resultado.stderr
+
+
+@pytest.mark.parametrize(
+    "revisao",
+    [
+        # Caso do defeito: o PR aberto pelo autor com a linha pendente.
+        "Revisão independente: pendente — aguardando QA",
+        # Maiúsculas, acentos, espaços e caracteres invisíveis.
+        "Revisão independente: Pendente — aguardando QA",
+        "Revisão independente: PENDENTE — AGUARDANDO QA",
+        "Revisão independente:    pendente    —    aguardando QA   ",
+        f"Revisão independente: pen{ZWSP}dente — aguardando QA",
+        "Revisão independente: ＰＥＮＤＥＮＴＥ — aguardando QA",
+        "Revisão independente: Pendência — aguardando QA",
+        "Revisão independente: pendente (QA) — aguardando QA",
+        "Revisão independente: pendente: QA — aguardando laudo",
+        "Revisão independente: *pendente* — aguardando QA",
+        # Revisor real, veredito de pendência.
+        "Revisão independente: QA — pendente",
+        "Revisão independente: QA — Pendente de laudo",
+        "Revisão independente: QA — aguardando QA",
+        "Revisão independente: QA — Aguardando parecer",
+        "Revisão independente: QA — AGUARDANDO",
+        "Revisão independente: QA — pendência: laudo",
+        "Revisão independente: QA — pending",
+        "Revisão independente: QA — awaiting review",
+        "Revisão independente: QA — TODO",
+        "Revisão independente: QA — todo: revisar",
+        "Revisão independente: QA — TBD",
+        "Revisão independente: QA — a definir",
+        "Revisão independente: QA — A Preencher",
+        "Revisão independente: QA — n/a",
+        "Revisão independente: QA — ...",
+        "Revisão independente: QA — -",
+        # Placeholders do template.
+        "Revisão independente: <modelo/pessoa> — <veredito>",
+        "Revisão independente: Modelo B — <veredito>",
+        "Revisão independente: <modelo/pessoa> — aprovado",
+        # Nome é marcador.
+        "Revisão independente: TODO — aprovado",
+        "Revisão independente: TBD — aprovado",
+        "Revisão independente: aguardando — aprovado",
+        "Revisão independente: a definir — aprovado",
+    ],
+)
+def test_rejeita_revisao_pendente_ou_placeholder(checar, corpo_ok, revisao):
+    resultado = checar(body=corpo_ok.replace(REVISAO_OK, revisao))
+    assert resultado.returncode == 1, resultado.stdout
+    assert "pendente" in resultado.stderr
+    assert "Revisão independente:" in resultado.stderr
+
+
+@pytest.mark.parametrize(
+    "revisao",
+    [
+        "Revisão independente: pendente - aguardando QA",
+        "Revisão independente: pendente—aguardando QA",
+        "Revisão independente: pendente — ",
+        "Revisão independente:  — ",
+        "Revisão independente: pendente",
+    ],
+)
+def test_rejeita_variantes_sem_separador_ou_vazias(checar, corpo_ok, revisao):
+    resultado = checar(body=corpo_ok.replace(REVISAO_OK, revisao))
+    assert resultado.returncode == 1, resultado.stdout
+    assert "Revisão independente:" in resultado.stderr
+
+
+def test_revisao_pendente_so_dentro_de_comentario_ou_bloco_nao_conta(checar, corpo_ok):
+    oculto = (
+        "<!-- Revisão independente: Modelo B — aprovado -->\n"
+        "```\nRevisão independente: Modelo B — aprovado\n```\n"
+    )
+    body = corpo_ok.replace(
+        REVISAO_OK, oculto + "Revisão independente: pendente — aguardando QA"
+    )
+    resultado = checar(body=body)
+    assert resultado.returncode == 1
+    assert "pendente" in resultado.stderr
+
+
+@pytest.mark.parametrize(
+    "revisao",
+    [
+        # Caso de regressão: pendência declarada no meio da frase.
+        "Revisão independente: QA — Revisão pendente",
+        "Revisão independente: QA — QA ainda pendente",
+        "Revisão independente: QA — laudo aguardando QA",
+        "Revisão independente: QA — em revisão",
+        "Revisão independente: QA — em análise",
+        "Revisão independente: QA — laudo ainda não emitido",
+        "Revisão independente: QA — revisado",
+        "Revisão independente: QA — OK",
+        "Revisão independente: QA — ainda não aprovado",
+        "Revisão independente: QA — revisão pendente; aprovado depois",
+        # Nome que declara a ausência de revisão.
+        "Revisão independente: sem revisão (canário) — NÃO MESCLAR",
+        "Revisão independente: QA ainda pendente — APROVADO PARA MERGE",
+    ],
+)
+def test_rejeita_veredito_sem_decisao_ou_com_pendencia_antes_dela(
+    checar, corpo_ok, revisao
+):
+    resultado = checar(body=corpo_ok.replace(REVISAO_OK, revisao))
+    assert resultado.returncode == 1, resultado.stdout
+    assert "pendente" in resultado.stderr
+
+
+@pytest.mark.parametrize(
+    "veredito",
+    [
+        # Caso de regressão: ausência de parecer antes de decisão antiga.
+        "sem parecer nesta rodada; na rodada 1 foi APROVADO",
+        "ainda sem parecer — APROVADO na rodada anterior",
+        "aguardando; rodada 1: APROVADO PARA MERGE",
+        "em revisão; na rodada 1 foi APROVADO PARA MERGE",
+        "em análise, aprovado na rodada anterior",
+        "sem revisão nesta rodada, BLOQUEADO antes",
+        "sem laudo novo; aprovado no head anterior",
+        "Pendente de nova rodada (rodada 1: REPROVADO)",
+        # Caso de regressão: qualificador entre "sem" e "parecer".
+        "sem novo parecer nesta rodada; na rodada 1 foi APROVADO",
+        "sem nenhum parecer, aprovado na rodada anterior",
+        "sem qualquer laudo; APROVADO PARA MERGE na rodada 1",
+        "ainda sem o parecer do QA (rodada 1: APROVADO)",
+        # Caso de regressão: negação longe da decisão.
+        "não foi aprovado",
+        "não está aprovado, falta o laudo",
+        "ainda não foi aprovado pelo QA",
+        "nunca foi aprovado nesta rodada",
+        "not yet approved",
+    ],
+)
+def test_rejeita_pendencia_antes_de_decisao_de_rodada_anterior(
+    checar, corpo_ok, veredito
+):
+    revisao = f"Revisão independente: QA — {veredito}"
+    resultado = checar(body=corpo_ok.replace(REVISAO_OK, revisao))
+    assert resultado.returncode == 1, resultado.stdout
+    assert "pendente" in resultado.stderr
+
+
+@pytest.mark.parametrize(
+    "nome",
+    [
+        # Caso de regressão: nome que declara ausência, com decisão válida.
+        "sem revisão",
+        "n/a",
+        "N/A",
+        "sem parecer",
+        "sem laudo",
+        "sem veredito",
+        "sem decisão",
+        "a definir",
+        "a preencher",
+        "em revisão",
+        "em análise",
+        "em andamento",
+        "SEM REVISÃO (canário)",
+        "n/a (QA)",
+        "pendente",
+        "aguardando QA",
+    ],
+)
+def test_rejeita_nome_de_revisor_ausente_mesmo_com_decisao_valida(
+    checar, corpo_ok, nome
+):
+    for decisao in ("APROVADO", "APROVADO PARA MERGE", "BLOQUEADO", "REPROVADO"):
+        revisao = f"Revisão independente: {nome} — {decisao}"
+        resultado = checar(body=corpo_ok.replace(REVISAO_OK, revisao))
+        assert resultado.returncode == 1, (revisao, resultado.stdout)
+        assert "pendente" in resultado.stderr
+
+
+@pytest.mark.parametrize(
+    "veredito",
+    [
+        # A primeira decisão vale, mesmo citando outra rodada depois.
+        "BLOQUEADO; aprovado na rodada anterior",
+        "APROVADO PARA MERGE; rodada 1 estava em revisão e sem parecer",
+        "REPROVADO (rodada 1 aprovada, regressão nesta rodada)",
+    ],
+)
+def test_aceita_decisao_atual_antes_de_citar_rodada_anterior(
+    checar, corpo_ok, veredito
+):
+    revisao = f"Revisão independente: QA — {veredito}"
+    resultado = checar(body=corpo_ok.replace(REVISAO_OK, revisao))
+    assert resultado.returncode == 0, resultado.stderr
+
+
+@pytest.mark.parametrize(
+    "veredito",
+    [
+        # A decisão é o primeiro elemento; o que vem depois é contexto livre.
+        "APROVADO PARA MERGE — contexto livre com sem parecer",
+        "APROVADO PARA MERGE — não foi aprovado antes; pendente de nada",
+        "aprovado: rodada 1 sem parecer",
+        "BLOQUEADO. Antes estava aprovado.",
+        "Reprovado (não aprovado na rodada 1)",
+        "REPROVADO — aguardando correções",
+        "  aprovado   com pendências menores",
+        "Bloqueada: rodada 1 foi aprovada",
+        "rejected; aprovado antes",
+        "blocked — approved before",
+    ],
+)
+def test_aceita_decisao_primeiro_com_contexto_livre(checar, corpo_ok, veredito):
+    revisao = f"Revisão independente: QA — {veredito}"
+    resultado = checar(body=corpo_ok.replace(REVISAO_OK, revisao))
+    assert resultado.returncode == 0, resultado.stderr
+
+
+@pytest.mark.parametrize(
+    "veredito",
+    [
+        # Qualquer texto, símbolo ou formatação antes da decisão reprova.
+        "Revisor: APROVADO",
+        "(APROVADO)",
+        "**APROVADO**",
+        "- aprovado",
+        "... aprovado",
+        "re-aprovado",
+        "aprovadoss",
+        "desaprovado",
+        "Resultado: BLOQUEADO",
+        "decisão: aprovado",
+        "parecer aprovado",
+        "sim, aprovado",
+    ],
+)
+def test_rejeita_veredito_que_nao_comeca_pela_decisao(checar, corpo_ok, veredito):
+    revisao = f"Revisão independente: QA — {veredito}"
+    resultado = checar(body=corpo_ok.replace(REVISAO_OK, revisao))
+    assert resultado.returncode == 1, resultado.stdout
+    assert "pendente" in resultado.stderr
+
+
+@pytest.mark.parametrize("veredito", ["OK", "LGTM", "NÃO MESCLAR", "ok."])
+def test_rejeita_veredito_isolado_sem_decisao(checar, corpo_ok, veredito):
+    revisao = f"Revisão independente: QA — {veredito}"
+    resultado = checar(body=corpo_ok.replace(REVISAO_OK, revisao))
+    assert resultado.returncode == 1, resultado.stdout
+    assert "pendente" in resultado.stderr
+
+
+@pytest.mark.parametrize(
+    "revisao",
+    [
+        # Vereditos no formato esperado.
+        "Revisão independente: QA (modelo-b) — APROVADO PARA MERGE "
+        "no head da entrega. Laudo: https://example.com/laudo",
+        "Revisão independente: QA — BLOQUEADO (2 achados médios; pendências listadas)",
+        "Revisão independente: modelo-c — reprovado na rodada 1 com 21 achados, "
+        "todos corrigidos",
+        "Revisão independente: modelo-d — aprovado: diff lido, nada pendente",
+        "Revisão independente: Modelo B — Aprovada com pendências menores registradas",
+        "Revisão independente: Modelo B — approved",
+        "Revisão independente: Modelo B — REJEITADO",
+    ],
+)
+def test_aceita_decisao_antes_de_citar_pendencias(checar, corpo_ok, revisao):
+    resultado = checar(body=corpo_ok.replace(REVISAO_OK, revisao))
+    assert resultado.returncode == 0, resultado.stderr
+
+
+@pytest.mark.parametrize(
+    "revisao",
+    [
+        # Caso de regressão: nomes sem letras latinas.
+        "Revisão independente: 李雷 — APROVADO PARA MERGE",
+        "Revisão independente: Ольга — BLOQUEADO",
+        "Revisão independente: محمد — REPROVADO",
+        "Revisão independente: Zoë Ñúñez — aprovado",
+        "Revisão independente: 김민준 (QA) — aprovado",
+    ],
+)
+def test_aceita_revisor_com_nome_unicode(checar, corpo_ok, revisao):
+    resultado = checar(body=corpo_ok.replace(REVISAO_OK, revisao))
+    assert resultado.returncode == 0, resultado.stderr
+
+
+@pytest.mark.parametrize(
+    "nome",
+    ["★★★", "✅", "…", "#@!", ZWSP, f"{ZWSP}{ZWSP}", "<李雷>"],
+)
+def test_rejeita_revisor_so_com_simbolos_invisiveis_ou_placeholder(
+    checar, corpo_ok, nome
+):
+    revisao = f"Revisão independente: {nome} — APROVADO PARA MERGE"
+    resultado = checar(body=corpo_ok.replace(REVISAO_OK, revisao))
+    assert resultado.returncode == 1, resultado.stdout
+    assert "Revisão independente:" in resultado.stderr
+
+
 def test_exige_autor_declarado(checar, corpo_ok):
     resultado = checar(body=corpo_ok.replace("Autor: Modelo A", "Autor: "))
     assert resultado.returncode == 1
