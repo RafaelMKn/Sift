@@ -1,31 +1,38 @@
 # Como contribuir com o Sift
 
-O Sift é software livre sob a licença [AGPL-3.0](LICENSE). Ao participar, você concorda em seguir o [Código de Conduta](CODE_OF_CONDUCT.md). Esta página tem duas partes: o que vale para **qualquer pessoa** (issue, fork e PR) e o **fluxo interno** de quem tem acesso de escrita ao repositório.
+O Sift é software livre sob a licença [AGPL-3.0](LICENSE). Ao participar, você concorda em seguir o [Código de Conduta](CODE_OF_CONDUCT.md). Esta página tem duas partes: a **contribuição por issue**, aberta a qualquer pessoa, e o **fluxo de PR**, restrito a quem é colaborador do repositório.
+
+**O repositório só aceita pull requests de colaboradores.** Quem não é colaborador contribui abrindo uma issue; não abra fork nem PR.
 
 Para relatar uma vulnerabilidade, **não abra issue**: siga a [política de segurança](SECURITY.md).
 
 ## Para quem contribui de fora
 
-### 1. Abra uma issue
+A contribuição externa é feita por **issue**, usando os formulários do repositório (abrir uma issue exige login no GitHub):
 
-Todo PR precisa de uma issue aberta (o gate de PR confere isso). Antes de abrir:
+- [Relato de bug](https://github.com/RafaelMKn/Sift/issues/new?template=bug.yml): algo não funciona como esperado.
+- [Proposta de funcionalidade](https://github.com/RafaelMKn/Sift/issues/new?template=feature.yml): uma melhoria ou uma funcionalidade nova.
 
-- Procure nas issues abertas e fechadas se o assunto já existe.
-- Escolha o formulário: [bug](.github/ISSUE_TEMPLATE/bug.yml) ou [funcionalidade](.github/ISSUE_TEMPLATE/feature.yml).
+Antes de abrir:
+
+- Procure nas issues abertas e fechadas se o assunto já existe; se existir, comente nela em vez de abrir outra.
 - Não cole segredos, tokens, `.env`, dados de clientes ou páginas coletadas de terceiros. Anonimize o que for necessário para reproduzir.
-- Para mudanças grandes, descreva a proposta na issue antes de escrever o código. Use o [glossário](CONTEXT.md) e as [decisões de arquitetura](docs/adr/README.md) para alinhar termos e implementação.
+- Para mudanças grandes, descreva a proposta na issue. Use o [glossário](CONTEXT.md) e as [decisões de arquitetura](docs/adr/README.md) para alinhar termos e implementação.
 
-A triagem usa os [labels do repositório](docs/agents/triage-labels.md); quem abre a issue não precisa aplicar labels.
+A triagem usa os [labels do repositório](docs/agents/triage-labels.md); quem abre a issue não precisa aplicar labels. Quando uma proposta é aceita, a implementação e o PR ficam com um colaborador.
 
-### 2. Fork, branch e commits
+## Para colaboradores: do código ao PR
 
-1. Faça um fork do repositório e clone o seu fork.
-2. Crie a branch a partir da `main` atualizada, com o nome `<tipo>/N-<slug>`, em que `N` é o número da issue. Exemplo: `fix/53-corrige-origem`. **Não abra o PR a partir da `main` do seu fork**: o gate rejeita branch fora desse formato.
-3. Faça commits pequenos, com mensagens em [Conventional Commits](https://www.conventionalcommits.org/pt-br/).
-4. Assine cada commit com `Signed-off-by` (veja [DCO](#dco-signed-off-by)).
-5. Não copie `.env` real, credenciais ou dados de clientes para o repositório.
+As etapas abaixo valem para quem tem acesso de colaborador ao repositório. O PR parte de uma branch do próprio repositório e referencia uma issue aberta (o gate de PR confere isso).
 
-### 3. Rode as verificações localmente
+### 1. Branch e commits
+
+1. Clone o repositório e crie a branch a partir da `main` atualizada, com o nome `<tipo>/N-<slug>`, em que `N` é o número da issue. Exemplo: `fix/53-corrige-origem`. O gate rejeita branch fora desse formato.
+2. Faça commits pequenos, com mensagens em [Conventional Commits](https://www.conventionalcommits.org/pt-br/).
+3. Assine cada commit com `Signed-off-by` (veja [DCO](#dco-signed-off-by)).
+4. Não copie `.env` real, credenciais ou dados de clientes para o repositório.
+
+### 2. Rode as verificações localmente
 
 Requisitos: Python 3.12, [uv](https://docs.astral.sh/uv/) e o Node definido em [`.nvmrc`](.nvmrc). Na raiz do clone:
 
@@ -38,9 +45,9 @@ uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra crawl
 
 Use `./verificar.sh py`, `./verificar.sh web` ou `./verificar.sh docs` para iterar por grupo, e `./verificar.sh e2e` quando alterar jornadas críticas (veja [E2E](docs/engenharia/e2e.md)). Uma etapa que sai como `PULADO` (ferramenta ausente na sua máquina) não foi verificada: informe quais etapas foram puladas no PR. Para outros binários, consulte as instruções de [segurança](docs/engenharia/seguranca.md), [qualidade](docs/engenharia/qualidade.md) e [contratos](docs/engenharia/contratos.md). Antes de pedir revisão, confira a [Definition of Done](docs/engenharia/definition-of-done.md): para cada regra nova, entregue a documentação, o check e, quando aplicável, o caso conforme e o canário.
 
-### 4. Abra o PR
+### 3. Abra o PR
 
-Abra o PR do seu fork para a `main`, com o [template](.github/pull_request_template.md) preenchido:
+Abra o PR da sua branch para a `main`, com o [template](.github/pull_request_template.md) preenchido:
 
 - **Título** em Conventional Commits: `tipo(escopo): descrição`, por exemplo `fix(coleta): corrige origem`. O escopo é opcional.
 - **`Closes #N`** em linha própria, com o número da issue. O número deve ser o mesmo da branch.
@@ -48,21 +55,21 @@ Abra o PR do seu fork para a `main`, com o [template](.github/pull_request_templ
 - **`## Evidência`** com `Comando:` e `Resultado:` preenchidos: os comandos que você rodou e a saída observada.
 - **`Revisão independente: <quem> — <veredito>`**, em uma única linha. O revisor precisa ser outra pessoa ou outro modelo, distinto do autor. Num PR recém-aberto, o check `Issue, evidência e revisão` fica vermelho até essa linha ser preenchida com a revisão feita; isso é esperado. Detalhes nas [regras do gate de PR](docs/engenharia/pr.md).
 
-O CI de PR de fork só roda depois que um mantenedor aprova a execução. Os workflows não usam secrets nem `pull_request_target`. Resolva as falhas e os achados da revisão no mesmo PR. Quem tem acesso de escrita faz o merge; contribuidoras e contribuidores externos não aplicam labels nem mesclam.
+Resolva as falhas e os achados da revisão no mesmo PR. Só quem tem acesso de escrita aplica labels e faz o merge.
 
 ### DCO (`Signed-off-by`)
 
-O Sift usa o [Developer Certificate of Origin 1.1](https://developercertificate.org/): ao assinar um commit, você declara que tem o direito de enviar a contribuição sob a licença do projeto. Adicione a linha de assinatura com `git commit -s`:
+O Sift usa o [Developer Certificate of Origin 1.1](https://developercertificate.org/): ao assinar um commit, você declara que tem o direito de enviá-lo sob a licença do projeto. Adicione a linha de assinatura com `git commit -s`:
 
 ```text
 Signed-off-by: Seu Nome <seu-email@example.com>
 ```
 
-O e-mail deve ser o que está configurado no seu `git`; se não quiser expor o seu, use o endereço `noreply` do GitHub. Para assinar commits que já existem: `git rebase --signoff main` e depois `git push --force-with-lease` no seu fork. Ainda não há check automático de DCO no CI; a conferência é feita na revisão.
+O e-mail deve ser o que está configurado no seu `git`; se não quiser expor o seu, use o endereço `noreply` do GitHub. Para assinar commits que já existem: `git rebase --signoff main` e depois `git push --force-with-lease` na sua branch. Ainda não há check automático de DCO no CI; a conferência é feita na revisão.
 
 ## Fluxo interno (mantenedores e agentes do time)
 
-Estas regras valem para quem tem acesso de escrita e trabalha com o fluxo de worktrees, gates e agentes do projeto. Quem contribui de fora não precisa segui-las.
+Estas regras valem para quem tem acesso de escrita e trabalha com o fluxo de worktrees, gates e agentes do projeto, além das etapas da seção anterior.
 
 1. **Issue.** Use o [tracker no GitHub](docs/agents/issue-tracker.md). Confirme a issue designada, o escopo e os critérios de aceite antes de editar.
 2. **Worktree.** Siga o [runbook de worktrees](docs/engenharia/runbooks/worktrees.md). Para publicar, use `doit/sift-issue-N` ou `<tipo>/N-<slug>`, com o número da issue. Em um run `/doit`, trabalhe na branch designada; a branch interna do run não é a de publicação. Confirme o hook `pre-push`. Não copie `.env` real, credenciais ou dados de clientes.
