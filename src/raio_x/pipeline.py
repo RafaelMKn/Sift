@@ -15,7 +15,6 @@ chegam ao LLM. As demais vão para HIL com o motivo da coleta.
 """
 
 import csv
-import json
 import uuid
 from datetime import datetime, UTC
 from functools import partial
@@ -30,7 +29,11 @@ from raio_x.guardrails_url import avaliar_lote
 from raio_x.liberacao import DIMENSOES, decidir_liberacao
 from raio_x.portfolio import Portfolio
 from raio_x.provedores_ia import ConfigIA
-from raio_x.arquivos import gravar_json_atomico
+from raio_x.arquivos import (
+    conferir_resultado_gravavel,
+    gravar_json_resultado,
+    ler_json_resultado,
+)
 from raio_x.observabilidade import etapa, etapa_medida, rodada_medida
 
 STATUS_VERIFICAVEIS = {"ok", "recuperada_pela_raiz"}
@@ -54,6 +57,8 @@ def _nome_md(id_) -> str:
 
 def coletar_csv(caminho_csv, pasta, buscar) -> list[dict]:
     """Coleta todas as linhas da planilha preservando `id` e `url_bruta` originais."""
+    # Recusa antes da rede: a coleta não sobrescreve resultado de versão futura (#5).
+    conferir_resultado_gravavel(Path(pasta) / "resultado.json")
     rodada = nova_rodada()
     with rodada_medida(pasta, rodada["rodada_id"]):
         linhas = ler_planilha(caminho_csv)
@@ -88,6 +93,7 @@ def _rodada_id(registros: list[dict]) -> str | None:
 
 
 def salvar_coleta(registros: list[dict], pasta: Path) -> None:
+    conferir_resultado_gravavel(pasta / "resultado.json")  # antes de tocar em md/
     (pasta / "md").mkdir(parents=True, exist_ok=True)
     for r in registros:
         ev = r.get("evidencia")
@@ -189,7 +195,7 @@ def verificar_pasta(pasta, verificar_fn=None, analisar_fn=None) -> list[dict]:
             analisar_fn = partial(
                 analisar, provedor=provedor, modelo=modelo_analise, host=None
             )
-    registros = json.loads((pasta / "resultado.json").read_text(encoding="utf-8"))
+    registros = ler_json_resultado(pasta / "resultado.json")
     produtos = Portfolio(pasta).produtos_ativos() if analisar_fn is not None else None
     with rodada_medida(pasta, _rodada_id(registros)):
         resultados = [
@@ -270,7 +276,7 @@ def analisar_pasta(pasta, analisar_fn=None) -> list[dict]:
         analisar_fn = partial(
             analisar, provedor=provedor, modelo=modelo_analise, host=None
         )
-    registros = json.loads((pasta / "resultado.json").read_text(encoding="utf-8"))
+    registros = ler_json_resultado(pasta / "resultado.json")
     produtos = Portfolio(pasta).produtos_ativos()
     with rodada_medida(pasta, _rodada_id(registros)):
         resultados = [
@@ -282,4 +288,5 @@ def analisar_pasta(pasta, analisar_fn=None) -> list[dict]:
 
 
 def _gravar(caminho: Path, dados) -> None:
-    gravar_json_atomico(caminho, dados)
+    """Grava `resultado.json` no envelope de esquema vigente (#5), de forma atômica."""
+    gravar_json_resultado(caminho, dados)

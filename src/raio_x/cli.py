@@ -23,11 +23,23 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from raio_x.arquivos import VersaoEsquemaNaoSuportada, conferir_resultado_gravavel
 from raio_x.pipeline import analisar_pasta, coletar_csv, verificar_pasta
 from raio_x.observabilidade import configurar_logging
+from raio_x.portfolio import PortfolioVersaoNaoSuportada
+from raio_x.provedores_ia import ConfigIAVersaoNaoSuportada
+
+# Arquivo de saída com versão de esquema mais nova que a suportada (#5).
+_VERSAO_NAO_SUPORTADA = (
+    VersaoEsquemaNaoSuportada,
+    ConfigIAVersaoNaoSuportada,
+    PortfolioVersaoNaoSuportada,
+)
 
 
 def _coletar(entrada, saida):
+    # Antes do navegador: falha do Chromium não esconde a recusa de versão (#5).
+    conferir_resultado_gravavel(Path(saida) / "resultado.json")
     from raio_x.coleta import Crawl4AIBuscador  # importa crawl4ai só quando precisa
 
     with Crawl4AIBuscador() as buscador:
@@ -250,12 +262,16 @@ def main(argv=None) -> int:
         return _zona(a.args)
     if a.comando in _COMANDOS_DIRETOS:
         return _COMANDOS_DIRETOS[a.comando](a)
-    if a.comando in ("coletar", "rodar"):
-        _resumo_coleta(_coletar(a.entrada, a.saida))
-    if a.comando in ("verificar", "rodar"):
-        _resumo_verificacao(verificar_pasta(a.saida))
-    if a.comando == "analisar":
-        _resumo_analise(analisar_pasta(a.saida))
+    try:
+        if a.comando in ("coletar", "rodar"):
+            _resumo_coleta(_coletar(a.entrada, a.saida))
+        if a.comando in ("verificar", "rodar"):
+            _resumo_verificacao(verificar_pasta(a.saida))
+        if a.comando == "analisar":
+            _resumo_analise(analisar_pasta(a.saida))
+    except _VERSAO_NAO_SUPORTADA as exc:
+        print(f"Execução recusada: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

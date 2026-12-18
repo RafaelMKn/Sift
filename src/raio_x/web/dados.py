@@ -28,13 +28,13 @@ A posição na fila usa um critério provisório (CRITERIO_FILA), porque a prior
 oficial ainda está em aberto (ver migração 0001, view `fila`).
 """
 
-import json
 import re
 from collections.abc import Sequence, Mapping
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
 
+from raio_x.arquivos import ler_json_resultado
 from raio_x.contatos import extrair_contatos
 
 DIMENSOES = ("comercial", "cs", "suporte", "risco")
@@ -66,7 +66,7 @@ def ler_resultado(pasta: Path) -> list[dict[str, Any]]:
     arq = Path(pasta) / "resultado.json"
     if not arq.exists():
         return []
-    return cast(list[dict[str, Any]], json.loads(arq.read_text(encoding="utf-8")))
+    return cast(list[dict[str, Any]], ler_json_resultado(arq))
 
 
 def _id_ordem(id_: object) -> tuple[int, int, str]:

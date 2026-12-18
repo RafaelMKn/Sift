@@ -10,6 +10,7 @@ from contextlib import contextmanager
 import pytest
 from pydantic import ValidationError
 
+from raio_x.arquivos import ler_json_resultado
 from raio_x.analise import (
     MODELO,
     PORTES,
@@ -686,7 +687,7 @@ def test_pipeline_analisa_linha_liberada_e_front_expoe_potencial_segmento_porte_
         "cs": ["R$ 59,90"],
     }
     assert [p["nome"] for p in entrada["produtos"]] == NOMES
-    gravado = json.loads((saida / "resultado.json").read_text(encoding="utf-8"))
+    gravado = ler_json_resultado(saida / "resultado.json")
     assert (
         gravado[0]["analise"]["potencial"]["nota"]
         == 71
@@ -760,7 +761,7 @@ def test_analisar_pasta_reprocessa_com_o_modelo_configurado(tmp_path, monkeypatc
     analisar_pasta(saida)
 
     assert chamadas == [("openai", "gpt-4.1", None)]
-    [gravado] = json.loads((saida / "resultado.json").read_text(encoding="utf-8"))
+    [gravado] = ler_json_resultado(saida / "resultado.json")
     assert gravado["analise"]["erro"] is None
     assert gravado["analise"]["modelo"] == "gpt-4.1"
     assert gravado["rodada"]["modelo_verificacao"] == "claude-haiku-5-5"
@@ -795,11 +796,8 @@ def test_consulta_web_roda_a_analise_injetada(tmp_path):
     )
     t._consulta(tarefa["id"], "https://lojanova-exemplo.com.br/")
     cid = t.obter(tarefa["id"])["resultado_id"]
-    reg = json.loads(
-        (tmp_path / "saida" / "consultas" / cid / "resultado.json").read_text(
-            encoding="utf-8"
-        )
-    )[0]
+    arquivo = tmp_path / "saida" / "consultas" / cid / "resultado.json"
+    reg = ler_json_resultado(arquivo)[0]
     assert len(an.chamadas) == 1 and reg["analise"]["potencial"]["nota"] == 71
     t._exec.shutdown()
 

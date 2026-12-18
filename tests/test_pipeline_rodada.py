@@ -1,15 +1,15 @@
 """Carimbo de rodada no resultado.json (ADR 0003): o importador reconhece reimportações pelo rodada_id."""
 
-import json
 import uuid
 
 import raio_x
+from raio_x.arquivos import ler_json_resultado
 from raio_x.pipeline import verificar_pasta
 from test_pipeline import VerificadorFalso, coletar_um
 
 
 def _registros(saida):
-    return json.loads((saida / "resultado.json").read_text(encoding="utf-8"))
+    return ler_json_resultado(saida / "resultado.json")
 
 
 def test_coleta_carimba_a_mesma_rodada_em_todos_os_registros(tmp_path):

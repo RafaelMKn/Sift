@@ -12,6 +12,7 @@ import pytest
 pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
 
+from raio_x.arquivos import ler_json_resultado
 from raio_x.pipeline import coletar_csv, verificar_pasta  # noqa: E402
 from raio_x.web.app import criar_app  # noqa: E402
 from raio_x.web.tarefas import Tarefas  # noqa: E402
@@ -595,7 +596,7 @@ def test_consulta_usa_provedor_modelos_e_host_da_configuracao(tmp_path, monkeypa
         ("analise", "openai", "gpt-analisa", host),
     ]
     arquivo = tmp_path / "consultas" / t["resultado_id"] / "resultado.json"
-    [reg] = json.loads(arquivo.read_text(encoding="utf-8"))
+    [reg] = ler_json_resultado(arquivo)
     assert reg["rodada"]["modelo_verificacao"] == "gpt-verifica"
     assert reg["analise"]["modelo"] == "gpt-analisa"
     assert reg["analise"]["erro"] is None

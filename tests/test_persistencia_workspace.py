@@ -91,7 +91,7 @@ def test_portfolio_preserva_o_anterior_se_a_escrita_falhar(tmp_path, monkeypatch
     monkeypatch.undo()
 
     assert arquivo.read_bytes() == antes
-    assert json.loads(antes)["versao_schema"] == 1
+    assert json.loads(antes)["versao_esquema"] == 1
     assert _sobras(arquivo.parent) == []
 
 
@@ -124,4 +124,4 @@ def test_resultado_json_da_saida_e_gravado_atomicamente(tmp_path, monkeypatch):
     monkeypatch.undo()
 
     assert alvo.read_bytes() == antes
-    assert json.loads(antes) == [{"id": 1}]
+    assert json.loads(antes) == {"versao_esquema": 2, "dados": [{"id": 1}]}

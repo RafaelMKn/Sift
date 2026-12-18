@@ -22,6 +22,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
+from raio_x.arquivos import conferir_resultado_gravavel
 from raio_x.erros import ErroSift
 from raio_x.lotes import LIMITE_BYTES, HistoricoLotes, PlanilhaLida, ler_csv_leads
 from raio_x.pipeline import (
@@ -264,6 +265,8 @@ class Tarefas:
         return saida
 
     def _processar(self, id_: str, itens: list[_Registro], pasta: Path) -> None:
+        # Antes de qualquer escrita (portfólio seed, métricas, md/) e da rede (#5).
+        conferir_resultado_gravavel(pasta / "resultado.json")
         if self.verificar_fn is None:
             ConfigIA(self.saida).ler()
         produtos = Portfolio(self.saida).produtos_ativos()

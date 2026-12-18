@@ -1,11 +1,11 @@
 """O lote e a consulta usam um snapshot do portfólio da saída raiz."""
 
-import json
 import time
 from contextlib import contextmanager
 
 import pytest
 
+from raio_x.arquivos import ler_json_resultado
 from raio_x.portfolio import Portfolio
 from raio_x.web.tarefas import Tarefas
 
@@ -91,6 +91,6 @@ def test_tarefa_usa_portfolio_da_raiz_capturado_antes_da_coleta(
 
     assert chamadas == [esperado] * total
     assert leituras == ["snapshot"]
-    resultado = json.loads((pasta / "resultado.json").read_text(encoding="utf-8"))
+    resultado = ler_json_resultado(pasta / "resultado.json")
     assert len(resultado) == total
     assert all(reg["fit"] == [] for reg in resultado)

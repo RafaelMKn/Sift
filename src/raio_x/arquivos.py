@@ -1,4 +1,4 @@
-"""Escrita atômica de bytes e JSON."""
+"""Escrita atômica de bytes e JSON e envelope de versão de esquema."""
 
 import json
 import os
@@ -83,3 +83,87 @@ def gravar_json_atomico(
         }
     texto = json.dumps(dados, ensure_ascii=False, indent=2)
     gravar_bytes_atomico(caminho, texto.encode("utf-8"))
+
+
+# Envelope de esquema (#5): `{"versao_esquema": N, "dados": ...}`. A versão 1 é o
+# formato legado, sem envelope; por isso o envelope começa na versão 2.
+_CHAVES_ENVELOPE = {"versao_esquema", "dados"}
+VERSAO_ESQUEMA_RESULTADO = 2
+
+
+class VersaoEsquemaNaoSuportada(ValueError):
+    """O arquivo declara uma versão de esquema que esta versão do Sift não lê."""
+
+
+def conferir_versao_esquema(versao: object, *, suportada: int, nome: str) -> None:
+    """Recusa versão não inteira, desconhecida ou mais nova que `suportada`.
+
+    `nome` entra na mensagem; passe só o nome do arquivo, nunca o caminho completo.
+    """
+    if type(versao) is not int:
+        raise ValueError(f"{nome}: versão de esquema inválida.")
+    if versao > suportada:
+        raise VersaoEsquemaNaoSuportada(
+            f"{nome} usa a versão de esquema {versao}, mais nova que a suportada "
+            f"({suportada}). Atualize o Sift; o arquivo não foi alterado."
+        )
+    if versao != suportada:
+        raise VersaoEsquemaNaoSuportada(
+            f"{nome}: versão de esquema {versao} desconhecida (suportada: {suportada})."
+        )
+
+
+def gravar_json_versionado(
+    caminho: Path | str, dados: Any, *, versao_esquema: int
+) -> None:
+    """Grava `dados` no envelope versionado, de forma atômica."""
+    gravar_json_atomico(caminho, {"versao_esquema": versao_esquema, "dados": dados})
+
+
+def ler_json_versionado(caminho: Path | str, *, versao_suportada: int) -> Any:
+    """Lê um JSON gravado por `gravar_json_versionado` e devolve os `dados`.
+
+    Sem envelope (objeto sem `versao_esquema` ou qualquer outro valor na raiz), o
+    conteúdo é a versão 1 legada e volta inteiro; o chamador valida a estrutura.
+    Versão maior que a suportada levanta `VersaoEsquemaNaoSuportada`.
+    """
+    caminho = Path(caminho)
+    bruto = json.loads(caminho.read_text(encoding="utf-8"))
+    if not isinstance(bruto, dict) or "versao_esquema" not in bruto:
+        return bruto
+    conferir_versao_esquema(
+        bruto["versao_esquema"], suportada=versao_suportada, nome=caminho.name
+    )
+    if bruto.keys() != _CHAVES_ENVELOPE:
+        raise ValueError(f"{caminho.name}: envelope de esquema inválido.")
+    return bruto["dados"]
+
+
+def gravar_json_resultado(caminho: Path | str, registros: list[Any]) -> None:
+    """Grava `resultado.json` na versão de esquema vigente."""
+    gravar_json_versionado(caminho, registros, versao_esquema=VERSAO_ESQUEMA_RESULTADO)
+
+
+def conferir_resultado_gravavel(caminho: Path | str) -> None:
+    """Recusa sobrescrever `resultado.json` de versão de esquema mais nova que a vigente.
+
+    Arquivo ausente, legado (sem envelope), vigente ou ilegível segue gravável.
+    """
+    caminho = Path(caminho)
+    try:
+        bruto = json.loads(caminho.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return
+    versao = bruto.get("versao_esquema") if isinstance(bruto, dict) else None
+    if type(versao) is int and versao > VERSAO_ESQUEMA_RESULTADO:
+        conferir_versao_esquema(
+            versao, suportada=VERSAO_ESQUEMA_RESULTADO, nome=caminho.name
+        )
+
+
+def ler_json_resultado(caminho: Path | str) -> list[Any]:
+    """Lê `resultado.json` (envelope vigente ou lista legada) e devolve os registros."""
+    registros = ler_json_versionado(caminho, versao_suportada=VERSAO_ESQUEMA_RESULTADO)
+    if not isinstance(registros, list):
+        raise ValueError(f"{Path(caminho).name}: a lista de registros é inválida.")
+    return registros

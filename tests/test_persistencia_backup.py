@@ -76,6 +76,14 @@ def test_backup_apagar_restaurar_preserva_leituras_e_hashes(saida, tmp_path, cap
     assert Portfolio(saida).listar() == ofertas_antes
     assert HistoricoLotes(saida).listar() == lotes_antes
     assert (saida / "lotes" / "vazio").is_dir()
+    # #5: os arquivos restaurados mantêm o envelope de versão de esquema.
+    for rel, versao in (
+        ("resultado.json", 2),
+        ("workspace/config_ia.json", 2),
+        ("workspace/portfolio.json", 1),
+    ):
+        restaurado = json.loads((saida / rel).read_text(encoding="utf-8"))
+        assert restaurado["versao_esquema"] == versao, rel
 
 
 def test_destino_com_sufixo_tar_gz_e_o_proprio_arquivo(saida, tmp_path):

@@ -7,6 +7,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from raio_x.arquivos import VersaoEsquemaNaoSuportada
 from raio_x.erros import ErroSift
 from raio_x.exportar import FiltroInvalido
 from raio_x.lotes import (
@@ -21,10 +22,12 @@ from raio_x.portfolio import (
     OfertaInvalida,
     OfertaNaoEncontrada,
     PortfolioCorrompido,
+    PortfolioVersaoNaoSuportada,
 )
 from raio_x.provedores_ia import (
     ConfigIACorrompida,
     ConfigIAInvalida,
+    ConfigIAVersaoNaoSuportada,
     ProvedorNaoPermitido,
 )
 from raio_x.web.tarefas import LoteEmAndamento
@@ -37,6 +40,8 @@ _RESPOSTAS: dict[type[ErroSift], tuple[int, str | None]] = {
         500,
         "Configuração de IA corrompida: workspace/config_ia.json não foi alterado.",
     ),
+    # A mensagem cita só o nome do arquivo e as versões (#5).
+    ConfigIAVersaoNaoSuportada: (500, None),
     NomeDuplicado: (409, None),
     OfertaInvalida: (422, None),
     OfertaNaoEncontrada: (404, None),
@@ -44,6 +49,7 @@ _RESPOSTAS: dict[type[ErroSift], tuple[int, str | None]] = {
         500,
         "Portfólio corrompido: workspace/portfolio.json não foi alterado.",
     ),
+    PortfolioVersaoNaoSuportada: (500, None),  # só nome do arquivo e versões (#5)
     FiltroInvalido: (422, None),
     LoteEmAndamento: (409, None),
     LoteNaoEncontrado: (404, None),
@@ -70,6 +76,8 @@ def registrar_erros(app: FastAPI, *, endpoint_config_ia: Callable[..., object]) 
     # Registre apenas tipos mapeados: erros inesperados seguem o tratamento padrão.
     for tipo, (status, mensagem) in _RESPOSTAS.items():
         app.add_exception_handler(tipo, _responder(status, mensagem))
+    # `resultado.json` de versão de esquema mais nova (#5); a mensagem não tem caminho.
+    app.add_exception_handler(VersaoEsquemaNaoSuportada, _responder(500, None))
 
     @app.exception_handler(ErroImportacao)
     async def csv_invalido(_request: Request, exc: ErroImportacao) -> JSONResponse:

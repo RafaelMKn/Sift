@@ -5,7 +5,9 @@ import pytest
 pytest.importorskip("psycopg", reason="instale o extra [db]")
 
 import hashlib
+import json
 
+from raio_x.arquivos import VersaoEsquemaNaoSuportada, ler_json_resultado
 from raio_x.db.importar import importar_pasta
 from raio_x.db.migracoes import migrar
 from raio_x.pipeline import verificar_pasta
@@ -78,13 +80,9 @@ def test_rodada_nova_cria_execucao_nova_e_preserva_a_anterior(conn, tmp_path):
         conn,
         "SELECT x.rodada_id::text FROM entrada e JOIN execucao x ON x.id = e.execucao_vigente_id",
     )[0]
-    import json
-
     assert (
         vigente
-        == json.loads((segunda / "resultado.json").read_text(encoding="utf-8"))[0][
-            "rodada"
-        ]["rodada_id"]
+        == ler_json_resultado(segunda / "resultado.json")[0]["rodada"]["rodada_id"]
     )
 
 
@@ -99,11 +97,7 @@ def test_trecho_citado_em_varias_dimensoes_vira_uma_evidencia_com_varias_ligacoe
         "SELECT trecho, fonte_url, natureza FROM evidencia"
     ).fetchall() == [("R$ 59,90", "https://loja.com.br/", "observado")]
     assert _um(conn, "SELECT count(*) FROM avaliacao_dimensao_evidencia") == (2,)
-    import json
-
-    coletado = json.loads((saida / "resultado.json").read_text(encoding="utf-8"))[0][
-        "coleta"
-    ]["coletado_em"]
+    coletado = ler_json_resultado(saida / "resultado.json")[0]["coleta"]["coletado_em"]
     assert _um(
         conn, "SELECT coletado_em = %s::timestamptz FROM evidencia", coletado
     ) == (True,)
@@ -228,3 +222,29 @@ def test_linhas_do_mesmo_dominio_compartilham_parceiro_e_perfil_social_usa_handl
         ("2", "loja.com.br", None, None),
         ("3", None, "instagram.com", "lojinha_x"),
     ]
+
+
+def test_importa_resultado_legado_sem_versao(conn, tmp_path):
+    """#5: a lista na raiz (versão 1, sem envelope) continua importável."""
+    migrar(conn)
+    saida = _verificada(tmp_path, id_=42)
+    arquivo = saida / "resultado.json"
+    arquivo.write_text(json.dumps(ler_json_resultado(arquivo)), encoding="utf-8")
+
+    assert importar_pasta(conn, saida, lote=("planilha_kit", "teste.csv")) == 1
+    assert _um(conn, "SELECT id_origem FROM entrada") == ("42",)
+
+
+def test_resultado_de_versao_futura_nao_e_importado(conn, tmp_path):
+    """#5: versão maior que a suportada é recusada antes de tocar o banco."""
+    migrar(conn)
+    saida = _verificada(tmp_path)
+    arquivo = saida / "resultado.json"
+    envelope = {"versao_esquema": 99, "dados": ler_json_resultado(arquivo)}
+    arquivo.write_text(json.dumps(envelope), encoding="utf-8")
+    original = arquivo.read_bytes()
+
+    with pytest.raises(VersaoEsquemaNaoSuportada, match="mais nova que a suportada"):
+        importar_pasta(conn, saida, lote=("planilha_kit", "teste.csv"))
+    assert _um(conn, "SELECT count(*) FROM entrada") == (0,)
+    assert arquivo.read_bytes() == original
