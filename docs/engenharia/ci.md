@@ -4,7 +4,7 @@ O [workflow CI](../../.github/workflows/ci.yml) roda em PRs e em pushes na `main
 
 | Job | O que roda |
 | --- | --- |
-| `python` | `uv sync --frozen --python 3.12 --extra web --extra db --extra dev` e `./verificar.sh py`: actionlint, pinagem de actions e pytest offline (sem a marca `llm`). O cache do uv usa `uv.lock`. |
+| `python` | `uv sync --frozen --python 3.12 --extra web --extra db --extra dev` e `./verificar.sh py`: actionlint, pinagem de actions e pytest offline (sem a marca `llm`). O cache do uv usa `uv.lock`. Depois, só se `./verificar.sh py` passar, o passo "Baseline de latência no resumo" roda `scripts/medir-baseline.py --repeticoes 100` e anexa a tabela p50/p95 por etapa ao resumo do job (`$GITHUB_STEP_SUMMARY`); não sobe artefato (veja [baseline](baseline.md)). |
 | `web` | Node de `.nvmrc`, `npm ci` com cache do npm por `web/package-lock.json`, e `./verificar.sh web`: TypeScript (`tsc -b`), build Vite e Vitest. |
 | `resumo` | Mostra o resultado dos dois jobs no sumário, mesmo se um falhar. Só fica verde se os dois passarem. |
 
