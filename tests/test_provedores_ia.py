@@ -46,7 +46,7 @@ def test_config_preserva_modelos_por_provedor_ao_trocar(tmp_path, monkeypatch):
     assert reaberta.modelo_para("analise") == "modelo-comum"
     texto = (tmp_path / "workspace" / "config_ia.json").read_text(encoding="utf-8")
     assert "credencial-de-teste" not in texto
-    assert json.loads(texto) == reaberta.ler()
+    assert json.loads(texto) == {"versao_esquema": 2, "dados": reaberta.ler()}
     assert set(reaberta.ler()) == {"provedor_ativo", "modelos"}
 
 

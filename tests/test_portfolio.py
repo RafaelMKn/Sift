@@ -48,7 +48,7 @@ def test_primeira_leitura_cria_seed_fluxmind_no_workspace(tmp_path):
     )
     arq = tmp_path / "workspace" / "portfolio.json"
     assert json.loads(arq.read_text(encoding="utf-8")) == {
-        "versao_schema": 1,
+        "versao_esquema": 1,
         "ofertas": ofertas,
     }
 

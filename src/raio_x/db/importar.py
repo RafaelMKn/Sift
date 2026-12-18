@@ -6,12 +6,12 @@ execução, sem duplicar. Uma rodada nova cria uma execução nova, e a entrada 
 """
 
 import hashlib
-import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from psycopg.types.json import Jsonb
 
+from raio_x.arquivos import ler_json_resultado
 from raio_x.guardrails_url import DOMINIOS_SOCIAIS
 from raio_x.liberacao import TAG_PENDENTE
 
@@ -317,7 +317,7 @@ def importar_pasta(
 ) -> int:
     """Importa `pasta/resultado.json`. `lote` = (tipo, descrição). Devolve o número de registros."""
     pasta = Path(pasta)
-    registros = json.loads((pasta / "resultado.json").read_text(encoding="utf-8"))
+    registros = ler_json_resultado(pasta / "resultado.json")
     with conn.transaction():
         lote_id = _lote(conn, *lote)
         for reg in registros:

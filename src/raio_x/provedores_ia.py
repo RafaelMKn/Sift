@@ -17,7 +17,11 @@ from dotenv import load_dotenv
 from pydantic import BaseModel
 
 from raio_x.erros import ErroSift
-from raio_x.arquivos import gravar_json_atomico
+from raio_x.arquivos import (
+    VersaoEsquemaNaoSuportada,
+    gravar_json_versionado,
+    ler_json_versionado,
+)
 from raio_x.observabilidade import informar_uso, medir_chamada_ia
 from raio_x.sanitizacao import sanitizar
 
@@ -71,6 +75,10 @@ class ProvedorNaoPermitido(ErroSift, PermissionError):
 
 class ConfigIACorrompida(ErroSift, RuntimeError):
     """A configuração existente não corresponde ao contrato do workspace."""
+
+
+class ConfigIAVersaoNaoSuportada(ConfigIACorrompida):
+    """`config_ia.json` foi gravado numa versão de esquema que este Sift não lê."""
 
 
 class ConfigIAInvalida(ErroSift, ValueError):
@@ -145,6 +153,10 @@ class _SelecaoIA(TypedDict):
     modelos: dict[str, dict[str, str]]
 
 
+# Versão 1: objeto legado sem envelope. Versão 2: `{"versao_esquema": 2, "dados": ...}` (#5).
+VERSAO_ESQUEMA_CONFIG_IA = 2
+
+
 class ConfigIA:
     """Seleção não secreta de provedor e modelos por workspace."""
 
@@ -157,7 +169,9 @@ class ConfigIA:
 
     def _ler(self) -> _SelecaoIA:
         try:
-            dados = json.loads(self._arquivo.read_text(encoding="utf-8"))
+            dados = ler_json_versionado(
+                self._arquivo, versao_suportada=VERSAO_ESQUEMA_CONFIG_IA
+            )
             if not isinstance(dados, dict) or dados.keys() != {
                 "provedor_ativo",
                 "modelos",
@@ -176,13 +190,17 @@ class ConfigIA:
                 "provedor_ativo": "anthropic",
                 "modelos": {p: modelos.copy() for p, modelos in MODELOS_PADRAO.items()},
             }
+        except VersaoEsquemaNaoSuportada as exc:
+            raise ConfigIAVersaoNaoSuportada(str(exc)) from None
         except (ValueError, RecursionError):
             raise ConfigIACorrompida(
                 "O arquivo config_ia.json está corrompido."
             ) from None
 
     def _gravar(self, dados: _SelecaoIA) -> None:
-        gravar_json_atomico(self._arquivo, dados)
+        gravar_json_versionado(
+            self._arquivo, dados, versao_esquema=VERSAO_ESQUEMA_CONFIG_IA
+        )
 
     def atualizar(
         self,

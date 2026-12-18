@@ -16,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
+from raio_x.arquivos import ler_json_resultado
 from raio_x.pipeline import coletar_csv, verificar_pasta
 from raio_x.observabilidade import configurar_logging, rodada_medida
 from raio_x.provedores_ia import executar_estruturado
@@ -108,7 +109,7 @@ def _rodar(env):
     csv = escrever_csv(env.tmp, [(1, URL)])
     coletar_csv(csv, env.saida, buscador({URL: ok(URL)}))
     verificar_pasta(env.saida)
-    registros = json.loads((env.saida / "resultado.json").read_text(encoding="utf-8"))
+    registros = ler_json_resultado(env.saida / "resultado.json")
     return registros[0]["rodada"]["rodada_id"]
 
 

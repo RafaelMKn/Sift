@@ -128,7 +128,9 @@ def test_put_persiste_modelos_por_provedor_e_preserva_ao_alternar(
 
     arquivo = tmp_path / "workspace" / "config_ia.json"
     texto = arquivo.read_text(encoding="utf-8")
-    config = json.loads(texto)
+    envelope = json.loads(texto)
+    assert envelope["versao_esquema"] == 2
+    config = envelope["dados"]
     assert set(config) == {"provedor_ativo", "modelos"}
     assert config["provedor_ativo"] == "openai"
     assert config["modelos"]["openai"] == {
@@ -229,7 +231,7 @@ def test_put_bloqueia_edicao_de_cli_ativo_mas_permite_trocar_provedor(
     resposta = c.put(ROTA, json={"provedor_ativo": "openai"})
     assert resposta.status_code == 200
     assert resposta.json()["provedor_ativo"] == "openai"
-    assert json.loads(arquivo.read_bytes())["provedor_ativo"] == "openai"
+    assert json.loads(arquivo.read_bytes())["dados"]["provedor_ativo"] == "openai"
 
 
 @pytest.mark.parametrize(

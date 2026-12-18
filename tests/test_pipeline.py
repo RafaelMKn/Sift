@@ -4,10 +4,9 @@ O buscador (Crawl4AI) e a verificação de evidência (LLM) são injetados como 
 estes testes cobrem só a orquestração e o formato de saída.
 """
 
-import json
-
 import pytest
 
+from raio_x.arquivos import ler_json_resultado
 from raio_x.pipeline import analisar_pasta, coletar_csv, verificar_pasta
 from raio_x.portfolio import Portfolio
 from raio_x.provedores_ia import ConfigIA
@@ -101,14 +100,14 @@ def coletar_um(
 # ------------------------------------------------------------------ coleta
 def test_coletar_csv_preserva_id_e_url_bruta_da_planilha(tmp_path):
     saida = coletar_um(tmp_path, id_=42)
-    reg = json.loads((saida / "resultado.json").read_text(encoding="utf-8"))[0]
+    reg = ler_json_resultado(saida / "resultado.json")[0]
     assert reg["id"] == "42"
     assert reg["url_bruta"] == "https://loja.com.br/"
 
 
 def test_coletar_csv_grava_markdown_em_md_e_referencia_no_resultado(tmp_path):
     saida = coletar_um(tmp_path, id_=42)
-    reg = json.loads((saida / "resultado.json").read_text(encoding="utf-8"))[0]
+    reg = ler_json_resultado(saida / "resultado.json")[0]
     assert reg["evidencia"]["arquivo"] == "md/042.md"
     assert "markdown" not in reg["evidencia"]
     assert (saida / "md" / "042.md").read_text(encoding="utf-8") == TEXTO_LOJA
@@ -130,7 +129,7 @@ def test_linha_coletada_passa_pela_verificacao_e_libera_as_dimensoes_aprovadas(
 def test_resultado_tem_as_secoes_do_contrato_e_e_gravado(tmp_path):
     saida = coletar_um(tmp_path)
     verificar_pasta(saida, VerificadorFalso())
-    r = json.loads((saida / "resultado.json").read_text(encoding="utf-8"))[0]
+    r = ler_json_resultado(saida / "resultado.json")[0]
     assert {
         "id",
         "url_bruta",
@@ -247,7 +246,7 @@ def test_verificar_pasta_usa_modelos_separados_e_persiste_os_carimbos(
     ]
     assert reg["liberacao"]["liberadas"] == ["comercial"]
     assert reg["analise"]["erro"] is None
-    [gravado] = json.loads((saida / "resultado.json").read_text(encoding="utf-8"))
+    [gravado] = ler_json_resultado(saida / "resultado.json")
     assert gravado["rodada"]["modelo_verificacao"] == "haiku"
     assert gravado["analise"]["modelo"] == "sonnet"
 
@@ -271,7 +270,7 @@ def test_verificar_pasta_falha_fechado_com_claude_cli_sem_opt_in(tmp_path, monke
     assert reg["hil"] is True
     assert reg["analise"] is None and reg["fit"] is None
     assert "SIFT_ALLOW_LOCAL_CLI=1" in reg["verificacao"]["erro"]
-    [gravado] = json.loads((saida / "resultado.json").read_text(encoding="utf-8"))
+    [gravado] = ler_json_resultado(saida / "resultado.json")
     assert gravado["verificacao"]["erro"] == reg["verificacao"]["erro"]
 
 

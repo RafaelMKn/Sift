@@ -11,11 +11,23 @@ Arquivos de `saida/` e o que carregam hoje:
 | Arquivo | Campo de versão | Observação |
 | --- | --- | --- |
 | `lotes/historico.json` | `versao_esquema: 1` | Arquivo sem o campo (legado) é lido como 1 e ganha o campo na próxima escrita. Versão diferente de 1 é recusada como histórico corrompido, sem sobrescrever. |
-| `workspace/portfolio.json` | `versao_schema: 1` | Nome legado, fixado por testes e dados existentes. Renomear exige migrar o arquivo e atualizar `tests/test_portfolio.py`. |
-| `workspace/config_ia.json` | nenhum | Contrato de chaves fechado (`provedor_ativo`, `modelos`), afirmado por `tests/test_provedores_ia.py` e `tests/test_web_config_ia.py`. Pendente. |
-| `resultado.json` (e `<lote>/resultado.json`) | nenhum | Lista JSON na raiz; versionar muda o formato lido por pipeline, web e banco. Pendente. |
+| `workspace/portfolio.json` | `versao_esquema: 1` | A leitura aceita o nome legado `versao_schema`; se os dois campos vierem com valores diferentes, o arquivo é recusado. A próxima escrita grava só `versao_esquema`. Versão diferente de 1 é recusada sem sobrescrever: a versão mais nova (ou menor que 1) vira `PortfolioVersaoNaoSuportada` (subclasse de `PortfolioCorrompido`), com a mensagem de versão; o resto, portfólio corrompido. |
+| `workspace/config_ia.json` | envelope, versão 2 | `{"versao_esquema": 2, "dados": {"provedor_ativo": ..., "modelos": ...}}`. O objeto sem envelope é a versão 1 legada: continua legível e ganha o envelope na próxima escrita. As chaves de `dados` seguem fechadas (`tests/test_provedores_ia.py`, `tests/test_web_config_ia.py`). |
+| `resultado.json` (e `<lote>/resultado.json`, `consultas/<id>/resultado.json`) | envelope, versão 2 | `{"versao_esquema": 2, "dados": [registros]}`. A lista na raiz é a versão 1 legada e continua legível em pipeline, web e `sift db importar`. |
 
-A escrita atômica vale para os quatro. A leitura de `lotes/historico.json` é o único ponto que valida a versão.
+### Envelope de esquema (#5)
+
+Use `gravar_json_versionado(caminho, dados, versao_esquema=N)` e `ler_json_versionado(caminho, versao_suportada=N)`; para `resultado.json`, `gravar_json_resultado` e `ler_json_resultado`. A versão 1 é sempre o formato anterior, sem envelope; por isso o envelope começa na versão 2. O leitor:
+
+- devolve o conteúdo inteiro quando não há envelope (raiz que não é objeto ou objeto sem `versao_esquema`); o chamador valida a estrutura;
+- recusa com `VersaoEsquemaNaoSuportada` (subclasse de `ValueError`) a versão maior que a suportada, com a mensagem `<arquivo> usa a versão de esquema N, mais nova que a suportada (M). Atualize o Sift; o arquivo não foi alterado.`, e a versão menor que a suportada declarada em envelope;
+- recusa com `ValueError` o campo não inteiro e o envelope com chaves diferentes de `versao_esquema` e `dados`.
+
+As mensagens citam só o nome do arquivo, nunca o caminho. Na API, `config_ia.json` de versão mais nova vira `ConfigIAVersaoNaoSuportada` (subclasse de `ConfigIACorrompida`) e `resultado.json` de versão mais nova vira `VersaoEsquemaNaoSuportada`; `portfolio.json` de versão mais nova vira `PortfolioVersaoNaoSuportada`; os três respondem 500 com essa mensagem. Quem lê antes de gravar (configuração de IA, portfólio, verificação e análise) não sobrescreve o arquivo recusado. A coleta (`sift coletar`, `sift rodar` e o lote da web) não lê o `resultado.json` anterior, mas chama `conferir_resultado_gravavel` antes da rede e antes de gravar `md/`: com versão mais nova, levanta `VersaoEsquemaNaoSuportada` e não toca na pasta; arquivo ausente, legado, vigente ou ilegível segue substituível. Na CLI a conferência vem antes de abrir o navegador, e no lote da web vem antes do portfólio seed e de `metricas_rodada.json`. Em `coletar`, `rodar`, `verificar` e `analisar`, a CLI mostra `Execução recusada: <mensagem>` no stderr e sai com código 1, sem traceback.
+
+Depois que uma versão nova grava o envelope, uma versão anterior do Sift não lê mais `config_ia.json`, `resultado.json` nem `portfolio.json`. O [rollback](runbooks/rollback.md) cobre isso: restaura o backup de `saida/` feito na implantação antes de voltar o código. Fora dele, restaure o backup à mão (veja [restore](runbooks/restore.md)).
+
+A escrita atômica vale para os quatro. `python -m raio_x.coleta` (caminho legado em `LINHA_DE_BASE`) ainda grava a lista sem envelope, que segue legível como versão 1, e não confere a versão do arquivo existente; migrar esse caminho para o helper versionado fica fora deste PR.
 
 ## Migrações
 

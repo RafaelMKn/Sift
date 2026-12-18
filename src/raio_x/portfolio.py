@@ -10,7 +10,11 @@ from threading import Lock
 
 from raio_x.analise import ARQ_PRODUTOS, _norm_nome
 from raio_x.erros import ErroSift
-from raio_x.arquivos import gravar_json_atomico
+from raio_x.arquivos import (
+    VersaoEsquemaNaoSuportada,
+    conferir_versao_esquema,
+    gravar_json_atomico,
+)
 
 
 _LOCK = Lock()  # Compartilhado por todas as instâncias no processo.
@@ -75,6 +79,10 @@ class PortfolioCorrompido(ErroSift, ValueError):
     """O JSON existente não corresponde ao esquema do portfólio."""
 
 
+class PortfolioVersaoNaoSuportada(PortfolioCorrompido):
+    """`portfolio.json` foi gravado numa versão de esquema que este Sift não lê."""
+
+
 class OfertaInvalida(ErroSift, ValueError):
     """Campos da oferta não atendem ao contrato do portfólio."""
 
@@ -122,6 +130,21 @@ def _slug(nome: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", ascii_nome.lower()).strip("-") or "oferta"
 
 
+# Grava `versao_esquema`; aceita na leitura o nome legado `versao_schema` (#5).
+VERSAO_ESQUEMA_PORTFOLIO = 1
+
+
+def _versao_portfolio(dados: dict) -> object:
+    """`versao_esquema`; o nome legado `versao_schema` vale sozinho ou, junto, se for igual."""
+    if "versao_esquema" not in dados:
+        return dados.get("versao_schema")
+    versao = dados["versao_esquema"]
+    legado = dados.get("versao_schema", versao)
+    if type(legado) is not type(versao) or legado != versao:
+        raise ValueError("versao_esquema e versao_schema divergentes")
+    return versao
+
+
 class Portfolio:
     """Lê e mantém as ofertas da saída raiz do workspace."""
 
@@ -152,18 +175,20 @@ class Portfolio:
             ]
 
     def _gravar(self, ofertas: list[dict]) -> None:
-        # `versao_schema` é o nome legado deste arquivo (testes e dados existentes o fixam).
-        gravar_json_atomico(self._arquivo, {"versao_schema": 1, "ofertas": ofertas})
+        gravar_json_atomico(
+            self._arquivo, {"ofertas": ofertas}, versao_esquema=VERSAO_ESQUEMA_PORTFOLIO
+        )
 
     def _ler(self) -> list[dict]:
         try:
             dados = json.loads(self._arquivo.read_text(encoding="utf-8"))
-            if (
-                not isinstance(dados, dict)
-                or type(dados.get("versao_schema")) is not int
-                or dados["versao_schema"] != 1
-            ):
-                raise ValueError("versão de esquema inválida")
+            if not isinstance(dados, dict):
+                raise ValueError("estrutura inválida")
+            conferir_versao_esquema(
+                _versao_portfolio(dados),
+                suportada=VERSAO_ESQUEMA_PORTFOLIO,
+                nome=self._arquivo.name,
+            )
             ofertas = dados.get("ofertas")
             if not isinstance(ofertas, list) or len(ofertas) > _MAX_OFERTAS:
                 raise ValueError("lista de ofertas inválida")
@@ -185,6 +210,8 @@ class Portfolio:
                 ids.add(id_)
                 nomes.add(nome)
             return ofertas
+        except VersaoEsquemaNaoSuportada as exc:
+            raise PortfolioVersaoNaoSuportada(str(exc)) from None
         except (ValueError, KeyError, RecursionError) as exc:
             raise PortfolioCorrompido(
                 f"Portfólio corrompido em {self._arquivo}: {exc}"
