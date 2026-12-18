@@ -18,3 +18,17 @@ O Sift é um repositório privado no GitHub Free. Conforme o [diagnóstico do ma
 **Risco aceito:** o hook e o script bloqueiam apenas os caminhos locais que os executam. A UI, chamadas diretas e pushes de clones sem o hook ainda podem escrever na `main`. A auditoria detecta evidências de desvio depois da entrada do código; não impede o merge nem comprova que o script foi usado. Quem já pode escrever na `main` também pode alterar os próprios controles. Falhas de API ou ausência de evidência suficiente exigem triagem do resultado da auditoria.
 
 **Merge Queue:** não aplicável ao repositório pessoal atual. Reavaliar se o Sift migrar para uma organização e tiver PRs simultâneos disputando a integração.
+
+## Nota — revisão de caminhos sensíveis e autorização de merge
+
+A revisão que antecede o label `revisao-humana` passa a ser feita por um revisor de IA, um agente distinto do autor, depois do laudo do QA. A ordem está no [runbook de governança](../engenharia/governanca.md#revisão-de-caminhos-sensíveis): laudo do QA, parecer, label e merge, todos no mesmo head SHA. PR sem caminho sensível é mesclado com o laudo do QA e os checks verdes, sem aprovação do mantenedor a cada PR ([autorização de merge](../engenharia/governanca.md#autorização-de-merge)).
+
+O mesmo fluxo vale para os PRs que tocam as [regras de controle](../engenharia/governanca.md#regras-de-controle): laudo do QA, parecer do revisor de IA, label `revisao-humana` aplicado por quem faz o merge e merge com os checks verdes. Os checks obrigatórios não mudam, e tag, release e deploy continuam com o mantenedor. As regras de controle cobrem:
+
+- as listas de caminhos sensíveis e de checks obrigatórios;
+- os scripts de merge e de gate;
+- os workflows de CI e de governança;
+- `.githooks/`;
+- o runbook de governança.
+
+O controle técnico ainda confere só o label, não quem revisou nem em qual commit. Como agentes e pessoas podem publicar pela mesma conta, a autoria depende de disciplina até existirem contas separadas. Prender label e parecer ao head SHA ainda não está implementado; até lá, o gate não faz essa amarração.

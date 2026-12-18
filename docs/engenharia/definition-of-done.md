@@ -8,7 +8,7 @@ Use esta lista antes de pedir revisão ou merge. Itens condicionais valem quando
 - [ ] Trabalhe em worktree isolado, sem credenciais ou dados de clientes nas fixtures — manual
 - [ ] Vincule a issue aberta com `Closes #N`, use o padrão de branch e preencha autoria, evidência e marcador de revisão conforme o template — check: [gate de PR por issue](../../.github/workflows/pr-issue.yml)
 - [ ] Use título Conventional Commits; se tocar caminhos sensíveis, o label `revisao-humana` deve constar no PR — check: [gate de governança](../../.github/workflows/pr-governanca.yml)
-- [ ] Se tocar caminhos sensíveis, obtenha a revisão humana antes de aplicar `revisao-humana` — manual
+- [ ] Se tocar caminhos sensíveis ou regras de controle (lista em [governança](governanca.md#regras-de-controle)), obtenha o laudo do QA e o parecer do revisor de IA no mesmo head antes de quem faz o merge aplicar `revisao-humana`; o merge exige o CI verde — manual
 - [ ] Na seção Evidência, registre os comandos e a saída real, incluindo o canário local (caso conforme passa, caso inválido falha) por regra nova; explicite o que não rodou — manual
 - [ ] Anexe os links das execuções do CI e dos PRs canário quando disponíveis. Em runs somente locais, registre-os como pendência remota, sem criar PRs canário sem autorização — manual
 - [ ] Obtenha revisão independente de outra pessoa ou modelo, registre o veredito e resolva os achados; o gate valida nomes declarados, não substitui o parecer — manual

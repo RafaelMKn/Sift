@@ -19,7 +19,7 @@ Revisão independente:  —
 
 ## Riscos
 
-<!-- Impactos, pontos de atenção e como reverter. Se aplicável, indique os caminhos sensíveis e a revisão humana. -->
+<!-- Impactos, pontos de atenção e como reverter. Se aplicável, indique os caminhos sensíveis e o parecer do revisor de IA previsto na governança. -->
 
 ## Checklist
 
