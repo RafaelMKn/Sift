@@ -53,7 +53,27 @@ elif [[ -e $atual ]]; then
 fi
 
 concluido=0
+promovendo=0
+# Desfaz a gravação do registro de implantação: volta ao conteúdo anterior de cada campo (ou apaga o campo
+# que não existia). Só roda se a troca de 'atual' não aconteceu: registro e link nunca divergem.
+restaurar_registro() {
+  local campo
+  for campo in "${campos[@]}"; do
+    rm -f -- "$estado/.$campo.novo"
+    if [[ -f $estado/.$campo.antes ]]; then
+      mv -f -- "$estado/.$campo.antes" "$estado/$campo"
+    else
+      rm -f -- "$estado/$campo"
+    fi
+  done
+}
 encerrar() {
+  # Interrompido depois do 'mv' de 'atual' e antes de 'concluido=1': a promoção já valeu, não se desfaz.
+  if [[ -L $atual && $(readlink -- "$atual") == "$tag" ]]; then concluido=1; fi
+  if (( promovendo )); then
+    if (( concluido )); then rm -f -- "$estado"/.{anterior,backup,saida,implantada}.antes; else restaurar_registro; fi
+    rm -f -- "$raiz/.atual.novo"
+  fi
   if (( ! concluido )) && [[ -d $destino ]]; then
     local falho=$destino.falhou-$(date -u +%Y%m%dT%H%M%SZ)
     mv -- "$destino" "$falho"
@@ -93,7 +113,16 @@ fi
 passo "Trocando 'atual' para $tag"
 estado=$raiz/estado
 mkdir -p -- "$estado"
-for campo in anterior backup saida implantada; do
+campos=(anterior backup saida implantada)
+# Registro anterior guardado ANTES de qualquer escrita: se a promoção for interrompida (erro, Ctrl-C,
+# kill) entre a gravação do registro e a troca de 'atual', 'encerrar' o restaura. Sem isso, a versão
+# ativa continuaria a anterior com o registro da candidata, e 'reverter' recusaria ("registro desatualizado").
+rm -f -- "$estado"/.{anterior,backup,saida,implantada}.antes
+for campo in "${campos[@]}"; do
+  if [[ -f $estado/$campo ]]; then cp -p -- "$estado/$campo" "$estado/.$campo.antes"; fi
+done
+promovendo=1
+for campo in "${campos[@]}"; do
   case $campo in
     anterior) valor=$anterior ;;
     backup) valor=$backup ;;
@@ -106,4 +135,5 @@ done
 ln -s -- "$tag" "$raiz/.atual.novo"
 mv -T -- "$raiz/.atual.novo" "$atual"
 concluido=1
+rm -f -- "$estado"/.{anterior,backup,saida,implantada}.antes
 printf 'Implantada %s (anterior: %s). Backup: %s\n' "$tag" "${anterior:-nenhuma}" "$backup"

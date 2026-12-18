@@ -14,6 +14,8 @@ Feche a aplicação e rode:
 scripts/reverter.sh        # usa SIFT_LOCAL_ROOT e a SAIDA registrada na implantação
 ```
 
+Para saber se a reversão é possível **sem fechar a aplicação** e sem mudar nada, rode `scripts/reverter.sh --verificar`: ele faz só o passo 1 abaixo (mais a existência do backup e do interpretador) e sai com erro se algo faltar. Quem opera um serviço no ar usa isso antes de pará-lo.
+
 Ordem do script, que aborta no primeiro erro:
 
 1. confere o registro em `<raiz>/estado` (versão implantada, anterior, backup, `saida`) e que `atual` ainda aponta para a versão registrada;

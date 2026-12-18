@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Volta a versão local ao estado anterior à última implantação: restaura o backup de saida/
 # feito por implantar.sh e só então aponta o symlink 'atual' para a versão anterior.
-#   scripts/reverter.sh
+#   scripts/reverter.sh [--verificar]
+# Com --verificar só confere os pré-requisitos (registro, versão anterior, backup, interpretador),
+# sem restaurar nada e sem exigir a aplicação fechada: quem opera um serviço no ar usa isso antes
+# de pará-lo (staging.sh reverter).
 # Variáveis: SIFT_LOCAL_ROOT, SAIDA e SIFT_PY, como em implantar.sh (SAIDA assume a da implantação).
 # Feche a aplicação antes. Nada é apagado: os dados atuais ficam em <saida>.anterior-<UTC>-<id>
 # e a pasta da versão revertida continua em <raiz>/<tag>. Só reverte um nível (o último deploy).
@@ -10,8 +13,11 @@ set -euo pipefail
 falhar() { printf 'ERRO: %s\n' "$1" >&2; exit 1; }
 passo() { printf '==> %s\n' "$1"; }
 
-if (( $# != 0 )); then
-  printf 'Uso: %s\n' "$0" >&2
+verificar=0
+if (( $# == 1 )) && [[ $1 == --verificar ]]; then
+  verificar=1
+elif (( $# != 0 )); then
+  printf 'Uso: %s [--verificar]\n' "$0" >&2
   exit 2
 fi
 
@@ -41,6 +47,11 @@ saida=${SAIDA:-$(lido saida)}
 
 py=${SIFT_PY:-$raiz/$anterior/.venv/bin/python}
 [[ -x $py ]] || falhar "interpretador $py ausente."
+
+if (( verificar )); then
+  printf 'Reversão possível: %s -> %s (backup %s).\n' "$implantada" "$anterior" "$backup"
+  exit 0
+fi
 
 passo "Restaurando $backup em $saida"
 PYTHONPATH=$raiz/$anterior/src${PYTHONPATH:+:$PYTHONPATH} "$py" -m raio_x restaurar "$backup" "$saida" --substituir ||
