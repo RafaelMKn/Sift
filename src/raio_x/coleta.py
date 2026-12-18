@@ -14,12 +14,15 @@ Regras do spec (.scratch/coleta-de-urls/spec.md):
 
 Uso:
     python -m raio_x.coleta entrada.csv pasta_saida     (coluna: url_bruta)
+
+`resultado.json` é gravado no envelope de esquema vigente (`raio_x.arquivos`), de forma
+atômica. Se a pasta já tem um `resultado.json` de versão mais nova, a coleta recusa antes
+de abrir o navegador e não altera nada; o arquivo legado (sem envelope) é substituído.
 """
 
 import asyncio
 import csv
 import importlib
-import json
 import os
 import re
 import sys
@@ -30,6 +33,11 @@ from pathlib import Path
 from threading import Lock
 from urllib.parse import urlsplit
 
+from raio_x.arquivos import (
+    VersaoEsquemaNaoSuportada,
+    conferir_resultado_gravavel,
+    gravar_json_resultado,
+)
 from raio_x.guardrails_url import (
     DOMINIOS_SOCIAIS,
     _dominio_registravel,
@@ -382,6 +390,8 @@ def coletar(urls_brutas, buscar) -> list:
 
 
 def _salvar(registros: list, pasta: Path) -> None:
+    # Antes de tocar em qualquer arquivo: versão futura não é sobrescrita (nem os .md).
+    conferir_resultado_gravavel(pasta / "resultado.json")
     pasta.mkdir(parents=True, exist_ok=True)
     for r in registros:
         ev = r["evidencia"]
@@ -390,18 +400,50 @@ def _salvar(registros: list, pasta: Path) -> None:
             ev["arquivo"] = f"{r['id']:03d}.md"
         if ev:
             ev.pop("markdown", None)
-    (pasta / "resultado.json").write_text(
-        json.dumps(registros, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    gravar_json_resultado(pasta / "resultado.json", registros)
 
 
-if __name__ == "__main__":
-    entrada, saida = sys.argv[1], Path(sys.argv[2])
-    with open(entrada, encoding="utf-8-sig") as f:
-        brutas = [row["url_bruta"] for row in csv.DictReader(f)]
+_USO = "Uso: python -m raio_x.coleta entrada.csv pasta_saida"
+
+
+def _ler_urls(entrada: Path) -> list[str]:
+    """Lê a coluna `url_bruta`; planilha ausente ou sem a coluna levanta `ValueError`."""
+    try:
+        with open(entrada, encoding="utf-8-sig") as f:
+            leitor = csv.DictReader(f)
+            if "url_bruta" not in (leitor.fieldnames or []):
+                raise ValueError(f"{entrada.name}: falta a coluna url_bruta.")
+            return [row["url_bruta"] for row in leitor]
+    except FileNotFoundError:
+        raise ValueError(f"Entrada não encontrada: {entrada.name}") from None
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Coleta direta: valida a entrada e a pasta antes do navegador e grava com envelope."""
+    args = sys.argv[1:] if argv is None else argv
+    if len(args) != 2:
+        print(_USO, file=sys.stderr)
+        return 2
+    entrada, saida = Path(args[0]), Path(args[1])
+    try:
+        brutas = _ler_urls(entrada)
+    except ValueError as exc:
+        print(f"Entrada inválida: {exc}", file=sys.stderr)
+        return 2
+    try:
+        # Antes do navegador: falha do Chromium não esconde a recusa de versão.
+        conferir_resultado_gravavel(saida / "resultado.json")
+    except VersaoEsquemaNaoSuportada as exc:
+        print(f"Execução recusada: {exc}", file=sys.stderr)
+        return 1
     with Crawl4AIBuscador() as buscador:
         registros = coletar(brutas, buscador)
     _salvar(registros, saida)
     from collections import Counter
 
     print(Counter(r["status_coleta"] for r in registros))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -16,10 +16,6 @@ FIXTURES = Path(__file__).with_name("fixtures") / "ef_15"
 
 # (arquivo, função) -> motivo. Entrada nova aqui exige justificativa na revisão do PR.
 LINHA_DE_BASE = {
-    ("src/raio_x/coleta.py", "_salvar"): (
-        "caminho legado de `python -m raio_x.coleta`; dono do arquivo é o EF.09. "
-        "A coleta oficial grava por pipeline.salvar_coleta (atômico)."
-    ),
     ("src/raio_x/guardrails_crawl.py", "main"): (
         "relatório de diagnóstico para um caminho dado pelo usuário, fora de saida/."
     ),
