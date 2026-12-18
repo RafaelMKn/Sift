@@ -62,6 +62,8 @@ scripts/implantar.sh v1.3.0-rc.1
 "$SIFT_LOCAL_ROOT/atual/subir.sh" --rapido
 ```
 
+O staging de um servidor da equipe (serviço em `127.0.0.1`, IA simulada, dados sintéticos, atualização e reversão por script) tem runbook próprio: [staging local](staging.md).
+
 Se o staging ficar bom, rode `scripts/implantar.sh v1.3.0` sem essas variáveis. Os dados de clientes copiados para o staging valem as mesmas regras de sigilo da produção; apague a cópia depois.
 
 ## Variáveis
