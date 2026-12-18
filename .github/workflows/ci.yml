@@ -120,6 +120,9 @@ jobs:
         run: |
           ./verificar.sh py
           printf 'Testes db: 0 skips (modo obrigatório).\n'
+      # 100 repetições: o padrão do script e o da tabela de docs/engenharia/baseline.md.
+      - name: Baseline de latência no resumo
+        run: .venv/bin/python scripts/medir-baseline.py --repeticoes 100 --anexar-markdown "$GITHUB_STEP_SUMMARY"
 
   web:
     runs-on: ubuntu-24.04
