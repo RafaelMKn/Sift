@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Relatar uma vulnerabilidade (privado)
+    url: https://github.com/RafaelMKn/Sift/security/advisories/new
+    about: Não abra issue pública para falhas de segurança. Use o relato privado de vulnerabilidade do GitHub; veja o SECURITY.md.

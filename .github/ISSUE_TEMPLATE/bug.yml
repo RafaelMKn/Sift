@@ -1,0 +1,64 @@
+name: Relato de bug
+description: Algo não funciona como esperado.
+title: "bug: "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por relatar. **Vulnerabilidades não entram aqui**: use o relato privado descrito no SECURITY.md.
+        Não cole segredos, tokens, `.env`, dados de clientes nem páginas coletadas de terceiros.
+  - type: textarea
+    id: descricao
+    attributes:
+      label: O que acontece
+      description: Descreva o problema com clareza.
+    validations:
+      required: true
+  - type: textarea
+    id: passos
+    attributes:
+      label: Passos para reproduzir
+      description: Comandos, entradas sintéticas e a ordem dos passos.
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: esperado
+    attributes:
+      label: O que você esperava
+    validations:
+      required: true
+  - type: input
+    id: versao
+    attributes:
+      label: Versão ou commit
+      description: Tag SemVer ou SHA do commit em que o problema aparece.
+    validations:
+      required: true
+  - type: textarea
+    id: ambiente
+    attributes:
+      label: Ambiente
+      description: Sistema operacional, versões de Python e Node, navegador (se for a interface web).
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs ou mensagens de erro
+      description: Cole só o trecho relevante, sem segredos e sem dados reais.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmacoes
+    attributes:
+      label: Confirmações
+      options:
+        - label: Procurei nas issues abertas e fechadas e não achei um relato igual.
+          required: true
+        - label: Não incluí segredos, tokens nem dados reais de clientes.
+          required: true

@@ -1,0 +1,8 @@
+{
+  "threshold": 0.47973531844499584,
+  "minLines": 5,
+  "minTokens": 50,
+  "format": ["typescript", "tsx"],
+  "ignore": ["**/*.test.{ts,tsx}", "**/test/**"],
+  "reporters": ["console", "json"]
+}

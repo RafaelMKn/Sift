@@ -1,0 +1,45 @@
+name: Proposta de funcionalidade
+description: Sugira uma melhoria ou uma funcionalidade nova.
+title: "feat: "
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado pela sugestão. **Vulnerabilidades não entram aqui**: use o relato privado descrito no SECURITY.md.
+        Não cole segredos, tokens, `.env`, dados de clientes nem páginas coletadas de terceiros.
+  - type: textarea
+    id: problema
+    attributes:
+      label: Problema ou necessidade
+      description: Que situação esta proposta resolve e para quem.
+    validations:
+      required: true
+  - type: textarea
+    id: proposta
+    attributes:
+      label: Proposta
+      description: O comportamento esperado, com um exemplo de uso. Se houver mudança de contrato (API, schemas), diga qual.
+    validations:
+      required: true
+  - type: textarea
+    id: alternativas
+    attributes:
+      label: Alternativas consideradas
+    validations:
+      required: false
+  - type: textarea
+    id: contexto
+    attributes:
+      label: Contexto adicional
+    validations:
+      required: false
+  - type: checkboxes
+    id: confirmacoes
+    attributes:
+      label: Confirmações
+      options:
+        - label: Procurei nas issues abertas e fechadas e não achei uma proposta igual.
+          required: true
+        - label: Não incluí segredos, tokens nem dados reais de clientes.
+          required: true

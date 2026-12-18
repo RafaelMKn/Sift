@@ -1,0 +1,15 @@
+"""Canário do EF.15: grava JSON do workspace direto, sem o helper atômico."""
+
+import json
+from pathlib import Path
+
+
+def salvar(pasta: Path, dados) -> None:
+    (pasta / "workspace" / "x.json").write_text(
+        json.dumps(dados, ensure_ascii=False), encoding="utf-8"
+    )
+
+
+def salvar_com_dump(caminho, dados) -> None:
+    with open(caminho, "w", encoding="utf-8") as f:
+        json.dump(dados, f)

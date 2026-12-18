@@ -1,0 +1,1048 @@
+/* Fila e Entrada — padrão A (TailAdmin). Só tokens de global.css; escopo em .fila. */
+.fila .fila-ico {
+  display: block;
+  flex: none;
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+}
+.fila .fila-head {
+  align-items: flex-start;
+}
+.fila .fila-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: calc(4 * var(--u)) var(--ds-space-2);
+  max-width: none;
+  color: var(--ds-text-muted);
+  line-height: 1.55;
+}
+.fila .fila-lote-ativo {
+  align-items: center;
+  margin-top: var(--ds-space-2);
+}
+.fila .fila-lote-ativo b {
+  font-weight: 500;
+  color: var(--ds-text-secondary);
+}
+.fila .fila-prov {
+  cursor: help;
+}
+
+/* card Entrada */
+.fila .fila-entrada {
+  padding: var(--ds-space-4);
+  margin-bottom: var(--ds-space-5);
+  display: grid;
+  gap: var(--ds-space-3);
+}
+.fila .fila-entrada > h2 {
+  font-size: var(--ds-text-lg);
+}
+.fila .fila-abas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(6 * var(--u));
+}
+.fila .fila-abas button {
+  display: inline-flex;
+  align-items: center;
+  min-height: calc(31 * var(--u));
+  padding: calc(3 * var(--u)) var(--ds-space-3);
+  background: var(--ds-bg-surface);
+  color: var(--ds-text-secondary);
+  border: 1px solid var(--ds-line-default);
+  border-radius: var(--ds-radius-pill);
+  font: 500 var(--ds-text-xs) / 1.4 var(--ds-font-sans);
+  cursor: pointer;
+  transition:
+    color var(--ds-dur-fast) var(--ds-ease-out),
+    background-color var(--ds-dur-fast) var(--ds-ease-out),
+    border-color var(--ds-dur-fast) var(--ds-ease-out);
+}
+.fila .fila-abas button:hover {
+  background: var(--ds-bg-surface-hover);
+}
+.fila .fila-abas button[aria-selected="true"] {
+  background: var(--ds-accent-tint);
+  color: var(--ds-accent-text);
+  border-color: var(--ds-accent-border);
+}
+.fila .fila-entrada [role="tabpanel"][hidden] {
+  display: none;
+}
+.fila .fila-url {
+  display: grid;
+  gap: calc(6 * var(--u));
+  max-width: calc(640 * var(--u));
+}
+.fila .fila-url-controles {
+  display: flex;
+  gap: var(--ds-space-2);
+  align-items: stretch;
+}
+.fila .fila-url-controles .input {
+  flex: 1;
+  min-width: 0;
+}
+.fila .fila-url-controles .btn {
+  width: auto;
+  flex: none;
+}
+.fila .fila-url .fila-erro-inline {
+  margin-top: 0;
+}
+
+/* cards de métrica */
+.fila .stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--ds-space-3);
+  margin: 0 0 var(--ds-space-5);
+  padding: 0;
+}
+.fila .stat {
+  padding: calc(14 * var(--u)) var(--ds-space-4);
+}
+.fila .stat dt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-1);
+  color: var(--ds-text-secondary);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.fila .stat dt .fila-ico {
+  color: var(--ds-text-muted);
+}
+.fila .stat dd {
+  margin: calc(3 * var(--u)) 0 0;
+}
+.fila .stat strong {
+  display: block;
+  font-size: calc(27 * var(--u));
+  line-height: 1.1;
+  font-weight: 600;
+}
+.fila .stat small {
+  display: block;
+  margin-top: calc(5 * var(--u));
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+}
+
+/* grade tabela + painel lateral */
+.fila .queue-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(
+      calc(315 * var(--u)),
+      calc(365 * var(--u))
+    );
+  gap: calc(18 * var(--u));
+  align-items: start;
+}
+.fila .queue-card {
+  overflow: hidden;
+}
+.fila .queue-top {
+  padding: var(--ds-space-4) var(--ds-space-4) var(--ds-space-3);
+}
+.fila .queue-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  margin-bottom: var(--ds-space-3);
+}
+.fila .queue-total {
+  font-size: var(--ds-text-xs);
+}
+.fila .queue-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  margin-bottom: calc(10 * var(--u));
+}
+.fila .queue-tools .btn {
+  font-size: var(--ds-text-sm);
+}
+.fila .search-field {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  min-width: 0;
+  min-height: calc(44 * var(--u));
+  padding: 0 var(--ds-space-3);
+  background: var(--ds-bg-input);
+  color: var(--ds-text-muted);
+  border: 1px solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-sm);
+  transition: border-color var(--ds-dur-fast) var(--ds-ease-out);
+}
+.fila .search-field:hover:not(:focus-within) {
+  border-color: var(--ds-line-control-hover);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila .search-field:focus-within {
+  border-color: var(--ds-accent-focus);
+}
+.fila .search-field input {
+  flex: 1;
+  min-width: 0;
+  height: calc(42 * var(--u));
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ds-text-primary);
+}
+.fila .search-field input:focus-visible {
+  outline: none;
+  box-shadow: var(--ds-glow-focus);
+}
+.fila .search-field input::placeholder {
+  color: var(--ds-text-placeholder);
+}
+.fila .mobile-jump,
+.fila .mobile-label {
+  display: none;
+}
+.fila .filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(6 * var(--u));
+}
+.fila .pill {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(5 * var(--u));
+  min-height: calc(31 * var(--u));
+  padding: calc(3 * var(--u)) var(--ds-space-2);
+  background: var(--ds-bg-surface);
+  color: var(--ds-text-secondary);
+  border: 1px solid var(--ds-line-default);
+  border-radius: var(--ds-radius-pill);
+  font: 500 var(--ds-text-xs) / 1.4 var(--ds-font-sans);
+  cursor: pointer;
+  transition:
+    color var(--ds-dur-fast) var(--ds-ease-out),
+    background-color var(--ds-dur-fast) var(--ds-ease-out),
+    border-color var(--ds-dur-fast) var(--ds-ease-out);
+}
+.fila .pill:hover {
+  background: var(--ds-bg-surface-hover);
+}
+.fila .pill[aria-pressed="true"] {
+  background: var(--ds-accent-tint);
+  color: var(--ds-accent-text);
+  border-color: var(--ds-accent-border);
+}
+.fila .pill span {
+  font-variant-numeric: tabular-nums;
+}
+
+.fila .queue-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: var(--ds-text-xs);
+}
+.fila .queue-table th,
+.fila .queue-table td {
+  padding: calc(6 * var(--u)) calc(5 * var(--u));
+  text-align: left;
+}
+.fila .queue-table thead th {
+  height: calc(36 * var(--u));
+  background: var(--ds-bg-canvas);
+  color: var(--ds-text-secondary);
+  font-weight: 500;
+  border-top: 1px solid var(--ds-line-default);
+  border-bottom: 1px solid var(--ds-line-default);
+  overflow-wrap: anywhere;
+}
+.fila .queue-table td {
+  height: calc(64 * var(--u));
+  border-bottom: 1px solid var(--ds-line-default);
+  overflow-wrap: anywhere;
+}
+.fila .queue-table :is(th, td):first-child {
+  padding-left: var(--ds-space-3);
+}
+.fila .queue-table :is(th, td):last-child {
+  padding-right: var(--ds-space-2);
+}
+.fila .col-posicao {
+  width: 6%;
+}
+.fila .col-lead {
+  width: 24%;
+}
+.fila .col-status {
+  width: 19%;
+}
+.fila .col-dimensoes {
+  width: 15%;
+}
+.fila .col-potencial {
+  width: 11%;
+}
+.fila .col-segmento {
+  width: 17%;
+}
+.fila .col-alertas {
+  width: 8%;
+}
+.fila .queue-table tbody tr {
+  cursor: pointer;
+}
+.fila .queue-table tbody tr:hover td {
+  background: var(--ds-bg-surface-hover);
+}
+.fila .queue-table tbody tr.selected td {
+  background: var(--ds-accent-tint);
+}
+.fila .queue-table tbody tr.selected td:first-child {
+  box-shadow: inset calc(2 * var(--u)) 0 var(--ds-accent-text);
+  color: var(--ds-accent-text);
+}
+.fila .queue-table tbody tr:focus-visible {
+  outline: 2px solid var(--ds-accent-focus);
+  outline-offset: -2px;
+  box-shadow: none;
+  position: relative;
+}
+.fila .c-lead b {
+  display: block;
+  max-width: 100%;
+  font-weight: 600;
+  font-size: var(--ds-text-sm);
+  line-height: 1.3;
+  color: var(--ds-text-primary);
+  overflow-wrap: anywhere;
+}
+.fila .row-sub {
+  display: block;
+  margin-top: calc(2 * var(--u));
+  color: var(--ds-text-muted);
+  font-size: calc(11.5 * var(--u));
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.fila .c-perfil {
+  color: var(--ds-text-primary);
+}
+.fila .pend {
+  color: var(--ds-text-muted);
+  font-style: italic;
+}
+.fila .dims {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
+  gap: calc(3 * var(--u));
+  cursor: help;
+}
+.fila .dim-chip {
+  display: inline-grid;
+  place-items: center;
+  min-width: calc(20 * var(--u));
+  height: calc(20 * var(--u));
+  padding: 0 calc(2 * var(--u));
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-bg-deep);
+  color: var(--ds-text-muted);
+  font: 600 calc(10.5 * var(--u)) / 1 var(--ds-font-sans);
+  font-style: normal;
+}
+.fila .dim-chip.est-liberada {
+  background: var(--ds-success-bg);
+  color: var(--ds-success);
+}
+.fila .dim-chip.est-pendente {
+  background: var(--ds-warning-bg);
+  color: var(--ds-warning);
+}
+.fila .queue-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(6 * var(--u)) var(--ds-space-3);
+  padding: calc(10 * var(--u)) var(--ds-space-4);
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+}
+.fila .queue-foot > span {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4 * var(--u));
+}
+.fila kbd {
+  padding: calc(4 * var(--u)) calc(6 * var(--u));
+  background: var(--ds-bg-deep);
+  border: 1px solid var(--ds-line-default);
+  border-radius: var(--ds-radius-sm);
+  color: var(--ds-text-muted);
+  font: 500 var(--ds-text-xs) / 1.25 var(--ds-font-sans);
+  white-space: nowrap;
+}
+.fila .no-results {
+  padding: calc(28 * var(--u)) var(--ds-space-4);
+  border-block: 1px solid var(--ds-line-default);
+}
+
+/* painel lateral */
+.fila .inspector {
+  position: sticky;
+  top: calc(88 * var(--u));
+  scroll-margin-top: calc(4 * var(--u));
+  max-height: calc(100vh - 104px);
+  overflow-y: auto;
+}
+.fila .inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  padding: calc(14 * var(--u)) calc(18 * var(--u)) var(--ds-space-3);
+  border-bottom: 1px solid var(--ds-line-default);
+}
+.fila .inspector-titulo,
+.fila .inspector-head h2 {
+  font: 600 calc(14 * var(--u)) / 1.2 var(--ds-font-display);
+  color: var(--ds-text-primary);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila .inspector-head .fila-ico {
+  color: var(--ds-text-muted);
+}
+.fila .inspector-body {
+  padding: var(--ds-space-4) calc(18 * var(--u));
+}
+.fila .inspector-empty {
+  padding: var(--ds-space-4) calc(18 * var(--u));
+}
+.fila .inspector-nome {
+  font-size: calc(18 * var(--u));
+  margin: var(--ds-space-2) 0 calc(4 * var(--u));
+}
+.fila-painel-motivo {
+  font-size: var(--ds-text-sm);
+  color: var(--ds-text-secondary);
+  margin-top: calc(6 * var(--u));
+}
+.fila-painel-url {
+  font-size: var(--ds-text-xs);
+  color: var(--ds-text-muted);
+  word-break: break-all;
+}
+.fila-painel-nums {
+  display: grid;
+  grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.08fr) minmax(0, 1.12fr);
+  margin: calc(14 * var(--u)) 0 var(--ds-space-3);
+  padding: calc(11 * var(--u)) 0;
+  border-block: 1px solid var(--ds-line-default);
+}
+.fila-painel-nums > div + div {
+  border-left: 1px solid var(--ds-line-default);
+  padding-left: calc(10 * var(--u));
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-painel-nums dt {
+  font-size: var(--ds-text-xs);
+  color: var(--ds-text-muted);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-painel-nums dd {
+  margin-top: calc(3 * var(--u));
+  font-size: calc(17 * var(--u));
+  font-weight: 600;
+  color: var(--ds-text-primary);
+  overflow-wrap: anywhere;
+}
+.fila-painel-nums dd.destaque {
+  color: var(--ds-text-primary);
+}
+.fila-painel-nums dd.pend {
+  font-size: var(--ds-text-sm);
+  font-weight: 500;
+}
+.fila-painel-just {
+  font-size: var(--ds-text-sm);
+  margin-top: calc(6 * var(--u));
+  color: var(--ds-text-muted);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-painel-just b {
+  color: var(--ds-text-primary);
+  font-weight: 600;
+}
+.fila-painel h3 {
+  font-size: var(--ds-text-sm);
+  margin: calc(14 * var(--u)) 0 calc(6 * var(--u));
+}
+.fila-painel h3 .muted {
+  font-weight: 500;
+}
+.fila-painel blockquote {
+  margin: calc(6 * var(--u)) 0 0;
+  padding-left: calc(10 * var(--u));
+  border-left: 2px solid var(--ds-line-strong);
+  font-size: var(--ds-text-sm);
+  color: var(--ds-text-secondary);
+  overflow-wrap: anywhere;
+}
+.fila-painel blockquote cite {
+  display: block;
+  font-style: normal;
+  font-size: var(--ds-text-xs);
+  color: var(--ds-text-muted);
+  margin-top: calc(2 * var(--u));
+}
+.fila-dims-lista,
+.fila-alertas {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0;
+}
+.fila-dims-lista li {
+  padding: calc(8 * var(--u)) 0;
+  font-size: var(--ds-text-sm);
+}
+.fila-dims-lista li + li {
+  border-top: 1px solid var(--ds-line-default);
+}
+.fila-dims-cab {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  align-items: baseline;
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-dims-cab b {
+  color: var(--ds-text-primary);
+  font-weight: 600;
+}
+.fila-dims-lista p {
+  margin-top: calc(3 * var(--u));
+}
+.fila-dim-estado {
+  font: 600 var(--ds-text-xs) / 1.3 var(--ds-font-sans);
+}
+.fila-dim-estado.est-liberada {
+  color: var(--ds-success);
+}
+.fila-dim-estado.est-pendente {
+  color: var(--ds-warning);
+}
+.fila-dim-estado.est-nao_avaliada {
+  color: var(--ds-text-muted);
+}
+.fila-alertas {
+  gap: var(--ds-space-2);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-alertas li {
+  border-radius: var(--ds-radius-sm);
+  padding: calc(10 * var(--u)) var(--ds-space-3);
+  background: var(--ds-bg-deep);
+}
+.fila-alertas li.grav-bloqueio {
+  background: var(--ds-danger-bg);
+}
+.fila-alertas li.grav-atencao {
+  background: var(--ds-warning-bg);
+}
+.fila-alertas p {
+  color: var(--ds-text-primary);
+  font-weight: 600;
+  font-size: var(--ds-text-sm);
+}
+.fila-alerta-src {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  font-size: var(--ds-text-xs);
+  color: var(--ds-text-muted);
+  margin-top: calc(4 * var(--u));
+}
+.fila-alerta-src a {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.fila-painel-btn {
+  width: 100%;
+  justify-content: space-between;
+  margin-top: var(--ds-space-4);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-painel-btn .fila-ico {
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+}
+
+/* processamento */
+.fila-reproc {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: calc(6 * var(--u));
+  min-width: 0;
+}
+.fila-confirma {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--u));
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  background: var(--ds-bg-surface);
+  border: 1px solid var(--ds-accent-border);
+  border-radius: var(--ds-radius-sm);
+  padding: calc(8 * var(--u)) calc(10 * var(--u)) calc(8 * var(--u))
+    calc(14 * var(--u));
+  font-size: var(--ds-text-sm);
+  color: var(--ds-text-primary);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-confirma > div {
+  display: flex;
+  gap: calc(6 * var(--u));
+}
+.fila-prog {
+  width: calc(340 * var(--u));
+  max-width: 100%;
+  background: var(--ds-bg-surface);
+  border: 1px solid var(--ds-line-subtle);
+  border-radius: var(--ds-radius-sm);
+  padding: calc(12 * var(--u)) calc(14 * var(--u));
+}
+.fila-prog.erro {
+  border-color: var(--ds-danger-border);
+  background: var(--ds-danger-bg);
+}
+.fila-prog-topo {
+  display: flex;
+  justify-content: space-between;
+  gap: calc(10 * var(--u));
+  font-size: var(--ds-text-sm);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-prog-topo b {
+  color: var(--ds-text-primary);
+  font-weight: 600;
+}
+.fila-prog-barra {
+  height: calc(6 * var(--u));
+  border-radius: calc(3 * var(--u));
+  background: var(--ds-bg-deep);
+  overflow: hidden;
+  margin: calc(8 * var(--u)) 0 calc(6 * var(--u));
+}
+.fila-prog-barra i {
+  display: block;
+  height: 100%;
+  background: var(--ds-accent);
+  border-radius: calc(3 * var(--u));
+  transition: width var(--ds-dur-ui) var(--ds-ease-out);
+}
+.fila-prog-etapa {
+  font-size: var(--ds-text-xs);
+  color: var(--ds-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-prog .btn {
+  margin-top: calc(8 * var(--u));
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-erro-inline {
+  color: var(--ds-danger);
+  font-size: calc(12.5 * var(--u));
+  margin-top: calc(8 * var(--u));
+}
+
+/* upload e histórico */
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-lote-ativo,
+.fila-lotes-card {
+  overflow-wrap: anywhere;
+}
+.fila-lotes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: calc(12 * var(--u));
+  align-items: start;
+}
+.fila-lotes-card {
+  display: grid;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-4);
+  border-radius: var(--ds-radius-md);
+  min-width: 0;
+}
+.fila-entrada .fila-lotes-card {
+  background: var(--ds-bg-canvas);
+  box-shadow: none;
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-lotes-card h2 {
+  font-size: var(--ds-text-lg);
+}
+.fila-csv-campo {
+  display: grid;
+  gap: calc(4 * var(--u));
+  color: var(--ds-text-primary);
+  font-size: var(--ds-text-sm);
+  font-weight: 600;
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-csv-campo .input {
+  min-width: 0;
+}
+.fila-csv-seletor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(8 * var(--u));
+}
+.fila-lotes-card .fila-csv-seletor .btn {
+  margin-top: 0;
+}
+.fila-csv-seletor input:focus-visible + label {
+  outline: 2px solid var(--ds-accent);
+  outline-offset: calc(2 * var(--u));
+}
+.fila-csv-seletor input:disabled + label {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-historico-info b {
+  color: var(--ds-text-primary);
+}
+.fila-csv-erros {
+  padding-inline-start: calc(20 * var(--u));
+}
+.fila-csv-aviso {
+  margin: 0;
+}
+.fila-lotes-card .fila-csv-previa {
+  display: table;
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--ds-text-sm);
+}
+.fila-csv-previa :is(th, td) {
+  padding: calc(6 * var(--u)) calc(10 * var(--u));
+  text-align: left;
+  border-bottom: 1px solid var(--ds-line-subtle);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-csv-previa th {
+  background: var(--ds-bg-canvas);
+  color: var(--ds-text-muted);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-csv-previa th:first-child {
+  width: 25%;
+}
+.fila-historico-lista {
+  list-style: none;
+  padding: 0;
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-historico-lista li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8 * var(--u)) calc(12 * var(--u));
+  padding: calc(10 * var(--u)) 0;
+  border-top: 1px solid var(--ds-line-subtle);
+}
+.fila-historico-info {
+  font-size: var(--ds-text-sm);
+}
+.fila-historico-acoes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(6 * var(--u));
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-lotes-card .fila-erro-inline {
+  margin-top: 0;
+}
+.fila-lotes-card .fila-erro-inline .btn {
+  margin-top: calc(6 * var(--u));
+}
+
+/* vazio, carregando, erro */
+.fila-msg {
+  padding: calc(28 * var(--u));
+}
+.fila-msg.erro {
+  border-color: var(--ds-danger-border);
+}
+.fila-msg.erro b {
+  color: var(--ds-danger);
+}
+.fila-msg p {
+  margin: calc(4 * var(--u)) 0 calc(14 * var(--u));
+}
+.fila-vazio {
+  padding: calc(36 * var(--u)) calc(24 * var(--u));
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-vazio h2 {
+  font-size: calc(22 * var(--u));
+}
+.fila-vazio-arq {
+  font-size: calc(12.5 * var(--u));
+}
+.fila-vazio .fila-prog {
+  width: 100%;
+  max-width: calc(420 * var(--u));
+  text-align: left;
+}
+.fila-aviso {
+  background: var(--ds-warning-bg);
+  color: var(--ds-warning);
+  border: 1px solid var(--ds-warning-border);
+  border-radius: var(--ds-radius-sm);
+  padding: calc(12 * var(--u)) calc(14 * var(--u));
+  font-size: var(--ds-text-sm);
+  margin-bottom: calc(18 * var(--u));
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.fila-aviso b {
+  font-weight: 600;
+}
+
+/* Mesma regra do desenho: painel abaixo da tabela quando falta largura. */
+@media (max-width: 1070px) {
+  .fila .queue-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fila .inspector {
+    position: static;
+    max-height: none;
+  }
+  .fila .mobile-jump {
+    display: inline-flex;
+  }
+}
+
+@media (width > 1180px) and (width <= 1640px) {
+  .fila .queue-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fila .inspector {
+    position: static;
+    max-height: none;
+  }
+  .fila .mobile-jump {
+    display: inline-flex;
+  }
+}
+
+@media (min-width: 671px) {
+  .fila .queue-table td:nth-child(2) .row-sub {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .fila .queue-table td:nth-child(3) .tag {
+    padding-inline: calc(6 * var(--u));
+  }
+}
+
+@media (width > 1180px) {
+  .fila .col-posicao {
+    width: 5%;
+  }
+  .fila .col-lead {
+    width: 22%;
+  }
+  .fila .col-status {
+    width: 20%;
+  }
+  .fila .col-dimensoes {
+    width: 17%;
+  }
+  .fila .col-potencial {
+    width: 11%;
+  }
+  .fila .col-segmento {
+    width: 16%;
+  }
+  .fila .col-alertas {
+    width: 9%;
+  }
+}
+
+/* Celular: tabela vira lista de cards. */
+@media (max-width: 670px) {
+  .fila .fila-head {
+    display: block;
+    margin-bottom: var(--ds-space-4);
+  }
+  .fila .fila-reproc {
+    align-items: stretch;
+    width: 100%;
+    margin-top: var(--ds-space-3);
+  }
+  .fila .fila-confirma {
+    justify-content: flex-start;
+  }
+  .fila .fila-prog {
+    width: 100%;
+  }
+  .fila .fila-lotes {
+    grid-template-columns: 1fr;
+  }
+  .fila .fila-url-controles {
+    flex-direction: column;
+  }
+  .fila .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--ds-space-2);
+    margin-bottom: var(--ds-space-4);
+  }
+  .fila .stat {
+    padding: calc(10 * var(--u)) var(--ds-space-3);
+  }
+  .fila .stat:last-child {
+    grid-column: 1 / -1;
+  }
+  .fila .stat strong {
+    font-size: calc(23 * var(--u));
+  }
+  .fila .stat dd {
+    display: flex;
+    align-items: baseline;
+    gap: calc(6 * var(--u));
+    flex-wrap: wrap;
+  }
+  .fila .stat dt .fila-ico {
+    width: calc(14 * var(--u));
+    height: calc(14 * var(--u));
+  }
+  .fila .queue-top {
+    padding: var(--ds-space-3);
+  }
+  .fila .queue-heading {
+    flex-wrap: wrap;
+  }
+  .fila .queue-tools {
+    flex-wrap: wrap;
+  }
+  .fila .search-field {
+    flex-basis: 100%;
+  }
+  .fila .filters {
+    gap: 5px;
+  }
+  .fila .pill {
+    min-height: calc(44 * var(--u));
+    padding-inline: var(--ds-space-2);
+  }
+  .fila .queue-table,
+  .fila .queue-table tbody {
+    display: block;
+  }
+  .fila .queue-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .fila .queue-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 5px 10px;
+    min-height: 44px;
+    padding: 10px 12px;
+    border-top: 1px solid var(--ds-line-default);
+  }
+  .fila .queue-table :is(th, td):first-child,
+  .fila .queue-table :is(th, td):last-child {
+    padding: 0;
+  }
+  .fila .queue-table td {
+    height: auto;
+    border: 0;
+    padding: 0;
+  }
+  .fila .queue-table tbody tr.selected {
+    background: var(--ds-accent-tint);
+    box-shadow: inset 2px 0 var(--ds-accent-text);
+  }
+  .fila .queue-table tbody tr.selected td:first-child {
+    box-shadow: none;
+  }
+  /* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+  .fila .queue-table tbody tr:hover td,
+  /* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+    .fila
+    .queue-table
+    tbody
+    tr.selected
+    td {
+    background: transparent;
+  }
+  /* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+  .fila .queue-table td:nth-child(1) {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  /* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+  .fila .queue-table td:nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  /* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+  .fila .queue-table td:nth-child(3) {
+    grid-column: 2;
+    grid-row: 2;
+    text-align: right;
+  }
+  /* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+  .fila .queue-table td:nth-child(4) {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+  /* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+  .fila .queue-table td:nth-child(6) {
+    grid-column: 1 / -1;
+    grid-row: 5;
+  }
+  /* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+  .fila .queue-table td:nth-child(7) {
+    text-align: right;
+  }
+  .fila .queue-table td:nth-child(6) .row-sub {
+    display: inline;
+    margin-left: 5px;
+  }
+  .fila .mobile-label {
+    display: inline;
+    margin-right: 4px;
+    color: var(--ds-text-muted);
+  }
+  .fila .queue-foot {
+    border-top: 1px solid var(--ds-line-default);
+  }
+  .fila .fila-painel-nums {
+    gap: var(--ds-space-2);
+  }
+}

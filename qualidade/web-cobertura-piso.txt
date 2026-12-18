@@ -1,0 +1,4 @@
+lines=67.59
+statements=66.07
+functions=61.83
+branches=59.31

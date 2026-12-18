@@ -1,0 +1,93 @@
+"""Tradução dos erros conhecidos para o contrato HTTP legado."""
+
+from collections.abc import Awaitable, Callable
+
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from raio_x.erros import ErroSift
+from raio_x.exportar import FiltroInvalido
+from raio_x.lotes import (
+    ErroPlanilha,
+    HistoricoCorrompido,
+    LoteNaoAtivavel,
+    LoteNaoEncontrado,
+)
+from raio_x.portfolio import (
+    ErroImportacao,
+    NomeDuplicado,
+    OfertaInvalida,
+    OfertaNaoEncontrada,
+    PortfolioCorrompido,
+)
+from raio_x.provedores_ia import (
+    ConfigIACorrompida,
+    ConfigIAInvalida,
+    ProvedorNaoPermitido,
+)
+from raio_x.web.tarefas import LoteEmAndamento
+
+# Nos 500 conhecidos, não publique caminhos internos ou a causa da corrupção.
+_RESPOSTAS: dict[type[ErroSift], tuple[int, str | None]] = {
+    ProvedorNaoPermitido: (403, None),
+    ConfigIAInvalida: (422, None),
+    ConfigIACorrompida: (
+        500,
+        "Configuração de IA corrompida: workspace/config_ia.json não foi alterado.",
+    ),
+    NomeDuplicado: (409, None),
+    OfertaInvalida: (422, None),
+    OfertaNaoEncontrada: (404, None),
+    PortfolioCorrompido: (
+        500,
+        "Portfólio corrompido: workspace/portfolio.json não foi alterado.",
+    ),
+    FiltroInvalido: (422, None),
+    LoteEmAndamento: (409, None),
+    LoteNaoEncontrado: (404, None),
+    LoteNaoAtivavel: (409, None),
+    HistoricoCorrompido: (
+        500,
+        "Histórico de lotes corrompido: lotes/historico.json não foi alterado.",
+    ),
+}
+
+
+def _responder(
+    status: int, mensagem: str | None
+) -> Callable[[Request, Exception], Awaitable[JSONResponse]]:
+    async def handler(_request: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse(
+            {"detail": str(exc) if mensagem is None else mensagem}, status_code=status
+        )
+
+    return handler
+
+
+def registrar_erros(app: FastAPI, *, endpoint_config_ia: Callable[..., object]) -> None:
+    # Registre apenas tipos mapeados: erros inesperados seguem o tratamento padrão.
+    for tipo, (status, mensagem) in _RESPOSTAS.items():
+        app.add_exception_handler(tipo, _responder(status, mensagem))
+
+    @app.exception_handler(ErroImportacao)
+    async def csv_invalido(_request: Request, exc: ErroImportacao) -> JSONResponse:
+        return JSONResponse({"detail": {"erros": exc.erros}}, status_code=422)
+
+    @app.exception_handler(ErroPlanilha)
+    async def planilha_invalida(_request: Request, exc: ErroPlanilha) -> JSONResponse:
+        return JSONResponse(
+            {"detail": {"erros": exc.erros, "colunas": exc.colunas}}, status_code=422
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def pedido_invalido(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        if request.scope.get("endpoint") is endpoint_config_ia:
+            # O 422 padrão inclui valores rejeitados, que podem ser credenciais.
+            return JSONResponse(
+                {"detail": "Corpo de configuração de IA inválido."}, status_code=422
+            )
+        return await request_validation_exception_handler(request, exc)

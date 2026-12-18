@@ -1,0 +1,25 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "Canário de contrato", "version": "1.0.0"},
+  "paths": {
+    "/api/tarefas/{id}": {
+      "get": {
+        "parameters": [{"in": "path", "name": "id", "required": true, "schema": {"type": "string"}}],
+        "responses": {
+          "200": {
+            "description": "Tarefa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["estado", "id"],
+                  "properties": {"estado": {"type": "string"}, "id": {"type": "string"}}
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "tipo_negocio": "b2b_servicos",
+  "comercial": {
+    "nota_potencial": 7,
+    "evidencias": [{"trecho": "Consultoria para pequenas empresas."}]
+  },
+  "cs": {
+    "segmento": "Consultoria",
+    "porte": "pequeno",
+    "justificativa": "Atendimento a pequenas empresas.",
+    "evidencias": [{"trecho": "Atendemos pequenas empresas."}]
+  },
+  "suporte": {
+    "pontos_atencao": [],
+    "evidencias": [{"trecho": "Atendimento em horário comercial."}]
+  },
+  "risco": {
+    "alertas_com_prova": [],
+    "evidencias": [{"trecho": "Consulte nossa política de privacidade."}]
+  },
+  "decisao_sugerida": "seguir"
+}

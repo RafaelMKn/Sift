@@ -1,0 +1,3 @@
+"""Canário: adaptador HTTP que tenta usar a persistência diretamente."""
+
+import raio_x.db

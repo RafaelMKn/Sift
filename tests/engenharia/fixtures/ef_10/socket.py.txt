@@ -1,0 +1,30 @@
+import socket
+
+import pytest
+
+
+def test_sem_rede_ip():
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as local:
+        assert local.family == socket.AF_UNIX
+
+
+def test_abre_socket_ip():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as rede:
+        assert rede.family == socket.AF_INET
+
+
+@pytest.mark.allow_hosts(["127.0.0.1", "localhost"])
+def test_conecta_em_localhost():
+    with socket.socket() as servidor:
+        servidor.bind(("127.0.0.1", 0))
+        servidor.listen()
+        with socket.create_connection(servidor.getsockname(), timeout=2) as cliente:
+            assert cliente.getpeername() == servidor.getsockname()
+
+
+@pytest.mark.allow_hosts(["127.0.0.1", "localhost"])
+def test_conecta_em_host_fora_da_lista():
+    # Outro endereço de loopback: nunca direciona o canário a um host externo.
+    with socket.socket() as cliente:
+        cliente.settimeout(2)
+        cliente.connect(("127.0.0.2", 0))

@@ -1,0 +1,4 @@
+# Escopo: Markdown escrito para o repositório.
+include_fragments = "anchor-only"
+mode = "plain"
+no_progress = true

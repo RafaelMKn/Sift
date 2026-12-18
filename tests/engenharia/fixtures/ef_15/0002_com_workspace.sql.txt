@@ -1,0 +1,7 @@
+-- Caso conforme do EF.15.
+CREATE TABLE IF NOT EXISTS cliente_novo (
+    id uuid PRIMARY KEY,
+    workspace_id uuid NOT NULL,
+    nome text NOT NULL
+);
+CREATE INDEX cliente_novo_ws ON cliente_novo (workspace_id);

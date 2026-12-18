@@ -1,0 +1,85 @@
+"""Escrita atômica de bytes e JSON."""
+
+import json
+import os
+import stat
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+
+def _escrever_tudo(fd: int, dados: bytes) -> None:
+    restante = memoryview(dados)
+    while restante:
+        restante = restante[os.write(fd, restante) :]
+
+
+def _modo_do_existente(caminho: Path) -> int | None:
+    try:
+        return stat.S_IMODE(caminho.stat().st_mode)
+    except FileNotFoundError:
+        return None
+
+
+def _sincronizar_pasta(pasta: Path) -> None:
+    """Torna o rename durável. Em plataformas sem fsync de diretório, segue sem ele."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(pasta, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass  # o rename já aconteceu; só a durabilidade imediata fica sem garantia
+    finally:
+        os.close(fd)
+
+
+def gravar_bytes_atomico(caminho: Path | str, conteudo: bytes) -> None:
+    """Grava `conteudo` em `caminho` sem nunca deixar o arquivo pela metade.
+
+    Temporário na mesma pasta (o rename precisa ficar no mesmo sistema de arquivos),
+    `fsync` do conteúdo, `os.replace` e `fsync` da pasta. Se algo falhar antes do
+    `os.replace`, o arquivo anterior segue intacto e o temporário é removido.
+    """
+    destino = Path(caminho)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    temporario = destino.with_name(f".{destino.name}.{uuid4().hex}.tmp")
+    modo = _modo_do_existente(destino)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    fd = os.open(temporario, flags, 0o600)
+    try:
+        try:
+            if modo is not None and hasattr(os, "fchmod"):
+                os.fchmod(fd, modo)
+            _escrever_tudo(fd, conteudo)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(temporario, destino)
+    except BaseException:
+        temporario.unlink(missing_ok=True)
+        raise
+    _sincronizar_pasta(destino.parent)
+
+
+def gravar_json_atomico(
+    caminho: Path | str, dados: Any, *, versao_esquema: int | None = None
+) -> None:
+    """Grava JSON (UTF-8, indent=2) de forma atômica; ver `gravar_bytes_atomico`.
+
+    Com `versao_esquema`, `dados` precisa ser um objeto e o campo `versao_esquema` é
+    gravado como primeiro campo, substituindo o que `dados` já trouxer. A serialização
+    termina antes de tocar o disco: dado não serializável não deixa rastro.
+    """
+    if versao_esquema is not None:
+        if not isinstance(dados, dict):
+            raise TypeError("versao_esquema exige que os dados sejam um objeto JSON")
+        dados = {
+            "versao_esquema": versao_esquema,
+            **{k: v for k, v in dados.items() if k != "versao_esquema"},
+        }
+    texto = json.dumps(dados, ensure_ascii=False, indent=2)
+    gravar_bytes_atomico(caminho, texto.encode("utf-8"))

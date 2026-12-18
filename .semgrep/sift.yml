@@ -1,0 +1,77 @@
+rules:
+  - id: sift.subprocess-shell
+    languages: [python]
+    severity: ERROR
+    message: Use argv sem shell; não passe shell=True a subprocess.
+    pattern: subprocess.$FUNCAO(..., shell=True, ...)
+
+  - id: sift.verify-desligado
+    languages: [python]
+    severity: ERROR
+    message: Mantenha a verificação de TLS ativa; configure uma CA quando necessário.
+    pattern: $FUNCAO(..., verify=False, ...)
+
+  - id: sift.httpx-timeout
+    languages: [python]
+    severity: ERROR
+    message: Informe um timeout explícito e finito para a chamada ou cliente httpx.
+    patterns:
+      - pattern: httpx.$METODO(...)
+      - metavariable-regex:
+          metavariable: $METODO
+          regex: '^(Client|AsyncClient|get|options|head|post|put|patch|delete|request|stream)$'
+      - pattern-either:
+          - patterns:
+              - pattern: httpx.$METODO(...)
+              - pattern-not: httpx.$METODO(..., timeout=$TIMEOUT, ...)
+          - pattern: httpx.$METODO(..., timeout=None, ...)
+
+  - id: sift.claude-fora-do-provedor
+    languages: [python]
+    severity: ERROR
+    message: Centralize a execução do Claude CLI em provedores_ia, conforme o ADR 0004.
+    paths:
+      exclude:
+        - /src/raio_x/provedores_ia.py
+    patterns:
+      - pattern-either:
+          - pattern: subprocess.$FUNCAO($CMD, ...)
+          - pattern: subprocess.$FUNCAO(..., args=$CMD, ...)
+          - pattern: os.system($CMD)
+          - pattern: os.popen($CMD, ...)
+          - pattern: asyncio.create_subprocess_exec($CMD, ...)
+          - pattern: asyncio.create_subprocess_shell($CMD, ...)
+      - metavariable-pattern:
+          metavariable: $CMD
+          pattern-either:
+            - patterns:
+                - pattern: $BIN
+                - metavariable-regex:
+                    metavariable: $BIN
+                    regex: >-
+                      ^["'](?:[^"'\s]*/)?claude(?:\s|["'])
+            - patterns:
+                - pattern-either:
+                    - pattern: '[$BIN, ...]'
+                    - pattern: '($BIN, ...)'
+                - metavariable-regex:
+                    metavariable: $BIN
+                    regex: >-
+                      ^["'](?:[^"'\s]*/)?claude["']$
+
+  - id: sift.chave-fora-do-provedor
+    languages: [python]
+    severity: ERROR
+    message: Leia chaves de API somente em provedores_ia, o módulo de configuração de IA.
+    paths:
+      exclude:
+        - /src/raio_x/provedores_ia.py
+    patterns:
+      - pattern-either:
+          - pattern: os.getenv($CHAVE, ...)
+          - pattern: os.environ.get($CHAVE, ...)
+          - pattern: os.environ[$CHAVE]
+      - metavariable-regex:
+          metavariable: $CHAVE
+          regex: >-
+            ^["'][A-Za-z0-9_]+_API_KEY["']$

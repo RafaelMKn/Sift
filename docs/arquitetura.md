@@ -1,0 +1,27 @@
+# Arquitetura do Sift
+
+O pacote [`raio_x`](../src/raio_x/) expõe a CLI e a API HTTP; a interface TypeScript fica em [`web/`](../web/). O fluxo de produto (entrada de URL/CSV, coleta, verificação de evidência, Raio-X e Fit) usa os termos do [glossário](../CONTEXT.md). O snapshot [OpenAPI](api/openapi.json) descreve a fronteira entre a interface web e a API Python.
+
+## Mapa de dependências Python
+
+A fonte de verdade é o [`.importlinter`](../.importlinter). O mapa abaixo lista as camadas do contrato exaustivo de `raio_x`, da entrada ao núcleo. Imports apontam para baixo; não é necessário passar pela camada imediatamente seguinte. Módulos separados por `:` no contrato podem depender uns dos outros, desde que não formem ciclos.
+
+| Camada (de cima para baixo) | Módulos em `raio_x` |
+| --- | --- |
+| Ponto de entrada | `__main__` |
+| CLI e entrada de dados | `cli`, `zona_abertura` |
+| Interface HTTP | `web` |
+| Aplicação | `pipeline`, `lotes`, `exportar` |
+| Domínio | `analise`, `contatos`, `guardrails_crawl`, `guardrails_lead`, `guardrails_url`, `liberacao`, `portfolio`, `verificacao_evidencia` |
+| Infraestrutura | `coleta`, `db`, `provedores_ia` |
+| Núcleo compartilhado | `erros`, `sanitizacao` |
+
+Dois contratos adicionais proíbem ciclos entre módulos irmãos e dependências de `raio_x.web` para `raio_x.db`, diretas ou transitivas. As únicas exceções ao sentido das camadas são `coleta → guardrails_url`, `db.importar → guardrails_url` e `db.importar → liberacao`; elas não relaxam os dois outros contratos. O mapa descreve imports estáticos, não a sequência de execução nem imports dinâmicos.
+
+## Onde alterar
+
+- Regras de análise, portfólio e evidência ficam no domínio. Erros esperados derivam de `ErroSift`; a tradução para HTTP fica na borda `web.erros`, não nas regras de negócio.
+- Coordenação de lotes e etapas do Raio-X fica na aplicação. Por compatibilidade, `web.tarefas` ainda coordena a execução a partir da borda.
+- A coleta e os provedores de IA são adaptadores de infraestrutura. O Beta persiste localmente; o uso de arquivos por lotes e portfólio não autoriza a web a importar `db`. Veja [persistência](engenharia/persistencia.md) e o status adiado do [ADR 0003](adr/0003-banco-de-dados-postgres.md). O que cada fonte de coleta permite está no [manifesto de política por fonte](coleta/politicas-fontes.md).
+
+Execute `bash verificar.d/py-importlinter.sh` na raiz (também roda em `./verificar.sh py`). O [guia de camadas](engenharia/arquitetura-camadas.md) detalha as exceções, o tratamento de erros e os canários. A decisão está no [ADR 0007](adr/0007-camadas-e-erros.md). Para mudar uma fronteira HTTP ou JSON, siga o [guia de contratos](engenharia/contratos.md).

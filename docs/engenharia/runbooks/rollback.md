@@ -1,0 +1,50 @@
+# Runbook: rollback da implantação local
+
+Desfaz a **última** implantação feita por `scripts/implantar.sh` ([release](release.md)): volta o symlink `atual` para a versão anterior e restaura os dados do backup tirado imediatamente antes dela.
+
+## Quando usar
+
+A versão nova subiu (o smoke passou) mas se comporta mal, ou escreveu dados num formato que a anterior não lê. Para falha **durante** a implantação não é preciso reverter: o smoke com falha já não troca `atual`.
+
+## Reverter
+
+Feche a aplicação e rode:
+
+```bash
+scripts/reverter.sh        # usa SIFT_LOCAL_ROOT e a SAIDA registrada na implantação
+```
+
+Ordem do script, que aborta no primeiro erro:
+
+1. confere o registro em `<raiz>/estado` (versão implantada, anterior, backup, `saida`) e que `atual` ainda aponta para a versão registrada;
+2. restaura o backup com `sift restaurar <backup> <saida> --substituir`. O backup é validado contra o manifesto antes de qualquer troca; se for recusado, nada muda;
+3. aponta `atual` para a versão anterior (`rename` atômico) e arquiva o registro como `estado.revertido-<UTC>`.
+
+Restaurar vem **antes** de trocar o symlink de propósito: se a restauração falhar, a versão nova continua ativa com os dados intactos, e nada fica pela metade.
+
+## O que fica no disco
+
+Nada é apagado:
+
+- `<raiz>/saida.anterior-<UTC>-<id>`: os dados como estavam antes do rollback (inclui o que a versão revertida escreveu). Confira e descarte à mão;
+- `<raiz>/<tag-revertida>`: o código da versão revertida;
+- `<raiz>/backups/antes-<tag-revertida>-<UTC>.tar.gz`: o backup usado.
+
+Perde-se o que foi gravado em `saida/` **depois** do backup: o dado volta ao instante anterior à implantação. Se algo útil foi criado nesse intervalo, recupere-o em `saida.anterior-*`.
+
+## Conferir
+
+```bash
+readlink ~/.local/share/sift-local/atual      # versão anterior
+(cd ~/.local/share/sift-local/saida && find . -type f ! -name '*.tmp' -print0 | sort -z | xargs -0 sha256sum) > /tmp/restaurado.sha
+tar -xzOf ~/.local/share/sift-local/backups/antes-<tag>-<UTC>.tar.gz MANIFESTO.json | head   # hashes do backup
+```
+
+Depois suba (`atual/subir.sh --rapido`) e abra a fila e o histórico de lotes.
+
+## Limites
+
+- Reverte um nível. Sem versão anterior (primeira implantação) ou com o registro já usado, o script recusa e não altera nada. Para voltar mais, implante a tag desejada com `implantar.sh` (a pasta existente deve ser movida antes) ou restaure à mão conforme [restore](restore.md).
+- Só trata `saida/`. O banco Postgres tem o próprio `pg_dump` antes da migração e não tem migração `down`: veja a seção de banco em [restore](restore.md).
+- Staging usa o mesmo script com a mesma `SIFT_LOCAL_ROOT` do staging: `SIFT_LOCAL_ROOT=~/.local/share/sift-staging scripts/reverter.sh`.
+- Servidor remoto fica para a Fase 2.

@@ -1,0 +1,35 @@
+# Arquitetura de camadas (EF.12)
+
+A [ADR 0007](../adr/0007-camadas-e-erros.md) registra a decisão. A [configuração do import-linter](../../.importlinter) classifica todo módulo de primeiro nível em `raio_x`. A dependência estática segue de cima para baixo:
+
+| Camada | Módulos |
+| --- | --- |
+| Pontos de entrada | `__main__` → `cli`, `zona_abertura` |
+| Interface HTTP | `web` e seus submódulos |
+| Aplicação | `pipeline`, `lotes`, `exportar` |
+| Domínio | `analise`, `contatos`, `guardrails_*`, `liberacao`, `portfolio`, `verificacao_evidencia` |
+| Infraestrutura | `coleta`, `db`, `provedores_ia` |
+| Núcleo compartilhado | `erros`, `sanitizacao`, `arquivos`, `observabilidade` |
+
+Uma camada pode alcançar diretamente uma camada inferior; o contrato não exige que todos os imports passem pela camada imediatamente abaixo. Módulos de uma mesma camada podem depender uns dos outros sem ciclos. Nenhum caminho estático de `web` para `db` é permitido, nem via aplicação.
+
+## Particularidades da organização atual
+
+- `web.tarefas` está na borda por compatibilidade do módulo, embora orquestre casos de uso com `pipeline` e `lotes`. Sua fábrica de coleta e a configuração de IA ainda ligam diretamente à infraestrutura. `web.app` também consome `ConfigIA`, e `web.erros` conhece os tipos de erro dessa configuração. Os imports diretos de `web` a regras de domínio, como contatos e portfólio, são permitidos na direção descendente. `lotes` e `portfolio` ainda persistem em arquivos locais: isso não autoriza imports de `db` pela web.
+- `coleta → guardrails_url` mantém as regras de URL na coleta. `db.importar → guardrails_url` e `db.importar → liberacao` reaproveitam a normalização e o cálculo de liberação ao importar dados legados. Essas três arestas ascendentes são as únicas exceções no contrato de camadas. O check de ciclos e o de `web → db` enxergam o grafo sem essas exceções.
+- `sanitizacao` usa apenas a biblioteca padrão; `provedores_ia` e `verificacao_evidencia` a importam no topo do módulo. `verificacao_evidencia.sanitizar` continua disponível para consumidores existentes. Imports em função também entram no grafo estático; não os use para esconder dependências. Importação dinâmica por nome, como `runpy.run_module` na CLI, não é coberta pelo analisador.
+
+## Erros
+
+Defina falhas esperadas no módulo responsável, derivando de [`ErroSift`](../../src/raio_x/erros.py). Preserve a classe padrão anterior (`ValueError`, `LookupError` etc.) quando ela fizer parte da interface legada. O domínio não importa FastAPI e não decide status HTTP.
+
+Em [`web.erros`](../../src/raio_x/web/erros.py), mapeie tipos concretos para o contrato público. Os erros de CSV mantêm a estrutura de `detail` com dados por linha. Os erros de corrupção retornam uma mensagem fixa sem o caminho absoluto nem a causa interna. A validação de configuração de IA não devolve os valores rejeitados. Deixe falhas inesperadas no tratamento padrão do framework e `HTTPException` para erros específicos da borda HTTP.
+
+## Verificação
+
+```bash
+bash verificar.d/py-importlinter.sh
+.venv/bin/pytest -q tests/engenharia/test_ef_12_camadas.py tests/test_erros_snapshot.py
+```
+
+O plugin roda em `./verificar.sh py` e, por esse comando, no CI. Os testes de engenharia chamam o binário com uma cópia da configuração real: um pacote conforme passa; os canários com acesso direto/indireto ao banco, ciclo e import ascendente falham. O [snapshot HTTP](../../tests/snapshots/erros-http.json) compara status e corpo capturados antes da refatoração em rotas existentes. Atualize-o apenas quando uma alteração de contrato tiver sido aprovada, não para acomodar regressões.

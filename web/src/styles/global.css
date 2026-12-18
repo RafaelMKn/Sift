@@ -1,0 +1,497 @@
+/* Sift · TailAdmin, variante A */
+@import url("https://fonts.googleapis.com/css2?family=Outfit:wght@100..900&display=swap");
+
+:root {
+  --u: 1px;
+  color-scheme: light;
+  --ds-bg-deep: oklch(96.7% 0.003 264.542);
+  --ds-bg-canvas: oklch(98.5% 0.002 247.839);
+  --ds-bg-surface: #fff;
+  --ds-bg-surface-hover: var(--ds-bg-deep);
+  --ds-bg-input: var(--ds-bg-surface);
+  --ds-line-subtle: oklch(92.8% 0.006 264.531);
+  --ds-line-default: var(--ds-line-subtle);
+  --ds-line-strong: oklch(87.2% 0.01 258.338);
+  --ds-line-control-hover: var(--ds-line-strong);
+  --ds-text-primary: oklch(21% 0.034 264.665);
+  --ds-text-secondary: oklch(37.3% 0.034 259.733);
+  --ds-text-muted: oklch(44.6% 0.03 256.802);
+  --ds-text-placeholder: var(--ds-text-muted);
+  --ds-accent: #465fff;
+  --ds-accent-hover: #3641f5;
+  --ds-accent-ink: #fff;
+  --ds-accent-text: #3641f5;
+  --ds-accent-border: #c2d6ff;
+  --ds-accent-tint: #ecf3ff;
+  --ds-accent-focus: var(--ds-accent-text);
+  --ds-selection-bg: #dde9ff;
+  --ds-selection-text: var(--ds-text-primary);
+  --ds-partial-bg: var(--ds-accent-tint);
+  --ds-partial-text: #2a31d8;
+  --ds-success: color-mix(in oklab, oklch(62.7% 0.194 149.214) 48%, #101828);
+  --ds-success-bg: oklch(98.2% 0.018 155.826);
+  --ds-success-border: color-mix(
+    in oklab,
+    var(--ds-success) 24%,
+    var(--ds-success-bg)
+  );
+  --ds-danger: color-mix(in oklab, oklch(63.7% 0.237 25.331) 38%, #101828);
+  --ds-danger-bg: color-mix(in oklab, oklch(63.7% 0.237 25.331) 11%, #fff);
+  --ds-danger-border: color-mix(
+    in oklab,
+    var(--ds-danger) 24%,
+    var(--ds-danger-bg)
+  );
+  --ds-warning: color-mix(in oklab, oklch(70.5% 0.213 47.604) 30%, #101828);
+  --ds-warning-bg: color-mix(in oklab, oklch(70.5% 0.213 47.604) 12%, #fff);
+  --ds-warning-border: color-mix(
+    in oklab,
+    var(--ds-warning) 24%,
+    var(--ds-warning-bg)
+  );
+  --ds-info: var(--ds-text-secondary);
+  --ds-info-bg: var(--ds-line-subtle);
+  --ds-info-border: var(--ds-line-strong);
+  --ds-shade: color-mix(in oklab, oklch(70.7% 0.022 261.325) 50%, transparent);
+  --ds-paper-shadow: 0 1px 2px rgb(16 24 40 / 0.05);
+  --ds-modal-shadow:
+    0 20px 24px -4px rgb(16 24 40 / 0.08), 0 8px 8px -4px rgb(16 24 40 / 0.03);
+  --ds-glow-focus: 0 0 0 4px rgb(70 95 255 / 0.12);
+  --ds-font-sans: Outfit, ui-sans-serif, system-ui, sans-serif;
+  --ds-font-display: var(--ds-font-sans);
+  --ds-dur-pulso: 1200ms;
+  --ds-dur-pulso-lento: 1400ms;
+}
+
+:root[data-theme="preto"] {
+  color-scheme: dark;
+  --ds-bg-deep: #161617;
+  --ds-bg-canvas: #050505;
+  --ds-bg-surface: #0e0e0f;
+  --ds-bg-surface-hover: var(--ds-bg-deep);
+  --ds-bg-input: #111112;
+  --ds-line-subtle: #1f1f21;
+  --ds-line-default: #1f1f21;
+  --ds-line-strong: #2a2a2c;
+  --ds-line-control-hover: #3a3a3d;
+  --ds-text-primary: #fff;
+  --ds-text-secondary: var(--ds-text-primary);
+  --ds-text-muted: #a3a3a3;
+  --ds-text-placeholder: #8c8c8c;
+  --ds-accent: #465fff;
+  --ds-accent-hover: #3641f5;
+  --ds-accent-ink: #fff;
+  --ds-accent-text: #7592ff;
+  --ds-accent-border: var(--ds-accent-text);
+  --ds-accent-tint: var(--ds-bg-deep);
+  --ds-accent-focus: var(--ds-accent-text);
+  --ds-selection-bg: #262e89;
+  --ds-selection-text: var(--ds-text-primary);
+  --ds-partial-bg: color-mix(in oklab, var(--ds-accent) 15%, transparent);
+  --ds-partial-text: var(--ds-accent-text);
+  --ds-success: oklch(79.2% 0.209 151.711);
+  --ds-success-bg: color-mix(
+    in oklab,
+    oklch(72.3% 0.219 149.579) 15%,
+    transparent
+  );
+  --ds-success-border: color-mix(
+    in oklab,
+    var(--ds-success) 24%,
+    var(--ds-bg-surface)
+  );
+  --ds-danger: oklch(70.4% 0.191 22.216);
+  --ds-danger-bg: color-mix(
+    in oklab,
+    oklch(63.7% 0.237 25.331) 15%,
+    transparent
+  );
+  --ds-danger-border: color-mix(
+    in oklab,
+    var(--ds-danger) 24%,
+    var(--ds-bg-surface)
+  );
+  --ds-warning: oklch(82.8% 0.189 84.429);
+  --ds-warning-bg: color-mix(
+    in oklab,
+    oklch(76.9% 0.188 70.08) 15%,
+    transparent
+  );
+  --ds-warning-border: color-mix(
+    in oklab,
+    var(--ds-warning) 24%,
+    var(--ds-bg-surface)
+  );
+  --ds-info: var(--ds-text-primary);
+  --ds-info-bg: var(--ds-bg-deep);
+  --ds-info-border: var(--ds-line-strong);
+  --ds-shade: rgb(0 0 0 / 0.72);
+  --ds-paper-shadow: none;
+  --ds-modal-shadow: none;
+  --ds-glow-focus: 0 0 0 4px rgb(117 146 255 / 0.22);
+  --ds-font-sans: Outfit, ui-sans-serif, system-ui, sans-serif;
+  --ds-font-display: var(--ds-font-sans);
+  --ds-dur-pulso: 1200ms;
+  --ds-dur-pulso-lento: 1400ms;
+}
+
+:root {
+  --ds-font-mono:
+    "Adwaita Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --ds-ease-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ds-dur-fast: 150ms;
+  --ds-dur-ui: 150ms;
+}
+
+/* Recalcula no conteúdo: os var() herdados já vêm resolvidos com o --u da raiz. */
+:root,
+.shell-main {
+  --ds-text-xs: calc(12 * var(--u));
+  --ds-text-sm: calc(13 * var(--u));
+  --ds-text-base: calc(14 * var(--u));
+  --ds-text-lg: calc(18 * var(--u));
+  --ds-text-xl: calc(24 * var(--u));
+  --ds-text-2xl: calc(32 * var(--u));
+  --ds-space-1: calc(4 * var(--u));
+  --ds-space-2: calc(8 * var(--u));
+  --ds-space-3: calc(12 * var(--u));
+  --ds-space-4: calc(16 * var(--u));
+  --ds-space-5: calc(20 * var(--u));
+  --ds-space-6: calc(24 * var(--u));
+  --ds-space-10: calc(40 * var(--u));
+  --ds-space: var(--ds-space-6);
+  --ds-radius-xs: calc(6 * var(--u));
+  --ds-radius-sm: calc(8 * var(--u));
+  --ds-radius-md: calc(16 * var(--u));
+  --ds-radius-lg: calc(24 * var(--u));
+  --ds-radius-pill: 9999px;
+  --ds-container-max: calc(1600 * var(--u));
+  --ds-gutter: var(--ds-space-6);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+* {
+  margin: 0;
+}
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  font: var(--ds-text-base) / 1.45 var(--ds-font-sans);
+  color: var(--ds-text-primary);
+  background: var(--ds-bg-canvas);
+  caret-color: var(--ds-accent);
+  -webkit-font-smoothing: antialiased;
+}
+
+.shell-main {
+  min-width: 0;
+  font-size: var(--ds-text-base);
+}
+
+h1,
+h2,
+h3,
+h4,
+.page-title {
+  font-family: var(--ds-font-display);
+  color: var(--ds-text-primary);
+  font-weight: 600;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+h1,
+.page-title {
+  letter-spacing: -0.025em;
+}
+a {
+  color: var(--ds-accent-text);
+  text-underline-offset: calc(3 * var(--u));
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+::selection {
+  background: var(--ds-selection-bg);
+  color: var(--ds-selection-text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ds-accent-focus);
+  outline-offset: 2px;
+  box-shadow: var(--ds-glow-focus);
+}
+
+/* Primitivos compartilhados */
+.card {
+  min-width: 0;
+  background: var(--ds-bg-surface);
+  border: 1px solid var(--ds-line-default);
+  border-radius: var(--ds-radius-md);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-2);
+  min-height: calc(44 * var(--u));
+  max-width: 100%;
+  padding: 0 var(--ds-space-4);
+  border: 1px solid var(--ds-accent);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-accent);
+  color: var(--ds-accent-ink);
+  font-size: var(--ds-text-base);
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+  box-shadow: var(--ds-paper-shadow);
+  transition:
+    background-color var(--ds-dur-fast) var(--ds-ease-out),
+    border-color var(--ds-dur-fast) var(--ds-ease-out),
+    color var(--ds-dur-fast) var(--ds-ease-out);
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--ds-accent-hover);
+  border-color: var(--ds-accent-hover);
+}
+
+.btn.ghost {
+  background: var(--ds-bg-input);
+  border-color: var(--ds-line-strong);
+  color: var(--ds-text-secondary);
+}
+
+.btn.ghost:hover:not(:disabled) {
+  background: var(--ds-bg-surface-hover);
+  border-color: var(--ds-line-control-hover);
+}
+
+.btn.sm {
+  min-height: calc(36 * var(--u));
+  padding-inline: var(--ds-space-3);
+  font-size: var(--ds-text-sm);
+}
+
+.btn.danger {
+  background: var(--ds-danger-bg);
+  border-color: var(--ds-danger-border);
+  color: var(--ds-danger);
+}
+
+.btn.danger:hover:not(:disabled) {
+  background: var(--ds-danger-bg);
+  border-color: var(--ds-danger);
+}
+
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.btn:disabled {
+  color: var(--ds-text-muted);
+  background: var(--ds-bg-deep);
+  border-color: var(--ds-line-default);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.input {
+  width: 100%;
+  min-width: 0;
+  min-height: calc(44 * var(--u));
+  background: var(--ds-bg-input);
+  border: 1px solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-sm);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  font: var(--ds-text-base) / 1.4 var(--ds-font-sans);
+  color: var(--ds-text-primary);
+  transition: border-color var(--ds-dur-fast) var(--ds-ease-out);
+}
+
+.input::placeholder {
+  color: var(--ds-text-placeholder);
+}
+.input:hover:not(:focus) {
+  border-color: var(--ds-line-control-hover);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.input:focus {
+  border-color: var(--ds-accent-focus);
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(5 * var(--u));
+  max-width: 100%;
+  padding: calc(3 * var(--u)) var(--ds-space-2);
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-bg-deep);
+  color: var(--ds-text-muted);
+  font: 500 var(--ds-text-xs) / 1.333 var(--ds-font-sans);
+  overflow-wrap: anywhere;
+}
+
+.tag.dot::before {
+  content: "";
+  flex: none;
+  width: calc(5 * var(--u));
+  height: calc(5 * var(--u));
+  border-radius: var(--ds-radius-pill);
+  background: currentColor;
+}
+
+.tag.ok {
+  background: var(--ds-success-bg);
+  color: var(--ds-success);
+}
+.tag.warn {
+  background: var(--ds-warning-bg);
+  color: var(--ds-warning);
+}
+.tag.err {
+  background: var(--ds-danger-bg);
+  color: var(--ds-danger);
+}
+.tag.info {
+  background: var(--ds-info-bg);
+  color: var(--ds-info);
+}
+.tag.p {
+  background: var(--ds-partial-bg);
+  color: var(--ds-partial-text);
+}
+.tag.neutral {
+  background: var(--ds-bg-deep);
+  color: var(--ds-text-muted);
+}
+
+.ds-icon {
+  flex: none;
+  width: var(--ds-text-lg);
+  height: var(--ds-text-lg);
+}
+.muted {
+  color: var(--ds-text-muted);
+}
+.mono {
+  font-family: var(--ds-font-mono);
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.page {
+  min-width: 0;
+  max-width: var(--ds-container-max);
+  margin-inline: auto;
+  padding: var(--ds-space-6) var(--ds-gutter) var(--ds-space-10);
+}
+
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ds-space-4);
+  margin-bottom: var(--ds-space-5);
+}
+
+.page-title,
+.page-head h1 {
+  font-size: var(--ds-text-2xl);
+}
+.page-head p {
+  margin-top: var(--ds-space-2);
+  color: var(--ds-text-muted);
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ds-space-3);
+  background: var(--ds-bg-surface);
+  border: 1px solid var(--ds-line-default);
+  border-radius: var(--ds-radius-md);
+  padding: var(--ds-space-10) var(--ds-space-6);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.empty-state h2 {
+  font-size: var(--ds-text-lg);
+}
+.empty-state p {
+  color: var(--ds-text-muted);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (width > 1180px) {
+  .shell-main {
+    --u: 1.3px;
+  }
+}
+
+@media (max-width: 768px) {
+  :root,
+  .shell-main {
+    --ds-gutter: var(--ds-space-4);
+  }
+  .page {
+    padding-block-start: var(--ds-space-4);
+  }
+  .page-title,
+  .page-head h1 {
+    font-size: var(--ds-text-xl);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  :root[data-theme="preto"] {
+    --ds-dur-fast: 0ms;
+    --ds-dur-ui: 0ms;
+    --ds-dur-pulso: 0ms;
+    --ds-dur-pulso-lento: 0ms;
+  }
+
+  /* Pulsos decorativos contínuos param; nada fica em loop. */
+  *,
+  *::before,
+  *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: !important legado; removê-lo mudaria a cascata */
+    animation-duration: var(--ds-dur-ui) !important;
+    /* biome-ignore lint/complexity/noImportantStyles: !important legado; removê-lo mudaria a cascata */
+    animation-iteration-count: 1 !important;
+    /* biome-ignore lint/complexity/noImportantStyles: !important legado; removê-lo mudaria a cascata */
+    transition-duration: var(--ds-dur-fast) !important;
+    /* biome-ignore lint/complexity/noImportantStyles: !important legado; removê-lo mudaria a cascata */
+    scroll-behavior: auto !important;
+  }
+}

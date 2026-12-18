@@ -1,0 +1,29 @@
+# Postgres local do Sift (ADR 0003), com menor privilégio (docs/engenharia/seguranca-infra.md).
+#   cp .env.example .env     # preencha POSTGRES_PASSWORD; o .env não vai para o git
+#   docker compose --env-file .env -f db/docker-compose.yml up -d
+# O compose procura o .env na pasta do arquivo (db/); --env-file aponta para o .env da raiz.
+# Sem POSTGRES_USER, POSTGRES_PASSWORD ou POSTGRES_DB definidos, o compose se recusa a subir.
+services:
+  postgres:
+    # Digest do índice multi-arquitetura de postgres:16, lido em 09/12/2026 no registry
+    # (docker.io/library/postgres, `skopeo inspect --raw`). Para atualizar, repita a consulta
+    # e troque o valor; o teste tests/engenharia/test_ef_09_menor_privilegio.py exige o digest.
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?defina POSTGRES_USER no .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: ${POSTGRES_DB:?defina POSTGRES_DB no .env}
+      TZ: UTC
+    ports:
+      # Só loopback: o banco não fica acessível pela rede local.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - raio_x_pg:/var/lib/postgresql/data
+    healthcheck:
+      # $$ chega ao contêiner como $: o shell dele lê as variáveis do próprio ambiente.
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  raio_x_pg:

@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sift"
+version = "0.1.0"
+description = "Sift: inteligência comercial e qualificação de leads com evidências verificadas"
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic>=0.70",
+    "httpx>=0.27",
+    "pydantic>=2.7",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+crawl = ["crawl4ai>=0.9"]
+db = ["psycopg[binary]>=3.3.10"]
+dev = [
+    "diff-cover>=12.0.0",
+    "import-linter>=2.17",
+    "jsonschema>=4.18",
+    "mypy>=2.4.1",
+    "pgserver>=0.1.4",
+    "pytest>=8",
+    "pytest-cov>=7.1.0",
+    "pytest-socket>=0.8.1",
+    "pyyaml>=6.0.4",
+    "ruff>=0.17.6",
+]
+web = ["fastapi>=0.115", "uvicorn>=0.30", "python-multipart>=0.0.22"]
+
+[project.scripts]
+raio-x = "raio_x.cli:main"
+sift = "raio_x.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+raio_x = ["prompts/*.md", "schemas/*.json", "db/migrations/*.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+    "llm: chama a API real de um provedor de IA (execução manual)",
+    "rede: acessa serviços externos reais (execução manual)",
+    "db: usa um banco de dados de teste",
+    "integracao: exercita componentes reais em conjunto",
+    "contrato: valida uma interface pública, como o schema OpenAPI",
+    "e2e: valida um fluxo completo com a aplicação em execução",
+]
+# Carrega pytest-socket pelo módulo sem duplicar o entry point "socket".
+addopts = "-p no:socket -p pytest_socket --strict-markers --disable-socket --allow-unix-socket -m 'not llm and not rede and not e2e'"

@@ -1,0 +1,29 @@
+import { Route, Routes } from "react-router-dom";
+import { Shell } from "./components/Shell";
+import ConfigIA from "./pages/ConfigIA";
+import Consulta from "./pages/Consulta";
+import Fila from "./pages/Fila";
+import Fit from "./pages/Fit";
+import Loja from "./pages/Loja";
+
+export default function App() {
+  return (
+    <Shell>
+      <Routes>
+        <Route path="/" element={<Fila />} />
+        <Route path="/consulta" element={<Consulta />} />
+        <Route path="/lojas/:id" element={<Loja />} />
+        <Route path="/fit" element={<Fit />} />
+        <Route path="/config" element={<ConfigIA />} />
+        <Route
+          path="*"
+          element={
+            <div className="page">
+              <h1>Página não encontrada</h1>
+            </div>
+          }
+        />
+      </Routes>
+    </Shell>
+  );
+}

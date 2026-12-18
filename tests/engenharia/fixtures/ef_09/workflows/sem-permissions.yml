@@ -1,0 +1,7 @@
+name: sem-permissions
+on: push
+jobs:
+  construir:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo sem permissions no topo

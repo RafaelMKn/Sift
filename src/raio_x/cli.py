@@ -1,0 +1,263 @@
+"""cli.py — Linha de comando do Sift.
+
+    raio-x coletar   entrada.csv saida/     # G1-G6 + coleta Crawl4AI + 404 (sem LLM)
+    raio-x verificar saida/                 # G19-G21 + verificação de evidência + liberação + análise
+    raio-x analisar  saida/                 # só a análise (potencial, segmento e porte, fit) sobre saida/ já verificada
+    raio-x rodar     entrada.csv saida/     # coletar e verificar (com análise) em sequência
+    raio-x zona      site1 site2 site3 [--web] [--cnpj N] [--offline]
+    raio-x db migrar                        # aplica as migrações (DATABASE_URL)
+    raio-x db seed [--dados data/]          # kit, produtos, revisores e HIL (idempotente)
+    raio-x db importar saida/ [--lote planilha_kit:urls_exemplo.csv]
+    raio-x backup saida/ destino/           # saida/ -> .tar.gz verificável (feche o app antes)
+    raio-x restaurar arquivo.tar.gz saida/ [--substituir]
+    raio-x web [--saida saida/] [--host 127.0.0.1] [--porta 8000]   # API + front (extra [web])
+
+Também funciona como `python -m raio_x ...`.
+O Fit usa o portfólio ativo da saída, lido uma vez no início da execução de análise.
+"""
+
+import argparse
+import os
+import runpy
+import sys
+from collections import Counter
+from pathlib import Path
+
+from raio_x.pipeline import analisar_pasta, coletar_csv, verificar_pasta
+from raio_x.observabilidade import configurar_logging
+
+
+def _coletar(entrada, saida):
+    from raio_x.coleta import Crawl4AIBuscador  # importa crawl4ai só quando precisa
+
+    with Crawl4AIBuscador() as buscador:
+        return coletar_csv(entrada, saida, buscador)
+
+
+def _zona(args):
+    sys.argv = ["raio_x.zona_abertura", *args]
+    runpy.run_module("raio_x.zona_abertura", run_name="__main__")
+    return 0
+
+
+DADOS_PADRAO = Path(__file__).resolve().parents[2] / "data"
+
+
+BACKUP_DB_PADRAO = Path.home() / ".sift" / "backups"
+
+
+def _migrar(conn, url, a) -> int:
+    """Forward-only: confere checksums, faz pg_dump se o banco já existia e só então migra."""
+    from raio_x.db import migracoes
+
+    try:
+        if (
+            migracoes.pendentes(conn)
+            and migracoes.banco_inicializado(conn)
+            and not a.sem_backup
+        ):
+            dump = migracoes.fazer_dump(url, a.backup_dir)
+            print("Backup do banco:", dump)
+        aplicadas = migracoes.migrar(conn)
+        print("Migrações aplicadas:", aplicadas or "nenhuma pendente")
+    except migracoes.BackupIndisponivel as exc:
+        print(
+            f"{exc} Instale o cliente PostgreSQL ou, assumindo o risco, use --sem-backup.",
+            file=sys.stderr,
+        )
+        return 2
+    except (migracoes.MigracaoAlterada, migracoes.BackupFalhou) as exc:
+        print(f"Migração recusada: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _db(a) -> int:
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        print(
+            "Defina DATABASE_URL (veja .env.example e db/docker-compose.yml).",
+            file=sys.stderr,
+        )
+        return 2
+    import psycopg
+    from raio_x.db import importar, seed
+
+    with psycopg.connect(url, autocommit=True) as conn:
+        if a.acao == "migrar":
+            return _migrar(conn, url, a)
+        elif a.acao == "seed":
+            d = Path(a.dados)
+            print(
+                "Kit:",
+                seed.seed_kit(conn, d / "urls_exemplo.csv"),
+                "| produtos:",
+                seed.seed_produtos(conn, d / "portfolio_padrao.csv"),
+                "| revisores:",
+                seed.seed_revisores(conn, d / "revisores.csv"),
+                "| HIL:",
+                seed.seed_hil(
+                    conn, d / "aprovacoes_hitl.csv", d / "evidencias_hitl.csv"
+                ),
+            )
+        else:
+            tipo, _, descricao = a.lote.partition(":")
+            print(
+                "Registros importados:",
+                importar.importar_pasta(conn, a.saida, lote=(tipo, descricao)),
+            )
+    return 0
+
+
+def _backup(a) -> int:
+    from raio_x import db
+
+    try:
+        arquivo = db.criar_backup(a.saida, a.destino)
+    except db.ErroBackup as exc:
+        print(f"Backup recusado: {exc}", file=sys.stderr)
+        return 1
+    print("Backup criado:", arquivo)
+    return 0
+
+
+def _restaurar(a) -> int:
+    from raio_x import db
+
+    try:
+        saida = db.restaurar_backup(a.arquivo, a.saida, substituir=a.substituir)
+    except db.ErroBackup as exc:
+        print(f"Restauração recusada: {exc}", file=sys.stderr)
+        return 1
+    print("Restaurado em:", saida)
+    return 0
+
+
+def _web(a) -> int:
+    import uvicorn
+    from raio_x.web.app import criar_app
+
+    print(
+        f"Sift em http://{a.host}:{a.porta}  (saída: {Path(a.saida).resolve()})",
+        flush=True,
+    )
+    uvicorn.run(
+        criar_app(a.saida, host=a.host), host=a.host, port=a.porta, log_level="warning"
+    )
+    return 0
+
+
+def _resumo_coleta(registros):
+    print("Coleta:", dict(Counter(r["status_coleta"] for r in registros)))
+
+
+def _resumo_verificacao(resultados):
+    print(
+        "Chamam a IA:",
+        sum(r["liberacao"]["chamar_ia"] for r in resultados),
+        "| HIL:",
+        sum(r["hil"] for r in resultados),
+        "| total:",
+        len(resultados),
+    )
+    _resumo_analise(resultados)
+
+
+def _resumo_analise(resultados):
+    analises = [r["analise"] for r in resultados if r.get("analise")]
+    if analises:
+        print(
+            "Análise: com nota:",
+            sum(a.get("erro") is None for a in analises),
+            "| com erro:",
+            sum(a.get("erro") is not None for a in analises),
+        )
+
+
+# Comandos que recebem o Namespace inteiro (os demais seguem em `main`).
+_COMANDOS_DIRETOS = {"db": _db, "web": _web, "backup": _backup, "restaurar": _restaurar}
+
+
+def main(argv=None) -> int:
+    from dotenv import load_dotenv
+
+    load_dotenv()
+    configurar_logging()  # JSON em stderr; nível por SIFT_LOG_NIVEL (padrão INFO)
+    for fluxo in (sys.stdout, sys.stderr):  # console do Windows não é UTF-8 por padrão
+        if hasattr(fluxo, "reconfigure"):
+            fluxo.reconfigure(encoding="utf-8")
+
+    p = argparse.ArgumentParser(
+        description="Sift: coleta, guardrails e verificação de evidência"
+    )
+    sub = p.add_subparsers(dest="comando", required=True)
+    c = sub.add_parser("coletar", help="G1-G6 + coleta Crawl4AI (sem LLM)")
+    c.add_argument("entrada")
+    c.add_argument("saida")
+    ajuda_saida = "pasta de resultados e do portfólio ativo da saída"
+    v = sub.add_parser("verificar", help="G19-G21 + verificação + liberação + análise")
+    v.add_argument("saida", help=ajuda_saida)
+    an = sub.add_parser(
+        "analisar",
+        help="potencial, segmento, porte e fit por produto sobre saida/ já verificada",
+    )
+    an.add_argument("saida", help=ajuda_saida)
+    r = sub.add_parser("rodar", help="coletar, verificar e analisar em sequência")
+    r.add_argument("entrada")
+    r.add_argument("saida", help=ajuda_saida)
+    z = sub.add_parser("zona", help="zona de abertura ao vivo (até 3 sites)")
+    z.add_argument("args", nargs=argparse.REMAINDER)
+    d = sub.add_parser("db", help="banco Postgres (ADR 0003)")
+    dsub = d.add_subparsers(dest="acao", required=True)
+    dm = dsub.add_parser("migrar", help="aplica as migrações pendentes (com backup)")
+    dm.add_argument(
+        "--backup-dir",
+        default=str(BACKUP_DB_PADRAO),
+        help="onde guardar o pg_dump feito antes de migrar um banco existente",
+    )
+    dm.add_argument(
+        "--sem-backup",
+        action="store_true",
+        help="migra sem pg_dump (por sua conta e risco)",
+    )
+    ds = dsub.add_parser("seed", help="kit, produtos, revisores e HIL")
+    ds.add_argument("--dados", default=str(DADOS_PADRAO))
+    di = dsub.add_parser("importar", help="importa saida/resultado.json")
+    di.add_argument("saida")
+    di.add_argument(
+        "--lote",
+        default="planilha_kit:urls_exemplo.csv",
+        help="tipo:descrição",
+    )
+    bk = sub.add_parser("backup", help="copia saida/ para um .tar.gz verificável")
+    bk.add_argument("saida")
+    bk.add_argument("destino", help="pasta (nome automático) ou caminho .tar.gz")
+    rs = sub.add_parser("restaurar", help="restaura saida/ a partir de um backup")
+    rs.add_argument("arquivo")
+    rs.add_argument("saida")
+    rs.add_argument(
+        "--substituir",
+        action="store_true",
+        help="se saida/ não estiver vazia, guarda a atual como saida.anterior-<data>",
+    )
+    w = sub.add_parser("web", help="API e front do Sift")
+    w.add_argument("--saida", default="saida")
+    w.add_argument("--host", default="127.0.0.1")
+    w.add_argument("--porta", type=int, default=8000)
+
+    a = p.parse_args(argv)
+    if a.comando == "zona":
+        return _zona(a.args)
+    if a.comando in _COMANDOS_DIRETOS:
+        return _COMANDOS_DIRETOS[a.comando](a)
+    if a.comando in ("coletar", "rodar"):
+        _resumo_coleta(_coletar(a.entrada, a.saida))
+    if a.comando in ("verificar", "rodar"):
+        _resumo_verificacao(verificar_pasta(a.saida))
+    if a.comando == "analisar":
+        _resumo_analise(analisar_pasta(a.saida))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

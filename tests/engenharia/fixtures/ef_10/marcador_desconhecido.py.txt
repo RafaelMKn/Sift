@@ -1,0 +1,6 @@
+import pytest
+
+
+@pytest.mark.marcador_inexistente
+def test_marcador_desconhecido():
+    pass

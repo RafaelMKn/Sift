@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Raio-X · Sift</title>
+<script>
+// Definir o tema antes de carregar os estilos: URL > preferência salva > sistema.
+const temaSift = (() => {
+  const chave = 'sift-tema';
+  const sistema = matchMedia('(prefers-color-scheme: dark)');
+  const valido = valor => valor === 'escuro' || valor === 'claro' ? valor : null;
+  const raiz = document.documentElement;
+  let naUrl = valido(new URLSearchParams(location.search).get('tema'));
+  let salvo = null;
+  const lerSalvo = () => { try { salvo = valido(localStorage.getItem(chave)); } catch {} };
+  const aplicar = () => {
+    raiz.dataset.tema = naUrl || salvo || (sistema.matches ? 'escuro' : 'claro');
+    document.getElementById('toggle-tema')?.setAttribute('aria-pressed', raiz.dataset.tema === 'escuro');
+  };
+  lerSalvo();
+  aplicar();
+  sistema.addEventListener('change', aplicar);
+  window.addEventListener('storage', e => { if (e.key === chave || e.key === null) { lerSalvo(); aplicar(); } });
+  window.addEventListener('pageshow', e => { if (e.persisted) { lerSalvo(); aplicar(); } });
+  return {
+    vincular(botao) {
+      aplicar();
+      botao.addEventListener('click', () => {
+        const novo = raiz.dataset.tema === 'escuro' ? 'claro' : 'escuro';
+        salvo = novo;
+        let persistiu = false;
+        try { localStorage.setItem(chave, novo); persistiu = true; } catch {}
+        if (naUrl || !persistiu || location.protocol === 'file:') {
+          naUrl = novo;
+          const url = new URL(location.href);
+          url.searchParams.set('tema', novo);
+          try { history.replaceState(null, '', url); } catch {}
+        }
+        aplicar();
+        document.querySelectorAll('a[data-tema-link]').forEach(link => { link.href = this.preservar(link.dataset.temaLink); });
+      });
+    },
+    preservar(destino) {
+      if (!naUrl) return destino;
+      const url = new URL(destino, location.href);
+      url.searchParams.set('tema', naUrl);
+      return url.href;
+    }
+  };
+})();
+</script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@100..900&display=swap');
+:root {
+  --spacing:.25rem;
+  --white:#fff; --black:#101828;
+  --brand-50:#ecf3ff; --brand-100:#dde9ff; --brand-200:#c2d6ff; --brand-300:#9cb9ff;
+  --brand-400:#7592ff; --brand-500:#465fff; --brand-600:#3641f5; --brand-700:#2a31d8;
+  --brand-800:#252dae; --brand-900:#262e89; --brand-950:#161950;
+  --gray-50:oklch(98.5% .002 247.839); --gray-100:oklch(96.7% .003 264.542);
+  --gray-200:oklch(92.8% .006 264.531); --gray-300:oklch(87.2% .01 258.338);
+  --gray-400:oklch(70.7% .022 261.325); --gray-500:oklch(55.1% .027 264.364);
+  --gray-600:oklch(44.6% .03 256.802); --gray-700:oklch(37.3% .034 259.733);
+  --gray-800:oklch(27.8% .033 256.848); --gray-900:oklch(21% .034 264.665);
+  --gray-950:oklch(13% .028 261.692);
+  --green-50:oklch(98.2% .018 155.826); --green-600:oklch(62.7% .194 149.214);
+  --green-400:oklch(79.2% .209 151.711); --green-500:oklch(72.3% .219 149.579);
+  --amber-400:oklch(82.8% .189 84.429); --amber-500:oklch(76.9% .188 70.08);
+  --red-400:oklch(70.4% .191 22.216); --red-500:oklch(63.7% .237 25.331); --orange-500:oklch(70.5% .213 47.604);
+  --shadow-xs:0 1px 2px rgb(16 24 40 / .05);
+  --shadow-sm:0 1px 3px rgb(16 24 40 / .10),0 1px 2px rgb(16 24 40 / .06);
+  --shadow-md:0 4px 8px -2px rgb(16 24 40 / .10),0 2px 4px -2px rgb(16 24 40 / .06);
+  --shadow-lg:0 12px 16px -4px rgb(16 24 40 / .08),0 4px 6px -2px rgb(16 24 40 / .03);
+  --shadow-xl:0 20px 24px -4px rgb(16 24 40 / .08),0 8px 8px -4px rgb(16 24 40 / .03);
+  --focus-ring:0 0 0 4px rgb(70 95 255 / .12);
+  --motion-time:150ms; --motion-ease:cubic-bezier(.4,0,.2,1);
+  font-family:Outfit,ui-sans-serif,system-ui,sans-serif;
+  font-size:100%; scroll-padding-top:88px;
+  color-scheme:light;
+  --page:var(--gray-50); --shell:var(--white); --surface:var(--white);
+  --inset:var(--gray-50); --subtle:var(--gray-100); --hover:var(--gray-100); --row-hover:var(--gray-50);
+  --ink:var(--gray-900); --text:var(--gray-800); --label:var(--gray-700); --muted:var(--gray-600);
+  --border:var(--gray-200); --line:var(--gray-100); --field-border:var(--gray-300);
+  --control-bg:var(--white); --control-ink:var(--gray-700); --control-hover-ink:var(--gray-700);
+  --field-ink:var(--gray-600); --placeholder:var(--gray-600);
+  --tertiary:var(--muted);
+  --link:var(--brand-600); --link-hover:var(--brand-800);
+  --icon-border:var(--gray-200); --field-focus:var(--brand-500); --field-outline:none;
+  --focus:var(--brand-600); --focus-offset:2px; --focus-row-offset:-2px;
+  --primary-bg:var(--brand-500); --primary-hover:var(--brand-600); --primary-ink:var(--white);
+  --selected-bg:var(--brand-50); --selected-ink:var(--brand-700); --selected-border:var(--brand-200); --selected-edge:var(--brand-500);
+  --selection-bg:var(--brand-100);
+  --success-bg:var(--green-50); --success-ink:color-mix(in oklab,var(--green-600) 48%,var(--black));
+  --partial-bg:var(--brand-50); --partial-ink:var(--brand-700);
+  --info-bg:var(--gray-200); --info-ink:var(--gray-700);
+  --neutral-bg:var(--gray-100); --neutral-ink:var(--gray-700);
+  --warning-bg:color-mix(in oklab,var(--orange-500) 12%,var(--white));
+  --warning-ink:color-mix(in oklab,var(--orange-500) 30%,var(--black));
+  --error-bg:color-mix(in oklab,var(--red-500) 11%,var(--white));
+  --error-ink:color-mix(in oklab,var(--red-500) 38%,var(--black));
+  --modal-bg:var(--white); --modal-border:transparent;
+  --close-bg:var(--gray-100); --close-ink:var(--gray-700); --close-hover:var(--gray-100); --close-hover-ink:var(--gray-700);
+  --backdrop:color-mix(in oklab,var(--gray-400) 50%,transparent); --backdrop-blur:6px;
+  --quote-bg:var(--warning-bg); --quote-edge:var(--orange-500);
+  --quote-current-bg:var(--brand-50); --quote-current-edge:var(--brand-500); --quote-current-weight:-1px; --reference-border:var(--brand-400);
+}
+/* Tema escuro da variante A: preto neutro «cartão black». */
+:root[data-tema="escuro"] {
+  color-scheme:dark;
+  --page:#050505; --shell:var(--page); --surface:#0e0e0f;
+  --inset:var(--page); --subtle:#161617; --hover:var(--subtle); --row-hover:var(--subtle);
+  --ink:var(--white); --text:var(--white); --label:var(--white); --muted:#a3a3a3;
+  --border:#1f1f21; --line:var(--border); --field-border:#2a2a2c; --field-hover:#3a3a3d;
+  --control-bg:#111112; --control-ink:var(--white); --control-hover-ink:var(--white);
+  --field-ink:var(--muted); --placeholder:#8c8c8c; --tertiary:var(--placeholder);
+  --link:var(--brand-400); --link-hover:var(--brand-200);
+  --icon-border:var(--field-border); --field-focus:var(--brand-400); --field-outline:2px solid var(--focus);
+  --focus:var(--brand-400); --focus-offset:3px; --focus-row-offset:-3px; --focus-ring:none;
+  --selected-bg:var(--subtle); --selected-ink:var(--brand-400);
+  --selected-border:var(--brand-400); --selected-edge:var(--brand-400);
+  --selection-bg:var(--brand-900);
+  --success-bg:color-mix(in oklab,var(--green-500) 15%,transparent); --success-ink:var(--green-400);
+  --partial-bg:color-mix(in oklab,var(--brand-500) 15%,transparent); --partial-ink:var(--brand-400);
+  --info-bg:var(--subtle); --info-ink:var(--white);
+  --neutral-bg:var(--subtle); --neutral-ink:var(--muted);
+  --warning-bg:color-mix(in oklab,var(--amber-500) 15%,transparent); --warning-ink:var(--amber-400);
+  --error-bg:color-mix(in oklab,var(--red-500) 15%,transparent); --error-ink:var(--red-400);
+  --modal-bg:var(--surface); --modal-border:#232325;
+  --close-bg:var(--subtle); --close-ink:var(--white); --close-hover:var(--field-border); --close-hover-ink:var(--white);
+  --backdrop:rgb(0 0 0 / .72); --backdrop-blur:32px;
+  --shadow-xs:none; --shadow-xl:none;
+  --quote-bg:color-mix(in oklab,var(--brand-500) 20%,transparent); --quote-edge:var(--brand-400);
+  --quote-current-bg:var(--quote-bg); --quote-current-edge:var(--brand-300); --quote-current-weight:-2px;
+}
+:root[data-tema="escuro"] .menu-item.current{background:color-mix(in oklab,var(--brand-500) 14%,transparent)}
+:root[data-tema="escuro"] :is(.top-search,.search-field,.btn:not(.primary),.icon-btn):hover:not(:focus-within){border-color:var(--field-hover)}
+/* Unidade local de layout: 1px fora do workspace e a 130% apenas no desktop. */
+:root{--u:1px}
+:root,.workspace,.modal,.skip{
+  --radius-lg:calc(8 * var(--u)); --radius-xl:calc(12 * var(--u)); --radius-2xl:calc(16 * var(--u)); --radius-3xl:calc(24 * var(--u)); --radius-full:9999px;
+}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font-size:14px;line-height:1.45}
+h1,h2,h3,p,blockquote,dl,dd,ul,ol{margin:0} ul,ol{padding:0} h1,h2,h3{font-weight:600;line-height:1.2;overflow-wrap:anywhere} h1{font-size:calc(32 * var(--u));letter-spacing:-.025em} h2{font-size:calc(18 * var(--u));letter-spacing:-.01em} h3{font-size:calc(15 * var(--u))}
+a{color:var(--link);text-decoration:none;text-underline-offset:calc(3 * var(--u))} a:hover{text-decoration:underline}
+button,input{font:inherit;color:inherit} button{cursor:pointer} input{caret-color:var(--link)}
+::selection{background:var(--selection-bg);color:var(--ink)}
+:focus-visible{outline:calc(2 * var(--u)) solid var(--focus);outline-offset:var(--focus-offset);box-shadow:var(--focus-ring)}
+:disabled{cursor:not-allowed;background:var(--subtle)!important;color:var(--muted)!important;box-shadow:none!important}
+[hidden]{display:none!important}
+.ico{display:block;width:calc(18 * var(--u));height:calc(18 * var(--u));flex:none}
+.muted{color:var(--muted)} .small{font-size:calc(12 * var(--u))} .num{font-variant-numeric:tabular-nums} .wrap{overflow-wrap:anywhere}
+.sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.skip{position:fixed;z-index:10;inset:calc(8 * var(--u)) auto auto calc(8 * var(--u));background:var(--shell);padding:calc(8 * var(--u)) calc(12 * var(--u));transform:translateY(-180%)} .skip:focus{transform:none}
+.card{background:var(--surface);border:var(--u) solid var(--border);border-radius:var(--radius-2xl);min-width:0}
+.btn,.icon-btn,.menu-item,.pill{transition:color var(--motion-time) var(--motion-ease),background-color var(--motion-time) var(--motion-ease),border-color var(--motion-time) var(--motion-ease)}
+.btn{display:inline-flex;gap:calc(8 * var(--u));min-height:calc(44 * var(--u));padding:calc(10 * var(--u)) calc(15 * var(--u));align-items:center;justify-content:center;border:var(--u) solid var(--field-border);border-radius:var(--radius-lg);background:var(--control-bg);color:var(--control-ink);box-shadow:var(--shadow-xs);font-weight:500;line-height:calc(20 * var(--u));white-space:nowrap;text-decoration:none}
+.btn:hover,.icon-btn:hover{background:var(--hover);text-decoration:none;color:var(--control-hover-ink)}
+.primary{color:var(--primary-ink);background:var(--primary-bg);border-color:var(--primary-bg)} .primary:hover{background:var(--primary-hover);border-color:var(--primary-hover);color:var(--primary-ink)}
+.icon-btn{display:grid;place-items:center;min-width:calc(44 * var(--u));min-height:calc(44 * var(--u));background:var(--surface);border-radius:var(--radius-lg);border:var(--u) solid var(--icon-border);color:var(--label);padding:0}
+.tag{display:inline-flex;align-items:center;gap:calc(5 * var(--u));padding:calc(3 * var(--u)) calc(8 * var(--u));border-radius:var(--radius-full);font-weight:500;font-size:calc(12 * var(--u));line-height:calc(16 * var(--u));background:var(--neutral-bg);color:var(--neutral-ink)}
+.tag.dot::before{content:"";background:currentColor;width:calc(5 * var(--u));height:calc(5 * var(--u));flex:none;border-radius:var(--radius-full)}
+.ok{background:var(--success-bg);color:var(--success-ink)} .p{background:var(--partial-bg);color:var(--partial-ink)} .info{background:var(--info-bg);color:var(--info-ink)} .warn{background:var(--warning-bg);color:var(--warning-ink)} .err{background:var(--error-bg);color:var(--error-ink)}
+.sidebar{position:fixed;inset:0 auto 0 0;width:290px;display:flex;flex-direction:column;z-index:6;background:var(--shell);border-right:1px solid var(--border);padding:24px 20px 20px;overflow:auto}
+.wordmark{font:600 30px/1 Outfit,ui-sans-serif,system-ui,sans-serif;letter-spacing:-.035em;color:var(--ink);text-decoration:none!important}
+.side-head{display:flex;align-items:center;justify-content:space-between;padding:2px 12px 32px}
+.side-label{margin:0 12px 10px;color:var(--muted);font-size:12px;letter-spacing:.055em;text-transform:uppercase}
+.side-nav{display:grid;gap:4px} .side-nav + .side-label{margin-top:28px}
+.menu-item{display:flex;align-items:center;gap:12px;width:100%;padding:9px 12px;min-height:44px;border:0;border-radius:var(--radius-lg);background:transparent;color:var(--label);font-size:14px;font-weight:500;text-align:left;white-space:nowrap}
+.menu-item .ico{width:21px;height:21px} .menu-item:hover{background:var(--hover);text-decoration:none}
+.menu-item.current{background:var(--selected-bg);color:var(--selected-ink)} .menu-item .tip{margin-left:auto;width:16px;height:16px}
+.side-foot{margin-top:auto;padding:18px 12px 2px;border-top:1px solid var(--border);color:var(--muted);font-size:12px}
+.side-foot a{display:flex;align-items:center;gap:8px;color:var(--label);font-weight:500;margin-bottom:4px} .side-foot .ico{width:16px;height:16px}
+.workspace{margin-left:290px;min-width:0}
+.topbar{position:sticky;z-index:4;top:0;height:calc(72 * var(--u));background:var(--shell);border-bottom:var(--u) solid var(--border);padding:0 calc(24 * var(--u));display:flex;gap:calc(16 * var(--u));align-items:center;justify-content:space-between}
+.top-left{display:flex;gap:calc(14 * var(--u));align-items:center;min-width:0;flex:1} .top-mobile,.nav-close,.shade{display:none}
+.top-search,.search-field{display:flex;align-items:center;gap:calc(10 * var(--u));min-width:0;min-height:calc(44 * var(--u));padding:0 calc(12 * var(--u));border:var(--u) solid var(--field-border);border-radius:var(--radius-lg);color:var(--field-ink);background:var(--control-bg)}
+.top-search{width:min(100%,calc(360 * var(--u)));text-align:left} .search-field:focus-within{border-color:var(--field-focus);box-shadow:var(--focus-ring);outline:var(--field-outline);outline-offset:calc(2 * var(--u))}
+.search-field input{border:0;background:none;outline:none;box-shadow:none;min-width:0;width:100%;height:calc(42 * var(--u));padding:0;color:var(--ink)} .search-field input::placeholder{color:var(--placeholder)}
+kbd{font:500 calc(12 * var(--u))/1.25 Outfit,ui-sans-serif,system-ui,sans-serif;padding:calc(4 * var(--u)) calc(6 * var(--u));background:var(--subtle);border:var(--u) solid var(--border);border-radius:var(--radius-lg);color:var(--muted);white-space:nowrap}
+.top-search kbd{margin-left:auto}
+.top-right{display:flex;align-items:center;gap:calc(12 * var(--u))}
+#toggle-tema{flex:none} .tema-sol,:root[data-tema="escuro"] .tema-lua{display:none} :root[data-tema="escuro"] .tema-sol{display:block} .example{display:flex;align-items:center;gap:calc(6 * var(--u));white-space:nowrap;color:var(--muted);font-size:calc(12 * var(--u))} .example .ico{width:calc(15 * var(--u));height:calc(15 * var(--u));color:var(--tertiary)}
+.content{max-width:calc(1600 * var(--u));margin:0 auto;padding:calc(22 * var(--u)) calc(24 * var(--u)) calc(40 * var(--u))}
+.crumb{display:flex;align-items:center;gap:calc(8 * var(--u));color:var(--muted);font-size:calc(13 * var(--u));margin-bottom:calc(18 * var(--u));flex-wrap:wrap} .crumb a{color:var(--muted)} .crumb [aria-current]{color:var(--text);font-weight:500} .crumb .ico{width:calc(13 * var(--u));height:calc(13 * var(--u))}
+.modal{position:fixed;inset:0;margin:auto;width:min(calc(100% - 32px),calc(560 * var(--u)));max-height:calc(100dvh - 40px);color:var(--ink);outline:var(--u) solid var(--modal-border);outline-offset:calc(-1 * var(--u));border:0;border-radius:var(--radius-3xl);padding:calc(28 * var(--u));overflow:auto;background:var(--modal-bg);box-shadow:var(--shadow-xl)}
+.modal::backdrop{background:var(--backdrop);backdrop-filter:blur(var(--backdrop-blur))} body:has(dialog[open]){overflow:hidden}
+.modal h2{padding-right:calc(50 * var(--u));margin-bottom:calc(8 * var(--u));font-size:calc(21 * var(--u))} .modal-close{position:absolute;top:calc(16 * var(--u));right:calc(16 * var(--u));border:0;border-radius:var(--radius-full);background:var(--close-bg);color:var(--close-ink)}
+.modal-close:hover{background:var(--close-hover);color:var(--close-hover-ink)}
+.modal-actions{display:flex;justify-content:flex-end;gap:calc(8 * var(--u));flex-wrap:wrap;margin-top:calc(20 * var(--u))}
+.modal .search-field{margin-top:calc(16 * var(--u))}
+.search-results{list-style:none;margin-top:calc(12 * var(--u));display:grid;gap:calc(2 * var(--u))} .search-results a{min-height:calc(44 * var(--u));display:flex;align-items:center;justify-content:space-between;gap:calc(8 * var(--u));border-radius:var(--radius-lg);padding:calc(8 * var(--u));color:var(--text);overflow-wrap:anywhere} .search-results a:hover{background:var(--row-hover);text-decoration:none}
+@media(max-width:1180px){
+  .workspace{margin-left:0}.sidebar{display:none}.top-mobile{display:inline-grid}.nav-close{display:grid}
+  body.nav-open .sidebar{display:flex;max-width:calc(100% - 52px)} body.nav-open .shade{display:block;position:fixed;inset:0;z-index:5;border:0;background:var(--backdrop)}
+  body.nav-open{overflow:hidden}
+}
+@media(max-width:620px){
+  :root{scroll-padding-top:76px}.topbar{height:62px;padding:0 16px;gap:10px}.top-left{gap:9px}.topbar .wordmark{font-size:25px}.top-search{width:44px;justify-content:center;padding:0}.top-search span,.top-search kbd{display:none}.example .ico{display:none}
+  .content{padding:16px 16px 28px}.crumb{margin-bottom:14px}h1{font-size:27px}.modal{padding:20px}.modal-close{top:10px;right:10px;color:var(--close-ink)}
+}
+@media(max-width:365px){.top-right .example{white-space:normal;line-height:1.2}.top-right{gap:8px}.top-search{flex:none}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;scroll-behavior:auto!important}}
+/* Raio-X */
+.rx-voltar{margin-top:calc(12 * var(--u))}
+.rx-hero{padding:calc(22 * var(--u)) calc(24 * var(--u));margin-bottom:calc(18 * var(--u))}.rx-title-top{display:flex;align-items:baseline;justify-content:space-between;gap:calc(8 * var(--u));flex-wrap:wrap}.rx-id{display:flex;align-items:center;gap:calc(6 * var(--u)) calc(10 * var(--u));flex-wrap:wrap;margin:calc(6 * var(--u)) 0 calc(12 * var(--u))}.rx-id .tag{border-radius:var(--radius-lg)}.veredito{font-size:calc(16 * var(--u));color:var(--text);max-width:74ch}.motivo{margin-top:calc(5 * var(--u))}
+.rx-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--inset);border:var(--u) solid var(--border);border-radius:var(--radius-xl);margin:calc(16 * var(--u)) 0 calc(14 * var(--u))}.rx-kpis>div{padding:calc(12 * var(--u)) calc(14 * var(--u));min-width:0}.rx-kpis>div+div{border-left:var(--u) solid var(--border)}.rx-kpis dt{color:var(--label);font-size:calc(13 * var(--u));font-weight:500}.rx-kpis dd{font-size:calc(23 * var(--u));font-weight:600;margin:calc(3 * var(--u)) 0 0;line-height:1.2;overflow-wrap:anywhere}.rx-kpis dd small{font-size:calc(13 * var(--u));font-weight:400;color:var(--muted)}.rx-kpis .qual{display:block;margin:calc(6 * var(--u)) 0 calc(2 * var(--u));font-size:calc(12 * var(--u));font-weight:400;line-height:1.4;color:var(--muted)}.rx-kpis .pending{font-size:calc(17 * var(--u))}
+.rx-actions{display:flex;align-items:center;flex-wrap:wrap;gap:calc(8 * var(--u))}.rx-actions .coletado{display:flex;align-items:center;gap:calc(5 * var(--u));margin-left:auto}.coletado .ico{width:calc(15 * var(--u));height:calc(15 * var(--u))}
+.rx-grid{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(calc(300 * var(--u)),1fr);gap:calc(18 * var(--u));align-items:start}.rx-side{display:grid;gap:calc(14 * var(--u));min-width:0}.rx-sec{padding:calc(16 * var(--u)) calc(18 * var(--u))}.rx-sec-head{display:flex;align-items:baseline;gap:calc(8 * var(--u));justify-content:space-between;margin-bottom:calc(8 * var(--u))}.rx-section-intro{margin-bottom:calc(14 * var(--u))}.rx-group{padding:calc(14 * var(--u)) 0;border-top:var(--u) solid var(--border)}.rx-group:last-child{padding-bottom:0}.rx-group-head{display:flex;align-items:center;justify-content:space-between;gap:calc(8 * var(--u));margin-bottom:calc(8 * var(--u))}
+.citations{list-style:none;display:grid;gap:calc(8 * var(--u))}.citation{display:grid;grid-template-columns:auto minmax(0,1fr);gap:calc(10 * var(--u));padding:calc(10 * var(--u));background:var(--inset);border-radius:var(--radius-lg)}.evidence-no{display:inline-grid;place-items:center;min-width:calc(24 * var(--u));height:calc(24 * var(--u));padding:0 calc(4 * var(--u));font-size:calc(12 * var(--u));font-weight:600;background:var(--control-bg);border:var(--u) solid var(--field-border);color:var(--label);border-radius:var(--radius-lg);font-variant-numeric:tabular-nums}.citation blockquote{font-size:calc(14 * var(--u));color:var(--ink)}.evidence-meta{display:flex;align-items:center;flex-wrap:wrap;gap:calc(3 * var(--u)) calc(8 * var(--u));margin-top:calc(5 * var(--u));font-size:calc(12 * var(--u));color:var(--muted);overflow-wrap:anywhere}.evidence-meta .tag{font-size:calc(11 * var(--u));padding:var(--u) calc(6 * var(--u))}.citation-open{border:0;background:none;padding:calc(2 * var(--u)) 0;color:var(--link);text-decoration:underline;text-underline-offset:calc(3 * var(--u));font-weight:500}.citation-open:hover{color:var(--link-hover)}
+.rx-list{list-style:none;display:grid;gap:calc(8 * var(--u))}.rx-list>li+li{border-top:var(--u) solid var(--border);padding-top:calc(8 * var(--u))}.rx-list p,.rx-list blockquote,.rx-list .source{margin-top:calc(4 * var(--u))}.rx-list blockquote{color:var(--label);font-size:calc(13 * var(--u))}.rx-list-top{display:flex;align-items:center;gap:calc(6 * var(--u)) calc(8 * var(--u));flex-wrap:wrap}.contacts{display:grid;gap:calc(7 * var(--u))}.contacts .contact-type{display:block;font-size:calc(12 * var(--u));color:var(--muted)}.contacts dd{font-weight:500;overflow-wrap:anywhere}.fit-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:calc(8 * var(--u))}.fit-score{min-width:calc(30 * var(--u));height:calc(30 * var(--u));font-size:calc(14 * var(--u));background:var(--inset)}
+.rx-tech{margin-top:calc(18 * var(--u))}.tech-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:calc(10 * var(--u)) calc(16 * var(--u))}.tech-grid dt{font-size:calc(12 * var(--u));color:var(--muted)}.tech-grid dd{font-size:calc(13 * var(--u));font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.collected-dialog{width:min(calc(100% - calc(32 * var(--u))),calc(820 * var(--u)));max-height:min(90dvh,calc(780 * var(--u)));padding:calc(28 * var(--u));overflow:hidden}.collected-dialog[open]{display:flex;flex-direction:column}.collected-meta{padding-right:calc(38 * var(--u));overflow-wrap:anywhere}.collected-refs{display:flex;align-items:center;gap:calc(4 * var(--u)) calc(6 * var(--u));flex-wrap:wrap;margin:calc(14 * var(--u)) 0 calc(10 * var(--u))}.ref-button{cursor:pointer;min-width:calc(30 * var(--u));height:calc(30 * var(--u))}.ref-button:hover{background:var(--hover)}.ref-button[aria-pressed=true]{background:var(--selected-bg);border-color:var(--reference-border);color:var(--selected-ink)}.collected-body{overflow:auto;overscroll-behavior:contain;padding:calc(12 * var(--u)) calc(14 * var(--u));background:var(--inset);border:var(--u) solid var(--border);border-radius:var(--radius-xl);margin-top:calc(8 * var(--u))}.collected-body pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:calc(13 * var(--u));line-height:1.65}.collected-body mark{background:var(--quote-bg);color:var(--ink);box-shadow:inset 0 calc(-1 * var(--u)) var(--quote-edge)}.collected-body mark.current{background:var(--quote-current-bg);box-shadow:inset 0 var(--quote-current-weight) var(--quote-current-edge)}.collected-body sup{padding-right:calc(3 * var(--u));font:600 calc(11 * var(--u))/1 Outfit,system-ui,sans-serif}
+@media(max-width:740px){.rx-grid{grid-template-columns:minmax(0,1fr)}.rx-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.rx-kpis>div:nth-child(3){border-left:0}.rx-kpis>div:nth-child(n+3){border-top:1px solid var(--border)}.rx-actions .coletado{width:100%;margin-left:0}.tech-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:450px){.rx-hero,.rx-sec{padding:14px}.rx-kpis>div{padding:10px}.rx-kpis dd{font-size:20px}.rx-actions .btn{width:100%;justify-content:flex-start}.collected-dialog{padding:18px}.citation-open{min-height:44px}.ref-button{min-width:44px;height:44px}}
+/* Mesma quebra da sidebar. A área principal e os modais usam a mesma escala. */
+@media (width > 1180px){
+  :root{scroll-padding-top:114.4px}
+  .workspace,.modal,.skip{--u:1.3px;font-size:calc(14 * var(--u))}
+}
+@media (width > 1180px){
+  .collected-dialog{width:min(calc(100% - 32px),calc(820 * var(--u)));max-height:min(90dvh,calc(780 * var(--u)))}
+  .rx-sec-head,.rx-group-head{flex-wrap:wrap}
+}
+@media (1180px < width <= 1320px){
+  .rx-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .rx-kpis>div:nth-child(3){border-left:0}.rx-kpis>div:nth-child(n+3){border-top:1px solid var(--border)}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#principal">Ir para o conteúdo</a>
+<div id="chrome"></div>
+<div class="workspace">
+  <header id="barra" class="topbar"></header>
+  <main id="principal" class="content" tabindex="-1">
+    <nav class="crumb" aria-label="Localização"><a href="index.html">Sift</a><span data-icon="chevron"></span><a id="voltar-fila" href="a-fila.html">Fila</a><span data-icon="chevron"></span><span aria-current="page">Raio-X</span></nav>
+    <div id="raiox"></div>
+  </main>
+</div>
+<dialog class="modal collected-dialog" id="conteudo" aria-labelledby="conteudo-title"><button class="icon-btn modal-close" data-fechar aria-label="Fechar conteúdo coletado" autofocus><span data-icon="close"></span></button><h2 id="conteudo-title">Conteúdo coletado</h2><div id="conteudo-meta" class="collected-meta muted small"></div><div id="conteudo-refs" class="collected-refs" hidden></div><div id="conteudo-corpo" class="collected-body" tabindex="0" aria-label="Texto coletado"></div></dialog>
+<dialog class="modal" id="dialogo-busca" aria-labelledby="busca-titulo"><button class="icon-btn modal-close" data-fechar aria-label="Fechar"><span data-icon="close"></span></button><h2 id="busca-titulo">Buscar leads</h2><label class="search-field"><span data-icon="search"></span><span class="sr">Domínio, URL ou ID</span><input type="search" id="busca-global" placeholder="Domínio, URL ou ID" autofocus></label><ul class="search-results" id="resultados"></ul></dialog>
+<dialog class="modal" id="dialogo-info" aria-labelledby="info-titulo"><button class="icon-btn modal-close" data-fechar aria-label="Fechar"><span data-icon="close"></span></button><h2 id="info-titulo"></h2><div id="info-corpo"></div></dialog>
+<script src="dados.js"></script>
+<script>
+/* Shell do protótipo A — sem chamadas ao app. */
+const dados=window.SIFT_DADOS, {lojas:leads,resumo}=dados.fila, r=dados.rotulos, dims=Object.keys(r.dimensao);
+const $=selector=>document.querySelector(selector), params=new URLSearchParams(location.search), semIA=params.get('estado')==='sem-ia';
+const esc=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch]);
+const nome=l=>l.dominio||'URL de encurtador', url=l=>l.dominio?l.url_bruta:'URL omitida no protótipo';
+const hrefA=(pagina,lead,hash='',indisponivel=semIA)=>{
+  const query=new URLSearchParams();
+  if(lead)query.set('id',lead.id);
+  if(indisponivel)query.set('estado','sem-ia');
+  return `a-${pagina}.html${query.size?'?'+query:''}${hash}`;
+};
+const navA=(destino)=>`href="${esc(temaSift.preservar(destino))}" data-tema-link="${esc(destino)}"`;
+const rxHref=(l,hash='')=>hrefA('raiox',l,hash);
+const filaHref=(l)=>hrefA('fila',l);
+const tag=(text,tone='',dot=false)=>`<span class="tag ${tone}${dot?' dot':''}">${esc(text)}</span>`;
+const status=l=>tag(...r.status[l.status],true);
+const estadoTone={liberada:'ok',pendente:'warn',nao_avaliada:''}, gravTone={info:'',atencao:'warn',bloqueio:'err'};
+const date=t=>t?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(t)).replace(',',' às'):'não registrada';
+const searchNorm=v=>String(v??'').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().trim();
+const matches=(l,q)=>searchNorm([nome(l),url(l),l.id].join(' ')).includes(searchNorm(q));
+const icons={
+  sol:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4"/>',
+  lua:'<path d="M20.9 13.1A9 9 0 0 1 10.9 3.1a9 9 0 1 0 10 10Z"/>',
+  search:'<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>', menu:'<path d="M4 6h16M4 12h16M4 18h16"/>', close:'<path d="m6 6 12 12M18 6 6 18"/>',
+  queue:'<rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M4 9h16M9 9v11"/>', portfolio:'<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M3 12a21 21 0 0 0 18 0m-9 1v2"/>',
+  settings:'<circle cx="12" cy="12" r="3"/><path d="m10 3-.6 2.3-1.8 1-2.3-.7-2 3.5L5 10.8v2.4l-1.7 1.7 2 3.5 2.3-.7 1.8 1L10 21h4l.6-2.3 1.8-1 2.3.7 2-3.5-1.7-1.7v-2.4l1.7-1.7-2-3.5-2.3.7-1.8-1L14 3z"/>',
+  chevron:'<path d="m9 6 6 6-6 6"/>', arrow:'<path d="M4 12h15m-6-6 6 6-6 6"/>', external:'<path d="M13 5h6v6m0-6-8 8m7 1v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4"/>',
+  info:'<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5m0-8h.01"/>', refresh:'<path d="M20 7v4h-4m4 0a8 8 0 1 0-1.5 6"/>', upload:'<path d="M12 15V4m-4 4 4-4 4 4M5 15v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/>', download:'<path d="M12 4v11m-4-4 4 4 4-4M5 16v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3"/>',
+  file:'<path d="M7 3h7l4 4v14H6V3zM14 3v5h4M9 12h6m-6 4h6"/>', check:'<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12 2.4 2.4 4.6-5"/>', error:'<circle cx="12" cy="12" r="8.5"/><path d="m9 9 6 6m0-6-6 6"/>', person:'<circle cx="12" cy="8" r="3.2"/><path d="M5 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2"/>', alert:'<path d="M10.5 4.5a1.7 1.7 0 0 1 3 0l7 13a1.7 1.7 0 0 1-1.5 2.5H5a1.7 1.7 0 0 1-1.5-2.5zM12 9v4m0 3h.01"/>', panel:'<rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M14 4v16M7 9h4m-4 4h4"/>', clock:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/>', back:'<path d="M20 12H5m6-6-6 6 6 6"/>'
+};
+const icon=(key,cls='')=>`<svg class="ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[key]}</svg>`;
+const mobil=matchMedia('(max-width:1180px)');
+const closeNav=()=>{const estava=document.body.classList.contains('nav-open');document.body.classList.remove('nav-open');$('#toggle-nav').setAttribute('aria-expanded','false');if(estava&&mobil.matches)$('#toggle-nav').focus()};
+function chrome(isFila){
+  $('#chrome').innerHTML=`<aside class="sidebar" id="navegacao"><div class="side-head"><a class="wordmark" ${navA(filaHref())}>Sift</a><button class="icon-btn nav-close" aria-label="Fechar navegação">${icon('close')}</button></div><p class="side-label">Operação</p><nav class="side-nav" aria-label="Operação"><a class="menu-item current" ${navA(filaHref())} ${isFila?'aria-current="page"':''}>${icon('queue')} Fila</a><button class="menu-item" id="nav-fit">${icon('portfolio')} Fit com portfólio ${icon('chevron','tip')}</button></nav><p class="side-label">Configuração</p><nav class="side-nav" aria-label="Configuração"><button class="menu-item" id="nav-ia">${icon('settings')} Provedor de IA ${icon('chevron','tip')}</button></nav><div class="side-foot"><a href="index.html">${icon('external')} Comparar versões</a>Painel clássico · Protótipo</div></aside><button type="button" class="shade" aria-label="Fechar navegação" tabindex="-1"></button>`;
+  $('#barra').innerHTML=`<div class="top-left"><button class="icon-btn top-mobile" id="toggle-nav" aria-controls="navegacao" aria-expanded="false" aria-label="Abrir navegação">${icon('menu')}</button><a class="wordmark top-mobile" ${navA(filaHref())}>Sift</a><button class="top-search" id="global-trigger" aria-label="Buscar leads (Command ou Control K)">${icon('search')}<span>Buscar leads</span><kbd>⌘ K</kbd></button></div><div class="top-right"><span class="example">${icon('info')}${esc(dados.aviso)}</span><button class="icon-btn" type="button" id="toggle-tema" aria-label="Tema escuro" title="Tema escuro" aria-pressed="false">${icon('lua','tema-lua')}${icon('sol','tema-sol')}</button></div>`;
+  temaSift.vincular($('#toggle-tema'));
+  $('#toggle-nav').onclick=()=>{document.body.classList.add('nav-open');$('#toggle-nav').setAttribute('aria-expanded','true');$('.nav-close').focus()};
+  $('.nav-close').onclick=$('.shade').onclick=closeNav; mobil.addEventListener('change',closeNav);
+  document.querySelectorAll('[data-icon]').forEach(el=>{el.outerHTML=icon(el.dataset.icon)});
+  document.querySelectorAll('dialog').forEach(d=>d.querySelector('[data-fechar]').onclick=()=>d.close());
+  $('#global-trigger').onclick=globalSearch;
+  $('#nav-fit').onclick=()=>{closeNav();abrirFit()};
+  $('#nav-ia').onclick=()=>{closeNav();const f=hrefA(isFila?'fila':'raiox',isFila?null:leadAtual(),'',!semIA);info('Provedor de IA',`<p>${semIA?'Provedor de IA indisponível. '+esc(dados.status_ia.motivo_indisponivel):'Provedor configurado nos dados de exemplo.'}</p><p class="muted">Nenhuma chamada a serviços de IA é feita neste protótipo.</p><div class="modal-actions"><a class="btn" ${navA(f)}>${semIA?'Voltar ao estado padrão':'Ver estado indisponível'}</a></div>`)};
+  document.addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();globalSearch()}else if(e.key==='Escape'&&!document.querySelector('dialog[open]'))closeNav()});
+}
+function info(title,html){$('#info-titulo').textContent=title;$('#info-corpo').innerHTML=html;$('#dialogo-info').showModal()}
+function globalSearch(){const dialog=$('#dialogo-busca');if(document.querySelector('dialog[open]')&&!dialog.open)return; if(!dialog.open){$('#busca-global').value='';renderGlobal();dialog.showModal()}$('#busca-global').focus()}
+function renderGlobal(){const q=$('#busca-global').value, list=leads.filter(l=>matches(l,q));$('#resultados').innerHTML=list.length?list.map(l=>`<li><a ${navA(rxHref(l))}><span>${esc(nome(l))} <span class="muted small">· ${esc(l.id)}</span></span>${icon('arrow')}</a></li>`).join(''):'<li class="muted">Nenhum lead encontrado.</li>'}
+$('#busca-global').addEventListener('input',renderGlobal);
+/* /Shell */
+const id=params.get('id')||'L001', lead=leads.find(l=>l.id===id);
+function leadAtual(){return lead||leads[0]}
+function abrirFit(){if(lead){location.hash='fit';$('#fit').focus({preventScroll:true});$('#fit').scrollIntoView({block:'start'})}else info('Fit com portfólio','<p>Volte à fila e selecione um lead para consultar o Fit.</p>')}
+chrome(false);
+$('#voltar-fila').dataset.temaLink=filaHref(lead);
+$('#voltar-fila').href=temaSift.preservar(filaHref(lead));
+const citations=[];
+const sourceLink=(src,label=src)=>src?`<a class="wrap" href="${esc(src)}" target="_blank" rel="noopener noreferrer">${esc(label)}<span class="sr"> (abre em nova aba)</span></a>`:'<span>Fonte não registrada</span>';
+const fitTone={pontuado:'',proibido:'err',revisao:'warn',sem_dados:''};
+const note=(text)=>`<p class="muted">${esc(text)}</p>`;
+const section=(key,title,body,right='')=>`<section class="card rx-sec" id="${key}" aria-labelledby="${key}-title"${key==='fit'?' tabindex="-1"':''}><div class="rx-sec-head"><h2 id="${key}-title">${title}</h2>${right}</div>${body}</section>`;
+function renderRx(l){
+  if(!l){$('#raiox').innerHTML=`<section class="card rx-hero"><h1>Lead não encontrado</h1><p class="muted">Este ID não está nos dados de exemplo.</p><p class="rx-voltar"><a ${navA(filaHref())} class="btn">${icon('back')} Voltar à fila</a></p></section>`;return}
+  document.title=`Raio-X de ${nome(l)} · Sift`;
+  for(const d of dims)if(l.dimensoes[d].estado==='liberada')for(const e of l.dimensoes[d].evidencias)citations.push({...e,d,n:citations.length+1});
+  const verdict={liberada:'As quatro dimensões foram liberadas com evidências da página coletada.',parcial:`${l.dimensoes_liberadas} de 4 dimensões foram liberadas com evidência; as demais ficaram para revisão humana.`,aguardando_verificacao:'A página foi coletada, mas nenhuma dimensão foi liberada porque a verificação de evidência ainda não rodou.',revisao_humana:'Nenhuma dimensão foi liberada automaticamente; o lead precisa de revisão humana.',falhou:'Não foi possível gerar o Raio-X deste lead.',duplicada:'Esta URL repete um lead do lote; o Raio-X vale para a entrada original.'}[l.status];
+  const kpi=(label,value,qual,cls='')=>`<div><dt>${label}</dt><dd class="${cls}">${value}<span class="qual">${qual}</span></dd></div>`;
+  const hero=`<section class="card rx-hero" aria-labelledby="rx-titulo"><div class="rx-title-top"><h1 id="rx-titulo">${esc(nome(l))}</h1>${status(l)}</div><p class="rx-id muted wrap">${tag(l.id)} ${esc(url(l))}</p><p class="veredito">${verdict}</p>${l.motivo_status?`<p class="muted motivo"><strong>Motivo:</strong> ${esc(l.motivo_status)}</p>`:''}
+    <dl class="rx-kpis">${kpi('Potencial comercial',l.potencial==null?'Pendente':`${l.potencial}<small> / 100</small>`,esc(l.potencial_justificativa||'Sem nota registrada.'),l.potencial==null?'pending':'num')}
+    ${kpi('Segmento e Porte',esc(l.porte?r.porte[l.porte]:'Pendente'),[l.segmento||r.tipo_negocio[l.tipo_negocio],l.segmento_porte_justificativa].filter(Boolean).map(esc).join(' · ')||'Segmento e porte não registrados.',l.porte?'':'pending')}
+    ${kpi('Dimensões liberadas',`${l.dimensoes_liberadas}<small> de 4</small>`,'Liberação exige evidência.','num')}
+    ${kpi('Posição na fila',l.posicao==null?'Sem posição':l.posicao+'º',l.posicao==null?'Este lead não foi ranqueado.':'Ordem provisória.',l.posicao==null?'pending':'num')}</dl>
+    <div class="rx-actions">${l.fonte?`<a class="btn" href="${esc(l.fonte)}" target="_blank" rel="noopener noreferrer">${icon('external')} Abrir página coletada<span class="sr"> (endereço fictício em nova aba)</span></a>`:'<button class="btn" disabled>Abrir página coletada</button>'}<button class="btn" id="ver-conteudo">${icon('file')} Ver conteúdo coletado</button><span class="coletado muted small">${icon('clock')}${l.coletado_em?'Coletado em '+esc(date(l.coletado_em)):'Data de coleta não registrada'}</span></div></section>`;
+  const evidencias=`<section class="card rx-sec" aria-labelledby="ev-titulo"><div class="rx-sec-head"><h2 id="ev-titulo">Evidências por dimensão</h2><span class="muted small num">${citations.length} ${citations.length===1?'trecho':'trechos'}</span></div><p class="muted rx-section-intro">Cada evidência cita um trecho literal, com fonte e data de coleta.</p>${dims.map(d=>{
+    const {estado:s,motivo}=l.dimensoes[d], cs=citations.filter(c=>c.d===d);
+    return `<article class="rx-group"><div class="rx-group-head"><h3>${r.dimensao[d]}</h3>${tag(r.estado_dim[s],estadoTone[s])}</div>${cs.length?`<ol class="citations" start="${cs[0].n}">${cs.map(c=>`<li class="citation"><span class="evidence-no" aria-label="Evidência ${c.n}">${c.n}</span><div><blockquote>“${esc(c.trecho)}”</blockquote><div class="evidence-meta">${tag(c.tipo)} ${sourceLink(l.fonte)} <span>Coletado em ${esc(date(l.coletado_em))}</span>${dados.markdown[l.id]?.includes(c.trecho)?`<button class="citation-open" data-cit="${c.n}" aria-label="Ver evidência ${c.n} no conteúdo coletado">Ver no conteúdo</button>`:''}</div></div></li>`).join('')}</ol>`:note(motivo||(s==='liberada'?'Nenhum trecho registrado.':l.status==='duplicada'?'Consulte o lead original.':!l.tem_markdown?'Não há texto coletado para avaliar.':'A dimensão ainda não passou pela verificação de evidência.'))}</article>`;
+  }).join('')}</section>`;
+  const {telefones,emails}=l.contatos, totalContatos=telefones.length+emails.length;
+  const contatos=section('contatos','Contatos',totalContatos?`<dl class="contacts">${telefones.map(t=>`<div><dt class="contact-type">${t.celular?'Celular':'Telefone'}</dt><dd>${esc(t.numero)}</dd></div>`).join('')}${emails.map(e=>`<div><dt class="contact-type">E-mail</dt><dd>${esc(e.email)}</dd></div>`).join('')}</dl>`:note('Nenhum telefone ou e-mail registrado.'),`<span class="muted small num">${totalContatos}</span>`);
+  const alertas=section('alertas','Alertas',l.alertas.length?`<ul class="rx-list">${l.alertas.map(a=>`<li><div class="rx-list-top">${tag(r.gravidade[a.gravidade],gravTone[a.gravidade])}<span class="muted small">${esc(a.origem)}</span></div><p>${esc(a.texto)}</p>${a.trecho?`<blockquote>“${esc(a.trecho)}”</blockquote>`:''}${a.fonte?`<p class="source small">${sourceLink(a.fonte)}</p>`:''}</li>`).join('')}</ul>`:note('Nenhum alerta registrado.'),`<span class="muted small num">${l.alertas.length}</span>`);
+  const revisao=section('revisao','Para revisão humana',l.pendencias.length?`<ul class="rx-list">${l.pendencias.map(p=>`<li><strong>${esc(r.dimensao[p.dimensao]||'Lead')}</strong><p class="muted">${esc(p.motivo)}</p></li>`).join('')}</ul>`:note('Nenhuma pendência registrada.'),`<span class="muted small num">${l.pendencias.length}</span>`);
+  const fit=section('fit','Fit por produto',l.fit?.length?`<ul class="rx-list">${l.fit.map(f=>`<li class="fit-row"><span class="evidence-no fit-score" aria-label="Nota: ${f.nota??'sem nota'}">${f.nota??'—'}</span><div><div class="rx-list-top"><strong>${esc(f.produto)}</strong>${tag(r.fit[f.estado],fitTone[f.estado])}</div>${f.por_que?`<p class="muted">${esc(f.por_que)}</p>`:''}${f.por_que_nao?`<p class="muted">${esc(f.por_que_nao)}</p>`:''}${f.o_que_falta?`<p class="muted"><strong>O que falta:</strong> ${esc(f.o_que_falta)}</p>`:''}${(f.evidencias||[]).map(e=>`<blockquote>“${esc(e.trecho)}” · ${sourceLink(e.fonte,'Fonte')}</blockquote>`).join('')}</div></li>`).join('')}</ul>`:note('Sem dados de compatibilidade para este lead.'),'<span class="muted small num" aria-label="Escala de notas 0, 1, 3, 7 e 10">0 · 1 · 3 · 7 · 10</span>');
+  const tech=[['Rodada',l.rodada?.rodada_id],['Versão do código',l.rodada?.versao_codigo],['Modelo de verificação',l.rodada?.modelo_verificacao],['Status da coleta',l.status_coleta],['Decisão de guardrail',l.decisao_guardrail],['URL final',l.url_final]];
+  const footer=`<footer class="rx-tech card rx-sec" aria-labelledby="tech-titulo"><div class="rx-sec-head"><h2 id="tech-titulo">Dados técnicos</h2></div><dl class="tech-grid">${tech.map(([key,v])=>`<div><dt>${key}</dt><dd>${esc(v||'Não registrado')}</dd></div>`).join('')}</dl></footer>`;
+  $('#raiox').innerHTML=hero+`<div class="rx-grid">${evidencias}<div class="rx-side">${contatos}${alertas}${revisao}${fit}</div></div>`+footer;
+  $('#ver-conteudo').onclick=()=>abrirConteudo();
+  document.querySelectorAll('[data-cit]').forEach(b=>b.onclick=()=>abrirConteudo(+b.dataset.cit));
+}
+function abrirConteudo(foco){
+  const modal=$('#conteudo'), refs=$('#conteudo-refs'), body=$('#conteudo-corpo'), text=dados.markdown[lead.id];
+  $('#conteudo-meta').innerHTML=`${sourceLink(lead.fonte)} · ${lead.coletado_em?esc(date(lead.coletado_em)):'data não registrada'}`;
+  const hits=typeof text==='string'?citations.map(c=>({...c,i:text.indexOf(c.trecho)})).filter(c=>c.i>=0).sort((a,b)=>a.i-b.i):[];
+  let start=0, out='';const marked=[];
+  for(const c of hits){if(c.i<start)continue;out+=esc(text.slice(start,c.i))+`<mark id="marca-${c.n}"><sup>${c.n}</sup>${esc(c.trecho)}</mark>`;start=c.i+c.trecho.length;marked.push(c)}
+  body.innerHTML=text?`<pre>${out+esc(text.slice(start))}</pre>`:note(lead.tem_markdown?'O texto coletado não está incluído nos dados de exemplo deste lead.':'Não há conteúdo coletado disponível para este lead.');
+  refs.hidden=!marked.length;
+  refs.innerHTML=`<span class="muted small">Trechos citados:</span>${marked.map(c=>`<button class="evidence-no ref-button" data-marca="${c.n}" aria-label="Localizar evidência ${c.n}: ${esc(r.dimensao[c.d])}" aria-pressed="false">${c.n}</button>`).join('')}`;
+  function marcar(n){const el=$('#marca-'+n);if(!el)return;refs.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.marca===n));body.querySelectorAll('mark').forEach(m=>m.classList.toggle('current',m===el));body.scrollTop+=el.getBoundingClientRect().top-body.getBoundingClientRect().top-body.clientHeight/3}
+  refs.querySelectorAll('button').forEach(b=>b.onclick=()=>marcar(+b.dataset.marca));
+  modal.showModal(); body.scrollTop=0;if(foco)marcar(foco);
+}
+renderRx(lead);
+</script>
+</body>
+</html>

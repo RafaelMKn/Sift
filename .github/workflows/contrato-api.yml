@@ -1,0 +1,46 @@
+name: Contrato de API
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  compatibilidade:
+    name: Compatibilidade OpenAPI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.12.12'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      # O plugin usa a .venv deste job; jsonschema vem do extra dev.
+      - name: Instalar dependências Python
+        run: uv sync --frozen --python 3.12 --extra web --extra db --extra dev
+      - name: Verificar snapshot e fixtures
+        run: bash verificar.d/py-contratos.sh
+      - name: Verificar compatibilidade com origin/main
+        env:
+          BREAKING_APROVADO: ${{ contains(github.event.pull_request.labels.*.name, 'breaking-aprovado') }}
+        run: |
+          opcoes=()
+          if [[ "$BREAKING_APROVADO" == true ]]; then
+            opcoes+=(--aprovado)
+          fi
+          bash verificar.d/py-contratos.sh comparar-main "${opcoes[@]}"

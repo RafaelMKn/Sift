@@ -1,0 +1,5 @@
+{
+  "body": "## Issue\n\nCloses #53\n\nAutor: Modelo A\n\n## Evidência\n\nComando: `.venv/bin/pytest -q`\nResultado: 12 passed\n\n## Revisão independente\n\nRevisão independente: Modelo B — aprovado\n",
+  "headRefName": "feat/53-gate-pr",
+  "author": {"login": "autor-exemplo"}
+}

@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+estado = os.environ["ESTADO_ISSUE"]
+if args == ["issue", "view", "53", "--json", "state"] and estado != "erro":
+    print('{"state": "' + estado + '"}')
+elif args == ["pr", "view", "9", "--json", "body,headRefName,author"]:
+    print(Path(os.environ["PR_FIXTURE"]).read_text(encoding="utf-8"))
+else:
+    sys.exit(1)

@@ -1,0 +1,2 @@
+def test_depende_de_postgres(_pg_url):
+    assert _pg_url

@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""CLI sem rede: responde com JSON e registra comandos recebidos pela fixture."""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with Path(os.environ["EF06_GH_LOG"]).open("a", encoding="utf-8") as log:
+    print(json.dumps(args), file=log)
+caso = json.loads(Path(os.environ["EF06_GH_CASO"]).read_text(encoding="utf-8"))
+
+if args[:3] == ["pr", "view", "42"]:
+    dados = caso["pr"]
+elif args[:3] == ["pr", "checks", "42"]:
+    if "erro_checks" in caso:
+        sys.exit(caso["erro_checks"])
+    dados = caso["checks"]
+elif args[:2] == ["api", "repos/{owner}/{repo}/pulls/42/files?per_page=100"]:
+    dados = caso["arquivos"]
+elif args[0] == "api" and args[1].startswith("repos/{owner}/{repo}/commits/"):
+    dados = caso["associacoes"][args[1].split("/")[4]]
+elif args[:3] == ["pr", "merge", "42"] or args[:2] == ["issue", "create"]:
+    sys.exit(0)
+else:
+    sys.exit(f"comando inesperado na fixture: {args!r}")
+print(json.dumps(dados))

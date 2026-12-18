@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Lead validado pelos guardrails (Sift)",
+  "type": "object",
+  "required": [
+    "lead_id",
+    "url_limpa",
+    "dominio",
+    "guardrails_entrada",
+    "crawl",
+    "guardrails_crawl",
+    "decisao_final"
+  ],
+  "properties": {
+    "lead_id": {
+      "type": "string"
+    },
+    "url_bruta": {
+      "type": "string"
+    },
+    "url_limpa": {
+      "type": "string"
+    },
+    "dominio": {
+      "type": "string"
+    },
+    "guardrails_entrada": {
+      "type": "object",
+      "properties": {
+        "decisao": {
+          "enum": [
+            "APROVADA",
+            "HITL",
+            "BLOQUEADA",
+            "DUPLICADA"
+          ]
+        },
+        "motivos": {
+          "type": "string"
+        },
+        "ajustes": {
+          "type": "string"
+        }
+      }
+    },
+    "crawl": {
+      "type": "object",
+      "properties": {
+        "arquivo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "conteudo_lido": {
+          "type": "boolean"
+        },
+        "palavras": {
+          "type": "integer"
+        },
+        "sinais_erro": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "injecao_detectada": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cnpjs_validos": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^\\d{14}$"
+          }
+        },
+        "politicas_encontradas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "guardrails_crawl": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "gravidade",
+          "guardrail",
+          "mensagem"
+        ],
+        "properties": {
+          "gravidade": {
+            "enum": [
+              "BLOQUEIO",
+              "HITL",
+              "INFO"
+            ]
+          },
+          "guardrail": {
+            "type": "string"
+          },
+          "mensagem": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "decisao_final": {
+      "enum": [
+        "LIBERADO_PARA_AGENTE",
+        "AGUARDANDO_CONTEUDO",
+        "HITL",
+        "BLOQUEADA",
+        "DUPLICADA"
+      ]
+    },
+    "solicitacao_hitl": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "pacote_agente": {
+      "type": "object",
+      "description": "Só existe quando decisao_final = LIBERADO_PARA_AGENTE",
+      "required": [
+        "instrucao_fixa",
+        "conteudo_site"
+      ],
+      "properties": {
+        "instrucao_fixa": {
+          "type": "string"
+        },
+        "conteudo_site": {
+          "type": "string"
+        },
+        "truncado": {
+          "type": "boolean"
+        },
+        "sinais": {
+          "type": "object"
+        }
+      }
+    }
+  }
+}

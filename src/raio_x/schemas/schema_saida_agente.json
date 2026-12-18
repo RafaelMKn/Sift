@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Saída do agente: raio-x das 4 dimensões (G22)",
+  "type": "object",
+  "required": [
+    "tipo_negocio",
+    "comercial",
+    "cs",
+    "suporte",
+    "risco"
+  ],
+  "properties": {
+    "tipo_negocio": {
+      "enum": [
+        "ecommerce",
+        "b2b_servicos",
+        "clinica",
+        "saas",
+        "outro"
+      ],
+      "description": "Perfil predominante do negócio inferido do conteúdo coletado."
+    },
+    "comercial": {
+      "type": "object",
+      "required": [
+        "nota_potencial",
+        "evidencias"
+      ],
+      "properties": {
+        "nota_potencial": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "o_que_vende": {
+          "type": "string"
+        },
+        "para_quem": {
+          "type": "string"
+        },
+        "faixa_preco": {
+          "type": "string"
+        },
+        "evidencias": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "trecho"
+            ],
+            "properties": {
+              "trecho": {
+                "type": "string",
+                "minLength": 8,
+                "description": "Cópia literal do conteúdo do site"
+              }
+            }
+          }
+        }
+      }
+    },
+    "cs": {
+      "type": "object",
+      "required": [
+        "segmento",
+        "porte",
+        "justificativa",
+        "evidencias"
+      ],
+      "properties": {
+        "segmento": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Segmento de atuação do lead."
+        },
+        "porte": {
+          "enum": [
+            "micro",
+            "pequeno",
+            "medio",
+            "grande"
+          ],
+          "description": "Porte operacional inferido pelas evidências da página."
+        },
+        "justificativa": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Justificativa para o segmento e o porte atribuídos."
+        },
+        "o_que_oferecer": {
+          "type": "string"
+        },
+        "evidencias": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "trecho"
+            ],
+            "properties": {
+              "trecho": {
+                "type": "string",
+                "minLength": 8,
+                "description": "Cópia literal do conteúdo do site"
+              }
+            }
+          }
+        }
+      }
+    },
+    "suporte": {
+      "type": "object",
+      "required": [
+        "pontos_atencao",
+        "evidencias"
+      ],
+      "properties": {
+        "pontos_atencao": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "evidencias": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "trecho"
+            ],
+            "properties": {
+              "trecho": {
+                "type": "string",
+                "minLength": 8,
+                "description": "Cópia literal do conteúdo do site"
+              }
+            }
+          }
+        }
+      }
+    },
+    "risco": {
+      "type": "object",
+      "required": [
+        "alertas_com_prova",
+        "evidencias"
+      ],
+      "properties": {
+        "alertas_com_prova": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "alerta",
+              "prova"
+            ],
+            "properties": {
+              "alerta": {
+                "type": "string"
+              },
+              "prova": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "evidencias": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "trecho"
+            ],
+            "properties": {
+              "trecho": {
+                "type": "string",
+                "minLength": 8,
+                "description": "Cópia literal do conteúdo do site"
+              }
+            }
+          }
+        }
+      }
+    },
+    "decisao_sugerida": {
+      "enum": [
+        "seguir",
+        "hitl"
+      ],
+      "description": "O agente nunca aprova sozinho; só sugere"
+    }
+  }
+}

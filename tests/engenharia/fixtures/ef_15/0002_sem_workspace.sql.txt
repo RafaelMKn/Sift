@@ -1,0 +1,5 @@
+-- Canário do EF.15: entidade nova sem workspace_id.
+CREATE TABLE cliente_novo (
+    id uuid PRIMARY KEY,
+    nome text NOT NULL
+);

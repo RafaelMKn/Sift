@@ -1,0 +1,19 @@
+name: Workflow sem passo anterior de sync
+on: push
+jobs:
+  outro-job:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: uv sync --frozen --python 3.12 --extra dev
+  sem-sync:
+    runs-on: ubuntu-24.04
+    needs: outro-job
+    steps:
+      - name: Plugin Python sem sync
+        run: bash verificar.d/docs-canario-venv.sh
+  fora-de-ordem:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Grupo Python antes do sync
+        run: ./verificar.sh py
+      - run: uv sync --frozen --python 3.12 --extra dev

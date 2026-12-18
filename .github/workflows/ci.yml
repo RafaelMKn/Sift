@@ -1,0 +1,175 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - '*'
+      - '.github/**'
+      - 'data/**'
+      - 'db/**'
+      - 'design_system/**'
+      - 'qualidade/**'
+      - 'scripts/**'
+      - 'src/**'
+      - 'tests/**'
+      - 'verificar.d/**'
+      - 'web/**'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      c901: ${{ steps.verificar.outputs.c901 }}
+      cobertura: ${{ steps.verificar.outputs.cobertura_python }}
+      diff: ${{ steps.verificar.outputs.diff }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Gitleaks e diff-cover precisam do histórico completo.
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.12.12'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Instalar dependências Python
+        run: uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra crawl
+      # Os canários pytest de Biome e jscpd usam os binários do lockfile do front.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Instalar ferramentas dos canários web
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Instalar actionlint verificado
+        env:
+          ACTIONLINT_VERSION: '1.7.12'
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          cd "$RUNNER_TEMP" || exit 1
+          arquivo="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${arquivo}" \
+            --output "$arquivo"
+          printf '%s  %s\n' "$ACTIONLINT_SHA256" "$arquivo" | sha256sum --check
+          mkdir -p actionlint-bin
+          tar -xzf "$arquivo" -C actionlint-bin actionlint
+          printf '%s\n' "$RUNNER_TEMP/actionlint-bin" >> "$GITHUB_PATH"
+      # Mantenha este provisionamento em sincronia com seguranca.yml.
+      - name: Instalar scanners verificados (Linux amd64)
+        env:
+          GITLEAKS_VERSION: '8.30.0'
+          GITLEAKS_SHA256: 79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e
+          OSV_VERSION: '2.3.3'
+          OSV_SHA256: 777b4bb7ddd10bdcc8a1aa398d37d05e91e866e7586f9cff3fca2f72b8153033
+          SEMGREP_WHEEL_URL: https://files.pythonhosted.org/packages/b8/4b/91d05acc6a53175815401acf6e27ea702af91de74b185063278fdffe08a5/semgrep-1.151.0-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-musllinux_1_0_x86_64.manylinux2014_x86_64.whl
+          SEMGREP_SHA256: 2ffe0351049ce466953043a4a01f91c56ea1acfd179c9ade0c0ff17d2b2861aa
+        run: |
+          cd "$RUNNER_TEMP"
+          export UV_TOOL_BIN_DIR="$RUNNER_TEMP/sift-scanners"
+          mkdir -p "$UV_TOOL_BIN_DIR"
+          baixar() {
+            local url=$1 sha=$2 arquivo=${1##*/}
+            curl --fail --silent --show-error --location --retry 3 --output "$arquivo" "$url"
+            printf '%s  %s\n' "$sha" "$arquivo" | sha256sum --check --strict
+          }
+          arquivo="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          baixar "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${arquivo}" "$GITLEAKS_SHA256"
+          tar -xzf "$arquivo" -C "$UV_TOOL_BIN_DIR" gitleaks
+          baixar "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64" "$OSV_SHA256"
+          install -m 755 osv-scanner_linux_amd64 "$UV_TOOL_BIN_DIR/osv-scanner"
+          baixar "$SEMGREP_WHEEL_URL" "$SEMGREP_SHA256"
+          uv tool install --python /usr/bin/python3 "$RUNNER_TEMP/${SEMGREP_WHEEL_URL##*/}"
+          printf '%s\n' "$UV_TOOL_BIN_DIR" >> "$GITHUB_PATH"
+      - name: Instalar oasdiff verificado
+        env:
+          OASDIFF_VERSION: '1.41.0'
+          OASDIFF_SHA256: 96365453163118e6503eb71742643d9ee67f91aedbaadd1a1ce9c6213e3b71c7
+        run: |
+          cd "$RUNNER_TEMP" || exit 1
+          arquivo="oasdiff_${OASDIFF_VERSION}_linux_amd64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/oasdiff/oasdiff/releases/download/v${OASDIFF_VERSION}/${arquivo}" \
+            --output "$arquivo"
+          printf '%s  %s\n' "$OASDIFF_SHA256" "$arquivo" | sha256sum --check
+          mkdir -p oasdiff-bin
+          tar -xzf "$arquivo" -C oasdiff-bin oasdiff
+          printf '%s\n' "$RUNNER_TEMP/oasdiff-bin" >> "$GITHUB_PATH"
+      - name: Verificar Python
+        id: verificar
+        env:
+          SIFT_CI_DB_OBRIGATORIO: '1'
+          SIFT_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          ./verificar.sh py
+          printf 'Testes db: 0 skips (modo obrigatório).\n'
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      biome: ${{ steps.verificar.outputs.biome }}
+      cobertura: ${{ steps.verificar.outputs.cobertura_web }}
+      jscpd: ${{ steps.verificar.outputs.jscpd }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Instalar dependências do front
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Verificar front
+        id: verificar
+        env:
+          SIFT_DIFF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: ./verificar.sh web
+
+  resumo:
+    needs: [python, web]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Agregar resultados
+        env:
+          PYTHON_RESULTADO: ${{ needs.python.result }}
+          WEB_RESULTADO: ${{ needs.web.result }}
+          COBERTURA_PYTHON: ${{ needs.python.outputs.cobertura }}
+          COBERTURA_WEB: ${{ needs.web.outputs.cobertura }}
+          DIFF_COVER: ${{ needs.python.outputs.diff }}
+          C901: ${{ needs.python.outputs.c901 }}
+          BIOME: ${{ needs.web.outputs.biome }}
+          JSCPD: ${{ needs.web.outputs.jscpd }}
+        run: |
+          {
+            printf '## CI\n\n- Python: %s\n- Web: %s\n' "$PYTHON_RESULTADO" "$WEB_RESULTADO"
+            printf '\n### Catracas de qualidade\n\n'
+            printf -- '- %s\n' "${COBERTURA_PYTHON:-Cobertura Python: sem medição}" \
+              "${COBERTURA_WEB:-Cobertura web: sem medição}" \
+              "${DIFF_COVER:-diff-cover: sem medição}" "${C901:-C901: sem medição}" \
+              "${BIOME:-Biome: sem medição}" "${JSCPD:-jscpd: sem medição}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$PYTHON_RESULTADO" = success && test "$WEB_RESULTADO" = success

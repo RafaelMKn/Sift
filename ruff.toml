@@ -1,0 +1,17 @@
+target-version = "py312"
+include = ["*.py", "*.pyi", "*.pyw", "*.ipynb", "**/pyproject.toml", "**/ruff.toml", "**/.ruff.toml"]
+extend-exclude = ["tests/engenharia/fixtures"]
+
+[format]
+line-ending = "lf"
+
+[lint]
+# C901 é verificada separadamente por scripts/catraca-c901.py (exceções nominais).
+select = ["E", "F", "W", "B", "S", "BLE", "UP", "SIM"]
+ignore = ["E501"] # O formatter decide onde quebrar as linhas.
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.per-file-ignores]
+"tests/**" = ["S101"] # assert é a interface de asserção do pytest.

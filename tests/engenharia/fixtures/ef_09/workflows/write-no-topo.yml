@@ -1,0 +1,9 @@
+name: write-no-topo
+on: push
+permissions:
+  contents: write # Justificado, mas escopo de workflow inteiro não vale.
+jobs:
+  publicar:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo write no topo

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="preto">
+  <head>
+    <meta charset="UTF-8">
+    <!-- biome-ignore format: o script inline deve ficar idêntico a bootstrapTema (src/tema.ts), conferido por tema.test.ts -->
+    <script>
+try {
+  document.documentElement.dataset.theme = localStorage.getItem("sift-tema") === "claro" ? "claro" : "preto";
+} catch {
+  document.documentElement.dataset.theme = "preto";
+}
+    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <title>Sift</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

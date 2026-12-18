@@ -1,0 +1,9 @@
+name: Canário com referências móveis
+on: push
+jobs:
+  exemplo:
+    runs-on: ubuntu-latest
+    steps:
+      - {uses: 'actions/checkout@v4'}
+  reutilizavel:
+    uses: exemplo/ci/.github/workflows/reutilizavel.yml@main

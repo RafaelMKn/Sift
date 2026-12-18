@@ -1,0 +1,52 @@
+# Runbook: backup e restore
+
+Duas coisas têm backup: a pasta `saida/` (dado real do Beta) e, quando existir, o banco Postgres. Decisão e motivos: [ADR 0008](../../adr/0008-persistencia-e-isolamento.md).
+
+## Backup de `saida/`
+
+Feche a aplicação (`./subir.sh`) antes: o backup não é uma fotografia atômica do diretório.
+
+```bash
+sift backup saida/ ~/backups-sift/          # nome automático sift-backup-<UTC>.tar.gz
+sift backup saida/ ~/backups-sift/hoje.tar.gz
+```
+
+O comando imprime o caminho do arquivo. Ele recusa destino dentro de `saida/` e link simbólico dentro de `saida/`; ignora os temporários `.*.tmp` da escrita atômica; só renomeia o arquivo final depois de gravado e `fsync`ado, então uma queda não deixa um backup truncado com nome válido. O arquivo contém `dados/…` e `MANIFESTO.json` (SHA-256 e tamanho de cada arquivo). Guarde-o fora da máquina: ele contém URLs e análises de clientes e **não é criptografado**.
+
+## Restaurar `saida/`
+
+```bash
+sift restaurar ~/backups-sift/hoje.tar.gz saida/
+```
+
+- Destino inexistente ou vazio: restaura direto.
+- Destino com conteúdo: o comando recusa. Com `--substituir`, a pasta atual é preservada como `saida.anterior-<UTC>-<id>` (ao lado de `saida/`) e a restaurada ocupa o lugar. Nada é apagado; descarte a `.anterior-*` à mão depois de conferir.
+- A extração acontece numa pasta de preparo (`.saida.restaurando-*`) e só vira `saida/` depois de cada arquivo bater com o manifesto. Arquivo adulterado, truncado, sem manifesto ou com caminho fora de `dados/` é recusado e o destino fica intocado (exit 1).
+- No POSIX, a restauração preserva as permissões ordinárias, mas descarta setuid, setgid e sticky: o conteúdo do tar não deve conceder privilégios especiais aos arquivos ou diretórios restaurados.
+
+Conferência depois de restaurar:
+
+```bash
+(cd saida && find . -type f ! -name '*.tmp' -print0 | sort -z | xargs -0 sha256sum) > /tmp/restaurado.sha
+# rode o mesmo comando em saida.anterior-* (ou antes do backup) e compare com `diff`
+```
+
+Abra o app e confira a fila e o histórico de lotes.
+
+## Banco Postgres
+
+`sift db migrar` já grava um `pg_dump` (formato custom) antes de migrar um banco existente, por padrão em `~/.sift/backups/sift-db-<UTC>.dump` (`--backup-dir` muda a pasta). Para voltar atrás, restaure o dump; não existe migração `down`:
+
+```bash
+pg_restore --clean --if-exists --no-owner --dbname "$DATABASE_URL" ~/.sift/backups/sift-db-<UTC>.dump
+```
+
+Rode em banco descartável primeiro se houver dúvida. `pg_restore --clean` apaga os objetos antes de recriá-los.
+
+## Migração recusada por checksum
+
+`Migração <versão> foi editada depois de aplicada`: alguém alterou um `.sql` já aplicado. Restaure o arquivo original (`git checkout <ref> -- src/raio_x/db/migrations/<versão>.sql`) e coloque a correção numa migração nova. Não atualize `schema_migracao.checksum` à mão sem entender a divergência: o banco e o arquivo deixaram de descrever o mesmo esquema.
+
+## O que este runbook não cobre
+
+Backup remoto/agendado, criptografia do arquivo e restore parcial (um arquivo só). Para um arquivo só, extraia com `tar -xzf <backup> dados/<caminho>` e confira o hash no `MANIFESTO.json`.

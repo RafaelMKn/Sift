@@ -1,0 +1,18 @@
+"""Caso conforme do EF.15: usa o helper atômico; ler JSON e gravar texto não-JSON é livre."""
+
+import json
+from pathlib import Path
+
+from raio_x.arquivos import gravar_json_atomico
+
+
+def salvar(pasta: Path, dados) -> None:
+    gravar_json_atomico(pasta / "workspace" / "x.json", dados, versao_esquema=1)
+
+
+def ler(pasta: Path):
+    return json.loads((pasta / "x.json").read_text(encoding="utf-8"))
+
+
+def anotar(pasta: Path) -> None:
+    (pasta / "nota.md").write_text("texto", encoding="utf-8")

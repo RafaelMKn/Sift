@@ -1,0 +1,33 @@
+[importlinter]
+root_package = raio_x
+
+[importlinter:contract:web-sem-db]
+name = Web não depende de db
+type = forbidden
+source_modules = raio_x.web
+forbidden_modules = raio_x.db
+
+[importlinter:contract:sem-ciclos]
+name = Módulos irmãos não formam ciclos
+type = acyclic_siblings
+ancestors = raio_x
+
+[importlinter:contract:camadas]
+name = Dependências seguem das interfaces ao núcleo compartilhado
+type = layers
+containers = raio_x
+exhaustive = True
+layers =
+    __main__
+    cli : zona_abertura
+    web
+    pipeline : lotes : exportar
+    analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia
+    coleta : db : provedores_ia
+    erros : sanitizacao : arquivos : observabilidade
+# Adaptadores de infraestrutura reaproveitam regras existentes do domínio.
+# Exceções não se aplicam aos contratos de ciclos nem de acesso ao db.
+ignore_imports =
+    raio_x.coleta -> raio_x.guardrails_url
+    raio_x.db.importar -> raio_x.guardrails_url
+    raio_x.db.importar -> raio_x.liberacao

@@ -1,0 +1,64 @@
+.loja-page {
+  overflow-wrap: anywhere;
+}
+
+.loja-voltar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+  margin-bottom: var(--ds-text-lg);
+  font-size: var(--ds-text-sm);
+  color: var(--ds-text-muted);
+}
+.loja-voltar a {
+  color: inherit;
+  text-decoration: none;
+}
+.loja-voltar a:hover {
+  text-decoration: underline;
+}
+.loja-voltar .ds-icon {
+  width: var(--ds-text-sm);
+  height: var(--ds-text-sm);
+}
+.loja-voltar [aria-current] {
+  color: var(--ds-text-primary);
+  font-weight: 500;
+}
+
+.loja-estado {
+  display: grid;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-6);
+}
+.loja-erro {
+  padding: var(--ds-space-3);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-danger-bg);
+  color: var(--ds-danger);
+}
+.loja-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+}
+.loja-skel {
+  height: var(--ds-text-xl);
+  width: 46%;
+  border-radius: var(--ds-radius-xs);
+  background: var(--ds-bg-deep);
+}
+.loja-skel.curto {
+  height: var(--ds-text-base);
+  width: 30%;
+}
+
+@media (max-width: 450px) {
+  .loja-voltar {
+    margin-bottom: var(--ds-text-base);
+  }
+  .loja-estado {
+    padding: var(--ds-space-4);
+  }
+}

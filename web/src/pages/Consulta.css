@@ -1,0 +1,308 @@
+/* Consulta por URL — padrão A (TailAdmin). Só tokens de global.css; medidas em --u. */
+.consulta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-5);
+}
+.consulta .page-head {
+  margin-bottom: 0;
+}
+
+/* migalha da variante A (design_system/variantes/a-fila.html, classe .crumb do protótipo; aqui é .cq-crumb) */
+.cq-crumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+  margin-bottom: calc(-2 * var(--u));
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-sm);
+}
+.cq-crumb a {
+  color: var(--ds-text-muted);
+}
+.cq-crumb a:hover {
+  color: var(--ds-text-primary);
+}
+.cq-crumb [aria-current] {
+  color: var(--ds-text-primary);
+  font-weight: 500;
+}
+.cq-crumb-sep {
+  color: var(--ds-text-placeholder);
+}
+
+.cq-aviso {
+  background: var(--ds-warning-bg);
+  color: var(--ds-warning);
+  border-radius: var(--ds-radius-md);
+  padding: var(--ds-space-3) var(--ds-space-5);
+  font-size: var(--ds-text-sm);
+  overflow-wrap: anywhere;
+}
+.cq-aviso b {
+  color: var(--ds-warning);
+}
+
+/* ---------- progresso ---------- */
+.cq-prog {
+  padding: var(--ds-space-6);
+}
+.cq-prog-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--ds-space-4);
+  margin-bottom: var(--ds-space-5);
+}
+.cq-prog-url {
+  min-width: 0;
+}
+.cq-prog-url h2 {
+  font-size: var(--ds-text-lg);
+  overflow-wrap: anywhere;
+}
+.cq-prog-url span {
+  font-size: var(--ds-text-sm);
+}
+.cq-tempo {
+  font: 600 var(--ds-text-xl) var(--ds-font-display);
+  color: var(--ds-text-primary);
+  flex: none;
+}
+
+.cq-etapas {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--ds-space-3);
+}
+.cq-etapas li {
+  display: grid;
+  grid-template-columns: calc(28 * var(--u)) minmax(0, 1fr);
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-4);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-bg-input);
+  border: 1px solid var(--ds-line-subtle);
+}
+.cq-etapas p {
+  font-size: var(--ds-text-xs);
+  margin-top: var(--ds-space-1);
+  line-height: 1.45;
+  color: var(--ds-text-muted);
+}
+.cq-etapas p.cq-et-nota {
+  color: var(--ds-text-primary);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.cq-et-top {
+  display: flex;
+  flex-direction: column;
+  gap: calc(1 * var(--u));
+}
+.cq-et-top b {
+  color: var(--ds-text-primary);
+  font: 600 var(--ds-text-base) var(--ds-font-display);
+}
+.cq-et-estado {
+  font-size: var(--ds-text-xs);
+  font-weight: 500;
+  color: var(--ds-text-muted);
+}
+.cq-marca {
+  width: calc(26 * var(--u));
+  height: calc(26 * var(--u));
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 600 var(--ds-text-xs) var(--ds-font-display);
+  background: var(--ds-bg-surface);
+  color: var(--ds-text-muted);
+  border: 1px solid var(--ds-line-default);
+}
+.cq-etapas li.feito .cq-marca {
+  background: var(--ds-success);
+  border-color: var(--ds-success);
+  color: var(--ds-bg-surface);
+}
+.cq-etapas li.feito .cq-et-estado {
+  color: var(--ds-success);
+}
+.cq-etapas li.atual {
+  background: var(--ds-accent-tint);
+  border-color: var(--ds-accent-border);
+}
+.cq-etapas li.atual .cq-marca {
+  background: var(--ds-accent);
+  border-color: var(--ds-accent);
+  color: var(--ds-accent-ink);
+  animation: cq-pulso var(--ds-dur-pulso-lento) ease-in-out infinite;
+}
+.cq-etapas li.atual .cq-et-estado {
+  color: var(--ds-accent-text);
+}
+.cq-etapas li.erro {
+  background: var(--ds-danger-bg);
+  border-color: var(--ds-danger-border);
+}
+.cq-etapas li.erro .cq-marca {
+  background: var(--ds-danger);
+  border-color: var(--ds-danger);
+  color: var(--ds-bg-surface);
+}
+.cq-etapas li.erro .cq-et-estado {
+  color: var(--ds-danger);
+}
+.cq-etapas li.pulada {
+  background: var(--ds-bg-surface);
+  border: 1px dashed var(--ds-line-default);
+}
+.cq-etapas li.pulada .cq-et-estado {
+  color: var(--ds-warning);
+}
+.cq-etapas li.espera {
+  opacity: 0.75;
+}
+@keyframes cq-pulso {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--ds-accent-border);
+  }
+  50% {
+    box-shadow: 0 0 0 calc(6 * var(--u)) var(--ds-accent-tint);
+  }
+}
+
+/* erros: .empty-state com borda de perigo (envio, tarefa e leitura do resultado) */
+.cq-falha {
+  border-color: var(--ds-danger-border);
+}
+.cq-falha h2,
+.cq-falha h3 {
+  font-size: var(--ds-text-lg);
+  color: var(--ds-danger);
+}
+.cq-prog > .cq-falha {
+  margin-top: var(--ds-space-4);
+  padding-block: var(--ds-space-6);
+}
+.cq-falha p.mono {
+  font-size: var(--ds-text-xs);
+  color: var(--ds-text-secondary);
+  overflow-wrap: anywhere;
+}
+.cq-pronto {
+  margin-top: var(--ds-space-4);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  font-size: var(--ds-text-sm);
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-success-bg);
+  color: var(--ds-success);
+  overflow-wrap: anywhere;
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.cq-pronto a {
+  font-weight: 600;
+}
+
+/* ---------- histórico (linhas como a tabela da Fila) ---------- */
+.cq-hist {
+  overflow: hidden;
+}
+.cq-hist-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ds-space-2) var(--ds-space-3);
+  padding: var(--ds-space-4) var(--ds-space-5);
+  border-bottom: 1px solid var(--ds-line-subtle);
+}
+.cq-hist-head h2 {
+  font-size: var(--ds-text-lg);
+}
+.cq-hist-head span {
+  font-size: var(--ds-text-xs);
+}
+.cq-hist ul {
+  list-style: none;
+  padding: 0;
+}
+.cq-hist li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto calc(120 * var(--u));
+  gap: var(--ds-space-3);
+  align-items: center;
+  padding: var(--ds-space-3) var(--ds-space-5);
+  border-top: 1px solid var(--ds-line-subtle);
+}
+.cq-hist li:first-child {
+  border-top: 0;
+}
+.cq-hist li:hover {
+  background: var(--ds-accent-tint);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.cq-hist li > a {
+  justify-self: end;
+}
+.cq-hist-url {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cq-hist-url b {
+  color: var(--ds-text-primary);
+  font-size: var(--ds-text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cq-hist-url span {
+  font-size: var(--ds-text-xs);
+}
+/* estado vazio/carregando/erro dentro do card: sem moldura dupla */
+.cq-hist .cq-hist-estado {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: var(--ds-space-6) var(--ds-space-5);
+}
+
+@media (max-width: 960px) {
+  .cq-etapas {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 768px) {
+  .cq-etapas {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cq-prog {
+    padding: var(--ds-space-4);
+  }
+  .cq-hist-head,
+  .cq-hist li {
+    padding-inline: var(--ds-space-4);
+  }
+  .cq-hist li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .cq-hist li > a,
+  .cq-hist-vazio {
+    grid-column: 1 / -1;
+  }
+  .cq-hist li > a {
+    justify-self: stretch;
+  }
+  .cq-hist-vazio {
+    display: none;
+  }
+}

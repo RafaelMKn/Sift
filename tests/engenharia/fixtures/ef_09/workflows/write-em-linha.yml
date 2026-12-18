@@ -1,0 +1,9 @@
+name: write-em-linha
+on: push
+permissions: { contents: read }
+jobs:
+  publicar:
+    runs-on: ubuntu-24.04
+    permissions: { contents: read, issues: write }
+    steps:
+      - run: echo write em mapa de uma linha

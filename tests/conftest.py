@@ -1,0 +1,88 @@
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+# Permite rodar `pytest` sem instalar o pacote (pyproject também define pythonpath).
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+
+# ------------------------------------------------------------------ banco (ADR 0003)
+def pytest_configure(config):
+    # Os canários do EF.03 exercitam este conftest sem o pyproject do projeto.
+    if config.inipath is None:
+        config.addinivalue_line("markers", "db: usa um banco de dados de teste")
+
+
+def _reprovar_skip_db(report):
+    if os.environ.get("SIFT_CI_DB_OBRIGATORIO") != "1" or not report.skipped:
+        return
+    if hasattr(report, "wasxfail"):
+        return
+    report.outcome = "failed"
+    caminho, linha, motivo = report.longrepr
+    report.longrepr = (
+        f"{caminho}:{linha}: SIFT_CI_DB_OBRIGATORIO=1 proíbe skip de db: {motivo}"
+    )
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_make_collect_report(collector):
+    report = yield
+    # Alguns módulos de banco importam psycopg antes de existirem itens ou marcadores.
+    if isinstance(collector, pytest.Module) and collector.path.match("test_db_*.py"):
+        _reprovar_skip_db(report)
+    return report
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_makereport(item, call):
+    report = yield
+    usa_postgres = isinstance(item, pytest.Function) and "_pg_url" in item.fixturenames
+    if usa_postgres or item.get_closest_marker("db") or item.path.match("test_db_*.py"):
+        _reprovar_skip_db(report)
+    return report
+
+
+@pytest.fixture(scope="session")
+def _pg_url():
+    """Postgres para os testes: DATABASE_URL_TESTE, ou um Postgres embutido (pgserver)."""
+    url = os.environ.get("DATABASE_URL_TESTE")
+    if url:
+        yield url
+        return
+    pgserver = pytest.importorskip(
+        "pgserver", reason="instale pgserver ou defina DATABASE_URL_TESTE"
+    )
+    servidor = pgserver.get_server(
+        tempfile.mkdtemp(prefix="raio-x-pg-"), cleanup_mode="stop"
+    )
+    yield servidor.get_uri()
+
+
+@pytest.fixture
+def conn(_pg_url):
+    """Conexão num schema vazio e descartável por teste."""
+    psycopg = pytest.importorskip("psycopg")
+    import uuid
+
+    schema = f"t_{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(_pg_url, autocommit=True) as c:
+        c.execute(f"CREATE SCHEMA {schema}")
+        c.execute(f"SET search_path TO {schema}, public")
+        try:
+            yield c
+        finally:
+            c.execute(f"DROP SCHEMA {schema} CASCADE")
+
+
+@pytest.fixture
+def db_url(_pg_url, conn):
+    """DATABASE_URL que aponta para o schema descartável de `conn`."""
+    from urllib.parse import quote
+
+    schema = conn.execute("SELECT current_schema()").fetchone()[0]
+    sep = "&" if "?" in _pg_url else "?"
+    return f"{_pg_url}{sep}options={quote(f'-csearch_path={schema}')}"

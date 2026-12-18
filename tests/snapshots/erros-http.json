@@ -1,0 +1,167 @@
+{
+  "config-ia-corrompida": {
+    "corpo": {
+      "detail": "Configuração de IA corrompida: workspace/config_ia.json não foi alterado."
+    },
+    "status": 500
+  },
+  "config-ia-invalida": {
+    "corpo": {
+      "detail": "Provedor de IA desconhecido."
+    },
+    "status": 422
+  },
+  "consulta-sem-url": {
+    "corpo": {
+      "detail": [
+        {
+          "input": {},
+          "loc": [
+            "body",
+            "url"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        }
+      ]
+    },
+    "status": 422
+  },
+  "consulta-vazia": {
+    "corpo": {
+      "detail": "Informe uma URL"
+    },
+    "status": 422
+  },
+  "csv-extensao-invalida": {
+    "corpo": {
+      "detail": "Envie um arquivo com extensão .csv"
+    },
+    "status": 422
+  },
+  "csv-lote-ausente": {
+    "corpo": {
+      "detail": "Planilha CSV não encontrada no repositório"
+    },
+    "status": 422
+  },
+  "csv-lote-invalido": {
+    "corpo": {
+      "detail": {
+        "colunas": [
+          "nome"
+        ],
+        "erros": [
+          {
+            "erro": "Coluna de URL não encontrada.",
+            "linha": 1
+          }
+        ]
+      }
+    },
+    "status": 422
+  },
+  "csv-portfolio-invalido": {
+    "corpo": {
+      "detail": {
+        "erros": [
+          {
+            "erro": "O CSV deve ser texto UTF-8 válido.",
+            "linha": 1
+          }
+        ]
+      }
+    },
+    "status": 422
+  },
+  "filtro-invalido": {
+    "corpo": {
+      "detail": "Filtro inválido: 'inexistente'"
+    },
+    "status": 422
+  },
+  "historico-corrompido": {
+    "corpo": {
+      "detail": "Histórico de lotes corrompido: lotes/historico.json não foi alterado."
+    },
+    "status": 500
+  },
+  "lead-ausente": {
+    "corpo": {
+      "detail": "Loja ausente não encontrada"
+    },
+    "status": 404
+  },
+  "lote-ausente": {
+    "corpo": {
+      "detail": "Lote não encontrado: ausente."
+    },
+    "status": 404
+  },
+  "lote-ausente-na-fila": {
+    "corpo": {
+      "detail": "Lote não encontrado: ausente."
+    },
+    "status": 404
+  },
+  "lote-em-andamento": {
+    "corpo": {
+      "detail": "Já existe um processamento da planilha em andamento"
+    },
+    "status": 409
+  },
+  "lote-nao-ativavel": {
+    "corpo": {
+      "detail": "O lote <lote_id> ainda não está concluído."
+    },
+    "status": 409
+  },
+  "markdown-ausente": {
+    "corpo": {
+      "detail": "Sem conteúdo coletado para esta loja"
+    },
+    "status": 404
+  },
+  "nome-duplicado": {
+    "corpo": {
+      "detail": "Já existe uma oferta com o nome 'Integrações CRM/ERP'."
+    },
+    "status": 409
+  },
+  "oferta-ausente": {
+    "corpo": {
+      "detail": "Oferta 'ausente' não encontrada."
+    },
+    "status": 404
+  },
+  "oferta-invalida": {
+    "corpo": {
+      "detail": "nome é obrigatório."
+    },
+    "status": 422
+  },
+  "portfolio-corrompido": {
+    "corpo": {
+      "detail": "Portfólio corrompido: workspace/portfolio.json não foi alterado."
+    },
+    "status": 500
+  },
+  "provedor-bloqueado": {
+    "corpo": {
+      "detail": "Habilite SIFT_ALLOW_LOCAL_CLI=1 em bind local (127.0.0.1/localhost)."
+    },
+    "status": 403
+  },
+  "tarefa-ausente": {
+    "corpo": {
+      "detail": "Tarefa não encontrada"
+    },
+    "status": 404
+  },
+  "validacao-ia-sem-eco": {
+    "corpo": {
+      "detail": "Corpo de configuração de IA inválido."
+    },
+    "status": 422
+  }
+}

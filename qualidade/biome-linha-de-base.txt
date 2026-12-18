@@ -1,0 +1,16 @@
+web/src/pages/ConfigIA.tsx:async function salvar(e: FormEvent<HTMLFormElement>) {:22
+web/src/pages/ConfigIA.tsx:{PROVEDORES.map((provedor) => {:21
+web/src/pages/Consulta.tsx:function Acompanhamento({:28
+web/src/pages/Consulta.tsx:function estadoEtapa(i: number): EstadoEtapa {:54
+web/src/pages/Consulta.tsx:function notaEtapa(i: number, e: EstadoEtapa): string | null {:17
+web/src/pages/Consulta.tsx:{consultas.map((t) => {:16
+web/src/pages/Fila.tsx:export default function Fila() {:18
+web/src/pages/Fila.tsx:{visiveis.map((l, i) => {:48
+web/src/pages/Fit.tsx:function ResultadosFit({:22
+web/src/pages/fila/Painel.tsx:export function Painel({ loja, id }: { loja: Loja | null; id?: string }) {:17
+web/src/pages/fila/UploadCsv.tsx:async function carregarPrevia(arquivo: File, coluna?: string) {:17
+web/src/pages/fit/GestaoPortfolio.tsx:export function GestaoPortfolio({ aoSalvar }: { aoSalvar: () => void }) {:21
+web/src/pages/loja/RaioX.tsx:const tecla = (e: KeyboardEvent) => {:18
+web/src/pages/loja/RaioX.tsx:function Hero({:20
+web/src/styles/contrato-css.ts:export function varrerCss(nome: string, texto: string): Violacao[] {:45
+web/src/styles/contrato-css.ts:function* valoresTsx(nome: string, texto: string): Generator<ValorDeCor> {:19

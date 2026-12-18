@@ -1,0 +1,415 @@
+"""app.py — API HTTP do Sift e servidor do front compilado (web/dist).
+
+    raio-x web [--saida saida/] [--porta 8000]
+
+Rotas (CSV de importação do portfólio e markdown são texto):
+    GET  /api/status                  pasta de saída, disponibilidade de IA, lote ativo, existência de dados
+                                      e, quando há rodada medida, `metricas_rodada`
+    GET  /api/config/ia               configuração de IA por provedor, sem credenciais
+    PUT  /api/config/ia               atualiza provedor e modelos de IA
+    GET  /api/fila                    resumo com lote + lojas ordenadas (critério provisório)
+    GET  /api/fila/exportar.csv        download da fila em CSV
+    GET  /api/lojas/{id}              loja do lote ou de uma consulta avulsa (sem lote_id)
+    GET  /api/lojas/{id}/markdown     conteúdo coletado (evidência bruta)
+    GET  /api/lotes                   histórico de lotes e identificador do ativo
+    POST /api/lotes/{lote_id}/ativar  seleciona um lote concluído como ativo
+    GET  /api/portfolio               ofertas ativas (?incluir_arquivadas=true para todas)
+    POST /api/portfolio               cria uma oferta
+    PUT  /api/portfolio/{id}          atualiza parcialmente (inclui reativação)
+    DELETE /api/portfolio/{id}        arquiva a oferta sem excluí-la
+    POST /api/portfolio/importar-csv  mescla ofertas a partir do corpo cru text/csv
+    GET  /api/produtos                ofertas do portfólio avaliáveis
+    GET  /api/fit                     matriz loja x produto (vazia até o agente de fit gravar)
+    GET  /api/tarefas                 tarefas em andamento e concluídas
+    GET  /api/tarefas/{id}
+    POST /api/tarefas/lote            cria lote do kit; {"arquivo": "data/urls_exemplo.csv"} (opcional)
+    POST /api/tarefas/lote/previa     valida e mostra prévia; multipart: arquivo, coluna_url (opcional)
+    POST /api/tarefas/lote/upload     cria lote; multipart: arquivo, coluna_url (opcional)
+    POST /api/tarefas/consulta        {"url": "https://..."}
+
+Fila, exportação CSV, lojas, markdown e fit aceitam ?lote_id=; sem ele, usam o ativo ou a saída raiz.
+"""
+
+import logging
+import os
+import re
+from collections.abc import Awaitable, Callable
+from datetime import datetime, UTC
+from pathlib import Path, PureWindowsPath
+from time import perf_counter
+from typing import Any, NotRequired, TypedDict
+from uuid import uuid4
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, with_config
+
+from raio_x.exportar import filtrar_lojas, gerar_csv
+from raio_x.lotes import (
+    LIMITE_BYTES,
+    HistoricoLotes,
+    LoteNaoEncontrado,
+    PlanilhaLida,
+    ler_csv_leads,
+)
+from raio_x.portfolio import ErroImportacao, Portfolio
+from raio_x.provedores_ia import ConfigIA
+from raio_x.observabilidade import contexto_log, ler_metricas
+from raio_x.web import dados
+from raio_x.web.erros import registrar_erros
+from raio_x.web.tarefas import Tarefas
+
+_LOG = logging.getLogger("sift.web")
+_CABECALHO_REQUEST_ID = "X-Request-ID"
+_REQUEST_ID_VALIDO = re.compile(r"[A-Za-z0-9._-]{1,64}")
+PLANILHA_PADRAO = dados.RAIZ / "data" / "urls_exemplo.csv"
+DIST_PADRAO = dados.RAIZ / "web" / "dist"
+
+
+class PedidoConsulta(BaseModel):
+    url: str
+
+
+class PedidoLote(BaseModel):
+    arquivo: str | None = None
+
+
+@with_config(ConfigDict(strict=True, extra="forbid"))
+class NovaOferta(TypedDict):
+    nome: str
+    descricao: str
+    criterio_3: str
+    criterio_7: str
+    categoria: NotRequired[str]
+    ordem: NotRequired[int]
+
+
+@with_config(ConfigDict(strict=True, extra="forbid"))
+class EdicaoOferta(TypedDict, total=False):
+    nome: str
+    descricao: str
+    criterio_3: str
+    criterio_7: str
+    categoria: str
+    ordem: int
+    ativo: bool
+
+
+@with_config(ConfigDict(strict=True, extra="forbid"))
+class EdicaoConfigIA(TypedDict, total=False):
+    provedor_ativo: str
+    modelo_verificacao: str
+    modelo_analise: str
+    modelo: str
+    modelos: dict[str, dict[str, str]]
+
+
+def _request_id(recebido: str | None) -> str:
+    """Aproveita o id do cliente só se for curto e sem caracteres que sujem o log."""
+    if recebido is not None and _REQUEST_ID_VALIDO.fullmatch(recebido):
+        return recebido
+    return uuid4().hex
+
+
+def instalar_request_id(app: FastAPI) -> None:
+    """`request_id` nos logs (inclusive das tarefas disparadas) e no cabeçalho `X-Request-ID`."""
+
+    @app.middleware("http")
+    async def request_id(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        identificador = _request_id(request.headers.get(_CABECALHO_REQUEST_ID))
+        with contexto_log(request_id=identificador):
+            inicio = perf_counter()
+            resposta = await call_next(request)
+            resposta.headers[_CABECALHO_REQUEST_ID] = identificador
+            _LOG.info(
+                "requisicao",
+                extra={
+                    "metodo": request.method,
+                    "caminho": request.url.path,
+                    "status": resposta.status_code,
+                    "duracao_s": round(perf_counter() - inicio, 4),
+                },
+            )
+        return resposta
+
+
+def _ler_upload(
+    arquivo: UploadFile, coluna_url: str | None
+) -> tuple[str, bytes, PlanilhaLida]:
+    nome = PureWindowsPath(arquivo.filename or "").name
+    if Path(nome).suffix.lower() != ".csv":
+        raise HTTPException(422, "Envie um arquivo com extensão .csv")
+    conteudo = arquivo.file.read(LIMITE_BYTES + 1)
+    return nome, conteudo, ler_csv_leads(conteudo, (coluna_url or "").strip() or None)
+
+
+def criar_app(
+    saida: Path | str = "saida",
+    dist: Path | None = None,
+    tarefas: Tarefas | None = None,
+    host: str = "127.0.0.1",
+) -> FastAPI:
+    saida = Path(saida).resolve()
+    if tarefas is None:
+        tarefas = Tarefas(saida, host=host)
+    historico = HistoricoLotes(saida)
+    app = FastAPI(title="Sift", docs_url="/api/docs", openapi_url="/api/openapi.json")
+    instalar_request_id(app)
+
+    def _resolver_lote(
+        lote_id: str | None = None,
+    ) -> tuple[Path, dict[str, Any] | None]:
+        lote = historico.ativo() if lote_id is None else historico.obter(lote_id)
+        if lote_id is not None and lote is None:
+            raise LoteNaoEncontrado(f"Lote não encontrado: {lote_id}.")
+        return (saida / lote["pasta"], lote) if lote else (saida, None)
+
+    def _fila(pasta: Path) -> list[dict[str, Any]]:
+        return dados.montar_fila(dados.ler_resultado(pasta))
+
+    def _achar(
+        id_: str, lote_id: str | None
+    ) -> tuple[dict[str, Any], Path, list[dict[str, Any]] | None]:
+        if (
+            lote_id is None
+            and id_ not in (".", "..")
+            and not PureWindowsPath(id_).drive
+            and not any(c in id_ for c in ("/", "\\", "\0"))
+        ):
+            pasta_c = saida / "consultas" / id_
+            if pasta_c.is_dir():
+                regs = dados.ler_resultado(pasta_c)
+                if regs:
+                    return regs[0], pasta_c, None
+        pasta, _ = _resolver_lote(lote_id)
+        registros = dados.ler_resultado(pasta)
+        for r in registros:
+            if str(r.get("id")) == id_:
+                return r, pasta, registros
+        raise HTTPException(404, f"Loja {id_} não encontrada")
+
+    # As anotações de retorno não devem mudar a serialização nem o OpenAPI legado.
+    @app.get("/api/lotes", response_model=None)
+    def listar_lotes() -> dict[str, Any]:
+        lotes = historico.listar()
+        ativo = next((lote["lote_id"] for lote in lotes if lote["ativo"]), None)
+        return {"ativo": ativo, "lotes": lotes}
+
+    @app.post("/api/lotes/{lote_id}/ativar", response_model=None)
+    def ativar_lote(lote_id: str) -> dict[str, Any]:
+        return historico.ativar(lote_id)
+
+    @app.get("/api/status", response_model=None)
+    def status() -> dict[str, Any]:
+        pasta, lote = _resolver_lote()
+        metricas = ler_metricas(pasta)
+        return {
+            "saida": str(saida),
+            "tem_dados": (pasta / "resultado.json").exists(),
+            "lote_ativo": lote,
+            "ia": ConfigIA(saida).status_ia(host=host),
+            "planilha_padrao": PLANILHA_PADRAO.relative_to(dados.RAIZ).as_posix(),
+            # Campo opcional: ausente até existir uma rodada medida (contrato legado preservado).
+            **({"metricas_rodada": metricas} if metricas else {}),
+        }
+
+    @app.get("/api/config/ia", response_model=None)
+    def obter_config_ia() -> dict[str, Any]:
+        return ConfigIA(saida).detalhe_config(host=host)
+
+    @app.put("/api/config/ia", response_model=None)
+    def atualizar_config_ia(payload: EdicaoConfigIA) -> dict[str, Any]:
+        load_dotenv()
+        cfg = ConfigIA(saida)
+        cfg.atualizar(**payload, host=host)
+        return cfg.detalhe_config(host=host)
+
+    registrar_erros(app, endpoint_config_ia=atualizar_config_ia)
+
+    @app.get("/api/fila", response_model=None)
+    def fila(lote_id: str | None = None) -> dict[str, Any]:
+        pasta, lote = _resolver_lote(lote_id)
+        lojas = _fila(pasta)
+        return {"resumo": {**dados.resumo(lojas), "lote": lote}, "lojas": lojas}
+
+    @app.get("/api/fila/exportar.csv", response_class=Response)
+    def exportar_fila(
+        filtro: str = "todas",
+        q: str = "",
+        segmento: str | None = None,
+        porte: str | None = None,
+        lote_id: str | None = None,
+    ) -> Response:
+        pasta, lote = _resolver_lote(lote_id)
+        registros = dados.ler_resultado(pasta)
+        # Completa os contatos legados no próprio registro, antes de ordenar a fila.
+        for reg in registros:
+            if reg.get("contatos") is None:
+                reg["contatos"] = dados.montar_loja(reg, pasta)["contatos"]
+        lojas = filtrar_lojas(
+            dados.montar_fila(registros),
+            filtro=filtro,
+            q=q,
+            segmento=segmento,
+            porte=porte,
+        )
+        conteudo = gerar_csv(lojas)
+        identificador = lote["lote_id"] if lote else "resultado"
+        data_utc = datetime.now(UTC).strftime("%Y%m%d")
+        return Response(
+            content=conteudo.encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="sift-{identificador}-{data_utc}.csv"'
+            },
+        )
+
+    @app.get("/api/lojas/{id_}", response_model=None)
+    def loja(id_: str, lote_id: str | None = None) -> dict[str, Any]:
+        reg, pasta, registros = _achar(id_, lote_id)
+        detalhe = dados.montar_loja(reg, pasta)
+        if registros is not None:
+            detalhe["posicao"] = next(
+                (
+                    x["posicao"]
+                    for x in dados.montar_fila(registros)
+                    if x["id"] == detalhe["id"]
+                ),
+                None,
+            )
+        return detalhe
+
+    @app.get(
+        "/api/lojas/{id_}/markdown",
+        response_class=PlainTextResponse,
+        response_model=None,
+    )
+    def markdown(id_: str, lote_id: str | None = None) -> str:
+        reg, pasta, _ = _achar(id_, lote_id)
+        arq: str | None = ((reg.get("coleta", reg).get("evidencia")) or {}).get(
+            "arquivo"
+        )
+        if not arq or not (pasta / arq).exists():
+            raise HTTPException(404, "Sem conteúdo coletado para esta loja")
+        return (pasta / arq).read_text(encoding="utf-8")[:300_000]
+
+    @app.get("/api/portfolio", response_model=None)
+    def listar_portfolio(incluir_arquivadas: bool = False) -> list[dict[str, Any]]:
+        return Portfolio(saida).listar(incluir_arquivadas)
+
+    @app.post("/api/portfolio", status_code=201, response_model=None)
+    def criar_oferta(p: NovaOferta) -> dict[str, Any]:
+        return Portfolio(saida).criar(**p)
+
+    @app.put("/api/portfolio/{id}", response_model=None)
+    def atualizar_oferta(id: str, p: EdicaoOferta) -> dict[str, Any]:
+        return Portfolio(saida).atualizar(id, **p)
+
+    @app.delete("/api/portfolio/{id}", response_model=None)
+    def arquivar_oferta(id: str) -> dict[str, Any]:
+        return Portfolio(saida).arquivar(id)
+
+    def _importar_csv(texto: str) -> dict[str, int]:
+        return Portfolio(saida).importar_csv(texto)
+
+    @app.post(
+        "/api/portfolio/importar-csv",
+        response_model=None,
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {"text/csv": {"schema": {"type": "string"}}},
+            },
+        },
+    )
+    async def importar_csv(request: Request) -> dict[str, int]:
+        try:
+            texto = (await request.body()).decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ErroImportacao(
+                [{"linha": 1, "erro": "O CSV deve ser texto UTF-8 válido."}]
+            ) from exc
+        return await run_in_threadpool(_importar_csv, texto)
+
+    @app.get("/api/produtos", response_model=None)
+    def produtos() -> list[dict[str, str]]:
+        return Portfolio(saida).produtos_ativos()
+
+    @app.get("/api/fit", response_model=None)
+    def fit(lote_id: str | None = None) -> dict[str, Any]:
+        pasta, _ = _resolver_lote(lote_id)
+        return dados.matriz_fit(_fila(pasta), produtos())
+
+    @app.get("/api/tarefas", response_model=None)
+    def listar_tarefas() -> list[dict[str, Any]]:
+        return tarefas.listar()
+
+    @app.get("/api/tarefas/{id_}", response_model=None)
+    def obter_tarefa(id_: str) -> dict[str, Any]:
+        t = tarefas.obter(id_)
+        if not t:
+            raise HTTPException(404, "Tarefa não encontrada")
+        return t
+
+    @app.post("/api/tarefas/consulta", status_code=202, response_model=None)
+    def nova_consulta(p: PedidoConsulta) -> dict[str, Any]:
+        url = p.url.strip()
+        if not url or len(url) > 2000:
+            raise HTTPException(422, "Informe uma URL")
+        return tarefas.consultar_url(url)
+
+    @app.post("/api/tarefas/lote/previa", response_model=None)
+    def previa_lote(
+        arquivo: UploadFile = File(...),  # noqa: B008 — File é metadado de parâmetro lido pelo FastAPI.
+        coluna_url: str | None = Form(None),
+    ) -> dict[str, Any]:
+        nome, _, planilha = _ler_upload(arquivo, coluna_url)
+        return {
+            "arquivo": nome,
+            "encoding": planilha.encoding,
+            "delimitador": planilha.delimitador,
+            "colunas": planilha.colunas,
+            "coluna_url": planilha.coluna_url,
+            "previa": planilha.previa,
+            "total_urls": len(planilha.itens),
+            "ignoradas": planilha.ignoradas,
+            "ids_gerados": planilha.ids_gerados,
+        }
+
+    @app.post("/api/tarefas/lote/upload", status_code=202, response_model=None)
+    def upload_lote(
+        arquivo: UploadFile = File(...),  # noqa: B008 — File é metadado de parâmetro lido pelo FastAPI.
+        coluna_url: str | None = Form(None),
+    ) -> dict[str, Any]:
+        tarefas.exigir_lote_disponivel()
+        nome, conteudo, planilha = _ler_upload(arquivo, coluna_url)
+        return tarefas.processar_lote(planilha, nome, conteudo)
+
+    @app.post("/api/tarefas/lote", status_code=202, response_model=None)
+    def novo_lote(p: PedidoLote) -> dict[str, Any]:
+        caminho = (dados.RAIZ / p.arquivo).resolve() if p.arquivo else PLANILHA_PADRAO
+        if (
+            dados.RAIZ not in caminho.parents
+            or caminho.suffix.lower() != ".csv"
+            or not caminho.is_file()
+        ):
+            raise HTTPException(422, "Planilha CSV não encontrada no repositório")
+        return tarefas.processar_planilha(caminho)
+
+    dist = Path(dist or os.environ.get("RAIO_X_WEB_DIST") or DIST_PADRAO)
+    if (dist / "index.html").exists():
+        app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
+
+        @app.get("/{caminho:path}", include_in_schema=False)
+        def spa(caminho: str) -> FileResponse:
+            arq = (dist / caminho).resolve()
+            if caminho and dist.resolve() in arq.parents and arq.is_file():
+                return FileResponse(arq)
+            return FileResponse(dist / "index.html")
+
+    return app

@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Implanta localmente uma tag SemVer do Sift, sem tocar na versão ativa até o smoke passar.
+#   scripts/implantar.sh v1.2.3
+# Passos: extrai a tag em <raiz>/<tag>, prepara dependências e web/dist, faz backup de saida/,
+# roda o smoke E2E e só então troca o symlink <raiz>/atual. Falha em qualquer passo aborta.
+# Variáveis:
+#   SIFT_LOCAL_ROOT  raiz das versões (padrão ~/.local/share/sift-local)
+#   SAIDA            dados da aplicação (padrão <raiz>/saida)
+#   PORTA            porta da instância (padrão 8000); repassada ao smoke
+#   SIFT_REPO        repositório com a tag (padrão: o deste script)
+#   SIFT_PY          interpretador do backup (padrão <versão>/.venv/bin/python)
+#   WEB_DIST_TAR     web-dist.tar.gz do release; sem ele, o front é compilado com npm
+#   PREPARAR_CMD     substitui o preparo (uv sync, web/dist, Chromium); roda na pasta da versão
+#   SMOKE_CMD        substitui o smoke (padrão: jornadas E2E de URL e CSV); roda na pasta da versão
+# Staging = mesmo script com outra SIFT_LOCAL_ROOT, SAIDA e PORTA: docs/engenharia/runbooks/release.md.
+set -euo pipefail
+
+falhar() { printf 'ERRO: %s\n' "$1" >&2; exit 1; }
+passo() { printf '==> %s\n' "$1"; }
+
+if (( $# != 1 )); then
+  printf 'Uso: %s vX.Y.Z\n' "$0" >&2
+  exit 2
+fi
+tag=$1
+if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+  falhar "tag '$tag' não é SemVer (vX.Y.Z ou vX.Y.Z-pre)."
+fi
+
+repo=${SIFT_REPO:-$(cd -- "$(dirname -- "$0")/.." && pwd)}
+commit=$(git -C "$repo" rev-parse -q --verify "refs/tags/$tag^{commit}") ||
+  falhar "tag $tag não existe em $repo."
+
+raiz=${SIFT_LOCAL_ROOT:-$HOME/.local/share/sift-local}
+mkdir -p -- "$raiz"
+raiz=$(cd -- "$raiz" && pwd)
+saida=${SAIDA:-$raiz/saida}
+mkdir -p -- "$saida"
+saida=$(cd -- "$saida" && pwd)
+export PORTA=${PORTA:-8000} SAIDA=$saida
+
+exec 9>"$raiz/.trava"
+flock -n 9 || falhar "outra implantação ou reversão está em andamento em $raiz."
+
+destino=$raiz/$tag
+[[ ! -e $destino ]] || falhar "$destino já existe. Para voltar a ela use reverter.sh; para reinstalar, mova a pasta."
+atual=$raiz/atual
+anterior=
+if [[ -L $atual ]]; then
+  anterior=$(basename -- "$(readlink -- "$atual")")
+elif [[ -e $atual ]]; then
+  falhar "$atual existe e não é um symlink."
+fi
+
+concluido=0
+encerrar() {
+  if (( ! concluido )) && [[ -d $destino ]]; then
+    local falho=$destino.falhou-$(date -u +%Y%m%dT%H%M%SZ)
+    mv -- "$destino" "$falho"
+    printf 'Implantação abortada; "atual" não mudou. Restos para diagnóstico: %s\n' "$falho" >&2
+  fi
+}
+trap encerrar EXIT
+
+passo "Extraindo $tag (${commit:0:12}) em $destino"
+mkdir -- "$destino"
+git -C "$repo" archive --format=tar "$tag" | tar -x -C "$destino"
+printf 'tag=%s\ncommit=%s\n' "$tag" "$commit" >"$destino/.implantacao"
+
+preparar_padrao='uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra crawl &&
+if [ -n "${WEB_DIST_TAR:-}" ]; then tar -xzf "$WEB_DIST_TAR" -C web;
+else npm --prefix web ci --no-audit --no-fund && npm --prefix web run build; fi &&
+.venv/bin/python -m playwright install --only-shell chromium'
+smoke_padrao='.venv/bin/python -m pytest -q -m e2e --allow-hosts=127.0.0.1,localhost tests/e2e/test_jornadas.py -k "url_avulsa or csv"'
+
+passo "Preparando dependências e web/dist"
+(cd -- "$destino" && bash -c "${PREPARAR_CMD:-$preparar_padrao}") || falhar "preparo da versão falhou."
+
+py=${SIFT_PY:-$destino/.venv/bin/python}
+[[ -x $py ]] || falhar "interpretador $py ausente; o preparo não criou o ambiente."
+
+passo "Backup de $saida"
+mkdir -p -- "$raiz/backups"
+backup=$raiz/backups/antes-$tag-$(date -u +%Y%m%dT%H%M%SZ).tar.gz
+PYTHONPATH=$destino/src${PYTHONPATH:+:$PYTHONPATH} "$py" -m raio_x backup "$saida" "$backup" ||
+  falhar "backup de saida/ falhou."
+
+passo "Smoke E2E em $tag"
+if ! (cd -- "$destino" && bash -c "${SMOKE_CMD:-$smoke_padrao}"); then
+  falhar "smoke falhou em $tag; o symlink 'atual' não foi trocado."
+fi
+
+passo "Trocando 'atual' para $tag"
+estado=$raiz/estado
+mkdir -p -- "$estado"
+for campo in anterior backup saida implantada; do
+  case $campo in
+    anterior) valor=$anterior ;;
+    backup) valor=$backup ;;
+    saida) valor=$saida ;;
+    implantada) valor=$tag ;;
+  esac
+  printf '%s\n' "$valor" >"$estado/.$campo.novo"
+  mv -- "$estado/.$campo.novo" "$estado/$campo"
+done
+ln -s -- "$tag" "$raiz/.atual.novo"
+mv -T -- "$raiz/.atual.novo" "$atual"
+concluido=1
+printf 'Implantada %s (anterior: %s). Backup: %s\n' "$tag" "${anterior:-nenhuma}" "$backup"

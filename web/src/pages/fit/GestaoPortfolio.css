@@ -1,0 +1,104 @@
+.gestao-portfolio {
+  display: grid;
+  gap: calc(16 * var(--u));
+  overflow-wrap: anywhere;
+}
+.gestao-portfolio h2 {
+  font-size: var(--ds-text-lg);
+}
+.gestao-portfolio h3 {
+  font-size: calc(15 * var(--u));
+}
+.portfolio-linha,
+.portfolio-acoes,
+.portfolio-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: calc(8 * var(--u)) calc(12 * var(--u));
+}
+.portfolio-linha {
+  justify-content: space-between;
+}
+.portfolio-acoes label {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--u));
+  font-size: var(--ds-text-sm);
+  color: var(--ds-text-secondary);
+}
+.portfolio-acoes input[type="checkbox"] {
+  accent-color: var(--ds-accent);
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+}
+.portfolio-tags {
+  margin: calc(8 * var(--u)) 0;
+}
+.portfolio-card-acoes {
+  margin-top: calc(14 * var(--u));
+}
+.portfolio-form {
+  display: grid;
+  gap: calc(8 * var(--u));
+  padding: calc(18 * var(--u)) calc(20 * var(--u));
+  border-radius: var(--ds-radius-md);
+}
+.portfolio-form fieldset {
+  display: grid;
+  gap: calc(12 * var(--u));
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.portfolio-form fieldset > button {
+  justify-self: start;
+}
+.portfolio-form label {
+  display: grid;
+  gap: calc(4 * var(--u));
+  font-size: var(--ds-text-xs);
+  font-weight: 500;
+  color: var(--ds-text-secondary);
+}
+.portfolio-form textarea {
+  resize: vertical;
+}
+.portfolio-form code {
+  font-family: var(--ds-font-mono);
+  font-size: var(--ds-text-xs);
+  background: var(--ds-bg-deep);
+  border-radius: var(--ds-radius-xs);
+  padding: 0 calc(4 * var(--u));
+}
+.portfolio-retorno {
+  padding: calc(12 * var(--u)) calc(16 * var(--u));
+  border-radius: var(--ds-radius-sm);
+  border: var(--u) solid var(--ds-line-default);
+}
+.portfolio-retorno.ok {
+  color: var(--ds-success);
+  background: var(--ds-success-bg);
+  border-color: var(--ds-success-border);
+}
+.portfolio-retorno.err {
+  color: var(--ds-danger);
+  background: var(--ds-danger-bg);
+  border-color: var(--ds-danger-border);
+}
+.portfolio-retorno .btn {
+  margin-top: calc(8 * var(--u));
+}
+.portfolio-retorno ul {
+  margin-top: calc(4 * var(--u));
+  padding-left: calc(22 * var(--u));
+}
+
+@media (max-width: 670px) {
+  .portfolio-linha {
+    align-items: flex-start;
+  }
+  .portfolio-form {
+    padding: calc(14 * var(--u)) calc(16 * var(--u));
+  }
+}

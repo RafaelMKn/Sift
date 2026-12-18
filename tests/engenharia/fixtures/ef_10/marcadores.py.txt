@@ -1,0 +1,8 @@
+import pytest
+
+
+@pytest.mark.db
+@pytest.mark.integracao
+@pytest.mark.contrato
+def test_marcadores_registrados():
+    pass

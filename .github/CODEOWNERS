@@ -1,0 +1,4 @@
+# Há um único mantenedor humano. O arquivo só pede a revisão dele automaticamente.
+# Não ligue "Require review from Code Owners" no ruleset: os PRs saem da mesma conta
+# (RafaelMKn) e o GitHub não deixa a pessoa autora aprovar o próprio PR.
+* @RafaelMKn

@@ -1,0 +1,32 @@
+name: Auditoria da main
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  auditar-push:
+    if: ${{ !github.event.deleted }}
+    permissions:
+      actions: read # O campo workflow de gh pr checks lê o workflow run.
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
+      issues: write # Só este job abre a issue merge-sem-gate quando detecta um desvio.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Conferir origem e gates de cada commit do push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA_ANTES: ${{ github.event.before }}
+          SHA_DEPOIS: ${{ github.event.after }}
+        run: ./scripts/auditar-merge.sh "$SHA_ANTES" "$SHA_DEPOIS"

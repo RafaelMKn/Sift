@@ -1,0 +1,52 @@
+name: E2E
+
+on:
+  pull_request:
+    paths:
+      - 'web/**'
+      - 'src/raio_x/web/**'
+      - 'tests/e2e/**'
+      - 'verificar.sh'
+      - 'verificar.d/e2e-*.sh'
+      - '.github/workflows/e2e.yml'
+      - 'uv.lock'
+      - 'pyproject.toml'
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 6 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  jornadas:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.12.12'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Instalar dependências Python
+        run: uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra crawl
+      - name: Instalar dependências web
+        run: npm ci --no-audit --no-fund
+        working-directory: web
+      - name: Instalar Chromium do lock e bibliotecas do sistema
+        run: .venv/bin/python -m playwright install --with-deps --only-shell chromium
+      - name: Compilar e rodar as três jornadas
+        run: ./verificar.sh e2e

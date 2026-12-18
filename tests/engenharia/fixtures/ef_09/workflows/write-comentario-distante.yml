@@ -1,0 +1,13 @@
+name: write-comentario-distante
+on: push
+permissions:
+  contents: read
+jobs:
+  publicar:
+    runs-on: ubuntu-24.04
+    permissions:
+      # Comentário separado do write por outra linha não vale.
+      contents: read
+      issues: write
+    steps:
+      - run: echo comentário longe

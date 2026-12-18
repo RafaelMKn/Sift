@@ -1,0 +1,33 @@
+name: Governança de PR
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  titulo-e-caminhos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Conferir título
+        env:
+          TITULO_PR: ${{ github.event.pull_request.title }}
+        run: ./scripts/checar-titulo-pr.sh "$TITULO_PR"
+      - name: Conferir caminhos sensíveis e label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMERO_PR: ${{ github.event.pull_request.number }}
+        run: ./scripts/checar-caminhos-sensiveis.sh "$NUMERO_PR"

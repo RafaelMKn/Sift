@@ -1,0 +1,148 @@
+.config-ia {
+  max-width: calc(860 * var(--u));
+}
+.config-ia-form {
+  display: grid;
+  gap: var(--ds-space-5);
+}
+.config-ia code {
+  font-family: var(--ds-font-mono);
+  overflow-wrap: anywhere;
+}
+
+.config-ia-opcoes {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.config-ia-opcoes legend {
+  margin-bottom: var(--ds-space-1);
+  padding: 0;
+  color: var(--ds-text-primary);
+  font: 600 var(--ds-text-lg) / 1.2 var(--ds-font-display);
+}
+.config-ia-opcoes > p {
+  margin-bottom: var(--ds-space-3);
+}
+.config-ia-grade {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ds-space-3);
+}
+.config-ia-opcao {
+  display: grid;
+  align-content: start;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-4);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transition:
+    border-color var(--ds-dur-fast) var(--ds-ease-out),
+    background-color var(--ds-dur-fast) var(--ds-ease-out);
+}
+.config-ia-opcao:hover:not(:has(input:disabled)) {
+  border-color: var(--ds-line-control-hover);
+  background: var(--ds-bg-surface-hover);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.config-ia-opcao:has(input:checked) {
+  border-color: var(--ds-accent-focus);
+  background: var(--ds-accent-tint);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.config-ia-opcao:has(input:focus-visible) {
+  box-shadow: var(--ds-glow-focus);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
+.config-ia-opcao:has(input:disabled) {
+  cursor: default;
+}
+.config-ia-opcao-topo {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  color: var(--ds-text-primary);
+}
+.config-ia-opcao-topo b {
+  font-weight: 600;
+  min-width: 0;
+}
+.config-ia-opcao-topo input {
+  flex: none;
+  inline-size: var(--ds-space-4);
+  block-size: var(--ds-space-4);
+  accent-color: var(--ds-accent);
+}
+.config-ia-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1);
+}
+.config-ia-detalhe {
+  display: grid;
+  gap: var(--ds-space-1);
+  font-size: var(--ds-text-sm);
+}
+
+.config-ia-modelos {
+  display: grid;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-4);
+  overflow-wrap: anywhere;
+}
+.config-ia-modelos-topo,
+.config-ia-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+.config-ia-modelos-topo {
+  justify-content: space-between;
+}
+.config-ia-modelos-topo h2 {
+  font-size: var(--ds-text-lg);
+}
+.config-ia-campo {
+  display: grid;
+  gap: var(--ds-space-1);
+}
+.config-ia-campo label {
+  font-weight: 500;
+  color: var(--ds-text-secondary);
+}
+.config-ia-retorno:empty {
+  position: absolute;
+}
+
+.config-ia-aviso {
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border: 1px solid var(--ds-line-default);
+  border-radius: var(--ds-radius-md);
+  overflow-wrap: anywhere;
+}
+.config-ia-aviso.err {
+  color: var(--ds-danger);
+  background: var(--ds-danger-bg);
+  border-color: var(--ds-danger-border);
+}
+.config-ia-aviso.warn {
+  color: var(--ds-warning);
+  background: var(--ds-warning-bg);
+  border-color: var(--ds-warning-border);
+}
+.config-ia-aviso p {
+  margin-top: var(--ds-space-1);
+}
+.config-ia-aviso .btn {
+  margin-top: var(--ds-space-2);
+}
+
+@media (max-width: 768px) {
+  .config-ia-grade {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .config-ia-acoes .btn {
+    width: 100%;
+  }
+}

@@ -1,0 +1,16 @@
+# Caminhos relativos à raiz. Uma barra final cobre o diretório;
+# um asterisco final cobre um prefixo. As outras entradas são exatas.
+.github/
+.githooks/
+AGENTS.md
+SECURITY.md
+docs/adr/
+qualidade/caminhos-sensiveis.txt
+scripts/auditar-merge.sh
+scripts/checar-caminhos-sensiveis.sh
+scripts/checar-titulo-pr.sh
+scripts/mesclar-pr.sh
+src/raio_x/db/migrations/
+src/raio_x/guardrails_*
+src/raio_x/liberacao.py
+src/raio_x/provedores_ia.py

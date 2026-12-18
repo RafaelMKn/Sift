@@ -1,0 +1,22 @@
+{
+  "pr": {
+    "title": "fix(coleta): corrige origem",
+    "labels": [],
+    "changedFiles": 1,
+    "state": "OPEN",
+    "isDraft": false,
+    "baseRefName": "main",
+    "headRefOid": "1111111111111111111111111111111111111111",
+    "url": "https://github.com/exemplo/ef06/pull/42"
+  },
+  "checks": [
+    {"name": "CI / resumo", "bucket": "pass", "completedAt": "2026-12-09T12:00:00Z"},
+    {"name": "python", "workflow": "CI", "bucket": "pass", "completedAt": "2026-12-09T12:00:00Z"},
+    {"name": "web", "workflow": "CI", "bucket": "pass", "completedAt": "2026-12-09T12:00:00Z"},
+    {"name": "resumo", "workflow": "CI", "bucket": "pass", "completedAt": "2026-12-09T12:00:00Z"},
+    {"name": "titulo-e-caminhos", "workflow": "Governança de PR", "bucket": "pass", "completedAt": "2026-12-09T12:00:00Z"},
+    {"name": "Issue, evidência e revisão", "workflow": "Gate de PR por issue", "bucket": "pass", "completedAt": "2026-12-09T12:00:00Z"},
+    {"name": "Branch protegida", "bucket": "skipping", "completedAt": "2026-12-09T12:00:00Z"}
+  ],
+  "arquivos": [[{"filename": "docs/guia.md", "status": "modified"}]]
+}

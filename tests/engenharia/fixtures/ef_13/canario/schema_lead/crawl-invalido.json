@@ -1,0 +1,9 @@
+{
+  "lead_id": "lead-invalido",
+  "url_limpa": "https://exemplo.test/",
+  "dominio": "exemplo.test",
+  "guardrails_entrada": {"decisao": "APROVADA"},
+  "crawl": {"conteudo_lido": "não"},
+  "guardrails_crawl": [],
+  "decisao_final": "AGUARDANDO_CONTEUDO"
+}

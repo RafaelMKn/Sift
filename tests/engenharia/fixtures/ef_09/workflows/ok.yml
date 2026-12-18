@@ -1,0 +1,19 @@
+name: ok
+on: push
+permissions:
+  contents: read
+jobs:
+  comentar:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write # Abre a issue de desvio; só este job precisa.
+    steps:
+      - run: echo ok
+  rotular:
+    runs-on: ubuntu-24.04
+    permissions:
+      # Aplica o rótulo revisao-humana no PR.
+      pull-requests: write
+    steps:
+      - run: echo ok

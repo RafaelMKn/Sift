@@ -1,0 +1,6 @@
+[run]
+source = src/raio_x
+relative_files = true
+
+[report]
+precision = 2

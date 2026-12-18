@@ -1,0 +1,95 @@
+name: Segurança
+
+on:
+  pull_request:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  seguranca:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.12.12'
+          enable-cache: false
+      - name: Instalar scanners verificados (Linux amd64)
+        env:
+          GITLEAKS_VERSION: '8.30.0'
+          GITLEAKS_SHA256: 79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e
+          OSV_VERSION: '2.3.3'
+          OSV_SHA256: 777b4bb7ddd10bdcc8a1aa398d37d05e91e866e7586f9cff3fca2f72b8153033
+          SEMGREP_WHEEL_URL: https://files.pythonhosted.org/packages/b8/4b/91d05acc6a53175815401acf6e27ea702af91de74b185063278fdffe08a5/semgrep-1.151.0-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-musllinux_1_0_x86_64.manylinux2014_x86_64.whl
+          SEMGREP_SHA256: 2ffe0351049ce466953043a4a01f91c56ea1acfd179c9ade0c0ff17d2b2861aa
+        run: |
+          cd "$RUNNER_TEMP"
+          export UV_TOOL_BIN_DIR="$RUNNER_TEMP/sift-scanners"
+          mkdir -p "$UV_TOOL_BIN_DIR"
+          baixar() {
+            local url=$1 sha=$2 arquivo=${1##*/}
+            curl --fail --silent --show-error --location --retry 3 --output "$arquivo" "$url"
+            printf '%s  %s\n' "$sha" "$arquivo" | sha256sum --check --strict
+          }
+          arquivo="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          baixar "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${arquivo}" "$GITLEAKS_SHA256"
+          tar -xzf "$arquivo" -C "$UV_TOOL_BIN_DIR" gitleaks
+          baixar "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64" "$OSV_SHA256"
+          install -m 755 osv-scanner_linux_amd64 "$UV_TOOL_BIN_DIR/osv-scanner"
+          baixar "$SEMGREP_WHEEL_URL" "$SEMGREP_SHA256"
+          uv tool install --python /usr/bin/python3 "$RUNNER_TEMP/${SEMGREP_WHEEL_URL##*/}"
+          printf '%s\n' "$UV_TOOL_BIN_DIR" >> "$GITHUB_PATH"
+      - name: Gitleaks no intervalo do PR
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PONTA: ${{ github.sha }}
+        run: |
+          [[ $BASE =~ ^[0-9a-f]{40}$ && $PONTA =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "$BASE^{commit}"
+          export SIFT_GITLEAKS_CONFIG="$RUNNER_TEMP/sift-gitleaks.toml"
+          if git cat-file -e "$BASE:.gitleaks.toml" 2>/dev/null; then
+            git show "$BASE:.gitleaks.toml" > "$SIFT_GITLEAKS_CONFIG"
+          else
+            printf '[extend]\nuseDefault = true\n' > "$SIFT_GITLEAKS_CONFIG"
+          fi
+          script=verificar.d/py-sec-gitleaks.sh
+          if git cat-file -e "$BASE:$script" 2>/dev/null; then
+            git show "$BASE:$script" > "$RUNNER_TEMP/sift-gitleaks.sh"
+            bash "$RUNNER_TEMP/sift-gitleaks.sh" "$BASE" "$PONTA"
+          else
+            # Bootstrap: não execute um script do checkout sob revisão.
+            [[ $(git rev-parse --is-shallow-repository) == false ]]
+            git merge-base --is-ancestor "$BASE" "$PONTA"
+            gitleaks git --no-banner --redact=100 --ignore-gitleaks-allow \
+              --gitleaks-ignore-path /dev/null --config "$SIFT_GITLEAKS_CONFIG" \
+              --log-opts="--full-history --diff-merges=first-parent --text --no-textconv --no-ext-diff $BASE..$PONTA --" \
+              "$(git rev-parse --absolute-git-dir)"
+          fi
+      - name: Gitleaks no histórico completo
+        if: ${{ github.event_name != 'pull_request' }}
+        run: bash verificar.d/py-sec-gitleaks.sh
+      - name: Semgrep CE
+        if: ${{ !cancelled() }}
+        run: bash verificar.d/py-sec-semgrep.sh
+      - name: OSV nos dois lockfiles
+        if: ${{ !cancelled() }}
+        run: bash verificar.d/py-sec-osv.sh
+      - name: Provar bloqueio com canários isolados
+        if: ${{ !cancelled() }}
+        run: |
+          uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra crawl
+          .venv/bin/pytest -q tests/engenharia/test_ef_08_seguranca.py
+          .venv/bin/pytest -q -m rede tests/engenharia/test_ef_08_seguranca.py

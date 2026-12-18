@@ -1,0 +1,56 @@
+# Observabilidade base (EF.16)
+
+Logs JSON e métricas por rodada, só com a biblioteca padrão (sem OpenTelemetry, Prometheus ou agente externo). O código está em `src/raio_x/observabilidade.py`: o `.importlinter` é exaustivo e este núcleo compartilhado já é a camada que `coleta`, `provedores_ia`, `pipeline` e `web` podem importar.
+
+## Logs
+
+- Logger raiz do produto: `sift` (filhos: `sift.rodada`, `sift.web`, `sift.tarefas`). `configurar_logging()` instala um handler JSON em stderr e é chamado por `raio-x` (CLI). Sem configuração o logger fica mudo.
+- Uma linha JSON por registro: `ts` (UTC, `Z`), `nivel`, `logger`, `evento`, `request_id`, `lote_id`, `rodada_id` e os campos extras do evento. Exceções vão em `excecao.tipo` e `excecao.traceback`.
+- Nível: `SIFT_LOG_NIVEL` (`DEBUG`, `INFO`, `WARNING`, `ERROR`; padrão `INFO`; valor inválido cai em `INFO`).
+- Identificadores via `contextvars`: `contexto_log(request_id=..., lote_id=..., rodada_id=...)`. O middleware da API define `request_id` (aproveita `X-Request-ID` se for `[A-Za-z0-9._-]{1,64}`, senão gera um) e o devolve no cabeçalho da resposta. `Tarefas` copia o contexto para a thread do executor, então os logs de uma tarefa carregam o `request_id` da requisição que a criou e o `lote_id`.
+- Eventos: `requisicao`, `rodada_inicio`, `etapa_fim`, `chamada_ia`, `rodada_fim`, `tarefa_falhou`, `historico_do_lote_nao_gravado`, `tabela_de_precos_ilegivel`, `metricas_nao_gravadas`.
+
+## Redação de segredos
+
+`FiltroRedacao` + `FormatadorJSON.format` redigem para `[REDIGIDO]`, na mensagem, nos argumentos, nos campos extras, na exceção formatada e no stack:
+
+- o valor de qualquer variável de ambiente terminada em `_API_KEY`, `_TOKEN`, `_SECRET` ou `_PASSWORD` (e `DATABASE_URL`) com 4 ou mais caracteres (valores de 1 a 3 não são redigidos para não descaracterizar texto comum), lido no momento da emissão (cobre `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` e as futuras);
+- por formato, mesmo sem variável de ambiente: `Bearer <token>`, `sk-...` e `x-api-key`/`api_key` `: valor`.
+
+Limite conhecido: segredo que não está no ambiente nem tem um dos formatos acima passa. Não registre corpo de requisição ou resposta de provedor em log. `tests/engenharia/test_ef_16_logs_sem_vazamento.py` reprova `traceback.print_exc/print_exception/print_stack`, `logging.basicConfig` e `logging.getLogger` fora do namespace `sift` em `src/raio_x` (esses caminhos escapariam da redação); sem linha de base, o código atual está limpo.
+
+## Métricas da rodada
+
+`rodada_medida(pasta, rodada_id)` envolve a coleta (`coletar_csv`, tarefas da web) e a verificação/análise (`verificar_pasta`, `analisar_pasta`). Ao sair, grava `metricas_rodada.json` na pasta da saída (atômico, `versao_esquema: 1`); a verificação posterior da mesma rodada continua do arquivo existente. O `rodada_id` é o de `resultado.json` (ADR 0003); saída legada sem `rodada_id` não grava métricas.
+
+| Campo | Origem |
+| --- | --- |
+| `etapas.<nome>.duracao_s` / `execucoes` | `etapa()` / `@etapa_medida`: `guardrails_url`, `coleta`, `verificacao`, `analise` |
+| `ia.chamadas`, `tokens_entrada`, `tokens_saida` | uso devolvido pela API (Anthropic `usage.input_tokens/output_tokens`; OpenAI/OpenRouter `usage.prompt_tokens/completion_tokens`; Claude CLI `usage.input_tokens/output_tokens` do envelope, se vier); `ia.por_modelo` repete por `provedor/modelo`. Tokens de cache de prompt não entram na soma |
+| `ia.custo_estimado_usd` | tokens × tabela de preços configurável (abaixo) |
+| `ia.chamadas_sem_uso`, `chamadas_sem_preco`, `chamadas_com_erro` | contadores de lacuna |
+| `coleta.paginas`, `coleta.bytes` | cada resposta do buscador (inclui tentativas de recuperação de 404); bytes = markdown em UTF-8 |
+| `rss_pico_kb` | `resource.getrusage(RUSAGE_SELF).ru_maxrss` do processo (pico desde o início do processo); `null` no Windows |
+
+Regra de ausência: o que a API não informou é `null`, nunca estimado. Sem `usage` na resposta, tokens e custo ficam `null` (a chamada continua contada em `chamadas_sem_uso`). Soma com lacuna: `tokens_*` somam só as chamadas que informaram.
+
+Cobertura do uso de tokens: Anthropic com SDK falso, OpenAI e OpenRouter com respostas HTTP simuladas. A leitura de `usage.input_tokens` e `usage.output_tokens` no Claude CLI é uma suposição do adaptador, ainda não observada nessa CLI; quando não há `usage`, tokens e custo ficam `null`.
+
+### Preços
+
+Não há preço embutido. `SIFT_PRECOS_IA_ARQUIVO` aponta para um JSON `{"<provedor>/<modelo>": {"entrada_por_mtok_usd": N, "saida_por_mtok_usd": N}}` (USD por milhão de tokens), por exemplo `"anthropic/claude-haiku-5-5"`. Modelo fora da tabela, arquivo ausente ou ilegível: `custo_estimado_usd = null`. O custo é uma estimativa com o preço que você configurou, não fatura.
+
+## Exposição
+
+`GET /api/status` ganha o campo opcional `metricas_rodada` (conteúdo de `metricas_rodada.json` da saída ou do lote ativo). Sem rodada medida o campo é omitido, então o contrato legado (`tests/test_web_config_ia.py`) e o snapshot `docs/api/openapi.json` (rota com `response_model=None`) não mudam. O mesmo arquivo é o "registro da rodada" em disco, ao lado de `resultado.json`.
+
+## Alinhamento com `RunEvent` e métricas de benchmark
+
+- `RunEvent` ainda não define campos (a issue só lista os critérios de aceite). O alinhamento aqui é de convenção, a confirmar quando o esquema for fechado: cada linha de log é um evento com `ts`, `evento` (tipo), `rodada_id` (execução) e carga em campos próprios; `lote_id`/`request_id` correlacionam com a origem. Nenhum `RunEvent` persistido é criado no EF.16.
+- Os marcos de benchmark pedem CPU-segundos, pico de memória (cgroup), p50/p95, tráfego, tokens, cache hit e custo/lead. O EF.16 cobre duração, pico de RSS, bytes de página, tokens e custo estimado por rodada e por modelo. Não cobre CPU-segundos, p50/p95, cache hit nem memória por cgroup: lacunas para esses marcos.
+
+## Como testar
+
+- `tests/test_observabilidade.py`: formato, contexto, nível e redação.
+- `tests/test_pipeline_observabilidade.py`: rodada sobre fixture com Anthropic falsa, métricas, preço nulo e `/api/status`.
+- `tests/engenharia/test_ef_16_logs_sem_vazamento.py`: check de AST com canário.

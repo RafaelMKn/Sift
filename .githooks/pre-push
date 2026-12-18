@@ -1,0 +1,8 @@
+#!/bin/sh
+# Git fornece: ref-local oid-local ref-remota oid-remoto, uma linha por ref.
+while read -r ref_local oid_local ref_remota oid_remoto; do
+    if [ "$ref_remota" = refs/heads/main ]; then
+        printf '%s\n' 'Push direto para refs/heads/main recusado. Use scripts/mesclar-pr.sh <N>.' >&2
+        exit 1
+    fi
+done

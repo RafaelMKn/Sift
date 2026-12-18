@@ -1,0 +1,8 @@
+name: Workflow com plugin que usa o PATH
+on: push
+jobs:
+  scanner:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Plugin sem ambiente do projeto
+        run: bash verificar.d/py-canario-path.sh

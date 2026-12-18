@@ -1,0 +1,91 @@
+"""Extração determinística de telefones e e-mails do markdown coletado (raio_x.contatos)."""
+
+from raio_x.contatos import LIMITE, extrair_contatos
+
+
+def _e164(texto):
+    return [t["e164"] for t in extrair_contatos(texto)["telefones"]]
+
+
+def _emails(texto):
+    return [e["email"] for e in extrair_contatos(texto)["emails"]]
+
+
+def test_formatos_brasileiros_normalizados():
+    tels = extrair_contatos(
+        "Fixo (11) 3333-4444 · zap 11 9 1234-5678 · +55 (21) 98765-4321 · "
+        "+55 41 3030.4040 · 4899887766x"
+    )["telefones"]
+    assert [t["e164"] for t in tels] == [
+        "551133334444",
+        "5511912345678",
+        "5521987654321",
+        "554130304040",
+    ]
+    assert tels[0] == {
+        "numero": "(11) 3333-4444",
+        "e164": "551133334444",
+        "whatsapp": "https://wa.me/551133334444",
+        "celular": False,
+    }
+    assert tels[1]["numero"] == "(11) 91234-5678" and tels[1]["celular"] is True
+    assert tels[1]["whatsapp"] == "https://wa.me/5511912345678"
+
+
+def test_links_whatsapp_e_tel_no_markdown():
+    md = (
+        "[![zap](https://cdn.loja.com/whats@2x.png)](https://wa.me/5531999998888?text=Oi) "
+        "[Fale conosco](https://api.whatsapp.com/send?phone=5511912345678&text=oi) "
+        "[ligue](tel:+55%2041%203030-4040)"
+    )
+    assert _e164(md) == ["5531999998888", "5511912345678", "554130304040"]
+    assert _emails(md) == []
+
+
+def test_0800_sem_whatsapp():
+    (t,) = extrair_contatos("SAC 0800 123 4567")["telefones"]
+    assert t == {
+        "numero": "0800 123 4567",
+        "e164": "08001234567",
+        "whatsapp": None,
+        "celular": False,
+    }
+
+
+def test_rejeita_cnpj_cpf_cep_preco_data():
+    texto = (
+        "CNPJ 12.345.678/0001-90 ou 12345678000190. CPF 123.456.789-09. CEP 01310-100. "
+        "R$ 1.299,90 em 12x de R$ 108,33. Promoção até 10/12/2024 ou 2024-05-12. "
+        "Pedido #1234567890123, SKU 9912345678901"
+    )
+    assert _e164(texto) == []
+
+
+def test_emails_com_mailto_e_rejeicao_de_imagem_e_domino_falso():
+    md = (
+        "[SAC@Loja.example](mailto:sac@loja.example) contato@loja.example logo@2x.png "
+        "banner@3x.webp abcdef0123456789abcdef@sentry.wixpress.com nome@example.com "
+        "seuemail@loja.example vendas\\_online@loja.example."
+    )
+    contatos = extrair_contatos(md)
+    assert [e["email"] for e in contatos["emails"]] == [
+        "sac@loja.example",
+        "contato@loja.example",
+        "vendas_online@loja.example",
+    ]
+    assert contatos["emails"][0]["mailto"] == "mailto:sac@loja.example"
+
+
+def test_dedupe_ordem_e_limite():
+    tels = " ".join(f"(11) 9{i}000-000{i}" for i in range(1, 9))
+    texto = "(11) 91234-5678 11912345678 +5511912345678 " + tels
+    e164 = _e164(texto)
+    assert e164[0] == "5511912345678" and len(e164) == LIMITE == len(set(e164))
+    emails = " ".join(f"c{i}@loja.example" for i in range(8))
+    assert _emails("C0@loja.example " + emails) == [
+        f"c{i}@loja.example" for i in range(LIMITE)
+    ]
+
+
+def test_texto_vazio():
+    assert extrair_contatos("") == {"telefones": [], "emails": []}

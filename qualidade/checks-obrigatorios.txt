@@ -1,0 +1,6 @@
+# workflow / nome do job (campos workflow e name de gh pr checks)
+CI / python
+CI / web
+CI / resumo
+Governança de PR / titulo-e-caminhos
+Gate de PR por issue / Issue, evidência e revisão

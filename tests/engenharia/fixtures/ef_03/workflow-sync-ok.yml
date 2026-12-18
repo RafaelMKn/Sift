@@ -1,0 +1,13 @@
+name: Workflow com sync
+on: push
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: uv sync --frozen --python 3.12 --extra dev
+      - name: Plugin Python
+        run: bash verificar.d/docs-canario-venv.sh
+      - name: Grupo Python
+        run: |
+          ./verificar.sh py
+          printf 'Concluído\n'
