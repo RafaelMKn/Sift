@@ -17,7 +17,7 @@ import pytest
 from raio_x import arquivos
 
 VERSAO_FUTURA = 99
-URL = "https://www.gamerloja-exemplo.com.br/"
+URL = "https://www.example.com/"
 TEXTO_LOJA = "Camiseta básica R$ 59,90. Frete grátis acima de R$ 199. " * 20
 
 # Pacote sintético: mesmas classes que `Crawl4AIBuscador` importa, resposta fixa.
