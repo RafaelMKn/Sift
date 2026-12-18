@@ -2,6 +2,7 @@
 """Valida o PR por arquivo JSON ou por consulta somente leitura ao GitHub."""
 
 import argparse
+import itertools
 import json
 import os
 import re
@@ -16,6 +17,61 @@ BLOCOS_IGNORADOS = re.compile(
     r"^ {0,3}((`|~)\2{2,})[^\n]*\n.*?(?:^ {0,3}\1\2*[ \t]*(?=\n|\Z)|\Z)|<!--.*?(?:-->|\Z)",
     re.MULTILINE | re.DOTALL,
 )
+# Palavras (sem acento, em minúsculas) que declaram a revisão como pendente.
+MARCADORES_PENDENCIA = frozenset(
+    {
+        "pendente",
+        "pendentes",
+        "pendencia",
+        "pendencias",
+        "pending",
+        "aguardando",
+        "aguarda",
+        "aguardar",
+        "awaiting",
+        "todo",
+        "tbd",
+        "tba",
+        "wip",
+        "rascunho",
+        "draft",
+        "preencher",
+        "definir",
+    }
+)
+# Pares de palavras que declaram, no nome do revisor, ausência de parecer ou revisão em andamento.
+EXPRESSOES_AUSENCIA = frozenset(
+    {
+        ("a", "definir"),
+        ("a", "preencher"),
+        ("n", "a"),
+        ("sem", "parecer"),
+        ("sem", "revisao"),
+        ("sem", "laudo"),
+        ("sem", "veredito"),
+        ("sem", "decisao"),
+        ("em", "revisao"),
+        ("em", "analise"),
+        ("em", "andamento"),
+    }
+)
+# O veredito começa por uma destas decisões (lista fechada, sem caixa nem acento).
+DECISOES = frozenset(
+    {
+        "aprovado",
+        "aprovada",
+        "reprovado",
+        "reprovada",
+        "bloqueado",
+        "bloqueada",
+        "rejeitado",
+        "rejeitada",
+        "approved",
+        "rejected",
+        "blocked",
+    }
+)
+PLACEHOLDER = re.compile(r"<[^<>]*>")
 BRANCH_DA_ISSUE = re.compile(
     r"(?:doit/sift-issue-([1-9][0-9]*)(?:[^0-9\s]\S*)?|[A-Za-z][A-Za-z0-9_-]*/([1-9][0-9]*)-[A-Za-z0-9][A-Za-z0-9_-]*)"
 )
@@ -55,6 +111,38 @@ def normalizar_identidade(nome: str) -> str:
     ).removeprefix("@")
 
 
+def normalizar_texto(texto: str) -> str:
+    """Texto sem caixa, acentos nem caracteres invisíveis (Cf)."""
+    limpo = "".join(
+        caractere
+        for caractere in unicodedata.normalize("NFKC", texto)
+        if unicodedata.category(caractere) != "Cf"
+    )
+    sem_acento = "".join(
+        caractere
+        for caractere in unicodedata.normalize("NFD", limpo.casefold())
+        if not unicodedata.combining(caractere)
+    )
+    return unicodedata.normalize("NFC", sem_acento)
+
+
+def revisor_pendente(nome: str) -> bool:
+    """Diz se o nome é vazio, só símbolos, placeholder, marcador de pendência ou ausência."""
+    tokens = re.findall(r"[^\W_]+", normalizar_texto(nome))
+    return (
+        not tokens
+        or PLACEHOLDER.search(unicodedata.normalize("NFKC", nome)) is not None
+        or any(token in MARCADORES_PENDENCIA for token in tokens)
+        or any(par in EXPRESSOES_AUSENCIA for par in itertools.pairwise(tokens))
+    )
+
+
+def veredito_sem_decisao(veredito: str) -> bool:
+    """Exige a decisão como primeira palavra do veredito; o resto é contexto livre."""
+    primeira = re.match(r"[^\W_]+", normalizar_texto(veredito).lstrip())
+    return primeira is None or primeira[0] not in DECISOES
+
+
 def validar_revisao(corpo: str, autor_github: Any) -> None:
     login = autor_github.get("login") if isinstance(autor_github, dict) else None
     if not isinstance(login, str) or not normalizar_identidade(login):
@@ -74,6 +162,13 @@ def validar_revisao(corpo: str, autor_github: Any) -> None:
     if not revisor or not veredito.strip():
         raise GateError(
             "preencha `Revisão independente: <modelo/pessoa> — <veredito>`."
+        )
+    if revisor_pendente(nome) or veredito_sem_decisao(veredito):
+        raise GateError(
+            "a `Revisão independente:` está pendente, sem decisão ou é um placeholder; "
+            "registre o parecer real: `Revisão independente: <modelo/pessoa> — "
+            "<decisão> ...`, com a decisão como primeira palavra do veredito "
+            "(APROVADO PARA MERGE, BLOQUEADO ou REPROVADO)."
         )
     if revisor in {normalizar_identidade(autores[0]), normalizar_identidade(login)}:
         raise GateError(
