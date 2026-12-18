@@ -17,7 +17,7 @@ Os dois labels de governança do marco não são estados de triagem:
 
 | Label no GitHub | Significado |
 | --- | --- |
-| `revisao-humana` | A PR toca um caminho sensível e exige revisão humana antes do merge. |
+| `revisao-humana` | A PR toca um caminho sensível e já passou pela revisão prevista na [governança](../engenharia/governanca.md#revisão-de-caminhos-sensíveis): laudo do QA e parecer do revisor de IA, inclusive em regra de controle. |
 | `merge-sem-gate` | Identifica a issue aberta pela auditoria quando há merge na `main` sem checks verdes. |
 
 A existência desses labels não implica que os checks do marco já estejam ativos.
