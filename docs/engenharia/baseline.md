@@ -49,12 +49,4 @@ Os números locais não equivalem aos do runner do GitHub Actions. A baseline de
 
 ## No CI
 
-O script roda em qualquer job que já tenha o `uv sync` do job `python`; não precisa de rede, banco ou navegador. Para publicar a baseline em cada execução, o workflow [CI](../../.github/workflows/ci.yml) precisa de um passo novo no job `python`, depois do `./verificar.sh py`:
-
-```yaml
-- name: Baseline de latência (#9)
-  if: ${{ !cancelled() }}
-  run: .venv/bin/python scripts/medir-baseline.py --saida saida/qualidade/baseline --anexar-markdown "$GITHUB_STEP_SUMMARY"
-```
-
-E, se o JSON tiver de ficar disponível, um `actions/upload-artifact` fixado por SHA com `saida/qualidade/baseline/`. Essa mudança é de caminho sensível (`.github/`) e não faz parte deste PR; até lá, a medição de referência no CI está pendente.
+O job `python` do workflow [CI](../../.github/workflows/ci.yml) roda o passo "Baseline de latência no resumo" depois de `./verificar.sh py` (só se a verificação passar) com `--repeticoes 100` e anexa a tabela p50/p95 ao resumo do job (`$GITHUB_STEP_SUMMARY`). A baseline de referência é a desse resumo. O script não grava arquivos nem sobe artefato no CI.
