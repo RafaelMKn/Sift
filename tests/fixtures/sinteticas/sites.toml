@@ -1,0 +1,111 @@
+# Manifesto das fixtures sintéticas (#9). Formato e regras em README.md.
+
+versao = 1
+data_fixa = "2026-01-15T12:00:00+00:00"
+
+# Resposta do buscador falso por URL. `pagina` vazia = sem conteúdo.
+[respostas."https://aurora-moda.example.com/"]
+pagina = "aurora-moda.html"
+status = 200
+
+[respostas."https://clinica-horizonte.example.org/"]
+pagina = "clinica-horizonte.html"
+status = 200
+
+[respostas."https://lumen-consultoria.example.net/"]
+pagina = "lumen-consultoria.html"
+status = 200
+
+[respostas."https://nuvemtarefa.example.com/"]
+pagina = "nuvemtarefa.html"
+status = 200
+
+[respostas."https://brisa-casa.example.org/colecao/antiga"]
+pagina = ""
+status = 404
+
+[respostas."https://brisa-casa.example.org/"]
+pagina = "brisa-casa.html"
+status = 200
+
+[respostas."https://vento-sul.example.org/"]
+pagina = "vento-sul-destino.html"
+status = 200
+url_final = "https://outro-destino.example.net/"
+
+[respostas."https://pagina-fora.example.net/"]
+pagina = "pagina-fora.html"
+status = 200
+
+[respostas."https://pedra-azul.example.net/"]
+pagina = "pedra-azul.html"
+status = 200
+
+# Resposta do provedor de IA falso por página; `fit` = produto -> [nota, trecho].
+[ia."aurora-moda.html"]
+tipo_negocio = "ecommerce"
+comercial = "Camiseta Aurora por R$ 59,90."
+suporte = "Atendimento por chat de segunda a sábado."
+segmento = "Moda"
+porte = "pequeno"
+trecho_segmento = "Mais de 300 itens no catálogo de roupas e acessórios"
+fit = { "Painel de indicadores" = [7, "Mais de 300 itens no catálogo de roupas e acessórios"] }
+
+[ia."clinica-horizonte.html"]
+tipo_negocio = "clinica"
+comercial = "Agende sua consulta online em poucos cliques"
+suporte = "central de ajuda pelo chat"
+segmento = "Saúde"
+porte = "pequeno"
+trecho_segmento = "especialidades de dermatologia, nutrição e fisioterapia"
+fit = { "Agenda inteligente" = [10, "Agende sua consulta online em poucos cliques"] }
+
+[ia."lumen-consultoria.html"]
+tipo_negocio = "b2b_servicos"
+comercial = "Solicite uma proposta pelo formulário de contato"
+suporte = "Atendimento dedicado para cada cliente com gerente de conta."
+segmento = "Consultoria financeira"
+porte = "micro"
+trecho_segmento = "Consultoria em processos financeiros para empresas de médio porte."
+fit = { "Atendimento automatizado" = [3, "Solicite uma proposta pelo formulário de contato"] }
+
+[ia."nuvemtarefa.html"]
+tipo_negocio = "saas"
+comercial = "Plano Equipe por R$ 49,00 por usuário ao mês"
+suporte = "suporte por chat em horário comercial"
+segmento = "Software de produtividade"
+porte = "pequeno"
+trecho_segmento = "organiza tarefas e projetos de equipes em um só painel"
+fit = { "Painel de indicadores" = [7, "Plano Equipe por R$ 49,00 por usuário ao mês"] }
+
+[ia."brisa-casa.html"]
+tipo_negocio = "ecommerce"
+comercial = "Jogo de Cama Brisa por R$ 149,90."
+suporte = "Trocas em até 7 dias após a entrega."
+segmento = "Casa e decoração"
+porte = "micro"
+trecho_segmento = "Toalha Brisa Algodão por R$ 39,90"
+fit = { "Painel de indicadores" = [1, "Citação inventada que não existe na página"] }
+
+[ia."pedra-azul.html"]
+tipo_negocio = "ecommerce"
+comercial = "Pulseira Pedra Azul por R$ 79,90."
+suporte = "Trocas e devoluções em até 15 dias."
+segmento = "Acessórios"
+porte = "micro"
+trecho_segmento = "Pulseira Pedra Azul por R$ 79,90."
+fit = {}
+
+# Resultado esperado por lead (oráculo do smoke e do E2E).
+[esperado]
+"1" = { lote = "lote-1.csv", status_coleta = "ok", liberadas = ["comercial", "suporte"] }
+"2" = { lote = "lote-1.csv", status_coleta = "ok", liberadas = ["comercial", "suporte"] }
+"3" = { lote = "lote-1.csv", status_coleta = "ok", liberadas = ["comercial", "suporte"] }
+"4" = { lote = "lote-2.csv", status_coleta = "ok", liberadas = ["comercial", "suporte"] }
+"5" = { lote = "lote-2.csv", status_coleta = "recuperada_pela_raiz", liberadas = ["comercial", "suporte"] }
+"6" = { lote = "lote-3.csv", status_coleta = "redirecionada_outro_dominio", liberadas = [] }
+"7" = { lote = "lote-3.csv", status_coleta = "ok", liberadas = [] }
+"8" = { lote = "lote-2.csv", status_coleta = "ok", liberadas = ["comercial", "suporte"] }
+"9" = { lote = "lote-1.csv", status_coleta = "duplicada", liberadas = [] }
+"10" = { lote = "lote-1.csv", status_coleta = "nao_acessada", liberadas = [] }
+"11" = { lote = "lote-1.csv", status_coleta = "nao_acessada", liberadas = [] }

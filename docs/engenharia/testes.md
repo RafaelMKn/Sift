@@ -35,6 +35,7 @@ Não use `--force-enable-socket` no gate padrão. Para `rede`, prefira permitir 
 ## Fixtures e regressões
 
 - Padrão compartilhado com a issue de inventário: gere fixtures mínimas e sintéticas. Use nomes fictícios, URLs e e-mails sob domínios reservados como `example.test`, IDs artificiais e datas fixas. Não copie planilhas de clientes, HTML coletado, dumps, tokens, chaves ou dados pessoais, nem mesmo com parte dos campos mascarada. Para entradas novas, use `tmp_path` ou fixtures versionadas na suíte; canários de engenharia ficam em `tests/engenharia/fixtures/ef_NN/`.
+- Lead que precisa passar pela coleta usa `example.com`, `example.org` ou `example.net`: os guardrails G1–G6 bloqueiam `.test` e tratam como duplicata o mesmo domínio registrável, então cada lote comporta no máximo três leads coletáveis. A massa compartilhada fica em [`tests/fixtures/sinteticas/`](../../tests/fixtures/sinteticas/README.md), validada por `tests/test_baseline_sintetica.py`, e alimenta a [baseline de latência](baseline.md).
 - Bug corrigido = teste de regressão no mesmo conjunto de mudanças, nomeado `test_issue_<N>_<comportamento>`. O teste deve falhar antes da correção e passar depois, pela interface que apresentou o bug.
 - `experiments/` fica fora da medição de cobertura, mas **dentro do gate de segurança**. Ao configurar cobertura (EF.11), não inclua esse diretório; ao rodar os checks de segurança, não o exclua por ser experimental.
 
