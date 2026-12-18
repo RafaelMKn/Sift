@@ -116,7 +116,7 @@ Por padrão, os testes marcados `llm` não são executados. Testes de banco usam
 
 ## Como contribuir
 
-Contribuições são bem-vindas. Leia o [`CONTRIBUTING.md`](CONTRIBUTING.md): como abrir uma issue, o fluxo de fork e PR, os comandos de verificação (`./verificar.sh`), o título do PR, o `Closes #N` e o DCO (`Signed-off-by`). Todas as pessoas participantes seguem o [Código de Conduta](CODE_OF_CONDUCT.md). Para relatar uma vulnerabilidade, não abra issue: siga o [`SECURITY.md`](SECURITY.md).
+Contribuições são bem-vindas, por **issue**: use os formulários de [bug](https://github.com/RafaelMKn/Sift/issues/new?template=bug.yml) ou de [proposta de funcionalidade](https://github.com/RafaelMKn/Sift/issues/new?template=feature.yml). O repositório só aceita pull requests de colaboradores; quem não é colaborador não abre fork nem PR. O [`CONTRIBUTING.md`](CONTRIBUTING.md) explica como abrir uma issue e, para colaboradores, o fluxo de branch, PR, os comandos de verificação (`./verificar.sh`), o título do PR, o `Closes #N` e o DCO (`Signed-off-by`). Todas as pessoas participantes seguem o [Código de Conduta](CODE_OF_CONDUCT.md). Para relatar uma vulnerabilidade, não abra issue: siga o [`SECURITY.md`](SECURITY.md).
 
 ## Licença
 
