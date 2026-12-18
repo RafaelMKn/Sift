@@ -78,6 +78,62 @@ def test_check_de_caminhos_sensiveis(caso_gh, arquivo, rotulado, codigo):
 
 
 @pytest.mark.parametrize(
+    ("arquivo", "rotulado", "codigo"),
+    [
+        pytest.param(
+            {"filename": "qualidade/checks-obrigatorios.txt"},
+            False,
+            1,
+            id="sem-label",
+        ),
+        pytest.param(
+            {"filename": "qualidade/checks-obrigatorios.txt"},
+            True,
+            0,
+            id="com-label",
+        ),
+        pytest.param(
+            {
+                "filename": "qualidade/checks-excluidos.txt",
+                "previous_filename": "qualidade/checks-obrigatorios.txt",
+            },
+            False,
+            1,
+            id="renomeado",
+        ),
+        pytest.param(
+            {"filename": "qualidade/checks-obrigatorios.txt.bak"},
+            False,
+            0,
+            id="nome-parecido-nao-conta",
+        ),
+    ],
+)
+def test_checks_obrigatorios_sao_caminho_sensivel(caso_gh, arquivo, rotulado, codigo):
+    dados, rodar = caso_gh
+    dados["arquivos"] = [[arquivo]]
+    if rotulado:
+        dados["pr"]["labels"] = [{"name": "revisao-humana"}]
+    resultado, _ = rodar("checar-caminhos-sensiveis.sh", "42")
+    assert resultado.returncode == codigo, resultado.stderr
+    if codigo:
+        assert "revisao-humana" in resultado.stderr
+        assert "qualidade/checks-obrigatorios.txt" in resultado.stderr
+
+
+def test_lista_de_caminhos_sensiveis_inclui_checks_obrigatorios(pytestconfig):
+    # Raiz pelo pytest, não por constante do módulo: vale com ou sem conftest.
+    lista = pytestconfig.rootpath / "qualidade" / "caminhos-sensiveis.txt"
+    regras = [
+        linha
+        for linha in lista.read_text(encoding="utf-8").splitlines()
+        if linha and not linha.startswith("#")
+    ]
+    assert "qualidade/checks-obrigatorios.txt" in regras
+    assert "qualidade/caminhos-sensiveis.txt" in regras
+
+
+@pytest.mark.parametrize(
     ("caso", "codigo", "mensagem"),
     [
         ("verde", 0, ""),

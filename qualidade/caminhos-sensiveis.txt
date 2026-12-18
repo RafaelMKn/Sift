@@ -6,6 +6,7 @@ AGENTS.md
 SECURITY.md
 docs/adr/
 qualidade/caminhos-sensiveis.txt
+qualidade/checks-obrigatorios.txt
 scripts/auditar-merge.sh
 scripts/checar-caminhos-sensiveis.sh
 scripts/checar-titulo-pr.sh
