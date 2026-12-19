@@ -1,0 +1,119 @@
+# Execuções duráveis: esquema e contrato (#145, parte 1 da #34)
+
+Fecha o esquema e o contrato que as partes 2, 3 e 4 da [#34](https://github.com/RafaelMKn/Sift/issues/34) usam para rodar em paralelo, cada uma em arquivos próprios. Os nomes e as chaves vêm da [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md) (InvestigationRun, WorkItem, RunEvent) e o armazenamento da [ADR 0011](../adr/0011-armazenamento-beta.md) (SQLite em WAL). O banco e as migrações estão em [banco transacional SQLite](persistencia-sqlite.md).
+
+O que esta parte entrega: a migração `0003_execucao_duravel.sql`, o módulo `raio_x.execucao` (tipos e máquina de estados pura), o adaptador `raio_x.db.sqlite_execucao` e os testes de `tests/execucao`. O que ela não entrega: fila e leases (#146), ciclo da execução e eventos (#147), a tabela da ProspectingRun ([#154](https://github.com/RafaelMKn/Sift/issues/154)), tarefas, rotas e telas. Nenhuma rota, nenhum `tarefas.py` e nenhum `app.py` mudam, e nada liga o adaptador à `cli` ainda.
+
+## Estado de execução não é estado de qualificação
+
+As tabelas abaixo não têm coluna de qualificação, de Fit, de gate nem de ranking. O estado da execução diz se o trabalho está na fila, rodando, pausado ou terminado; o veredito sobre o Lead é de outra entidade (`Qualification`, ADR 0010).
+
+## Tabelas e chaves
+
+Toda tabela, chave primária, chave única e chave estrangeira começa por `workspace_id`; uma linha só aponta para linhas do mesmo Workspace (`tests/execucao/test_execucao_migracao.py` confere pelo `PRAGMA` do banco real).
+
+| Tabela | Chave primária | Unicidade | Chave estrangeira |
+| --- | --- | --- | --- |
+| `investigation_run` | `(workspace_id, investigation_run_id)` | `(workspace_id, origem, id_legado, COALESCE(rodada_id, ''))`, a da migração dos JSON (#104) | `(workspace_id, origem, id_legado)` para `migracao_lead`, só nas migradas |
+| `work_item` | `(workspace_id, work_item_id)` | `(workspace_id, investigation_run_id, acao, recurso, escopo)`: a idempotência da ADR 0010 | `(workspace_id, investigation_run_id)` para `investigation_run` |
+| `run_event` | `(workspace_id, event_id)` | `(workspace_id, tipo_execucao, execucao_id, sequencia)`: a ordem | polimórfica: um gatilho confere que a execução existe no Workspace |
+
+### `investigation_run`
+
+A tabela da migração `0002`, com estas colunas a mais: `estado`, `tipo_origem`, `prospecting_run_id`, `criada_em`, `terminada_em` e `motivo`. `origem` e `id_legado` deixam de ser obrigatórios, porque só a execução migrada os tem.
+
+- `tipo_origem`: `avulsa`, `prospeccao` ou `migrada`. Uma execução nova é `avulsa` ou `prospeccao`; `migrada` só nasce na migração dos JSON e Lotes. As linhas que a #140 já gravou ficam `migrada` e `concluida`, com `criada_em` igual ao `migrado_em` e nenhum outro campo alterado.
+- `prospecting_run_id`: o id da prospecção de onde a execução nasceu, obrigatório em `prospeccao` e proibido nas outras. Não há chave estrangeira enquanto a tabela da ProspectingRun não existe; a #154 a cria e liga a ela.
+- `iniciada_em`: instante em que a execução saiu da fila pela primeira vez. É gravado na primeira entrada em `rodando` e não se reescreve numa retomada. Nas migradas é o carimbo da rodada legada.
+- `terminada_em` e `motivo`: só existem nos estados terminais. `terminada_em` é obrigatório ao terminar (exceto nas migradas, cujo término o registro legado não traz). `motivo` é texto de 1 a 500 caracteres, obrigatório em `falhou` e opcional nos outros terminais; nunca leva segredo nem conteúdo coletado.
+- Depois de criadas, a identidade e a origem não mudam (`tipo_origem`, `prospecting_run_id`, `origem`, `id_legado`, `rodada_id`, `versao_codigo`, `migrado_em`, `criada_em` e as chaves): um `UPDATE` delas é recusado por gatilho com `registro_imutavel`.
+
+### `work_item`
+
+- `acao`, `recurso`, `escopo`: texto não vazio. A tríade, dentro da execução, é a chave de idempotência. A ADR 0010 diz que é a mesma tríade que a #37 usa para deduplicar pistas; o formato dos valores é de quem os produz, e o banco só exige que não sejam vazios.
+- `estado`: `pendente`, `em_execucao`, `concluido`, `falhou` ou `cancelado`. O banco só confere o conjunto; as transições entre eles são da fila (#146).
+- `tentativas` (começa em 0) e `limite_tentativas` (1 em diante, fixado na criação): `tentativas` nunca passa do limite.
+- `dono` e `lease_expira_em`: existem juntos e só com o item `em_execucao`. Os instantes são texto ISO 8601 em UTC, como no resto do banco.
+- `checkpoint` e `resultado_parcial`: JSON válido de até 1 MiB cada, ou nulo. O adaptador os devolve já como objeto.
+- `criado_em`, `atualizado_em`. A chave de idempotência, o `limite_tentativas`, o `criado_em` e as chaves não mudam depois de criados (`registro_imutavel`); o resto é o que a fila altera.
+- Índices: `(workspace_id, investigation_run_id, estado)` e, só para itens `em_execucao`, `(workspace_id, lease_expira_em)`.
+
+### `run_event`
+
+- `tipo_execucao`: `prospecting_run` ou `investigation_run`, e `execucao_id` o id dela; o par é a `execucao` da ADR 0010. O esquema já aceita os dois valores. Enquanto não existe tabela de ProspectingRun, um evento de `prospecting_run` é recusado (`ReferenciaInexistente`), porque não há como conferir que a execução existe; a migração da #154 troca o gatilho `run_event_execucao_existe`.
+- `sequencia`: começa em 1 em cada execução, sem buraco, independente das outras execuções e dos outros Workspaces. O gatilho `run_event_sequencia_seguinte` só aceita a próxima; o adaptador a calcula sob a trava de escrita.
+- `ts`, `evento` (1 a 100 caracteres) e `carga`: um objeto JSON de até 64 KiB (65.536 caracteres). A correlação com `request_id` e `rodada_id` da [observabilidade](observabilidade.md) vai na `carga`, e o alinhamento das linhas de log é da #147. A `carga` não leva segredo nem conteúdo coletado.
+- Só de acréscimo: `UPDATE` e `DELETE` são recusados por gatilho (`registro_imutavel`).
+
+## Máquina de estados da InvestigationRun
+
+`raio_x.execucao.modelo.TRANSICOES` é a tabela; o gatilho `investigation_run_transicao` da migração repete a mesma lista no banco, e `tests/execucao/test_execucao_maquina.py` confere os 64 pares nos dois lugares. O estado de um item e o de uma execução são coisas diferentes: esta tabela é só da execução.
+
+| De | Para |
+| --- | --- |
+| `na_fila` | `rodando`, `pausada`, `cancelada` |
+| `rodando` | `pausando`, `cancelando`, `concluida`, `falhou` |
+| `pausando` | `pausada`, `cancelando`, `concluida`, `falhou` |
+| `pausada` | `na_fila`, `cancelada` |
+| `cancelando` | `cancelada` |
+| `cancelada`, `concluida`, `falhou` | nenhum (terminais) |
+
+Regras que decorrem da tabela:
+
+- É a lista completa: 14 pares permitidos de 64. Qualquer outro, inclusive o de um estado para ele mesmo, é recusado (`TransicaoInvalida`), no modelo e no banco.
+- `pausando` e `cancelando` são os estados cooperativos: o pedido muda o estado e quem executa fecha em `pausada` ou `cancelada` entre os itens. Uma execução em `pausando` pode terminar (`concluida`, `falhou`) se o último item acabou antes da pausa.
+- Retomar uma execução pausada a devolve à fila (`pausada` para `na_fila`); `rodando` só se alcança saindo da fila.
+- `na_fila` pode ir direto a `pausada` ou `cancelada`, porque nada está rodando.
+- Esta tabela é uma escolha desta parte para o contrato; a #34 e a ADR 0010 listam os estados, mas não as transições. Mudar um par exige migração nova (o gatilho é parte do esquema) e a mesma mudança em `TRANSICOES`.
+
+## Adaptador SQLite
+
+`ArmazenamentoSqlite.execucao` (classe `ExecucaoSqlite`, em `src/raio_x/db/sqlite_execucao.py`) cumpre a porta `raio_x.execucao.modelo.ArmazenamentoExecucao`. O adaptador não importa o módulo de execução (a Infraestrutura não depende da Aplicação): satisfaz a porta por tipagem estrutural e repete as constantes fixas, e o teste confere que são as mesmas. Toda consulta e toda chave começam por `workspace_id`. Toda escrita roda em `BEGIN IMMEDIATE`. Nenhuma mensagem de erro traz caminho nem valor gravado.
+
+| Operação | O que faz | Erros |
+| --- | --- | --- |
+| `inserir_execucao(ws, id, tipo_origem, prospecting_run_id, criada_em)` | Cria em `na_fila` e devolve `True`. O mesmo id com os mesmos dados devolve `False` e não altera nada. | `ExecucaoInvalida` (origem fora de `avulsa`/`prospeccao`, ou `prospecting_run_id` incoerente com a origem); `ConflitoDeIdentidade` (id já usado com outros dados) |
+| `obter_execucao(ws, id)` | A linha ou `None`. | |
+| `transicionar_execucao(ws, id, estado_anterior=, estado_novo=, em=, motivo=None)` | Sob a trava, confere que o estado gravado ainda é `estado_anterior` e grava o novo; devolve a linha nova. Ao entrar em terminal grava `terminada_em = em`. | `ReferenciaInexistente`; `EstadoAnteriorDivergente` (outro escritor já mudou o estado); `TransicaoInvalida` (par fora do contrato, inclusive estado desconhecido); `ExecucaoInvalida` (motivo fora de terminal, ausente em `falhou` ou fora de 1 a 500 caracteres). Em qualquer erro nada é gravado. |
+| `inserir_work_item(ws, id, run_id, acao, recurso, escopo, limite_tentativas, criado_em)` | Cria `pendente` e devolve `(linha, True)`; para a mesma chave de idempotência devolve `(linha_existente, False)`, com o id que ela já tinha, e não altera nada (o limite da segunda chamada é ignorado). | `ReferenciaInexistente` (execução inexistente no Workspace); `ConflitoDeIdentidade` (o id do item já é de outro trabalho); `ExecucaoInvalida` (campo vazio, limite que não seja inteiro de 1 em diante) |
+| `obter_work_item`, `obter_work_item_por_chave`, `listar_work_items` | Leitura; a lista vem na ordem de criação. | |
+| `acrescentar_evento(ws, tipo_execucao, execucao_id, event_id, ts, evento, carga)` | Acrescenta com a próxima sequência e devolve a linha, com `carga` como objeto. Uma recusa não consome sequência. | `ReferenciaInexistente` (execução inexistente, ou `prospecting_run` por enquanto); `ExecucaoInvalida` (tipo, campo vazio, carga que não seja objeto JSON válido ou passe de 64 KiB) |
+| `listar_eventos(ws, tipo_execucao, execucao_id, depois_de=0, limite=1000)` | Eventos em ordem de `sequencia`, a partir da seguinte a `depois_de`. `limite` de 1 a 10.000. | `ExecucaoInvalida` |
+| `transacao()` | Gerenciador de contexto: o que for chamado dentro do bloco confirma junto ou é desfeito junto. | |
+
+A leitura que decide e a gravação ficam sob a mesma trava: uma transição pedida com o estado anterior errado é recusada sem gravar, mesmo que a outra conexão tenha confirmado agora (a recusa lê a versão atual, inclusive o que ainda está só no WAL; `tests/execucao/test_execucao_concorrencia.py` usa duas conexões reais ao mesmo arquivo). O mesmo vale para a sequência do evento: duas conexões escrevendo na mesma execução recebem sequências distintas e contínuas.
+
+Quem precisa de uma transição e do evento dela juntos usa `with armazenamento.execucao.transacao():`. É um bloco de escrita curto: nenhuma transação deve atravessar trabalho de rede ou de IA.
+
+Erros novos, em `raio_x.erros`: `ExecucaoInvalida` (também `ValueError`), `TransicaoInvalida` (é uma `ExecucaoInvalida`) e `EstadoAnteriorDivergente` (é um `ErroPersistencia`). Nenhuma rota os usa ainda; o mapeamento para HTTP é da parte 4.
+
+## O que cada parte pode chamar e acrescentar
+
+Cada parte em arquivos próprios; nenhuma muda a migração `0003`, a máquina de estados nem as colunas.
+
+| Parte | Arquivos | Pode chamar | Acrescenta |
+| --- | --- | --- | --- |
+| #146, fila e leases | `src/raio_x/execucao/fila.py`, `tests/execucao/test_fila*.py` | `inserir_work_item`, `obter_work_item*`, `listar_work_items`, `transacao` | As operações de fila que faltarem (tomar, renovar, concluir, falhar, liberar leases vencidos), só por acréscimo ao adaptador, em seção própria no fim de `sqlite_execucao.py`, e a porta correspondente em `fila.py`. Altera, em `work_item`, `estado`, `tentativas`, `dono`, `lease_expira_em`, `checkpoint`, `resultado_parcial` e `atualizado_em`; as colunas de identidade o banco não deixa mudar. |
+| #147, ciclo e eventos | `src/raio_x/execucao/ciclo.py`, `eventos.py`, `tests/execucao/test_ciclo*.py`, `test_eventos*.py`, seção de RunEvent de `observabilidade.md` | `inserir_execucao`, `obter_execucao`, `transicionar_execucao`, `acrescentar_evento`, `listar_eventos`, `transacao`, `raio_x.execucao.modelo` | O que faltar ao ciclo (por exemplo, listar execuções por estado para a recuperação), só por acréscimo, em seção própria no fim de `sqlite_execucao.py`. Usa `modelo.validar_transicao` para decidir antes de gravar; o banco recusa o resto. |
+| #154, ProspectingRun | uma migração própria, depois da `0003` | `inserir_execucao` com `tipo_origem="prospeccao"` e `prospecting_run_id` | A tabela `prospecting_run`, a chave estrangeira de `investigation_run.prospecting_run_id` (que exige refazer a tabela, como a 0003 fez) e a troca do gatilho `run_event_execucao_existe` para aceitar `prospecting_run`. |
+| Parte 4, tarefas e rotas | `web/tarefas.py`, `web/app.py` e rotas | `raio_x.execucao.modelo` (tipos, estados e a porta) | A ligação do adaptador por injeção na `cli`, como `ligar_persistencia`: `web` não importa `db`, direta ou indiretamente (contrato `web-sem-db` do `.importlinter`). O módulo `execucao.modelo` não importa `db`, e as partes #146 e #147 recebem o adaptador pela porta, sem importá-lo, para a `web` poder usá-las. |
+
+`raio_x.execucao` fica na camada de Aplicação do contrato de camadas, ao lado de `pipeline`, `lotes` e `exportar` ([arquitetura de camadas](arquitetura-camadas.md)). O que a `0003` e o adaptador não resolvem, e que cada parte decide: quando um item novo pode entrar numa execução já terminada, a política de retry e o tempo de um lease (#146); o que acontece na subida depois de um reinício e o formato das linhas de log (#147).
+
+## Migração 0003
+
+`src/raio_x/db/migrations/sqlite/transacional/0003_execucao_duravel.sql`. Forward-only: não há `down`. A `0001` e a `0002` não mudam (`tests/execucao/test_execucao_migracao.py` confere o checksum delas). Cada migração roda numa transação e uma que falha é desfeita.
+
+- Refaz `investigation_run`: cria a tabela nova, copia as linhas com `estado = concluida`, `tipo_origem = migrada` e `criada_em = migrado_em`, apaga a antiga e renomeia a nova, e recria o índice único da migração dos JSON. Foi preciso refazer porque a `0002` criou `origem` e `id_legado` como obrigatórios e o SQLite não afrouxa `NOT NULL` no lugar. O teste da migração parte de um banco com a `0001` e a `0002` e dados sintéticos, e confere que cada campo antigo continua igual, que `PRAGMA foreign_key_check` não acha nada e que o índice de idempotência da `0002` continua valendo.
+- Cria `work_item`, `run_event` e os gatilhos descritos acima.
+- O código da migração dos JSON (`sqlite_migracao.inserir_execucao`) passou a informar `estado`, `tipo_origem` e `criada_em` ao inserir, porque a tabela agora os exige.
+
+**Caminho de volta.** Antes de abrir o banco com este código, faça `sift backup`; o retorno é `sift restaurar` desse backup e voltar o código anterior. Um banco já migrado pela `0003` não é aceito pelo código anterior (versão desconhecida, `MigracaoDivergente`), como na [ADR 0008](../adr/0008-persistencia-e-isolamento.md).
+
+## Verificação
+
+```bash
+uv run pytest -q tests/execucao tests/persistencia_sqlite
+bash verificar.d/py-importlinter.sh
+uv run mypy
+```
