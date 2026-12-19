@@ -99,7 +99,7 @@ def test_nome_vazio_e_recusado(entrada):
     [
         ("dominio", "example.com", "example.com"),
         ("dominio", " WWW.Example.COM. ", "example.com"),
-        ("dominio", "loja.exemplo.com.br", "loja.exemplo.com.br"),
+        ("dominio", "loja.example.com", "loja.example.com"),
         ("dominio", "exemplo-um.example.org", "exemplo-um.example.org"),
         (
             "url_canonica",
@@ -122,7 +122,7 @@ def test_recurso_canonico(tipo, entrada, esperado):
         ("dominio", "https://example.com"),
         ("dominio", "example.com/contato"),
         ("dominio", f"{_USUARIO}@example.com"),
-        ("dominio", "exa mple.com"),
+        ("dominio", "exa mple.example.com"),
         ("dominio", "-example.com"),
         ("dominio", "example..com"),
         ("dominio", ""),
