@@ -2,7 +2,7 @@
 
 Núcleo do catálogo da [#33](https://github.com/RafaelMKn/Sift/issues/33), parte 1 ([#112](https://github.com/RafaelMKn/Sift/issues/112)), conforme a opção C da [ADR 0011](../adr/0011-armazenamento-beta.md): Parquet em versões imutáveis, consultado com o DuckDB como biblioteca. O pacote é [`src/raio_x/catalogo/`](../../src/raio_x/catalogo/) e é o contrato das partes 2 a 4 (importadores da RFB e do OSM e comandos da CLI).
 
-Fora do escopo desta parte: ler arquivos da RFB ou do OSM, a CLI e qualquer dado real. Os testes usam só dados sintéticos. A política de retenção (quantas versões manter e quando podar) é da [#111](https://github.com/RafaelMKn/Sift/issues/111).
+Fora do escopo desta parte: ler arquivos da RFB ou do OSM (a RFB entra na parte 2, em "Importar o recorte da RFB"), a CLI e qualquer dado real. Os testes usam só dados sintéticos. A política de retenção (quantas versões manter e quando podar) é da [#111](https://github.com/RafaelMKn/Sift/issues/111).
 
 ## Camada
 
@@ -36,7 +36,7 @@ A pasta do catálogo (`raiz`) é escolhida por quem chama.
 
 - `precisao_geo` é `municipio` (latitude e longitude presentes) ou `indisponivel` (as duas vazias).
 - `situacao_decisao_cnae` é `aceita` ou `proposta`: a situação da decisão que sustenta o `tipo_negocio_esperado`.
-- `empresario_individual` é só o indicador; quem lê a RFB o deriva da natureza jurídica (A6 do mapa). Esta parte não registra base legal nem regra de retenção para o empresário individual: ficam na #111.
+- `empresario_individual` é só o indicador; quem lê a RFB o deriva da natureza jurídica (A6 do mapa). O registro do tratamento pela LGPD está em "Importar o recorte da RFB"; a base legal é Proposta e a retenção fica na #111.
 
 **`ponto_osm` (origem OSM, ODbL).** Colunas: `osm_id`, `tipo_objeto` (`node`, `way` ou `relation`), `nome` (opcional), `etiquetas` (mapa texto→texto; guardado como JSON em `etiquetas_json`), `latitude`, `longitude`, `uf`, `municipio_codigo` e `municipio_nome` (os três opcionais). A chave é `(tipo_objeto, osm_id)`.
 
@@ -51,6 +51,49 @@ A pasta do catálogo (`raiz`) é escolhida por quem chama.
 - [`catalogo/mapa_cnae.py`](../../src/raio_x/catalogo/mapa_cnae.py) traz as 98 subclasses do [mapa](../coleta/cnae-tipos-de-negocio.md) (`MAPA_CNAE`). Um teste compara o mapa com as tabelas do documento e com a lista de Propostas.
 - `classificar_cnae(principal, secundarios)` aplica a regra de entrada da A14. Principal no mapa (`principal` ou `ambos`): perfil e situação da própria subclasse. Principal fora do mapa: entra só por secundário `ambos`; um tipo só dá esse perfil, tipos diferentes dão `tipo_negocio=None`, e a situação é `proposta` (o perfil por secundário é Proposta na A14). Sem nada no mapa devolve `None`.
 - Quem monta o lote chama `classificar_cnae` e preenche `tipo_negocio_esperado` e `situacao_decisao_cnae`; a validação recusa valor diferente do calculado.
+
+## Importar o recorte da RFB
+
+Parte 2 da #33 ([#113](https://github.com/RafaelMKn/Sift/issues/113)): [`catalogo/rfb.py`](../../src/raio_x/catalogo/rfb.py) lê os arquivos abertos do CNPJ, aplica o recorte do Beta e entrega o lote ao `publicar`. Não altera o modelo nem a publicação.
+
+```python
+from raio_x.catalogo import importar_rfb, ler_recorte_rfb
+
+resultado = importar_rfb(
+    raiz,
+    versao_fonte="2026-11",                  # a extração da RFB (por exemplo, o mês)
+    empresas=[...], estabelecimentos=[...],  # um arquivo ou a lista das partes (.csv ou .zip)
+    cnaes=..., municipios=..., naturezas=...,
+    tamanho_lote=50_000,
+)
+recorte = ler_recorte_rfb(...)               # só lê e filtra; não toca o catálogo
+```
+
+**Layout.** O do documento oficial da RFB ([Novo layout dos dados abertos do CNPJ](https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf), lido em 2026-12-19): separador `;`, CNAE secundária com as ocorrências separadas por vírgula, uma tabela de domínio (código e descrição) para CNAEs, municípios e naturezas jurídicas. O documento não diz como os campos são delimitados nem a codificação; o importador espera o que os arquivos publicados trazem: campos entre aspas, sem cabeçalho, ISO-8859-1. Isso não foi conferido com um arquivo real (os testes usam só arquivos sintéticos); confira na primeira carga. Cada argumento aceita um arquivo ou a lista das partes em que a RFB divide o arquivo; um `.zip` precisa ter um só arquivo dentro.
+
+**Recorte.**
+
+- UF em `UFS_RECORTE` (RJ) e, pelo mapa, CNAE principal `principal` ou `ambos`; CNAE secundário só vale quando a subclasse é `ambos` (`classificar_cnae`, a regra de entrada da A14). As linhas do mapa ainda Proposta entram com `situacao_decisao_cnae = proposta`. O mapa é o `MAPA_CNAE` do pacote, que um teste compara com as tabelas do [documento do mapa](../coleta/cnae-tipos-de-negocio.md); o importador também recusa uma tabela de CNAEs da RFB que não traga todas as subclasses do mapa.
+- Toda situação cadastral é importada e gravada como texto: `01` nula, `2` ativa, `3` suspensa, `4` inapta, `08` baixada (códigos do layout, com ou sem zero à esquerda). Código fora dessa lista recusa o lote. O filtro por situação é da consulta.
+- Empresário individual: `empresario_individual` é verdadeiro quando a natureza jurídica é `2135`, "Empresário (Individual)" ([A6](../coleta/cnae-tipos-de-negocio.md)). MEI é enquadramento, não natureza jurídica, e não é distinguido aqui.
+- Geolocalização: `precisao_geo = indisponivel`, sem latitude e longitude, até a [#111](https://github.com/RafaelMKn/Sift/issues/111) decidir a fonte dos centroides (P9). O código e o nome do município vêm da RFB.
+- Atribuição, licença e fonte: o padrão do manifesto (`fonte_rfb`, P1), até a #111 responder.
+- O quadro de sócios não é importado: nenhuma função recebe ou abre esse arquivo. Das colunas de empresas e estabelecimentos, só as usadas acima chegam ao catálogo; telefone, e-mail, endereço e as demais são descartadas na leitura e nunca gravadas.
+
+**Recusas.** Qualquer problema recusa o lote inteiro com `LoteRecusado`, antes de a publicação gravar algo; o `ATUAL` anterior continua valendo. Códigos: `arquivo_ausente`, `arquivo_ilegivel`, `zip_com_mais_de_um_arquivo`, `colunas_inesperadas` (inclui arquivo truncado), `formato_invalido`, `codificacao_inesperada`, `codigo_repetido`, `cnae_do_mapa_ausente_na_tabela`, `municipio_desconhecido`, `natureza_desconhecida`, `empresa_ausente` e `empresa_repetida`. Codificação inesperada é NUL, UTF-8 válido com acento (com ou sem BOM) ou caractere de controle C1. As mensagens citam tabela, linha e campo, nunca o valor. Recorte sem nenhum estabelecimento é recusado (`lote_vazio`), e `versao_fonte` vazia ou `tamanho_lote` menor que 1 levanta `ParametroInvalido`.
+
+**Memória.** Cada arquivo é lido em lotes de `tamanho_lote` registros (50.000 por padrão). Ficam na memória as tabelas de domínio e o recorte: os estabelecimentos que passaram no filtro e as empresas deles. O `publicar` recebe o recorte inteiro de uma vez, então o consumo cresce com o tamanho do recorte, não com o dos arquivos. O recorte real não foi medido.
+
+**Empresário individual e LGPD.** Registro do tratamento (a base legal fica como **Proposta** até a resposta da [#111](https://github.com/RafaelMKn/Sift/issues/111), `needs-decision`):
+
+| Item | Registro |
+|---|---|
+| Finalidade | Qualificar empresas por atividade (CNAE) e local para o Fit do Workspace, a partir de dado que a RFB publica como aberto. |
+| Dados do empresário individual | Os do estabelecimento: nome empresarial, nome fantasia, CNAE, natureza jurídica, situação, município. Nada do quadro de sócios, nem telefone, e-mail ou endereço. |
+| Minimização | Só as colunas listadas chegam ao catálogo; as demais são descartadas na leitura. |
+| Base legal | **Proposta:** LGPD, art. 7º, §3º, tratamento de dado de acesso público conforme a finalidade, a boa-fé e o interesse público da disponibilização, como no [manifesto](../coleta/politicas-fontes.md). Falta a decisão da #111. |
+| Retenção, atendimento ao titular | Não definidos: ficam na #111. |
+| Não verificado | Se o nome empresarial do empresário individual, no arquivo real, vem acompanhado de documento pessoal: conferir na primeira carga real e levar à #111. |
 
 ## Publicar
 
@@ -110,6 +153,7 @@ with abrir(raiz) as catalogo:                  # versão vigente; abrir(raiz, ve
 ```bash
 uv run pytest tests/test_catalogo_mapa_cnae.py tests/test_catalogo_validacao.py \
   tests/test_catalogo_publicacao.py tests/test_catalogo_consulta.py \
-  tests/test_catalogo_concorrencia.py tests/engenharia/test_ef_12_camadas.py
+  tests/test_catalogo_concorrencia.py tests/test_catalogo_rfb.py \
+  tests/engenharia/test_ef_12_camadas.py
 bash verificar.d/py-importlinter.sh
 ```
