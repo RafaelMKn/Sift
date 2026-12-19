@@ -89,6 +89,8 @@ Decisões sobre Instagram e Reclame Aqui (vêm da rodada extra pedida na etapa 2
 
 Biblioteca candidata: dockdb-cnpj (ver "Bibliotecas candidatas"). O comando opcional `geocodificar` fica desligado (etapa 2; ver "BrasilAPI: CEP e geocodificação").
 
+Recorte do catálogo do Beta por atividade: [Tipo de negócio e CNAE](cnae-tipos-de-negocio.md).
+
 ### OpenStreetMap (Geofabrik + Pyosmium)
 
 | Campo | Valor |
