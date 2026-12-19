@@ -26,16 +26,21 @@ if [[ $processos != auto ]] && ! [[ $processos =~ ^[1-9][0-9]*$ ]]; then
   printf 'SIFT_PYTEST_PROCESSOS inválido: %q (use um inteiro >= 1 ou auto).\n' "$processos" >&2
   exit 2
 fi
-paralelo=()
-if [[ $processos != 1 ]]; then
-  # load distribui teste a teste: um módulo lento (staging) não prende um único processo.
-  paralelo=(-n "$processos" --dist=load)
+relatorios=(--cov-report=xml:"$saida/cobertura.xml" --cov-report=json:"$saida/cobertura.json")
+cobertura=$saida/.coverage
+if [[ $processos == 1 ]]; then
+  printf 'pytest em série (1 processo).\n' >&2
+  COVERAGE_FILE=$cobertura "$python" -m pytest -q --cov "${relatorios[@]}"
+else
+  printf 'pytest com %s processos, depois os testes marcados "serie" sozinhos.\n' "$processos" >&2
+  # Fase 1: tudo, menos os testes "serie" (conftest.py, SIFT_PYTEST_FASE). A cobertura dos
+  # processos é combinada pelo pytest-cov. load distribui teste a teste, para que um módulo lento
+  # (staging) não prenda um único processo.
+  COVERAGE_FILE=$cobertura SIFT_PYTEST_FASE=paralela "$python" -m pytest -q --cov --cov-report= -n "$processos" --dist=load \
+    --durations=15 --durations-min=2.0
+  # Fase 2: só os testes "serie", em um processo, somando a cobertura da fase 1.
+  COVERAGE_FILE=$cobertura SIFT_PYTEST_FASE=serie "$python" -m pytest -q --cov --cov-append "${relatorios[@]}"
 fi
-printf 'pytest com %s processo(s).\n' "$processos" >&2
-
-COVERAGE_FILE="$saida/.coverage" "$python" -m pytest -q --cov ${paralelo[@]+"${paralelo[@]}"} \
-  --durations=15 --durations-min=2.0 \
-  --cov-report=xml:"$saida/cobertura.xml" --cov-report=json:"$saida/cobertura.json"
 
 status=0
 SIFT_QUALIDADE_PUBLICAR=1 "$python" scripts/catraca-metricas.py python "$saida/cobertura.json" qualidade/cobertura-piso.txt \

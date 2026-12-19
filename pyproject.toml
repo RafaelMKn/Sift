@@ -59,6 +59,7 @@ markers = [
     "integracao: exercita componentes reais em conjunto",
     "contrato: valida uma interface pública, como o schema OpenAPI",
     "e2e: valida um fluxo completo com a aplicação em execução",
+    "serie: mede tempo de relógio; roda sozinho, depois da fase paralela (SIFT_PYTEST_FASE)",
 ]
 # Carrega pytest-socket pelo módulo sem duplicar o entry point "socket".
 addopts = "-p no:socket -p pytest_socket --strict-markers --disable-socket --allow-unix-socket -m 'not llm and not rede and not e2e'"

@@ -23,7 +23,8 @@ def _preparar(tmp_path: Path, nucleos: int) -> tuple[Path, Path, dict[str, str]]
     registro = tmp_path / "chamadas.txt"
     python = repo / ".venv/bin/python"
     python.write_text(
-        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$REGISTRO"\n', encoding="utf-8"
+        '#!/bin/sh\nprintf "%s|%s\\n" "$SIFT_PYTEST_FASE" "$*" >> "$REGISTRO"\n',
+        encoding="utf-8",
     )
     python.chmod(0o755)
     falsos = tmp_path / "bin"
@@ -65,11 +66,15 @@ def _rodar(repo: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _linha_pytest(registro: Path) -> str:
-    linhas = registro.read_text(encoding="utf-8").splitlines()
-    assert linhas, "o plugin não chamou o python"
-    assert linhas[0].startswith("-m pytest "), linhas[0]
-    return linhas[0]
+def _chamadas_pytest(registro: Path) -> list[tuple[str, str]]:
+    """Chamadas do pytest como (fase, argumentos), na ordem em que ocorreram."""
+    chamadas = []
+    for linha in registro.read_text(encoding="utf-8").splitlines():
+        fase, _, args = linha.partition("|")
+        if args.startswith("-m pytest "):
+            chamadas.append((fase, args))
+    assert chamadas, "o plugin não chamou o pytest"
+    return chamadas
 
 
 # (núcleos, ambiente extra, argumentos de paralelismo esperados ou None para série)
@@ -108,12 +113,19 @@ CASOS_VALIDOS = [
 def test_processos_do_pytest(tmp_path, nucleos, extra, esperado):
     repo, registro, env = _preparar(tmp_path, nucleos)
     _rodar(repo, env | extra)
-    linha = _linha_pytest(registro)
-    assert linha.startswith("-m pytest -q --cov ")
+    chamadas = _chamadas_pytest(registro)
     if esperado is None:
+        assert len(chamadas) == 1
+        fase, linha = chamadas[0]
+        assert fase == ""
         assert "-n " not in linha and "--dist" not in linha
+        assert "--cov-append" not in linha
     else:
-        assert f" {esperado} " in f"{linha} "
+        assert [fase for fase, _ in chamadas] == ["paralela", "serie"]
+        paralela, serie = chamadas[0][1], chamadas[1][1]
+        assert f" {esperado} " in f"{paralela} "
+        assert "-n " not in serie and "--dist" not in serie
+        assert "--cov-append" in serie
 
 
 @pytest.mark.parametrize(
@@ -130,12 +142,13 @@ def test_variavel_invalida_reprova_antes_do_pytest(tmp_path, valor):
 def test_variavel_vazia_usa_o_padrao(tmp_path):
     repo, registro, env = _preparar(tmp_path, 8)
     _rodar(repo, env | {"SIFT_PYTEST_PROCESSOS": ""})
-    assert " -n 2 --dist=load " in f"{_linha_pytest(registro)} "
+    assert " -n 2 --dist=load " in f"{_chamadas_pytest(registro)[0][1]} "
 
 
-def test_relatorios_de_cobertura_continuam_pedidos_em_xml_e_json(tmp_path):
+@pytest.mark.parametrize("processos", ["1", "4"])
+def test_relatorios_de_cobertura_continuam_pedidos_em_xml_e_json(tmp_path, processos):
     repo, registro, env = _preparar(tmp_path, 4)
-    _rodar(repo, env | {"CI": "true"})
-    linha = _linha_pytest(registro)
+    _rodar(repo, env | {"SIFT_PYTEST_PROCESSOS": processos})
+    linha = _chamadas_pytest(registro)[-1][1]
     assert "--cov-report=xml:saida/qualidade/python/cobertura.xml" in linha
     assert "--cov-report=json:saida/qualidade/python/cobertura.json" in linha
