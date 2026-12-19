@@ -45,7 +45,7 @@ _NAMESPACE = uuid5(NAMESPACE_URL, "urn:sift:migracao-beta")
 
 
 class MigracaoFalhou(ErroSift):
-    """A carga parou depois do backup. O banco pode estar parcialmente carregado; o backup existe."""
+    """A carga parou depois do backup e foi desfeita (nenhuma linha dela fica no banco); o backup existe."""
 
 
 class ArmazenamentoMigracao(Protocol):

@@ -47,6 +47,55 @@ def pasta_do_banco(saida: Path | str) -> Path:
     return Path(saida) / PASTA_BANCO
 
 
+class _SoLeitura:
+    """As duas conexões que os adaptadores pedem, aqui a mesma, aberta só para leitura."""
+
+    def __init__(self, conexao: sqlite3.Connection) -> None:
+        self.tx = conexao
+        self.snap = conexao
+
+
+_TABELAS_DA_MIGRACAO = ("lote_legado", "oferta", "registro_legado")
+
+
+@contextmanager
+def consultar_migracao_sem_tocar(pasta: Path | str) -> Iterator[MigracaoSqlite | None]:
+    """Lê as tabelas da migração (#104) sem criar, migrar nem alterar nada na pasta do banco.
+
+    Devolve `None` se o arquivo transacional não existe ou ainda não tem as tabelas da migração
+    `0002`: nada foi migrado. A abertura é `mode=ro` com `immutable=1`: sem trava, sem `-wal` nem
+    `-shm` novos. Por isso lê só o arquivo principal, sem o que ainda está no WAL (um escritor ativo
+    ou uma queda); serve de conferência antes dos efeitos, e a conferência definitiva é a que roda
+    dentro da transação de escrita.
+    """
+    caminho = Path(pasta) / ARQUIVO_TRANSACIONAL
+    if not caminho.is_file():
+        yield None
+        return
+    try:
+        conexao = sqlite3.connect(
+            f"{caminho.resolve().as_uri()}?mode=ro&immutable=1", uri=True
+        )
+    except sqlite3.Error as erro:
+        raise traduzir_erro(erro) from erro
+    try:
+        try:
+            nomes = {
+                linha[0]
+                for linha in conexao.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+        except sqlite3.Error as erro:
+            raise traduzir_erro(erro) from erro
+        if not set(_TABELAS_DA_MIGRACAO) <= nomes:
+            yield None
+        else:
+            yield MigracaoSqlite(_SoLeitura(conexao))
+    finally:
+        conexao.close()
+
+
 def abrir_conexao(caminho: Path, busy_timeout_ms: int) -> sqlite3.Connection:
     """Abre uma conexão em autocommit (as escritas usam `BEGIN IMMEDIATE` explícito)."""
     existia = caminho.exists()

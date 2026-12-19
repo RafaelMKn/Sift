@@ -15,8 +15,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from raio_x.db import criar_backup, restaurar_backup
-from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+from raio_x.db.sqlite import (
+    ArmazenamentoSqlite,
+    consultar_migracao_sem_tocar,
+    pasta_do_banco,
+)
 from raio_x.empresas import ServicoEmpresas
+from raio_x.erros import ErroPersistencia
 from raio_x.migracao_beta.carga import (
     POLITICA_FONTE,
     WORKSPACE_BETA,
@@ -70,6 +75,18 @@ def _validar_backup(saida: Path, backup: Path) -> Path:
     return destino
 
 
+def _recusar_divergencia_antes_do_efeito(pasta: Path, inventario: Inventario) -> None:
+    """Se um item já migrado mudou na origem, recusa agora: sem backup e sem tocar o banco."""
+    try:
+        with consultar_migracao_sem_tocar(pasta_do_banco(pasta)) as porta:
+            if porta is not None:
+                conferir_sem_divergencia(inventario, WORKSPACE_BETA, porta)
+    except ErroPersistencia as erro:
+        raise MigracaoRecusada(
+            "O banco que já existe em saida/banco não pôde ser lido; nada foi feito."
+        ) from erro
+
+
 def _conferir_carga(
     plano: RelatorioMigracao, criados: dict[str, int], existentes: dict[str, int]
 ) -> None:
@@ -81,7 +98,8 @@ def _conferir_carga(
 def migrar(saida: Path | str, *, backup: Path | str) -> ResultadoMigracao:
     """Faz o backup, carrega o banco numa transação só e confere as contagens contra o dry-run.
 
-    Recusa (`MigracaoRecusada`) antes de qualquer efeito se a entrada ou o backup são inválidos.
+    Recusa (`MigracaoRecusada`) antes de qualquer efeito (sem backup e sem tocar o banco) se a
+    entrada ou o backup são inválidos ou se um item já migrado mudou na origem.
     A carga é tudo ou nada: se algo falha depois do backup (`MigracaoFalhou`) ou a conferência
     reprova, nenhuma linha dela fica no banco, nem conteúdo de Snapshot. O backup continua sendo a
     recuperação da pasta inteira (`reverter`).
@@ -90,6 +108,7 @@ def migrar(saida: Path | str, *, backup: Path | str) -> ResultadoMigracao:
     inventario: Inventario = inventariar(pasta)
     plano = planejar(inventario)
     destino = _validar_backup(pasta, Path(backup))
+    _recusar_divergencia_antes_do_efeito(pasta, inventario)
     criar_backup(pasta, destino)
     try:
         with ArmazenamentoSqlite.abrir(pasta_do_banco(pasta)) as armazenamento:

@@ -9,8 +9,19 @@ Achado do QA e o teste que o prova (cada um falha sem a correção):
 3. Atribuição inequívoca do contato: `test_contato_recebe_alvo_so_quando_o_trecho_resolve_uma_company`.
 4. Markdown por layout: `test_markdown_por_layout_nao_depende_de_virar_snapshot`.
 5. Confinamento dos caminhos: `test_link_simbolico_na_saida_e_recusado_antes_de_qualquer_leitura`.
+
+Pontos do Revisor de IA, na mesma rodada:
+
+6. A recusa por divergência não deixa efeito (sem backup, sem tocar o banco):
+   `test_recusa_por_divergencia_nao_cria_backup_nem_toca_o_banco`.
+7. O dry-run e o `migrar` não leem `workspace/config_ia.json`:
+   `test_dry_run_e_migrar_nao_leem_o_config_ia`.
+8. Duas execuções ao mesmo tempo: a trava de escrita do banco serializa a carga:
+   `test_segunda_migracao_com_o_banco_travado_falha_sem_deixar_linha`.
 """
 
+import hashlib
+import json
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
@@ -21,7 +32,7 @@ import pytest
 from raio_x.arquivos import gravar_json_resultado, ler_json_resultado
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.empresas import Alvo, ServicoEmpresas
-from raio_x.erros import ErroPersistencia
+from raio_x.erros import BancoOcupado, ErroPersistencia
 from raio_x.migracao_beta import (
     WORKSPACE_BETA,
     MigracaoFalhou,
@@ -474,3 +485,89 @@ def test_link_simbolico_na_saida_e_recusado_antes_de_qualquer_leitura(
 
 def test_saida_sem_link_simbolico_passa_pela_validacao(s):
     assert dry_run(s.pasta).contagens == CONTAGENS_PREVISTAS
+
+
+# ------------------------------------------------------------------ 6. recusa sem efeito
+def _arvore(saida: Path) -> dict[str, tuple[str, int]]:
+    """Cada arquivo da pasta (`-wal` e `-shm` inclusive) com o SHA-256 e o instante de modificação."""
+    return {
+        str(arquivo.relative_to(saida)): (
+            hashlib.sha256(arquivo.read_bytes()).hexdigest(),
+            arquivo.stat().st_mtime_ns,
+        )
+        for arquivo in sorted(saida.rglob("*"))
+        if arquivo.is_file()
+    }
+
+
+def _mudar_registro(saida: Path) -> None:
+    arquivo = saida / "resultado.json"
+    registros = ler_json_resultado(arquivo)
+    registros[0]["analise"] = {"tipo_negocio": "outro"}  # mesma rodada, outro conteúdo
+    gravar_json_resultado(arquivo, registros)
+
+
+def _mudar_lote(saida: Path) -> None:
+    arquivo = saida / "lotes" / "historico.json"
+    historico = json.loads(arquivo.read_text(encoding="utf-8"))
+    historico["lotes"][0]["ignoradas"] = 7
+    arquivo.write_text(json.dumps(historico), encoding="utf-8")
+
+
+def _mudar_oferta(saida: Path) -> None:
+    arquivo = saida / "workspace" / "portfolio.json"
+    portfolio = json.loads(arquivo.read_text(encoding="utf-8"))
+    portfolio["ofertas"][0]["descricao"] = "Descrição alterada depois da migração"
+    arquivo.write_text(json.dumps(portfolio), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "mudar", [_mudar_registro, _mudar_lote, _mudar_oferta], ids=lambda f: f.__name__
+)
+def test_recusa_por_divergencia_nao_cria_backup_nem_toca_o_banco(s, tmp_path, mudar):
+    migrar(s.pasta, backup=tmp_path / "b0.tar.gz")
+    mudar(s.pasta)
+    antes = _arvore(s.pasta)
+    arquivos_de_fora = sorted(p.name for p in tmp_path.iterdir())
+    with pytest.raises(MigracaoRecusada) as erro:
+        migrar(s.pasta, backup=tmp_path / "b1.tar.gz")
+    assert "mudaram na origem" in str(erro.value)
+    assert not (tmp_path / "b1.tar.gz").exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == arquivos_de_fora  # nem parcial
+    assert _arvore(s.pasta) == antes  # nem um byte nem um instante de modificação
+
+
+# ------------------------------------------------------------------ 7. config_ia.json
+def test_dry_run_e_migrar_nao_leem_o_config_ia(s, tmp_path):
+    """O arquivo fica em arquivo e fora das contagens (seção 3.1 do plano): ilegível ou de versão
+    mais nova, não muda o resultado."""
+    config = s.pasta / "workspace" / "config_ia.json"
+    for conteudo in (b"isto nao e json", b'{"versao_esquema": 99, "dados": {}}'):
+        config.write_bytes(conteudo)
+        assert dry_run(s.pasta).contagens == CONTAGENS_PREVISTAS
+    migrar(s.pasta, backup=tmp_path / "b0.tar.gz")
+    assert config.read_bytes() == conteudo
+
+
+# ------------------------------------------------------------------ 8. execuções simultâneas
+def test_segunda_migracao_com_o_banco_travado_falha_sem_deixar_linha(
+    s, tmp_path, monkeypatch
+):
+    """A trava de escrita (`BEGIN IMMEDIATE`) da carga serializa duas execuções: a que chega
+    com o banco travado espera o `busy_timeout` e termina em `MigracaoFalhou`, sem linha."""
+    abrir_real = ArmazenamentoSqlite.abrir.__func__  # type: ignore[attr-defined]
+    monkeypatch.setattr(
+        ArmazenamentoSqlite,
+        "abrir",
+        classmethod(lambda cls, pasta, **_: abrir_real(cls, pasta, busy_timeout_ms=50)),
+    )
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(s.pasta)) as outra:
+        antes = _estado(s.pasta)
+        with outra.transacao_unica():  # a outra execução está carregando
+            with pytest.raises(MigracaoFalhou) as erro:
+                migrar(s.pasta, backup=tmp_path / "b0.tar.gz")
+            assert isinstance(erro.value.__cause__, BancoOcupado)
+    assert _estado(s.pasta) == antes  # nenhuma linha da carga que não entrou
+    assert (tmp_path / "b0.tar.gz").exists()  # o backup de antes da tentativa continua
+    depois = migrar(s.pasta, backup=tmp_path / "b1.tar.gz")  # com a trava livre, passa
+    assert depois.criados == CONTAGENS_PREVISTAS
