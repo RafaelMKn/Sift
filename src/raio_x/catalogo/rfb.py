@@ -11,9 +11,10 @@ jurídicas), aplica o recorte do Beta e entrega o lote ao `publicar` do catálog
 - Arquivo malformado ou com codificação inesperada recusa a importação inteira com
   `LoteRecusado`, antes de qualquer escrita no catálogo.
 - Geolocalização indisponível até a #111 decidir a fonte dos centroides (P9).
-- LGPD (#129): no nome empresarial do empresário individual (natureza 2135), o CPF e
-  qualquer sequência numérica que possa ser um CPF (`mascarar_cpf_no_nome`) são trocados
-  por uma máscara fixa antes de o registro chegar ao `publicar`.
+- LGPD (#129): no nome empresarial e no nome fantasia do empresário individual (natureza
+  2135), o CPF e qualquer sequência numérica que possa ser um CPF
+  (`mascarar_cpf_no_nome`) são trocados por uma máscara fixa antes de o registro chegar
+  ao `publicar`.
 
 Memória: cada arquivo é lido em lotes de `tamanho_lote` registros. O que fica na
 memória é o recorte (estabelecimentos que passaram no filtro e as empresas deles) e
@@ -131,8 +132,8 @@ class _Recusa(Exception):  # noqa: N818 — sinal interno, vira `LoteRecusado`.
 class RecorteRfb:
     """O recorte lido: registros prontos para `publicar` e contagens da leitura.
 
-    `nomes_mascarados` conta os nomes empresariais em que a máscara do CPF foi aplicada
-    (cada nome conta uma vez).
+    `nomes_mascarados` conta os campos de nome (empresarial e fantasia) em que a máscara
+    do CPF foi aplicada; cada campo conta uma vez.
     """
 
     estabelecimentos: tuple[dict[str, Any], ...]
@@ -451,6 +452,14 @@ def _ler_empresas(
     return empresas
 
 
+def _mascarar_nomes(razao: str, fantasia: str | None) -> tuple[str, str | None, int]:
+    """Mascara o CPF do nome empresarial e do nome fantasia; conta os campos alterados."""
+    razao_mascarada = mascarar_cpf_no_nome(razao)
+    fantasia_mascarada = None if fantasia is None else mascarar_cpf_no_nome(fantasia)
+    alterados = (razao_mascarada != razao) + (fantasia_mascarada != fantasia)
+    return razao_mascarada, fantasia_mascarada, alterados
+
+
 def _juntar(
     parciais: list[dict[str, Any]],
     empresas: dict[str, tuple[str, str, int]],
@@ -474,13 +483,14 @@ def _juntar(
             )
             continue
         individual = natureza == NATUREZA_EMPRESARIO_INDIVIDUAL
+        fantasia = parcial["nome_fantasia"]
         if individual:
-            razao_mascarada = mascarar_cpf_no_nome(razao)
-            mascarados += razao_mascarada != razao
-            razao = razao_mascarada
+            razao, fantasia, alterados = _mascarar_nomes(razao, fantasia)
+            mascarados += alterados
         saida.append(
             {
                 **parcial,
+                "nome_fantasia": fantasia,
                 "nome_empresarial": razao,
                 "natureza_juridica": natureza,
                 "empresario_individual": individual,

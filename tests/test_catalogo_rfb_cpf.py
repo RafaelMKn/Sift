@@ -212,13 +212,57 @@ def _cenario_cpf() -> dict[int, tuple[str, str, str]]:
     }
 
 
+# n do estabelecimento → (nome fantasia, nome fantasia esperado; `None` = vazio).
+FORA_DO_EI_FANTASIA = cpf_sintetico(91, base=BASE_FORA_DO_EI)
+
+
+def _cenario_fantasia() -> dict[int, tuple[str | None, str | None]]:
+    m = CPF_MASCARA
+    cnpj_no_nome = cnpj_sintetico(5)
+    return {
+        1: (
+            f"Fantasia Sintética 0001 {_pontuado(cpf_sintetico(11))}",
+            f"Fantasia Sintética 0001 {m}",
+        ),
+        2: (
+            f"Fantasia {cpf_sintetico(12)} Sintética 0002",
+            f"Fantasia {m} Sintética 0002",
+        ),
+        3: (
+            f"Fantasia Sintética 0003 {cpf_sintetico(13)[1:]}",
+            f"Fantasia Sintética 0003 {m}",
+        ),
+        4: ("Fantasia Sintética 0004", "Fantasia Sintética 0004"),
+        5: (
+            f"Fantasia Sintética 0005 {cnpj_no_nome}",
+            f"Fantasia Sintética 0005 {cnpj_no_nome}",
+        ),
+        6: (None, None),
+        # Outras naturezas: nada muda.
+        9: (
+            f"Fantasia Sintética 0009 {FORA_DO_EI_FANTASIA}",
+            f"Fantasia Sintética 0009 {FORA_DO_EI_FANTASIA}",
+        ),
+        10: (
+            f"Fantasia Sintética 0010 {FORA_DO_EI_FANTASIA}",
+            f"Fantasia Sintética 0010 {FORA_DO_EI_FANTASIA}",
+        ),
+    }
+
+
 def _arquivos(pasta: Path, cenario: dict[int, tuple[str, str, str]]) -> dict[str, Path]:
     empresas = []
+    estabelecimentos = []
+    fantasias = _cenario_fantasia()
     for n, (natureza, nome, _esperado) in cenario.items():
         linha = _empresa(n, natureza)
         linha[1] = nome
         empresas.append(linha)
-    return _escrever_basicos(pasta, [_estab(n) for n in cenario], empresas)
+        estab = _estab(n)
+        if n in fantasias:
+            estab[4] = fantasias[n][0] or ""
+        estabelecimentos.append(estab)
+    return _escrever_basicos(pasta, estabelecimentos, empresas)
 
 
 def _janelas(cpf: str) -> set[str]:
@@ -263,25 +307,40 @@ def test_nome_do_empresario_individual_sai_mascarado_no_catalogo_publicado(
         assert item.empresario_individual is (natureza == EI)
 
 
+def test_nome_fantasia_do_empresario_individual_sai_mascarado_no_catalogo_publicado(
+    publicado: tuple[Path, Any],
+) -> None:
+    raiz, _ = publicado
+    esperados = {n: fantasia[1] for n, fantasia in _cenario_fantasia().items()}
+    with abrir(raiz) as catalogo:
+        itens = {e.cnpj: e for e in catalogo.estabelecimentos(limite=100).itens}
+    for n, esperado in esperados.items():
+        assert itens[cnpj_sintetico(n)].nome_fantasia == esperado, n
+
+
 def test_nenhum_digito_do_cpf_original_esta_nos_arquivos_publicados(
     publicado: tuple[Path, Any],
 ) -> None:
     raiz, _ = publicado
-    cpfs = {n: cpf_sintetico(n) for n in range(1, 9)}
+    cpfs = {
+        n: cpf_sintetico(n) for n in (*range(1, 9), 11, 12, 13)
+    }  # 11 a 13: fantasia
     procurados = set().union(*(_janelas(c) for c in cpfs.values()))
     # O CNPJ do nome 7/8 e os do catálogo não contêm janela de nenhum CPF sintético.
     assert _arquivos_com(raiz, procurados) == {}
 
     # Controle positivo: a mesma busca enxerga um número que não foi mascarado (nome de
     # outra natureza), então ela vê o texto dos nomes nos arquivos publicados.
-    controle = _arquivos_com(raiz, {FORA_DO_EI})
+    controle = _arquivos_com(raiz, {FORA_DO_EI, FORA_DO_EI_FANTASIA})
     assert any(a.startswith("versoes/") and "estabelecimento" in a for a in controle)
+    assert set().union(*controle.values()) == {FORA_DO_EI, FORA_DO_EI_FANTASIA}
 
 
 def test_o_recorte_conta_os_nomes_mascarados(tmp_path: Path) -> None:
     recorte = ler_recorte_rfb(**_arquivos(tmp_path, _cenario_cpf()))
-    # 1 a 5 e 8 trazem CPF; 6 e 7 não; 9 e 10 não são empresário individual.
-    assert recorte.nomes_mascarados == 6
+    # Nome empresarial: 1 a 5 e 8 trazem CPF; 6 e 7 não; 9 e 10 não são empresário
+    # individual. Nome fantasia: 1, 2 e 3 trazem CPF. Cada campo mascarado conta uma vez.
+    assert recorte.nomes_mascarados == 9
 
 
 def test_nada_a_mascarar_conta_zero(tmp_path: Path) -> None:

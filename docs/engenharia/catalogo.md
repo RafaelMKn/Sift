@@ -90,20 +90,20 @@ recorte = ler_recorte_rfb(...)               # só lê e filtra; não toca o cat
 |---|---|
 | Finalidade | Qualificar empresas por atividade (CNAE) e local para o Fit do Workspace, a partir de dado que a RFB publica como aberto. |
 | Dados do empresário individual | Os do estabelecimento: nome empresarial, nome fantasia, CNAE, natureza jurídica, situação, município. Nada do quadro de sócios, nem telefone, e-mail ou endereço. |
-| Minimização | Só as colunas listadas chegam ao catálogo; as demais são descartadas na leitura. O CPF que aparecer no nome empresarial é mascarado antes de gravar (seção "Máscara do CPF no nome empresarial", [#129](https://github.com/RafaelMKn/Sift/issues/129)). |
+| Minimização | Só as colunas listadas chegam ao catálogo; as demais são descartadas na leitura. O CPF que aparecer no nome empresarial ou no nome fantasia é mascarado antes de gravar (seção "Máscara do CPF nos nomes", [#129](https://github.com/RafaelMKn/Sift/issues/129)). |
 | Base legal | **Proposta:** LGPD, art. 7º, §3º, tratamento de dado de acesso público conforme a finalidade, a boa-fé e o interesse público da disponibilização, como no [manifesto](../coleta/politicas-fontes.md). Falta a decisão da #111. |
 | Retenção, atendimento ao titular | Não definidos: ficam na #111. |
 | Não verificado | Se o nome empresarial do empresário individual, no arquivo real, vem acompanhado de documento pessoal, e em que formas ele vem escrito: os testes usam só nomes sintéticos. Conferir na primeira carga real (#116). |
 
-**Máscara do CPF no nome empresarial.** Decisão do Rafael na [#111](https://github.com/RafaelMKn/Sift/issues/111), implementada na [#129](https://github.com/RafaelMKn/Sift/issues/129): `mascarar_cpf_no_nome` roda sobre o nome empresarial dos registros com natureza jurídica `2135`, antes de o registro seguir para o `publicar`. O formato é fixo, `CPF_MASCARA` = `***.***.***-**`: não tem dígito algum, então nada do número original sobrevive no catálogo, nem somado a outro campo. Não existe máscara parcial que preserve dígitos.
+**Máscara do CPF nos nomes.** Decisão do Rafael na [#111](https://github.com/RafaelMKn/Sift/issues/111), implementada na [#129](https://github.com/RafaelMKn/Sift/issues/129): `mascarar_cpf_no_nome` roda sobre o nome empresarial e sobre o nome fantasia dos registros com natureza jurídica `2135`, antes de o registro seguir para o `publicar`. O nome fantasia entra pelo mesmo risco de LGPD. O formato é fixo, `CPF_MASCARA` = `***.***.***-**`: não tem dígito algum, então nada do número original sobrevive no catálogo, nem somado a outro campo. Não existe máscara parcial que preserve dígitos.
 
 - CPF completo (11 dígitos), com ou sem pontuação (`.` e `-` nas posições usuais, ou espaço no lugar de qualquer um deles), no início, no meio ou no fim do nome e mesmo colado a letras: vira a máscara.
 - Sequência de 6 ou mais dígitos (com pontos e hífens entre eles) que não seja CNPJ: também vira a máscara. É o caso ambíguo, como CPF parcial, com zero à esquerda caído (10 ou 9 dígitos) ou com dígito a mais (12, 13 ou 15 dígitos ou mais). O código não tenta adivinhar qual é: tira o bloco inteiro.
-- Não são alterados: nome sem dígitos, números curtos (até 5 dígitos, como um ano ou "24 Horas"), CNPJ (14 dígitos, com ou sem pontuação) e todo nome de registro com outra natureza jurídica, mesmo que traga um número.
+- Não são alterados: nome sem dígitos, nome fantasia vazio, números curtos (até 5 dígitos, como um ano ou "24 Horas"), CNPJ (14 dígitos, com ou sem pontuação) e todo registro com outra natureza jurídica, mesmo que o nome traga um número.
 - Só o dígito ASCII `0` a `9` conta. O arquivo é lido em ISO-8859-1, que não traz outros algarismos decimais; UTF-8 e NUL já recusam a carga (`codificacao_inesperada`, em qualquer campo).
-- `RecorteRfb.nomes_mascarados` conta os nomes em que a máscara foi aplicada.
+- `RecorteRfb.nomes_mascarados` conta os campos de nome (empresarial e fantasia) em que a máscara foi aplicada; cada campo conta uma vez.
 
-Limites conhecidos, que a primeira carga real deve conferir: grupos de até 5 dígitos separados por letras ou por mais de um caractere não são reconhecidos como CPF; o MEI não é identificado por outro caminho (o importador não lê o arquivo do Simples Nacional): o nome dele só é mascarado se o registro vier com natureza `2135`; e o `nome_fantasia` não é mascarado.
+Limites conhecidos, que a primeira carga real deve conferir: grupos de até 5 dígitos separados por letras ou por mais de um caractere não são reconhecidos como CPF; e o MEI não é identificado por outro caminho, porque o importador não lê o arquivo do Simples Nacional: o nome dele só é mascarado se o registro vier com natureza `2135`. Que o MEI venha com essa natureza é uma expectativa a confirmar no extrato real, como passo da [#116](https://github.com/RafaelMKn/Sift/issues/116).
 
 ## Publicar
 
