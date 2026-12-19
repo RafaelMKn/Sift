@@ -1,6 +1,8 @@
 # 0006 · Governança da main sem proteção de branch
 
-Status: Aceita
+Status: Substituída
+
+Substituída pela [ADR 0012](0012-governanca-da-main-com-ruleset.md), que registra a `main` protegida por ruleset no repositório público. O texto abaixo é o registro histórico da decisão original.
 
 ## Contexto
 
