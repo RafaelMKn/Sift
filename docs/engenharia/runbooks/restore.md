@@ -21,15 +21,35 @@ sift restaurar ~/backups-sift/hoje.tar.gz saida/
 
 - Destino inexistente ou vazio: restaura direto.
 - Destino com conteúdo: o comando recusa. Com `--substituir`, a pasta atual é preservada como `saida.anterior-<UTC>-<id>` (ao lado de `saida/`) e a restaurada ocupa o lugar. Nada é apagado; descarte a `.anterior-*` à mão depois de conferir.
-- A extração acontece numa pasta de preparo (`.saida.restaurando-*`) e só vira `saida/` depois de cada arquivo bater com o manifesto. Arquivo adulterado, truncado, sem manifesto ou com caminho fora de `dados/` é recusado e o destino fica intocado (exit 1).
+- A extração acontece numa pasta de preparo (`.saida.restaurando-*`) e só vira `saida/` depois de cada arquivo bater com o manifesto. O gzip é lido inteiro, até o rodapé (CRC e tamanho), antes de extrair qualquer arquivo. Arquivo adulterado, truncado (inclusive só no rodapé gzip), sem manifesto ou com caminho fora de `dados/` é recusado e o destino fica intocado (exit 1).
 - No POSIX, a restauração preserva as permissões ordinárias, mas descarta setuid, setgid e sticky: o conteúdo do tar não deve conceder privilégios especiais aos arquivos ou diretórios restaurados.
 
 Conferência depois de restaurar:
 
 ```bash
-(cd saida && find . -type f ! -name '*.tmp' -print0 | sort -z | xargs -0 sha256sum) > /tmp/restaurado.sha
-# rode o mesmo comando em saida.anterior-* (ou antes do backup) e compare com `diff`
+(
+  set -euo pipefail
+  BACKUP=${BACKUP:-$HOME/backups-sift/hoje.tar.gz}
+  SAIDA=${SAIDA:-saida}
+  [ -f "$BACKUP" ] || { echo "ERRO: backup ausente: $BACKUP" >&2; exit 1; }
+  [ -d "$SAIDA" ] || { echo "ERRO: pasta restaurada ausente: $SAIDA" >&2; exit 1; }
+  python3 -c 'import gzip, json, sys, tarfile
+with open(sys.argv[1], "rb") as f:
+    with gzip.GzipFile(fileobj=f) as gz:
+        while gz.read(1 << 20):
+            pass
+    f.seek(0)
+    with tarfile.open(fileobj=f, mode="r:gz") as tar:
+        arquivos = json.load(tar.extractfile("MANIFESTO.json"))["arquivos"]
+for rel in sorted(arquivos):
+    sys.stdout.write(arquivos[rel]["sha256"] + "  ./" + rel + "\0")' "$BACKUP" > /tmp/esperado.sha
+  (cd "$SAIDA" && find . -type f -regextype posix-extended ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum -z) > /tmp/restaurado.sha
+  cmp -s /tmp/esperado.sha /tmp/restaurado.sha || { echo "ERRO: $SAIDA difere do manifesto de $BACKUP" >&2; exit 1; }
+  echo igual
+)
 ```
+
+O bloco só compara depois que as duas leituras terminam com sucesso: backup ausente, backup truncado ou ilegível, pasta restaurada ausente, arquivo a mais, arquivo faltando ou com bytes diferentes saem com código 1 e não imprimem `igual`. A referência é o manifesto do backup, não a pasta anterior (que pode ter conteúdo posterior ao backup). O `find` deixa de fora só os temporários da escrita atômica (`.<nome>.<32 hex>.tmp`), os mesmos que o backup não grava; arquivo comum `.tmp` entra na conferência. O bloco usa GNU findutils e coreutils.
 
 Abra o app e confira a fila e o histórico de lotes.
 
