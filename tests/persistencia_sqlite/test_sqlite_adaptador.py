@@ -134,7 +134,11 @@ def test_migracoes_ficam_numa_pasta_propria_e_a_do_postgres_nao_as_enxerga():
         p.relative_to(PASTA_MIGRACOES).as_posix()
         for p in PASTA_MIGRACOES.rglob("*.sql")
     )
-    assert arquivos == ["snapshots/0001_conteudo.sql", "transacional/0001_fundacao.sql"]
+    assert arquivos == [
+        "snapshots/0001_conteudo.sql",
+        "transacional/0001_fundacao.sql",
+        "transacional/0002_migracao_beta.sql",
+    ]
     assert all(re.fullmatch(r"\d{4}_[a-z0-9_]+\.sql", Path(a).name) for a in arquivos)
     # `db migrar` (Postgres) só lê `migrations/*.sql`, sem descer nas subpastas.
     assert not list(PASTA_MIGRACOES.parent.glob("*.sql"))[1:]
@@ -151,15 +155,16 @@ def test_migracoes_registram_o_checksum_e_reabrir_nao_reaplica(tmp_path):
     arm.fechar()
     assert registradas == [
         (
-            "0001_fundacao",
-            migracoes.checksum(PASTA_MIGRACOES / "transacional" / "0001_fundacao.sql"),
+            versao,
+            migracoes.checksum(PASTA_MIGRACOES / "transacional" / f"{versao}.sql"),
         )
+        for versao in ("0001_fundacao", "0002_migracao_beta")
     ]
     de_novo = ArmazenamentoSqlite.abrir(tmp_path / "d")
     try:
         assert (
             de_novo.tx.execute("SELECT count(*) FROM schema_migracao").fetchone()[0]
-            == 1
+            == 2
         )
     finally:
         de_novo.fechar()
