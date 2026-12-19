@@ -381,25 +381,32 @@ def _casos_da_funcao(funcao, casos: list[dict], constantes: dict) -> list[dict]:
     return casos
 
 
+def _constantes_do_modulo(arvore: ast.Module) -> tuple[dict, dict[str, list[str]]]:
+    """Constantes literais do módulo e, entre elas, as de texto (também f-string e `+`)."""
+    constantes: dict = {}
+    textos: dict[str, list[str]] = {}
+    for no in arvore.body:
+        if not (isinstance(no, ast.Assign) and len(no.targets) == 1):
+            continue
+        alvo = no.targets[0]
+        if not isinstance(alvo, ast.Name):
+            continue
+        valor = _literal(no.value, constantes)
+        if valor is not _NAO_LITERAL:
+            constantes[alvo.id] = valor
+        texto = _texto(no.value, textos)
+        if texto is not None:
+            textos[alvo.id] = texto
+    return constantes, textos
+
+
 def textos_montados(fonte: str) -> list[tuple[int, str]]:
     """`(linha, texto)` de cada expressão de texto montada em tempo de execução (regra 5)."""
     try:
         arvore = ast.parse(fonte)
     except (SyntaxError, ValueError, RecursionError):
         return []
-    constantes: dict = {}
-    base: dict[str, list[str]] = {}
-    for no in arvore.body:
-        if isinstance(no, ast.Assign) and len(no.targets) == 1:
-            alvo = no.targets[0]
-            if not isinstance(alvo, ast.Name):
-                continue
-            valor = _literal(no.value, constantes)
-            if valor is not _NAO_LITERAL:
-                constantes[alvo.id] = valor
-            texto = _texto(no.value, base)
-            if texto is not None:
-                base[alvo.id] = texto
+    constantes, base = _constantes_do_modulo(arvore)
     achados: list[tuple[int, str]] = []
 
     def visitar(no: ast.AST, casos: list[dict]) -> None:
