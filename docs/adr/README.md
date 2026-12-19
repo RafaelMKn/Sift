@@ -12,6 +12,7 @@
 | [0008](0008-persistencia-e-isolamento.md) | Persistência local, migrações e isolamento por workspace | Aceita |
 | [0009](0009-escopo-de-produto-do-beta.md) | Escopo de produto do Beta: prospecção avulsa, investigação híbrida, oito gates, ICP proposto pela IA, ranking e listas | Aceita; a seção Pendências segue como Proposta, calibrável no piloto |
 | [0010](0010-glossario-e-fronteiras-de-dominio.md) | Glossário e fronteiras de domínio do Beta | Proposta |
+| [0011](0011-armazenamento-beta.md) | Armazenamento do Beta: transacional, catálogo e snapshots | Aceita |
 | [0012](0012-governanca-da-main-com-ruleset.md) | Governança da main com ruleset no repositório público | Aceita |
 
 Para uma decisão nova, copie o [template](template.md) para `NNNN-slug.md`, com o próximo número, e adicione uma linha ao índice. No cabeçalho (antes da primeira seção), use uma única linha `Status:` com exatamente `Proposta`, `Aceita`, `Substituída` ou `Adiada`. Ponha explicações e links para decisões sucessoras em parágrafos separados; o validador só preserva os qualificadores históricos dos ADRs 0001 a 0004. Não reescreva a decisão histórica para registrar sua substituição: indique o status e aponte para o registro novo.
