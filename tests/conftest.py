@@ -9,6 +9,36 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 
+# ------------------------------------------------------------------ fases do pytest-xdist (#124)
+FASES = ("paralela", "serie")
+
+
+def filtrar_por_fase(fase, items):
+    """Separa os testes da fase. Sem fase, tudo roda (o `pytest` simples não muda).
+
+    `serie` marca os testes que medem tempo de relógio: rodam sozinhos, depois da fase
+    paralela, porque a disputa por CPU atrasa o servidor sintético e quebra a folga.
+    """
+    if not fase:
+        return list(items), []
+    if fase not in FASES:
+        raise pytest.UsageError(
+            f"SIFT_PYTEST_FASE inválida: {fase!r} (use {' ou '.join(FASES)})."
+        )
+    mantidos, descartados = [], []
+    for item in items:
+        e_serie = item.get_closest_marker("serie") is not None
+        (mantidos if e_serie == (fase == "serie") else descartados).append(item)
+    return mantidos, descartados
+
+
+def pytest_collection_modifyitems(config, items):
+    mantidos, descartados = filtrar_por_fase(os.environ.get("SIFT_PYTEST_FASE"), items)
+    if descartados:
+        config.hook.pytest_deselected(items=descartados)
+        items[:] = mantidos
+
+
 # ------------------------------------------------------------------ banco (ADR 0003)
 def pytest_configure(config):
     # Os canários do EF.03 exercitam este conftest sem o pyproject do projeto.

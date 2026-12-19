@@ -916,6 +916,7 @@ def _folgas(instantes):
 
 
 @pytest.mark.integracao
+@pytest.mark.serie
 def test_ritmo_de_1_req_por_segundo_cobre_robots_termos_e_pagina(tmp_path):
     site = _site("ritmo.example.com", termos=_termos("Texto livre."))
     servidor, _, _ = _com_servidor(tmp_path, [site], workers=1)
@@ -924,6 +925,7 @@ def test_ritmo_de_1_req_por_segundo_cobre_robots_termos_e_pagina(tmp_path):
 
 
 @pytest.mark.integracao
+@pytest.mark.serie
 def test_crawl_delay_vale_para_os_termos_e_para_a_pagina(tmp_path):
     site = _site(
         "atraso.example.com",
@@ -936,6 +938,7 @@ def test_crawl_delay_vale_para_os_termos_e_para_a_pagina(tmp_path):
 
 
 @pytest.mark.integracao
+@pytest.mark.serie
 def test_termos_em_www_dividem_o_limite_do_dominio_da_pagina(tmp_path):
     site = _site("dividido.example.com")
     www = _site("www.dividido.example.com", termos=_termos("Texto livre."))
