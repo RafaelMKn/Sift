@@ -24,6 +24,7 @@ TABELAS_NOVAS = {
     "registro_legado",
     "evidence",
 }
+TABELAS_0003 = {"work_item", "run_event"}
 PASTA = Path(banco.__file__).parent / "migrations" / "sqlite" / "transacional"
 
 
@@ -49,14 +50,18 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
     assert not tabelas_0001 & TABELAS_NOVAS
     arm = ArmazenamentoSqlite.abrir(tmp_path / "d")
     try:
-        assert _tabelas(arm.tx) == tabelas_0001 | TABELAS_NOVAS
+        assert _tabelas(arm.tx) == tabelas_0001 | TABELAS_NOVAS | TABELAS_0003
         versoes = [
             r[0]
             for r in arm.tx.execute(
                 "SELECT versao FROM schema_migracao ORDER BY versao"
             )
         ]
-        assert versoes == ["0001_fundacao", "0002_migracao_beta"]
+        assert versoes == [
+            "0001_fundacao",
+            "0002_migracao_beta",
+            "0003_execucao_duravel",
+        ]
         assert arm.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0002_migracao_beta'"
         ).fetchone()[0] == migracoes.checksum(PASTA / "0002_migracao_beta.sql")
@@ -177,23 +182,24 @@ def test_execucao_tem_chave_por_origem_id_e_rodada_com_rodada_nula_tratada_como_
     _lead(servicos, id_legado="1")
     _lead(servicos, id_legado="2")
     insere = (
-        "INSERT INTO investigation_run (workspace_id, investigation_run_id, origem,"
-        " id_legado, rodada_id, migrado_em) VALUES (?, ?, 'raiz', ?, ?, ?)"
+        "INSERT INTO investigation_run (workspace_id, investigation_run_id, estado,"
+        " tipo_origem, origem, id_legado, rodada_id, migrado_em, criada_em)"
+        " VALUES (?, ?, 'concluida', 'migrada', 'raiz', ?, ?, ?, ?)"
     )
     # Dois Leads da mesma rodada compartilham o rodada_id e se distinguem pelo id.
-    tx.execute(insere, (WS_A, "r1", "1", "rodada-1", AGORA))
-    tx.execute(insere, (WS_A, "r2", "2", "rodada-1", AGORA))
+    tx.execute(insere, (WS_A, "r1", "1", "rodada-1", AGORA, AGORA))
+    tx.execute(insere, (WS_A, "r2", "2", "rodada-1", AGORA, AGORA))
     # Uma rodada nova do mesmo Lead é outra execução.
-    tx.execute(insere, (WS_A, "r3", "1", "rodada-2", AGORA))
+    tx.execute(insere, (WS_A, "r3", "1", "rodada-2", AGORA, AGORA))
     # Mesma chave de novo: recusada.
     with pytest.raises(sqlite3.IntegrityError):
-        tx.execute(insere, (WS_A, "r4", "1", "rodada-1", AGORA))
+        tx.execute(insere, (WS_A, "r4", "1", "rodada-1", AGORA, AGORA))
     # Sem rodada: uma só por (origem, id), mesmo com NULL.
-    tx.execute(insere, (WS_A, "r5", "2", None, AGORA))
+    tx.execute(insere, (WS_A, "r5", "2", None, AGORA, AGORA))
     with pytest.raises(sqlite3.IntegrityError):
-        tx.execute(insere, (WS_A, "r6", "2", None, AGORA))
+        tx.execute(insere, (WS_A, "r6", "2", None, AGORA, AGORA))
     with pytest.raises(sqlite3.IntegrityError):
-        tx.execute(insere, (WS_A, "r7", "1", "", AGORA))  # rodada vazia não vale
+        tx.execute(insere, (WS_A, "r7", "1", "", AGORA, AGORA))  # rodada vazia não vale
 
 
 def test_registro_legado_tem_uma_copia_por_rodada_e_a_rodada_nula_e_vazia(servicos):
