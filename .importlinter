@@ -30,7 +30,7 @@ layers =
     migracao_beta
     pipeline : lotes : exportar : execucao
     analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia
-    observacoes
+    observacoes : pistas
     empresas
     coleta : db : catalogo : provedores_ia
     erros : sanitizacao : arquivos : observabilidade
