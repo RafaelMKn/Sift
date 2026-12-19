@@ -242,13 +242,10 @@ def _executar(argumentos, tmp_path, **opcoes):
     )
 
 
-# Subconjunto da matriz pelos executáveis reais (cada subprocesso importa o pacote).
-SUBPROCESSO = [
-    caso
-    for caso in RECUSADOS
-    if caso[0]
-    in {"texto", "decimal-igual-a-vigente", "booleano-true", "nulo", "zero", "futura"}
-]
+# Pelos executáveis reais só a prova de ponta a ponta (saída 1, motivo, sem traceback):
+# um valor inválido e uma versão futura por comando. A matriz completa roda em processo.
+# Cada subprocesso custa cerca de 2,4 s e o job `python` tem 10 min (L-042).
+SUBPROCESSO = [caso for caso in RECUSADOS if caso[0] in {"texto", "futura"}]
 
 
 @pytest.mark.parametrize(
@@ -321,10 +318,17 @@ IMPORTAR_RECUSADOS = [
 ]
 
 
+# Pelo executável real: versão futura, versão inválida e JSON inválido (L-042). Os demais
+# casos rodam em processo, logo abaixo.
+IMPORTAR_SUBPROCESSO = [
+    c for c in IMPORTAR_RECUSADOS if c[0] in {"futura", "texto", "json-invalido"}
+]
+
+
 @pytest.mark.parametrize(
     ("conteudo", "mensagem"),
-    [(c[1], c[2]) for c in IMPORTAR_RECUSADOS],
-    ids=[c[0] for c in IMPORTAR_RECUSADOS],
+    [(c[1], c[2]) for c in IMPORTAR_SUBPROCESSO],
+    ids=[c[0] for c in IMPORTAR_SUBPROCESSO],
 )
 def test_issue_68_db_importar_recusa_arquivo_inutilizavel_sem_traceback(
     tmp_path, conteudo, mensagem
@@ -505,12 +509,8 @@ def test_issue_68_rodar_recusa_config_ia_antes_da_coleta(
 
 @pytest.mark.parametrize(
     ("conteudo", "mensagem"),
-    [
-        (c[1], c[2])
-        for c in CONFIG_RECUSADA
-        if c[0] in {"futura", "versao-booleano", "json-invalido"}
-    ],
-    ids=["futura", "versao-booleano", "json-invalido"],
+    [(c[1], c[2]) for c in CONFIG_RECUSADA if c[0] in {"futura", "versao-booleano"}],
+    ids=["futura", "versao-booleano"],
 )
 def test_issue_68_sift_rodar_real_recusa_config_ia_sem_traceback(
     tmp_path, conteudo, mensagem
@@ -610,11 +610,9 @@ RECEBIDOS = [
     ("menor-que-a-vigente", 1),
 ]
 IDS_RECEBIDOS = [c[0] for c in RECEBIDOS]
-# Subconjunto pelos executáveis reais: um valor não inteiro e um inteiro. A matriz completa
-# roda em processo; cada subprocesso custa cerca de 2,4 s e o job `python` tem 10 min (L-042).
-RECEBIDOS_SUBPROCESSO = [
-    c for c in RECEBIDOS if c[0] in {"texto", "maior-que-a-vigente"}
-]
+# Pelos executáveis reais, um marcador textual distinto por comando; a matriz completa de
+# valores roda em processo (cada subprocesso custa cerca de 2,4 s; L-042).
+RECEBIDOS_SUBPROCESSO = [c for c in RECEBIDOS if c[0] == "texto"]
 
 
 def _sem_marcadores(*saidas: str) -> None:
@@ -874,13 +872,9 @@ NAO_INTEIROS = [
     ("objeto", {"marcador": MARC_INTEIRO}),
 ]
 IDS_NAO_INTEIROS = [c[0] for c in NAO_INTEIROS]
-# Pelos executáveis reais: as cinco famílias que o corpo do PR promete. Booleano falso e
-# objeto rodam em processo, na matriz completa.
-NAO_INTEIROS_REAIS = [
-    c
-    for c in NAO_INTEIROS
-    if c[0] in {"texto", "decimal", "booleano-true", "nulo", "lista"}
-]
+# Pelos executáveis reais, um valor não inteiro por comando e por arquivo (saída 1, motivo,
+# sem traceback). As sete famílias rodam em processo, na matriz completa.
+NAO_INTEIROS_REAIS = [c for c in NAO_INTEIROS if c[0] == "texto"]
 IDS_NAO_INTEIROS_REAIS = [c[0] for c in NAO_INTEIROS_REAIS]
 ARQUIVOS_DE_VERSAO = [
     ("resultado.json", "resultado.json", lambda v: _envelope_com(v)),
