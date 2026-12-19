@@ -314,7 +314,7 @@ def test_cli_coleta_recusa_versao_futura_antes_de_iniciar_o_navegador(
             raise RuntimeError("Chromium não inicializou")
 
     monkeypatch.setattr(coleta, "Crawl4AIBuscador", ChromiumQueFalha)
-    csv = escrever_csv(tmp_path, [(7, "https://loja.com.br/")])
+    csv = escrever_csv(tmp_path, [(7, "https://example.com.br/")])
     saida = _saida_com_resultado_futuro(tmp_path)
     antes = _arvore(tmp_path)
 
@@ -397,7 +397,7 @@ def test_lote_web_recusa_versao_futura_antes_de_qualquer_escrita(tmp_path):
     (pasta / "md").mkdir()
     (pasta / "md" / "007.md").write_text("evidência da versão futura", encoding="utf-8")
     (pasta / "entrada.csv").write_text(
-        "id,url_bruta\n7,https://loja.com.br/\n", encoding="utf-8"
+        "id,url_bruta\n7,https://example.com.br/\n", encoding="utf-8"
     )
     antes = _arvore(tmp_path)  # saída inteira: lote, workspace e métricas
     tarefas = Tarefas(
@@ -408,7 +408,7 @@ def test_lote_web_recusa_versao_futura_antes_de_qualquer_escrita(tmp_path):
     tarefas._rodar(
         t["id"],
         tarefas._processar,
-        [{"id": "7", "url_bruta": "https://loja.com.br/"}],
+        [{"id": "7", "url_bruta": "https://example.com.br/"}],
         pasta,
     )
 

@@ -20,7 +20,11 @@ def avaliacao(**aprovadas):
 
 
 def entrada(**aprovadas):
-    return {"id": 7, "url_bruta": "loja.com.br/x", "dimensoes": avaliacao(**aprovadas)}
+    return {
+        "id": 7,
+        "url_bruta": "example.com.br/x",
+        "dimensoes": avaliacao(**aprovadas),
+    }
 
 
 def test_nenhuma_dimensao_aprovada_nao_chama_ia():
@@ -58,7 +62,7 @@ def test_todas_aprovadas_nao_vai_para_hil_nem_recebe_tag():
 def test_resultado_preserva_id_e_url_bruta():
     r = decidir_liberacao(entrada(comercial=True))
     assert r["id"] == 7
-    assert r["url_bruta"] == "loja.com.br/x"
+    assert r["url_bruta"] == "example.com.br/x"
 
 
 def test_resultado_preserva_as_quatro_dimensoes_mesmo_pendentes():

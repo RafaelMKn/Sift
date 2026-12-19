@@ -62,8 +62,8 @@ def test_web_repassa_host_para_app_e_uvicorn(monkeypatch, tmp_path):
 def test_zona_repassa_os_argumentos(monkeypatch):
     recebidos = []
     monkeypatch.setattr(cli, "_zona", lambda args: recebidos.append(args) or 0)
-    assert cli.main(["zona", "a.com.br", "b.com.br", "--web"]) == 0
-    assert recebidos == [["a.com.br", "b.com.br", "--web"]]
+    assert cli.main(["zona", "example-a.com.br", "example-b.com.br", "--web"]) == 0
+    assert recebidos == [["example-a.com.br", "example-b.com.br", "--web"]]
 
 
 def test_sem_subcomando_falha(capsys):

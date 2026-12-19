@@ -25,11 +25,11 @@ MARKDOWN = (
 
 ENTRADA = {
     "id": 7,
-    "url_bruta": "HTTPS://WWW.LOJAEXEMPLO.COM.BR/?utm_source=x",
-    "fonte": "https://www.lojaficticia-exemplo.com.br/",
-    "url_limpa": "https://www.lojaficticia-exemplo.com.br/",
-    "url_final": "https://www.lojaficticia-exemplo.com.br/",
-    "tentativas": [{"url": "https://www.lojaficticia-exemplo.com.br/", "status": 200}],
+    "url_bruta": "HTTPS://WWW.EXAMPLE-LOJAEXEMPLO.COM.BR/?utm_source=x",
+    "fonte": "https://www.example-lojaficticia.com.br/",
+    "url_limpa": "https://www.example-lojaficticia.com.br/",
+    "url_final": "https://www.example-lojaficticia.com.br/",
+    "tentativas": [{"url": "https://www.example-lojaficticia.com.br/", "status": 200}],
     "markdown": MARKDOWN,
     "guardrails_crawl": {
         "sinais_erro": [],
@@ -215,7 +215,7 @@ def test_campos_extras_sao_descartados():
 
 def test_id_url_bruta_e_fonte_vem_da_entrada_mesmo_que_o_llm_devolva_outros():
     v = veredito_llm(
-        id=999, url_bruta="https://outra.com/", fonte="https://atacante.com/"
+        id=999, url_bruta="https://outra.example/", fonte="https://atacante.example/"
     )
     res = verificar(copy.deepcopy(ENTRADA), cliente=ClienteFalso(v))
     assert res["id"] == ENTRADA["id"]
@@ -494,7 +494,7 @@ def test_g22_descarta_trecho_invalido_mas_mantem_dimensao_aprovada_se_houver_out
 def test_g22_tolera_espacos_caixa_e_sintaxe_markdown_de_links_e_imagens():
     entrada = copy.deepcopy(ENTRADA)
     entrada["markdown"] = (
-        "![Banner Loja](https://cdn.exemplo.com/b.png)\n\n"
+        "![Banner Loja](https://cdn.example.com/b.png)\n\n"
         "Compre [Tênis   Corrida Pro](/tenis) com entrega rápida.\n"
         "CNPJ 11.222.333/0001-81\n"
     )
@@ -519,7 +519,7 @@ def test_quatro_perfis_de_fixtures_passam_na_verificacao_e_g22():
         (
             "loja_boa",
             "ecommerce",
-            "https://www.casaaroma-exemplo.com.br/",
+            "https://www.example-casaaroma.com.br/",
             {
                 "comercial": "**Vela Aromática Lavanda 200g** — R$ 69,90 ou 3x de R$ 23,30",
                 "cs": "Mais de 120 produtos artesanais feitos em Minas Gerais.",
@@ -530,7 +530,7 @@ def test_quatro_perfis_de_fixtures_passam_na_verificacao_e_g22():
         (
             "clinica",
             "clinica",
-            "https://www.clinicasaudeplena-exemplo.com.br/",
+            "https://www.example-clinicasaudeplena.com.br/",
             {
                 "comercial": "Agende sua avaliação odontológica e médica sem burocracia",
                 "cs": "3 unidades em São Paulo e corpo clínico com 18 especialistas",
@@ -541,7 +541,7 @@ def test_quatro_perfis_de_fixtures_passam_na_verificacao_e_g22():
         (
             "b2b_servicos",
             "b2b_servicos",
-            "https://www.verticeconsultoria-exemplo.com.br/",
+            "https://www.example-verticeconsultoria.com.br/",
             {
                 "comercial": "Consultoria em eficiência industrial e engenharia para operações B2B",
                 "cs": "Mais de 80 indústrias atendidas no Brasil com projetos sob medida",
@@ -552,7 +552,7 @@ def test_quatro_perfis_de_fixtures_passam_na_verificacao_e_g22():
         (
             "saas",
             "saas",
-            "https://www.pulsoflow-exemplo.com.br/",
+            "https://www.example-pulsoflow.com.br/",
             {
                 "comercial": "Automatize fluxos financeiros na nuvem — Agendar demonstração",
                 "cs": "Planos Starter, Growth e Enterprise com integrações nativas para ERP e CRM",
@@ -633,22 +633,23 @@ def test_prompt_verificacao_multi_nicho_q7_e_exemplo_json_valido():
 
 def test_g22_rejeita_links_e_imagens_markdown_com_menos_de_8_chars_visiveis():
     md = (
-        "Pague com [Pix](https://loja.com.br/formas-de-pagamento) "
-        "![a](https://cdn.loja.com.br/banner.png) "
-        "Veja [Pix e cartão em até 12x](https://loja.com.br/pag). "
+        "Pague com [Pix](https://example.com.br/formas-de-pagamento) "
+        "![a](https://cdn.example.com.br/banner.png) "
+        "Veja [Pix e cartão em até 12x](https://example.com.br/pag). "
         "- Diagnóstico inicial sem compromisso — [Solicitar proposta comercial](/contato)."
     )
     paginas = _textos_pagina(md)
     assert (
-        trecho_na_pagina("[Pix](https://loja.com.br/formas-de-pagamento)", paginas)
+        trecho_na_pagina("[Pix](https://example.com.br/formas-de-pagamento)", paginas)
         is False
     )
     assert (
-        trecho_na_pagina("![a](https://cdn.loja.com.br/banner.png)", paginas) is False
+        trecho_na_pagina("![a](https://cdn.example.com.br/banner.png)", paginas)
+        is False
     )
     assert (
         trecho_na_pagina(
-            "Veja [Pix e cartão em até 12x](https://loja.com.br/pag)", paginas
+            "Veja [Pix e cartão em até 12x](https://example.com.br/pag)", paginas
         )
         is True
     )
@@ -664,13 +665,13 @@ def test_g22_rejeita_links_e_imagens_markdown_com_menos_de_8_chars_visiveis():
     entrada["markdown"] = md
     v = veredito_llm()
     v["dimensoes"]["comercial"] = dimensao_ok(
-        trecho="[Pix](https://loja.com.br/formas-de-pagamento)"
+        trecho="[Pix](https://example.com.br/formas-de-pagamento)"
     )
     v["dimensoes"]["suporte"] = dimensao_ok(
-        trecho="![a](https://cdn.loja.com.br/banner.png)"
+        trecho="![a](https://cdn.example.com.br/banner.png)"
     )
     v["dimensoes"]["cs"] = dimensao_ok(
-        trecho="Veja [Pix e cartão em até 12x](https://loja.com.br/pag)"
+        trecho="Veja [Pix e cartão em até 12x](https://example.com.br/pag)"
     )
     res = verificar(entrada, cliente=ClienteFalso(v))
     assert res["dimensoes"]["comercial"]["aprovada"] is False

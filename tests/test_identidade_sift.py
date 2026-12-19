@@ -134,7 +134,7 @@ def test_requisicoes_de_guardrails_e_zona_identificam_sift(monkeypatch):
         requisicoes.append(request)
         resposta = MagicMock()
         resposta.__enter__.return_value = resposta
-        resposta.geturl.return_value = "https://empresa.com.br/"
+        resposta.geturl.return_value = "https://example.com.br/"
         resposta.headers.get_content_charset.return_value = "utf-8"
         if "rdap." in request.full_url:
             corpo = json.dumps(
@@ -163,7 +163,7 @@ def test_requisicoes_de_guardrails_e_zona_identificam_sift(monkeypatch):
 
     monkeypatch.setattr("socket.create_connection", sem_tls)
     monkeypatch.setenv("SAFE_BROWSING_KEY", "chave-ficticia-de-teste")
-    lead = guardrails_lead.etapa1_offline("https://empresa.com.br/")
+    lead = guardrails_lead.etapa1_offline("https://example.com.br/")
     guardrails_lead.etapa1_online(lead)
     guardrails_lead.etapa2_reputacao(lead)
     assert "Empresa com atendimento digital." in zona_abertura.ler_pagina(

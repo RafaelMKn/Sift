@@ -9,7 +9,7 @@ from raio_x.pipeline import verificar_registro
 
 
 LOJA = (
-    "# 404 Store\n![Erro 404](https://loja.com/404.png)\n"
+    "# 404 Store\n![Erro 404](https://example.com/404.png)\n"
     + "Produto modelo 404 por R$ 404,00. " * 100
 )
 
@@ -41,9 +41,9 @@ class G19Test(unittest.TestCase):
     def test_montar_lead_aplica_status_http(self):
         lead = dict(
             lead_id="1",
-            url_bruta="loja.com.br",
-            url_limpa="https://loja.com.br/",
-            dominio="loja.com.br",
+            url_bruta="example.com.br",
+            url_limpa="https://example.com.br/",
+            dominio="example.com.br",
             decisao="APROVADA",
             motivos="",
             ajustes="",
@@ -58,8 +58,8 @@ class G19Test(unittest.TestCase):
             arquivo = caminho / "loja.md"
             registro = dict(
                 id="1",
-                url_bruta="loja.com.br",
-                url_limpa="https://loja.com.br/",
+                url_bruta="example.com.br",
+                url_limpa="https://example.com.br/",
                 status_coleta="ok",
                 evidencia={"arquivo": "loja.md"},
             )
@@ -238,11 +238,11 @@ class G22SaidaAgenteTest(unittest.TestCase):
 
         pagina_links = (
             self.PAGINA
-            + "Pague com [Pix](https://loja.com.br/formas-de-pagamento) ![a](https://cdn.loja.com.br/banner.png)\n"
+            + "Pague com [Pix](https://example.com.br/formas-de-pagamento) ![a](https://cdn.example.com.br/banner.png)\n"
         )
         for trecho_curto in (
-            "[Pix](https://loja.com.br/formas-de-pagamento)",
-            "![a](https://cdn.loja.com.br/banner.png)",
+            "[Pix](https://example.com.br/formas-de-pagamento)",
+            "![a](https://cdn.example.com.br/banner.png)",
         ):
             invalida = self._saida_valida()
             invalida["comercial"]["evidencias"] = [{"trecho": trecho_curto}]

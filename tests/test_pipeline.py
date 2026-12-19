@@ -78,7 +78,7 @@ class VerificadorFalso:
 
 
 def coletar_um(
-    tmp_path, url="https://loja.com.br/", texto=TEXTO_LOJA, id_=42, status=200
+    tmp_path, url="https://example.com.br/", texto=TEXTO_LOJA, id_=42, status=200
 ):
     csv = escrever_csv(tmp_path, [(id_, url)])
     resp = (
@@ -93,7 +93,7 @@ def coletar_um(
         }
     )
     saida = tmp_path / "saida"
-    coletar_csv(csv, saida, buscador({url: resp, "https://loja.com.br/": resp}))
+    coletar_csv(csv, saida, buscador({url: resp, "https://example.com.br/": resp}))
     return saida
 
 
@@ -102,7 +102,7 @@ def test_coletar_csv_preserva_id_e_url_bruta_da_planilha(tmp_path):
     saida = coletar_um(tmp_path, id_=42)
     reg = ler_json_resultado(saida / "resultado.json")[0]
     assert reg["id"] == "42"
-    assert reg["url_bruta"] == "https://loja.com.br/"
+    assert reg["url_bruta"] == "https://example.com.br/"
 
 
 def test_coletar_csv_grava_markdown_em_md_e_referencia_no_resultado(tmp_path):
@@ -148,8 +148,8 @@ def test_verificacao_recebe_markdown_e_sinais_do_crawl(tmp_path):
     v = VerificadorFalso()
     verificar_pasta(saida, v)
     e = v.chamadas[0]
-    assert e["id"] == "42" and e["url_bruta"] == "https://loja.com.br/"
-    assert e["fonte"] == "https://loja.com.br/"
+    assert e["id"] == "42" and e["url_bruta"] == "https://example.com.br/"
+    assert e["fonte"] == "https://example.com.br/"
     assert "R$ 59,90" in e["markdown"]
     assert e["guardrails_crawl"]["cnpjs_validos"] == ["11222333000181"]
 
@@ -307,7 +307,7 @@ def test_analisar_registro_propaga_tipo_negocio_da_verificacao_para_analise(tmp_
 def test_pipeline_usa_um_snapshot_do_portfolio_editado(
     tmp_path, com_verificacao, monkeypatch
 ):
-    urls = ["https://loja-a.com.br/", "https://loja-b.com.br/"]
+    urls = ["https://example-a.com.br/", "https://example-b.com.br/"]
     csv = escrever_csv(tmp_path, enumerate(urls, start=1))
     saida = tmp_path / "saida"
     coletar_csv(csv, saida, buscador({url: ok(url) for url in urls}))
