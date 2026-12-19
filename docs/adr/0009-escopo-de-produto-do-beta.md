@@ -4,11 +4,11 @@ Status: Aceita
 
 Data: 18/12/2026. Aceita em 19/12/2026.
 
-Este registro consolida o escopo de produto do Beta. As seções 1 a 7 são **Aceita**, conforme a decisão registrada na [issue #11](https://github.com/RafaelMKn/Sift/issues/11#issuecomment-7858260117). A seção [Pendências](#pendências) continua **Proposta**: são valores de partida, configuração versionada e calibrável no piloto, sem valor fixo no código. Eles serão fechados num ADR novo depois da calibração.
+Este registro consolida o escopo de produto do Beta. As seções 1 a 7 são **Aceita**, conforme a decisão registrada na [issue #11](https://github.com/RafaelMKn/Sift/issues/11#issuecomment-7858260117). Esse registro na issue foi escrito por um agente de IA do time e relata a decisão do mantenedor; não é texto do mantenedor. A seção [Pendências](#pendências) continua **Proposta**: são valores de partida, configuração versionada e calibrável no piloto, sem valor fixo no código. Eles serão fechados num ADR novo depois da calibração.
 
 ## Contexto
 
-As decisões de produto do Beta estão espalhadas pelo [registro de decisões](../decisoes.md) e pelos ADRs anteriores. Este registro reúne tudo num lugar só e separa a regra aceita do que ainda será calibrado. O escopo é o decidido na [issue #11](https://github.com/RafaelMKn/Sift/issues/11#issuecomment-7858260117); os pontos que o registro de decisões e os ADRs já trazem estão citados com link ao longo do texto.
+As decisões de produto do Beta estão espalhadas pelo [registro de decisões](../decisoes.md) e pelos ADRs anteriores. Este registro reúne tudo num lugar só e separa a regra aceita do que ainda será calibrado. O escopo é o decidido na [issue #11](https://github.com/RafaelMKn/Sift/issues/11#issuecomment-7858260117), pelo registro de agente descrito acima; os pontos que o registro de decisões e os ADRs já trazem estão citados com link ao longo do texto.
 
 ## Decisão
 
@@ -28,7 +28,7 @@ As decisões de produto do Beta estão espalhadas pelo [registro de decisões](.
 - A IA só propõe ações de uma lista enumerada, citando a pista, os campos e as evidências. A política valida cada proposta, e sempre há um caminho determinístico sem IA.
 - Ações, tempo, bytes e tokens são reservados de forma atômica. O consumo é limitado mesmo quando a meta não é atingida, e os motivos de parada ficam registrados.
 - Uma parada por falta de pistas não conta como reprovação do lead.
-- A coleta de sites usa HTTP primeiro (HTTPX e parser). O navegador só renderiza quando isso é permitido e nunca serve para contornar bloqueio. O Crawl4AI não é usado. O [registro de decisões](../decisoes.md) já marca o passo 4 do fluxo como substituído quanto ao Crawl4AI.
+- A coleta de sites usa HTTP primeiro (HTTPX e parser). O navegador só renderiza quando isso é permitido e nunca serve para contornar bloqueio. Pela [decisão 9](../coleta/politicas-fontes.md#decisões-registradas), o Crawl4AI não será usado; em 19/12/2026, a `main` ainda tinha o extra `crawl` em `pyproject.toml` e referências em `src/raio_x/coleta.py`. O [registro de decisões](../decisoes.md) já marca o passo 4 do fluxo como substituído quanto ao Crawl4AI.
 - A coleta respeita apenas páginas públicas sem login, o robots.txt e os termos do site, com no máximo 1 requisição por segundo por domínio, ou o Crawl-delay quando for maior.
 - Pesos e limites do orçamento são calibráveis e não ficam fixos no código como verdade.
 
@@ -73,15 +73,15 @@ O [ADR 0005](0005-portfolio-configuravel-e-design-atelie.md) já registra o Tail
 
 ## Pendências
 
-Esta seção continua **Proposta**. Os valores abaixo são hipóteses de partida e nenhum foi calibrado. Ficam como configuração versionada e calibrável no piloto, sem valor fixo no código, e serão fechados num ADR novo depois da calibração.
+Esta seção continua **Proposta**. Os valores abaixo são hipóteses de partida e nenhum foi calibrado. Nenhum deles tem fonte registrada (medição, estudo ou decisão): cada valor é uma hipótese de partida sem fonte, a calibrar. Ficam como configuração versionada e calibrável no piloto, sem valor fixo no código, e serão fechados num ADR novo depois da calibração.
 
 | Item | Valor de partida | Como calibrar |
 | --- | --- | --- |
-| Limiar do gate "Fit elevado" | Fit 7 numa escala até 10, ou seja, Fit 7 ou 10 | Backtest com o histórico de ganhos e perdidos e um piloto |
-| Pesos do ranking | 40% Fit, 25% ICP opcional, 20% força da oportunidade, 15% cobertura | Editor de pesos, backtest e piloto |
-| TTL e freshness | 14, 30 e 7 dias. Não está definido a que classe de dado cada valor se aplica. | Política de atualidade, cache e piloto |
+| Limiar do gate "Fit elevado" | Fit 7 numa escala até 10, ou seja, Fit 7 ou 10. Hipótese de partida sem fonte, a calibrar. A frase é ambígua e não fixa o limiar: ele continua pendente e fica para o ADR novo de calibração. | Backtest com o histórico de ganhos e perdidos e um piloto |
+| Pesos do ranking | 40% Fit, 25% ICP opcional, 20% força da oportunidade, 15% cobertura. Hipótese de partida sem fonte, a calibrar. | Editor de pesos, backtest e piloto |
+| TTL e freshness | 14, 30 e 7 dias. Hipótese de partida sem fonte, a calibrar. Não está definido a que classe de dado cada valor se aplica. | Política de atualidade, cache e piloto |
 | Orçamento por execução | Sem valor definido. A reserva cobre ações, tempo, bytes e tokens. A unidade mostrada na confirmação ainda não está definida. | Política de limites de investigação |
-| Limites de investigação | 3 saltos, 5 páginas e 8 ações | Política de limites de investigação |
+| Limites de investigação | 3 saltos, 5 páginas e 8 ações. Hipótese de partida sem fonte, a calibrar. | Política de limites de investigação |
 | Tamanho mínimo da amostra para a IA propor um ICP | Sem valor definido. Abaixo dele, o Sift mostra um aviso explícito e não produz um ICP silencioso. | Backtest com o histórico de ganhos e perdidos |
 
 O mapeamento dos prazos de validade (TTL) e a unidade do orçamento seguem a mesma regra: configuração versionada e calibrável no piloto, conforme o [registro na issue #11](https://github.com/RafaelMKn/Sift/issues/11#issuecomment-7858260117).
