@@ -97,6 +97,27 @@ with abrir(raiz) as catalogo:                  # versão vigente; abrir(raiz, ve
 - `podar(raiz, manter=N)` remove versões antigas e **nunca roda sozinha**. Mantém as N mais recentes, a vigente e a de rollback que o manifesto dela declara. Pula, e lista em `em_uso`, a versão que algum leitor mantém aberta (trava `uso/<versao>.lock`) ou cuja trava não pôde ser consultada. Só toca em pastas com nome de versão; qualquer outra coisa na pasta fica como está. Resto sem manifesto (publicação interrompida) conta como removível. `ResultadoPoda.falhas` lista o que não pôde ser removido.
 - Sem `ATUAL`, `reverter` e `podar` levantam `SemVersaoAtual` e não criam nada.
 
+## Importador do OSM (parte 3)
+
+[`catalogo/osm.py`](../../src/raio_x/catalogo/osm.py) lê um extrato regional do OpenStreetMap (`.osm.pbf` ou `.osm`) com o Pyosmium e publica só a tabela `ponto_osm`, na issue [#114](https://github.com/RafaelMKn/Sift/issues/114). Não toca `modelo.py` nem `publicacao.py` e não liga nenhum ponto a CNPJ (resolução de candidatos: [#35](https://github.com/RafaelMKn/Sift/issues/35)).
+
+```python
+from raio_x.catalogo.osm import importar_pontos_osm, ler_pontos
+
+resultado = importar_pontos_osm(raiz, "extrato-rj.osm.pbf", versao_fonte="AAAA-MM-DD")
+lote = ler_pontos("extrato-rj.osm.pbf")   # só lê; não grava
+```
+
+- **Seleção:** entra o objeto (`node`, `way` ou área de relação `multipolygon`) com alguma etiqueta de `ETIQUETAS`, a lista proposta de [`docs/coleta/osm-etiquetas.md`](../coleta/osm-etiquetas.md) (Tipo de negócio esperado de cada uma, todas Proposta). Um teste compara a lista do código com o documento.
+- **Limite da UF:** o polígono da relação `boundary=administrative`, `admin_level=4` e `ISO3166-2=BR-RJ` do próprio extrato, com buracos e ilhas. Objeto fora dele não entra; ponto exatamente sobre a borda não é definido. Os pontos aceitos levam `uf` `RJ`; o município fica vazio nesta parte.
+- **Ponto de via e de relação:** média dos vértices (do primeiro anel externo, na relação).
+- **O que se guarda:** as etiquetas de seleção (`shop`, `amenity`, `office`, `healthcare`, `tourism`, `leisure`) e `name`. As demais etiquetas do objeto não entram.
+- **Licença e atribuição:** `fonte_osm(versao_fonte)`, com os padrões de P2 do [manifesto de fontes](../coleta/politicas-fontes.md) (ODbL e "OpenStreetMap e seus contribuidores"), até a resposta da [#111](https://github.com/RafaelMKn/Sift/issues/111). A tabela da RFB é herdada da versão vigente, como em `publicar`.
+- **Recusas, antes de gravar:** `ExtratoInvalido` com `motivo`: `extrato_ausente`, `extrato_ilegivel` (arquivo que o Pyosmium não lê ou vértice sem localização), `fronteira_da_uf_ausente`, `fronteira_da_uf_repetida` e `fronteira_da_uf_incompleta` (o Pyosmium montou só parte da relação). Extrato sem nenhum objeto da lista dentro da UF levanta `LoteRecusado` (`lote_vazio`). Em todos os casos o catálogo publicado fica intacto.
+- **Não medido:** o volume e o tempo com um extrato real do RJ. O teste de pertinência ao polígono é em Python puro, sem índice espacial.
+
+Como verificar: `uv run pytest tests/test_catalogo_osm.py`.
+
 ## Limites conhecidos
 
 - A trava é `fcntl.flock` num arquivo local: vale entre processos do mesmo host e não vale em disco de rede (ADR 0011). Onde `fcntl` não existe, `publicar`, `reverter` e `podar` levantam `CatalogoIndisponivel`; a leitura continua, sem a trava de uso.
