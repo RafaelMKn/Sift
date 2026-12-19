@@ -47,6 +47,6 @@ Depois suba (`atual/subir.sh --rapido`) e abra a fila e o histórico de lotes.
 ## Limites
 
 - Reverte um nível. Sem versão anterior (primeira implantação) ou com o registro já usado, o script recusa e não altera nada. Para voltar mais, implante a tag desejada com `implantar.sh` (a pasta existente deve ser movida antes) ou restaure à mão conforme [restore](restore.md).
-- Só trata `saida/`. O banco Postgres tem o próprio `pg_dump` antes da migração e não tem migração `down`: veja a seção de banco em [restore](restore.md).
+- Só trata `saida/`, que inclui `saida/banco/` quando os bancos SQLite existem (o `sift backup` os copia pela API online e o `sift restaurar` os confere; veja [restore](restore.md)). O banco Postgres tem o próprio `pg_dump` antes da migração e não tem migração `down`: veja a seção de banco em [restore](restore.md).
 - Staging usa o mesmo script com a mesma `SIFT_LOCAL_ROOT` do staging: `SIFT_LOCAL_ROOT=~/.local/share/sift-staging scripts/reverter.sh`.
 - Servidor remoto fica para a Fase 2.

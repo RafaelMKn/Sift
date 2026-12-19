@@ -23,3 +23,7 @@ class RegistroImutavel(ConflitoDeIdentidade):
 
 class BancoOcupado(ErroPersistencia):
     """Outro escritor segurou o banco além do `busy_timeout`; nada foi gravado."""
+
+
+class ErroBackup(ErroSift):
+    """Backup ou restauração recusados; nada foi alterado no destino."""
