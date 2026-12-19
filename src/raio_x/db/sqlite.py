@@ -28,6 +28,7 @@ from raio_x.db import migracoes
 from raio_x.db.backup_sqlite import PASTA_BANCO
 from raio_x.db.sqlite_base import traduzindo, traduzir_erro
 from raio_x.db.sqlite_empresas import EmpresasSqlite
+from raio_x.db.sqlite_migracao import MigracaoSqlite
 from raio_x.db.sqlite_observacoes import ObservacoesSqlite
 from raio_x.erros import ErroPersistencia
 
@@ -186,7 +187,7 @@ def _aplicar_uma(
 
 
 class ArmazenamentoSqlite:
-    """Os dois arquivos abertos e os adaptadores das portas `empresas` e `observacoes`."""
+    """Os dois arquivos abertos e os adaptadores das portas `empresas`, `observacoes` e `migracao`."""
 
     def __init__(
         self,
@@ -201,6 +202,7 @@ class ArmazenamentoSqlite:
         self._snap: sqlite3.Connection | None = snap
         self.empresas = EmpresasSqlite(self)
         self.observacoes = ObservacoesSqlite(self)
+        self.migracao = MigracaoSqlite(self)
 
     @classmethod
     def abrir(
