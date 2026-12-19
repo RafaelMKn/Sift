@@ -476,6 +476,47 @@ def test_uf_malformada_recusa_a_carga_e_preserva_o_catalogo_vigente(
     assert _recusa_preserva_o_vigente(tmp_path, arquivos) == {"formato_invalido"}
 
 
+@pytest.mark.parametrize("uf", ["ZZ", "XX", "AA", "RK"])
+def test_uf_inexistente_de_formato_valido_recusa_a_carga_e_preserva_o_catalogo_vigente(
+    tmp_path: Path, uf: str
+) -> None:
+    arquivos = _escrever_basicos(
+        tmp_path / "rfb", [_estab(1), _estab(2, uf=uf)], [_empresa(1), _empresa(2)]
+    )
+    assert _recusa_preserva_o_vigente(tmp_path, arquivos) == {"formato_invalido"}
+
+
+UFS_DO_LAYOUT_FORA_DO_RECORTE = [
+    "AC",
+    "AL",
+    "AM",
+    "AP",
+    "BA",
+    "CE",
+    "DF",
+    "ES",
+    "GO",
+    "MA",
+    "MG",
+    "MS",
+    "MT",
+    "PA",
+    "PB",
+    "PE",
+    "PI",
+    "PR",
+    "RN",
+    "RO",
+    "RR",
+    "RS",
+    "SC",
+    "SE",
+    "SP",
+    "TO",
+    "EX",
+]
+
+
 @pytest.mark.parametrize("uf", ["SP", "EX"])
 def test_uf_valida_fora_do_recorte_e_descartada_e_a_carga_segue(
     tmp_path: Path, uf: str
@@ -493,6 +534,22 @@ def test_uf_valida_fora_do_recorte_e_descartada_e_a_carga_segue(
     resultado = importar_rfb(raiz, versao_fonte="2026-11", **arquivos)
     assert resultado.gravou and versao_atual(raiz) != anterior
     with abrir(raiz) as catalogo:
+        itens = catalogo.estabelecimentos(uf="RJ", limite=100).itens
+    assert {e.cnpj for e in itens} == {cnpj_sintetico(1)}
+
+
+def test_todas_as_ufs_do_layout_fora_do_recorte_sao_descartadas_e_a_carga_segue(
+    tmp_path: Path,
+) -> None:
+    assert len(UFS_DO_LAYOUT_FORA_DO_RECORTE) == 27  # 26 UFs sem o RJ, mais EX
+    fora = [_estab(n, uf=uf) for n, uf in enumerate(UFS_DO_LAYOUT_FORA_DO_RECORTE, 2)]
+    ns = range(1, len(fora) + 2)
+    arquivos = _escrever_basicos(
+        tmp_path / "rfb", [_estab(1), *fora], [_empresa(n) for n in ns]
+    )
+    resultado = importar_rfb(tmp_path / "catalogo", versao_fonte="2026-11", **arquivos)
+    assert resultado.gravou
+    with abrir(tmp_path / "catalogo") as catalogo:
         itens = catalogo.estabelecimentos(uf="RJ", limite=100).itens
     assert {e.cnpj for e in itens} == {cnpj_sintetico(1)}
 

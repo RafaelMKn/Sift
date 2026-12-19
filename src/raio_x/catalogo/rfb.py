@@ -20,7 +20,6 @@ as tabelas de domínio; o `publicar` recebe o recorte inteiro de uma vez.
 from __future__ import annotations
 
 import csv
-import re
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -64,7 +63,40 @@ S_BASICO, S_ORDEM, S_DV, S_FANTASIA, S_SITUACAO = 0, 1, 2, 4, 5
 S_CNAE_PRINCIPAL, S_CNAE_SECUNDARIA, S_UF, S_MUNICIPIO = 11, 12, 19, 20
 N_COLUNAS_DOMINIO = 2
 
-UF = re.compile(r"[A-Z]{2}")
+# Conjunto fechado do layout da RFB para a UF do estabelecimento: as 27 UFs e `EX`
+# (exterior). Sigla fora dele é campo corrompido, não "UF fora do recorte".
+UFS_RFB = frozenset(
+    [
+        "AC",
+        "AL",
+        "AM",
+        "AP",
+        "BA",
+        "CE",
+        "DF",
+        "ES",
+        "GO",
+        "MA",
+        "MG",
+        "MS",
+        "MT",
+        "PA",
+        "PB",
+        "PE",
+        "PI",
+        "PR",
+        "RJ",
+        "RN",
+        "RO",
+        "RR",
+        "RS",
+        "SC",
+        "SE",
+        "SP",
+        "TO",
+        "EX",
+    ]
+)
 
 Caminhos = Path | str | Sequence[Path | str]
 
@@ -238,7 +270,7 @@ def _estabelecimento_do_recorte(
 ) -> dict[str, Any] | None:
     """Registro parcial (sem os dados da empresa) ou `None` se fora do recorte."""
     uf = colunas[S_UF].strip()
-    if not UF.fullmatch(uf):
+    if uf not in UFS_RFB:
         coleta.adicionar("formato_invalido", T_ESTABELECIMENTOS, linha, "uf")
         return None
     if uf not in UFS_RECORTE:
