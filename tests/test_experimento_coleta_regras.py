@@ -1244,6 +1244,12 @@ CASOS_CLI = [
     ({"meta": "vinte"}, "--meta precisa ser um inteiro"),
     ({"padroes_texto": "# só comentário\n"}, "arquivo de padrões sem nenhum padrão"),
     ({"padroes_texto": "ab\n"}, "padrão com menos de 3"),
+    ({"padroes_texto": "[outra]\nabc\n"}, "seção desconhecida no arquivo de padrões"),
+    ({"padroes_texto": "[mencao]\n"}, "seção [mencao] sem nenhum padrão"),
+    (
+        {"padroes_texto": "[mencao]\nabc\n[mencao]\nxyz\n"},
+        "seção [mencao] repetida",
+    ),
     ({"padroes_ausente": True}, "arquivo de padrões não encontrado"),
     (
         {"padroes_no_repositorio": True},
