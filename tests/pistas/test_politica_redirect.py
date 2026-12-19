@@ -8,6 +8,7 @@ from politica_sintetica import (
     PAGINA,
     PUBLICO,
     ResolvedorFalso,
+    ResolvedorInterrompido,
     decidir,
     gate_dns,
     montar_gate,
@@ -51,16 +52,53 @@ def test_nome_que_nao_resolve_ou_sem_endereco_e_negado() -> None:
         assert (decisao.aprovada, decisao.motivo) == (False, M.DNS_NAO_RESOLVEU)
 
 
-@pytest.mark.parametrize("resposta", ["93.184.216.34", None, 42])
-def test_resolvedor_que_nao_devolve_lista_de_enderecos_e_erro_de_programacao(
+@pytest.mark.parametrize(
+    "resposta",
+    ["93.184.216.34", b"93.184.216.34", None, 42, [42], [PUBLICO, None], [b"x"]],
+)
+def test_resposta_do_resolvedor_fora_do_tipo_e_negada_com_motivo_proprio(
     resposta: object,
 ) -> None:
     gate = PolicyGate(
         resolvedor=lambda _: resposta,  # type: ignore[arg-type,return-value]
         guardrail_url=lambda _: {"decisao": "APROVADA"},
     )
-    with pytest.raises(PistaInvalida):
-        decidir(gate, url("https://www.example.com/"))
+    decisao = decidir(gate, url("https://www.example.com/"))
+    assert (decisao.aprovada, decisao.motivo) == (False, M.DNS_RESPOSTA_INVALIDA)
+    # O mesmo vale para o salto do redirect e para o sub-recurso: nada sobe como exceção.
+    assert gate.avaliar_redirect(PAGINA, "https://www.example.com/").motivo == (
+        M.DNS_RESPOSTA_INVALIDA
+    )
+    assert gate.avaliar_subrecurso(PAGINA, "https://www.example.com/a.js").motivo == (
+        M.DNS_RESPOSTA_INVALIDA
+    )
+
+
+@pytest.mark.parametrize("antes", [(), (PUBLICO,), (PUBLICO, "93.184.216.35")])
+@pytest.mark.parametrize(
+    "erro", [OSError("x"), TimeoutError("x"), ConnectionResetError("x")]
+)
+def test_falha_de_dns_durante_a_leitura_da_resposta_e_dns_nao_resolveu(
+    antes: tuple[str, ...], erro: OSError
+) -> None:
+    # A chamada do resolvedor volta com um iterável; a falha vem enquanto o Gate o lê.
+    gate = montar_gate(ResolvedorInterrompido(antes, erro))
+    for recurso in (Node("dominio", "example.com"), url("https://www.example.com/")):
+        decisao = decidir(gate, recurso)
+        assert (decisao.aprovada, decisao.motivo) == (False, M.DNS_NAO_RESOLVEU)
+    assert gate.avaliar_redirect(PAGINA, "https://www.example.com/").motivo == (
+        M.DNS_NAO_RESOLVEU
+    )
+    assert gate.avaliar_subrecurso(PAGINA, "https://www.example.com/a.js").motivo == (
+        M.DNS_NAO_RESOLVEU
+    )
+
+
+def test_falha_na_leitura_depois_de_enderecos_publicos_nao_aprova_a_metade() -> None:
+    dns = ResolvedorInterrompido((PUBLICO,))
+    decisao = decidir(montar_gate(dns), url("https://www.example.com/"))
+    assert (decisao.aprovada, decisao.motivo) == (False, M.DNS_NAO_RESOLVEU)
+    assert dns.consultas == ["www.example.com"]
 
 
 # ------------------------------------------------------------- redirect e sub-recurso

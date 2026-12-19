@@ -7,6 +7,7 @@ Action (prova vermelho/verde do critério 1 da #151).
 
 from collections.abc import Iterable
 
+import pytest
 from pistas_sinteticas import (
     CNPJ,
     MANIFESTO_AGREGADOR,
@@ -19,9 +20,12 @@ from pistas_sinteticas import (
     aresta,
 )
 from politica_sintetica import (
+    FONTE_BRASILAPI_CNPJ,
     FONTE_SITES,
     INTERNO,
+    PUBLICO,
     ResolvedorFalso,
+    ResolvedorInterrompido,
     montar_gate,
     url,
 )
@@ -67,6 +71,17 @@ M_LINKEDIN = Manifesto(
     custo=1,
     limite=10,
     politica="LinkedIn",
+)
+
+
+M_BRASILAPI = Manifesto(
+    nome="consulta_brasilapi",
+    accepts=("cnpj",),
+    emits=("dominio",),
+    capabilities=("consultar_cnpj_avulso",),
+    custo=1,
+    limite=10,
+    politica=FONTE_BRASILAPI_CNPJ,
 )
 
 
@@ -179,6 +194,82 @@ def test_origem_sem_direito_nega_o_que_dela_vem_sem_parar_as_outras_fontes() -> 
     # Tudo o que o site apontou para outras fontes é negado pela origem.
     assert set(negadas(roteamento).values()) == {MotivoNegacao.ORIGEM_SEM_DIREITO}
     assert {PERFIL, PRIVADA, INTERNA, CONTATO} <= set(negadas(roteamento))
+
+
+# ------------------------------------------------------ fonte permitida e fonte restrita
+def test_fonte_permitida_executa_e_a_condicional_sem_contexto_nao_vira_action() -> None:
+    conjunto = {
+        "rfb": AdaptadorFalso(MANIFESTO_RFB),
+        "brasilapi": AdaptadorFalso(M_BRASILAPI),
+    }
+    roteamento = rotear(gate(), [CNPJ], conjunto)
+    # O mesmo CNPJ vai às duas fontes: só a permitida vira Action e roda.
+    assert [(a.acao, a.adaptador) for a in roteamento.acoes] == [
+        ("consultar_cnpj", "consulta_rfb")
+    ]
+    assert [a.recurso for a in conjunto["rfb"].chamadas] == [CNPJ]
+    assert conjunto["brasilapi"].chamadas == []
+    assert negadas(roteamento) == {
+        CNPJ: MotivoNegacao.FONTE_CONDICIONAL_SEM_CONTEXTO.value
+    }
+    assert roteamento.completo is True
+
+
+def test_sem_o_gate_a_fonte_condicional_tambem_vira_action() -> None:
+    """Controle negativo: o avaliador que aprova tudo libera a consulta em volume."""
+    conjunto = {
+        "rfb": AdaptadorFalso(MANIFESTO_RFB),
+        "brasilapi": AdaptadorFalso(M_BRASILAPI),
+    }
+    roteamento = rotear(AvaliadorSintetico(), [CNPJ], conjunto)
+    assert {a.adaptador for a in roteamento.acoes} == {
+        "consulta_rfb",
+        "consulta_brasilapi",
+    }
+
+
+def test_a_fonte_condicional_negada_nao_paralisa_as_outras_pistas() -> None:
+    conjunto = {
+        "site": AdaptadorFalso(M_SITE, site_com_links_inseguros),
+        "pagina": AdaptadorFalso(M_PAGINA),
+        "rfb": AdaptadorFalso(MANIFESTO_RFB),
+        "brasilapi": AdaptadorFalso(M_BRASILAPI),
+    }
+    roteamento = rotear(gate(), [SITE, CNPJ], conjunto)
+    acoes = {(a.acao, a.recurso) for a in roteamento.acoes}
+    assert {
+        ("ler_site", SITE),
+        ("consultar_cnpj", CNPJ),
+        ("ler_pagina", CONTATO),
+    } <= acoes
+    assert conjunto["brasilapi"].chamadas == []
+    assert (
+        negadas(roteamento)[CNPJ] == MotivoNegacao.FONTE_CONDICIONAL_SEM_CONTEXTO.value
+    )
+
+
+# ------------------------------------------------- falha de DNS: imediata e durante a leitura
+def dns_falha(modo: str) -> object:
+    """Resolvedor em que só `interno.example.com` falha, na chamada ou durante a leitura."""
+    if modo == "na_chamada":
+        return ResolvedorFalso(falhas=["interno.example.com"])
+    antes = (PUBLICO,) if modo == "no_meio" else ()
+    return ResolvedorInterrompido(antes, nomes=["interno.example.com"])
+
+
+@pytest.mark.parametrize("modo", ["na_chamada", "no_meio", "na_primeira_leitura"])
+def test_falha_de_dns_nega_so_a_pista_afetada_e_a_outra_segue(modo: str) -> None:
+    conjunto = adaptadores()
+    avaliador = montar_gate(dns_falha(modo))  # type: ignore[arg-type]
+    roteamento = rotear(avaliador, [SITE], conjunto)
+
+    # Duas pistas independentes: a que o DNS derruba é negada com o mesmo motivo nos três
+    # modos; a outra (a página de contato) continua e vira Action.
+    assert negadas(roteamento)[INTERNA] == MotivoNegacao.DNS_NAO_RESOLVEU.value
+    assert ("ler_pagina", CONTATO) in {(a.acao, a.recurso) for a in roteamento.acoes}
+    assert [a.recurso for a in conjunto["pagina"].chamadas] == [CONTATO]
+    assert roteamento.completo is True
+    assert INTERNA not in {a.recurso for a in roteamento.acoes}
 
 
 # -------------------------------------------------------------------- redirect

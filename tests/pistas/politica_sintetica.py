@@ -5,7 +5,7 @@ de documentação para o que deve ser recusado e um endereço público fixo para
 Nada aqui abre rede: o DNS é uma tabela em memória.
 """
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 
 from raio_x.guardrails_url import avaliar_url
 from raio_x.pistas import (
@@ -29,6 +29,7 @@ FONTE_SITES = "Sites das empresas (HTTPX + lxml, Extruct)"
 FONTE_RFB = "Dados abertos RFB/CNPJ"
 FONTE_AGREGADOR = "Agregadores de links"
 FONTE_LINKEDIN = "LinkedIn"
+FONTE_BRASILAPI_CNPJ = "BrasilAPI: CNPJ"
 
 
 class ResolvedorFalso:
@@ -57,8 +58,39 @@ class ResolvedorFalso:
         return self.tabela.get(host, self.padrao)
 
 
+class ResolvedorInterrompido:
+    """DNS cuja resposta falha enquanto é lida: devolve um iterável, não uma lista pronta.
+
+    Cada endereço de `antes` é entregue e, em seguida, o iterável levanta `erro`. Com `antes`
+    vazio, a falha vem na primeira leitura (depois de a chamada do resolvedor ter voltado).
+    `consultas` guarda cada nome pedido.
+    """
+
+    def __init__(
+        self,
+        antes: Sequence[str] = (PUBLICO,),
+        erro: OSError | None = None,
+        *,
+        nomes: Iterable[str] | None = None,
+    ) -> None:
+        self.antes = tuple(antes)
+        self.erro = erro or OSError("falha de DNS durante a leitura da resposta")
+        self.nomes = None if nomes is None else frozenset(nomes)
+        self.consultas: list[str] = []
+
+    def __call__(self, host: str) -> Iterable[str]:
+        self.consultas.append(host)
+        if self.nomes is not None and host not in self.nomes:
+            return (PUBLICO,)
+        return self._ler()
+
+    def _ler(self) -> Iterator[str]:
+        yield from self.antes
+        raise self.erro
+
+
 def montar_gate(
-    resolvedor: Callable[[str], Sequence[str]] | None = None,
+    resolvedor: Callable[[str], Iterable[str]] | None = None,
     direitos: Mapping[str, Direitos] | None = None,
 ) -> PolicyGate:
     """Gate com o guardrail de URL real (`guardrails_url.avaliar_url`) e DNS falso."""

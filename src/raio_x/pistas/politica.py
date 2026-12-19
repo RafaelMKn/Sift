@@ -35,6 +35,11 @@ GuardrailUrl = Callable[[str], Mapping[str, Any]]
 # da BrasilAPI de CEP, que o documento descreve sem um dos três valores acima.
 STATUS_DE_FONTE = ("permitido", "só com API/contrato", "proibido", "desligada")
 ESQUEMAS = ("http", "https")
+# Condição de uso que a linha de status da fonte põe e que o Gate não consegue verificar. Vazia:
+# a fonte não traz nenhuma. `consulta_avulsa`: só vale para a consulta de um CNPJ por vez, por
+# demanda (BrasilAPI: CNPJ); nem a Action, nem a pista, nem o manifesto da parte 1 dizem se a
+# consulta é avulsa, então o Gate nega a fonte até o contrato trazer esse contexto.
+CONDICOES = ("", "consulta_avulsa")
 
 
 class MotivoNegacao(StrEnum):
@@ -54,6 +59,8 @@ class MotivoNegacao(StrEnum):
     ESQUEMA_REBAIXADO = "esquema_rebaixado"
     REDIRECT_PARA_FORA = "redirect_para_fora"
     SUBRECURSO_FORA_DO_DOMINIO = "subrecurso_fora_do_dominio"
+    FONTE_CONDICIONAL_SEM_CONTEXTO = "fonte_condicional_sem_contexto"
+    DNS_RESPOSTA_INVALIDA = "dns_resposta_invalida"
 
 
 # ---------------------------------------------------------------------- direitos
@@ -61,14 +68,23 @@ class MotivoNegacao(StrEnum):
 class Direitos:
     """O que uma fonte permite. `executar`: o Sift pode agir sobre ela (destino).
 
-    `repassar`: o dado que ela devolveu pode alimentar uma pista para outra fonte (origem).
+    `repassar`: o dado que ela devolveu pode alimentar uma pista para outra fonte (origem). Os
+    dois direitos são independentes: poder consultar uma fonte não dá o direito de repassar o
+    que ela devolveu.
+
+    `condicao`: o que a fonte exige para valer (`CONDICOES`) e o Gate não verifica. Com uma
+    condição, executar e repassar só valem com o contexto dela; como o contrato da parte 1 não o
+    traz, o Gate nega por `fonte_condicional_sem_contexto`.
     """
 
     status: str
     executar: bool
     repassar: bool
+    condicao: str = ""
 
     def __post_init__(self) -> None:
+        if self.condicao not in CONDICOES:
+            raise PistaInvalida("condicao desconhecida.")
         if self.status not in STATUS_DE_FONTE:
             raise PistaInvalida(
                 f"status inválido; use um de: {', '.join(STATUS_DE_FONTE)}."
@@ -77,30 +93,32 @@ class Direitos:
             raise PistaInvalida("executar e repassar devem ser verdadeiro ou falso.")
 
 
-def _pelo_status(status: str) -> Direitos:
-    liberada = status == "permitido"
-    return Direitos(status, executar=liberada, repassar=liberada)
+_LIBERADA = Direitos("permitido", executar=True, repassar=True)
+_VEDADA = {
+    status: Direitos(status, executar=False, repassar=False)
+    for status in ("só com API/contrato", "proibido", "desligada")
+}
 
-
-# Status de cada fonte em `docs/coleta/politicas-fontes.md`; um teste compara os dois.
-# Só `permitido` executa e repassa: `só com API/contrato` não vale sem contrato (nenhum foi
-# feito), `proibido` e `desligada` não valem nunca.
+# Status e condição de cada fonte em `docs/coleta/politicas-fontes.md`; um teste compara a linha
+# inteira de cada uma. `permitido` executa e repassa; `só com API/contrato` não vale sem contrato
+# (nenhum foi feito), `proibido` e `desligada` não valem nunca. A BrasilAPI de CNPJ é
+# `permitido` só para consulta avulsa e a exportação ao cliente está `a confirmar` (P8): executa
+# sob a condição, que o Gate não verifica, e não repassa o que devolveu.
 DIREITOS_PADRAO: Mapping[str, Direitos] = MappingProxyType(
     {
-        fonte: _pelo_status(status)
-        for fonte, status in {
-            "Dados abertos RFB/CNPJ": "permitido",
-            "OpenStreetMap (Geofabrik + Pyosmium)": "permitido",
-            "Sites das empresas (HTTPX + lxml, Extruct)": "permitido",
-            "Busca web": "só com API/contrato",
-            "Agregadores de links": "proibido",
-            "Google Maps": "só com API/contrato",
-            "Instagram": "proibido",
-            "LinkedIn": "proibido",
-            "Reclame Aqui": "proibido",
-            "BrasilAPI: CNPJ": "permitido",
-            "BrasilAPI: CEP e geocodificação": "desligada",
-        }.items()
+        "Dados abertos RFB/CNPJ": _LIBERADA,
+        "OpenStreetMap (Geofabrik + Pyosmium)": _LIBERADA,
+        "Sites das empresas (HTTPX + lxml, Extruct)": _LIBERADA,
+        "Busca web": _VEDADA["só com API/contrato"],
+        "Agregadores de links": _VEDADA["proibido"],
+        "Google Maps": _VEDADA["só com API/contrato"],
+        "Instagram": _VEDADA["proibido"],
+        "LinkedIn": _VEDADA["proibido"],
+        "Reclame Aqui": _VEDADA["proibido"],
+        "BrasilAPI: CNPJ": Direitos(
+            "permitido", executar=True, repassar=False, condicao="consulta_avulsa"
+        ),
+        "BrasilAPI: CEP e geocodificação": _VEDADA["desligada"],
     }
 )
 
@@ -175,9 +193,7 @@ def endereco_publico(endereco: Endereco) -> bool:
     )
 
 
-def _endereco(texto: object) -> Endereco | None:
-    if not isinstance(texto, str):
-        return None
+def _endereco(texto: str) -> Endereco | None:
     try:
         return ipaddress.ip_address(texto.strip().strip("[]").split("%", 1)[0])
     except ValueError:
@@ -220,7 +236,7 @@ def _host_privado(host: str) -> bool:
     return any(host == s or host.endswith(f".{s}") for s in _SUFIXOS_INTERNOS)
 
 
-def _publico(texto: object) -> bool:
+def _publico(texto: str) -> bool:
     endereco = _endereco(texto)
     return endereco is not None and endereco_publico(endereco)
 
@@ -256,10 +272,12 @@ def _conferir_entrada(acao: object, manifesto: object, pista: object) -> None:
 class PolicyGate:
     """Avaliador de política: direitos de fonte e proteção de rede.
 
-    `resolvedor(host)` devolve os endereços IP (texto) do nome; levantar `OSError` quer dizer
-    que o nome não resolve. `guardrail_url(url)` devolve um mapa com `decisao` (`APROVADA`,
-    `REVISAR` ou `BLOQUEADA`), como `raio_x.guardrails_url.avaliar_url`. `direitos` é a tabela
-    por fonte; o padrão é `DIREITOS_PADRAO`.
+    `resolvedor(host)` devolve os endereços IP (texto) do nome, em qualquer iterável; levantar
+    `OSError` na chamada ou enquanto o Gate lê a resposta quer dizer que o nome não resolve
+    (`dns_nao_resolveu`). Um retorno que não é um iterável de textos é `dns_resposta_invalida`.
+    `guardrail_url(url)` devolve um mapa com `decisao` (`APROVADA`, `REVISAR` ou `BLOQUEADA`),
+    como `raio_x.guardrails_url.avaliar_url`. `direitos` é a tabela por fonte; o padrão é
+    `DIREITOS_PADRAO`.
     """
 
     def __init__(
@@ -304,11 +322,15 @@ class PolicyGate:
                 return MotivoNegacao.ORIGEM_DESCONHECIDA
             if not da_origem.repassar:
                 return MotivoNegacao.ORIGEM_SEM_DIREITO
+            if da_origem.condicao:
+                return MotivoNegacao.FONTE_CONDICIONAL_SEM_CONTEXTO
         do_destino = self._direitos.get(manifesto.politica)
         if do_destino is None:
             return MotivoNegacao.DESTINO_DESCONHECIDO
         if not do_destino.executar:
             return MotivoNegacao.DESTINO_SEM_DIREITO
+        if do_destino.condicao:
+            return MotivoNegacao.FONTE_CONDICIONAL_SEM_CONTEXTO
         return None
 
     # ------------------------------------------------------------------------ rede
@@ -345,13 +367,17 @@ class PolicyGate:
         # IP público escrito na URL (o guardrail deixou passar): não há nome a resolver.
         if _endereco(host) is not None:
             return None
+        # A falha de rede pode vir na chamada ou enquanto a resposta é lida (um gerador, um
+        # cursor): a proteção vai até o fim da leitura.
         try:
             bruto: object = self._resolvedor(host)
+            if isinstance(bruto, str | bytes) or not isinstance(bruto, Iterable):
+                return MotivoNegacao.DNS_RESPOSTA_INVALIDA
+            enderecos = list(bruto)
         except OSError:
             return MotivoNegacao.DNS_NAO_RESOLVEU
-        if isinstance(bruto, str | bytes) or not isinstance(bruto, Iterable):
-            raise PistaInvalida("O resolvedor deve devolver uma lista de endereços.")
-        enderecos = list(bruto)
+        if not all(isinstance(e, str) for e in enderecos):
+            return MotivoNegacao.DNS_RESPOSTA_INVALIDA
         if not enderecos:
             return MotivoNegacao.DNS_NAO_RESOLVEU
         # Um endereço interno recusa o nome inteiro: não há como saber qual será usado.

@@ -105,37 +105,41 @@ gate = PolicyGate(resolvedor=resolver_nomes, guardrail_url=avaliar_url)
 roteador = Roteador(alvo="alvo_exemplo", adaptadores=adaptadores, avaliador=gate, limite_de_acoes=50)
 ```
 
-`avaliar_url` é `raio_x.guardrails_url.avaliar_url`, que o Gate usa sem alterar. `resolver_nomes(host) -> lista de endereços IP em texto` é do chamador (por exemplo, um `socket.getaddrinfo` na camada de coleta). Os dois entram por injeção e são obrigatórios: o pacote `pistas` fica abaixo de `guardrails_*` na [arquitetura de camadas](arquitetura-camadas.md) e não importa `socket`, então não há resolvedor nem guardrail "padrão" que passe sem o chamador ligar um. `guardrails_crawl` não entra: seus guardrails G17 a G22 olham o conteúdo já coletado (página de erro, injeção de prompt, CNPJ), não a rede.
+`avaliar_url` é `raio_x.guardrails_url.avaliar_url`, que o Gate usa sem alterar. `resolver_nomes(host) -> iterável de endereços IP em texto` é do chamador (por exemplo, um `socket.getaddrinfo` na camada de coleta); ele pode devolver uma lista ou um gerador. Os dois entram por injeção e são obrigatórios: o pacote `pistas` fica abaixo de `guardrails_*` na [arquitetura de camadas](arquitetura-camadas.md) e não importa `socket`, então não há resolvedor nem guardrail "padrão" que passe sem o chamador ligar um. `guardrails_crawl` não entra: seus guardrails G17 a G22 olham o conteúdo já coletado (página de erro, injeção de prompt, CNPJ), não a rede.
 
 ### Ordem da decisão
 
 O Gate para na primeira negação, nesta ordem:
 
 1. **Origem.** Se a pista foi descoberta (não é semente), a fonte da origem (`pista.origem.fonte`) precisa estar na tabela de direitos (`origem_desconhecida`) e permitir repassar o dado (`origem_sem_direito`). A semente vem com o alvo e não tem origem a conferir.
-2. **Destino.** A fonte do manifesto (`manifesto.politica`) precisa estar na tabela (`destino_desconhecido`) e permitir a ação (`destino_sem_direito`).
-3. **Rede.** Só para recurso `dominio` ou `url_canonica`; `perfil_plataforma` e `cnpj` não são endereços de rede. Esquema `http` ou `https` (`esquema_nao_permitido`); URL legível, com host, sem credencial e com porta válida (`url_invalida`); host que não é da internet pública (`host_privado_ou_reservado`); guardrail de URL (`url_bloqueada_pelo_guardrail`, `url_exige_revisao`); e o DNS (`dns_nao_resolveu`, `dns_resolve_para_interno`). O DNS é o último passo e só roda se tudo o que vem antes passou.
+2. **Destino.** A fonte do manifesto (`manifesto.politica`) precisa estar na tabela (`destino_desconhecido`) e permitir a ação (`destino_sem_direito`). Fonte com condição de uso que o Gate não verifica é negada (`fonte_condicional_sem_contexto`), na origem e no destino; ver "Direitos por fonte".
+3. **Rede.** Só para recurso `dominio` ou `url_canonica`; `perfil_plataforma` e `cnpj` não são endereços de rede. Esquema `http` ou `https` (`esquema_nao_permitido`); URL legível, com host, sem credencial e com porta válida (`url_invalida`); host que não é da internet pública (`host_privado_ou_reservado`); guardrail de URL (`url_bloqueada_pelo_guardrail`, `url_exige_revisao`); e o DNS (`dns_nao_resolveu`, `dns_resposta_invalida`, `dns_resolve_para_interno`). O DNS é o último passo e só roda se tudo o que vem antes passou. Uma falha de DNS é negação, não exceção: vale tanto a que o resolvedor levanta na chamada quanto a que vem enquanto o Gate lê a resposta (`OSError` em qualquer ponto até o fim da leitura é `dns_nao_resolveu`), e uma pista negada assim não impede o roteador de seguir com as outras.
 
-Entrada fora do contrato (não é Action, Manifesto ou Clue, ou a Action não é a da pista nem a do manifesto, ou o resolvedor não devolve uma lista) levanta `PistaInvalida` em vez de virar negação.
+Entrada fora do contrato (não é Action, Manifesto ou Clue, ou a Action não é a da pista nem a do manifesto, ou o resolvedor injetado não é chamável) levanta `PistaInvalida` em vez de virar negação. O que o resolvedor devolve, em contrapartida, nunca levanta: um retorno que não é um iterável de textos vira `dns_resposta_invalida`.
 
 ### Direitos por fonte
 
-A tabela `DIREITOS_PADRAO` tem uma entrada por fonte de `FONTES_DE_POLITICA`, com o status do [manifesto de política](../coleta/politicas-fontes.md). `Executa` é o direito do destino (a fonte pode ser a de uma Action) e `Repassa`, o da origem (o dado dela pode gerar uma pista para outra fonte). Só `permitido` executa e repassa. `só com API/contrato` não vale enquanto nenhum contrato existir, e fonte fora da tabela é negada. Um teste compara a tabela com a linha `Status` de cada seção do documento de política.
+A tabela `DIREITOS_PADRAO` tem uma entrada por fonte de `FONTES_DE_POLITICA`, com o status e a condição do [manifesto de política](../coleta/politicas-fontes.md). `Executa` é o direito do destino (a fonte pode ser a de uma Action) e `Repassa`, o da origem (o dado dela pode gerar uma pista para outra fonte); são direitos separados, e poder consultar uma fonte não dá o de repassar o que ela devolveu. Só uma fonte `permitido` executa ou repassa; a BrasilAPI de CNPJ executa sob condição e não repassa (ver abaixo). `só com API/contrato` não vale enquanto nenhum contrato existir, e fonte fora da tabela é negada. `Condição` é o que a linha de status da fonte exige e o Gate não consegue verificar (`nenhuma` quando a linha não exige nada que o Gate decida). Um teste compara a linha `Status` inteira de cada seção do documento com o texto esperado, e a tabela abaixo com o código.
 
-| Fonte | Status | Executa | Repassa |
-| --- | --- | --- | --- |
-| Dados abertos RFB/CNPJ | `permitido` | sim | sim |
-| OpenStreetMap (Geofabrik + Pyosmium) | `permitido` | sim | sim |
-| Sites das empresas (HTTPX + lxml, Extruct) | `permitido` | sim | sim |
-| Busca web | `só com API/contrato` | não | não |
-| Agregadores de links | `proibido` | não | não |
-| Google Maps | `só com API/contrato` | não | não |
-| Instagram | `proibido` | não | não |
-| LinkedIn | `proibido` | não | não |
-| Reclame Aqui | `proibido` | não | não |
-| BrasilAPI: CNPJ | `permitido` | sim | sim |
-| BrasilAPI: CEP e geocodificação | `desligada` | não | não |
+| Fonte | Status | Executa | Repassa | Condição |
+| --- | --- | --- | --- | --- |
+| Dados abertos RFB/CNPJ | `permitido` | sim | sim | nenhuma |
+| OpenStreetMap (Geofabrik + Pyosmium) | `permitido` | sim | sim | nenhuma |
+| Sites das empresas (HTTPX + lxml, Extruct) | `permitido` | sim | sim | nenhuma |
+| Busca web | `só com API/contrato` | não | não | nenhuma |
+| Agregadores de links | `proibido` | não | não | nenhuma |
+| Google Maps | `só com API/contrato` | não | não | nenhuma |
+| Instagram | `proibido` | não | não | nenhuma |
+| LinkedIn | `proibido` | não | não | nenhuma |
+| Reclame Aqui | `proibido` | não | não | nenhuma |
+| BrasilAPI: CNPJ | `permitido` | sim | não | `consulta_avulsa` |
+| BrasilAPI: CEP e geocodificação | `desligada` | não | não | nenhuma |
 
-Quem tiver um contrato ou uma decisão nova passa a própria tabela em `direitos=`, com `Direitos(status, executar, repassar)`; a mudança de status do documento continua exigindo o PR do documento. A tabela padrão não muda por configuração.
+**BrasilAPI: CNPJ.** O documento de política só a permite para consulta avulsa de um CNPJ por vez, por demanda; o volume vem do dump da RFB, e varredura e lote vão contra o serviço. A exportação ao cliente está `a confirmar` (P8). Por isso a tabela dá a ela `executar` sob a condição `consulta_avulsa` e nega `repassar`. A Action, a pista e o manifesto da parte 1 não trazem um contexto inequívoco de consulta avulsa (`escopo` e `capabilities` são rótulos livres), e o Protocol não muda nesta parte. Então o Gate **sempre nega** a BrasilAPI de CNPJ como destino, com `fonte_condicional_sem_contexto`, e como origem com `origem_sem_direito` (não repassa). A liberação condicional entra quando a execução avulsa trouxer esse contexto no contrato; a origem provável é a [#34](https://github.com/RafaelMKn/Sift/issues/34). O dado da fonte continua vindo do dump da RFB (`Dados abertos RFB/CNPJ`, permitida).
+
+Outras linhas de status também trazem ressalvas, mas elas não são decisão do Gate: a atribuição e a licença acompanham a exportação (RFB e OSM) e a regra de coleta de sites é conferida por site, no momento da coleta, pelo conector (ver "O que o Gate não verifica").
+
+Quem tiver um contrato, o contexto de consulta avulsa ou uma decisão nova passa a própria tabela em `direitos=`, com `Direitos(status, executar, repassar, condicao)`, sem a condição; a mudança de status do documento continua exigindo o PR do documento. A tabela padrão não muda por configuração.
 
 ### Motivos de negação
 
@@ -152,11 +156,13 @@ O código é texto fixo e estável: nenhum traz URL, host ou endereço. Um teste
 | `host_privado_ou_reservado` | Endereço IP fora da internet pública (loopback, rede privada, link-local, CGNAT, reservado, documentação, IPv4 embutido em IPv6); nome que só existe numa rede (sem ponto, `localhost`, `.local`, `.internal`, `.lan`, `.intranet`, `.corp`, `.home`, `.private`, `.localdomain`, `.home.arpa`); IP escrito como número inteiro, hexadecimal ou octal. |
 | `url_bloqueada_pelo_guardrail` | O guardrail de URL deu `BLOQUEADA` (IP, porta fora de 443, domínio reservado, rede social, lista negra) ou devolveu algo que não é uma decisão conhecida. |
 | `url_exige_revisao` | O guardrail deu `REVISAR`: a URL só segue depois de uma pessoa conferir. |
-| `dns_nao_resolveu` | O resolvedor levantou `OSError` ou não devolveu endereço. |
+| `dns_nao_resolveu` | O resolvedor levantou `OSError`, na chamada ou enquanto a resposta era lida, ou não devolveu endereço. |
 | `dns_resolve_para_interno` | Ao menos um endereço do nome não é da internet pública, ou não é um endereço IP. Um endereço interno recusa o nome inteiro. |
 | `esquema_rebaixado` | Redirect ou sub-recurso de `https` para `http`. |
 | `redirect_para_fora` | Redirect para outro domínio registrável. |
 | `subrecurso_fora_do_dominio` | Sub-recurso de outro domínio registrável. |
+| `fonte_condicional_sem_contexto` | A fonte tem uma condição de uso que o Gate não verifica (`Direitos.condicao`) e o contrato não traz o contexto: hoje, a BrasilAPI de CNPJ (só consulta avulsa). Vale para a origem e para o destino. |
+| `dns_resposta_invalida` | O resolvedor devolveu algo que não é um iterável de textos (um texto único, `None`, número ou itens que não são texto). |
 
 ### Redirect e sub-recurso
 
@@ -171,7 +177,7 @@ Uma URL final que o adaptador reporte sem ter pedido o aval do salto ainda passa
 
 - **DNS rebinding.** O Gate resolve o nome para decidir, mas não conecta. O conector precisa conectar no endereço que ele conferiu, sem segunda resolução entre conferir e conectar.
 - **robots.txt, `Crawl-delay`, termos do site e a taxa de 1 requisição por segundo por domínio** (decisão 1 do documento de política): são verificados por site, no momento da coleta, pelo conector. O Gate só diz se a fonte `Sites das empresas` pode ser consultada.
-- **"Consulta avulsa" da BrasilAPI de CNPJ.** O Gate libera a fonte; ele não distingue consulta avulsa de varredura. O `limite` do manifesto do adaptador é o único freio de volume até haver uma regra própria.
+- **"Consulta avulsa" da BrasilAPI de CNPJ.** O contrato não traz esse contexto, então o Gate nega a fonte (`fonte_condicional_sem_contexto`) em vez de liberá-la pela fonte. Ele não distingue consulta avulsa de varredura e não tenta: a liberação entra quando a execução avulsa trouxer o contexto (origem provável: [#34](https://github.com/RafaelMKn/Sift/issues/34)).
 - **Domínio registrável.** Vem da lista de sufixos públicos de `empresas.normalizar_recurso` (inclui hospedagens compartilhadas); em redirect e sub-recurso, nome sem sufixo conhecido é `url_invalida`.
 - **Conteúdo.** Página de erro, injeção de prompt e identidade do CNPJ são dos guardrails de conteúdo, depois da coleta.
 
@@ -202,4 +208,4 @@ bash verificar.d/py-importlinter.sh
 bash verificar.d/py-mypy.sh
 ```
 
-O Policy Gate roda sem rede: o DNS é falso e o `pytest-socket` bloqueia qualquer socket. `uv run pytest tests/pistas/test_politica_rede.py tests/pistas/test_politica_redirect.py tests/pistas/test_politica_sem_rede.py tests/pistas/test_politica_roteador.py` cobre os critérios de rede e de roteamento.
+O Policy Gate roda sem rede: o DNS é falso e o `pytest-socket` bloqueia qualquer socket. `uv run pytest tests/pistas/test_politica_rede.py tests/pistas/test_politica_redirect.py tests/pistas/test_politica_sem_rede.py tests/pistas/test_politica_roteador.py` cobre os critérios de rede e de roteamento; `tests/pistas/test_politica_direitos.py` e `tests/pistas/test_politica_motivos.py`, os direitos (com as condições de cada linha do documento de política) e os motivos.

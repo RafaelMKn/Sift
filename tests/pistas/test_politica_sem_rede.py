@@ -48,13 +48,13 @@ def test_o_gate_nao_depende_do_resolvedor_do_sistema_por_padrao() -> None:
         PolicyGate(guardrail_url=lambda _: {})  # type: ignore[call-arg]
 
 
-def test_endereco_que_nao_e_texto_na_resposta_do_dns_nega_o_nome() -> None:
+def test_endereco_que_nao_e_texto_na_resposta_do_dns_e_resposta_invalida() -> None:
     gate = PolicyGate(
         resolvedor=lambda _: [PUBLICO, 42],  # type: ignore[list-item,return-value]
         guardrail_url=lambda _: {"decisao": "APROVADA"},
     )
     decisao = decidir(gate, url("https://www.example.com/"))
-    assert (decisao.aprovada, decisao.motivo) == (False, M.DNS_INTERNO)
+    assert (decisao.aprovada, decisao.motivo) == (False, M.DNS_RESPOSTA_INVALIDA)
 
 
 def test_ip_publico_na_url_que_o_guardrail_aprova_nao_consulta_o_dns() -> None:
