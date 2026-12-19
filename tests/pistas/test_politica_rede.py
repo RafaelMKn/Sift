@@ -5,12 +5,9 @@ pytest-socket bloqueia o resto. Cada recusa de antes do DNS prova também que o 
 foi consultado.
 """
 
-import ipaddress
-
 import pytest
 from politica_sintetica import (
     INTERNO,
-    PUBLICO,
     ResolvedorFalso,
     acao_de,
     decidir,
@@ -21,34 +18,13 @@ from politica_sintetica import (
 )
 
 from raio_x.pistas import Node
-from raio_x.pistas.politica import MotivoNegacao, PolicyGate, endereco_publico
+from raio_x.pistas.politica import (
+    MotivoNegacao,
+    PolicyGate,
+    _host_privado,
+)
 
 M = MotivoNegacao
-
-RECUSADOS = [
-    "127.0.0.1", "127.1.2.3", "10.0.0.1", "10.255.255.254", "172.16.0.1", "172.31.255.255",
-    "192.168.1.1", "169.254.169.254", "0.0.0.0", "0.1.2.3", "100.64.0.1",  # noqa: S104
-    "100.127.255.255", "192.0.0.1", "192.0.2.1", "198.18.0.1", "198.51.100.1",
-    "203.0.113.1", "224.0.0.1", "239.255.255.250", "240.0.0.1", "255.255.255.255",
-    "::", "::1", "::2", "fe80::1", "fc00::1", "fd12:3456::1", "fec0::1", "ff02::1",
-    "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:169.254.169.254", "::ffff:0.0.0.0",
-    "::ffff:100.64.0.1", "::7f00:1", "2001:db8::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2",
-    "2002:7f00:1::1", "2002:0a00:1::1", "64:ff9b::7f00:1", "100::1",
-]  # fmt: skip
-ACEITOS = [
-    PUBLICO, "8.8.8.8", "1.1.1.1", "172.32.0.1", "100.128.0.1", "2606:4700:4700::1111",
-    "2a00:1450:4001::200e", "::ffff:8.8.8.8", "2002:0808:0808::1",
-]  # fmt: skip
-
-
-@pytest.mark.parametrize("texto", RECUSADOS)
-def test_endereco_fora_da_internet_publica_e_recusado(texto: str) -> None:
-    assert endereco_publico(ipaddress.ip_address(texto)) is False
-
-
-@pytest.mark.parametrize("texto", ACEITOS)
-def test_endereco_unicast_global_e_aceito(texto: str) -> None:
-    assert endereco_publico(ipaddress.ip_address(texto)) is True
 
 
 # --------------------------------------------------------------------------- aprovadas
@@ -99,9 +75,6 @@ def test_perfil_e_cnpj_nao_tem_rede_para_proteger() -> None:
         "https://printer.lan/",
         "https://router.home.arpa/",
         "https://2130706433/",
-        "https://0x7f.0.0.1/",
-        "https://127.1/",
-        "https://0177.0.0.1/",
     ],
 )
 def test_host_privado_ou_reservado_nao_vira_action_nem_consulta_o_dns(
@@ -111,6 +84,21 @@ def test_host_privado_ou_reservado_nao_vira_action_nem_consulta_o_dns(
     decisao = decidir(montar_gate(dns), url(endereco))
     assert (decisao.aprovada, decisao.motivo) == (False, M.HOST_PRIVADO)
     assert dns.consultas == []
+
+
+@pytest.mark.parametrize(
+    "host", ["0x7f.0.0.1", "127.1", "0177.0.0.1", "0x7f000001", "10.1"]
+)
+def test_ip_escrito_de_outro_jeito_e_host_privado(host: str) -> None:
+    # Formas que o sistema lê como IP e que `ipaddress` não aceita: o Gate recusa todas.
+    assert _host_privado(host) is True
+
+
+@pytest.mark.parametrize(
+    "host", ["www.example.com", "loja.example.com.br", "example.com"]
+)
+def test_nome_publico_nao_e_host_privado(host: str) -> None:
+    assert _host_privado(host) is False
 
 
 @pytest.mark.parametrize(

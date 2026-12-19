@@ -102,7 +102,6 @@ def test_redirect_dentro_do_dominio_para_destino_publico_passa(
         ("https:///x", M.URL_INVALIDA),
         ("https://[::1/", M.URL_INVALIDA),
         ("https://example.com:99999/", M.URL_INVALIDA),
-        ("https://semsufixo.invalido-xyz/", M.URL_INVALIDA),
     ],
 )
 def test_redirect_para_fora_ou_inseguro_e_negado_com_o_motivo(
@@ -116,7 +115,19 @@ def test_redirect_para_fora_ou_inseguro_e_negado_com_o_motivo(
 def test_redirect_a_partir_de_uma_url_ilegivel_e_negado() -> None:
     decisao = gate_dns().avaliar_redirect("não é uma url", "https://example.com/")
     assert (decisao.aprovada, decisao.motivo) == (False, M.ESQUEMA_NAO_PERMITIDO)
-    decisao = gate_dns().avaliar_redirect("https://semsufixo.invalido-xyz/", PAGINA)
+    decisao = gate_dns().avaliar_redirect("https://semsufixo.invalid/", PAGINA)
+    assert (decisao.aprovada, decisao.motivo) == (False, M.URL_INVALIDA)
+
+
+def test_destino_sem_sufixo_publico_conhecido_e_negado(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Um destino só chega à conferência do domínio depois do guardrail, e este barra os
+    # domínios reservados; por isso o sufixo desconhecido é simulado na leitura do domínio.
+    monkeypatch.setattr("raio_x.pistas.politica._registravel", lambda host: None)
+    decisao = gate_dns().avaliar_redirect(PAGINA, "https://www.example.com/")
+    assert (decisao.aprovada, decisao.motivo) == (False, M.URL_INVALIDA)
+    decisao = gate_dns().avaliar_subrecurso(PAGINA, "https://cdn.example.com/a.js")
     assert (decisao.aprovada, decisao.motivo) == (False, M.URL_INVALIDA)
 
 
