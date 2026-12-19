@@ -75,6 +75,7 @@ class PedidoConsulta(BaseModel):
 
 class PedidoLote(BaseModel):
     arquivo: str | None = None
+    observacao: str | None = None
 
 
 @with_config(ConfigDict(strict=True, extra="forbid"))
