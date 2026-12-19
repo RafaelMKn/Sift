@@ -1,5 +1,6 @@
 """Critérios da #102: FieldObservation só se acrescenta; vínculo de origem obrigatório."""
 
+import hashlib
 import sqlite3
 import zlib
 from dataclasses import replace
@@ -7,6 +8,7 @@ from datetime import timedelta
 
 import pytest
 
+from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.empresas import Alvo, IdentidadeInvalida
 from raio_x.erros import (
     ConflitoDeIdentidade,
@@ -14,7 +16,12 @@ from raio_x.erros import (
     ReferenciaInexistente,
     RegistroImutavel,
 )
-from raio_x.observacoes import ObservacaoInvalida
+from raio_x.observacoes import (
+    ObservacaoInvalida,
+    ServicoObservacoes,
+    Snapshot,
+    SourceOccurrence,
+)
 from sinteticos import (
     CNPJ_FILIAL,
     CNPJ_MATRIZ,
@@ -344,7 +351,7 @@ def test_snapshot_de_ocorrencia_inexistente_nao_deixa_conteudo_orfao(servicos):
     )  # só o da preparação
 
 
-def test_falha_na_referencia_desfaz_so_o_conteudo_criado_pela_propria_chamada(
+def test_falha_na_referencia_nao_apaga_o_conteudo_e_a_nova_tentativa_o_reaproveita(
     servicos, monkeypatch
 ):
     base = _preparar(servicos)
@@ -361,18 +368,53 @@ def test_falha_na_referencia_desfaz_so_o_conteudo_criado_pela_propria_chamada(
             WS_A, base[4], novo, capturado_em=INICIO
         )
     snap = servicos.armazenamento.snap
-    assert (
-        snap.execute("SELECT count(*) FROM conteudo").fetchone()[0] == 1
-    )  # o novo foi desfeito
+    # O conteúdo fica: uma referência pendente de outra gravação pode depender dele.
+    assert snap.execute("SELECT count(*) FROM conteudo").fetchone()[0] == 2
     monkeypatch.setattr(repo, "inserir_snapshot", original)
-    # O conteúdo que já existia (e tem referência) não é tocado por uma falha de outra chamada.
-    outra = replace(base[4], occurrence_id="nao-existe")
-    with pytest.raises(ReferenciaInexistente):
-        servicos.observacoes.registrar_snapshot(
-            WS_A, outra, PAGINA, capturado_em=INICIO
-        )
-    assert snap.execute("SELECT count(*) FROM conteudo").fetchone()[0] == 1
+    refeito = servicos.observacoes.registrar_snapshot(
+        WS_A, base[4], novo, capturado_em=INICIO
+    )
+    assert refeito.criada
+    assert servicos.observacoes.ler_conteudo(WS_A, refeito.entidade.snapshot_id) == novo
+    assert snap.execute("SELECT count(*) FROM conteudo").fetchone()[0] == 2
     assert servicos.observacoes.ler_conteudo(WS_A, base[5].snapshot_id) == PAGINA
+
+
+def test_snapshot_confirmado_por_outra_gravacao_mantem_o_conteudo_quando_a_primeira_falha(
+    servicos, tmp_path, monkeypatch
+):
+    """Duas conexões reais, ordem controlada: A grava o conteúdo, B o reaproveita, A falha e B confirma."""
+    base = _preparar(servicos)
+    novo = b"<html>conteudo gravado por duas conexoes</html>"
+    sha = hashlib.sha256(novo).hexdigest()
+    repo_a = servicos.armazenamento.observacoes
+
+    with ArmazenamentoSqlite.abrir(tmp_path / "dados") as outra:
+        servico_b = ServicoObservacoes(outra.observacoes)
+
+        def falha_depois_de_b_reaproveitar_o_conteudo(*args, **kwargs):
+            assert outra.observacoes.gravar_conteudo(WS_A, sha, novo, "agora") is False
+            raise ErroPersistencia("falha simulada na referência de A")
+
+        monkeypatch.setattr(
+            repo_a, "inserir_snapshot", falha_depois_de_b_reaproveitar_o_conteudo
+        )
+        with pytest.raises(ErroPersistencia):
+            servicos.observacoes.registrar_snapshot(
+                WS_A, base[4], novo, capturado_em=INICIO
+            )
+        # B já reaproveitou o conteúdo; só publica a referência depois de A ter falhado.
+        assert outra.observacoes.inserir_snapshot(
+            WS_A,
+            "snapshot-de-b",
+            base[4].occurrence_id,
+            sha,
+            len(novo),
+            INICIO.isoformat(),
+            INICIO.isoformat(),
+        )
+        assert servico_b.ler_conteudo(WS_A, "snapshot-de-b") == novo
+        assert servicos.observacoes.ler_conteudo(WS_A, "snapshot-de-b") == novo
 
 
 def test_leitura_confere_o_sha256_e_recusa_conteudo_corrompido(servicos):
@@ -452,3 +494,104 @@ def test_obter_observacao_por_id_respeita_o_workspace(servicos):
     assert servicos.observacoes.obter_observacao(WS_A, "obs-1") == gravada
     assert servicos.observacoes.obter_observacao(WS_A, "nao-existe") is None
     assert servicos.observacoes.obter_observacao(WS_B, "obs-1") is None
+
+
+def _workspace_b_com_as_mesmas_chaves_locais(servicos, base_a):
+    """B tem ocorrência e Snapshot com as mesmas chaves locais de A, mas política e conteúdo próprios."""
+    repo = servicos.armazenamento.observacoes
+    ocorrencia_a, snapshot_a = base_a[4], base_a[5]
+    recurso_b = servicos.empresas.registrar_recurso(
+        WS_B, "dominio", "example.com"
+    ).entidade
+    agora = INICIO.isoformat()
+    repo.inserir_ocorrencia(
+        WS_B,
+        ocorrencia_a.occurrence_id,
+        recurso_b.tipo,
+        recurso_b.valor_canonico,
+        ocorrencia_a.fonte,
+        ocorrencia_a.referencia_de_origem,
+        ocorrencia_a.execucao,
+        "politica-de-b",
+        agora,
+    )
+    conteudo = b"<html>pagina de B</html>"
+    sha = hashlib.sha256(conteudo).hexdigest()
+    repo.gravar_conteudo(WS_B, sha, conteudo, agora)
+    repo.inserir_snapshot(
+        WS_B,
+        snapshot_a.snapshot_id,
+        ocorrencia_a.occurrence_id,
+        sha,
+        len(conteudo),
+        agora,
+        agora,
+    )
+    ocorrencia_b = SourceOccurrence(
+        **repo.obter_ocorrencia_por_chave(
+            WS_B,
+            ocorrencia_a.fonte,
+            ocorrencia_a.referencia_de_origem,
+            ocorrencia_a.execucao,
+        )
+    )
+    snapshot_b = Snapshot(**repo.obter_snapshot(WS_B, snapshot_a.snapshot_id))
+    return recurso_b, ocorrencia_b, snapshot_b
+
+
+def test_observacao_com_origem_de_outro_workspace_e_recusada_mesmo_com_chaves_locais_iguais(
+    servicos,
+):
+    base_a = _preparar(servicos, WS_A)
+    _workspace_b_com_as_mesmas_chaves_locais(servicos, base_a)
+    # As chaves locais existem em B, mas as entidades recebidas são de A.
+    assert base_a[4].workspace_id == WS_A and base_a[5].workspace_id == WS_A
+    with pytest.raises(ReferenciaInexistente):
+        _observar(servicos, base_a, ws=WS_B)
+    assert servicos.observacoes.listar_observacoes(WS_B) == []
+    assert servicos.observacoes.listar_observacoes(WS_A) == []
+
+
+def test_snapshot_e_ocorrencia_com_origem_de_outro_workspace_sao_recusados_sem_gravar(
+    servicos,
+):
+    base_a = _preparar(servicos, WS_A)
+    _workspace_b_com_as_mesmas_chaves_locais(servicos, base_a)
+    snap_b = servicos.armazenamento.snap
+    antes = snap_b.execute("SELECT count(*) FROM conteudo").fetchone()[0]
+    with pytest.raises(ReferenciaInexistente):
+        servicos.observacoes.registrar_snapshot(
+            WS_B, base_a[4], b"outro conteudo", capturado_em=INICIO
+        )
+    with pytest.raises(ReferenciaInexistente):
+        servicos.observacoes.registrar_ocorrencia(
+            WS_B,
+            base_a[3],
+            fonte="site",
+            referencia_de_origem="https://example.com/novo",
+            execucao="exec-9",
+            politica_fonte="politica-de-b",
+        )
+    assert snap_b.execute("SELECT count(*) FROM conteudo").fetchone()[0] == antes
+
+
+def test_politica_da_observacao_vem_da_ocorrencia_gravada_e_nao_do_objeto_recebido(
+    servicos,
+):
+    base_a = _preparar(servicos, WS_A)
+    recurso_b, ocorrencia_b, snapshot_b = _workspace_b_com_as_mesmas_chaves_locais(
+        servicos, base_a
+    )
+    forjada = replace(ocorrencia_b, politica_fonte="politica-forjada")
+    gravada = servicos.observacoes.registrar_observacao(
+        WS_B,
+        snapshot=snapshot_b,
+        ocorrencia=forjada,
+        recurso=recurso_b,
+        campo="telefone",
+        valor="(11) 5555-0101",
+        versao_extracao="1",
+        lido_em=INICIO,
+    ).entidade
+    assert gravada.politica_fonte == "politica-de-b"
+    assert gravada.workspace_id == WS_B

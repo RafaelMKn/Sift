@@ -28,7 +28,12 @@ from raio_x.empresas import (
     texto_obrigatorio,
     validar_workspace,
 )
-from raio_x.erros import ConflitoDeIdentidade, ErroSift, RegistroImutavel
+from raio_x.erros import (
+    ConflitoDeIdentidade,
+    ErroSift,
+    ReferenciaInexistente,
+    RegistroImutavel,
+)
 
 Linha = dict[str, Any]
 
@@ -113,9 +118,9 @@ class ArmazenamentoObservacoes(Protocol):
         self, workspace_id: str, sha256: str, conteudo: bytes, criado_em: str
     ) -> bool: ...
 
-    def descartar_conteudo_sem_referencia(
-        self, workspace_id: str, sha256: str
-    ) -> None: ...
+    def obter_ocorrencia(
+        self, workspace_id: str, occurrence_id: str
+    ) -> Linha | None: ...
 
     def obter_snapshot(self, workspace_id: str, snapshot_id: str) -> Linha | None: ...
 
@@ -158,6 +163,16 @@ def _obrigatorio(nome: str, valor: object) -> str:
     if not isinstance(valor, str) or not valor.strip():
         raise ObservacaoInvalida(f"{nome} é obrigatório.")
     return valor.strip()
+
+
+def _do_workspace(
+    workspace_id: str, *entidades: SourceOccurrence | Snapshot | ResourceIdentity
+) -> None:
+    """Recusa a entidade recebida de outro Workspace, mesmo que a chave local exista neste."""
+    if any(e.workspace_id != workspace_id for e in entidades):
+        raise ReferenciaInexistente(
+            "A origem informada não pertence a este Workspace; nada foi gravado."
+        )
 
 
 def _ocorrencia(linha: Linha) -> SourceOccurrence:
@@ -204,6 +219,7 @@ class ServicoObservacoes:
         ws = validar_workspace(workspace_id)
         if not isinstance(recurso, ResourceIdentity):
             raise ObservacaoInvalida("O recurso de origem é obrigatório.")
+        _do_workspace(ws, recurso)
         fonte = _obrigatorio("fonte", fonte)
         referencia = _obrigatorio("referencia_de_origem", referencia_de_origem)
         execucao = _obrigatorio("execucao", execucao)
@@ -248,8 +264,12 @@ class ServicoObservacoes:
     ) -> Gravacao[Snapshot]:
         """Guarda o conteúdo (endereçado por SHA-256) e a referência; a referência nunca fica sem conteúdo.
 
-        O conteúdo é gravado primeiro. Se a referência falhar, o conteúdo criado por esta chamada
-        é desfeito; conteúdo que já existia (com referência de outra captura) não é tocado.
+        A origem é conferida antes de qualquer gravação: a ocorrência recebida precisa ser deste
+        Workspace e existir nele. O conteúdo é gravado primeiro e a referência depois. Se a
+        referência falhar, o conteúdo **não é apagado**: duas gravações podem compartilhar o mesmo
+        conteúdo (mesmo SHA-256) e a outra pode estar prestes a publicar a sua referência. Conteúdo
+        sem referência é inofensivo; só a limpeza futura (retenção), que não faz parte desta parte,
+        pode removê-lo.
         """
         ws = validar_workspace(workspace_id)
         if not isinstance(ocorrencia, SourceOccurrence):
@@ -259,27 +279,58 @@ class ServicoObservacoes:
                 "O conteúdo do snapshot precisa ser bytes não vazios."
             )
         capturado = _data("capturado_em", capturado_em)
+        _do_workspace(ws, ocorrencia)
+        persistida = _ocorrencia(
+            self._existente(self._arm.obter_ocorrencia(ws, ocorrencia.occurrence_id))
+        )
         sha256 = hashlib.sha256(conteudo).hexdigest()
         agora = self._instante()
-        conteudo_novo = self._arm.gravar_conteudo(ws, sha256, conteudo, agora)
-        try:
-            criada = self._arm.inserir_snapshot(
-                ws,
-                self._novo_id(),
-                ocorrencia.occurrence_id,
-                sha256,
-                len(conteudo),
-                capturado,
-                agora,
-            )
-        except BaseException:
-            if conteudo_novo:
-                self._arm.descartar_conteudo_sem_referencia(ws, sha256)
-            raise
+        self._arm.gravar_conteudo(ws, sha256, conteudo, agora)
+        criada = self._arm.inserir_snapshot(
+            ws,
+            self._novo_id(),
+            persistida.occurrence_id,
+            sha256,
+            len(conteudo),
+            capturado,
+            agora,
+        )
         linha = exigir(
-            self._arm.obter_snapshot_por_chave(ws, ocorrencia.occurrence_id, sha256)
+            self._arm.obter_snapshot_por_chave(ws, persistida.occurrence_id, sha256)
         )
         return Gravacao(_snapshot(linha), criada)
+
+    @staticmethod
+    def _existente(linha: Linha | None) -> Linha:
+        if linha is None:
+            raise ReferenciaInexistente(
+                "A origem informada não existe neste Workspace; nada foi gravado."
+            )
+        return linha
+
+    def _origem(
+        self,
+        ws: str,
+        snapshot: Snapshot,
+        ocorrencia: SourceOccurrence,
+        recurso: ResourceIdentity,
+    ) -> SourceOccurrence:
+        """Confere a chave inteira da origem recebida e devolve a ocorrência **gravada**."""
+        _do_workspace(ws, snapshot, ocorrencia, recurso)
+        gravada = _ocorrencia(
+            self._existente(self._arm.obter_ocorrencia(ws, ocorrencia.occurrence_id))
+        )
+        do_snapshot = self._existente(
+            self._arm.obter_snapshot(ws, snapshot.snapshot_id)
+        )
+        if do_snapshot["occurrence_id"] != gravada.occurrence_id or (
+            gravada.recurso_tipo,
+            gravada.recurso_valor,
+        ) != (recurso.tipo, recurso.valor_canonico):
+            raise ReferenciaInexistente(
+                "A origem informada não é coerente com o que está gravado; nada foi gravado."
+            )
+        return gravada
 
     def ler_conteudo(self, workspace_id: str, snapshot_id: str) -> bytes | None:
         """Conteúdo do Snapshot, conferido contra o SHA-256; None se o Snapshot não é deste Workspace."""
@@ -309,16 +360,17 @@ class ServicoObservacoes:
         ):
             if not isinstance(objeto, tipo):
                 raise ObservacaoInvalida(f"O vínculo de origem é obrigatório: {nome}.")
+        gravada = self._origem(ws, snapshot, ocorrencia, recurso)
         dados: Linha = {
             "snapshot_id": snapshot.snapshot_id,
-            "occurrence_id": ocorrencia.occurrence_id,
-            "recurso_tipo": recurso.tipo,
-            "recurso_valor": recurso.valor_canonico,
+            "occurrence_id": gravada.occurrence_id,
+            "recurso_tipo": gravada.recurso_tipo,
+            "recurso_valor": gravada.recurso_valor,
             "alvo_tipo": alvo_valido(alvo).tipo if alvo else None,
             "alvo_id": alvo.id if alvo else None,
             "campo": _obrigatorio("campo", campo),
             "valor": self._valor(valor),
-            "politica_fonte": ocorrencia.politica_fonte,
+            "politica_fonte": gravada.politica_fonte,
             "versao_extracao": _obrigatorio("versao_extracao", versao_extracao),
             "lido_em": _data("lido_em", lido_em),
         }

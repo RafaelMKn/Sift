@@ -395,3 +395,27 @@ def test_conteudo_que_nao_e_zlib_e_recusado_como_falha_de_integridade(servicos):
         servicos.armazenamento.observacoes.ler_conteudo(WS_A, "a" * 64)
     assert "integridade" in str(erro.value)
     assert zlib.compress(b"x")  # o módulo zlib segue disponível para as demais provas
+
+
+def test_primeira_abertura_simultanea_nao_reaplica_a_migracao_que_outra_conexao_ja_fez(
+    tmp_path, monkeypatch
+):
+    pasta = _pasta_com(
+        tmp_path, **{"0001_a": "CREATE TABLE a (workspace_id TEXT NOT NULL);\n"}
+    )
+    lenta = sqlite3.connect(tmp_path / "x.db", isolation_level=None)
+    rapida = sqlite3.connect(tmp_path / "x.db", isolation_level=None)
+    real = banco._preparar_controle
+
+    def lista_velha_e_outra_conexao_aplica_antes_da_trava(conexao, arquivos):
+        feitas = real(conexao, arquivos)
+        if conexao is lenta:
+            assert aplicar_migracoes(rapida, pasta) == ["0001_a"]
+        return feitas
+
+    monkeypatch.setattr(
+        banco, "_preparar_controle", lista_velha_e_outra_conexao_aplica_antes_da_trava
+    )
+    assert aplicar_migracoes(lenta, pasta) == []
+    assert _tabelas_do_arquivo(lenta) == ["a", "schema_migracao"]
+    assert lenta.execute("SELECT count(*) FROM schema_migracao").fetchone()[0] == 1

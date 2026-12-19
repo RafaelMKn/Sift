@@ -99,6 +99,8 @@ def test_nome_vazio_e_recusado(entrada):
     [
         ("dominio", "example.com", "example.com"),
         ("dominio", " WWW.Example.COM. ", "example.com"),
+        # Provisório (#105): a chave do tipo domínio guarda o subdomínio; a ADR 0010 (Proposta)
+        # fala em domínio registrável e a #105 decide se ele é normalizado ou recusado.
         ("dominio", "loja.example.com", "loja.example.com"),
         ("dominio", "exemplo-um.example.org", "exemplo-um.example.org"),
         (

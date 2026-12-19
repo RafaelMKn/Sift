@@ -123,15 +123,22 @@ def aplicar_migracoes(conexao: sqlite3.Connection, pasta: Path) -> list[str]:
     for versao, arquivo in arquivos.items():
         if versao in feitas:
             continue
-        _aplicar_uma(conexao, versao, arquivo)
-        aplicadas.append(versao)
+        if _aplicar_uma(conexao, versao, arquivo):
+            aplicadas.append(versao)
     return aplicadas
 
 
-def _aplicar_uma(conexao: sqlite3.Connection, versao: str, arquivo: Path) -> None:
+def _aplicar_uma(conexao: sqlite3.Connection, versao: str, arquivo: Path) -> bool:
+    """Aplica uma migração sob a trava de escrita; False se outra conexão já a tinha aplicado."""
     comandos = _comandos(arquivo.read_text(encoding="utf-8"))
     try:
         conexao.execute("BEGIN IMMEDIATE")
+        # A lista de aplicadas foi lida antes da trava: com ela em mãos, confere de novo.
+        if conexao.execute(
+            "SELECT 1 FROM schema_migracao WHERE versao = ?", (versao,)
+        ).fetchone():
+            conexao.execute("ROLLBACK")
+            return False
         for comando in comandos:
             conexao.execute(comando)
         conexao.execute(
@@ -139,6 +146,7 @@ def _aplicar_uma(conexao: sqlite3.Connection, versao: str, arquivo: Path) -> Non
             (versao, migracoes.checksum(arquivo), datetime.now(UTC).isoformat()),
         )
         conexao.execute("COMMIT")
+        return True
     except sqlite3.Error as erro:
         if conexao.in_transaction:
             conexao.execute("ROLLBACK")

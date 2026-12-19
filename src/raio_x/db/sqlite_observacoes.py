@@ -58,6 +58,15 @@ class ObservacoesSqlite:
             ).rowcount == 1  # fmt: skip
 
     @traduzindo
+    def obter_ocorrencia(self, workspace_id: str, occurrence_id: str) -> Linha | None:
+        return um(
+            self._c.tx.execute(
+                f"SELECT {_OCORRENCIA} FROM source_occurrence WHERE workspace_id = ? AND occurrence_id = ?",  # noqa: S608
+                (workspace_id, occurrence_id),
+            )
+        )
+
+    @traduzindo
     def obter_ocorrencia_por_chave(
         self, workspace_id: str, fonte: str, referencia_de_origem: str, execucao: str
     ) -> Linha | None:
@@ -117,20 +126,6 @@ class ObservacoesSqlite:
                 ).rowcount
                 == 1
             )
-
-    @traduzindo
-    def descartar_conteudo_sem_referencia(self, workspace_id: str, sha256: str) -> None:
-        """Desfaz uma gravação de conteúdo; nunca apaga conteúdo que algum Snapshot referencia."""
-        referenciado = self._c.tx.execute(
-            "SELECT 1 FROM snapshot WHERE workspace_id = ? AND sha256 = ? LIMIT 1",
-            (workspace_id, sha256),
-        ).fetchone()
-        if referenciado is None:
-            with escrita(self._c.snap) as snap:
-                snap.execute(
-                    "DELETE FROM conteudo WHERE workspace_id = ? AND sha256 = ?",
-                    (workspace_id, sha256),
-                )
 
     @traduzindo
     def obter_snapshot(self, workspace_id: str, snapshot_id: str) -> Linha | None:
