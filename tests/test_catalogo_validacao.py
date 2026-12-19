@@ -7,6 +7,7 @@ import pytest
 from catalogo_sintetico import cnpj_sintetico, estabelecimento, ponto_osm
 from raio_x.catalogo import (
     LoteRecusado,
+    Problema,
     validar_estabelecimentos,
     validar_pontos_osm,
 )
@@ -160,6 +161,28 @@ def test_problemas_sao_acumulados_e_limitados() -> None:
     assert len(erro.value.problemas) == 50
     assert erro.value.total_de_problemas == 79
     assert "79 problema(s)" in str(erro.value)
+
+
+def test_contagem_completa_por_tabela_vai_alem_da_amostra_de_diagnosticos() -> None:
+    # Dois problemas por linha, 39 linhas: 78 problemas, mas a amostra guarda só 50.
+    lote = [estabelecimento(n, uf="SP", municipio_nome=None) for n in range(1, 40)]
+    with pytest.raises(LoteRecusado) as erro:
+        validar_estabelecimentos(lote)
+    assert len(erro.value.problemas) == LoteRecusado.MAX_PROBLEMAS
+    contagem = erro.value.contagem["estabelecimento"]
+    assert (contagem.problemas, contagem.linhas) == (78, 39)
+    assert dict(contagem.por_codigo) == {
+        "campo_obrigatorio_ausente": 39,
+        "uf_fora_do_recorte": 39,
+    }
+    assert erro.value.total_de_problemas == contagem.problemas
+
+
+def test_problema_sem_linha_conta_como_problema_e_nao_como_linha() -> None:
+    erro = LoteRecusado([Problema("arquivo_ausente", "empresas")])
+    contagem = erro.contagem["empresas"]
+    assert (contagem.problemas, contagem.linhas) == (1, 0)
+    assert dict(contagem.por_codigo) == {"arquivo_ausente": 1}
 
 
 def test_entrada_que_nao_e_registro_e_recusada() -> None:

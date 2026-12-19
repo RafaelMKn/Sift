@@ -132,6 +132,30 @@ def test_filtro_por_tipo_de_negocio_esperado(raiz: Path) -> None:
     assert por_tipo == 22
 
 
+def test_filtro_por_situacao_cadastral_compara_com_o_texto_gravado(
+    tmp_path: Path,
+) -> None:
+    pasta = tmp_path / "catalogo"
+    situacoes = ["ativa", "ativa", "baixada", "suspensa", "02"]
+    publicar(
+        pasta,
+        estabelecimentos=[
+            estabelecimento(n, situacao_cadastral=situacao)
+            for n, situacao in enumerate(situacoes, start=1)
+        ],
+        fonte_estabelecimentos=FONTE_RFB,
+    )
+
+    assert len(_todos(pasta, situacao_cadastral="ativa")) == 2
+    assert len(_todos(pasta, situacao_cadastral="baixada")) == 1
+    assert _todos(pasta, situacao_cadastral="inapta") == []
+    combinado = _todos(pasta, situacao_cadastral="ativa", uf="RJ")
+    assert combinado == _todos(pasta, situacao_cadastral="ativa")
+    with abrir(pasta) as catalogo, pytest.raises(ParametroInvalido) as erro:
+        catalogo.estabelecimentos(situacao_cadastral=" ")
+    assert "situacao_cadastral" in str(erro.value)
+
+
 def test_filtros_combinados_sao_um_e(raiz: Path) -> None:
     combinado = _todos(raiz, uf="RJ", municipio_codigo="9001", tipo_negocio="clinica")
     assert all(

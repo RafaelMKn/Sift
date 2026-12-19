@@ -6,9 +6,9 @@ Logs JSON e métricas por rodada, só com a biblioteca padrão (sem OpenTelemetr
 
 - Logger raiz do produto: `sift` (filhos: `sift.rodada`, `sift.web`, `sift.tarefas`). `configurar_logging()` instala um handler JSON em stderr e é chamado por `raio-x` (CLI). Sem configuração o logger fica mudo.
 - Uma linha JSON por registro: `ts` (UTC, `Z`), `nivel`, `logger`, `evento`, `request_id`, `lote_id`, `rodada_id` e os campos extras do evento. Exceções vão em `excecao.tipo` e `excecao.traceback`.
-- Nível: `SIFT_LOG_NIVEL` (`DEBUG`, `INFO`, `WARNING`, `ERROR`; padrão `INFO`; valor inválido cai em `INFO`).
+- Nível: `SIFT_LOG_NIVEL` (`DEBUG`, `INFO`, `WARNING`, `ERROR`; padrão `INFO`; valor inválido cai em `INFO`). A exceção é `catalogo_metrica`, que sai em todos esses níveis (veja "Métrica da CLI do catálogo").
 - Identificadores via `contextvars`: `contexto_log(request_id=..., lote_id=..., rodada_id=...)`. O middleware da API define `request_id` (aproveita `X-Request-ID` se for `[A-Za-z0-9._-]{1,64}`, senão gera um) e o devolve no cabeçalho da resposta. `Tarefas` copia o contexto para a thread do executor, então os logs de uma tarefa carregam o `request_id` da requisição que a criou e o `lote_id`.
-- Eventos: `requisicao`, `rodada_inicio`, `etapa_fim`, `chamada_ia`, `rodada_fim`, `tarefa_falhou`, `historico_do_lote_nao_gravado`, `tabela_de_precos_ilegivel`, `metricas_nao_gravadas`.
+- Eventos: `requisicao`, `rodada_inicio`, `etapa_fim`, `chamada_ia`, `rodada_fim`, `tarefa_falhou`, `historico_do_lote_nao_gravado`, `tabela_de_precos_ilegivel`, `metricas_nao_gravadas`, `catalogo_metrica`.
 
 ## Redação de segredos
 
@@ -40,6 +40,23 @@ Cobertura do uso de tokens: Anthropic com SDK falso, OpenAI e OpenRouter com res
 
 Não há preço embutido. `SIFT_PRECOS_IA_ARQUIVO` aponta para um JSON `{"<provedor>/<modelo>": {"entrada_por_mtok_usd": N, "saida_por_mtok_usd": N}}` (USD por milhão de tokens), por exemplo `"anthropic/claude-haiku-5-5"`. Modelo fora da tabela, arquivo ausente ou ilegível: `custo_estimado_usd = null`. O custo é uma estimativa com o preço que você configurou, não fatura.
 
+## Métrica da CLI do catálogo
+
+`raio-x catalogo ...` ([catálogo](catalogo.md)) não grava `metricas_rodada.json`: a pasta do catálogo guarda versões imutáveis e o ponteiro `ATUAL`, e a escrita nela é de `publicar`, `reverter` e `podar`. Cada execução emite uma linha de log `catalogo_metrica` (logger `sift.catalogo`, stderr), também quando é recusada. O logger `sift.catalogo` tem nível próprio (`INFO`), então `SIFT_LOG_NIVEL=WARNING` ou `ERROR` não a filtra; os demais eventos, como `etapa_fim`, seguem o nível geral. Cada etapa sai ainda como `etapa_fim` (`catalogo_leitura_rfb`, `catalogo_leitura_osm`, `catalogo_publicacao`, `catalogo_reversao`, `catalogo_leitura`, `catalogo_consulta`).
+
+| Campo | Conteúdo |
+| --- | --- |
+| `comando` | `importar`, `reverter`, `situacao`, `consultar`, ou `catalogo` quando o uso da linha de comando foi recusado antes de saber o subcomando |
+| `resultado` | `ok`, `recusada` (recusa no padrão da CLI) ou `falhou` (exceção não prevista, que continua com traceback) |
+| `recusa` | código estável da recusa (`lote_recusado`, `extrato_invalido`, `sem_versao_atual`, `uso_invalido`...) ou o nome da exceção em `falhou`; `null` em `ok` |
+| `etapas_s` | segundos por etapa (`leitura_rfb`, `leitura_osm`, `publicacao`, `reversao`, `leitura`, `consulta`); só as etapas que começaram |
+| `linhas.rfb`, `linhas.osm` | `importar`: `lidas` e `aceitas` (linhas), `problemas` (contagem completa dos problemas da fonte), `recusadas` (linhas com ao menos um problema), `recusadas_por_motivo` (código → problemas; a soma é `problemas`) e `diagnosticos_na_amostra` (quantos problemas a amostra de diagnósticos do erro guarda) |
+| `linhas.rfb.devolvidas`, `linhas.catalogo.lidas` | `consultar`: itens da página; `situacao`: soma das linhas das tabelas do manifesto |
+
+- RFB: `lidas` são os estabelecimentos lidos do arquivo e `aceitas` os que ficaram no recorte; a diferença são os descartados pelo recorte, não recusados. A recusa do lote usa a contagem completa que `LoteRecusado` guarda por tabela (`contagem`), separada por fonte: cada fonte tem os próprios `problemas`, `recusadas` e `recusadas_por_motivo`, sem repetir o total do lote. A amostra de diagnósticos do erro guarda no máximo 50 problemas no lote todo, então `diagnosticos_na_amostra` pode ser menor que `problemas` (até zero, quando a amostra já encheu com a outra fonte). Um problema sem linha (arquivo ausente ou ilegível, colunas inesperadas) conta em `problemas` e não em `recusadas`. O OSM só é lido depois da RFB, então um lote da RFB recusado na leitura não traz `linhas.osm`.
+- OSM: o leitor devolve só os objetos aceitos, então `lidas` é `null` (regra de ausência: nunca estimado). Extrato recusado é um problema só, sem linha: `problemas` 1, `recusadas` 0 e `recusadas_por_motivo` com o motivo do `ExtratoInvalido`.
+- O stdout do comando não leva a métrica: a resposta de `consultar` não pode mudar com o tempo.
+
 ## Exposição
 
 `GET /api/status` ganha o campo opcional `metricas_rodada` (conteúdo de `metricas_rodada.json` da saída ou do lote ativo). Sem rodada medida o campo é omitido, então o contrato legado (`tests/test_web_config_ia.py`) e o snapshot `docs/api/openapi.json` (rota com `response_model=None`) não mudam. O mesmo arquivo é o "registro da rodada" em disco, ao lado de `resultado.json`.
@@ -54,3 +71,4 @@ Não há preço embutido. `SIFT_PRECOS_IA_ARQUIVO` aponta para um JSON `{"<prove
 - `tests/test_observabilidade.py`: formato, contexto, nível e redação.
 - `tests/test_pipeline_observabilidade.py`: rodada sobre fixture com Anthropic falsa, métricas, preço nulo e `/api/status`.
 - `tests/engenharia/test_ef_16_logs_sem_vazamento.py`: check de AST com canário.
+- `tests/test_catalogo_cli.py`: a métrica `catalogo_metrica` de cada comando do catálogo, ok e recusada.
