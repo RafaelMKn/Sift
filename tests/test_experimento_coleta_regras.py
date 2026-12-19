@@ -1035,6 +1035,7 @@ def test_robots_proibido_nao_pede_a_pagina_nem_o_caminho_proibido(tmp_path):
 
 
 @pytest.mark.integracao
+@pytest.mark.serie
 def test_limite_de_1_req_por_segundo_no_servidor(tmp_path):
     site = _site("limite.example.com")
     urls = [f"http://limite.example.com{c}" for c in ("/", "/a", "/b")]
@@ -1050,6 +1051,7 @@ def test_limite_de_1_req_por_segundo_no_servidor(tmp_path):
 
 
 @pytest.mark.integracao
+@pytest.mark.serie
 def test_crawl_delay_maior_que_1s_vale_e_o_estado_segue_na_proxima_rodada(tmp_path):
     site = _site("atraso.example.com", robots=_robots("User-agent: *\nCrawl-delay: 2"))
     urls = ["http://atraso.example.com/", "http://atraso.example.com/a"]

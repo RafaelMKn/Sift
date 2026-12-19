@@ -68,8 +68,8 @@ def traduzindo[**P, R](funcao: Callable[P, R]) -> Callable[P, R]:
 def escrita(conexao: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     """Transação de escrita com `BEGIN IMMEDIATE` (ADR 0011): confirma ao sair, desfaz em erro.
 
-    Se a conexão já está numa transação aberta por quem a controla (`ArmazenamentoSqlite.transacao_unica`),
-    a gravação entra nela: quem abriu confirma ou desfaz tudo de uma vez.
+    Se a conexão já está numa transação de escrita, esta se junta a ela: quem a abriu confirma
+    ou desfaz tudo. É assim que uma operação mantém a mesma trava por vários passos (#118).
     """
     if conexao.in_transaction:
         yield conexao

@@ -8,6 +8,7 @@ regra de domínio e não importa o Domínio.
 
 import hashlib
 import zlib
+from datetime import datetime
 
 from raio_x.db.sqlite_base import Conexoes, Linha, escrita, todos, traduzindo, um
 from raio_x.erros import ErroPersistencia
@@ -27,6 +28,14 @@ _CAMPOS_DA_OBSERVACAO = (
     "snapshot_id", "occurrence_id", "recurso_tipo", "recurso_valor", "alvo_tipo", "alvo_id",
     "campo", "valor", "politica_fonte", "versao_extracao", "lido_em",
 )  # fmt: skip
+
+
+def _anterior(criado_em: str, corte: datetime) -> bool:
+    """True só para data válida, com fuso, estritamente anterior ao corte; na dúvida, não remove."""
+    try:
+        return datetime.fromisoformat(criado_em) < corte
+    except (TypeError, ValueError):
+        return False
 
 
 class ObservacoesSqlite:
@@ -126,6 +135,75 @@ class ObservacoesSqlite:
                 ).rowcount
                 == 1
             )
+
+    @traduzindo
+    def gravar_snapshot(
+        self,
+        workspace_id: str,
+        snapshot_id: str,
+        occurrence_id: str,
+        sha256: str,
+        conteudo: bytes,
+        capturado_em: str,
+        criado_em: str,
+    ) -> bool:
+        """Conteúdo e referência sob a trava de escrita do transacional, que fica segurada até o fim.
+
+        A coleta de conteúdo sem referência (`remover_conteudo_sem_referencia`) pega a mesma
+        trava antes de conferir as referências: ela não enxerga uma gravação pela metade nem
+        remove o conteúdo que esta acabou de reaproveitar. Se a referência falha, o transacional
+        é desfeito e o conteúdo já confirmado no outro arquivo fica (sem referência até a coleta).
+        """
+        with escrita(self._c.tx):
+            self.gravar_conteudo(workspace_id, sha256, conteudo, criado_em)
+            return self.inserir_snapshot(
+                workspace_id,
+                snapshot_id,
+                occurrence_id,
+                sha256,
+                len(conteudo),
+                capturado_em,
+                criado_em,
+            )
+
+    @traduzindo
+    def remover_conteudo_sem_referencia(
+        self, workspace_id: str, criado_antes_de: str
+    ) -> Linha:
+        """Remove o conteúdo do Workspace sem Snapshot que o referencie e criado antes do corte.
+
+        A trava de escrita do transacional (a mesma da gravação) é pega antes de ler as
+        referências e só é solta depois da remoção: a conferência e a decisão de apagar são
+        uma coisa só. Conteúdo com data ilegível ou sem fuso nunca é removido. Tudo ou nada.
+        """
+        corte = datetime.fromisoformat(criado_antes_de)
+        with escrita(self._c.tx) as tx:
+            referenciados = {
+                linha[0]
+                for linha in tx.execute(
+                    "SELECT DISTINCT sha256 FROM snapshot WHERE workspace_id = ?",
+                    (workspace_id,),
+                )
+            }
+            with escrita(self._c.snap) as snap:
+                alvos = [
+                    linha
+                    for linha in snap.execute(
+                        "SELECT sha256, tamanho, length(dados), criado_em FROM conteudo"
+                        " WHERE workspace_id = ?",
+                        (workspace_id,),
+                    )
+                    if linha[0] not in referenciados and _anterior(linha[3], corte)
+                ]
+                snap.executemany(
+                    "DELETE FROM conteudo WHERE workspace_id = ? AND sha256 = ?",
+                    [(workspace_id, alvo[0]) for alvo in alvos],
+                )
+        return {
+            "removidos": len(alvos),
+            "bytes": sum(alvo[1] for alvo in alvos),
+            "bytes_armazenados": sum(alvo[2] for alvo in alvos),
+        }
 
     @traduzindo
     def obter_snapshot(self, workspace_id: str, snapshot_id: str) -> Linha | None:
