@@ -5,12 +5,13 @@ import json
 from typing import Any
 
 import pytest
-from discovery_sintetico import cnpj_invalido, plano
+from catalogo_sintetico import cnpj_sintetico
+from discovery_sintetico import plano
 
 from raio_x.discovery import PlanoInvalido, QueryPlan
 
 SENTINELA = "valor-sentinela-nao-pode-aparecer"
-CNPJ_EXCLUIDO = f"cnpj:{cnpj_invalido(98)}"
+CNPJ_EXCLUIDO = f"cnpj:{cnpj_sintetico(98)}"
 
 
 def test_issue_153_mesmo_plano_mesmo_hash_com_entradas_equivalentes() -> None:

@@ -1,6 +1,7 @@
 """Candidato: o registro de uma fonte, normalizado para a descoberta.
 
-A identidade do candidato é o CNPJ completo, quando existe (`cnpj:<14 dígitos>`), ou a
+A identidade do candidato é o CNPJ completo, quando existe (`cnpj:<14 dígitos>`, com os
+dígitos verificadores conferidos por `empresas.normalizar_cnpj`), ou a
 chave natural da fonte (`<fonte>:<chave>`). Nome e domínio nunca entram na identidade:
 dois candidatos com o mesmo nome ou o mesmo domínio continuam dois candidatos.
 """
@@ -11,8 +12,8 @@ import re
 from dataclasses import dataclass, fields, replace
 from typing import Any
 
-from raio_x.discovery.erros import CandidatoInvalido
-from raio_x.empresas import IdentidadeInvalida, normalizar_recurso
+from raio_x.discovery.erros import CandidatoInvalido, CnpjInvalido
+from raio_x.empresas import IdentidadeInvalida, normalizar_cnpj, normalizar_recurso
 
 _CNPJ = re.compile(r"\d{14}")
 _TEXTOS = (
@@ -54,10 +55,8 @@ class Candidato:
     def __post_init__(self) -> None:
         for campo in ("fonte", "chave", *_TEXTOS):
             self._texto(campo, obrigatorio=campo in ("fonte", "chave"))
-        if self.cnpj is not None and (
-            not isinstance(self.cnpj, str) or not _CNPJ.fullmatch(self.cnpj)
-        ):
-            raise CandidatoInvalido("Candidato recusado: `cnpj` deve ter 14 dígitos.")
+        if self.cnpj is not None:
+            self._conferir_cnpj(self.cnpj)
         for campo in ("latitude", "longitude"):
             valor = getattr(self, campo)
             if valor is not None and (
@@ -68,6 +67,18 @@ class Candidato:
             object.__setattr__(self, "dominio", self._dominio(self.dominio))
         if not self.origens:
             object.__setattr__(self, "origens", (Origem(self.fonte, self.chave),))
+
+    @staticmethod
+    def _conferir_cnpj(valor: object) -> None:
+        """Só entra CNPJ de 14 dígitos com os verificadores corretos (`normalizar_cnpj`)."""
+        if not isinstance(valor, str) or not _CNPJ.fullmatch(valor):
+            raise CnpjInvalido("Candidato recusado: `cnpj` deve ter 14 dígitos.")
+        try:
+            normalizar_cnpj(valor)
+        except IdentidadeInvalida as erro:
+            raise CnpjInvalido(
+                "Candidato recusado: `cnpj` com dígitos verificadores inválidos."
+            ) from erro
 
     def _texto(self, campo: str, *, obrigatorio: bool) -> None:
         valor = getattr(self, campo)

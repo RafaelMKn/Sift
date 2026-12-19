@@ -9,7 +9,6 @@ from discovery_sintetico import (
     WS,
     ArmazenamentoFalso,
     candidato,
-    cnpj_invalido,
 )
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
@@ -23,7 +22,7 @@ def _resolvedor(arm: ArmazenamentoFalso, ws: str = WS) -> ResolvedorDeEmpresas:
 
 def test_issue_153_cnpj_igual_e_empresa_conhecida() -> None:
     arm = ArmazenamentoFalso()
-    arm.com_unidade(WS, cnpj_invalido(1), "co-1", "es-1")
+    arm.com_unidade(WS, cnpj_sintetico(1), "co-1", "es-1")
     r = _resolvedor(arm).resolver(candidato(1))
     assert (r.situacao, r.criterio) == ("conhecida", "cnpj_completo")
     assert (r.company_ids, r.establishment_id) == (("co-1",), "es-1")
@@ -40,7 +39,7 @@ def test_issue_153_cnpj_sem_correspondencia_e_novo() -> None:
 
 def test_issue_153_raiz_com_uma_company_e_conhecida_sem_unidade() -> None:
     arm = ArmazenamentoFalso()
-    arm.com_company(WS, "co-9", "Outro Nome", cnpj_invalido(3)[:8])
+    arm.com_company(WS, "co-9", "Outro Nome", cnpj_sintetico(3)[:8])
     r = _resolvedor(arm).resolver(candidato(3))
     assert (r.situacao, r.criterio) == ("conhecida", "cnpj_raiz")
     assert (r.company_ids, r.establishment_id) == (("co-9",), None)
@@ -48,8 +47,8 @@ def test_issue_153_raiz_com_uma_company_e_conhecida_sem_unidade() -> None:
 
 def test_issue_153_raiz_com_duas_companies_e_ambigua() -> None:
     arm = ArmazenamentoFalso()
-    arm.com_company(WS, "co-b", "Norte", cnpj_invalido(4)[:8])
-    arm.com_company(WS, "co-a", "Sul", cnpj_invalido(4)[:8])
+    arm.com_company(WS, "co-b", "Norte", cnpj_sintetico(4)[:8])
+    arm.com_company(WS, "co-a", "Sul", cnpj_sintetico(4)[:8])
     r = _resolvedor(arm).resolver(candidato(4))
     assert (r.situacao, r.criterio) == ("ambigua", "cnpj_raiz")
     assert r.company_ids == ("co-a", "co-b")
@@ -58,9 +57,9 @@ def test_issue_153_raiz_com_duas_companies_e_ambigua() -> None:
 
 def test_issue_153_cnpj_completo_vence_a_raiz_compartilhada() -> None:
     arm = ArmazenamentoFalso()
-    arm.com_company(WS, "co-a", "Norte", cnpj_invalido(5)[:8])
-    arm.com_company(WS, "co-b", "Sul", cnpj_invalido(5)[:8])
-    arm.com_unidade(WS, cnpj_invalido(5), "co-b", "es-5")
+    arm.com_company(WS, "co-a", "Norte", cnpj_sintetico(5)[:8])
+    arm.com_company(WS, "co-b", "Sul", cnpj_sintetico(5)[:8])
+    arm.com_unidade(WS, cnpj_sintetico(5), "co-b", "es-5")
     r = _resolvedor(arm).resolver(candidato(5))
     assert (r.situacao, r.company_ids, r.establishment_id) == (
         "conhecida",
@@ -91,8 +90,8 @@ def test_issue_153_resolver_so_le_dois_pontos_da_porta() -> None:
 
 def test_issue_153_outro_workspace_nao_e_visto() -> None:
     arm = ArmazenamentoFalso()
-    arm.com_unidade("outro-ws", cnpj_invalido(9), "co-x", "es-x")
-    arm.com_company("outro-ws", "co-y", "Y", cnpj_invalido(9)[:8])
+    arm.com_unidade("outro-ws", cnpj_sintetico(9), "co-x", "es-x")
+    arm.com_company("outro-ws", "co-y", "Y", cnpj_sintetico(9)[:8])
     assert _resolvedor(arm).resolver(candidato(9)).situacao == "nova"
 
 

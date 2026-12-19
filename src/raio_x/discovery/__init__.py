@@ -18,6 +18,7 @@ from raio_x.discovery.descoberta import (
 from raio_x.discovery.erros import (
     AdaptadorInvalido,
     CandidatoInvalido,
+    CnpjInvalido,
     CursorInvalido,
     ErroDiscovery,
     FonteNaoAutorizada,
@@ -41,6 +42,7 @@ __all__ = [
     "CandidatoInvalido",
     "CandidatoResolvido",
     "Capacidades",
+    "CnpjInvalido",
     "Contagens",
     "CursorInvalido",
     "Descoberta",

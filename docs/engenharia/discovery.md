@@ -30,7 +30,7 @@ Fora desta parte, e não feito no código:
 | `escopo` | texto | `novas`, `conhecidas` ou `ambas` (padrão `ambas`) |
 | `exclusoes` | lista | identidades de candidato: `cnpj:<14 dígitos>` ou `osm:<tipo>:<id>` |
 
-- Cada lista tem no máximo 20 valores (1.000 nas exclusões). Dentro de um filtro, os valores valem como OU; entre filtros, como E. O produto de `ufs`, `municipios`, `cnaes` e `tipos_negocio` pode ter no máximo 64 combinações, porque cada combinação é uma consulta ao catálogo por página.
+- Cada lista tem no máximo 20 valores (1.000 nas exclusões). Dentro de um filtro, os valores valem como OU; entre filtros, como E. O produto de `ufs`, `municipios`, `cnaes` e `tipos_negocio` pode ter no máximo 64 combinações, porque cada combinação é uma consulta ao catálogo, feita uma de cada vez.
 - Plano sem texto e sem filtro é recusado (plano vazio).
 - O plano se normaliza ao ser criado: listas sem repetição e em ordem, texto em NFC e sem espaços repetidos. Para editar, use `dataclasses.replace`: a validação roda de novo.
 - **Serialização canônica:** `canonico()` devolve o JSON com chaves em ordem, sem espaços e em ASCII, com `versao_plano` igual a 1. `sha256` é o SHA-256 desse texto. Planos equivalentes têm o mesmo hash. `QueryPlan.de_json` e `QueryPlan.de_dict` fazem o caminho de volta e recusam campo desconhecido, chave repetida, `NaN`, versão diferente de 1 e `meta` ou `orcamento` ausentes.
@@ -42,10 +42,10 @@ Fora desta parte, e não feito no código:
 
 - `capabilities()`: `Capacidades(nome, filtros)`, com o nome estável do adaptador e os filtros do plano que ele aplica de fato (`texto`, `ufs`, `municipios`, `cnaes`, `tipos_negocio`);
 - `source_policy()`: os ids das fontes do manifesto que ele consulta;
-- `discover(plano, limite=, apos=)`: uma `PaginaBruta` (`itens`, `proximo`, `versao`, `lidos`, `avisos`), em ordem determinística, com cursor;
+- `discover(plano, limite=, apos=)`: uma `PaginaBruta` (`itens`, `proximo`, `versao`, `lidos`, `avisos`), em ordem determinística, com cursor. `limite` é o que resta do orçamento do plano: a página não pode ler mais que isso;
 - `normalize(bruto)`: um registro bruto vira `Candidato`.
 
-`lidos` conta os registros que a fonte devolveu, inclusive os que o adaptador descartou, e é o que o orçamento consome. `avisos` são códigos que vão para o resultado.
+`lidos` conta os registros que a fonte devolveu, inclusive os que o adaptador descartou, e é o que o orçamento consome; não pode passar de `limite` (senão `AdaptadorInvalido`). `avisos` são códigos que vão para o resultado.
 
 ## Fontes autorizadas
 
@@ -57,8 +57,8 @@ O adaptador não declara a própria autorização. Antes de consultar qualquer c
 
 [`catalogo.py`](../../src/raio_x/discovery/catalogo.py). `AdaptadorCatalogo(catalogo)` recebe uma `VersaoCatalogo` já aberta (`raio_x.catalogo.abrir`), que quem chama fecha. Só usa `estabelecimentos` e `pontos_osm`; não altera o catálogo. Como todas as páginas saem do mesmo objeto, a versão não muda no meio.
 
-- **Fluxo:** primeiro os estabelecimentos da RFB, em ordem de CNPJ; depois os pontos do OSM, em ordem de tipo e id. Cursores: `rfb:<cnpj>`, `osm:` e `osm:<tipo>:<id>`.
-- **Filtros em lista:** uma consulta ao catálogo por combinação; as páginas são unidas, sem repetição e em ordem.
+- **Fluxo:** primeiro os estabelecimentos da RFB; depois os pontos do OSM. Cursores: `rfb:<combinação>:<cnpj>` e `osm:<combinação>:<tipo>:<id>`, com a chave vazia no início da combinação.
+- **Filtros em lista:** uma consulta ao catálogo por combinação (UF, município, CNAE e Tipo de negócio, na ordem canônica do plano), uma de cada vez e cada uma com no máximo o `limite` que resta, então o total lido respeita o orçamento. A ordem é por combinação e, dentro dela, por CNPJ (RFB) ou por tipo e id (OSM). O mesmo registro que casa com duas combinações (por exemplo, dois CNAEs) é mesclado depois, pela deduplicação, e a leitura repetida conta no orçamento.
 - **RFB:** `ufs`, `municipios`, `cnaes` e `tipos_negocio`. Cada registro vira um candidato com `fonte` `rfb`, o CNPJ, `nome_fantasia` (ou o nome empresarial), o CNAE principal e o Tipo de negócio esperado.
 - **OSM:** `ufs` e `municipios` vão para a consulta; `tipos_negocio` filtra pelo tipo esperado das etiquetas (`raio_x.catalogo.osm.tipos_esperados`). O ponto vira um candidato com `fonte` `osm`, a chave `<tipo>:<id>`, sem CNPJ.
 - **O que o catálogo não tem:** o ponto do OSM não traz CNPJ e a RFB não traz site. Nenhum cruzamento por nome, domínio ou posição é feito, então um ponto do OSM é sempre um candidato próprio e todo candidato do catálogo tem `dominio` `None`. Empresa sem site continua candidata. O campo `dominio` existe para adaptadores que o tragam.
@@ -74,7 +74,7 @@ O adaptador não declara a própria autorização. Antes de consultar qualquer c
 2. Sem unidade igual, o CNPJ raiz (8 primeiros dígitos) com exatamente uma Company: `conhecida`, só com a Company (a unidade é nova). Com mais de uma Company: `ambigua`.
 3. Sem correspondência, ou sem CNPJ: `nova`.
 
-Nunca se funde por nome nem por domínio: nenhum dos dois é consultado, nem na resolução nem na deduplicação. O resolvedor compara o CNPJ por igualdade e não confere os dígitos verificadores (o catálogo exige 14 dígitos).
+Nunca se funde por nome nem por domínio: nenhum dos dois é consultado, nem na resolução nem na deduplicação. O CNPJ só chega ao resolvedor depois de passar por `empresas.normalizar_cnpj` dentro do `Candidato`: 14 dígitos com os verificadores corretos. Registro com CNPJ inválido (por exemplo, a RFB com os dígitos errados) não vira candidato nem empresa conhecida, mesmo que a raiz seja a de uma Company do Workspace: é contado em `contagens.recusados` e listado em `recusas` com o código `cnpj_invalido`. O resolvedor compara o CNPJ válido por igualdade.
 
 ## Descobridor, escopo e deduplicação
 
@@ -84,14 +84,14 @@ Nunca se funde por nome nem por domínio: nenhum dos dois é consultado, nem na 
 - **Deduplicação:** o mesmo candidato (mesma identidade: o CNPJ, ou `<fonte>:<chave>`) visto de novo é mesclado: campo vazio é preenchido pelo outro e as `origens` se somam. Não há duplicata.
 - **Ambíguo não é promovido:** vai para `ambiguos`, nunca para `candidatos`, em qualquer escopo. Quem decide o que fazer com ele é a revisão humana, fora desta parte.
 - **Escopo:** `novas` promove só `nova`; `conhecidas`, só `conhecida`; `ambas`, as duas. O resto conta em `contagens.fora_do_escopo`.
-- **Parada:** a leitura termina ao juntar `meta` promovíveis ou ao gastar o `orcamento`; neste caso `orcamento_esgotado` é verdadeiro. A checagem é por página: com filtros em lista, uma página pode passar do orçamento. Como cada combinação relê linhas, `contagens.lidos` depende do tamanho do lote; os candidatos, não.
-- **Registro que não normaliza** (`CandidatoInvalido`) é contado em `contagens.recusados` e listado em `recusas` (adaptador e código, até 50), sem o valor.
-- **Adaptador fora do contrato** levanta `AdaptadorInvalido`: página incoerente (`lidos` menor que os itens), versão da fonte diferente entre as páginas, cursor que não avança, adaptador que não progride dentro do orçamento ou dois adaptadores com o mesmo nome.
+- **Parada e orçamento:** a leitura termina ao juntar `meta` promovíveis, ao esgotar a fonte ou ao gastar o `orcamento`, que é o máximo do total de registros lidos: cada consulta recebe só o saldo (`limite`), e uma página que leu mais é recusada. `orcamento_esgotado` só é verdadeiro quando a leitura parou no orçamento antes de juntar a `meta` e havia mais a ler; se a `meta` foi atingida, é falso, mesmo com o orçamento gasto. Um lote conta inteiro em `contagens.lidos`, mesmo que a `meta` seja atingida no meio dele. `contagens.lidos` nunca passa do `orcamento`.
+- **Registro que não normaliza** (`CandidatoInvalido`) é contado em `contagens.recusados` e listado em `recusas` (adaptador e código, até 50), sem o valor. Códigos: `registro_nao_normalizado` e `cnpj_invalido`.
+- **Adaptador fora do contrato** levanta `AdaptadorInvalido`: página incoerente (`lidos` menor que os itens), página que leu mais que o `limite`, versão da fonte diferente entre as páginas, cursor que não avança, adaptador que não progride dentro do orçamento ou dois adaptadores com o mesmo nome.
 - **Avisos:** filtro do plano que o adaptador não aplica (`<adaptador>:filtro_nao_aplicado:<campo>`) e os avisos das páginas, em ordem alfabética.
 
 ## Paginação e idempotência
 
-`Descoberta.pagina(tamanho, apos=None)` devolve uma `PaginaDeCandidatos` (`itens`, `proximo`, `total`) sobre `candidatos`, que o resultado congela. O tamanho vai de 1 a 1.000. O cursor é `<impressão>.<posição>`: a impressão resume o hash do plano, a versão de cada adaptador e a lista inteira de candidatos. Cursor de outro plano, de outra versão do catálogo ou de outro estado do Workspace (por exemplo, uma empresa que passou a ser conhecida e mudou a lista) levanta `CursorInvalido`, assim como cursor malformado ou além do fim. O mesmo plano, a mesma versão do catálogo e o mesmo estado do Workspace dão a mesma `Descoberta` e as mesmas páginas; `descobrir` não grava nada no Workspace nem no catálogo.
+`Descoberta.pagina(tamanho, apos=None)` devolve uma `PaginaDeCandidatos` (`itens`, `proximo`, `total`) sobre `candidatos`, que o resultado congela. O tamanho vai de 1 a 1.000. O cursor é `<impressão>.<posição>`: a impressão resume o hash do plano, a versão de cada adaptador e tudo o que a lista devolve de cada item: o candidato, a situação, o critério, as Companies e a Establishment resolvidas. Cursor de outro plano, de outra versão do catálogo ou de outro estado do Workspace (uma empresa que passou a ser conhecida, ou a mesma situação com outra Company ou outra Establishment) levanta `CursorInvalido`, assim como cursor malformado ou além do fim. O mesmo plano, a mesma versão do catálogo e o mesmo estado do Workspace dão a mesma `Descoberta` e as mesmas páginas; `descobrir` não grava nada no Workspace nem no catálogo.
 
 Refazer a descoberta a cada página relê o catálogo; guardar a `Descoberta` em memória e paginá-la não. A persistência dela é da #154.
 
@@ -104,4 +104,4 @@ bash verificar.d/py-importlinter.sh
 python scripts/checar-mypy-estritos.py
 ```
 
-Os testes usam um catálogo sintético publicado no próprio teste, CNPJs com dígito verificador errado (nenhum é de empresa) e os domínios reservados `example.com` e `example.com.br`. A única exceção é um teste de integração com o SQLite real, que usa os CNPJs sintéticos válidos do `catalogo_sintetico`, porque `ServicoEmpresas` só registra CNPJ com dígitos corretos.
+Os testes usam um catálogo sintético publicado no próprio teste e CNPJs sintéticos com dígitos corretos (`cnpj_sintetico` de `tests/catalogo_sintetico.py`, sem empresa real). O dígito verificador errado só aparece nos testes de recusa. `tests/discovery/test_discovery_sqlite.py` roda a descoberta sobre o SQLite real, com Companies e Establishments registradas. Os domínios são `example.com`, reservado, e `example.com.br`, que o canário de domínios do projeto aceita como fictício.

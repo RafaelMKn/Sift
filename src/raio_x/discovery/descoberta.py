@@ -10,7 +10,10 @@ passos, por adaptador (em ordem do nome) e por página:
    (mesma identidade) visto de novo é mesclado, nunca duplicado;
 3. o candidato novo é resolvido contra as empresas do Workspace; `ambigua` não é promovida
    (fica em `ambiguos`); o escopo do plano separa `nova` de `conhecida`;
-4. a leitura para ao juntar `meta` promovíveis ou ao gastar o `orcamento` de registros.
+4. a leitura para ao juntar `meta` promovíveis ou ao gastar o `orcamento`, que é o máximo do
+   total de registros lidos: cada consulta recebe só o saldo (`limite`) e uma página que leu
+   mais que o limite é recusada. `orcamento_esgotado` só fica verdadeiro quando a leitura
+   parou no orçamento antes de juntar a `meta` e a fonte ainda tinha o que ler.
 
 Não é fusão por nome nem por domínio em nenhum passo.
 """
@@ -21,7 +24,7 @@ import hashlib
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from raio_x.discovery.adaptador import (
     FILTROS_DO_PLANO,
@@ -50,7 +53,7 @@ _CURSOR = re.compile(r"([0-9a-f]{16})\.(\d{1,9})")
 
 @dataclass(frozen=True, slots=True)
 class Recusa:
-    """Um registro que o adaptador não conseguiu normalizar (código estável, sem o valor)."""
+    """Um registro descartado: `codigo` é estável (`registro_nao_normalizado`, `cnpj_invalido`)."""
 
     adaptador: str
     codigo: str
@@ -88,16 +91,10 @@ class Descoberta:
 
     @property
     def impressao(self) -> str:
-        """Resume plano, versões e a lista inteira; muda se qualquer um deles mudar."""
+        """Resume plano, versões e tudo o que a página devolve de cada item (candidato e
+        vínculos); muda se qualquer um deles mudar, inclusive Company e Establishment."""
         corpo = json.dumps(
-            [
-                self.plano_sha256,
-                self.versoes,
-                [
-                    (c.candidato.identidade, c.resolucao.situacao)
-                    for c in self.candidatos
-                ],
-            ],
+            [self.plano_sha256, self.versoes, [asdict(c) for c in self.candidatos]],
             sort_keys=True,
             separators=(",", ":"),
         )
@@ -190,11 +187,11 @@ class _Execucao:
         else:
             self.fora_do_escopo += 1
 
-    def recusar(self, adaptador: str) -> None:
+    def recusar(self, adaptador: str, erro: CandidatoInvalido) -> None:
         """Conta o registro recusado; a mensagem do erro não é guardada, só o código."""
         self.recusados += 1
         if len(self.recusas) < MAX_RECUSAS:
-            self.recusas.append(Recusa(adaptador, "registro_nao_normalizado"))
+            self.recusas.append(Recusa(adaptador, erro.codigo))
 
     def resultado(self) -> Descoberta:
         # O mesmo candidato pode ter sido mesclado depois da resolução; use o mesclado.
@@ -266,7 +263,7 @@ class Descobridor:
                 raise AdaptadorInvalido("O adaptador não avança nas páginas.")
             limite = min(TAMANHO_LOTE, execucao.restante)
             pagina = adaptador.discover(execucao.plano, limite=limite, apos=apos)
-            _conferir_pagina(pagina, nome, apos, execucao)
+            _conferir_pagina(pagina, nome, apos, limite, execucao)
             self._consumir(adaptador, nome, pagina, fontes, execucao)
             apos = pagina.proximo
             if apos is None or execucao.completo:
@@ -290,8 +287,8 @@ class Descobridor:
                 return
             try:
                 candidato = adaptador.normalize(bruto)
-            except CandidatoInvalido:
-                execucao.recusar(nome)
+            except CandidatoInvalido as erro:
+                execucao.recusar(nome, erro)
                 continue
             if any(o.fonte not in fontes for o in candidato.origens):
                 raise FonteNaoAutorizada(
@@ -301,10 +298,19 @@ class Descobridor:
 
 
 def _conferir_pagina(
-    pagina: PaginaBruta, nome: str, apos: str | None, execucao: _Execucao
+    pagina: PaginaBruta,
+    nome: str,
+    apos: str | None,
+    limite: int,
+    execucao: _Execucao,
 ) -> None:
     if not isinstance(pagina, PaginaBruta) or pagina.lidos < len(pagina.itens):
         raise AdaptadorInvalido("O adaptador devolveu uma página incoerente.")
+    if pagina.lidos > limite:
+        raise AdaptadorInvalido(
+            "O adaptador leu mais registros que o limite pedido; o orçamento do plano "
+            "é o máximo do total lido."
+        )
     if pagina.proximo is not None and pagina.proximo == apos:
         raise AdaptadorInvalido("O cursor do adaptador não avançou.")
     anterior = execucao.versoes.setdefault(nome, pagina.versao)

@@ -8,6 +8,7 @@ from catalogo_sintetico import (
     FONTE_OSM,
     FONTE_RFB,
     arvore,
+    cnpj_sintetico,
     estabelecimento,
     ponto_osm,
     todas_as_paginas,
@@ -18,7 +19,6 @@ from discovery_sintetico import (
     AdaptadorFalso,
     ArmazenamentoFalso,
     candidato,
-    cnpj_invalido,
     pagina,
     plano,
 )
@@ -47,7 +47,7 @@ def raiz(tmp_path_factory: pytest.TempPathFactory) -> Path:
     publicar(
         pasta,
         estabelecimentos=[
-            estabelecimento(n, cnpj=cnpj_invalido(n)) for n in range(1, N_RFB + 1)
+            estabelecimento(n, cnpj=cnpj_sintetico(n)) for n in range(1, N_RFB + 1)
         ],
         fonte_estabelecimentos=FONTE_RFB,
         pontos_osm=[
@@ -149,12 +149,11 @@ def test_issue_153_varios_cnaes_sao_a_uniao_sem_repeticao(
     catalogo: VersaoCatalogo,
 ) -> None:
     d = _descobridor(catalogo).descobrir(plano(cnaes=["8630504", "4751201", "4751201"]))
-    esperado = sorted(
-        set(_rfb_direto(catalogo, cnae="4751201"))
-        | set(_rfb_direto(catalogo, cnae="8630504"))
-    )
-    assert _identidades(d) == esperado
-    assert len(esperado) == 12
+    primeiro = _rfb_direto(catalogo, cnae="4751201")
+    segundo = _rfb_direto(catalogo, cnae="8630504")
+    esperado = primeiro + [c for c in segundo if c not in primeiro]
+    assert _identidades(d) == esperado  # por combinação, na ordem do plano; CNPJ dentro
+    assert len(set(esperado)) == len(esperado) == 12
 
 
 def test_issue_153_municipio_e_tipo_valem_para_rfb_e_osm(
@@ -200,12 +199,12 @@ def test_issue_153_recusa_do_catalogo_chega_com_o_motivo(
 # ------------------------------------------------------------------ resolução e escopo
 def _empresas_conhecidas() -> ArmazenamentoFalso:
     arm = ArmazenamentoFalso()
-    arm.com_unidade(WS, cnpj_invalido(2), "co-2", "es-2")  # CNPJ igual
+    arm.com_unidade(WS, cnpj_sintetico(2), "co-2", "es-2")  # CNPJ igual
     arm.com_company(
-        WS, "co-3a", "Norte", cnpj_invalido(3)[:8]
+        WS, "co-3a", "Norte", cnpj_sintetico(3)[:8]
     )  # raiz com duas Companies
-    arm.com_company(WS, "co-3b", "Sul", cnpj_invalido(3)[:8])
-    arm.com_company(WS, "co-4", "Outro nome", cnpj_invalido(4)[:8])  # raiz com uma
+    arm.com_company(WS, "co-3b", "Sul", cnpj_sintetico(3)[:8])
+    arm.com_company(WS, "co-4", "Outro nome", cnpj_sintetico(4)[:8])  # raiz com uma
     return arm
 
 
@@ -216,9 +215,9 @@ def test_issue_153_ambiguo_nao_e_promovido_em_nenhum_escopo(
         d = _descobridor(catalogo, _empresas_conhecidas()).descobrir(
             plano(cnaes=[], ufs=["RJ"], escopo=escopo, meta=1000, orcamento=5000)
         )
-        assert f"cnpj:{cnpj_invalido(3)}" not in _identidades(d)
+        assert f"cnpj:{cnpj_sintetico(3)}" not in _identidades(d)
         (ambiguo,) = d.ambiguos
-        assert ambiguo.candidato.cnpj == cnpj_invalido(3)
+        assert ambiguo.candidato.cnpj == cnpj_sintetico(3)
         assert ambiguo.resolucao.company_ids == ("co-3a", "co-3b")
 
 
@@ -233,7 +232,7 @@ def test_issue_153_escopo_separa_novas_de_conhecidas(
     conhecidas = _identidades(descobrir("conhecidas"))
     novas = _identidades(descobrir("novas"))
     ambas = _identidades(descobrir("ambas"))
-    assert conhecidas == [f"cnpj:{cnpj_invalido(2)}", f"cnpj:{cnpj_invalido(4)}"]
+    assert conhecidas == [f"cnpj:{cnpj_sintetico(2)}", f"cnpj:{cnpj_sintetico(4)}"]
     assert set(novas) | set(conhecidas) == set(ambas)
     assert not set(novas) & set(conhecidas)
     assert len(ambas) == N_RFB - 1 + len(OSM_RJ)  # só o ambíguo fica de fora
@@ -258,7 +257,7 @@ def test_issue_153_conhecida_traz_company_e_unidade(catalogo: VersaoCatalogo) ->
 
 def test_issue_153_exclusoes_do_plano_sao_descartadas(catalogo: VersaoCatalogo) -> None:
     sem = _descobridor(catalogo).descobrir(plano(meta=1000, orcamento=5000))
-    excluidos = [f"cnpj:{cnpj_invalido(1)}", "osm:way:5001"]
+    excluidos = [f"cnpj:{cnpj_sintetico(1)}", "osm:way:5001"]
     d = _descobridor(catalogo).descobrir(
         plano(meta=1000, orcamento=5000, exclusoes=excluidos)
     )
@@ -275,7 +274,7 @@ def test_issue_153_mesmo_cnpj_em_duas_fontes_vira_um_candidato(
     )
     extra = AdaptadorFalso("fonte_b", ("osm",), [pagina(outra)])
     d = _descobridor(catalogo, None, extra).descobrir(plano(meta=1000, orcamento=5000))
-    unico = [c.candidato for c in d.candidatos if c.candidato.cnpj == cnpj_invalido(2)]
+    unico = [c.candidato for c in d.candidatos if c.candidato.cnpj == cnpj_sintetico(2)]
     assert len(unico) == 1
     assert unico[0].dominio == "example.com"
     assert unico[0].fonte == "rfb"
@@ -411,7 +410,7 @@ def test_issue_153_cursor_de_outro_plano_ou_de_outro_estado_e_recusado(
     p = plano(escopo="novas", meta=1000, orcamento=5000)
     antes = _descobridor(catalogo, arm).descobrir(p)
     cursor_antes = antes.pagina(3).proximo
-    arm.com_unidade(WS, cnpj_invalido(1), "co-1", "es-1")  # o Workspace mudou
+    arm.com_unidade(WS, cnpj_sintetico(1), "co-1", "es-1")  # o Workspace mudou
     depois = _descobridor(catalogo, arm).descobrir(p)
     with pytest.raises(CursorInvalido, match="estado do Workspace"):
         depois.pagina(3, cursor_antes)
@@ -452,7 +451,7 @@ def test_issue_153_meta_para_a_leitura_e_mantem_o_prefixo(
 
 
 def test_issue_153_orcamento_esgotado_e_declarado(catalogo: VersaoCatalogo) -> None:
-    excluidos = [f"cnpj:{cnpj_invalido(n)}" for n in (1, 2, 3)]
+    excluidos = [f"cnpj:{cnpj_sintetico(n)}" for n in (1, 2, 3)]
     d = _descobridor(catalogo).descobrir(
         plano(meta=40, orcamento=40, exclusoes=excluidos)
     )
@@ -477,6 +476,48 @@ def test_issue_153_orcamento_gasto_pelo_primeiro_adaptador_nao_consulta_o_segund
     assert segundo.chamadas == []
     assert len(d.candidatos) == 2
     assert d.contagens.duplicados == 1
+
+
+def test_issue_153_orcamento_vale_para_o_total_das_consultas(
+    catalogo: VersaoCatalogo,
+) -> None:
+    dois = ["9001", "9002"]
+    d = _descobridor(catalogo).descobrir(plano(municipios=dois, meta=1, orcamento=1))
+    assert (d.contagens.lidos, len(d.candidatos), d.orcamento_esgotado) == (1, 1, False)
+    d = _descobridor(catalogo).descobrir(plano(municipios=dois, meta=2, orcamento=2))
+    assert (d.contagens.lidos, len(d.candidatos), d.orcamento_esgotado) == (2, 2, False)
+    primeiro = _rfb_direto(catalogo, municipio_codigo="9001")[0]
+    d = _descobridor(catalogo).descobrir(
+        plano(municipios=dois, meta=2, orcamento=2, exclusoes=[primeiro])
+    )
+    assert (d.contagens.lidos, len(d.candidatos), d.orcamento_esgotado) == (2, 1, True)
+
+
+@pytest.mark.parametrize("orcamento", [1, 2, 3, 5, 8, 13, 29, 30, 31, 44, 100])
+def test_issue_153_lidos_nunca_passa_do_orcamento(
+    catalogo: VersaoCatalogo, orcamento: int
+) -> None:
+    p = plano(municipios=["9001", "9002"], meta=orcamento, orcamento=orcamento)
+    d = _descobridor(catalogo).descobrir(p)
+    assert d.contagens.lidos <= orcamento
+    if d.orcamento_esgotado:
+        assert d.contagens.lidos == orcamento
+        assert len(d.candidatos) < orcamento
+
+
+def test_issue_153_meta_atingida_no_mesmo_lote_nao_sinaliza_esgotamento(
+    catalogo: VersaoCatalogo,
+) -> None:
+    d = _descobridor(catalogo).descobrir(plano(meta=3, orcamento=50))
+    assert len(d.candidatos) == 3
+    assert d.orcamento_esgotado is False
+    assert 3 <= d.contagens.lidos <= 50  # o lote inteiro conta, mesmo sem usar tudo
+
+
+def test_issue_153_adaptador_que_le_alem_do_limite_e_recusado() -> None:
+    a = AdaptadorFalso("a", ("rfb",), [pagina(candidato(1), candidato(2), lidos=4)])
+    with pytest.raises(AdaptadorInvalido, match="limite pedido"):
+        _executar(a, meta=1, orcamento=3)
 
 
 # ------------------------------------------------------------------ contrato do adaptador
@@ -575,9 +616,39 @@ def test_issue_153_cursor_estranho_no_adaptador_do_catalogo_e_recusado(
     catalogo: VersaoCatalogo,
 ) -> None:
     adaptador = AdaptadorCatalogo(catalogo)
-    for cursor in ("rfb:123", "osm:foo", "xx", "osm:node:0"):
+    for cursor in ("rfb:123", "osm:foo", "xx", "osm:0:node:0", "rfb:0:123"):
         with pytest.raises(CursorInvalido):
             adaptador.discover(plano(), limite=3, apos=cursor)
+
+
+def test_issue_153_cursor_de_outra_combinacao_ou_de_outro_plano_e_recusado(
+    catalogo: VersaoCatalogo,
+) -> None:
+    adaptador = AdaptadorCatalogo(catalogo)
+    for cursor in ("rfb:1:", "osm:1:", "rfb:99:"):  # o plano tem uma só combinação
+        with pytest.raises(CursorInvalido, match="deste plano"):
+            adaptador.discover(plano(), limite=3, apos=cursor)
+    com_cnae = plano(cnaes=["4751201"])
+    with pytest.raises(CursorInvalido, match="não é do adaptador"):
+        adaptador.discover(com_cnae, limite=3, apos="osm:0:")
+
+
+def test_issue_153_cada_pagina_do_adaptador_respeita_o_limite(
+    catalogo: VersaoCatalogo,
+) -> None:
+    adaptador = AdaptadorCatalogo(catalogo)
+    p = plano(municipios=["9001", "9002"])
+    apos, lidos, paginas = None, 0, 0
+    while True:
+        pg = adaptador.discover(p, limite=5, apos=apos)
+        assert pg.lidos <= 5
+        lidos += pg.lidos
+        paginas += 1
+        apos = pg.proximo
+        if apos is None:
+            break
+    assert lidos == N_RFB + len(OSM_RJ)
+    assert paginas >= (N_RFB + len(OSM_RJ)) / 5
 
 
 def test_issue_153_registro_de_tipo_desconhecido_nao_normaliza(

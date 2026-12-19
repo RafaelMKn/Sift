@@ -14,7 +14,15 @@ class PlanoInvalido(ErroDiscovery, ValueError):
 
 
 class CandidatoInvalido(ErroDiscovery, ValueError):
-    """O registro de uma fonte não virou um Candidato válido."""
+    """O registro de uma fonte não virou um Candidato válido. `codigo` é estável e sem o valor."""
+
+    codigo = "registro_nao_normalizado"
+
+
+class CnpjInvalido(CandidatoInvalido):
+    """O CNPJ do registro não passa na conferência dos dígitos verificadores."""
+
+    codigo = "cnpj_invalido"
 
 
 class FonteNaoAutorizada(ErroDiscovery):

@@ -10,6 +10,9 @@ Regras (só leitura; nada é gravado):
 
 Nunca se funde por nome nem por domínio: nenhum dos dois é consultado.
 
+O CNPJ do candidato já chega conferido: `Candidato` aplica `empresas.normalizar_cnpj` (14 dígitos
+com os verificadores corretos), então nenhum CNPJ inválido é resolvido por igualdade ou por raiz.
+
 `ServicoEmpresas` não tem consulta por CNPJ e esta parte não altera `empresas.py`; por isso
 o resolvedor usa a porta `ArmazenamentoEmpresas`, a mesma que o `ServicoEmpresas` usa.
 """

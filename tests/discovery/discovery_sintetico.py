@@ -1,8 +1,9 @@
 """Dados sintéticos da descoberta (#153). Nada vem de coleta nem de empresa real.
 
-Os CNPJs deste módulo têm dígitos verificadores propositalmente errados: nenhum deles
-pode ser o de uma empresa. A descoberta só compara CNPJ por igualdade, e o catálogo só
-exige 14 dígitos. Os domínios são reservados (example.com e example.com.br).
+Os CNPJs válidos vêm de `catalogo_sintetico.cnpj_sintetico` (contador, dígitos corretos, sem
+empresa real). `cnpj_invalido` só serve ao teste de recusa: a descoberta confere os dígitos
+verificadores com `empresas.normalizar_cnpj` e descarta o que não passa. Os domínios são
+`example.com` (reservado) e `example.com.br` (aceito pelo canário de domínios).
 """
 
 from __future__ import annotations
@@ -139,8 +140,8 @@ def pagina(
 def candidato(n: int, **sobre: Any) -> Candidato:
     campos: dict[str, Any] = {
         "fonte": "rfb",
-        "chave": cnpj_invalido(n),
-        "cnpj": cnpj_invalido(n),
+        "chave": cnpj_sintetico(n),
+        "cnpj": cnpj_sintetico(n),
         "nome": f"Empresa Sintética {n:04d}",
     }
     campos.update(sobre)
