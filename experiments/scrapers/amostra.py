@@ -28,8 +28,12 @@ class Candidato:
 
 
 def validar_url(url: str, loopback: bool) -> None:
-    partes = urlsplit(url)
-    host = (partes.hostname or "").lower()
+    try:
+        partes = urlsplit(url)
+        host = (partes.hostname or "").lower()
+    except ValueError as erro:
+        # Autoridade malformada (colchete aberto, IPv6 inválido...): recusa de entrada, sem eco.
+        raise EntradaInvalida("URL malformada") from erro
     if partes.scheme not in ("http", "https") or not host:
         raise EntradaInvalida("URL precisa ser http(s) com host")
     if partes.username or partes.password:

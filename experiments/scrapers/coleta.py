@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from urllib.parse import unquote, urljoin, urlsplit
 
+import httpcore
 import httpx
 
 from .amostra import Candidato
@@ -24,6 +25,13 @@ from .campos import ExtracaoFalhou, comparar
 from .limite import LimitadorPorDominio
 from .robots import CrawlDelayInvalido, Robots, permite_tudo
 from .termos import PADROES_PADRAO, PadroesTermos, classificar_termos, texto_visivel
+from .transporte import (
+    BackendPublico,
+    DestinoNaoPublico,
+    Resolvedor,
+    TransportePublico,
+    resolver_sistema,
+)
 
 AGENTE = "siftbenchmark"
 USER_AGENT = "SiftBenchmark/0.1"
@@ -100,6 +108,16 @@ def tem_campo_de_senha(corpo: bytes) -> bool:
     analisador.feed(corpo.decode("utf-8", "replace"))
     analisador.close()
     return analisador.achou
+
+
+def _destino(url: str, location: str) -> str:
+    """Destino de um redirecionamento; um `Location` malformado é falha técnica, não exceção."""
+    try:
+        destino = urljoin(url, location)
+        urlsplit(destino).port  # noqa: B018 — porta inválida também levanta ValueError.
+    except ValueError as erro:
+        raise Falha("redirecionamento_invalido") from erro
+    return destino
 
 
 def chave_dominio(url: str) -> str:
@@ -190,14 +208,28 @@ class Coletor:
         limitador: LimitadorPorDominio,
         extrator: Extrator,
         padroes_termos: PadroesTermos = PADROES_PADRAO,
+        resolvedor: Resolvedor | None = None,
+        rede: httpcore.NetworkBackend | None = None,
     ) -> None:
+        """`resolvedor` e `rede` só trocam o DNS e o socket do modo externo (testes sem rede)."""
         self.conector, self.cache, self.limitador = conector, cache, limitador
         self.extrator = extrator
         self.padroes_termos = padroes_termos
         self._dominios: dict[str, _Dominio] = {}
         self._trava = threading.Lock()
+        # Modo externo: o transporte só conecta a endereço público, conferido na conexão e para
+        # cada requisição (robots, termos, página e cada redirecionamento). No modo loopback a
+        # guarda de `rede.py` já recusa tudo que não é 127.0.0.0/8.
+        transporte = None
+        if conector.porta is None:
+            transporte = TransportePublico(
+                BackendPublico(resolvedor or resolver_sistema, rede)
+            )
         self.cliente = httpx.Client(
-            timeout=httpx.Timeout(TIMEOUT_S), follow_redirects=False, trust_env=False
+            timeout=httpx.Timeout(TIMEOUT_S),
+            follow_redirects=False,
+            trust_env=False,
+            transport=transporte,
         )
 
     def __enter__(self) -> "Coletor":
@@ -217,6 +249,16 @@ class Coletor:
             partes.append(pedaco)
         return b"".join(partes)
 
+    def _corpo(self, bruta: httpx.Response) -> bytes:
+        """Corpo da resposta. Num status de recusa a decisão já está tomada e uma leitura que
+        falha ou passa do limite não a muda: o corpo vira vazio (e o status segue)."""
+        try:
+            return self._ler(bruta)
+        except (Falha, httpx.HTTPError):
+            if bruta.status_code in STATUS_BLOQUEIO:
+                return b""
+            raise
+
     def _requisitar(self, url: str, conta: Contagem, fresco: bool = False) -> Resposta:
         """`fresco`: reconferência (robots.txt, termos). Nunca lê nem grava o cache em disco."""
         guardada = None if fresco else self.cache.obter(url)
@@ -234,9 +276,12 @@ class Coletor:
                     bruta.status_code,
                     bruta.headers.get("location"),
                     bruta.headers.get("content-type"),
-                    self._ler(bruta),
+                    self._corpo(bruta),
                 )
         except httpx.HTTPError as erro:
+            if isinstance(erro.__cause__, DestinoNaoPublico):
+                conta.requisicoes -= 1  # nenhuma conexão foi aberta.
+                raise Recusa("destino_nao_publico", "destino_nao_publico") from erro
             raise Falha(f"erro_de_rede_{type(erro).__name__}") from erro
         conta.bytes_rede += len(resposta.corpo)
         if not fresco:
@@ -271,11 +316,13 @@ class Coletor:
         for _ in range(MAX_REDIRECIONAMENTOS + 1):
             try:
                 resposta = self._requisitar(url, conta, fresco=True)
+                if not (300 <= resposta.status < 400 and resposta.location):
+                    return resposta
+                destino = _destino(url, resposta.location)
             except Falha as erro:
                 return ("robots_proibe", f"robots_{erro.motivo}")
-            if not (300 <= resposta.status < 400 and resposta.location):
-                return resposta
-            destino = urljoin(url, resposta.location)
+            except Recusa as erro:
+                return (erro.motivo, f"robots_{erro.detalhe or erro.motivo}")
             if chave_dominio(destino) != chave_dominio(url):
                 return ("robots_proibe", "robots_redirecionamento_externo")
             url = destino
@@ -335,7 +382,7 @@ class Coletor:
             resposta = self._requisitar(url, conta, fresco=True)
             if not (300 <= resposta.status < 400 and resposta.location):
                 return self._avaliar_termos(resposta)
-            destino = urljoin(url, resposta.location)
+            destino = _destino(url, resposta.location)
             if parece_login(destino):
                 raise Recusa("termos_bloqueados", "termos_login")
             if chave_dominio(destino) != chave_dominio(url):
@@ -353,9 +400,10 @@ class Coletor:
         tipo = (resposta.content_type or "").lower()
         if tipo and "html" not in tipo and not tipo.startswith("text/"):
             raise Recusa("termos_bloqueados", "termos_conteudo_ilegivel")
-        achado = classificar_termos(
-            texto_visivel(resposta.corpo, resposta.content_type), self.padroes_termos
-        )
+        texto = texto_visivel(resposta.corpo, resposta.content_type)
+        if not texto.strip():  # sucesso sem texto (corpo vazio, 204): nada foi lido.
+            raise Recusa("termos_bloqueados", "termos_sem_texto")
+        achado = classificar_termos(texto, self.padroes_termos)
         if achado is not None:
             motivo, padrao = achado
             raise Recusa(motivo, f"padrao:{padrao}")
@@ -369,7 +417,7 @@ class Coletor:
             conta.http_status = resposta.status
             if not (300 <= resposta.status < 400 and resposta.location):
                 return resposta, url
-            destino = urljoin(url, resposta.location)
+            destino = _destino(url, resposta.location)
             if parece_login(destino):
                 raise Recusa("exige_login", "redirecionamento_login")
             if urlsplit(destino).scheme not in ("http", "https") or (
@@ -380,6 +428,9 @@ class Coletor:
         raise Falha("redirecionamentos_demais")
 
     def _classificar(self, resposta: Resposta, url_final: str) -> None:
+        # 401 pede credencial: o status decide antes de qualquer heurística de corpo.
+        if resposta.status == 401:
+            raise Recusa("exige_login", "http_401")
         if pagina_e_desafio(resposta):
             raise Recusa("bloqueio", "desafio")
         if resposta.status in STATUS_BLOQUEIO:

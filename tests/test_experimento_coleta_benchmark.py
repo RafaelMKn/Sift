@@ -617,14 +617,14 @@ def test_rodar_repoe_titulares_pulados_com_reservas_e_mostra_o_deficit(tmp_path)
 
 @pytest.mark.integracao
 @pytest.mark.allow_hosts(["127.0.0.1"])
-def test_rodar_usa_os_padroes_de_termos_do_arquivo_no_lugar_dos_padrao(tmp_path):
+def test_rodar_acrescenta_os_padroes_de_termos_do_arquivo_aos_padrao(tmp_path):
     sites = [
         _s("z-t1.example.com", "outro", "titular", termos="Proibido usar zebra."),
         _s("z-t2.example.com", "outro", "titular", termos="Proibido usar robôs."),
         _s("z-t3.example.com", "outro", "titular", termos="Girafas aqui."),
     ]
     padroes = tmp_path / "padroes.txt"
-    # Sem seção, a lista vale como `[proibicao]`; só `[mencao]` troca a lista de menção.
+    # O arquivo só acrescenta: `robô` (sinal obrigatório) segue valendo sem estar no arquivo.
     padroes.write_text(
         "# padrões desta rodada\n[proibicao]\nzebra\n[mencao]\ngirafa\n",
         encoding="utf-8",
@@ -639,5 +639,6 @@ def test_rodar_usa_os_padroes_de_termos_do_arquivo_no_lugar_dos_padrao(tmp_path)
         if r["registro"] == "site" and r["cache"] == "frio"
     }
     assert por_url["http://z-t1.example.com/"]["motivo"] == "termos_proibem"
-    assert por_url["http://z-t2.example.com/"]["status"] == "coletado"
+    assert por_url["http://z-t2.example.com/"]["motivo"] == "termos_ambiguo"
+    assert por_url["http://z-t2.example.com/"]["detalhe"] == "padrao:robô"
     assert por_url["http://z-t3.example.com/"]["motivo"] == "termos_ambiguo"

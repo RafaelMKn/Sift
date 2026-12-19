@@ -201,22 +201,27 @@ def test_falso_positivo_por_pedaco_de_palavra_nao_vira_mencao(texto):
     assert classificar_termos(texto) is None
 
 
-def test_padroes_configurados_substituem_so_a_lista_que_trazem():
-    so_proibicao = PadroesTermos(("zebra",), PADROES_MENCAO)
-    assert classificar_termos("Proibido usar zebra aqui.", so_proibicao) == (
+def test_arquivo_de_padroes_so_acrescenta_e_os_sinais_obrigatorios_continuam(tmp_path):
+    caminho = tmp_path / "padroes.txt"
+    caminho.write_text("[proibicao]\nzebra\n[mencao]\ngirafa\n", encoding="utf-8")
+    padroes = ler_padroes(caminho)
+    assert classificar_termos("Proibido usar zebra aqui.", padroes) == (
         PROIBEM,
         "zebra",
     )
-    assert classificar_termos("Proibido usar robôs aqui.", so_proibicao) == (
-        AMBIGUO,
-        "robô",
-    )
-    so_mencao = PadroesTermos(PADROES_PROIBICAO, ("girafa",))
-    assert classificar_termos("Proibido usar robôs aqui.", so_mencao) is None
-    assert classificar_termos("Girafas são bem-vindas.", so_mencao) == (
-        AMBIGUO,
-        "girafa",
-    )
+    assert classificar_termos("Girafas são bem-vindas.", padroes) == (AMBIGUO, "girafa")
+    # Nada do contrato some: sinais de menção e frases de proibição seguem valendo.
+    for texto, esperado in (
+        ("Proibido usar robôs aqui.", (AMBIGUO, "robô")),
+        ("A coleta automatizada é livre.", (AMBIGUO, "coleta automatizada")),
+        ("Raspagem? Crawlers? Scraping?", (AMBIGUO, "raspagem")),
+        ("É proibida a coleta.", (PROIBEM, "proibida a coleta")),
+    ):
+        assert classificar_termos(texto, padroes) == esperado
+    for sinal in PADROES_MENCAO:
+        assert sinal in padroes.mencao
+    for frase in PADROES_PROIBICAO:
+        assert frase in padroes.proibicao
 
 
 def test_texto_visivel_ignora_marcacao_script_e_estilo():
@@ -267,21 +272,33 @@ def test_arquivo_de_padroes_invalido_falha_com_o_motivo(tmp_path, conteudo, moti
 def test_arquivo_de_padroes_valido_ignora_comentarios_e_linhas_em_branco(tmp_path):
     caminho = tmp_path / "padroes.txt"
     caminho.write_text("# aviso\nzebra\n\n  girafa  \n", encoding="utf-8")
-    # Sem seção, vale como `[proibicao]` (o formato anterior); a menção continua a padrão.
-    assert ler_padroes(caminho) == PadroesTermos(("zebra", "girafa"), PADROES_MENCAO)
+    # Sem seção, vale como `[proibicao]` (o formato anterior), acrescentada à padrão.
+    assert ler_padroes(caminho) == PadroesTermos(
+        (*PADROES_PROIBICAO, "zebra", "girafa"), PADROES_MENCAO
+    )
 
 
 @pytest.mark.parametrize(
     ("conteudo", "esperado"),
     [
-        ("[mencao]\nzebra\n", PadroesTermos(PADROES_PROIBICAO, ("zebra",))),
+        (
+            "[mencao]\nzebra\n",
+            PadroesTermos(PADROES_PROIBICAO, (*PADROES_MENCAO, "zebra")),
+        ),
         (
             "[Menção]\nzebra\n# c\n[PROIBIÇÃO]\nvedado girafa\n",
-            PadroesTermos(("vedado girafa",), ("zebra",)),
+            PadroesTermos(
+                (*PADROES_PROIBICAO, "vedado girafa"), (*PADROES_MENCAO, "zebra")
+            ),
         ),
         (
             "[proibicao]\nvedado girafa\n",
-            PadroesTermos(("vedado girafa",), PADROES_MENCAO),
+            PadroesTermos((*PADROES_PROIBICAO, "vedado girafa"), PADROES_MENCAO),
+        ),
+        # Repetir um padrão do contrato (caixa e acento à parte) não duplica.
+        (
+            "[mencao]\nROBÔ\nzebra\n",
+            PadroesTermos(PADROES_PROIBICAO, (*PADROES_MENCAO, "zebra")),
         ),
     ],
 )
@@ -577,15 +594,18 @@ def test_termos_decidem_antes_de_qualquer_conteudo(matriz_termos, site, esperado
 
 
 @pytest.mark.integracao
-def test_padroes_configurados_substituem_os_padrao(tmp_path):
+def test_padroes_acrescentados_valem_junto_dos_padrao(tmp_path):
     zebra = _site("zebra.example.com", termos=_termos("Proibido usar zebra aqui."))
     robos = _site("robos.example.com", termos=_termos("Proibido usar robôs aqui."))
     girafa = _site("girafa.example.com", termos=_termos("Girafas aqui."))
-    padroes = PadroesTermos(("zebra",), ("girafa",))
+    padroes = PadroesTermos((*PADROES_PROIBICAO, "zebra"), (*PADROES_MENCAO, "girafa"))
     _, _, por_url = _com_servidor(tmp_path, [zebra, robos, girafa], padroes=padroes)
     assert por_url[zebra.url]["motivo"] == "termos_proibem"
     assert por_url[zebra.url]["detalhe"] == "padrao:zebra"
-    assert por_url[robos.url]["status"] == "coletado"  # `robô` não está nos padrões
+    assert (
+        por_url[robos.url]["motivo"] == "termos_ambiguo"
+    )  # `robô` é sinal obrigatório
+    assert por_url[robos.url]["detalhe"] == "padrao:robô"
     assert por_url[girafa.url]["motivo"] == "termos_ambiguo"
     assert por_url[girafa.url]["detalhe"] == "padrao:girafa"
 

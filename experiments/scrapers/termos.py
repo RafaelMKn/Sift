@@ -217,13 +217,25 @@ def _ler_secoes(linhas: list[str]) -> dict[str, list[str]]:
     return secoes
 
 
+def _acrescentar(padrao: tuple[str, ...], extras: tuple[str, ...]) -> tuple[str, ...]:
+    """Os padrões do contrato primeiro; os do arquivo depois, sem repetir (caixa e acento)."""
+    vistos = {normalizar(p) for p in padrao}
+    novos = []
+    for extra in extras:
+        if normalizar(extra) not in vistos:
+            vistos.add(normalizar(extra))
+            novos.append(extra)
+    return padrao + tuple(novos)
+
+
 def ler_padroes(caminho: Path) -> PadroesTermos:
     """Arquivo de padrões: um por linha, `#` comenta, seções `[proibicao]` e `[mencao]`.
 
-    Linhas antes de qualquer seção valem como `[proibicao]` (o formato anterior). Cada seção
-    presente substitui a lista padrão correspondente; a que não aparece mantém a padrão, para que
-    um arquivo de frases de proibição nunca desligue a regra de menção. Arquivo ausente, vazio,
-    com seção desconhecida, repetida ou vazia, ou com padrão fora do tamanho, falha.
+    O arquivo só ACRESCENTA: os padrões do contrato (os sinais obrigatórios de raspagem, coleta
+    automatizada, robôs e crawlers e as frases de proibição) valem sempre e nenhum arquivo os
+    remove nem os enfraquece. Linhas antes de qualquer seção valem como `[proibicao]` (o formato
+    anterior). Arquivo ausente, vazio, com seção desconhecida, repetida ou vazia, ou com padrão
+    fora do tamanho, falha.
     """
     if not caminho.is_file():
         raise EntradaInvalida(f"arquivo de padrões não encontrado: {caminho.name}")
@@ -236,11 +248,8 @@ def ler_padroes(caminho: Path) -> PadroesTermos:
     secoes = _ler_secoes(linhas)
     if not secoes:
         raise EntradaInvalida("arquivo de padrões sem nenhum padrão")
-    padroes = {
-        nome: _validar_padroes(secoes[nome], nome) if nome in secoes else padrao
-        for nome, padrao in (
-            ("proibicao", PADROES_PROIBICAO),
-            ("mencao", PADROES_MENCAO),
-        )
-    }
-    return PadroesTermos(padroes["proibicao"], padroes["mencao"])
+    extras = {nome: _validar_padroes(itens, nome) for nome, itens in secoes.items()}
+    return PadroesTermos(
+        _acrescentar(PADROES_PROIBICAO, extras.get("proibicao", ())),
+        _acrescentar(PADROES_MENCAO, extras.get("mencao", ())),
+    )

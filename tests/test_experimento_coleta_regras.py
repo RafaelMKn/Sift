@@ -1191,6 +1191,7 @@ def _conexao_recebida(sentinela):
     return True
 
 
+RECUSADO = "valor-recusado-xyz"  # não pode aparecer no diagnóstico (L-036).
 CASOS_CLI = [
     ({"workers": "0"}, "--workers: inteiros distintos entre 1 e 16"),
     ({"workers": "1,1"}, "--workers: inteiros distintos"),
@@ -1223,6 +1224,27 @@ CASOS_CLI = [
         "nome de domínio, não IP",
     ),
     ({"amostra_texto": CABECALHO}, "sem candidatos"),
+    # URL com autoridade malformada: recusa de entrada (exit 2, linha), nunca traceback, e sem eco.
+    (
+        {"amostra_texto": CABECALHO + _linha(url="http://[::1")},
+        "linha 2: URL malformada",
+    ),
+    (
+        {"amostra_texto": CABECALHO + _linha(url=f"http://[{RECUSADO}/x")},
+        "linha 2: URL malformada",
+    ),
+    (
+        {"amostra_texto": CABECALHO + _linha(url=f"http://[{RECUSADO}]/")},
+        "linha 2: URL malformada",
+    ),
+    (
+        {"amostra_texto": CABECALHO + _linha(termos=f"http://[{RECUSADO}/t")},
+        "linha 2: URL malformada",
+    ),
+    (
+        {"amostra_texto": CABECALHO + _linha("ecommerce") + _linha(url="http://[::1")},
+        "linha 3: URL malformada",
+    ),
     (
         {"amostra_texto": "perfil,url\nsaas,http://a.example.com/\n"},
         "cabeçalho 'perfil,url,termos_url,papel'",
@@ -1328,6 +1350,8 @@ def test_cli_recusa_entrada_invalida_com_o_motivo_e_sem_efeito(
 
     assert processo.returncode == 2, processo.stderr
     assert motivo in processo.stderr
+    assert "Traceback" not in processo.stderr
+    assert RECUSADO not in processo.stderr
     assert processo.stdout == ""
     assert not _conexao_recebida(sentinela)
     assert not EM_REPOSITORIO.exists()

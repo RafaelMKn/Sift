@@ -12,8 +12,19 @@ class CrawlDelayInvalido(ValueError):
     """Crawl-delay do grupo aplicável não é um número finito e não negativo."""
 
 
+def _octetos_nao_ascii(texto: str) -> str:
+    """RFC 9309 §2.2.2: caractere fora do ASCII vira os octetos UTF-8, em `%XX` maiúsculo."""
+    return "".join(
+        c
+        if c.isascii()
+        else "".join(f"%{octeto:02X}" for octeto in c.encode("utf-8", "replace"))
+        for c in texto
+    )
+
+
 def _normalizar(texto: str) -> str:
-    """Decodifica %XX de caracteres não reservados e põe o resto em maiúsculas."""
+    """Põe regra e caminho na mesma forma: não ASCII em `%XX` (UTF-8), `%XX` de caractere não
+    reservado decodificado e o resto do `%xx` em maiúsculas."""
 
     def trocar(achado: re.Match[str]) -> str:
         caractere = chr(int(achado.group(1), 16))
@@ -21,7 +32,7 @@ def _normalizar(texto: str) -> str:
             return caractere
         return "%" + achado.group(1).upper()
 
-    return _PERCENTUAL.sub(trocar, texto)
+    return _PERCENTUAL.sub(trocar, _octetos_nao_ascii(texto))
 
 
 def _padrao(regra: str) -> re.Pattern[str]:
