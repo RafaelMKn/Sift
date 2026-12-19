@@ -35,7 +35,8 @@ def _preparar(tmp_path: Path, nucleos: int) -> tuple[Path, Path, dict[str, str]]
     env = {
         key: valor
         for key, valor in os.environ.items()
-        if key not in {"CI", "GITHUB_ACTIONS", "SIFT_PYTEST_PROCESSOS"}
+        if key
+        not in {"CI", "GITHUB_ACTIONS", "SIFT_PYTEST_PROCESSOS", "SIFT_PYTEST_FASE"}
     }
     env |= {
         "PATH": f"{falsos}{os.pathsep}{os.environ['PATH']}",
