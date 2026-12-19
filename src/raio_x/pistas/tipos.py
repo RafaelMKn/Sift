@@ -50,8 +50,9 @@ def _texto(campo: str, valor: object) -> str:
 def _valor_de_no(tipo: str, valor: str) -> str:
     if tipo != "cnpj":
         return normalizar_recurso(tipo, valor)
-    # Só o formato: os dígitos verificadores são conferidos por `empresas.normalizar_cnpj`
-    # no adaptador que consulta a fonte (ver docs/engenharia/pistas.md).
+    # Aqui só o formato (14 dígitos), para o adaptador poder relatar um CNPJ lido na fonte.
+    # Os dígitos verificadores são conferidos pelo roteador com `empresas.normalizar_cnpj`:
+    # o CNPJ que não confere é descartado com motivo (ver docs/engenharia/pistas.md).
     digitos = _SEPARADORES_CNPJ.sub("", valor) if isinstance(valor, str) else ""
     if not _CNPJ.fullmatch(digitos):
         raise PistaInvalida("CNPJ inválido: informe 14 dígitos.")

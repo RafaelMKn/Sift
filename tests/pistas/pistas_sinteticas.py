@@ -1,10 +1,13 @@
 """Adaptadores falsos, em memória, e um avaliador de política sintético (#150).
 
-Só dados sintéticos: domínios `example.com` e `example.com.br`, CNPJ de teste com dígitos
-verificadores inválidos, perfis `plataforma/handle` inventados. Nada aqui abre rede.
+Só dados sintéticos: domínios `example.com` e `example.com.br`, CNPJ montado por contador
+com dígitos verificadores calculados (`cnpj_sintetico`, o mesmo do catálogo), perfis
+`plataforma/handle` inventados. Nada aqui abre rede.
 """
 
 from collections.abc import Callable, Iterable
+
+from catalogo_sintetico import cnpj_sintetico
 
 from raio_x.pistas import (
     Action,
@@ -20,7 +23,9 @@ from raio_x.pistas import (
 
 SITE = Node("dominio", "example.com")
 OUTRO_SITE = Node("dominio", "example.com.br")
-CNPJ = Node("cnpj", "12345678000100")
+CNPJ = Node("cnpj", cnpj_sintetico(1))
+# Mesmos 13 primeiros dígitos, último dígito verificador trocado: 14 dígitos que não conferem.
+CNPJ_DV_ERRADO = Node("cnpj", CNPJ.valor[:-1] + str((int(CNPJ.valor[-1]) + 1) % 10))
 PERFIL = Node("perfil_plataforma", "agregador/exemplo")
 ALVO = "alvo_exemplo"
 

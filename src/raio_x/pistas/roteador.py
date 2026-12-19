@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
+from raio_x.empresas import IdentidadeInvalida, normalizar_cnpj
 from raio_x.pistas.erros import ManifestoInvalido, PistaInvalida, ResultadoInvalido
 from raio_x.pistas.manifesto import Manifesto
 from raio_x.pistas.tipos import (
@@ -30,6 +31,7 @@ class Motivo(StrEnum):
 
     SEM_VINCULO = "sem_vinculo_com_alvo"
     IDENTIDADE_AMBIGUA = "identidade_ambigua"
+    CNPJ_INVALIDO = "cnpj_invalido"
     DUPLICADA = "duplicada"
     SEM_ADAPTADOR = "sem_adaptador"
     POLITICA_NEGADA = "politica_negada"
@@ -130,6 +132,10 @@ class Roteador:
         nos = sorted({_no(s) for s in sementes})
         if not nos:
             raise PistaInvalida("Informe ao menos uma semente.")
+        if not all(_cnpj_confere(no) for no in nos):
+            raise PistaInvalida(
+                "Semente cnpj com dígitos verificadores que não conferem."
+            )
         self._iniciado = True
         self._nos.update(nos)
         novas: list[Action] = []
@@ -176,7 +182,9 @@ class Roteador:
     # ------------------------------------------------------------------ vínculo
     def _absorver(self, arestas: Iterable[Edge]) -> list[Action]:
         candidatas = [
-            a for a in sorted(set(arestas)) if not self._recusar_identidade(a)
+            a
+            for a in sorted(set(arestas))
+            if not self._recusar_cnpj(a) and not self._recusar_identidade(a)
         ]
         novas: list[Action] = []
         while True:
@@ -193,6 +201,16 @@ class Roteador:
                 "a origem da aresta não está no grafo do alvo",
             )
         return novas
+
+    def _recusar_cnpj(self, aresta: Edge) -> bool:
+        if _cnpj_confere(aresta.para):
+            return False
+        self._descartar(
+            Motivo.CNPJ_INVALIDO,
+            aresta.para,
+            "os dígitos verificadores do CNPJ não conferem",
+        )
+        return True
 
     def _recusar_identidade(self, aresta: Edge) -> bool:
         if len(aresta.identidades) > 1:
@@ -263,6 +281,17 @@ def _no(valor: object) -> Node:
     if not isinstance(valor, Node):
         raise PistaInvalida("Toda semente deve ser um Node.")
     return valor
+
+
+def _cnpj_confere(no: Node) -> bool:
+    """Só o nó `cnpj` é conferido, pelos mesmos dígitos de `empresas.normalizar_cnpj`."""
+    if no.tipo != "cnpj":
+        return True
+    try:
+        normalizar_cnpj(no.valor)
+    except IdentidadeInvalida:
+        return False
+    return True
 
 
 def _indexar(adaptadores: Iterable[Adaptador]) -> dict[str, Adaptador]:

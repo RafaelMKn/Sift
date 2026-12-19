@@ -25,6 +25,7 @@ from raio_x.pistas import (
 from pistas_sinteticas import (
     ALVO,
     CNPJ,
+    CNPJ_DV_ERRADO,
     FONTE_AGREGADOR,
     MANIFESTO_AGREGADOR,
     MANIFESTO_RFB,
@@ -172,6 +173,40 @@ def test_identidade_ambigua_nao_vira_action_nem_entra_no_grafo() -> None:
     assert not rfb.chamadas
     assert _motivos(rota) == [Motivo.IDENTIDADE_AMBIGUA]
     assert rota.arestas == ()
+
+
+@pytest.mark.parametrize("relacao", [Relacao.DECLARA, Relacao.CORROBORATES])
+def test_cnpj_com_digito_verificador_errado_e_descartado_e_nao_paralisa_as_outras(
+    relacao: Relacao,
+) -> None:
+    site = _site_com(
+        lambda a: aresta(a, MANIFESTO_SITE, relacao, SITE, CNPJ_DV_ERRADO, "ev-1"),
+        lambda a: aresta(a, MANIFESTO_SITE, Relacao.DECLARA, SITE, CNPJ, "ev-2"),
+        lambda a: aresta(a, MANIFESTO_SITE, Relacao.LINKS_TO, SITE, PERFIL, "ev-3"),
+    )
+    rfb = AdaptadorFalso(MANIFESTO_RFB)
+    rota = _rotear([site, rfb])
+    assert [(a.acao, a.recurso) for a in rota.acoes if a.recurso.tipo == "cnpj"] == [
+        ("consultar_cnpj", CNPJ)
+    ]
+    assert [c.recurso for c in rfb.chamadas] == [CNPJ]
+    assert CNPJ_DV_ERRADO not in rota.nos
+    assert all(CNPJ_DV_ERRADO not in (e.de, e.para) for e in rota.arestas)
+    assert {CNPJ, PERFIL} <= set(rota.nos)
+    erro = [d for d in rota.descartes if d.motivo is Motivo.CNPJ_INVALIDO]
+    assert [d.recurso for d in erro] == [CNPJ_DV_ERRADO]
+
+
+def test_semente_cnpj_com_digito_verificador_errado_e_recusada() -> None:
+    roteador = Roteador(
+        alvo=ALVO,
+        adaptadores=[AdaptadorFalso(MANIFESTO_RFB)],
+        avaliador=AvaliadorSintetico(),
+        limite_de_acoes=5,
+    )
+    with pytest.raises(PistaInvalida, match="dígitos verificadores"):
+        roteador.iniciar([CNPJ_DV_ERRADO])
+    assert roteador.instantaneo().acoes == ()
 
 
 @pytest.mark.parametrize(

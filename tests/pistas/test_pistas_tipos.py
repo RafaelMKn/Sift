@@ -17,7 +17,11 @@ from raio_x.pistas import (
     Result,
 )
 
-from pistas_sinteticas import CNPJ, MANIFESTO_SITE, OUTRO_SITE, SITE
+from pistas_sinteticas import CNPJ, CNPJ_DV_ERRADO, MANIFESTO_SITE, OUTRO_SITE, SITE
+
+
+def _com_mascara(cnpj: str) -> str:
+    return f"{cnpj[:2]}.{cnpj[2:5]}.{cnpj[5:8]}/{cnpj[8:12]}-{cnpj[12:]}"
 
 
 def _origem() -> Origem:
@@ -47,8 +51,8 @@ def _aresta(**mudancas: object) -> Edge:
             "https://example.com/contato",
         ),
         ("perfil_plataforma", " Agregador/Exemplo ", "agregador/exemplo"),
-        ("cnpj", "12345678000100", "12345678000100"),
-        ("cnpj", "12.345.678/0001-00", "12345678000100"),
+        ("cnpj", CNPJ.valor, CNPJ.valor),
+        ("cnpj", _com_mascara(CNPJ.valor), CNPJ.valor),
     ],
 )
 def test_no_normaliza_o_valor(tipo: str, valor: str, canonico: str) -> None:
@@ -87,6 +91,11 @@ def test_no_recusa_tipo_e_cnpj_invalidos_com_o_motivo(
 ) -> None:
     with pytest.raises(PistaInvalida, match=motivo):
         Node(tipo, valor)  # type: ignore[arg-type]
+
+
+def test_no_cnpj_guarda_o_formato_e_deixa_os_digitos_para_o_roteador() -> None:
+    assert Node("cnpj", CNPJ_DV_ERRADO.valor).valor == CNPJ_DV_ERRADO.valor
+    assert CNPJ_DV_ERRADO != CNPJ
 
 
 def test_no_e_imutavel_e_ordenavel() -> None:

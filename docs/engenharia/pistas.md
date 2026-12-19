@@ -10,7 +10,7 @@ Todos são `dataclass(frozen=True)`, validados na criação. Valor inválido lev
 
 | Tipo | Campos | Regra |
 | --- | --- | --- |
-| `Node` | `tipo`, `valor` | `tipo` é `dominio`, `url_canonica`, `perfil_plataforma` ou `cnpj`. O valor dos três primeiros passa por `empresas.normalizar_recurso`; um valor que ela recusa levanta `IdentidadeInvalida`. O `cnpj` guarda os 14 dígitos, sem pontuação. |
+| `Node` | `tipo`, `valor` | `tipo` é `dominio`, `url_canonica`, `perfil_plataforma` ou `cnpj`. O valor dos três primeiros passa por `empresas.normalizar_recurso`; um valor que ela recusa levanta `IdentidadeInvalida`. O `cnpj` guarda os 14 dígitos, sem pontuação; a criação confere o formato (14 dígitos) e o roteador confere os dígitos verificadores (regra 1). |
 | `Origem` | `adaptador`, `fonte`, `recurso` | Adaptador, nome da fonte na política e recurso de onde a aresta saiu. |
 | `EvidenciaRef` | `evidence_id` | Referência opaca à Evidência. A entidade vem na parte 3. |
 | `Edge` | `relacao`, `de`, `para`, `origem`, `evidencia`, `identidades`, `escopo` | `origem` e `evidencia` são obrigatórias; aresta de um nó para ele mesmo é recusada. `identidades` são os alvos que o nó `para` resolve (vazio: não afirma nenhum). `escopo` é o recorte pedido sobre `para` (padrão `completo`). |
@@ -66,10 +66,12 @@ roteamento = roteador.executar([Node("dominio", "example.com")])
 
 ### Regras
 
-1. **Vínculo com o alvo.** As sementes são os nós já ligados ao alvo. Uma aresta entra no grafo quando o `de` dela já está no grafo e as `identidades` dela não contradizem o alvo. Fora disso, é descartada:
+1. **Vínculo com o alvo.** As sementes são os nós já ligados ao alvo. Uma aresta entra no grafo quando o `para` dela, se for `cnpj`, tem os dígitos verificadores corretos, o `de` dela já está no grafo e as `identidades` dela não contradizem o alvo. Fora disso, é descartada:
+   - `para` do tipo `cnpj` com 14 dígitos cujos verificadores não conferem: `cnpj_invalido`. A conferência reaproveita `empresas.normalizar_cnpj`, sem outro validador;
    - mais de uma identidade: `identidade_ambigua`;
    - uma identidade diferente do alvo, ou `de` fora do grafo: `sem_vinculo_com_alvo`.
    Aresta descartada não entra no grafo e não gera Action.
+   Uma semente `cnpj` com dígitos verificadores errados é entrada do chamador: `iniciar` levanta `PistaInvalida` antes de registrar qualquer nó.
 2. **Pista e ação.** Cada aresta aceita com `declara` ou `links_to` gera uma pista sobre o `para`. A pista vira uma Action por capacidade que algum adaptador aceita para aquele tipo de nó. Se mais de um adaptador tem a mesma capacidade, vale o de menor `custo` e, no empate, o de menor `nome`. Sem adaptador para o tipo: `sem_adaptador`.
 3. **Deduplicação.** Uma Action com a mesma tríade `(acao, recurso, escopo)` de uma já avaliada é descartada como `duplicada`. A aresta que levou a ela continua no grafo; é assim que `site → agregador → site` termina. Outro escopo sobre o mesmo recurso é outra Action.
 4. **Limites.** `limite_de_acoes` (global) e `Manifesto.limite` (por adaptador) cortam as Actions seguintes com `limite_de_passos` e `limite_do_adaptador`; `Roteamento.completo` passa a ser `False`.
@@ -87,6 +89,7 @@ Mesma entrada, mesma saída e mesma ordem. As sementes e as arestas de cada `Res
 | --- | --- |
 | `sem_vinculo_com_alvo` | A aresta resolve outro alvo, ou o `de` dela não está no grafo. |
 | `identidade_ambigua` | A aresta resolve mais de um alvo. |
+| `cnpj_invalido` | O `para` da aresta é um `cnpj` cujos dígitos verificadores não conferem. |
 | `duplicada` | A tríade da Action já foi avaliada. |
 | `sem_adaptador` | Nenhum adaptador aceita o tipo do nó. |
 | `politica_negada` | O avaliador negou a Action. |
@@ -105,7 +108,6 @@ Implemente `manifesto` (um `Manifesto`) e `executar(acao) -> Result`. Devolva s�
 
 - **Persistência e WorkItem:** o roteador não grava nada; a ligação com a fila e o checkpoint é a parte 3.
 - **Política real:** o Policy Gate é a #151. O roteador só exige uma `Decisao`.
-- **Dígitos verificadores do CNPJ:** o nó `cnpj` confere só o formato (14 dígitos). Quem consulta a fonte confere os dígitos com `empresas.normalizar_cnpj`.
 - **Adaptadores reais, orçamento de custo e tentativa de um adaptador alternativo quando o escolhido é negado:** não existem aqui. `custo_total` só soma o custo declarado.
 
 ## Como verificar
