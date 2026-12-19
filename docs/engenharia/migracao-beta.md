@@ -273,12 +273,12 @@ Há dois backups e dois caminhos de volta. Eles não se combinam:
 
 - **Caminho A, restore manual de `B0`:** volta os dados de `saida/`, sem mexer no código. Serve nos passos 2 a 5, que não trocam o código, e depois do passo 6 quando não há `BI` (o código não foi trocado por `scripts/implantar.sh`).
 - **Caminho B, rollback de implantação:** só `scripts/reverter.sh`. Ele restaura o backup **registrado pela implantação (`BI`)** com `sift restaurar <BI> <saida> --substituir` e só então volta o link `atual` ([rollback](runbooks/rollback.md)). Quando o código foi trocado, este é o único caminho: o script já restaura os dados.
-- **Nunca os dois em sequência.** Restaurar `B0` e depois rodar `reverter.sh` (ou o contrário) faria o segundo restore repor o estado de outro backup sobre o primeiro, e o estado final deixaria de ser o que se validou. O estado que cada caminho devolve é o do seu backup: `B0` para o A, `BI` para o B. Eles só coincidem se nada foi gravado em `saida/` entre os dois. O `BI` só existe depois da implantação; quando existir, gere a lista do item 5 para o `B0` e para o `BI`, compare-as com `diff` e registre a diferença antes de escolher o caminho.
+- **Nunca os dois em sequência.** Restaurar `B0` e depois rodar `reverter.sh` (ou o contrário) faria o segundo restore repor o estado de outro backup sobre o primeiro, e o estado final deixaria de ser o que se validou. O estado que cada caminho devolve é o do seu backup: `B0` para o A, `BI` para o B. Eles só coincidem se nada foi gravado em `saida/` entre os dois. O `BI` só existe depois da implantação; quando existir, gere a lista do manifesto (primeiro comando do item 5) para o `B0` e para o `BI`, compare-as com `diff` e registre a diferença antes de escolher o caminho.
 
-1. **Passo 0: hashes e `B0`.** Feche a aplicação, colete os hashes de `saida/` e só então faça o backup. Guarde os dois fora de `saida/`.
+1. **Passo 0: hashes e `B0`.** Feche a aplicação, colete os hashes de `saida/` e só então faça o backup. Guarde os dois fora de `saida/`. O `find` usa o mesmo critério do backup (todo arquivo regular, menos os temporários de escrita atômica; detalhe no item 5), para que `b0.sha` e o manifesto de `B0` tenham os mesmos arquivos.
 
    ```bash
-   (cd saida && find . -type f ! -name '*.tmp' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > ~/backups-sift/b0.sha
+   (cd saida && find . -regextype posix-extended -type f ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum) > ~/backups-sift/b0.sha
    sift backup saida/ ~/backups-sift/b0.tar.gz
    ```
 
@@ -296,16 +296,27 @@ Há dois backups e dois caminhos de volta. Eles não se combinam:
 
 4. **Caminho B, voltar o código** (depois da troca de fonte com implantação): `scripts/reverter.sh --verificar` diz, sem mudar nada, se a reversão é possível e qual é o `BI`; `scripts/reverter.sh` restaura o `BI` e volta o link `atual` para a versão anterior. Não rode o item 3.
 
-5. **Conferência de que o dado voltou.** A referência é o **backup escolhido** (`B0` no caminho A, `BI` no B), por um dos dois meios: os hashes coletados antes dele (`b0.sha`, só para o `B0`) ou o manifesto dentro dele. Nunca `saida.anterior-*`: ela guarda o que foi gravado depois do backup e diverge de uma restauração correta.
+5. **Conferência de que o dado voltou.** A referência é o **backup escolhido** (`B0` no caminho A, `BI` no B), por um dos dois meios: o manifesto dentro dele ou os hashes coletados antes dele (`b0.sha`, só para o `B0`). Nunca `saida.anterior-*`: ela guarda o que foi gravado depois do backup e diverge de uma restauração correta.
+
+   O conjunto comparado é o do backup, não um filtro próprio. O `sift backup` grava no manifesto todo arquivo regular de `saida/`, inclusive os ocultos e os arquivos comuns terminados em `.tmp`, e deixa de fora só os temporários de escrita atômica, de nome `.<nome>.<32 hex>.tmp` (`_TEMPORARIO_ATOMICO` e `_inventariar`, em `src/raio_x/db/__init__.py`). Um filtro `! -name '*.tmp'` diverge nos dois sentidos: acusa como ausente um arquivo comum `.tmp` que voltou intacto e o omite dos dois lados da alternativa, que então não vê bytes alterados nele.
+
+   Pelo manifesto (qualquer backup): os hashes esperados saem do manifesto, e os restaurados são calculados sobre os mesmos caminhos. Arquivo do manifesto ausente ou com bytes diferentes faz o `diff` sair com 1. Arquivo gravado depois da restauração não entra na comparação.
 
    ```bash
    BACKUP=~/backups-sift/b0.tar.gz   # no caminho B: o BI que o `reverter.sh --verificar` imprimiu
+   SAIDA=saida                       # no ensaio do item 2: /tmp/ensaio-saida
    tar -xzOf "$BACKUP" MANIFESTO.json | python3 -c 'import json, sys
    for rel, info in sorted(json.load(sys.stdin)["arquivos"].items()):
        print(info["sha256"] + "  ./" + rel)' > /tmp/esperado.sha
-   (cd saida && find . -type f ! -name '*.tmp' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > /tmp/restaurado.sha
+   (cd "$SAIDA" && sed 's/^[0-9a-f]\{64\}  //' /tmp/esperado.sha | tr '\n' '\0' | xargs -r0 sha256sum) > /tmp/restaurado.sha
    diff /tmp/esperado.sha /tmp/restaurado.sha && echo igual
-   # caminho A, alternativa: diff ~/backups-sift/b0.sha /tmp/restaurado.sha
+   ```
+
+   Pelos hashes do passo 0 (caminho A, alternativa): repita a coleta do passo 0, com o mesmo `find`, sobre a pasta restaurada e compare com `b0.sha`.
+
+   ```bash
+   (cd "$SAIDA" && find . -regextype posix-extended -type f ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum) > /tmp/restaurado-b0.sha
+   diff ~/backups-sift/b0.sha /tmp/restaurado-b0.sha && echo igual
    ```
 
    Depois, abra o app e confira a fila e o histórico de lotes.
