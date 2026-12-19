@@ -610,12 +610,10 @@ RECEBIDOS = [
     ("menor-que-a-vigente", 1),
 ]
 IDS_RECEBIDOS = [c[0] for c in RECEBIDOS]
-# Subconjunto pelos executáveis reais: um por categoria de valor.
+# Subconjunto pelos executáveis reais: um valor não inteiro e um inteiro. A matriz completa
+# roda em processo; cada subprocesso custa cerca de 2,4 s e o job `python` tem 10 min (L-042).
 RECEBIDOS_SUBPROCESSO = [
-    c
-    for c in RECEBIDOS
-    if c[0] in {"texto", "decimal", "booleano-false", "nulo", "lista", "negativo"}
-    or c[0] == "maior-que-a-vigente"
+    c for c in RECEBIDOS if c[0] in {"texto", "maior-que-a-vigente"}
 ]
 
 
@@ -876,6 +874,14 @@ NAO_INTEIROS = [
     ("objeto", {"marcador": MARC_INTEIRO}),
 ]
 IDS_NAO_INTEIROS = [c[0] for c in NAO_INTEIROS]
+# Pelos executáveis reais: as cinco famílias que o corpo do PR promete. Booleano falso e
+# objeto rodam em processo, na matriz completa.
+NAO_INTEIROS_REAIS = [
+    c
+    for c in NAO_INTEIROS
+    if c[0] in {"texto", "decimal", "booleano-true", "nulo", "lista"}
+]
+IDS_NAO_INTEIROS_REAIS = [c[0] for c in NAO_INTEIROS_REAIS]
 ARQUIVOS_DE_VERSAO = [
     ("resultado.json", "resultado.json", lambda v: _envelope_com(v)),
     (
@@ -953,7 +959,9 @@ def test_issue_68_rodar_recusa_versao_nao_inteira_na_etapa_de_verificacao(
     ("arquivo", "nome", "montar"), ARQUIVOS_DE_VERSAO, ids=IDS_ARQUIVOS
 )
 @pytest.mark.parametrize(
-    ("valor",), [(c[1],) for c in NAO_INTEIROS], ids=IDS_NAO_INTEIROS
+    ("valor",),
+    [(c[1],) for c in NAO_INTEIROS_REAIS],
+    ids=IDS_NAO_INTEIROS_REAIS,
 )
 def test_issue_68_sift_verificar_e_analisar_reais_recusam_versao_nao_inteira(
     tmp_path, comando, arquivo, nome, montar, valor
