@@ -27,9 +27,22 @@ sift restaurar ~/backups-sift/hoje.tar.gz saida/
 Conferência depois de restaurar:
 
 ```bash
-(cd saida && find . -type f ! -name '*.tmp' -print0 | sort -z | xargs -0 sha256sum) > /tmp/restaurado.sha
-# rode o mesmo comando em saida.anterior-* (ou antes do backup) e compare com `diff`
+BACKUP=~/backups-sift/hoje.tar.gz
+python3 -c 'import gzip, json, sys, tarfile
+with open(sys.argv[1], "rb") as f:
+    with gzip.GzipFile(fileobj=f) as gz:
+        while gz.read(1 << 20):
+            pass
+    f.seek(0)
+    with tarfile.open(fileobj=f, mode="r:gz") as tar:
+        arquivos = json.load(tar.extractfile("MANIFESTO.json"))["arquivos"]
+for rel in sorted(arquivos):
+    sys.stdout.write(arquivos[rel]["sha256"] + "  ./" + rel + "\0")' "$BACKUP" > /tmp/esperado.sha
+(cd saida && find . -type f -regextype posix-extended ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum -z) > /tmp/restaurado.sha
+cmp /tmp/esperado.sha /tmp/restaurado.sha && echo igual
 ```
+
+A referência é o manifesto do backup, não a pasta anterior (que pode ter conteúdo posterior ao backup). O `find` deixa de fora só os temporários da escrita atômica (`.<nome>.<32 hex>.tmp`), os mesmos que o backup não grava; arquivo comum `.tmp` entra na conferência.
 
 Abra o app e confira a fila e o histórico de lotes.
 

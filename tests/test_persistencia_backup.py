@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -431,3 +432,65 @@ def test_issue_106_cli_real_recusa_rodape_truncado_com_o_motivo(tmp_path):
     assert "Restauração recusada: Backup ilegível ou corrompido" in res.stderr
     assert "gzip" in res.stderr
     assert not destino.exists()
+
+
+def _backup_de(tmp_path, nome, texto):
+    origem = tmp_path / f"origem-{nome}"
+    origem.mkdir()
+    (origem / "resultado.json").write_text(texto, encoding="utf-8")
+    arquivo = tmp_path / f"{nome}.tar.gz"
+    assert cli.main(["backup", str(origem), str(arquivo)]) == 0
+    return arquivo
+
+
+@pytest.mark.parametrize("truncar", [False, True], ids=["outro_backup", "truncado"])
+def test_issue_106_backup_trocado_depois_da_validacao_restaura_o_validado(
+    truncar, tmp_path, monkeypatch
+):
+    """A mesma abertura valida e extrai: trocar o nome depois não muda o que chega."""
+    alvo = tmp_path / "alvo.tar.gz"
+    shutil.copy(_backup_de(tmp_path, "validado", "versao validada"), alvo)
+    troca = _backup_de(tmp_path, "troca", "versao trocada").read_bytes()
+    reserva = tmp_path / "reserva.tar.gz"
+    conteudo_da_troca = troca[:-8] if truncar else troca
+    reserva.write_bytes(conteudo_da_troca)
+    validar = db._conferir_gzip
+    chamadas = []
+
+    def validar_e_trocar(fonte):
+        validar(fonte)
+        chamadas.append(fonte)
+        os.replace(reserva, alvo)  # publicação atômica sobre o mesmo nome
+
+    monkeypatch.setattr(db, "_conferir_gzip", validar_e_trocar)
+    destino = tmp_path / "restaurada"
+
+    assert db.restaurar_backup(alvo, destino) == destino
+
+    assert len(chamadas) == 1
+    assert alvo.read_bytes() == conteudo_da_troca  # a troca aconteceu
+    texto = (destino / "resultado.json").read_text(encoding="utf-8")
+    assert texto == "versao validada"
+
+
+def test_issue_106_backup_que_nao_abre_e_recusado_sem_criar_pastas(
+    tmp_path, monkeypatch, capsys
+):
+    arquivo = _backup_de(tmp_path, "sem-leitura", "x")
+    abrir = type(arquivo).open
+
+    def negar(self, *args, **kwargs):
+        if self == arquivo:
+            raise PermissionError(13, "Permission denied")
+        return abrir(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(arquivo), "open", negar)
+    destino = tmp_path / "novo" / "saida"
+    capsys.readouterr()
+
+    assert cli.main(["restaurar", str(arquivo), str(destino)]) == 1
+
+    assert "Restauração recusada: Backup ilegível ou corrompido" in (
+        capsys.readouterr().err
+    )
+    assert not (tmp_path / "novo").exists()

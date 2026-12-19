@@ -242,16 +242,18 @@ def _conferir(
         raise ErroBackup("Lista de pastas do backup difere do manifesto.")
 
 
-def _conferir_gzip(arquivo: Path) -> None:
+def _conferir_gzip(fonte: IO[bytes]) -> None:
     """Lê o gzip inteiro, até o rodapé (CRC32 e tamanho), antes de extrair algo.
 
     O tar para no marcador de fim de arquivo e nunca chega ao rodapé: um backup truncado
     ou corrompido ali seria aceito. O formato do backup é `.tar.gz`; outro conteúdo é
-    recusado aqui, como `gzip -t` faria.
+    recusado aqui, como `gzip -t` faria. Recebe o arquivo já aberto: quem chama volta ao
+    início e extrai do mesmo descritor, então trocar o arquivo pelo nome depois da
+    abertura não muda o que foi validado.
     """
     try:
-        with gzip.open(arquivo, "rb") as fonte:
-            while fonte.read(1024 * 1024):
+        with gzip.GzipFile(fileobj=fonte) as gz:
+            while gz.read(1024 * 1024):
                 pass
     except (OSError, EOFError, zlib.error) as exc:
         raise ErroBackup(
@@ -287,21 +289,12 @@ def _trocar(preparo: Path, saida: Path) -> None:
         ) from exc
 
 
-def restaurar_backup(
-    arquivo: Path | str, saida: Path | str, *, substituir: bool = False
-) -> Path:
-    """Restaura `arquivo` em `saida`, conferindo cada hash. Devolve `saida`."""
-    arquivo = Path(arquivo)
-    saida = Path(saida).absolute()
-    if not arquivo.is_file():
-        raise ErroBackup(f"Arquivo de backup inexistente: {arquivo}")
-    _preparar_destino(saida, substituir)
-    _conferir_gzip(arquivo)
+def _restaurar_aberto(bruto: IO[bytes], saida: Path) -> Path:
     saida.parent.mkdir(parents=True, exist_ok=True)
     preparo = saida.with_name(f".{saida.name}.restaurando-{uuid4().hex[:8]}")
     preparo.mkdir(mode=0o700)
     try:
-        with tarfile.open(arquivo, "r:*") as tar:
+        with tarfile.open(fileobj=bruto, mode="r:gz") as tar:
             manifesto, extraidos, pastas = _extrair_tudo(tar, preparo)
             _conferir(manifesto, extraidos, set(pastas) - {""})
         # Filhas antes das mães: um modo restritivo não pode impedir a extração.
@@ -313,3 +306,25 @@ def restaurar_backup(
     finally:
         shutil.rmtree(preparo, ignore_errors=True)
     return saida
+
+
+def restaurar_backup(
+    arquivo: Path | str, saida: Path | str, *, substituir: bool = False
+) -> Path:
+    """Restaura `arquivo` em `saida`, conferindo cada hash. Devolve `saida`.
+
+    O arquivo é aberto uma vez: o mesmo descritor valida o gzip inteiro e, depois de
+    voltar ao início, alimenta a extração.
+    """
+    arquivo = Path(arquivo)
+    saida = Path(saida).absolute()
+    if not arquivo.is_file():
+        raise ErroBackup(f"Arquivo de backup inexistente: {arquivo}")
+    _preparar_destino(saida, substituir)
+    try:
+        with arquivo.open("rb") as bruto:
+            _conferir_gzip(bruto)
+            bruto.seek(0)
+            return _restaurar_aberto(bruto, saida)
+    except OSError as exc:
+        raise ErroBackup(f"Backup ilegível ou corrompido: {exc}") from exc
