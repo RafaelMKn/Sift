@@ -49,7 +49,7 @@ A lista versionada é [`qualidade/checks-obrigatorios.txt`](../../qualidade/chec
 | `titulo-e-caminhos` | `Governança de PR / titulo-e-caminhos` | job `titulo-e-caminhos` em `.github/workflows/pr-governanca.yml` |
 | `Issue, evidência e revisão` | `Gate de PR por issue / Issue, evidência e revisão` | `name:` do job em `.github/workflows/pr-issue.yml` |
 
-As duas listas são mantidas em lugares diferentes: o arquivo no repositório e a configuração do ruleset no GitHub. Nenhum script, workflow ou teste lê o ruleset (`git grep -ni ruleset -- scripts .github tests qualidade` só acha um comentário em `.github/CODEOWNERS`), então nada compara as duas. Elas conferem na leitura de 19/12/2026. Quem mudar uma deve mudar a outra no mesmo ciclo.
+As duas listas são mantidas em lugares diferentes: o arquivo no repositório e a configuração do ruleset no GitHub. Nenhum script, workflow ou teste lê o ruleset (`git grep -ni ruleset -- scripts .github tests qualidade` só acha um comentário em `.github/CODEOWNERS`), então nada compara as duas. Elas conferem na leitura de 19/12/2026, 02:19 UTC. Esta ADR registra só essa constatação datada e não cria regra para mantê-las em sincronia; veja a proposta em Consequências.
 
 ### 3. O que continua valendo dos scripts de governança
 
@@ -57,9 +57,9 @@ Os controles abaixo existem no repositório, estão descritos no [runbook de gov
 
 - **Via de merge.** `scripts/mesclar-pr.sh N` continua sendo o caminho documentado: exige título Conventional Commits, os checks de `qualidade/checks-obrigatorios.txt` e, em caminho sensível, o label `revisao-humana`, e faz squash.
 - **Hook local.** `.githooks/pre-push` recusa push para `refs/heads/main`. Deixa de ser a única barreira contra escrita direta na `main`; segue recusando o push local.
-- **Caminhos sensíveis.** `qualidade/caminhos-sensiveis.txt` e o check `titulo-e-caminhos` (obrigatório no ruleset) exigem o label `revisao-humana`. A ordem laudo do QA, parecer do revisor de IA, label e merge, no mesmo head SHA, e a lista de regras de controle ficam no runbook. Isso preserva a nota da 0006 sobre a revisão de caminhos sensíveis; a fonte passa a ser o runbook.
+- **Caminhos sensíveis.** `qualidade/caminhos-sensiveis.txt` e o check `titulo-e-caminhos` (obrigatório no ruleset) exigem o label `revisao-humana`. A ordem laudo do QA, parecer do revisor de IA, label e merge, no mesmo head SHA, e a lista de regras de controle ficam no runbook. A nota da 0006 sobre essa revisão já está refletida no runbook, que traz a mesma ordem.
 - **Gate de PR por issue.** O check `Issue, evidência e revisão`, de `.github/workflows/pr-issue.yml`, agora é obrigatório no servidor, não só no caminho do script.
-- **Auditoria pós-merge.** `.github/workflows/auditoria-main.yml` roda em push na `main` e chama `scripts/auditar-merge.sh`. Para cada commit, procura o PR mesclado correspondente e confere checks e label de caminho sensível. Sem PR ou com desvio confirmado, abre uma issue com o label `merge-sem-gate` e deixa o job vermelho. Falha de consulta deixa o job vermelho sem abrir issue.
+- **Auditoria pós-merge.** `.github/workflows/auditoria-main.yml` roda em push na `main` e chama `scripts/auditar-merge.sh`. Para cada commit do push, procura o PR mesclado correspondente e confere checks e label de caminho sensível (`auditar_commit`, `scripts/auditar-merge.sh:22-52`). Sem PR ou com desvio confirmado, `registrar_incidente` (`scripts/auditar-merge.sh:9-20`) abre uma issue com o label `merge-sem-gate`. O corpo sempre traz o link do commit e só traz o link do PR quando há PR associado. Uma falha de consulta torna inconclusivo só aquele commit: não abre issue e devolve 2 para ele (na checagem de checks e caminhos, com a mensagem `Auditoria inconclusiva` no stderr). O loop (`scripts/auditar-merge.sh:71-82`) segue para os outros commits e o script sai com o maior código encontrado, o que deixa o job vermelho.
 
 ### 4. Auditoria pós-merge mantida (decisão do mantenedor, opção B)
 
@@ -67,11 +67,11 @@ A pergunta em aberto da issue #23 era o que fazer com a auditoria pós-merge e o
 
 A leitura de 19/12/2026 não confirmou esse motivo: `bypass_actors` está vazio no ruleset da `main`. A decisão B não depende dele; ela vale pelo registro do mantenedor. As opções A (trocar pelo registro da tentativa recusada) e C (aposentar a auditoria) não foram adotadas.
 
-Prova local: `tests/engenharia/test_ef_06_governanca.py::test_auditoria_sinaliza_push_sem_gates`, com nove casos (`verde`, `vermelho`, `pendente`, `tardio`, `ci-ausente`, `sem-label`, `sem-pr`, `api-indisponivel`, `varios`). O teste roda `scripts/auditar-merge.sh` sobre um repositório Git temporário e um `gh` falso, e confere que a issue é aberta com o label `merge-sem-gate` e os links do commit e do PR nos casos de desvio. Comando: `.venv/bin/pytest -q tests/engenharia/test_ef_06_governanca.py -k auditoria`. O teste não exercita o workflow no GitHub nem o ruleset.
+Prova local: `tests/engenharia/test_ef_06_governanca.py::test_auditoria_sinaliza_push_sem_gates`, com nove casos (`verde`, `vermelho`, `pendente`, `tardio`, `ci-ausente`, `sem-label`, `sem-pr`, `api-indisponivel`, `varios`). O teste roda `scripts/auditar-merge.sh` sobre um repositório Git temporário e um `gh` falso. Nos casos com incidente esperado, `_conferir_issues_da_auditoria` (`tests/engenharia/test_ef_06_governanca.py:244-252`) exige o número de issues, o label `merge-sem-gate` e o link do commit no corpo. O link do PR só é exigido nos casos com PR de origem (`vermelho`, `pendente`, `tardio`, `ci-ausente` e `sem-label`), não em `sem-pr` nem em `varios`. O caso `verde` espera nenhuma issue e saída 0, e `api-indisponivel` espera nenhuma issue e saída 2 (`tests/engenharia/test_ef_06_governanca.py:304-306`). Em `varios`, o push tem dois commits e só o primeiro, sem PR associado, gera issue. Nenhum caso mistura um commit inconclusivo com outros commits; a continuação do loop vem da leitura do script, não do teste. Comando: `.venv/bin/pytest -q tests/engenharia/test_ef_06_governanca.py -k auditoria`. O teste não exercita o workflow no GitHub nem o ruleset.
 
 ## Consequências
 
-**O que muda em relação à 0006.** A premissa de que não havia proteção, rulesets nem checks obrigatórios no servidor deixa de valer. O risco aceito de que a UI, chamadas diretas e clones sem o hook podiam escrever na `main` passa a ser coberto pela regra `pull_request` e pelos checks obrigatórios, sem atores de bypass na leitura. A auditoria deixa de ser o único controle do servidor e continua como detecção depois do fato.
+**O que muda em relação à 0006.** A premissa de que não havia proteção, rulesets nem checks obrigatórios no servidor deixa de valer. O risco aceito de que a UI, chamadas diretas e clones sem o hook podiam escrever na `main` passa a ter, no servidor, a regra `pull_request` e os checks obrigatórios, sem atores de bypass na leitura; a recusa em si não foi exercitada (lacuna abaixo). A auditoria deixa de ser o único controle do servidor e continua como detecção depois do fato.
 
 **Risco que permanece.**
 
@@ -80,6 +80,8 @@ Prova local: `tests/engenharia/test_ef_06_governanca.py::test_auditoria_sinaliza
 
 **Lacuna.** Esta ADR registra a configuração lida. Nenhuma tentativa de push direto, de merge sem PR ou de merge com check vermelho foi feita para provar a recusa pelo servidor.
 
-**Merge Queue.** O repositório pertence a uma conta de usuário (`owner.type: User` na leitura). Mantém-se a avaliação da 0006: reavaliar se o Sift migrar para uma organização com PRs simultâneos disputando a integração.
+**Merge Queue.** A 0006 registrou a Merge Queue como não aplicável ao repositório pessoal, com reavaliação se o Sift migrar para uma organização com PRs simultâneos. A leitura mostra o dono como conta de usuário (`owner.type: User`). Esta ADR não decide nada novo sobre isso.
+
+**Proposta, sem decisão registrada.** Alterar `qualidade/checks-obrigatorios.txt` e o ruleset no mesmo ciclo, já que nenhum controle versionado compara as duas listas. Nem a #15 nem a #23 tratam disso; depende de decisão do mantenedor.
 
 **Como verificar e quando revisitar.** Releia `GET /repos/RafaelMKn/Sift/rulesets/29929231` e compare com as seções 1 e 2. Revisite esta ADR se o ruleset mudar (regras, checks, atores de bypass), se a lista `qualidade/checks-obrigatorios.txt` mudar ou se o repositório mudar de dono ou de visibilidade.
