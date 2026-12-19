@@ -1,6 +1,10 @@
 # 0006 · Governança da main sem proteção de branch
 
-Status: Aceita
+Status: Substituída
+
+Substituída pela [ADR 0012](0012-governanca-da-main-com-ruleset.md), que registra a `main` protegida por ruleset no repositório público. O texto abaixo é o registro histórico da decisão original.
+
+Correções de leitura (issue #67), sem reescrever o registro: o repositório público tem [`.github/CODEOWNERS`](../../.github/CODEOWNERS), que atribui todos os caminhos ao mantenedor, então a frase "Não há CODEOWNERS" da Decisão não descreve o repositório atual. O arquivo não entra no gate: o ruleset não exige revisão de code owner ([ADR 0012](0012-governanca-da-main-com-ruleset.md), seção 1). A frase da Nota "tag, release e deploy continuam com o mantenedor" não tem regra pública própria; o que vale hoje para tags `v*` é o ruleset de tags lido na ADR 0012 e o [runbook de release](../engenharia/runbooks/release.md). A ordem e a [autorização de merge](../engenharia/governanca.md#autorização-de-merge) vigentes estão no runbook de governança.
 
 ## Contexto
 

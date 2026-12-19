@@ -158,7 +158,7 @@ def test_exporta_detalhes_do_lead_e_sanitiza_celula(cliente, tmp_path):
         pasta,
         {
             "id": "1",
-            "url_bruta": "https://loja-a.com.br/",
+            "url_bruta": "https://example-a.com.br/",
             "status_coleta": "ok",
             "hil": True,
             "evidencia": {"arquivo": "md/lead.md"},
@@ -175,7 +175,7 @@ def test_exporta_detalhes_do_lead_e_sanitiza_celula(cliente, tmp_path):
         },
         {
             "id": "2",
-            "url_bruta": "https://loja-b.com.br/",
+            "url_bruta": "https://example-b.com.br/",
             "status_coleta": "ok",
             "contatos": {"telefones": [], "emails": [{"email": "sac@loja-b.example"}]},
         },

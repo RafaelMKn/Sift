@@ -42,7 +42,7 @@ A escrita atômica vale para os quatro. `python -m raio_x.coleta` grava `resulta
 
 Migração nova: arquivo `NNNN_nome.sql` com número maior que o último; nunca edite um aplicado. Tabela nova leva `workspace_id` (teste de engenharia).
 
-### Migração publicada é imutável no PR (EF.21)
+### Migração publicada é imutável no PR
 
 O checksum acima só age ao aplicar a migração num banco que já rodou a versão anterior. No PR, o [plugin `py-migracoes-imutaveis`](../../verificar.d/py-migracoes-imutaveis.sh) roda `scripts/checar-migracoes-imutaveis.py` no grupo `py` do `./verificar.sh` (job `python` do CI). Ele lê, com Git local, cada arquivo de `src/raio_x/db/migrations/` presente na base (`SIFT_DIFF_BASE`: no CI, o SHA base do PR ou o `before` do push; localmente, `origin/main`) e compara com a árvore de trabalho:
 
@@ -56,7 +56,7 @@ Não usa rede. A base precisa estar no clone: o job `python` faz checkout com `f
 
 ```bash
 bash verificar.d/py-migracoes-imutaveis.sh
-.venv/bin/pytest -q tests/engenharia/test_ef_21_migracoes_imutaveis.py
+.venv/bin/pytest -q tests/engenharia/test_migracoes_imutaveis.py
 ```
 
 ## Backup de `saida/`

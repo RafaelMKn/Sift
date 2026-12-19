@@ -40,7 +40,7 @@ def test_importa_linha_verificada_com_execucao_vigente_etapas_e_markdown(
         "SELECT e.id_origem, e.url_bruta, x.markdown_sha256, x.markdown "
         "FROM entrada e JOIN execucao x ON x.id = e.execucao_vigente_id",
     )
-    assert (id_origem, url_bruta) == ("42", "https://loja.com.br/")
+    assert (id_origem, url_bruta) == ("42", "https://example.com.br/")
     assert md == TEXTO_LOJA and sha == hashlib.sha256(TEXTO_LOJA.encode()).hexdigest()
     etapas = dict(conn.execute("SELECT tipo, status_cru FROM etapa").fetchall())
     assert etapas == {
@@ -95,7 +95,7 @@ def test_trecho_citado_em_varias_dimensoes_vira_uma_evidencia_com_varias_ligacoe
 
     assert conn.execute(
         "SELECT trecho, fonte_url, natureza FROM evidencia"
-    ).fetchall() == [("R$ 59,90", "https://loja.com.br/", "observado")]
+    ).fetchall() == [("R$ 59,90", "https://example.com.br/", "observado")]
     assert _um(conn, "SELECT count(*) FROM avaliacao_dimensao_evidencia") == (2,)
     coletado = ler_json_resultado(saida / "resultado.json")[0]["coleta"]["coletado_em"]
     assert _um(
@@ -195,8 +195,8 @@ def test_linhas_do_mesmo_dominio_compartilham_parceiro_e_perfil_social_usa_handl
     csv = escrever_csv(
         tmp_path,
         [
-            (1, "https://www.loja.com.br/"),
-            (2, "https://loja.com.br/ofertas"),
+            (1, "https://www.example.com.br/"),
+            (2, "https://example.com.br/ofertas"),
             (3, "https://www.instagram.com/lojinha_x/"),
         ],
     )
@@ -206,8 +206,8 @@ def test_linhas_do_mesmo_dominio_compartilham_parceiro_e_perfil_social_usa_handl
         saida,
         buscador(
             {
-                "https://www.loja.com.br/": ok("https://www.loja.com.br/"),
-                "https://loja.com.br/ofertas": ok("https://loja.com.br/ofertas"),
+                "https://www.example.com.br/": ok("https://www.example.com.br/"),
+                "https://example.com.br/ofertas": ok("https://example.com.br/ofertas"),
             }
         ),
     )
@@ -218,8 +218,8 @@ def test_linhas_do_mesmo_dominio_compartilham_parceiro_e_perfil_social_usa_handl
         "FROM entrada e LEFT JOIN parceiro p ON p.id = e.parceiro_id ORDER BY e.id_origem"
     ).fetchall()
     assert linhas == [
-        ("1", "loja.com.br", None, None),
-        ("2", "loja.com.br", None, None),
+        ("1", "example.com.br", None, None),
+        ("2", "example.com.br", None, None),
         ("3", None, "instagram.com", "lojinha_x"),
     ]
 

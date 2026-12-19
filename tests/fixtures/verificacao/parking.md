@@ -1,4 +1,4 @@
-# casaaromavelas-exemplo.com.br
+# example-casaaromavelas.com.br
 
 Este domínio pode estar à venda!
 

@@ -26,7 +26,7 @@ from test_analise import resposta_llm
 from test_pipeline import TEXTO_LOJA, buscador, escrever_csv, ok, veredito
 
 CHAVE = "sk-ant-ficticia-observabilidade-0001"
-URL = "https://loja.com.br/"
+URL = "https://example.com.br/"
 ETAPAS = {"guardrails_url", "coleta", "verificacao", "analise"}
 NUCLEO_VEREDITO = (
     "tipo_negocio",

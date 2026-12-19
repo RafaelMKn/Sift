@@ -18,7 +18,7 @@ O que existe hoje no repositório, conferido no código desta data:
 - A [ADR 0008](0008-persistencia-e-isolamento.md) manda que toda entidade nova carregue `workspace_id`, que entra no início de toda chave única e de toda consulta. Hoje há um só Workspace.
 - O contrato de camadas ([ADR 0007](0007-camadas-e-erros.md), [`.importlinter`](../../.importlinter), [guia de camadas](../engenharia/arquitetura-camadas.md)) é exaustivo: todo módulo de primeiro nível de `raio_x` precisa estar numa camada. Imports apontam para baixo; as únicas exceções ascendentes são `coleta → guardrails_url`, `db.importar → guardrails_url` e `db.importar → liberacao`. Nenhum caminho, direto ou transitivo, vai de `web` a `db`.
 
-Sobre o armazenamento: a ADR 0011 (armazenamento do Beta) é, nesta data, uma proposta em revisão (PR #69) e não consta do índice da `main`. Esta ADR não depende do texto dela. Ela cita só o que a decisão registrada na [issue #10](https://github.com/RafaelMKn/Sift/issues/10#issuecomment-7858260118) fixou: transacional em SQLite (WAL); catálogo em Parquet particionado, em versões imutáveis, consultado com DuckDB como biblioteca; snapshots em BLOB num arquivo SQLite separado do transacional (opção S1).
+Sobre o armazenamento: a [ADR 0011](0011-armazenamento-beta.md) registra o armazenamento do Beta (Aceita). Esta ADR não depende do texto dela. Ela cita só o que a decisão registrada na [issue #10](https://github.com/RafaelMKn/Sift/issues/10#issuecomment-7858260118) fixou: transacional em SQLite (WAL); catálogo em Parquet particionado, em versões imutáveis, consultado com DuckDB como biblioteca; snapshots em BLOB num arquivo SQLite separado do transacional (opção S1).
 
 ## Decisão
 

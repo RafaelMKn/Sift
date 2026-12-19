@@ -4,13 +4,16 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import stat
+import subprocess
+import sys
 import tarfile
 
 import pytest
 from test_pipeline import VerificadorFalso, coletar_um
 
-from raio_x import cli
+from raio_x import cli, db
 from raio_x.lotes import HistoricoLotes
 from raio_x.pipeline import verificar_pasta
 from raio_x.portfolio import Portfolio
@@ -299,3 +302,195 @@ def test_restore_recusa_arquivo_ausente_ou_destino_que_nao_e_diretorio(
     assert cli.main(["restaurar", str(arquivo), str(destino)]) == 1
     assert "O destino existe e não é uma pasta" in capsys.readouterr().err
     assert destino.read_text(encoding="utf-8") == "preservar"
+
+
+# ---------------------------------------------------------------- issue #106
+# O tar para no marcador de fim de arquivo e nunca lê o rodapé do gzip (CRC32 e tamanho,
+# 8 bytes). Sem uma leitura completa antes da extração, um backup truncado ou corrompido
+# no rodapé voltava como restauração bem-sucedida, ao contrário de `gzip -t`.
+
+
+def _backup_sintetico(tmp_path):
+    origem = tmp_path / "origem"
+    (origem / "lotes" / "vazio").mkdir(parents=True)
+    (origem / "resultado.json").write_text('{"dados": []}', encoding="utf-8")
+    (origem / "binario.bin").write_bytes(bytes(range(256)) * 40)
+    arquivo = tmp_path / "bom.tar.gz"
+    assert cli.main(["backup", str(origem), str(arquivo)]) == 0
+    return arquivo
+
+
+def _trocar_bytes(dados, inicio, fim):
+    meio = bytes(b ^ 0xFF for b in dados[inicio:fim])
+    return dados[:inicio] + meio + dados[fim:]
+
+
+_ALTERACOES_GZIP = {
+    "sem_o_ultimo_byte": lambda d: d[:-1],
+    "sem_2_bytes": lambda d: d[:-2],
+    "sem_o_tamanho_so_o_crc_no_rodape": lambda d: d[:-4],
+    "sem_5_bytes_crc_pela_metade": lambda d: d[:-5],
+    "sem_o_rodape_inteiro": lambda d: d[:-8],
+    "sem_o_rodape_e_1_byte_dos_dados": lambda d: d[:-9],
+    "cortado_no_meio_do_fluxo": lambda d: d[: len(d) // 2],
+    "so_o_cabecalho_gzip": lambda d: d[:10],
+    "crc_alterado": lambda d: _trocar_bytes(d, -8, -4),
+    "tamanho_do_rodape_alterado": lambda d: _trocar_bytes(d, -4, len(d)),
+}
+_NAO_GZIP = {
+    "arquivo_vazio": b"",
+    "um_byte": b"\x1f",
+    "texto_nao_gzip": b"isto nao e um backup",
+}
+
+
+def _instantaneo(raiz):
+    return sorted(
+        (str(p.relative_to(raiz)), p.read_bytes() if p.is_file() else None)
+        for p in raiz.rglob("*")
+    )
+
+
+def _destino_populado(tmp_path):
+    destino = tmp_path / "destino" / "saida"
+    (destino / "pasta").mkdir(parents=True)
+    (destino / "pasta" / "a.txt").write_text("conteudo atual", encoding="utf-8")
+    (destino / "b.txt").write_text("outro", encoding="utf-8")
+    return destino
+
+
+def test_issue_106_backup_integro_continua_restaurando(tmp_path):
+    arquivo = _backup_sintetico(tmp_path)
+    destino = tmp_path / "restaurada"
+
+    assert cli.main(["restaurar", str(arquivo), str(destino)]) == 0
+
+    assert (destino / "binario.bin").read_bytes() == bytes(range(256)) * 40
+    assert (destino / "lotes" / "vazio").is_dir()
+
+
+@pytest.mark.parametrize("nome", sorted(_ALTERACOES_GZIP))
+def test_issue_106_rodape_gzip_invalido_e_recusado_sem_tocar_o_destino(
+    nome, tmp_path, capsys
+):
+    bom = _backup_sintetico(tmp_path).read_bytes()
+    ruim = tmp_path / "ruim.tar.gz"
+    ruim.write_bytes(_ALTERACOES_GZIP[nome](bom))
+    destino = _destino_populado(tmp_path)
+    antes = _instantaneo(tmp_path / "destino")
+    capsys.readouterr()
+
+    assert cli.main(["restaurar", str(ruim), str(destino), "--substituir"]) == 1
+
+    erro = capsys.readouterr().err
+    assert "Restauração recusada: Backup ilegível ou corrompido" in erro
+    assert _instantaneo(tmp_path / "destino") == antes  # nenhuma pasta nova ao lado
+
+
+@pytest.mark.parametrize("nome", sorted(_NAO_GZIP))
+def test_issue_106_entrada_que_nao_e_gzip_e_recusada_sem_tocar_o_destino(
+    nome, tmp_path, capsys
+):
+    ruim = tmp_path / "ruim.tar.gz"
+    ruim.write_bytes(_NAO_GZIP[nome])
+    destino = _destino_populado(tmp_path)
+    antes = _instantaneo(tmp_path / "destino")
+    capsys.readouterr()
+
+    assert cli.main(["restaurar", str(ruim), str(destino), "--substituir"]) == 1
+
+    assert "Restauração recusada: Backup ilegível" in capsys.readouterr().err
+    assert _instantaneo(tmp_path / "destino") == antes
+
+
+def test_issue_106_recusa_chega_antes_de_criar_qualquer_pasta(tmp_path):
+    bom = _backup_sintetico(tmp_path).read_bytes()
+    ruim = tmp_path / "ruim.tar.gz"
+    ruim.write_bytes(bom[:-8])
+    destino = tmp_path / "novo" / "ainda" / "saida"
+
+    with pytest.raises(db.ErroBackup, match="gzip"):
+        db.restaurar_backup(ruim, destino)
+
+    assert not (tmp_path / "novo").exists()  # nem a pasta-mãe do destino
+
+
+def test_issue_106_cli_real_recusa_rodape_truncado_com_o_motivo(tmp_path):
+    bom = _backup_sintetico(tmp_path).read_bytes()
+    ruim = tmp_path / "ruim.tar.gz"
+    ruim.write_bytes(bom[:-8])
+    destino = tmp_path / "restaurada"
+
+    res = subprocess.run(  # noqa: S603 — interpretador do próprio teste, sem shell.
+        [sys.executable, "-m", "raio_x", "restaurar", str(ruim), str(destino)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert res.returncode == 1
+    assert "Restauração recusada: Backup ilegível ou corrompido" in res.stderr
+    assert "gzip" in res.stderr
+    assert not destino.exists()
+
+
+def _backup_de(tmp_path, nome, texto):
+    origem = tmp_path / f"origem-{nome}"
+    origem.mkdir()
+    (origem / "resultado.json").write_text(texto, encoding="utf-8")
+    arquivo = tmp_path / f"{nome}.tar.gz"
+    assert cli.main(["backup", str(origem), str(arquivo)]) == 0
+    return arquivo
+
+
+@pytest.mark.parametrize("truncar", [False, True], ids=["outro_backup", "truncado"])
+def test_issue_106_backup_trocado_depois_da_validacao_restaura_o_validado(
+    truncar, tmp_path, monkeypatch
+):
+    """A mesma abertura valida e extrai: trocar o nome depois não muda o que chega."""
+    alvo = tmp_path / "alvo.tar.gz"
+    shutil.copy(_backup_de(tmp_path, "validado", "versao validada"), alvo)
+    troca = _backup_de(tmp_path, "troca", "versao trocada").read_bytes()
+    reserva = tmp_path / "reserva.tar.gz"
+    conteudo_da_troca = troca[:-8] if truncar else troca
+    reserva.write_bytes(conteudo_da_troca)
+    validar = db._conferir_gzip
+    chamadas = []
+
+    def validar_e_trocar(fonte):
+        validar(fonte)
+        chamadas.append(fonte)
+        os.replace(reserva, alvo)  # publicação atômica sobre o mesmo nome
+
+    monkeypatch.setattr(db, "_conferir_gzip", validar_e_trocar)
+    destino = tmp_path / "restaurada"
+
+    assert db.restaurar_backup(alvo, destino) == destino
+
+    assert len(chamadas) == 1
+    assert alvo.read_bytes() == conteudo_da_troca  # a troca aconteceu
+    texto = (destino / "resultado.json").read_text(encoding="utf-8")
+    assert texto == "versao validada"
+
+
+def test_issue_106_backup_que_nao_abre_e_recusado_sem_criar_pastas(
+    tmp_path, monkeypatch, capsys
+):
+    arquivo = _backup_de(tmp_path, "sem-leitura", "x")
+    abrir = type(arquivo).open
+
+    def negar(self, *args, **kwargs):
+        if self == arquivo:
+            raise PermissionError(13, "Permission denied")
+        return abrir(self, *args, **kwargs)
+
+    monkeypatch.setattr(type(arquivo), "open", negar)
+    destino = tmp_path / "novo" / "saida"
+    capsys.readouterr()
+
+    assert cli.main(["restaurar", str(arquivo), str(destino)]) == 1
+
+    assert "Restauração recusada: Backup ilegível ou corrompido" in (
+        capsys.readouterr().err
+    )
+    assert not (tmp_path / "novo").exists()

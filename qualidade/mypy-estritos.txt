@@ -9,3 +9,9 @@ raio_x.web.app
 raio_x.web.dados
 raio_x.web.erros
 raio_x.web.tarefas
+raio_x.empresas
+raio_x.observacoes
+raio_x.db.sqlite
+raio_x.db.sqlite_base
+raio_x.db.sqlite_empresas
+raio_x.db.sqlite_observacoes

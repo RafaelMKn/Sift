@@ -1,6 +1,6 @@
 """Reprova a edição, a renomeação ou a remoção de migração já publicada na base.
 
-EF.21 (docs/engenharia/persistencia.md): migração publicada é imutável. O checksum de
+Regra de docs/engenharia/persistencia.md: migração publicada é imutável. O checksum de
 `raio_x.db.migracoes` só age ao aplicar num banco que já rodou a versão anterior; este
 check age no PR. Compara cada arquivo de `src/raio_x/db/migrations/` presente no commit
 base (`--base-git`, no CI o SHA base do PR) com a árvore de trabalho. Migração nova passa.

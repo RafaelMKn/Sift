@@ -1,6 +1,6 @@
 # Sift
 
-Plataforma de inteligência e qualificação de leads a partir de URLs.
+Plataforma de prospecção e qualificação de leads com evidência.
 
 ## Antes de implementar
 
@@ -17,7 +17,7 @@ Plataforma de inteligência e qualificação de leads a partir de URLs.
 
 ## Referências vigentes
 
-- Produto: [glossário](CONTEXT.md), [decisões consolidadas](docs/decisoes.md), [ADRs](docs/adr/README.md) e [compliance dos provedores de IA](docs/adr/0004-provedor-ia-hibrido-e-compliance-claude.md).
+- Produto: [glossário](CONTEXT.md), [escopo de produto do Beta (ADR 0009)](docs/adr/0009-escopo-de-produto-do-beta.md), que é a referência de escopo, [ADRs](docs/adr/README.md), [compliance dos provedores de IA](docs/adr/0004-provedor-ia-hibrido-e-compliance-claude.md) e o [registro de decisões de 07/12/2026](docs/decisoes.md), mantido como histórico.
 - Design: **TailAdmin**, layout “Painel clássico” (variante A), com tema preto padrão ([ADR 0005](docs/adr/0005-portfolio-configuravel-e-design-atelie.md)).
 - Engenharia: [testes](docs/engenharia/testes.md), [CI](docs/engenharia/ci.md), [lint](docs/engenharia/lint.md), [tipos](docs/engenharia/tipos.md) e [contratos](docs/engenharia/contratos.md).
 - [Mapa da arquitetura](docs/arquitetura.md) e [índice de runbooks](docs/engenharia/runbooks/README.md).

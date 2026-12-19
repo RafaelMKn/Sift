@@ -79,12 +79,13 @@ def test_tarefa_usa_portfolio_da_raiz_capturado_antes_da_coleta(
     )
     if tipo == "lote":
         csv = escrever_csv(
-            tmp_path, [(1, "https://loja-a.com.br/"), (2, "https://loja-b.com.br/")]
+            tmp_path,
+            [(1, "https://example-a.com.br/"), (2, "https://example-b.com.br/")],
         )
         tarefa = _esperar(tarefas, tarefas.processar_planilha(csv))
         pasta, total = saida / "lotes" / tarefa["lote_id"], 2
     else:
-        tarefa = _esperar(tarefas, tarefas.consultar_url("https://loja-a.com.br/"))
+        tarefa = _esperar(tarefas, tarefas.consultar_url("https://example-a.com.br/"))
         pasta, total = saida / "consultas" / tarefa["resultado_id"], 1
         assert not (pasta / "workspace" / "portfolio.json").exists()
         assert not (saida / "resultado.json").exists()

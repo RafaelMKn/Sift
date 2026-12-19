@@ -26,7 +26,7 @@ Preencha os campos em texto direto, sem indentação. Comentários HTML e blocos
 
 ## Execução e diagnóstico
 
-O [workflow](../../.github/workflows/pr-issue.yml) reexecuta ao abrir, editar, reabrir, atualizar commits ou tirar o PR do rascunho. As permissões do token são apenas de leitura. O estado da issue é consultado no momento da execução; fechar uma issue não dispara este workflow. Se houver alteração externa no estado, reexecute o check antes do merge. O GitHub Free não torna este check obrigatório no servidor; o caminho de merge é o documentado na governança.
+O [workflow](../../.github/workflows/pr-issue.yml) reexecuta ao abrir, editar, reabrir, atualizar commits ou tirar o PR do rascunho. As permissões do token são apenas de leitura. O estado da issue é consultado no momento da execução; fechar uma issue não dispara este workflow. Se houver alteração externa no estado, reexecute o check antes do merge. O ruleset da `main` exige este check (`Issue, evidência e revisão`) no servidor, conforme a [ADR 0012](../adr/0012-governanca-da-main-com-ruleset.md); o caminho de merge é o documentado na governança.
 
 Na raiz do worktree, para diagnosticar um PR existente apenas com operações de leitura, use `python3 scripts/checar-pr.py N` com `gh` autenticado (troque `N` pelo número do PR). `GH_REPO` pode explicitar o repositório. Para entrada de teste, `--json ARQUIVO` recebe o formato de `gh pr view --json body,headRefName,author`; a consulta da issue ainda é feita via `gh`. Defina `GH` para trocar o executável por um stub em testes. Erro de consulta reprova o gate.
 

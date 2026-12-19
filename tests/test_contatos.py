@@ -34,7 +34,7 @@ def test_formatos_brasileiros_normalizados():
 
 def test_links_whatsapp_e_tel_no_markdown():
     md = (
-        "[![zap](https://cdn.loja.com/whats@2x.png)](https://wa.me/5531999998888?text=Oi) "
+        "[![zap](https://cdn.example.com/whats@2x.png)](https://wa.me/5531999998888?text=Oi) "
         "[Fale conosco](https://api.whatsapp.com/send?phone=5511912345678&text=oi) "
         "[ligue](tel:+55%2041%203030-4040)"
     )

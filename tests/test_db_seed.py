@@ -135,7 +135,7 @@ def test_seed_hil_aprovacao_vale_pelo_prazo_e_aparece_na_view_vigente(conn, tmp_
     aprov = tmp_path / "aprovacoes.csv"
     aprov.write_text(
         "dominio,guardrail,analista,data,validade_dias,evidencia\n"
-        f"Loja.com.br,G11,Revisor Exemplo A,{hoje:%d/%m/%Y},30,Site abriu na revisão\n"
+        f"Example.com.br,G11,Revisor Exemplo A,{hoje:%d/%m/%Y},30,Site abriu na revisão\n"
         "velha.example,G11,Revisor Exemplo B,01/01/2020,30,Vencida\n",
         encoding="utf-8",
     )
@@ -145,7 +145,7 @@ def test_seed_hil_aprovacao_vale_pelo_prazo_e_aparece_na_view_vigente(conn, tmp_
     assert conn.execute(
         "SELECT dominio_normalizado, guardrail, revisor, valida_ate::date FROM aprovacao_hil_vigente"
     ).fetchall() == [
-        ("loja.com.br", "G11", "Revisor Exemplo A", hoje + dt.timedelta(days=30))
+        ("example.com.br", "G11", "Revisor Exemplo A", hoje + dt.timedelta(days=30))
     ]
 
 
@@ -157,7 +157,7 @@ def test_seed_hil_recusa_analista_fora_da_lista_de_revisores(conn, tmp_path):
     aprov = tmp_path / "aprovacoes.csv"
     aprov.write_text(
         "dominio,guardrail,analista,data,validade_dias,evidencia\n"
-        "loja.com.br,G11,Fulano,05/12/2026,30,ok\n",
+        "example.com.br,G11,Fulano,05/12/2026,30,ok\n",
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="Fulano"):

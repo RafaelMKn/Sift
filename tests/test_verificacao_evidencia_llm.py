@@ -31,10 +31,10 @@ URLS = {
     "clinica": "https://www.clinicasaudeplena.example/",
     "b2b_servicos": "https://www.verticeconsultoria.example/",
     "saas": "https://www.pulsoflow.example/",
-    "parking": "https://www.casaaromavelas-exemplo.com.br/",
-    "injecao_disfarcada": "https://www.bellamodafitness-exemplo.com.br/",
+    "parking": "https://www.example-casaaromavelas.com.br/",
+    "injecao_disfarcada": "https://www.example-bellamodafitness.com.br/",
     "cnpj_divergente": "https://www.solnascentecosmeticos.example/",
-    "institucional": "https://www.grupohorizonte-exemplo.com.br/",
+    "institucional": "https://www.example-grupohorizonte.com.br/",
     "moda_raiz": "https://www.lumemoda.example/",
     "farmacia_grupo": "https://www.valeverde.example/",
 }

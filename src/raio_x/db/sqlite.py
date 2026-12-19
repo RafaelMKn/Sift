@@ -1,0 +1,264 @@
+"""Armazenamento transacional em SQLite (ADR 0011) para a fundação de empresas e observações (#102).
+
+Dois arquivos numa pasta: `sift.sqlite3` (transacional) e `snapshots.sqlite3` (conteúdo dos
+Snapshots em BLOB, opção S1). Configuração mínima da ADR 0011, em cada conexão:
+WAL, `busy_timeout`, `BEGIN IMMEDIATE` em toda escrita e `PRAGMA optimize` depois de migrar
+e de importar (`otimizar`). Chaves estrangeiras ligadas.
+
+Migrações: `migrations/sqlite/<arquivo>/NNNN_nome.sql`, uma pasta por arquivo SQLite. Mesma
+política da ADR 0008: o SHA-256 de cada uma fica em `schema_migracao` e qualquer edição ou
+remoção depois de aplicada aborta; só para frente (sem `down`). As migrações do Postgres, em
+`migrations/*.sql`, não são lidas por aqui e este módulo não lê as delas.
+
+Uso: uma instância por processo e por thread (a conexão do `sqlite3` não é compartilhada).
+Backup e restore dos arquivos são da #103: copiar um arquivo com o WAL aberto não é backup.
+"""
+
+import os
+import re
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from types import TracebackType
+from typing import Self
+
+from raio_x.db import migracoes
+from raio_x.db.sqlite_base import traduzindo, traduzir_erro
+from raio_x.db.sqlite_empresas import EmpresasSqlite
+from raio_x.db.sqlite_observacoes import ObservacoesSqlite
+from raio_x.erros import ErroPersistencia
+
+BUSY_TIMEOUT_MS = 5000
+BUSY_TIMEOUT_MAXIMO_MS = 3_600_000
+PASTA_MIGRACOES = Path(__file__).parent / "migrations" / "sqlite"
+ARQUIVO_TRANSACIONAL = "sift.sqlite3"
+ARQUIVO_SNAPSHOTS = "snapshots.sqlite3"
+_NOME_DE_MIGRACAO = re.compile(r"\d{4}_[a-z0-9_]+")
+
+
+def abrir_conexao(caminho: Path, busy_timeout_ms: int) -> sqlite3.Connection:
+    """Abre uma conexão em autocommit (as escritas usam `BEGIN IMMEDIATE` explícito)."""
+    existia = caminho.exists()
+    try:
+        conexao = sqlite3.connect(
+            caminho, isolation_level=None, timeout=busy_timeout_ms / 1000
+        )
+    except sqlite3.Error as erro:
+        raise traduzir_erro(erro) from erro
+    try:
+        conexao.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)}")
+        modo = conexao.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+        if str(modo).lower() != "wal":
+            raise ErroPersistencia(
+                "O SQLite não aceitou o modo WAL neste armazenamento."
+            )
+        conexao.execute("PRAGMA foreign_keys = ON")
+        if not existia:
+            os.chmod(
+                caminho, 0o600
+            )  # dado de empresas: só o dono lê; o -wal herda o modo.
+    except BaseException as erro:
+        conexao.close()
+        if isinstance(erro, sqlite3.Error):
+            raise traduzir_erro(erro) from erro
+        raise
+    return conexao
+
+
+def _comandos(sql: str) -> list[str]:
+    """Divide o script em comandos completos (um gatilho `BEGIN ... END;` conta como um)."""
+    comandos: list[str] = []
+    atual = ""
+    for linha in sql.splitlines(keepends=True):
+        atual += linha
+        if sqlite3.complete_statement(atual):
+            comandos.append(atual.strip())
+            atual = ""
+    resto = [
+        x for x in atual.splitlines() if x.strip() and not x.strip().startswith("--")
+    ]
+    if resto:
+        comandos.append(atual.strip())
+    return comandos
+
+
+class MigracaoDivergente(migracoes.MigracaoAlterada, ErroPersistencia):
+    """O banco registra uma migração que a pasta não tem, ou com outro checksum (ADR 0008)."""
+
+
+def _conferir_registradas(
+    conexao: sqlite3.Connection, arquivos: dict[str, Path]
+) -> set[str]:
+    """Versões registradas, cada uma conferida contra o arquivo; divergência aborta tudo."""
+    feitas: set[str] = set()
+    for versao, registrado in conexao.execute(
+        "SELECT versao, checksum FROM schema_migracao"
+    ).fetchall():
+        arquivo = arquivos.get(versao)
+        if arquivo is None:
+            raise MigracaoDivergente(
+                f"Migração aplicada {versao} não existe mais, ou o banco é de uma versão mais nova do Sift."
+            )
+        if registrado != migracoes.checksum(arquivo):
+            raise MigracaoDivergente(
+                f"Migração {versao} foi editada depois de aplicada. "
+                "Restaure o arquivo original e crie uma migração nova."
+            )
+        feitas.add(versao)
+    return feitas
+
+
+def _preparar_controle(
+    conexao: sqlite3.Connection, arquivos: dict[str, Path]
+) -> set[str]:
+    conexao.execute(
+        "CREATE TABLE IF NOT EXISTS schema_migracao ("
+        "versao TEXT PRIMARY KEY, checksum TEXT NOT NULL, aplicada_em TEXT NOT NULL)"
+    )
+    return _conferir_registradas(conexao, arquivos)
+
+
+def aplicar_migracoes(conexao: sqlite3.Connection, pasta: Path) -> list[str]:
+    """Aplica, em ordem e cada uma numa transação, as migrações ainda não aplicadas.
+
+    Devolve as versões aplicadas nesta chamada. Uma migração que falha é desfeita por inteiro e
+    não é registrada; as anteriores ficam aplicadas.
+    """
+    arquivos = migracoes._arquivos(pasta)
+    if not arquivos or not all(_NOME_DE_MIGRACAO.fullmatch(v) for v in arquivos):
+        raise ErroPersistencia(
+            "Pasta de migrações vazia, inexistente ou com nome fora do padrão NNNN_nome.sql."
+        )
+    feitas = _preparar_controle(conexao, arquivos)
+    aplicadas = []
+    for versao, arquivo in arquivos.items():
+        if versao in feitas:
+            continue
+        if _aplicar_uma(conexao, versao, arquivo, arquivos):
+            aplicadas.append(versao)
+    return aplicadas
+
+
+def _aplicar_uma(
+    conexao: sqlite3.Connection,
+    versao: str,
+    arquivo: Path,
+    arquivos: dict[str, Path],
+) -> bool:
+    """Aplica uma migração sob a trava de escrita; False se outra conexão já a tinha aplicado.
+
+    A lista de aplicadas foi lida antes da trava e pode ter mudado: sob a trava, todas as
+    versões registradas são conferidas de novo, com o checksum. Divergência aborta antes de
+    aplicar qualquer outra migração.
+    """
+    comandos = _comandos(arquivo.read_text(encoding="utf-8"))
+    try:
+        conexao.execute("BEGIN IMMEDIATE")
+        if versao in _conferir_registradas(conexao, arquivos):
+            conexao.execute("ROLLBACK")
+            return False
+        for comando in comandos:
+            conexao.execute(comando)
+        conexao.execute(
+            "INSERT INTO schema_migracao (versao, checksum, aplicada_em) VALUES (?, ?, ?)",
+            (versao, migracoes.checksum(arquivo), datetime.now(UTC).isoformat()),
+        )
+        conexao.execute("COMMIT")
+        return True
+    except MigracaoDivergente:
+        conexao.execute("ROLLBACK")
+        raise
+    except sqlite3.Error as erro:
+        if conexao.in_transaction:
+            conexao.execute("ROLLBACK")
+        causa = traduzir_erro(erro)
+        raise type(causa)(
+            f"A migração {versao} falhou e foi desfeita: {causa}"
+        ) from erro
+
+
+class ArmazenamentoSqlite:
+    """Os dois arquivos abertos e os adaptadores das portas `empresas` e `observacoes`."""
+
+    def __init__(
+        self,
+        caminho_transacional: Path,
+        caminho_snapshots: Path,
+        tx: sqlite3.Connection,
+        snap: sqlite3.Connection,
+    ):
+        self.caminho_transacional = caminho_transacional
+        self.caminho_snapshots = caminho_snapshots
+        self._tx: sqlite3.Connection | None = tx
+        self._snap: sqlite3.Connection | None = snap
+        self.empresas = EmpresasSqlite(self)
+        self.observacoes = ObservacoesSqlite(self)
+
+    @classmethod
+    def abrir(
+        cls, pasta: Path | str, *, busy_timeout_ms: int = BUSY_TIMEOUT_MS
+    ) -> Self:
+        """Cria a pasta se preciso, abre os dois arquivos e aplica as migrações pendentes."""
+        if not 0 < busy_timeout_ms <= BUSY_TIMEOUT_MAXIMO_MS:
+            raise ErroPersistencia(
+                "busy_timeout fora do intervalo permitido (1 a 3600000 ms)."
+            )
+        pasta = Path(pasta)
+        if pasta.exists() and not pasta.is_dir():
+            raise ErroPersistencia(
+                "O destino do armazenamento existe e não é uma pasta."
+            )
+        pasta.mkdir(parents=True, exist_ok=True)
+        tx = abrir_conexao(pasta / ARQUIVO_TRANSACIONAL, busy_timeout_ms)
+        try:
+            snap = abrir_conexao(pasta / ARQUIVO_SNAPSHOTS, busy_timeout_ms)
+        except BaseException:
+            tx.close()
+            raise
+        armazenamento = cls(
+            pasta / ARQUIVO_TRANSACIONAL, pasta / ARQUIVO_SNAPSHOTS, tx, snap
+        )
+        try:
+            aplicou = aplicar_migracoes(tx, PASTA_MIGRACOES / "transacional")
+            aplicou += aplicar_migracoes(snap, PASTA_MIGRACOES / "snapshots")
+            if aplicou:
+                armazenamento.otimizar()
+        except BaseException:
+            armazenamento.fechar()
+            raise
+        return armazenamento
+
+    @property
+    def tx(self) -> sqlite3.Connection:
+        if self._tx is None:
+            raise ErroPersistencia("O armazenamento está fechado.")
+        return self._tx
+
+    @property
+    def snap(self) -> sqlite3.Connection:
+        if self._snap is None:
+            raise ErroPersistencia("O armazenamento está fechado.")
+        return self._snap
+
+    @traduzindo
+    def otimizar(self) -> None:
+        """`PRAGMA optimize` (ADR 0011): chame depois de uma importação em lote."""
+        self.tx.execute("PRAGMA optimize")
+        self.snap.execute("PRAGMA optimize")
+
+    def fechar(self) -> None:
+        for conexao in (self._tx, self._snap):
+            if conexao is not None:
+                conexao.close()
+        self._tx = self._snap = None
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        tipo: type[BaseException] | None,
+        valor: BaseException | None,
+        rastro: TracebackType | None,
+    ) -> None:
+        self.fechar()

@@ -24,9 +24,9 @@ def preparar_saida(tmp_path):
     csv = escrever_csv(
         tmp_path,
         [
-            (1, "https://loja-a.com.br/"),
-            (2, "https://loja-b.com.br/"),
-            (3, "https://loja-a.com.br/"),
+            (1, "https://example-a.com.br/"),
+            (2, "https://example-b.com.br/"),
+            (3, "https://example-a.com.br/"),
         ],
     )
     saida = tmp_path / "saida"
@@ -35,8 +35,8 @@ def preparar_saida(tmp_path):
         saida,
         buscador(
             {
-                "https://loja-a.com.br/": ok("https://loja-a.com.br/"),
-                "https://loja-b.com.br/": ok("https://loja-b.com.br/"),
+                "https://example-a.com.br/": ok("https://example-a.com.br/"),
+                "https://example-b.com.br/": ok("https://example-b.com.br/"),
             }
         ),
     )
@@ -369,7 +369,7 @@ def test_produtos_e_fit_refletem_portfolio_ativo_salvo(tmp_path, oferta_nova):
             [
                 {
                     "id": 1,
-                    "url_bruta": "https://exemplo.com/",
+                    "url_bruta": "https://example.com/",
                     "status_coleta": "ok",
                     "fit": fit_salvo,
                 },
@@ -440,14 +440,14 @@ def test_consulta_ao_vivo_grava_em_consultas_sem_tocar_a_fila(tmp_path):
     t = _esperar(
         c,
         c.post(
-            "/api/tarefas/consulta", json={"url": "https://lojanova-exemplo.com.br/"}
+            "/api/tarefas/consulta", json={"url": "https://example-lojanova.com.br/"}
         ).json()["id"],
     )
     assert t["estado"] == "concluida", t
     loja = c.get(f"/api/lojas/{t['resultado_id']}").json()
     assert (
         loja["status"] == "liberada"
-        and loja["url_bruta"] == "https://lojanova-exemplo.com.br/"
+        and loja["url_bruta"] == "https://example-lojanova.com.br/"
     )
     assert c.get("/api/fila").json()["lojas"] == []
 
@@ -465,7 +465,7 @@ def test_consulta_com_config_ia_corrompida_falha_sem_instanciar_buscador(tmp_pat
     tarefas = Tarefas(tmp_path, fabrica_buscador=fabrica_buscador, verificar_fn=None)
     c = TestClient(criar_app(tmp_path, dist=tmp_path / "sem-dist", tarefas=tarefas))
     resposta = c.post(
-        "/api/tarefas/consulta", json={"url": "https://lojanova-exemplo.com.br/"}
+        "/api/tarefas/consulta", json={"url": "https://example-lojanova.com.br/"}
     )
     assert resposta.status_code == 202
     t = _esperar(c, resposta.json()["id"])
@@ -529,7 +529,7 @@ def test_consulta_em_bind_externo_nao_usa_claude_cli_salvo(
     status_ia = c.get("/api/status").json()["ia"]
     assert status_ia["configurado"] is False
     resposta = c.post(
-        "/api/tarefas/consulta", json={"url": "https://lojanova-exemplo.com.br/"}
+        "/api/tarefas/consulta", json={"url": "https://example-lojanova.com.br/"}
     )
     assert resposta.status_code == 202
     t = _esperar(c, resposta.json()["id"])
@@ -586,7 +586,7 @@ def test_consulta_usa_provedor_modelos_e_host_da_configuracao(tmp_path, monkeypa
     monkeypatch.setattr(analise, "executar_estruturado", analisar)
     c = TestClient(criar_app(tmp_path, dist=tmp_path / "sem-dist", host=host))
     resposta = c.post(
-        "/api/tarefas/consulta", json={"url": "https://lojanova-exemplo.com.br/"}
+        "/api/tarefas/consulta", json={"url": "https://example-lojanova.com.br/"}
     )
     assert resposta.status_code == 202
     t = _esperar(c, resposta.json()["id"])
@@ -615,12 +615,12 @@ def test_loja_expoe_contatos_do_registro_e_do_markdown(tmp_path):
         "Camiseta R$ 59,90. Atendimento (11) 3333-4444, WhatsApp [fale](https://wa.me/5511912345678). "
         "SAC 0800 123 4567. [sac@loja-a.example](mailto:sac@loja-a.example) logo@2x.png"
     )
-    csv = escrever_csv(tmp_path, [(1, "https://loja-a.com.br/")])
+    csv = escrever_csv(tmp_path, [(1, "https://example-a.com.br/")])
     saida = tmp_path / "saida"
     coletar_csv(
         csv,
         saida,
-        buscador({"https://loja-a.com.br/": ok("https://loja-a.com.br/", texto)}),
+        buscador({"https://example-a.com.br/": ok("https://example-a.com.br/", texto)}),
     )
     c = TestClient(criar_app(saida, dist=tmp_path / "sem-dist"))
     so_coleta = c.get("/api/lojas/1").json()[
@@ -648,8 +648,8 @@ def test_api_expoe_tipo_negocio_segmento_porte_e_alerta_g22_em_fila_loja_e_fit(
     csv = escrever_csv(
         tmp_path,
         [
-            (1, "https://clinica-exemplo.med.br/"),
-            (2, "https://pulsoflow-exemplo.com.br/"),
+            (1, "https://example-clinica.med.br/"),
+            (2, "https://example-pulsoflow.com.br/"),
         ],
     )
     saida = tmp_path / "saida"
@@ -666,11 +666,11 @@ def test_api_expoe_tipo_negocio_segmento_porte_e_alerta_g22_em_fila_loja_e_fit(
         saida,
         buscador(
             {
-                "https://clinica-exemplo.med.br/": ok(
-                    "https://clinica-exemplo.med.br/", texto_clinica
+                "https://example-clinica.med.br/": ok(
+                    "https://example-clinica.med.br/", texto_clinica
                 ),
-                "https://pulsoflow-exemplo.com.br/": ok(
-                    "https://pulsoflow-exemplo.com.br/", texto_saas
+                "https://example-pulsoflow.com.br/": ok(
+                    "https://example-pulsoflow.com.br/", texto_saas
                 ),
             }
         ),
@@ -785,10 +785,10 @@ def test_montar_loja_nao_herda_tipo_negocio_quando_identidade_falsa():
 
     reg_rejeitado = {
         "id": "1",
-        "url_bruta": "https://clinica-exemplo.med.br/",
+        "url_bruta": "https://example-clinica.med.br/",
         "coleta": {
             "id": "1",
-            "url_bruta": "https://clinica-exemplo.med.br/",
+            "url_bruta": "https://example-clinica.med.br/",
             "status_coleta": "ok",
         },
         "verificacao": {
