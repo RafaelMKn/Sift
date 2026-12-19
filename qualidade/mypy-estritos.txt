@@ -20,6 +20,15 @@ raio_x.catalogo.osm
 raio_x.catalogo.publicacao
 raio_x.catalogo.rfb
 raio_x.catalogo.validacao
+raio_x.discovery
+raio_x.discovery.adaptador
+raio_x.discovery.candidato
+raio_x.discovery.catalogo
+raio_x.discovery.descoberta
+raio_x.discovery.erros
+raio_x.discovery.fontes
+raio_x.discovery.plano
+raio_x.discovery.resolucao
 raio_x.empresas
 raio_x.observacoes
 raio_x.pistas
