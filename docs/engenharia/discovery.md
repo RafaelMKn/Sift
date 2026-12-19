@@ -1,0 +1,107 @@
+# Descoberta de candidatos (QueryPlan e catálogo)
+
+Parte 1 da [#35](https://github.com/RafaelMKn/Sift/issues/35), na issue [#153](https://github.com/RafaelMKn/Sift/issues/153). O pacote é [`src/raio_x/discovery/`](../../src/raio_x/discovery/). É a parte pura do planner: o plano congelado, um adaptador de descoberta sobre o catálogo e a resolução dos candidatos contra as empresas do Workspace.
+
+Fora desta parte, e não feito no código:
+
+- gravar `ProspectingRun` e a prévia com seleção (parte 2, depois do esquema de execução da [#145](https://github.com/RafaelMKn/Sift/issues/145), na [#154](https://github.com/RafaelMKn/Sift/issues/154));
+- busca web e qualquer fonte que o [manifesto de fontes](../coleta/politicas-fontes.md) não autorize para descoberta;
+- interpretar `icp` e `oferta` (o ICP versionado é da [#46](https://github.com/RafaelMKn/Sift/issues/46));
+- alterar o catálogo, `empresas.py`, `tarefas.py`, a web ou a CLI. A CLI `catalogo consultar` da [#115](https://github.com/RafaelMKn/Sift/issues/115) usa a mesma API de leitura do catálogo e não é usada aqui.
+
+## Camada
+
+`discovery` está na camada `observacoes : discovery` do [`.importlinter`](../../.importlinter): acima de `empresas` e do `catalogo`, abaixo de `analise` e dos demais módulos de Domínio. Importa `raio_x.catalogo`, `raio_x.empresas` e `raio_x.erros`. É uma linha de camada nova; nenhuma exceção. Veja [arquitetura das camadas](arquitetura-camadas.md). Os módulos novos estão em `qualidade/mypy-estritos.txt`.
+
+## QueryPlan
+
+[`plano.py`](../../src/raio_x/discovery/plano.py). Dataclass imutável (`frozen`), só com argumentos nomeados. `meta` e `orcamento` são obrigatórios.
+
+| Campo | Tipo | Regra |
+|---|---|---|
+| `texto` | texto | até 200 caracteres, espaços colapsados, sem caractere de controle |
+| `ufs` | lista | duas letras maiúsculas |
+| `municipios` | lista | código do município da RFB (`municipio_codigo` do catálogo) |
+| `cnaes` | lista | CNAE de 7 dígitos |
+| `tipos_negocio` | lista | um dos cinco tipos do Beta (`raio_x.catalogo.TIPOS_NEGOCIO`) |
+| `icp`, `oferta` | texto ou `None` | referência opaca, até 200 caracteres, não vazia quando presente |
+| `meta` | inteiro | de 1 a 10.000: quantos candidatos promovíveis o plano quer |
+| `orcamento` | inteiro | de 1 a 1.000.000 e não menor que `meta`: o máximo de registros lidos das fontes |
+| `escopo` | texto | `novas`, `conhecidas` ou `ambas` (padrão `ambas`) |
+| `exclusoes` | lista | identidades de candidato: `cnpj:<14 dígitos>` ou `osm:<tipo>:<id>` |
+
+- Cada lista tem no máximo 20 valores (1.000 nas exclusões). Dentro de um filtro, os valores valem como OU; entre filtros, como E. O produto de `ufs`, `municipios`, `cnaes` e `tipos_negocio` pode ter no máximo 64 combinações, porque cada combinação é uma consulta ao catálogo por página.
+- Plano sem texto e sem filtro é recusado (plano vazio).
+- O plano se normaliza ao ser criado: listas sem repetição e em ordem, texto em NFC e sem espaços repetidos. Para editar, use `dataclasses.replace`: a validação roda de novo.
+- **Serialização canônica:** `canonico()` devolve o JSON com chaves em ordem, sem espaços e em ASCII, com `versao_plano` igual a 1. `sha256` é o SHA-256 desse texto. Planos equivalentes têm o mesmo hash. `QueryPlan.de_json` e `QueryPlan.de_dict` fazem o caminho de volta e recusam campo desconhecido, chave repetida, `NaN`, versão diferente de 1 e `meta` ou `orcamento` ausentes.
+- **Recusas:** `PlanoInvalido` (também `ValueError`) com o nome do campo e sem o valor recebido.
+
+## Adaptador de descoberta
+
+[`adaptador.py`](../../src/raio_x/discovery/adaptador.py). O protocolo `AdaptadorDescoberta` tem quatro métodos:
+
+- `capabilities()`: `Capacidades(nome, filtros)`, com o nome estável do adaptador e os filtros do plano que ele aplica de fato (`texto`, `ufs`, `municipios`, `cnaes`, `tipos_negocio`);
+- `source_policy()`: os ids das fontes do manifesto que ele consulta;
+- `discover(plano, limite=, apos=)`: uma `PaginaBruta` (`itens`, `proximo`, `versao`, `lidos`, `avisos`), em ordem determinística, com cursor;
+- `normalize(bruto)`: um registro bruto vira `Candidato`.
+
+`lidos` conta os registros que a fonte devolveu, inclusive os que o adaptador descartou, e é o que o orçamento consome. `avisos` são códigos que vão para o resultado.
+
+## Fontes autorizadas
+
+[`fontes.py`](../../src/raio_x/discovery/fontes.py) espelha o quadro "Resumo" de [`politicas-fontes.md`](../coleta/politicas-fontes.md): `POLITICAS` tem uma entrada por linha do quadro, com o nome e o texto do status iguais aos do documento (o teste `test_discovery_fontes.py` compara os dois). O campo `descoberta` é verdadeiro só para `rfb` e `osm`, as fontes com status `permitido` simples e presentes no Beta. Busca web, sites das empresas e as demais ficam fora.
+
+O adaptador não declara a própria autorização. Antes de consultar qualquer coisa, o `Descobridor` passa o `source_policy` de todos os adaptadores por `exigir_autorizadas`; uma fonte desconhecida ou não autorizada levanta `FonteNaoAutorizada` e nenhum adaptador é consultado. Um candidato cuja origem não esteja no `source_policy` do adaptador que o devolveu também levanta `FonteNaoAutorizada`.
+
+## Adaptador do catálogo
+
+[`catalogo.py`](../../src/raio_x/discovery/catalogo.py). `AdaptadorCatalogo(catalogo)` recebe uma `VersaoCatalogo` já aberta (`raio_x.catalogo.abrir`), que quem chama fecha. Só usa `estabelecimentos` e `pontos_osm`; não altera o catálogo. Como todas as páginas saem do mesmo objeto, a versão não muda no meio.
+
+- **Fluxo:** primeiro os estabelecimentos da RFB, em ordem de CNPJ; depois os pontos do OSM, em ordem de tipo e id. Cursores: `rfb:<cnpj>`, `osm:` e `osm:<tipo>:<id>`.
+- **Filtros em lista:** uma consulta ao catálogo por combinação; as páginas são unidas, sem repetição e em ordem.
+- **RFB:** `ufs`, `municipios`, `cnaes` e `tipos_negocio`. Cada registro vira um candidato com `fonte` `rfb`, o CNPJ, `nome_fantasia` (ou o nome empresarial), o CNAE principal e o Tipo de negócio esperado.
+- **OSM:** `ufs` e `municipios` vão para a consulta; `tipos_negocio` filtra pelo tipo esperado das etiquetas (`raio_x.catalogo.osm.tipos_esperados`). O ponto vira um candidato com `fonte` `osm`, a chave `<tipo>:<id>`, sem CNPJ.
+- **O que o catálogo não tem:** o ponto do OSM não traz CNPJ e a RFB não traz site. Nenhum cruzamento por nome, domínio ou posição é feito, então um ponto do OSM é sempre um candidato próprio e todo candidato do catálogo tem `dominio` `None`. Empresa sem site continua candidata. O campo `dominio` existe para adaptadores que o tragam.
+- **Com `cnaes` no plano**, o OSM não é consultado (o ponto não tem CNAE) e o resultado traz o aviso `catalogo:osm_nao_consultado_com_cnae`.
+- **`texto`** não é aplicado pelo catálogo; o resultado traz o aviso `catalogo:filtro_nao_aplicado:texto`.
+- Parâmetro recusado pelo catálogo (por exemplo, CNAE fora do mapa do Beta) levanta o `ParametroInvalido` do catálogo.
+
+## Resolução contra as empresas do Workspace
+
+[`resolucao.py`](../../src/raio_x/discovery/resolucao.py). `ResolvedorDeEmpresas(armazenamento, workspace_id)` só lê. `ServicoEmpresas` não tem consulta por CNPJ e esta parte não altera `empresas.py`; por isso o resolvedor usa a porta `ArmazenamentoEmpresas`, a mesma que o `ServicoEmpresas` usa (`obter_estabelecimento_por_cnpj` e `listar_companies_da_raiz`). Regras, nesta ordem:
+
+1. CNPJ completo igual ao de uma Establishment do Workspace: `conhecida`, com a Company e a unidade. O CNPJ completo é único por Workspace, então vence a raiz compartilhada.
+2. Sem unidade igual, o CNPJ raiz (8 primeiros dígitos) com exatamente uma Company: `conhecida`, só com a Company (a unidade é nova). Com mais de uma Company: `ambigua`.
+3. Sem correspondência, ou sem CNPJ: `nova`.
+
+Nunca se funde por nome nem por domínio: nenhum dos dois é consultado, nem na resolução nem na deduplicação. O resolvedor compara o CNPJ por igualdade e não confere os dígitos verificadores (o catálogo exige 14 dígitos).
+
+## Descobridor, escopo e deduplicação
+
+[`descoberta.py`](../../src/raio_x/discovery/descoberta.py). `Descobridor(adaptadores, resolvedor).descobrir(plano)` devolve uma `Descoberta` e é só leitura. Os adaptadores são consultados em ordem do nome, página a página (`TAMANHO_LOTE`, 200, ou o que resta do orçamento):
+
+- **Exclusões** do plano são descartadas e contadas.
+- **Deduplicação:** o mesmo candidato (mesma identidade: o CNPJ, ou `<fonte>:<chave>`) visto de novo é mesclado: campo vazio é preenchido pelo outro e as `origens` se somam. Não há duplicata.
+- **Ambíguo não é promovido:** vai para `ambiguos`, nunca para `candidatos`, em qualquer escopo. Quem decide o que fazer com ele é a revisão humana, fora desta parte.
+- **Escopo:** `novas` promove só `nova`; `conhecidas`, só `conhecida`; `ambas`, as duas. O resto conta em `contagens.fora_do_escopo`.
+- **Parada:** a leitura termina ao juntar `meta` promovíveis ou ao gastar o `orcamento`; neste caso `orcamento_esgotado` é verdadeiro. A checagem é por página: com filtros em lista, uma página pode passar do orçamento. Como cada combinação relê linhas, `contagens.lidos` depende do tamanho do lote; os candidatos, não.
+- **Registro que não normaliza** (`CandidatoInvalido`) é contado em `contagens.recusados` e listado em `recusas` (adaptador e código, até 50), sem o valor.
+- **Adaptador fora do contrato** levanta `AdaptadorInvalido`: página incoerente (`lidos` menor que os itens), versão da fonte diferente entre as páginas, cursor que não avança, adaptador que não progride dentro do orçamento ou dois adaptadores com o mesmo nome.
+- **Avisos:** filtro do plano que o adaptador não aplica (`<adaptador>:filtro_nao_aplicado:<campo>`) e os avisos das páginas, em ordem alfabética.
+
+## Paginação e idempotência
+
+`Descoberta.pagina(tamanho, apos=None)` devolve uma `PaginaDeCandidatos` (`itens`, `proximo`, `total`) sobre `candidatos`, que o resultado congela. O tamanho vai de 1 a 1.000. O cursor é `<impressão>.<posição>`: a impressão resume o hash do plano, a versão de cada adaptador e a lista inteira de candidatos. Cursor de outro plano, de outra versão do catálogo ou de outro estado do Workspace (por exemplo, uma empresa que passou a ser conhecida e mudou a lista) levanta `CursorInvalido`, assim como cursor malformado ou além do fim. O mesmo plano, a mesma versão do catálogo e o mesmo estado do Workspace dão a mesma `Descoberta` e as mesmas páginas; `descobrir` não grava nada no Workspace nem no catálogo.
+
+Refazer a descoberta a cada página relê o catálogo; guardar a `Descoberta` em memória e paginá-la não. A persistência dela é da #154.
+
+## Como verificar
+
+```bash
+uv run pytest tests/discovery
+SIFT_DIFF_BASE=origin/main bash verificar.d/py-c901.sh
+bash verificar.d/py-importlinter.sh
+python scripts/checar-mypy-estritos.py
+```
+
+Os testes usam um catálogo sintético publicado no próprio teste, CNPJs com dígito verificador errado (nenhum é de empresa) e os domínios reservados `example.com` e `example.com.br`. A única exceção é um teste de integração com o SQLite real, que usa os CNPJs sintéticos válidos do `catalogo_sintetico`, porque `ServicoEmpresas` só registra CNPJ com dígitos corretos.
