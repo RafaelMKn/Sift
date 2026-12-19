@@ -11,16 +11,18 @@ A fonte de verdade é o [`.importlinter`](../.importlinter). O mapa abaixo lista
 | Ponto de entrada | `__main__` |
 | CLI e entrada de dados | `cli`, `zona_abertura` |
 | Interface HTTP | `web` |
+| Migração do Beta | `migracao_beta` |
 | Aplicação | `pipeline`, `lotes`, `exportar` |
 | Domínio | `analise`, `contatos`, `guardrails_crawl`, `guardrails_lead`, `guardrails_url`, `liberacao`, `portfolio`, `verificacao_evidencia` |
+| Entidades do Workspace (Domínio) | `observacoes` e, abaixo dele, `empresas` |
 | Infraestrutura | `coleta`, `db`, `catalogo`, `provedores_ia` |
-| Núcleo compartilhado | `erros`, `sanitizacao` |
+| Núcleo compartilhado | `erros`, `sanitizacao`, `arquivos`, `observabilidade` |
 
 Três contratos adicionais proíbem ciclos entre módulos irmãos e dependências de `raio_x.web` para `raio_x.db` e para `raio_x.catalogo`, diretas ou transitivas (o [catálogo](engenharia/catalogo.md) é o armazenamento do catálogo regional). As únicas exceções ao sentido das camadas são `coleta → guardrails_url`, `db.importar → guardrails_url` e `db.importar → liberacao`; elas não relaxam os outros contratos. O mapa descreve imports estáticos, não a sequência de execução nem imports dinâmicos.
 
-## Entidades de domínio do Beta (proposta)
+## Entidades de domínio do Beta
 
-A [ADR 0010](adr/0010-glossario-e-fronteiras-de-dominio.md) é uma proposta: define as entidades, as chaves, o dono (`workspace_id` ou global) e o módulo de cada uma. Só o catálogo público, compartilhado e sem `workspace_id`, já é decisão. Os módulos novos do diagrama não existem em `src/raio_x` nem no [`.importlinter`](../.importlinter); cada issue que criar um módulo o inclui no contrato. O diagrama mostra as relações, não imports.
+A [ADR 0010](adr/0010-glossario-e-fronteiras-de-dominio.md), Aceita desde 19/12/2026, define as entidades, as chaves, o dono (`workspace_id` ou global) e o módulo de cada uma. Estão aceitos os nomes, as chaves de identidade (exceto as do catálogo) e as regras de identidade; seguem como proposta os detalhes de contrato do catálogo público e os módulos que ainda não existem. Dos módulos da ADR, `empresas`, `observacoes` e `catalogo` já existem em `src/raio_x` e constam do [`.importlinter`](../.importlinter); `execucao`, `evidencias`, `qualificacao` e `listas` não existem, e cada issue que criar um módulo o inclui no contrato. O diagrama mostra as relações, não imports.
 
 ```mermaid
 flowchart LR

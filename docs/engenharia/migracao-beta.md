@@ -5,9 +5,9 @@ Este documento é o plano da issue #26. Ele diz, para cada arquivo e cada rota d
 Estado do que é decisão e do que é proposta:
 
 - **Decidido e vigente:** a política da [ADR 0008](../adr/0008-persistencia-e-isolamento.md) (migração imutável e forward-only, backup antes de migrar, `workspace_id` em toda entidade nova) e o envelope `versao_esquema` (#5, atualização de 18/12/2026 da mesma ADR).
-- **Proposta:** as entidades, as chaves e os módulos da [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md), que está com status Proposta. Todo destino da seção 2 segue essa proposta. Se a ADR mudar um nome ou uma chave, este plano muda junto, antes de virar código.
+- **Decidido e vigente (ADR 0010):** os nomes das entidades, as chaves de identidade (exceto as do catálogo) e as regras de identidade da [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md), Aceita desde 19/12/2026 pela decisão do mantenedor na [#105](https://github.com/RafaelMKn/Sift/issues/105). Todo destino da seção 2 segue a ADR. Se a ADR mudar um nome ou uma chave, este plano muda junto, antes de virar código. Seguem como proposta da ADR os detalhes de contrato do catálogo e os módulos que ainda não existem.
 - **Proposta deste plano:** os passos, as contagens, a tabela de correspondência de IDs e as deprecações. Cada ponto sem decisão do mantenedor está marcado como proposta ou listado na seção 8.
-- **Armazenamento:** a decisão do mantenedor, registrada na [issue #10](https://github.com/RafaelMKn/Sift/issues/10#issuecomment-7858260118), é SQLite em modo WAL para o transacional, Parquet versionado com DuckDB para o catálogo e BLOB num SQLite separado para os snapshots. A ADR 0011 que a documenta está em revisão no [PR #69](https://github.com/RafaelMKn/Sift/pull/69) e ainda não consta da `main`. Os passos abaixo não dependem dessa escolha: dizem o que cada um exige do armazenamento, não como ele é feito.
+- **Armazenamento:** a decisão do mantenedor, registrada na [issue #10](https://github.com/RafaelMKn/Sift/issues/10#issuecomment-7858260118), é SQLite em modo WAL para o transacional, Parquet versionado com DuckDB para o catálogo e BLOB num SQLite separado para os snapshots. A [ADR 0011](../adr/0011-armazenamento-beta.md), Aceita, a documenta e consta da `main`. Os passos abaixo não dependem dessa escolha: dizem o que cada um exige do armazenamento, não como ele é feito.
 
 Tudo o que o inventário afirma foi conferido no código e no OpenAPI da `main` na data deste documento (19/12/2026).
 
@@ -87,7 +87,7 @@ A segunda conferência sai com código 1 se alguma rota do OpenAPI não tiver li
 
 Como a rota resolve o Lead (`web/app.py::_achar`): sem `lote_id`, procura primeiro `consultas/<id_>/` e, se não existir, o `id` no lote ativo (ou na raiz, sem histórico); com `lote_id`, só nesse lote. O identificador estável de um Lead é, portanto, o par `(origem, id)`, em que a origem é o `lote_id`, o id de consulta avulsa `C...` ou a raiz `saida/` (seção 3, "Idempotência"). Dentro de uma origem de lote o `id` é único: a planilha com `id` repetido é recusada (`ID duplicado`). Na raiz, `ler_planilha` não faz essa checagem.
 
-## 2. Destino de cada dado, segundo a ADR 0010 (proposta)
+## 2. Destino de cada dado, segundo a ADR 0010
 
 Regras gerais, para todo o mapeamento:
 
@@ -95,10 +95,10 @@ Regras gerais, para todo o mapeamento:
 - A migração não funde nada. A ADR 0010 não define regra de fusão (regras de identidade 1, 3 e 4): dois Leads com o mesmo domínio, ou com o mesmo nome, viram duas Companies que compartilham, no máximo, uma ResourceIdentity.
 - O que a ADR 0010 não nomeia fica no **registro legado**: a cópia fiel do registro de `resultado.json`, guardada ao lado da entidade nova. As rotas legadas continuam respondendo a partir dele até a troca de fonte (passo 6) e depois dela, para os campos que ainda não têm entidade. Isto é proposta deste plano.
 
-| Dado atual | Destino (ADR 0010, proposta) | Observação |
+| Dado atual | Destino (ADR 0010) | Observação |
 | --- | --- | --- |
 | Lead (registro de `resultado.json` de lote, de consulta avulsa ou da raiz `saida/`) | Uma Company por Lead e por origem, com `company_id` opaco novo | O registro legado não tem CNPJ, unidade nem endereço: a migração não cria Establishment nem CNPJ. `guardrails_crawl.cnpjs_invalidos` são sinais do registro legado, não identidade |
-| `url_limpa`, `coleta.evidencia.fonte`, `dominio` | ResourceIdentity (`dominio`, ou plataforma e handle para perfil social) e SourceOccurrence | O valor canônico vem de `normalizar_recurso` (domínio registrável, como na ADR 0010, depois da #144); o legado guarda o host sem `www.`. A correspondência de IDs guarda o `dominio` legado intacto para a rota |
+| `url_limpa`, `coleta.evidencia.fonte`, `dominio` | ResourceIdentity (`dominio`, ou plataforma e handle para perfil social) e SourceOccurrence | O valor canônico vem de `normalizar_recurso("dominio", host)` (`src/raio_x/migracao_beta/leitura.py:428-429`), que devolve o domínio registrável (eTLD+1; `src/raio_x/empresas.py:178-209`, como na ADR 0010). O `dominio` legado do registro é o host em minúsculas sem `www.`, com o subdomínio mantido (`src/raio_x/pipeline.py:215-221`, `src/raio_x/web/dados.py:77-82`, `src/raio_x/migracao_beta/leitura.py:310-320`); ele não é a chave. A correspondência de IDs guarda o `dominio` legado intacto para a rota (`src/raio_x/migracao_beta/carga.py:255`) |
 | Rodada (`rodada.rodada_id`, `iniciada_em`, `versao_codigo`) e as etapas do registro | InvestigationRun avulsa (a ADR 0010 diz que pode ser avulsa), uma por Lead e rodada. A chave é `(origem, id, rodada_id)`: `rodada_id` sozinho não serve, porque todos os Leads da mesma rodada o compartilham. Registro sem carimbo de rodada (raiz da coleta direta) gera a InvestigationRun com `rodada_id` nulo, e a chave é `(origem, id)` | O estado de execução fica separado do estado de qualificação (#34). A chave está em "Idempotência", seção 3 |
 | Lote (`lotes/historico.json`) | **Sem entidade na ADR 0010.** Fica como agrupamento legado (`lote_id`, metadados, estado, `tarefa_id`, `ativo`), ligado às InvestigationRuns do lote. A raiz e a consulta avulsa não têm lote | A ADR diz que Lead e Lote continuam termos do produto e remete o mapeamento a este plano. A #34 manda manter o histórico de lotes |
 | Consulta avulsa (`consultas/<id>/`) | Company e InvestigationRun avulsa, sem Lote | Mantém o id `C...` |
@@ -106,7 +106,7 @@ Regras gerais, para todo o mapeamento:
 | `coleta.evidencia` e o markdown, nos dois layouts (`md/<id>.md` e `NNN.md` direto) | Snapshot, com SHA-256 do conteúdo, ligado à SourceOccurrence | O caminho vem de `coleta.evidencia.arquivo`, relativo à pasta do resultado, como a rota de markdown o lê; os dois layouts terminam no mesmo Snapshot. Registro sem arquivo markdown não gera Snapshot; o dry-run o conta e o registro legado o preserva |
 | `verificacao.dimensoes[].evidencias[]` (`trecho`, `tipo`) | Evidence: trecho literal de um Snapshot, com a URL de origem (`coleta.evidencia.fonte`) e a data (`coletado_em`) do registro | O tipo `Evidencia` do código guarda só `trecho` e `tipo`; a URL e a data vêm da coleta (ADR 0010, contexto). Evidence sem Snapshot não existe na proposta: entra no registro legado |
 | Dimensões liberadas, `liberacao`, `pendencias`, `hil`, `status` | **Sem entidade na ADR 0010.** Ficam no registro legado | O Claim da #41 tem outros estados (observado, estimado, desconhecido, conflitante, restrito, desatualizado) e a migração não cria Claim: nenhuma dimensão liberada equivale a um desses estados |
-| `contatos` (telefones e e-mails) | FieldObservation, com Snapshot, SourceOccurrence e ResourceIdentity de origem | Pela condição de atribuição (A) da ADR, que é proposta, um contato sem CNPJ, endereço ou nome no trecho fica **sem alvo**. Ver pergunta 2 da seção 8 |
+| `contatos` (telefones e e-mails) | FieldObservation, com Snapshot, SourceOccurrence e ResourceIdentity de origem | Pela condição de atribuição (A) da ADR, decidida na pergunta 3 da #105, um contato sem CNPJ, endereço ou nome no trecho fica **sem alvo**. Ver pergunta 2 da seção 8 |
 | `analise` (tipo de negócio, potencial, segmento, porte) e `fit` | **Sem entidade na ADR 0010.** Ficam no registro legado | A ADR remete o Fit versionado às issues #44 e #48 e cita a #46 para o ICP e a QualificationPolicy |
 | `workspace/portfolio.json` | **Sem entidade nomeada na ADR 0010**, que só usa `oferta_id` como referência (Qualification, ListMembership, ExportMember) | Proposta: a oferta mantém o `id` atual como `oferta_id`, com `workspace_id`. Ver pergunta 3 da seção 8 |
 | `workspace/config_ia.json` | Fica em arquivo, com o envelope | É configuração do Workspace, sem entidade na ADR |
@@ -205,7 +205,7 @@ Regra do repositório, de [contratos.md](contratos.md#regra-para-rotas-legadas):
 
 ### 4.4 Deprecações propostas
 
-A deprecação só vale quando está nesta lista. Marcos são os milestones do repositório: M1 (Fundação operacional e discovery, #32), M2 (Execução, coleta e orquestração, #34), M4 (ICP, gates, ranking e listas, #48 e #49) e M6 (Release do Beta e piloto).
+Para os formatos antigos (JSON e Lotes), o limite "Fim do M6" é decisão do mantenedor (#105, pergunta 4; ADR 0010, decisão 4); o resto da tabela segue como proposta deste plano. A deprecação só vale quando está nesta lista. Marcos são os milestones do repositório: M1 (Fundação operacional e discovery, #32), M2 (Execução, coleta e orquestração, #34), M4 (ICP, gates, ranking e listas, #48 e #49) e M6 (Release do Beta e piloto).
 
 | O que | O que muda | A partir de | Mantido até | Remoção |
 | --- | --- | --- | --- | --- |
@@ -392,18 +392,18 @@ Antes do passo 6, o rollback é descartar o armazenamento novo, que ainda não �
 
 ## 8. Perguntas abertas e propostas sem decisão
 
-São perguntas para a #32 e para o mantenedor. Nenhuma foi respondida neste documento; onde ele precisou de um valor, usou a proposta marcada.
+Eram perguntas para a #32 e para o mantenedor. Este documento não respondeu nenhuma; onde precisou de um valor, usou a proposta marcada. Depois dele, a #105 respondeu as perguntas 1, 2 e 6 (ADR 0010, decisões 1, 2 e 4) e a #103 respondeu a 5. Seguem abertas a 3 e a 4, com a proposta indicada.
 
-1. **Fusão de Leads do mesmo domínio.** A ADR 0010 não tem regra de fusão. Proposta deste plano: não fundir, e cada Lead vira uma Company. O importador Postgres de hoje, em contraste, reúne linhas do mesmo domínio num `parceiro`.
-2. **Atribuição dos contatos migrados.** Pela condição (A) da ADR, um contato extraído do markdown sem CNPJ, endereço ou nome no trecho fica sem alvo. Se o Lead deve ser o alvo na migração, é regra nova.
+1. **Fusão de Leads do mesmo domínio.** Respondida pela [#105](https://github.com/RafaelMKn/Sift/issues/105) (ADR 0010, decisão 1): os Leads do mesmo domínio não se fundem, e cada Lead vira uma Company. A ADR 0010 não tem regra de fusão. O importador Postgres de hoje, em contraste, reúne linhas do mesmo domínio num `parceiro`.
+2. **Atribuição dos contatos migrados.** Respondida pela #105 (ADR 0010, decisões 2 e 3): contato migrado sem empresa definida fica sem empresa, e a atribuição só vale quando a evidência aponta exatamente uma empresa (condição A). O Lead de origem não é o alvo por padrão (seção 3.1, "Contatos").
 3. **Entidade da oferta.** A ADR 0010 usa `oferta_id` sem definir a entidade. Proposta: o `id` atual do portfólio vira `oferta_id`.
 4. **Registro sem markdown.** Evidence e FieldObservation exigem Snapshot na proposta. Proposta: o registro vai só para o registro legado, e o dry-run o conta.
 5. **Local e backup do arquivo do banco.** Respondida na implementação da #103, que a #32 designou para isso: os dois arquivos ficam em `saida/banco/` e o `sift backup` os inclui pela API de backup online do SQLite, sem copiar o arquivo aberto; o `sift restaurar` os confere. O comando não mudou. Ver [`persistencia.md`](persistencia.md#bancos-sqlite-do-beta-local-backup-e-restore-103).
-6. **Limite das deprecações.** Os nomes e a ordem dos marcos são os dos milestones do repositório. Este plano propõe o fim do M6 como limite; mudá-lo é decisão do mantenedor.
+6. **Limite das deprecações.** Os nomes e a ordem dos marcos são os dos milestones do repositório. Respondida pela #105 (ADR 0010, decisão 4): os formatos antigos (JSON e Lotes) valem até o fim da M6. Como eles convivem até lá é assunto deste plano (seção 4.4), que a ADR não especifica.
 
 ## 9. Números do spike de armazenamento (#10)
 
-Os números vêm do spike da #10, registrado na ADR 0011 do [PR #69](https://github.com/RafaelMKn/Sift/pull/69), ainda em revisão. Conferir o texto no PR antes de usá-los em outro lugar. São medidas sintéticas, de uma máquina Linux de 2 CPUs compartilhada, com 25,6% da CPU usada por outros processos durante a medição: compare as opções entre si, não em valores absolutos. A tabela abaixo usa só o que o plano precisa para dimensionar os passos, sem depender da escolha final. Tempos em ms, mediana / percentil 95.
+Os números vêm do spike da #10, registrado na [ADR 0011](../adr/0011-armazenamento-beta.md), Aceita; confira o texto da ADR antes de usá-los em outro lugar. São medidas sintéticas, de uma máquina Linux de 2 CPUs compartilhada, com 25,6% da CPU usada por outros processos durante a medição: compare as opções entre si, não em valores absolutos. A tabela abaixo usa só o que o plano precisa para dimensionar os passos, sem depender da escolha final. Tempos em ms, mediana / percentil 95.
 
 | Para o passo | Medida do spike | Valor |
 | --- | --- | --- |
