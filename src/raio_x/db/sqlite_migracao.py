@@ -18,7 +18,7 @@ _EXECUCAO = (
     "workspace_id, investigation_run_id, origem, id_legado, rodada_id, iniciada_em,"
     " versao_codigo, migrado_em"
 )
-_REGISTRO = "workspace_id, origem, id_legado, registro, sha256, migrado_em"
+_REGISTRO = "workspace_id, origem, id_legado, rodada_id, registro, sha256, migrado_em"
 _EVIDENCIA = "workspace_id, evidence_id, snapshot_id, trecho, tipo, url_origem, coletado_em, registrado_em"
 
 # Consultas de contagem: só o que a migração gravou. A política de fonte é a que a carga
@@ -191,27 +191,38 @@ class MigracaoSqlite:
         workspace_id: str,
         origem: str,
         id_legado: str,
+        rodada_id: str,
         registro: str,
         sha256: str,
         migrado_em: str,
     ) -> bool:
+        """Grava a cópia fiel da rodada; `rodada_id` vazio é o registro sem carimbo de rodada."""
         with escrita(self._c.tx) as tx:
             return (
                 tx.execute(
-                    f"INSERT INTO registro_legado ({_REGISTRO}) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",  # noqa: S608
-                    (workspace_id, origem, id_legado, registro, sha256, migrado_em),
+                    f"INSERT INTO registro_legado ({_REGISTRO}) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",  # noqa: S608
+                    (
+                        workspace_id,
+                        origem,
+                        id_legado,
+                        rodada_id,
+                        registro,
+                        sha256,
+                        migrado_em,
+                    ),
                 ).rowcount
                 == 1
             )
 
     @traduzindo
     def obter_registro_legado(
-        self, workspace_id: str, origem: str, id_legado: str
+        self, workspace_id: str, origem: str, id_legado: str, rodada_id: str
     ) -> Linha | None:
         return um(
             self._c.tx.execute(
-                f"SELECT {_REGISTRO} FROM registro_legado WHERE workspace_id = ? AND origem = ? AND id_legado = ?",  # noqa: S608
-                (workspace_id, origem, id_legado),
+                f"SELECT {_REGISTRO} FROM registro_legado WHERE workspace_id = ? AND origem = ?"  # noqa: S608
+                " AND id_legado = ? AND rodada_id = ?",
+                (workspace_id, origem, id_legado, rodada_id),
             )
         )
 

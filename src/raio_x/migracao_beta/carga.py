@@ -12,7 +12,6 @@ Evidence do mesmo Snapshot cita o Alias de exatamente uma Company do Workspace (
 com zero ou mais de uma, fica sem alvo, com os três vínculos de origem.
 """
 
-import json
 import re
 from collections import Counter
 from collections.abc import Callable
@@ -92,12 +91,13 @@ class ArmazenamentoMigracao(Protocol):
         workspace_id: str,
         origem: str,
         id_legado: str,
+        rodada_id: str,
         registro: str,
         sha256: str,
         migrado_em: str,
     ) -> bool: ...
     def obter_registro_legado(
-        self, workspace_id: str, origem: str, id_legado: str
+        self, workspace_id: str, origem: str, id_legado: str, rodada_id: str
     ) -> Linha | None: ...
     def inserir_evidencia(
         self,
@@ -152,19 +152,17 @@ class Contagem:
 def _registro_mudou(
     workspace_id: str, origem: RegistroDeOrigem, porta: ArmazenamentoMigracao
 ) -> bool:
-    """True se o registro já migrado mudou na origem, na mesma rodada.
+    """True se a cópia fiel desta rodada já migrada tem conteúdo diferente do registro de agora.
 
-    A cópia fiel guarda o registro da primeira rodada migrada do Lead. Outra rodada do mesmo Lead
-    (uma InvestigationRun nova) tem registro diferente por definição e não é mudança: o plano manda
-    criar a execução nova e preservar a anterior.
+    A cópia é por `(origem, id, rodada)`; registro sem carimbo de rodada usa a rodada vazia. Outra
+    rodada do mesmo Lead não tem cópia ainda (ou tem a sua) e não é mudança: o plano manda criar a
+    execução e a cópia dela e preservar as anteriores.
     """
-    gravado = porta.obter_registro_legado(workspace_id, origem.origem, origem.id_legado)
-    if gravado is None or gravado["sha256"] == origem.sha256:
-        return False
-    rodada_gravada = rodada_do_registro(json.loads(gravado["registro"]))
-    rodada_atual = rodada_do_registro(origem.registro)
-    # Mesma rodada com outro conteúdo é mudança; outra rodada a carga cria (ou já criou).
-    return rodada_atual == rodada_gravada
+    rodada = rodada_do_registro(origem.registro) or ""
+    gravado = porta.obter_registro_legado(
+        workspace_id, origem.origem, origem.id_legado, rodada
+    )
+    return gravado is not None and gravado["sha256"] != origem.sha256
 
 
 def conferir_sem_divergencia(
@@ -266,7 +264,13 @@ def _carregar_lead(
     contagem.anotar(
         "registros_legado",
         porta.inserir_registro_legado(
-            ws, origem.origem, origem.id_legado, origem.texto, origem.sha256, agora
+            ws,
+            origem.origem,
+            origem.id_legado,
+            lead.rodada_id or "",
+            origem.texto,
+            origem.sha256,
+            agora,
         ),
     )
     if lead.recurso is None or lead.fonte is None:

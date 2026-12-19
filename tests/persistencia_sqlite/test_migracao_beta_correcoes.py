@@ -18,6 +18,14 @@ Pontos do Revisor de IA, na mesma rodada:
    `test_dry_run_e_migrar_nao_leem_o_config_ia`.
 8. Duas execuções ao mesmo tempo: a trava de escrita do banco serializa a carga:
    `test_segunda_migracao_com_o_banco_travado_falha_sem_deixar_linha`.
+
+Cópia fiel por rodada (`registro_legado` com `rodada_id` na chave, migração 0002):
+
+9. Cada rodada do Lead tem a sua cópia, a anterior fica intacta, repetir é idempotente:
+   `test_rodada_nova_do_mesmo_lead_cria_outra_execucao_e_preserva_a_anterior`; sem rodada guarda
+   `''`: `test_registro_sem_rodada_guarda_a_copia_com_a_rodada_vazia`; mudar a mesma rodada, mesmo
+   depois de outra rodada, é recusado: `test_mudar_a_mesma_rodada_continua_recusado` e
+   `test_mudar_o_conteudo_de_qualquer_rodada_ja_migrada_e_recusado`.
 """
 
 import hashlib
@@ -181,29 +189,51 @@ def _execucoes(saida: Path, origem: str, id_legado: str) -> list[tuple[str, ...]
         ]
 
 
+def _copias(saida: Path, origem: str, id_legado: str) -> list[tuple[str, str, str]]:
+    """As cópias fiéis do Lead, uma por rodada: (rodada_id, registro, sha256)."""
+    with closing(sqlite3.connect(pasta_do_banco(saida) / "sift.sqlite3")) as tx:
+        return [
+            tuple(linha)
+            for linha in tx.execute(
+                "SELECT rodada_id, registro, sha256 FROM registro_legado"
+                " WHERE origem = ? AND id_legado = ? ORDER BY rodada_id",
+                (origem, id_legado),
+            )
+        ]
+
+
+def _registro_do_lead_1(saida: Path) -> dict:
+    return next(
+        r for r in ler_json_resultado(saida / "resultado.json") if str(r["id"]) == "1"
+    )
+
+
 def test_rodada_nova_do_mesmo_lead_cria_outra_execucao_e_preserva_a_anterior(
     s, tmp_path
 ):
     migrar(s.pasta, backup=tmp_path / "b0.tar.gz")
     primeira = _execucoes(s.pasta, "raiz", "1")
     assert [x[1] for x in primeira] == ["rodada-bbbb"]
+    copia_bbbb = _copias(s.pasta, "raiz", "1")
+    assert [c[0] for c in copia_bbbb] == ["rodada-bbbb"]
+    assert json.loads(copia_bbbb[0][1]) == _registro_do_lead_1(s.pasta)
     with closing(sqlite3.connect(pasta_do_banco(s.pasta) / "sift.sqlite3")) as tx:
         lead = tx.execute(
             "SELECT company_id FROM migracao_lead WHERE origem = 'raiz' AND id_legado = '1'"
-        ).fetchone()
-        legado = tx.execute(
-            "SELECT sha256 FROM registro_legado WHERE origem = 'raiz' AND id_legado = '1'"
         ).fetchone()
 
     _com_rodada_nova(s.pasta, "rodada-cccc")
     segunda = migrar(s.pasta, backup=tmp_path / "b1.tar.gz")
     assert segunda.criados["execucoes"] == 1 and segunda.criados["leads"] == 0
-    assert (
-        segunda.criados["registros_legado"] == 0
-    )  # a cópia fiel é a da primeira rodada
+    assert segunda.criados["registros_legado"] == 1  # a cópia fiel da rodada nova
     duas = _execucoes(s.pasta, "raiz", "1")
     assert [x[1] for x in duas] == ["rodada-bbbb", "rodada-cccc"]
     assert duas[0] == primeira[0]  # a anterior ficou como estava
+    copias = _copias(s.pasta, "raiz", "1")
+    assert [c[0] for c in copias] == ["rodada-bbbb", "rodada-cccc"]
+    assert copias[0] == copia_bbbb[0]  # a cópia da rodada anterior, intacta
+    assert json.loads(copias[1][1]) == _registro_do_lead_1(s.pasta)  # a da nova, fiel
+    assert copias[1][2] == hashlib.sha256(copias[1][1].encode("utf-8")).hexdigest()
     with closing(sqlite3.connect(pasta_do_banco(s.pasta) / "sift.sqlite3")) as tx:
         assert (
             tx.execute(
@@ -211,16 +241,54 @@ def test_rodada_nova_do_mesmo_lead_cria_outra_execucao_e_preserva_a_anterior(
             ).fetchone()
             == lead  # uma Company só
         )
-        assert (
-            tx.execute(
-                "SELECT sha256 FROM registro_legado WHERE origem = 'raiz' AND id_legado = '1'"
-            ).fetchone()
-            == legado
-        )
 
     repetida = migrar(s.pasta, backup=tmp_path / "b2.tar.gz")  # a última, de novo
     assert repetida.criados == dict.fromkeys(CONTAGENS_PREVISTAS, 0)
     assert _execucoes(s.pasta, "raiz", "1") == duas
+    assert _copias(s.pasta, "raiz", "1") == copias
+
+
+def test_registro_sem_rodada_guarda_a_copia_com_a_rodada_vazia(s, tmp_path):
+    esperado = dry_run(s.pasta).leads_sem_rodada
+    assert esperado > 0
+    migrar(s.pasta, backup=tmp_path / "b0.tar.gz")
+    with closing(sqlite3.connect(pasta_do_banco(s.pasta) / "sift.sqlite3")) as tx:
+        assert (
+            tx.execute(
+                "SELECT count(*) FROM registro_legado WHERE rodada_id = ''"
+            ).fetchone()[0]
+            == esperado
+        )
+        assert (
+            tx.execute(
+                "SELECT count(*) FROM registro_legado WHERE rodada_id IS NULL"
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_mudar_o_conteudo_de_qualquer_rodada_ja_migrada_e_recusado(s, tmp_path):
+    """Com uma cópia por rodada, a mudança é detectada na última rodada e também numa anterior;
+    antes, só a primeira rodada tinha cópia, e a mudança da segunda passava sem aviso."""
+    migrar(s.pasta, backup=tmp_path / "b0.tar.gz")  # rodada-bbbb
+    _com_rodada_nova(s.pasta, "rodada-cccc")
+    migrar(s.pasta, backup=tmp_path / "b1.tar.gz")
+    antes = _copias(s.pasta, "raiz", "1")
+    assert [c[0] for c in antes] == ["rodada-bbbb", "rodada-cccc"]
+    for rodada in ("rodada-cccc", "rodada-bbbb"):  # a última e uma anterior
+        _com_rodada_nova(s.pasta, rodada)
+        arquivo = s.pasta / "resultado.json"
+        registros = ler_json_resultado(arquivo)
+        for registro in registros:
+            if str(registro["id"]) == "1":
+                registro["analise"] = {"tipo_negocio": f"outro-{rodada}"}
+        gravar_json_resultado(arquivo, registros)
+        backup = tmp_path / f"{rodada}.tar.gz"
+        with pytest.raises(MigracaoRecusada) as erro:
+            migrar(s.pasta, backup=backup)
+        assert "mudaram na origem" in str(erro.value)
+        assert not backup.exists()
+        assert _copias(s.pasta, "raiz", "1") == antes
 
 
 def test_mudar_a_mesma_rodada_continua_recusado(s, tmp_path):
