@@ -21,6 +21,11 @@ raio_x.catalogo.rfb
 raio_x.catalogo.validacao
 raio_x.empresas
 raio_x.observacoes
+raio_x.pistas
+raio_x.pistas.erros
+raio_x.pistas.manifesto
+raio_x.pistas.roteador
+raio_x.pistas.tipos
 raio_x.db.sqlite
 raio_x.db.sqlite_base
 raio_x.db.sqlite_empresas
