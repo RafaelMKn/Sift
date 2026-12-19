@@ -49,4 +49,4 @@ Os números locais não equivalem aos do runner do GitHub Actions. A baseline de
 
 ## No CI
 
-O job `python` do workflow [CI](../../.github/workflows/ci.yml) roda o passo "Baseline de latência no resumo" depois de `./verificar.sh py` (só se a verificação passar) com `--repeticoes 100` e anexa a tabela p50/p95 ao resumo do job (`$GITHUB_STEP_SUMMARY`). A baseline de referência é a desse resumo. O script não grava arquivos nem sobe artefato no CI.
+O job `python` do workflow [CI](../../.github/workflows/ci.yml) roda o passo "Baseline de latência no resumo" depois de `./verificar.sh py` (só se a verificação passar) com `--repeticoes 100` e anexa a tabela p50/p95 ao resumo do job (`$GITHUB_STEP_SUMMARY`). A baseline de referência é a desse resumo. No CI o script não recebe `--saida`: não gera `latencia.json` nem `latencia.md` e não sobe artefato. Ele só anexa a tabela ao arquivo de resumo do runner (`--anexar-markdown`) e usa um diretório temporário, removido ao fim da execução.
