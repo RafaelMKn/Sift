@@ -27,3 +27,15 @@ class BancoOcupado(ErroPersistencia):
 
 class ErroBackup(ErroSift):
     """Backup ou restauração recusados; nada foi alterado no destino."""
+
+
+class ExecucaoInvalida(ErroSift, ValueError):
+    """Entrada recusada pelo contrato das execuções duráveis. A mensagem não repete o valor recebido."""
+
+
+class TransicaoInvalida(ExecucaoInvalida):
+    """O par de estados não está no contrato da máquina de estados da execução; nada foi gravado."""
+
+
+class EstadoAnteriorDivergente(ErroPersistencia):
+    """O estado gravado já não é o esperado por quem pediu a transição; nada foi gravado."""
