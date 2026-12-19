@@ -20,6 +20,7 @@ as tabelas de domínio; o `publicar` recebe o recorte inteiro de uma vez.
 from __future__ import annotations
 
 import csv
+import re
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -62,6 +63,8 @@ N_COLUNAS_ESTABELECIMENTOS = 30
 S_BASICO, S_ORDEM, S_DV, S_FANTASIA, S_SITUACAO = 0, 1, 2, 4, 5
 S_CNAE_PRINCIPAL, S_CNAE_SECUNDARIA, S_UF, S_MUNICIPIO = 11, 12, 19, 20
 N_COLUNAS_DOMINIO = 2
+
+UF = re.compile(r"[A-Z]{2}")
 
 Caminhos = Path | str | Sequence[Path | str]
 
@@ -122,9 +125,9 @@ def _decodificar(bruta: bytes, tabela: str, linha: int) -> str:
     Recusa NUL (UTF-16/32), UTF-8 válido com acento (inclusive com BOM) e caracteres de
     controle C1, que não existem em texto ISO-8859-1.
     """
+    if b"\x00" in bruta:
+        raise _Recusa("codificacao_inesperada", tabela, linha)
     if bruta.isascii():
-        if b"\x00" in bruta:
-            raise _Recusa("codificacao_inesperada", tabela, linha)
         return bruta.decode("ascii")
     try:
         bruta.decode("utf-8")
@@ -234,7 +237,11 @@ def _estabelecimento_do_recorte(
     colunas: list[str], linha: int, municipios: dict[str, str], coleta: Coleta
 ) -> dict[str, Any] | None:
     """Registro parcial (sem os dados da empresa) ou `None` se fora do recorte."""
-    if colunas[S_UF].strip() not in UFS_RECORTE:
+    uf = colunas[S_UF].strip()
+    if not UF.fullmatch(uf):
+        coleta.adicionar("formato_invalido", T_ESTABELECIMENTOS, linha, "uf")
+        return None
+    if uf not in UFS_RECORTE:
         return None
     principal = colunas[S_CNAE_PRINCIPAL].strip()
     try:

@@ -451,6 +451,65 @@ def test_recusa_nao_toca_o_catalogo_publicado(tmp_path: Path, caso: str) -> None
     assert versao_atual(raiz) == anterior.versao
 
 
+def _recusa_preserva_o_vigente(tmp_path: Path, arquivos: dict[str, Path]) -> set[str]:
+    """Importa sobre um catálogo vigente; a recusa deixa ATUAL e árvore idênticos."""
+    raiz = tmp_path / "catalogo"
+    anterior = publicar(
+        raiz,
+        estabelecimentos=lote_estabelecimentos(3),
+        fonte_estabelecimentos=fonte_rfb("2026-10"),
+    )
+    foto = arvore(raiz)
+    motivos = _problemas(lambda: importar_rfb(raiz, versao_fonte="2026-11", **arquivos))
+    assert versao_atual(raiz) == anterior.versao
+    assert arvore(raiz) == foto
+    return motivos
+
+
+@pytest.mark.parametrize("uf", ["", "  ", "R", "RJX", "rj", "R1", "R J"])
+def test_uf_malformada_recusa_a_carga_e_preserva_o_catalogo_vigente(
+    tmp_path: Path, uf: str
+) -> None:
+    arquivos = _escrever_basicos(
+        tmp_path / "rfb", [_estab(1), _estab(2, uf=uf)], [_empresa(1), _empresa(2)]
+    )
+    assert _recusa_preserva_o_vigente(tmp_path, arquivos) == {"formato_invalido"}
+
+
+@pytest.mark.parametrize("uf", ["SP", "EX"])
+def test_uf_valida_fora_do_recorte_e_descartada_e_a_carga_segue(
+    tmp_path: Path, uf: str
+) -> None:
+    arquivos = _escrever_basicos(
+        tmp_path / "rfb", [_estab(1), _estab(2, uf=uf)], [_empresa(1), _empresa(2)]
+    )
+    raiz = tmp_path / "catalogo"
+    publicar(
+        raiz,
+        estabelecimentos=lote_estabelecimentos(3),
+        fonte_estabelecimentos=fonte_rfb("2026-10"),
+    )
+    anterior = versao_atual(raiz)
+    resultado = importar_rfb(raiz, versao_fonte="2026-11", **arquivos)
+    assert resultado.gravou and versao_atual(raiz) != anterior
+    with abrir(raiz) as catalogo:
+        itens = catalogo.estabelecimentos(uf="RJ", limite=100).itens
+    assert {e.cnpj for e in itens} == {cnpj_sintetico(1)}
+
+
+@pytest.mark.parametrize("arquivo", ["municipios", "estabelecimentos", "empresas"])
+def test_nul_em_linha_com_acento_recusa_a_carga_e_preserva_o_catalogo_vigente(
+    tmp_path: Path, arquivo: str
+) -> None:
+    arquivos = _cenario(tmp_path / "rfb")
+    # Linha ISO-8859-1 válida (acento) com um byte nulo: cai no ramo não ASCII, e a
+    # estrutura do arquivo continua correta.
+    dados = arquivos[arquivo].read_bytes()
+    assert b"\xe9" in dados
+    arquivos[arquivo].write_bytes(dados.replace(b"\xe9", b"\xe9\x00", 1))
+    assert _recusa_preserva_o_vigente(tmp_path, arquivos) == {"codificacao_inesperada"}
+
+
 def test_recorte_vazio_e_recusado_e_nao_publica(tmp_path: Path) -> None:
     arquivos = _escrever_basicos(tmp_path / "rfb", [_estab(1, uf="SP")], [_empresa(1)])
     raiz = tmp_path / "catalogo"
