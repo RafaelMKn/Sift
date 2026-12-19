@@ -109,3 +109,36 @@ def test_sanitizacao_nao_exporta_persistencia_ou_observabilidade() -> None:
 
     assert callable(arquivos.gravar_json_atomico)
     assert callable(observabilidade.configurar_logging)
+
+
+def test_web_nao_importa_o_catalogo_nem_indiretamente(pacote: Path) -> None:
+    catalogo = pacote / "catalogo"
+    catalogo.mkdir()
+    (catalogo / "__init__.py").touch()
+    adaptador = pacote / "web" / "adaptador.py"
+    adaptador.write_text("import raio_x.pipeline\n", encoding="utf-8")
+    ok = _lint(pacote.parent, "web-sem-catalogo")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert "1 kept, 0 broken" in ok.stdout
+
+    adaptador.write_text("import raio_x.catalogo\n", encoding="utf-8")
+    direto = _lint(pacote.parent, "web-sem-catalogo")
+    assert direto.returncode == 1, direto.stdout + direto.stderr
+    assert "raio_x.web.adaptador -> raio_x.catalogo" in direto.stdout
+
+    adaptador.write_text("import raio_x.pipeline\n", encoding="utf-8")
+    (pacote / "pipeline.py").write_text("import raio_x.catalogo\n", encoding="utf-8")
+    indireto = _lint(pacote.parent, "web-sem-catalogo")
+    assert indireto.returncode == 1, indireto.stdout + indireto.stderr
+    assert "raio_x.pipeline -> raio_x.catalogo" in indireto.stdout
+
+
+def test_catalogo_fica_na_camada_de_infraestrutura(pacote_real: Path) -> None:
+    ok = _lint(pacote_real.parent, "camadas")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+
+    with (pacote_real / "catalogo" / "modelo.py").open("a", encoding="utf-8") as modulo:
+        modulo.write("\nimport raio_x.pipeline\n")
+    falha = _lint(pacote_real.parent, "camadas")
+    assert falha.returncode == 1, falha.stdout + falha.stderr
+    assert "raio_x.catalogo.modelo -> raio_x.pipeline" in falha.stdout
