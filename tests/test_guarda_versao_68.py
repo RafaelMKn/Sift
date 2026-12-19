@@ -349,6 +349,45 @@ def test_issue_68_db_importar_sem_resultado_recusa_com_motivo(tmp_path):
     assert list(saida.iterdir()) == []
 
 
+# Os mesmos casos no processo do pytest: a prova por subprocesso acima exercita a CLI
+# real, mas não entra na cobertura das linhas alteradas (L-032).
+@pytest.mark.parametrize(
+    ("conteudo", "mensagem"),
+    [(c[1], c[2]) for c in IMPORTAR_RECUSADOS],
+    ids=[c[0] for c in IMPORTAR_RECUSADOS],
+)
+def test_issue_68_db_importar_recusa_no_processo_sem_chegar_ao_banco(
+    tmp_path, monkeypatch, capsys, conteudo, mensagem
+):
+    saida = _saida_com(tmp_path, conteudo)
+    antes = _arvore(tmp_path)
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL_SINTETICA)
+
+    codigo = cli.main(["db", "importar", str(saida)])
+
+    capturado = capsys.readouterr()
+    assert codigo == 1
+    assert capturado.err == f"Execução recusada: {mensagem}\n"
+    assert capturado.out == ""
+    assert _arvore(tmp_path) == antes
+
+
+def test_issue_68_db_importar_sem_resultado_recusa_no_processo(
+    tmp_path, monkeypatch, capsys
+):
+    saida = tmp_path / "saida"
+    saida.mkdir()
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL_SINTETICA)
+
+    codigo = cli.main(["db", "importar", str(saida)])
+
+    capturado = capsys.readouterr()
+    assert codigo == 1
+    assert capturado.err == "Execução recusada: resultado.json não encontrado.\n"
+    assert capturado.out == ""
+    assert list(saida.iterdir()) == []
+
+
 # Legível pelo importador: lista legada, lista vazia e envelope vigente (a versão 1 em
 # envelope e o objeto legado são graváveis, mas o leitor os recusa; ver a matriz acima).
 IMPORTAVEIS = {"legado-lista", "legado-vazio-valido", "versao-vigente"}
