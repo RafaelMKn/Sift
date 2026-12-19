@@ -106,9 +106,10 @@ def _arvore(pasta: Path):
 
 
 def _mensagem_versao_futura():
+    # A recusa da guarda de gravação não repete a versão recebida (#68).
     return (
-        f"resultado.json usa a versão de esquema {VERSAO_FUTURA}, mais nova que a "
-        "suportada (2). Atualize o Sift; o arquivo não foi alterado."
+        "resultado.json: versão de esquema não suportada por esta versão do Sift "
+        "(suportada: 2). O arquivo não foi alterado."
     )
 
 

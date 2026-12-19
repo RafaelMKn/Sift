@@ -11,6 +11,7 @@ from threading import Lock
 from raio_x.analise import ARQ_PRODUTOS, _norm_nome
 from raio_x.erros import ErroSift
 from raio_x.arquivos import (
+    VersaoEsquemaInvalida,
     VersaoEsquemaNaoSuportada,
     conferir_versao_esquema,
     gravar_json_atomico,
@@ -79,8 +80,19 @@ class PortfolioCorrompido(ErroSift, ValueError):
     """O JSON existente não corresponde ao esquema do portfólio."""
 
 
+class PortfolioVersaoInvalida(PortfolioCorrompido):
+    """`portfolio.json` declara uma versão de esquema que não é um inteiro."""
+
+
 class PortfolioVersaoNaoSuportada(PortfolioCorrompido):
     """`portfolio.json` foi gravado numa versão de esquema que este Sift não lê."""
+
+
+# Exceção do leitor de versão → recusa do portfólio (tipos exatos, sem subclasses).
+_RECUSA_DE_VERSAO: dict[type[ValueError], type[PortfolioCorrompido]] = {
+    VersaoEsquemaNaoSuportada: PortfolioVersaoNaoSuportada,
+    VersaoEsquemaInvalida: PortfolioVersaoInvalida,
+}
 
 
 class OfertaInvalida(ErroSift, ValueError):
@@ -210,8 +222,9 @@ class Portfolio:
                 ids.add(id_)
                 nomes.add(nome)
             return ofertas
-        except VersaoEsquemaNaoSuportada as exc:
-            raise PortfolioVersaoNaoSuportada(str(exc)) from None
+        except (VersaoEsquemaNaoSuportada, VersaoEsquemaInvalida) as exc:
+            # A mensagem cita só o nome do arquivo e o motivo fixo (nunca o valor nem o caminho).
+            raise _RECUSA_DE_VERSAO[type(exc)](str(exc)) from None
         except (ValueError, KeyError, RecursionError) as exc:
             raise PortfolioCorrompido(
                 f"Portfólio corrompido em {self._arquivo}: {exc}"
