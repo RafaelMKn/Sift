@@ -1,0 +1,544 @@
+"""Guarda de versão na gravação e recusas da CLI (#68).
+
+Cobre quatro pontos, todos com fixtures sintéticas (`example.com`):
+
+1. `conferir_resultado_gravavel` recusa versão declarada que não é inteira (texto,
+   decimal, booleano, nulo, lista, objeto), menor que 1 ou maior que a vigente, sem
+   tocar no arquivo (hash igual antes e depois). Legado sem `versao_esquema` e versões
+   inteiras de 1 a 2 seguem graváveis.
+2. A recusa vale pelos pontos de entrada reais da coleta: `sift coletar`, `sift rodar`,
+   o módulo `raio_x.coleta` e `salvar_coleta` (lote da web), sem abrir o navegador.
+3. `sift db importar` recusa `resultado.json` ilegível, de versão futura ou inválida
+   antes de conectar ao banco, com motivo no stderr, exit 1 e sem traceback.
+4. `sift rodar` valida `config_ia.json` antes de iniciar a coleta.
+
+O item 2 da issue (gravador da coleta direta pelo helper versionado) entrou com a #28;
+os testes dele estão em `test_coleta_envelope_versao.py`.
+"""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from raio_x import arquivos, cli, coleta
+from raio_x.pipeline import salvar_coleta
+from raio_x.provedores_ia import ConfigIA
+
+URL = "https://www.example.com/"
+# Fixture sintética: só o endereço aparece na saída, nunca o valor de versão declarado.
+VALOR_SINTETICO = "versao-sintetica-nao-ecoar"
+VERSAO_VIGENTE = arquivos.VERSAO_ESQUEMA_RESULTADO
+
+MENSAGEM_INVALIDA = (
+    "resultado.json: versão de esquema inválida (esperado: inteiro de 1 a "
+    f"{VERSAO_VIGENTE}). O arquivo não foi alterado."
+)
+
+
+def _mensagem_futura(versao: int) -> str:
+    return (
+        f"resultado.json usa a versão de esquema {versao}, mais nova que a suportada "
+        f"({VERSAO_VIGENTE}). Atualize o Sift; o arquivo não foi alterado."
+    )
+
+
+def _envelope(versao) -> bytes:
+    corpo = {"versao_esquema": versao, "dados": [{"id": "fixture-a-preservar"}]}
+    return json.dumps(corpo).encode("utf-8")
+
+
+# (id, bytes do resultado.json, mensagem esperada na recusa)
+RECUSADOS = [
+    ("texto", _envelope("2"), MENSAGEM_INVALIDA),
+    ("texto-nao-numerico", _envelope(VALOR_SINTETICO), MENSAGEM_INVALIDA),
+    ("texto-vazio", _envelope(""), MENSAGEM_INVALIDA),
+    ("decimal-igual-a-vigente", _envelope(2.0), MENSAGEM_INVALIDA),
+    ("decimal", _envelope(2.5), MENSAGEM_INVALIDA),
+    ("decimal-menor", _envelope(0.5), MENSAGEM_INVALIDA),
+    ("booleano-true", _envelope(True), MENSAGEM_INVALIDA),
+    ("booleano-false", _envelope(False), MENSAGEM_INVALIDA),
+    ("nulo", _envelope(None), MENSAGEM_INVALIDA),
+    ("lista", _envelope([2]), MENSAGEM_INVALIDA),
+    ("objeto", _envelope({"v": 2}), MENSAGEM_INVALIDA),
+    ("zero", _envelope(0), MENSAGEM_INVALIDA),
+    ("negativo", _envelope(-1), MENSAGEM_INVALIDA),
+    ("negativo-grande", _envelope(-(10**12)), MENSAGEM_INVALIDA),
+    ("sem-dados", b'{"versao_esquema": "2"}', MENSAGEM_INVALIDA),
+    ("futura-logo-acima", _envelope(VERSAO_VIGENTE + 1), _mensagem_futura(3)),
+    ("futura", _envelope(99), _mensagem_futura(99)),
+    ("futura-enorme", _envelope(10**12), _mensagem_futura(10**12)),
+]
+IDS_RECUSADOS = [caso[0] for caso in RECUSADOS]
+
+# Sem recusa: ausente (tratado à parte), legado sem `versao_esquema` e inteiros de 1 a 2.
+GRAVAVEIS = [
+    ("legado-lista", b'[{"id": "antigo"}]'),
+    ("legado-objeto", b'{"a": 1}'),
+    ("legado-vazio-valido", b"[]"),
+    ("versao-1", _envelope(1)),
+    ("versao-vigente", _envelope(VERSAO_VIGENTE)),
+]
+
+
+def _arvore(pasta):
+    return {
+        str(p.relative_to(pasta)): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in pasta.rglob("*")
+        if p.is_file()
+    }
+
+
+def _sha(caminho) -> str:
+    return hashlib.sha256(caminho.read_bytes()).hexdigest()
+
+
+def _saida_com(tmp_path, conteudo: bytes):
+    saida = tmp_path / "saida"
+    saida.mkdir()
+    (saida / "resultado.json").write_bytes(conteudo)
+    (saida / "001.md").write_text("evidência a preservar", encoding="utf-8")
+    return saida
+
+
+def _entrada(tmp_path):
+    caminho = tmp_path / "entrada.csv"
+    caminho.write_text(f"url_bruta\n{URL}\n", encoding="utf-8")
+    return caminho
+
+
+class _BuscadorFalso:
+    abertos = 0
+
+    def __init__(self, *args, **kwargs):
+        type(self).abertos += 1
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def __call__(self, url):
+        raise AssertionError("a coleta não deveria buscar nenhuma URL")
+
+
+@pytest.fixture
+def buscador_falso(monkeypatch):
+    _BuscadorFalso.abertos = 0
+    monkeypatch.setattr(coleta, "Crawl4AIBuscador", _BuscadorFalso)
+    return _BuscadorFalso
+
+
+# ----------------------------------------------- 1. guarda (matriz de casos, L-005)
+@pytest.mark.parametrize(
+    ("conteudo", "mensagem"),
+    [(c[1], c[2]) for c in RECUSADOS],
+    ids=IDS_RECUSADOS,
+)
+def test_issue_68_guarda_recusa_versao_invalida_sem_alterar_o_arquivo(
+    tmp_path, conteudo, mensagem
+):
+    alvo = tmp_path / "pasta-interna" / "resultado.json"
+    alvo.parent.mkdir()
+    alvo.write_bytes(conteudo)
+    antes = _sha(alvo)
+
+    with pytest.raises(arquivos.VersaoEsquemaNaoSuportada) as erro:
+        arquivos.conferir_resultado_gravavel(alvo)
+
+    assert str(erro.value) == mensagem
+    assert "pasta-interna" not in str(erro.value)  # só o nome do arquivo
+    assert VALOR_SINTETICO not in str(erro.value)  # o valor declarado não é ecoado
+    assert _sha(alvo) == antes
+    assert sorted(p.name for p in alvo.parent.iterdir()) == ["resultado.json"]
+
+
+@pytest.mark.parametrize(
+    ("conteudo"), [c[1] for c in GRAVAVEIS], ids=[c[0] for c in GRAVAVEIS]
+)
+def test_issue_68_guarda_aceita_legado_e_versoes_inteiras_validas(tmp_path, conteudo):
+    alvo = tmp_path / "resultado.json"
+    alvo.write_bytes(conteudo)
+    antes = _sha(alvo)
+
+    assert arquivos.conferir_resultado_gravavel(alvo) is None
+
+    assert _sha(alvo) == antes
+
+
+def test_issue_68_guarda_aceita_arquivo_ausente_sem_cria_lo(tmp_path):
+    alvo = tmp_path / "resultado.json"
+
+    assert arquivos.conferir_resultado_gravavel(alvo) is None
+
+    assert not alvo.exists()
+
+
+def test_issue_68_recusa_de_versao_nao_vira_o_erro_de_leitura_generico():
+    # A recusa herda do tipo que a CLI e a web já tratam como "recusa de versão".
+    assert issubclass(arquivos.VersaoEsquemaNaoSuportada, ValueError)
+
+
+# ------------------------------- 2. recusa pelos pontos de entrada reais da coleta
+@pytest.mark.parametrize(
+    ("conteudo", "mensagem"),
+    [(c[1], c[2]) for c in RECUSADOS],
+    ids=IDS_RECUSADOS,
+)
+def test_issue_68_salvar_coleta_recusa_antes_de_gravar_md(tmp_path, conteudo, mensagem):
+    # Caminho do lote pela web (`tarefas._processar` chama `salvar_coleta`).
+    saida = _saida_com(tmp_path, conteudo)
+    antes = _arvore(tmp_path)
+    registros = [{"id": "7", "evidencia": {"markdown": "novo"}}]
+
+    with pytest.raises(arquivos.VersaoEsquemaNaoSuportada) as erro:
+        salvar_coleta(registros, saida)
+
+    assert str(erro.value) == mensagem
+    assert _arvore(tmp_path) == antes
+
+
+@pytest.mark.parametrize("comando", ["coletar", "rodar"])
+@pytest.mark.parametrize(
+    ("conteudo", "mensagem"),
+    [(c[1], c[2]) for c in RECUSADOS],
+    ids=IDS_RECUSADOS,
+)
+def test_issue_68_cli_coleta_recusa_antes_do_navegador(
+    tmp_path, capsys, buscador_falso, comando, conteudo, mensagem
+):
+    saida = _saida_com(tmp_path, conteudo)
+    entrada = _entrada(tmp_path)
+    antes = _arvore(tmp_path)
+
+    assert cli.main([comando, str(entrada), str(saida)]) == 1
+
+    captura = capsys.readouterr()
+    assert captura.err == f"Execução recusada: {mensagem}\n"
+    assert captura.out == ""
+    assert "Traceback" not in captura.err
+    assert buscador_falso.abertos == 0
+    assert _arvore(tmp_path) == antes
+
+
+def _executar(argumentos, tmp_path, **opcoes):
+    return subprocess.run(  # noqa: S603 — interpretador do próprio teste, sem shell.
+        [sys.executable, *argumentos],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+        cwd=tmp_path,
+        **opcoes,
+    )
+
+
+# Subconjunto da matriz pelos executáveis reais (cada subprocesso importa o pacote).
+SUBPROCESSO = [
+    caso
+    for caso in RECUSADOS
+    if caso[0]
+    in {"texto", "decimal-igual-a-vigente", "booleano-true", "nulo", "zero", "futura"}
+]
+
+
+@pytest.mark.parametrize(
+    ("conteudo", "mensagem"),
+    [(c[1], c[2]) for c in SUBPROCESSO],
+    ids=[c[0] for c in SUBPROCESSO],
+)
+@pytest.mark.parametrize(
+    "modulo",
+    [["-m", "raio_x", "coletar"], ["-m", "raio_x", "rodar"], ["-m", "raio_x.coleta"]],
+    ids=["sift-coletar", "sift-rodar", "coleta-direta"],
+)
+def test_issue_68_executavel_real_recusa_sem_traceback_e_sem_navegador(
+    tmp_path, modulo, conteudo, mensagem
+):
+    saida = _saida_com(tmp_path, conteudo)
+    entrada = _entrada(tmp_path)
+    antes = _arvore(tmp_path)
+
+    proc = _executar([*modulo, str(entrada), str(saida)], tmp_path)
+
+    # Sem `crawl4ai` instalado, abrir o navegador falharia com outro erro: o stderr
+    # exato prova que a recusa de versão veio antes dele.
+    assert proc.returncode == 1, proc.stderr
+    assert proc.stderr == f"Execução recusada: {mensagem}\n"
+    assert "Traceback" not in proc.stderr
+    assert proc.stdout == ""
+    assert _arvore(tmp_path) == antes
+
+
+# ------------------------------------------------- 3. `sift db importar` recusa
+DATABASE_URL_SINTETICA = "postgresql://sintetico:sintetico@banco.invalid:5432/sintetico"
+
+IMPORTAR_RECUSADOS = [
+    ("futura", _envelope(99), _mensagem_futura(99)),
+    ("futura-logo-acima", _envelope(VERSAO_VIGENTE + 1), _mensagem_futura(3)),
+    ("texto", _envelope("2"), "resultado.json: versão de esquema inválida."),
+    ("booleano", _envelope(True), "resultado.json: versão de esquema inválida."),
+    ("nulo", _envelope(None), "resultado.json: versão de esquema inválida."),
+    (
+        "zero",
+        _envelope(0),
+        f"resultado.json: versão de esquema 0 desconhecida (suportada: {VERSAO_VIGENTE}).",
+    ),
+    (
+        "versao-1-em-envelope",
+        _envelope(1),
+        f"resultado.json: versão de esquema 1 desconhecida (suportada: {VERSAO_VIGENTE}).",
+    ),
+    (
+        "envelope-com-chave-extra",
+        b'{"versao_esquema": 2, "dados": [], "extra": 1}',
+        "resultado.json: envelope de esquema inválido.",
+    ),
+    (
+        "dados-nao-sao-lista",
+        b'{"versao_esquema": 2, "dados": {}}',
+        "resultado.json: a lista de registros é inválida.",
+    ),
+    (
+        "legado-nao-e-lista",
+        b'{"a": 1}',
+        "resultado.json: a lista de registros é inválida.",
+    ),
+    ("json-invalido", b"{ilegivel", "resultado.json: JSON inválido."),
+    ("json-truncado", b"[1, 2", "resultado.json: JSON inválido."),
+    ("json-vazio", b"", "resultado.json: JSON inválido."),
+]
+
+
+@pytest.mark.parametrize(
+    ("conteudo", "mensagem"),
+    [(c[1], c[2]) for c in IMPORTAR_RECUSADOS],
+    ids=[c[0] for c in IMPORTAR_RECUSADOS],
+)
+def test_issue_68_db_importar_recusa_arquivo_inutilizavel_sem_traceback(
+    tmp_path, conteudo, mensagem
+):
+    saida = _saida_com(tmp_path, conteudo)
+    antes = _arvore(tmp_path)
+    env = {**os.environ, "DATABASE_URL": DATABASE_URL_SINTETICA}
+
+    proc = _executar(["-m", "raio_x", "db", "importar", str(saida)], tmp_path, env=env)
+
+    # Com a recusa antes da conexão, o stderr tem só o motivo: nenhum erro de conexão.
+    assert proc.returncode == 1, proc.stderr
+    assert proc.stderr == f"Execução recusada: {mensagem}\n"
+    assert "Traceback" not in proc.stderr
+    assert proc.stdout == ""
+    assert _arvore(tmp_path) == antes
+
+
+def test_issue_68_db_importar_sem_resultado_recusa_com_motivo(tmp_path):
+    saida = tmp_path / "saida"
+    saida.mkdir()
+    env = {**os.environ, "DATABASE_URL": DATABASE_URL_SINTETICA}
+
+    proc = _executar(["-m", "raio_x", "db", "importar", str(saida)], tmp_path, env=env)
+
+    assert proc.returncode == 1, proc.stderr
+    assert proc.stderr == "Execução recusada: resultado.json não encontrado.\n"
+    assert "Traceback" not in proc.stderr
+    assert list(saida.iterdir()) == []
+
+
+# Legível pelo importador: lista legada, lista vazia e envelope vigente (a versão 1 em
+# envelope e o objeto legado são graváveis, mas o leitor os recusa; ver a matriz acima).
+IMPORTAVEIS = {"legado-lista", "legado-vazio-valido", "versao-vigente"}
+
+
+@pytest.mark.parametrize(
+    "conteudo",
+    [c[1] for c in GRAVAVEIS if c[0] in IMPORTAVEIS],
+    ids=[c[0] for c in GRAVAVEIS if c[0] in IMPORTAVEIS],
+)
+def test_issue_68_db_importar_aceita_legado_e_vigente_e_segue_para_o_banco(
+    tmp_path, monkeypatch, capsys, conteudo
+):
+    # Controle positivo: arquivo legível não é recusado pela conferência prévia.
+    psycopg = pytest.importorskip("psycopg")
+    saida = _saida_com(tmp_path, conteudo)
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL_SINTETICA)
+
+    class AlcancouOBanco(Exception):
+        pass
+
+    def conectar(url, **opcoes):
+        raise AlcancouOBanco
+
+    monkeypatch.setattr(psycopg, "connect", conectar)
+
+    with pytest.raises(AlcancouOBanco):
+        cli.main(["db", "importar", str(saida)])
+
+    assert "recusada" not in capsys.readouterr().err
+
+
+# --------------------------------------- 4. `sift rodar` valida config_ia.json antes
+def _config_ia(saida, conteudo: bytes):
+    alvo = saida / "workspace" / "config_ia.json"
+    alvo.parent.mkdir(parents=True, exist_ok=True)
+    alvo.write_bytes(conteudo)
+    return alvo
+
+
+MENSAGEM_CONFIG_CORROMPIDA = "O arquivo config_ia.json está corrompido."
+
+
+def _mensagem_config_futura(versao):
+    return (
+        f"config_ia.json usa a versão de esquema {versao}, mais nova que a suportada "
+        f"({VERSAO_VIGENTE}). Atualize o Sift; o arquivo não foi alterado."
+    )
+
+
+CONFIG_RECUSADA = [
+    ("futura", _envelope(99), _mensagem_config_futura(99)),
+    ("futura-logo-acima", _envelope(VERSAO_VIGENTE + 1), _mensagem_config_futura(3)),
+    (
+        "versao-zero",
+        b'{"versao_esquema": 0, "dados": {}}',
+        "config_ia.json: versão de esquema 0 desconhecida (suportada: 2).",
+    ),
+    (
+        "versao-texto",
+        b'{"versao_esquema": "2", "dados": {}}',
+        MENSAGEM_CONFIG_CORROMPIDA,
+    ),
+    (
+        "versao-booleano",
+        b'{"versao_esquema": true, "dados": {}}',
+        MENSAGEM_CONFIG_CORROMPIDA,
+    ),
+    ("json-invalido", b"{ilegivel", MENSAGEM_CONFIG_CORROMPIDA),
+    ("json-vazio", b"", MENSAGEM_CONFIG_CORROMPIDA),
+    (
+        "dados-incompletos",
+        b'{"versao_esquema": 2, "dados": {"provedor_ativo": "anthropic"}}',
+        MENSAGEM_CONFIG_CORROMPIDA,
+    ),
+    (
+        "provedor-desconhecido",
+        b'{"versao_esquema": 2, "dados": {"provedor_ativo": "inexistente", "modelos": {}}}',
+        MENSAGEM_CONFIG_CORROMPIDA,
+    ),
+]
+
+
+def _saida_com_config(tmp_path, conteudo: bytes):
+    saida = tmp_path / "saida"
+    saida.mkdir()
+    _config_ia(saida, conteudo)
+    return saida
+
+
+@pytest.mark.parametrize(
+    ("conteudo", "mensagem"),
+    [(c[1], c[2]) for c in CONFIG_RECUSADA],
+    ids=[c[0] for c in CONFIG_RECUSADA],
+)
+def test_issue_68_rodar_recusa_config_ia_antes_da_coleta(
+    tmp_path, capsys, buscador_falso, conteudo, mensagem
+):
+    saida = _saida_com_config(tmp_path, conteudo)
+    entrada = _entrada(tmp_path)
+    antes = _arvore(tmp_path)
+
+    assert cli.main(["rodar", str(entrada), str(saida)]) == 1
+
+    captura = capsys.readouterr()
+    assert captura.err == f"Execução recusada: {mensagem}\n"
+    assert captura.out == ""
+    assert "Traceback" not in captura.err
+    assert buscador_falso.abertos == 0  # nenhum navegador, nenhuma coleta
+    assert _arvore(tmp_path) == antes  # nem md/, nem resultado.json, nem métricas
+
+
+@pytest.mark.parametrize(
+    ("conteudo", "mensagem"),
+    [
+        (c[1], c[2])
+        for c in CONFIG_RECUSADA
+        if c[0] in {"futura", "versao-booleano", "json-invalido"}
+    ],
+    ids=["futura", "versao-booleano", "json-invalido"],
+)
+def test_issue_68_sift_rodar_real_recusa_config_ia_sem_traceback(
+    tmp_path, conteudo, mensagem
+):
+    saida = _saida_com_config(tmp_path, conteudo)
+    entrada = _entrada(tmp_path)
+    antes = _arvore(tmp_path)
+
+    proc = _executar(["-m", "raio_x", "rodar", str(entrada), str(saida)], tmp_path)
+
+    # Sem `crawl4ai` instalado, iniciar a coleta falharia com outro erro.
+    assert proc.returncode == 1, proc.stderr
+    assert proc.stderr == f"Execução recusada: {mensagem}\n"
+    assert "Traceback" not in proc.stderr
+    assert proc.stdout == ""
+    assert _arvore(tmp_path) == antes
+
+
+def test_issue_68_rodar_com_config_ia_valida_ou_ausente_segue_para_a_coleta(
+    tmp_path, monkeypatch
+):
+    ordem = []
+    monkeypatch.setattr(cli, "_coletar", lambda e, s: ordem.append("coletar") or [])
+    monkeypatch.setattr(
+        cli, "verificar_pasta", lambda p: ordem.append("verificar") or []
+    )
+    ausente = tmp_path / "ausente"
+    legado = tmp_path / "legado"
+    _config_ia(
+        legado,
+        json.dumps(
+            {
+                "provedor_ativo": "anthropic",
+                "modelos": ConfigIA(tmp_path / "ref").ler()["modelos"],
+            }
+        ).encode("utf-8"),
+    )
+    vigente = tmp_path / "vigente"
+    ConfigIA(vigente).atualizar(provedor_ativo="anthropic")
+
+    for saida in (ausente, legado, vigente):
+        ordem.clear()
+        assert cli.main(["rodar", "entrada.csv", str(saida)]) == 0
+        assert ordem == ["coletar", "verificar"]
+
+
+def test_issue_68_coletar_nao_exige_config_ia(tmp_path, monkeypatch):
+    # `coletar` não usa IA: configuração recusada só bloqueia `rodar`.
+    saida = _saida_com_config(tmp_path, _envelope(99))
+    monkeypatch.setattr(cli, "_coletar", lambda e, s: [])
+
+    assert cli.main(["coletar", "entrada.csv", str(saida)]) == 0
+
+
+@pytest.mark.parametrize("comando", ["verificar", "analisar"])
+@pytest.mark.parametrize(
+    "conteudo",
+    [b"{ilegivel", b'{"versao_esquema": "2", "dados": {}}'],
+    ids=["json", "texto"],
+)
+def test_issue_68_config_ia_corrompida_nas_demais_etapas_recusa_sem_traceback(
+    tmp_path, capsys, comando, conteudo
+):
+    saida = _saida_com(tmp_path, _envelope(VERSAO_VIGENTE))
+    _config_ia(saida, conteudo)
+    antes = _arvore(tmp_path)
+
+    assert cli.main([comando, str(saida)]) == 1
+
+    captura = capsys.readouterr()
+    assert captura.err == f"Execução recusada: {MENSAGEM_CONFIG_CORROMPIDA}\n"
+    assert "Traceback" not in captura.err
+    assert _arvore(tmp_path) == antes

@@ -160,17 +160,27 @@ def gravar_json_resultado(caminho: Path | str, registros: list[Any]) -> None:
 
 
 def conferir_resultado_gravavel(caminho: Path | str) -> None:
-    """Recusa sobrescrever `resultado.json` de versão de esquema mais nova que a vigente.
+    """Recusa sobrescrever `resultado.json` cuja versão de esquema declarada não é gravável.
 
-    Arquivo ausente, legado (sem envelope), vigente ou ilegível segue gravável.
+    Gravável: arquivo ausente, legado (sem `versao_esquema`), de versão inteira de 1 até
+    a vigente ou ilegível (JSON inválido). Recusado, sem tocar no arquivo: versão maior
+    que a vigente e versão declarada que não é inteira (texto, decimal, booleano, nulo),
+    zero ou negativa. A mensagem cita só o nome do arquivo, nunca o valor declarado.
     """
     caminho = Path(caminho)
     try:
         bruto = _carregar_json(caminho)
     except (FileNotFoundError, ValueError):
         return
-    versao = bruto.get("versao_esquema") if isinstance(bruto, dict) else None
-    if type(versao) is int and versao > VERSAO_ESQUEMA_RESULTADO:
+    if not isinstance(bruto, dict) or "versao_esquema" not in bruto:
+        return
+    versao = bruto["versao_esquema"]
+    if type(versao) is not int or versao < 1:
+        raise VersaoEsquemaNaoSuportada(
+            f"{caminho.name}: versão de esquema inválida (esperado: inteiro de 1 a "
+            f"{VERSAO_ESQUEMA_RESULTADO}). O arquivo não foi alterado."
+        )
+    if versao > VERSAO_ESQUEMA_RESULTADO:
         conferir_versao_esquema(
             versao, suportada=VERSAO_ESQUEMA_RESULTADO, nome=caminho.name
         )
