@@ -139,7 +139,7 @@ A tabela `DIREITOS_PADRAO` tem uma entrada por fonte de `FONTES_DE_POLITICA`, co
 
 Outras linhas de status também trazem ressalvas, mas elas não são decisão do Gate: a atribuição e a licença acompanham a exportação (RFB e OSM) e a regra de coleta de sites é conferida por site, no momento da coleta, pelo conector (ver "O que o Gate não verifica").
 
-Quem tiver um contrato, o contexto de consulta avulsa ou uma decisão nova passa a própria tabela em `direitos=`, com `Direitos(status, executar, repassar, condicao)`, sem a condição; a mudança de status do documento continua exigindo o PR do documento. A tabela padrão não muda por configuração.
+Quem tiver um contrato ou uma decisão nova passa a própria tabela em `direitos=`, com `Direitos(status, executar, repassar, condicao)`; a injeção serve para restringir e para os testes. A condição da tabela padrão vale também para a tabela injetada: se a injetada não trouxer condição, vale a do padrão. A liberação da BrasilAPI de CNPJ só entra quando o contrato trouxer o contexto de consulta avulsa ([#34](https://github.com/RafaelMKn/Sift/issues/34)). A mudança de status do documento continua exigindo o PR do documento. A tabela padrão não muda por configuração.
 
 ### Motivos de negação
 

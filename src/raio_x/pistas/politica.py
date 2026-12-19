@@ -15,7 +15,7 @@ Contrato completo: `docs/engenharia/pistas.md`.
 
 import ipaddress
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Any
@@ -133,7 +133,23 @@ def _tabela(direitos: object) -> Mapping[str, Direitos]:
         raise PistaInvalida(
             "direitos deve ser um mapa não vazio de fonte para Direitos."
         )
-    return MappingProxyType(dict(direitos))
+    return MappingProxyType(
+        {fonte: _com_a_condicao_do_padrao(fonte, d) for fonte, d in direitos.items()}
+    )
+
+
+def _com_a_condicao_do_padrao(fonte: str, direitos: Direitos) -> Direitos:
+    """A condição de uso de `DIREITOS_PADRAO` vale mesmo numa tabela injetada (L-062).
+
+    A condição efetiva é a da tabela injetada ou, se ela vier vazia, a do padrão: injetar uma
+    tabela serve para restringir e para os testes, não para soltar o que o documento de política
+    só permite sob condição. A liberação da BrasilAPI de CNPJ entra quando o contrato trouxer o
+    contexto de consulta avulsa (#34), não por uma tabela.
+    """
+    do_padrao = DIREITOS_PADRAO.get(fonte)
+    if direitos.condicao or do_padrao is None or not do_padrao.condicao:
+        return direitos
+    return replace(direitos, condicao=do_padrao.condicao)
 
 
 # ------------------------------------------------------------------------- rede
@@ -277,7 +293,8 @@ class PolicyGate:
     (`dns_nao_resolveu`). Um retorno que não é um iterável de textos é `dns_resposta_invalida`.
     `guardrail_url(url)` devolve um mapa com `decisao` (`APROVADA`, `REVISAR` ou `BLOQUEADA`),
     como `raio_x.guardrails_url.avaliar_url`. `direitos` é a tabela por fonte; o padrão é
-    `DIREITOS_PADRAO`.
+    `DIREITOS_PADRAO`. A condição de uso de uma fonte em `DIREITOS_PADRAO` vale também na tabela
+    injetada: se a injetada não trouxer condição, vale a do padrão.
     """
 
     def __init__(

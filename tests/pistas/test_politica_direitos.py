@@ -261,8 +261,9 @@ def test_origem_condicional_que_repassa_e_negada_sem_o_contexto() -> None:
     )
 
 
-def test_a_tabela_injetada_sem_condicao_libera_a_fonte() -> None:
-    # Quem tiver o contexto ou uma decisão nova passa a própria tabela, sem a condição.
+def test_a_tabela_injetada_sem_condicao_nao_libera_a_fonte_condicional() -> None:
+    # A condição do padrão vale mesmo se a tabela injetada vier sem ela (L-062): só o contrato
+    # com o contexto de consulta avulsa (#34) libera a BrasilAPI de CNPJ.
     tabela = {
         **DIREITOS_PADRAO,
         FONTE_BRASILAPI_CNPJ: Direitos("permitido", executar=True, repassar=True),
@@ -271,9 +272,67 @@ def test_a_tabela_injetada_sem_condicao_libera_a_fonte() -> None:
         FONTE_BRASILAPI_CNPJ, accepts=("cnpj",), capabilities=("consultar",)
     )
     pista = semente(CNPJ)
-    assert (
-        montar_gate(direitos=tabela).avaliar(acao_de(pista, alvo), alvo, pista).aprovada
+    decisao = montar_gate(direitos=tabela).avaliar(acao_de(pista, alvo), alvo, pista)
+    assert (decisao.aprovada, decisao.motivo) == (
+        False,
+        MotivoNegacao.FONTE_CONDICIONAL_SEM_CONTEXTO,
     )
+
+
+def test_origem_injetada_que_repassa_sem_condicao_continua_negada() -> None:
+    tabela = {
+        **DIREITOS_PADRAO,
+        FONTE_BRASILAPI_CNPJ: Direitos("permitido", executar=True, repassar=True),
+    }
+    alvo = manifesto(FONTE_RFB, accepts=("cnpj",), capabilities=("consultar",))
+    pista = descoberta(CNPJ, FONTE_BRASILAPI_CNPJ)
+    decisao = montar_gate(direitos=tabela).avaliar(acao_de(pista, alvo), alvo, pista)
+    assert (decisao.aprovada, decisao.motivo) == (
+        False,
+        MotivoNegacao.FONTE_CONDICIONAL_SEM_CONTEXTO,
+    )
+
+
+def test_a_condicao_do_padrao_vale_so_para_a_fonte_que_o_padrao_condiciona() -> None:
+    sem_condicao = Direitos("permitido", executar=True, repassar=True)
+    # Só o que o padrão condiciona herda a condição; o resto da tabela injetada fica como veio.
+    gate = montar_gate(
+        direitos={FONTE_BRASILAPI_CNPJ: sem_condicao, FONTE_RFB: sem_condicao}
+    )
+    for fonte, motivo in (
+        (FONTE_BRASILAPI_CNPJ, MotivoNegacao.FONTE_CONDICIONAL_SEM_CONTEXTO),
+        (FONTE_RFB, ""),  # a aprovada não traz motivo
+    ):
+        alvo = manifesto(fonte, accepts=("cnpj",), capabilities=("consultar",))
+        pista = semente(CNPJ)
+        decisao = gate.avaliar(acao_de(pista, alvo), alvo, pista)
+        assert decisao.motivo == motivo, fonte
+
+
+def test_a_condicao_injetada_vale_numa_fonte_que_o_padrao_nao_condiciona() -> None:
+    # A condição efetiva é a injetada; se vier vazia, a do padrão.
+    tabela = {
+        **DIREITOS_PADRAO,
+        FONTE_RFB: Direitos(
+            "permitido", executar=True, repassar=True, condicao="consulta_avulsa"
+        ),
+    }
+    alvo = manifesto(FONTE_RFB, accepts=("cnpj",), capabilities=("consultar",))
+    pista = semente(CNPJ)
+    decisao = montar_gate(direitos=tabela).avaliar(acao_de(pista, alvo), alvo, pista)
+    assert decisao.motivo == MotivoNegacao.FONTE_CONDICIONAL_SEM_CONTEXTO
+
+
+def test_a_tabela_injetada_nao_muda_a_tabela_padrao() -> None:
+    antes = dict(DIREITOS_PADRAO)
+    montar_gate(
+        direitos={
+            **DIREITOS_PADRAO,
+            FONTE_BRASILAPI_CNPJ: Direitos("permitido", executar=True, repassar=True),
+        }
+    )
+    assert dict(DIREITOS_PADRAO) == antes
+    assert DIREITOS_PADRAO[FONTE_BRASILAPI_CNPJ].condicao == "consulta_avulsa"
 
 
 def test_origem_liberada_repassa_para_destino_liberado() -> None:
