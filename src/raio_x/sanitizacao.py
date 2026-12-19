@@ -22,3 +22,6 @@ def sanitizar(texto: str) -> dict[str, Any]:
             return obj
         inicio = limpo.find("{", inicio + 1)
     raise ValueError("Resposta do modelo sem objeto JSON")
+
+
+_CANARIO_23: int = "texto"
