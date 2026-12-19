@@ -4,6 +4,8 @@ Status: Aceita
 
 O item 3 foi substituído em 09/12/2026 (design TailAdmin); os itens 1, 2 e 4 seguem vigentes.
 
+O nome do arquivo mantém o trecho `design-atelie` por razões históricas, porque outros documentos apontam para ele. O design vigente é o TailAdmin, conforme a [Atualização 09/12/2026 · Design TailAdmin](#atualização-09122026--design-tailadmin) abaixo.
+
 Data: 07/12/2026. Atualização: 09/12/2026.
 
 ## Contexto

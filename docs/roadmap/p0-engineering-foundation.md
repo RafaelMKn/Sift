@@ -3,6 +3,8 @@
 Status: publicado em 09/12/2026.
 Data: 09/12/2026.
 
+Nota de 19/12/2026: este documento registra o plano e o diagnóstico de 09/12/2026, quando o repositório era privado. Hoje o repositório é público e a `main` é protegida por ruleset; a governança vigente está na [ADR 0012](../adr/0012-governanca-da-main-com-ruleset.md), que substituiu a [ADR 0006](../adr/0006-governanca-sem-protecao-de-branch.md). As menções ao plano gratuito e à ausência de proteção abaixo descrevem aquele momento.
+
 ## 0. Como esta análise foi feita (evidências)
 
 As seções 0 e 1 registram o diagnóstico anterior à publicação do marco, descrita na seção 8.
@@ -38,9 +40,9 @@ As seções 0 e 1 registram o diagnóstico anterior à publicação do marco, de
 
 ### 1.2 Governança Git/GitHub
 - **Existe:** fluxo issue → branch `doit/sift-issue-N` → PR com `Closes #N`.
-- **Lacunas:** `main` sem proteção, porque o plano não permite. Squash, merge e rebase estão todos liberados, `deleteBranchOnMerge=false`, e não há CODEOWNERS, template de PR nem convenção de commit (hoje: `C-F3 ...`, `fix-03 D4+D5: ...`).
+- **Lacunas:** a `main` não tinha proteção, porque o plano de então não permitia. Squash, merge e rebase estão todos liberados, `deleteBranchOnMerge=false`, e não há CODEOWNERS, template de PR nem convenção de commit (hoje: `C-F3 ...`, `fix-03 D4+D5: ...`).
 - **Bloqueios reais:**
-  1. **Sem proteção de branch no plano atual**: nenhum check é "obrigatório" e todo gate de CI vira só aviso.
+  1. **Proteção de branch indisponível no plano de então**: nenhum check é "obrigatório" e todo gate de CI vira só aviso.
   2. **Merge Queue** só existe em repositório de organização; não se aplica aqui e nem faz falta com 1 mantenedor.
   3. **Aprovação obrigatória**: o autor de um PR não pode aprovar o próprio PR; com um único mantenedor, aprovação obrigatória travaria o merge.
 
@@ -108,7 +110,7 @@ Critérios: open-source, binário único quando possível, sem duplicar função
 | Links e ADRs | **lychee** em modo offline (links internos) + script de lint de ADR | Rápido, binário único |
 | Merge Queue | **Não aplicável** | Exige organização. Reavaliar se o repo migrar para uma org com PRs concorrentes de agentes |
 
-Orçamento de CI: o GitHub Free dá 2.000 min/mês para repo privado. As regras são: `concurrency` com cancelamento, cache do uv/npm, filtro por caminho (front só roda se `web/` mudar), um runner Linux, Python 3.12 só (sem matriz), E2E e varredura completa de histórico só no `main` e no agendamento semanal. **Meta a medir no EF.03:** menos de 6 min por PR.
+Orçamento de CI: o plano gratuito do GitHub dava 2.000 min/mês para repo privado, premissa do plano de 09/12/2026. As regras são: `concurrency` com cancelamento, cache do uv/npm, filtro por caminho (front só roda se `web/` mudar), um runner Linux, Python 3.12 só (sem matriz), E2E e varredura completa de histórico só no `main` e no agendamento semanal. **Meta a medir no EF.03:** menos de 6 min por PR.
 
 Consumo dos agentes: um único comando (`./verificar.sh`), idêntico ao CI, com saída resumida (só falhas). O `AGENTS.md` fica curto e aponta para os documentos em vez de copiá-los. Nenhum hook pre-commit é obrigatório para agentes: o gate é o CI.
 
@@ -124,7 +126,7 @@ Consumo dos agentes: um único comando (`./verificar.sh`), idêntico ao CI, com 
 | Q6 | **Script de merge obrigatório + auditoria pós-merge** | Agentes só fazem merge via `scripts/mesclar-pr.sh`, que recusa PR com check vermelho ou pendente. Um workflow em `push` na `main` confere os checks do PR de origem e abre issue `merge-sem-gate` quando não estavam verdes |
 | Q7 | **Sem exceção no hook:** tudo, inclusive docs, entra por PR | `--no-verify` continua tecnicamente possível; a auditoria da Q6 registra |
 | Q8 | **Sem CODEOWNERS.** Caminhos sensíveis (`.github/`, `docs/adr/`, `guardrails_*`, `provedores_ia.py`, `liberacao.py`, migrações) exigem o label `revisao-humana` | O check avisa no PR, e o `mesclar-pr.sh` recusa sem o label. A auditoria cobra se faltar |
-| D2 (derivada de Q1) | **Sem aprovação obrigatória**, porque sem proteção ela não existe | A revisão independente fica no marcador verificado pelo EF.07 |
+| D2 (derivada de Q1) | **Sem aprovação obrigatória**, porque ela depende da proteção de branch, indisponível no plano de então | A revisão independente fica no marcador verificado pelo EF.07 |
 
 **Risco aceito (registrar em ADR no EF.06):** os gates **avisam e detectam, não bloqueiam**. Merge pela UI ou por `gh pr merge` direto, fora do script, continua possível. A garantia é a auditoria abrir issue depois do fato.
 
@@ -192,7 +194,7 @@ Convenção: cada ticket entrega a regra **e** o check que a aplica, além do tr
   - [ ] Canário com tipo errado em módulo estrito falha.
   - [ ] Teste do CI falha se um módulo sair da lista estrita.
 
-### EF.06 — Governança da `main` sem proteção de branch (plano Free)
+### EF.06 — Governança da `main` por hook, script e auditoria (plano Free de 09/12/2026)
 - **Bloqueado por:** EF.01 (labels) e EF.03.
 - **Escopo:**
   - **Hook pre-push versionado** (`.githooks/pre-push`, ativado por `core.hooksPath` no `subir.sh`, no `verificar.sh` e no runbook de worktree). Recusa push para `main` sem exceção (Q7).
@@ -202,7 +204,7 @@ Convenção: cada ticket entrega a regra **e** o check que a aplica, além do tr
   - Configurações disponíveis no Free: só squash merge e `deleteBranchOnMerge=true`.
   - Check de título Conventional Commits em script local, sem action de terceiro. O título vira a mensagem do squash.
   - Template de PR (issue, evidência, revisão independente, riscos).
-  - ADR "Governança sem proteção de branch", com o risco aceito e o gatilho de reavaliação do Pro. Merge Queue registrado como não aplicável.
+  - ADR de governança da `main` (a 0006, depois substituída pela 0012), com o risco aceito e o gatilho de reavaliação do Pro. Merge Queue registrado como não aplicável.
 - **Aceite:**
   - [ ] Com o hook ativo, `git push origin main` é recusado, inclusive num worktree novo criado pelo runbook.
   - [ ] `mesclar-pr.sh` recusa um PR canário com check vermelho, outro com check pendente e outro em `docs/adr/` sem `revisao-humana`, e faz merge de um PR verde.
