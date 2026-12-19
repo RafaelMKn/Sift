@@ -291,6 +291,73 @@ def test_falha_real_ao_trocar_o_ponteiro_remove_o_temporario(
     assert listar_versoes(raiz) == [anterior.versao]
 
 
+def _interromper_depois_da_troca(monkeypatch: pytest.MonkeyPatch, como: str) -> None:
+    """Interrompe (KeyboardInterrupt) logo depois do `os.replace` real do ATUAL."""
+    if como == "sincronizacao":
+
+        def interrompe(_pasta: Any) -> None:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(armazenamento, "_sincronizar_pasta", interrompe)
+        return
+    original = os.replace
+
+    def replace_e_interrompe(origem: Any, destino: Any) -> None:
+        original(origem, destino)
+        if Path(destino).name == "ATUAL":
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "replace", replace_e_interrompe)
+
+
+@pytest.mark.parametrize("como", ["sincronizacao", "retorno_do_replace"])
+def test_interrupcao_depois_da_troca_real_do_atual_preserva_a_versao_promovida(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, como: str
+) -> None:
+    raiz = tmp_path / "c"
+    anterior = _publicar(raiz, 3)
+    _interromper_depois_da_troca(monkeypatch, como)
+    with pytest.raises(KeyboardInterrupt):
+        _publicar(raiz, 6)
+    monkeypatch.undo()
+    nova = versao_atual(raiz)
+    assert nova is not None and nova != anterior.versao
+    assert (raiz / "versoes" / nova).is_dir()
+    with abrir(raiz) as catalogo:
+        assert catalogo.versao == nova
+        assert len(list(todas_as_paginas(catalogo.estabelecimentos))) == 6
+    assert listar_versoes(raiz) == [anterior.versao, nova]
+    assert not list((raiz / "staging").iterdir())
+    assert reverter(raiz) == anterior.versao
+
+
+def test_interrupcao_antes_da_troca_continua_apagando_a_versao_nao_efetivada(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raiz = tmp_path / "c"
+    anterior = _publicar(raiz, 3)
+    antes = arvore(raiz)
+
+    def interrompe(*_a: Any, **_k: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(publicacao, "_etapa_ponteiro", interrompe)
+    with pytest.raises(KeyboardInterrupt):
+        _publicar(raiz, 6)
+    assert versao_atual(raiz) == anterior.versao and arvore(raiz) == antes
+    assert listar_versoes(raiz) == [anterior.versao]
+    assert not list((raiz / "staging").iterdir())
+
+
+def test_ponteiro_ilegivel_na_limpeza_conta_como_efetivado_e_preserva_a_versao(
+    tmp_path: Path,
+) -> None:
+    raiz = tmp_path / "c"
+    raiz.mkdir()
+    (raiz / "ATUAL").write_text("lixo\n", encoding="utf-8")
+    assert publicacao._efetivada(publicacao._Contexto(raiz, "000001-" + "a" * 16))
+
+
 def test_erro_do_duckdb_na_gravacao_vira_falha_da_etapa(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -577,6 +644,46 @@ def test_reverter_pula_versao_anterior_corrompida(tmp_path: Path) -> None:
     arquivo.write_bytes(arquivo.read_bytes() + b"x")
     assert reverter(raiz) == v1.versao
     assert versao_atual(raiz) == v1.versao and v3.versao != v1.versao
+
+
+def _adulterar_contagem(raiz: Path, versao: str) -> None:
+    """Muda só a contagem declarada no manifesto: os SHA-256 dos arquivos continuam certos."""
+    caminho = raiz / "versoes" / versao / "MANIFESTO.json"
+    manifesto = json.loads(caminho.read_text(encoding="utf-8"))
+    for tabela in manifesto["tabelas"].values():
+        tabela["linhas"] += 1
+    caminho.write_text(json.dumps(manifesto), encoding="utf-8")
+
+
+def test_reverter_pula_versao_que_o_leitor_recusa_por_contagem_divergente(
+    tmp_path: Path,
+) -> None:
+    raiz = tmp_path / "c"
+    v1 = _publicar(raiz, 3)
+    v2 = _publicar(raiz, 4)
+    v3 = _publicar(raiz, 5)
+    _adulterar_contagem(raiz, v2.versao)
+    with pytest.raises(VersaoIncompleta):
+        abrir(raiz, v2.versao)
+    assert reverter(raiz) == v1.versao
+    assert versao_atual(raiz) == v1.versao and v3.versao != v1.versao
+    with abrir(raiz) as catalogo:
+        assert catalogo.versao == v1.versao
+    assert len(_cnpjs(raiz)) == 3
+
+
+def test_reverter_sem_destino_que_o_leitor_aceite_recusa_e_mantem_a_vigente(
+    tmp_path: Path,
+) -> None:
+    raiz = tmp_path / "c"
+    v1 = _publicar(raiz, 3)
+    v2 = _publicar(raiz, 4)
+    _adulterar_contagem(raiz, v1.versao)
+    antes = arvore(raiz)
+    with pytest.raises(ReversaoImpossivel):
+        reverter(raiz)
+    assert versao_atual(raiz) == v2.versao and arvore(raiz) == antes
+    assert len(_cnpjs(raiz)) == 4
 
 
 def test_reverter_sem_catalogo_nao_cria_nada(tmp_path: Path) -> None:

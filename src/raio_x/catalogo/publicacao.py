@@ -21,7 +21,7 @@ from typing import Any, cast
 
 import duckdb
 
-from raio_x.catalogo import armazenamento
+from raio_x.catalogo import armazenamento, consulta
 from raio_x.catalogo.armazenamento import (
     ARQUIVO_LICENCAS,
     ARQUIVO_MANIFESTO,
@@ -386,10 +386,27 @@ def _remover(caminho: Path | None, restos: list[Path]) -> None:
         restos.append(caminho)
 
 
+def _efetivada(ctx: _Contexto) -> bool:
+    """O `ATUAL` já aponta para a versão desta publicação (o ponto de efetivação passou).
+
+    Lê o próprio ponteiro em vez de confiar num marcador em memória: a troca pode ter
+    acontecido mesmo que a etapa tenha terminado com exceção, inclusive `BaseException`.
+    Se o ponteiro não puder ser lido, não dá para provar que não foi efetivada, então
+    a versão fica.
+    """
+    try:
+        return armazenamento.ler_ponteiro(ctx.raiz) == ctx.versao
+    except VersaoIncompleta:
+        return True
+
+
 def _limpar(ctx: _Contexto, com_versao: bool) -> tuple[Path, ...]:
-    """Remove só o que esta publicação criou; devolve o que não conseguiu remover."""
+    """Remove só o que esta publicação criou; devolve o que não conseguiu remover.
+
+    Depois da troca do `ATUAL`, a pasta da versão promovida nunca é apagada.
+    """
     restos: list[Path] = []
-    if com_versao:
+    if com_versao and not _efetivada(ctx):
         _remover(ctx.promovida, restos)
     _remover(ctx.staging, restos)
     return tuple(restos)
@@ -491,7 +508,7 @@ def _anterior_valida(raiz: Path, atual: str) -> str:
         if anterior is None:
             break
         try:
-            armazenamento.validar_versao(raiz, anterior)
+            consulta.conferir_versao(raiz, anterior)
         except VersaoIncompleta:
             nome = anterior
             continue
@@ -506,7 +523,10 @@ def reverter(raiz: Path | str) -> str:
     """Aponta o `ATUAL` para a versão válida anterior e devolve o nome dela.
 
     A anterior é a que o manifesto da vigente declara (a vigente no momento em que foi
-    publicada); se ela não confere, segue a cadeia. Nenhuma versão é apagada.
+    publicada). O destino passa pela mesma conferência do leitor (`abrir`: manifesto,
+    SHA-256 dos arquivos e contagem de linhas), sob a trava; se não confere, segue a
+    cadeia. Sem destino válido, levanta `ReversaoImpossivel` e a vigente fica como está.
+    Nenhuma versão é apagada.
     """
     raiz = Path(raiz)
     if armazenamento.ler_ponteiro(raiz) is None:

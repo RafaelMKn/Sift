@@ -273,17 +273,36 @@ def _conferir_linhas(
             )
 
 
+def _validar_com_conexao(
+    raiz: Path, nome: str
+) -> tuple[VersaoValidada, duckdb.DuckDBPyConnection]:
+    """A conferência do leitor: manifesto, SHA-256 dos arquivos e contagem de linhas."""
+    validada = armazenamento.validar_versao(raiz, nome)
+    conexao = duckdb.connect()
+    try:
+        _conferir_linhas(conexao, validada)
+    except BaseException:
+        conexao.close()
+        raise
+    return validada, conexao
+
+
+def conferir_versao(raiz: Path, nome: str) -> None:
+    """Levanta `VersaoIncompleta` se o leitor recusaria `nome`; não deixa rastro no disco.
+
+    É a mesma conferência de `abrir`, sem a trava de uso: a reversão a chama sob a trava
+    de publicação, que já impede a poda.
+    """
+    _, conexao = _validar_com_conexao(raiz, nome)
+    conexao.close()
+
+
 def _abrir_versao(raiz: Path, nome: str) -> VersaoCatalogo:
     armazenamento.exigir_pasta_da_versao(raiz, nome)
     trava = armazenamento.travar_uso(raiz, nome)
-    conexao = None
     try:
-        validada = armazenamento.validar_versao(raiz, nome)
-        conexao = duckdb.connect()
-        _conferir_linhas(conexao, validada)
+        validada, conexao = _validar_com_conexao(raiz, nome)
     except BaseException:
-        if conexao is not None:
-            conexao.close()
         armazenamento.soltar(trava)
         raise
     return VersaoCatalogo(validada, conexao, trava)
