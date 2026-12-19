@@ -48,6 +48,7 @@ TIPO_RAIZ = "raiz"
 ORIGEM_RAIZ = "raiz"
 TIPOS_DE_EVIDENCE = ("observado", "estimado")  # ADR 0010
 _ID_DE_CONSULTA = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_ID_DE_LOTE = re.compile(r"L[0-9]{14}[0-9a-f]{4}")  # o de `HistoricoLotes`
 
 
 class MigracaoRecusada(ErroSift):
@@ -235,6 +236,13 @@ def inventariar(saida: Path | str) -> Inventario:
     saida = saida.resolve()
     _conferir_confinamento(saida)
     lidos = _ler_lotes(saida)
+    if not all(
+        isinstance(lote.get("lote_id"), str) and _ID_DE_LOTE.fullmatch(lote["lote_id"])
+        for lote in lidos
+    ):  # o id vira caminho (`lotes/<id>`): confira o formato antes de usá-lo
+        raise _recusa(
+            "O histórico de lotes (lotes/historico.json) tem um identificador de lote fora do formato."
+        )
     lotes = tuple(
         LoteLido(
             lote["lote_id"],

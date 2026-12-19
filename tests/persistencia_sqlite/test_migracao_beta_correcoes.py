@@ -19,6 +19,17 @@ Pontos do Revisor de IA, na mesma rodada:
 8. Duas execuções ao mesmo tempo: a trava de escrita do banco serializa a carga:
    `test_segunda_migracao_com_o_banco_travado_falha_sem_deixar_linha`.
 
+Rodada 3 (QA e Revisor de IA sobre `a7e7b4c`):
+
+10. A conferência que decide o sucesso roda antes da confirmação, e a mensagem de falha diz o
+    estado verdadeiro do banco:
+    `test_falha_ao_ler_as_contagens_desfaz_a_carga_e_a_mensagem_diz_isso` e
+    `test_falha_depois_da_confirmacao_diz_que_a_carga_ficou_gravada`.
+11. A recusa por divergência não tem efeito com commits no WAL:
+    `test_recusa_com_commits_no_wal_nao_cria_backup_nem_toca_o_banco`.
+12. O `lote_id` do histórico é validado antes de virar caminho:
+    `test_lote_id_fora_do_formato_e_recusado_antes_de_ler_a_pasta`.
+
 Cópia fiel por rodada (`registro_legado` com `rodada_id` na chave, migração 0002):
 
 9. Cada rodada do Lead tem a sua cópia, a anterior fica intacta, repetir é idempotente:
@@ -39,6 +50,7 @@ import pytest
 
 from raio_x.arquivos import gravar_json_resultado, ler_json_resultado
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+from raio_x.db.sqlite_migracao import MigracaoSqlite
 from raio_x.empresas import Alvo, ServicoEmpresas
 from raio_x.erros import BancoOcupado, ErroPersistencia
 from raio_x.migracao_beta import (
@@ -639,3 +651,128 @@ def test_segunda_migracao_com_o_banco_travado_falha_sem_deixar_linha(
     assert (tmp_path / "b0.tar.gz").exists()  # o backup de antes da tentativa continua
     depois = migrar(s.pasta, backup=tmp_path / "b1.tar.gz")  # com a trava livre, passa
     assert depois.criados == CONTAGENS_PREVISTAS
+
+
+# ------------------------------------------------------------------ 10. conferência na transação
+def test_falha_ao_ler_as_contagens_desfaz_a_carga_e_a_mensagem_diz_isso(
+    s, tmp_path, monkeypatch
+):
+    """A leitura das contagens que fecham o resultado roda antes da confirmação: se ela falha,
+    a carga é desfeita de fato, como a mensagem diz."""
+    _semear_o_que_ja_existia(s.pasta)
+    antes = _estado(s.pasta)
+
+    def falha(self, workspace_id, politica_fonte):
+        raise ErroPersistencia("falha injetada só na leitura das contagens")
+
+    monkeypatch.setattr(MigracaoSqlite, "contagens_da_migracao", falha)
+    with pytest.raises(MigracaoFalhou) as erro:
+        migrar(s.pasta, backup=tmp_path / "b0.tar.gz")
+    assert erro.value.carga_confirmada is False
+    assert "foi desfeita" in str(erro.value)
+    assert _estado(s.pasta) == antes  # lido por outra conexão: nada da carga ficou
+
+
+def test_falha_depois_da_confirmacao_diz_que_a_carga_ficou_gravada(
+    s, tmp_path, monkeypatch
+):
+    """O que ainda pode falhar depois do commit é fechar o armazenamento: a mensagem não pode
+    dizer que a carga foi desfeita, porque as linhas estão no banco."""
+    fechar_real = ArmazenamentoSqlite.fechar
+
+    def fecha_e_falha(self):
+        fechar_real(self)
+        raise ErroPersistencia("falha injetada ao fechar")
+
+    monkeypatch.setattr(ArmazenamentoSqlite, "fechar", fecha_e_falha)
+    with pytest.raises(MigracaoFalhou) as erro:
+        migrar(s.pasta, backup=tmp_path / "b0.tar.gz")
+    assert erro.value.carga_confirmada is True
+    assert "foi confirmada" in str(erro.value) and "desfeita" not in str(erro.value)
+    previsto = dry_run(s.pasta).contagens
+    estado = _estado(s.pasta)  # por outra conexão: a carga está lá
+    assert estado["migracao_lead"] == previsto["leads"]
+    assert estado["registro_legado"] == previsto["registros_legado"]
+    assert estado["snapshot"] == previsto["snapshots"]
+    monkeypatch.undo()
+    repetida = migrar(s.pasta, backup=tmp_path / "b1.tar.gz")  # nada a duplicar
+    assert repetida.criados == dict.fromkeys(CONTAGENS_PREVISTAS, 0)
+
+
+# ------------------------------------------------------------------ 11. recusa com o WAL ativo
+@pytest.mark.parametrize(
+    "mudar", [_mudar_registro, _mudar_lote, _mudar_oferta], ids=lambda f: f.__name__
+)
+def test_recusa_com_commits_no_wal_nao_cria_backup_nem_toca_o_banco(s, tmp_path, mudar):
+    """Com outra conexão aberta, os commits da carga ficam no WAL e uma leitura prévia que
+    ignore o WAL não os veria: a recusa por divergência precisa vir antes do backup."""
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(s.pasta)):  # a outra conexão, aberta
+        migrar(s.pasta, backup=tmp_path / "b0.tar.gz")
+        wal = pasta_do_banco(s.pasta) / "sift.sqlite3-wal"
+        assert wal.exists() and wal.stat().st_size > 0  # a carga está no WAL
+        mudar(s.pasta)
+        antes = _arvore(s.pasta)
+        arquivos_de_fora = sorted(p.name for p in tmp_path.iterdir())
+        with pytest.raises(MigracaoRecusada) as erro:
+            migrar(s.pasta, backup=tmp_path / "b1.tar.gz")
+        assert "mudaram na origem" in str(erro.value)
+        assert not (tmp_path / "b1.tar.gz").exists()
+        assert sorted(p.name for p in tmp_path.iterdir()) == arquivos_de_fora
+        assert _arvore(s.pasta) == antes  # banco, WAL e SHM: nem um byte nem um mtime
+
+
+def test_com_o_wal_vazio_a_recusa_por_divergencia_continua_sem_efeito(s, tmp_path):
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(s.pasta)) as outra:
+        migrar(s.pasta, backup=tmp_path / "b0.tar.gz")
+        outra.tx.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # tudo no arquivo principal
+        _mudar_registro(s.pasta)
+        antes = _arvore(s.pasta)
+        with pytest.raises(MigracaoRecusada) as erro:
+            migrar(s.pasta, backup=tmp_path / "b1.tar.gz")
+        assert "mudaram na origem" in str(erro.value)
+        assert not (tmp_path / "b1.tar.gz").exists()
+        assert _arvore(s.pasta) == antes
+
+
+# ------------------------------------------------------------------ 12. lote_id do histórico
+LOTES_FORA_DO_FORMATO = (
+    "../fora",
+    "L123",
+    "L20261219191847C742",  # hexadecimal em maiúscula
+    "L20261219191847c742/../x",
+    "",
+)
+
+
+@pytest.mark.parametrize("ruim", LOTES_FORA_DO_FORMATO)
+def test_lote_id_fora_do_formato_no_arquivo_e_recusado(s, tmp_path, ruim):
+    arquivo = s.pasta / "lotes" / "historico.json"
+    historico = json.loads(arquivo.read_text(encoding="utf-8"))
+    historico["lotes"][0]["lote_id"] = ruim
+    historico["lotes"][0]["pasta"] = f"lotes/{ruim}"
+    historico["ativo"] = historico["lotes"][1]["lote_id"]
+    arquivo.write_text(json.dumps(historico), encoding="utf-8")
+    with pytest.raises(MigracaoRecusada):
+        dry_run(s.pasta)
+    backup = tmp_path / "b0.tar.gz"
+    with pytest.raises(MigracaoRecusada):
+        migrar(s.pasta, backup=backup)
+    assert not backup.exists() and not pasta_do_banco(s.pasta).exists()
+
+
+@pytest.mark.parametrize("ruim", LOTES_FORA_DO_FORMATO)
+def test_lote_id_fora_do_formato_e_recusado_antes_de_ler_a_pasta(
+    s, tmp_path, monkeypatch, ruim
+):
+    """A validação é do inventário e não depende de o leitor do histórico ter validado antes."""
+    lote = {"lote_id": ruim, "ativo": False, "pasta": f"lotes/{ruim}"}
+    monkeypatch.setattr(leitura, "_ler_lotes", lambda saida: [lote])
+
+    def pasta_lida(*args, **kwargs):
+        raise AssertionError("leu a pasta de um lote antes de validar o identificador")
+
+    monkeypatch.setattr(leitura, "_registros_da_pasta", pasta_lida)
+    with pytest.raises(MigracaoRecusada) as erro:
+        dry_run(s.pasta)
+    assert "identificador de lote" in str(erro.value)
+    assert not ruim or ruim not in str(erro.value)  # a mensagem não repete o valor

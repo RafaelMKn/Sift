@@ -53,7 +53,9 @@ class ResultadoMigracao:
     plano: RelatorioMigracao  # o que o dry-run previu
     criados: dict[str, int]  # linhas novas nesta execução
     existentes: dict[str, int]  # linhas que já estavam no banco
-    no_banco: dict[str, int]  # contagens lidas do banco depois da carga
+    no_banco: dict[
+        str, int
+    ]  # contagens lidas do banco, na transação, antes da confirmação
     backup: Path
 
 
@@ -99,10 +101,14 @@ def migrar(saida: Path | str, *, backup: Path | str) -> ResultadoMigracao:
     """Faz o backup, carrega o banco numa transação só e confere as contagens contra o dry-run.
 
     Recusa (`MigracaoRecusada`) antes de qualquer efeito (sem backup e sem tocar o banco) se a
-    entrada ou o backup são inválidos ou se um item já migrado mudou na origem.
-    A carga é tudo ou nada: se algo falha depois do backup (`MigracaoFalhou`) ou a conferência
-    reprova, nenhuma linha dela fica no banco, nem conteúdo de Snapshot. O backup continua sendo a
-    recuperação da pasta inteira (`reverter`).
+    entrada ou o backup são inválidos ou se um item já migrado mudou na origem; essa conferência
+    prévia vê também os commits que estiverem só no WAL. A carga e as conferências que decidem o
+    sucesso (divergência, contagens contra o dry-run e as contagens de `no_banco`) rodam dentro da
+    transação, antes da confirmação: se algo falha até aí (`MigracaoFalhou`,
+    `carga_confirmada=False`), nenhuma linha dela fica no banco, nem conteúdo de Snapshot. Depois
+    da confirmação só resta fechar o armazenamento; uma falha aí também levanta `MigracaoFalhou`,
+    mas com `carga_confirmada=True` e uma mensagem que diz que a carga ficou gravada. O backup
+    continua sendo a recuperação da pasta inteira (`reverter`).
     """
     pasta = Path(saida)
     inventario: Inventario = inventariar(pasta)
@@ -110,6 +116,7 @@ def migrar(saida: Path | str, *, backup: Path | str) -> ResultadoMigracao:
     destino = _validar_backup(pasta, Path(backup))
     _recusar_divergencia_antes_do_efeito(pasta, inventario)
     criar_backup(pasta, destino)
+    confirmada = False
     try:
         with ArmazenamentoSqlite.abrir(pasta_do_banco(pasta)) as armazenamento:
             porta = armazenamento.migracao
@@ -127,10 +134,19 @@ def migrar(saida: Path | str, *, backup: Path | str) -> ResultadoMigracao:
                     contagem.existentes_por_chave(),
                 )
                 _conferir_carga(plano, criados, existentes)
-            no_banco = porta.contagens_da_migracao(WORKSPACE_BETA, POLITICA_FONTE)
+                no_banco = porta.contagens_da_migracao(WORKSPACE_BETA, POLITICA_FONTE)
+            confirmada = True
     except MigracaoRecusada:
         raise
     except Exception as erro:
+        if confirmada:
+            raise MigracaoFalhou(
+                "A carga foi confirmada no banco: as linhas dela estão gravadas, e a falha veio "
+                "depois, ao encerrar. Rodar migrar de novo não duplica nada. "
+                f"O backup de antes dela está em {destino}. "
+                "Para devolver a pasta inteira ao estado anterior, chame reverter(saida, backup).",
+                carga_confirmada=True,
+            ) from erro
         raise MigracaoFalhou(
             "A migração parou e a carga foi desfeita: nenhuma linha dela ficou no banco. "
             f"O backup de antes dela está em {destino}. "

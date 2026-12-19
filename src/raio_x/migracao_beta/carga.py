@@ -44,7 +44,16 @@ _NAMESPACE = uuid5(NAMESPACE_URL, "urn:sift:migracao-beta")
 
 
 class MigracaoFalhou(ErroSift):
-    """A carga parou depois do backup e foi desfeita (nenhuma linha dela fica no banco); o backup existe."""
+    """A migração parou depois do backup; o backup existe.
+
+    `carga_confirmada` diz em que estado ficou o banco: `False`, a carga foi desfeita (nenhuma linha
+    dela ficou, nem conteúdo de Snapshot); `True`, ela já estava confirmada quando algo falhou
+    depois (por exemplo, ao fechar o armazenamento), e as linhas dela estão gravadas.
+    """
+
+    def __init__(self, mensagem: str, *, carga_confirmada: bool = False) -> None:
+        super().__init__(mensagem)
+        self.carga_confirmada = carga_confirmada
 
 
 class ArmazenamentoMigracao(Protocol):

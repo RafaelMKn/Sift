@@ -18,7 +18,9 @@ arquivo com o WAL aberto não é backup; `sift backup` os copia pela API de back
 
 import os
 import re
+import shutil
 import sqlite3
+import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
@@ -63,37 +65,53 @@ def consultar_migracao_sem_tocar(pasta: Path | str) -> Iterator[MigracaoSqlite |
     """Lê as tabelas da migração (#104) sem criar, migrar nem alterar nada na pasta do banco.
 
     Devolve `None` se o arquivo transacional não existe ou ainda não tem as tabelas da migração
-    `0002`: nada foi migrado. A abertura é `mode=ro` com `immutable=1`: sem trava, sem `-wal` nem
-    `-shm` novos. Por isso lê só o arquivo principal, sem o que ainda está no WAL (um escritor ativo
-    ou uma queda); serve de conferência antes dos efeitos, e a conferência definitiva é a que roda
-    dentro da transação de escrita.
+    `0002`: nada foi migrado. Sem `-wal` com conteúdo, abre o arquivo com `mode=ro` e `immutable=1`
+    (sem trava, sem `-wal` nem `-shm` novos). Com commits ainda no WAL (outra conexão aberta, ou um
+    desligamento sem o checkpoint), `immutable=1` não os veria e ler o WAL escreveria no `-shm`: a
+    leitura é feita numa cópia temporária do arquivo e do `-wal`, fora da pasta do banco, que o
+    SQLite recupera sozinho. Os originais só são lidos (o hash e o instante de modificação dos
+    arquivos do banco não mudam). A cópia pode sair incoerente se um escritor estiver ativo; nesse
+    caso a leitura falha e a migração é recusada, sem efeito. A conferência definitiva é a que
+    roda dentro da transação de escrita.
     """
     caminho = Path(pasta) / ARQUIVO_TRANSACIONAL
     if not caminho.is_file():
         yield None
         return
-    try:
-        conexao = sqlite3.connect(
-            f"{caminho.resolve().as_uri()}?mode=ro&immutable=1", uri=True
-        )
-    except sqlite3.Error as erro:
-        raise traduzir_erro(erro) from erro
-    try:
+    wal = caminho.with_name(caminho.name + "-wal")
+    with tempfile.TemporaryDirectory(prefix="sift-leitura-") as temporaria:
         try:
-            nomes = {
-                linha[0]
-                for linha in conexao.execute(
-                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+            if wal.exists() and wal.stat().st_size > 0:
+                copia = Path(temporaria) / ARQUIVO_TRANSACIONAL
+                shutil.copyfile(caminho, copia)
+                shutil.copyfile(wal, copia.with_name(copia.name + "-wal"))
+                conexao = sqlite3.connect(copia)
+            else:
+                conexao = sqlite3.connect(
+                    f"{caminho.resolve().as_uri()}?mode=ro&immutable=1", uri=True
                 )
-            }
         except sqlite3.Error as erro:
             raise traduzir_erro(erro) from erro
-        if not set(_TABELAS_DA_MIGRACAO) <= nomes:
-            yield None
-        else:
-            yield MigracaoSqlite(_SoLeitura(conexao))
-    finally:
-        conexao.close()
+        except OSError as erro:
+            raise ErroPersistencia(
+                "Não foi possível ler o banco para a conferência prévia."
+            ) from erro
+        try:
+            try:
+                nomes = {
+                    linha[0]
+                    for linha in conexao.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+            except sqlite3.Error as erro:
+                raise traduzir_erro(erro) from erro
+            if not set(_TABELAS_DA_MIGRACAO) <= nomes:
+                yield None
+            else:
+                yield MigracaoSqlite(_SoLeitura(conexao))
+        finally:
+            conexao.close()
 
 
 def abrir_conexao(caminho: Path, busy_timeout_ms: int) -> sqlite3.Connection:
