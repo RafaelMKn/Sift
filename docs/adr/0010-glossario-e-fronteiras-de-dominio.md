@@ -1,10 +1,10 @@
 # 0010 · Glossário e fronteiras de domínio do Beta
 
-Status: Proposta
+Status: Aceita
 
 Data: 19/12/2026
 
-Esta ADR é uma proposta. Uma parte dela já é decisão: o item "Catálogo público", abaixo, segue a decisão do mantenedor registrada na [issue #25](https://github.com/RafaelMKn/Sift/issues/25#issuecomment-7858260106). O registro foi escrito pelo Tech Lead (agente de IA), que relata a decisão. Tudo o mais, inclusive nomes de módulos, chaves e regras de identidade, é proposta e só passa a Aceita com decisão do mantenedor registrada nessa issue.
+Esta ADR está Aceita desde 19/12/2026, por decisão do mantenedor registrada no [comentário da issue #105](https://github.com/RafaelMKn/Sift/issues/105#issuecomment-7871241221) e na [issue #128](https://github.com/RafaelMKn/Sift/issues/128). O registro foi escrito pelo Tech Lead (agente de IA), que relata a decisão do mantenedor no chat. A aceitação cobre os nomes das entidades, as chaves de identidade e as regras de identidade, além das cinco respostas da seção "Decisões do mantenedor (#105)". O item "Catálogo público" segue a decisão do mantenedor registrada na [issue #25](https://github.com/RafaelMKn/Sift/issues/25#issuecomment-7858260106), também relatada pelo Tech Lead. O que a #105 não decide continua marcado como proposta ou pergunta aberta no texto: os detalhes de contrato do catálogo, os módulos e as camadas, a extração de uma entrada do catálogo, o armazenamento das entidades que a #10 não cita e a fronteira entre módulos.
 
 ## Contexto
 
@@ -21,6 +21,18 @@ O que existe hoje no repositório, conferido no código desta data:
 Sobre o armazenamento: a [ADR 0011](0011-armazenamento-beta.md) registra o armazenamento do Beta (Aceita). Esta ADR não depende do texto dela. Ela cita só o que a decisão registrada na [issue #10](https://github.com/RafaelMKn/Sift/issues/10#issuecomment-7858260118) fixou: transacional em SQLite (WAL); catálogo em Parquet particionado, em versões imutáveis, consultado com DuckDB como biblioteca; snapshots em BLOB num arquivo SQLite separado do transacional (opção S1).
 
 ## Decisão
+
+### Decisões do mantenedor (#105)
+
+O mantenedor aceitou no chat, em 19/12/2026, as cinco respostas recomendadas na [#105](https://github.com/RafaelMKn/Sift/issues/105). O registro é o [comentário da #105](https://github.com/RafaelMKn/Sift/issues/105#issuecomment-7871241221), escrito pelo Tech Lead (agente de IA). Os itens abaixo repetem o sentido dele; "pergunta" e "opção" são os da descrição da #105.
+
+1. **Leads do mesmo domínio não se fundem.** É a opção (a) da pergunta 1: cada Lead vira uma Company, coerente com a regra de identidade 3. Esta ADR continua sem regra de fusão.
+2. **Contato migrado sem empresa definida fica sem empresa.** É a opção (a) da pergunta 2: o contato fica sem alvo, ligado só à origem; uma atribuição posterior entra como observação nova, sem reescrever a anterior.
+3. **Atribuição pela opção A: só quando a evidência aponta exatamente uma empresa.** É a condição (A) da regra de identidade 3, que exige que a evidência resolva exatamente uma Company ou uma Establishment do Workspace.
+4. **Formatos antigos (JSON e Lotes) valem até o fim da M6.** É o limite da pergunta 4. Os detalhes da convivência dos formatos pertencem ao [plano de migração](../engenharia/migracao-beta.md); esta ADR não os especifica.
+5. **Esta ADR passa a Aceita.** Pergunta 5: nomes, chaves e regras de identidade deixam de ser proposta.
+
+As decisões 1, 2 e 4 regem a migração (#26, #104), que esta ADR não implementa. A #128 registra a decisão 5 e as demais nesta ADR; ela não altera código nem outras ADRs.
 
 ### Catálogo público (decidido)
 
@@ -40,9 +52,9 @@ O registro da #25 e a decisão da #10 não fixam os itens abaixo. Eles são prop
 - **Criação de versão:** cada importação (#33) publica uma versão nova do catálogo. A #10 fixa a imutabilidade das versões, não a condição que cria uma versão.
 - **Escrita:** o catálogo só muda por importação, nunca por investigação comercial, e nenhum Workspace escreve nele.
 
-### Entidades (proposta)
+### Entidades
 
-Os módulos marcados "(novo)" são propostas de contrato. Esta ADR não cria módulo nem altera o `.importlinter`: a issue que criar cada módulo confirma o nome e inclui o módulo no contrato de camadas. Os módulos existentes estão em [arquitetura-camadas.md](../engenharia/arquitetura-camadas.md).
+Os nomes das entidades e as chaves de identidade da tabela estão aceitos (decisão 5 da #105). Os módulos marcados "(novo)" e as camadas da última coluna continuam como proposta de contrato. Esta ADR não cria módulo nem altera o `.importlinter`: a issue que criar cada módulo confirma o nome e inclui o módulo no contrato de camadas. Os módulos existentes estão em [arquitetura-camadas.md](../engenharia/arquitetura-camadas.md).
 
 `workspace_id` aparece no início de toda chave de dono "Workspace", primária ou alternativa (de unicidade, de idempotência ou de ordenação). "Alvo" é o par de tipo e id de uma Company ou de uma Establishment: `company_id` e `establishment_id` são identificadores independentes, e só o tipo os distingue.
 
@@ -54,7 +66,7 @@ Os módulos marcados "(novo)" são propostas de contrato. Esta ADR não cria mó
 | ResourceIdentity | Identificador canônico de um recurso externo: domínio registrável, URL canônica ou perfil de plataforma (plataforma e handle). Na proposta da regra 3, uma entrada do catálogo também é um recurso (tipo `entrada_de_catalogo`). Não fala de quem é o dono do recurso. | `(workspace_id, tipo, valor_canonico)`. O CNPJ não é um tipo: ele pertence à Establishment. | Workspace | `empresas` (novo), Domínio |
 | SourceOccurrence | Aparição de um recurso, ou de uma entrada do catálogo, numa fonte, durante uma execução, com a política da fonte vigente. | `(workspace_id, occurrence_id)`, com unicidade `(workspace_id, fonte, referencia_de_origem, execucao)`. | Workspace | `observacoes` (novo), Domínio |
 | Snapshot | Captura datada e imutável do conteúdo de uma fonte, ligada a uma SourceOccurrence, com o SHA-256 do conteúdo. | `(workspace_id, snapshot_id)`; o conteúdo é único por `(workspace_id, sha256)`. | Workspace | `observacoes` (novo), Domínio |
-| FieldObservation | Valor de um campo (por exemplo, um telefone declarado) lido de um Snapshot, com origem, política da fonte, versão e datas. O vínculo com o recurso de origem (Snapshot, SourceOccurrence e ResourceIdentity) é obrigatório. O alvo é opcional: uma Company, uma Establishment ou nenhum, conforme as condições de atribuição abaixo (proposta). Só se acrescenta; uma nova leitura não sobrescreve a anterior. | `(workspace_id, observation_id)`; o alvo, quando existe, é atributo, com tipo e id. | Workspace | `observacoes` (novo), Domínio |
+| FieldObservation | Valor de um campo (por exemplo, um telefone declarado) lido de um Snapshot, com origem, política da fonte, versão e datas. O vínculo com o recurso de origem (Snapshot, SourceOccurrence e ResourceIdentity) é obrigatório. O alvo é opcional: uma Company, uma Establishment ou nenhum, conforme as condições de atribuição abaixo (decididas na pergunta 3 da #105). Só se acrescenta; uma nova leitura não sobrescreve a anterior. | `(workspace_id, observation_id)`; o alvo, quando existe, é atributo, com tipo e id. | Workspace | `observacoes` (novo), Domínio |
 | ProspectingRun | Execução de descoberta de candidatos, com o QueryPlan congelado (#35). | `(workspace_id, prospecting_run_id)`. | Workspace | `execucao` (novo), Aplicação |
 | InvestigationRun | Execução que investiga um alvo (#34); pode ter nascido de uma ProspectingRun ou ser avulsa. | `(workspace_id, investigation_run_id)`. | Workspace | `execucao` (novo), Aplicação |
 | WorkItem | Unidade de trabalho de uma InvestigationRun, com lease, checkpoint e idempotência (#34). | `(workspace_id, work_item_id)`, com idempotência por `(workspace_id, investigation_run_id, acao, recurso, escopo)`, a mesma tríade de ação, recurso e escopo que a #37 usa para deduplicar pistas. | Workspace | `execucao` (novo), Aplicação |
@@ -80,7 +92,7 @@ Observações sobre a tabela:
 - As entidades que as issues dos marcos citam e esta ADR não define (por exemplo, DeliveryHistory, Opportunity e o Fit versionado) continuam nas issues #44 e #48. Elas seguem as mesmas regras: `workspace_id` e chave própria.
 - O Lead e o Lote atuais continuam como termos do produto. O mapeamento deles para Company e Establishment é assunto do plano de migração (#26).
 
-### Regras de identidade (proposta)
+### Regras de identidade
 
 Os exemplos são sintéticos. Os CNPJs foram gerados por sorteio, com dígitos verificadores calculados (módulo 11), sem consulta a cadastro, e não pertencem a empresa conhecida.
 
@@ -88,7 +100,7 @@ Os exemplos são sintéticos. Os CNPJs foram gerados por sorteio, com dígitos v
    Exemplo: "Empresa Exemplo Norte" e "Empresa Exemplo Sul", duas marcas da mesma pessoa jurídica de raiz `15740317`, são duas Companies ligadas por `mesma_raiz`.
 2. **O CNPJ completo identifica a unidade.** Ele é guardado como texto, só com os 14 caracteres, e é único por Workspace. Reimportar a mesma linha reencontra a Establishment; não cria outra.
    Exemplo: `15.740.317/0001-31` e `15.740.317/0002-12` têm a mesma raiz e são duas Establishments diferentes, a matriz e uma filial.
-3. **Domínio compartilhado não funde filiais.** O domínio é uma ResourceIdentity, que pode aparecer em várias unidades. Uma FieldObservation lida de uma página sempre aponta para o Snapshot, a SourceOccurrence e a ResourceIdentity de origem. Nos três ramos abaixo muda só o alvo; os três vínculos de origem ficam em todos. O alvo é decidido pela Evidence (condições abaixo, proposta), e a evidência precisa resolver exatamente uma Company ou uma Establishment no Workspace:
+3. **Domínio compartilhado não funde filiais.** O domínio é uma ResourceIdentity, que pode aparecer em várias unidades. Uma FieldObservation lida de uma página sempre aponta para o Snapshot, a SourceOccurrence e a ResourceIdentity de origem. Nos três ramos abaixo muda só o alvo; os três vínculos de origem ficam em todos. O alvo é decidido pela Evidence (condições abaixo, decididas na pergunta 3 da #105: opção A), e a evidência precisa resolver exatamente uma Company ou uma Establishment no Workspace:
    - **Establishment:** o trecho cita o CNPJ completo, ou o endereço, de uma única unidade do Workspace.
    - **Company:** o trecho identifica exatamente uma Company do Workspace, mas não uma unidade: cita um CNPJ raiz que só tem uma Company no Workspace, ou um Alias que designa uma só Company.
    - **Sem alvo:** o trecho não resolve nenhuma Company nem unidade, ou resolve mais de uma. A simples menção a um CNPJ raiz que tem duas Companies no Workspace cai aqui. A observação mantém os três vínculos de origem e não é atribuída a nenhuma Company nem Establishment. Uma atribuição posterior, com Evidence suficiente, é uma nova FieldObservation (a entidade só se acrescenta).
@@ -97,12 +109,12 @@ Os exemplos são sintéticos. Os CNPJs foram gerados por sorteio, com dígitos v
 
    Exemplo de raiz compartilhada: "Empresa Exemplo Norte" e "Empresa Exemplo Sul" (regra 1) são duas Companies do mesmo Workspace com a raiz `15740317`. Um trecho que só cita a raiz `15740317` resolve duas Companies: a FieldObservation fica sem alvo. Um trecho que cita o Alias exato de "Empresa Exemplo Norte", que só designa essa Company, atribui a observação a ela.
 
-   Extração de uma entrada RFB ou OSM (proposta): a própria entrada do catálogo é o recurso. A ResourceIdentity tem tipo `entrada_de_catalogo` e valor canônico `(fonte, versão do catálogo, chave natural)`, a mesma tripla da referência proposta acima; o Snapshot guarda o registro lido e a SourceOccurrence registra a leitura. O alvo segue as mesmas condições. Não há decisão sobre isso na #25 nem na #10.
+   Extração de uma entrada RFB ou OSM (proposta; a #105 não a decide): a própria entrada do catálogo é o recurso. A ResourceIdentity tem tipo `entrada_de_catalogo` e valor canônico `(fonte, versão do catálogo, chave natural)`, a mesma tripla da referência proposta acima; o Snapshot guarda o registro lido e a SourceOccurrence registra a leitura. O alvo segue as mesmas condições. Não há decisão sobre isso na #25 nem na #10.
 
-   Opções consideradas para a condição de atribuição (a escolha segue como proposta, até o mantenedor decidir):
-   - **(A) Escolhida como proposta, acima.** Evita atribuir um dado à unidade ou à Company errada, e deixa a atribuição posterior como nova observação, sem reescrever a anterior.
-   - **(B) Exigir sempre uma Establishment e nunca atribuir à Company.** Descartada por ora: perde a observação de uma Company que se identifica no texto sem citar uma unidade.
-   - **(C) Atribuir à Company por padrão quando o domínio só aparece em unidades da mesma Company.** Fica como alternativa registrada: atribui sem que o trecho identifique a Company, o que a (A) evita.
+   Opções consideradas para a condição de atribuição (o mantenedor escolheu a (A) na pergunta 3 da #105):
+   - **(A) Escolhida pelo mantenedor, acima.** Evita atribuir um dado à unidade ou à Company errada, e deixa a atribuição posterior como nova observação, sem reescrever a anterior.
+   - **(B) Exigir sempre uma Establishment e nunca atribuir à Company.** Não escolhida: perde a observação de uma Company que se identifica no texto sem citar uma unidade.
+   - **(C) Atribuir à Company por padrão quando o domínio só aparece em unidades da mesma Company.** Não escolhida; fica como alternativa registrada: atribui sem que o trecho identifique a Company, o que a (A) evita.
 4. **Homônimos não se fundem.** Nome igual gera, no máximo, um Alias. Um candidato ambíguo não é promovido nem unido a outra Company (critério da #35).
    Exemplo: o cadastro traz "Empresa Exemplo" no Município Exemplo A, com o CNPJ `99.955.400/0001-18`, e um candidato do OpenStreetMap chamado "Empresa Exemplo" no Município Exemplo B, sem CNPJ. São duas Companies, e cada nome é um Alias do seu titular.
 
@@ -128,9 +140,9 @@ Esta ADR não detalha esquema, índices nem formato de arquivo; isso pertence à
 
 ## Consequências
 
-- As issues #26 e #32 podem usar os nomes, as chaves e os donos desta tabela. Enquanto a ADR estiver como Proposta, qualquer mudança de nome ou de chave se faz nesta ADR, antes de virar código.
+- As issues #26 e #32 podem usar os nomes, as chaves e os donos desta tabela. Com a ADR Aceita, mudar um nome ou uma chave é uma nova decisão, registrada conforme o [índice de ADRs](README.md) (status `Substituída` e link para o registro novo).
 - O catálogo único evita multiplicar disco e tempo de importação por Workspace. Em troca, o acesso a ele exige cuidado: um Workspace nunca pode gravar nele (somente leitura, decidido). Na proposta de referência acima, a referência carrega a versão do catálogo, para que uma versão nova não altere uma observação antiga.
 - A exceção ao `workspace_id` vale só para o catálogo. Se alguma tabela do catálogo vier a ser criada por migração SQL, o teste de engenharia da ADR 0008 exigirá `workspace_id` ou uma isenção nominal; essa mudança pertence à issue que a criar. Esta ADR não altera a ADR 0008.
 - Os módulos novos só existem como proposta. Cada issue que criar um módulo confirma o nome e inclui o módulo no `.importlinter`; só então a camada passa a valer.
 - A mecânica de acesso da web às entidades (pergunta aberta acima) pode obrigar uma mudança no contrato de camadas. Ela deve ser decidida antes da primeira entidade persistida.
-- Como verificar: `python3 scripts/checar-adr.py` valida o `Status`; `./verificar.sh docs` valida os links. Revisite esta ADR quando o mantenedor decidir o status e quando a #32 definir o esquema.
+- Como verificar: `python3 scripts/checar-adr.py` valida o `Status`; `./verificar.sh docs` valida os links. Revisite esta ADR quando a #32 definir o esquema e quando o mantenedor decidir os itens que seguem como proposta.

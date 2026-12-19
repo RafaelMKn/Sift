@@ -11,7 +11,7 @@
 | [0007](0007-camadas-e-erros.md) | Camadas e erros | Aceita |
 | [0008](0008-persistencia-e-isolamento.md) | Persistência local, migrações e isolamento por workspace | Aceita |
 | [0009](0009-escopo-de-produto-do-beta.md) | Escopo de produto do Beta: prospecção avulsa, investigação híbrida, oito gates, ICP proposto pela IA, ranking e listas | Aceita; a seção Pendências segue como Proposta, calibrável no piloto |
-| [0010](0010-glossario-e-fronteiras-de-dominio.md) | Glossário e fronteiras de domínio do Beta | Proposta |
+| [0010](0010-glossario-e-fronteiras-de-dominio.md) | Glossário e fronteiras de domínio do Beta | Aceita |
 | [0011](0011-armazenamento-beta.md) | Armazenamento do Beta: transacional, catálogo e snapshots | Aceita |
 | [0012](0012-governanca-da-main-com-ruleset.md) | Governança da main com ruleset no repositório público | Aceita |
 
