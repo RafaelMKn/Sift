@@ -24,3 +24,4 @@ raio_x.db.sqlite
 raio_x.db.sqlite_base
 raio_x.db.sqlite_empresas
 raio_x.db.sqlite_observacoes
+raio_x.db.backup_sqlite

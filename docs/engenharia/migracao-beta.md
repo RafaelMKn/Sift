@@ -275,13 +275,13 @@ Há dois backups e dois caminhos de volta. Eles não se combinam:
 - **Caminho B, rollback de implantação:** só `scripts/reverter.sh`. Ele restaura o backup **registrado pela implantação (`BI`)** com `sift restaurar <BI> <saida> --substituir` e só então volta o link `atual` ([rollback](runbooks/rollback.md)). Quando o código foi trocado, este é o único caminho: o script já restaura os dados.
 - **Nunca os dois em sequência.** Restaurar `B0` e depois rodar `reverter.sh` (ou o contrário) faria o segundo restore repor o estado de outro backup sobre o primeiro, e o estado final deixaria de ser o que se validou. O estado que cada caminho devolve é o do seu backup: `B0` para o A, `BI` para o B. Eles só coincidem se nada foi gravado em `saida/` entre os dois. O `BI` só existe depois da implantação; quando existir, restaure o `BI` num destino vazio, como no item 2, e rode o bloco do manifesto do item 5 com `BACKUP` igual ao `B0` e `SAIDA` igual a essa pasta. O que o bloco acusar é a diferença entre `B0` e `BI`: registre-a antes de escolher o caminho.
 
-1. **Passo 0: hashes e `B0`.** Feche a aplicação, colete os hashes de `saida/` e só então faça o backup. Guarde os dois fora de `saida/`. O `find` usa o mesmo critério do backup (todo arquivo regular, menos os temporários de escrita atômica; detalhe no item 5), para que `b0.sha` e o manifesto de `B0` tenham os mesmos arquivos. O bloco para no primeiro erro: se a coleta dos hashes falhar, não deixa `b0.sha` e não faz o backup.
+1. **Passo 0: hashes e `B0`.** Feche a aplicação, colete os hashes de `saida/` e só então faça o backup. Guarde os dois fora de `saida/`. O `find` usa o mesmo critério do backup (todo arquivo regular, menos os temporários de escrita atômica; detalhe no item 5), para que `b0.sha` e o manifesto de `B0` tenham os mesmos arquivos. Só os dois bancos e os auxiliares deles (`sift.sqlite3` e `snapshots.sqlite3`, com `-wal`, `-shm` e `-journal`) ficam de fora de `b0.sha`: o backup grava uma cópia online deles, que não tem os mesmos bytes do arquivo aberto, e a conferência do banco é a do `sift restaurar`. Qualquer outro arquivo de `saida/banco/` é arquivo comum, entra no backup e em `b0.sha` e volta à comparação. O bloco para no primeiro erro: se a coleta dos hashes falhar, não deixa `b0.sha` e não faz o backup.
 
    ```bash
    (
      set -euo pipefail
      mkdir -p ~/backups-sift
-     (cd saida && find . -regextype posix-extended -type f ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum -z) > ~/backups-sift/b0.sha.parcial
+     (cd saida && find . -regextype posix-extended -type f ! -regex '\./banco/(sift|snapshots)\.sqlite3(-wal|-shm|-journal)?' ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum -z) > ~/backups-sift/b0.sha.parcial
      mv ~/backups-sift/b0.sha.parcial ~/backups-sift/b0.sha
      sift backup saida/ ~/backups-sift/b0.tar.gz
    )
@@ -303,7 +303,7 @@ Há dois backups e dois caminhos de volta. Eles não se combinam:
 
 5. **Conferência de que o dado voltou.** A referência é o **backup escolhido** (`B0` no caminho A, `BI` no B), por um dos dois meios: o manifesto dentro dele ou os hashes coletados antes dele (`b0.sha`, só para o `B0`). Nunca `saida.anterior-*`: ela guarda o que foi gravado depois do backup e diverge de uma restauração correta.
 
-   O conjunto comparado é o do backup, não um filtro próprio. O `sift backup` grava no manifesto todo arquivo regular de `saida/`, inclusive os ocultos e os arquivos comuns terminados em `.tmp`, e deixa de fora só os temporários de escrita atômica, de nome `.<nome>.<32 hex>.tmp` (`_TEMPORARIO_ATOMICO` e `_inventariar`, em `src/raio_x/db/__init__.py`). Um filtro `! -name '*.tmp'` diverge nos dois sentidos: acusa como ausente um arquivo comum `.tmp` que voltou intacto e o omite dos dois lados da alternativa, que então não vê bytes alterados nele.
+   O conjunto comparado é o do backup, não um filtro próprio. O `sift backup` grava no manifesto todo arquivo regular de `saida/`, inclusive os ocultos e os arquivos comuns terminados em `.tmp`, e deixa de fora só os temporários de escrita atômica, de nome `.<nome>.<32 hex>.tmp` (`_TEMPORARIO_ATOMICO` e `_inventariar`, em `src/raio_x/db/__init__.py`). Os dois bancos de `saida/banco/` entram no manifesto como cópias online, sem o `-wal`, o `-shm` nem o `-journal`; ao restaurar, os arquivos de `saida/banco/` são exatamente essas cópias, então o bloco abaixo, rodado antes de abrir o app, também os confere. Um filtro `! -name '*.tmp'` diverge nos dois sentidos: acusa como ausente um arquivo comum `.tmp` que voltou intacto e o omite dos dois lados da alternativa, que então não vê bytes alterados nele.
 
    Pelo manifesto (qualquer backup): os hashes esperados saem do manifesto, e os restaurados são calculados sobre os mesmos caminhos. O bloco sai com 1 e **não imprime `igual`** quando qualquer etapa falha: backup ausente ou ilegível, manifesto inválido, pasta restaurada ausente, arquivo do manifesto ausente ou com bytes diferentes, ou número de arquivos da pasta diferente do número do manifesto. Só imprime `igual` depois de ler o manifesto e de as duas listas serem idênticas. Um manifesto válido sem arquivos, conferido com uma pasta restaurada sem arquivos, também é `igual`; lista vazia por falha de leitura é recusada. Rode-o antes de abrir o app: arquivo gravado depois da restauração faz a contagem falhar. As listas usam registros separados por NUL (`sha256sum -z`), então nomes com quebra de linha são comparados sem erro. O bloco usa GNU coreutils, sed e findutils.
 
@@ -338,7 +338,7 @@ Há dois backups e dois caminhos de volta. Eles não se combinam:
    )
    ```
 
-   Pelos hashes do passo 0 (caminho A, alternativa): repita a coleta do passo 0, com o mesmo `find`, sobre a pasta restaurada e compare com `b0.sha`. O bloco também sai com 1, sem `igual`, se `b0.sha` estiver ausente ou ilegível, se a pasta restaurada não existir, se a coleta falhar ou se as listas diferirem. `b0.sha` vazio só confere com uma pasta restaurada vazia, isto é, com uma `saida/` que estava vazia no passo 0.
+   Pelos hashes do passo 0 (caminho A, alternativa): repita a coleta do passo 0, com o mesmo `find`, sobre a pasta restaurada e compare com `b0.sha`. Essa alternativa não cobre os dois bancos de `saida/banco/`: o banco aberto muda a todo instante e o backup guarda uma cópia online dele, não os bytes que o `find` do passo 0 leria. Os outros arquivos dessa pasta são conferidos como quaisquer outros. O banco é conferido pelo `sift restaurar` e pelo bloco do manifesto acima. O bloco também sai com 1, sem `igual`, se `b0.sha` estiver ausente ou ilegível, se a pasta restaurada não existir, se a coleta falhar ou se as listas diferirem. `b0.sha` vazio só confere com uma pasta restaurada vazia, isto é, com uma `saida/` que estava vazia no passo 0.
 
    ```bash
    (
@@ -348,7 +348,7 @@ Há dois backups e dois caminhos de volta. Eles não se combinam:
      falha() { echo "ERRO: $1" >&2; exit 1; }
      { [ -f "$B0SHA" ] && [ -r "$B0SHA" ]; } || falha "hashes do passo 0 ausentes ou ilegíveis: $B0SHA"
      [ -d "$SAIDA" ] || falha "pasta restaurada ausente: $SAIDA"
-     (cd "$SAIDA" && find . -regextype posix-extended -type f ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum -z) > /tmp/restaurado-b0.sha || falha "não foi possível calcular os hashes de $SAIDA"
+     (cd "$SAIDA" && find . -regextype posix-extended -type f ! -regex '\./banco/(sift|snapshots)\.sqlite3(-wal|-shm|-journal)?' ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum -z) > /tmp/restaurado-b0.sha || falha "não foi possível calcular os hashes de $SAIDA"
      cmp -s "$B0SHA" /tmp/restaurado-b0.sha || { diff <(tr '\0' '\n' < "$B0SHA") <(tr '\0' '\n' < /tmp/restaurado-b0.sha) >&2 || true; falha "$SAIDA difere de $B0SHA"; }
      echo igual
    )
@@ -358,7 +358,7 @@ Há dois backups e dois caminhos de volta. Eles não se combinam:
 
 Limites, os mesmos do restore: o que foi gravado em `saida/` depois do backup escolhido não volta; fica em `saida.anterior-*`. O backup contém URLs e análises e não é criptografado.
 
-Antes do passo 6, o rollback é descartar o armazenamento novo, que ainda não é a fonte. Depois dele, vale o caminho A (só dados) ou o B (código trocado), nunca os dois. O armazenamento transacional escolhido (SQLite em WAL) não pode ser copiado como arquivo comum com o WAL aberto, e o `sift backup` de hoje copia arquivos, então `B0` e `BI` restauram `saida/` e não o armazenamento novo. O caminho de backup do banco novo é a pergunta 5 da seção 8, pré-requisito aberto da #32 para o passo 6: sem ele, nenhum dos dois caminhos vale como rollback do passo 6.
+Antes do passo 6, o rollback é descartar o armazenamento novo, que ainda não é a fonte. Depois dele, vale o caminho A (só dados) ou o B (código trocado), nunca os dois. O armazenamento transacional escolhido (SQLite em WAL) não pode ser copiado como arquivo comum com o WAL aberto. Desde a #103, o `sift backup` inclui os dois arquivos de `saida/banco/` pela API de backup online e o `sift restaurar` os confere (`integrity_check`, contagens e checksum) antes de aceitar, então `B0` e `BI` cobrem `saida/` e o banco novo, e o passo 0 e o ensaio do item 2 provam a restauração dele. O estado devolvido continua sendo o do backup escolhido: o que foi gravado no banco depois dele não volta (fica em `saida.anterior-*`). Detalhes e limites, entre eles o do `scripts/reverter.sh` com uma versão anterior à #103: [`persistencia.md`](persistencia.md#bancos-sqlite-do-beta-local-backup-e-restore-103).
 
 ## 8. Perguntas abertas e propostas sem decisão
 
@@ -368,7 +368,7 @@ São perguntas para a #32 e para o mantenedor. Nenhuma foi respondida neste docu
 2. **Atribuição dos contatos migrados.** Pela condição (A) da ADR, um contato extraído do markdown sem CNPJ, endereço ou nome no trecho fica sem alvo. Se o Lead deve ser o alvo na migração, é regra nova.
 3. **Entidade da oferta.** A ADR 0010 usa `oferta_id` sem definir a entidade. Proposta: o `id` atual do portfólio vira `oferta_id`.
 4. **Registro sem markdown.** Evidence e FieldObservation exigem Snapshot na proposta. Proposta: o registro vai só para o registro legado, e o dry-run o conta.
-5. **Local e backup do arquivo do banco.** Se ele ficar dentro de `saida/`, o `sift backup` o inclui, mas um SQLite aberto com WAL não deve ser copiado como arquivo comum (ADR 0011 no PR #69, em revisão). A #32 define o local e o comando de backup do banco.
+5. **Local e backup do arquivo do banco.** Respondida na implementação da #103, que a #32 designou para isso: os dois arquivos ficam em `saida/banco/` e o `sift backup` os inclui pela API de backup online do SQLite, sem copiar o arquivo aberto; o `sift restaurar` os confere. O comando não mudou. Ver [`persistencia.md`](persistencia.md#bancos-sqlite-do-beta-local-backup-e-restore-103).
 6. **Limite das deprecações.** Os nomes e a ordem dos marcos são os dos milestones do repositório. Este plano propõe o fim do M6 como limite; mudá-lo é decisão do mantenedor.
 
 ## 9. Números do spike de armazenamento (#10)
