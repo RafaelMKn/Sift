@@ -18,7 +18,11 @@ arquivo com o WAL aberto não é backup; `sift backup` os copia pela API de back
 
 import os
 import re
+import shutil
 import sqlite3
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
@@ -28,8 +32,9 @@ from raio_x.db import migracoes
 from raio_x.db.backup_sqlite import PASTA_BANCO
 from raio_x.db.sqlite_base import traduzindo, traduzir_erro
 from raio_x.db.sqlite_empresas import EmpresasSqlite
+from raio_x.db.sqlite_migracao import MigracaoSqlite
 from raio_x.db.sqlite_observacoes import ObservacoesSqlite
-from raio_x.erros import ErroPersistencia
+from raio_x.erros import BancoOcupado, ErroPersistencia
 
 BUSY_TIMEOUT_MS = 5000
 BUSY_TIMEOUT_MAXIMO_MS = 3_600_000
@@ -42,6 +47,107 @@ _NOME_DE_MIGRACAO = re.compile(r"\d{4}_[a-z0-9_]+")
 def pasta_do_banco(saida: Path | str) -> Path:
     """Onde ficam os dois arquivos do Beta: `<saida>/banco/`, a pasta que o backup de `saida/` cobre."""
     return Path(saida) / PASTA_BANCO
+
+
+class _SoLeitura:
+    """As duas conexões que os adaptadores pedem, aqui a mesma, aberta só para leitura."""
+
+    def __init__(self, conexao: sqlite3.Connection) -> None:
+        self.tx = conexao
+        self.snap = conexao
+
+
+_TABELAS_DA_MIGRACAO = ("lote_legado", "oferta", "registro_legado")
+_TENTATIVAS_DE_COPIA = (
+    2  # a cópia é repetida uma vez se o banco mudar enquanto era copiada
+)
+
+_Identidade = tuple[int, int, int]  # (st_size, st_mtime_ns, st_ino)
+
+
+def _identidade(arquivo: Path) -> _Identidade | None:
+    """Tamanho, instante de modificação e inode do arquivo, ou `None` se ele não existe."""
+    try:
+        estado = arquivo.stat()
+    except FileNotFoundError:
+        return None
+    return (estado.st_size, estado.st_mtime_ns, estado.st_ino)
+
+
+def _abrir_leitura_previa(caminho: Path, temporaria: Path) -> sqlite3.Connection:
+    """Abre o banco só para leitura, vendo também os commits que estejam só no `-wal`.
+
+    Sem `-wal` com conteúdo, `mode=ro` com `immutable=1`. Com ele, copia o arquivo e o `-wal`,
+    um depois do outro, para `temporaria` e abre a cópia (o SQLite a recupera sozinho). Um
+    checkpoint entre as duas cópias dá uma imagem que o SQLite aceita, mas desatualizada: por isso
+    o tamanho, o instante de modificação e o inode dos dois arquivos são medidos antes e depois, e
+    qualquer diferença descarta a cópia. Descartada, ela é refeita uma vez; se mudar de novo,
+    levanta `BancoOcupado` (o banco está em uso). Só a cópia que passa na comparação é aberta.
+    """
+    wal = caminho.with_name(caminho.name + "-wal")
+    for _ in range(_TENTATIVAS_DE_COPIA):
+        antes = (_identidade(caminho), _identidade(wal))
+        wal_antes = antes[1]
+        if wal_antes is None or wal_antes[0] == 0:
+            return sqlite3.connect(
+                f"{caminho.resolve().as_uri()}?mode=ro&immutable=1", uri=True
+            )
+        copia = temporaria / ARQUIVO_TRANSACIONAL
+        shutil.copyfile(caminho, copia)
+        shutil.copyfile(wal, copia.with_name(copia.name + "-wal"))
+        if (_identidade(caminho), _identidade(wal)) == antes:
+            return sqlite3.connect(copia)
+    raise BancoOcupado(
+        "O banco mudou enquanto era lido para a conferência prévia (em uso)."
+    )
+
+
+@contextmanager
+def consultar_migracao_sem_tocar(pasta: Path | str) -> Iterator[MigracaoSqlite | None]:
+    """Lê as tabelas da migração (#104) sem criar, migrar nem alterar nada na pasta do banco.
+
+    Devolve `None` se o arquivo transacional não existe ou ainda não tem as tabelas da migração
+    `0002`: nada foi migrado. Sem `-wal` com conteúdo, abre o arquivo com `mode=ro` e `immutable=1`
+    (sem trava, sem `-wal` nem `-shm` novos). Com commits ainda no WAL (outra conexão aberta, ou um
+    desligamento sem o checkpoint), `immutable=1` não os veria e ler o WAL escreveria no `-shm`: a
+    leitura é feita numa cópia temporária do arquivo e do `-wal`, fora da pasta do banco. Os
+    originais só são lidos (o hash e o instante de modificação dos arquivos do banco não mudam).
+    A cópia só vale se o tamanho, o instante de modificação e o inode do arquivo e do `-wal` forem
+    os mesmos antes e depois de copiar; se não forem, ela é refeita uma vez e, se mudarem de novo,
+    levanta `BancoOcupado`. O que a comparação não pega: uma escrita que deixe esses três valores
+    iguais (o instante de modificação tem a resolução do sistema de arquivos) e uma escrita
+    durante a leitura sem `-wal` com conteúdo, que não é copiada. A conferência definitiva é a que
+    roda dentro da transação de escrita, e é ela que garante o resultado.
+    """
+    caminho = Path(pasta) / ARQUIVO_TRANSACIONAL
+    if not caminho.is_file():
+        yield None
+        return
+    with tempfile.TemporaryDirectory(prefix="sift-leitura-") as temporaria:
+        try:
+            conexao = _abrir_leitura_previa(caminho, Path(temporaria))
+        except sqlite3.Error as erro:
+            raise traduzir_erro(erro) from erro
+        except OSError as erro:
+            raise ErroPersistencia(
+                "Não foi possível ler o banco para a conferência prévia."
+            ) from erro
+        try:
+            try:
+                nomes = {
+                    linha[0]
+                    for linha in conexao.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+            except sqlite3.Error as erro:
+                raise traduzir_erro(erro) from erro
+            if not set(_TABELAS_DA_MIGRACAO) <= nomes:
+                yield None
+            else:
+                yield MigracaoSqlite(_SoLeitura(conexao))
+        finally:
+            conexao.close()
 
 
 def abrir_conexao(caminho: Path, busy_timeout_ms: int) -> sqlite3.Connection:
@@ -186,7 +292,7 @@ def _aplicar_uma(
 
 
 class ArmazenamentoSqlite:
-    """Os dois arquivos abertos e os adaptadores das portas `empresas` e `observacoes`."""
+    """Os dois arquivos abertos e os adaptadores das portas `empresas`, `observacoes` e `migracao`."""
 
     def __init__(
         self,
@@ -201,6 +307,7 @@ class ArmazenamentoSqlite:
         self._snap: sqlite3.Connection | None = snap
         self.empresas = EmpresasSqlite(self)
         self.observacoes = ObservacoesSqlite(self)
+        self.migracao = MigracaoSqlite(self)
 
     @classmethod
     def abrir(
@@ -247,6 +354,89 @@ class ArmazenamentoSqlite:
         if self._snap is None:
             raise ErroPersistencia("O armazenamento está fechado.")
         return self._snap
+
+    @contextmanager
+    def transacao_unica(self) -> Iterator[None]:
+        """Tudo o que for gravado dentro do bloco é confirmado junto, ou desfeito junto.
+
+        Abre uma transação de escrita nos dois arquivos (as gravações do bloco entram nela, sem
+        confirmar uma a uma) e a trava de escrita fica com o bloco até o fim. Os dois arquivos têm
+        confirmações separadas no SQLite, então a ordem importa: o conteúdo dos Snapshots é
+        confirmado primeiro, e as referências (arquivo transacional) por último. Quem lê só chega ao
+        conteúdo por uma referência, então nada da carga fica visível antes da confirmação final.
+        Se essa última falhar, o conteúdo que a carga acabou de criar é apagado (era a única cópia,
+        sem referência) e a transação do arquivo transacional é desfeita. Uma queda do processo
+        entre as duas confirmações pode deixar conteúdo sem referência, que nenhuma linha do banco aponta.
+        """
+        if self.tx.in_transaction or self.snap.in_transaction:
+            raise ErroPersistencia(
+                "Já existe uma transação aberta neste armazenamento."
+            )
+        antes = self._abrir_transacoes()
+        try:
+            yield
+            novos = self._chaves_de_conteudo() - antes
+            self.snap.execute("COMMIT")
+        except BaseException as erro:
+            self._desfazer(self.snap)
+            self._desfazer(self.tx)
+            if isinstance(erro, sqlite3.Error):
+                raise traduzir_erro(erro) from erro
+            raise
+        try:
+            self._confirmar_transacional()
+        except BaseException as erro:
+            with suppress(
+                sqlite3.Error
+            ):  # sem a limpeza, sobra conteúdo sem referência
+                self._apagar_conteudo(novos)
+            self._desfazer(self.tx)
+            if isinstance(erro, sqlite3.Error):
+                raise traduzir_erro(erro) from erro
+            raise
+
+    @traduzindo
+    def _abrir_transacoes(self) -> set[tuple[str, str]]:
+        """Abre a transação dos dois arquivos e devolve o conteúdo que já existia."""
+        self.tx.execute("BEGIN IMMEDIATE")
+        try:
+            self.snap.execute("BEGIN IMMEDIATE")
+            return self._chaves_de_conteudo()
+        except BaseException:
+            self._desfazer(self.snap)
+            self._desfazer(self.tx)
+            raise
+
+    def _confirmar_transacional(self) -> None:
+        self.tx.execute("COMMIT")
+
+    @staticmethod
+    def _desfazer(conexao: sqlite3.Connection) -> None:
+        if conexao.in_transaction:
+            conexao.execute("ROLLBACK")
+
+    def _chaves_de_conteudo(self) -> set[tuple[str, str]]:
+        return {
+            (ws, sha)
+            for ws, sha in self.snap.execute(
+                "SELECT workspace_id, sha256 FROM conteudo"
+            )
+        }
+
+    def _apagar_conteudo(self, chaves: set[tuple[str, str]]) -> None:
+        """Desfaz o conteúdo já confirmado. Roda com a trava do arquivo transacional ainda nossa."""
+        if not chaves:
+            return
+        self.snap.execute("BEGIN IMMEDIATE")
+        try:
+            self.snap.executemany(
+                "DELETE FROM conteudo WHERE workspace_id = ? AND sha256 = ?",
+                sorted(chaves),
+            )
+            self.snap.execute("COMMIT")
+        except BaseException:
+            self._desfazer(self.snap)
+            raise
 
     @traduzindo
     def otimizar(self) -> None:
