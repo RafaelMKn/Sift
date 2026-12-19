@@ -18,6 +18,63 @@ A fonte de verdade é o [`.importlinter`](../.importlinter). O mapa abaixo lista
 
 Dois contratos adicionais proíbem ciclos entre módulos irmãos e dependências de `raio_x.web` para `raio_x.db`, diretas ou transitivas. As únicas exceções ao sentido das camadas são `coleta → guardrails_url`, `db.importar → guardrails_url` e `db.importar → liberacao`; elas não relaxam os dois outros contratos. O mapa descreve imports estáticos, não a sequência de execução nem imports dinâmicos.
 
+## Entidades de domínio do Beta (proposta)
+
+A [ADR 0010](adr/0010-glossario-e-fronteiras-de-dominio.md) é uma proposta: define as entidades, as chaves, o dono (`workspace_id` ou global) e o módulo de cada uma. Só o catálogo público, compartilhado e sem `workspace_id`, já é decisão. Os módulos novos do diagrama não existem em `src/raio_x` nem no [`.importlinter`](../.importlinter); cada issue que criar um módulo o inclui no contrato. O diagrama mostra as relações, não imports.
+
+```mermaid
+flowchart LR
+    subgraph global["Global: somente leitura, versionado, sem workspace_id"]
+        CatEmp["CatalogCompany"]
+        CatEst["CatalogEstablishment"]
+        CatLocal["CatalogPlace"]
+    end
+    subgraph ws["Workspace: toda entidade carrega workspace_id"]
+        Company["Company"]
+        Establishment["Establishment"]
+        Alias["Alias"]
+        Recurso["ResourceIdentity"]
+        Ocorrencia["SourceOccurrence"]
+        Snapshot["Snapshot"]
+        Observacao["FieldObservation"]
+        Evidence["Evidence"]
+        Claim["Claim"]
+        Prospeccao["ProspectingRun"]
+        Investigacao["InvestigationRun"]
+        Item["WorkItem"]
+        Evento["RunEvent"]
+        Politica["QualificationPolicy"]
+        Qualificacao["Qualification"]
+        Gate["GateResult"]
+        Lista["LeadList"]
+        Membro["ListMembership"]
+        Exportacao["ExportRun"]
+        ExpMembro["ExportMember"]
+    end
+    Company -->|"agrupa"| Establishment
+    Company -->|"mesma_raiz"| Company
+    Company -->|"tem"| Alias
+    Establishment -->|"tem"| Alias
+    Recurso -->|"aparece em"| Ocorrencia
+    CatEmp -.->|"apontada por"| Ocorrencia
+    CatEst -.->|"apontada por"| Ocorrencia
+    CatLocal -.->|"apontada por"| Ocorrencia
+    Ocorrencia -->|"gera"| Snapshot
+    Ocorrencia -->|"produz"| Observacao
+    Snapshot -->|"contém"| Evidence
+    Observacao -->|"descreve"| Company
+    Observacao -->|"descreve"| Establishment
+    Claim -->|"sustentada por"| Evidence
+    Prospeccao -->|"origina"| Investigacao
+    Investigacao -->|"divide em"| Item
+    Investigacao -->|"emite"| Evento
+    Investigacao -->|"registra"| Ocorrencia
+    Politica -->|"rege"| Qualificacao
+    Qualificacao -->|"contém"| Gate
+    Lista -->|"reúne"| Membro
+    Exportacao -->|"reúne"| ExpMembro
+```
+
 ## Onde alterar
 
 - Regras de análise, portfólio e evidência ficam no domínio. Erros esperados derivam de `ErroSift`; a tradução para HTTP fica na borda `web.erros`, não nas regras de negócio.

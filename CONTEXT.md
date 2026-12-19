@@ -48,6 +48,62 @@ _Avoid_: Planilha do kit
 Fila de exceções para casos com divergência de identidade/dados, conteúdo restrito ou hostil, falha de coleta ou falha de validação automática.
 _Avoid_: Aprovação manual direta de dimensão
 
+### Termos do domínio do Beta (Proposta, [ADR 0010](docs/adr/0010-glossario-e-fronteiras-de-dominio.md))
+
+Os nomes técnicos em inglês são os das tabelas e dos módulos propostos. Enquanto a ADR 0010 for Proposta, estes termos podem mudar; o **Catálogo público** já é decisão. Neles, "alvo" quer dizer uma Empresa ou uma Unidade.
+
+**Empresa (`Company`)**:
+Empresa avaliada ou candidata dentro de um Workspace, com identificador próprio; o CNPJ raiz a relaciona a outras Empresas, mas não a identifica nem a funde.
+_Avoid_: Parceiro, loja, cliente
+
+**Unidade (`Establishment`)**:
+Matriz ou filial de uma Empresa, com endereço e, quando existir, CNPJ completo, que a identifica de forma única no Workspace.
+_Avoid_: Parceiro, loja
+
+**Apelido (`Alias`)**:
+Nome alternativo de um alvo (razão social, nome fantasia, nome numa fonte), com a origem do nome. Nome igual não funde alvos.
+_Avoid_: Duplicata, nome canônico
+
+**Identidade de recurso (`ResourceIdentity`)**:
+Identificador canônico de um recurso externo (domínio registrável, URL canônica ou perfil de plataforma). Um recurso pode aparecer em várias Unidades sem fundi-las.
+_Avoid_: Dono do site
+
+**Ocorrência de fonte (`SourceOccurrence`)**:
+Aparição de um recurso, ou de uma entrada do Catálogo público, numa fonte e numa execução, com a política da fonte vigente.
+_Avoid_: Resultado de busca solto
+
+**Snapshot**:
+Captura datada e imutável do conteúdo coletado numa fonte, com o hash do conteúdo. Não é o snapshot do Portfólio usado na reanálise nem o `snapshot_fila` do esquema legado.
+_Avoid_: Cópia da página, cache
+
+**Observação de campo (`FieldObservation`)**:
+Valor de um campo lido de um Snapshot e atribuído a um alvo, com origem, política da fonte, versão e datas. Uma nova leitura acrescenta; não sobrescreve.
+_Avoid_: Dado atual, atributo
+
+**Execução de prospecção (`ProspectingRun`)** e **Execução de investigação (`InvestigationRun`)**:
+A primeira descobre candidatos a partir de um plano de consulta congelado; a segunda investiga um alvo. Cada uma emite **Eventos de execução (`RunEvent`)**, e a investigação se divide em **Itens de trabalho (`WorkItem`)**. O estado da execução é separado do estado de qualificação.
+_Avoid_: Job, tarefa solta
+
+**Afirmação (`Claim`)**:
+Declaração sobre um alvo, sustentada por Evidência, num destes estados: observado, estimado, desconhecido, conflitante, restrito ou desatualizado.
+_Avoid_: Fato, verdade
+
+**ICP** e **Política de qualificação (`QualificationPolicy`)**:
+O ICP reúne critérios obrigatórios, impeditivos e opcionais do cliente ideal; a Política reúne os gates e os limiares. Ambos são versionados.
+_Avoid_: Perfil de cliente solto
+
+**Qualificação (`Qualification`)** e **Resultado de gate (`GateResult`)**:
+A Qualificação é o veredito de um alvo para uma oferta do Portfólio, sob uma Política, nos estados `actionable`, `pending`, `ineligible`, `blocked` e `stale`. Cada Resultado de gate registra um gate dentro dela.
+_Avoid_: Score geral, aprovação manual direta
+
+**Lista de Leads (`LeadList`)** e **Exportação (`ExportRun`)**:
+A Lista reúne alvos por oferta, com histórico de entrada e saída. A Exportação é uma geração de arquivo, com o retrato da seleção, os direitos e a finalidade daquele momento.
+_Avoid_: Planilha do kit
+
+**Catálogo público**:
+Conjunto de dados abertos da RFB e do OpenStreetMap, compartilhado entre Workspaces, somente leitura, versionado e sem `workspace_id`. Um Workspace aponta para uma entrada dele e extrai valores como Ocorrência de fonte e Observação de campo; não copia o registro.
+_Avoid_: Base de leads, cadastro do Workspace
+
 ## Termos aposentados
 
 Termos do protótipo de origem que não devem mais aparecer em novas especificações, código ou interface:
