@@ -2,12 +2,34 @@
 
 Mapeamento de cada **Tipo de negócio** do Sift para as subclasses da CNAE que entram no catálogo regional do Beta (#33). Este documento só define o recorte por atividade econômica. Ele não traz dados de empresas nem lista de CNPJs.
 
+Issue do mapeamento: [#80](https://github.com/RafaelMKn/Sift/issues/80). Perguntas de produto sobre as propostas: [#83](https://github.com/RafaelMKn/Sift/issues/83).
+
 ## Escopo e decisões de origem
 
 - **Recorte decidido pelo responsável pelo produto** (registrado nos comentários da #33): o catálogo do Beta começa com a UF **RJ** e só com os CNAEs dos 5 Tipos de negócio (`ecommerce`, `b2b_servicos`, `clinica`, `saas`, `outro`).
 - **Tipos de negócio:** os cinco valores de `CONTEXT.md` e do passo 4 de [`docs/decisoes.md`](../decisoes.md). Este documento não cria tipo novo.
-- **O CNAE não define o Tipo de negócio do Lead.** Pelo `CONTEXT.md`, o Tipo de negócio é "Classificação inferida do Lead", e o verificador de evidência classifica "usando apenas o conteúdo coletado" (`src/raio_x/prompts/verificacao_evidencia.md`). O CNAE só decide se a empresa entra no catálogo; a coluna "Tipo de negócio" indica o perfil esperado para aquela subclasse.
-- Tudo o que está marcado como **Proposta** é decisão de produto ainda não tomada. Até a decisão, essas linhas são provisórias.
+- **O CNAE não define o Tipo de negócio do Lead.** Pelo `CONTEXT.md`, o Tipo de negócio é "Classificação inferida do Lead", e o verificador de evidência classifica "usando apenas o conteúdo coletado" (`src/raio_x/prompts/verificacao_evidencia.md`). O CNAE só decide se a empresa entra no catálogo como candidata. A coluna "Tipo de negócio" é o perfil esperado para aquela subclasse: um ponto de partida, não uma classificação.
+- **Aceita** marca o que o responsável pelo produto decidiu, conforme o [registro da decisão na #83](https://github.com/RafaelMKn/Sift/issues/83#issuecomment-7859061705) (19/12/2026). **Proposta** marca o que ainda não foi decidido; até a decisão, essas linhas são provisórias. A seção "Situação das decisões" lista cada item.
+
+## Situação das decisões
+
+**Aceita**, pelo [registro da #83](https://github.com/RafaelMKn/Sift/issues/83#issuecomment-7859061705):
+
+| Item da #83 | Decisão | Onde está |
+|---|---|---|
+| 1 | `outro` é a lista fechada das 9 subclasses da tabela `outro`; o resto fica fora do catálogo. | Tabela `outro` e seção "`outro`: critério e o que fica fora". |
+| 2 | "Vale como": `principal` por padrão; `ambos` só em 4713-0/02, 4713-0/04 e 6203-1/00. | "Como ler as tabelas" e A9. |
+| 3 | `ecommerce`: varejo de produto não perecível que pode ser enviado. Ficam fora farmácia, alimentos e fumo, combustíveis, materiais de construção, flores, fogos e armas. | Tabela `ecommerce`, A1, A10 e "Varejo fora de `ecommerce`". |
+| 4 | 6202-3/00 e 6311-9/00 em `saas`; 6201-5/01 em `b2b_servicos`. | A2, A3 e A8. |
+| 5 | `clinica`: entram 9602-5/02 e 8610-1/01; ficam fora 8610-1/02 e 8711-5/01. | A5, A7 e A13. |
+| 6 | Empresário individual incluído, com o tratamento da LGPD e a base legal registrados na implementação da #33. | A6. |
+| 7 | Fora do Beta: advocacia, arquitetura, limpeza, tradução, design e portais (6319-4/00). | A11 e A12. |
+
+Continuam **Proposta**, porque o registro não as cobre:
+
+- A4: 8599-6/04 em `b2b_servicos`.
+- A14: o perfil esperado quando a empresa entra só por um CNAE secundário `ambos`.
+- Em "Varejo fora de `ecommerce`": a saída de loja franca (4713-0/05), recarga de cartuchos (4751-2/02) e embarcações (4763-6/05), grupos que o item 3 não cita.
 
 Definições usadas (texto de `src/raio_x/prompts/verificacao_evidencia.md`):
 
@@ -33,7 +55,7 @@ Definições usadas (texto de `src/raio_x/prompts/verificacao_evidencia.md`):
   - `principal`: só o CNAE principal.
   - `secundário`: só um CNAE secundário.
   - `ambos`: o principal ou qualquer secundário.
-- A regra de "Vale como" é **Proposta**: `principal` em quase todas as linhas, para o catálogo não receber empresas cuja atividade do tipo é só acessória; `ambos` só onde a subclasse sozinha já indica o perfil (A9).
+- A regra de "Vale como" é **Aceita** (item 2 da #83): `principal` por padrão, para o catálogo não receber empresas cuja atividade do tipo é só acessória; `ambos` só nas três subclasses de A9. `ambos` amplia quem entra como candidata; a subclasse, principal ou secundária, não basta para afirmar o perfil (A1 e A9).
 - Os nomes dos campos de CNAE principal e secundário no arquivo da RFB ficam para a #33 conferir no leiaute oficial.
 
 ## Mapeamento por Tipo de negócio
@@ -44,8 +66,8 @@ Total: 98 subclasses (40 `ecommerce`, 20 `b2b_servicos`, 26 `clinica`, 3 `saas`,
 
 | Código | Descrição oficial | Tipo de negócio | Vale como | Justificativa |
 |---|---|---|---|---|
-| 4713-0/02 | LOJAS DE VARIEDADES, EXCETO LOJAS DE DEPARTAMENTOS OU MAGAZINES | `ecommerce` | ambos | As notas da subclasse incluem o comércio não especializado via internet, telefone ou catálogo. |
-| 4713-0/04 | LOJAS DE DEPARTAMENTOS OU MAGAZINES, EXCETO LOJAS FRANCAS (DUTY FREE) | `ecommerce` | ambos | As notas da subclasse incluem o comércio não especializado via internet, telefone ou catálogo. |
+| 4713-0/02 | LOJAS DE VARIEDADES, EXCETO LOJAS DE DEPARTAMENTOS OU MAGAZINES | `ecommerce` | ambos | As notas incluem a loja de pequeno porte e o comércio fora de lojas via internet, telefone ou catálogo; candidata a `ecommerce` (A9). |
+| 4713-0/04 | LOJAS DE DEPARTAMENTOS OU MAGAZINES, EXCETO LOJAS FRANCAS (DUTY FREE) | `ecommerce` | ambos | As notas incluem a loja organizada em departamentos e o comércio fora de lojas via internet, telefone ou catálogo; candidata a `ecommerce` (A9). |
 | 4751-2/01 | COMÉRCIO VAREJISTA ESPECIALIZADO DE EQUIPAMENTOS E SUPRIMENTOS DE INFORMÁTICA | `ecommerce` | principal | Varejo de produto não perecível que pode ser enviado por entrega. |
 | 4752-1/00 | COMÉRCIO VAREJISTA ESPECIALIZADO DE EQUIPAMENTOS DE TELEFONIA E COMUNICAÇÃO | `ecommerce` | principal | Varejo de produto não perecível que pode ser enviado por entrega. |
 | 4753-9/00 | COMÉRCIO VAREJISTA ESPECIALIZADO DE ELETRODOMÉSTICOS E EQUIPAMENTOS DE ÁUDIO E VÍDEO | `ecommerce` | principal | Varejo de produto não perecível que pode ser enviado por entrega. |
@@ -145,7 +167,7 @@ Total: 98 subclasses (40 `ecommerce`, 20 `b2b_servicos`, 26 `clinica`, 3 `saas`,
 
 | Código | Descrição oficial | Tipo de negócio | Vale como | Justificativa |
 |---|---|---|---|---|
-| 6203-1/00 | DESENVOLVIMENTO E LICENCIAMENTO DE PROGRAMAS DE COMPUTADOR NÃO CUSTOMIZÁVEIS | `saas` | ambos | Desenvolvimento e licenciamento de programa não customizável, o produto de software padronizado. |
+| 6203-1/00 | DESENVOLVIMENTO E LICENCIAMENTO DE PROGRAMAS DE COMPUTADOR NÃO CUSTOMIZÁVEIS | `saas` | ambos | Desenvolvimento e licenciamento de programa não customizável; candidata a `saas`, sem que as notas separem a oferta na nuvem da venda por distribuidores e representantes (A9). |
 | 6202-3/00 | DESENVOLVIMENTO E LICENCIAMENTO DE PROGRAMAS DE COMPUTADOR CUSTOMIZÁVEIS | `saas` | principal | Programa customizável licenciado; cabe em `saas` quando ofertado na nuvem (caso ambíguo A2). |
 | 6311-9/00 | TRATAMENTO DE DADOS, PROVEDORES DE SERVIÇOS DE APLICAÇÃO E SERVIÇOS DE HOSPEDAGEM NA INTERNET | `saas` | principal | Provedor de serviço de aplicação e hospedagem na internet (caso ambíguo A3). |
 
@@ -167,49 +189,69 @@ Total: 98 subclasses (40 `ecommerce`, 20 `b2b_servicos`, 26 `clinica`, 3 `saas`,
 
 `outro` no verificador é o perfil residual: tudo o que não se encaixa nos outros quatro. Se o catálogo seguisse esse sentido, entrariam todas as subclasses da CNAE, e o recorte do Beta deixaria de recortar.
 
-**Proposta de critério.** No catálogo, `outro` cobre só serviços ao consumidor em que matrícula, reserva, venda ou contato podem ser feitos pelo site, e que não são venda de produto (`ecommerce`), serviço a empresas (`b2b_servicos`), saúde (`clinica`) ou software (`saas`). A lista fechada é a da tabela `outro` acima: ensino livre, hotelaria, agência de viagens, imobiliária e academia.
+**Critério (Aceita, item 1 da #83: lista fechada).** No catálogo, `outro` cobre só serviços ao consumidor em que matrícula, reserva, venda ou contato podem ser feitos pelo site, e que não são venda de produto (`ecommerce`), serviço a empresas (`b2b_servicos`), saúde (`clinica`) ou software (`saas`). A lista fechada é a das 9 subclasses da tabela `outro` acima: ensino livre, hotelaria, agência de viagens, imobiliária e academia. Subclasse nova em `outro` exige nova decisão.
 
-**Fica fora do catálogo do Beta** toda subclasse que não está nas tabelas acima: 1.234 das 1.332 subclasses da fonte. Exemplos por seção da CNAE: agricultura e pecuária (A), indústrias (B e C), construção (F), atacado e reparação de veículos (G, fora da divisão 47), transporte (H), alimentação (I), finanças (K), administração pública (O), ensino regular (P) e serviços domésticos (T). Também fica fora o varejo da divisão 47 listado em "Varejo fora de `ecommerce`" abaixo.
+**Não qualifica a empresa para o catálogo do Beta** toda subclasse que não está nas tabelas acima: 1.234 das 1.332 subclasses da fonte. Exemplos por seção da CNAE: agricultura e pecuária (A), indústrias (B e C), construção (F), atacado e reparação de veículos (G, fora da divisão 47), transporte (H), alimentação (I), finanças (K), administração pública (O), ensino regular (P) e serviços domésticos (T). Também fica fora o varejo da divisão 47 listado em "Varejo fora de `ecommerce`" abaixo.
 
 Uma empresa do catálogo cujo site não confirma o perfil esperado continua no catálogo; o verificador a classifica pelo conteúdo, inclusive como `outro`.
 
 ### Varejo fora de `ecommerce`
 
-As 36 subclasses da divisão 47 que não estão na tabela `ecommerce` ficam fora do catálogo do Beta (**Proposta**, caso A10):
+As 36 subclasses da divisão 47 que não estão na tabela `ecommerce` não qualificam a empresa para o catálogo do Beta (caso A10). Uma empresa com uma delas como CNAE principal só entra por um CNAE secundário `ambos` (A14).
 
-| Grupo | Subclasses | Motivo |
-|---|---|---|
-| Alimentos, bebidas e fumo | 4711-3/01, 4711-3/02, 4712-1/00, 4721-1/02, 4721-1/03, 4721-1/04, 4722-9/01, 4722-9/02, 4723-7/00, 4724-5/00, 4729-6/01, 4729-6/02, 4729-6/99 | Alimentos perecíveis e mercados com predominância de alimentos, pela descrição oficial; bebidas, doces e fumo ficam no mesmo grupo. |
-| Combustíveis e inflamáveis | 4731-8/00, 4732-6/00, 4784-9/00 | Combustíveis, lubrificantes e GLP. |
-| Materiais de construção | 4741-5/00, 4742-3/00, 4743-1/00, 4744-0/01, 4744-0/02, 4744-0/03, 4744-0/04, 4744-0/05, 4744-0/06, 4744-0/99 | Parte do grupo é volumosa ou a granel (cal, areia, pedra britada, tijolos, telhas, madeira, vidros); o grupo inteiro fica fora. |
-| Farmácia | 4771-7/01, 4771-7/02, 4771-7/03, 4771-7/04 | Sem proposta de inclusão no Beta; decisão de produto. |
-| Flores naturais | 4789-0/02 | Produto perecível. |
-| Fogos, armas e munições | 4789-0/06, 4789-0/09 | Produtos perigosos. |
-| Loja franca | 4713-0/05 | Loja em aeroporto, porto ou fronteira, pela descrição oficial. |
-| Recarga de cartuchos | 4751-2/02 | Serviço, não venda de produto. |
-| Embarcações | 4763-6/05 | Embarcações e outros veículos recreativos. |
+| Grupo | Subclasses | Motivo | Situação |
+|---|---|---|---|
+| Alimentos, bebidas e fumo | 4711-3/01, 4711-3/02, 4712-1/00, 4721-1/02, 4721-1/03, 4721-1/04, 4722-9/01, 4722-9/02, 4723-7/00, 4724-5/00, 4729-6/01, 4729-6/02, 4729-6/99 | Alimentos perecíveis e mercados com predominância de alimentos, pela descrição oficial; bebidas, doces e fumo ficam no mesmo grupo. | Aceita (item 3) |
+| Combustíveis e inflamáveis | 4731-8/00, 4732-6/00, 4784-9/00 | Combustíveis, lubrificantes e GLP. | Aceita (item 3) |
+| Materiais de construção | 4741-5/00, 4742-3/00, 4743-1/00, 4744-0/01, 4744-0/02, 4744-0/03, 4744-0/04, 4744-0/05, 4744-0/06, 4744-0/99 | Parte do grupo é volumosa ou a granel (cal, areia, pedra britada, tijolos, telhas, madeira, vidros); o grupo inteiro fica fora. | Aceita (item 3) |
+| Farmácia | 4771-7/01, 4771-7/02, 4771-7/03, 4771-7/04 | Fora do Beta por decisão de produto. | Aceita (item 3) |
+| Flores naturais | 4789-0/02 | Produto perecível. | Aceita (item 3) |
+| Fogos, armas e munições | 4789-0/06, 4789-0/09 | Produtos perigosos. | Aceita (item 3) |
+| Loja franca | 4713-0/05 | Loja em aeroporto, porto ou fronteira, pela descrição oficial. | Proposta |
+| Recarga de cartuchos | 4751-2/02 | Serviço, não venda de produto. | Proposta |
+| Embarcações | 4763-6/05 | Embarcações e outros veículos recreativos. | Proposta |
 
 ## Casos ambíguos
 
-Cada linha é **Proposta** até a decisão do responsável pelo produto.
+A coluna "Situação" diz se a regra foi decidida, com o item do [registro da #83](https://github.com/RafaelMKn/Sift/issues/83#issuecomment-7859061705), ou se continua proposta. "Fora do catálogo" vale para a subclasse: ela não qualifica a empresa, que ainda pode entrar por um CNAE secundário `ambos` (A14).
 
-| Id | Subclasse | Ambiguidade | Regra proposta |
-|---|---|---|---|
-| A1 | Varejo da divisão 47 em `ecommerce` | Na divisão 47 (varejo), nenhuma subclasse é exclusiva do comércio pela internet: nenhuma descrição cita a internet, e só as notas de 4713-0/02 e 4713-0/04 a citam. A subclasse não diz se a loja vende online. | Entra no catálogo o varejo de produto não perecível que pode ser enviado por entrega. A loja sem catálogo, carrinho ou checkout não atende à definição de `ecommerce`, e o verificador a classifica pelo conteúdo do site. |
-| A2 | 6202-3/00 | Programa customizável licenciado: pode ser oferta na nuvem (`saas`) ou projeto de implantação (`b2b_servicos`). | `saas`, `principal`. |
-| A3 | 6311-9/00 | Cobre hospedagem de aplicações (`saas`) e também tratamento de dados e hospedagem de páginas, serviços a empresas (`b2b_servicos`). | `saas`, `principal`. |
-| A4 | 8599-6/04 | Treinamento profissional e gerencial: serviço a empresas (`b2b_servicos`) ou curso ao consumidor (`outro`). | `b2b_servicos`, `principal`. |
-| A5 | 9602-5/02 | Estética está na definição de `clinica`, mas a subclasse também cobre depilação, maquiagem e spas; as clínicas dermatológicas com procedimentos cirúrgicos e exames ficam em 8630-5/01, segundo as notas da subclasse. | `clinica`, `principal`. |
-| A6 | 8650-0/02 a 8650-0/06, 8630-5/03, 9602-5/02, 6201-5/02, 7020-4/00, 7319-0/04 | Atividades exercidas também por um profissional sozinho: o CNPJ pode ser de empresário individual ou MEI, ou seja, de uma pessoa física. | A regra não depende do CNAE. A #33 decide, pela natureza jurídica do cadastro, se empresário individual e MEI entram no catálogo, e trata os dados conforme a LGPD, como no [manifesto](politicas-fontes.md). |
-| A7 | 8610-1/01 e 8610-1/02 | Hospital e pronto-socorro não são clínicas, mas a definição de `clinica` inclui "centro de saúde". | 8610-1/01 entra em `clinica`, `principal`. 8610-1/02 (pronto-socorro e urgência) fica fora. |
-| A8 | 6201-5/01 | Software sob encomenda: serviço de projeto (`b2b_servicos`) ou produto (`saas`). | `b2b_servicos`, `principal`. |
-| A9 | 4713-0/02, 4713-0/04 e 6203-1/00 | Como CNAE secundário, indicam venda não especializada pela internet (notas de 4713) ou um produto de software padronizado (6203-1/00) numa empresa de outra atividade principal. | `ambos`. As demais subclasses valem só como `principal`. |
-| A10 | Varejo da divisão 47 fora de `ecommerce` | Qualquer varejo pode ter loja online, mas parte dele fica fora do critério de A1. | Fora do catálogo do Beta, pelos motivos da tabela "Varejo fora de `ecommerce`". |
-| A11 | 6319-4/00 | Portais e provedores de conteúdo: cobrem desde "o acesso a programas na internet" (`saas`) até portais de notícias e certificação digital. | Fora do catálogo do Beta. |
-| A12 | 6911-7/01, 7111-1/00, 8121-4/00, 7490-1/01, 7410-2/99 | Advocacia, arquitetura, limpeza, tradução e design atendem empresas e pessoas físicas; a subclasse não separa o cliente. | Fora do catálogo do Beta. |
-| A13 | 8711-5/01 | O nome diz "clínicas", mas as notas descrevem moradia com alojamento, alimentação e cuidados para idosos. | Fora do catálogo do Beta. |
-| A14 | Empresa com subclasses de dois tipos | O CNAE principal pode estar num tipo e um secundário `ambos` em outro. | A empresa entra se qualquer linha bater. O perfil esperado vem do CNAE principal; o Tipo de negócio do Lead continua vindo do site. |
+| Id | Subclasse | Ambiguidade | Regra | Situação |
+|---|---|---|---|---|
+| A1 | Varejo da divisão 47 em `ecommerce` | Na divisão 47 (varejo), nenhuma subclasse é exclusiva do comércio pela internet: nenhuma descrição cita a internet, e só as notas de 4713-0/02 e 4713-0/04 a citam. A subclasse não diz se a loja vende online. | Entra no catálogo, como candidata, a empresa do varejo de produto não perecível que pode ser enviado por entrega. A loja sem catálogo, carrinho ou checkout não atende à definição de `ecommerce`, e o verificador a classifica pelo conteúdo do site. | Aceita (item 3) |
+| A2 | 6202-3/00 | Programa customizável licenciado: pode ser oferta na nuvem (`saas`) ou projeto de implantação (`b2b_servicos`). | `saas`, `principal`. | Aceita (item 4) |
+| A3 | 6311-9/00 | Cobre hospedagem de aplicações (`saas`) e também tratamento de dados e hospedagem de páginas, serviços a empresas (`b2b_servicos`). | `saas`, `principal`. | Aceita (item 4) |
+| A4 | 8599-6/04 | Treinamento profissional e gerencial: serviço a empresas (`b2b_servicos`) ou curso ao consumidor (`outro`). | `b2b_servicos`, `principal`. | Proposta |
+| A5 | 9602-5/02 | Estética está na definição de `clinica`, mas a subclasse também cobre depilação, maquiagem e spas; as clínicas dermatológicas com procedimentos cirúrgicos e exames ficam em 8630-5/01, segundo as notas da subclasse. | `clinica`, `principal`. | Aceita (item 5) |
+| A6 | 8650-0/02 a 8650-0/06, 8630-5/03, 9602-5/02, 6201-5/02, 7020-4/00, 7319-0/04 | Atividades exercidas também por um profissional sozinho: o CNPJ pode ser de empresário individual, cujo cadastro identifica uma pessoa física. | O empresário individual entra no catálogo. A regra não depende do CNAE: a #33 identifica o empresário individual pela natureza jurídica do cadastro e registra o tratamento conforme a LGPD e a base legal, como no [manifesto](politicas-fontes.md). Ver "A6: empresário individual e MEI". | Aceita (item 6) |
+| A7 | 8610-1/01 e 8610-1/02 | Hospital e pronto-socorro não são clínicas, mas a definição de `clinica` inclui "centro de saúde". | 8610-1/01 entra em `clinica`, `principal`. 8610-1/02 (pronto-socorro e urgência) fica fora. | Aceita (item 5) |
+| A8 | 6201-5/01 | Software sob encomenda: serviço de projeto (`b2b_servicos`) ou produto (`saas`). | `b2b_servicos`, `principal`. | Aceita (item 4) |
+| A9 | 4713-0/02, 4713-0/04 e 6203-1/00 | As notas de 4713-0/02 e 4713-0/04 incluem o comércio fora de lojas via internet, mas também a loja física e a venda por telefone ou catálogo. As notas de 6203-1/00 incluem sistemas operacionais e programas obtidos no comércio ou por distribuidores e representantes, e remetem "o acesso a programas de computador pela internet" a 6319-4/00. A subclasse não separa a venda online nem o software na nuvem. | `ambos`: essas três subclasses tornam a empresa elegível como candidata também quando são CNAE secundário. A elegibilidade não afirma o perfil; o verificador classifica o Lead pelo conteúdo do site. As demais subclasses valem só como `principal`. | Aceita (item 2) |
+| A10 | Varejo da divisão 47 fora de `ecommerce` | Qualquer varejo pode ter loja online, mas parte dele fica fora do critério de A1. | Fora do catálogo do Beta, pelos motivos da tabela "Varejo fora de `ecommerce`". | Aceita (item 3), exceto loja franca, recarga de cartuchos e embarcações (Proposta) |
+| A11 | 6319-4/00 | Portais e provedores de conteúdo: cobrem desde "o acesso a programas na internet" (`saas`) até portais de notícias e certificação digital. | Fora do catálogo do Beta. | Aceita (item 7) |
+| A12 | 6911-7/01, 7111-1/00, 8121-4/00, 7490-1/01, 7410-2/99 | Advocacia, arquitetura, limpeza, tradução e design atendem empresas e pessoas físicas; a subclasse não separa o cliente. | Fora do catálogo do Beta. | Aceita (item 7) |
+| A13 | 8711-5/01 | O nome diz "clínicas", mas as notas descrevem moradia com alojamento, alimentação e cuidados para idosos. | Fora do catálogo do Beta. | Aceita (item 5) |
+| A14 | Empresa com subclasses de dois tipos, ou com o principal fora do mapa | O CNAE principal pode estar num tipo e um secundário `ambos` em outro, ou fora do mapa. | A empresa entra se o principal ou um secundário `ambos` bater. O perfil esperado segue a tabela "A14: perfil esperado". O Tipo de negócio do Lead continua vindo do site. | Entrada: Aceita (item 2). Perfil esperado: Proposta |
+
+### A14: perfil esperado
+
+**Proposta.** O registro da #83 decide quem entra (item 2), mas não o perfil esperado quando só um secundário `ambos` bate. Exemplos sintéticos, com códigos públicos e sem empresa real:
+
+| Ramo | CNAE principal | CNAEs secundários | Entra? | Perfil esperado |
+|---|---|---|---|---|
+| 1 | No mapa (ex.: 7020-4/00, `b2b_servicos`) | Qualquer um (ex.: 6203-1/00) | Sim | O da subclasse principal: `b2b_servicos`. |
+| 2 | Fora do mapa (ex.: 4711-3/01) | Um `ambos` (ex.: 6203-1/00) | Sim | O da subclasse secundária elegível: `saas`. |
+| 3 | Fora do mapa (ex.: 4711-3/01) | `ambos` do mesmo tipo (ex.: 4713-0/02 e 4713-0/04) | Sim | O tipo comum: `ecommerce`. |
+| 4 | Fora do mapa (ex.: 4711-3/01) | `ambos` de tipos diferentes (ex.: 4713-0/02 e 6203-1/00) | Sim | Sem perfil esperado: a tabela não escolhe entre os tipos. |
+| 5 | Fora do mapa (ex.: 4711-3/01) | Só subclasses `principal` (ex.: 4751-2/01) | Não | Não se aplica. |
+
+Em todos os ramos, o perfil esperado é só ponto de partida: a classificação final do Lead vem do conteúdo do site.
+
+### A6: empresário individual e MEI
+
+- **Decisão (Aceita, item 6 da #83):** o empresário individual entra no catálogo. A #33 o identifica pela natureza jurídica do cadastro e registra o tratamento conforme a LGPD e a base legal.
+- **MEI é enquadramento, não natureza jurídica.** O [Manual de Registro de Empresário Individual](https://www.gov.br/empresas-e-negocios/pt-br/drei/legislacao/instrucoes-normativas/arquivos-instrucoes-normativas-em-vigor/AnexoIIManualdeRegistrodeEmpresrioIndividual.pdf) do DREI (Anexo II, com a alteração da Instrução Normativa DREI nº 01, de 24 de janeiro de 2024; seção V, p. 43–44; consulta em 2026-12-19) define o MEI como "o empresário individual que se enquadre na definição do art. 966 do Código Civil", ou o empreendedor rural ali descrito, com receita bruta até o limite do manual, "optante pelo Simples Nacional" e não impedido pela Lei Complementar nº 123, de 2006. A inscrição do MEI é feita pelo Portal do Empreendedor; o enquadramento e o desenquadramento são comunicados pela Receita Federal e pelo Portal do Simples Nacional. O MEI precisa sair do Simei "quando adotar uma natureza jurídica diferente de Empresário Individual".
+- **Consequência para a #33:** a decisão inclui o empresário individual, enquadrado ou não como MEI. Distinguir o MEI exige a informação de enquadramento correspondente; a natureza jurídica e o CNAE não bastam para isso. A decisão da #83 não pede essa distinção.
 
 ## Manutenção
 
-Releia a fonte e atualize a data de consulta quando o IBGE publicar nova versão das subclasses ou quando uma Proposta for decidida. Mudança de linha exige conferir de novo o código e a descrição contra a fonte.
+Releia a fonte e atualize a data de consulta quando o IBGE publicar nova versão das subclasses. Quando uma Proposta for decidida, troque para Aceita com o link do registro da decisão e atualize "Situação das decisões". Mudança de linha exige conferir de novo o código e a descrição contra a fonte.
