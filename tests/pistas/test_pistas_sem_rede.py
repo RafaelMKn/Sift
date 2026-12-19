@@ -23,6 +23,8 @@ PROIBIDOS = {
     "sqlite3",
 }
 PERMITIDOS_DE_RAIO_X = {"raio_x.erros", "raio_x.empresas"}
+# `urllib.parse` só lê texto de URL, sem abrir conexão (o Policy Gate, #151, a usa).
+PERMITIDOS_DA_BIBLIOTECA_PADRAO = {"urllib.parse"}
 
 
 def test_o_ambiente_de_teste_bloqueia_a_rede() -> None:
@@ -66,6 +68,7 @@ def test_o_pacote_nao_importa_rede_nem_modulos_de_coleta_ou_guardrails() -> None
     assert arquivos
     for arquivo in arquivos:
         for nome in _importados(arquivo):
-            assert nome.split(".")[0] not in PROIBIDOS, (arquivo.name, nome)
+            if nome not in PERMITIDOS_DA_BIBLIOTECA_PADRAO:
+                assert nome.split(".")[0] not in PROIBIDOS, (arquivo.name, nome)
             if nome.startswith("raio_x.") and not nome.startswith("raio_x.pistas"):
                 assert nome in PERMITIDOS_DE_RAIO_X, (arquivo.name, nome)
