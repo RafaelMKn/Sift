@@ -2934,6 +2934,15 @@ wheels = [
 ]
 
 [[package]]
+name = "publicsuffixlist"
+version = "1.1.2.20261218"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/db/a8/70d34fe2530b230f7a002a495d6daaf44fa8345163a3ddeb074e3d48622e/publicsuffixlist-1.1.2.20261218.tar.gz", hash = "sha256:b9cc4f82613be77c89b4f1ca3c53e255d29192e57e362b2fe7bdd8aeffdf469a", size = 110882, upload-time = "2026-12-18T09:25:29.714Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c3/27/fb37b139cd8f330190145dbf24464ba742bad9cd28437ae715df81da72cb/publicsuffixlist-1.1.2.20261218-py3-none-any.whl", hash = "sha256:28dc8b8d181b326841ed56a287915834c4ba091e36771361218d382d40fb8f45", size = 113730, upload-time = "2026-12-18T09:25:28.374Z" },
+]
+
+[[package]]
 name = "pycparser"
 version = "3.12"
 source = { registry = "https://pypi.org/simple" }
@@ -3725,6 +3734,7 @@ dependencies = [
     { name = "duckdb" },
     { name = "httpx" },
     { name = "osmium" },
+    { name = "publicsuffixlist" },
     { name = "pydantic" },
     { name = "python-dotenv" },
 ]
@@ -3778,6 +3788,7 @@ requires-dist = [
     { name = "osmium", specifier = ">=4.4.0" },
     { name = "pgserver", marker = "extra == 'dev'", specifier = ">=0.1.4" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'db'", specifier = ">=3.3.10" },
+    { name = "publicsuffixlist", specifier = ">=1.1.2" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pyparsing", marker = "extra == 'experimentos'", specifier = "==3.3.4" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },

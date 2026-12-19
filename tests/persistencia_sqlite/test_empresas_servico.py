@@ -64,6 +64,25 @@ def test_mesma_raiz_relaciona_sem_fundir(servicos):
     ] == [norte.entidade.company_id]
 
 
+def test_issue_141_subdominio_reaproveita_a_resource_identity_sem_fundir_companies(
+    servicos,
+):
+    e = servicos.empresas
+    norte = e.registrar_company(WS_A, "Empresa Norte", cnpj_raiz=CNPJ_RAIZ_NORTE_SUL)
+    sul = e.registrar_company(WS_A, "Empresa Sul", cnpj_raiz=CNPJ_RAIZ_NORTE_SUL)
+
+    base = e.registrar_recurso(WS_A, "dominio", "example.com")
+    sub = e.registrar_recurso(WS_A, "dominio", "loja.example.com")
+    br = e.registrar_recurso(WS_A, "dominio", "loja.example.com.br")
+
+    assert base.criada and not sub.criada
+    assert base.entidade == sub.entidade
+    assert br.criada and br.entidade.valor_canonico == "example.com.br"
+    assert br.entidade != base.entidade
+    # A regra 1 da #105 segue: a chave do recurso mudou, nenhuma Company foi fundida.
+    assert norte.entidade.company_id != sul.entidade.company_id
+
+
 def test_filiais_com_mesmo_dominio_e_mesma_razao_social_ficam_distintas(servicos):
     e = servicos.empresas
     empresa = e.registrar_company(
