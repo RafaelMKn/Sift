@@ -48,6 +48,7 @@ from pathlib import Path
 
 import pytest
 
+from raio_x import empresas
 from raio_x.arquivos import gravar_json_resultado, ler_json_resultado
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.db.sqlite_migracao import MigracaoSqlite
@@ -68,6 +69,7 @@ from saida_sintetica import (
     construir_saida,
     evidencia,
     registro_verificado,
+    sufixos_da_saida_sintetica,
     telefones,
 )
 
@@ -79,7 +81,8 @@ TABELAS_DA_CARGA = (
 
 
 @pytest.fixture
-def s(tmp_path):
+def s(tmp_path, monkeypatch):
+    monkeypatch.setattr(empresas, "_sufixos_publicos", sufixos_da_saida_sintetica)
     return construir_saida(tmp_path)
 
 
@@ -694,7 +697,7 @@ def test_falha_depois_da_confirmacao_diz_que_a_carga_ficou_gravada(
     assert estado["migracao_lead"] == previsto["leads"]
     assert estado["registro_legado"] == previsto["registros_legado"]
     assert estado["snapshot"] == previsto["snapshots"]
-    monkeypatch.undo()
+    monkeypatch.setattr(ArmazenamentoSqlite, "fechar", fechar_real)  # a falha acabou
     repetida = migrar(s.pasta, backup=tmp_path / "b1.tar.gz")  # nada a duplicar
     assert repetida.criados == dict.fromkeys(CONTAGENS_PREVISTAS, 0)
 

@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from raio_x.arquivos import gravar_json_resultado
+from raio_x import empresas
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.erros import ErroBackup
 from raio_x.migracao_beta import (
@@ -44,6 +45,7 @@ from saida_sintetica import (
     construir_saida,
     escrever_json,
     registro_direto,
+    sufixos_da_saida_sintetica,
 )
 
 
@@ -63,7 +65,8 @@ def arvore(pasta: Path, *, sem_banco: bool = False) -> dict[str, str]:
 
 
 @pytest.fixture
-def s(tmp_path):
+def s(tmp_path, monkeypatch):
+    monkeypatch.setattr(empresas, "_sufixos_publicos", sufixos_da_saida_sintetica)
     return construir_saida(tmp_path)
 
 

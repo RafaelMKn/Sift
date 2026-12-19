@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from publicsuffixlist import PublicSuffixList
+
 from raio_x.arquivos import gravar_json_resultado
 from raio_x.lotes import HistoricoLotes
 from raio_x.portfolio import Portfolio
@@ -338,6 +340,27 @@ def construir_saida(raiz: Path, *, com_lotes: bool = True) -> SaidaSintetica:
     _escrever(saida, "md/002.md", MD_R2)
     _escrever(saida, "003.md", MD_R3)
     return SaidaSintetica(saida, lote_a, lote_b, ID_CONSULTA)
+
+
+def sufixos_da_saida_sintetica() -> PublicSuffixList:
+    """Lista de sufixos públicos só dos testes: `example.com` entra como sufixo privado.
+
+    A regra de domínio da ADR 0010 usa o domínio registrável; sem isto, `loja-a.example.com` e
+    `loja-b.example.com` seriam o mesmo recurso (`example.com`). Como numa hospedagem
+    compartilhada, cada loja da saída sintética é um cliente distinto do mesmo sufixo.
+    """
+    return PublicSuffixList(
+        [
+            "// ===BEGIN ICANN DOMAINS===",
+            "com",
+            "org",
+            "// ===END ICANN DOMAINS===",
+            "// ===BEGIN PRIVATE DOMAINS===",
+            "example.com",
+            "// ===END PRIVATE DOMAINS===",
+        ],
+        accept_unknown=False,
+    )
 
 
 def escrever_json(caminho: Path, dados: Any) -> None:
