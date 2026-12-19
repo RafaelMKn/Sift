@@ -162,12 +162,14 @@ class VersaoCatalogo:
         municipio_codigo: str | None = None,
         cnae: str | None = None,
         tipo_negocio: str | None = None,
+        situacao_cadastral: str | None = None,
         limite: int = LIMITE_PADRAO,
         apos: str | None = None,
     ) -> Pagina[Estabelecimento]:
         """Estabelecimentos da RFB, em ordem de CNPJ; os filtros são combinados com E.
 
         `cnae` segue a coluna "vale como" do mapa: o principal, o secundário ou ambos.
+        `situacao_cadastral` compara com o texto gravado (por exemplo `ativa`).
         `apos` é o CNPJ do último item da página anterior.
         """
         limite = _limite(limite)
@@ -186,6 +188,13 @@ class VersaoCatalogo:
                     "`tipo_negocio` não é um dos cinco tipos do Beta."
                 )
             condicoes.append(("tipo_negocio_esperado = ?", [tipo_negocio]))
+        if situacao_cadastral is not None:
+            condicoes.append(
+                (
+                    "situacao_cadastral = ?",
+                    [_texto("situacao_cadastral", situacao_cadastral)],
+                )
+            )
         if apos is not None:
             if not isinstance(apos, str) or not CNPJ.fullmatch(apos):
                 raise ParametroInvalido(

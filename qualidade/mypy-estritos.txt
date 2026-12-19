@@ -11,6 +11,7 @@ raio_x.web.erros
 raio_x.web.tarefas
 raio_x.catalogo
 raio_x.catalogo.armazenamento
+raio_x.catalogo.comandos
 raio_x.catalogo.consulta
 raio_x.catalogo.erros
 raio_x.catalogo.mapa_cnae
@@ -35,3 +36,8 @@ raio_x.db.sqlite_base
 raio_x.db.sqlite_empresas
 raio_x.db.sqlite_observacoes
 raio_x.db.backup_sqlite
+raio_x.db.sqlite_migracao
+raio_x.migracao_beta
+raio_x.migracao_beta.carga
+raio_x.migracao_beta.leitura
+raio_x.migracao_beta.relatorio
