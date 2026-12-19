@@ -1,6 +1,6 @@
 # Benchmark de coleta (HTTPX + lxml + Extruct)
 
-Laboratório da #27, parte 1 (#79): o harness que roda o benchmark de coleta e é testado só com fixtures sintéticas. A rodada com sites reais **não** faz parte deste código: ela espera a aprovação da lista de sites na #27, e nenhuma lista de sites reais vive neste repositório.
+Laboratório da #27, parte 1 (#79): o harness que roda o benchmark de coleta e é testado só com fixtures sintéticas. A rodada com sites reais **não** faz parte deste código, e nenhuma lista de sites reais vive neste repositório. O relatório agregado da primeira rodada real (#27, só métricas por perfil e por número de workers) está em [`docs/coleta/benchmark-rodada-1.md`](../../docs/coleta/benchmark-rodada-1.md).
 
 Segue a política de experimentos de [`docs/engenharia/testes.md`](../../docs/engenharia/testes.md) (fora da cobertura, dentro do gate de segurança) e as métricas de [`docs/engenharia/observabilidade.md`](../../docs/engenharia/observabilidade.md). A regra de coleta é a decisão 1 de [`docs/coleta/politicas-fontes.md`](../../docs/coleta/politicas-fontes.md); a stack é a decisão 9 (sem Crawl4AI).
 
