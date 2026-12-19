@@ -112,10 +112,6 @@
           "nome": {
             "title": "Nome",
             "type": "string"
-          },
-          "ordem": {
-            "title": "Ordem",
-            "type": "integer"
           }
         },
         "title": "EdicaoOferta",

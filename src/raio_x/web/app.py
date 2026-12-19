@@ -94,7 +94,6 @@ class EdicaoOferta(TypedDict, total=False):
     criterio_3: str
     criterio_7: str
     categoria: str
-    ordem: int
     ativo: bool
 
 
