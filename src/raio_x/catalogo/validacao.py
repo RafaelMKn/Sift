@@ -12,7 +12,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from raio_x.catalogo.erros import LoteRecusado, Problema
+from raio_x.catalogo.erros import ContadorProblemas, LoteRecusado, Problema
 from raio_x.catalogo.mapa_cnae import classificar_cnae
 from raio_x.catalogo.modelo import (
     PRECISOES_GEO,
@@ -35,11 +35,12 @@ class _Invalido(Exception):  # noqa: N818 — sinal interno, não é um erro do 
 
 
 class Coleta:
-    """Acumula os problemas; guarda só os primeiros e conta todos."""
+    """Acumula os problemas; guarda só os primeiros e conta todos, por tabela."""
 
     def __init__(self) -> None:
         self.problemas: list[Problema] = []
         self.total = 0
+        self._contador = ContadorProblemas()
 
     def adicionar(
         self,
@@ -49,12 +50,13 @@ class Coleta:
         campo: str | None = None,
     ) -> None:
         self.total += 1
+        self._contador.somar(codigo, tabela, linha)
         if len(self.problemas) < LoteRecusado.MAX_PROBLEMAS:
             self.problemas.append(Problema(codigo, tabela, linha, campo))
 
     def exigir_vazia(self) -> None:
         if self.total:
-            raise LoteRecusado(self.problemas, self.total)
+            raise LoteRecusado(self.problemas, self.total, self._contador.contagem())
 
 
 # ------------------------------------------------------------------ campos

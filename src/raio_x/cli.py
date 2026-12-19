@@ -11,6 +11,10 @@
     raio-x backup saida/ destino/           # saida/ -> .tar.gz verificável (feche o app antes)
     raio-x restaurar arquivo.tar.gz saida/ [--substituir]
     raio-x web [--saida saida/] [--host 127.0.0.1] [--porta 8000]   # API + front (extra [web])
+    raio-x catalogo importar --raiz R --rfb pasta/ --osm extrato.osm.pbf --versao-rfb V --versao-osm V
+    raio-x catalogo reverter|situacao --raiz R
+    raio-x catalogo consultar --raiz R [--uf UF] [--municipio COD] [--cnae C] [--tipo-negocio T]
+                              [--situacao-cadastral S] [--limite N] [--apos CURSOR]
 
 Também funciona como `python -m raio_x ...`.
 O Fit usa o portfólio ativo da saída, lido uma vez no início da execução de análise.
@@ -302,14 +306,24 @@ def _resumo_analise(resultados):
 _COMANDOS_DIRETOS = {"db": _db, "web": _web, "backup": _backup, "restaurar": _restaurar}
 
 
+def _console_em_utf8() -> None:
+    for fluxo in (sys.stdout, sys.stderr):  # console do Windows não é UTF-8 por padrão
+        if hasattr(fluxo, "reconfigure"):
+            fluxo.reconfigure(encoding="utf-8")
+
+
 def main(argv=None) -> int:
     from dotenv import load_dotenv
 
     load_dotenv()
     configurar_logging()  # JSON em stderr; nível por SIFT_LOG_NIVEL (padrão INFO)
-    for fluxo in (sys.stdout, sys.stderr):  # console do Windows não é UTF-8 por padrão
-        if hasattr(fluxo, "reconfigure"):
-            fluxo.reconfigure(encoding="utf-8")
+    _console_em_utf8()
+    argumentos = sys.argv[1:] if argv is None else list(argv)
+    if argumentos[:1] == ["catalogo"]:
+        # Antes do argparse: ele repetiria no erro o valor recebido (contrato da #115).
+        from raio_x.catalogo.comandos import executar
+
+        return executar(argumentos[1:])
 
     p = argparse.ArgumentParser(
         description="Sift: coleta, guardrails e verificação de evidência"
@@ -364,6 +378,10 @@ def main(argv=None) -> int:
         action="store_true",
         help="se saida/ não estiver vazia, guarda a atual como saida.anterior-<data>",
     )
+    cg = sub.add_parser(
+        "catalogo", help="catálogo regional: importar, reverter, situacao, consultar"
+    )
+    cg.add_argument("args", nargs=argparse.REMAINDER)  # `main` o atende antes do parse
     w = sub.add_parser("web", help="API e front do Sift")
     w.add_argument("--saida", default="saida")
     w.add_argument("--host", default="127.0.0.1")

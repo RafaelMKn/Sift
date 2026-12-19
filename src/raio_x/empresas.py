@@ -6,7 +6,9 @@ Camada de Domínio: só regras e tipos, sem SQL. O armazenamento entra por inje�
 Regras de identidade (ADR 0010, proposta usada pela #32):
 - o CNPJ raiz relaciona Companies (`companies_da_mesma_raiz`); não as funde;
 - o CNPJ completo identifica a unidade e é único por Workspace;
-- um domínio compartilhado é uma só ResourceIdentity e não funde unidades;
+- um domínio compartilhado é uma só ResourceIdentity e não funde unidades; a chave do tipo
+  domínio é o domínio registrável (eTLD+1), de modo que `loja.example.com` e `example.com`
+  dão a mesma chave;
 - nome igual gera, no máximo, um Alias por titular; não há regra de fusão.
 
 Chaves naturais da gravação idempotente: Company por `company_id` (o Sift gera o id; o CNPJ
@@ -15,14 +17,18 @@ Alias por `(alvo, nome_normalizado, origem)`, ResourceIdentity por `(tipo, valor
 Reenviar a mesma entrada devolve a linha existente e não grava nada.
 """
 
+import ipaddress
 import re
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import cache
 from typing import Any, Protocol
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
+
+from publicsuffixlist import PublicSuffixList
 
 from raio_x.erros import ConflitoDeIdentidade, ErroSift, ReferenciaInexistente
 
@@ -150,23 +156,57 @@ def normalizar_nome(valor: str) -> str:
     return texto
 
 
+@cache
+def _sufixos_publicos() -> PublicSuffixList:
+    """Lista de sufixos públicos do pacote `publicsuffixlist`: versionada no `uv.lock`, lida do disco.
+
+    Nenhuma consulta de rede, nem em execução nem nos testes. A lista inclui a seção privada
+    (hospedagens compartilhadas), de modo que clientes distintos de uma mesma hospedagem não
+    dividem a chave. Sufixo fora da lista é recusado em vez de aceito como "desconhecido".
+    """
+    return PublicSuffixList(accept_unknown=False)
+
+
+def _eh_ip(texto: str) -> bool:
+    try:
+        ipaddress.ip_address(texto.removeprefix("[").removesuffix("]"))
+    except ValueError:
+        return False
+    return True
+
+
 def _dominio(valor: str) -> str:
+    """Domínio registrável (eTLD+1) do host, em minúsculas e em ASCII (ADR 0010).
+
+    `www.example.com`, `loja.example.com` e `example.com` dão `example.com`;
+    `loja.example.com.br` dá `example.com.br`. Recusa IP, porta, esquema, caminho, credencial,
+    rótulo malformado, sufixo desconhecido e valor que seja só um sufixo público.
+    """
     texto = valor.strip().lower().rstrip(".")
-    texto = texto.removeprefix("www.")
+    if _eh_ip(texto):
+        raise IdentidadeInvalida(
+            "Domínio inválido: um endereço IP não é um domínio; informe o nome de domínio."
+        )
     try:
         ascii_ = texto.encode("idna").decode("ascii")
     except UnicodeError:
         ascii_ = ""
     rotulos = ascii_.split(".")
-    if (
-        len(rotulos) < 2
-        or not all(_ROTULO_DNS.fullmatch(r) for r in rotulos)
-        or len(ascii_) > 253
-    ):
+    if not all(_ROTULO_DNS.fullmatch(r) for r in rotulos) or len(ascii_) > 253:
         raise IdentidadeInvalida(
             "Domínio inválido: informe só o nome de domínio, sem esquema, caminho nem credencial."
         )
-    return ascii_
+    sufixos = _sufixos_publicos()
+    if sufixos.publicsuffix(ascii_) is None:
+        raise IdentidadeInvalida(
+            "Domínio inválido: sufixo público desconhecido; o domínio precisa terminar num sufixo da lista pública."
+        )
+    registravel = sufixos.privatesuffix(ascii_)
+    if registravel is None:
+        raise IdentidadeInvalida(
+            "Domínio inválido: o valor é só um sufixo público; informe o domínio registrável."
+        )
+    return registravel
 
 
 def _url_canonica(valor: str) -> str:
