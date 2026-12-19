@@ -120,6 +120,21 @@ def gravar_json_versionado(
     gravar_json_atomico(caminho, {"versao_esquema": versao_esquema, "dados": dados})
 
 
+def _carregar_json(caminho: Path) -> Any:
+    """Lê e decodifica o JSON; aninhamento além do limite de recursão é JSON inválido.
+
+    O `RecursionError` do decodificador vira `ValueError`, o mesmo tipo do JSON
+    malformado, para seguir o caminho de erro e de recuperação já existente. A
+    mensagem leva só o nome do arquivo.
+    """
+    try:
+        return json.loads(caminho.read_text(encoding="utf-8"))
+    except RecursionError:
+        raise ValueError(
+            f"{caminho.name}: JSON inválido (aninhamento excessivo)."
+        ) from None
+
+
 def ler_json_versionado(caminho: Path | str, *, versao_suportada: int) -> Any:
     """Lê um JSON gravado por `gravar_json_versionado` e devolve os `dados`.
 
@@ -128,7 +143,7 @@ def ler_json_versionado(caminho: Path | str, *, versao_suportada: int) -> Any:
     Versão maior que a suportada levanta `VersaoEsquemaNaoSuportada`.
     """
     caminho = Path(caminho)
-    bruto = json.loads(caminho.read_text(encoding="utf-8"))
+    bruto = _carregar_json(caminho)
     if not isinstance(bruto, dict) or "versao_esquema" not in bruto:
         return bruto
     conferir_versao_esquema(
@@ -151,7 +166,7 @@ def conferir_resultado_gravavel(caminho: Path | str) -> None:
     """
     caminho = Path(caminho)
     try:
-        bruto = json.loads(caminho.read_text(encoding="utf-8"))
+        bruto = _carregar_json(caminho)
     except (FileNotFoundError, ValueError):
         return
     versao = bruto.get("versao_esquema") if isinstance(bruto, dict) else None

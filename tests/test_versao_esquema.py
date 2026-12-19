@@ -7,6 +7,7 @@ e aceita o nome legado `versao_schema` na leitura.
 """
 
 import json
+import sys
 
 import pytest
 from test_pipeline import VerificadorFalso, coletar_um, escrever_csv
@@ -91,6 +92,89 @@ def test_resultado_precisa_ser_lista(tmp_path):
     _escrever(alvo, {"versao_esquema": 2, "dados": {"id": 1}})
     with pytest.raises(ValueError, match="resultado.json"):
         arquivos.ler_json_resultado(alvo)
+
+
+# ------------------------------------------- aninhamento além do limite (#30)
+def _aninhado(forma):
+    """JSON sintético bem mais fundo que o limite de recursão do interpretador."""
+    n = max(sys.getrecursionlimit(), 1000) * 20
+    if forma == "lista":
+        texto = "[" * n + "]" * n
+    elif forma == "objeto":
+        texto = '{"a":' * n + "1" + "}" * n
+    else:  # envelope vigente com os dados fundos
+        texto = '{"versao_esquema": 2, "dados": ' + "[" * n + "]" * n + "}"
+    # Guarda: a fixture só vale se o próprio json estoura a recursão.
+    with pytest.raises(RecursionError):
+        json.loads(texto)
+    return texto
+
+
+FORMAS_ANINHADAS = ["lista", "objeto", "envelope"]
+
+
+@pytest.mark.parametrize("forma", FORMAS_ANINHADAS)
+def test_issue_30_json_aninhado_alem_do_limite_e_json_invalido(tmp_path, forma):
+    alvo = tmp_path / "pasta-interna" / "resultado.json"
+    alvo.parent.mkdir()
+    alvo.write_text(_aninhado(forma), encoding="utf-8")
+    antes = alvo.read_bytes()
+
+    for ler in (
+        lambda: arquivos.ler_json_versionado(alvo, versao_suportada=2),
+        lambda: arquivos.ler_json_resultado(alvo),
+    ):
+        with pytest.raises(ValueError) as erro:
+            ler()
+        assert not isinstance(erro.value, RecursionError)
+        assert not isinstance(erro.value, arquivos.VersaoEsquemaNaoSuportada)
+        mensagem = str(erro.value)
+        assert mensagem == "resultado.json: JSON inválido (aninhamento excessivo)."
+        assert "pasta-interna" not in mensagem  # sem caminho interno
+    assert alvo.read_bytes() == antes
+
+
+@pytest.mark.parametrize(
+    "conteudo", ["{ilegivel", "[1, 2", ""], ids=["chave", "truncado", "vazio"]
+)
+def test_issue_30_json_malformado_segue_levantando_value_error(tmp_path, conteudo):
+    alvo = tmp_path / "resultado.json"
+    alvo.write_text(conteudo, encoding="utf-8")
+    with pytest.raises(ValueError):
+        arquivos.ler_json_resultado(alvo)
+
+
+@pytest.mark.parametrize("forma", FORMAS_ANINHADAS)
+def test_issue_30_resultado_aninhado_segue_gravavel_e_intacto(tmp_path, forma):
+    alvo = tmp_path / "resultado.json"
+    alvo.write_text(_aninhado(forma), encoding="utf-8")
+    antes = alvo.read_bytes()
+
+    assert arquivos.conferir_resultado_gravavel(alvo) is None  # como o malformado
+
+    assert alvo.read_bytes() == antes
+
+
+@pytest.mark.parametrize("forma", FORMAS_ANINHADAS)
+def test_issue_30_leitor_web_trata_aninhado_como_o_malformado(tmp_path, forma):
+    (tmp_path / "resultado.json").write_text(_aninhado(forma), encoding="utf-8")
+    with pytest.raises(ValueError) as fundo:
+        ler_resultado(tmp_path)
+    (tmp_path / "resultado.json").write_text("{ilegivel", encoding="utf-8")
+    with pytest.raises(ValueError):
+        ler_resultado(tmp_path)
+    assert "JSON inválido" in str(fundo.value)
+
+
+@pytest.mark.parametrize("forma", FORMAS_ANINHADAS)
+def test_issue_30_salvar_coleta_substitui_resultado_aninhado(tmp_path, forma):
+    saida = tmp_path / "saida"
+    saida.mkdir()
+    (saida / "resultado.json").write_text(_aninhado(forma), encoding="utf-8")
+    saida = coletar_um(tmp_path, id_=7)
+    registros = arquivos.ler_json_resultado(saida / "resultado.json")
+    assert [r["id"] for r in registros] == ["7"]
+    assert _ler(saida / "resultado.json")["versao_esquema"] == 2
 
 
 # ------------------------------------------------------------ config_ia.json

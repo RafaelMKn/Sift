@@ -393,3 +393,119 @@ def test_issue_28_main_entrada_inexistente_e_sem_coluna_recusam_antes_da_saida(
 
     assert buscador_falso.abertos == 0
     assert not saida.exists()
+
+
+# ------------------------------------------- aninhamento além do limite (#30)
+def _resultado_aninhado(saida: Path, forma: str) -> bytes:
+    """Grava um `resultado.json` bem mais fundo que o limite de recursão (sintético)."""
+    n = max(sys.getrecursionlimit(), 1000) * 20
+    if forma == "lista":
+        texto = "[" * n + "]" * n
+    elif forma == "objeto":
+        texto = '{"a":' * n + "1" + "}" * n
+    else:
+        texto = '{"versao_esquema": 2, "dados": ' + "[" * n + "]" * n + "}"
+    with pytest.raises(RecursionError):  # guarda: a fixture precisa estourar o json
+        json.loads(texto)
+    saida.mkdir(parents=True, exist_ok=True)
+    (saida / "resultado.json").write_text(texto, encoding="utf-8")
+    return (saida / "resultado.json").read_bytes()
+
+
+FORMAS_ANINHADAS = ["lista", "objeto", "envelope"]
+
+
+@pytest.mark.parametrize("forma", FORMAS_ANINHADAS)
+def test_issue_30_coleta_direta_substitui_resultado_aninhado(tmp_path, ambiente, forma):
+    saida = tmp_path / "saida"
+    _resultado_aninhado(saida, forma)
+
+    proc = _coletar_direto(tmp_path, ambiente, str(_entrada(tmp_path)), str(saida))
+
+    assert proc.returncode == 0, proc.stderr
+    assert "Traceback" not in proc.stderr
+    assert "RecursionError" not in proc.stderr
+    assert "ok" in proc.stdout
+    bruto = _bruto(saida / "resultado.json")
+    assert next(iter(bruto)) == "versao_esquema"
+    assert bruto["versao_esquema"] == 2
+    registros = arquivos.ler_json_resultado(saida / "resultado.json")
+    assert [r["url_bruta"] for r in registros] == [URL]
+    assert sorted(p.name for p in saida.iterdir()) == ["001.md", "resultado.json"]
+
+
+@pytest.mark.parametrize("forma", FORMAS_ANINHADAS)
+def test_issue_30_main_substitui_resultado_aninhado(
+    tmp_path, buscador_falso, capsys, forma
+):
+    from raio_x import coleta
+
+    saida = tmp_path / "saida"
+    _resultado_aninhado(saida, forma)
+
+    assert coleta.main([str(_entrada(tmp_path)), str(saida)]) == 0
+
+    captura = capsys.readouterr()
+    assert buscador_falso.abertos == 1
+    assert "Traceback" not in captura.err
+    assert "RecursionError" not in captura.err
+    assert "Counter({'ok': 1})" in captura.out
+    assert _bruto(saida / "resultado.json")["versao_esquema"] == 2
+    assert [
+        r["url_bruta"] for r in arquivos.ler_json_resultado(saida / "resultado.json")
+    ] == [URL]
+
+
+@pytest.mark.parametrize("forma", FORMAS_ANINHADAS)
+def test_issue_30_salvar_substitui_resultado_aninhado(tmp_path, forma):
+    from raio_x.coleta import _salvar
+
+    saida = tmp_path / "saida"
+    _resultado_aninhado(saida, forma)
+    registros = [{"id": 1, "evidencia": {"fonte": URL, "markdown": "novo"}}]
+
+    _salvar(registros, saida)
+
+    assert (saida / "001.md").read_text(encoding="utf-8") == "novo"
+    assert _bruto(saida / "resultado.json")["versao_esquema"] == 2
+
+
+def test_issue_30_cli_coletar_substitui_resultado_aninhado(
+    tmp_path, buscador_falso, capsys
+):
+    from raio_x import cli
+
+    saida = tmp_path / "saida"
+    _resultado_aninhado(saida, "lista")
+
+    assert cli.main(["coletar", str(_entrada(tmp_path)), str(saida)]) == 0
+
+    captura = capsys.readouterr()
+    assert "Traceback" not in captura.err
+    assert "RecursionError" not in captura.err
+    assert "Coleta: {'ok': 1}" in captura.out
+    assert [
+        r["url_bruta"] for r in arquivos.ler_json_resultado(saida / "resultado.json")
+    ] == [URL]
+
+
+def test_issue_30_versao_futura_continua_recusada_apos_o_tratamento(
+    tmp_path, buscador_falso, capsys
+):
+    # O `except` novo não pode engolir a recusa de versão futura (matriz da #28).
+    from raio_x import coleta
+
+    saida = tmp_path / "saida"
+    saida.mkdir()
+    futuro = {"versao_esquema": VERSAO_FUTURA, "dados": [{"id": "a-preservar"}]}
+    (saida / "resultado.json").write_text(json.dumps(futuro), encoding="utf-8")
+    entrada = _entrada(tmp_path)
+    antes = _arvore(tmp_path)
+
+    assert coleta.main([str(entrada), str(saida)]) == 1
+
+    assert capsys.readouterr().err == (
+        f"Execução recusada: {_mensagem_versao_futura()}\n"
+    )
+    assert buscador_falso.abertos == 0
+    assert _arvore(tmp_path) == antes
