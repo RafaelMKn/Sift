@@ -1,0 +1,122 @@
+"""Migração dos JSON e Lotes do Beta para o banco (#104, passos 1 a 4 de `docs/engenharia/migracao-beta.md`).
+
+Três entradas públicas, todas sobre uma pasta `saida/`:
+
+- `dry_run(saida)`: lê e conta o que a migração criaria. Não escreve nada.
+- `migrar(saida, backup=...)`: faz o backup (`.tar.gz`), carrega o banco e confere as contagens.
+  Reexecutar não cria linha nova. Os JSON e o markdown de origem não são alterados.
+- `reverter(saida, backup)`: devolve a pasta ao estado do backup (o estado migrado fica guardado
+  ao lado, em `<saida>.anterior-...`).
+
+Esta etapa não troca a fonte das rotas: elas continuam lendo os JSON.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from raio_x.db import criar_backup, restaurar_backup
+from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+from raio_x.empresas import ServicoEmpresas
+from raio_x.migracao_beta.carga import (
+    POLITICA_FONTE,
+    WORKSPACE_BETA,
+    MigracaoFalhou,
+    carregar,
+    conferir_sem_divergencia,
+)
+from raio_x.migracao_beta.leitura import Inventario, MigracaoRecusada, inventariar
+from raio_x.migracao_beta.relatorio import RelatorioMigracao, planejar
+from raio_x.observacoes import ServicoObservacoes
+
+__all__ = [
+    "POLITICA_FONTE",
+    "WORKSPACE_BETA",
+    "MigracaoFalhou",
+    "MigracaoRecusada",
+    "RelatorioMigracao",
+    "ResultadoMigracao",
+    "dry_run",
+    "migrar",
+    "reverter",
+]
+
+SUFIXO_BACKUP = ".tar.gz"
+
+
+@dataclass(frozen=True)
+class ResultadoMigracao:
+    plano: RelatorioMigracao  # o que o dry-run previu
+    criados: dict[str, int]  # linhas novas nesta execução
+    existentes: dict[str, int]  # linhas que já estavam no banco
+    no_banco: dict[str, int]  # contagens lidas do banco depois da carga
+    backup: Path
+
+
+def dry_run(saida: Path | str) -> RelatorioMigracao:
+    """Conta o que seria migrado. Não cria arquivo, pasta, banco nem portfólio."""
+    return planejar(inventariar(saida))
+
+
+def _validar_backup(saida: Path, backup: Path) -> Path:
+    destino = Path(backup).absolute()
+    if not destino.name.endswith(SUFIXO_BACKUP):
+        raise MigracaoRecusada(
+            f"O backup precisa ser um arquivo terminado em {SUFIXO_BACKUP}."
+        )
+    if destino.exists():
+        raise MigracaoRecusada("O arquivo de backup já existe; ele não é sobrescrito.")
+    if destino.resolve().is_relative_to(saida.resolve()):
+        raise MigracaoRecusada("O backup não pode ficar dentro da pasta de saída.")
+    return destino
+
+
+def _conferir_carga(
+    plano: RelatorioMigracao, criados: dict[str, int], existentes: dict[str, int]
+) -> None:
+    visto = {k: criados[k] + existentes[k] for k in plano.contagens}
+    if visto != plano.contagens:
+        raise MigracaoFalhou("A carga não bateu com o dry-run.")
+
+
+def migrar(saida: Path | str, *, backup: Path | str) -> ResultadoMigracao:
+    """Faz o backup, carrega o banco e confere as contagens contra o dry-run.
+
+    Recusa (`MigracaoRecusada`) antes de qualquer efeito se a entrada ou o backup são inválidos.
+    Depois do backup, uma falha vira `MigracaoFalhou`, que aponta o `reverter`.
+    """
+    pasta = Path(saida)
+    inventario: Inventario = inventariar(pasta)
+    plano = planejar(inventario)
+    destino = _validar_backup(pasta, Path(backup))
+    criar_backup(pasta, destino)
+    try:
+        with ArmazenamentoSqlite.abrir(pasta_do_banco(pasta)) as armazenamento:
+            porta = armazenamento.migracao
+            conferir_sem_divergencia(inventario, WORKSPACE_BETA, porta)
+            contagem = carregar(
+                inventario,
+                workspace_id=WORKSPACE_BETA,
+                porta=porta,
+                empresas=ServicoEmpresas(armazenamento.empresas),
+                observacoes=ServicoObservacoes(armazenamento.observacoes),
+            )
+            criados, existentes = (
+                contagem.criados_por_chave(),
+                contagem.existentes_por_chave(),
+            )
+            _conferir_carga(plano, criados, existentes)
+            no_banco = porta.contagens_da_migracao(WORKSPACE_BETA, POLITICA_FONTE)
+    except MigracaoRecusada:
+        raise
+    except Exception as erro:
+        raise MigracaoFalhou(
+            "A migração parou no meio e o banco pode estar parcialmente carregado. "
+            f"O backup de antes dela está em {destino}. "
+            "Para voltar ao estado anterior, chame reverter(saida, backup)."
+        ) from erro
+    return ResultadoMigracao(plano, criados, existentes, no_banco, destino)
+
+
+def reverter(saida: Path | str, backup: Path | str) -> Path:
+    """Devolve `saida` ao estado do backup. O estado atual fica em `<saida>.anterior-...`."""
+    return restaurar_backup(backup, saida, substituir=True)
