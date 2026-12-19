@@ -21,7 +21,7 @@ sift restaurar ~/backups-sift/hoje.tar.gz saida/
 
 - Destino inexistente ou vazio: restaura direto.
 - Destino com conteúdo: o comando recusa. Com `--substituir`, a pasta atual é preservada como `saida.anterior-<UTC>-<id>` (ao lado de `saida/`) e a restaurada ocupa o lugar. Nada é apagado; descarte a `.anterior-*` à mão depois de conferir.
-- A extração acontece numa pasta de preparo (`.saida.restaurando-*`) e só vira `saida/` depois de cada arquivo bater com o manifesto. Arquivo adulterado, truncado, sem manifesto ou com caminho fora de `dados/` é recusado e o destino fica intocado (exit 1).
+- A extração acontece numa pasta de preparo (`.saida.restaurando-*`) e só vira `saida/` depois de cada arquivo bater com o manifesto. O gzip é lido inteiro, até o rodapé (CRC e tamanho), antes de extrair qualquer arquivo. Arquivo adulterado, truncado (inclusive só no rodapé gzip), sem manifesto ou com caminho fora de `dados/` é recusado e o destino fica intocado (exit 1).
 - No POSIX, a restauração preserva as permissões ordinárias, mas descarta setuid, setgid e sticky: o conteúdo do tar não deve conceder privilégios especiais aos arquivos ou diretórios restaurados.
 
 Conferência depois de restaurar:

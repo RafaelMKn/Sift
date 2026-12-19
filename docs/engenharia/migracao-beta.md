@@ -315,7 +315,10 @@ Há dois backups e dois caminhos de volta. Eles não se combinam:
      falha() { echo "ERRO: $1" >&2; exit 1; }
      [ -f "$BACKUP" ] || falha "backup de referência ausente: $BACKUP"
      [ -d "$SAIDA" ] || falha "pasta restaurada ausente: $SAIDA"
-     python3 -c 'import json, re, sys, tarfile
+     python3 -c 'import gzip, json, re, sys, tarfile
+   with gzip.open(sys.argv[1], "rb") as gz:  # lê até o rodapé (CRC e tamanho), como o `sift restaurar`
+       while gz.read(1 << 20):
+           pass
    with tarfile.open(sys.argv[1], "r:*") as tar:
        manifesto = json.load(tar.extractfile("MANIFESTO.json"))
    if manifesto["versao_backup"] != 1 or not isinstance(manifesto["arquivos"], dict):

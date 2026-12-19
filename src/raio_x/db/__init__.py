@@ -11,6 +11,7 @@ Feche a aplicação antes do backup: cada arquivo é lido de forma consistente (
 Sift são atômicas), mas `saida/` não é fotografada como um todo.
 """
 
+import gzip
 import hashlib
 import io
 import json
@@ -241,6 +242,23 @@ def _conferir(
         raise ErroBackup("Lista de pastas do backup difere do manifesto.")
 
 
+def _conferir_gzip(arquivo: Path) -> None:
+    """Lê o gzip inteiro, até o rodapé (CRC32 e tamanho), antes de extrair algo.
+
+    O tar para no marcador de fim de arquivo e nunca chega ao rodapé: um backup truncado
+    ou corrompido ali seria aceito. O formato do backup é `.tar.gz`; outro conteúdo é
+    recusado aqui, como `gzip -t` faria.
+    """
+    try:
+        with gzip.open(arquivo, "rb") as fonte:
+            while fonte.read(1024 * 1024):
+                pass
+    except (OSError, EOFError, zlib.error) as exc:
+        raise ErroBackup(
+            f"Backup ilegível ou corrompido: o gzip não pôde ser lido até o fim ({exc})."
+        ) from exc
+
+
 def _preparar_destino(saida: Path, substituir: bool) -> None:
     if saida.exists() and not saida.is_dir():
         raise ErroBackup(f"O destino existe e não é uma pasta: {saida}")
@@ -278,6 +296,7 @@ def restaurar_backup(
     if not arquivo.is_file():
         raise ErroBackup(f"Arquivo de backup inexistente: {arquivo}")
     _preparar_destino(saida, substituir)
+    _conferir_gzip(arquivo)
     saida.parent.mkdir(parents=True, exist_ok=True)
     preparo = saida.with_name(f".{saida.name}.restaurando-{uuid4().hex[:8]}")
     preparo.mkdir(mode=0o700)
