@@ -13,10 +13,10 @@ A fonte de verdade é o [`.importlinter`](../.importlinter). O mapa abaixo lista
 | Interface HTTP | `web` |
 | Aplicação | `pipeline`, `lotes`, `exportar` |
 | Domínio | `analise`, `contatos`, `guardrails_crawl`, `guardrails_lead`, `guardrails_url`, `liberacao`, `portfolio`, `verificacao_evidencia` |
-| Infraestrutura | `coleta`, `db`, `provedores_ia` |
+| Infraestrutura | `coleta`, `db`, `catalogo`, `provedores_ia` |
 | Núcleo compartilhado | `erros`, `sanitizacao` |
 
-Dois contratos adicionais proíbem ciclos entre módulos irmãos e dependências de `raio_x.web` para `raio_x.db`, diretas ou transitivas. As únicas exceções ao sentido das camadas são `coleta → guardrails_url`, `db.importar → guardrails_url` e `db.importar → liberacao`; elas não relaxam os dois outros contratos. O mapa descreve imports estáticos, não a sequência de execução nem imports dinâmicos.
+Três contratos adicionais proíbem ciclos entre módulos irmãos e dependências de `raio_x.web` para `raio_x.db` e para `raio_x.catalogo`, diretas ou transitivas (o [catálogo](engenharia/catalogo.md) é o armazenamento do catálogo regional). As únicas exceções ao sentido das camadas são `coleta → guardrails_url`, `db.importar → guardrails_url` e `db.importar → liberacao`; elas não relaxam os outros contratos. O mapa descreve imports estáticos, não a sequência de execução nem imports dinâmicos.
 
 ## Entidades de domínio do Beta (proposta)
 
