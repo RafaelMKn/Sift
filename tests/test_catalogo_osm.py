@@ -8,7 +8,13 @@ from typing import Any
 import pytest
 
 from catalogo_sintetico import FONTE_RFB, arvore, lote_estabelecimentos
-from raio_x.catalogo import LoteRecusado, TIPOS_NEGOCIO, abrir, publicar
+from raio_x.catalogo import (
+    LoteRecusado,
+    TIPOS_NEGOCIO,
+    abrir,
+    fonte_osm,
+    publicar,
+)
 from raio_x.catalogo.osm import (
     CHAVES_GUARDADAS,
     ETIQUETAS,
@@ -345,6 +351,111 @@ def test_extrato_invalido_recusa_sem_tocar_no_catalogo_publicado(
     assert erro.value.motivo == motivo
     assert motivo in str(erro.value)
     assert arvore(raiz) == antes
+
+
+# Relação da lista (multipolígono) com geometria que o Pyosmium não monta por inteiro:
+# o arquivo é recusado, e não só o objeto (#114, achado do QA no head 813143a).
+
+
+def _trocar(pasta: Path, antigo: str, novo: str, *, no_fim: bool = False) -> Path:
+    caminho = escrever(pasta)
+    texto = caminho.read_text(encoding="utf-8")
+    assert antigo in texto
+    if no_fim:
+        cabeca, _, cauda = texto.rpartition(antigo)
+        texto = cabeca + novo + cauda
+    else:
+        texto = texto.replace(antigo, novo, 1)
+    caminho.write_text(texto, encoding="utf-8")
+    return caminho
+
+
+def _relacao_sem_a_via_externa(pasta: Path) -> Path:
+    caminho = escrever(pasta)
+    texto = caminho.read_text(encoding="utf-8")
+    sem_via = re.sub(r'<way id="350".*?</way>', "", texto, flags=re.S)
+    assert sem_via != texto
+    caminho.write_text(sem_via, encoding="utf-8")
+    return caminho
+
+
+def _relacao_com_via_interna_ausente(pasta: Path) -> Path:
+    return _trocar(
+        pasta,
+        '<member type="way" ref="350" role="outer"/>',
+        '<member type="way" ref="350" role="outer"/>'
+        '<member type="way" ref="99998" role="inner"/>',
+    )
+
+
+def _relacao_com_anel_aberto(pasta: Path) -> Path:
+    return _trocar(pasta, '<nd ref="340"/>', "", no_fim=True)
+
+
+def _relacao_sem_membros(pasta: Path) -> Path:
+    return _trocar(pasta, '<member type="way" ref="350" role="outer"/>', "")
+
+
+def _relacao_com_via_de_no_ausente(pasta: Path) -> Path:
+    return _trocar(pasta, '<nd ref="341"/>', '<nd ref="99999"/>')
+
+
+@pytest.mark.parametrize(
+    ("montar", "motivo"),
+    [
+        (_relacao_sem_a_via_externa, "geometria_incompleta"),
+        (_relacao_com_via_interna_ausente, "geometria_incompleta"),
+        (_relacao_com_anel_aberto, "geometria_incompleta"),
+        (_relacao_sem_membros, "geometria_incompleta"),
+        (_relacao_com_via_de_no_ausente, "geometria_incompleta"),
+    ],
+)
+def test_relacao_da_lista_com_geometria_incompleta_recusa_o_extrato_todo(
+    tmp_path: Path, montar: Any, motivo: str
+) -> None:
+    raiz = tmp_path / "catalogo"
+    publicar(
+        raiz,
+        estabelecimentos=lote_estabelecimentos(2),
+        fonte_estabelecimentos=FONTE_RFB,
+    )
+    publicar(
+        raiz,
+        pontos_osm=ler_pontos(escrever(tmp_path, "vigente.osm")),
+        fonte_pontos_osm=fonte_osm("2026-11-01"),
+    )
+    pontos_antes = list(abrir(raiz).pontos_osm(limite=100).itens)
+    assert len(pontos_antes) == len(ESPERADOS)
+    antes, vigente = arvore(raiz), (raiz / "ATUAL").read_bytes()
+    extrato = montar(tmp_path)
+    with pytest.raises(ExtratoInvalido) as erro:
+        importar_pontos_osm(raiz, extrato, versao_fonte="2026-12-01")
+    assert erro.value.motivo == motivo
+    assert motivo in str(erro.value)
+    with pytest.raises(ExtratoInvalido):
+        ler_pontos(extrato)
+    assert (raiz / "ATUAL").read_bytes() == vigente
+    assert arvore(raiz) == antes
+    assert list(abrir(raiz).pontos_osm(limite=100).itens) == pontos_antes
+
+
+def test_controle_extrato_valido_troca_o_catalogo_vigente_pela_publicacao(
+    tmp_path: Path,
+) -> None:
+    raiz = tmp_path / "catalogo"
+    publicar(
+        raiz,
+        estabelecimentos=lote_estabelecimentos(2),
+        fonte_estabelecimentos=FONTE_RFB,
+    )
+    vigente = (raiz / "ATUAL").read_bytes()
+    resultado = importar_pontos_osm(raiz, escrever(tmp_path), versao_fonte="2026-12-01")
+    assert (raiz / "ATUAL").read_bytes() != vigente
+    assert resultado.versao in (raiz / "ATUAL").read_text(encoding="utf-8")
+    achados = {
+        (p.tipo_objeto, p.osm_id) for p in abrir(raiz).pontos_osm(limite=100).itens
+    }
+    assert achados == set(ESPERADOS)
 
 
 def test_extrato_sem_objeto_da_lista_recusa_o_lote_vazio_sem_tocar_no_catalogo(

@@ -95,6 +95,7 @@ CHAVES_GUARDADAS = frozenset(
 UF_FRONTEIRA = "RJ"
 ISO_FRONTEIRA = "BR-RJ"
 NIVEL_ADMINISTRATIVO_UF = "4"
+TIPOS_DE_RELACAO_COM_AREA = frozenset({"multipolygon", "boundary"})
 
 Anel = tuple[tuple[float, float], ...]  # vértices (longitude, latitude)
 
@@ -259,7 +260,42 @@ def _centro(vertices: list[tuple[float, float]]) -> tuple[float, float]:
     )
 
 
-def _posicao(objeto: Any) -> tuple[str, int, float, float] | None:
+def _relacoes_da_lista(extrato: Path) -> dict[int, frozenset[int]]:
+    """Relações com etiqueta da lista que o Pyosmium deveria montar como área.
+
+    Só `type=multipolygon` e `type=boundary` viram área; a chave é o id da relação e o
+    valor, as vias-membro. A área que não vier no segundo passo, ou vier em parte, recusa
+    o extrato (`_conferir_relacoes`): perder em silêncio o objeto publicaria um lote
+    parcial como se fosse o extrato inteiro.
+    """
+    objetos: Any = osmium.FileProcessor(str(extrato), osmium.osm.RELATION)
+    return {
+        rel.id: frozenset(m.ref for m in rel.members if m.type == "w")
+        for rel in objetos
+        if rel.tags.get("type") in TIPOS_DE_RELACAO_COM_AREA
+        and tipos_esperados({t.k: t.v for t in rel.tags})
+    }
+
+
+def _conferir_relacoes(
+    esperadas: dict[int, frozenset[int]],
+    aneis: dict[int, AneisDaArea],
+    nos_das_vias: dict[int, set[int]],
+) -> None:
+    """Toda relação da lista tem área, com todas as vias-membro e todos os nós delas."""
+    for relacao, vias in esperadas.items():
+        area = aneis.get(relacao)
+        if (
+            area is None
+            or not vias <= nos_das_vias.keys()
+            or not set().union(*(nos_das_vias[v] for v in vias)) <= _nos_dos_aneis(area)
+        ):
+            raise ExtratoInvalido("geometria_incompleta")
+
+
+def _posicao(
+    objeto: Any, aneis: AneisDaArea | None
+) -> tuple[str, int, float, float] | None:
     """(tipo, id, longitude, latitude) do objeto; `None` para o que não é ponto."""
     if objeto.is_node():
         local = objeto.location
@@ -272,11 +308,10 @@ def _posicao(objeto: Any) -> tuple[str, int, float, float] | None:
             raise ExtratoInvalido("localizacao_invalida")
         longitude, latitude = _centro(vertices)
         return "way", objeto.id, longitude, latitude
-    if objeto.is_area() and not objeto.from_way():
-        externos = list(objeto.outer_rings())
-        if not externos:
-            raise ExtratoInvalido("localizacao_invalida")
-        longitude, latitude = _centro(list(_anel(_vertices(externos[0]))))
+    if aneis is not None:
+        if not aneis:
+            raise ExtratoInvalido("geometria_incompleta")
+        longitude, latitude = _centro(list(_anel(aneis[0][0])))
         return "relation", objeto.orig_id(), longitude, latitude
     return None
 
@@ -298,14 +333,25 @@ def _registro(objeto: Any, posicao: tuple[str, int, float, float]) -> dict[str, 
 
 
 def _selecionar(extrato: Path, fronteira: Fronteira) -> list[dict[str, Any]]:
+    esperadas = _relacoes_da_lista(extrato)
+    vias_das_relacoes = frozenset().union(*esperadas.values())
+    nos_das_vias: dict[int, set[int]] = {}
+    aneis_das_relacoes: dict[int, AneisDaArea] = {}
     pontos: list[dict[str, Any]] = []
     for objeto in _abrir(extrato, osmium.filter.KeyFilter(*sorted(CHAVES_GUARDADAS))):
+        if objeto.is_way() and objeto.id in vias_das_relacoes:
+            nos_das_vias[objeto.id] = {n.ref for n in objeto.nodes}
+        aneis = None
+        if objeto.is_area() and not objeto.from_way():
+            aneis = _aneis_da_area(objeto)
+            aneis_das_relacoes[objeto.orig_id()] = aneis
         if not tipos_esperados({t.k: t.v for t in objeto.tags}):
             continue
-        posicao = _posicao(objeto)
+        posicao = _posicao(objeto, aneis)
         if posicao is None or not fronteira.contem(posicao[2], posicao[3]):
             continue
         pontos.append(_registro(objeto, posicao))
+    _conferir_relacoes(esperadas, aneis_das_relacoes, nos_das_vias)
     return pontos
 
 
