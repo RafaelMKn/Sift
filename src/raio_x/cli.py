@@ -17,6 +17,7 @@ O Fit usa o portfólio ativo da saída, lido uma vez no início da execução de
 """
 
 import argparse
+import json
 import os
 import runpy
 import sys
@@ -26,13 +27,28 @@ from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Self
 
-from raio_x.arquivos import VersaoEsquemaNaoSuportada, conferir_resultado_gravavel
+from raio_x.arquivos import (
+    VersaoEsquemaInvalida,
+    VersaoEsquemaNaoSuportada,
+    conferir_resultado_gravavel,
+    ler_json_resultado,
+    motivo_versao_recusada,
+)
 from raio_x.empresas import ServicoEmpresas
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.pipeline import analisar_pasta, coletar_csv, verificar_pasta
 from raio_x.observabilidade import configurar_logging
-from raio_x.portfolio import PortfolioVersaoNaoSuportada
-from raio_x.provedores_ia import ConfigIAVersaoNaoSuportada
+from raio_x.portfolio import (
+    VERSAO_ESQUEMA_PORTFOLIO,
+    PortfolioVersaoInvalida,
+    PortfolioVersaoNaoSuportada,
+)
+from raio_x.provedores_ia import (
+    VERSAO_ESQUEMA_CONFIG_IA,
+    ConfigIA,
+    ConfigIACorrompida,
+    ConfigIAVersaoNaoSuportada,
+)
 
 if TYPE_CHECKING:
     from raio_x.db.sqlite import ArmazenamentoSqlite
@@ -43,6 +59,31 @@ _VERSAO_NAO_SUPORTADA = (
     ConfigIAVersaoNaoSuportada,
     PortfolioVersaoNaoSuportada,
 )
+# Versão declarada que não é inteira, em `resultado.json` ou `portfolio.json`: a mensagem
+# da exceção já cita só o nome do arquivo (#68).
+_VERSAO_INVALIDA = (VersaoEsquemaInvalida, PortfolioVersaoInvalida)
+# Recusas de entrada que a CLI mostra sem traceback: versão inválida ou não suportada e
+# `config_ia.json` ilegível ou inválido (`ConfigIAVersaoNaoSuportada` é um caso dele).
+_RECUSAS = (*_VERSAO_NAO_SUPORTADA, *_VERSAO_INVALIDA, ConfigIACorrompida)
+# Arquivo e versão vigente de cada recusa de versão que não carrega o nome (#68).
+_ARQUIVO_DA_RECUSA = {
+    ConfigIAVersaoNaoSuportada: ("config_ia.json", VERSAO_ESQUEMA_CONFIG_IA),
+    PortfolioVersaoNaoSuportada: ("portfolio.json", VERSAO_ESQUEMA_PORTFOLIO),
+}
+
+
+def _motivo_da_recusa(exc: BaseException) -> str:
+    """Motivo mostrado na recusa: a versão recebida nunca entra (contrato da #68).
+
+    A mensagem das exceções de versão repete o valor declarado no arquivo; a CLI mostra
+    só o nome do arquivo e a versão vigente. As demais recusas têm mensagem fixa.
+    """
+    for tipo, (nome, suportada) in _ARQUIVO_DA_RECUSA.items():
+        if isinstance(exc, tipo):
+            return motivo_versao_recusada(exc, nome=nome, suportada=suportada)
+    if isinstance(exc, VersaoEsquemaNaoSuportada):
+        return motivo_versao_recusada(exc)
+    return str(exc)
 
 
 @dataclass(frozen=True)
@@ -131,7 +172,31 @@ def _migrar(conn, url, a) -> int:
     return 0
 
 
+def _conferir_importacao(saida) -> int | None:
+    """Lê `resultado.json` antes de conectar: arquivo recusado não chega ao banco.
+
+    Devolve `None` quando o arquivo é legível (versão vigente ou legado sem envelope) e
+    o código de saída da recusa (1) quando não é, com o motivo no stderr, sem traceback.
+    """
+    try:
+        ler_json_resultado(Path(saida) / "resultado.json")
+    except FileNotFoundError:
+        print("Execução recusada: resultado.json não encontrado.", file=sys.stderr)
+        return 1
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        print("Execução recusada: resultado.json: JSON inválido.", file=sys.stderr)
+        return 1
+    except ValueError as exc:  # inclui VersaoEsquemaNaoSuportada
+        print(f"Execução recusada: {_motivo_da_recusa(exc)}", file=sys.stderr)
+        return 1
+    return None
+
+
 def _db(a) -> int:
+    if a.acao == "importar":
+        recusa = _conferir_importacao(a.saida)
+        if recusa is not None:
+            return recusa
     url = os.environ.get("DATABASE_URL")
     if not url:
         print(
@@ -310,14 +375,17 @@ def main(argv=None) -> int:
     if a.comando in _COMANDOS_DIRETOS:
         return _COMANDOS_DIRETOS[a.comando](a)
     try:
+        if a.comando == "rodar":
+            # Antes da coleta: configuração recusada não pode vir depois da rede (#68).
+            ConfigIA(Path(a.saida)).ler()
         if a.comando in ("coletar", "rodar"):
             _resumo_coleta(_coletar(a.entrada, a.saida))
         if a.comando in ("verificar", "rodar"):
             _resumo_verificacao(verificar_pasta(a.saida))
         if a.comando == "analisar":
             _resumo_analise(analisar_pasta(a.saida))
-    except _VERSAO_NAO_SUPORTADA as exc:
-        print(f"Execução recusada: {exc}", file=sys.stderr)
+    except _RECUSAS as exc:
+        print(f"Execução recusada: {_motivo_da_recusa(exc)}", file=sys.stderr)
         return 1
     return 0
 

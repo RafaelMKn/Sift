@@ -91,8 +91,62 @@ _CHAVES_ENVELOPE = {"versao_esquema", "dados"}
 VERSAO_ESQUEMA_RESULTADO = 2
 
 
+class VersaoEsquemaInvalida(ValueError):
+    """O arquivo declara uma versão de esquema que não é um inteiro.
+
+    A mensagem cita só o nome do arquivo, nunca o valor declarado nem o caminho; a CLI a
+    mostra como recusa (#68).
+    """
+
+
 class VersaoEsquemaNaoSuportada(ValueError):
-    """O arquivo declara uma versão de esquema que esta versão do Sift não lê."""
+    """O arquivo declara uma versão de esquema que esta versão do Sift não lê.
+
+    `nome` e `suportada` (quando conhecidos) permitem à CLI montar um motivo sem o valor
+    declarado: ver `motivo_versao_recusada`. `seguro` marca a mensagem que já não o traz.
+    """
+
+    def __init__(
+        self,
+        mensagem: str,
+        *,
+        nome: str | None = None,
+        suportada: int | None = None,
+        seguro: bool = False,
+    ):
+        super().__init__(mensagem)
+        self.nome = nome
+        self.suportada = suportada
+        self.seguro = seguro
+
+
+def motivo_versao_recusada(
+    exc: BaseException, *, nome: str | None = None, suportada: int | None = None
+) -> str:
+    """Motivo de uma recusa de versão que não repete o valor declarado no arquivo.
+
+    A mensagem da exceção pode trazer a versão recebida (contrato do envelope, #5); a CLI
+    não a mostra (#68). Cita só o nome do arquivo e a versão vigente, que vêm do código.
+    `nome` e `suportada` explícitos valem sobre os da exceção. Mensagem já marcada como
+    segura (a da guarda de gravação) segue como está.
+    """
+    if getattr(exc, "seguro", False):
+        return str(exc)
+    nome = nome or getattr(exc, "nome", None)
+    suportada = suportada if suportada is not None else getattr(exc, "suportada", None)
+    if nome is None or suportada is None:
+        return (
+            "versão de esquema não suportada por esta versão do Sift. "
+            "O arquivo não foi alterado."
+        )
+    return _motivo_nao_suportada(nome, suportada)
+
+
+def _motivo_nao_suportada(nome: str, suportada: int) -> str:
+    return (
+        f"{nome}: versão de esquema não suportada por esta versão do Sift "
+        f"(suportada: {suportada}). O arquivo não foi alterado."
+    )
 
 
 def conferir_versao_esquema(versao: object, *, suportada: int, nome: str) -> None:
@@ -101,15 +155,19 @@ def conferir_versao_esquema(versao: object, *, suportada: int, nome: str) -> Non
     `nome` entra na mensagem; passe só o nome do arquivo, nunca o caminho completo.
     """
     if type(versao) is not int:
-        raise ValueError(f"{nome}: versão de esquema inválida.")
+        raise VersaoEsquemaInvalida(f"{nome}: versão de esquema inválida.")
     if versao > suportada:
         raise VersaoEsquemaNaoSuportada(
             f"{nome} usa a versão de esquema {versao}, mais nova que a suportada "
-            f"({suportada}). Atualize o Sift; o arquivo não foi alterado."
+            f"({suportada}). Atualize o Sift; o arquivo não foi alterado.",
+            nome=nome,
+            suportada=suportada,
         )
     if versao != suportada:
         raise VersaoEsquemaNaoSuportada(
-            f"{nome}: versão de esquema {versao} desconhecida (suportada: {suportada})."
+            f"{nome}: versão de esquema {versao} desconhecida (suportada: {suportada}).",
+            nome=nome,
+            suportada=suportada,
         )
 
 
@@ -160,19 +218,33 @@ def gravar_json_resultado(caminho: Path | str, registros: list[Any]) -> None:
 
 
 def conferir_resultado_gravavel(caminho: Path | str) -> None:
-    """Recusa sobrescrever `resultado.json` de versão de esquema mais nova que a vigente.
+    """Recusa sobrescrever `resultado.json` cuja versão de esquema declarada não é gravável.
 
-    Arquivo ausente, legado (sem envelope), vigente ou ilegível segue gravável.
+    Gravável: arquivo ausente, legado (sem `versao_esquema`), de versão inteira de 1 até
+    a vigente ou ilegível (JSON inválido). Recusado, sem tocar no arquivo: versão maior
+    que a vigente e versão declarada que não é inteira (texto, decimal, booleano, nulo),
+    zero ou negativa. A mensagem cita só o nome do arquivo, nunca o valor declarado.
     """
     caminho = Path(caminho)
     try:
         bruto = _carregar_json(caminho)
     except (FileNotFoundError, ValueError):
         return
-    versao = bruto.get("versao_esquema") if isinstance(bruto, dict) else None
-    if type(versao) is int and versao > VERSAO_ESQUEMA_RESULTADO:
-        conferir_versao_esquema(
-            versao, suportada=VERSAO_ESQUEMA_RESULTADO, nome=caminho.name
+    if not isinstance(bruto, dict) or "versao_esquema" not in bruto:
+        return
+    versao = bruto["versao_esquema"]
+    if type(versao) is not int or versao < 1:
+        raise VersaoEsquemaNaoSuportada(
+            f"{caminho.name}: versão de esquema inválida (esperado: inteiro de 1 a "
+            f"{VERSAO_ESQUEMA_RESULTADO}). O arquivo não foi alterado.",
+            seguro=True,
+        )
+    if versao > VERSAO_ESQUEMA_RESULTADO:
+        raise VersaoEsquemaNaoSuportada(
+            _motivo_nao_suportada(caminho.name, VERSAO_ESQUEMA_RESULTADO),
+            nome=caminho.name,
+            suportada=VERSAO_ESQUEMA_RESULTADO,
+            seguro=True,
         )
 
 
