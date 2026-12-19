@@ -21,13 +21,21 @@ import os
 import runpy
 import sys
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
+from types import TracebackType
+from typing import TYPE_CHECKING, Self
 
 from raio_x.arquivos import VersaoEsquemaNaoSuportada, conferir_resultado_gravavel
+from raio_x.empresas import ServicoEmpresas
+from raio_x.observacoes import ServicoObservacoes
 from raio_x.pipeline import analisar_pasta, coletar_csv, verificar_pasta
 from raio_x.observabilidade import configurar_logging
 from raio_x.portfolio import PortfolioVersaoNaoSuportada
 from raio_x.provedores_ia import ConfigIAVersaoNaoSuportada
+
+if TYPE_CHECKING:
+    from raio_x.db.sqlite import ArmazenamentoSqlite
 
 # Arquivo de saída com versão de esquema mais nova que a suportada (#5).
 _VERSAO_NAO_SUPORTADA = (
@@ -35,6 +43,45 @@ _VERSAO_NAO_SUPORTADA = (
     ConfigIAVersaoNaoSuportada,
     PortfolioVersaoNaoSuportada,
 )
+
+
+@dataclass(frozen=True)
+class Persistencia:
+    """Serviços de domínio já ligados ao armazenamento SQLite (#102). Feche ao terminar."""
+
+    empresas: ServicoEmpresas
+    observacoes: ServicoObservacoes
+    _armazenamento: "ArmazenamentoSqlite"
+
+    def fechar(self) -> None:
+        self._armazenamento.fechar()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        tipo: type[BaseException] | None,
+        valor: BaseException | None,
+        rastro: TracebackType | None,
+    ) -> None:
+        self.fechar()
+
+
+def ligar_persistencia(pasta: Path | str) -> Persistencia:
+    """Raiz de composição: abre o adaptador SQLite e o injeta nos serviços de domínio.
+
+    As camadas de cima só conhecem as portas (`empresas`, `observacoes`); o `db` é ligado aqui,
+    por injeção, sem que `web` nem o domínio importem o adaptador (contrato do .importlinter).
+    """
+    from raio_x.db.sqlite import ArmazenamentoSqlite
+
+    armazenamento = ArmazenamentoSqlite.abrir(pasta)
+    return Persistencia(
+        ServicoEmpresas(armazenamento.empresas),
+        ServicoObservacoes(armazenamento.observacoes),
+        armazenamento,
+    )
 
 
 def _coletar(entrada, saida):
