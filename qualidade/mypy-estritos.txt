@@ -9,3 +9,11 @@ raio_x.web.app
 raio_x.web.dados
 raio_x.web.erros
 raio_x.web.tarefas
+raio_x.catalogo
+raio_x.catalogo.armazenamento
+raio_x.catalogo.consulta
+raio_x.catalogo.erros
+raio_x.catalogo.mapa_cnae
+raio_x.catalogo.modelo
+raio_x.catalogo.publicacao
+raio_x.catalogo.validacao

@@ -1,0 +1,115 @@
+# Catálogo regional em Parquet versionado
+
+Núcleo do catálogo da [#33](https://github.com/RafaelMKn/Sift/issues/33), parte 1 ([#112](https://github.com/RafaelMKn/Sift/issues/112)), conforme a opção C da [ADR 0011](../adr/0011-armazenamento-beta.md): Parquet em versões imutáveis, consultado com o DuckDB como biblioteca. O pacote é [`src/raio_x/catalogo/`](../../src/raio_x/catalogo/) e é o contrato das partes 2 a 4 (importadores da RFB e do OSM e comandos da CLI).
+
+Fora do escopo desta parte: ler arquivos da RFB ou do OSM, a CLI e qualquer dado real. Os testes usam só dados sintéticos. A política de retenção (quantas versões manter e quando podar) é da [#111](https://github.com/RafaelMKn/Sift/issues/111).
+
+## Camada
+
+`catalogo` está na camada de infraestrutura do [`.importlinter`](../../.importlinter), junto de `coleta` e `db`. O contrato `web-sem-catalogo` proíbe `raio_x.web` de importar o catálogo, direta ou indiretamente. Veja [arquitetura das camadas](arquitetura-camadas.md).
+
+## Disposição em disco
+
+A pasta do catálogo (`raiz`) é escolhida por quem chama.
+
+```text
+<raiz>/ATUAL                      nome da versão vigente (uma linha)
+<raiz>/.publicacao.lock           trava dos publicadores (fcntl.flock)
+<raiz>/staging/<tmp>/             área de trabalho de uma publicação em curso
+<raiz>/versoes/<seq>-<hash16>/    versão imutável
+    MANIFESTO.json                manifesto, com o SHA-256 de cada um dos outros arquivos
+    LICENCAS.md                   fonte, versão, licença e atribuição de cada tabela
+    estabelecimento/              Parquet da tabela da RFB (em uf=<UF>/ quando há linhas)
+    ponto_osm/                    Parquet da tabela do OSM
+<raiz>/uso/<versao>.lock          trava compartilhada que cada leitor aberto segura
+```
+
+- O nome da versão é a sequência (6 dígitos ou mais, crescente) e os 16 primeiros caracteres do hash da entrada.
+- Uma versão publicada não é alterada. Mudar o esquema gera versão nova, com `versao_esquema` no manifesto.
+- O manifesto não grava data nem hora, para a mesma entrada gerar o mesmo manifesto.
+
+## Modelo
+
+[`catalogo/modelo.py`](../../src/raio_x/catalogo/modelo.py) define as duas tabelas, uma por origem. O Tipo de negócio esperado é um ponto de partida; o Tipo de negócio do Lead continua vindo do conteúdo do site ([mapa de CNAE](../coleta/cnae-tipos-de-negocio.md)).
+
+**`estabelecimento` (origem RFB).** Colunas: `cnpj` (14 dígitos, único), `nome_empresarial`, `nome_fantasia` (opcional), `cnae_principal` e `cnaes_secundarios` (CNAE de 7 dígitos, sem pontuação), `natureza_juridica`, `empresario_individual` (booleano), `situacao_cadastral`, `uf`, `municipio_codigo`, `municipio_nome`, `latitude` e `longitude`, `precisao_geo`, `tipo_negocio_esperado` e `situacao_decisao_cnae`.
+
+- `precisao_geo` é `municipio` (latitude e longitude presentes) ou `indisponivel` (as duas vazias).
+- `situacao_decisao_cnae` é `aceita` ou `proposta`: a situação da decisão que sustenta o `tipo_negocio_esperado`.
+- `empresario_individual` é só o indicador; quem lê a RFB o deriva da natureza jurídica (A6 do mapa). Esta parte não registra base legal nem regra de retenção para o empresário individual: ficam na #111.
+
+**`ponto_osm` (origem OSM, ODbL).** Colunas: `osm_id`, `tipo_objeto` (`node`, `way` ou `relation`), `nome` (opcional), `etiquetas` (mapa texto→texto; guardado como JSON em `etiquetas_json`), `latitude`, `longitude`, `uf`, `municipio_codigo` e `municipio_nome` (os três opcionais). A chave é `(tipo_objeto, osm_id)`.
+
+**Fonte por tabela.** Cada tabela com dados leva uma `FonteTabela` (fonte, versão da fonte, licença e atribuição), gravada no manifesto e no `LICENCAS.md`. `fonte_rfb(versao_fonte)` e `fonte_osm(versao_fonte)` preenchem os padrões do [manifesto de fontes](../coleta/politicas-fontes.md), que seguem a confirmar:
+
+- RFB, P1: atribuição "Fonte: Receita Federal do Brasil, dados abertos do CNPJ" e licença "Creative Commons Attribution (versão a confirmar, P1)".
+- OSM, P2: uma tabela por origem e um arquivo de licenças junto da versão; atribuição "Dados do OpenStreetMap e seus contribuidores, licença ODbL". O texto exato da atribuição do OSM continua em aberto na P2.
+
+## Recorte e mapa de CNAE
+
+- UF do recorte: `UFS_RECORTE` (RJ). Todo `uf` informado tem de estar nele; no OSM a UF pode faltar.
+- [`catalogo/mapa_cnae.py`](../../src/raio_x/catalogo/mapa_cnae.py) traz as 98 subclasses do [mapa](../coleta/cnae-tipos-de-negocio.md) (`MAPA_CNAE`). Um teste compara o mapa com as tabelas do documento e com a lista de Propostas.
+- `classificar_cnae(principal, secundarios)` aplica a regra de entrada da A14. Principal no mapa (`principal` ou `ambos`): perfil e situação da própria subclasse. Principal fora do mapa: entra só por secundário `ambos`; um tipo só dá esse perfil, tipos diferentes dão `tipo_negocio=None`, e a situação é `proposta` (o perfil por secundário é Proposta na A14). Sem nada no mapa devolve `None`.
+- Quem monta o lote chama `classificar_cnae` e preenche `tipo_negocio_esperado` e `situacao_decisao_cnae`; a validação recusa valor diferente do calculado.
+
+## Publicar
+
+```python
+from raio_x.catalogo import fonte_osm, fonte_rfb, publicar
+
+resultado = publicar(
+    raiz,
+    estabelecimentos=registros_rfb,            # lista de dicts com as colunas acima
+    fonte_estabelecimentos=fonte_rfb("AAAA-MM"),
+    pontos_osm=registros_osm,                  # opcional
+    fonte_pontos_osm=fonte_osm("AAAA-MM-DD"),
+)
+```
+
+- Cada tabela é opcional. A tabela omitida (`None`) é herdada da versão vigente, com o mesmo conteúdo, o mesmo hash e a mesma fonte; sem versão vigente, fica vazia, com fonte `null` no manifesto. Lista vazia é recusada (`lote_vazio`). Informar nenhuma tabela também.
+- A validação roda antes de qualquer gravação e recusa o lote inteiro com `LoteRecusado`: CNPJ ou ponto repetido, campo obrigatório ausente, UF fora do recorte, CNAE fora do mapa, classificação divergente, formato e domínio inválidos, geografia incoerente e fonte incompleta. `LoteRecusado.problemas` traz código, tabela, linha e campo (no máximo 50; `total_de_problemas` conta todos). A mensagem nunca repete o valor recusado.
+- Sob `fcntl.flock`, o estado é lido de novo: o ponteiro, a versão vigente, a sequência e a mesma entrada já publicada. Entrada igual à vigente não grava nada (`gravou=False`).
+- Etapas, na ordem: `staging`, `gravacao`, `manifesto`, `promocao` (a pasta de staging vira `versoes/<nome>`) e `ponteiro` (`os.replace` do `ATUAL`). Falha de E/S ou do DuckDB em qualquer uma levanta `PublicacaoFalhou` com `etapa`; o `ATUAL` anterior segue valendo e o que a publicação criou é removido. O que a limpeza não conseguiu remover vem em `restos` e na mensagem.
+- O hash da entrada (`entrada_sha256`) cobre o conteúdo canônico de cada tabela, ordenado por chave, e as fontes. A mesma entrada, em qualquer ordem de linhas, dá o mesmo hash e os mesmos arquivos Parquet.
+- Se uma tabela precisa ser herdada e a versão vigente não confere com o manifesto, `publicar` recusa com `VersaoIncompleta` e não grava nada. Publicar as duas tabelas sobre uma vigente que não confere é permitido: a nova entra e a antiga fica em disco.
+
+## Consultar
+
+```python
+from raio_x.catalogo import abrir
+
+with abrir(raiz) as catalogo:                  # versão vigente; abrir(raiz, versao=nome) abre outra
+    pagina = catalogo.estabelecimentos(uf="RJ", cnae="4751201", limite=100)
+    while pagina.proximo is not None:
+        pagina = catalogo.estabelecimentos(uf="RJ", cnae="4751201", limite=100, apos=pagina.proximo)
+```
+
+- `abrir` confere o nome, o manifesto, o esquema e o SHA-256 de todos os arquivos, e depois as contagens de linhas. Versão sem manifesto, com arquivo faltando, sobrando, alterado ou com contagem diferente levanta `VersaoIncompleta`; não devolve resultado parcial. Sem `ATUAL`, levanta `SemVersaoAtual`.
+- O objeto aberto fixa a versão. Todas as páginas de uma consulta devem sair dele, para não misturar versões se o `ATUAL` mudar no meio. Enquanto aberto, ele segura a trava de uso da versão.
+- `estabelecimentos(uf, municipio_codigo, cnae, tipo_negocio, limite, apos)`: filtros combinados com E, ordem por CNPJ. `cnae` segue a coluna "vale como" do mapa (principal, secundário ou ambos) e recusa código fora do mapa.
+- `pontos_osm(uf, municipio_codigo, limite, apos)`: ordem por `(tipo_objeto, osm_id)`; o cursor tem a forma `tipo:id`.
+- `limite` vai de 1 a 10.000 (padrão 100). O cursor `apos` é o `proximo` da página anterior; `proximo` é `None` na última. Argumento inválido levanta `ParametroInvalido`, sem repetir o valor.
+- Se o arquivo de uma versão aberta sumir ou ficar ilegível durante a leitura, a consulta levanta `VersaoIncompleta`.
+
+## Reverter e podar
+
+- `reverter(raiz)` aponta o `ATUAL` para a versão anterior válida e devolve o nome. A anterior é a que o manifesto da vigente declara (`versao_anterior`, a vigente no momento em que ela foi publicada); se ela não confere, segue a cadeia. Sem anterior válida, levanta `ReversaoImpossivel` e nada muda. Nenhuma versão é apagada.
+- `podar(raiz, manter=N)` remove versões antigas e **nunca roda sozinha**. Mantém as N mais recentes, a vigente e a de rollback que o manifesto dela declara. Pula, e lista em `em_uso`, a versão que algum leitor mantém aberta (trava `uso/<versao>.lock`) ou cuja trava não pôde ser consultada. Só toca em pastas com nome de versão; qualquer outra coisa na pasta fica como está. Resto sem manifesto (publicação interrompida) conta como removível. `ResultadoPoda.falhas` lista o que não pôde ser removido.
+- Sem `ATUAL`, `reverter` e `podar` levantam `SemVersaoAtual` e não criam nada.
+
+## Limites conhecidos
+
+- A trava é `fcntl.flock` num arquivo local: vale entre processos do mesmo host e não vale em disco de rede (ADR 0011). Onde `fcntl` não existe, `publicar`, `reverter` e `podar` levantam `CatalogoIndisponivel`; a leitura continua, sem a trava de uso.
+- A poda só enxerga leitores que seguram a trava de uso. Um leitor que não a conseguiu criar (pasta somente leitura) não é visto; ele só fica protegido se a versão for a vigente ou a de rollback.
+- O manifesto prova a integridade dos arquivos contra o próprio manifesto, não contra adulteração conjunta dos dois.
+- Uma publicação morta à força (`kill -9`) pode deixar uma pasta em `staging/`; ela não é lida por ninguém e pode ser apagada à mão quando nenhuma publicação estiver rodando.
+- O volume real (RJ) não foi medido: a ADR 0011 manda repetir as medições com o recorte real, o que fica para a carga da #33. `abrir` calcula o SHA-256 de todos os arquivos da versão a cada abertura.
+
+## Como verificar
+
+```bash
+uv run pytest tests/test_catalogo_mapa_cnae.py tests/test_catalogo_validacao.py \
+  tests/test_catalogo_publicacao.py tests/test_catalogo_consulta.py \
+  tests/test_catalogo_concorrencia.py tests/engenharia/test_ef_12_camadas.py
+bash verificar.d/py-importlinter.sh
+```

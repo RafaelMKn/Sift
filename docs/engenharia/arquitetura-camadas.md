@@ -8,10 +8,10 @@ A [ADR 0007](../adr/0007-camadas-e-erros.md) registra a decisão. A [configuraç
 | Interface HTTP | `web` e seus submódulos |
 | Aplicação | `pipeline`, `lotes`, `exportar` |
 | Domínio | `analise`, `contatos`, `guardrails_*`, `liberacao`, `portfolio`, `verificacao_evidencia` |
-| Infraestrutura | `coleta`, `db`, `provedores_ia` |
+| Infraestrutura | `coleta`, `db`, `catalogo`, `provedores_ia` |
 | Núcleo compartilhado | `erros`, `sanitizacao`, `arquivos`, `observabilidade` |
 
-Uma camada pode alcançar diretamente uma camada inferior; o contrato não exige que todos os imports passem pela camada imediatamente abaixo. Módulos de uma mesma camada podem depender uns dos outros sem ciclos. Nenhum caminho estático de `web` para `db` é permitido, nem via aplicação.
+Uma camada pode alcançar diretamente uma camada inferior; o contrato não exige que todos os imports passem pela camada imediatamente abaixo. Módulos de uma mesma camada podem depender uns dos outros sem ciclos. Nenhum caminho estático de `web` para `db` ou para `catalogo` é permitido, nem via aplicação.
 
 ## Particularidades da organização atual
 

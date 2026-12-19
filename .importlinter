@@ -7,6 +7,12 @@ type = forbidden
 source_modules = raio_x.web
 forbidden_modules = raio_x.db
 
+[importlinter:contract:web-sem-catalogo]
+name = Web não depende do catálogo
+type = forbidden
+source_modules = raio_x.web
+forbidden_modules = raio_x.catalogo
+
 [importlinter:contract:sem-ciclos]
 name = Módulos irmãos não formam ciclos
 type = acyclic_siblings
@@ -23,7 +29,7 @@ layers =
     web
     pipeline : lotes : exportar
     analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia
-    coleta : db : provedores_ia
+    coleta : db : catalogo : provedores_ia
     erros : sanitizacao : arquivos : observabilidade
 # Adaptadores de infraestrutura reaproveitam regras existentes do domínio.
 # Exceções não se aplicam aos contratos de ciclos nem de acesso ao db.
