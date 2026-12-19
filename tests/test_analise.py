@@ -33,13 +33,13 @@ PRODUTOS = carregar_produtos()
 NOMES = [p["nome"] for p in PRODUTOS]
 PAGINA = (
     "# Loja Exemplo\n\nCamiseta básica   R$ 59,90.\nPague com Pix e ganhe 5% de desconto.\n"
-    "Parcele em até 12x no cartão de crédito.\n[Clube de assinatura mensal](https://x.com/clube)\n"
+    "Parcele em até 12x no cartão de crédito.\n[Clube de assinatura mensal](https://example.net/clube)\n"
 )
 ENTRADA = {
     "id": "1",
-    "url_bruta": "loja.com.br",
-    "fonte": "https://loja.com.br/",
-    "dominio": "loja.com.br",
+    "url_bruta": "example.com.br",
+    "fonte": "https://example.com.br/",
+    "dominio": "example.com.br",
     "tipo_negocio": "ecommerce",
     "markdown": PAGINA,
     "dimensoes_liberadas": {"comercial": ["R$ 59,90"]},
@@ -175,7 +175,7 @@ def test_contrato_completo_com_um_item_por_produto_do_csv():
     assert automacao["evidencias"] == [
         {
             "trecho": "Pague com Pix e ganhe 5% de desconto",
-            "fonte": "https://loja.com.br/",
+            "fonte": "https://example.com.br/",
         }
     ]
 
@@ -321,14 +321,14 @@ def test_g22_aceita_segmento_porte_com_espacos_caixa_e_link_markdown():
 def test_g22_analise_rejeita_links_e_imagens_curtos_em_segmento_porte_e_fit():
     pagina = (
         "# Loja Exemplo\n\n"
-        "Pague com [Pix](https://loja.com.br/formas-de-pagamento) "
-        "![a](https://cdn.loja.com.br/banner.png)\n"
-        "Veja [Pix e cartão em até 12x](https://loja.com.br/pag).\n"
+        "Pague com [Pix](https://example.com.br/formas-de-pagamento) "
+        "![a](https://cdn.example.com.br/banner.png)\n"
+        "Veja [Pix e cartão em até 12x](https://example.com.br/pag).\n"
     )
     entrada = {**ENTRADA, "markdown": pagina}
     for trecho_curto in (
-        "[Pix](https://loja.com.br/formas-de-pagamento)",
-        "![a](https://cdn.loja.com.br/banner.png)",
+        "[Pix](https://example.com.br/formas-de-pagamento)",
+        "![a](https://cdn.example.com.br/banner.png)",
     ):
         fits = [fit_llm(n) for n in NOMES]
         fits[0] = fit_llm(NOMES[0], "pontuado", 3, [trecho_curto])
@@ -336,7 +336,7 @@ def test_g22_analise_rejeita_links_e_imagens_curtos_em_segmento_porte_e_fit():
             NOMES[1],
             "pontuado",
             7,
-            ["Veja [Pix e cartão em até 12x](https://loja.com.br/pag)"],
+            ["Veja [Pix e cartão em até 12x](https://example.com.br/pag)"],
         )
         res = analisar(
             entrada, cliente=ClienteFalso(resposta_llm(fits=fits, trecho=trecho_curto))
@@ -362,8 +362,8 @@ def test_analisar_cobre_quatro_perfis_de_negocio_via_fixtures():
         (
             "loja_boa",
             "ecommerce",
-            "https://www.casaaroma-exemplo.com.br/",
-            "casaaroma-exemplo.com.br",
+            "https://www.example-casaaroma.com.br/",
+            "example-casaaroma.com.br",
             "Velas artesanais e aromatizadores",
             "pequeno",
             "Mais de 120 produtos artesanais feitos em Minas Gerais.",
@@ -372,8 +372,8 @@ def test_analisar_cobre_quatro_perfis_de_negocio_via_fixtures():
         (
             "clinica",
             "clinica",
-            "https://www.clinicasaudeplena-exemplo.com.br/",
-            "clinicasaudeplena-exemplo.com.br",
+            "https://www.example-clinicasaudeplena.com.br/",
+            "example-clinicasaudeplena.com.br",
             "Clínica médica e odontológica",
             "medio",
             "3 unidades em São Paulo e corpo clínico com 18 especialistas registrados no CRM-SP e CRO-SP.",
@@ -382,8 +382,8 @@ def test_analisar_cobre_quatro_perfis_de_negocio_via_fixtures():
         (
             "b2b_servicos",
             "b2b_servicos",
-            "https://www.verticeconsultoria-exemplo.com.br/",
-            "verticeconsultoria-exemplo.com.br",
+            "https://www.example-verticeconsultoria.com.br/",
+            "example-verticeconsultoria.com.br",
             "Engenharia e consultoria industrial B2B",
             "medio",
             "Mais de 80 indústrias atendidas no Brasil com projetos sob medida nos setores metalúrgico, alimentício e logístico.",
@@ -392,8 +392,8 @@ def test_analisar_cobre_quatro_perfis_de_negocio_via_fixtures():
         (
             "saas",
             "saas",
-            "https://www.pulsoflow-exemplo.com.br/",
-            "pulsoflow-exemplo.com.br",
+            "https://www.example-pulsoflow.com.br/",
+            "example-pulsoflow.com.br",
             "Software financeiro B2B (SaaS)",
             "grande",
             "Mais de 450 empresas usuárias ativas com ambiente multi-filial e controle de permissões.",
@@ -680,7 +680,7 @@ def test_pipeline_analisa_linha_liberada_e_front_expoe_potencial_segmento_porte_
         analisar_fn=an,
     )
     entrada = an.chamadas[0]
-    assert entrada["dominio"] == "loja.com.br" and "Camiseta" in entrada["markdown"]
+    assert entrada["dominio"] == "example.com.br" and "Camiseta" in entrada["markdown"]
     assert entrada["tipo_negocio"] == "ecommerce"
     assert entrada["dimensoes_liberadas"] == {
         "comercial": ["R$ 59,90"],
@@ -792,9 +792,9 @@ def test_consulta_web_roda_a_analise_injetada(tmp_path):
         analisar_fn=an,
     )
     tarefa = t._nova(
-        "consulta", url="https://lojanova-exemplo.com.br/", resultado_id=None
+        "consulta", url="https://example-lojanova.com.br/", resultado_id=None
     )
-    t._consulta(tarefa["id"], "https://lojanova-exemplo.com.br/")
+    t._consulta(tarefa["id"], "https://example-lojanova.com.br/")
     cid = t.obter(tarefa["id"])["resultado_id"]
     arquivo = tmp_path / "saida" / "consultas" / cid / "resultado.json"
     reg = ler_json_resultado(arquivo)[0]

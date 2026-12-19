@@ -16,11 +16,11 @@ from raio_x.guardrails_lead import (
 @pytest.mark.parametrize(
     ("url", "dominio_esperado", "sufixo_esperado"),
     [
-        ("https://minhaempresa.site/", "minhaempresa.site", ".site"),
-        ("https://servicos.online/", "servicos.online", ".online"),
-        ("https://instituto.org/", "instituto.org", ".org"),
-        ("https://www.ongverde.org.br/", "ongverde.org.br", ".org.br"),
-        ("https://portaltech.info/", "portaltech.info", ".info"),
+        ("https://example.site/", "example.site", ".site"),
+        ("https://example.online/", "example.online", ".online"),
+        ("https://example.org/", "example.org", ".org"),
+        ("https://www.example.org.br/", "example.org.br", ".org.br"),
+        ("https://example.info/", "example.info", ".info"),
     ],
 )
 def test_tlds_informativos_geram_info_g4b_e_decisao_aprovada(
@@ -58,20 +58,20 @@ def test_tlds_informativos_geram_info_g4b_e_decisao_aprovada(
 @pytest.mark.parametrize(
     ("url", "dominio_esperado"),
     [
-        ("https://startup.io/", "startup.io"),
-        ("https://agente.ai/", "agente.ai"),
-        ("https://produto.app/", "produto.app"),
-        ("https://codigo.dev/", "codigo.dev"),
-        ("https://www.clinica-exemplo.med.br/", "clinica-exemplo.med.br"),
-        ("https://rede.net/", "rede.net"),
-        ("https://empresa.co/", "empresa.co"),
-        ("https://sistema.tech/", "sistema.tech"),
-        ("https://loja.com.br/", "loja.com.br"),
-        ("https://empresa.com/", "empresa.com"),
-        ("https://provedor.net.br/", "provedor.net.br"),
-        ("https://fabrica.ind.br/", "fabrica.ind.br"),
-        ("https://galeria.art.br/", "galeria.art.br"),
-        ("https://recicla.eco.br/", "recicla.eco.br"),
+        ("https://example.io/", "example.io"),
+        ("https://example.ai/", "example.ai"),
+        ("https://example.app/", "example.app"),
+        ("https://example.dev/", "example.dev"),
+        ("https://www.example.med.br/", "example.med.br"),
+        ("https://example.net/", "example.net"),
+        ("https://example.co/", "example.co"),
+        ("https://example.tech/", "example.tech"),
+        ("https://example.com.br/", "example.com.br"),
+        ("https://example.com/", "example.com"),
+        ("https://example.net.br/", "example.net.br"),
+        ("https://example.ind.br/", "example.ind.br"),
+        ("https://example.art.br/", "example.art.br"),
+        ("https://example.eco.br/", "example.eco.br"),
     ],
 )
 def test_tlds_esperados_ampliados_passam_sem_achado_g4b(url, dominio_esperado):
@@ -101,7 +101,7 @@ def test_tlds_esperados_ampliados_passam_sem_achado_g4b(url, dominio_esperado):
 
 
 @pytest.mark.parametrize(
-    "url", ["https://marca.store/", "https://atelier.shop/", "https://consultor.me/"]
+    "url", ["https://example.store/", "https://example.shop/", "https://example.me/"]
 )
 def test_tld_fora_padrao_gera_info_e_nao_hitl(url):
     r = etapa1_offline(url)
@@ -115,33 +115,28 @@ def test_tld_fora_padrao_gera_info_e_nao_hitl(url):
 
 
 @pytest.mark.parametrize(
-    "url",
+    ("rotulo", "sufixo"),
     [
-        "https://fveap.org/",
-        "https://qvxzk.org.br/",
-        "https://qzx.site/",
-        "https://fveap.store/",
-        "https://fveap.com.br/",
+        ("fveap", "org"),
+        ("qvxzk", "org.br"),
+        ("qzx", "site"),
+        ("fveap", "store"),
+        ("fveap", "com.br"),
     ],
 )
-def test_nome_aleatorio_sem_tld_risco_gera_hitl_nao_bloqueia(url):
-    r = etapa1_offline(url)
+def test_nome_aleatorio_sem_tld_risco_gera_hitl_nao_bloqueia(rotulo, sufixo):
+    r = etapa1_offline(f"https://{rotulo}.{sufixo}/")
     d = decidir(dict(r))
     assert d["decisao"] == "HITL"
     assert "[G4b]" in d["motivos"]
 
 
 @pytest.mark.parametrize(
-    "url",
-    [
-        "https://fveap.xyz/",
-        "https://fveap.tk/",
-        "https://qzx.top/",
-        "https://vwp.icu/",
-    ],
+    ("rotulo", "sufixo"),
+    [("fveap", "xyz"), ("fveap", "tk"), ("qzx", "top"), ("vwp", "icu")],
 )
-def test_nome_aleatorio_com_tld_risco_gera_bloqueio(url):
-    r = etapa1_offline(url)
+def test_nome_aleatorio_com_tld_risco_gera_bloqueio(rotulo, sufixo):
+    r = etapa1_offline(f"https://{rotulo}.{sufixo}/")
     d = decidir(dict(r))
     assert d["decisao"] == "BLOQUEADA"
     assert "[G4b]" in d["motivos"]
@@ -150,19 +145,19 @@ def test_nome_aleatorio_com_tld_risco_gera_bloqueio(url):
 @pytest.mark.parametrize(
     "url",
     [
-        "https://empresa.xyz/",
-        "https://loja.tk/",
-        "https://promocao.top/",
-        "https://portal.icu/",
-        "https://ofertas.click/",
-        "https://marca.buzz/",
-        "https://canal.live/",
-        "https://loja.cfd/",
-        "https://site.sbs/",
-        "https://bistro.rest/",
-        "https://marca.monster/",
-        "https://instituto.ong/",
-        "https://projeto.ngo/",
+        "https://example.xyz/",
+        "https://example.tk/",
+        "https://example.top/",
+        "https://example.icu/",
+        "https://example.click/",
+        "https://example.buzz/",
+        "https://example.live/",
+        "https://example.cfd/",
+        "https://example.sbs/",
+        "https://example.rest/",
+        "https://example.monster/",
+        "https://example.ong/",
+        "https://example.ngo/",
     ],
 )
 def test_tlds_risco_remanescentes_geram_hitl(url):
@@ -178,9 +173,9 @@ def test_tlds_risco_remanescentes_geram_hitl(url):
         "   ",
         "contato@empresa.example",
         "@minhaempresa",
-        "ftp://empresa.com.br/",
+        "ftp://example.com.br/",
         "https://banco:123@empresa.example/",
-        "https://empresa.com.br:8080/",
+        "https://example.com.br:8080/",
         "https://192.168.0.1/",
         "https://localhost/",
         "https://loja.example/",
@@ -201,9 +196,9 @@ def test_bloqueios_estritos_permanecem_bloqueados(entrada):
 @pytest.mark.parametrize(
     "url",
     [
-        "https://xn--clinica-9qa.med.br/",
-        "https://login-empresa.site/",
-        "https://123clinica.med.br/",
+        "https://xn--example-9qa.med.br/",
+        "https://example-login.site/",
+        "https://123example.med.br/",
     ],
 )
 def test_alertas_phishing_punycode_digitos_permanecem_hitl(url):
@@ -221,10 +216,10 @@ def test_processar_deduplica_dominios_compostos_e_limpa_g5(monkeypatch, tmp_path
     )
     res = processar(
         [
-            "https://www.ongverde.org.br/projetos?utm_source=x",
-            "https://ongverde.org.br/",
-            "https://www.clinica1.med.br/",
-            "https://www.clinica2.med.br/",
+            "https://www.example.org.br/projetos?utm_source=x",
+            "https://example.org.br/",
+            "https://www.example-1.med.br/",
+            "https://www.example-2.med.br/",
         ],
         online=False,
     )
@@ -234,15 +229,15 @@ def test_processar_deduplica_dominios_compostos_e_limpa_g5(monkeypatch, tmp_path
         "APROVADA",
         "APROVADA",
     ]
-    assert res[0]["url_limpa"] == "https://www.ongverde.org.br/"
+    assert res[0]["url_limpa"] == "https://www.example.org.br/"
     assert "projetos" in res[0]["ajustes"]
-    assert res[2]["dominio"] == "clinica1.med.br"
-    assert res[3]["dominio"] == "clinica2.med.br"
+    assert res[2]["dominio"] == "example-1.med.br"
+    assert res[3]["dominio"] == "example-2.med.br"
 
 
-@pytest.mark.parametrize("url", ["https://empresa.xyz/", "https://fveap.xyz/"])
-def test_mensagens_g4b_usam_terminologia_multi_nicho_para_tlds_de_risco(url):
-    r = etapa1_offline(url)
+@pytest.mark.parametrize("rotulo", ["example", "fveap"])
+def test_mensagens_g4b_usam_terminologia_multi_nicho_para_tlds_de_risco(rotulo):
+    r = etapa1_offline(f"https://{rotulo}.xyz/")
     msgs_g4b = [msg for _, g, msg in r["achados"] if g == "G4b"]
     assert msgs_g4b
     assert all("incompatível com loja" not in m for m in msgs_g4b)

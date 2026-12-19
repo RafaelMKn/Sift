@@ -32,7 +32,7 @@ def test_previa_utf8_sem_criar_tarefa_ou_lote(cliente, tmp_path, coluna_url):
         files={
             "arquivo": (
                 "Contatos.CSV",
-                "nome,website\nClínica,https://loja-a.com.br/\nSem URL,\n".encode(),
+                "nome,website\nClínica,https://example-a.com.br/\nSem URL,\n".encode(),
             )
         },
         data={} if coluna_url is None else {"coluna_url": coluna_url},
@@ -45,7 +45,7 @@ def test_previa_utf8_sem_criar_tarefa_ou_lote(cliente, tmp_path, coluna_url):
         "colunas": ["nome", "website"],
         "coluna_url": "website",
         "previa": [
-            {"nome": "Clínica", "website": "https://loja-a.com.br/"},
+            {"nome": "Clínica", "website": "https://example-a.com.br/"},
             {"nome": "Sem URL", "website": ""},
         ],
         "total_urls": 1,
@@ -83,7 +83,7 @@ def _upload(cliente, conteudo, nome="leads.csv", coluna_url=None):
 
 
 def test_upload_latin1_usa_coluna_escolhida_e_preserva_bytes(cliente, tmp_path):
-    conteudo = "id;Clínica;Destino\nlead-2;Saúde;https://loja-a.com.br/\n".encode(
+    conteudo = "id;Clínica;Destino\nlead-2;Saúde;https://example-a.com.br/\n".encode(
         "latin-1"
     )
     previa = cliente.post(
@@ -96,7 +96,7 @@ def test_upload_latin1_usa_coluna_escolhida_e_preserva_bytes(cliente, tmp_path):
         previa.json()["encoding"] == "latin-1" and previa.json()["delimitador"] == ";"
     )
     assert previa.json()["previa"] == [
-        {"id": "lead-2", "Clínica": "Saúde", "Destino": "https://loja-a.com.br/"}
+        {"id": "lead-2", "Clínica": "Saúde", "Destino": "https://example-a.com.br/"}
     ]
     assert previa.json()["ids_gerados"] is False
     resposta = _upload(cliente, conteudo, coluna_url="destino")
@@ -109,7 +109,7 @@ def test_upload_latin1_usa_coluna_escolhida_e_preserva_bytes(cliente, tmp_path):
     fila = cliente.get("/api/fila").json()
     assert fila["resumo"]["lote"]["coluna_url"] == "Destino"
     assert [(loja["id"], loja["url_bruta"]) for loja in fila["lojas"]] == [
-        ("lead-2", "https://loja-a.com.br/")
+        ("lead-2", "https://example-a.com.br/")
     ]
 
 
@@ -120,12 +120,12 @@ def _submeter(cliente, csv, nome="leads.csv"):
 
 
 def test_historico_persiste_dois_lotes_sem_sobrescrever_o_primeiro(cliente, tmp_path):
-    original = b"url\nhttps://loja-a.com.br/\n"
+    original = b"url\nhttps://example-a.com.br/\n"
     primeiro = _submeter(cliente, original, "primeiro.csv")
     assert primeiro["estado"] == "concluida", primeiro
     pasta = tmp_path / "lotes" / primeiro["lote_id"]
     resultado = (pasta / "resultado.json").read_bytes()
-    segundo = _submeter(cliente, b"url\nhttps://loja-b.com.br/\n", "segundo.csv")
+    segundo = _submeter(cliente, b"url\nhttps://example-b.com.br/\n", "segundo.csv")
     assert segundo["estado"] == "concluida", segundo
     resposta = TestClient(criar_app(tmp_path, dist=tmp_path / "sem-dist")).get(
         "/api/lotes"
@@ -144,11 +144,11 @@ def test_historico_persiste_dois_lotes_sem_sobrescrever_o_primeiro(cliente, tmp_
 
 
 def test_leituras_por_lote_nao_trocam_o_ativo_nem_usam_consulta_avulsa(cliente):
-    anterior = _submeter(cliente, b"id,url\nantigo,https://loja-a.com.br/\n")
-    atual = _submeter(cliente, b"id,url\nnovo,https://loja-b.com.br/\n")
+    anterior = _submeter(cliente, b"id,url\nantigo,https://example-a.com.br/\n")
+    atual = _submeter(cliente, b"id,url\nnovo,https://example-b.com.br/\n")
     assert anterior["estado"] == atual["estado"] == "concluida"
     consulta = cliente.post(
-        "/api/tarefas/consulta", json={"url": "https://avulsa-exemplo.com.br/"}
+        "/api/tarefas/consulta", json={"url": "https://example-avulsa.com.br/"}
     )
     assert consulta.status_code == 202, consulta.text
     avulsa = _esperar(cliente, consulta.json()["id"])["resultado_id"]
@@ -159,7 +159,7 @@ def test_leituras_por_lote_nao_trocam_o_ativo_nem_usam_consulta_avulsa(cliente):
     assert fila["resumo"]["lote"]["ativo"] is False
     assert [loja["id"] for loja in fila["lojas"]] == ["antigo"]
     loja = cliente.get("/api/lojas/antigo", params=parametros).json()
-    assert loja["url_bruta"] == "https://loja-a.com.br/" and loja["posicao"] == 1
+    assert loja["url_bruta"] == "https://example-a.com.br/" and loja["posicao"] == 1
     assert (
         "Camiseta" in cliente.get("/api/lojas/antigo/markdown", params=parametros).text
     )
@@ -189,10 +189,10 @@ def test_leituras_por_lote_nao_trocam_o_ativo_nem_usam_consulta_avulsa(cliente):
 
 
 def test_ativar_lote_concluido_troca_a_fila_e_id_desconhecido_retorna_404(cliente):
-    primeiro = _submeter(cliente, b"id,url\nprimeiro,https://loja-a.com.br/\n")[
+    primeiro = _submeter(cliente, b"id,url\nprimeiro,https://example-a.com.br/\n")[
         "lote_id"
     ]
-    _submeter(cliente, b"id,url\nsegundo,https://loja-b.com.br/\n")
+    _submeter(cliente, b"id,url\nsegundo,https://example-b.com.br/\n")
     resposta = cliente.post(f"/api/lotes/{primeiro}/ativar")
     assert resposta.status_code == 200, resposta.text
     ativado = resposta.json()
@@ -224,7 +224,7 @@ def test_lote_ativo_sobrevive_a_falha_e_disparos_em_conflito_nao_criam_orfaos(tm
             ),
         )
     ) as cliente:
-        csv = b"url\nhttps://loja-a.com.br/\n"
+        csv = b"url\nhttps://example-a.com.br/\n"
         ativo = _submeter(cliente, csv)["lote_id"]
 
     tarefas = Tarefas(
@@ -279,7 +279,7 @@ def test_lote_ativo_sobrevive_a_falha_e_disparos_em_conflito_nao_criam_orfaos(tm
         (
             "POST",
             "/api/tarefas/lote/upload",
-            {"files": {"arquivo": ("leads.csv", b"url\nhttps://loja-a.com.br/\n")}},
+            {"files": {"arquivo": ("leads.csv", b"url\nhttps://example-a.com.br/\n")}},
         ),
     ],
 )
@@ -303,23 +303,23 @@ def test_historico_corrompido_retorna_500_sem_sobrescrever(
 @pytest.mark.parametrize(
     "nome,conteudo,mensagem,colunas",
     [
-        ("leads.txt", b"url\nhttps://loja-a.com.br/\n", "extensão .csv", None),
+        ("leads.txt", b"url\nhttps://example-a.com.br/\n", "extensão .csv", None),
         (
             "leads.csv",
-            b"nome,contato\nLoja,https://loja-a.com.br/\n",
+            b"nome,contato\nLoja,https://example-a.com.br/\n",
             "Coluna de URL",
             ["nome", "contato"],
         ),
         ("leads.csv", b"x" * (5 * 1024 * 1024 + 1), "5 MB", None),
         (
             "leads.csv",
-            b"url\n" + b"https://loja-a.com.br/\n" * 1001,
+            b"url\n" + b"https://example-a.com.br/\n" * 1001,
             "1000 URLs",
             ["url"],
         ),
         (
             "leads.csv",
-            b"id,url\nmesmo,https://loja-a.com.br/\nmesmo,https://loja-b.com.br/\n",
+            b"id,url\nmesmo,https://example-a.com.br/\nmesmo,https://example-b.com.br/\n",
             "ID duplicado",
             ["id", "url"],
         ),

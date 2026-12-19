@@ -215,7 +215,7 @@ def test_servidor_bloqueia_saida_externa_e_coleta_fora_do_mapa():
         "    else:\n"
         "        raise SystemExit('conexão externa não foi bloqueada')\n"
         "try:\n"
-        "    m.buscar_sintetico('https://www.exemplo-real.com.br/')\n"
+        "    m.buscar_sintetico('https://www.example-real.com.br/')\n"
         "except ValueError:\n"
         "    print('ok')\n"
     )

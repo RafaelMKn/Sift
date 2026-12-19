@@ -1,0 +1,16 @@
+# Exceções à checagem de domínios reservados (tests/engenharia/test_dominios_reservados.py).
+# Formato: `dominio: motivo`, uma linha por entrada. A entrada cobre o domínio e os subdomínios.
+# Regra: só entra domínio que o código do repositório gera, reconhece ou lê pelo nome, de modo
+# que o teste não consegue trocá-lo por um domínio reservado sem mudar o código. Exemplos
+# fictícios não entram aqui: use example.com/.org/.net, *.example ou *.test (ver o docstring
+# do teste para o rótulo `example` sob sufixo real). Uma entrada sem uso em tests/ reprova.
+github.com: scripts/auditar-merge.sh monta as URLs de PR e de commit do GitHub; os testes do EF.06 as conferem
+wa.me: src/raio_x/contatos.py gera o link do WhatsApp e src/raio_x/guardrails_lead.py o bloqueia como perfil social
+api.whatsapp.com: link de WhatsApp que src/raio_x/contatos.py reconhece na extração de contatos
+wixpress.com: src/raio_x/contatos.py descarta e-mails desse domínio de plataforma; o teste confere o descarte
+instagram.com: src/raio_x/guardrails_url.py e guardrails_lead.py bloqueiam o domínio como perfil social
+mercadolivre.com.br: src/raio_x/coleta.py lista o domínio como marketplace que não tenta a raiz
+123importados.com: src/raio_x/guardrails_url.py e guardrails_lead.py trazem o domínio na lista do Procon-SP; o teste confere o bloqueio
+api.openai.com: src/raio_x/provedores_ia.py chama este endpoint; o teste confere a URL
+openrouter.ai: src/raio_x/provedores_ia.py chama este endpoint; o teste confere a URL
+python.org: data/urls_exemplo.csv (fora de tests/) traz www.python.org na linha 1 e test_db_seed.py confere o seed

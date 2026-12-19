@@ -119,9 +119,9 @@ def test_formatos_de_chave_sao_redigidos_mesmo_sem_variavel_de_ambiente(saida_lo
 
 def test_texto_comum_nao_e_alterado(saida_log, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", CHAVE_ANTHROPIC)
-    logging.getLogger("sift.teste").info("coleta de https://loja.com.br concluída")
+    logging.getLogger("sift.teste").info("coleta de https://example.com.br concluída")
     (linha,) = _linhas(saida_log)
-    assert linha["evento"] == "coleta de https://loja.com.br concluída"
+    assert linha["evento"] == "coleta de https://example.com.br concluída"
 
 
 @pytest.mark.parametrize("valor", ["xY4k9", "VALorInventado78"])
