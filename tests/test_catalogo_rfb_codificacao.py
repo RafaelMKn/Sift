@@ -601,6 +601,100 @@ def test_a_amostra_vale_por_arquivo_e_o_limite_e_a_linha_1000(tmp_path: Path) ->
     )
 
 
+# Registro entre aspas que ocupa duas linhas físicas e cruza o fim da amostra (L-064).
+# O campo de e-mail (coluna 27) traz UTF-8 e o nome fantasia traz um acento ISO-8859-1 na
+# mesma linha física, então a verificação da linha inteira não pega: quem decide é o campo.
+FRONTEIRA = 10  # amostra pequena, para não criar arquivos grandes (L-042)
+
+
+def _registro_de_duas_linhas(*, utf8_na_segunda: bool = False) -> list[str]:
+    registro = _com_bytes(_estab(1), EMAIL, BRUTOS["utf8"])
+    registro[29] = "abre\nfecha"
+    if utf8_na_segunda:
+        registro[EMAIL] = "ascii"
+        registro[29] = "abre\n" + BRUTOS["utf8"].decode("iso-8859-1")
+    return registro
+
+
+@pytest.mark.parametrize(
+    ("antes", "duas_linhas", "linha_da_recusa"),
+    [
+        (FRONTEIRA - 1, False, FRONTEIRA),  # registro inteiro na linha-limite
+        (FRONTEIRA - 2, True, FRONTEIRA - 1),  # entre a última de dentro e a do limite
+        (FRONTEIRA - 1, True, FRONTEIRA),  # começa no limite e fecha uma linha depois
+    ],
+)
+def test_issue_160_registro_que_comeca_na_amostra_recusa_mesmo_se_fecha_depois(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    antes: int,
+    duas_linhas: bool,
+    linha_da_recusa: int,
+) -> None:
+    monkeypatch.setattr(modulo_rfb, "LINHAS_DA_AMOSTRA", FRONTEIRA)
+    registro = (
+        _registro_de_duas_linhas()
+        if duas_linhas
+        else _com_bytes(_estab(1), EMAIL, BRUTOS["utf8"])
+    )
+    arquivos = _escrever_basicos(
+        tmp_path, _fundo_estabs(antes) + [registro], _empresas(1)
+    )
+
+    erro = _refusa(arquivos)
+
+    assert _motivos_de_problemas(erro) == [
+        ("codificacao_inesperada", "rfb_estabelecimentos", linha_da_recusa)
+    ]
+
+
+def test_registro_que_comeca_na_amostra_recusa_tambem_com_utf8_na_linha_de_fora(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """O registro conta pela linha em que começa: UTF-8 na 2ª linha dele também recusa."""
+    monkeypatch.setattr(modulo_rfb, "LINHAS_DA_AMOSTRA", FRONTEIRA)
+    arquivos = _escrever_basicos(
+        tmp_path,
+        _fundo_estabs(FRONTEIRA - 1) + [_registro_de_duas_linhas(utf8_na_segunda=True)],
+        _empresas(1),
+    )
+
+    assert _motivos_de_problemas(_refusa(arquivos)) == [
+        ("codificacao_inesperada", "rfb_estabelecimentos", FRONTEIRA)
+    ]
+
+
+def test_registro_que_comeca_depois_da_amostra_aceita_e_conta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(modulo_rfb, "LINHAS_DA_AMOSTRA", FRONTEIRA)
+    arquivos = _escrever_basicos(
+        tmp_path,
+        _fundo_estabs(FRONTEIRA) + [_registro_de_duas_linhas()],
+        _empresas(1),
+    )
+
+    recorte = _ler(arquivos)
+
+    assert len(recorte.estabelecimentos) == 1
+    assert recorte.codificacao_ignorada == (("rfb_estabelecimentos", EMAIL, "utf8", 1),)
+
+
+def test_issue_160_registro_que_cruza_a_linha_1000_recusa_com_a_amostra_real(
+    tmp_path: Path,
+) -> None:
+    """O caso do laudo, sem trocar a constante: começa na 1.000 e fecha na 1.001."""
+    arquivos = _escrever_basicos(
+        tmp_path,
+        _fundo_estabs(999) + [_registro_de_duas_linhas()],
+        _empresas(1),
+    )
+
+    assert _motivos_de_problemas(_refusa(arquivos)) == [
+        ("codificacao_inesperada", "rfb_estabelecimentos", 1000)
+    ]
+
+
 def test_o_relatorio_so_traz_contagens_e_nunca_o_conteudo_do_campo(
     tmp_path: Path,
 ) -> None:

@@ -361,18 +361,21 @@ def _registros(
     """Os registros do CSV; o que tem campo com problema de codificação é marcado.
 
     Nas primeiras `LINHAS_DA_AMOSTRA` linhas, NUL ou UTF-8 em qualquer campo, lido ou não,
-    recusa a carga.
+    recusa a carga. Um registro entre aspas pode ocupar várias linhas físicas; ele conta
+    pela linha em que começa, não pela em que fecha (`leitor.line_num`).
     """
     anterior = suspeitas.total
+    fim_anterior = 0
     for registro in leitor:
+        inicio, fim_anterior = fim_anterior + 1, leitor.line_num
         if suspeitas.total != anterior:
             anterior = suspeitas.total
             problemas = _problemas_do_registro(registro)
             if problemas:
-                if leitor.line_num <= LINHAS_DA_AMOSTRA and any(
+                if inicio <= LINHAS_DA_AMOSTRA and any(
                     m != M_C1 for m in problemas.values()
                 ):
-                    raise _Recusa("codificacao_inesperada", tabela, leitor.line_num)
+                    raise _Recusa("codificacao_inesperada", tabela, inicio)
                 yield _RegistroComProblema(registro, problemas)
                 continue
         yield registro
