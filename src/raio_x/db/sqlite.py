@@ -82,6 +82,32 @@ def _comandos(sql: str) -> list[str]:
     return comandos
 
 
+class MigracaoDivergente(migracoes.MigracaoAlterada, ErroPersistencia):
+    """O banco registra uma migração que a pasta não tem, ou com outro checksum (ADR 0008)."""
+
+
+def _conferir_registradas(
+    conexao: sqlite3.Connection, arquivos: dict[str, Path]
+) -> set[str]:
+    """Versões registradas, cada uma conferida contra o arquivo; divergência aborta tudo."""
+    feitas: set[str] = set()
+    for versao, registrado in conexao.execute(
+        "SELECT versao, checksum FROM schema_migracao"
+    ).fetchall():
+        arquivo = arquivos.get(versao)
+        if arquivo is None:
+            raise MigracaoDivergente(
+                f"Migração aplicada {versao} não existe mais, ou o banco é de uma versão mais nova do Sift."
+            )
+        if registrado != migracoes.checksum(arquivo):
+            raise MigracaoDivergente(
+                f"Migração {versao} foi editada depois de aplicada. "
+                "Restaure o arquivo original e crie uma migração nova."
+            )
+        feitas.add(versao)
+    return feitas
+
+
 def _preparar_controle(
     conexao: sqlite3.Connection, arquivos: dict[str, Path]
 ) -> set[str]:
@@ -89,22 +115,7 @@ def _preparar_controle(
         "CREATE TABLE IF NOT EXISTS schema_migracao ("
         "versao TEXT PRIMARY KEY, checksum TEXT NOT NULL, aplicada_em TEXT NOT NULL)"
     )
-    feitas: set[str] = set()
-    for versao, registrado in conexao.execute(
-        "SELECT versao, checksum FROM schema_migracao"
-    ).fetchall():
-        arquivo = arquivos.get(versao)
-        if arquivo is None:
-            raise migracoes.MigracaoAlterada(
-                f"Migração aplicada {versao} não existe mais, ou o banco é de uma versão mais nova do Sift."
-            )
-        if registrado != migracoes.checksum(arquivo):
-            raise migracoes.MigracaoAlterada(
-                f"Migração {versao} foi editada depois de aplicada. "
-                "Restaure o arquivo original e crie uma migração nova."
-            )
-        feitas.add(versao)
-    return feitas
+    return _conferir_registradas(conexao, arquivos)
 
 
 def aplicar_migracoes(conexao: sqlite3.Connection, pasta: Path) -> list[str]:
@@ -123,20 +134,27 @@ def aplicar_migracoes(conexao: sqlite3.Connection, pasta: Path) -> list[str]:
     for versao, arquivo in arquivos.items():
         if versao in feitas:
             continue
-        if _aplicar_uma(conexao, versao, arquivo):
+        if _aplicar_uma(conexao, versao, arquivo, arquivos):
             aplicadas.append(versao)
     return aplicadas
 
 
-def _aplicar_uma(conexao: sqlite3.Connection, versao: str, arquivo: Path) -> bool:
-    """Aplica uma migração sob a trava de escrita; False se outra conexão já a tinha aplicado."""
+def _aplicar_uma(
+    conexao: sqlite3.Connection,
+    versao: str,
+    arquivo: Path,
+    arquivos: dict[str, Path],
+) -> bool:
+    """Aplica uma migração sob a trava de escrita; False se outra conexão já a tinha aplicado.
+
+    A lista de aplicadas foi lida antes da trava e pode ter mudado: sob a trava, todas as
+    versões registradas são conferidas de novo, com o checksum. Divergência aborta antes de
+    aplicar qualquer outra migração.
+    """
     comandos = _comandos(arquivo.read_text(encoding="utf-8"))
     try:
         conexao.execute("BEGIN IMMEDIATE")
-        # A lista de aplicadas foi lida antes da trava: com ela em mãos, confere de novo.
-        if conexao.execute(
-            "SELECT 1 FROM schema_migracao WHERE versao = ?", (versao,)
-        ).fetchone():
+        if versao in _conferir_registradas(conexao, arquivos):
             conexao.execute("ROLLBACK")
             return False
         for comando in comandos:
@@ -147,6 +165,9 @@ def _aplicar_uma(conexao: sqlite3.Connection, versao: str, arquivo: Path) -> boo
         )
         conexao.execute("COMMIT")
         return True
+    except MigracaoDivergente:
+        conexao.execute("ROLLBACK")
+        raise
     except sqlite3.Error as erro:
         if conexao.in_transaction:
             conexao.execute("ROLLBACK")

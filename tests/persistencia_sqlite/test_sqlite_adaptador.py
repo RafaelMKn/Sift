@@ -419,3 +419,43 @@ def test_primeira_abertura_simultanea_nao_reaplica_a_migracao_que_outra_conexao_
     assert aplicar_migracoes(lenta, pasta) == []
     assert _tabelas_do_arquivo(lenta) == ["a", "schema_migracao"]
     assert lenta.execute("SELECT count(*) FROM schema_migracao").fetchone()[0] == 1
+
+
+def test_primeira_abertura_simultanea_com_checksum_divergente_aborta_sem_aplicar_a_seguinte(
+    tmp_path, monkeypatch
+):
+    """L-041: sob a trava, a versão que outra conexão aplicou tem de ter o mesmo checksum."""
+    (tmp_path / "lenta").mkdir()
+    (tmp_path / "rapida").mkdir()
+    da_lenta = _pasta_com(
+        tmp_path / "lenta",
+        **{
+            "0001_base": "CREATE TABLE a (workspace_id TEXT NOT NULL);\n",
+            "0002_seguinte": "CREATE TABLE b (workspace_id TEXT NOT NULL);\n",
+        },
+    )
+    da_rapida = _pasta_com(
+        tmp_path / "rapida",
+        **{"0001_base": "CREATE TABLE a (workspace_id TEXT NOT NULL, x TEXT);\n"},
+    )
+    lenta = sqlite3.connect(tmp_path / "x.db", isolation_level=None)
+    rapida = sqlite3.connect(tmp_path / "x.db", isolation_level=None)
+    real = banco._preparar_controle
+
+    def outra_instalacao_aplica_a_base_antes_da_trava(conexao, arquivos):
+        feitas = real(conexao, arquivos)
+        if conexao is lenta:
+            assert aplicar_migracoes(rapida, da_rapida) == ["0001_base"]
+        return feitas
+
+    monkeypatch.setattr(
+        banco, "_preparar_controle", outra_instalacao_aplica_a_base_antes_da_trava
+    )
+    with pytest.raises(ErroPersistencia):
+        aplicar_migracoes(lenta, da_lenta)
+    assert not lenta.in_transaction
+    assert _tabelas_do_arquivo(lenta) == ["a", "schema_migracao"]
+    assert lenta.execute("SELECT versao FROM schema_migracao").fetchall() == [
+        ("0001_base",)
+    ]
+    assert lenta.execute("PRAGMA table_info(a)").fetchall()[-1][1] == "x"
