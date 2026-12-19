@@ -65,12 +65,35 @@ bash verificar.d/py-migracoes-imutaveis.sh
 
 No POSIX, a restauração descarta os bits especiais setuid, setgid e sticky mesmo quando constam no tar, para não reaplicar privilégios especiais a partir do arquivo.
 
+### Bancos SQLite do Beta: local, backup e restore (#103)
+
+**Local.** Os dois arquivos ficam na subpasta `banco/` de `saida/`: `saida/banco/sift.sqlite3` (banco transacional) e `saida/banco/snapshots.sqlite3` (conteúdo dos Snapshots), os nomes de [`persistencia-sqlite.md`](persistencia-sqlite.md). `raio_x.db.sqlite.pasta_do_banco(saida)` devolve a pasta. A escolha de `saida/` é por reaproveitar o que já cobre essa pasta: `sift backup`, `sift restaurar`, `scripts/implantar.sh` (que chama `sift backup`) e `scripts/reverter.sh` (que chama `sift restaurar`). Nenhum código de produção abre esse banco ainda; a migração dos JSON (#104) é quem o liga, e ela usa esse local.
+
+**Backup.** `sift backup <saida> <destino>` não ganhou opção nova. Se `saida/banco/` tem os dois arquivos:
+
+- cada um é copiado pela API de backup online do SQLite (`sqlite3.Connection.backup`, em uma só passada, com o banco aberto e outro processo escrevendo) para uma pasta temporária ao lado do destino, nunca copiado como arquivo comum: um SQLite em WAL guarda parte do que foi confirmado no `-wal`. O `-wal`, o `-shm` e o `-journal` dos dois ficam de fora do tar, e a pasta temporária é apagada ao final, com sucesso ou não;
+- o transacional é copiado antes do banco de snapshots: o conteúdo de um Snapshot é gravado antes da referência (ver `persistencia-sqlite.md`), então toda referência copiada tem o conteúdo copiado;
+- cada cópia é conferida antes de entrar no tar: `PRAGMA integrity_check`, `PRAGMA foreign_key_check`, a contagem de linhas por tabela, um checksum SHA-256 de todas as linhas e a presença do conteúdo de cada Snapshot referenciado, com o SHA-256 e o tamanho do conteúdo conferidos. A cópia entra como `dados/banco/<arquivo>`, em modo `0600`, sem `-wal` (modo de diário `DELETE`), e a conferência vai na seção `bancos` do `MANIFESTO.json`, com `integrity_check`, `contagens` e `checksum` por arquivo. O SHA-256 e o tamanho do arquivo ficam em `arquivos`, como nos demais;
+- recusa, sem criar o arquivo de backup, quando falta um dos dois bancos, quando um existe sem o outro ou só com seus `-wal`/`-shm`/`-journal`, quando um deles não é arquivo regular, quando a cópia online falha e quando a cópia não passa na conferência acima. Recusa também qualquer outro arquivo SQLite dentro de `saida/` (é reconhecido pelos 16 primeiros bytes), porque seria copiado como arquivo comum.
+
+Sem `saida/banco/`, o backup é o de antes: sem a seção `bancos`, `versao_backup: 1`.
+
+**Restore.** `sift restaurar` extrai tudo na pasta de preparo, confere o SHA-256 e o tamanho de cada arquivo (como antes) e, com os bytes já extraídos, refaz a conferência dos bancos: `integrity_check`, `foreign_key_check`, contagens e checksum iguais aos de `bancos`, conteúdo de Snapshot presente e íntegro. A seção `bancos` precisa listar exatamente os dois arquivos, cada entrada com `integrity_check: "ok"`, `contagens` e `checksum` válidos. Um arquivo SQLite fora da seção `bancos` ou um backup com banco e sem a seção é recusado. Qualquer falha recusa o backup antes de trocar o destino, que fica como estava (sem `.anterior-*` nem pasta de preparo), com a mensagem do motivo e exit 1. Como a restauração abre o arquivo do backup uma vez, a conferência dos bancos usa os mesmos bytes extraídos do que foi validado. O banco restaurado fica em modo de diário `DELETE`; o `ArmazenamentoSqlite.abrir` volta ao WAL na primeira abertura.
+
+**Limites.**
+
+- Feche a aplicação antes do backup, como no restante de `saida/`. O backup dos bancos é consistente com um escritor ativo (a cópia é de um instante), mas o resto de `saida/` não é fotografado como um todo.
+- A conferência detecta adulteração e corrupção em relação ao que o manifesto declara; o manifesto não é assinado, então quem refizer o arquivo inteiro, manifesto incluído, com um banco íntegro e coerente passa.
+- `versao_backup` continua 1. Uma versão do Sift anterior a esta restaura um backup com bancos como arquivos comuns: confere o SHA-256 e o tamanho de cada arquivo, mas ignora a seção `bancos` e não refaz a conferência do banco. `scripts/reverter.sh` restaura com o código da versão anterior; para uma versão sem essa conferência, rode o ensaio de restore da versão nova antes (ver [migração do Beta, seção 7](migracao-beta.md)).
+- O backup não é criptografado e contém os dados das empresas.
+
 ## Verificação
 
 ```bash
 .venv/bin/pytest -q tests/engenharia/test_ef_15_persistencia.py \
   tests/test_persistencia_atomica.py tests/test_persistencia_workspace.py \
-  tests/test_persistencia_backup.py tests/test_db_migracoes_checksum.py tests/test_db_migrar_backup.py
+  tests/test_persistencia_backup.py tests/persistencia_sqlite/test_backup_restore_banco.py \
+  tests/test_db_migracoes_checksum.py tests/test_db_migrar_backup.py
 ```
 
 Os canários ficam em `tests/engenharia/fixtures/ef_15/` (`.txt`, fora do alcance de Ruff): escrita direta de JSON e tabela sem `workspace_id` falham; as versões conformes passam. Os testes `test_db_*` usam o Postgres embutido (`pgserver`) e dependem do `pg_dump` que ele traz.

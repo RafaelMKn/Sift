@@ -11,7 +11,9 @@ remoção depois de aplicada aborta; só para frente (sem `down`). As migraçõe
 `migrations/*.sql`, não são lidas por aqui e este módulo não lê as delas.
 
 Uso: uma instância por processo e por thread (a conexão do `sqlite3` não é compartilhada).
-Backup e restore dos arquivos são da #103: copiar um arquivo com o WAL aberto não é backup.
+Local e backup (#103): os dois arquivos ficam em `<saida>/banco/` (`pasta_do_banco`). Copiar um
+arquivo com o WAL aberto não é backup; `sift backup` os copia pela API de backup online do SQLite e
+`sift restaurar` os confere antes de aceitar (`raio_x.db.backup_sqlite`).
 """
 
 import os
@@ -23,6 +25,7 @@ from types import TracebackType
 from typing import Self
 
 from raio_x.db import migracoes
+from raio_x.db.backup_sqlite import PASTA_BANCO
 from raio_x.db.sqlite_base import traduzindo, traduzir_erro
 from raio_x.db.sqlite_empresas import EmpresasSqlite
 from raio_x.db.sqlite_observacoes import ObservacoesSqlite
@@ -34,6 +37,11 @@ PASTA_MIGRACOES = Path(__file__).parent / "migrations" / "sqlite"
 ARQUIVO_TRANSACIONAL = "sift.sqlite3"
 ARQUIVO_SNAPSHOTS = "snapshots.sqlite3"
 _NOME_DE_MIGRACAO = re.compile(r"\d{4}_[a-z0-9_]+")
+
+
+def pasta_do_banco(saida: Path | str) -> Path:
+    """Onde ficam os dois arquivos do Beta: `<saida>/banco/`, a pasta que o backup de `saida/` cobre."""
+    return Path(saida) / PASTA_BANCO
 
 
 def abrir_conexao(caminho: Path, busy_timeout_ms: int) -> sqlite3.Connection:

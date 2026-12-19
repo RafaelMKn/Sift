@@ -9,6 +9,11 @@ confere tudo contra o manifesto e só então troca o destino; nunca apaga dados 
 
 Feche a aplicação antes do backup: cada arquivo é lido de forma consistente (as escritas do
 Sift são atômicas), mas `saida/` não é fotografada como um todo.
+
+Bancos SQLite (#103): os dois arquivos de `saida/banco/` (`backup_sqlite`) nunca são copiados como
+arquivos comuns. Cada um é copiado pela API de backup online do SQLite, conferido
+(`integrity_check`, contagens por tabela e checksum) e entra no tar como `dados/banco/<arquivo>`;
+a seção `bancos` do manifesto guarda a conferência. A restauração a refaz antes de aceitar.
 """
 
 import gzip
@@ -26,7 +31,8 @@ from pathlib import Path, PurePosixPath
 from typing import IO, Any
 from uuid import uuid4
 
-from raio_x.erros import ErroSift
+from raio_x.db import backup_sqlite
+from raio_x.erros import ErroBackup
 
 VERSAO_BACKUP = 1
 MANIFESTO = "MANIFESTO.json"
@@ -34,10 +40,6 @@ RAIZ = "dados"
 SUFIXO = ".tar.gz"
 _LIMITE_MANIFESTO = 64 * 1024 * 1024
 _TEMPORARIO_ATOMICO = re.compile(r"^\..+\.[0-9a-f]{32}\.tmp$")  # arquivos.gravar_*
-
-
-class ErroBackup(ErroSift):
-    """Backup ou restauração recusados; nada foi alterado no destino."""
 
 
 class _LeitorComHash:
@@ -54,7 +56,11 @@ class _LeitorComHash:
 
 
 def _inventariar(saida: Path) -> tuple[list[str], list[str]]:
-    """Pastas e arquivos relativos (POSIX), ordenados. Recusa o que não sabe preservar."""
+    """Pastas e arquivos relativos (POSIX), ordenados. Recusa o que não sabe preservar.
+
+    Os dois bancos SQLite e seus `-wal`/`-shm`/`-journal` ficam de fora: entram pela cópia online.
+    Um arquivo SQLite em outro lugar é recusado, para nunca ser copiado como arquivo comum.
+    """
     pastas: list[str] = []
     arquivos: list[str] = []
     for atual, subpastas, nomes in os.walk(saida):
@@ -67,7 +73,10 @@ def _inventariar(saida: Path) -> tuple[list[str], list[str]]:
             if stat.S_ISDIR(modo):
                 pastas.append(rel)
             elif stat.S_ISREG(modo):
+                if backup_sqlite.e_arquivo_de_banco_ou_auxiliar(rel):
+                    continue
                 if not _TEMPORARIO_ATOMICO.match(nome):
+                    backup_sqlite.conferir_arquivo_comum(saida, rel)
                     arquivos.append(rel)
             else:
                 raise ErroBackup(
@@ -90,8 +99,8 @@ def _adicionar_pasta(tar: tarfile.TarFile, saida: Path, rel: str) -> None:
     tar.addfile(info)
 
 
-def _adicionar_arquivo(tar: tarfile.TarFile, saida: Path, rel: str) -> dict[str, Any]:
-    with (saida / rel).open("rb") as f:
+def _adicionar_arquivo(tar: tarfile.TarFile, origem: Path, rel: str) -> dict[str, Any]:
+    with origem.open("rb") as f:
         estado = os.fstat(f.fileno())
         info = tarfile.TarInfo(f"{RAIZ}/{rel}")
         info.size = estado.st_size
@@ -103,17 +112,27 @@ def _adicionar_arquivo(tar: tarfile.TarFile, saida: Path, rel: str) -> dict[str,
 
 
 def _gravar_arquivo(
-    tar: tarfile.TarFile, saida: Path, pastas: list[str], arquivos: list[str]
+    tar: tarfile.TarFile,
+    saida: Path,
+    pastas: list[str],
+    arquivos: list[str],
+    copias: dict[str, Path],
+    bancos: dict[str, Any],
 ) -> None:
     _adicionar_pasta(tar, saida, "")
     for rel in pastas:
         _adicionar_pasta(tar, saida, rel)
-    manifesto = {
+    origens = {rel: saida / rel for rel in arquivos} | copias
+    manifesto: dict[str, Any] = {
         "versao_backup": VERSAO_BACKUP,
         "criado_em": datetime.now(UTC).isoformat(timespec="seconds"),
         "diretorios": pastas,
-        "arquivos": {rel: _adicionar_arquivo(tar, saida, rel) for rel in arquivos},
+        "arquivos": {
+            rel: _adicionar_arquivo(tar, origens[rel], rel) for rel in sorted(origens)
+        },
     }
+    if bancos:
+        manifesto["bancos"] = bancos
     corpo = json.dumps(manifesto, ensure_ascii=False, indent=2).encode("utf-8")
     info = tarfile.TarInfo(MANIFESTO)
     info.size = len(corpo)
@@ -130,9 +149,13 @@ def criar_backup(saida: Path | str, destino: Path | str) -> Path:
     if arquivo.resolve().is_relative_to(saida):
         raise ErroBackup("O destino do backup não pode ficar dentro da própria saída.")
     pastas, arquivos = _inventariar(saida)
+    bancos = backup_sqlite.localizar(saida)  # incompleto: recusa antes de criar algo
     arquivo.parent.mkdir(parents=True, exist_ok=True)
     parcial = arquivo.with_name(f".{arquivo.name}.{uuid4().hex}.parcial")
+    temporaria = backup_sqlite.pasta_temporaria(arquivo.parent) if bancos else None
     try:
+        copias = backup_sqlite.preparar_copias(saida, temporaria) if temporaria else {}
+        resumos = backup_sqlite.resumir_copias(copias)
         fd = os.open(
             parcial,
             os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0),
@@ -140,7 +163,7 @@ def criar_backup(saida: Path | str, destino: Path | str) -> Path:
         )
         with os.fdopen(fd, "wb") as bruto:
             with tarfile.open(fileobj=bruto, mode="w:gz") as tar:
-                _gravar_arquivo(tar, saida, pastas, arquivos)
+                _gravar_arquivo(tar, saida, pastas, arquivos, copias, resumos)
             bruto.flush()
             os.fsync(bruto.fileno())
         os.replace(parcial, arquivo)
@@ -150,6 +173,7 @@ def criar_backup(saida: Path | str, destino: Path | str) -> Path:
         ) from exc
     finally:
         parcial.unlink(missing_ok=True)
+        backup_sqlite.descartar(temporaria)
     return arquivo
 
 
@@ -297,6 +321,7 @@ def _restaurar_aberto(bruto: IO[bytes], saida: Path) -> Path:
         with tarfile.open(fileobj=bruto, mode="r:gz") as tar:
             manifesto, extraidos, pastas = _extrair_tudo(tar, preparo)
             _conferir(manifesto, extraidos, set(pastas) - {""})
+            backup_sqlite.conferir_bancos(manifesto, extraidos, preparo)
         # Filhas antes das mães: um modo restritivo não pode impedir a extração.
         for rel in sorted(pastas, reverse=True):
             (preparo / rel).chmod(pastas[rel])

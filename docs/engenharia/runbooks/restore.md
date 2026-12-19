@@ -1,6 +1,6 @@
 # Runbook: backup e restore
 
-Duas coisas têm backup: a pasta `saida/` (dado real do Beta) e, quando existir, o banco Postgres. Decisão e motivos: [ADR 0008](../../adr/0008-persistencia-e-isolamento.md).
+Duas coisas têm backup: a pasta `saida/` (dado real do Beta, com os dois bancos SQLite em `saida/banco/`, quando existirem) e, quando existir, o banco Postgres. Decisão e motivos: [ADR 0008](../../adr/0008-persistencia-e-isolamento.md).
 
 ## Backup de `saida/`
 
@@ -11,7 +11,7 @@ sift backup saida/ ~/backups-sift/          # nome automático sift-backup-<UTC>
 sift backup saida/ ~/backups-sift/hoje.tar.gz
 ```
 
-O comando imprime o caminho do arquivo. Ele recusa destino dentro de `saida/` e link simbólico dentro de `saida/`; ignora os temporários `.*.tmp` da escrita atômica; só renomeia o arquivo final depois de gravado e `fsync`ado, então uma queda não deixa um backup truncado com nome válido. O arquivo contém `dados/…` e `MANIFESTO.json` (SHA-256 e tamanho de cada arquivo). Guarde-o fora da máquina: ele contém URLs e análises de clientes e **não é criptografado**.
+Os bancos SQLite de `saida/banco/` entram pela API de backup online do SQLite, nunca como cópia do arquivo aberto, e são conferidos antes de entrar no backup (`integrity_check`, contagens e checksum; detalhes em [persistência local](../persistencia.md#bancos-sqlite-do-beta-local-backup-e-restore-103)). O comando recusa, com o motivo, um banco com integridade comprometida, um só dos dois bancos e qualquer outro arquivo SQLite dentro de `saida/`. O comando imprime o caminho do arquivo. Ele recusa destino dentro de `saida/` e link simbólico dentro de `saida/`; ignora os temporários `.*.tmp` da escrita atômica; só renomeia o arquivo final depois de gravado e `fsync`ado, então uma queda não deixa um backup truncado com nome válido. O arquivo contém `dados/…` e `MANIFESTO.json` (SHA-256 e tamanho de cada arquivo). Guarde-o fora da máquina: ele contém URLs e análises de clientes e **não é criptografado**.
 
 ## Restaurar `saida/`
 
@@ -21,7 +21,7 @@ sift restaurar ~/backups-sift/hoje.tar.gz saida/
 
 - Destino inexistente ou vazio: restaura direto.
 - Destino com conteúdo: o comando recusa. Com `--substituir`, a pasta atual é preservada como `saida.anterior-<UTC>-<id>` (ao lado de `saida/`) e a restaurada ocupa o lugar. Nada é apagado; descarte a `.anterior-*` à mão depois de conferir.
-- A extração acontece numa pasta de preparo (`.saida.restaurando-*`) e só vira `saida/` depois de cada arquivo bater com o manifesto. O gzip é lido inteiro, até o rodapé (CRC e tamanho), antes de extrair qualquer arquivo. Arquivo adulterado, truncado (inclusive só no rodapé gzip), sem manifesto ou com caminho fora de `dados/` é recusado e o destino fica intocado (exit 1).
+- A extração acontece numa pasta de preparo (`.saida.restaurando-*`) e só vira `saida/` depois de cada arquivo bater com o manifesto. O gzip é lido inteiro, até o rodapé (CRC e tamanho), antes de extrair qualquer arquivo. Arquivo adulterado, truncado (inclusive só no rodapé gzip), sem manifesto ou com caminho fora de `dados/` é recusado e o destino fica intocado (exit 1). Com banco no backup, a restauração refaz `integrity_check`, contagens por tabela e checksum nos bancos extraídos e recusa, antes de trocar o destino, o banco que não confere com a seção `bancos` do manifesto, que falta ou que tem Snapshot sem conteúdo.
 - No POSIX, a restauração preserva as permissões ordinárias, mas descarta setuid, setgid e sticky: o conteúdo do tar não deve conceder privilégios especiais aos arquivos ou diretórios restaurados.
 
 Conferência depois de restaurar:
@@ -51,7 +51,7 @@ for rel in sorted(arquivos):
 
 O bloco só compara depois que as duas leituras terminam com sucesso: backup ausente, backup truncado ou ilegível, pasta restaurada ausente, arquivo a mais, arquivo faltando ou com bytes diferentes saem com código 1 e não imprimem `igual`. A referência é o manifesto do backup, não a pasta anterior (que pode ter conteúdo posterior ao backup). O `find` deixa de fora só os temporários da escrita atômica (`.<nome>.<32 hex>.tmp`), os mesmos que o backup não grava; arquivo comum `.tmp` entra na conferência. O bloco usa GNU findutils e coreutils.
 
-Abra o app e confira a fila e o histórico de lotes.
+Abra o app e confira a fila e o histórico de lotes. A conferência acima compara os arquivos de `saida/banco/` com o manifesto; faça-a antes de abrir o app, porque abrir o banco volta o arquivo ao modo WAL e muda seus bytes.
 
 ## Banco Postgres
 
