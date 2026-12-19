@@ -1,0 +1,399 @@
+"""Importador de pontos do OpenStreetMap do RJ para o catálogo (#33, parte 3).
+
+Lê um extrato regional (`.osm.pbf` ou `.osm`) com o Pyosmium e seleciona os objetos
+cujas etiquetas estão em `ETIQUETAS` (a lista proposta de `docs/coleta/osm-etiquetas.md`)
+e que caem dentro do polígono da fronteira administrativa do RJ que vem no próprio
+extrato. O resultado é o lote da tabela `ponto_osm`, publicado com a licença ODbL e a
+atribuição do manifesto (P2). Nenhum ponto é ligado a CNPJ aqui: isso é da #35.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import osmium
+
+from raio_x.catalogo.erros import ErroCatalogo
+from raio_x.catalogo.modelo import fonte_osm
+from raio_x.catalogo.publicacao import ResultadoPublicacao, publicar
+
+# Proposta: etiqueta `chave=valor` → Tipo de negócio esperado. O documento
+# `docs/coleta/osm-etiquetas.md` é a fonte; um teste compara os dois.
+ETIQUETAS_POR_TIPO: dict[str, tuple[str, ...]] = {
+    "ecommerce": (
+        "shop=appliance",
+        "shop=art",
+        "shop=bag",
+        "shop=bicycle",
+        "shop=books",
+        "shop=clothes",
+        "shop=computer",
+        "shop=cosmetics",
+        "shop=electronics",
+        "shop=fashion_accessories",
+        "shop=furniture",
+        "shop=gift",
+        "shop=jewelry",
+        "shop=mobile_phone",
+        "shop=musical_instrument",
+        "shop=optician",
+        "shop=perfumery",
+        "shop=pet",
+        "shop=shoes",
+        "shop=sports",
+        "shop=stationery",
+        "shop=toys",
+        "shop=video_games",
+    ),
+    "b2b_servicos": (
+        "office=accountant",
+        "office=advertising_agency",
+        "office=consulting",
+        "office=employment_agency",
+        "office=engineer",
+        "office=it",
+        "office=tax_advisor",
+    ),
+    "clinica": (
+        "amenity=clinic",
+        "amenity=dentist",
+        "amenity=doctors",
+        "amenity=hospital",
+        "amenity=veterinary",
+        "healthcare=clinic",
+        "healthcare=dentist",
+        "healthcare=doctor",
+        "healthcare=hospital",
+        "healthcare=laboratory",
+        "healthcare=physiotherapist",
+        "healthcare=psychotherapist",
+        "shop=beauty",
+    ),
+    "saas": (),
+    "outro": (
+        "amenity=language_school",
+        "amenity=prep_school",
+        "leisure=fitness_centre",
+        "office=estate_agent",
+        "shop=travel_agency",
+        "tourism=apartment",
+        "tourism=hotel",
+    ),
+}
+ETIQUETAS: dict[str, str] = {
+    etiqueta: tipo for tipo, lista in ETIQUETAS_POR_TIPO.items() for etiqueta in lista
+}
+# Só estas chaves ficam em `etiquetas` do ponto: as de seleção e o nome. Contato,
+# endereço e as demais etiquetas do objeto não entram no catálogo.
+CHAVES_GUARDADAS = frozenset(
+    {etiqueta.split("=")[0] for etiqueta in ETIQUETAS} | {"name"}
+)
+
+UF_FRONTEIRA = "RJ"
+ISO_FRONTEIRA = "BR-RJ"
+NIVEL_ADMINISTRATIVO_UF = "4"
+TIPOS_DE_RELACAO_COM_AREA = frozenset({"multipolygon", "boundary"})
+
+Anel = tuple[tuple[float, float], ...]  # vértices (longitude, latitude)
+
+
+class ExtratoInvalido(ErroCatalogo):
+    """O extrato não pôde ser lido ou não traz a fronteira do RJ; nada foi publicado."""
+
+    def __init__(self, motivo: str) -> None:
+        self.motivo = motivo
+        super().__init__(f"Extrato do OSM recusado: {motivo}.")
+
+
+def tipos_esperados(etiquetas: Mapping[str, str]) -> tuple[str, ...]:
+    """Tipos de negócio esperados das etiquetas do objeto, sem repetição e em ordem.
+
+    Um valor com `;` conta cada parte (`shop=books;gift`). Vazio: o objeto não entra.
+    """
+    achados: set[str] = set()
+    for chave, valor in etiquetas.items():
+        for parte in valor.split(";"):
+            tipo = ETIQUETAS.get(f"{chave}={parte.strip()}")
+            if tipo is not None:
+                achados.add(tipo)
+    return tuple(sorted(achados))
+
+
+def _dentro_do_anel(longitude: float, latitude: float, anel: Anel) -> bool:
+    """Teste do raio (par-ímpar); ponto exatamente sobre a borda não é definido."""
+    dentro = False
+    anterior = anel[-1]
+    for atual in anel:
+        (x1, y1), (x2, y2) = atual, anterior
+        if (y1 > latitude) != (y2 > latitude) and (
+            longitude < (x2 - x1) * (latitude - y1) / (y2 - y1) + x1
+        ):
+            dentro = not dentro
+        anterior = atual
+    return dentro
+
+
+@dataclass(frozen=True)
+class Poligono:
+    """Um anel externo e os buracos dele."""
+
+    externo: Anel
+    internos: tuple[Anel, ...] = ()
+
+    def contem(self, longitude: float, latitude: float) -> bool:
+        if not _dentro_do_anel(longitude, latitude, self.externo):
+            return False
+        return not any(_dentro_do_anel(longitude, latitude, a) for a in self.internos)
+
+
+@dataclass(frozen=True)
+class Fronteira:
+    """Fronteira administrativa da UF: um ou mais polígonos (ilhas)."""
+
+    poligonos: tuple[Poligono, ...]
+
+    def contem(self, longitude: float, latitude: float) -> bool:
+        return any(p.contem(longitude, latitude) for p in self.poligonos)
+
+
+Vertice = tuple[float, float, int]  # longitude, latitude, id do nó
+AneisDaArea = list[tuple[list[Vertice], list[list[Vertice]]]]
+
+
+def _vertices(anel: Iterable[Any]) -> list[Vertice]:
+    return [(v.lon, v.lat, v.ref) for v in anel]
+
+
+def _aneis_da_area(area: Any) -> AneisDaArea:
+    """Copia os anéis da área para listas comuns: o objeto do Pyosmium vale só na volta."""
+    return [
+        (_vertices(externo), [_vertices(i) for i in area.inner_rings(externo)])
+        for externo in area.outer_rings()
+    ]
+
+
+def _anel(vertices: list[Vertice]) -> Anel:
+    return tuple((x, y) for x, y, _ in vertices)
+
+
+def _poligonos_da_area(aneis: AneisDaArea) -> list[Poligono]:
+    return [
+        Poligono(_anel(externo), tuple(_anel(i) for i in internos))
+        for externo, internos in aneis
+    ]
+
+
+def _nos_dos_aneis(aneis: AneisDaArea) -> set[int]:
+    return {
+        no
+        for externo, internos in aneis
+        for anel in (externo, *internos)
+        for _, _, no in anel
+    }
+
+
+def _e_fronteira_da_uf(tags: Any) -> bool:
+    return bool(
+        tags.get("boundary") == "administrative"
+        and tags.get("ISO3166-2") == ISO_FRONTEIRA
+        and tags.get("admin_level") == NIVEL_ADMINISTRATIVO_UF
+    )
+
+
+def _abrir(extrato: Path, *filtros: Any) -> Any:
+    """Processador do Pyosmium com localizações e a montagem de áreas."""
+    return osmium.FileProcessor(str(extrato)).with_locations().with_areas(*filtros)
+
+
+def _vias_da_fronteira(extrato: Path) -> frozenset[int]:
+    """Vias-membro da relação da fronteira do RJ; uma e só uma relação é aceita."""
+    objetos: Any = osmium.FileProcessor(str(extrato), osmium.osm.RELATION)
+    relacoes = [
+        frozenset(m.ref for m in rel.members if m.type == "w")
+        for rel in objetos
+        if _e_fronteira_da_uf(rel.tags)
+    ]
+    if not relacoes:
+        raise ExtratoInvalido("fronteira_da_uf_ausente")
+    if len(relacoes) > 1:
+        raise ExtratoInvalido("fronteira_da_uf_repetida")
+    return relacoes[0]
+
+
+def _ler_fronteira(extrato: Path) -> Fronteira:
+    """Monta a fronteira e recusa a que o Pyosmium só conseguiu montar em parte."""
+    vias = _vias_da_fronteira(extrato)
+    vistas: set[int] = set()
+    nos_das_vias: set[int] = set()
+    aneis: AneisDaArea | None = None
+    fronteira: Fronteira | None = None
+    for objeto in _abrir(
+        extrato, osmium.filter.TagFilter(("boundary", "administrative"))
+    ):
+        if objeto.is_way() and objeto.id in vias:
+            vistas.add(objeto.id)
+            nos_das_vias.update(n.ref for n in objeto.nodes)
+        elif (
+            objeto.is_area()
+            and not objeto.from_way()
+            and _e_fronteira_da_uf(objeto.tags)
+        ):
+            aneis = _aneis_da_area(objeto)
+            fronteira = Fronteira(tuple(_poligonos_da_area(aneis)))
+    if fronteira is None or aneis is None:
+        raise ExtratoInvalido("fronteira_da_uf_incompleta")
+    if vistas != vias or not nos_das_vias <= _nos_dos_aneis(aneis):
+        raise ExtratoInvalido("fronteira_da_uf_incompleta")
+    return fronteira
+
+
+def _centro(vertices: list[tuple[float, float]]) -> tuple[float, float]:
+    """Média dos vértices (sem repetir o de fechamento), como (longitude, latitude)."""
+    if len(vertices) > 1 and vertices[0] == vertices[-1]:
+        vertices = vertices[:-1]
+    return (
+        sum(x for x, _ in vertices) / len(vertices),
+        sum(y for _, y in vertices) / len(vertices),
+    )
+
+
+def _relacoes_da_lista(extrato: Path) -> dict[int, frozenset[int]]:
+    """Relações com etiqueta da lista que o Pyosmium deveria montar como área.
+
+    Só `type=multipolygon` e `type=boundary` viram área; a chave é o id da relação e o
+    valor, as vias-membro. A área que não vier no segundo passo, ou vier em parte, recusa
+    o extrato (`_conferir_relacoes`): perder em silêncio o objeto publicaria um lote
+    parcial como se fosse o extrato inteiro.
+    """
+    objetos: Any = osmium.FileProcessor(str(extrato), osmium.osm.RELATION)
+    return {
+        rel.id: frozenset(m.ref for m in rel.members if m.type == "w")
+        for rel in objetos
+        if rel.tags.get("type") in TIPOS_DE_RELACAO_COM_AREA
+        and tipos_esperados({t.k: t.v for t in rel.tags})
+    }
+
+
+def _conferir_relacoes(
+    esperadas: dict[int, frozenset[int]],
+    aneis: dict[int, AneisDaArea],
+    nos_das_vias: dict[int, set[int]],
+) -> None:
+    """Toda relação da lista tem área, com todas as vias-membro e todos os nós delas."""
+    for relacao, vias in esperadas.items():
+        area = aneis.get(relacao)
+        if (
+            area is None
+            or not vias <= nos_das_vias.keys()
+            or not set().union(*(nos_das_vias[v] for v in vias)) <= _nos_dos_aneis(area)
+        ):
+            raise ExtratoInvalido("geometria_incompleta")
+
+
+def _posicao(
+    objeto: Any, aneis: AneisDaArea | None
+) -> tuple[str, int, float, float] | None:
+    """(tipo, id, longitude, latitude) do objeto; `None` para o que não é ponto."""
+    if objeto.is_node():
+        local = objeto.location
+        if not local.valid():
+            raise ExtratoInvalido("localizacao_invalida")
+        return "node", objeto.id, local.lon, local.lat
+    if objeto.is_way():
+        vertices = [(n.location.lon, n.location.lat) for n in objeto.nodes]
+        if not vertices or not all(n.location.valid() for n in objeto.nodes):
+            raise ExtratoInvalido("localizacao_invalida")
+        longitude, latitude = _centro(vertices)
+        return "way", objeto.id, longitude, latitude
+    if aneis is not None:
+        if not aneis:
+            raise ExtratoInvalido("geometria_incompleta")
+        longitude, latitude = _centro(list(_anel(aneis[0][0])))
+        return "relation", objeto.orig_id(), longitude, latitude
+    return None
+
+
+def _registro(objeto: Any, posicao: tuple[str, int, float, float]) -> dict[str, Any]:
+    tipo_objeto, osm_id, longitude, latitude = posicao
+    etiquetas = {t.k: t.v for t in objeto.tags if t.k in CHAVES_GUARDADAS}
+    return {
+        "osm_id": osm_id,
+        "tipo_objeto": tipo_objeto,
+        "nome": etiquetas.get("name"),
+        "etiquetas": etiquetas,
+        "latitude": latitude,
+        "longitude": longitude,
+        "uf": UF_FRONTEIRA,
+        "municipio_codigo": None,
+        "municipio_nome": None,
+    }
+
+
+def _selecionar(extrato: Path, fronteira: Fronteira) -> list[dict[str, Any]]:
+    esperadas = _relacoes_da_lista(extrato)
+    vias_das_relacoes = frozenset().union(*esperadas.values())
+    nos_das_vias: dict[int, set[int]] = {}
+    aneis_das_relacoes: dict[int, AneisDaArea] = {}
+    pontos: list[dict[str, Any]] = []
+    for objeto in _abrir(extrato, osmium.filter.KeyFilter(*sorted(CHAVES_GUARDADAS))):
+        if objeto.is_way() and objeto.id in vias_das_relacoes:
+            nos_das_vias[objeto.id] = {n.ref for n in objeto.nodes}
+        aneis = None
+        if objeto.is_area() and not objeto.from_way():
+            aneis = _aneis_da_area(objeto)
+            aneis_das_relacoes[objeto.orig_id()] = aneis
+        if not tipos_esperados({t.k: t.v for t in objeto.tags}):
+            continue
+        posicao = _posicao(objeto, aneis)
+        if posicao is None or not fronteira.contem(posicao[2], posicao[3]):
+            continue
+        pontos.append(_registro(objeto, posicao))
+    _conferir_relacoes(esperadas, aneis_das_relacoes, nos_das_vias)
+    return pontos
+
+
+def ler_pontos(extrato: Path | str) -> list[dict[str, Any]]:
+    """Lote da tabela `ponto_osm` lido do extrato; levanta `ExtratoInvalido`.
+
+    Só entram objetos com etiqueta de `ETIQUETAS` dentro da fronteira do RJ do próprio
+    extrato; fora dela, nada. Ponto de uma `way` ou de uma `relation` é a média dos
+    vértices (do primeiro anel externo). Não grava nada.
+    """
+    caminho = Path(extrato)
+    if not caminho.is_file():
+        raise ExtratoInvalido("extrato_ausente")
+    try:
+        return _selecionar(caminho, _ler_fronteira(caminho))
+    except ExtratoInvalido:
+        raise
+    except (RuntimeError, OSError, ValueError, osmium.InvalidLocationError) as erro:
+        raise ExtratoInvalido("extrato_ilegivel") from erro
+
+
+def importar_pontos_osm(
+    raiz: Path | str, extrato: Path | str, *, versao_fonte: str
+) -> ResultadoPublicacao:
+    """Lê o extrato e publica só a tabela `ponto_osm` (a da RFB é herdada).
+
+    `versao_fonte` é a data do extrato (por exemplo `2026-12-01`); a licença ODbL e a
+    atribuição vêm de `fonte_osm`. Extrato inválido levanta `ExtratoInvalido` antes de
+    qualquer gravação; lote vazio ou inválido levanta `LoteRecusado`; em ambos o
+    catálogo publicado fica como estava.
+    """
+    pontos = ler_pontos(extrato)
+    return publicar(raiz, pontos_osm=pontos, fonte_pontos_osm=fonte_osm(versao_fonte))
+
+
+__all__ = [
+    "ETIQUETAS",
+    "ETIQUETAS_POR_TIPO",
+    "ExtratoInvalido",
+    "Fronteira",
+    "Poligono",
+    "importar_pontos_osm",
+    "ler_pontos",
+    "tipos_esperados",
+]
