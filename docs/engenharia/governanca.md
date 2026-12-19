@@ -1,6 +1,6 @@
 # Governança da main (EF.06)
 
-A [ADR 0006](../adr/0006-governanca-sem-protecao-de-branch.md) registra o risco aceito no GitHub Free: a `main` não tem proteção no servidor. O fluxo abaixo vale também para mudanças só de documentação.
+A [ADR 0012](../adr/0012-governanca-da-main-com-ruleset.md) registra a governança vigente: a `main` é protegida por ruleset, que exige PR e os checks de [`qualidade/checks-obrigatorios.txt`](../../qualidade/checks-obrigatorios.txt), e os scripts abaixo continuam valendo. Ela substitui a [ADR 0006](../adr/0006-governanca-sem-protecao-de-branch.md). O fluxo abaixo vale também para mudanças só de documentação.
 
 ## Do worktree ao merge
 
@@ -17,7 +17,7 @@ A [ADR 0006](../adr/0006-governanca-sem-protecao-de-branch.md) registra o risco 
 
 O [workflow da auditoria](../../.github/workflows/auditoria-main.yml) inspeciona os commits introduzidos nos pushes para `main`. Para cada SHA, procura um PR mesclado na `main` cujo `merge_commit_sha` seja igual ao SHA enviado. Confere o estado dos checks reportados pelo GitHub (incluindo se a conclusão foi posterior a `mergedAt`) e a regra de caminhos sensíveis com os labels retornados na execução. Sem PR correspondente ou com uma violação confirmada, abre uma issue `merge-sem-gate` com links para o commit e, se houver, o PR, e deixa o job vermelho. Só o job de auditoria tem `issues: write`.
 
-A auditoria não reconstitui toda a história de checks ou labels. Reexecuções, mudanças de label após o merge, indisponibilidade da API ou falta do SHA anterior no histórico local podem afetar a evidência. Um erro de consulta deixa o job vermelho e não é registrado como violação confirmada; investigue o log e reexecute depois de resolver a causa. Checks verdes e label correto não demonstram que o script de merge foi usado. Trate a auditoria como detecção, não como proteção de branch.
+A auditoria não reconstitui toda a história de checks ou labels. Reexecuções, mudanças de label após o merge, indisponibilidade da API ou falta do SHA anterior no histórico local podem afetar a evidência. Um erro de consulta deixa o job vermelho e não é registrado como violação confirmada; investigue o log e reexecute depois de resolver a causa. Checks verdes e label correto não demonstram que o script de merge foi usado. Trate a auditoria como detecção, não como proteção de branch. Com a `main` protegida por ruleset, ela continua como rede de segurança, por decisão registrada na [ADR 0012](../adr/0012-governanca-da-main-com-ruleset.md); a prova é o teste local abaixo, sem merge fora do gate.
 
 Evidência local, sem GitHub: `.venv/bin/pytest -q tests/engenharia/test_ef_06_*.py` usa Git bare local e um `gh` falso. `actionlint .github/workflows/pr-governanca.yml .github/workflows/auditoria-main.yml` valida os workflows.
 
@@ -53,7 +53,7 @@ Estes caminhos formam a superfície de controle do gate. O PR que toca qualquer 
 - `scripts/mesclar-pr.sh`, `scripts/auditar-merge.sh`, `scripts/checar-caminhos-sensiveis.sh`, `scripts/checar-titulo-pr.sh` e `scripts/checar-pr.py`;
 - `.github/workflows/ci.yml`, `.github/workflows/pr-governanca.yml`, `.github/workflows/pr-issue.yml` e `.github/workflows/auditoria-main.yml`;
 - `.githooks/`, o diretório inteiro;
-- `docs/engenharia/governanca.md` e a nota sobre a revisão de caminhos sensíveis na [ADR 0006](../adr/0006-governanca-sem-protecao-de-branch.md).
+- `docs/engenharia/governanca.md` e a [ADR 0012](../adr/0012-governanca-da-main-com-ruleset.md), que substituiu a [ADR 0006](../adr/0006-governanca-sem-protecao-de-branch.md) e sua nota sobre a revisão de caminhos sensíveis.
 
 Esta lista só existe neste documento. Confira `qualidade/caminhos-sensiveis.txt`: um caminho da lista que não conste nele, como `scripts/checar-pr.py` e `docs/engenharia/governanca.md`, não faz o check de caminhos sensíveis pedir label. Mesmo assim, quem faz o merge o trata como caminho sensível e segue a ordem acima. `.github/workflows/ci.yml` já é coberto por `.github/`.
 
@@ -72,4 +72,4 @@ gh repo view RafaelMKn/Sift --json squashMergeAllowed,mergeCommitAllowed,rebaseM
 
 Esperado, na ordem dos campos acima: `true`, `false`, `false`, `true`. Confirme que os labels existentes `revisao-humana` e `merge-sem-gate` continuam disponíveis.
 
-Com o workflow já publicado e autorização explícita para o merge canário, confirme o número do PR de teste (`N`) e que ele está com check vermelho. O comando deliberadamente fora do gate é `gh pr merge "$N" --repo RafaelMKn/Sift --squash --delete-branch`. Não o execute em um PR de entrega. Confirme em uma execução da auditoria a issue com label `merge-sem-gate` e os links do commit e do PR. Registre também os links de PR/CI para título inválido, check pendente e caminho sensível sem label, junto do caso verde. O run local não executa nem comprova essas operações.
+Não faça merge canário fora do gate: a decisão registrada na [ADR 0012](../adr/0012-governanca-da-main-com-ruleset.md) (opção B da issue #23) prova a auditoria e o label `merge-sem-gate` só com o teste local `.venv/bin/pytest -q tests/engenharia/test_ef_06_governanca.py -k auditoria`. Registre também os links de PR/CI para título inválido, check pendente e caminho sensível sem label, junto do caso verde. O run local não executa nem comprova as operações remotas.
