@@ -17,6 +17,12 @@ dependencies = [
 [project.optional-dependencies]
 crawl = ["crawl4ai>=0.9"]
 db = ["psycopg[binary]>=3.3.10"]
+experimentos = [
+    "extruct==0.18.0",
+    "lxml==6.2.1",
+    "lxml-html-clean==0.4.7",
+    "pyparsing==3.3.3",
+]
 dev = [
     "diff-cover>=12.0.0",
     "import-linter>=2.17",
@@ -43,7 +49,7 @@ raio_x = ["prompts/*.md", "schemas/*.json", "db/migrations/*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "experiments"]
 markers = [
     "llm: chama a API real de um provedor de IA (execução manual)",
     "rede: acessa serviços externos reais (execução manual)",
