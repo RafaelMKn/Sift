@@ -196,12 +196,34 @@ def test_execucao_tem_chave_por_origem_id_e_rodada_com_rodada_nula_tratada_como_
         tx.execute(insere, (WS_A, "r7", "1", "", AGORA))  # rodada vazia não vale
 
 
+def test_registro_legado_tem_uma_copia_por_rodada_e_a_rodada_nula_e_vazia(servicos):
+    tx = servicos.armazenamento.tx
+    _lead(servicos, id_legado="1")
+    _lead(servicos, ws=WS_B, id_legado="1")
+    insere = (
+        "INSERT INTO registro_legado (workspace_id, origem, id_legado, rodada_id, registro,"
+        " sha256, migrado_em) VALUES (?, 'raiz', '1', ?, ?, ?, ?)"
+    )
+    # Uma cópia por rodada do mesmo Lead, e a sem rodada (vazia) é mais uma.
+    tx.execute(insere, (WS_A, "rodada-1", "{}", "a" * 64, AGORA))
+    tx.execute(insere, (WS_A, "rodada-2", "[]", "b" * 64, AGORA))
+    tx.execute(insere, (WS_A, "", "{}", "c" * 64, AGORA))
+    # A mesma rodada de novo: recusada pela chave.
+    with pytest.raises(sqlite3.IntegrityError):
+        tx.execute(insere, (WS_A, "rodada-1", "{}", "a" * 64, AGORA))
+    with pytest.raises(sqlite3.IntegrityError):
+        tx.execute(insere, (WS_A, None, "{}", "d" * 64, AGORA))  # nulo não vale: é ''
+    # Outro Workspace, mesma origem, id e rodada: outra linha.
+    tx.execute(insere, (WS_B, "rodada-1", "{}", "a" * 64, AGORA))
+    assert tx.execute("SELECT count(*) FROM registro_legado").fetchone()[0] == 4
+
+
 def test_registro_legado_e_correspondencia_e_evidence_so_se_acrescentam(servicos):
     tx = servicos.armazenamento.tx
     _lead(servicos)
     tx.execute(
-        "INSERT INTO registro_legado (workspace_id, origem, id_legado, registro, sha256, migrado_em)"
-        " VALUES (?, 'raiz', '1', '{}', ?, ?)",
+        "INSERT INTO registro_legado (workspace_id, origem, id_legado, rodada_id, registro, sha256,"
+        " migrado_em) VALUES (?, 'raiz', '1', '', '{}', ?, ?)",
         (WS_A, "a" * 64, AGORA),
     )
     ocorrencia = _snapshot(servicos)

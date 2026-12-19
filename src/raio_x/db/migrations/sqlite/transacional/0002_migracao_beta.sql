@@ -72,15 +72,19 @@ CREATE UNIQUE INDEX investigation_run_chave
 
 -- Registro legado (plano, seção 2): a cópia fiel do registro de `resultado.json`, guardada ao lado
 -- da entidade nova, para o que a ADR 0010 não nomeia (análise, fit, liberação, dimensões, pendências)
--- e para a Evidence sem Snapshot. `sha256` é o do texto de `registro` em UTF-8. Não se altera.
+-- e para a Evidence sem Snapshot. Uma cópia por rodada do Lead: a chave inclui `rodada_id`, como a
+-- da `investigation_run`, e uma rodada nova grava a sua cópia sem tocar a anterior. Registro sem
+-- carimbo de rodada guarda `rodada_id` vazio (`''`), a mesma normalização do índice da
+-- `investigation_run`. `sha256` é o do texto de `registro` em UTF-8. Não se altera.
 CREATE TABLE registro_legado (
     workspace_id TEXT NOT NULL,
     origem TEXT NOT NULL,
     id_legado TEXT NOT NULL,
+    rodada_id TEXT NOT NULL,
     registro TEXT NOT NULL CHECK (registro <> ''),
     sha256 TEXT NOT NULL CHECK (length(sha256) = 64 AND sha256 NOT GLOB '*[^0-9a-f]*'),
     migrado_em TEXT NOT NULL,
-    PRIMARY KEY (workspace_id, origem, id_legado),
+    PRIMARY KEY (workspace_id, origem, id_legado, rodada_id),
     FOREIGN KEY (workspace_id, origem, id_legado)
         REFERENCES migracao_lead (workspace_id, origem, id_legado)
 );
