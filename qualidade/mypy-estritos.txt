@@ -17,3 +17,9 @@ raio_x.catalogo.mapa_cnae
 raio_x.catalogo.modelo
 raio_x.catalogo.publicacao
 raio_x.catalogo.validacao
+raio_x.empresas
+raio_x.observacoes
+raio_x.db.sqlite
+raio_x.db.sqlite_base
+raio_x.db.sqlite_empresas
+raio_x.db.sqlite_observacoes

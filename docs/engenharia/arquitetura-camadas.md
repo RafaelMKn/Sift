@@ -7,7 +7,7 @@ A [ADR 0007](../adr/0007-camadas-e-erros.md) registra a decisão. A [configuraç
 | Pontos de entrada | `__main__` → `cli`, `zona_abertura` |
 | Interface HTTP | `web` e seus submódulos |
 | Aplicação | `pipeline`, `lotes`, `exportar` |
-| Domínio | `analise`, `contatos`, `guardrails_*`, `liberacao`, `portfolio`, `verificacao_evidencia` |
+| Domínio | `analise`, `contatos`, `guardrails_*`, `liberacao`, `portfolio`, `verificacao_evidencia`; `observacoes` e, abaixo dele, `empresas` (#102) |
 | Infraestrutura | `coleta`, `db`, `catalogo`, `provedores_ia` |
 | Núcleo compartilhado | `erros`, `sanitizacao`, `arquivos`, `observabilidade` |
 
@@ -18,6 +18,10 @@ Uma camada pode alcançar diretamente uma camada inferior; o contrato não exige
 - `web.tarefas` está na borda por compatibilidade do módulo, embora orquestre casos de uso com `pipeline` e `lotes`. Sua fábrica de coleta e a configuração de IA ainda ligam diretamente à infraestrutura. `web.app` também consome `ConfigIA`, e `web.erros` conhece os tipos de erro dessa configuração. Os imports diretos de `web` a regras de domínio, como contatos e portfólio, são permitidos na direção descendente. `lotes` e `portfolio` ainda persistem em arquivos locais: isso não autoriza imports de `db` pela web.
 - `coleta → guardrails_url` mantém as regras de URL na coleta. `db.importar → guardrails_url` e `db.importar → liberacao` reaproveitam a normalização e o cálculo de liberação ao importar dados legados. Essas três arestas ascendentes são as únicas exceções no contrato de camadas. O check de ciclos e o de `web → db` enxergam o grafo sem essas exceções.
 - `sanitizacao` usa apenas a biblioteca padrão; `provedores_ia` e `verificacao_evidencia` a importam no topo do módulo. `verificacao_evidencia.sanitizar` continua disponível para consumidores existentes. Imports em função também entram no grafo estático; não os use para esconder dependências. Importação dinâmica por nome, como `runpy.run_module` na CLI, não é coberta pelo analisador.
+
+## Acesso às entidades do Workspace (#102)
+
+`empresas` e `observacoes` definem as portas de persistência; o adaptador SQLite fica em `db` (`db.sqlite*`) e não importa o Domínio. Quem liga os dois é a `cli`, por injeção (`raio_x.cli.ligar_persistencia`). `observacoes` fica numa camada acima de `empresas` porque usa `ResourceIdentity` e `Alvo`; os dois ficam abaixo de `analise` e dos demais módulos de Domínio, sem importá-los. O contrato do `.importlinter` só ganhou essas duas linhas de camada; nenhuma exceção nova. Detalhes do armazenamento: [banco transacional SQLite](persistencia-sqlite.md).
 
 ## Erros
 
