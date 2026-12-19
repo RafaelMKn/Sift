@@ -21,7 +21,7 @@ from raio_x.db.sqlite import (
     pasta_do_banco,
 )
 from raio_x.empresas import ServicoEmpresas
-from raio_x.erros import ErroPersistencia
+from raio_x.erros import BancoOcupado, ErroPersistencia
 from raio_x.migracao_beta.carga import (
     POLITICA_FONTE,
     WORKSPACE_BETA,
@@ -83,6 +83,12 @@ def _recusar_divergencia_antes_do_efeito(pasta: Path, inventario: Inventario) ->
         with consultar_migracao_sem_tocar(pasta_do_banco(pasta)) as porta:
             if porta is not None:
                 conferir_sem_divergencia(inventario, WORKSPACE_BETA, porta)
+    except BancoOcupado as erro:
+        raise MigracaoRecusada(
+            "O banco que já existe em saida/banco estava em uso durante a conferência prévia "
+            "(mudou enquanto era lido); nada foi feito. Tente de novo quando nenhum outro "
+            "processo estiver gravando nele."
+        ) from erro
     except ErroPersistencia as erro:
         raise MigracaoRecusada(
             "O banco que já existe em saida/banco não pôde ser lido; nada foi feito."

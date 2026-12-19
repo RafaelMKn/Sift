@@ -34,7 +34,7 @@ from raio_x.db.sqlite_base import traduzindo, traduzir_erro
 from raio_x.db.sqlite_empresas import EmpresasSqlite
 from raio_x.db.sqlite_migracao import MigracaoSqlite
 from raio_x.db.sqlite_observacoes import ObservacoesSqlite
-from raio_x.erros import ErroPersistencia
+from raio_x.erros import BancoOcupado, ErroPersistencia
 
 BUSY_TIMEOUT_MS = 5000
 BUSY_TIMEOUT_MAXIMO_MS = 3_600_000
@@ -58,6 +58,48 @@ class _SoLeitura:
 
 
 _TABELAS_DA_MIGRACAO = ("lote_legado", "oferta", "registro_legado")
+_TENTATIVAS_DE_COPIA = (
+    2  # a cópia é repetida uma vez se o banco mudar enquanto era copiada
+)
+
+_Identidade = tuple[int, int, int]  # (st_size, st_mtime_ns, st_ino)
+
+
+def _identidade(arquivo: Path) -> _Identidade | None:
+    """Tamanho, instante de modificação e inode do arquivo, ou `None` se ele não existe."""
+    try:
+        estado = arquivo.stat()
+    except FileNotFoundError:
+        return None
+    return (estado.st_size, estado.st_mtime_ns, estado.st_ino)
+
+
+def _abrir_leitura_previa(caminho: Path, temporaria: Path) -> sqlite3.Connection:
+    """Abre o banco só para leitura, vendo também os commits que estejam só no `-wal`.
+
+    Sem `-wal` com conteúdo, `mode=ro` com `immutable=1`. Com ele, copia o arquivo e o `-wal`,
+    um depois do outro, para `temporaria` e abre a cópia (o SQLite a recupera sozinho). Um
+    checkpoint entre as duas cópias dá uma imagem que o SQLite aceita, mas desatualizada: por isso
+    o tamanho, o instante de modificação e o inode dos dois arquivos são medidos antes e depois, e
+    qualquer diferença descarta a cópia. Descartada, ela é refeita uma vez; se mudar de novo,
+    levanta `BancoOcupado` (o banco está em uso). Só a cópia que passa na comparação é aberta.
+    """
+    wal = caminho.with_name(caminho.name + "-wal")
+    for _ in range(_TENTATIVAS_DE_COPIA):
+        antes = (_identidade(caminho), _identidade(wal))
+        wal_antes = antes[1]
+        if wal_antes is None or wal_antes[0] == 0:
+            return sqlite3.connect(
+                f"{caminho.resolve().as_uri()}?mode=ro&immutable=1", uri=True
+            )
+        copia = temporaria / ARQUIVO_TRANSACIONAL
+        shutil.copyfile(caminho, copia)
+        shutil.copyfile(wal, copia.with_name(copia.name + "-wal"))
+        if (_identidade(caminho), _identidade(wal)) == antes:
+            return sqlite3.connect(copia)
+    raise BancoOcupado(
+        "O banco mudou enquanto era lido para a conferência prévia (em uso)."
+    )
 
 
 @contextmanager
@@ -68,28 +110,22 @@ def consultar_migracao_sem_tocar(pasta: Path | str) -> Iterator[MigracaoSqlite |
     `0002`: nada foi migrado. Sem `-wal` com conteúdo, abre o arquivo com `mode=ro` e `immutable=1`
     (sem trava, sem `-wal` nem `-shm` novos). Com commits ainda no WAL (outra conexão aberta, ou um
     desligamento sem o checkpoint), `immutable=1` não os veria e ler o WAL escreveria no `-shm`: a
-    leitura é feita numa cópia temporária do arquivo e do `-wal`, fora da pasta do banco, que o
-    SQLite recupera sozinho. Os originais só são lidos (o hash e o instante de modificação dos
-    arquivos do banco não mudam). A cópia pode sair incoerente se um escritor estiver ativo; nesse
-    caso a leitura falha e a migração é recusada, sem efeito. A conferência definitiva é a que
-    roda dentro da transação de escrita.
+    leitura é feita numa cópia temporária do arquivo e do `-wal`, fora da pasta do banco. Os
+    originais só são lidos (o hash e o instante de modificação dos arquivos do banco não mudam).
+    A cópia só vale se o tamanho, o instante de modificação e o inode do arquivo e do `-wal` forem
+    os mesmos antes e depois de copiar; se não forem, ela é refeita uma vez e, se mudarem de novo,
+    levanta `BancoOcupado`. O que a comparação não pega: uma escrita que deixe esses três valores
+    iguais (o instante de modificação tem a resolução do sistema de arquivos) e uma escrita
+    durante a leitura sem `-wal` com conteúdo, que não é copiada. A conferência definitiva é a que
+    roda dentro da transação de escrita, e é ela que garante o resultado.
     """
     caminho = Path(pasta) / ARQUIVO_TRANSACIONAL
     if not caminho.is_file():
         yield None
         return
-    wal = caminho.with_name(caminho.name + "-wal")
     with tempfile.TemporaryDirectory(prefix="sift-leitura-") as temporaria:
         try:
-            if wal.exists() and wal.stat().st_size > 0:
-                copia = Path(temporaria) / ARQUIVO_TRANSACIONAL
-                shutil.copyfile(caminho, copia)
-                shutil.copyfile(wal, copia.with_name(copia.name + "-wal"))
-                conexao = sqlite3.connect(copia)
-            else:
-                conexao = sqlite3.connect(
-                    f"{caminho.resolve().as_uri()}?mode=ro&immutable=1", uri=True
-                )
+            conexao = _abrir_leitura_previa(caminho, Path(temporaria))
         except sqlite3.Error as erro:
             raise traduzir_erro(erro) from erro
         except OSError as erro:

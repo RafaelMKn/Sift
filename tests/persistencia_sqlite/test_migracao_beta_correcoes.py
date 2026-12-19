@@ -30,6 +30,13 @@ Rodada 3 (QA e Revisor de IA sobre `a7e7b4c`):
 12. O `lote_id` do histórico é validado antes de virar caminho:
     `test_lote_id_fora_do_formato_e_recusado_antes_de_ler_a_pasta`.
 
+Rodada 4 (QA sobre `84d05e7`): um checkpoint entre a cópia do banco e a do `-wal` dá uma imagem
+legível e antiga, que a leitura prévia não pode aceitar:
+13. `test_checkpoint_entre_as_copias_nao_deixa_passar_a_imagem_antiga` (a cópia é repetida e a
+    segunda sai coerente: recusa por divergência) e
+    `test_banco_que_muda_durante_as_duas_copias_e_recusado_como_em_uso` (muda nas duas tentativas:
+    recusa por banco em uso). Nos dois: nenhum backup e banco, `-wal` e `-shm` iguais.
+
 Cópia fiel por rodada (`registro_legado` com `rodada_id` na chave, migração 0002):
 
 9. Cada rodada do Lead tem a sua cópia, a anterior fica intacta, repetir é idempotente:
@@ -41,6 +48,7 @@ Cópia fiel por rodada (`registro_legado` com `rodada_id` na chave, migração 0
 
 import hashlib
 import json
+import shutil
 import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
@@ -50,6 +58,7 @@ import pytest
 
 from raio_x import empresas
 from raio_x.arquivos import gravar_json_resultado, ler_json_resultado
+from raio_x.db import sqlite as banco_sqlite
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.db.sqlite_migracao import MigracaoSqlite
 from raio_x.empresas import Alvo, ServicoEmpresas
@@ -735,6 +744,81 @@ def test_com_o_wal_vazio_a_recusa_por_divergencia_continua_sem_efeito(s, tmp_pat
         assert "mudaram na origem" in str(erro.value)
         assert not (tmp_path / "b1.tar.gz").exists()
         assert _arvore(s.pasta) == antes
+
+
+# ------------------------------------------------------------------ 13. checkpoint entre as cópias
+def _mexer_no_banco_entre_as_copias(monkeypatch, s, outra, acao, *, sempre):
+    """Depois de copiar o `sift.sqlite3` e antes de copiar o `-wal`, roda `acao` na outra conexão.
+
+    Devolve a lista com a árvore do banco medida logo depois de cada `acao`: o que o teste exige
+    é que a migração não mexa em nada além disso.
+    """
+    banco = pasta_do_banco(s.pasta) / "sift.sqlite3"
+    copiar = shutil.copyfile
+    arvores: list[dict[str, tuple[str, int]]] = []
+
+    def copyfile(origem, destino, **kwargs):
+        resultado = copiar(origem, destino, **kwargs)
+        if Path(origem) == banco and (sempre or not arvores):
+            acao(outra)
+            arvores.append(_arvore(s.pasta))
+        return resultado
+
+    monkeypatch.setattr(banco_sqlite.shutil, "copyfile", copyfile)
+    return arvores
+
+
+def test_checkpoint_entre_as_copias_nao_deixa_passar_a_imagem_antiga(
+    s, tmp_path, monkeypatch
+):
+    """O banco copiado é de antes do checkpoint e o `-wal` copiado, de depois: sem as tabelas da
+    migração, a leitura diria "nada migrado". A conferência prévia precisa recusar mesmo assim."""
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(s.pasta)) as outra:
+        migrar(s.pasta, backup=tmp_path / "b0.tar.gz")
+        assert (pasta_do_banco(s.pasta) / "sift.sqlite3-wal").stat().st_size > 0
+        _mudar_registro(s.pasta)
+        arquivos_de_fora = sorted(p.name for p in tmp_path.iterdir())
+        arvores = _mexer_no_banco_entre_as_copias(
+            monkeypatch,
+            s,
+            outra,
+            lambda c: c.tx.execute("PRAGMA wal_checkpoint(TRUNCATE)"),
+            sempre=False,
+        )
+        with pytest.raises(MigracaoRecusada) as erro:
+            migrar(s.pasta, backup=tmp_path / "b1.tar.gz")
+        assert len(arvores) == 1  # a primeira cópia foi descartada
+        assert "mudaram na origem" in str(
+            erro.value
+        )  # a segunda, coerente, viu a mudança
+        assert not (tmp_path / "b1.tar.gz").exists()
+        assert sorted(p.name for p in tmp_path.iterdir()) == arquivos_de_fora
+        assert _arvore(s.pasta) == arvores[-1]
+
+
+def test_banco_que_muda_durante_as_duas_copias_e_recusado_como_em_uso(
+    s, tmp_path, monkeypatch
+):
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(s.pasta)) as outra:
+        migrar(s.pasta, backup=tmp_path / "b0.tar.gz")
+        _mudar_registro(s.pasta)
+        arquivos_de_fora = sorted(p.name for p in tmp_path.iterdir())
+        contador = iter(range(1, 100))
+
+        def escrever_e_checkpoint(c):
+            c.tx.execute(f"PRAGMA application_id = {next(contador)}")  # um commit novo
+            c.tx.execute("PRAGMA wal_checkpoint(PASSIVE)")
+
+        arvores = _mexer_no_banco_entre_as_copias(
+            monkeypatch, s, outra, escrever_e_checkpoint, sempre=True
+        )
+        with pytest.raises(MigracaoRecusada) as erro:
+            migrar(s.pasta, backup=tmp_path / "b1.tar.gz")
+        assert len(arvores) == 2  # uma tentativa e a repetição, e só
+        assert "em uso" in str(erro.value) and "nada foi feito" in str(erro.value)
+        assert not (tmp_path / "b1.tar.gz").exists()
+        assert sorted(p.name for p in tmp_path.iterdir()) == arquivos_de_fora
+        assert _arvore(s.pasta) == arvores[-1]
 
 
 # ------------------------------------------------------------------ 12. lote_id do histórico
