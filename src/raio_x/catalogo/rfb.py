@@ -9,7 +9,10 @@ jurídicas), aplica o recorte do Beta e entrega o lote ao `publicar` do catálog
 - Filtro: UF do recorte e CNAE do mapa (`classificar_cnae`: principal `principal` ou
   `ambos`; secundário só `ambos`). Toda situação cadastral é importada e gravada.
 - Arquivo malformado ou com codificação inesperada recusa a importação inteira com
-  `LoteRecusado`, antes de qualquer escrita no catálogo.
+  `LoteRecusado`, antes de qualquer escrita no catálogo. NUL e UTF-8 válido recusam em
+  qualquer campo. O caractere de controle C1 só recusa quando está num campo que o
+  importador lê (#160): onde a leitura acessa a coluna é que decide, sem uma lista à
+  parte; em campo não lido ele é ignorado e contado em `RecorteRfb.c1_em_coluna_nao_usada`.
 - Geolocalização indisponível até a #111 decidir a fonte dos centroides (P9).
 - LGPD (#129): no nome empresarial e no nome fantasia do empresário individual (natureza
   2135), o CPF (11 dígitos, com ou sem pontuação; `mascarar_cpf_no_nome`) é trocado por
@@ -31,7 +34,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, NamedTuple
 
 from raio_x.catalogo.erros import LoteRecusado, ParametroInvalido, Problema
 from raio_x.catalogo.mapa_cnae import MAPA_CNAE, Classificacao, classificar_cnae
@@ -119,6 +122,9 @@ UFS_RFB = frozenset(
 
 Caminhos = Path | str | Sequence[Path | str]
 
+# Caractere de controle C1 (U+0080 a U+009F): em ISO-8859-1 é o byte 0x80 a 0x9F.
+_C1 = re.compile("[\x80-\x9f]")
+
 
 class _Recusa(Exception):  # noqa: N818 — sinal interno, vira `LoteRecusado`.
     def __init__(self, codigo: str, tabela: str, linha: int | None = None) -> None:
@@ -126,12 +132,25 @@ class _Recusa(Exception):  # noqa: N818 — sinal interno, vira `LoteRecusado`.
         self.problema = Problema(codigo, tabela, linha)
 
 
+class OcorrenciaC1(NamedTuple):
+    """Campos com byte C1 que o importador não lê: só a contagem, nunca o conteúdo.
+
+    `coluna` é a posição a partir de 0, a mesma das constantes `E_*` e `S_*`; `total` conta
+    os campos dessa tabela e coluna com ao menos um byte C1.
+    """
+
+    tabela: str
+    coluna: int
+    total: int
+
+
 @dataclass(frozen=True)
 class RecorteRfb:
     """O recorte lido: registros prontos para `publicar` e contagens da leitura.
 
     `nomes_mascarados` conta os campos de nome (empresarial e fantasia) em que a máscara
-    do CPF foi aplicada; cada campo conta uma vez.
+    do CPF foi aplicada; cada campo conta uma vez. `c1_em_coluna_nao_usada` traz, por
+    tabela e coluna, os campos com byte C1 que a leitura não usou (#160).
     """
 
     estabelecimentos: tuple[dict[str, Any], ...]
@@ -139,6 +158,35 @@ class RecorteRfb:
     lotes_lidos: int
     maior_lote: int
     nomes_mascarados: int = 0
+    c1_em_coluna_nao_usada: tuple[OcorrenciaC1, ...] = ()
+
+
+class _RegistroComC1:
+    """Registro com byte C1 em algum campo: o acesso a esse campo recusa o arquivo.
+
+    A recusa fica no acesso, então o conjunto de colunas verificadas é o das colunas que o
+    código lê, e não uma lista paralela. Só registros com C1 usam esta classe; os demais
+    seguem como `list[str]`. Os campos com C1 que ninguém acessou são os contados.
+    """
+
+    __slots__ = ("_campos", "_linha", "_tabela", "colunas_c1")
+
+    def __init__(self, campos: list[str], tabela: str, linha: int) -> None:
+        self._campos = campos
+        self._tabela = tabela
+        self._linha = linha
+        self.colunas_c1 = frozenset(i for i, c in enumerate(campos) if _C1.search(c))
+
+    def __len__(self) -> int:
+        return len(self._campos)
+
+    def __getitem__(self, indice: int) -> str:
+        if indice in self.colunas_c1:
+            raise _Recusa("codificacao_inesperada", self._tabela, self._linha)
+        return self._campos[indice]
+
+
+_Campos = list[str] | _RegistroComC1
 
 
 class _Contagem:
@@ -146,10 +194,25 @@ class _Contagem:
         self.tamanho_lote = tamanho_lote
         self.lotes = 0
         self.maior_lote = 0
+        self.c1: dict[tuple[str, int], int] = {}
 
     def lote(self, tamanho: int) -> None:
         self.lotes += 1
         self.maior_lote = max(self.maior_lote, tamanho)
+
+    def campos_c1_nao_lidos(self, tabela: str, registro: _RegistroComC1) -> None:
+        for coluna in registro.colunas_c1:
+            self.c1[(tabela, coluna)] = self.c1.get((tabela, coluna), 0) + 1
+
+    def ocorrencias_c1(self) -> tuple[OcorrenciaC1, ...]:
+        return tuple(OcorrenciaC1(t, c, n) for (t, c), n in sorted(self.c1.items()))
+
+
+class _LinhasComC1:
+    """Quantas linhas lidas até agora tinham byte C1 (para marcar o registro que as usa)."""
+
+    def __init__(self) -> None:
+        self.total = 0
 
 
 # ------------------------------------------------------------------ leitura
@@ -178,8 +241,10 @@ def _abrir_binario(caminho: Path, tabela: str) -> Iterator[IO[bytes]]:
 def _decodificar(bruta: bytes, tabela: str, linha: int) -> str:
     """ISO-8859-1, a codificação dos arquivos publicados; qualquer outra é recusada.
 
-    Recusa NUL (UTF-16/32), UTF-8 válido com acento (inclusive com BOM) e caracteres de
-    controle C1, que não existem em texto ISO-8859-1.
+    Recusa NUL (UTF-16/32) e UTF-8 válido com acento (inclusive com BOM), em qualquer
+    campo da linha. Os caracteres de controle C1 não são recusados aqui: quem decide é a
+    leitura do campo (`_RegistroComC1`), porque em texto ISO-8859-1 um C1 isolado é sujeira
+    do dado, não prova de arquivo em outra codificação (#160).
     """
     if b"\x00" in bruta:
         raise _Recusa("codificacao_inesperada", tabela, linha)
@@ -191,29 +256,52 @@ def _decodificar(bruta: bytes, tabela: str, linha: int) -> str:
         pass
     else:
         raise _Recusa("codificacao_inesperada", tabela, linha)
-    texto = bruta.decode("iso-8859-1")
-    if any("\x80" <= c <= "\x9f" for c in texto):
-        raise _Recusa("codificacao_inesperada", tabela, linha)
-    return texto
+    return bruta.decode("iso-8859-1")
 
 
-def _linhas_texto(binario: IO[bytes], tabela: str) -> Iterator[str]:
+def _linhas_texto(
+    binario: IO[bytes], tabela: str, com_c1: _LinhasComC1
+) -> Iterator[str]:
     for numero, bruta in enumerate(binario, start=1):
-        yield _decodificar(bruta, tabela, numero)
+        texto = _decodificar(bruta, tabela, numero)
+        if not bruta.isascii() and _C1.search(texto):
+            com_c1.total += 1
+        yield texto
+
+
+def _registros(
+    leitor: Any, com_c1: _LinhasComC1, tabela: str, colunas: int, todas_lidas: bool
+) -> Iterator[_Campos]:
+    """Os registros do CSV; o que tem byte C1 vira `_RegistroComC1`.
+
+    Com `todas_lidas` (tabelas de domínio, que gravam os dois campos), ou quando o número
+    de colunas está errado e não há como saber qual campo é qual, o C1 recusa na hora.
+    """
+    anterior = com_c1.total
+    for registro in leitor:
+        if com_c1.total != anterior:
+            anterior = com_c1.total
+            if todas_lidas or len(registro) != colunas:
+                raise _Recusa("codificacao_inesperada", tabela, leitor.line_num)
+            yield _RegistroComC1(registro, tabela, leitor.line_num)
+        else:
+            yield registro
 
 
 def _lotes_do_arquivo(
-    caminho: Path, tabela: str, colunas: int, tamanho_lote: int
-) -> Iterator[list[list[str]]]:
+    caminho: Path, tabela: str, colunas: int, tamanho_lote: int, todas_lidas: bool
+) -> Iterator[list[_Campos]]:
     with _abrir_binario(caminho, tabela) as binario:
+        com_c1 = _LinhasComC1()
         leitor = csv.reader(
-            _linhas_texto(binario, tabela),
+            _linhas_texto(binario, tabela, com_c1),
             delimiter=";",
             quotechar='"',
             strict=True,
         )
+        registros = _registros(leitor, com_c1, tabela, colunas, todas_lidas)
         try:
-            while lote := list(islice(leitor, tamanho_lote)):
+            while lote := list(islice(registros, tamanho_lote)):
                 lote = [linha for linha in lote if linha]
                 if any(len(linha) != colunas for linha in lote):
                     raise _Recusa("colunas_inesperadas", tabela)
@@ -229,17 +317,31 @@ def _caminhos(valor: Caminhos) -> list[Path]:
 
 
 def _lotes(
-    arquivos: Caminhos, tabela: str, colunas: int, contagem: _Contagem
-) -> Iterator[tuple[int, list[list[str]]]]:
-    """Lotes de no máximo `tamanho_lote` registros e o número do primeiro deles."""
+    arquivos: Caminhos,
+    tabela: str,
+    colunas: int,
+    contagem: _Contagem,
+    *,
+    todas_lidas: bool = False,
+) -> Iterator[tuple[int, list[_Campos]]]:
+    """Lotes de no máximo `tamanho_lote` registros e o número do primeiro deles.
+
+    O consumidor lê o lote inteiro antes de pedir o próximo; só então os campos com byte C1
+    que ele não leu entram na contagem (`todas_lidas` recusa qualquer C1 no registro).
+    """
     caminhos = _caminhos(arquivos)
     if not caminhos:
         raise _Recusa("arquivo_ausente", tabela)
     lidos = 0
     for caminho in caminhos:
-        for lote in _lotes_do_arquivo(caminho, tabela, colunas, contagem.tamanho_lote):
+        for lote in _lotes_do_arquivo(
+            caminho, tabela, colunas, contagem.tamanho_lote, todas_lidas
+        ):
             contagem.lote(len(lote))
             yield lidos + 1, lote
+            for registro in lote:
+                if isinstance(registro, _RegistroComC1):
+                    contagem.campos_c1_nao_lidos(tabela, registro)
             lidos += len(lote)
 
 
@@ -250,9 +352,11 @@ def _tabela_de_dominio(
     arquivos: Caminhos, tabela: str, tamanho_codigo: int, contagem: _Contagem
 ) -> dict[str, str]:
     saida: dict[str, str] = {}
-    for primeiro, lote in _lotes(arquivos, tabela, N_COLUNAS_DOMINIO, contagem):
-        for deslocamento, (codigo, descricao) in enumerate(lote):
-            codigo = codigo.strip()
+    for primeiro, lote in _lotes(
+        arquivos, tabela, N_COLUNAS_DOMINIO, contagem, todas_lidas=True
+    ):
+        for deslocamento, registro in enumerate(lote):
+            codigo, descricao = registro[0].strip(), registro[1]
             linha = primeiro + deslocamento
             if len(codigo) != tamanho_codigo or not codigo.isdigit():
                 raise _Recusa("formato_invalido", tabela, linha)
@@ -277,7 +381,7 @@ def _secundarios(texto: str) -> list[str]:
     return sorted(set(codigos))
 
 
-def _cnpj(colunas: list[str]) -> str:
+def _cnpj(colunas: _Campos) -> str:
     basico, ordem, dv = (colunas[i].strip() for i in (S_BASICO, S_ORDEM, S_DV))
     cnpj = basico + ordem + dv
     if not (cnpj.isdigit() and (len(basico), len(ordem), len(dv)) == (8, 4, 2)):
@@ -290,7 +394,7 @@ def _situacao(codigo: str) -> str:
 
 
 def _estabelecimento_do_recorte(
-    colunas: list[str], linha: int, municipios: dict[str, str], coleta: Coleta
+    colunas: _Campos, linha: int, municipios: dict[str, str], coleta: Coleta
 ) -> dict[str, Any] | None:
     """Registro parcial (sem os dados da empresa) ou `None` se fora do recorte."""
     uf = colunas[S_UF].strip()
@@ -321,7 +425,7 @@ def _estabelecimento_do_recorte(
 
 
 def _completar_estabelecimento(
-    colunas: list[str],
+    colunas: _Campos,
     linha: int,
     municipios: dict[str, str],
     coleta: Coleta,
@@ -365,8 +469,8 @@ def _completar_estabelecimento(
 
 
 def _converter(
-    funcao: Callable[[list[str]], Any],
-    colunas: list[str],
+    funcao: Callable[[_Campos], Any],
+    colunas: _Campos,
     campo: str,
     linha: int,
     coleta: Coleta,
@@ -535,7 +639,12 @@ def ler_recorte_rfb(
     registros, mascarados = _juntar(parciais, dados, nomes_naturezas, coleta)
     coleta.exigir_vazia()
     return RecorteRfb(
-        tuple(registros), lidos, contagem.lotes, contagem.maior_lote, mascarados
+        tuple(registros),
+        lidos,
+        contagem.lotes,
+        contagem.maior_lote,
+        mascarados,
+        contagem.ocorrencias_c1(),
     )
 
 
