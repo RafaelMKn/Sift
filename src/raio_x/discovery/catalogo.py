@@ -11,6 +11,12 @@ ordem canônica do plano), uma de cada vez, e dentro de cada combinação a orde
 do `limite` pedido, que é o saldo do orçamento do plano. O cursor é
 `<fase>:<combinação>:<chave>`, com a chave vazia no início da combinação.
 
+O cursor só aponta para onde há registro: ao terminar uma combinação, uma sondagem de
+no máximo um registro por combinação seguinte (o catálogo já lê um a mais por página, pelo
+mesmo motivo) acha a próxima que não está vazia. Sem ela, `proximo` é `None`. Assim a
+descoberta só sinaliza orçamento esgotado quando ainda há o que ler. A sondagem não devolve
+nem processa o registro e não entra em `lidos`.
+
 O catálogo não liga um ponto do OSM a um CNPJ (#114): o ponto é um candidato próprio, sem
 CNPJ, e nenhum cruzamento por nome, domínio ou posição é feito. Os pontos do OSM não têm
 CNAE: com `cnaes` no plano o OSM não é consultado (aviso `osm_nao_consultado_com_cnae`).
@@ -77,7 +83,7 @@ class AdaptadorCatalogo:
             lidos, tem_mais = self._consultar(plano, posicao, limite)
             if lidos:
                 return self._pagina(plano, posicao, lidos, tem_mais)
-            posicao = self._seguinte(plano, posicao)
+            posicao = self._proxima_com_registro(plano, posicao)
         return PaginaBruta((), None, self._catalogo.versao, 0, self._avisos(plano))
 
     @staticmethod
@@ -116,6 +122,15 @@ class AdaptadorCatalogo:
             return _Posicao("osm", 0)
         return None
 
+    def _proxima_com_registro(
+        self, plano: QueryPlan, posicao: _Posicao
+    ) -> _Posicao | None:
+        """A primeira combinação depois de `posicao` que tem registro, ou `None`."""
+        seguinte = self._seguinte(plano, posicao)
+        while seguinte is not None and not self._consultar(plano, seguinte, 1)[0]:
+            seguinte = self._seguinte(plano, seguinte)
+        return seguinte
+
     def _consultar(
         self, plano: QueryPlan, posicao: _Posicao, limite: int
     ) -> tuple[list[Estabelecimento] | list[PontoOsm], bool]:
@@ -148,7 +163,7 @@ class AdaptadorCatalogo:
         seguinte = (
             replace(posicao, apos=_chave(lidos[-1]))
             if tem_mais
-            else self._seguinte(plano, posicao)
+            else self._proxima_com_registro(plano, posicao)
         )
         quer = set(plano.tipos_negocio)
         itens = tuple(
@@ -165,7 +180,7 @@ class AdaptadorCatalogo:
             None if seguinte is None else seguinte.cursor(),
             self._catalogo.versao,
             len(lidos),
-            self._avisos(plano) if seguinte is None else (),
+            self._avisos(plano),
         )
 
     def normalize(self, bruto: object) -> Candidato:

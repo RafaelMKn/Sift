@@ -57,12 +57,12 @@ O adaptador não declara a própria autorização. Antes de consultar qualquer c
 
 [`catalogo.py`](../../src/raio_x/discovery/catalogo.py). `AdaptadorCatalogo(catalogo)` recebe uma `VersaoCatalogo` já aberta (`raio_x.catalogo.abrir`), que quem chama fecha. Só usa `estabelecimentos` e `pontos_osm`; não altera o catálogo. Como todas as páginas saem do mesmo objeto, a versão não muda no meio.
 
-- **Fluxo:** primeiro os estabelecimentos da RFB; depois os pontos do OSM. Cursores: `rfb:<combinação>:<cnpj>` e `osm:<combinação>:<tipo>:<id>`, com a chave vazia no início da combinação.
+- **Fluxo:** primeiro os estabelecimentos da RFB; depois os pontos do OSM. Cursores: `rfb:<combinação>:<cnpj>` e `osm:<combinação>:<tipo>:<id>`, com a chave vazia no início da combinação. O cursor só aponta para onde há registro: ao terminar uma combinação, o adaptador sonda as seguintes (no máximo um registro por combinação, como o catálogo faz ao ler um a mais por página) e devolve `proximo` `None` se todas estiverem vazias. A sondagem não devolve nem processa o registro e não entra em `lidos`.
 - **Filtros em lista:** uma consulta ao catálogo por combinação (UF, município, CNAE e Tipo de negócio, na ordem canônica do plano), uma de cada vez e cada uma com no máximo o `limite` que resta, então o total lido respeita o orçamento. A ordem é por combinação e, dentro dela, por CNPJ (RFB) ou por tipo e id (OSM). O mesmo registro que casa com duas combinações (por exemplo, dois CNAEs) é mesclado depois, pela deduplicação, e a leitura repetida conta no orçamento.
 - **RFB:** `ufs`, `municipios`, `cnaes` e `tipos_negocio`. Cada registro vira um candidato com `fonte` `rfb`, o CNPJ, `nome_fantasia` (ou o nome empresarial), o CNAE principal e o Tipo de negócio esperado.
 - **OSM:** `ufs` e `municipios` vão para a consulta; `tipos_negocio` filtra pelo tipo esperado das etiquetas (`raio_x.catalogo.osm.tipos_esperados`). O ponto vira um candidato com `fonte` `osm`, a chave `<tipo>:<id>`, sem CNPJ.
 - **O que o catálogo não tem:** o ponto do OSM não traz CNPJ e a RFB não traz site. Nenhum cruzamento por nome, domínio ou posição é feito, então um ponto do OSM é sempre um candidato próprio e todo candidato do catálogo tem `dominio` `None`. Empresa sem site continua candidata. O campo `dominio` existe para adaptadores que o tragam.
-- **Com `cnaes` no plano**, o OSM não é consultado (o ponto não tem CNAE) e o resultado traz o aviso `catalogo:osm_nao_consultado_com_cnae`.
+- **Com `cnaes` no plano**, o OSM não é consultado (o ponto não tem CNAE) e o resultado traz o aviso `catalogo:osm_nao_consultado_com_cnae`. O aviso depende só do plano: sai em toda página e, portanto, em qualquer parada (meta, orçamento ou fim das fontes), inclusive na primeira combinação.
 - **`texto`** não é aplicado pelo catálogo; o resultado traz o aviso `catalogo:filtro_nao_aplicado:texto`.
 - Parâmetro recusado pelo catálogo (por exemplo, CNAE fora do mapa do Beta) levanta o `ParametroInvalido` do catálogo.
 
@@ -84,10 +84,24 @@ Nunca se funde por nome nem por domínio: nenhum dos dois é consultado, nem na 
 - **Deduplicação:** o mesmo candidato (mesma identidade: o CNPJ, ou `<fonte>:<chave>`) visto de novo é mesclado: campo vazio é preenchido pelo outro e as `origens` se somam. Não há duplicata.
 - **Ambíguo não é promovido:** vai para `ambiguos`, nunca para `candidatos`, em qualquer escopo. Quem decide o que fazer com ele é a revisão humana, fora desta parte.
 - **Escopo:** `novas` promove só `nova`; `conhecidas`, só `conhecida`; `ambas`, as duas. O resto conta em `contagens.fora_do_escopo`.
-- **Parada e orçamento:** a leitura termina ao juntar `meta` promovíveis, ao esgotar a fonte ou ao gastar o `orcamento`, que é o máximo do total de registros lidos: cada consulta recebe só o saldo (`limite`), e uma página que leu mais é recusada. `orcamento_esgotado` só é verdadeiro quando a leitura parou no orçamento antes de juntar a `meta` e havia mais a ler; se a `meta` foi atingida, é falso, mesmo com o orçamento gasto. Um lote conta inteiro em `contagens.lidos`, mesmo que a `meta` seja atingida no meio dele. `contagens.lidos` nunca passa do `orcamento`.
+- **Parada e orçamento:** a leitura termina ao juntar `meta` promovíveis, ao esgotar a fonte ou ao gastar o `orcamento`, que é o máximo do total de registros lidos: cada consulta recebe só o saldo (`limite`), e uma página que leu mais é recusada. `orcamento_esgotado` só é verdadeiro quando a leitura parou no orçamento antes de juntar a `meta` e havia registro a ler (confirmado pela sondagem do adaptador); se a `meta` foi atingida, ou se só restam combinações vazias, é falso, mesmo com o orçamento gasto (veja "Sinais da descoberta"). Um lote conta inteiro em `contagens.lidos`, mesmo que a `meta` seja atingida no meio dele. `contagens.lidos` nunca passa do `orcamento`.
 - **Registro que não normaliza** (`CandidatoInvalido`) é contado em `contagens.recusados` e listado em `recusas` (adaptador e código, até 50), sem o valor. Códigos: `registro_nao_normalizado` e `cnpj_invalido`.
 - **Adaptador fora do contrato** levanta `AdaptadorInvalido`: página incoerente (`lidos` menor que os itens), página que leu mais que o `limite`, versão da fonte diferente entre as páginas, cursor que não avança, adaptador que não progride dentro do orçamento ou dois adaptadores com o mesmo nome.
-- **Avisos:** filtro do plano que o adaptador não aplica (`<adaptador>:filtro_nao_aplicado:<campo>`) e os avisos das páginas, em ordem alfabética.
+- **Avisos:** filtro do plano que o adaptador não aplica (`<adaptador>:filtro_nao_aplicado:<campo>`) e os avisos das páginas, em ordem alfabética e sem repetição.
+
+### Sinais da descoberta
+
+Para um catálogo com `cnaes` no plano e dois municípios (o OSM fica de fora), a saída é esta em cada parada. `lidos` é o que a leitura gastou do `orcamento`; os testes estão em `tests/discovery/test_discovery_sinais.py`.
+
+| Como a leitura termina | `orcamento_esgotado` | Aviso do OSM |
+|---|---|---|
+| `meta` atingida (no primeiro registro ou depois) | `False`, mesmo com o orçamento gasto | presente |
+| fontes lidas até o fim (`proximo` `None`) | `False` | presente |
+| orçamento gasto exatamente no último registro, sem nada depois | `False` | presente |
+| orçamento gasto e restam registros em outra combinação (ou no OSM, sem `cnaes`) | `True` | presente (com `cnaes`) |
+| orçamento gasto e as combinações seguintes estão vazias | `False` | presente |
+
+Sem `cnaes` no plano, o aviso do OSM não existe e as mesmas regras valem, contando também os pontos do OSM como "o que ler". `orcamento_esgotado` só é `True` quando há registro confirmado depois do último lido; uma combinação seguinte vazia não conta. Um adaptador seguinte que nem chegou a ser consultado porque o orçamento acabou conta como "há o que ler", pois a descoberta não lê além do orçamento para provar o contrário.
 
 ## Paginação e idempotência
 
@@ -104,4 +118,4 @@ bash verificar.d/py-importlinter.sh
 python scripts/checar-mypy-estritos.py
 ```
 
-Os testes usam um catálogo sintético publicado no próprio teste e CNPJs sintéticos com dígitos corretos (`cnpj_sintetico` de `tests/catalogo_sintetico.py`, sem empresa real). O dígito verificador errado só aparece nos testes de recusa. `tests/discovery/test_discovery_sqlite.py` roda a descoberta sobre o SQLite real, com Companies e Establishments registradas. Os domínios são `example.com`, reservado, e `example.com.br`, que o canário de domínios do projeto aceita como fictício.
+Os testes usam um catálogo sintético publicado no próprio teste e CNPJs sintéticos com dígitos corretos (`cnpj_sintetico` de `tests/catalogo_sintetico.py`, sem empresa real). O dígito verificador errado só aparece nos testes de recusa. `tests/discovery/test_discovery_sinais.py` fixa a matriz de sinais acima. `tests/discovery/test_discovery_sqlite.py` roda a descoberta sobre o SQLite real, com Companies e Establishments registradas. Os domínios são `example.com`, reservado, e `example.com.br`, que o canário de domínios do projeto aceita como fictício.
