@@ -22,6 +22,7 @@ from raio_x.pistas.tipos import (
     Clue,
     Edge,
     Node,
+    Origem,
     Result,
 )
 
@@ -55,9 +56,14 @@ class Decisao:
 
 
 class AvaliadorPolitica(Protocol):
-    """Ponto de extensão da política. O Policy Gate real é a #151; os testes usam um sintético."""
+    """Ponto de extensão da política. O Policy Gate real é a #151; os testes usam um sintético.
 
-    def avaliar(self, acao: Action, manifesto: Manifesto) -> Decisao: ...
+    Recebe a Action candidata, o manifesto do adaptador de destino e a pista que a originou:
+    `pista.semente` distingue o recurso informado com o alvo da pista descoberta, e
+    `pista.origem` diz de qual adaptador, fonte e recurso a aresta saiu.
+    """
+
+    def avaliar(self, acao: Action, manifesto: Manifesto, pista: Clue) -> Decisao: ...
 
 
 class Adaptador(Protocol):
@@ -119,7 +125,8 @@ class Roteador:
         self._acoes: list[Action] = []
         self._resultados: list[Result] = []
         self._descartes: list[Descarte] = []
-        self._vistas: set[tuple[str, Node, str]] = set()
+        self._vistas: set[tuple[str, Node, str]] = set()  # tríades com Action aprovada
+        self._negadas: set[tuple[tuple[str, Node, str], Origem | None]] = set()
         self._pendentes: dict[tuple[str, Node, str], Action] = {}
         self._contagem: Counter[str] = Counter()
         self._custo = 0
@@ -156,7 +163,7 @@ class Roteador:
         for aresta in resultado.arestas:
             _conferir_aresta(aresta, acao, manifesto)
         del self._pendentes[acao.chave]
-        self._resultados.append(resultado)
+        self._resultados.append(Result(acao, tuple(sorted(resultado.arestas))))
         return tuple(self._absorver(resultado.arestas))
 
     def executar(self, sementes: Iterable[Node]) -> Roteamento:
@@ -243,18 +250,19 @@ class Roteador:
         self, capacidade: str, manifesto: Manifesto, pista: Clue
     ) -> Action | None:
         chave = (capacidade, pista.recurso, pista.escopo)
-        motivo = self._barreira(chave, manifesto)
+        motivo = self._barreira(chave, pista.origem, manifesto)
         if motivo is not None:
             self._descartar(motivo, pista.recurso, f"{capacidade}/{pista.escopo}")
             return None
-        self._vistas.add(chave)
         acao = Action(capacidade, pista.recurso, pista.escopo, manifesto.nome)
-        decisao = self._avaliador.avaliar(acao, manifesto)
+        decisao = self._avaliador.avaliar(acao, manifesto, pista)
         if not isinstance(decisao, Decisao):
             raise PistaInvalida("O avaliador de política deve devolver uma Decisao.")
         if not decisao.aprovada:
+            self._negadas.add((chave, pista.origem))
             self._descartar(Motivo.POLITICA_NEGADA, pista.recurso, decisao.motivo)
             return None
+        self._vistas.add(chave)
         self._acoes.append(acao)
         self._pendentes[chave] = acao
         self._contagem[manifesto.nome] += 1
@@ -262,9 +270,12 @@ class Roteador:
         return acao
 
     def _barreira(
-        self, chave: tuple[str, Node, str], manifesto: Manifesto
+        self,
+        chave: tuple[str, Node, str],
+        origem: Origem | None,
+        manifesto: Manifesto,
     ) -> Motivo | None:
-        if chave in self._vistas:
+        if chave in self._vistas or (chave, origem) in self._negadas:
             return Motivo.DUPLICADA
         if len(self._acoes) >= self._limite:
             return Motivo.LIMITE_DE_PASSOS

@@ -156,6 +156,16 @@ class Clue:
             raise PistaInvalida("recurso da pista é obrigatório.")
         rotulo("escopo", self.escopo)
 
+    @property
+    def semente(self) -> bool:
+        """Verdadeiro para o recurso informado com o alvo; falso para pista descoberta."""
+        return self.aresta is None
+
+    @property
+    def origem(self) -> Origem | None:
+        """Origem da aresta que levou à pista; `None` para a semente."""
+        return None if self.aresta is None else self.aresta.origem
+
 
 @dataclass(frozen=True, slots=True)
 class Action:

@@ -11,6 +11,7 @@ from catalogo_sintetico import cnpj_sintetico
 
 from raio_x.pistas import (
     Action,
+    Clue,
     Decisao,
     Edge,
     EvidenciaRef,
@@ -92,16 +93,27 @@ class AdaptadorFalso:
 
 
 class AvaliadorSintetico:
-    """Aprova tudo, menos as ações cujas fontes (nome na política) foram negadas."""
+    """Aprova tudo, menos o que a política sintética nega.
 
-    def __init__(self, negar: Iterable[str] = ()) -> None:
+    `negar` são as fontes de destino (nome na política do manifesto) proibidas; `negar_origem`
+    são as fontes que não podem repassar o dado, decididas pela origem da pista descoberta.
+    """
+
+    def __init__(
+        self, negar: Iterable[str] = (), negar_origem: Iterable[str] = ()
+    ) -> None:
         self.negar = frozenset(negar)
+        self.negar_origem = frozenset(negar_origem)
         self.avaliadas: list[Action] = []
+        self.pistas: list[Clue] = []
 
-    def avaliar(self, acao: Action, manifesto: Manifesto) -> Decisao:
+    def avaliar(self, acao: Action, manifesto: Manifesto, pista: Clue) -> Decisao:
         self.avaliadas.append(acao)
+        self.pistas.append(pista)
         if manifesto.politica in self.negar:
             return Decisao(False, f"fonte negada: {manifesto.politica}")
+        if pista.origem is not None and pista.origem.fonte in self.negar_origem:
+            return Decisao(False, f"origem negada: {pista.origem.fonte}")
         return Decisao(True)
 
 

@@ -1,6 +1,6 @@
 # Pistas: grafo, manifesto de adaptador e roteador (#150)
 
-Parte 1 da [#37](https://github.com/RafaelMKn/Sift/issues/37). O pacote `raio_x.pistas` define os tipos do grafo de pistas, o manifesto de adaptador e o roteador determinístico, tudo em memória. Este documento é o contrato que o Policy Gate (#151) e os adaptadores (#152) usam. Ele descreve o que o código faz hoje; o que fica para as outras partes está em "Fora desta parte".
+Parte 1 da [#37](https://github.com/RafaelMKn/Sift/issues/37). O pacote `raio_x.pistas` define os tipos do grafo de pistas, o manifesto de adaptador e o roteador determinístico, tudo em memória. Este documento é o contrato que o Policy Gate (#151) e a persistência do grafo (#152) usam, e que os adaptadores devem seguir. Ele descreve o que o código faz hoje; o que fica para as outras partes está em "Fora desta parte".
 
 Camada: Domínio, ao lado de `observacoes` e acima de `empresas` ([arquitetura de camadas](arquitetura-camadas.md)). O pacote importa só `raio_x.erros` e `raio_x.empresas` (`normalizar_recurso`, `TIPOS_DE_RECURSO`). Não importa rede, banco, `coleta`, `pipeline`, `tarefas` nem `guardrails_*`; um teste confere os imports.
 
@@ -73,15 +73,15 @@ roteamento = roteador.executar([Node("dominio", "example.com")])
    Aresta descartada não entra no grafo e não gera Action.
    Uma semente `cnpj` com dígitos verificadores errados é entrada do chamador: `iniciar` levanta `PistaInvalida` antes de registrar qualquer nó.
 2. **Pista e ação.** Cada aresta aceita com `declara` ou `links_to` gera uma pista sobre o `para`. A pista vira uma Action por capacidade que algum adaptador aceita para aquele tipo de nó. Se mais de um adaptador tem a mesma capacidade, vale o de menor `custo` e, no empate, o de menor `nome`. Sem adaptador para o tipo: `sem_adaptador`.
-3. **Deduplicação.** Uma Action com a mesma tríade `(acao, recurso, escopo)` de uma já avaliada é descartada como `duplicada`. A aresta que levou a ela continua no grafo; é assim que `site → agregador → site` termina. Outro escopo sobre o mesmo recurso é outra Action.
+3. **Deduplicação.** Uma Action com a mesma tríade `(acao, recurso, escopo)` de uma Action já aprovada é descartada como `duplicada` (a regra 5 trata a pista negada). A aresta que levou a ela continua no grafo; é assim que `site → agregador → site` termina. Outro escopo sobre o mesmo recurso é outra Action.
 4. **Limites.** `limite_de_acoes` (global) e `Manifesto.limite` (por adaptador) cortam as Actions seguintes com `limite_de_passos` e `limite_do_adaptador`; `Roteamento.completo` passa a ser `False`.
-5. **Política.** O roteador chama `avaliador.avaliar(acao, manifesto)` e só emite a Action cuja `Decisao.aprovada` é `True`. Uma negada vira `politica_negada`, com o motivo do avaliador em `detalhe`, e as outras pistas seguem. A negada não é reavaliada: a tríade já conta como vista. Um avaliador que não devolve `Decisao` faz o roteador levantar `PistaInvalida` antes de emitir a Action.
+5. **Política.** O roteador chama `avaliador.avaliar(acao, manifesto, pista)` e só emite a Action cuja `Decisao.aprovada` é `True`. A `pista` é o `Clue` que originou a Action: `pista.semente` é `True` para o recurso informado com o alvo (e `pista.origem` é `None`); numa pista descoberta, `pista.origem` é a `Origem` (adaptador, fonte e recurso) da aresta que a trouxe, e `pista.aresta` é a própria aresta. Uma negada vira `politica_negada`, com o motivo do avaliador em `detalhe`, e as outras pistas seguem. A tríade só conta como vista quando há Action aprovada. Uma negação vale para a combinação tríade e origem: a mesma origem não é reavaliada (`duplicada`), mas outra origem para a mesma tríade é avaliada. Depois que uma origem é aprovada, as pistas seguintes da mesma tríade, de qualquer origem, caem em `duplicada` sem nova avaliação, então sai uma única Action por tríade. Um avaliador que não devolve `Decisao` faz o roteador levantar `PistaInvalida` antes de emitir a Action.
 6. **Adaptadores não chamam adaptadores.** O adaptador recebe só a Action e devolve um `Result` com arestas. Quem escolhe a próxima Action é o roteador. Um `Result` de uma Action que o roteador não emitiu, ou que já foi respondida, levanta `ResultadoInvalido`.
 7. **Contrato do Result.** Toda aresta precisa ter `origem` igual a `(adaptador da Action, politica do manifesto, recurso da Action)` e `para.tipo` dentro de `emits`; senão, `ResultadoInvalido`. Nesse caso nada do `Result` é absorvido e a Action continua pendente.
 
 ### Determinismo
 
-Mesma entrada, mesma saída e mesma ordem. As sementes e as arestas de cada `Result` são ordenadas antes do uso (ordem natural dos tipos), então a ordem em que o adaptador devolve as arestas não muda o resultado. Dentro de uma pista, as Actions saem em ordem alfabética da capacidade. As Actions seguem a ordem de emissão; `nos` e `arestas` saem ordenados. O roteador não usa relógio, sorteio nem rede.
+Mesma entrada, mesma saída e mesma ordem. As sementes e as arestas de cada `Result` são ordenadas antes do uso (ordem natural dos tipos), então a ordem em que o adaptador devolve as arestas não muda o `Roteamento` inteiro. Isso vale também para `resultados`: cada `Result` guardado traz as arestas em ordem natural, com todas as que o adaptador devolveu (repetidas e as descartadas depois, sem filtro). Dentro de uma pista, as Actions saem em ordem alfabética da capacidade. As Actions seguem a ordem de emissão; `nos` e `arestas` saem ordenados. O roteador não usa relógio, sorteio nem rede.
 
 ### Motivos de descarte
 
@@ -90,23 +90,32 @@ Mesma entrada, mesma saída e mesma ordem. As sementes e as arestas de cada `Res
 | `sem_vinculo_com_alvo` | A aresta resolve outro alvo, ou o `de` dela não está no grafo. |
 | `identidade_ambigua` | A aresta resolve mais de um alvo. |
 | `cnpj_invalido` | O `para` da aresta é um `cnpj` cujos dígitos verificadores não conferem. |
-| `duplicada` | A tríade da Action já foi avaliada. |
+| `duplicada` | Já existe Action aprovada para a tríade, ou a mesma origem já teve a tríade negada. |
 | `sem_adaptador` | Nenhum adaptador aceita o tipo do nó. |
-| `politica_negada` | O avaliador negou a Action. |
+| `politica_negada` | O avaliador negou a Action para aquela origem. |
 | `limite_do_adaptador` | O adaptador atingiu o `limite` do manifesto. |
 | `limite_de_passos` | A investigação atingiu `limite_de_acoes`. |
 
 ## Para o Policy Gate (#151)
 
-Implemente o `AvaliadorPolitica` (`avaliar(acao, manifesto) -> Decisao`). O avaliador recebe a Action candidata e o manifesto do adaptador escolhido, inclusive `politica`, `custo` e `limite`. Os testes desta parte usam um avaliador sintético; nenhuma regra de política real está no pacote.
+Implemente o `AvaliadorPolitica` (`avaliar(acao, manifesto, pista) -> Decisao`). O avaliador recebe a Action candidata, o manifesto do adaptador de destino (inclusive `politica`, `custo` e `limite`) e a pista que a originou. A decisão por origem e destino usa `pista.origem.fonte` (nome da fonte de origem na política) e `manifesto.politica` (fonte de destino); para a semente, `pista.origem` é `None`. Os testes desta parte usam um avaliador sintético com direitos distintos por origem (`tests/pistas/pistas_sinteticas.py`); nenhuma regra de política real está no pacote.
 
-## Para os adaptadores (#152)
+## Para a persistência do grafo (#152)
+
+A #152 grava o grafo e liga as Actions aprovadas a WorkItems e as pistas aceitas, descartadas e negadas a RunEvents (conforme a issue). O roteador não grava nada. As saídas que ela consome, todas em `Roteamento`:
+
+- `arestas` e `nos`: o grafo aceito, em ordem natural. Cada `Edge` traz `origem` e `evidencia`.
+- `acoes`: as Actions aprovadas, na ordem de emissão; `Action.chave` é a tríade `(acao, recurso, escopo)` da idempotência.
+- `descartes`: um `Descarte` por pista ou aresta recusada, com `motivo` (ver a tabela), `recurso` e `detalhe`. O `Descarte` não carrega a origem da pista nem o id da Action.
+- `resultados`: o histórico, um `Result` por Action respondida, com todas as arestas que o adaptador devolveu (inclusive as que o roteador descartou depois), em ordem natural.
+
+## Para quem escrever adaptadores
 
 Implemente `manifesto` (um `Manifesto`) e `executar(acao) -> Result`. Devolva só arestas, com `Origem` e `EvidenciaRef` preenchidas. Os adaptadores desta parte são falsos e ficam em `tests/pistas/`.
 
 ## Fora desta parte
 
-- **Persistência e WorkItem:** o roteador não grava nada; a ligação com a fila e o checkpoint é a parte 3.
+- **Persistência e WorkItem:** o roteador não grava nada; gravar o grafo e ligar Actions a WorkItems e descartes a RunEvents é a #152 (parte 3).
 - **Política real:** o Policy Gate é a #151. O roteador só exige uma `Decisao`.
 - **Adaptadores reais, orçamento de custo e tentativa de um adaptador alternativo quando o escolhido é negado:** não existem aqui. `custo_total` só soma o custo declarado.
 

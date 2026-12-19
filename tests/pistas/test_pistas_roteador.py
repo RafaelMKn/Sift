@@ -7,6 +7,7 @@ import pytest
 
 from raio_x.pistas import (
     Action,
+    Clue,
     Decisao,
     Edge,
     FONTES_DE_POLITICA,
@@ -14,6 +15,7 @@ from raio_x.pistas import (
     ManifestoInvalido,
     Motivo,
     Node,
+    Origem,
     PistaInvalida,
     Relacao,
     Result,
@@ -27,6 +29,7 @@ from pistas_sinteticas import (
     CNPJ,
     CNPJ_DV_ERRADO,
     FONTE_AGREGADOR,
+    FONTE_SITES,
     MANIFESTO_AGREGADOR,
     MANIFESTO_RFB,
     MANIFESTO_SITE,
@@ -300,7 +303,8 @@ def test_acao_negada_pela_politica_nao_vira_action_e_nao_paralisa_as_outras() ->
         "consultar_cnpj",
     ]
     negada = [d for d in rota.descartes if d.motivo is Motivo.POLITICA_NEGADA]
-    assert [(d.recurso, d.detalhe) for d in negada] == [
+    # o perfil chega por duas origens (o site e o outro site); cada origem é avaliada uma vez
+    assert [(d.recurso, d.detalhe) for d in negada] == 2 * [
         (PERFIL, f"fonte negada: {FONTE_AGREGADOR}")
     ]
     assert any(
@@ -309,12 +313,108 @@ def test_acao_negada_pela_politica_nao_vira_action_e_nao_paralisa_as_outras() ->
     assert rota.completo
 
 
-def test_o_avaliador_so_ve_acao_e_manifesto_e_o_roteador_so_emite_o_aprovado() -> None:
-    chamadas: list[tuple[Action, Manifesto]] = []
+def _investigar_com_duas_origens(
+    negar_origem: Iterable[str],
+) -> tuple[Roteamento, AvaliadorSintetico, AdaptadorFalso]:
+    """O site e o agregador declaram o mesmo CNPJ: duas origens para a mesma tríade."""
+    manifesto = dataclasses.replace(MANIFESTO_AGREGADOR, emits=("cnpj", "dominio"))
+    site = _site_com(
+        lambda a: aresta(a, MANIFESTO_SITE, Relacao.DECLARA, SITE, CNPJ, "ev-site")
+    )
+    agregador = AdaptadorFalso(
+        manifesto,
+        lambda a: [aresta(a, manifesto, Relacao.DECLARA, PERFIL, CNPJ, "ev-agr")],
+    )
+    rfb = AdaptadorFalso(MANIFESTO_RFB)
+    avaliador = AvaliadorSintetico(negar_origem=negar_origem)
+    roteador = Roteador(
+        alvo=ALVO,
+        adaptadores=[site, agregador, rfb],
+        avaliador=avaliador,
+        limite_de_acoes=20,
+    )
+    return roteador.executar([SITE, PERFIL]), avaliador, rfb
+
+
+@pytest.mark.parametrize(
+    ("negar_origem", "avaliacoes", "motivos"),
+    [
+        # a primeira origem é negada e a segunda ainda é avaliada e aprovada
+        ({FONTE_SITES}, 2, [Motivo.POLITICA_NEGADA]),
+        # a primeira origem é aprovada; a segunda cai na tríade já aprovada, sem nova avaliação
+        ({FONTE_AGREGADOR}, 1, [Motivo.DUPLICADA]),
+    ],
+    ids=["primeira_origem_negada", "primeira_origem_aprovada"],
+)
+def test_duas_origens_para_a_mesma_triade_dao_uma_unica_action_aprovada(
+    negar_origem: set[str], avaliacoes: int, motivos: list[Motivo]
+) -> None:
+    rota, avaliador, rfb = _investigar_com_duas_origens(negar_origem)
+    assert [a.recurso for a in rota.acoes if a.acao == "consultar_cnpj"] == [CNPJ]
+    assert [c.recurso for c in rfb.chamadas] == [CNPJ]
+    assert [a.acao for a in avaliador.avaliadas].count("consultar_cnpj") == avaliacoes
+    assert _motivos(rota) == motivos
+    assert {e.origem.adaptador for e in rota.arestas if e.para == CNPJ} == {
+        "leitor_site",
+        "leitor_agregador",
+    }
+
+
+def test_negadas_as_duas_origens_nenhuma_action_sai_e_as_duas_sao_registradas() -> None:
+    rota, avaliador, rfb = _investigar_com_duas_origens({FONTE_SITES, FONTE_AGREGADOR})
+    assert not any(a.acao == "consultar_cnpj" for a in rota.acoes)
+    assert not rfb.chamadas
+    assert _motivos(rota) == [Motivo.POLITICA_NEGADA, Motivo.POLITICA_NEGADA]
+    assert [d.detalhe for d in rota.descartes] == [
+        f"origem negada: {FONTE_SITES}",
+        f"origem negada: {FONTE_AGREGADOR}",
+    ]
+
+
+def test_negada_por_uma_origem_nao_e_reavaliada_para_a_mesma_origem() -> None:
+    site = _site_com(
+        lambda a: aresta(a, MANIFESTO_SITE, Relacao.DECLARA, SITE, CNPJ, "ev-1"),
+        lambda a: aresta(a, MANIFESTO_SITE, Relacao.DECLARA, SITE, CNPJ, "ev-2"),
+    )
+    avaliador = AvaliadorSintetico(negar_origem={FONTE_SITES})
+    rota = Roteador(
+        alvo=ALVO,
+        adaptadores=[site, AdaptadorFalso(MANIFESTO_RFB)],
+        avaliador=avaliador,
+        limite_de_acoes=20,
+    ).executar([SITE])
+    assert [a.acao for a in avaliador.avaliadas].count("consultar_cnpj") == 1
+    assert _motivos(rota) == [Motivo.POLITICA_NEGADA, Motivo.DUPLICADA]
+
+
+def test_o_avaliador_distingue_a_semente_da_pista_descoberta_e_ve_a_origem() -> None:
+    avaliador = AvaliadorSintetico()
+    site, rfb = roteiro_site_cnpj_rfb()
+    Roteador(
+        alvo=ALVO,
+        adaptadores=[site, rfb],
+        avaliador=avaliador,
+        limite_de_acoes=20,
+    ).executar([SITE])
+    pistas = {
+        (a.acao, a.recurso): p
+        for a, p in zip(avaliador.avaliadas, avaliador.pistas, strict=True)
+    }
+    semente = pistas[("ler_site", SITE)]
+    assert semente.semente and semente.origem is None
+    descoberta = pistas[("consultar_cnpj", CNPJ)]
+    assert not descoberta.semente
+    assert descoberta.origem == Origem("leitor_site", FONTE_SITES, SITE)
+
+
+def test_o_avaliador_recebe_acao_manifesto_e_pista_e_o_roteador_so_emite_o_aprovado() -> (
+    None
+):
+    chamadas: list[tuple[Action, Manifesto, Clue]] = []
 
     class Avaliador:
-        def avaliar(self, acao: Action, manifesto: Manifesto) -> Decisao:
-            chamadas.append((acao, manifesto))
+        def avaliar(self, acao: Action, manifesto: Manifesto, pista: Clue) -> Decisao:
+            chamadas.append((acao, manifesto, pista))
             return Decisao(False, "tudo negado")
 
     roteador = Roteador(
@@ -325,14 +425,19 @@ def test_o_avaliador_so_ve_acao_e_manifesto_e_o_roteador_so_emite_o_aprovado() -
     )
     assert roteador.iniciar([SITE]) == ()
     assert chamadas == [
-        (Action("ler_site", SITE, "completo", "leitor_site"), MANIFESTO_SITE)
+        (
+            Action("ler_site", SITE, "completo", "leitor_site"),
+            MANIFESTO_SITE,
+            Clue(SITE, "completo"),
+        )
     ]
+    assert chamadas[0][2].semente and chamadas[0][2].origem is None
     assert roteador.instantaneo().acoes == ()
 
 
 def test_avaliador_que_nao_devolve_decisao_falha_sem_emitir_a_acao() -> None:
     class Avaliador:
-        def avaliar(self, acao: Action, manifesto: Manifesto) -> bool:
+        def avaliar(self, acao: Action, manifesto: Manifesto, pista: Clue) -> bool:
             return True
 
     roteador = Roteador(
@@ -369,11 +474,11 @@ def test_a_ordem_das_sementes_e_das_arestas_do_adaptador_nao_muda_a_saida() -> N
     normal = _rotear([site, rfb], sementes=[SITE, PERFIL])
     site2, rfb2 = roteiro_site_cnpj_rfb()
     outra = _rotear([invertido(rfb2), invertido(site2)], sementes=[PERFIL, SITE])
-    sem_perfil = lambda r: [a for a in r.acoes if a.recurso != PERFIL]  # noqa: E731
-    assert sem_perfil(normal) == sem_perfil(outra)
-    assert normal.nos == outra.nos
-    assert normal.arestas == outra.arestas
-    assert normal.descartes == outra.descartes
+    assert (
+        normal == outra
+    )  # retrato completo: ações, resultados, nós, arestas e descartes
+    assert any(len(r.arestas) == 2 for r in normal.resultados)  # a resposta da RFB
+    assert all(r.arestas == tuple(sorted(r.arestas)) for r in normal.resultados)
 
 
 def test_a_selecao_do_adaptador_empata_pelo_menor_custo_e_depois_pelo_nome() -> None:
