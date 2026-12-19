@@ -31,7 +31,7 @@ concurrency:
 jobs:
   python:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     outputs:
       c901: ${{ steps.verificar.outputs.c901 }}
       cobertura: ${{ steps.verificar.outputs.cobertura_python }}
