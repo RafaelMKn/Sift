@@ -120,7 +120,11 @@ class ExecucaoSqlite:
         prospecting_run_id: str | None,
         criada_em: str,
     ) -> bool:
-        """Cria a execução em `na_fila`. A migrada só nasce na migração dos JSON (#104)."""
+        """Cria a execução em `na_fila`. A migrada só nasce na migração dos JSON (#104).
+
+        Repetir o id com os mesmos dados (origem, vínculo de prospecção e `criada_em`) devolve
+        `False` e não altera nada; com qualquer dado diferente é `ConflitoDeIdentidade`.
+        """
         _exigir_texto(investigation_run_id, "investigation_run_id")
         if tipo_origem not in _ORIGENS_NOVAS:
             raise ExecucaoInvalida("Tipo de origem inválido para uma execução nova.")
@@ -147,7 +151,7 @@ class ExecucaoSqlite:
             if not criou:
                 existente = um(
                     tx.execute(
-                        "SELECT tipo_origem, prospecting_run_id FROM investigation_run"
+                        "SELECT tipo_origem, prospecting_run_id, criada_em FROM investigation_run"
                         " WHERE workspace_id = ? AND investigation_run_id = ?",
                         (workspace_id, investigation_run_id),
                     )
@@ -155,6 +159,7 @@ class ExecucaoSqlite:
                 if existente != {
                     "tipo_origem": tipo_origem,
                     "prospecting_run_id": prospecting_run_id,
+                    "criada_em": criada_em,
                 }:
                     raise ConflitoDeIdentidade(
                         "A execução já existe com outros dados; nada foi alterado."
@@ -266,7 +271,9 @@ class ExecucaoSqlite:
 
         Pedir o mesmo trabalho duas vezes não duplica: devolve a linha existente, com o id que ela
         já tinha, e `False`. A linha existente não é alterada (o limite de tentativas da segunda
-        chamada é ignorado). Um `work_item_id` já usado por outro trabalho é `ConflitoDeIdentidade`.
+        chamada é ignorado). Um `work_item_id` já usado por outro trabalho é `ConflitoDeIdentidade`,
+        inclusive quando a chave de idempotência pedida já pertence a um terceiro item: a colisão é
+        conferida sob a mesma trava de escrita, antes de devolver qualquer linha.
         """
         for campo, valor in (
             ("work_item_id", work_item_id),
@@ -306,11 +313,29 @@ class ExecucaoSqlite:
             linha = self._por_chave(
                 tx, workspace_id, investigation_run_id, acao, recurso, escopo
             )
-            if linha is None:
+            # `linha` None: o id pedido é de um trabalho com outra chave. `linha` com outro id: a
+            # chave já é de um item; só é a repetição legítima se o id pedido está livre. Ambos
+            # leem sob a trava de escrita, na mesma transação do INSERT.
+            if linha is None or (
+                linha["work_item_id"] != work_item_id
+                and self._id_em_uso(tx, workspace_id, work_item_id)
+            ):
                 raise ConflitoDeIdentidade(
                     "O id do item já pertence a outro trabalho; nada foi alterado."
                 )
             return linha, criou
+
+    @staticmethod
+    def _id_em_uso(
+        conexao: sqlite3.Connection, workspace_id: str, work_item_id: str
+    ) -> bool:
+        return (
+            conexao.execute(
+                "SELECT 1 FROM work_item WHERE workspace_id = ? AND work_item_id = ?",
+                (workspace_id, work_item_id),
+            ).fetchone()
+            is not None
+        )
 
     @traduzindo
     def obter_work_item(self, workspace_id: str, work_item_id: str) -> Linha | None:

@@ -11,7 +11,7 @@ import pytest
 from execucao_sintetica import AGORA, DEPOIS, WS_A
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
-from raio_x.erros import EstadoAnteriorDivergente
+from raio_x.erros import ConflitoDeIdentidade, EstadoAnteriorDivergente
 
 
 @pytest.fixture
@@ -200,3 +200,62 @@ def test_eventos_de_duas_conexoes_na_mesma_execucao_tem_sequencia_unica_e_contin
             e["carga"]["n"] for e in eventos if e["event_id"].startswith(prefixo)
         ]
         assert proprios == list(range(por_fio))
+
+
+def _disputar_itens(pasta, run_id, rodada):
+    """Uma conexão cria o item B enquanto outra pede o ID de A com a chave de idempotência de B."""
+    largada = threading.Barrier(2)
+    resultados: dict[str, object] = {}
+
+    def correr(nome: str, item: str) -> None:
+        arm = ArmazenamentoSqlite.abrir(pasta)
+        try:
+            largada.wait(timeout=10)
+            try:
+                resultados[nome] = arm.execucao.inserir_work_item(
+                    WS_A, item, run_id, "coletar", "dominio:b.example", "home", 3, AGORA
+                )[1]
+            except ConflitoDeIdentidade as erro:
+                resultados[nome] = erro
+        finally:
+            arm.fechar()
+
+    fios = [
+        threading.Thread(target=correr, args=("cria_b", f"b{rodada}")),
+        threading.Thread(target=correr, args=("id_de_a", f"a{rodada}")),
+    ]
+    for fio in fios:
+        fio.start()
+    for fio in fios:
+        fio.join(timeout=30)
+    assert not any(fio.is_alive() for fio in fios)
+    return resultados
+
+
+def test_colisao_simultanea_de_id_e_chave_de_idempotencia_de_itens_diferentes_e_recusada(
+    tmp_path,
+):
+    """ID de A + chave de B, enquanto outra conexão cria B: sempre recusado, sem alterar A nem B."""
+    pasta = tmp_path / "dados"
+    base = ArmazenamentoSqlite.abrir(pasta)
+    for rodada in range(6):
+        run_id = f"run-r{rodada}"
+        base.execucao.inserir_execucao(WS_A, run_id, "avulsa", None, AGORA)
+        base.execucao.inserir_work_item(
+            WS_A, f"a{rodada}", run_id, "coletar", "dominio:a.example", "home", 3, AGORA
+        )
+    base.fechar()
+    for rodada in range(6):
+        run_id = f"run-r{rodada}"
+        resultados = _disputar_itens(pasta, run_id, rodada)
+        assert resultados["cria_b"] is True, resultados
+        assert isinstance(resultados["id_de_a"], ConflitoDeIdentidade), resultados
+        leitura = ArmazenamentoSqlite.abrir(pasta)
+        try:
+            itens = leitura.execucao.listar_work_items(WS_A, run_id)
+        finally:
+            leitura.fechar()
+        assert [(i["work_item_id"], i["recurso"]) for i in itens] == [
+            (f"a{rodada}", "dominio:a.example"),
+            (f"b{rodada}", "dominio:b.example"),
+        ]

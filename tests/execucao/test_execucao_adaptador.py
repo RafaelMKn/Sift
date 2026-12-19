@@ -100,11 +100,38 @@ def test_criar_e_ler_a_execucao_nasce_na_fila(arm):
 
 def test_criar_de_novo_com_os_mesmos_dados_nao_duplica_e_com_outros_dados_recusa(arm):
     assert arm.execucao.inserir_execucao(WS_A, "run-1", "avulsa", None, AGORA) is True
-    assert arm.execucao.inserir_execucao(WS_A, "run-1", "avulsa", None, DEPOIS) is False
+    assert arm.execucao.inserir_execucao(WS_A, "run-1", "avulsa", None, AGORA) is False
     assert arm.execucao.obter_execucao(WS_A, "run-1")["criada_em"] == AGORA
     with pytest.raises(ConflitoDeIdentidade, match="outros dados"):
         arm.execucao.inserir_execucao(WS_A, "run-1", "prospeccao", "p-1", AGORA)
     assert arm.tx.execute("SELECT count(*) FROM investigation_run").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize(
+    ("tipo", "prospeccao", "criada_em"),
+    [
+        ("avulsa", None, DEPOIS),  # só a data diverge (achado 1 do QA)
+        ("prospeccao", "p-1", AGORA),  # só a origem diverge
+    ],
+)
+def test_repetir_o_id_com_dado_divergente_e_recusado_sem_gravar(
+    arm, tipo, prospeccao, criada_em
+):
+    arm.execucao.inserir_execucao(WS_A, "run-1", "avulsa", None, AGORA)
+    antes = arm.execucao.obter_execucao(WS_A, "run-1")
+    with pytest.raises(ConflitoDeIdentidade, match="outros dados"):
+        arm.execucao.inserir_execucao(WS_A, "run-1", tipo, prospeccao, criada_em)
+    assert arm.execucao.obter_execucao(WS_A, "run-1") == antes
+    assert arm.tx.execute("SELECT count(*) FROM investigation_run").fetchone()[0] == 1
+    assert not arm.tx.in_transaction
+
+
+def test_repetir_o_id_de_uma_execucao_de_prospeccao_confere_o_vinculo(arm):
+    assert arm.execucao.inserir_execucao(WS_A, "run-p", "prospeccao", "p-1", AGORA)
+    assert not arm.execucao.inserir_execucao(WS_A, "run-p", "prospeccao", "p-1", AGORA)
+    with pytest.raises(ConflitoDeIdentidade, match="outros dados"):
+        arm.execucao.inserir_execucao(WS_A, "run-p", "prospeccao", "p-2", AGORA)
+    assert arm.execucao.obter_execucao(WS_A, "run-p")["prospecting_run_id"] == "p-1"
 
 
 @pytest.mark.parametrize(
@@ -353,6 +380,44 @@ def test_chave_diferente_em_qualquer_parte_e_outro_item_e_o_id_de_outro_trabalho
     assert [
         i["work_item_id"] for i in arm.execucao.listar_work_items(WS_A, "run-2")
     ] == ["i-x3"]
+
+
+def test_id_de_um_item_com_a_chave_de_outro_e_recusado_sem_gravar(arm):
+    """Achado 2 do QA: ID de A + chave de idempotência de B não pode virar "B repetido"."""
+    levar_a(arm, WS_A, "run-1", "na_fila")
+    levar_a(arm, WS_A, "run-2", "na_fila")
+    a, _ = _item(arm, item="i-a", acao="coletar", recurso="dominio:a.example")
+    b, _ = _item(arm, item="i-b", acao="coletar", recurso="dominio:b.example")
+    c, _ = _item(
+        arm, item="i-c", run="run-2", acao="coletar", recurso="dominio:a.example"
+    )
+    antes = arm.execucao.listar_work_items(WS_A, "run-1") + [c]
+    colisoes = (
+        {"item": "i-a", "recurso": "dominio:b.example"},  # ID de A, chave de B
+        {"item": "i-b", "recurso": "dominio:a.example"},  # ID de B, chave de A
+        {"item": "i-a", "run": "run-2"},  # ID de A, chave de C (outra execução)
+        {"item": "i-a", "recurso": "dominio:novo.example"},  # ID de A, chave nova
+        {"item": "i-c"},  # ID de C, chave de A (na execução run-1)
+    )
+    for dados in colisoes:
+        with pytest.raises(ConflitoDeIdentidade, match="outro trabalho"):
+            _item(arm, **dados)
+        assert not arm.tx.in_transaction
+    assert (
+        arm.execucao.listar_work_items(WS_A, "run-1")
+        + [arm.execucao.obter_work_item(WS_A, "i-c")]
+        == antes
+    )
+    assert arm.tx.execute("SELECT count(*) FROM work_item").fetchone()[0] == 3
+    # A repetição legítima continua idempotente: mesmo ID e mesma chave, ou outro ID e a mesma chave.
+    assert _item(arm, item="i-a", acao="coletar", recurso="dominio:a.example") == (
+        a,
+        False,
+    )
+    assert _item(arm, item="i-novo", acao="coletar", recurso="dominio:b.example") == (
+        b,
+        False,
+    )
 
 
 def test_work_item_so_aponta_para_execucao_do_mesmo_workspace(arm):
