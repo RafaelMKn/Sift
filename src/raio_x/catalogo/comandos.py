@@ -9,8 +9,9 @@ traceback. O motivo é um texto fixo ou um código do catálogo, sem o valor rec
 desconhecida, faltando ou inválida) também sai como recusa, com o texto fixo de `USO`,
 porque o argparse repetiria o valor.
 
-Cada execução emite uma linha de log `catalogo_metrica` (logger `sift.catalogo`, stderr):
-tempo por etapa e linhas lidas, aceitas e recusadas por motivo. O stdout traz só o
+Cada execução emite uma linha de log `catalogo_metrica` (logger `sift.catalogo`, stderr),
+no sucesso e na recusa e em qualquer `SIFT_LOG_NIVEL`: tempo por etapa e, por fonte, linhas
+lidas e aceitas, problemas e linhas recusadas, e problemas por motivo. O stdout traz só o
 resultado em JSON, sem tempo, para a mesma consulta devolver o mesmo texto.
 """
 
@@ -32,6 +33,7 @@ from typing import Any, NoReturn
 from raio_x.catalogo.consulta import LIMITE_MAXIMO, LIMITE_PADRAO, abrir
 from raio_x.catalogo.erros import (
     CatalogoIndisponivel,
+    ContagemTabela,
     ErroCatalogo,
     LoteRecusado,
     ParametroInvalido,
@@ -47,7 +49,7 @@ from raio_x.catalogo.modelo import (
     fonte_rfb,
 )
 from raio_x.catalogo.osm import ExtratoInvalido, ler_pontos
-from raio_x.catalogo.publicacao import publicar, reverter, versao_atual
+from raio_x.catalogo.publicacao import publicar, reverter_versoes
 from raio_x.catalogo.rfb import SITUACOES_RFB, ler_recorte_rfb
 from raio_x.observabilidade import NOME_LOGGER
 from raio_x.observabilidade import etapa as etapa_do_log
@@ -64,7 +66,10 @@ GRUPOS_RFB = ("empresas", "estabelecimentos", "cnaes", "municipios", "naturezas"
 EXTENSOES_RFB = (".csv", ".zip")
 
 _LOG = logging.getLogger(f"{NOME_LOGGER}.catalogo")
-_NUMERO = re.compile(r"\d+")
+# A métrica é parte do contrato da execução: o nível do logger `sift` (`SIFT_LOG_NIVEL`)
+# não pode filtrá-la. O logger filho tem nível próprio; o handler continua o do `sift`.
+_LOG.setLevel(logging.INFO)
+_NUMERO = re.compile(r"[0-9]+")
 _FALHAS = {
     SemVersaoAtual: ("sem_versao_atual", "não há versão publicada neste catálogo."),
     ReversaoImpossivel: (
@@ -112,8 +117,17 @@ class Metrica:
     def fonte(self, nome: str, **valores: Any) -> None:
         self.linhas.setdefault(nome, {}).update(valores)
 
-    def recusar(self, fonte: str, motivos: dict[str, int], total: int) -> None:
-        self.fonte(fonte, recusadas_por_motivo=motivos, recusadas=total)
+    def recusar(self, fonte: str, contagem: ContagemTabela, amostra: int) -> None:
+        """Recusa de uma fonte: `problemas` e `recusadas_por_motivo` (problemas por código) e
+        `recusadas` (linhas) são a contagem completa; `diagnosticos_na_amostra`, só quantos
+        problemas a amostra de diagnósticos do erro guarda."""
+        self.fonte(
+            fonte,
+            problemas=contagem.problemas,
+            recusadas=contagem.linhas,
+            recusadas_por_motivo=dict(contagem.por_codigo),
+            diagnosticos_na_amostra=amostra,
+        )
 
     def emitir(self) -> None:
         _LOG.info(
@@ -197,11 +211,18 @@ def _exigir(args: argparse.Namespace, *nomes: str) -> None:
 def _limite(texto: str | None) -> int:
     if texto is None:
         return LIMITE_PADRAO
-    if not _NUMERO.fullmatch(texto) or not 1 <= int(texto) <= LIMITE_MAXIMO:
-        raise _Recusa(
-            "limite_invalido", f"--limite deve ser um inteiro de 1 a {LIMITE_MAXIMO}."
-        )
-    return int(texto)
+    if _NUMERO.fullmatch(texto):
+        # A faixa é conferida pelo tamanho do texto: `int()` recusa, com `ValueError`,
+        # texto com mais de 4300 dígitos, e esse erro não é recusa da CLI.
+        digitos = texto.lstrip("0")
+        if (
+            0 < len(digitos) <= len(str(LIMITE_MAXIMO))
+            and int(digitos) <= LIMITE_MAXIMO
+        ):
+            return int(digitos)
+    raise _Recusa(
+        "limite_invalido", f"--limite deve ser um inteiro de 1 a {LIMITE_MAXIMO}."
+    )
 
 
 def _arquivos_rfb(pasta: Path) -> dict[str, list[Path]]:
@@ -244,18 +265,34 @@ def _grupo_rfb(caminho: Path) -> str | None:
 
 
 def _fonte_do_problema(tabela: str) -> str:
+    """Tabela do problema → fonte da métrica.
+
+    O leitor da RFB nomeia o problema pelo grupo de arquivo (`estabelecimentos`,
+    `cnaes`...) e a validação, pela tabela do catálogo; só `ponto_osm` é do OSM.
+    """
     return "osm" if tabela == TABELA_PONTO_OSM else "rfb"
 
 
+def _somar_contagens(contagens: Sequence[ContagemTabela]) -> ContagemTabela:
+    motivos: Counter[str] = Counter()
+    for contagem in contagens:
+        motivos.update(contagem.por_codigo)
+    return ContagemTabela(
+        problemas=sum(c.problemas for c in contagens),
+        linhas=sum(c.linhas for c in contagens),
+        por_codigo=dict(sorted(motivos.items())),
+    )
+
+
 def _contar_problemas(erro: LoteRecusado, metrica: Metrica) -> None:
-    por_fonte: dict[str, Counter[str]] = {}
-    for problema in erro.problemas:
-        fonte = _fonte_do_problema(problema.tabela)
-        por_fonte.setdefault(fonte, Counter())[problema.codigo] += 1
-    total = erro.total_de_problemas
-    for fonte, motivos in por_fonte.items():
-        # O total do lote vai em cada fonte que teve problema entre os informados.
-        metrica.recusar(fonte, dict(sorted(motivos.items())), total)
+    """Cada fonte recebe a própria contagem completa; a amostra de diagnósticos só informa
+    quantos dos problemas dela o erro guarda."""
+    por_fonte: dict[str, list[ContagemTabela]] = {}
+    for tabela, contagem in erro.contagem.items():
+        por_fonte.setdefault(_fonte_do_problema(tabela), []).append(contagem)
+    amostra = Counter(_fonte_do_problema(p.tabela) for p in erro.problemas)
+    for fonte, contagens in por_fonte.items():
+        metrica.recusar(fonte, _somar_contagens(contagens), amostra[fonte])
 
 
 def _recusa_com_dados(erro: BaseException, metrica: Metrica) -> _Recusa | None:
@@ -264,7 +301,8 @@ def _recusa_com_dados(erro: BaseException, metrica: Metrica) -> _Recusa | None:
         _contar_problemas(erro, metrica)
         return _Recusa("lote_recusado", str(erro))
     if isinstance(erro, ExtratoInvalido):
-        metrica.recusar("osm", {erro.motivo: 1}, 1)
+        # O extrato inteiro é recusado por um motivo: um problema, sem linha.
+        metrica.recusar("osm", ContagemTabela(1, 0, {erro.motivo: 1}), 1)
         return _Recusa("extrato_invalido", str(erro))
     if isinstance(erro, PublicacaoFalhou):
         motivo = f"a publicação falhou na etapa {erro.etapa}; o ATUAL anterior foi preservado."
@@ -320,13 +358,21 @@ def _importar(args: argparse.Namespace, metrica: Metrica) -> dict[str, Any]:
         lidas=recorte.estabelecimentos_lidos,
         aceitas=len(recorte.estabelecimentos),
         recusadas=0,
+        problemas=0,
         recusadas_por_motivo={},
+        diagnosticos_na_amostra=0,
     )
     with metrica.etapa("leitura_osm"):
         pontos = ler_pontos(extrato)
     # O leitor do OSM só devolve os objetos aceitos: o total lido não é informado (null).
     metrica.fonte(
-        "osm", lidas=None, aceitas=len(pontos), recusadas=0, recusadas_por_motivo={}
+        "osm",
+        lidas=None,
+        aceitas=len(pontos),
+        recusadas=0,
+        problemas=0,
+        recusadas_por_motivo={},
+        diagnosticos_na_amostra=0,
     )
     with metrica.etapa("publicacao"):
         resultado = publicar(
@@ -351,8 +397,9 @@ def _importar(args: argparse.Namespace, metrica: Metrica) -> dict[str, Any]:
 def _reverter(args: argparse.Namespace, metrica: Metrica) -> dict[str, Any]:
     _exigir(args, "raiz")
     with metrica.etapa("reversao"):
-        revertida = versao_atual(args.raiz)
-        vigente = reverter(args.raiz)
+        # As duas versões vêm da mesma operação, sob a trava: uma publicação que entre
+        # antes dela não faz `versao` e `revertida` descreverem trocas diferentes.
+        revertida, vigente = reverter_versoes(args.raiz)
     return {"versao": vigente, "revertida": revertida}
 
 

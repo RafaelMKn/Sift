@@ -9,11 +9,15 @@ completa de recusas roda em processo, por `cli.main`, que é o mesmo caminho.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, fields
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -25,11 +29,11 @@ from catalogo_cli_sintetico import (
     entradas,
     metricas,
 )
-from catalogo_sintetico import arvore
+from catalogo_sintetico import arvore, estabelecimento, ponto_osm
 
 from raio_x import cli
-from raio_x.catalogo import abrir, comandos, listar_versoes, versao_atual
-from raio_x.catalogo.erros import CatalogoIndisponivel, ErroCatalogo
+from raio_x.catalogo import abrir, comandos, listar_versoes, publicacao, versao_atual
+from raio_x.catalogo.erros import CatalogoIndisponivel, ErroCatalogo, LoteRecusado
 from raio_x.catalogo.osm import ler_pontos
 from raio_x.catalogo.rfb import ler_recorte_rfb
 
@@ -53,7 +57,9 @@ def _recusas(stderr: str) -> list[str]:
     return [linha for linha in stderr.splitlines() if linha.startswith(PREFIXO)]
 
 
-def _processo(tmp_path: Path, *argumentos: str) -> subprocess.CompletedProcess[str]:
+def _processo(
+    tmp_path: Path, *argumentos: str, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603 — interpretador do próprio teste, sem shell.
         [sys.executable, "-m", "raio_x", "catalogo", *argumentos],
         capture_output=True,
@@ -61,6 +67,7 @@ def _processo(tmp_path: Path, *argumentos: str) -> subprocess.CompletedProcess[s
         timeout=120,
         check=False,
         cwd=tmp_path,
+        env=env,
     )
 
 
@@ -176,8 +183,14 @@ def test_reverter_volta_para_a_versao_anterior_pelo_executavel(
             + ["--versao-rfb", "1", "--versao-osm", "1"],
             "o extrato do OSM não existe",
         ),
+        # Texto numérico acima do limite de dígitos do `int()` do Python (4300): a
+        # recusa vem antes da conversão (L-012).
+        (
+            ["consultar", "--raiz", "vazio", "--limite", "9" * 5000],
+            "--limite deve ser um inteiro de 1 a 10000",
+        ),
     ],
-    ids=["uso", "sem-versao", "entrada"],
+    ids=["uso", "sem-versao", "entrada", "limite-numerico-enorme"],
 )
 def test_recusa_pelo_executavel_tem_prefixo_codigo_1_e_nenhum_traceback(
     tmp_path: Path, argumentos: list[str], trecho: str
@@ -189,6 +202,7 @@ def test_recusa_pelo_executavel_tem_prefixo_codigo_1_e_nenhum_traceback(
     assert len(recusas) == 1 and trecho in recusas[0]
     assert "Traceback" not in proc.stderr
     assert SENTINELA not in proc.stderr and str(tmp_path) not in proc.stderr
+    assert "9" * 12 not in proc.stderr  # o texto numérico recusado não volta
     assert list(tmp_path.iterdir()) == []  # a recusa não cria pasta nem arquivo
 
 
@@ -243,14 +257,18 @@ def test_importar_emite_uma_metrica_com_etapas_e_linhas_lidas_aceitas_e_recusada
         "lidas": esperado_rfb.estabelecimentos_lidos,
         "aceitas": len(esperado_rfb.estabelecimentos),
         "recusadas": 0,
+        "problemas": 0,
         "recusadas_por_motivo": {},
+        "diagnosticos_na_amostra": 0,
     }
     # O leitor do OSM só devolve o que aceita: o total lido fica `null`, nunca estimado.
     assert metrica["linhas"]["osm"] == {
         "lidas": None,
         "aceitas": len(ler_pontos(osm)),
         "recusadas": 0,
+        "problemas": 0,
         "recusadas_por_motivo": {},
+        "diagnosticos_na_amostra": 0,
     }
     assert esperado_rfb.estabelecimentos_lidos > len(esperado_rfb.estabelecimentos) > 0
 
@@ -293,7 +311,8 @@ def test_recusa_da_rfb_conta_as_linhas_recusadas_por_motivo(
     assert metrica["resultado"] == "recusada" and metrica["recusa"] == "lote_recusado"
     por_motivo = metrica["linhas"]["rfb"]["recusadas_por_motivo"]
     assert set(por_motivo) == {motivo} and por_motivo[motivo] >= 1
-    assert metrica["linhas"]["rfb"]["recusadas"] == sum(por_motivo.values())
+    # A unidade de cada campo é uma só: problemas somam os motivos; linhas são as recusadas.
+    assert metrica["linhas"]["rfb"]["problemas"] == sum(por_motivo.values())
     assert "osm" not in metrica["linhas"]  # nada foi lido do OSM depois da recusa
     assert not (tmp_path / "catalogo").exists()
 
@@ -372,6 +391,11 @@ RECUSAS_DE_ENTRADA = {
     "limite-zero": _consultar("--limite", "0"),
     "limite-acima-do-maximo": _consultar("--limite", "10001"),
     "limite-negativo": _consultar("--limite", "-3"),
+    "limite-numerico-enorme": _consultar("--limite", "9" * 5000),
+    "limite-enorme-com-zeros-a-esquerda": _consultar("--limite", "0" * 40 + "9" * 5000),
+    "limite-com-4301-digitos": _consultar("--limite", "9" * 4301),
+    "limite-com-digitos-nao-ascii": _consultar("--limite", "٣"),
+    "limite-com-espaco": _consultar("--limite", " 5"),
     "situacao-fora-do-vocabulario": _consultar("--situacao-cadastral", SENTINELA),
     "tipo-de-negocio-fora-dos-cinco": _consultar("--tipo-negocio", SENTINELA),
     "cnae-fora-do-mapa": _consultar("--cnae", "0000000"),
@@ -399,6 +423,9 @@ def test_toda_recusa_sai_com_prefixo_codigo_1_sem_traceback_sem_eco_e_sem_caminh
     assert len(_recusas(erro)) == 1 and not erro.startswith("Traceback")
     assert "Traceback" not in erro and 'File "' not in erro
     assert SENTINELA not in erro and str(tmp_path) not in erro
+    assert (
+        "9" * 12 not in erro and "٣" not in erro
+    )  # o texto numérico recusado não volta
     (metrica,) = metricas(erro)
     assert metrica["resultado"] == "recusada" and metrica["recusa"]
     assert _foto(tmp_path) == antes  # nada foi gravado nem apagado
@@ -538,6 +565,9 @@ def test_extrato_recusado_conta_o_motivo_na_metrica(
     assert metrica["linhas"]["osm"]["recusadas_por_motivo"] == {
         "fronteira_da_uf_ausente": 1
     }
+    # O extrato inteiro é um problema só, sem linha: nenhuma linha recusada.
+    osm_recusado = metrica["linhas"]["osm"]
+    assert (osm_recusado["problemas"], osm_recusado["recusadas"]) == (1, 0)
     assert set(metrica["etapas_s"]) == {"leitura_rfb", "leitura_osm"}
 
 
@@ -887,3 +917,164 @@ def test_ajuda_lista_os_quatro_subcomandos(capsys: pytest.CaptureFixture[str]) -
     ajuda = capsys.readouterr().out
     for nome in ("importar", "reverter", "situacao", "consultar"):
         assert nome in ajuda
+
+
+# ------------------------------------------------ rodada 2 do QA (#149): limite, nível, lote, trava
+
+
+def test_limite_com_zeros_a_esquerda_vale_pelo_valor_sem_converter_texto_longo(
+    publicado: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    codigo, saida, _ = _rodar(
+        capsys,
+        "consultar",
+        "--raiz",
+        str(publicado["raiz"]),
+        "--limite",
+        "0" * 5000 + "2",
+    )
+
+    assert codigo == 0 and len(_itens(saida)) == 2
+
+
+@pytest.mark.parametrize("nivel", ["DEBUG", "INFO", "WARNING", "ERROR"])
+def test_metrica_sai_uma_vez_em_todo_nivel_de_log_no_sucesso_e_na_recusa(
+    publicado: dict[str, Path],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    nivel: str,
+) -> None:
+    monkeypatch.setenv("SIFT_LOG_NIVEL", nivel)
+
+    codigo, _, erro = _rodar(capsys, "situacao", "--raiz", str(publicado["raiz"]))
+    (ok,) = metricas(erro)
+    assert codigo == 0 and ok["resultado"] == "ok" and ok["nivel"] == "INFO"
+
+    codigo, _, erro = _rodar(
+        capsys, "situacao", "--raiz", str(publicado["raiz"]) + "-sem"
+    )
+    (recusada,) = metricas(erro)
+    assert codigo == 1 and len(_recusas(erro)) == 1
+    assert (
+        recusada["resultado"] == "recusada" and recusada["recusa"] == "sem_versao_atual"
+    )
+
+
+def test_metrica_sai_em_nivel_warning_pelo_executavel_na_recusa(tmp_path: Path) -> None:
+    ambiente = {**os.environ, "SIFT_LOG_NIVEL": "WARNING"}
+
+    proc = _processo(tmp_path, "situacao", "--raiz", "vazio", env=ambiente)
+
+    assert proc.returncode == 1 and proc.stdout == ""
+    assert len(_recusas(proc.stderr)) == 1 and "Traceback" not in proc.stderr
+    (metrica,) = metricas(proc.stderr)
+    assert metrica["comando"] == "situacao" and metrica["recusa"] == "sem_versao_atual"
+
+
+def _importar_com_lote_defeituoso(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    estabelecimentos: list[dict[str, Any]],
+    pontos: list[dict[str, Any]],
+) -> None:
+    """Importa com os leitores trocados, para a validação do lote ver os registros defeituosos."""
+    rfb, osm = entradas(tmp_path / "entradas")
+    lido = SimpleNamespace(
+        estabelecimentos=estabelecimentos, estabelecimentos_lidos=len(estabelecimentos)
+    )
+    monkeypatch.setattr(comandos, "ler_recorte_rfb", lambda **_: lido)
+    monkeypatch.setattr(comandos, "ler_pontos", lambda _extrato: pontos)
+    assert cli.main(argumentos_importar(tmp_path / "catalogo", rfb, osm)) == 1
+
+
+def test_total_do_lote_recusado_e_contado_por_fonte_e_por_unidade(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # RFB: uma linha com dois problemas. OSM: uma linha com um problema.
+    _importar_com_lote_defeituoso(
+        tmp_path,
+        monkeypatch,
+        [estabelecimento(1, uf="SP", municipio_nome=None)],
+        [ponto_osm(1, tipo_objeto="xx")],
+    )
+
+    (metrica,) = metricas(capsys.readouterr().err)
+    rfb, osm = metrica["linhas"]["rfb"], metrica["linhas"]["osm"]
+    assert (rfb["problemas"], rfb["recusadas"]) == (2, 1)
+    assert rfb["recusadas_por_motivo"] == {
+        "campo_obrigatorio_ausente": 1,
+        "uf_fora_do_recorte": 1,
+    }
+    assert (osm["problemas"], osm["recusadas"]) == (1, 1)
+    assert osm["recusadas_por_motivo"] == {"valor_fora_do_dominio": 1}
+    # A amostra de diagnósticos tem todos os problemas, pois são poucos.
+    assert (rfb["diagnosticos_na_amostra"], osm["diagnosticos_na_amostra"]) == (2, 1)
+
+
+def test_contagem_completa_passa_do_limite_da_amostra_de_diagnosticos(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 79 linhas da RFB fora do recorte enchem a amostra (50); os 3 pontos do OSM ficam fora dela.
+    _importar_com_lote_defeituoso(
+        tmp_path,
+        monkeypatch,
+        [estabelecimento(n, uf="SP") for n in range(1, 80)],
+        [ponto_osm(n, tipo_objeto="xx") for n in range(1, 4)],
+    )
+
+    (metrica,) = metricas(capsys.readouterr().err)
+    rfb, osm = metrica["linhas"]["rfb"], metrica["linhas"]["osm"]
+    assert (rfb["problemas"], rfb["recusadas"]) == (79, 79)
+    assert rfb["recusadas_por_motivo"] == {"uf_fora_do_recorte": 79}
+    assert (osm["problemas"], osm["recusadas"]) == (3, 3)
+    assert osm["recusadas_por_motivo"] == {"valor_fora_do_dominio": 3}
+    assert rfb["diagnosticos_na_amostra"] == LoteRecusado.MAX_PROBLEMAS
+    assert osm["diagnosticos_na_amostra"] == 0
+
+
+def test_reverter_informa_a_versao_retirada_lida_sob_a_trava(
+    publicado: dict[str, Path],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raiz = publicado["raiz"]
+    primeira = versao_atual(raiz)
+    segunda_args = argumentos_importar(
+        raiz, publicado["rfb"], publicado["osm"], versao_osm="2026-12-02"
+    )
+    assert cli.main(segunda_args) == 0
+    segunda = versao_atual(raiz)
+    terceira_args = argumentos_importar(
+        raiz, publicado["rfb"], publicado["osm"], versao_osm="2026-12-03"
+    )
+    original = publicacao.trava_publicacao
+    intercalou: list[str] = []
+
+    @contextmanager
+    def trava_depois_de_outra_publicacao(pasta: Path) -> Iterator[None]:
+        # Uma publicação real entra antes de a reversão pegar a trava.
+        if not intercalou:
+            intercalou.append("publicou")
+            assert cli.main(terceira_args) == 0
+        with original(pasta):
+            yield
+
+    monkeypatch.setattr(
+        publicacao, "trava_publicacao", trava_depois_de_outra_publicacao
+    )
+    capsys.readouterr()
+
+    codigo, saida, _ = _rodar(capsys, "reverter", "--raiz", str(raiz))
+
+    terceira = next(v for v in listar_versoes(raiz) if v not in {primeira, segunda})
+    assert codigo == 0 and intercalou == ["publicou"]
+    # Retirada é a que estava vigente sob a trava (a terceira); ativada, a anterior dela.
+    assert json.loads(saida.splitlines()[-1]) == {
+        "versao": segunda,
+        "revertida": terceira,
+    }
+    assert versao_atual(raiz) == segunda

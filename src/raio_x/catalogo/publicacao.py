@@ -528,6 +528,15 @@ def reverter(raiz: Path | str) -> str:
     cadeia. Sem destino válido, levanta `ReversaoImpossivel` e a vigente fica como está.
     Nenhuma versão é apagada.
     """
+    return reverter_versoes(raiz)[1]
+
+
+def reverter_versoes(raiz: Path | str) -> tuple[str, str]:
+    """Como `reverter`, mas devolve `(retirada, ativada)`, as duas lidas sob a trava.
+
+    `retirada` é a vigente que a própria operação viu ao trocar o ponteiro; ler a vigente
+    fora da trava pode devolver outra, se uma publicação entrar no intervalo.
+    """
     raiz = Path(raiz)
     if armazenamento.ler_ponteiro(raiz) is None:
         raise SemVersaoAtual("Não há versão publicada para reverter.")
@@ -537,7 +546,7 @@ def reverter(raiz: Path | str) -> str:
             raise SemVersaoAtual("Não há versão publicada para reverter.")
         destino = _anterior_valida(raiz, atual)
         _rodar_etapa("ponteiro", _Contexto(raiz, destino))
-    return destino
+    return atual, destino
 
 
 def _podar_sob_trava(raiz: Path, atual: str, manter: int) -> ResultadoPoda:
