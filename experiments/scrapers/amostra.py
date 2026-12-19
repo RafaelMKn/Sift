@@ -10,6 +10,8 @@ from .campos import CAMPOS, normalizar
 from .rede import eh_ip_literal, host_reservado
 
 PERFIS = ("ecommerce", "b2b_servicos", "clinica", "saas", "outro")
+PAPEIS = ("titular", "reserva")
+CABECALHO = ["perfil", "url", "termos_url", "papel"]
 MAX_AMOSTRA_BYTES = 2 * 1024 * 1024
 
 
@@ -21,6 +23,8 @@ class EntradaInvalida(ValueError):
 class Candidato:
     perfil: str
     url: str
+    termos_url: str | None = None
+    papel: str = "titular"
 
 
 def validar_url(url: str, loopback: bool) -> None:
@@ -53,8 +57,10 @@ def ler_amostra(caminho: Path, loopback: bool) -> list[Candidato]:
         linhas = list(csv.reader(caminho.read_text(encoding="utf-8").splitlines()))
     except (UnicodeDecodeError, csv.Error) as erro:
         raise EntradaInvalida(f"amostra ilegível: {type(erro).__name__}") from erro
-    if not linhas or [c.strip() for c in linhas[0]] != ["perfil", "url"]:
-        raise EntradaInvalida("amostra precisa começar com o cabeçalho 'perfil,url'")
+    if not linhas or [c.strip() for c in linhas[0]] != CABECALHO:
+        raise EntradaInvalida(
+            f"amostra precisa começar com o cabeçalho '{','.join(CABECALHO)}'"
+        )
     candidatos: list[Candidato] = []
     vistas: set[str] = set()
     for numero, linha in enumerate(linhas[1:], start=2):
@@ -63,27 +69,45 @@ def ler_amostra(caminho: Path, loopback: bool) -> list[Candidato]:
         candidatos.append(_candidato(numero, linha, loopback, vistas))
     if not candidatos:
         raise EntradaInvalida("amostra sem candidatos")
+    _exigir_titular_por_perfil(candidatos)
     return candidatos
+
+
+def _exigir_titular_por_perfil(candidatos: list[Candidato]) -> None:
+    for perfil in PERFIS:
+        do_perfil = [c for c in candidatos if c.perfil == perfil]
+        if do_perfil and not any(c.papel == "titular" for c in do_perfil):
+            raise EntradaInvalida(
+                f"perfil {perfil!r} só tem reservas; precisa de ao menos um titular"
+            )
 
 
 def _candidato(
     numero: int, linha: list[str], loopback: bool, vistas: set[str]
 ) -> Candidato:
-    if len(linha) != 2:
-        raise EntradaInvalida(f"linha {numero}: esperadas 2 colunas (perfil,url)")
-    perfil, url = (c.strip() for c in linha)
+    if len(linha) != len(CABECALHO):
+        raise EntradaInvalida(
+            f"linha {numero}: esperadas {len(CABECALHO)} colunas ({','.join(CABECALHO)})"
+        )
+    perfil, url, termos, papel = (c.strip() for c in linha)
     if perfil not in PERFIS:
         raise EntradaInvalida(
             f"linha {numero}: perfil inválido {perfil!r}; use {', '.join(PERFIS)}"
         )
+    if papel not in PAPEIS:
+        raise EntradaInvalida(
+            f"linha {numero}: papel inválido {papel!r}; use {', '.join(PAPEIS)}"
+        )
     try:
         validar_url(url, loopback)
+        if termos:
+            validar_url(termos, loopback)
     except EntradaInvalida as erro:
         raise EntradaInvalida(f"linha {numero}: {erro}") from erro
     if url in vistas:
         raise EntradaInvalida(f"linha {numero}: URL repetida")
     vistas.add(url)
-    return Candidato(perfil, url)
+    return Candidato(perfil, url, termos or None, papel)
 
 
 def ler_gabarito(

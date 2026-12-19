@@ -291,95 +291,161 @@ def _csv(tmp_path, texto):
     return caminho
 
 
+CABECALHO = "perfil,url,termos_url,papel\n"
+
+
+def _linha(perfil="saas", url="http://a.example.com/", termos="", papel="titular"):
+    return f"{perfil},{url},{termos},{papel}\n"
+
+
 CASOS_AMOSTRA_INVALIDA = [
     (
         "sem cabeçalho",
-        "ecommerce,http://a.example.com/\n",
+        _linha("ecommerce"),
         True,
-        "cabeçalho 'perfil,url'",
+        "cabeçalho 'perfil,url,termos_url,papel'",
+    ),
+    (
+        "cabeçalho antigo de 2 colunas",
+        "perfil,url\nsaas,http://a.example.com/\n",
+        True,
+        "cabeçalho 'perfil,url,termos_url,papel'",
     ),
     (
         "cabeçalho trocado",
-        "url,perfil\nhttp://a.example.com/,saas\n",
+        "url,perfil,termos_url,papel\n" + _linha(),
         True,
-        "cabeçalho 'perfil,url'",
+        "cabeçalho 'perfil,url,termos_url,papel'",
     ),
-    ("só cabeçalho", "perfil,url\n", True, "sem candidatos"),
-    ("vazio", "", True, "cabeçalho 'perfil,url'"),
+    ("só cabeçalho", CABECALHO, True, "sem candidatos"),
+    ("vazio", "", True, "cabeçalho 'perfil,url,termos_url,papel'"),
     (
         "coluna a mais",
-        "perfil,url\nsaas,http://a.example.com/,x\n",
+        CABECALHO + "saas,http://a.example.com/,,titular,x\n",
         True,
-        "linha 2: esperadas 2 colunas",
+        "linha 2: esperadas 4 colunas",
     ),
-    ("coluna a menos", "perfil,url\nsaas\n", True, "linha 2: esperadas 2 colunas"),
+    (
+        "colunas faltando: só o perfil",
+        CABECALHO + "saas\n",
+        True,
+        "linha 2: esperadas 4 colunas",
+    ),
+    (
+        "colunas faltando: sem o papel",
+        CABECALHO + "saas,http://a.example.com/,\n",
+        True,
+        "linha 2: esperadas 4 colunas",
+    ),
     (
         "perfil inválido",
-        "perfil,url\ngastronomia,http://a.example.com/\n",
+        CABECALHO + _linha("gastronomia"),
         True,
         "linha 2: perfil inválido",
     ),
     (
         "perfil em maiúsculas",
-        "perfil,url\nSaaS,http://a.example.com/\n",
+        CABECALHO + _linha("SaaS"),
         True,
         "perfil inválido",
     ),
     (
+        "papel desconhecido",
+        CABECALHO + _linha(papel="suplente"),
+        True,
+        "linha 2: papel inválido 'suplente'",
+    ),
+    (
+        "papel vazio",
+        CABECALHO + _linha(papel=""),
+        True,
+        "linha 2: papel inválido ''",
+    ),
+    (
+        "papel em maiúsculas",
+        CABECALHO + _linha(papel="Titular"),
+        True,
+        "papel inválido",
+    ),
+    (
+        "perfil só com reservas",
+        CABECALHO + _linha(papel="reserva"),
+        True,
+        "perfil 'saas' só tem reservas",
+    ),
+    (
         "esquema ftp",
-        "perfil,url\nsaas,ftp://a.example.com/\n",
+        CABECALHO + _linha(url="ftp://a.example.com/"),
         True,
         "http(s) com host",
     ),
-    ("sem host", "perfil,url\nsaas,http:///x\n", True, "http(s) com host"),
-    ("sem esquema", "perfil,url\nsaas,a.example.com\n", True, "http(s) com host"),
+    ("sem host", CABECALHO + _linha(url="http:///x"), True, "http(s) com host"),
+    ("sem esquema", CABECALHO + _linha(url="a.example.com"), True, "http(s) com host"),
     (
         "IPv4 literal",
-        "perfil,url\nsaas,http://192.0.2.10/\n",
+        CABECALHO + _linha(url="http://192.0.2.10/"),
         True,
         "nome de domínio, não IP",
     ),
     (
         "IPv6 literal",
-        "perfil,url\nsaas,http://[2001:db8::1]/\n",
+        CABECALHO + _linha(url="http://[2001:db8::1]/"),
         True,
         "nome de domínio, não IP",
     ),
     (
         "loopback literal",
-        "perfil,url\nsaas,http://127.0.0.1/\n",
+        CABECALHO + _linha(url="http://127.0.0.1/"),
         False,
         "nome de domínio, não IP",
     ),
     (
         "nome simples",
-        "perfil,url\nsaas,http://servidor/\n",
+        CABECALHO + _linha(url="http://servidor/"),
         True,
         "nome de domínio, não IP",
     ),
     (
         "credenciais",
-        "perfil,url\nsaas,http://u:s@a.example.com/\n",
+        CABECALHO + _linha(url="http://u:s@a.example.com/"),
         True,
         "credenciais",
     ),
     (
         "porta inválida",
-        "perfil,url\nsaas,http://a.example.com:99999/\n",
+        CABECALHO + _linha(url="http://a.example.com:99999/"),
         True,
         "porta inválida",
     ),
     (
         "não reservado no loopback",
-        "perfil,url\nsaas,http://loja-sintetica.local/\n",
+        CABECALHO + _linha(url="http://loja-sintetica.local/"),
         True,
         "só domínios reservados",
     ),
     (
         "URL repetida",
-        "perfil,url\nsaas,http://a.example.com/\nsaas,http://a.example.com/\n",
+        CABECALHO + _linha() + _linha(),
         True,
         "linha 3: URL repetida",
+    ),
+    (
+        "termos_url com esquema ftp",
+        CABECALHO + _linha(termos="ftp://a.example.com/termos"),
+        True,
+        "linha 2: URL precisa ser http(s) com host",
+    ),
+    (
+        "termos_url com IP",
+        CABECALHO + _linha(termos="http://192.0.2.10/termos"),
+        True,
+        "linha 2: host precisa ser um nome de domínio",
+    ),
+    (
+        "termos_url não reservada no loopback",
+        CABECALHO + _linha(termos="http://loja-sintetica.local/termos"),
+        True,
+        "linha 2: no modo loopback só domínios reservados",
     ),
 ]
 
@@ -398,16 +464,22 @@ def test_amostra_ausente_e_nao_utf8(tmp_path):
     with pytest.raises(EntradaInvalida, match="amostra não encontrada"):
         ler_amostra(tmp_path / "nao-existe.csv", True)
     binario = tmp_path / "b.csv"
-    binario.write_bytes(b"perfil,url\nsaas,http://a.example.com/\xff\n")
+    binario.write_bytes(
+        CABECALHO.encode() + b"saas,http://a.example.com/\xff,,titular\n"
+    )
     with pytest.raises(EntradaInvalida, match="amostra ilegível"):
         ler_amostra(binario, True)
 
 
 def test_amostra_valida_aceita_todos_os_perfis_e_linhas_em_branco(tmp_path):
     texto = (
-        "perfil,url\necommerce,http://a.example.com/\n\n"
-        "b2b_servicos,https://b.example.org/p?q=1\nclinica,http://c.example.net/\n"
-        "saas,http://d.test/\noutro,http://e.invalid/\n"
+        CABECALHO
+        + _linha("ecommerce", "http://a.example.com/")
+        + "\n"
+        + _linha("b2b_servicos", "https://b.example.org/p?q=1")
+        + _linha("clinica", "http://c.example.net/")
+        + _linha("saas", "http://d.test/")
+        + _linha("outro", "http://e.invalid/")
     )
     candidatos = ler_amostra(_csv(tmp_path, texto), True)
     assert [c.perfil for c in candidatos] == [
@@ -419,6 +491,25 @@ def test_amostra_valida_aceita_todos_os_perfis_e_linhas_em_branco(tmp_path):
     ]
 
 
+def test_amostra_termos_url_ausente_e_permitida_e_a_ordem_do_arquivo_vale(tmp_path):
+    texto = (
+        CABECALHO
+        + _linha("saas", "http://t1.example.com/", "http://t1.example.com/termos")
+        + _linha("saas", "http://r1.example.com/", "", "reserva")
+        + _linha("saas", "http://t2.example.com/")
+        + _linha(
+            "saas", "http://r2.example.com/", "https://r2.example.com/tos", "reserva"
+        )
+    )
+    candidatos = ler_amostra(_csv(tmp_path, texto), True)
+    assert [(c.url, c.termos_url, c.papel) for c in candidatos] == [
+        ("http://t1.example.com/", "http://t1.example.com/termos", "titular"),
+        ("http://r1.example.com/", None, "reserva"),
+        ("http://t2.example.com/", None, "titular"),
+        ("http://r2.example.com/", "https://r2.example.com/tos", "reserva"),
+    ]
+
+
 def test_amostra_externa_aceita_dominio_nao_reservado_mas_nao_ip():
     validar_url("https://loja-sintetica.local/", loopback=False)
     with pytest.raises(EntradaInvalida, match="nome de domínio, não IP"):
@@ -427,7 +518,8 @@ def test_amostra_externa_aceita_dominio_nao_reservado_mas_nao_ip():
 
 @pytest.fixture
 def candidatos_validos(tmp_path):
-    texto = "perfil,url\nsaas,http://a.example.com/\nsaas,http://b.example.com/\n"
+    texto = CABECALHO + _linha(url="http://a.example.com/")
+    texto += _linha(url="http://b.example.com/")
     return ler_amostra(_csv(tmp_path, texto), True)
 
 
@@ -644,7 +736,10 @@ def _rodar(
     pasta_cache=None,
     limitador=None,
 ):
-    candidatos = [Candidato("outro", u) for u in (urls or [s.url for s in sites])]
+    termos = {s.url: s.termos_url for s in sites}
+    candidatos = [
+        Candidato("outro", u, termos.get(u)) for u in (urls or [s.url for s in sites])
+    ]
     with ServidorSintetico(sites) as servidor:
         cfg = ConfigRodada(
             "outro",
@@ -696,37 +791,37 @@ CASOS_RESULTADO = [
         "robots 401",
         _site("r401.example.com", robots=_robots("", 401)),
         "nao_testavel",
-        "robots_bloqueado",
+        "exige_login",
     ),
     (
         "robots 403",
         _site("r403.example.com", robots=_robots("", 403)),
         "nao_testavel",
-        "robots_bloqueado",
+        "bloqueio",
     ),
     (
         "robots 429",
         _site("r429.example.com", robots=_robots("", 429)),
         "nao_testavel",
-        "robots_bloqueado",
+        "bloqueio",
     ),
     (
         "robots 500",
         _site("r500.example.com", robots=_robots("", 500)),
         "nao_testavel",
-        "robots_indisponivel",
+        "robots_proibe",
     ),
     (
         "robots 503",
         _site("r503.example.com", robots=_robots("", 503)),
         "nao_testavel",
-        "robots_indisponivel",
+        "robots_proibe",
     ),
     (
         "robots 301 sem Location",
         _site("r301.example.com", robots=Pagina(301)),
         "nao_testavel",
-        "robots_indisponivel",
+        "robots_proibe",
     ),
     (
         "robots redireciona para o mesmo host",
@@ -741,7 +836,7 @@ CASOS_RESULTADO = [
             robots=Pagina(302, location="http://outro.example.org/robots.txt"),
         ),
         "nao_testavel",
-        "robots_redirecionamento_externo",
+        "robots_proibe",
     ),
     (
         "crawl-delay inválido",
@@ -762,7 +857,7 @@ CASOS_RESULTADO = [
         "captcha em página pequena",
         _site("captcha.example.com", Pagina(corpo="<html>captcha</html>")),
         "nao_testavel",
-        "captcha",
+        "bloqueio",
     ),
     (
         "desafio com 403",
@@ -771,13 +866,13 @@ CASOS_RESULTADO = [
             Pagina(403, "<html><div class='cf-challenge'></div></html>"),
         ),
         "nao_testavel",
-        "captcha",
+        "bloqueio",
     ),
     (
         "desafio com 503",
         _site("d503.example.com", Pagina(503, "<html>Just a moment...</html>")),
         "nao_testavel",
-        "captcha",
+        "bloqueio",
     ),
     (
         "recaptcha em formulário de página grande não bloqueia",
@@ -792,19 +887,19 @@ CASOS_RESULTADO = [
         "401",
         _site("p401.example.com", Pagina(401, "<html>login</html>")),
         "nao_testavel",
-        "bloqueio_http_401",
+        "exige_login",
     ),
     (
         "403",
         _site("p403.example.com", Pagina(403, "<html>negado</html>")),
         "nao_testavel",
-        "bloqueio_http_403",
+        "bloqueio",
     ),
     (
         "429",
         _site("p429.example.com", Pagina(429, "<html>calma</html>")),
         "nao_testavel",
-        "bloqueio_http_429",
+        "bloqueio",
     ),
     (
         "404 é falha técnica",
@@ -978,7 +1073,9 @@ def test_crawl_delay_maior_que_1s_vale_e_o_estado_segue_na_proxima_rodada(tmp_pa
 
 
 @pytest.mark.integracao
-def test_cache_quente_nao_faz_requisicao_e_repete_o_resultado(tmp_path):
+def test_cache_quente_nao_baixa_pagina_mas_reconfere_o_robots_e_repete_o_resultado(
+    tmp_path,
+):
     sites = [
         _site("a.example.com"),
         _site("b.example.com", robots=_robots("User-agent: *\nDisallow: /")),
@@ -990,9 +1087,10 @@ def test_cache_quente_nao_faz_requisicao_e_repete_o_resultado(tmp_path):
         len(frio_servidor.requisicoes) == 5
     )  # 3 robots.txt + 2 páginas (b é proibido)
     assert frio["resumo"]["bytes_rede"] > 0
-    assert quente_servidor.requisicoes == []
-    assert (quente["resumo"]["requisicoes"], quente["resumo"]["bytes_rede"]) == (0, 0)
-    assert quente["resumo"]["bytes_cache"] == frio["resumo"]["bytes_rede"]
+    # A rodada quente lê as páginas do cache, mas busca o robots.txt de novo (reconferência).
+    assert sorted(c for _, _, c in quente_servidor.requisicoes) == ["/robots.txt"] * 3
+    assert quente["resumo"]["requisicoes"] == 3
+    assert quente["resumo"]["bytes_cache"] > 0
     saida = [(s["status"], s["motivo"]) for s in frio["sites"]]
     assert [(s["status"], s["motivo"]) for s in quente["sites"]] == saida
 
@@ -1070,7 +1168,7 @@ def _cli(tmp_path, *args):
 def amostra_ok(tmp_path):
     caminho = tmp_path / "entrada" / "amostra.csv"
     caminho.parent.mkdir()
-    caminho.write_text("perfil,url\nsaas,http://a.example.com/\n", encoding="utf-8")
+    caminho.write_text(CABECALHO + _linha(), encoding="utf-8")
     return caminho
 
 
@@ -1113,18 +1211,44 @@ CASOS_CLI = [
     ),
     ({"porta": "70000"}, "--loopback-porta fora de 1..65535"),
     (
-        {"amostra_texto": "perfil,url\ngastronomia,http://a.example.com/\n"},
+        {"amostra_texto": CABECALHO + _linha("gastronomia")},
         "linha 2: perfil inválido",
     ),
     (
-        {"amostra_texto": "perfil,url\nsaas,http://loja-sintetica.local/\n"},
+        {"amostra_texto": CABECALHO + _linha(url="http://loja-sintetica.local/")},
         "só domínios reservados",
     ),
     (
-        {"amostra_texto": "perfil,url\nsaas,http://192.0.2.10/\n"},
+        {"amostra_texto": CABECALHO + _linha(url="http://192.0.2.10/")},
         "nome de domínio, não IP",
     ),
-    ({"amostra_texto": "perfil,url\n"}, "sem candidatos"),
+    ({"amostra_texto": CABECALHO}, "sem candidatos"),
+    (
+        {"amostra_texto": "perfil,url\nsaas,http://a.example.com/\n"},
+        "cabeçalho 'perfil,url,termos_url,papel'",
+    ),
+    (
+        {"amostra_texto": CABECALHO + _linha(papel="suplente")},
+        "linha 2: papel inválido 'suplente'",
+    ),
+    (
+        {"amostra_texto": CABECALHO + "saas,http://a.example.com/\n"},
+        "esperadas 4 colunas",
+    ),
+    (
+        {"amostra_texto": CABECALHO + _linha(papel="reserva")},
+        "perfil 'saas' só tem reservas",
+    ),
+    ({"meta": "0"}, "--meta fora de 1..1000"),
+    ({"meta": "1001"}, "--meta fora de 1..1000"),
+    ({"meta": "vinte"}, "--meta precisa ser um inteiro"),
+    ({"padroes_texto": "# só comentário\n"}, "arquivo de padrões sem nenhum padrão"),
+    ({"padroes_texto": "ab\n"}, "padrão com menos de 3"),
+    ({"padroes_ausente": True}, "arquivo de padrões não encontrado"),
+    (
+        {"padroes_no_repositorio": True},
+        "--padroes-termos precisa ficar fora do repositório",
+    ),
     ({"amostra_ausente": True}, "amostra não encontrada"),
     ({"gabarito_texto": "{}"}, "gabarito sem entrada para 1 URL"),
 ]
@@ -1149,13 +1273,28 @@ def _preparar_arquivos(ajustes, tmp_path, amostra_ok):
     return amostra, gabarito, saida
 
 
+def _argumentos_dos_padroes(ajustes, tmp_path):
+    if "padroes_texto" in ajustes:
+        caminho = tmp_path / "entrada" / "padroes.txt"
+        caminho.write_text(ajustes["padroes_texto"], encoding="utf-8")
+        return ["--padroes-termos", str(caminho)]
+    if ajustes.get("padroes_ausente"):
+        return ["--padroes-termos", str(tmp_path / "nao-existe.txt")]
+    if ajustes.get("padroes_no_repositorio"):
+        return ["--padroes-termos", str(RAIZ / "pyproject.toml")]
+    return []
+
+
 EM_REPOSITORIO = RAIZ / "experiments" / "scrapers" / "saida-recusada"
 
 
-def _montar_argumentos(ajustes, amostra, gabarito, saida, porta):
+def _montar_argumentos(ajustes, amostra, gabarito, saida, porta, tmp_path):
     destino = EM_REPOSITORIO if ajustes.get("saida_no_repositorio") else saida
     args = ["rodar", "--amostra", str(amostra), "--saida", str(destino)]
     args += ["--workers", ajustes.get("workers", "1,2,4")]
+    if "meta" in ajustes:
+        args += ["--meta", ajustes["meta"]]
+    args += _argumentos_dos_padroes(ajustes, tmp_path)
     if "gabarito_texto" in ajustes:
         args += ["--gabarito", str(gabarito)]
     if ajustes.get("gabarito_no_repositorio"):
@@ -1176,7 +1315,7 @@ def test_cli_recusa_entrada_invalida_com_o_motivo_e_sem_efeito(
 ):
     amostra, gabarito, saida = _preparar_arquivos(ajustes, tmp_path, amostra_ok)
     args = _montar_argumentos(
-        ajustes, amostra, gabarito, saida, sentinela.getsockname()[1]
+        ajustes, amostra, gabarito, saida, sentinela.getsockname()[1], tmp_path
     )
 
     processo = _cli(tmp_path, *args)

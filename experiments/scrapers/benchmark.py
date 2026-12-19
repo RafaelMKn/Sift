@@ -6,9 +6,11 @@ from typing import Any
 
 from .amostra import PERFIS, Candidato
 from .rodada import ConfigRodada, gravar_por_site, rodada_isolada
+from .termos import PADROES_PADRAO
 
 WORKERS_PADRAO = (1, 2, 4)
-ESQUEMA = 1
+META_PADRAO = 25
+ESQUEMA = 2
 
 
 def executar_benchmark(
@@ -17,6 +19,8 @@ def executar_benchmark(
     porta: int | None,
     saida: Path,
     workers: tuple[int, ...] = WORKERS_PADRAO,
+    meta: int = META_PADRAO,
+    padroes_termos: tuple[str, ...] = PADROES_PADRAO,
     rodada=rodada_isolada,
     avisar=lambda _mensagem: None,
 ) -> dict[str, Any]:
@@ -44,16 +48,21 @@ def executar_benchmark(
                     saida / "cache" / f"{perfil}-w{numero}",
                     saida / "rodadas" / f"{perfil}-w{numero}-{estado}",
                     limitador,
+                    meta,
+                    padroes_termos,
                 )
                 resultado = rodada(cfg)
                 limitador = resultado["limitador"]
-                gravar_por_site(por_site, cfg, resultado["sites"])
+                gravar_por_site(
+                    por_site, cfg, resultado["sites"], resultado["substituicoes"]
+                )
                 linhas.append(resultado["resumo"])
                 avisar(
                     f"rodada {perfil} workers={numero} cache={estado}: {resultado['resumo']['candidatos']} candidatos"
                 )
     relatorio = {
         "versao_esquema": ESQUEMA,
+        "meta_por_perfil": meta,
         "workers": list(workers),
         "perfis_sem_candidatos": [p for p in PERFIS if p not in perfis],
         "linhas": linhas,
@@ -77,10 +86,15 @@ COLUNAS = (
     ("perfil", "Perfil"),
     ("workers", "Workers"),
     ("cache", "Cache"),
+    ("meta", "Meta"),
     ("candidatos", "Cand."),
+    ("medidos", "Medidos"),
     ("coletados", "Coletados"),
     ("nao_testaveis", "Não testáveis"),
     ("falhas", "Falhas"),
+    ("substituidos", "Substituídos"),
+    ("deficit", "Déficit"),
+    ("termos_nao_localizados", "Termos não localizados"),
     ("requisicoes", "Req."),
     ("bytes_rede", "Bytes rede"),
     ("bytes_cache", "Bytes cache"),
@@ -102,11 +116,6 @@ def relatorio_markdown(relatorio: dict[str, Any]) -> str:
         "| " + " | ".join(_formatar(linha.get(chave)) for chave, _ in COLUNAS) + " |"
         for linha in relatorio["linhas"]
     ]
-    motivos: dict[str, int] = {}
-    for linha in relatorio["linhas"]:
-        if linha["cache"] == "frio" and linha["workers"] == relatorio["workers"][0]:
-            for motivo, quantidade in linha["motivos"].items():
-                motivos[motivo] = motivos.get(motivo, 0) + quantidade
     texto = [
         "# Benchmark de coleta — métricas agregadas por perfil",
         "",
@@ -114,12 +123,11 @@ def relatorio_markdown(relatorio: dict[str, Any]) -> str:
         separador,
         *corpo,
         "",
-    ]
-    texto += [
-        "Candidatos sem coleta, por motivo (cache frio, primeira contagem de workers):",
+        "Sites pulados pela regra de coleta, por perfil e motivo "
+        "(cache frio, primeira contagem de workers):",
         "",
+        *_pulados_por_perfil(relatorio),
     ]
-    texto += [f"- `{m}`: {q}" for m, q in sorted(motivos.items())] or ["- nenhum"]
     sem = relatorio["perfis_sem_candidatos"]
     texto += [
         "",
@@ -127,3 +135,14 @@ def relatorio_markdown(relatorio: dict[str, Any]) -> str:
         "",
     ]
     return "\n".join(texto)
+
+
+def _pulados_por_perfil(relatorio: dict[str, Any]) -> list[str]:
+    """Contagens por motivo; nenhuma URL nem nome de site."""
+    linhas: list[str] = []
+    for linha in relatorio["linhas"]:
+        if linha["cache"] != "frio" or linha["workers"] != relatorio["workers"][0]:
+            continue
+        pulados = ", ".join(f"`{m}`: {q}" for m, q in linha["pulados"].items())
+        linhas.append(f"- {linha['perfil']}: {pulados or 'nenhum'}")
+    return linhas

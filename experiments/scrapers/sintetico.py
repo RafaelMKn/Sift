@@ -4,16 +4,20 @@ import csv
 import json
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HTML = "text/html; charset=utf-8"
 TEXTO = "text/plain; charset=utf-8"
+META_SINTETICA = 2  # sites medidos por perfil no comando `sintetico`.
+CAMINHO_TERMOS = "/termos"
 
 
 @dataclass(frozen=True)
 class Pagina:
+    """`status=0` derruba a conexão sem responder (simula erro de rede)."""
+
     status: int = 200
     corpo: str = ""
     tipo: str = HTML
@@ -29,10 +33,16 @@ class SiteSintetico:
     gabarito: dict[str, list[str]] = field(default_factory=dict)
     esperado: tuple[str, str | None] = ("coletado", None)
     caminho: str = "/"
+    papel: str = "titular"
+    termos_na_entrada: bool = False  # a amostra traz a URL da página de termos.
 
     @property
     def url(self) -> str:
         return f"http://{self.host}{self.caminho}"
+
+    @property
+    def termos_url(self) -> str | None:
+        return f"http://{self.host}{CAMINHO_TERMOS}" if self.termos_na_entrada else None
 
 
 def _json_ld(nome: str, tipo: str, email: str, telefone: str) -> str:
@@ -120,7 +130,31 @@ def _recusado(
     return SiteSintetico(perfil, host, paginas, robots, {}, ("nao_testavel", motivo))
 
 
-def sites_sinteticos() -> list[SiteSintetico]:
+def _pagina_html(texto: str) -> Pagina:
+    return Pagina(
+        corpo=f"<html><head><title>Termos</title></head><body>{texto}</body></html>"
+    )
+
+
+TERMOS_LIVRES = _pagina_html("<p>Termos de uso. O conteúdo do site é público.</p>")
+TERMOS_PROIBEM = _pagina_html(
+    "<p>É proibida a coleta de conteúdo por meios automatizados.</p>"
+)
+
+
+def _com_termos(site: SiteSintetico, pagina: Pagina | None) -> SiteSintetico:
+    """URL de termos na amostra; `pagina=None` deixa a página de termos ausente (404)."""
+    paginas = dict(site.paginas)
+    if pagina is not None:
+        paginas[CAMINHO_TERMOS] = pagina
+    return replace(site, paginas=paginas, termos_na_entrada=True)
+
+
+def _reserva(site: SiteSintetico) -> SiteSintetico:
+    return replace(site, papel="reserva")
+
+
+def _coletaveis() -> list[SiteSintetico]:
     produto = '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Cadeira Modelo X"}</script>'
     preenchimento = "".join(
         f"<p>Parágrafo sintético {i} sobre o serviço.</p>" for i in range(700)
@@ -133,14 +167,17 @@ def sites_sinteticos() -> list[SiteSintetico]:
         corpo="User-agent: *\nDisallow: /admin\nAllow: /admin/publico\n", tipo=TEXTO
     )
     atraso_2 = Pagina(corpo="User-agent: *\nCrawl-delay: 2\n", tipo=TEXTO)
-    coletaveis = [
-        _completo(
-            "ecommerce",
-            "loja-alfa.example.com",
-            "Loja Alfa",
-            "Organization",
-            extra_head=produto,
-            robots=robots_parcial,
+    return [
+        _com_termos(
+            _completo(
+                "ecommerce",
+                "loja-alfa.example.com",
+                "Loja Alfa",
+                "Organization",
+                extra_head=produto,
+                robots=robots_parcial,
+            ),
+            TERMOS_LIVRES,
         ),
         _completo(
             "ecommerce",
@@ -148,6 +185,9 @@ def sites_sinteticos() -> list[SiteSintetico]:
             "Mercado Beta",
             "Store",
             "microdados",
+        ),
+        _reserva(
+            _completo("ecommerce", "reserva-loja.example.org", "Reserva Loja", "Store")
         ),
         _completo(
             "b2b_servicos",
@@ -166,83 +206,140 @@ def sites_sinteticos() -> list[SiteSintetico]:
         _completo(
             "clinica", "clinica-epsilon.example.org", "Clínica Épsilon", "MedicalClinic"
         ),
-        _completo(
-            "clinica", "odonto-zeta.example.net", "Odonto Zeta", "Dentist", "microdados"
+        _reserva(
+            _completo(
+                "clinica",
+                "odonto-zeta.example.net",
+                "Odonto Zeta",
+                "Dentist",
+                "microdados",
+            )
         ),
-        _completo(
-            "saas", "app-eta.example.com", "App Eta", "SoftwareApplication", "grafo"
+        _com_termos(
+            _completo(
+                "saas", "app-eta.example.com", "App Eta", "SoftwareApplication", "grafo"
+            ),
+            None,
         ),
-        _completo(
-            "saas",
-            "plataforma-teta.example.org",
-            "Plataforma Teta",
-            "SoftwareApplication",
-            corpo=formulario,
+        _reserva(
+            _com_termos(
+                _completo(
+                    "saas",
+                    "plataforma-teta.example.org",
+                    "Plataforma Teta",
+                    "SoftwareApplication",
+                    corpo=formulario,
+                ),
+                TERMOS_LIVRES,
+            )
         ),
-        _completo(
-            "outro",
-            "associacao-iota.example.net",
-            "Associação Iota",
-            "Organization",
-            robots=atraso_2,
+        _com_termos(
+            _completo(
+                "outro",
+                "associacao-iota.example.net",
+                "Associação Iota",
+                "Organization",
+                robots=atraso_2,
+            ),
+            TERMOS_LIVRES,
         ),
-        _completo("outro", "fundacao-kappa.test", "Fundação Kappa", "NGO"),
     ]
+
+
+def _recusados() -> list[SiteSintetico]:
     desafio = Pagina(
         corpo="<html><head><title>Verificação</title></head><body><div class='g-recaptcha'></div>captcha</body></html>"
     )
-    recusados = [
+    return [
+        _com_termos(
+            _recusado("clinica", "termos-proibem.example.com", "termos_proibem", None),
+            TERMOS_PROIBEM,
+        ),
+        _recusado(
+            "saas",
+            "login-exigido.example.net",
+            "exige_login",
+            None,
+            Pagina(status=401, corpo="<html>entre</html>"),
+        ),
         _recusado(
             "outro",
             "bloqueio-robots.example.com",
             "robots_proibe",
             Pagina(corpo="User-agent: *\nDisallow: /\n", tipo=TEXTO),
         ),
-        _recusado(
-            "outro",
-            "robots-fora.example.org",
-            "robots_indisponivel",
-            Pagina(status=503),
-        ),
-        _recusado(
-            "outro", "robots-negado.example.net", "robots_bloqueado", Pagina(status=403)
-        ),
-        _recusado("outro", "desafio-captcha.example.com", "captcha", None, desafio),
-        _recusado(
-            "outro",
-            "pagina-negada.example.org",
-            "bloqueio_http_403",
-            None,
-            Pagina(status=403, corpo="<html>negado</html>"),
-        ),
-        _recusado(
-            "outro",
-            "salto-externo.example.net",
-            "redirecionamento_externo",
-            None,
-            Pagina(status=302, location="http://destino-externo.example.com/"),
-        ),
-        _recusado(
-            "outro",
-            "atraso-excessivo.test",
-            "crawl_delay_acima_do_limite",
-            Pagina(corpo="User-agent: *\nCrawl-delay: 3600\n", tipo=TEXTO),
-        ),
+        *[
+            _reserva(site)
+            for site in [
+                _recusado(
+                    "outro",
+                    "robots-fora.example.org",
+                    "robots_proibe",
+                    Pagina(status=503),
+                ),
+                _recusado(
+                    "outro", "robots-negado.example.net", "bloqueio", Pagina(status=403)
+                ),
+                _recusado(
+                    "outro", "desafio-captcha.example.com", "bloqueio", None, desafio
+                ),
+                _recusado(
+                    "outro",
+                    "pagina-negada.example.org",
+                    "bloqueio",
+                    None,
+                    Pagina(status=403, corpo="<html>negado</html>"),
+                ),
+                _recusado(
+                    "outro",
+                    "salto-externo.example.net",
+                    "redirecionamento_externo",
+                    None,
+                    Pagina(status=302, location="http://destino-externo.example.com/"),
+                ),
+                _recusado(
+                    "outro",
+                    "atraso-excessivo.test",
+                    "crawl_delay_acima_do_limite",
+                    Pagina(corpo="User-agent: *\nCrawl-delay: 3600\n", tipo=TEXTO),
+                ),
+                _com_termos(
+                    _recusado(
+                        "outro",
+                        "termos-bloqueados.example.org",
+                        "termos_bloqueados",
+                        None,
+                    ),
+                    Pagina(status=403, corpo="<html>negado</html>"),
+                ),
+            ]
+        ],
     ]
+
+
+def sites_sinteticos() -> list[SiteSintetico]:
+    """Na ordem da amostra: titulares e reservas de cada perfil, em ordem de uso."""
     ausente = SiteSintetico(
-        "outro", "pagina-ausente.example.com", {}, None, {}, ("falha", "http_404")
+        "b2b_servicos",
+        "pagina-ausente.example.com",
+        {},
+        None,
+        {},
+        ("falha", "http_404"),
     )
-    return [*coletaveis, *recusados, ausente]
+    return [*_coletaveis(), ausente, *_recusados()]
 
 
 def escrever_amostra(sites: list[SiteSintetico], pasta: Path) -> tuple[Path, Path]:
-    """Grava amostra.csv (perfil,url) e gabarito.json (url -> campos) em `pasta`."""
+    """Grava amostra.csv (perfil,url,termos_url,papel) e gabarito.json (url -> campos)."""
     pasta.mkdir(parents=True, exist_ok=True)
     amostra, gabarito = pasta / "amostra.csv", pasta / "gabarito.json"
     with amostra.open("w", encoding="utf-8", newline="") as arquivo:
         escritor = csv.writer(arquivo)
-        escritor.writerow(["perfil", "url"])
-        escritor.writerows([s.perfil, s.url] for s in sites)
+        escritor.writerow(["perfil", "url", "termos_url", "papel"])
+        escritor.writerows(
+            [s.perfil, s.url, s.termos_url or "", s.papel] for s in sites
+        )
     gabarito.write_text(
         json.dumps({s.url: s.gabarito for s in sites}, ensure_ascii=False, indent=1),
         encoding="utf-8",
@@ -271,6 +368,11 @@ class ServidorSintetico:
         self._http.daemon_threads = True
         self.porta = self._http.server_address[1]
 
+    def trocar_site(self, site: SiteSintetico) -> None:
+        """Muda o que o servidor responde para o host do site (por exemplo, entre rodadas)."""
+        with self._trava:
+            self._sites = {**self._sites, site.host: site}
+
     def _pagina(self, host: str, caminho: str) -> Pagina:
         site = self._sites.get(host)
         if site is None:
@@ -285,6 +387,9 @@ class ServidorSintetico:
         with self._trava:
             self.requisicoes.append((time.time(), host, caminho))
         pagina = self._pagina(host, caminho)
+        if pagina.status == 0:
+            manipulador.close_connection = True
+            return
         corpo = pagina.corpo.encode("utf-8")
         manipulador.send_response(pagina.status)
         manipulador.send_header("Content-Type", pagina.tipo)

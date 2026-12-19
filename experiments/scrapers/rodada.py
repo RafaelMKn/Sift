@@ -1,13 +1,16 @@
 """Uma rodada = um perfil, um número de workers e um estado de cache, em processo próprio.
 
-O processo próprio isola o pico de memória e o CPU de cada rodada.
+O processo próprio isola o pico de memória e o CPU de cada rodada. Dentro dela, os titulares
+são coletados primeiro; cada titular pulado pela regra de coleta é reposto pela próxima reserva
+do perfil, na ordem da amostra, até a meta ou até acabarem as reservas.
 """
 
 import json
 import math
 import multiprocessing
 import time
-from collections import Counter
+from collections import Counter, deque
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -18,6 +21,7 @@ from .cache import Cache
 from .coleta import Coletor, Conector, Extrator, ResultadoSite
 from .limite import LimitadorPorDominio
 from .rede import instalar_guarda, remover_guarda
+from .termos import PADROES_PADRAO
 
 try:
     import resource
@@ -36,6 +40,10 @@ class ConfigRodada:
     pasta_cache: Path
     pasta_saida: Path
     limitador: dict[str, dict[str, float]]
+    meta: int | None = (
+        None  # sites medidos por perfil; `None`: tantos quantos os titulares.
+    )
+    padroes_termos: tuple[str, ...] = PADROES_PADRAO
 
 
 def _extrator_padrao() -> Extrator:
@@ -65,21 +73,88 @@ def _razao(numerador: int | None, denominador: int | None) -> float | None:
     return round(numerador / denominador, 4)
 
 
-def resumir(sites: list[ResultadoSite], cfg: ConfigRodada) -> dict[str, Any]:
+def _titulares(candidatos: list[Candidato]) -> list[Candidato]:
+    return [c for c in candidatos if c.papel == "titular"]
+
+
+def coletar_com_reservas(
+    coletar: Callable[[list[Candidato]], list[ResultadoSite]],
+    candidatos: list[Candidato],
+    meta: int,
+) -> tuple[list[ResultadoSite], list[dict[str, Any]]]:
+    """Coleta os titulares e repõe os pulados com reservas, em lotes do tamanho do déficit.
+
+    Só `nao_testavel` é pulo: falha técnica conta como site medido. Cada reserva que entra
+    toma o lugar do pulado mais antigo sem reposição (ou de ninguém, se a meta passa dos
+    titulares). Uma reserva que não é necessária nunca é requisitada.
+    """
+    reservas = deque(c for c in candidatos if c.papel == "reserva")
+    sites = coletar(_titulares(candidatos))
+    fila = [s for s in sites if s.status == "nao_testavel"]
+    medidos = len(sites) - len(fila)
+    substituicoes: list[dict[str, Any]] = []
+    while medidos < meta and reservas:
+        lote = [reservas.popleft() for _ in range(min(meta - medidos, len(reservas)))]
+        for entrou in coletar(lote):
+            saiu = fila.pop(0) if fila else None
+            substituicoes.append(_substituicao(saiu, entrou))
+            sites.append(entrou)
+            if entrou.status == "nao_testavel":
+                fila.append(entrou)
+            else:
+                medidos += 1
+    return sites, substituicoes
+
+
+def _substituicao(saiu: ResultadoSite | None, entrou: ResultadoSite) -> dict[str, Any]:
+    return {
+        "registro": "substituicao",
+        "perfil": entrou.perfil,
+        "saiu_url": saiu.url if saiu else None,
+        "saiu_papel": saiu.papel if saiu else None,
+        "saiu_motivo": saiu.motivo if saiu else None,
+        "saiu_detalhe": saiu.detalhe if saiu else None,
+        "entrou_url": entrou.url,
+        "entrou_status": entrou.status,
+        "entrou_motivo": entrou.motivo,
+    }
+
+
+def resumir(
+    sites: list[ResultadoSite],
+    cfg: ConfigRodada,
+    substituicoes: list[dict[str, Any]] | None = None,
+    meta: int | None = None,
+) -> dict[str, Any]:
     com_gabarito = [s for s in sites if s.itens_gabarito is not None]
     acertos = sum(s.acertos or 0 for s in com_gabarito)
     extraidos = sum(s.extraidos_no_gabarito or 0 for s in com_gabarito)
     itens = sum(s.itens_gabarito or 0 for s in com_gabarito)
     status = Counter(s.status for s in sites)
     latencias = [s.latencia_s for s in sites]
+    medidos = status["coletado"] + status["falha"]
+    substituicoes = substituicoes or []
+    meta = len(_titulares(cfg.candidatos)) if meta is None else meta
+    pulados = Counter(s.motivo for s in sites if s.status == "nao_testavel")
     return {
         "perfil": cfg.perfil,
         "workers": cfg.workers,
         "cache": cfg.cache,
+        "meta": meta,
         "candidatos": len(sites),
+        "medidos": medidos,
         "coletados": status["coletado"],
         "nao_testaveis": status["nao_testavel"],
         "falhas": status["falha"],
+        "pulados": dict(sorted(pulados.items())),
+        "substituidos": sum(1 for r in substituicoes if r["saiu_url"] is not None),
+        "reservas_usadas": len(substituicoes),
+        "deficit": max(meta - medidos, 0),
+        "termos_nao_localizados": sum(
+            1
+            for s in sites
+            if s.status != "nao_testavel" and s.termos == "nao_localizados"
+        ),
         "motivos": dict(sorted(Counter(s.motivo for s in sites if s.motivo).items())),
         "requisicoes": sum(s.requisicoes for s in sites),
         "bytes_rede": sum(s.bytes_rede for s in sites),
@@ -106,23 +181,31 @@ def executar_rodada(
         cache = Cache(cfg.pasta_cache)
         limitador = LimitadorPorDominio(estado_inicial=cfg.limitador)
         gabarito = cfg.gabarito or {}
+        meta = len(_titulares(cfg.candidatos)) if cfg.meta is None else cfg.meta
         cpu0, _ = _cpu_e_rss()
         inicio = time.perf_counter()
         with (
-            Coletor(Conector(cfg.porta), cache, limitador, extrator) as coletor,
+            Coletor(
+                Conector(cfg.porta), cache, limitador, extrator, cfg.padroes_termos
+            ) as coletor,
             ThreadPoolExecutor(max_workers=cfg.workers) as pool,
         ):
-            sites = list(
-                pool.map(
-                    lambda c: coletor.coletar(
-                        c, gabarito.get(c.url) if cfg.gabarito is not None else None
-                    ),
-                    cfg.candidatos,
+
+            def coletar(lote: list[Candidato]) -> list[ResultadoSite]:
+                return list(
+                    pool.map(
+                        lambda c: coletor.coletar(
+                            c,
+                            gabarito.get(c.url) if cfg.gabarito is not None else None,
+                        ),
+                        lote,
+                    )
                 )
-            )
+
+            sites, substituicoes = coletar_com_reservas(coletar, cfg.candidatos, meta)
         duracao = time.perf_counter() - inicio
         cpu1, rss = _cpu_e_rss()
-        resumo = resumir(sites, cfg)
+        resumo = resumir(sites, cfg, substituicoes, meta)
         resumo.update(
             cpu_s=None if cpu0 is None or cpu1 is None else round(cpu1 - cpu0, 3),
             rss_pico_kb=rss,
@@ -132,6 +215,7 @@ def executar_rodada(
         return {
             "resumo": resumo,
             "sites": [asdict(s) for s in sites],
+            "substituicoes": substituicoes,
             "limitador": limitador.estado(),
         }
     finally:
@@ -173,9 +257,17 @@ def rodada_isolada(cfg: ConfigRodada) -> dict[str, Any]:
 
 
 def gravar_por_site(
-    caminho: Path, cfg: ConfigRodada, sites: list[dict[str, Any]]
+    caminho: Path,
+    cfg: ConfigRodada,
+    sites: list[dict[str, Any]],
+    substituicoes: list[dict[str, Any]] | None = None,
 ) -> None:
+    """Uma linha por site (`registro: site`) e uma por substituição, todas fora do repositório."""
+    contexto = {"workers": cfg.workers, "cache": cfg.cache}
     with caminho.open("a", encoding="utf-8") as arquivo:
         for site in sites:
-            registro = {"workers": cfg.workers, "cache": cfg.cache, **site}
+            registro = {"registro": "site", **contexto, **site}
+            arquivo.write(json.dumps(registro, ensure_ascii=False) + "\n")
+        for troca in substituicoes or []:
+            registro = {**contexto, **troca}
             arquivo.write(json.dumps(registro, ensure_ascii=False) + "\n")

@@ -13,7 +13,7 @@ uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra experi
 PYTHONPATH=experiments .venv/bin/python -m scrapers sintetico --saida /caminho/novo/fora/do/repositorio
 ```
 
-O comando `sintetico` gera uma amostra e um gabarito sintéticos (só domínios reservados), sobe um servidor em `127.0.0.1` e roda todas as rodadas contra ele. Demora cerca de 1 minuto, porque cada domínio respeita 1 requisição por segundo.
+O comando `sintetico` gera uma amostra e um gabarito sintéticos (só domínios reservados), sobe um servidor em `127.0.0.1` e roda todas as rodadas contra ele, com meta de 2 sites por perfil (`--meta`). Demora cerca de 2 minutos, porque cada domínio respeita 1 requisição por segundo e cada rodada reconfere robots.txt e termos.
 
 Com a amostra e o gabarito em arquivos, para a rodada real (**só depois** de o responsável pelo produto aprovar a lista de sites na #27):
 
@@ -27,7 +27,14 @@ PYTHONPATH=experiments .venv/bin/python -m scrapers rodar \
 
 ## Entradas
 
-- `--amostra`: CSV com cabeçalho `perfil,url`. Perfis: `ecommerce`, `b2b_servicos`, `clinica`, `saas`, `outro`. URL `http(s)` com nome de domínio (não aceita IP, nome sem ponto, credenciais nem URL repetida).
+- `--amostra`: CSV com o cabeçalho exato `perfil,url,termos_url,papel` e quatro colunas em toda linha.
+  - `perfil`: `ecommerce`, `b2b_servicos`, `clinica`, `saas` ou `outro`.
+  - `url`: `http(s)` com nome de domínio (não aceita IP, nome sem ponto, credenciais nem URL repetida).
+  - `termos_url`: a página de termos de uso do site, no mesmo formato de URL. Pode ficar vazia (a coluna precisa existir): o site segue, marcado `termos_nao_localizados`.
+  - `papel`: `titular` ou `reserva`. Todo perfil que aparece precisa de ao menos um titular.
+  - Linha com coluna a mais ou a menos, perfil ou papel desconhecido, URL inválida ou repetida e o cabeçalho antigo `perfil,url` recusam a amostra inteira (exit 2), antes de qualquer requisição.
+- `--meta` (inteiro de 1 a 1000; padrão 25 em `rodar` e 2 em `sintetico`): sites medidos por perfil. Veja "Reservas".
+- `--padroes-termos` (opcional, fora do repositório): arquivo UTF-8 com um padrão por linha (`#` comenta; de 3 a 80 caracteres; até 100 padrões; até 64 KiB) que substitui os padrões padrão da análise de termos.
 - `--gabarito` (opcional): JSON `{"<url>": {"<campo>": ["valor", ...]}}`, com uma entrada para cada URL da amostra (`{}` para quem não tem gabarito) e nenhuma a mais. Campos: `titulo`, `descricao`, `nome`, `email`, `telefone`, `tipo_schema`, `nome_og`. Sem gabarito, `precisao` e `cobertura` ficam `null`; o harness não estima.
 - `--saida`: pasta nova ou vazia. `--amostra`, `--gabarito` e `--saida` precisam ficar fora do repositório (o harness compara o caminho resolvido com a pasta que contém `experiments/`).
 - `--workers`: lista de inteiros distintos entre 1 e 16 (padrão `1,2,4`). Worker é uma thread do processo da rodada.
@@ -36,25 +43,49 @@ Toda entrada é validada antes de qualquer efeito de rede ou de disco. Entrada i
 
 ## Regra de coleta aplicada pelo harness
 
+- **Reconferência por site, antes de baixar qualquer conteúdo:** em toda rodada, frio ou quente, o harness busca de novo o `robots.txt` do site e, quando a amostra traz a URL, a página de termos. Nenhuma das duas lê nem grava o cache em disco; só a página de conteúdo é cacheada. Sem passar pela reconferência, o conteúdo do site não é pedido. A ordem é `robots.txt`, termos, conteúdo. As três buscas usam o mesmo limite por domínio (veja "Taxa").
 - **robots.txt (RFC 9309):** um `robots.txt` por origem (esquema, host e porta) e por rodada. Vale o grupo do agente `SiftBenchmark` (senão `*`); a regra mais longa vence e o empate libera. Os redirecionamentos do `robots.txt` só são seguidos dentro do mesmo host.
-  - `2xx`: interpreta o arquivo (lê até 500 KiB).
+  - `2xx`: interpreta o arquivo (lê até 500 KiB). Caminho proibido: `nao_testavel` (`robots_proibe`).
   - `4xx`, menos `401`, `403`, `407`, `429` e `451`: sem `robots.txt`, libera.
-  - `401`, `403`, `407`, `429`, `451`: candidato `nao_testavel` (`robots_bloqueado`). Isto é mais conservador que a RFC, que libera todos os `4xx`, porque a decisão 1 manda não contornar bloqueio.
-  - `5xx`, erro de rede, corpo acima de 2 MiB, redirecionamento sem destino ou em laço: `nao_testavel` (`robots_indisponivel`). Redirecionamento para outro host: `nao_testavel` (`robots_redirecionamento_externo`).
-- **Taxa:** o início das requisições de um mesmo domínio (host sem o `www.` inicial, não o domínio registrável) fica a pelo menos 1 s uma da outra, ou o `Crawl-delay` do grupo aplicável, se for maior, entre todas as threads. O estado do limitador segue de uma rodada para a próxima. Resposta vinda do cache não conta. `Crawl-delay` inválido (não numérico, negativo, `nan`, `inf`) ou acima de 30 s deixa o candidato `nao_testavel`.
-- **Bloqueio e captcha:** não há tentativa de contornar nem repetição. Status `401`, `403`, `407`, `429`, `451` na página é `nao_testavel` (`bloqueio_http_<status>`). Marcador de desafio no corpo (`captcha`, `cf-turnstile`, `cf-challenge`, `cf-chl`, `just a moment...`) é `nao_testavel` (`captcha`) quando o status não é 200 ou a página tem menos de 16 KiB; um formulário com reCAPTCHA numa página maior é coletado. É uma heurística: os marcadores acima são tudo o que o harness reconhece.
-- **Redirecionamento:** até 3, só para o mesmo host (cada salto passa de novo pelo `robots.txt`); outro host, IP ou esquema que não seja `http(s)` é `nao_testavel` (`redirecionamento_externo`).
+  - `401`: `nao_testavel` (`exige_login`). `403`, `407`, `429`, `451`: `nao_testavel` (`bloqueio`). Isto é mais conservador que a RFC, que libera todos os `4xx`, porque a decisão 1 manda não contornar bloqueio.
+  - `5xx`, erro de rede, corpo acima de 2 MiB, redirecionamento sem destino, em laço ou para outro host: o `robots.txt` está inacessível e a RFC manda tratar o site como proibido: `nao_testavel` (`robots_proibe`).
+- **Termos de uso** (só quando a amostra traz `termos_url`; a página também respeita o `robots.txt` da origem dela e segue até 3 redirecionamentos dentro do mesmo domínio): o texto visível (sem marcação, script nem estilo), sem acento nem diferença de caixa, é procurado pelos padrões padrão `robô`, `spider`, `crawl`, `scraping`, `raspagem`, `mineração de dados`, `extração automatizada` e `meios automatizados`, ou pelos de `--padroes-termos`. Um padrão casa no começo de uma palavra (`crawl` acha `crawler`; `robô` acha `robôs` e `robot`).
+  - Achou um padrão: `nao_testavel` (`termos_proibem`). É uma heurística de palavras, não um parecer: não entende negação (um texto que diz "permitimos robôs" também é achado) e o site achado é reposto por uma reserva.
+  - `404` ou `410`, ou sem URL de termos: o site segue e fica marcado `termos_nao_localizados` (a contagem vai ao relatório).
+  - Termos que não puderam ser lidos sem contornar nada: `nao_testavel` (`termos_bloqueados`). Isso vale para `401`, `403`, `429`, qualquer outro status que não seja `2xx`, `404` ou `410` (inclusive `5xx`), desafio ou captcha, erro de rede, conteúdo que não é HTML nem texto, redirecionamento para login ou para outro domínio e página de termos proibida pelo `robots.txt`.
+  - Os termos lidos sem proibição ficam marcados `verificados`.
+- **Taxa:** o início das requisições de um mesmo domínio (host sem o `www.` inicial, não o domínio registrável) fica a pelo menos 1 s uma da outra, ou o `Crawl-delay` do grupo aplicável, se for maior, entre todas as threads. Contam o `robots.txt`, os termos e as páginas. O estado do limitador segue de uma rodada para a próxima. Resposta vinda do cache não conta. `Crawl-delay` inválido (não numérico, negativo, `nan`, `inf`) deixa o candidato `nao_testavel` (`crawl_delay_invalido`); acima de 30 s, `crawl_delay_acima_do_limite`.
+- **Só páginas públicas, sem contornar:** não há nova tentativa, outro caminho nem outro agente depois de um bloqueio.
+  - Status `401` na página, ou redirecionamento para uma tela de login: `nao_testavel` (`exige_login`). O destino parece login quando o caminho tem uma palavra inteira entre `login`, `logon`, `signin`, `entrar`, `acessar`, `autenticar`, `auth` e `sso` (`/login`, `/conta/acessar`, `/area/login.html`; não `/catalogo/author`). Uma tela de login que responde `200` na própria URL não é reconhecida.
+  - Status `403`, `407`, `429`, `451`, ou marcador de desafio no corpo (`captcha`, `cf-turnstile`, `cf-challenge`, `cf-chl`, `just a moment...`) numa página com status diferente de 200 ou com menos de 16 KiB: `nao_testavel` (`bloqueio`). Um formulário com reCAPTCHA numa página maior é coletado. É uma heurística: os marcadores acima são tudo o que o harness reconhece.
+- **Redirecionamento:** até 3, só para o mesmo host (cada salto passa de novo pelo `robots.txt`); outro host, IP ou esquema que não seja `http(s)` é `nao_testavel` (`redirecionamento_externo`), a não ser que o destino pareça login (`exige_login`).
 - **Falhas técnicas** (`falha`, fora da decisão de coleta): erro de rede, status `4xx`/`5xx` restante (`http_<status>`), conteúdo que não é HTML, corpo acima de 2 MiB, HTML ilegível, cache corrompido.
+- Cada resultado por site traz também um `detalhe` (por exemplo, `robots_http_503`, `termos_http_403`, `padrao:crawl`, `desafio`) para quem for investigar; o relatório agregado só usa os códigos `motivo`.
 - O harness não usa JavaScript, login, proxy do ambiente (`trust_env=False`) nem verifica a resolução de DNS contra faixas privadas.
+
+## Reservas
+
+Cada perfil tem seus titulares e suas reservas, na ordem do arquivo. A meta (`--meta`) é o número de sites **medidos** por perfil. Em cada rodada:
+
+1. Todos os titulares são coletados (mesmo que passem da meta).
+2. Cada titular pulado, isto é, `nao_testavel` por qualquer motivo da regra de coleta, é reposto pela próxima reserva do **mesmo perfil**, na ordem do arquivo. A reserva passa pela mesma reconferência. Se ela também for pulada, entra a seguinte, até a meta ou até acabarem as reservas.
+3. Os sites que faltam para a meta formam o déficit, que o relatório mostra.
+
+Reserva que não é necessária nunca é requisitada. Se a meta for maior que o número de titulares, as reservas entram para completá-la, sem substituir ninguém. Falha técnica (`falha`: erro de rede, `404` na página, HTML ilegível) não é pulo: o site conta como medido e a reserva não entra. As rodadas decidem sozinhas: se um `robots.txt` mudar entre duas rodadas, a substituição da rodada seguinte pode ser diferente.
+
+A substituição (quem saiu, o motivo, quem entrou) é gravada em `por-site.jsonl`, fora do repositório, em linhas `registro: substituicao`. O relatório agregado só traz as contagens.
 
 ## Rodadas e métricas
 
-Para cada perfil presente na amostra, cada número de workers e cada estado de cache (`frio`, depois `quente`), o harness roda **um processo novo** (assim CPU e memória são só daquela rodada). O cache é uma pasta por perfil e workers dentro de `--saida`; a rodada fria parte de pasta vazia e a quente reaproveita a fria. Não apaga nada. Só respostas completas entram no cache: uma requisição que falhou por erro de rede é repetida na rodada quente.
+Para cada perfil presente na amostra, cada número de workers e cada estado de cache (`frio`, depois `quente`), o harness roda **um processo novo** (assim CPU e memória são só daquela rodada). O cache é uma pasta por perfil e workers dentro de `--saida`; a rodada fria parte de pasta vazia e a quente reaproveita a fria. Não apaga nada. Só respostas completas de páginas de conteúdo entram no cache: uma requisição que falhou por erro de rede é repetida na rodada quente. O `robots.txt` e os termos nunca entram, e por isso a rodada quente também faz requisições.
 
 | Campo | Definição |
 | --- | --- |
-| `candidatos`, `coletados`, `nao_testaveis`, `falhas`, `motivos` | contagens por `status` e por código de motivo |
-| `requisicoes`, `bytes_rede` | requisições feitas e bytes do corpo decodificado recebido (sem cabeçalhos); inclui os `robots.txt` |
+| `meta`, `medidos`, `deficit` | meta do perfil; sites medidos (`coletados` + `falhas`); o que falta para a meta |
+| `candidatos`, `coletados`, `nao_testaveis`, `falhas`, `motivos` | sites tentados (titulares e reservas usadas) e contagens por `status` e por código de motivo |
+| `pulados`, `substituidos`, `reservas_usadas` | `nao_testaveis` por motivo; reservas que tomaram o lugar de um site pulado; reservas tentadas |
+| `termos_nao_localizados` | sites medidos que seguiram sem termos (sem URL, `404` ou `410`) |
+| `requisicoes`, `bytes_rede` | requisições feitas e bytes do corpo decodificado recebido (sem cabeçalhos); inclui os `robots.txt` e os termos, que a rodada quente também busca |
 | `bytes_cache` | bytes do corpo lidos do cache |
 | `cpu_s` | CPU de usuário + sistema do processo da rodada (`getrusage`), do início ao fim da coleta; `null` onde não há `resource` |
 | `rss_pico_kb` | pico de memória residente do processo da rodada, que inclui o interpretador e as bibliotecas |
@@ -71,10 +102,10 @@ Com poucos candidatos por perfil, o p95 é o maior valor.
 | --- | --- |
 | stdout | o relatório agregado (`relatorio.md`) e o caminho de `por-site.jsonl` |
 | stderr | uma linha por rodada (`rodada <perfil> workers=N cache=<estado>: N candidatos`) e, na recusa, `erro: <causa>` |
-| `--saida/relatorio.json`, `relatorio.md` | métricas por perfil, workers e cache; sem URL nem host |
-| `--saida/por-site.jsonl` | **resultado por site** (URL, status, motivo, bytes, latência, valores extraídos) |
+| `--saida/relatorio.json`, `relatorio.md` | métricas por perfil, workers e cache, e os sites pulados por motivo em cada perfil; sem URL nem host |
+| `--saida/por-site.jsonl` | **resultado por site** (URL, papel, status, motivo, detalhe, termos, bytes, latência, valores extraídos) e **substituições** (quem saiu, motivo, quem entrou) |
 | `--saida/cache/` | corpo e status das respostas, em arquivos nomeados pelo hash da URL |
-| `--saida/rodadas/*/conexoes.jsonl` | no modo loopback, todo destino de conexão e se foi permitido (só nas rodadas que abrem conexão; a rodada quente não cria o arquivo) |
+| `--saida/rodadas/*/conexoes.jsonl` | no modo loopback, todo destino de conexão e se foi permitido (só nas rodadas que abrem conexão) |
 | `--saida/entrada/`, `servidor-requisicoes.jsonl` | só em `sintetico`: amostra, gabarito e o que o servidor recebeu |
 
 Se uma rodada falhar, o comando sai com 1 e deixa em `--saida` o que as rodadas anteriores já gravaram (inclusive um `por-site.jsonl` parcial); o relatório agregado só é gravado ao fim de todas as rodadas.
@@ -83,17 +114,18 @@ Tudo isso fica em `--saida`, fora do repositório. O relatório agregado e as me
 
 ## Modo loopback e rede
 
-No modo loopback o harness conecta só a `127.0.0.1`: a URL da amostra define o `Host`, o caminho e a chave do robots.txt e do limite, mas a conexão vai à porta informada. Além disso, cada processo de rodada instala uma guarda que recusa `connect` e `getaddrinfo` para qualquer destino que não seja `127.0.0.0/8`, `::1` ou `localhost` (soquetes Unix passam) e grava cada tentativa em `conexoes.jsonl`. Os testes provam isso pelo comando real (`tests/test_experimento_coleta_benchmark.py`) e no processo de teste, com o pytest-socket liberando só `127.0.0.1`.
+No modo loopback o harness conecta só a `127.0.0.1`: a URL da amostra define o `Host`, o caminho e a chave do robots.txt e do limite, mas a conexão vai à porta informada. Além disso, cada processo de rodada instala uma guarda que recusa `connect` e `getaddrinfo` para qualquer destino que não seja `127.0.0.0/8`, `::1` ou `localhost` (soquetes Unix passam) e grava cada tentativa em `conexoes.jsonl`. Os testes provam isso pelo comando real (`tests/test_experimento_coleta_benchmark.py`) e no processo de teste, com o pytest-socket liberando só `127.0.0.1`. A prova vale para o `robots.txt` e para os termos, inclusive quando eles redirecionam para um destino externo.
 
 ## Testes
 
 ```bash
-.venv/bin/pytest -q tests/test_experimento_coleta_regras.py      # robots, limite, guarda, entrada (sem o extra)
-.venv/bin/pytest -q tests/test_experimento_coleta_benchmark.py   # extração e comando ponta a ponta (com o extra)
+.venv/bin/pytest -q tests/test_experimento_coleta_regras.py          # robots, limite, guarda, entrada (sem o extra)
+.venv/bin/pytest -q tests/test_experimento_coleta_reconferencia.py   # robots/termos, reservas, relatório (sem o extra)
+.venv/bin/pytest -q tests/test_experimento_coleta_benchmark.py       # extração e comando ponta a ponta (com o extra)
 ```
 
-Só fixtures sintéticas: domínios `example.com`/`.org`/`.net`, `.test` e `.invalid`, conteúdo inventado. O CI não instala o extra `experimentos`: os testes do segundo arquivo são pulados lá e rodam localmente.
+Só fixtures sintéticas: domínios `example.com`/`.org`/`.net`, `.test` e `.invalid`, conteúdo inventado. O CI não instala o extra `experimentos`: os testes do terceiro arquivo são pulados lá e rodam localmente.
 
 ## Reverter
 
-O laboratório não é importado por `src/`. Para remover, apague `experiments/scrapers/`, os dois arquivos `tests/test_experimento_coleta_*.py`, o extra `experimentos` e o item `experiments` de `pythonpath` no `pyproject.toml`, e restaure o `uv.lock` (`git revert` do commit faz tudo isso).
+O laboratório não é importado por `src/`. Para remover, apague `experiments/scrapers/`, os três arquivos `tests/test_experimento_coleta_*.py`, o extra `experimentos` e o item `experiments` de `pythonpath` no `pyproject.toml`, e restaure o `uv.lock` (`git revert` do commit faz tudo isso).

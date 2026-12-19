@@ -1,9 +1,14 @@
 """Coleta de um candidato aplicando a regra do manifesto (decisão 1 de politicas-fontes.md).
 
 Respeita robots.txt (RFC 9309), 1 req/s por domínio ou o Crawl-delay, se maior, e não
-contorna captcha nem bloqueio: o candidato vira `nao_testavel` com o motivo.
+contorna login, captcha nem bloqueio: o candidato vira `nao_testavel` com o motivo.
+
+Antes de baixar qualquer conteúdo de um site, o coletor reconfere o site na hora: busca de
+novo o robots.txt (nunca do cache em disco) e, se a entrada traz a URL, a página de termos.
+As duas buscas passam pelo mesmo limite por domínio das páginas.
 """
 
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -17,6 +22,7 @@ from .cache import Cache, CacheInvalido, Resposta
 from .campos import ExtracaoFalhou, comparar
 from .limite import LimitadorPorDominio
 from .robots import CrawlDelayInvalido, Robots, permite_tudo
+from .termos import PADROES_PADRAO, achar_proibicao, texto_visivel
 
 AGENTE = "siftbenchmark"
 USER_AGENT = "SiftBenchmark/0.1"
@@ -33,16 +39,24 @@ MARCADORES_DESAFIO = (
     b"just a moment...",
 )
 LIMITE_PAGINA_DESAFIO = 16 * 1024
+# Destino de redirecionamento que parece tela de login (só o caminho; `?next=` não conta).
+_LOGIN = re.compile(
+    r"(?:^|[/._-])(?:login|logon|signin|entrar|acessar|autenticar|auth|sso)(?:[/._-]|$)"
+)
 
 Extrator = Callable[[bytes, str | None, str], dict[str, list[str]]]
 
 
 class Recusa(Exception):  # noqa: N818 — o nome descreve o resultado, não um erro.
-    """Candidato não testável pela regra de coleta; `motivo` é o código registrado."""
+    """Candidato não testável pela regra de coleta.
 
-    def __init__(self, motivo: str) -> None:
+    `motivo` é o código agregado no relatório; `detalhe`, mais fino, só vai ao resultado por site.
+    """
+
+    def __init__(self, motivo: str, detalhe: str | None = None) -> None:
         super().__init__(motivo)
         self.motivo = motivo
+        self.detalhe = detalhe
 
 
 class Falha(Exception):  # noqa: N818
@@ -51,6 +65,15 @@ class Falha(Exception):  # noqa: N818
     def __init__(self, motivo: str) -> None:
         super().__init__(motivo)
         self.motivo = motivo
+
+
+def motivo_de_bloqueio(status: int) -> str:
+    """401 pede credencial (`exige_login`); os demais bloqueios (403, 429...) são `bloqueio`."""
+    return "exige_login" if status == 401 else "bloqueio"
+
+
+def parece_login(url: str) -> bool:
+    return bool(_LOGIN.search((urlsplit(url).path or "/").lower()))
 
 
 def chave_dominio(url: str) -> str:
@@ -91,12 +114,14 @@ class Contagem:
     bytes_cache: int = 0
     espera_s: float = 0.0
     http_status: int | None = None
+    termos: str | None = None  # proibem, bloqueados, verificados ou nao_localizados.
 
 
 @dataclass
 class _Dominio:
     trava_robots: threading.Lock = field(default_factory=threading.Lock)
-    robots: dict[str, Robots | str] = field(default_factory=dict)
+    # Por origem: as regras ou o par (motivo, detalhe) de quem não pode ser coletado.
+    robots: dict[str, Robots | tuple[str, str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -115,6 +140,9 @@ class ResultadoSite:
     acertos: int | None = None
     extraidos_no_gabarito: int | None = None
     itens_gabarito: int | None = None
+    papel: str = "titular"
+    termos: str | None = None
+    detalhe: str | None = None
 
 
 def pagina_e_desafio(resposta: Resposta) -> bool:
@@ -135,9 +163,11 @@ class Coletor:
         cache: Cache,
         limitador: LimitadorPorDominio,
         extrator: Extrator,
+        padroes_termos: tuple[str, ...] = PADROES_PADRAO,
     ) -> None:
         self.conector, self.cache, self.limitador = conector, cache, limitador
         self.extrator = extrator
+        self.padroes_termos = padroes_termos
         self._dominios: dict[str, _Dominio] = {}
         self._trava = threading.Lock()
         self.cliente = httpx.Client(
@@ -161,8 +191,9 @@ class Coletor:
             partes.append(pedaco)
         return b"".join(partes)
 
-    def _requisitar(self, url: str, conta: Contagem) -> Resposta:
-        guardada = self.cache.obter(url)
+    def _requisitar(self, url: str, conta: Contagem, fresco: bool = False) -> Resposta:
+        """`fresco`: reconferência (robots.txt, termos). Nunca lê nem grava o cache em disco."""
+        guardada = None if fresco else self.cache.obter(url)
         if guardada is not None:
             conta.bytes_cache += len(guardada.corpo)
             return guardada
@@ -182,7 +213,8 @@ class Coletor:
         except httpx.HTTPError as erro:
             raise Falha(f"erro_de_rede_{type(erro).__name__}") from erro
         conta.bytes_rede += len(resposta.corpo)
-        self.cache.gravar(url, resposta)
+        if not fresco:
+            self.cache.gravar(url, resposta)
         return resposta
 
     # ------------------------------------------------------------------ robots.txt
@@ -197,58 +229,122 @@ class Coletor:
             if origem not in dominio.robots:
                 dominio.robots[origem] = self._baixar_robots(origem, conta)
             resultado = dominio.robots[origem]
-        if isinstance(resultado, str):
-            raise Recusa(resultado)
+        if isinstance(resultado, tuple):
+            raise Recusa(*resultado)
         return resultado
 
-    def _resposta_robots(self, origem: str, conta: Contagem) -> Resposta | str:
+    def _exigir_permissao(self, url: str, conta: Contagem) -> None:
+        if not self._robots(url, conta).permitido(_caminho(url)):
+            raise Recusa("robots_proibe", "robots_disallow")
+
+    def _resposta_robots(
+        self, origem: str, conta: Contagem
+    ) -> Resposta | tuple[str, str]:
+        """RFC 9309: erro de rede ou redirecionamento sem saída = robots.txt inacessível = proibido."""
         url = f"{origem}/robots.txt"
         for _ in range(MAX_REDIRECIONAMENTOS + 1):
             try:
-                resposta = self._requisitar(url, conta)
-            except Falha:
-                return "robots_indisponivel"
+                resposta = self._requisitar(url, conta, fresco=True)
+            except Falha as erro:
+                return ("robots_proibe", f"robots_{erro.motivo}")
             if not (300 <= resposta.status < 400 and resposta.location):
                 return resposta
             destino = urljoin(url, resposta.location)
             if chave_dominio(destino) != chave_dominio(url):
-                return "robots_redirecionamento_externo"
+                return ("robots_proibe", "robots_redirecionamento_externo")
             url = destino
-        return "robots_indisponivel"
+        return ("robots_proibe", "robots_redirecionamentos_demais")
 
-    def _baixar_robots(self, origem: str, conta: Contagem) -> Robots | str:
+    def _baixar_robots(self, origem: str, conta: Contagem) -> Robots | tuple[str, str]:
         resposta = self._resposta_robots(origem, conta)
-        if isinstance(resposta, str):
+        if isinstance(resposta, tuple):
             return resposta
         if resposta.status in STATUS_BLOQUEIO:
-            return "robots_bloqueado"
+            return (
+                motivo_de_bloqueio(resposta.status),
+                f"robots_http_{resposta.status}",
+            )
         if 200 <= resposta.status < 300:
             return self._interpretar_robots(origem, resposta)
         if 400 <= resposta.status < 500:
             return permite_tudo(AGENTE)  # RFC 9309: 4xx = sem robots.txt.
-        return "robots_indisponivel"
+        return ("robots_proibe", f"robots_http_{resposta.status}")  # 5xx: proibido.
 
-    def _interpretar_robots(self, origem: str, resposta: Resposta) -> Robots | str:
+    def _interpretar_robots(
+        self, origem: str, resposta: Resposta
+    ) -> Robots | tuple[str, str]:
         try:
             robots = Robots(resposta.corpo.decode("utf-8", "replace"), AGENTE)
         except CrawlDelayInvalido:
-            return "crawl_delay_invalido"
+            return ("crawl_delay_invalido", "robots_crawl_delay")
         if robots.crawl_delay is not None:
             if robots.crawl_delay > CRAWL_DELAY_MAX_S:
-                return "crawl_delay_acima_do_limite"
+                return ("crawl_delay_acima_do_limite", "robots_crawl_delay")
             self.limitador.registrar_atraso(chave_dominio(origem), robots.crawl_delay)
         return robots
+
+    # ------------------------------------------------------------------ termos de uso
+    def _termos(self, candidato: Candidato, conta: Contagem) -> None:
+        """Sem URL de termos o site segue, marcado `nao_localizados`; termos ilegíveis o pulam."""
+        if not candidato.termos_url:
+            conta.termos = "nao_localizados"
+            return
+        try:
+            conta.termos = self._ler_termos(candidato.termos_url, conta)
+        except Recusa as erro:
+            recusa = erro
+            if not erro.motivo.startswith("termos_"):
+                recusa = Recusa(
+                    "termos_bloqueados", f"termos_{erro.detalhe or erro.motivo}"
+                )
+            conta.termos = recusa.motivo.removeprefix("termos_")
+            raise recusa from erro
+        except Falha as erro:
+            conta.termos = "bloqueados"
+            raise Recusa("termos_bloqueados", f"termos_{erro.motivo}") from erro
+
+    def _ler_termos(self, url: str, conta: Contagem) -> str:
+        for _ in range(MAX_REDIRECIONAMENTOS + 1):
+            self._exigir_permissao(url, conta)
+            resposta = self._requisitar(url, conta, fresco=True)
+            if not (300 <= resposta.status < 400 and resposta.location):
+                return self._avaliar_termos(resposta)
+            destino = urljoin(url, resposta.location)
+            if parece_login(destino):
+                raise Recusa("termos_bloqueados", "termos_login")
+            if chave_dominio(destino) != chave_dominio(url):
+                raise Recusa("termos_bloqueados", "termos_redirecionamento_externo")
+            url = destino
+        raise Recusa("termos_bloqueados", "termos_redirecionamentos_demais")
+
+    def _avaliar_termos(self, resposta: Resposta) -> str:
+        if resposta.status in (404, 410):
+            return "nao_localizados"
+        if pagina_e_desafio(resposta):
+            raise Recusa("termos_bloqueados", "termos_desafio")
+        if not 200 <= resposta.status < 300:
+            raise Recusa("termos_bloqueados", f"termos_http_{resposta.status}")
+        tipo = (resposta.content_type or "").lower()
+        if tipo and "html" not in tipo and not tipo.startswith("text/"):
+            raise Recusa("termos_bloqueados", "termos_conteudo_ilegivel")
+        achado = achar_proibicao(
+            texto_visivel(resposta.corpo, resposta.content_type), self.padroes_termos
+        )
+        if achado is not None:
+            raise Recusa("termos_proibem", f"padrao:{achado}")
+        return "verificados"
 
     # ------------------------------------------------------------------ página
     def _buscar_pagina(self, url: str, conta: Contagem) -> tuple[Resposta, str]:
         for _ in range(MAX_REDIRECIONAMENTOS + 1):
-            if not self._robots(url, conta).permitido(_caminho(url)):
-                raise Recusa("robots_proibe")
+            self._exigir_permissao(url, conta)
             resposta = self._requisitar(url, conta)
             conta.http_status = resposta.status
             if not (300 <= resposta.status < 400 and resposta.location):
                 return resposta, url
             destino = urljoin(url, resposta.location)
+            if parece_login(destino):
+                raise Recusa("exige_login", "redirecionamento_login")
             if urlsplit(destino).scheme not in ("http", "https") or (
                 chave_dominio(destino) != chave_dominio(url)
             ):
@@ -258,9 +354,9 @@ class Coletor:
 
     def _classificar(self, resposta: Resposta) -> None:
         if pagina_e_desafio(resposta):
-            raise Recusa("captcha")
+            raise Recusa("bloqueio", "desafio")
         if resposta.status in STATUS_BLOQUEIO:
-            raise Recusa(f"bloqueio_http_{resposta.status}")
+            raise Recusa(motivo_de_bloqueio(resposta.status), f"http_{resposta.status}")
         if not 200 <= resposta.status < 300:
             raise Falha(f"http_{resposta.status}")
         tipo = (resposta.content_type or "").lower()
@@ -268,6 +364,10 @@ class Coletor:
             raise Falha("conteudo_nao_html")
 
     def _executar(self, candidato: Candidato, conta: Contagem) -> dict[str, list[str]]:
+        self._exigir_permissao(
+            candidato.url, conta
+        )  # robots.txt de novo, antes de tudo.
+        self._termos(candidato, conta)
         resposta, url_final = self._buscar_pagina(candidato.url, conta)
         self._classificar(resposta)
         try:
@@ -281,11 +381,11 @@ class Coletor:
         conta = Contagem()
         inicio = time.perf_counter()
         extraido = None
-        status, motivo = "coletado", None
+        status, motivo, detalhe = "coletado", None, None
         try:
             extraido = self._executar(candidato, conta)
         except Recusa as erro:
-            status, motivo = "nao_testavel", erro.motivo
+            status, motivo, detalhe = "nao_testavel", erro.motivo, erro.detalhe
         except Falha as erro:
             status, motivo = "falha", erro.motivo
         except CacheInvalido:
@@ -303,6 +403,9 @@ class Coletor:
             round(conta.espera_s, 4),
             round(latencia, 4),
             extraido,
+            papel=candidato.papel,
+            termos=conta.termos,
+            detalhe=detalhe,
         )
         if extraido is not None and gabarito:
             numeros = comparar(extraido, gabarito)

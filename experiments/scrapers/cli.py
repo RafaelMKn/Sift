@@ -3,6 +3,7 @@
     python -m scrapers sintetico --saida PASTA            # fixtures em loopback
     python -m scrapers rodar --amostra A.csv --saida PASTA --loopback-porta N
     python -m scrapers rodar --amostra A.csv --saida PASTA --permitir-rede-externa
+    (amostra: CSV perfil,url,termos_url,papel; papel = titular ou reserva; meta = 25 por perfil)
 
 Toda entrada é validada antes de qualquer efeito (rede, disco): erro de uso ou de
 entrada sai com código 2 e mensagem em stderr; falha de execução sai com 1.
@@ -14,11 +15,18 @@ import sys
 from pathlib import Path
 
 from .amostra import EntradaInvalida, ler_amostra, ler_gabarito
-from .benchmark import WORKERS_PADRAO, executar_benchmark
-from .sintetico import ServidorSintetico, escrever_amostra, sites_sinteticos
+from .benchmark import META_PADRAO, WORKERS_PADRAO, executar_benchmark
+from .sintetico import (
+    META_SINTETICA,
+    ServidorSintetico,
+    escrever_amostra,
+    sites_sinteticos,
+)
+from .termos import PADROES_PADRAO, ler_padroes
 
 RAIZ_REPOSITORIO = Path(__file__).resolve().parents[2]
 MAX_WORKERS = 16
+MAX_META = 1000
 
 
 def _fora_do_repositorio(caminho: Path, rotulo: str) -> Path:
@@ -44,6 +52,22 @@ def _workers(texto: str) -> tuple[int, ...]:
     return numeros
 
 
+def _meta(texto: str) -> int:
+    try:
+        meta = int(texto)
+    except ValueError as erro:
+        raise EntradaInvalida("--meta precisa ser um inteiro") from erro
+    if not 1 <= meta <= MAX_META:
+        raise EntradaInvalida(f"--meta fora de 1..{MAX_META}")
+    return meta
+
+
+def _padroes(texto: str | None) -> tuple[str, ...]:
+    if texto is None:
+        return PADROES_PADRAO
+    return ler_padroes(_fora_do_repositorio(Path(texto), "--padroes-termos"))
+
+
 def _saida(texto: str) -> Path:
     saida = _fora_do_repositorio(Path(texto), "--saida")
     if saida.exists() and (not saida.is_dir() or any(saida.iterdir())):
@@ -64,13 +88,25 @@ def _parser() -> argparse.ArgumentParser:
         prog="python -m scrapers", description=__doc__.split("\n")[0]
     )
     sub = parser.add_subparsers(dest="comando", required=True)
+    metas = {"sintetico": META_SINTETICA, "rodar": META_PADRAO}
     for nome in ("sintetico", "rodar"):
         p = sub.add_parser(nome)
         p.add_argument("--saida", required=True, help="pasta nova, fora do repositório")
         p.add_argument("--workers", default=",".join(map(str, WORKERS_PADRAO)))
+        p.add_argument(
+            "--meta",
+            default=str(metas[nome]),
+            help="sites medidos por perfil; reservas completam o que faltar",
+        )
+        p.add_argument(
+            "--padroes-termos",
+            help="arquivo (fora do repositório) com um padrão proibitivo por linha",
+        )
     rodar = sub.choices["rodar"]
     rodar.add_argument(
-        "--amostra", required=True, help="CSV perfil,url, fora do repositório"
+        "--amostra",
+        required=True,
+        help="CSV perfil,url,termos_url,papel, fora do repositório",
     )
     rodar.add_argument("--gabarito", help="JSON url -> campos, fora do repositório")
     rodar.add_argument("--loopback-porta", type=int)
@@ -92,8 +128,11 @@ def _avisar(mensagem: str) -> None:
     print(mensagem, file=sys.stderr)
 
 
-def _rodar(args: argparse.Namespace, workers: tuple[int, ...], saida: Path) -> int:
+def _rodar(
+    args: argparse.Namespace, workers: tuple[int, ...], saida: Path, meta: int
+) -> int:
     porta = _modo_rede(args)
+    padroes = _padroes(args.padroes_termos)
     amostra = _fora_do_repositorio(Path(args.amostra), "--amostra")
     candidatos = ler_amostra(amostra, loopback=porta is not None)
     gabarito = None
@@ -103,13 +142,16 @@ def _rodar(args: argparse.Namespace, workers: tuple[int, ...], saida: Path) -> i
         )
     _conferir_extras()
     relatorio = executar_benchmark(
-        candidatos, gabarito, porta, saida, workers, avisar=_avisar
+        candidatos, gabarito, porta, saida, workers, meta, padroes, avisar=_avisar
     )
     _imprimir(saida, relatorio)
     return 0
 
 
-def _sintetico(workers: tuple[int, ...], saida: Path) -> int:
+def _sintetico(
+    args: argparse.Namespace, workers: tuple[int, ...], saida: Path, meta: int
+) -> int:
+    padroes = _padroes(args.padroes_termos)
     _conferir_extras()
     sites = sites_sinteticos()
     amostra, gabarito = escrever_amostra(sites, saida / "entrada")
@@ -117,7 +159,14 @@ def _sintetico(workers: tuple[int, ...], saida: Path) -> int:
     esperado = ler_gabarito(gabarito, candidatos)
     with ServidorSintetico(sites) as servidor:
         relatorio = executar_benchmark(
-            candidatos, esperado, servidor.porta, saida, workers, avisar=_avisar
+            candidatos,
+            esperado,
+            servidor.porta,
+            saida,
+            workers,
+            meta,
+            padroes,
+            avisar=_avisar,
         )
     servidor.gravar_requisicoes(saida / "servidor-requisicoes.jsonl")
     _imprimir(saida, relatorio)
@@ -134,9 +183,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         workers = _workers(args.workers)
         saida = _saida(args.saida)
+        meta = _meta(args.meta)
         if args.comando == "rodar":
-            return _rodar(args, workers, saida)
-        return _sintetico(workers, saida)
+            return _rodar(args, workers, saida, meta)
+        return _sintetico(args, workers, saida, meta)
     except EntradaInvalida as erro:
         print(f"erro: {erro}", file=sys.stderr)
         return 2

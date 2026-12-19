@@ -20,7 +20,11 @@ from scrapers import cli  # noqa: E402
 from scrapers.campos import CAMPOS, ExtracaoFalhou, comparar  # noqa: E402
 from scrapers.extracao import extrair  # noqa: E402
 from scrapers.sintetico import (  # noqa: E402
+    META_SINTETICA,
+    TEXTO,
+    Pagina,
     ServidorSintetico,
+    SiteSintetico,
     escrever_amostra,
     sites_sinteticos,
 )
@@ -28,6 +32,9 @@ from scrapers.sintetico import (  # noqa: E402
 RAIZ = Path(cli.RAIZ_REPOSITORIO)
 URL = "http://loja.example.com/"
 PERFIS = ["ecommerce", "b2b_servicos", "clinica", "saas", "outro"]
+RESERVA_NAO_USADA = (
+    "reserva-loja.example.org"  # nunca é necessária na fixture sintética
+)
 
 
 # ------------------------------------------------------------------ extração (lxml + Extruct)
@@ -239,6 +246,7 @@ def test_comando_gera_o_relatorio_agregado_com_todas_as_rodadas(execucao):
     relatorio = json.loads((saida / "relatorio.json").read_text(encoding="utf-8"))
     linhas = relatorio["linhas"]
     assert relatorio["workers"] == [1, 2, 4]
+    assert relatorio["meta_por_perfil"] == META_SINTETICA
     assert relatorio["perfis_sem_candidatos"] == []
     assert [(x["perfil"], x["workers"], x["cache"]) for x in linhas] == [
         (p, w, c) for p in PERFIS for w in (1, 2, 4) for c in ("frio", "quente")
@@ -274,15 +282,14 @@ def test_metricas_por_perfil_e_workers_estao_todas_presentes(execucao):
                 and linha["bytes_cache"] == 0
             )
         else:
-            assert (
-                linha["requisicoes"] == 0
-                and linha["bytes_rede"] == 0
-                and linha["bytes_cache"] > 0
-            )
+            # A rodada quente lê as páginas do cache, mas reconfere robots.txt e termos na rede.
+            assert linha["requisicoes"] > 0 and linha["bytes_cache"] > 0
         assert (
             linha["candidatos"]
             == linha["coletados"] + linha["nao_testaveis"] + linha["falhas"]
         )
+        assert linha["medidos"] == linha["coletados"] + linha["falhas"]
+        assert linha["medidos"] + linha["deficit"] >= linha["meta"]
 
 
 @pytest.mark.integracao
@@ -311,47 +318,77 @@ def test_precisao_e_cobertura_batem_com_o_gabarito_da_fixture(execucao):
 
 
 @pytest.mark.integracao
-def test_candidatos_recusados_ficam_marcados_com_o_motivo(execucao):
+def test_candidatos_recusados_ficam_marcados_com_o_motivo_e_as_reservas_entram(
+    execucao,
+):
     _, saida = execucao
     linhas = json.loads((saida / "relatorio.json").read_text(encoding="utf-8"))[
         "linhas"
     ]
-    outro = next(
-        x
-        for x in linhas
-        if (x["perfil"], x["workers"], x["cache"]) == ("outro", 1, "frio")
-    )
-    assert (
-        outro["candidatos"],
-        outro["coletados"],
-        outro["nao_testaveis"],
-        outro["falhas"],
-    ) == (10, 2, 7, 1)
-    assert outro["motivos"] == {
-        "bloqueio_http_403": 1,
-        "captcha": 1,
-        "crawl_delay_acima_do_limite": 1,
-        "http_404": 1,
-        "redirecionamento_externo": 1,
-        "robots_bloqueado": 1,
-        "robots_indisponivel": 1,
-        "robots_proibe": 1,
+    frias = {
+        x["perfil"]: x for x in linhas if (x["workers"], x["cache"]) == (1, "frio")
     }
-    esperado = {s.host: s.esperado for s in sites_sinteticos()}
+    chaves = ("candidatos", "medidos", "coletados", "nao_testaveis", "falhas")
+    assert {p: tuple(x[c] for c in chaves) for p, x in frias.items()} == {
+        "ecommerce": (2, 2, 2, 0, 0),  # a reserva não foi necessária
+        "b2b_servicos": (3, 3, 2, 0, 1),  # a falha técnica conta como medida
+        "clinica": (3, 2, 2, 1, 0),
+        "saas": (3, 2, 2, 1, 0),
+        "outro": (9, 1, 1, 8, 0),
+    }
+    assert {p: (x["substituidos"], x["deficit"]) for p, x in frias.items()} == {
+        "ecommerce": (0, 0),
+        "b2b_servicos": (0, 0),
+        "clinica": (1, 0),
+        "saas": (1, 0),
+        "outro": (7, 1),  # as reservas acabaram antes da meta
+    }
+    assert frias["outro"]["motivos"] == {
+        "bloqueio": 3,
+        "crawl_delay_acima_do_limite": 1,
+        "redirecionamento_externo": 1,
+        "robots_proibe": 2,
+        "termos_bloqueados": 1,
+    }
+    assert frias["clinica"]["pulados"] == {"termos_proibem": 1}
+    assert frias["saas"]["pulados"] == {"exige_login": 1}
+    assert frias["b2b_servicos"]["motivos"] == {"http_404": 1}
+    assert frias["ecommerce"]["termos_nao_localizados"] == 1  # a amostra não traz a URL
+
+
+@pytest.mark.integracao
+def test_resultado_por_site_e_substituicoes_batem_com_a_fixture(execucao):
+    _, saida = execucao
+    esperado = {s.host: s for s in sites_sinteticos()}
     registros = _jsonl(saida / "por-site.jsonl")
-    assert len(registros) == len(esperado) * 3 * 2  # sites x workers x (frio, quente)
-    for registro in registros:
+    sites = [r for r in registros if r["registro"] == "site"]
+    trocas = [r for r in registros if r["registro"] == "substituicao"]
+    assert len(sites) == 20 * 3 * 2  # candidatos usados x workers x (frio, quente)
+    for registro in sites:
         host = registro["url"].split("/")[2]
-        assert (registro["status"], registro["motivo"]) == esperado[host], (
+        assert host != RESERVA_NAO_USADA
+        site = esperado[host]
+        assert (registro["status"], registro["motivo"]) == site.esperado, (
             host,
             registro["cache"],
         )
+        assert registro["papel"] == site.papel
+    assert len(trocas) == (1 + 1 + 7) * 3 * 2
+    clinica = next(
+        t
+        for t in trocas
+        if t["perfil"] == "clinica" and (t["workers"], t["cache"]) == (1, "frio")
+    )
+    assert clinica["saiu_url"] == "http://termos-proibem.example.com/"
+    assert clinica["saiu_motivo"] == "termos_proibem"
+    assert clinica["entrou_url"] == "http://odonto-zeta.example.net/"
 
 
 @pytest.mark.integracao
 def test_o_relatorio_agregado_e_toda_a_saida_do_comando_nao_trazem_site(execucao):
     processo, saida = execucao
     hosts = [s.host for s in sites_sinteticos()]
+    usados = [h for h in hosts if h != RESERVA_NAO_USADA]
     agregados = {
         "stdout": processo.stdout,
         "stderr": processo.stderr,
@@ -363,8 +400,9 @@ def test_o_relatorio_agregado_e_toda_a_saida_do_comando_nao_trazem_site(execucao
         assert not [h for h in hosts if h in texto], nome
     por_site = (saida / "por-site.jsonl").read_text(encoding="utf-8")
     assert all(
-        h in por_site for h in hosts
+        h in por_site for h in usados
     )  # o detalhe por site existe, só que fora do agregado
+    assert RESERVA_NAO_USADA not in por_site  # reserva que não entrou nem foi tentada
 
 
 @pytest.mark.integracao
@@ -385,10 +423,11 @@ def test_so_loopback_foi_chamado_em_todas_as_rodadas(execucao):
             destinos[item["destino"]] += 1
     assert set(destinos) == {"127.0.0.1"}
     assert destinos["127.0.0.1"] > 0
-    for quente in saida.glob("rodadas/*-quente"):
-        assert not (quente / "conexoes.jsonl").exists(), quente
+    # A rodada quente também reconfere robots.txt e termos, então também abre conexões.
+    assert all((q / "conexoes.jsonl").exists() for q in saida.glob("rodadas/*-quente"))
     recebidas = _jsonl(saida / "servidor-requisicoes.jsonl")
     assert recebidas
+    assert RESERVA_NAO_USADA not in {r["host"] for r in recebidas}
     assert sum(destinos.values()) == len(recebidas)
     assert {r["host"] for r in recebidas} <= {s.host for s in sites_sinteticos()}
 
@@ -410,9 +449,14 @@ def test_1_req_por_segundo_por_dominio_em_todo_o_comando_inclusive_entre_rodadas
             default=None,
         )
         assert menor is None or menor >= minimo, (host, menor)
-    # Cada site coletado foi buscado 3 vezes (uma por contagem de workers, cache frio), 2 pedidos cada.
-    assert len(por_host["loja-alfa.example.com"]) == 6
-    assert len(por_host["bloqueio-robots.example.com"]) == 3  # só o robots.txt
+    # loja-alfa, em 6 rodadas: robots.txt e termos buscados em todas, a página só nas 3 frias.
+    assert len(por_host["loja-alfa.example.com"]) == 6 + 6 + 3
+    caminhos = [r["caminho"] for r in _jsonl(saida / "servidor-requisicoes.jsonl")]
+    # Seis sites com URL de termos são tentados em toda rodada: nenhum vem do cache.
+    assert caminhos.count("/termos") == 6 * 6
+    assert (
+        len(por_host["bloqueio-robots.example.com"]) == 6
+    )  # só o robots.txt, em toda rodada
 
 
 # ------------------------------------------------------------------ `rodar`: amostra e gabarito em arquivos
@@ -466,9 +510,9 @@ def test_rodar_com_amostra_e_gabarito_em_arquivos(tmp_path):
         "saas",
         "outro",
     ]
-    assert (
-        len(servidor.requisicoes) == 4
-    )  # frio: 2 x (robots.txt + página); quente: nenhuma
+    # frio: loja-alfa (robots.txt, termos, página) e mercado-beta (robots.txt, página);
+    # quente: só a reconferência, ou seja, robots.txt de ambos e os termos de loja-alfa.
+    assert len(servidor.requisicoes) == 5 + 3
 
 
 @pytest.mark.integracao
@@ -485,3 +529,109 @@ def test_rodar_sem_gabarito_nao_inventa_precisao_nem_cobertura(tmp_path):
     ]
     assert all(x["precisao"] is None and x["cobertura"] is None for x in linhas)
     assert all(x["coletados"] == 1 for x in linhas)
+
+
+# ------------------------------------------------------------------ `rodar` com reservas, pelo comando real
+def _s(host, perfil, papel, pagina=None, termos=None, robots=None):
+    paginas = {
+        "/": pagina or Pagina(corpo="<html><head><title>x</title></head></html>")
+    }
+    if termos:
+        paginas["/termos"] = Pagina(corpo=f"<html><body><p>{termos}</p></body></html>")
+    return SiteSintetico(
+        perfil,
+        host,
+        paginas,
+        robots,
+        {},
+        papel=papel,
+        termos_na_entrada=termos is not None,
+    )
+
+
+def _rodar_amostra(tmp_path, sites, *extras):
+    amostra, _ = escrever_amostra(sites, tmp_path / "entrada")
+    saida = tmp_path / "saida"
+    with ServidorSintetico(sites) as servidor:
+        processo = _rodar_cli(tmp_path, servidor.porta, amostra, saida, *extras)
+    return processo, saida, servidor
+
+
+@pytest.mark.integracao
+@pytest.mark.allow_hosts(["127.0.0.1"])
+def test_rodar_repoe_titulares_pulados_com_reservas_e_mostra_o_deficit(tmp_path):
+    proibe = "É proibida a coleta por robôs."
+    sites = [
+        _s("c-t1.example.com", "clinica", "titular", termos=proibe),
+        _s("c-t2.example.com", "clinica", "titular"),
+        _s(
+            "c-r1.example.com",
+            "clinica",
+            "reserva",
+            robots=Pagina(corpo="User-agent: *\nDisallow: /\n", tipo=TEXTO),
+        ),
+        _s("c-r2.example.com", "clinica", "reserva"),
+        _s("c-r3.example.com", "clinica", "reserva"),
+        _s("s-t1.example.com", "saas", "titular", pagina=Pagina(status=401)),
+        _s("s-t2.example.com", "saas", "titular"),
+        _s(
+            "s-r1.example.com",
+            "saas",
+            "reserva",
+            pagina=Pagina(corpo="<html>captcha</html>"),
+        ),
+    ]
+    processo, saida, servidor = _rodar_amostra(tmp_path, sites, "--meta", "2")
+    assert processo.returncode == 0, processo.stderr
+    frias = {
+        x["perfil"]: x
+        for x in json.loads((saida / "relatorio.json").read_text())["linhas"]
+        if x["cache"] == "frio"
+    }
+    chaves = ("meta", "medidos", "substituidos", "reservas_usadas", "deficit")
+    assert {p: tuple(x[c] for c in chaves) for p, x in frias.items()} == {
+        "clinica": (2, 2, 2, 2, 0),
+        "saas": (2, 1, 1, 1, 1),
+    }
+    assert frias["clinica"]["pulados"] == {"robots_proibe": 1, "termos_proibem": 1}
+    assert frias["saas"]["pulados"] == {"bloqueio": 1, "exige_login": 1}
+    registros = _jsonl(saida / "por-site.jsonl")
+    trocas = [
+        (t["saiu_url"], t["saiu_motivo"], t["entrou_url"])
+        for t in registros
+        if t["registro"] == "substituicao" and t["cache"] == "frio"
+    ]
+    assert trocas == [
+        ("http://c-t1.example.com/", "termos_proibem", "http://c-r1.example.com/"),
+        ("http://c-r1.example.com/", "robots_proibe", "http://c-r2.example.com/"),
+        ("http://s-t1.example.com/", "exige_login", "http://s-r1.example.com/"),
+    ]
+    assert "c-r3.example.com" not in {h for _, h, _ in servidor.requisicoes}
+    # O relatório do comando (stdout e stderr) traz contagens, não site.
+    for texto in (processo.stdout, processo.stderr):
+        assert "://" not in texto.replace(str(saida), "")
+        assert not [s.host for s in sites if s.host in texto]
+    assert "- saas: `bloqueio`: 1, `exige_login`: 1" in processo.stdout
+    assert "Déficit" in processo.stdout
+
+
+@pytest.mark.integracao
+@pytest.mark.allow_hosts(["127.0.0.1"])
+def test_rodar_usa_os_padroes_de_termos_do_arquivo_no_lugar_dos_padrao(tmp_path):
+    sites = [
+        _s("z-t1.example.com", "outro", "titular", termos="Proibido usar zebra."),
+        _s("z-t2.example.com", "outro", "titular", termos="Proibido usar robôs."),
+    ]
+    padroes = tmp_path / "padroes.txt"
+    padroes.write_text("# padrões desta rodada\nzebra\n", encoding="utf-8")
+    processo, saida, _ = _rodar_amostra(
+        tmp_path, sites, "--padroes-termos", str(padroes)
+    )
+    assert processo.returncode == 0, processo.stderr
+    por_url = {
+        r["url"]: r
+        for r in _jsonl(saida / "por-site.jsonl")
+        if r["registro"] == "site" and r["cache"] == "frio"
+    }
+    assert por_url["http://z-t1.example.com/"]["motivo"] == "termos_proibem"
+    assert por_url["http://z-t2.example.com/"]["status"] == "coletado"
