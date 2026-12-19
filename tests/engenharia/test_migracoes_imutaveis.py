@@ -1,4 +1,4 @@
-"""EF.21: o PR não pode editar, renomear ou remover migração já publicada na base."""
+"""Migração publicada é imutável: o PR não pode editar, renomear ou remover migração já publicada na base."""
 
 import os
 import shutil
