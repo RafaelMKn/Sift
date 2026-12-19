@@ -26,6 +26,7 @@ import pytest
 
 from raio_x import arquivos, cli, coleta
 from raio_x.pipeline import salvar_coleta
+from raio_x.portfolio import Portfolio, PortfolioCorrompido, PortfolioVersaoInvalida
 from raio_x.provedores_ia import ConfigIA
 
 URL = "https://www.example.com/"
@@ -860,3 +861,150 @@ def test_issue_68_motivo_sem_nome_do_arquivo_segue_sem_valor():
         "O arquivo não foi alterado."
     )
     _sem_marcadores(motivo)
+
+
+# ------ 6. versão não inteira em `resultado.json` e `portfolio.json`: recusa, sem traceback
+# O corpo do PR promete que `verificar`, `analisar` e `rodar` recusam toda versão inválida
+# com o motivo fixo, sem traceback, sem o valor recebido e sem o caminho completo.
+NAO_INTEIROS = [
+    ("texto", MARC_TEXTO),
+    ("decimal", MARC_DECIMAL),
+    ("booleano-true", True),
+    ("booleano-false", False),
+    ("nulo", None),
+    ("lista", [MARC_INTEIRO]),
+    ("objeto", {"marcador": MARC_INTEIRO}),
+]
+IDS_NAO_INTEIROS = [c[0] for c in NAO_INTEIROS]
+ARQUIVOS_DE_VERSAO = [
+    ("resultado.json", "resultado.json", lambda v: _envelope_com(v)),
+    (
+        "workspace/portfolio.json",
+        "portfolio.json",
+        lambda v: json.dumps({"versao_esquema": v, "ofertas": []}).encode("utf-8"),
+    ),
+]
+IDS_ARQUIVOS = ["resultado", "portfolio"]
+
+
+def _saida_com_versao(tmp_path, arquivo: str, conteudo: bytes):
+    saida = _saida_com(tmp_path, _envelope(VERSAO_VIGENTE))
+    alvo = saida / arquivo
+    alvo.parent.mkdir(parents=True, exist_ok=True)
+    alvo.write_bytes(conteudo)
+    return saida
+
+
+def _sem_caminho(tmp_path, *saidas: str) -> None:
+    for saida in saidas:
+        assert str(tmp_path) not in saida, "caminho completo no diagnóstico"
+
+
+@pytest.mark.parametrize("comando", ["verificar", "analisar"])
+@pytest.mark.parametrize(
+    ("arquivo", "nome", "montar"), ARQUIVOS_DE_VERSAO, ids=IDS_ARQUIVOS
+)
+@pytest.mark.parametrize(
+    ("valor",), [(c[1],) for c in NAO_INTEIROS], ids=IDS_NAO_INTEIROS
+)
+def test_issue_68_verificar_e_analisar_recusam_versao_nao_inteira(
+    tmp_path, capsys, comando, arquivo, nome, montar, valor
+):
+    saida = _saida_com_versao(tmp_path, arquivo, montar(valor))
+    antes = _arvore(tmp_path)
+
+    assert cli.main([comando, str(saida)]) == 1
+
+    capturado = capsys.readouterr()
+    assert capturado.err == f"Execução recusada: {nome}: versão de esquema inválida.\n"
+    assert capturado.out == ""
+    assert "Traceback" not in capturado.err
+    _sem_marcadores(capturado.out, capturado.err)
+    _sem_caminho(tmp_path, capturado.out, capturado.err)
+    assert _arvore(tmp_path) == antes
+
+
+@pytest.mark.parametrize(
+    ("arquivo", "nome", "montar"), ARQUIVOS_DE_VERSAO, ids=IDS_ARQUIVOS
+)
+@pytest.mark.parametrize(
+    ("valor",), [(c[1],) for c in NAO_INTEIROS], ids=IDS_NAO_INTEIROS
+)
+def test_issue_68_rodar_recusa_versao_nao_inteira_na_etapa_de_verificacao(
+    tmp_path, capsys, monkeypatch, arquivo, nome, montar, valor
+):
+    # A coleta fica fora (sem rede): a recusa vem da verificação que `rodar` encadeia.
+    monkeypatch.setattr(cli, "_coletar", lambda e, s: [])
+    saida = _saida_com_versao(tmp_path, arquivo, montar(valor))
+    antes = _arvore(tmp_path)
+
+    assert cli.main(["rodar", "entrada.csv", str(saida)]) == 1
+
+    capturado = capsys.readouterr()
+    assert capturado.err == f"Execução recusada: {nome}: versão de esquema inválida.\n"
+    assert "Traceback" not in capturado.err
+    _sem_marcadores(capturado.out, capturado.err)
+    _sem_caminho(tmp_path, capturado.out, capturado.err)
+    assert _arvore(tmp_path) == antes
+
+
+@pytest.mark.parametrize("comando", ["verificar", "analisar"])
+@pytest.mark.parametrize(
+    ("arquivo", "nome", "montar"), ARQUIVOS_DE_VERSAO, ids=IDS_ARQUIVOS
+)
+@pytest.mark.parametrize(
+    ("valor",), [(c[1],) for c in NAO_INTEIROS], ids=IDS_NAO_INTEIROS
+)
+def test_issue_68_sift_verificar_e_analisar_reais_recusam_versao_nao_inteira(
+    tmp_path, comando, arquivo, nome, montar, valor
+):
+    saida = _saida_com_versao(tmp_path, arquivo, montar(valor))
+    antes = _arvore(tmp_path)
+
+    proc = _executar(["-m", "raio_x", comando, str(saida)], tmp_path)
+
+    assert proc.returncode == 1, proc.stderr
+    assert proc.stderr == f"Execução recusada: {nome}: versão de esquema inválida.\n"
+    assert proc.stdout == ""
+    assert "Traceback" not in proc.stderr
+    _sem_marcadores(proc.stdout, proc.stderr)
+    _sem_caminho(tmp_path, proc.stdout, proc.stderr)
+    assert _arvore(tmp_path) == antes
+
+
+def test_issue_68_portfolio_com_nome_legado_da_versao_nao_inteira_recusa(
+    tmp_path, capsys
+):
+    # `versao_schema` (nome legado) segue a mesma recusa, sem o valor nem o caminho.
+    conteudo = json.dumps({"versao_schema": MARC_TEXTO, "ofertas": []}).encode()
+    saida = _saida_com_versao(tmp_path, "workspace/portfolio.json", conteudo)
+    antes = _arvore(tmp_path)
+
+    assert cli.main(["analisar", str(saida)]) == 1
+
+    capturado = capsys.readouterr()
+    assert (
+        capturado.err
+        == "Execução recusada: portfolio.json: versão de esquema inválida.\n"
+    )
+    _sem_marcadores(capturado.out, capturado.err)
+    _sem_caminho(tmp_path, capturado.out, capturado.err)
+    assert _arvore(tmp_path) == antes
+
+
+def test_issue_68_leitores_mantem_o_tipo_de_erro_dos_chamadores(tmp_path):
+    # Quem já tratava `ValueError` e `PortfolioCorrompido` (web, db, coleta) segue igual.
+    saida = _saida_com_versao(tmp_path, "resultado.json", _envelope_com(MARC_TEXTO))
+    portfolio = saida / "workspace" / "portfolio.json"
+    portfolio.parent.mkdir(parents=True, exist_ok=True)
+    portfolio.write_bytes(json.dumps({"versao_esquema": None, "ofertas": []}).encode())
+
+    with pytest.raises(ValueError, match="versão de esquema inválida") as lido:
+        arquivos.ler_json_resultado(saida / "resultado.json")
+    assert isinstance(lido.value, arquivos.VersaoEsquemaInvalida)
+    assert not isinstance(lido.value, arquivos.VersaoEsquemaNaoSuportada)
+
+    with pytest.raises(PortfolioCorrompido) as lido_portfolio:
+        Portfolio(saida).listar()
+    assert isinstance(lido_portfolio.value, PortfolioVersaoInvalida)
+    assert str(lido_portfolio.value) == "portfolio.json: versão de esquema inválida."

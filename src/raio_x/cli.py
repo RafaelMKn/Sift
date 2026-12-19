@@ -25,6 +25,7 @@ from collections import Counter
 from pathlib import Path
 
 from raio_x.arquivos import (
+    VersaoEsquemaInvalida,
     VersaoEsquemaNaoSuportada,
     conferir_resultado_gravavel,
     ler_json_resultado,
@@ -32,7 +33,11 @@ from raio_x.arquivos import (
 )
 from raio_x.pipeline import analisar_pasta, coletar_csv, verificar_pasta
 from raio_x.observabilidade import configurar_logging
-from raio_x.portfolio import VERSAO_ESQUEMA_PORTFOLIO, PortfolioVersaoNaoSuportada
+from raio_x.portfolio import (
+    VERSAO_ESQUEMA_PORTFOLIO,
+    PortfolioVersaoInvalida,
+    PortfolioVersaoNaoSuportada,
+)
 from raio_x.provedores_ia import (
     VERSAO_ESQUEMA_CONFIG_IA,
     ConfigIA,
@@ -46,9 +51,12 @@ _VERSAO_NAO_SUPORTADA = (
     ConfigIAVersaoNaoSuportada,
     PortfolioVersaoNaoSuportada,
 )
-# Recusas de entrada que a CLI mostra sem traceback: versão não suportada e
+# Versão declarada que não é inteira, em `resultado.json` ou `portfolio.json`: a mensagem
+# da exceção já cita só o nome do arquivo (#68).
+_VERSAO_INVALIDA = (VersaoEsquemaInvalida, PortfolioVersaoInvalida)
+# Recusas de entrada que a CLI mostra sem traceback: versão inválida ou não suportada e
 # `config_ia.json` ilegível ou inválido (`ConfigIAVersaoNaoSuportada` é um caso dele).
-_RECUSAS = (*_VERSAO_NAO_SUPORTADA, ConfigIACorrompida)
+_RECUSAS = (*_VERSAO_NAO_SUPORTADA, *_VERSAO_INVALIDA, ConfigIACorrompida)
 # Arquivo e versão vigente de cada recusa de versão que não carrega o nome (#68).
 _ARQUIVO_DA_RECUSA = {
     ConfigIAVersaoNaoSuportada: ("config_ia.json", VERSAO_ESQUEMA_CONFIG_IA),

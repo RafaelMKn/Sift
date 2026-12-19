@@ -91,6 +91,14 @@ _CHAVES_ENVELOPE = {"versao_esquema", "dados"}
 VERSAO_ESQUEMA_RESULTADO = 2
 
 
+class VersaoEsquemaInvalida(ValueError):
+    """O arquivo declara uma versão de esquema que não é um inteiro.
+
+    A mensagem cita só o nome do arquivo, nunca o valor declarado nem o caminho; a CLI a
+    mostra como recusa (#68).
+    """
+
+
 class VersaoEsquemaNaoSuportada(ValueError):
     """O arquivo declara uma versão de esquema que esta versão do Sift não lê.
 
@@ -147,7 +155,7 @@ def conferir_versao_esquema(versao: object, *, suportada: int, nome: str) -> Non
     `nome` entra na mensagem; passe só o nome do arquivo, nunca o caminho completo.
     """
     if type(versao) is not int:
-        raise ValueError(f"{nome}: versão de esquema inválida.")
+        raise VersaoEsquemaInvalida(f"{nome}: versão de esquema inválida.")
     if versao > suportada:
         raise VersaoEsquemaNaoSuportada(
             f"{nome} usa a versão de esquema {versao}, mais nova que a suportada "
