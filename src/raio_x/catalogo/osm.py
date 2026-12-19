@@ -9,6 +9,7 @@ atribuição do manifesto (P2). Nenhum ponto é ligado a CNPJ aqui: isso é da #
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -96,6 +97,12 @@ UF_FRONTEIRA = "RJ"
 ISO_FRONTEIRA = "BR-RJ"
 NIVEL_ADMINISTRATIVO_UF = "4"
 TIPOS_DE_RELACAO_COM_AREA = frozenset({"multipolygon", "boundary"})
+# As chaves que selecionam o objeto (sem `name`, que só é guardado): filtrá-las já na
+# leitura poupa o Python de olhar cada objeto com nome.
+CHAVES_DE_SELECAO = frozenset(etiqueta.split("=")[0] for etiqueta in ETIQUETAS)
+# Relações da lista que tocam o recorte e ficam incompletas: acima desta fração (1%)
+# delas, o extrato é cortado ou corrompido e a carga é recusada (`geometria_incompleta`).
+TETO_DESCARTADAS_POR_CEM = 1
 
 Anel = tuple[tuple[float, float], ...]  # vértices (longitude, latitude)
 
@@ -150,6 +157,21 @@ class Poligono:
 
 
 @dataclass(frozen=True)
+class Caixa:
+    """Retângulo envolvente em graus; as bordas contam como dentro."""
+
+    oeste: float
+    sul: float
+    leste: float
+    norte: float
+
+    def contem(self, longitude: float, latitude: float) -> bool:
+        return (
+            self.oeste <= longitude <= self.leste and self.sul <= latitude <= self.norte
+        )
+
+
+@dataclass(frozen=True)
 class Fronteira:
     """Fronteira administrativa da UF: um ou mais polígonos (ilhas)."""
 
@@ -157,6 +179,34 @@ class Fronteira:
 
     def contem(self, longitude: float, latitude: float) -> bool:
         return any(p.contem(longitude, latitude) for p in self.poligonos)
+
+    @property
+    def caixa(self) -> Caixa:
+        """Retângulo envolvente da fronteira (só os anéis externos delimitam)."""
+        vertices = [v for p in self.poligonos for v in p.externo]
+        xs, ys = [x for x, _ in vertices], [y for _, y in vertices]
+        return Caixa(min(xs), min(ys), max(xs), max(ys))
+
+
+@dataclass(frozen=True)
+class RelatorioOsm:
+    """Só contagens da leitura (sem conteúdo de objeto, #165).
+
+    `relacoes_ignoradas_fora_do_recorte`: relações da lista sem nenhum nó de posição
+    conhecida na caixa da fronteira, completas ou não. `relacoes_descartadas_incompletas`:
+    relações da lista que tocam a caixa e não têm a geometria inteira; não viram ponto.
+    """
+
+    relacoes_ignoradas_fora_do_recorte: int
+    relacoes_descartadas_incompletas: int
+
+
+@dataclass(frozen=True)
+class LeituraOsm:
+    """O lote da tabela `ponto_osm` e o relatório da leitura."""
+
+    pontos: list[dict[str, Any]]
+    relatorio: RelatorioOsm
 
 
 Vertice = tuple[float, float, int]  # longitude, latitude, id do nó
@@ -264,9 +314,10 @@ def _relacoes_da_lista(extrato: Path) -> dict[int, frozenset[int]]:
     """Relações com etiqueta da lista que o Pyosmium deveria montar como área.
 
     Só `type=multipolygon` e `type=boundary` viram área; a chave é o id da relação e o
-    valor, as vias-membro. A área que não vier no segundo passo, ou vier em parte, recusa
-    o extrato (`_conferir_relacoes`): perder em silêncio o objeto publicaria um lote
-    parcial como se fosse o extrato inteiro.
+    valor, as vias-membro. Quais delas tocam o recorte e quais estão completas é decidido
+    em `_selecionar`: perder em silêncio o objeto publicaria um lote parcial como se
+    fosse o extrato inteiro, então toda relação que toca o recorte e fica incompleta é
+    contada, e acima do teto o extrato é recusado.
     """
     objetos: Any = osmium.FileProcessor(str(extrato), osmium.osm.RELATION)
     return {
@@ -277,20 +328,24 @@ def _relacoes_da_lista(extrato: Path) -> dict[int, frozenset[int]]:
     }
 
 
-def _conferir_relacoes(
-    esperadas: dict[int, frozenset[int]],
-    aneis: dict[int, AneisDaArea],
+def _completa(
+    vias: frozenset[int],
+    area: AneisDaArea | None,
     nos_das_vias: dict[int, set[int]],
-) -> None:
-    """Toda relação da lista tem área, com todas as vias-membro e todos os nós delas."""
-    for relacao, vias in esperadas.items():
-        area = aneis.get(relacao)
-        if (
-            area is None
-            or not vias <= nos_das_vias.keys()
-            or not set().union(*(nos_das_vias[v] for v in vias)) <= _nos_dos_aneis(area)
-        ):
-            raise ExtratoInvalido("geometria_incompleta")
+) -> bool:
+    """A área existe e traz todas as vias-membro e todos os nós delas."""
+    return bool(
+        area
+        and vias <= nos_das_vias.keys()
+        and set().union(*(nos_das_vias[v] for v in vias)) <= _nos_dos_aneis(area)
+    )
+
+
+def _toca(nos: Iterable[Any], caixa: Caixa) -> bool:
+    """Algum nó de posição conhecida cai na caixa; nó sem posição não conta."""
+    return any(
+        n.location.valid() and caixa.contem(n.location.lon, n.location.lat) for n in nos
+    )
 
 
 def _posicao(
@@ -308,9 +363,7 @@ def _posicao(
             raise ExtratoInvalido("localizacao_invalida")
         longitude, latitude = _centro(vertices)
         return "way", objeto.id, longitude, latitude
-    if aneis is not None:
-        if not aneis:
-            raise ExtratoInvalido("geometria_incompleta")
+    if aneis:
         longitude, latitude = _centro(list(_anel(aneis[0][0])))
         return "relation", objeto.orig_id(), longitude, latitude
     return None
@@ -332,15 +385,26 @@ def _registro(objeto: Any, posicao: tuple[str, int, float, float]) -> dict[str, 
     }
 
 
-def _selecionar(extrato: Path, fronteira: Fronteira) -> list[dict[str, Any]]:
+def _selecionar(extrato: Path, fronteira: Fronteira) -> LeituraOsm:
+    """Pontos da lista dentro da fronteira, lidos do extrato reduzido ao recorte.
+
+    Uma relação da lista toca o recorte quando algum nó conhecido de uma via-membro cai na
+    caixa da fronteira. As que não tocam são ignoradas e contadas. As que tocam e não têm
+    a geometria inteira são descartadas e contadas, e nenhuma delas vira ponto; acima de
+    1% das que tocam, o extrato é recusado (`geometria_incompleta`).
+    """
+    caixa = fronteira.caixa
     esperadas = _relacoes_da_lista(extrato)
     vias_das_relacoes = frozenset().union(*esperadas.values())
     nos_das_vias: dict[int, set[int]] = {}
+    vias_no_recorte: set[int] = set()
     aneis_das_relacoes: dict[int, AneisDaArea] = {}
-    pontos: list[dict[str, Any]] = []
+    candidatos: list[tuple[int | None, dict[str, Any]]] = []
     for objeto in _abrir(extrato, osmium.filter.KeyFilter(*sorted(CHAVES_GUARDADAS))):
         if objeto.is_way() and objeto.id in vias_das_relacoes:
             nos_das_vias[objeto.id] = {n.ref for n in objeto.nodes}
+            if _toca(objeto.nodes, caixa):
+                vias_no_recorte.add(objeto.id)
         aneis = None
         if objeto.is_area() and not objeto.from_way():
             aneis = _aneis_da_area(objeto)
@@ -350,27 +414,102 @@ def _selecionar(extrato: Path, fronteira: Fronteira) -> list[dict[str, Any]]:
         posicao = _posicao(objeto, aneis)
         if posicao is None or not fronteira.contem(posicao[2], posicao[3]):
             continue
-        pontos.append(_registro(objeto, posicao))
-    _conferir_relacoes(esperadas, aneis_das_relacoes, nos_das_vias)
-    return pontos
+        da_relacao = posicao[1] if posicao[0] == "relation" else None
+        candidatos.append((da_relacao, _registro(objeto, posicao)))
+    tocam = {r for r, vias in esperadas.items() if vias & vias_no_recorte}
+    descartadas = {
+        r
+        for r in tocam
+        if not _completa(esperadas[r], aneis_das_relacoes.get(r), nos_das_vias)
+    }
+    if len(descartadas) * 100 > len(tocam) * TETO_DESCARTADAS_POR_CEM:
+        raise ExtratoInvalido("geometria_incompleta")
+    aceitas = tocam - descartadas
+    pontos = [
+        registro
+        for relacao, registro in candidatos
+        if relacao is None or relacao in aceitas
+    ]
+    return LeituraOsm(
+        pontos,
+        RelatorioOsm(
+            relacoes_ignoradas_fora_do_recorte=len(esperadas) - len(tocam),
+            relacoes_descartadas_incompletas=len(descartadas),
+        ),
+    )
 
 
-def ler_pontos(extrato: Path | str) -> list[dict[str, Any]]:
-    """Lote da tabela `ponto_osm` lido do extrato; levanta `ExtratoInvalido`.
+def _reduzir_fronteira(extrato: Path, destino: Path) -> None:
+    """Grava em `destino` só a(s) relação(ões) da fronteira do RJ, com vias e nós.
+
+    Não confere quantas são: `_ler_fronteira` recusa a ausente e a repetida.
+    """
+    objetos: Any = osmium.FileProcessor(str(extrato), osmium.osm.RELATION)
+    with osmium.BackReferenceWriter(destino, extrato, remove_tags=False) as escritor:
+        for rel in objetos:
+            if _e_fronteira_da_uf(rel.tags):
+                escritor.add_relation(rel)
+
+
+def reduzir_para_o_recorte(extrato: Path, destino: Path, caixa: Caixa) -> None:
+    """Grava em `destino` só o que a leitura do recorte pode usar (#165).
+
+    Entram: o nó da lista dentro da `caixa`; a via da lista; a relação da lista de tipo
+    `multipolygon` ou `boundary`; e, de cada via e relação gravada, as vias-membro e os nós
+    (a referência completa). Nenhum outro nó é gravado: nó fora da caixa só vem se
+    pertencer a uma via ou relação da lista, que ainda podem tocar a caixa. Quem toca de
+    fato é decidido na leitura do arquivo reduzido, que cabe na memória. O extrato de
+    origem não é alterado.
+    """
+    objetos: Any = osmium.FileProcessor(str(extrato)).with_filter(
+        osmium.filter.KeyFilter(*sorted(CHAVES_DE_SELECAO))
+    )
+    with osmium.BackReferenceWriter(destino, extrato, remove_tags=False) as escritor:
+        for objeto in objetos:
+            if not tipos_esperados({t.k: t.v for t in objeto.tags}):
+                continue
+            if objeto.is_node():
+                local = objeto.location
+                if not local.valid():
+                    raise ExtratoInvalido("localizacao_invalida")
+                if caixa.contem(local.lon, local.lat):
+                    escritor.add_node(objeto)
+            elif objeto.is_way():
+                escritor.add_way(objeto)
+            elif objeto.tags.get("type") in TIPOS_DE_RELACAO_COM_AREA:
+                escritor.add_relation(objeto)
+
+
+def ler_extrato(extrato: Path | str) -> LeituraOsm:
+    """Lote da tabela `ponto_osm` e o relatório de contagens; levanta `ExtratoInvalido`.
 
     Só entram objetos com etiqueta de `ETIQUETAS` dentro da fronteira do RJ do próprio
     extrato; fora dela, nada. Ponto de uma `way` ou de uma `relation` é a média dos
-    vértices (do primeiro anel externo). Não grava nada.
+    vértices (do primeiro anel externo). Relação da lista que não toca a caixa da
+    fronteira é ignorada; a que toca e está incompleta é descartada, e acima de 1% das que
+    tocam o extrato é recusado (`geometria_incompleta`). Não grava no catálogo: só cria e
+    apaga uma pasta temporária (`TMPDIR`) para os extratos reduzidos.
     """
     caminho = Path(extrato)
     if not caminho.is_file():
         raise ExtratoInvalido("extrato_ausente")
     try:
-        return _selecionar(caminho, _ler_fronteira(caminho))
+        with tempfile.TemporaryDirectory(prefix="sift-osm-") as temporaria:
+            reduzido_da_fronteira = Path(temporaria) / "fronteira.osm.pbf"
+            _reduzir_fronteira(caminho, reduzido_da_fronteira)
+            fronteira = _ler_fronteira(reduzido_da_fronteira)
+            reduzido = Path(temporaria) / "recorte.osm.pbf"
+            reduzir_para_o_recorte(caminho, reduzido, fronteira.caixa)
+            return _selecionar(reduzido, fronteira)
     except ExtratoInvalido:
         raise
     except (RuntimeError, OSError, ValueError, osmium.InvalidLocationError) as erro:
         raise ExtratoInvalido("extrato_ilegivel") from erro
+
+
+def ler_pontos(extrato: Path | str) -> list[dict[str, Any]]:
+    """Só o lote de `ler_extrato`; levanta `ExtratoInvalido`. Não grava nada."""
+    return ler_extrato(extrato).pontos
 
 
 def importar_pontos_osm(
@@ -390,10 +529,15 @@ def importar_pontos_osm(
 __all__ = [
     "ETIQUETAS",
     "ETIQUETAS_POR_TIPO",
+    "Caixa",
     "ExtratoInvalido",
     "Fronteira",
+    "LeituraOsm",
     "Poligono",
+    "RelatorioOsm",
     "importar_pontos_osm",
+    "ler_extrato",
     "ler_pontos",
+    "reduzir_para_o_recorte",
     "tipos_esperados",
 ]

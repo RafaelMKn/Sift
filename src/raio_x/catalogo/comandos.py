@@ -1,6 +1,6 @@
 """Subcomandos `raio-x catalogo ...` (#33, parte 4): importar, reverter, situacao e consultar.
 
-A CLI liga o que o pacote já tem: `ler_recorte_rfb`, `ler_pontos`, `publicar`, `reverter`,
+A CLI liga o que o pacote já tem: `ler_recorte_rfb`, `ler_extrato`, `publicar`, `reverter`,
 `versao_atual` e `abrir`. Ela não lê arquivo da RFB ou do OSM por conta própria.
 
 Recusa no padrão da CLI: `Execução recusada: <motivo>` no stderr, código de saída 1, sem
@@ -48,7 +48,7 @@ from raio_x.catalogo.modelo import (
     fonte_osm,
     fonte_rfb,
 )
-from raio_x.catalogo.osm import ExtratoInvalido, ler_pontos
+from raio_x.catalogo.osm import ExtratoInvalido, ler_extrato
 from raio_x.catalogo.publicacao import publicar, reverter_versoes
 from raio_x.catalogo.rfb import SITUACOES_RFB, ler_recorte_rfb
 from raio_x.observabilidade import NOME_LOGGER
@@ -363,7 +363,8 @@ def _importar(args: argparse.Namespace, metrica: Metrica) -> dict[str, Any]:
         diagnosticos_na_amostra=0,
     )
     with metrica.etapa("leitura_osm"):
-        pontos = ler_pontos(extrato)
+        leitura = ler_extrato(extrato)
+    pontos, relatorio = leitura.pontos, leitura.relatorio
     # O leitor do OSM só devolve os objetos aceitos: o total lido não é informado (null).
     metrica.fonte(
         "osm",
@@ -390,6 +391,11 @@ def _importar(args: argparse.Namespace, metrica: Metrica) -> dict[str, Any]:
         "linhas": {
             TABELA_ESTABELECIMENTO: len(recorte.estabelecimentos),
             TABELA_PONTO_OSM: len(pontos),
+        },
+        # Só contagens (#165): nenhum id, etiqueta nem coordenada de objeto do extrato.
+        "relatorio_osm": {
+            "relacoes_descartadas_incompletas": relatorio.relacoes_descartadas_incompletas,
+            "relacoes_ignoradas_fora_do_recorte": relatorio.relacoes_ignoradas_fora_do_recorte,
         },
     }
 

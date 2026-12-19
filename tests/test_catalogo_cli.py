@@ -34,7 +34,7 @@ from catalogo_sintetico import arvore, estabelecimento, ponto_osm
 from raio_x import cli
 from raio_x.catalogo import abrir, comandos, listar_versoes, publicacao, versao_atual
 from raio_x.catalogo.erros import CatalogoIndisponivel, ErroCatalogo, LoteRecusado
-from raio_x.catalogo.osm import ler_pontos
+from raio_x.catalogo.osm import RelatorioOsm, ler_pontos
 from raio_x.catalogo.rfb import ler_recorte_rfb
 
 PREFIXO = "Execução recusada: "
@@ -235,6 +235,69 @@ def test_importar_igual_ao_vigente_nao_grava_outra_versao(
     assert codigo == 0
     assert json.loads(saida)["gravou"] is False
     assert _foto(publicado["raiz"]) == antes
+
+
+def test_importar_mostra_so_as_contagens_das_relacoes_do_osm(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from test_catalogo_osm_recorte import (
+        DENTRO,
+        FORA,
+        escrever_com,
+        quebrada,
+        varias_dentro,
+    )
+
+    rfb, _ = entradas(tmp_path / "entradas")
+    # 100 relações tocam o recorte e 1 está incompleta (1%, o teto); a incompleta de
+    # fora do recorte (e a 401 do extrato base) é ignorada.
+    osm = escrever_com(
+        tmp_path / "entradas",
+        varias_dentro(2000, 98),
+        quebrada(1000, "anel_aberto", DENTRO),
+        quebrada(1100, "anel_aberto", FORA),
+        nome="com-relacoes.osm",
+    )
+
+    codigo, saida, erro = _rodar(
+        capsys, *argumentos_importar(tmp_path / "catalogo", rfb, osm)[1:]
+    )
+
+    assert codigo == 0, erro
+    resultado = json.loads(saida)
+    assert resultado["relatorio_osm"] == {
+        "relacoes_descartadas_incompletas": 1,
+        "relacoes_ignoradas_fora_do_recorte": 2,
+    }
+    # Só contagens: nada do conteúdo do extrato (nome, etiqueta, id de relação) sai.
+    for texto in (saida, erro):
+        assert "Livraria" not in texto
+        assert "dentist" not in texto
+        assert "1020" not in texto
+        assert "1120" not in texto
+
+
+def test_importar_recusa_o_extrato_quando_as_descartadas_passam_do_teto(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from test_catalogo_osm_recorte import DENTRO, escrever_com, quebrada
+
+    rfb, _ = entradas(tmp_path / "entradas")
+    osm = escrever_com(
+        tmp_path / "entradas",
+        quebrada(1000, "anel_aberto", DENTRO),
+        nome="cortado.osm",
+    )
+
+    codigo, saida, erro = _rodar(
+        capsys, *argumentos_importar(tmp_path / "catalogo", rfb, osm)[1:]
+    )
+
+    assert codigo == 1 and saida == ""
+    assert _recusas(erro) == [
+        f"{PREFIXO}Extrato do OSM recusado: geometria_incompleta."
+    ]
+    assert not (tmp_path / "catalogo").exists()
 
 
 def test_importar_emite_uma_metrica_com_etapas_e_linhas_lidas_aceitas_e_recusadas(
@@ -983,7 +1046,8 @@ def _importar_com_lote_defeituoso(
         estabelecimentos=estabelecimentos, estabelecimentos_lidos=len(estabelecimentos)
     )
     monkeypatch.setattr(comandos, "ler_recorte_rfb", lambda **_: lido)
-    monkeypatch.setattr(comandos, "ler_pontos", lambda _extrato: pontos)
+    leitura = SimpleNamespace(pontos=pontos, relatorio=RelatorioOsm(0, 0))
+    monkeypatch.setattr(comandos, "ler_extrato", lambda _extrato: leitura)
     assert cli.main(argumentos_importar(tmp_path / "catalogo", rfb, osm)) == 1
 
 
