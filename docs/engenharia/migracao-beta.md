@@ -275,13 +275,13 @@ Há dois backups e dois caminhos de volta. Eles não se combinam:
 - **Caminho B, rollback de implantação:** só `scripts/reverter.sh`. Ele restaura o backup **registrado pela implantação (`BI`)** com `sift restaurar <BI> <saida> --substituir` e só então volta o link `atual` ([rollback](runbooks/rollback.md)). Quando o código foi trocado, este é o único caminho: o script já restaura os dados.
 - **Nunca os dois em sequência.** Restaurar `B0` e depois rodar `reverter.sh` (ou o contrário) faria o segundo restore repor o estado de outro backup sobre o primeiro, e o estado final deixaria de ser o que se validou. O estado que cada caminho devolve é o do seu backup: `B0` para o A, `BI` para o B. Eles só coincidem se nada foi gravado em `saida/` entre os dois. O `BI` só existe depois da implantação; quando existir, restaure o `BI` num destino vazio, como no item 2, e rode o bloco do manifesto do item 5 com `BACKUP` igual ao `B0` e `SAIDA` igual a essa pasta. O que o bloco acusar é a diferença entre `B0` e `BI`: registre-a antes de escolher o caminho.
 
-1. **Passo 0: hashes e `B0`.** Feche a aplicação, colete os hashes de `saida/` e só então faça o backup. Guarde os dois fora de `saida/`. O `find` usa o mesmo critério do backup (todo arquivo regular, menos os temporários de escrita atômica; detalhe no item 5), para que `b0.sha` e o manifesto de `B0` tenham os mesmos arquivos. Os arquivos de `saida/banco/` ficam de fora de `b0.sha` (`! -path './banco/*'`): o backup grava uma cópia online deles, que não tem os mesmos bytes do arquivo aberto, e a conferência do banco é a do `sift restaurar`. O bloco para no primeiro erro: se a coleta dos hashes falhar, não deixa `b0.sha` e não faz o backup.
+1. **Passo 0: hashes e `B0`.** Feche a aplicação, colete os hashes de `saida/` e só então faça o backup. Guarde os dois fora de `saida/`. O `find` usa o mesmo critério do backup (todo arquivo regular, menos os temporários de escrita atômica; detalhe no item 5), para que `b0.sha` e o manifesto de `B0` tenham os mesmos arquivos. Só os dois bancos e os auxiliares deles (`sift.sqlite3` e `snapshots.sqlite3`, com `-wal`, `-shm` e `-journal`) ficam de fora de `b0.sha`: o backup grava uma cópia online deles, que não tem os mesmos bytes do arquivo aberto, e a conferência do banco é a do `sift restaurar`. Qualquer outro arquivo de `saida/banco/` é arquivo comum, entra no backup e em `b0.sha` e volta à comparação. O bloco para no primeiro erro: se a coleta dos hashes falhar, não deixa `b0.sha` e não faz o backup.
 
    ```bash
    (
      set -euo pipefail
      mkdir -p ~/backups-sift
-     (cd saida && find . -regextype posix-extended -type f ! -path './banco/*' ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum -z) > ~/backups-sift/b0.sha.parcial
+     (cd saida && find . -regextype posix-extended -type f ! -regex '\./banco/(sift|snapshots)\.sqlite3(-wal|-shm|-journal)?' ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum -z) > ~/backups-sift/b0.sha.parcial
      mv ~/backups-sift/b0.sha.parcial ~/backups-sift/b0.sha
      sift backup saida/ ~/backups-sift/b0.tar.gz
    )
@@ -338,7 +338,7 @@ Há dois backups e dois caminhos de volta. Eles não se combinam:
    )
    ```
 
-   Pelos hashes do passo 0 (caminho A, alternativa): repita a coleta do passo 0, com o mesmo `find`, sobre a pasta restaurada e compare com `b0.sha`. Essa alternativa não cobre `saida/banco/`: o banco aberto muda a todo instante e o backup guarda uma cópia online dele, não os bytes que o `find` do passo 0 leria. O banco é conferido pelo `sift restaurar` e pelo bloco do manifesto acima. O bloco também sai com 1, sem `igual`, se `b0.sha` estiver ausente ou ilegível, se a pasta restaurada não existir, se a coleta falhar ou se as listas diferirem. `b0.sha` vazio só confere com uma pasta restaurada vazia, isto é, com uma `saida/` que estava vazia no passo 0.
+   Pelos hashes do passo 0 (caminho A, alternativa): repita a coleta do passo 0, com o mesmo `find`, sobre a pasta restaurada e compare com `b0.sha`. Essa alternativa não cobre os dois bancos de `saida/banco/`: o banco aberto muda a todo instante e o backup guarda uma cópia online dele, não os bytes que o `find` do passo 0 leria. Os outros arquivos dessa pasta são conferidos como quaisquer outros. O banco é conferido pelo `sift restaurar` e pelo bloco do manifesto acima. O bloco também sai com 1, sem `igual`, se `b0.sha` estiver ausente ou ilegível, se a pasta restaurada não existir, se a coleta falhar ou se as listas diferirem. `b0.sha` vazio só confere com uma pasta restaurada vazia, isto é, com uma `saida/` que estava vazia no passo 0.
 
    ```bash
    (
@@ -348,7 +348,7 @@ Há dois backups e dois caminhos de volta. Eles não se combinam:
      falha() { echo "ERRO: $1" >&2; exit 1; }
      { [ -f "$B0SHA" ] && [ -r "$B0SHA" ]; } || falha "hashes do passo 0 ausentes ou ilegíveis: $B0SHA"
      [ -d "$SAIDA" ] || falha "pasta restaurada ausente: $SAIDA"
-     (cd "$SAIDA" && find . -regextype posix-extended -type f ! -path './banco/*' ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum -z) > /tmp/restaurado-b0.sha || falha "não foi possível calcular os hashes de $SAIDA"
+     (cd "$SAIDA" && find . -regextype posix-extended -type f ! -regex '\./banco/(sift|snapshots)\.sqlite3(-wal|-shm|-journal)?' ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum -z) > /tmp/restaurado-b0.sha || falha "não foi possível calcular os hashes de $SAIDA"
      cmp -s "$B0SHA" /tmp/restaurado-b0.sha || { diff <(tr '\0' '\n' < "$B0SHA") <(tr '\0' '\n' < /tmp/restaurado-b0.sha) >&2 || true; falha "$SAIDA difere de $B0SHA"; }
      echo igual
    )
