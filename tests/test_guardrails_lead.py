@@ -114,17 +114,55 @@ def test_tld_fora_padrao_gera_info_e_nao_hitl(url):
     assert d["ajustes"]
 
 
+@pytest.fixture
+def rotulo_aleatorio(monkeypatch):
+    """Faz `nome_aleatorio` reprovar rótulos `example-*`, sem usar domínio registrado.
+
+    A heurística em si (rótulos como `fveap`) é testada abaixo, direto sobre o nome; os
+    testes de G4b só precisam do efeito combinado com o sufixo, e um host com nome sem
+    sentido de verdade seria um domínio registrado. O rótulo `example-*` é o fictício
+    aceito pela checagem de `tests/engenharia/test_dominios_reservados.py`.
+    """
+    original = guardrails_lead.nome_aleatorio
+    monkeypatch.setattr(
+        guardrails_lead,
+        "nome_aleatorio",
+        lambda nome: (
+            "nome sintético sem sentido"
+            if nome.startswith("example-")
+            else original(nome)
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("nome", "aleatorio"),
+    [
+        ("fveap", True),
+        ("qvxzk", True),
+        ("qzx", True),
+        ("vwp", True),
+        ("example", False),
+        ("loja", False),
+    ],
+)
+def test_nome_aleatorio_reconhece_rotulos_sem_sentido(nome, aleatorio):
+    assert bool(guardrails_lead.nome_aleatorio(nome)) is aleatorio
+
+
 @pytest.mark.parametrize(
     ("rotulo", "sufixo"),
     [
-        ("fveap", "org"),
-        ("qvxzk", "org.br"),
-        ("qzx", "site"),
-        ("fveap", "store"),
-        ("fveap", "com.br"),
+        ("example-fveap", "org"),
+        ("example-qvxzk", "org.br"),
+        ("example-qzx", "site"),
+        ("example-fveap", "store"),
+        ("example-fveap", "com.br"),
     ],
 )
-def test_nome_aleatorio_sem_tld_risco_gera_hitl_nao_bloqueia(rotulo, sufixo):
+def test_nome_aleatorio_sem_tld_risco_gera_hitl_nao_bloqueia(
+    rotulo, sufixo, rotulo_aleatorio
+):
     r = etapa1_offline(f"https://{rotulo}.{sufixo}/")
     d = decidir(dict(r))
     assert d["decisao"] == "HITL"
@@ -133,9 +171,14 @@ def test_nome_aleatorio_sem_tld_risco_gera_hitl_nao_bloqueia(rotulo, sufixo):
 
 @pytest.mark.parametrize(
     ("rotulo", "sufixo"),
-    [("fveap", "xyz"), ("fveap", "tk"), ("qzx", "top"), ("vwp", "icu")],
+    [
+        ("example-fveap", "xyz"),
+        ("example-fveap", "tk"),
+        ("example-qzx", "top"),
+        ("example-vwp", "icu"),
+    ],
 )
-def test_nome_aleatorio_com_tld_risco_gera_bloqueio(rotulo, sufixo):
+def test_nome_aleatorio_com_tld_risco_gera_bloqueio(rotulo, sufixo, rotulo_aleatorio):
     r = etapa1_offline(f"https://{rotulo}.{sufixo}/")
     d = decidir(dict(r))
     assert d["decisao"] == "BLOQUEADA"
@@ -235,8 +278,10 @@ def test_processar_deduplica_dominios_compostos_e_limpa_g5(monkeypatch, tmp_path
     assert res[3]["dominio"] == "example-2.med.br"
 
 
-@pytest.mark.parametrize("rotulo", ["example", "fveap"])
-def test_mensagens_g4b_usam_terminologia_multi_nicho_para_tlds_de_risco(rotulo):
+@pytest.mark.parametrize("rotulo", ["example", "example-fveap"])
+def test_mensagens_g4b_usam_terminologia_multi_nicho_para_tlds_de_risco(
+    rotulo, rotulo_aleatorio
+):
     r = etapa1_offline(f"https://{rotulo}.xyz/")
     msgs_g4b = [msg for _, g, msg in r["achados"] if g == "G4b"]
     assert msgs_g4b

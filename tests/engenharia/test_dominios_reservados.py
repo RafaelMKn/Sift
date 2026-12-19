@@ -9,11 +9,23 @@ Regra de extração (por linha, sem diferenciar maiúsculas):
 1. URL com esquema (`esquema://[usuario[:senha]@]host[:porta]/...`): o host é checado,
    com qualquer TLD. Host entre colchetes (IPv6) e IPv4 não são domínio.
 2. E-mail (`local@host`): o host é checado, com qualquer TLD.
-3. Nome solto (`rotulo.rotulo.tld`): só vale quando o último rótulo está em `TLDS`,
-   para não confundir com nome de arquivo (`.py`, `.md`) ou atributo (`obj.campo`).
-   Um nome solto com TLD fora de `TLDS` não é detectado: ponha esquema ou use e-mail.
+3. Nome solto (`rotulo.rotulo.tld`): vale quando o último rótulo é um TLD delegado, da lista
+   `tlds_iana.txt` (raiz da DNS, inclusive IDN em punycode) ou da lista curta `TLDS`, para
+   não confundir com nome de arquivo ou atributo. Ficam de fora, só neste formato, os TLDs
+   de `TLDS_AMBIGUOS` (`.py`, `.md`, `.sh`, `.id`, `.name`, `.email`...), que também são
+   extensão de arquivo, alias de SQL ou chave de configuração; com esquema ou e-mail eles
+   são checados. Em arquivo Python (`.py`, `.py.txt`), o nome solto só vale dentro de
+   string e de comentário: `obj.name` e `request.app` no código são atributos.
 4. Placeholders de formatação (`{host}`, `%s`, `$HOST`, `*`) não são domínio; também não
    são: chamada de método (`log.info(`) e host cuja extensão é de arquivo (`logo@2x.png`).
+5. Texto montado em arquivo Python: o arquivo é lido como árvore sintática e cada f-string,
+   concatenação com `+`, `str.format` e `%` é remontado como texto, sem executar nada. Os
+   nomes são trocados pelos valores literais de `@pytest.mark.parametrize` da função (caso
+   a caso; vários decoradores formam o produto) e pelas constantes de texto do módulo. O
+   texto remontado passa pelas regras 1 a 4 e a violação cita a linha onde a expressão
+   começa. Nome sem valor conhecido (argumento de fixture, retorno de função) vira
+   placeholder e não é domínio. Fora do alcance, de propósito: valores que só existem em
+   tempo de execução (fixture, `os.environ`, chamada de função).
 
 Permitido:
 
@@ -30,14 +42,20 @@ Permitido:
 - exceção listada em `dominios_excecoes.txt` (cobre o domínio e os subdomínios).
 
 Fora do escopo desta varredura, para não colidir com PRs abertos: os arquivos de
-`EXCLUIDOS` (o próprio teste, a lista de exceções e `tests/test_experimento_coleta_*.py`).
+`EXCLUIDOS` (o próprio teste, as listas `dominios_excecoes.txt` e `tlds_iana.txt` e
+`tests/test_experimento_coleta_*.py`).
 `experiments/`, `docs/` e `src/` ficam fora de `tests/` e portanto não são varridos.
 """
 
 from __future__ import annotations
 
+import ast
 import fnmatch
+import io
+import itertools
 import re
+import textwrap
+import tokenize
 from pathlib import Path
 
 import pytest
@@ -46,11 +64,13 @@ AQUI = Path(__file__).resolve().parent
 RAIZ = AQUI.parents[1]
 TESTES = RAIZ / "tests"
 ARQUIVO_EXCECOES = AQUI / "dominios_excecoes.txt"
+ARQUIVO_TLDS = AQUI / "tlds_iana.txt"
 
 # Caminhos relativos à raiz do repositório, com curinga estilo shell.
 EXCLUIDOS = (
     "tests/engenharia/test_dominios_reservados.py",
     "tests/engenharia/dominios_excecoes.txt",
+    "tests/engenharia/tlds_iana.txt",
     # Frente separada (PR aberto): este PR não toca nesses arquivos.
     "tests/test_experimento_coleta_*.py",
 )
@@ -60,12 +80,35 @@ PASTAS_IGNORADAS = {"__pycache__", ".pytest_cache", "node_modules", ".mypy_cache
 TLDS_RESERVADOS = {"example", "test", "invalid", "localhost", "local", "internal"}
 DOMINIOS_RESERVADOS = {"example.com", "example.net", "example.org"}
 
-# Nome solto só é domínio com um destes TLDs (ver regra 3 no docstring do módulo).
-TLDS = (
+# Lista curta, anterior à `tlds_iana.txt`; entra junto, para não perder `med`, `ind` e afins.
+_TLDS_CURTOS_TEXTO = (
     "com|net|org|edu|gov|mil|int|info|biz|io|app|dev|ai|co|tech|online|site|store|shop|"
     "xyz|cloud|tv|club|top|page|blog|link|work|live|art|eco|med|ind|ong|click|buzz|me|"
     "br|pt|ar|cl|mx|us|uk|de|fr|es|nl|ru|cn|jp|eu|ca|au|nz|za|ch|se|pe|uy|example|test|invalid"
 )
+TLDS_CURTOS = set(_TLDS_CURTOS_TEXTO.split("|"))
+# TLDs delegados que, soltos, quase sempre são outra coisa: extensão de arquivo (`.py`,
+# `.md`, `.zip`), alias ou coluna de SQL (`a.id`) e chave de configuração (`user.email`).
+TLDS_AMBIGUOS = {
+    "py", "md", "sh", "rs", "pl", "zip", "mov", "ps", "cs", "so",
+    "id", "pid", "name", "email",
+}  # fmt: skip
+
+
+def carregar_tlds(texto: str) -> set[str]:
+    """Lê um TLD por linha, em minúsculas; `#` abre comentário de linha inteira."""
+    return {
+        linha.strip().lower()
+        for linha in texto.splitlines()
+        if linha.strip() and not linha.lstrip().startswith("#")
+    }
+
+
+# Nome solto só é domínio com um destes TLDs (ver regra 3 no docstring do módulo).
+TLDS_SOLTOS = (
+    carregar_tlds(ARQUIVO_TLDS.read_text(encoding="utf-8")) | set(TLDS_CURTOS)
+) - TLDS_AMBIGUOS
+TLDS = "|".join(re.escape(t) for t in sorted(TLDS_SOLTOS, key=lambda t: (-len(t), t)))
 
 _ROTULO = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 RE_URL = re.compile(
@@ -165,13 +208,239 @@ def carregar_excecoes(texto: str) -> dict[str, str]:
     return entradas
 
 
-def violacoes_do_texto(texto: str, caminho: str, excecoes: set[str]) -> list[str]:
-    achados = []
-    for numero, linha in enumerate(texto.splitlines(), start=1):
-        for host in extrair_dominios(linha):
-            if not dominio_permitido(host, excecoes):
-                achados.append(f"{caminho}:{numero}: {host}")
+# --- arquivo Python: texto de verdade e texto montado -------------------------------------
+
+SUFIXOS_CODIGO = (".py", ".py.txt")
+PLACEHOLDER = "{}"
+LIMITE_CASOS = (
+    256  # teto de combinações por expressão, contra explosão de `parametrize`
+)
+_TOKENS_DE_TEXTO = {tokenize.STRING, tokenize.COMMENT, tokenize.FSTRING_MIDDLE}
+
+
+def mascarar_codigo(texto: str) -> str:
+    """Troca por espaço tudo que não é string nem comentário, mantendo linhas e colunas.
+
+    Sem como separar código de texto (erro de tokenização), devolve o texto inteiro: é
+    melhor apontar nome a mais do que deixar passar.
+    """
+    linhas = texto.split("\n")
+    mascara = [[" "] * len(linha) for linha in linhas]
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(texto).readline):
+            if tok.type not in _TOKENS_DE_TEXTO:
+                continue
+            (l1, c1), (l2, c2) = tok.start, tok.end
+            for numero in range(l1, l2 + 1):
+                linha = linhas[numero - 1]
+                inicio = c1 if numero == l1 else 0
+                fim = c2 if numero == l2 else len(linha)
+                mascara[numero - 1][inicio:fim] = linha[inicio:fim]
+    except (tokenize.TokenError, SyntaxError, IndexError):
+        return texto
+    return "\n".join("".join(linha) for linha in mascara)
+
+
+def _combinar(partes: list[list[str]]) -> list[str]:
+    produto = itertools.islice(itertools.product(*partes), LIMITE_CASOS)
+    return ["".join(combinacao) for combinacao in produto]
+
+
+def _texto(no: ast.AST, caso: dict[str, list[str]]) -> list[str] | None:
+    """Valores possíveis de uma expressão de texto, ou None se não for texto conhecido."""
+    if isinstance(no, ast.Constant):
+        return [no.value] if isinstance(no.value, str) else None
+    if isinstance(no, ast.Name):
+        return caso.get(no.id)
+    if isinstance(no, ast.JoinedStr):
+        partes = [
+            [v.value]
+            if isinstance(v, ast.Constant)
+            else (_texto(v.value, caso) or [PLACEHOLDER])
+            if isinstance(v, ast.FormattedValue)
+            else [PLACEHOLDER]
+            for v in no.values
+        ]
+        return _combinar(partes)
+    if isinstance(no, ast.BinOp) and isinstance(no.op, ast.Add):
+        esquerda, direita = _texto(no.left, caso), _texto(no.right, caso)
+        if esquerda is None and direita is None:
+            return None
+        return _combinar([esquerda or [PLACEHOLDER], direita or [PLACEHOLDER]])
+    if isinstance(no, ast.BinOp) and isinstance(no.op, ast.Mod):
+        molde = _texto(no.left, caso)
+        if molde is None:
+            return None
+        itens = no.right.elts if isinstance(no.right, ast.Tuple) else [no.right]
+        argumentos = [_texto(item, caso) or [PLACEHOLDER] for item in itens]
+        return _aplicar(molde, argumentos, {}, lambda m, a, _k: m % tuple(a))
+    if (
+        isinstance(no, ast.Call)
+        and isinstance(no.func, ast.Attribute)
+        and no.func.attr == "format"
+    ):
+        molde = _texto(no.func.value, caso)
+        if molde is None:
+            return None
+        argumentos = [_texto(a, caso) or [PLACEHOLDER] for a in no.args]
+        nomeados = {
+            k.arg: _texto(k.value, caso) or [PLACEHOLDER] for k in no.keywords if k.arg
+        }
+        return _aplicar(molde, argumentos, nomeados, lambda m, a, k: m.format(*a, **k))
+    return None
+
+
+def _aplicar(molde, argumentos, nomeados, formatar) -> list[str]:
+    resultado: list[str] = []
+    chaves = list(nomeados)
+    listas = [*argumentos, *(nomeados[c] for c in chaves)]
+    for combinacao in itertools.islice(itertools.product(*listas), LIMITE_CASOS):
+        posicionais = list(combinacao[: len(argumentos)])
+        por_nome = dict(zip(chaves, combinacao[len(argumentos) :], strict=True))
+        for texto in molde:
+            try:
+                resultado.append(formatar(texto, posicionais, por_nome))
+            except (IndexError, KeyError, ValueError, TypeError):
+                resultado.append(PLACEHOLDER)
+    return resultado
+
+
+_NAO_LITERAL = object()
+
+
+def _literal(no: ast.AST, constantes: dict):
+    """Valor literal de uma lista de `parametrize`: tuplas, listas, `pytest.param(...)`."""
+    if isinstance(no, ast.Constant):
+        return no.value
+    if isinstance(no, ast.Name):
+        return constantes.get(no.id, _NAO_LITERAL)
+    if isinstance(no, ast.Tuple | ast.List):
+        return [_literal(item, constantes) for item in no.elts]
+    if isinstance(no, ast.Call) and (
+        getattr(no.func, "attr", getattr(no.func, "id", "")) == "param"
+    ):
+        return [_literal(arg, constantes) for arg in no.args]
+    return _NAO_LITERAL
+
+
+def _como_texto(valor) -> list[str] | None:
+    if isinstance(valor, str | int | float) and not isinstance(valor, bool):
+        return [str(valor)]
+    return None
+
+
+def _casos_do_parametrize(decorador: ast.expr, constantes: dict) -> list[dict]:
+    if not (
+        isinstance(decorador, ast.Call)
+        and getattr(decorador.func, "attr", "") == "parametrize"
+        and len(decorador.args) >= 2
+    ):
+        return []
+    nomes = _literal(decorador.args[0], constantes)
+    if isinstance(nomes, str):
+        nomes = [n.strip() for n in nomes.split(",")]
+    valores = _literal(decorador.args[1], constantes)
+    if not isinstance(nomes, list) or not isinstance(valores, list):
+        return []
+    casos = []
+    for item in valores:
+        if len(nomes) == 1:
+            item = [item[0] if isinstance(item, list) and len(item) == 1 else item]
+        if not isinstance(item, list) or len(item) != len(nomes):
+            continue
+        caso = {}
+        for nome, valor in zip(nomes, item, strict=True):
+            texto = _como_texto(valor) if isinstance(nome, str) else None
+            if texto is not None:
+                caso[nome] = texto
+        casos.append(caso)
+    return casos
+
+
+def _casos_da_funcao(funcao, casos: list[dict], constantes: dict) -> list[dict]:
+    argumentos = funcao.args
+    nomes = {
+        a.arg
+        for a in (
+            *argumentos.posonlyargs,
+            *argumentos.args,
+            *argumentos.kwonlyargs,
+            *filter(None, (argumentos.vararg, argumentos.kwarg)),
+        )
+    }
+    # argumento da função esconde a constante de módulo de mesmo nome
+    casos = [{k: v for k, v in caso.items() if k not in nomes} for caso in casos]
+    for decorador in funcao.decorator_list:
+        parametrizados = _casos_do_parametrize(decorador, constantes)
+        if parametrizados:
+            produto = itertools.product(casos, parametrizados)
+            casos = [
+                {**base, **novo}
+                for base, novo in itertools.islice(produto, LIMITE_CASOS)
+            ]
+    return casos
+
+
+def textos_montados(fonte: str) -> list[tuple[int, str]]:
+    """`(linha, texto)` de cada expressão de texto montada em tempo de execução (regra 5)."""
+    try:
+        arvore = ast.parse(fonte)
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+    constantes: dict = {}
+    base: dict[str, list[str]] = {}
+    for no in arvore.body:
+        if isinstance(no, ast.Assign) and len(no.targets) == 1:
+            alvo = no.targets[0]
+            if not isinstance(alvo, ast.Name):
+                continue
+            valor = _literal(no.value, constantes)
+            if valor is not _NAO_LITERAL:
+                constantes[alvo.id] = valor
+            texto = _texto(no.value, base)
+            if texto is not None:
+                base[alvo.id] = texto
+    achados: list[tuple[int, str]] = []
+
+    def visitar(no: ast.AST, casos: list[dict]) -> None:
+        if isinstance(no, ast.FunctionDef | ast.AsyncFunctionDef):
+            casos = _casos_da_funcao(no, casos, constantes)
+        if isinstance(no, ast.JoinedStr | ast.BinOp | ast.Call):
+            textos = [t for caso in casos for t in (_texto(no, caso) or [])]
+            if textos:
+                achados.extend((no.lineno, t) for t in textos)
+                return
+        for filho in ast.iter_child_nodes(no):
+            visitar(filho, casos)
+
+    visitar(arvore, [base])
     return achados
+
+
+def hosts_do_texto(texto: str, caminho: str) -> list[tuple[int, str]]:
+    """`(linha, host)` de cada candidato do arquivo, na ordem das linhas, sem repetição."""
+    codigo = caminho.endswith(SUFIXOS_CODIGO)
+    varrido = mascarar_codigo(texto) if codigo else texto
+    achados = [
+        (numero, host)
+        for numero, linha in enumerate(varrido.split("\n"), start=1)
+        for host in extrair_dominios(linha)
+    ]
+    if codigo:
+        achados.extend(
+            (numero, host)
+            for numero, montado in textos_montados(texto)
+            for host in extrair_dominios(montado)
+        )
+    return sorted(dict.fromkeys(achados), key=lambda item: item[0])
+
+
+def violacoes_do_texto(texto: str, caminho: str, excecoes: set[str]) -> list[str]:
+    return [
+        f"{caminho}:{numero}: {host}"
+        for numero, host in hosts_do_texto(texto, caminho)
+        if not dominio_permitido(host, excecoes)
+    ]
 
 
 def arquivos_varridos(testes: Path = TESTES, raiz: Path = RAIZ) -> list[Path]:
@@ -203,9 +472,8 @@ def varrer(testes: Path = TESTES, raiz: Path = RAIZ, excecoes: set[str] | None =
             continue
         rel = arquivo.relative_to(raiz).as_posix()
         achados.extend(violacoes_do_texto(texto, rel, excecoes))
-        for linha in texto.splitlines():
-            for host in extrair_dominios(linha):
-                usados.update(base for base in excecoes if _sob(host, base))
+        for _, host in hosts_do_texto(texto, rel):
+            usados.update(base for base in excecoes if _sob(host, base))
     return achados, usados
 
 
@@ -235,6 +503,10 @@ PASSAM = [
     ("loja.local", "https://loja.local/"),
     ("x.internal", "https://x.internal/"),
     ("www.gov.br", "https://www.gov.br/pagina"),  # só com a exceção `gov.br`
+    # nome solto com sufixo público fora da lista curta: o rótulo `example` continua valendo
+    ("example.museum", "example.museum"),
+    ("example-qa.travel", "ver example-qa.travel agora"),
+    ("xn--example-9qa.xn--p1ai", "xn--example-9qa.xn--p1ai"),
 ]
 SEM_DOMINIO = [
     "nenhum domínio aqui",
@@ -249,6 +521,9 @@ SEM_DOMINIO = [
     "logo@2x.png banner@3x.webp",
     'sufixos {"com.br", "org.br", "med.br"} e .org.br',
     'log.info("mensagem") e logger.info(x)',
+    # TLDs que também são identificador ou extensão (`.id`, `.name`, `.email`, `.pid`)
+    "SELECT a.id FROM achado a JOIN evidencia ev ON ev.id = a.id",
+    "git config user.email e user.name; staging.pid",
 ]
 FALHAM = [
     ("loja.com.br", "loja.com.br"),
@@ -270,6 +545,19 @@ FALHAM = [
     ("sapatos-exemplo.com", "email: contato@sapatos-exemplo.com."),
     ("exemplo.test.com", "exemplo.test.com"),
     ("x.web.app", "https://x.web.app"),
+    # achado 2 (L-005): nome solto, sem esquema, sob sufixo público fora da lista curta
+    ("fixture-qa.museum", "fixture-qa.museum"),
+    ("loja-teste.travel", "ver loja-teste.travel agora"),
+    ("meu-site.aero", "meu-site.aero."),
+    ("fornecedor.coop", "fornecedor.coop"),
+    ("empresa-fake.quest", "empresa-fake.quest"),
+    ("empresa.xn--p1ai", "empresa.xn--p1ai"),
+    ("sub.fixture-qa.swiss", "sub.fixture-qa.swiss"),
+    (
+        "xn--fixture-9qa.med.br",
+        "https://xn--fixture-9qa.med.br/",
+    ),  # punycode sem `example`
+    ("example.com.evil.travel", "example.com.evil.travel"),
 ]
 
 
@@ -277,7 +565,7 @@ FALHAM = [
 def test_dominios_reservados_ou_excecao_passam(esperado, linha):
     hosts = extrair_dominios(linha)
     assert any(h == esperado or h.endswith("." + esperado) for h in hosts), hosts
-    assert violacoes_do_texto(linha, "t.py", {"gov.br"}) == []
+    assert violacoes_do_texto(linha, "t.md", {"gov.br"}) == []
 
 
 @pytest.mark.parametrize("linha", SEM_DOMINIO)
@@ -288,9 +576,9 @@ def test_texto_sem_dominio_nao_gera_candidato(linha):
 @pytest.mark.parametrize(("esperado", "linha"), FALHAM)
 def test_dominio_registrado_falha_citando_arquivo_e_linha(esperado, linha):
     texto = f"ok\n# nada\n{linha}\n"
-    achados = violacoes_do_texto(texto, "tests/exemplo.py", {"gov.br"})
+    achados = violacoes_do_texto(texto, "tests/exemplo.md", {"gov.br"})
     assert achados, f"{linha!r} devia falhar"
-    assert all(a.startswith("tests/exemplo.py:3: ") for a in achados), achados
+    assert all(a.startswith("tests/exemplo.md:3: ") for a in achados), achados
     assert any(a.endswith(esperado) for a in achados), achados
 
 
@@ -336,9 +624,204 @@ def test_varredura_aponta_arquivo_e_linha_numa_arvore_sintetica(tmp_path):
 def test_excecao_nao_usada_e_detectada(tmp_path):
     testes = tmp_path / "tests"
     testes.mkdir()
-    (testes / "a.py").write_text("https://www.gov.br/x\n")
+    (testes / "a.md").write_text("https://www.gov.br/x\n")
     _, usados = varrer(testes, tmp_path, {"gov.br", "dados.gov.br", "osm.org"})
     assert usados == {"gov.br"}  # as outras duas não aparecem: seriam sobra
+
+
+# --- nome solto em arquivo Python: só em string e comentário (L-005) ---------------------
+# `obj.name` e `request.app` são atributos, não domínios; o mesmo nome dentro de uma string
+# ou de um comentário é domínio.
+
+CODIGO_SEM_DOMINIO = [
+    "servidor = request.app\n",
+    "x = obj.museum\nalvo.name = 1\nuser.email\n",
+    "self.travel.run(a)\n",
+]
+CODIGO_FALHAM = [
+    pytest.param(
+        'URL = "fixture-qa.museum"\n', [(1, "fixture-qa.museum")], id="string"
+    ),
+    pytest.param(
+        "x = 1\n# fixture-qa.museum\n", [(2, "fixture-qa.museum")], id="comentario"
+    ),
+    pytest.param(
+        'def f(x):\n    return f"fixture-qa.museum/{x}"\n',
+        [(2, "fixture-qa.museum")],
+        id="f-string",
+    ),
+    pytest.param(
+        'DOC = """\nlinha\nver loja-teste.travel\n"""\n',
+        [(3, "loja-teste.travel")],
+        id="string-de-varias-linhas",
+    ),
+]
+
+
+@pytest.mark.parametrize("fonte", CODIGO_SEM_DOMINIO)
+def test_atributo_em_codigo_python_nao_e_dominio(fonte):
+    assert violacoes_do_texto(fonte, "tests/exemplo.py", set()) == []
+
+
+@pytest.mark.parametrize(("fonte", "esperado"), CODIGO_FALHAM)
+def test_nome_solto_em_string_ou_comentario_python_falha_citando_arquivo_e_linha(
+    fonte, esperado
+):
+    achados = violacoes_do_texto(fonte, "tests/exemplo.py", set())
+    assert sorted(achados) == sorted(f"tests/exemplo.py:{n}: {h}" for n, h in esperado)
+
+
+# --- URL montada em tempo de execução (f-string, concatenação, format) -------------------
+# Achado 1 (L-001): o teste monta `https://{rotulo}.{sufixo}/` a partir de `parametrize`; a
+# varredura por linha só via `{rotulo}`. A regra 5 do docstring remonta o texto.
+
+MONTADAS_FALHAM = [
+    pytest.param(
+        """
+        import pytest
+
+        @pytest.mark.parametrize(("rotulo", "sufixo"), [("fveap", "org"), ("qvxzk", "org.br")])
+        def test_a(rotulo, sufixo):
+            r = etapa1_offline(f"https://{rotulo}.{sufixo}/")
+        """,
+        [(5, "fveap.org"), (5, "qvxzk.org.br")],
+        id="fstring-com-parametrize-em-tupla",
+    ),
+    pytest.param(
+        """
+        import pytest
+
+        @pytest.mark.parametrize("rotulo", ["example", "fveap"])
+        def test_b(rotulo):
+            r = etapa1_offline(f"https://{rotulo}.xyz/")
+        """,
+        [(5, "fveap.xyz")],
+        id="fstring-com-parametrize-de-um-nome",
+    ),
+    pytest.param(
+        """
+        import pytest
+
+        @pytest.mark.parametrize("rotulo", ["fveap", "qzx"])
+        def test_c(rotulo):
+            url = "https://{}.xyz/".format(rotulo)
+        """,
+        [(5, "fveap.xyz"), (5, "qzx.xyz")],
+        id="format",
+    ),
+    pytest.param(
+        """
+        import pytest
+
+        @pytest.mark.parametrize("rotulo", ["fveap"])
+        def test_d(rotulo):
+            url = "https://" + rotulo + ".tk/"
+        """,
+        [(5, "fveap.tk")],
+        id="concatenacao",
+    ),
+    pytest.param(
+        """
+        NOME = "fveap"
+
+        def test_e():
+            url = f"https://{NOME}.org/"
+        """,
+        [(4, "fveap.org")],
+        id="constante-do-modulo",
+    ),
+    pytest.param(
+        """
+        import pytest
+
+        @pytest.mark.parametrize("sufixo", ["org", "store"])
+        @pytest.mark.parametrize("rotulo", ["fveap"])
+        def test_f(rotulo, sufixo):
+            url = f"https://{rotulo}.{sufixo}/"
+        """,
+        [(6, "fveap.org"), (6, "fveap.store")],
+        id="dois-parametrize",
+    ),
+    pytest.param(
+        """
+        import pytest
+
+        @pytest.mark.parametrize(
+            ("rotulo", "sufixo"),
+            [pytest.param("fveap", "icu", id="a"), pytest.param("example", "icu", id="b")],
+        )
+        def test_g(rotulo, sufixo):
+            url = f"https://{rotulo}.{sufixo}/"
+        """,
+        [(8, "fveap.icu")],
+        id="pytest-param",
+    ),
+]
+MONTADAS_PASSAM = [
+    pytest.param(
+        """
+        import pytest
+
+        @pytest.mark.parametrize(
+            ("rotulo", "sufixo"),
+            [("example", "org"), ("example", "com.br"), ("x", "test"), ("example", "xyz")],
+        )
+        def test_a(rotulo, sufixo):
+            url = f"https://{rotulo}.{sufixo}/"
+        """,
+        id="reservado-ou-rotulo-example",
+    ),
+    pytest.param(
+        """
+        def test_b(host, rotulo):
+            url = f"https://{host}/p"
+            outra = f"https://{rotulo}.org/"
+        """,
+        id="valor-que-o-teste-nao-conhece-e-placeholder",
+    ),
+    pytest.param(
+        """
+        import pytest
+
+        @pytest.mark.parametrize(("objeto", "campo"), [("self", "name"), ("arquivo", "json")])
+        def test_c(objeto, campo):
+            chave = f"{objeto}.{campo}"
+        """,
+        id="texto-montado-que-nao-e-dominio",
+    ),
+]
+
+
+@pytest.mark.parametrize(("fonte", "esperado"), MONTADAS_FALHAM)
+def test_url_montada_falha_citando_arquivo_e_linha(fonte, esperado):
+    fonte = textwrap.dedent(fonte).lstrip("\n")
+    achados = violacoes_do_texto(fonte, "tests/exemplo.py", set())
+    assert sorted(achados) == sorted(f"tests/exemplo.py:{n}: {h}" for n, h in esperado)
+
+
+@pytest.mark.parametrize("fonte", MONTADAS_PASSAM)
+def test_url_montada_com_dominio_permitido_passa(fonte):
+    fonte = textwrap.dedent(fonte).lstrip("\n")
+    assert violacoes_do_texto(fonte, "tests/exemplo.py", set()) == []
+
+
+def test_url_montada_com_excecao_listada_conta_como_uso(tmp_path):
+    testes = tmp_path / "tests"
+    testes.mkdir()
+    (testes / "t.py").write_text(
+        textwrap.dedent(
+            """
+            import pytest
+
+            @pytest.mark.parametrize("rotulo", ["www", "api"])
+            def test_x(rotulo):
+                url = f"https://{rotulo}.instagram.com/"
+            """
+        )
+    )
+    achados, usados = varrer(testes, tmp_path, {"instagram.com"})
+    assert achados == []
+    assert usados == {"instagram.com"}
 
 
 # --- lista de exceções -----------------------------------------------------------------
