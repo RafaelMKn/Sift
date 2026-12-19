@@ -93,6 +93,11 @@ Os exemplos são sintéticos. Os CNPJs foram gerados por sorteio, com dígitos v
    - **Sem alvo:** o trecho não identifica nem Company nem unidade. A observação fica ligada só à ResourceIdentity e não é atribuída a nenhuma Company nem Establishment. Uma atribuição posterior, com Evidence suficiente, é uma nova FieldObservation (a entidade só se acrescenta).
 
    Exemplo: as unidades `...0001-31` e `...0002-12` declaram o site `www.example.com`. Há uma só ResourceIdentity `(dominio, example.com)`, duas Establishments e nenhuma fusão. O telefone da página `https://www.example.com/contato` não cita o CNPJ, o endereço nem o nome de uma delas: a FieldObservation fica sem alvo, ligada à ResourceIdentity de `example.com`. Se o mesmo trecho citasse o CNPJ completo `...0002-12`, o alvo seria essa Establishment.
+
+   Opções consideradas para a condição de atribuição (a escolha segue como proposta, até o mantenedor decidir):
+   - **(A) Escolhida como proposta, acima.** Evita atribuir um dado à unidade ou à Company errada, e deixa a atribuição posterior como nova observação, sem reescrever a anterior.
+   - **(B) Exigir sempre uma Establishment e nunca atribuir à Company.** Descartada por ora: perde a observação de uma Company que se identifica no texto sem citar uma unidade.
+   - **(C) Atribuir à Company por padrão quando o domínio só aparece em unidades da mesma Company.** Fica como alternativa registrada: atribui sem que o trecho identifique a Company, o que a (A) evita.
 4. **Homônimos não se fundem.** Nome igual gera, no máximo, um Alias. Um candidato ambíguo não é promovido nem unido a outra Company (critério da #35).
    Exemplo: o cadastro traz "Empresa Exemplo" no Município Exemplo A, com o CNPJ `99.955.400/0001-18`, e um candidato do OpenStreetMap chamado "Empresa Exemplo" no Município Exemplo B, sem CNPJ. São duas Companies, e cada nome é um Alias do seu titular.
 
