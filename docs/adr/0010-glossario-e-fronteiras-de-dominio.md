@@ -27,7 +27,7 @@ Sobre o armazenamento: a ADR 0011 (armazenamento do Beta) é, nesta data, uma pr
 O catálogo público de empresas (RFB e OpenStreetMap) é **compartilhado entre Workspaces, somente leitura e versionado, sem `workspace_id`**. Fonte: o [registro na issue #25](https://github.com/RafaelMKn/Sift/issues/25#issuecomment-7858260106).
 
 - O que um Workspace extrai do catálogo vira SourceOccurrence e FieldObservation, com `workspace_id`. O histórico comercial e as qualificações seguem isolados por Workspace. Fonte: o mesmo registro da #25.
-- Cada importação gera uma versão nova e imutável do catálogo, em Parquet particionado e consultado com DuckDB como biblioteca. Fonte: a [decisão da #10](https://github.com/RafaelMKn/Sift/issues/10#issuecomment-7858260118).
+- Cada versão do catálogo é imutável: depois de publicada, não muda. O catálogo fica em Parquet particionado e é consultado com DuckDB como biblioteca. Fonte: a [decisão da #10](https://github.com/RafaelMKn/Sift/issues/10#issuecomment-7858260118). A #10 não diz quando uma versão nova é publicada; essa condição está em proposta, abaixo.
 - O catálogo é a única família de dados sem `workspace_id`. Isso decorre da decisão acima e abre a exceção à regra "toda entidade nova carrega `workspace_id`" da ADR 0008, que segue valendo para todo o resto (a própria #25 prevê a exceção, "salvo o que a pergunta abaixo decidir").
 
 ### Catálogo público: detalhes de contrato (proposta)
@@ -37,7 +37,8 @@ O registro da #25 e a decisão da #10 não fixam os itens abaixo. Eles são prop
 - **Indexação:** o catálogo é indexado por CNPJ raiz (empresa) e por CNPJ completo (estabelecimento). A chave das entradas do OpenStreetMap (tipo e identificador do elemento) também é proposta.
 - **Referência:** Company e Establishment de um Workspace podem apontar para uma entrada do catálogo pela tripla `(fonte, versão do catálogo, chave natural)`.
 - **Sem cópia:** o Workspace não copia o registro do catálogo para dentro de si; guarda só a referência e o que extraiu (SourceOccurrence e FieldObservation).
-- **Escrita:** o catálogo só muda por importação (#33), nunca por investigação comercial, e nenhum Workspace escreve nele.
+- **Criação de versão:** cada importação (#33) publica uma versão nova do catálogo. A #10 fixa a imutabilidade das versões, não a condição que cria uma versão.
+- **Escrita:** o catálogo só muda por importação, nunca por investigação comercial, e nenhum Workspace escreve nele.
 
 ### Entidades (proposta)
 
@@ -50,7 +51,7 @@ Os módulos marcados "(novo)" são propostas de contrato. Esta ADR não cria mó
 | Company | Empresa avaliada ou candidata dentro de um Workspace, conhecida pelo Sift. | `(workspace_id, company_id)`; `company_id` é opaco e gerado pelo Sift. O CNPJ raiz é um atributo opcional que relaciona Companies; não é chave. | Workspace | `empresas` (novo), Domínio |
 | Establishment | Unidade, matriz ou filial, com endereço e, quando existir, CNPJ completo; pertence a exatamente uma Company. | `(workspace_id, establishment_id)`, com unicidade `(workspace_id, cnpj_completo)` quando o CNPJ existe. Sem CNPJ é permitido. | Workspace | `empresas` (novo), Domínio |
 | Alias | Nome alternativo (razão social, nome fantasia, nome numa fonte) atribuído a um alvo, com a origem do nome. | `(workspace_id, alias_id)`, com unicidade `(workspace_id, alvo, nome_normalizado, origem)`. | Workspace | `empresas` (novo), Domínio |
-| ResourceIdentity | Identificador canônico de um recurso externo: domínio registrável, URL canônica ou perfil de plataforma (plataforma e handle). Não fala de quem é o dono do recurso. | `(workspace_id, tipo, valor_canonico)`. O CNPJ não é um tipo: ele pertence à Establishment. | Workspace | `empresas` (novo), Domínio |
+| ResourceIdentity | Identificador canônico de um recurso externo: domínio registrável, URL canônica ou perfil de plataforma (plataforma e handle). Na proposta da regra 3, uma entrada do catálogo também é um recurso (tipo `entrada_de_catalogo`). Não fala de quem é o dono do recurso. | `(workspace_id, tipo, valor_canonico)`. O CNPJ não é um tipo: ele pertence à Establishment. | Workspace | `empresas` (novo), Domínio |
 | SourceOccurrence | Aparição de um recurso, ou de uma entrada do catálogo, numa fonte, durante uma execução, com a política da fonte vigente. | `(workspace_id, occurrence_id)`, com unicidade `(workspace_id, fonte, referencia_de_origem, execucao)`. | Workspace | `observacoes` (novo), Domínio |
 | Snapshot | Captura datada e imutável do conteúdo de uma fonte, ligada a uma SourceOccurrence, com o SHA-256 do conteúdo. | `(workspace_id, snapshot_id)`; o conteúdo é único por `(workspace_id, sha256)`. | Workspace | `observacoes` (novo), Domínio |
 | FieldObservation | Valor de um campo (por exemplo, um telefone declarado) lido de um Snapshot, com origem, política da fonte, versão e datas. O vínculo com o recurso de origem (Snapshot, SourceOccurrence e ResourceIdentity) é obrigatório. O alvo é opcional: uma Company, uma Establishment ou nenhum, conforme as condições de atribuição abaixo (proposta). Só se acrescenta; uma nova leitura não sobrescreve a anterior. | `(workspace_id, observation_id)`; o alvo, quando existe, é atributo, com tipo e id. | Workspace | `observacoes` (novo), Domínio |
@@ -87,12 +88,16 @@ Os exemplos são sintéticos. Os CNPJs foram gerados por sorteio, com dígitos v
    Exemplo: "Empresa Exemplo Norte" e "Empresa Exemplo Sul", duas marcas da mesma pessoa jurídica de raiz `15740317`, são duas Companies ligadas por `mesma_raiz`.
 2. **O CNPJ completo identifica a unidade.** Ele é guardado como texto, só com os 14 caracteres, e é único por Workspace. Reimportar a mesma linha reencontra a Establishment; não cria outra.
    Exemplo: `15.740.317/0001-31` e `15.740.317/0002-12` têm a mesma raiz e são duas Establishments diferentes, a matriz e uma filial.
-3. **Domínio compartilhado não funde filiais.** O domínio é uma ResourceIdentity, que pode aparecer em várias unidades. Uma FieldObservation lida de uma página nunca perde o vínculo com o recurso de origem: ela sempre aponta para o Snapshot, a SourceOccurrence e a ResourceIdentity. O alvo, quando há, é decidido pela Evidence (condições abaixo, proposta):
-   - **Establishment:** o trecho cita o CNPJ completo ou o endereço da unidade.
-   - **Company:** o trecho identifica a Company, mas não uma unidade (cita o CNPJ raiz ou um Alias que, no Workspace, designa uma só Company).
-   - **Sem alvo:** o trecho não identifica nem Company nem unidade. A observação fica ligada só à ResourceIdentity e não é atribuída a nenhuma Company nem Establishment. Uma atribuição posterior, com Evidence suficiente, é uma nova FieldObservation (a entidade só se acrescenta).
+3. **Domínio compartilhado não funde filiais.** O domínio é uma ResourceIdentity, que pode aparecer em várias unidades. Uma FieldObservation lida de uma página sempre aponta para o Snapshot, a SourceOccurrence e a ResourceIdentity de origem. Nos três ramos abaixo muda só o alvo; os três vínculos de origem ficam em todos. O alvo é decidido pela Evidence (condições abaixo, proposta), e a evidência precisa resolver exatamente uma Company ou uma Establishment no Workspace:
+   - **Establishment:** o trecho cita o CNPJ completo, ou o endereço, de uma única unidade do Workspace.
+   - **Company:** o trecho identifica exatamente uma Company do Workspace, mas não uma unidade: cita um CNPJ raiz que só tem uma Company no Workspace, ou um Alias que designa uma só Company.
+   - **Sem alvo:** o trecho não resolve nenhuma Company nem unidade, ou resolve mais de uma. A simples menção a um CNPJ raiz que tem duas Companies no Workspace cai aqui. A observação mantém os três vínculos de origem e não é atribuída a nenhuma Company nem Establishment. Uma atribuição posterior, com Evidence suficiente, é uma nova FieldObservation (a entidade só se acrescenta).
 
-   Exemplo: as unidades `...0001-31` e `...0002-12` declaram o site `www.example.com`. Há uma só ResourceIdentity `(dominio, example.com)`, duas Establishments e nenhuma fusão. O telefone da página `https://www.example.com/contato` não cita o CNPJ, o endereço nem o nome de uma delas: a FieldObservation fica sem alvo, ligada à ResourceIdentity de `example.com`. Se o mesmo trecho citasse o CNPJ completo `...0002-12`, o alvo seria essa Establishment.
+   Exemplo: as unidades `...0001-31` e `...0002-12` declaram o site `www.example.com`. Há uma só ResourceIdentity `(dominio, example.com)`, duas Establishments e nenhuma fusão. O telefone da página `https://www.example.com/contato` não cita o CNPJ, o endereço nem o nome de uma delas: a FieldObservation fica sem alvo, com Snapshot, SourceOccurrence e a ResourceIdentity de `example.com`. Se o mesmo trecho citasse o CNPJ completo `...0002-12`, o alvo seria essa Establishment.
+
+   Exemplo de raiz compartilhada: "Empresa Exemplo Norte" e "Empresa Exemplo Sul" (regra 1) são duas Companies do mesmo Workspace com a raiz `15740317`. Um trecho que só cita a raiz `15740317` resolve duas Companies: a FieldObservation fica sem alvo. Um trecho que cita o Alias exato de "Empresa Exemplo Norte", que só designa essa Company, atribui a observação a ela.
+
+   Extração de uma entrada RFB ou OSM (proposta): a própria entrada do catálogo é o recurso. A ResourceIdentity tem tipo `entrada_de_catalogo` e valor canônico `(fonte, versão do catálogo, chave natural)`, a mesma tripla da referência proposta acima; o Snapshot guarda o registro lido e a SourceOccurrence registra a leitura. O alvo segue as mesmas condições. Não há decisão sobre isso na #25 nem na #10.
 
    Opções consideradas para a condição de atribuição (a escolha segue como proposta, até o mantenedor decidir):
    - **(A) Escolhida como proposta, acima.** Evita atribuir um dado à unidade ou à Company errada, e deixa a atribuição posterior como nova observação, sem reescrever a anterior.
@@ -124,7 +129,7 @@ Esta ADR não detalha esquema, índices nem formato de arquivo; isso pertence à
 ## Consequências
 
 - As issues #26 e #32 podem usar os nomes, as chaves e os donos desta tabela. Enquanto a ADR estiver como Proposta, qualquer mudança de nome ou de chave se faz nesta ADR, antes de virar código.
-- O catálogo único evita multiplicar disco e tempo de importação por Workspace. Em troca, o acesso a ele exige cuidado: um Workspace nunca pode gravar nele (somente leitura, decidido). Na proposta de referência acima, a referência carrega a versão do catálogo, para que uma importação nova não altere uma observação antiga.
+- O catálogo único evita multiplicar disco e tempo de importação por Workspace. Em troca, o acesso a ele exige cuidado: um Workspace nunca pode gravar nele (somente leitura, decidido). Na proposta de referência acima, a referência carrega a versão do catálogo, para que uma versão nova não altere uma observação antiga.
 - A exceção ao `workspace_id` vale só para o catálogo. Se alguma tabela do catálogo vier a ser criada por migração SQL, o teste de engenharia da ADR 0008 exigirá `workspace_id` ou uma isenção nominal; essa mudança pertence à issue que a criar. Esta ADR não altera a ADR 0008.
 - Os módulos novos só existem como proposta. Cada issue que criar um módulo confirma o nome e inclui o módulo no `.importlinter`; só então a camada passa a valer.
 - A mecânica de acesso da web às entidades (pergunta aberta acima) pode obrigar uma mudança no contrato de camadas. Ela deve ser decidida antes da primeira entidade persistida.

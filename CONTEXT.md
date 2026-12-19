@@ -65,7 +65,7 @@ Nome alternativo de um alvo (razão social, nome fantasia, nome numa fonte), com
 _Avoid_: Duplicata, nome canônico
 
 **Identidade de recurso (`ResourceIdentity`)**:
-Identificador canônico de um recurso externo (domínio registrável, URL canônica ou perfil de plataforma). Um recurso pode aparecer em várias Unidades sem fundi-las.
+Identificador canônico de um recurso externo (domínio registrável, URL canônica ou perfil de plataforma; em proposta, também uma entrada do Catálogo público). Um recurso pode aparecer em várias Unidades sem fundi-las.
 _Avoid_: Dono do site
 
 **Ocorrência de fonte (`SourceOccurrence`)**:
@@ -77,7 +77,7 @@ Captura datada e imutável do conteúdo coletado numa fonte, com o hash do conte
 _Avoid_: Cópia da página, cache
 
 **Observação de campo (`FieldObservation`)**:
-Valor de um campo lido de um Snapshot, com origem, política da fonte, versão e datas. Sempre preserva o vínculo com o recurso de origem (Identidade de recurso). O alvo é opcional (Empresa, Unidade ou nenhum): cabe à Unidade quando o trecho cita o CNPJ completo ou o endereço, à Empresa quando o trecho a identifica sem identificar a unidade, e fica sem alvo quando não identifica nenhuma (condições em proposta). Uma nova leitura acrescenta; não sobrescreve.
+Valor de um campo lido de um Snapshot, com origem, política da fonte, versão e datas. Sempre preserva os vínculos de origem (Snapshot, Ocorrência de fonte e Identidade de recurso). O alvo é opcional (Empresa, Unidade ou nenhum) e só se atribui quando a evidência resolve exatamente uma Empresa ou uma Unidade do Workspace: cabe à Unidade quando o trecho cita o CNPJ completo ou o endereço de uma só, à Empresa quando o trecho identifica uma só sem identificar a unidade, e fica sem alvo nos demais casos, como um CNPJ raiz que tem duas Empresas (condições em proposta). Uma nova leitura acrescenta; não sobrescreve.
 _Avoid_: Dado atual, atributo
 
 **Execução de prospecção (`ProspectingRun`)** e **Execução de investigação (`InvestigationRun`)**:
