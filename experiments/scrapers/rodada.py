@@ -21,7 +21,7 @@ from .cache import Cache
 from .coleta import Coletor, Conector, Extrator, ResultadoSite
 from .limite import LimitadorPorDominio
 from .rede import instalar_guarda, remover_guarda
-from .termos import PADROES_PADRAO
+from .termos import PADROES_PADRAO, PadroesTermos
 
 try:
     import resource
@@ -43,7 +43,7 @@ class ConfigRodada:
     meta: int | None = (
         None  # sites medidos por perfil; `None`: tantos quantos os titulares.
     )
-    padroes_termos: tuple[str, ...] = PADROES_PADRAO
+    padroes_termos: PadroesTermos = PADROES_PADRAO
 
 
 def _extrator_padrao() -> Extrator:

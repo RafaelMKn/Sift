@@ -6,7 +6,7 @@ from typing import Any
 
 from .amostra import PERFIS, Candidato
 from .rodada import ConfigRodada, gravar_por_site, rodada_isolada
-from .termos import PADROES_PADRAO
+from .termos import PADROES_PADRAO, PadroesTermos
 
 WORKERS_PADRAO = (1, 2, 4)
 META_PADRAO = 25
@@ -20,7 +20,7 @@ def executar_benchmark(
     saida: Path,
     workers: tuple[int, ...] = WORKERS_PADRAO,
     meta: int = META_PADRAO,
-    padroes_termos: tuple[str, ...] = PADROES_PADRAO,
+    padroes_termos: PadroesTermos = PADROES_PADRAO,
     rodada=rodada_isolada,
     avisar=lambda _mensagem: None,
 ) -> dict[str, Any]:

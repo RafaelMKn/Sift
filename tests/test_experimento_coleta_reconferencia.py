@@ -5,6 +5,7 @@ extra `experimentos`: o extrator é um substituto simples, e roda no CI.
 """
 
 import json
+import re
 import socket
 from collections import defaultdict
 from dataclasses import replace
@@ -14,9 +15,13 @@ from scrapers.amostra import Candidato, EntradaInvalida
 from scrapers.benchmark import executar_benchmark
 from scrapers.rodada import ConfigRodada, executar_rodada
 from scrapers.sintetico import TEXTO, Pagina, ServidorSintetico, SiteSintetico
+from scrapers.coleta import parece_login, tem_campo_de_senha
 from scrapers.termos import (
+    PADROES_MENCAO,
     PADROES_PADRAO,
-    achar_proibicao,
+    PADROES_PROIBICAO,
+    PadroesTermos,
+    classificar_termos,
     ler_padroes,
     texto_visivel,
 )
@@ -52,9 +57,10 @@ def _site(
     robots=None,
     termos=SEM_URL,
     extras=None,
+    caminho="/",
 ):
     """`termos`: `SEM_URL` (a amostra não traz), `None` (traz, mas a página não existe) ou a página."""
-    paginas = {"/": pagina or _pagina(), **(extras or {})}
+    paginas = {caminho.split("?")[0]: pagina or _pagina(), **(extras or {})}
     if isinstance(termos, Pagina):
         paginas["/termos"] = termos
     return SiteSintetico(
@@ -65,6 +71,7 @@ def _site(
         {},
         papel=papel,
         termos_na_entrada=termos is not SEM_URL,
+        caminho=caminho,
     )
 
 
@@ -112,31 +119,104 @@ def _pedidos(servidor):
 
 
 # ------------------------------------------------------------------ termos: análise do texto (sem rede)
-@pytest.mark.parametrize("padrao", PADROES_PADRAO)
-def test_cada_padrao_padrao_proibe(padrao):
-    assert achar_proibicao(f"Não é permitido usar {padrao} aqui.") == padrao
+PROIBEM = "termos_proibem"
+AMBIGUO = "termos_ambiguo"
+
+
+@pytest.mark.parametrize("padrao", PADROES_PROIBICAO)
+def test_cada_frase_de_proibicao_padrao_proibe(padrao):
+    assert classificar_termos(f"Aviso: {padrao} por qualquer meio.") == (
+        PROIBEM,
+        padrao,
+    )
+
+
+@pytest.mark.parametrize("padrao", PADROES_MENCAO)
+def test_cada_termo_de_mencao_padrao_e_ambiguo(padrao):
+    assert classificar_termos(f"Sobre {padrao} neste site.") == (AMBIGUO, padrao)
+
+
+# Precedência: proibição explícita (`termos_proibem`) > menção (`termos_ambiguo`) > segue.
+# Os três primeiros textos são os do critério de aceite: pulam com `termos_ambiguo`, com e sem negação.
+CASOS_MENCAO = [
+    ("é proibido o uso de robôs", AMBIGUO, "robô"),
+    ("não proibimos crawlers", AMBIGUO, "crawler"),
+    ("permitimos raspagem", AMBIGUO, "raspagem"),
+    ("Não permitimos robôs de busca.", AMBIGUO, "robô"),
+    ("Robôs são bem-vindos.", AMBIGUO, "robô"),
+    ("Não é proibida a raspagem de dados.", AMBIGUO, "raspagem"),
+    ("Sem proibição de web scraping.", AMBIGUO, "scraping"),
+    ("O scraping é permitido.", AMBIGUO, "scraping"),
+    ("Scrapers não são aceitos.", AMBIGUO, "scraper"),
+    ("Nossos scrapers são legítimos.", AMBIGUO, "scraper"),
+    ("Proibimos qualquer bot.", AMBIGUO, "bot"),
+    ("Os bots podem acessar o site.", AMBIGUO, "bot"),
+    ("Spiders não são permitidos.", AMBIGUO, "spider"),
+    ("Aceitamos spiders.", AMBIGUO, "spider"),
+    ("Veda-se a extração automatizada.", AMBIGUO, "extração automatizada"),
+    ("A extração automatizada é livre.", AMBIGUO, "extração automatizada"),
+    ("A COLETA AUTOMATIZADA É LIVRE.", AMBIGUO, "coleta automatizada"),
+    ("Crawling é permitido; crawlers também.", AMBIGUO, "crawler"),
+    ("Veja o robots.txt do site.", AMBIGUO, "robot"),
+    ("Extracao   Automatizada permitida", AMBIGUO, "extração automatizada"),
+    # Proibição explícita vence a menção, com a negação logo antes anulando a frase.
+    ("É proibida a coleta por robôs.", PROIBEM, "proibida a coleta"),
+    ("Proibimos a coleta de dados e o uso de bots.", PROIBEM, "proibimos a coleta"),
+    ("Não é permitida a extração de dados.", PROIBEM, "não é permitida a extração"),
+    ("Veda-se; vedada a raspagem.", PROIBEM, "vedada a raspagem"),
+    ("Não é proibida a raspagem.", AMBIGUO, "raspagem"),
+    ("Nunca proibida a coleta por crawlers.", AMBIGUO, "crawler"),
+    # Sem menção nenhuma: o único caso em que o site segue.
+    ("Nossos serviços estão disponíveis para todos.", None, None),
+    ("Leia a política de privacidade e os termos.", None, None),
+    ("Não é proibida a coleta de opiniões em pesquisa.", None, None),
+    ("", None, None),
+]
 
 
 @pytest.mark.parametrize(
-    ("texto", "esperado"),
+    ("texto", "motivo", "padrao"),
+    CASOS_MENCAO,
+    ids=[c[0][:50] or "vazio" for c in CASOS_MENCAO],
+)
+def test_termos_classificam_proibicao_mencao_e_ausencia(texto, motivo, padrao):
+    esperado = None if motivo is None else (motivo, padrao)
+    assert classificar_termos(texto) == esperado
+
+
+@pytest.mark.parametrize(
+    "texto",
     [
-        ("É PROIBIDO O USO DE ROBÔS.", "robô"),
-        ("Proibido o uso de robos de busca.", "robô"),
-        ("Bots, crawlers e spiders não são bem-vindos.", "spider"),
-        ("É vedada a EXTRAÇÃO   AUTOMATIZADA de dados.", "extração automatizada"),
-        ("Web scraping é vedado.", "scraping"),
-        ("Nossos serviços estão disponíveis para todos.", None),
-        ("Leia a política de privacidade e os termos.", None),
-        ("", None),
+        "Clique no botão para continuar.",
+        "Aula de robótica para crianças.",
+        "arrobot e abbot não são menção.",
+        "O robozinho da vitrine.",
+        "Spiderman e crawlspace são nomes próprios.",
+        "Bota de couro e botas de chuva.",
+        "O escrapeador é um nome inventado.",
+        "Há mais de 100 botões na página.",
     ],
 )
-def test_achar_proibicao_ignora_caixa_acento_e_espacos(texto, esperado):
-    assert achar_proibicao(texto) == esperado
+def test_falso_positivo_por_pedaco_de_palavra_nao_vira_mencao(texto):
+    assert classificar_termos(texto) is None
 
 
-def test_achar_proibicao_usa_os_padroes_configurados_no_lugar_dos_padrao():
-    assert achar_proibicao("Proibido usar zebra aqui.", ("zebra",)) == "zebra"
-    assert achar_proibicao("Proibido usar robôs aqui.", ("zebra",)) is None
+def test_padroes_configurados_substituem_so_a_lista_que_trazem():
+    so_proibicao = PadroesTermos(("zebra",), PADROES_MENCAO)
+    assert classificar_termos("Proibido usar zebra aqui.", so_proibicao) == (
+        PROIBEM,
+        "zebra",
+    )
+    assert classificar_termos("Proibido usar robôs aqui.", so_proibicao) == (
+        AMBIGUO,
+        "robô",
+    )
+    so_mencao = PadroesTermos(PADROES_PROIBICAO, ("girafa",))
+    assert classificar_termos("Proibido usar robôs aqui.", so_mencao) is None
+    assert classificar_termos("Girafas são bem-vindas.", so_mencao) == (
+        AMBIGUO,
+        "girafa",
+    )
 
 
 def test_texto_visivel_ignora_marcacao_script_e_estilo():
@@ -146,13 +226,14 @@ def test_texto_visivel_ignora_marcacao_script_e_estilo():
     )
     texto = texto_visivel(html, "text/html")
     assert "Termos simples" in " ".join(texto.split())
-    assert achar_proibicao(texto) is None
+    assert classificar_termos(texto) is None
 
 
 def test_texto_visivel_respeita_o_charset_declarado_e_aceita_texto_puro():
     corpo = "Proibido: extração automatizada".encode("latin-1")
     assert (
-        achar_proibicao(texto_visivel(corpo, "text/plain; charset=latin-1")) is not None
+        classificar_termos(texto_visivel(corpo, "text/plain; charset=latin-1"))
+        is not None
     )
     assert texto_visivel(b"abc", "text/plain; charset=desconhecido") == "abc"
 
@@ -167,6 +248,11 @@ def test_texto_visivel_respeita_o_charset_declarado_e_aceita_texto_puro():
         (("x" * 81 + "\n").encode(), "padrão com menos de 3 ou mais de 80"),
         (b"\xff\xfe\n", "arquivo de padrões não é UTF-8"),
         (b"abc\n" * 101, "mais de 100 padrões"),
+        (b"[proibicao]\n", "seção [proibicao] sem nenhum padrão"),
+        (b"[mencao]\nabc\n[proibicao]\n", "seção [proibicao] sem nenhum padrão"),
+        (b"[outra]\nabc\n", "seção desconhecida no arquivo de padrões"),
+        (b"[mencao]\nabc\n[mencao]\nxyz\n", "seção [mencao] repetida"),
+        (b"[mencao]\nab\n", "padrão com menos de 3"),
         (b"a" * (64 * 1024 + 1), "arquivo de padrões acima de 64 KiB"),
     ],
 )
@@ -174,14 +260,35 @@ def test_arquivo_de_padroes_invalido_falha_com_o_motivo(tmp_path, conteudo, moti
     caminho = tmp_path / "padroes.txt"
     if conteudo is not None:
         caminho.write_bytes(conteudo)
-    with pytest.raises(EntradaInvalida, match=motivo):
+    with pytest.raises(EntradaInvalida, match=re.escape(motivo)):
         ler_padroes(caminho)
 
 
 def test_arquivo_de_padroes_valido_ignora_comentarios_e_linhas_em_branco(tmp_path):
     caminho = tmp_path / "padroes.txt"
     caminho.write_text("# aviso\nzebra\n\n  girafa  \n", encoding="utf-8")
-    assert ler_padroes(caminho) == ("zebra", "girafa")
+    # Sem seção, vale como `[proibicao]` (o formato anterior); a menção continua a padrão.
+    assert ler_padroes(caminho) == PadroesTermos(("zebra", "girafa"), PADROES_MENCAO)
+
+
+@pytest.mark.parametrize(
+    ("conteudo", "esperado"),
+    [
+        ("[mencao]\nzebra\n", PadroesTermos(PADROES_PROIBICAO, ("zebra",))),
+        (
+            "[Menção]\nzebra\n# c\n[PROIBIÇÃO]\nvedado girafa\n",
+            PadroesTermos(("vedado girafa",), ("zebra",)),
+        ),
+        (
+            "[proibicao]\nvedado girafa\n",
+            PadroesTermos(("vedado girafa",), PADROES_MENCAO),
+        ),
+    ],
+)
+def test_arquivo_de_padroes_com_secoes(tmp_path, conteudo, esperado):
+    caminho = tmp_path / "padroes.txt"
+    caminho.write_text(conteudo, encoding="utf-8")
+    assert ler_padroes(caminho) == esperado
 
 
 # ------------------------------------------------------------------ reconferência do robots.txt
@@ -280,11 +387,35 @@ CASOS_TERMOS = [
     *[
         (
             f"proíbe: {padrao}",
-            _site(f"p{i}.example.com", termos=_termos(DIZ_PROIBIDO.format(padrao))),
+            _site(f"p{i}.example.com", termos=_termos(texto)),
             ("nao_testavel", "termos_proibem", f"padrao:{padrao}", "proibem"),
         )
-        for i, padrao in enumerate(PADROES_PADRAO)
+        for i, (texto, padrao) in enumerate(
+            [
+                (DIZ_PROIBIDO.format("robôs"), "proibida a coleta"),
+                ("Vedada a raspagem do conteúdo.", "vedada a raspagem"),
+                ("Não permitimos extrair dados.", "não permitimos extrair"),
+            ]
+        )
     ],
+    *[
+        (
+            f"ambíguo: {texto}",
+            _site(f"a{i}.example.com", termos=_termos(texto)),
+            ("nao_testavel", "termos_ambiguo", f"padrao:{padrao}", "ambiguo"),
+        )
+        for i, (texto, _, padrao) in enumerate(
+            c for c in CASOS_MENCAO if c[1] == "termos_ambiguo"
+        )
+    ],
+    (
+        "só pedaços de palavra (botão, robótica): segue",
+        _site(
+            "pedaco.example.com",
+            termos=_termos("Clique no botão. Aula de robótica. Sem arrobot."),
+        ),
+        ("coletado", None, None, "verificados"),
+    ),
     (
         "palavra só dentro de script não conta",
         _site(
@@ -306,7 +437,7 @@ CASOS_TERMOS = [
             "puro.example.com",
             termos=Pagina(200, "Proibido o uso de spiders.", TEXTO),
         ),
-        ("nao_testavel", "termos_proibem", "padrao:spider", "proibem"),
+        ("nao_testavel", "termos_ambiguo", "padrao:spider", "ambiguo"),
     ),
     (
         "termos 404: o site segue, marcado",
@@ -449,10 +580,14 @@ def test_termos_decidem_antes_de_qualquer_conteudo(matriz_termos, site, esperado
 def test_padroes_configurados_substituem_os_padrao(tmp_path):
     zebra = _site("zebra.example.com", termos=_termos("Proibido usar zebra aqui."))
     robos = _site("robos.example.com", termos=_termos("Proibido usar robôs aqui."))
-    _, _, por_url = _com_servidor(tmp_path, [zebra, robos], padroes=("zebra",))
+    girafa = _site("girafa.example.com", termos=_termos("Girafas aqui."))
+    padroes = PadroesTermos(("zebra",), ("girafa",))
+    _, _, por_url = _com_servidor(tmp_path, [zebra, robos, girafa], padroes=padroes)
     assert por_url[zebra.url]["motivo"] == "termos_proibem"
     assert por_url[zebra.url]["detalhe"] == "padrao:zebra"
-    assert por_url[robos.url]["status"] == "coletado"
+    assert por_url[robos.url]["status"] == "coletado"  # `robô` não está nos padrões
+    assert por_url[girafa.url]["motivo"] == "termos_ambiguo"
+    assert por_url[girafa.url]["detalhe"] == "padrao:girafa"
 
 
 @pytest.mark.integracao
@@ -565,6 +700,192 @@ def test_redirecionamento_que_so_lembra_login_nao_e_login(tmp_path, destino, cam
     assert _pedidos(servidor)[site.host] == caminhos
 
 
+# ------------------------------------------------------------------ tela de login que responde 200
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://x.example.com/login",
+        "http://x.example.com/Login?next=/painel",
+        "http://x.example.com/ENTRAR",
+        "http://x.example.com/entrar#topo",
+        "http://x.example.com/signin",
+        "http://x.example.com/sign-in",
+        "http://x.example.com/sign_in",
+        "http://x.example.com/auth",
+        "http://x.example.com/auth/",
+        "http://x.example.com/conta/acesso",
+        "http://x.example.com/Conta/Acesso/",
+        "http://x.example.com/area/login.html",
+        "http://x.example.com/%6Cogin",
+        "http://x.example.com/conta/acessar",
+    ],
+)
+def test_parece_login_reconhece_o_caminho_ignorando_caixa_query_e_fragmento(url):
+    assert parece_login(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://x.example.com/",
+        "http://x.example.com/catalogo/author",
+        "http://x.example.com/blog/loginfo",
+        "http://x.example.com/oauth-clientes",
+        "http://x.example.com/signing-off",
+        "http://x.example.com/signup",
+        "http://x.example.com/conta/acessos",
+        "http://x.example.com/contato?next=/login",
+        "http://x.example.com/loja#login",
+    ],
+)
+def test_parece_login_nao_confunde_palavra_parecida_nem_query(url):
+    assert not parece_login(url)
+
+
+CAMPOS_DE_SENHA = [
+    '<form action="/x" method="post"><input name="u"><input type="password" name="p"></form>',
+    "<form><input type='password' name='p'></form>",
+    "<form><input type=password name=p></form>",
+    '<FORM><INPUT TYPE="PASSWORD" NAME="p"></FORM>',
+    '<form><input name="s" id="a" required type="Password"></form>',
+    '<form><input type = "password"></form>',
+    '<input type="password" name="solto">',
+    '<form><input type="password" name="p" /></form>',
+]
+
+
+@pytest.mark.parametrize("html", CAMPOS_DE_SENHA)
+def test_tem_campo_de_senha_reconhece_o_input_em_qualquer_grafia(html):
+    assert tem_campo_de_senha(f"<html><body>{html}</body></html>".encode())
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        '<form><input type="text" name="q"><button>Buscar</button></form>',
+        '<form><input type="text" name="password"></form>',
+        '<form><input type="passwordless"></form>',
+        "<form><input name='senha'></form>",
+        '<div type="password">x</div><button type="password">x</button>',
+        "<script>var h = '<input type=\"password\">';</script>",
+        '<!-- <input type="password"> -->',
+        "<p>Digite sua senha (type=password) no app.</p>",
+        '<a href="/entrar">Entrar</a> Faça login pelo aplicativo.',
+    ],
+)
+def test_tem_campo_de_senha_nao_confunde_texto_nome_nem_script(html):
+    assert not tem_campo_de_senha(f"<html><body>{html}</body></html>".encode())
+
+
+def _com_senha(html):
+    return _pagina(f"<h1>Acesso</h1>{html}")
+
+
+CASOS_LOGIN_200 = [
+    *[
+        (
+            f"200 com campo de senha: {html[:40]}",
+            _site(f"s{i}.example.com", pagina=_com_senha(html)),
+            "/",
+            ("nao_testavel", "exige_login", "formulario_senha"),
+        )
+        for i, html in enumerate(CAMPOS_DE_SENHA)
+    ],
+    *[
+        (
+            f"200 na URL final {caminho}",
+            _site(f"u{i}.example.com", caminho=caminho, pagina=_pagina("<p>Olá</p>")),
+            caminho,
+            ("nao_testavel", "exige_login", "url_final_login"),
+        )
+        for i, caminho in enumerate(
+            ["/login", "/entrar", "/signin", "/sign-in", "/auth", "/conta/acesso"]
+        )
+    ],
+    (
+        "200 na URL final de login com query e caixa diferente",
+        _site("uq.example.com", caminho="/Login?next=/x", pagina=_pagina("<p>Olá</p>")),
+        "/Login?next=/x",
+        ("nao_testavel", "exige_login", "url_final_login"),
+    ),
+    # Controles: a página segue (`coletado`) e só a URL e o campo de senha decidem.
+    (
+        "controle: formulário sem campo de senha",
+        _site(
+            "c1.example.com",
+            pagina=_pagina(
+                '<form><input type="text" name="q"><button>Ok</button></form>'
+            ),
+        ),
+        "/",
+        ("coletado", None, None),
+    ),
+    (
+        "controle: só cita login e tem link de entrar",
+        _site(
+            "c2.example.com",
+            pagina=_pagina('<a href="/entrar">Entrar</a><p>Faça login pelo app.</p>'),
+        ),
+        "/",
+        ("coletado", None, None),
+    ),
+    (
+        "controle: caminho parecido com login",
+        _site("c3.example.com", caminho="/catalogo/author", pagina=_pagina()),
+        "/catalogo/author",
+        ("coletado", None, None),
+    ),
+]
+
+
+@pytest.fixture(scope="module")
+def matriz_login_200(tmp_path_factory):
+    sites = [c[1] for c in CASOS_LOGIN_200]
+    servidor, _, por_url = _com_servidor(tmp_path_factory.mktemp("login200"), sites)
+    return servidor, por_url
+
+
+@pytest.mark.integracao
+@pytest.mark.parametrize(
+    ("site", "caminho", "esperado"),
+    [c[1:] for c in CASOS_LOGIN_200],
+    ids=[c[0] for c in CASOS_LOGIN_200],
+)
+def test_pagina_de_login_com_200_encerra_o_site_sem_tentar_de_novo(
+    matriz_login_200, site, caminho, esperado
+):
+    servidor, por_url = matriz_login_200
+    resultado = por_url[site.url]
+    status, motivo, detalhe = esperado
+    assert (resultado["status"], resultado["motivo"], resultado["detalhe"]) == (
+        status,
+        motivo,
+        detalhe,
+    )
+    assert resultado["http_status"] == 200
+    # Uma única requisição da página, sem nova tentativa nem outro caminho.
+    assert _pedidos(servidor)[site.host] == ["/robots.txt", caminho]
+
+
+@pytest.mark.integracao
+def test_campo_de_senha_na_pagina_final_depois_do_redirecionamento(tmp_path):
+    site = _site(
+        "salto.example.com",
+        pagina=_pagina_com(302, "", "/painel/acesso-restrito"),
+        extras={"/painel/acesso-restrito": _com_senha('<input type="password">')},
+    )
+    servidor, _, por_url = _com_servidor(tmp_path, [site], workers=1)
+    assert (por_url[site.url]["motivo"], por_url[site.url]["detalhe"]) == (
+        "exige_login",
+        "formulario_senha",
+    )
+    assert _pedidos(servidor)[site.host] == [
+        "/robots.txt",
+        "/",
+        "/painel/acesso-restrito",
+    ]
+
+
 # ------------------------------------------------------------------ ritmo com a reconferência
 def _instantes(servidor, *hosts):
     return sorted(t for t, host, _ in servidor.requisicoes if host in hosts)
@@ -664,7 +985,7 @@ def test_titular_pulado_e_substituido_pela_proxima_reserva_do_perfil(tmp_path):
     assert _trocas(resultado) == [(_u("t2"), "termos_proibem", _u("r1"))]
     registro = resultado["substituicoes"][0]
     assert registro["saiu_papel"] == "titular"
-    assert registro["saiu_detalhe"] == "padrao:robô"
+    assert registro["saiu_detalhe"] == "padrao:proibida a coleta"
     resumo = resultado["resumo"]
     assert (resumo["medidos"], resumo["substituidos"], resumo["deficit"]) == (2, 1, 0)
     assert resumo["pulados"] == {"termos_proibem": 1}
@@ -672,6 +993,48 @@ def test_titular_pulado_e_substituido_pela_proxima_reserva_do_perfil(tmp_path):
         "reserva desnecessária foi pedida"
     )
     assert por_url[_u("r1")]["papel"] == "reserva"
+
+
+AMBIGUO_TERMOS = {"termos": _termos("Permitimos raspagem.")}
+SEM_LOGIN_200 = {"pagina": _com_senha('<input type="password" name="senha">')}
+
+
+@pytest.mark.integracao
+def test_termo_ambiguo_pula_o_titular_e_a_reserva_do_perfil_entra(tmp_path):
+    sites = _perfil(
+        t1=(TITULAR, OK),
+        t2=(TITULAR, AMBIGUO_TERMOS),
+        r1=(RESERVA, OK),
+        r2=(RESERVA, OK),
+    )
+    servidor, resultado, por_url = _com_servidor(
+        tmp_path, sites, perfil="ecommerce", meta=2
+    )
+    assert _trocas(resultado) == [(_u("t2"), "termos_ambiguo", _u("r1"))]
+    assert resultado["substituicoes"][0]["saiu_detalhe"] == "padrao:raspagem"
+    resumo = resultado["resumo"]
+    assert (resumo["medidos"], resumo["substituidos"], resumo["deficit"]) == (2, 1, 0)
+    assert resumo["pulados"] == {"termos_ambiguo": 1}
+    # O conteúdo do titular ambíguo não foi pedido, e a reserva sobrando também não.
+    assert _pedidos(servidor)["t2.example.com"] == ["/robots.txt", "/termos"]
+    assert "r2.example.com" not in _pedidos(servidor)
+    assert por_url[_u("r1")]["papel"] == "reserva"
+
+
+@pytest.mark.integracao
+def test_login_com_200_vai_para_a_reserva_sem_nova_tentativa(tmp_path):
+    sites = _perfil(
+        t1=(TITULAR, SEM_LOGIN_200),
+        t2=(TITULAR, OK),
+        r1=(RESERVA, OK),
+        r2=(RESERVA, OK),
+    )
+    servidor, resultado, _ = _com_servidor(tmp_path, sites, perfil="ecommerce", meta=2)
+    assert _trocas(resultado) == [(_u("t1"), "exige_login", _u("r1"))]
+    assert resultado["substituicoes"][0]["saiu_detalhe"] == "formulario_senha"
+    assert resultado["resumo"]["pulados"] == {"exige_login": 1}
+    assert _pedidos(servidor)["t1.example.com"] == ["/robots.txt", "/"]
+    assert "r2.example.com" not in _pedidos(servidor)
 
 
 @pytest.mark.integracao
@@ -876,6 +1239,41 @@ def test_substituicao_fica_na_saida_por_site_e_o_agregado_nao_traz_url_nem_nome(
     markdown = (saida / "relatorio.md").read_text(encoding="utf-8")
     assert "- saas: `bloqueio`: 1, `exige_login`: 2" in markdown
     assert "Déficit" in markdown
+
+
+@pytest.mark.integracao
+def test_agregado_conta_termos_ambiguo_e_login_com_200_sem_site(tmp_path):
+    sites = [
+        *_perfil(
+            t1=(TITULAR, OK),
+            t2=(TITULAR, AMBIGUO_TERMOS),
+            t3=(TITULAR, SEM_LOGIN_200),
+            r1=(RESERVA, OK),
+            r2=(RESERVA, OK),
+        ),
+    ]
+    saida = tmp_path / "saida"
+    with ServidorSintetico(sites) as servidor:
+        relatorio = executar_benchmark(
+            _candidatos(sites),
+            None,
+            servidor.porta,
+            saida,
+            (2,),
+            3,
+            rodada=lambda cfg: executar_rodada(cfg, extrator=_extrator),
+        )
+    frio = next(x for x in relatorio["linhas"] if x["cache"] == "frio")
+    assert frio["pulados"] == {"exige_login": 1, "termos_ambiguo": 1}
+    assert (frio["medidos"], frio["substituidos"], frio["deficit"]) == (3, 2, 0)
+    markdown = (saida / "relatorio.md").read_text(encoding="utf-8")
+    assert "`termos_ambiguo`: 1" in markdown
+    assert "`exige_login`: 1" in markdown
+    for nome in ("relatorio.json", "relatorio.md"):
+        texto = (saida / nome).read_text(encoding="utf-8")
+        assert "://" not in texto, nome
+        assert not [s.host for s in sites if s.host in texto], nome
+        assert "raspagem" not in texto and "senha" not in texto, nome
 
 
 @pytest.mark.integracao

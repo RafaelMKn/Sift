@@ -22,7 +22,7 @@ from .sintetico import (
     escrever_amostra,
     sites_sinteticos,
 )
-from .termos import PADROES_PADRAO, ler_padroes
+from .termos import PADROES_PADRAO, PadroesTermos, ler_padroes
 
 RAIZ_REPOSITORIO = Path(__file__).resolve().parents[2]
 MAX_WORKERS = 16
@@ -62,7 +62,7 @@ def _meta(texto: str) -> int:
     return meta
 
 
-def _padroes(texto: str | None) -> tuple[str, ...]:
+def _padroes(texto: str | None) -> PadroesTermos:
     if texto is None:
         return PADROES_PADRAO
     return ler_padroes(_fora_do_repositorio(Path(texto), "--padroes-termos"))

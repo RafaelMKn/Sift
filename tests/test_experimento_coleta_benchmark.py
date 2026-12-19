@@ -621,9 +621,14 @@ def test_rodar_usa_os_padroes_de_termos_do_arquivo_no_lugar_dos_padrao(tmp_path)
     sites = [
         _s("z-t1.example.com", "outro", "titular", termos="Proibido usar zebra."),
         _s("z-t2.example.com", "outro", "titular", termos="Proibido usar robôs."),
+        _s("z-t3.example.com", "outro", "titular", termos="Girafas aqui."),
     ]
     padroes = tmp_path / "padroes.txt"
-    padroes.write_text("# padrões desta rodada\nzebra\n", encoding="utf-8")
+    # Sem seção, a lista vale como `[proibicao]`; só `[mencao]` troca a lista de menção.
+    padroes.write_text(
+        "# padrões desta rodada\n[proibicao]\nzebra\n[mencao]\ngirafa\n",
+        encoding="utf-8",
+    )
     processo, saida, _ = _rodar_amostra(
         tmp_path, sites, "--padroes-termos", str(padroes)
     )
@@ -635,3 +640,4 @@ def test_rodar_usa_os_padroes_de_termos_do_arquivo_no_lugar_dos_padrao(tmp_path)
     }
     assert por_url["http://z-t1.example.com/"]["motivo"] == "termos_proibem"
     assert por_url["http://z-t2.example.com/"]["status"] == "coletado"
+    assert por_url["http://z-t3.example.com/"]["motivo"] == "termos_ambiguo"

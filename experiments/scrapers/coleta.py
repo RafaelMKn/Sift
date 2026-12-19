@@ -13,7 +13,8 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlsplit
+from html.parser import HTMLParser
+from urllib.parse import unquote, urljoin, urlsplit
 
 import httpx
 
@@ -22,7 +23,7 @@ from .cache import Cache, CacheInvalido, Resposta
 from .campos import ExtracaoFalhou, comparar
 from .limite import LimitadorPorDominio
 from .robots import CrawlDelayInvalido, Robots, permite_tudo
-from .termos import PADROES_PADRAO, achar_proibicao, texto_visivel
+from .termos import PADROES_PADRAO, PadroesTermos, classificar_termos, texto_visivel
 
 AGENTE = "siftbenchmark"
 USER_AGENT = "SiftBenchmark/0.1"
@@ -39,9 +40,12 @@ MARCADORES_DESAFIO = (
     b"just a moment...",
 )
 LIMITE_PAGINA_DESAFIO = 16 * 1024
-# Destino de redirecionamento que parece tela de login (só o caminho; `?next=` não conta).
+# Caminho que parece tela de login, no destino de um redirecionamento ou na URL final de uma
+# página que respondeu 200 (só o caminho: query e fragmento não contam). Palavra inteira entre
+# `/`, `.`, `_` e `-`; `conta/acesso` é o único caso com dois segmentos.
 _LOGIN = re.compile(
-    r"(?:^|[/._-])(?:login|logon|signin|entrar|acessar|autenticar|auth|sso)(?:[/._-]|$)"
+    r"(?:^|[/._-])(?:login|logon|signin|sign[-_]in|entrar|acessar|autenticar|auth|sso"
+    r"|conta/acesso)(?:[/._-]|$)"
 )
 
 Extrator = Callable[[bytes, str | None, str], dict[str, list[str]]]
@@ -73,7 +77,29 @@ def motivo_de_bloqueio(status: int) -> str:
 
 
 def parece_login(url: str) -> bool:
-    return bool(_LOGIN.search((urlsplit(url).path or "/").lower()))
+    return bool(_LOGIN.search(unquote(urlsplit(url).path or "/").lower()))
+
+
+class _CampoSenha(HTMLParser):
+    """Acha `<input type=password>`: qualquer caixa, aspas simples, duplas ou nenhuma, qualquer ordem."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.achou = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "input":
+            tipo = next((v for k, v in attrs if k == "type"), None)
+            if (tipo or "").strip().lower() == "password":
+                self.achou = True
+
+
+def tem_campo_de_senha(corpo: bytes) -> bool:
+    """A página traz um campo de senha (`input type=password`), dentro de formulário ou não."""
+    analisador = _CampoSenha()
+    analisador.feed(corpo.decode("utf-8", "replace"))
+    analisador.close()
+    return analisador.achou
 
 
 def chave_dominio(url: str) -> str:
@@ -163,7 +189,7 @@ class Coletor:
         cache: Cache,
         limitador: LimitadorPorDominio,
         extrator: Extrator,
-        padroes_termos: tuple[str, ...] = PADROES_PADRAO,
+        padroes_termos: PadroesTermos = PADROES_PADRAO,
     ) -> None:
         self.conector, self.cache, self.limitador = conector, cache, limitador
         self.extrator = extrator
@@ -327,11 +353,12 @@ class Coletor:
         tipo = (resposta.content_type or "").lower()
         if tipo and "html" not in tipo and not tipo.startswith("text/"):
             raise Recusa("termos_bloqueados", "termos_conteudo_ilegivel")
-        achado = achar_proibicao(
+        achado = classificar_termos(
             texto_visivel(resposta.corpo, resposta.content_type), self.padroes_termos
         )
         if achado is not None:
-            raise Recusa("termos_proibem", f"padrao:{achado}")
+            motivo, padrao = achado
+            raise Recusa(motivo, f"padrao:{padrao}")
         return "verificados"
 
     # ------------------------------------------------------------------ página
@@ -352,7 +379,7 @@ class Coletor:
             url = destino
         raise Falha("redirecionamentos_demais")
 
-    def _classificar(self, resposta: Resposta) -> None:
+    def _classificar(self, resposta: Resposta, url_final: str) -> None:
         if pagina_e_desafio(resposta):
             raise Recusa("bloqueio", "desafio")
         if resposta.status in STATUS_BLOQUEIO:
@@ -362,6 +389,12 @@ class Coletor:
         tipo = (resposta.content_type or "").lower()
         if "html" not in tipo:
             raise Falha("conteudo_nao_html")
+        # Tela de login que responde 200: a URL final (depois dos redirecionamentos) é de login ou
+        # a página tem campo de senha. Não há nova tentativa: o site vai para a reserva.
+        if parece_login(url_final):
+            raise Recusa("exige_login", "url_final_login")
+        if tem_campo_de_senha(resposta.corpo):
+            raise Recusa("exige_login", "formulario_senha")
 
     def _executar(self, candidato: Candidato, conta: Contagem) -> dict[str, list[str]]:
         self._exigir_permissao(
@@ -369,7 +402,7 @@ class Coletor:
         )  # robots.txt de novo, antes de tudo.
         self._termos(candidato, conta)
         resposta, url_final = self._buscar_pagina(candidato.url, conta)
-        self._classificar(resposta)
+        self._classificar(resposta, url_final)
         try:
             return self.extrator(resposta.corpo, resposta.content_type, url_final)
         except ExtracaoFalhou as erro:
