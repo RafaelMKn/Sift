@@ -7,6 +7,7 @@ no fim das fontes (L-013, L-058 e L-060).
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from catalogo_sintetico import (
@@ -184,3 +185,76 @@ def test_issue_153_filtro_sem_registro_devolve_vazio_sem_esgotar_e_com_aviso(
 ) -> None:
     d = montar((ALFA,), cnaes=["8630504"], meta=1, orcamento=5)
     assert _sinais(d) == (0, 0, False, (AVISO,))
+
+
+class _EspiaoDoCatalogo:
+    """Delega à versão real do catálogo e anota cada consulta e o que ela devolveu."""
+
+    def __init__(self, catalogo: VersaoCatalogo) -> None:
+        self._catalogo = catalogo
+        self.consultas: list[tuple[str, tuple[object, ...], int, list[str]]] = []
+
+    @property
+    def versao(self) -> str:
+        return self._catalogo.versao
+
+    def estabelecimentos(self, **filtros: Any) -> Any:
+        resposta = self._catalogo.estabelecimentos(**filtros)
+        self._anotar("rfb", filtros, [i.cnpj for i in resposta.itens])
+        return resposta
+
+    def pontos_osm(self, **filtros: Any) -> Any:
+        resposta = self._catalogo.pontos_osm(**filtros)
+        self._anotar(
+            "osm", filtros, [f"{i.tipo_objeto}:{i.osm_id}" for i in resposta.itens]
+        )
+        return resposta
+
+    def _anotar(self, fase: str, filtros: dict[str, Any], chaves: list[str]) -> None:
+        combinacao = tuple(
+            v for k, v in sorted(filtros.items()) if k not in ("limite", "apos")
+        )
+        self.consultas.append((fase, combinacao, filtros["limite"], chaves))
+
+
+@pytest.mark.parametrize(
+    ("rfb", "osm", "sondadas"),
+    [
+        pytest.param((ALFA, BETA), (), 1, id="rfb-para-rfb"),
+        pytest.param((ALFA,), (PONTO_BETA,), 3, id="rfb-vazia-e-rfb-para-osm"),
+    ],
+)
+def test_issue_153_sonda_le_no_maximo_um_registro_por_combinacao_e_nao_o_entrega(
+    tmp_path: Path, rfb: tuple[int, ...], osm: tuple[int, ...], sondadas: int
+) -> None:
+    pasta = tmp_path / "sonda"
+    fontes: dict[str, Any] = {
+        "estabelecimentos": [estabelecimento(n) for n in rfb],
+        "fonte_estabelecimentos": FONTE_RFB,
+    }
+    if osm:
+        fontes |= {
+            "pontos_osm": [ponto_osm(n) for n in osm],
+            "fonte_pontos_osm": FONTE_OSM,
+        }
+    publicar(pasta, **fontes)
+    with abrir(pasta) as catalogo:
+        espiao = _EspiaoDoCatalogo(catalogo)
+        p = plano(municipios=MUNICIPIOS, meta=100, orcamento=100)
+        # A primeira combinação cabe inteira na página: o cursor decide se há mais.
+        pagina = AdaptadorCatalogo(espiao).discover(p, limite=100, apos=None)  # type: ignore[arg-type]
+
+    de_pagina, *sondas = espiao.consultas
+    assert de_pagina[2] == 100  # a consulta da página usa o saldo do orçamento
+    assert len(sondas) == sondadas
+    assert all(limite == 1 for _, _, limite, _ in sondas)  # um registro, não mais
+    assert all(len(chaves) <= 1 for _, _, _, chaves in sondas)
+    assert len({(fase, combinacao) for fase, combinacao, _, _ in sondas}) == sondadas
+    entregues = {
+        getattr(i, "cnpj", None) or f"{i.tipo_objeto}:{i.osm_id}" for i in pagina.itens
+    }
+    lidas = [c for _, _, _, chaves in sondas for c in chaves]
+    assert lidas  # a sonda achou o registro que o cursor aponta
+    assert not entregues & set(lidas)  # e esse registro não vai para a página
+    assert pagina.lidos == len(de_pagina[3]) == len(pagina.itens)  # só a página conta
+    assert pagina.proximo is not None

@@ -26,7 +26,7 @@ Fora desta parte, e não feito no código:
 | `tipos_negocio` | lista | um dos cinco tipos do Beta (`raio_x.catalogo.TIPOS_NEGOCIO`) |
 | `icp`, `oferta` | texto ou `None` | referência opaca, até 200 caracteres, não vazia quando presente |
 | `meta` | inteiro | de 1 a 10.000: quantos candidatos promovíveis o plano quer |
-| `orcamento` | inteiro | de 1 a 1.000.000 e não menor que `meta`: o máximo de registros lidos das fontes |
+| `orcamento` | inteiro | de 1 a 1.000.000 e não menor que `meta`: o máximo de registros que as fontes entregam ao adaptador como conteúdo de página, inclusive os descartados (a sondagem de presença do adaptador do catálogo fica fora; veja "Adaptador de descoberta") |
 | `escopo` | texto | `novas`, `conhecidas` ou `ambas` (padrão `ambas`) |
 | `exclusoes` | lista | identidades de candidato: `cnpj:<14 dígitos>` ou `osm:<tipo>:<id>` |
 
@@ -42,10 +42,16 @@ Fora desta parte, e não feito no código:
 
 - `capabilities()`: `Capacidades(nome, filtros)`, com o nome estável do adaptador e os filtros do plano que ele aplica de fato (`texto`, `ufs`, `municipios`, `cnaes`, `tipos_negocio`);
 - `source_policy()`: os ids das fontes do manifesto que ele consulta;
-- `discover(plano, limite=, apos=)`: uma `PaginaBruta` (`itens`, `proximo`, `versao`, `lidos`, `avisos`), em ordem determinística, com cursor. `limite` é o que resta do orçamento do plano: a página não pode ler mais que isso;
+- `discover(plano, limite=, apos=)`: uma `PaginaBruta` (`itens`, `proximo`, `versao`, `lidos`, `avisos`), em ordem determinística, com cursor. `limite` é o que resta do orçamento do plano: a página não pode entregar mais registros que isso;
 - `normalize(bruto)`: um registro bruto vira `Candidato`.
 
-`lidos` conta os registros que a fonte devolveu, inclusive os que o adaptador descartou, e é o que o orçamento consome; não pode passar de `limite` (senão `AdaptadorInvalido`). `avisos` são códigos que vão para o resultado.
+`lidos` conta os registros entregues ao adaptador como conteúdo de página, inclusive os que ele descartou, e é o que o orçamento consome; não pode passar de `limite` (senão `AdaptadorInvalido`). `avisos` são códigos que vão para o resultado.
+
+Regras do orçamento (valem para todo adaptador, inclusive os futuros):
+
+1. O orçamento e `lidos` contam os registros entregues ao adaptador como conteúdo de página, mesmo os descartados.
+2. O adaptador do catálogo, que lê uma versão local, sonda a presença de registro nas combinações seguintes para saber se `proximo` aponta para algo. Essa sondagem fica fora do orçamento e de `lidos`, como a leitura de um registro a mais que o próprio catálogo já faz por página, e tem duas restrições: no máximo um registro por combinação, e esse registro não é devolvido nem processado.
+3. Um adaptador de fonte remota conta qualquer sondagem em `lidos` e no orçamento: a isenção da regra 2 vale só para a leitura local do catálogo.
 
 ## Fontes autorizadas
 
@@ -57,7 +63,7 @@ O adaptador não declara a própria autorização. Antes de consultar qualquer c
 
 [`catalogo.py`](../../src/raio_x/discovery/catalogo.py). `AdaptadorCatalogo(catalogo)` recebe uma `VersaoCatalogo` já aberta (`raio_x.catalogo.abrir`), que quem chama fecha. Só usa `estabelecimentos` e `pontos_osm`; não altera o catálogo. Como todas as páginas saem do mesmo objeto, a versão não muda no meio.
 
-- **Fluxo:** primeiro os estabelecimentos da RFB; depois os pontos do OSM. Cursores: `rfb:<combinação>:<cnpj>` e `osm:<combinação>:<tipo>:<id>`, com a chave vazia no início da combinação. O cursor só aponta para onde há registro: ao terminar uma combinação, o adaptador sonda as seguintes (no máximo um registro por combinação, como o catálogo faz ao ler um a mais por página) e devolve `proximo` `None` se todas estiverem vazias. A sondagem não devolve nem processa o registro e não entra em `lidos`.
+- **Fluxo:** primeiro os estabelecimentos da RFB; depois os pontos do OSM. Cursores: `rfb:<combinação>:<cnpj>` e `osm:<combinação>:<tipo>:<id>`, com a chave vazia no início da combinação. O cursor só aponta para onde há registro: ao terminar uma combinação, o adaptador sonda as seguintes (no máximo um registro por combinação, como o catálogo faz ao ler um a mais por página) e devolve `proximo` `None` se todas estiverem vazias. A sondagem fica fora de `lidos` e do orçamento (regra 2 do "Adaptador de descoberta"): lê no máximo um registro por combinação, e esse registro não é devolvido nem processado. `test_issue_153_sonda_le_no_maximo_um_registro_por_combinacao_e_nao_o_entrega` instrumenta o catálogo e confere os dois limites.
 - **Filtros em lista:** uma consulta ao catálogo por combinação (UF, município, CNAE e Tipo de negócio, na ordem canônica do plano), uma de cada vez e cada uma com no máximo o `limite` que resta, então o total lido respeita o orçamento. A ordem é por combinação e, dentro dela, por CNPJ (RFB) ou por tipo e id (OSM). O mesmo registro que casa com duas combinações (por exemplo, dois CNAEs) é mesclado depois, pela deduplicação, e a leitura repetida conta no orçamento.
 - **RFB:** `ufs`, `municipios`, `cnaes` e `tipos_negocio`. Cada registro vira um candidato com `fonte` `rfb`, o CNPJ, `nome_fantasia` (ou o nome empresarial), o CNAE principal e o Tipo de negócio esperado.
 - **OSM:** `ufs` e `municipios` vão para a consulta; `tipos_negocio` filtra pelo tipo esperado das etiquetas (`raio_x.catalogo.osm.tipos_esperados`). O ponto vira um candidato com `fonte` `osm`, a chave `<tipo>:<id>`, sem CNPJ.
@@ -84,7 +90,7 @@ Nunca se funde por nome nem por domínio: nenhum dos dois é consultado, nem na 
 - **Deduplicação:** o mesmo candidato (mesma identidade: o CNPJ, ou `<fonte>:<chave>`) visto de novo é mesclado: campo vazio é preenchido pelo outro e as `origens` se somam. Não há duplicata.
 - **Ambíguo não é promovido:** vai para `ambiguos`, nunca para `candidatos`, em qualquer escopo. Quem decide o que fazer com ele é a revisão humana, fora desta parte.
 - **Escopo:** `novas` promove só `nova`; `conhecidas`, só `conhecida`; `ambas`, as duas. O resto conta em `contagens.fora_do_escopo`.
-- **Parada e orçamento:** a leitura termina ao juntar `meta` promovíveis, ao esgotar a fonte ou ao gastar o `orcamento`, que é o máximo do total de registros lidos: cada consulta recebe só o saldo (`limite`), e uma página que leu mais é recusada. `orcamento_esgotado` só é verdadeiro quando a leitura parou no orçamento antes de juntar a `meta` e havia registro a ler (confirmado pela sondagem do adaptador); se a `meta` foi atingida, ou se só restam combinações vazias, é falso, mesmo com o orçamento gasto (veja "Sinais da descoberta"). Um lote conta inteiro em `contagens.lidos`, mesmo que a `meta` seja atingida no meio dele. `contagens.lidos` nunca passa do `orcamento`.
+- **Parada e orçamento:** a leitura termina ao juntar `meta` promovíveis, ao esgotar a fonte ou ao gastar o `orcamento`, que é o máximo do total de registros entregues ao adaptador como conteúdo de página (`lidos`): cada consulta recebe só o saldo (`limite`), e uma página que leu mais é recusada. `orcamento_esgotado` só é verdadeiro quando a leitura parou no orçamento antes de juntar a `meta` e havia registro a ler (confirmado pela sondagem do adaptador); se a `meta` foi atingida, ou se só restam combinações vazias, é falso, mesmo com o orçamento gasto (veja "Sinais da descoberta"). Um lote conta inteiro em `contagens.lidos`, mesmo que a `meta` seja atingida no meio dele. `contagens.lidos` nunca passa do `orcamento`.
 - **Registro que não normaliza** (`CandidatoInvalido`) é contado em `contagens.recusados` e listado em `recusas` (adaptador e código, até 50), sem o valor. Códigos: `registro_nao_normalizado` e `cnpj_invalido`.
 - **Adaptador fora do contrato** levanta `AdaptadorInvalido`: página incoerente (`lidos` menor que os itens), página que leu mais que o `limite`, versão da fonte diferente entre as páginas, cursor que não avança, adaptador que não progride dentro do orçamento ou dois adaptadores com o mesmo nome.
 - **Avisos:** filtro do plano que o adaptador não aplica (`<adaptador>:filtro_nao_aplicado:<campo>`) e os avisos das páginas, em ordem alfabética e sem repetição.

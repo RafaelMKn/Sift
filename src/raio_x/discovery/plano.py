@@ -133,7 +133,10 @@ class QueryPlan:
     - `ufs`, `municipios` (código do município da RFB), `cnaes` (7 dígitos) e
       `tipos_negocio` (um dos cinco do Beta): filtros em lista.
     - `meta`: quantos candidatos promovíveis o plano quer; `orcamento`: o máximo de
-      registros lidos das fontes (maior ou igual à meta).
+      registros que as fontes entregam ao adaptador como conteúdo de página, inclusive
+      os descartados (maior ou igual à meta). A sondagem de presença do adaptador do
+      catálogo local, de no máximo um registro por combinação e sem entregá-lo, fica
+      fora; um adaptador de fonte remota conta qualquer sondagem.
     - `escopo`: `novas`, `conhecidas` ou `ambas`.
     - `exclusoes`: identidades de candidato (`cnpj:<14 dígitos>` ou `osm:<tipo>:<id>`).
     """

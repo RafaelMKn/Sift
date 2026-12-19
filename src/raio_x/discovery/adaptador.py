@@ -30,9 +30,11 @@ class Capacidades:
 class PaginaBruta:
     """Uma página de registros brutos.
 
-    `lidos` conta os registros que a fonte devolveu, mesmo os descartados pelo adaptador
-    (é o que o orçamento do plano consome). `versao` identifica a versão da fonte e não pode
-    mudar entre as páginas de uma descoberta. `avisos` são códigos para o resultado.
+    `lidos` conta os registros entregues ao adaptador como conteúdo de página, mesmo os
+    descartados por ele (é o que o orçamento do plano consome). A sondagem de presença
+    do adaptador do catálogo local fica fora; a de uma fonte remota conta. `versao`
+    identifica a versão da fonte e não pode mudar entre as páginas de uma descoberta.
+    `avisos` são códigos para o resultado.
     """
 
     itens: tuple[object, ...]
