@@ -8,7 +8,7 @@ Esta decisão substitui a [ADR 0006](0006-governanca-sem-protecao-de-branch.md).
 
 ## Contexto
 
-A ADR 0006 partia de um repositório privado em plano gratuito, sem proteção da `main` no servidor. O repositório agora é público e a `main` é protegida por um ruleset. A leitura abaixo foi feita pela API REST do GitHub em 19/12/2026, às 02:19 UTC, com a conta dona do repositório. Toda afirmação desta ADR sobre o servidor vem dela.
+A ADR 0006 partia de um repositório de visibilidade privada, no plano gratuito, em que a `main` não tinha proteção no servidor. O repositório agora é público e a `main` é protegida por um ruleset. A leitura abaixo foi feita pela API REST do GitHub em 19/12/2026, às 02:19 UTC, com a conta dona do repositório. Toda afirmação desta ADR sobre o servidor vem dela.
 
 | Leitura | Endpoint | Campos lidos |
 | --- | --- | --- |
@@ -71,7 +71,7 @@ Prova local: `tests/engenharia/test_ef_06_governanca.py::test_auditoria_sinaliza
 
 ## Consequências
 
-**O que muda em relação à 0006.** A premissa "sem proteção, rulesets ou checks obrigatórios no servidor" deixa de valer. O risco aceito de que a UI, chamadas diretas e clones sem o hook podiam escrever na `main` passa a ser coberto pela regra `pull_request` e pelos checks obrigatórios, sem atores de bypass na leitura. A auditoria deixa de ser o único controle do servidor e continua como detecção depois do fato.
+**O que muda em relação à 0006.** A premissa de que não havia proteção, rulesets nem checks obrigatórios no servidor deixa de valer. O risco aceito de que a UI, chamadas diretas e clones sem o hook podiam escrever na `main` passa a ser coberto pela regra `pull_request` e pelos checks obrigatórios, sem atores de bypass na leitura. A auditoria deixa de ser o único controle do servidor e continua como detecção depois do fato.
 
 **Risco que permanece.**
 
