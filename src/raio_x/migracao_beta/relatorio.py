@@ -37,7 +37,10 @@ class RelatorioMigracao:
     leads_por_lote: dict[str, int]
     markdown_por_layout: dict[
         str, int
-    ]  # arquivos presentes: `md/<id>.md` e `NNN.md` direto
+    ]  # arquivos presentes no disco: `md/<id>.md` e `NNN.md` direto
+    markdown_ausente_por_layout: dict[
+        str, int
+    ]  # informados pelo registro e ausentes (ou fora da pasta), por layout
     leads_sem_rodada: int
     pastas_de_lote_fora_do_historico: int
 
@@ -48,7 +51,12 @@ class RelatorioMigracao:
         ]
         linhas.append("Leads por origem: " + _par(self.leads_por_origem))
         linhas.append("Leads por lote: " + (_par(self.leads_por_lote) or "nenhum"))
-        linhas.append("Markdown lido, por layout: " + _par(self.markdown_por_layout))
+        linhas.append(
+            "Markdown presente, por layout: " + _par(self.markdown_por_layout)
+        )
+        linhas.append(
+            "Markdown ausente, por layout: " + _par(self.markdown_ausente_por_layout)
+        )
         linhas.append(f"Leads sem rodada: {self.leads_sem_rodada}")
         linhas.append(
             f"Pastas em lotes/ fora do histórico (não migram): {self.pastas_de_lote_fora_do_historico}"
@@ -73,6 +81,7 @@ def planejar(inventario: Inventario) -> RelatorioMigracao:
     por_origem: Counter[str] = Counter({TIPO_LOTE: 0, TIPO_CONSULTA: 0, TIPO_RAIZ: 0})
     por_lote: Counter[str] = Counter({lote.lote_id: 0 for lote in inventario.lotes})
     por_layout: Counter[str] = Counter({"md": 0, "direto": 0})
+    ausentes: Counter[str] = Counter({"md": 0, "direto": 0})
     sem_rodada = 0
     recursos: set[str] = set()
     for origem in inventario.registros:
@@ -82,7 +91,7 @@ def planejar(inventario: Inventario) -> RelatorioMigracao:
         if origem.lote_id is not None:
             por_lote[origem.lote_id] += 1
         if lead.layout:
-            por_layout[lead.layout] += 1
+            (por_layout if lead.markdown_presente else ausentes)[lead.layout] += 1
         sem_rodada += lead.rodada_id is None
         for chave in ("leads", "execucoes", "registros_legado"):
             contagens[chave] += 1
@@ -104,6 +113,7 @@ def planejar(inventario: Inventario) -> RelatorioMigracao:
         leads_por_origem=dict(por_origem),
         leads_por_lote=dict(sorted(por_lote.items())),
         markdown_por_layout=dict(por_layout),
+        markdown_ausente_por_layout=dict(ausentes),
         leads_sem_rodada=sem_rodada,
         pastas_de_lote_fora_do_historico=inventario.pastas_de_lote_fora_do_historico,
     )

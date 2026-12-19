@@ -19,6 +19,8 @@ arquivo com o WAL aberto não é backup; `sift backup` os copia pela API de back
 import os
 import re
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
@@ -249,6 +251,89 @@ class ArmazenamentoSqlite:
         if self._snap is None:
             raise ErroPersistencia("O armazenamento está fechado.")
         return self._snap
+
+    @contextmanager
+    def transacao_unica(self) -> Iterator[None]:
+        """Tudo o que for gravado dentro do bloco é confirmado junto, ou desfeito junto.
+
+        Abre uma transação de escrita nos dois arquivos (as gravações do bloco entram nela, sem
+        confirmar uma a uma) e a trava de escrita fica com o bloco até o fim. Os dois arquivos têm
+        confirmações separadas no SQLite, então a ordem importa: o conteúdo dos Snapshots é
+        confirmado primeiro, e as referências (arquivo transacional) por último. Quem lê só chega ao
+        conteúdo por uma referência, então nada da carga fica visível antes da confirmação final.
+        Se essa última falhar, o conteúdo que a carga acabou de criar é apagado (era a única cópia,
+        sem referência) e a transação do arquivo transacional é desfeita. Uma queda do processo
+        entre as duas confirmações pode deixar conteúdo sem referência, que nenhuma linha do banco aponta.
+        """
+        if self.tx.in_transaction or self.snap.in_transaction:
+            raise ErroPersistencia(
+                "Já existe uma transação aberta neste armazenamento."
+            )
+        antes = self._abrir_transacoes()
+        try:
+            yield
+            novos = self._chaves_de_conteudo() - antes
+            self.snap.execute("COMMIT")
+        except BaseException as erro:
+            self._desfazer(self.snap)
+            self._desfazer(self.tx)
+            if isinstance(erro, sqlite3.Error):
+                raise traduzir_erro(erro) from erro
+            raise
+        try:
+            self._confirmar_transacional()
+        except BaseException as erro:
+            with suppress(
+                sqlite3.Error
+            ):  # sem a limpeza, sobra conteúdo sem referência
+                self._apagar_conteudo(novos)
+            self._desfazer(self.tx)
+            if isinstance(erro, sqlite3.Error):
+                raise traduzir_erro(erro) from erro
+            raise
+
+    @traduzindo
+    def _abrir_transacoes(self) -> set[tuple[str, str]]:
+        """Abre a transação dos dois arquivos e devolve o conteúdo que já existia."""
+        self.tx.execute("BEGIN IMMEDIATE")
+        try:
+            self.snap.execute("BEGIN IMMEDIATE")
+            return self._chaves_de_conteudo()
+        except BaseException:
+            self._desfazer(self.snap)
+            self._desfazer(self.tx)
+            raise
+
+    def _confirmar_transacional(self) -> None:
+        self.tx.execute("COMMIT")
+
+    @staticmethod
+    def _desfazer(conexao: sqlite3.Connection) -> None:
+        if conexao.in_transaction:
+            conexao.execute("ROLLBACK")
+
+    def _chaves_de_conteudo(self) -> set[tuple[str, str]]:
+        return {
+            (ws, sha)
+            for ws, sha in self.snap.execute(
+                "SELECT workspace_id, sha256 FROM conteudo"
+            )
+        }
+
+    def _apagar_conteudo(self, chaves: set[tuple[str, str]]) -> None:
+        """Desfaz o conteúdo já confirmado. Roda com a trava do arquivo transacional ainda nossa."""
+        if not chaves:
+            return
+        self.snap.execute("BEGIN IMMEDIATE")
+        try:
+            self.snap.executemany(
+                "DELETE FROM conteudo WHERE workspace_id = ? AND sha256 = ?",
+                sorted(chaves),
+            )
+            self.snap.execute("COMMIT")
+        except BaseException:
+            self._desfazer(self.snap)
+            raise
 
     @traduzindo
     def otimizar(self) -> None:

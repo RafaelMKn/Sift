@@ -66,7 +66,14 @@ def traduzindo[**P, R](funcao: Callable[P, R]) -> Callable[P, R]:
 
 @contextmanager
 def escrita(conexao: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
-    """Transação de escrita com `BEGIN IMMEDIATE` (ADR 0011): confirma ao sair, desfaz em erro."""
+    """Transação de escrita com `BEGIN IMMEDIATE` (ADR 0011): confirma ao sair, desfaz em erro.
+
+    Se a conexão já está numa transação aberta por quem a controla (`ArmazenamentoSqlite.transacao_unica`),
+    a gravação entra nela: quem abriu confirma ou desfaz tudo de uma vez.
+    """
+    if conexao.in_transaction:
+        yield conexao
+        return
     conexao.execute("BEGIN IMMEDIATE")
     try:
         yield conexao

@@ -1,14 +1,19 @@
 """Carga dos JSON e Lotes para o banco (#104). Idempotente: reexecutar não grava linha nova.
 
 Todo id gravado aqui é determinístico (`uuid5` da chave de origem), e toda gravação é
-"cria se não existe". Reexecutar depois de uma falha, ou depois de uma carga completa, encontra o
-que já existe e não repete. A carga não é uma transação única: cada gravação confirma sozinha. O
-ponto de retorno é o backup feito antes de abrir o banco (ver `migrar`).
+"cria se não existe". Reexecutar sobre a mesma entrada encontra o que já existe e não repete. A carga
+roda numa transação só (`ArmazenamentoSqlite.transacao_unica`, ver `migrar`): uma falha desfaz tudo o
+que ela gravou, inclusive o conteúdo dos Snapshots. O backup feito antes de abrir o banco continua
+sendo a recuperação operacional da pasta inteira.
 
 Regras da #105 aplicadas: cada registro de origem vira sua própria Company, mesmo com domínio
-repetido; nenhuma Establishment nem CNPJ é inventado; contato migrado não tem alvo (sem empresa).
+repetido; nenhuma Establishment nem CNPJ é inventado; um contato migrado só recebe alvo quando a
+Evidence do mesmo Snapshot cita o Alias de exatamente uma Company do Workspace (ADR 0010, regra 3);
+com zero ou mais de uma, fica sem alvo, com os três vínculos de origem.
 """
 
+import json
+import re
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -17,13 +22,15 @@ from typing import Protocol
 from uuid import NAMESPACE_URL, uuid5
 
 from raio_x.db.sqlite_base import Linha
-from raio_x.empresas import ResourceIdentity, ServicoEmpresas
+from raio_x.empresas import Alvo, ResourceIdentity, ServicoEmpresas, normalizar_nome
 from raio_x.erros import ErroSift
 from raio_x.migracao_beta.leitura import (
     Inventario,
     LeadPlanejado,
     MigracaoRecusada,
+    RegistroDeOrigem,
     classificar,
+    rodada_do_registro,
 )
 from raio_x.migracao_beta.relatorio import CHAVES_DE_CONTAGEM
 from raio_x.observacoes import ServicoObservacoes
@@ -103,6 +110,9 @@ class ArmazenamentoMigracao(Protocol):
         coletado_em: str,
         registrado_em: str,
     ) -> bool: ...
+    def aliases_de_company_no_texto(
+        self, workspace_id: str, texto_normalizado: str
+    ) -> list[Linha]: ...
     def contagens_da_migracao(
         self, workspace_id: str, politica_fonte: str
     ) -> dict[str, int]: ...
@@ -139,20 +149,36 @@ class Contagem:
         return {chave: self.existentes[chave] for chave in CHAVES_DE_CONTAGEM}
 
 
+def _registro_mudou(
+    workspace_id: str, origem: RegistroDeOrigem, porta: ArmazenamentoMigracao
+) -> bool:
+    """True se o registro já migrado mudou na origem, na mesma rodada.
+
+    A cópia fiel guarda o registro da primeira rodada migrada do Lead. Outra rodada do mesmo Lead
+    (uma InvestigationRun nova) tem registro diferente por definição e não é mudança: o plano manda
+    criar a execução nova e preservar a anterior.
+    """
+    gravado = porta.obter_registro_legado(workspace_id, origem.origem, origem.id_legado)
+    if gravado is None or gravado["sha256"] == origem.sha256:
+        return False
+    rodada_gravada = rodada_do_registro(json.loads(gravado["registro"]))
+    rodada_atual = rodada_do_registro(origem.registro)
+    # Mesma rodada com outro conteúdo é mudança; outra rodada a carga cria (ou já criou).
+    return rodada_atual == rodada_gravada
+
+
 def conferir_sem_divergencia(
     inventario: Inventario, workspace_id: str, porta: ArmazenamentoMigracao
 ) -> None:
     """Recusa, antes de gravar, se um registro, lote ou oferta já migrado mudou na origem.
 
     Copiar de novo sobre uma cópia diferente apagaria o que foi guardado; a migração não
-    sobrescreve. O remédio é restaurar o backup de antes da primeira migração.
+    sobrescreve. O remédio é restaurar o backup de antes da primeira migração. Uma rodada nova do
+    mesmo Lead não é divergência (ver `_registro_mudou`).
     """
     mudaram: list[str] = []
     for origem in inventario.registros:
-        gravado = porta.obter_registro_legado(
-            workspace_id, origem.origem, origem.id_legado
-        )
-        if gravado is not None and gravado["sha256"] != origem.sha256:
+        if _registro_mudou(workspace_id, origem, porta):
             mudaram.append(f"registro ({origem.origem}, {origem.id_legado!r})")
     for lote in inventario.lotes:
         gravado = porta.obter_lote(workspace_id, lote.lote_id)
@@ -171,6 +197,27 @@ def conferir_sem_divergencia(
             f"{len(mudaram)} item(ns) já migrado(s) mudaram na origem: {amostra}. "
             "Nada foi sobrescrito. Para refazer a migração, restaure o backup de antes dela."
         )
+
+
+def _alvo_do_contato(
+    workspace_id: str,
+    porta: ArmazenamentoMigracao,
+    evidencias: tuple[tuple[str, str], ...],
+) -> Alvo | None:
+    """A Company que a Evidence do Snapshot resolve pelo Alias, se for exatamente uma.
+
+    Um Alias "citado" é o nome normalizado dele (sem acento nem caixa) como palavra inteira no
+    trecho literal. Zero Companies, ou mais de uma (no mesmo trecho, em trechos diferentes ou o mesmo
+    Alias em duas Companies), deixam o contato sem alvo (ADR 0010, regra 3).
+    """
+    companies: set[str] = set()
+    for _tipo, trecho in evidencias:
+        texto = normalizar_nome(trecho)
+        for alias in porta.aliases_de_company_no_texto(workspace_id, texto):
+            nome = re.escape(alias["nome_normalizado"])
+            if re.search(rf"(?<!\w){nome}(?!\w)", texto):
+                companies.add(alias["alvo_id"])
+    return Alvo("company", companies.pop()) if len(companies) == 1 else None
 
 
 def _carregar_lead(
@@ -257,8 +304,13 @@ def _carregar_lead(
                 agora,
             ),
         )
-    # Contato sem alvo: não é atribuído a nenhum Lead.
+    # O contato não é do Lead de origem: o alvo só existe quando a Evidence resolve uma Company.
+    alvo = _alvo_do_contato(ws, porta, lead.evidencias)
     for campo, valor in lead.contatos:
+        oid = _id("observation", sid, campo, valor)
+        if observacoes.obter_observacao(ws, oid) is not None:
+            contagem.anotar("observacoes", False)  # atribuir depois é outra observação
+            continue
         observacao = observacoes.registrar_observacao(
             ws,
             snapshot=snapshot.entidade,
@@ -268,7 +320,8 @@ def _carregar_lead(
             valor=valor,
             versao_extracao=VERSAO_EXTRACAO,
             lido_em=lead.capturado_em,
-            observation_id=_id("observation", sid, campo, valor),
+            alvo=alvo,
+            observation_id=oid,
         )
         contagem.anotar("observacoes", observacao.criada)
 

@@ -3,8 +3,8 @@
 Três entradas públicas, todas sobre uma pasta `saida/`:
 
 - `dry_run(saida)`: lê e conta o que a migração criaria. Não escreve nada.
-- `migrar(saida, backup=...)`: faz o backup (`.tar.gz`), carrega o banco e confere as contagens.
-  Reexecutar não cria linha nova. Os JSON e o markdown de origem não são alterados.
+- `migrar(saida, backup=...)`: faz o backup (`.tar.gz`), carrega o banco numa transação só (tudo ou
+  nada) e confere as contagens. Reexecutar não cria linha nova. Os JSON e o markdown de origem não são alterados.
 - `reverter(saida, backup)`: devolve a pasta ao estado do backup (o estado migrado fica guardado
   ao lado, em `<saida>.anterior-...`).
 
@@ -79,10 +79,12 @@ def _conferir_carga(
 
 
 def migrar(saida: Path | str, *, backup: Path | str) -> ResultadoMigracao:
-    """Faz o backup, carrega o banco e confere as contagens contra o dry-run.
+    """Faz o backup, carrega o banco numa transação só e confere as contagens contra o dry-run.
 
     Recusa (`MigracaoRecusada`) antes de qualquer efeito se a entrada ou o backup são inválidos.
-    Depois do backup, uma falha vira `MigracaoFalhou`, que aponta o `reverter`.
+    A carga é tudo ou nada: se algo falha depois do backup (`MigracaoFalhou`) ou a conferência
+    reprova, nenhuma linha dela fica no banco, nem conteúdo de Snapshot. O backup continua sendo a
+    recuperação da pasta inteira (`reverter`).
     """
     pasta = Path(saida)
     inventario: Inventario = inventariar(pasta)
@@ -92,27 +94,28 @@ def migrar(saida: Path | str, *, backup: Path | str) -> ResultadoMigracao:
     try:
         with ArmazenamentoSqlite.abrir(pasta_do_banco(pasta)) as armazenamento:
             porta = armazenamento.migracao
-            conferir_sem_divergencia(inventario, WORKSPACE_BETA, porta)
-            contagem = carregar(
-                inventario,
-                workspace_id=WORKSPACE_BETA,
-                porta=porta,
-                empresas=ServicoEmpresas(armazenamento.empresas),
-                observacoes=ServicoObservacoes(armazenamento.observacoes),
-            )
-            criados, existentes = (
-                contagem.criados_por_chave(),
-                contagem.existentes_por_chave(),
-            )
-            _conferir_carga(plano, criados, existentes)
+            with armazenamento.transacao_unica():
+                conferir_sem_divergencia(inventario, WORKSPACE_BETA, porta)
+                contagem = carregar(
+                    inventario,
+                    workspace_id=WORKSPACE_BETA,
+                    porta=porta,
+                    empresas=ServicoEmpresas(armazenamento.empresas),
+                    observacoes=ServicoObservacoes(armazenamento.observacoes),
+                )
+                criados, existentes = (
+                    contagem.criados_por_chave(),
+                    contagem.existentes_por_chave(),
+                )
+                _conferir_carga(plano, criados, existentes)
             no_banco = porta.contagens_da_migracao(WORKSPACE_BETA, POLITICA_FONTE)
     except MigracaoRecusada:
         raise
     except Exception as erro:
         raise MigracaoFalhou(
-            "A migração parou no meio e o banco pode estar parcialmente carregado. "
+            "A migração parou e a carga foi desfeita: nenhuma linha dela ficou no banco. "
             f"O backup de antes dela está em {destino}. "
-            "Para voltar ao estado anterior, chame reverter(saida, backup)."
+            "Para devolver a pasta inteira ao estado anterior, chame reverter(saida, backup)."
         ) from erro
     return ResultadoMigracao(plano, criados, existentes, no_banco, destino)
 

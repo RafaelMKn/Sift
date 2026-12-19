@@ -6,7 +6,7 @@ sobrescrever (`ON CONFLICT DO NOTHING`) e informa se a linha foi criada. A porta
 módulo não importa a migração (a Infraestrutura não depende das camadas de cima).
 """
 
-from raio_x.db.sqlite_base import Conexoes, Linha, escrita, traduzindo, um
+from raio_x.db.sqlite_base import Conexoes, Linha, escrita, todos, traduzindo, um
 
 _LOTE = "workspace_id, lote_id, registro, ativo, migrado_em"
 _OFERTA = "workspace_id, oferta_id, registro, migrado_em"
@@ -245,6 +245,23 @@ class MigracaoSqlite:
                 ).rowcount
                 == 1
             )
+
+    # ------------------------------------------------------------------ atribuição por Alias
+    @traduzindo
+    def aliases_de_company_no_texto(
+        self, workspace_id: str, texto_normalizado: str
+    ) -> list[Linha]:
+        """Aliases de Company cujo nome normalizado aparece no texto (já normalizado).
+
+        É um pré-filtro por substring: quem chama confere os limites de palavra.
+        """
+        return todos(
+            self._c.tx.execute(
+                "SELECT alvo_id, nome_normalizado FROM alias WHERE workspace_id = ?"
+                " AND alvo_tipo = 'company' AND instr(?, nome_normalizado) > 0",
+                (workspace_id, texto_normalizado),
+            )
+        )
 
     # ------------------------------------------------------------------ contagens
     @traduzindo

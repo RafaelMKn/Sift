@@ -9,7 +9,9 @@ usam as mesmas funções, para que as contagens previstas e as gravadas venham d
 
 import hashlib
 import json
+import os
 import re
+import stat
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -93,7 +95,8 @@ class LeadPlanejado:
     origem: RegistroDeOrigem
     dominio_legado: str | None
     arquivo_markdown: str | None
-    layout: str | None  # "md" ou "direto", quando o arquivo existe no disco
+    layout: str | None  # "md" ou "direto", pelo caminho que o registro informa
+    markdown_presente: bool  # o arquivo existe na pasta, vire ou não Snapshot
     rodada_id: str | None
     iniciada_em: str | None
     versao_codigo: str | None
@@ -207,12 +210,30 @@ def _recusar_repetidos(registros: list[RegistroDeOrigem]) -> None:
         )
 
 
+def _conferir_confinamento(saida: Path) -> None:
+    """Recusa link simbólico e arquivo especial em qualquer ponto de `saida`, antes de ler algo.
+
+    É a política do backup (`raio_x.db`): um link na árvore, inclusive num diretório intermediário,
+    levaria a leitura para fora da pasta. Vale para o dry-run também, que só lê.
+    """
+    for atual, subpastas, nomes in os.walk(saida):  # não segue link
+        base = Path(atual)
+        for nome in sorted([*subpastas, *nomes]):
+            modo = (base / nome).lstat().st_mode
+            if not (stat.S_ISDIR(modo) or stat.S_ISREG(modo)):
+                rel = (base / nome).relative_to(saida).as_posix()
+                raise _recusa(
+                    f"{rel}: link simbólico ou arquivo especial não é suportado na saída."
+                )
+
+
 def inventariar(saida: Path | str) -> Inventario:
     """Lê os JSON de `saida` e devolve o que existe, ou recusa com o motivo (nada é escrito)."""
     saida = Path(saida)
     if not saida.is_dir():
         raise _recusa("A pasta de saída informada não existe ou não é uma pasta.")
     saida = saida.resolve()
+    _conferir_confinamento(saida)
     lidos = _ler_lotes(saida)
     lotes = tuple(
         LoteLido(
@@ -323,6 +344,11 @@ def _rodada(registro: dict[str, Any]) -> dict[str, Any]:
     return rodada if isinstance(rodada, dict) else {}
 
 
+def rodada_do_registro(registro: dict[str, Any]) -> str | None:
+    """O `rodada_id` do registro, ou None (coleta direta, sem carimbo de rodada)."""
+    return _texto(_rodada(registro).get("rodada_id"))
+
+
 def _ler_markdown(pasta: Path, arquivo: str) -> tuple[bytes | None, str | None]:
     """(bytes, None) ou (None, motivo). O caminho vem do JSON: precisa ficar dentro da pasta."""
     try:
@@ -400,24 +426,31 @@ def _recurso_da_fonte(fonte: str | None, nao_migra: Counter[str]) -> str | None:
     return recurso
 
 
+def _layout_do_arquivo(arquivo: str | None) -> str | None:
+    """`md` para `md/<id>.md` e `direto` para `NNN.md` ao lado do resultado; None sem arquivo."""
+    if arquivo is None:
+        return None
+    return "md" if arquivo.startswith("md/") else "direto"
+
+
 def _markdown_do_snapshot(
-    origem: RegistroDeOrigem,
-    arquivo: str | None,
+    conteudo: bytes | None,
+    motivo: str | None,
     capturado: datetime | None,
+    arquivo: str | None,
     nao_migra: Counter[str],
-) -> tuple[bytes | None, str | None]:
-    """(bytes, layout) do markdown que vira Snapshot, ou (None, None) com o motivo contado."""
+) -> bytes | None:
+    """Os bytes do markdown que vira Snapshot, ou None com o motivo contado."""
     if arquivo is None:
         nao_migra["sem_snapshot_sem_markdown"] += 1
-        return None, None
-    conteudo, motivo = _ler_markdown(origem.pasta, arquivo)
+        return None
     if conteudo is None:
         nao_migra[f"sem_snapshot_{motivo}"] += 1
-        return None, None
+        return None
     if capturado is None:
         nao_migra["sem_snapshot_sem_data_de_captura"] += 1
-        return None, None
-    return conteudo, "md" if arquivo.startswith("md/") else "direto"
+        return None
+    return conteudo
 
 
 def _evidencias_aceitas(
@@ -451,11 +484,18 @@ def classificar(origem: RegistroDeOrigem) -> LeadPlanejado:
     rodada = _rodada(registro)
     capturado = _capturado_em(coleta)
 
+    # O inventário de markdown é do arquivo no disco, não do Snapshot: presença e layout valem
+    # mesmo quando o registro não tem fonte válida ou data de captura.
+    lido, motivo_leitura = (
+        _ler_markdown(origem.pasta, arquivo) if arquivo else (None, None)
+    )
+    presente = arquivo is not None and motivo_leitura in (None, "markdown_vazio")
     recurso = _recurso_da_fonte(fonte, nao_migra)
-    conteudo: bytes | None = None
-    layout: str | None = None
-    if recurso is not None:
-        conteudo, layout = _markdown_do_snapshot(origem, arquivo, capturado, nao_migra)
+    conteudo = (
+        _markdown_do_snapshot(lido, motivo_leitura, capturado, arquivo, nao_migra)
+        if recurso is not None
+        else None
+    )
     tem_snapshot = conteudo is not None and capturado is not None
 
     evidencias = _evidencias_aceitas(registro, conteudo, nao_migra)
@@ -467,7 +507,8 @@ def classificar(origem: RegistroDeOrigem) -> LeadPlanejado:
         origem=origem,
         dominio_legado=_dominio_legado(registro),
         arquivo_markdown=arquivo,
-        layout=layout,
+        layout=_layout_do_arquivo(arquivo),
+        markdown_presente=presente,
         rodada_id=_texto(rodada.get("rodada_id")),
         iniciada_em=_texto(rodada.get("iniciada_em")),
         versao_codigo=_texto(rodada.get("versao_codigo")),

@@ -6,7 +6,8 @@ Só dados sintéticos (`saida_sintetica`). Critérios de aceite da issue e o tes
    `test_migra_com_as_mesmas_contagens_do_dry_run_e_idempotente` e
    `test_rollback_devolve_a_pasta_ao_estado_anterior`.
 2. Importação repetida idempotente: `test_migra_com_as_mesmas_contagens_do_dry_run_e_idempotente`
-   (segunda migração, 0 linhas novas) e `test_retomar_depois_de_falha_completa_a_carga_sem_duplicar`.
+   (segunda migração, 0 linhas novas). Falha no meio da carga, rodada nova do mesmo Lead, atribuição do
+   contato, inventário de markdown e confinamento dos caminhos: `test_migracao_beta_correcoes.py`.
 3. IDs e rotas preservados:
    `test_rotas_respondem_igual_antes_e_depois_e_cada_id_resolve_na_correspondencia`.
 4. Histórico e dados antigos preservados: `test_registro_legado_lotes_e_ofertas_sao_copias_fieis` e
@@ -16,6 +17,7 @@ Só dados sintéticos (`saida_sintetica`). Critérios de aceite da issue e o tes
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -65,10 +67,11 @@ def s(tmp_path):
     return construir_saida(tmp_path)
 
 
-def _banco(saida: Path) -> sqlite3.Connection:
+def _banco(saida: Path) -> closing[sqlite3.Connection]:
+    """Conexão de leitura que fecha ao sair do `with` (o `with` da conexão só confirma)."""
     conexao = sqlite3.connect(pasta_do_banco(saida) / "sift.sqlite3")
     conexao.row_factory = sqlite3.Row
-    return conexao
+    return closing(conexao)
 
 
 # ------------------------------------------------------------------ dry-run
@@ -192,28 +195,6 @@ def test_falha_no_meio_da_carga_preserva_o_backup_e_o_rollback_restaura(
     assert isinstance(erro.value.__cause__, RuntimeError)
     reverter(s.pasta, backup)
     assert arvore(s.pasta) == antes
-
-
-def test_retomar_depois_de_falha_completa_a_carga_sem_duplicar(
-    s, tmp_path, monkeypatch
-):
-    chamadas = {"n": 0}
-    real = ServicoObservacoes.registrar_snapshot
-
-    def falha_no_quarto(self, *args, **kwargs):
-        chamadas["n"] += 1
-        if chamadas["n"] == 4:
-            raise RuntimeError("falha injetada")
-        return real(self, *args, **kwargs)
-
-    monkeypatch.setattr(ServicoObservacoes, "registrar_snapshot", falha_no_quarto)
-    with pytest.raises(MigracaoFalhou):
-        migrar(s.pasta, backup=tmp_path / "b0.tar.gz")
-    monkeypatch.setattr(ServicoObservacoes, "registrar_snapshot", real)
-    retomada = migrar(s.pasta, backup=tmp_path / "b1.tar.gz")
-    assert retomada.no_banco == CONTAGENS_PREVISTAS
-    assert sum(retomada.criados.values()) < sum(CONTAGENS_PREVISTAS.values())
-    assert sum(retomada.existentes.values()) > 0
 
 
 # ------------------------------------------------------------------ recusas antes do efeito

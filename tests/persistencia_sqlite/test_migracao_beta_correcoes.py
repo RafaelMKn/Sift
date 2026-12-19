@@ -1,0 +1,476 @@
+"""Migração dos JSON e Lotes (#104), segunda rodada: atomicidade, rodada nova, atribuição do contato,
+inventário de markdown por layout e confinamento dos caminhos. Só dados sintéticos.
+
+Achado do QA e o teste que o prova (cada um falha sem a correção):
+
+1. Carga parcial depois de falha: `test_falha_na_carga_nao_deixa_linha_visivel_e_preserva_o_que_ja_existia`
+   e `test_falha_ao_confirmar_desfaz_o_conteudo_dos_snapshots`.
+2. Rodada nova do mesmo Lead: `test_rodada_nova_do_mesmo_lead_cria_outra_execucao_e_preserva_a_anterior`.
+3. Atribuição inequívoca do contato: `test_contato_recebe_alvo_so_quando_o_trecho_resolve_uma_company`.
+4. Markdown por layout: `test_markdown_por_layout_nao_depende_de_virar_snapshot`.
+5. Confinamento dos caminhos: `test_link_simbolico_na_saida_e_recusado_antes_de_qualquer_leitura`.
+"""
+
+import sqlite3
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from raio_x.arquivos import gravar_json_resultado, ler_json_resultado
+from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+from raio_x.empresas import Alvo, ServicoEmpresas
+from raio_x.erros import ErroPersistencia
+from raio_x.migracao_beta import (
+    WORKSPACE_BETA,
+    MigracaoFalhou,
+    MigracaoRecusada,
+    dry_run,
+    migrar,
+)
+from raio_x.migracao_beta import leitura
+from raio_x.observacoes import ServicoObservacoes
+from saida_sintetica import (
+    CONTAGENS_PREVISTAS,
+    RODADA_A,
+    construir_saida,
+    evidencia,
+    registro_verificado,
+    telefones,
+)
+
+TABELAS_DA_CARGA = (
+    "company", "resource_identity", "source_occurrence", "snapshot", "field_observation",
+    "evidence", "migracao_lead", "investigation_run", "registro_legado", "lote_legado",
+    "oferta",
+)  # fmt: skip
+
+
+@pytest.fixture
+def s(tmp_path):
+    return construir_saida(tmp_path)
+
+
+def _estado(saida: Path) -> dict[str, int]:
+    """Linhas de cada tabela da carga e conteúdos de Snapshot, lidos por uma conexão à parte."""
+    banco = pasta_do_banco(saida)
+    with closing(sqlite3.connect(banco / "sift.sqlite3")) as tx:
+        estado = {
+            t: tx.execute(f"SELECT count(*) FROM {t}").fetchone()[0]  # noqa: S608 — nomes fixos.
+            for t in TABELAS_DA_CARGA
+        }
+    with closing(sqlite3.connect(banco / "snapshots.sqlite3")) as snap:
+        estado["conteudo"] = snap.execute("SELECT count(*) FROM conteudo").fetchone()[0]
+    return estado
+
+
+def _semear_o_que_ja_existia(saida: Path) -> None:
+    """Uma Company, um Snapshot e seu conteúdo que já estavam no banco antes da migração."""
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(saida)) as arm:
+        empresas = ServicoEmpresas(arm.empresas)
+        observacoes = ServicoObservacoes(arm.observacoes)
+        empresas.registrar_company(WORKSPACE_BETA, "Empresa Anterior Exemplo")
+        recurso = empresas.registrar_recurso(
+            WORKSPACE_BETA, "dominio", "anterior.example.com"
+        ).entidade
+        ocorrencia = observacoes.registrar_ocorrencia(
+            WORKSPACE_BETA,
+            recurso,
+            fonte="https://anterior.example.com/",
+            referencia_de_origem="anterior/1",
+            execucao="x",
+            politica_fonte="manual",
+        ).entidade
+        observacoes.registrar_snapshot(
+            WORKSPACE_BETA,
+            ocorrencia,
+            b"conteudo anterior",
+            capturado_em=datetime(2026, 12, 1, tzinfo=UTC),
+        )
+
+
+# ------------------------------------------------------------------ 1. atomicidade
+def test_falha_na_carga_nao_deixa_linha_visivel_e_preserva_o_que_ja_existia(
+    s, tmp_path, monkeypatch
+):
+    _semear_o_que_ja_existia(s.pasta)
+    antes = _estado(s.pasta)
+    assert antes["company"] == 1 and antes["conteudo"] == 1
+    visto_no_meio: list[dict[str, int]] = []
+    chamadas = {"n": 0}
+    real = ServicoObservacoes.registrar_snapshot
+
+    def falha_no_terceiro(self, *args, **kwargs):
+        chamadas["n"] += 1
+        if chamadas["n"] == 3:
+            visto_no_meio.append(_estado(s.pasta))  # outro leitor, no meio da carga
+            raise RuntimeError("falha injetada")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(ServicoObservacoes, "registrar_snapshot", falha_no_terceiro)
+    backup = tmp_path / "b0.tar.gz"
+    with pytest.raises(MigracaoFalhou) as erro:
+        migrar(s.pasta, backup=backup)
+    assert visto_no_meio == [
+        antes
+    ]  # a carga em andamento não aparece para outro leitor
+    assert (
+        _estado(s.pasta) == antes
+    )  # nem lotes, ofertas, Leads, nem conteúdo de Snapshot
+    assert backup.is_file() and str(backup) in str(erro.value)
+
+    monkeypatch.setattr(ServicoObservacoes, "registrar_snapshot", real)
+    de_novo = migrar(s.pasta, backup=tmp_path / "b1.tar.gz")
+    assert de_novo.criados == CONTAGENS_PREVISTAS  # nada ficou da tentativa anterior
+    assert de_novo.existentes == dict.fromkeys(CONTAGENS_PREVISTAS, 0)
+    assert de_novo.no_banco == CONTAGENS_PREVISTAS
+    final = _estado(s.pasta)
+    assert (
+        final["company"] == 1 + CONTAGENS_PREVISTAS["leads"]
+    )  # a anterior continua lá
+    assert final["conteudo"] == 1 + CONTAGENS_PREVISTAS["snapshots"]
+
+
+def test_falha_ao_confirmar_desfaz_o_conteudo_dos_snapshots(s, tmp_path, monkeypatch):
+    """Os dois arquivos têm confirmações separadas: o conteúdo já confirmado é apagado se a
+    referência não puder ser confirmada."""
+    _semear_o_que_ja_existia(s.pasta)
+    antes = _estado(s.pasta)
+
+    def nao_confirma(self):
+        raise ErroPersistencia("falha ao confirmar")
+
+    monkeypatch.setattr(ArmazenamentoSqlite, "_confirmar_transacional", nao_confirma)
+    with pytest.raises(MigracaoFalhou):
+        migrar(s.pasta, backup=tmp_path / "b0.tar.gz")
+    assert _estado(s.pasta) == antes
+
+
+# ------------------------------------------------------------------ 2. rodada nova
+def _com_rodada_nova(saida: Path, rodada_id: str) -> None:
+    """Troca só a rodada do Lead `1` da raiz, como uma nova execução do mesmo Lead."""
+    arquivo = saida / "resultado.json"
+    registros = ler_json_resultado(arquivo)
+    for registro in registros:
+        if str(registro["id"]) == "1":
+            registro["rodada"]["rodada_id"] = rodada_id
+    gravar_json_resultado(arquivo, registros)
+
+
+def _execucoes(saida: Path, origem: str, id_legado: str) -> list[tuple[str, ...]]:
+    with closing(sqlite3.connect(pasta_do_banco(saida) / "sift.sqlite3")) as tx:
+        return [
+            tuple(linha)
+            for linha in tx.execute(
+                "SELECT investigation_run_id, rodada_id, migrado_em FROM investigation_run"
+                " WHERE origem = ? AND id_legado = ? ORDER BY rodada_id",
+                (origem, id_legado),
+            )
+        ]
+
+
+def test_rodada_nova_do_mesmo_lead_cria_outra_execucao_e_preserva_a_anterior(
+    s, tmp_path
+):
+    migrar(s.pasta, backup=tmp_path / "b0.tar.gz")
+    primeira = _execucoes(s.pasta, "raiz", "1")
+    assert [x[1] for x in primeira] == ["rodada-bbbb"]
+    with closing(sqlite3.connect(pasta_do_banco(s.pasta) / "sift.sqlite3")) as tx:
+        lead = tx.execute(
+            "SELECT company_id FROM migracao_lead WHERE origem = 'raiz' AND id_legado = '1'"
+        ).fetchone()
+        legado = tx.execute(
+            "SELECT sha256 FROM registro_legado WHERE origem = 'raiz' AND id_legado = '1'"
+        ).fetchone()
+
+    _com_rodada_nova(s.pasta, "rodada-cccc")
+    segunda = migrar(s.pasta, backup=tmp_path / "b1.tar.gz")
+    assert segunda.criados["execucoes"] == 1 and segunda.criados["leads"] == 0
+    assert (
+        segunda.criados["registros_legado"] == 0
+    )  # a cópia fiel é a da primeira rodada
+    duas = _execucoes(s.pasta, "raiz", "1")
+    assert [x[1] for x in duas] == ["rodada-bbbb", "rodada-cccc"]
+    assert duas[0] == primeira[0]  # a anterior ficou como estava
+    with closing(sqlite3.connect(pasta_do_banco(s.pasta) / "sift.sqlite3")) as tx:
+        assert (
+            tx.execute(
+                "SELECT company_id FROM migracao_lead WHERE origem = 'raiz' AND id_legado = '1'"
+            ).fetchone()
+            == lead  # uma Company só
+        )
+        assert (
+            tx.execute(
+                "SELECT sha256 FROM registro_legado WHERE origem = 'raiz' AND id_legado = '1'"
+            ).fetchone()
+            == legado
+        )
+
+    repetida = migrar(s.pasta, backup=tmp_path / "b2.tar.gz")  # a última, de novo
+    assert repetida.criados == dict.fromkeys(CONTAGENS_PREVISTAS, 0)
+    assert _execucoes(s.pasta, "raiz", "1") == duas
+
+
+def test_mudar_a_mesma_rodada_continua_recusado(s, tmp_path):
+    migrar(s.pasta, backup=tmp_path / "b0.tar.gz")
+    arquivo = s.pasta / "resultado.json"
+    registros = ler_json_resultado(arquivo)
+    registros[0]["analise"] = {
+        "tipo_negocio": "outro"
+    }  # mesma rodada, conteúdo diferente
+    gravar_json_resultado(arquivo, registros)
+    with pytest.raises(MigracaoRecusada) as erro:
+        migrar(s.pasta, backup=tmp_path / "b1.tar.gz")
+    assert "mudaram" in str(erro.value)
+
+
+# ------------------------------------------------------------------ 3. atribuição do contato
+TRECHO_NORTE = "Empresa Exemplo Norte atende todo o país"
+TRECHO_NORTE_E_SUL = "Empresa Exemplo Norte e Empresa Exemplo Sul atendem todo o país"
+
+
+def _saida_de_um_lead(raiz: Path, trecho: str) -> Path:
+    saida = raiz / "saida"
+    (saida / "md").mkdir(parents=True)
+    (saida / "md" / "001.md").write_text(
+        f"# Loja de exemplo\n{trecho}.\nFale: (11) 90000-1111\n", encoding="utf-8"
+    )
+    registro = registro_verificado(
+        "1",
+        "https://loja-n.example.com/",
+        "md/001.md",
+        rodada=RODADA_A,
+        evidencias=(evidencia("observado", trecho),),
+        contatos=telefones("(11) 90000-1111"),
+    )
+    gravar_json_resultado(saida / "resultado.json", [registro])
+    return saida
+
+
+def _cadastrar(saida: Path, aliases: dict[str, list[str]]) -> dict[str, str]:
+    """Companies do Workspace com seus Aliases (`{company: [alias, ...]}`); devolve os ids."""
+    ids: dict[str, str] = {}
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(saida)) as arm:
+        empresas = ServicoEmpresas(arm.empresas)
+        for nome, nomes in aliases.items():
+            company = empresas.registrar_company(WORKSPACE_BETA, nome).entidade
+            ids[nome] = company.company_id
+            for alias in nomes:
+                empresas.registrar_alias(
+                    WORKSPACE_BETA, Alvo("company", company.company_id), alias, "teste"
+                )
+    return ids
+
+
+def _alvos(saida: Path) -> list[tuple[str | None, str | None]]:
+    with closing(sqlite3.connect(pasta_do_banco(saida) / "sift.sqlite3")) as tx:
+        return [
+            tuple(linha)
+            for linha in tx.execute("SELECT alvo_tipo, alvo_id FROM field_observation")
+        ]
+
+
+@pytest.mark.parametrize(
+    ("trecho", "aliases", "esperado"),
+    [
+        pytest.param(
+            "A loja atende todo o país",
+            {"X": ["Empresa Exemplo Norte"], "Y": ["Empresa Exemplo Sul"]},
+            None,
+            id="zero-companies",
+        ),
+        pytest.param(
+            TRECHO_NORTE,
+            {"X": ["Empresa Exemplo Norte"], "Y": ["Empresa Exemplo Sul"]},
+            "X",
+            id="uma-company",
+        ),
+        pytest.param(
+            TRECHO_NORTE_E_SUL,
+            {"X": ["Empresa Exemplo Norte"], "Y": ["Empresa Exemplo Sul"]},
+            None,
+            id="duas-companies-no-mesmo-trecho",
+        ),
+        pytest.param(
+            TRECHO_NORTE,
+            {"X": ["Empresa Exemplo Norte"], "Y": ["Empresa Exemplo Norte"]},
+            None,
+            id="o-mesmo-alias-em-duas-companies",
+        ),
+        pytest.param(
+            "empresa exemplo acao atende todo o país",
+            {"X": ["Empresa Exemplo Ação"], "Y": ["Empresa Exemplo Sul"]},
+            "X",
+            id="sem-acento-nem-caixa",
+        ),
+        pytest.param(
+            "Nortelandia atende todo o país",
+            {"X": ["Norte"], "Y": ["Empresa Exemplo Sul"]},
+            None,
+            id="alias-dentro-de-outra-palavra",
+        ),
+    ],
+)
+def test_contato_recebe_alvo_so_quando_o_trecho_resolve_uma_company(
+    tmp_path, trecho, aliases, esperado
+):
+    saida = _saida_de_um_lead(tmp_path, trecho)
+    ids = _cadastrar(saida, aliases)
+    migrar(saida, backup=tmp_path / "b0.tar.gz")
+    alvo = ("company", ids[esperado]) if esperado else (None, None)
+    assert _alvos(saida) == [alvo]
+    with closing(sqlite3.connect(pasta_do_banco(saida) / "sift.sqlite3")) as tx:
+        origem = tx.execute(  # os três vínculos de origem ficam em todos os casos
+            "SELECT count(*) FROM field_observation f JOIN snapshot s"
+            " ON s.workspace_id = f.workspace_id AND s.snapshot_id = f.snapshot_id"
+            " AND s.occurrence_id = f.occurrence_id JOIN resource_identity r"
+            " ON r.workspace_id = f.workspace_id AND r.tipo = f.recurso_tipo"
+            " AND r.valor_canonico = f.recurso_valor"
+        ).fetchone()[0]
+    assert origem == 1
+
+
+def test_alias_cadastrado_depois_nao_muda_a_observacao_ja_gravada(tmp_path):
+    saida = _saida_de_um_lead(tmp_path, TRECHO_NORTE)
+    migrar(saida, backup=tmp_path / "b0.tar.gz")
+    assert _alvos(saida) == [(None, None)]
+    _cadastrar(saida, {"X": ["Empresa Exemplo Norte"]})
+    de_novo = migrar(saida, backup=tmp_path / "b1.tar.gz")
+    assert de_novo.criados == dict.fromkeys(CONTAGENS_PREVISTAS, 0)
+    assert _alvos(saida) == [
+        (None, None)
+    ]  # atribuir depois é outra observação, não esta
+
+
+# ------------------------------------------------------------------ 4. markdown por layout
+def _sem_data_de_captura(saida: Path, lote_id: str) -> None:
+    arquivo = saida / "lotes" / lote_id / "resultado.json"
+    registros = ler_json_resultado(arquivo)
+    for registro in registros:
+        if str(registro["id"]) == "1":
+            registro["coleta"].pop("coletado_em")
+    gravar_json_resultado(arquivo, registros)
+
+
+def test_markdown_por_layout_nao_depende_de_virar_snapshot(s):
+    base = dry_run(s.pasta)
+    assert base.markdown_por_layout == {"md": 6, "direto": 1}
+    assert base.markdown_ausente_por_layout == {"md": 1, "direto": 1}
+
+    _sem_data_de_captura(s.pasta, s.lote_a)  # o arquivo continua no disco
+    sem_data = dry_run(s.pasta)
+    assert sem_data.markdown_por_layout == base.markdown_por_layout
+    assert sem_data.markdown_ausente_por_layout == base.markdown_ausente_por_layout
+    assert sem_data.contagens["snapshots"] == base.contagens["snapshots"] - 1
+    assert sem_data.nao_migra["sem_snapshot_sem_data_de_captura"] == 1  # o motivo
+    assert "Markdown ausente, por layout: md=1, direto=1" in sem_data.como_texto()
+
+
+def test_markdown_vazio_conta_como_presente_e_registro_sem_arquivo_nao_conta_layout(
+    tmp_path,
+):
+    saida = tmp_path / "saida"
+    (saida / "md").mkdir(parents=True)
+    (saida / "md" / "001.md").write_bytes(b"")  # existe, mas vazio: não vira Snapshot
+    vazio = registro_verificado(
+        "1", "https://loja-v.example.com/", "md/001.md", rodada=RODADA_A
+    )
+    sem_arquivo = registro_verificado(
+        "2", "https://loja-w.example.com/", None, rodada=RODADA_A
+    )
+    sem_arquivo["coleta"]["evidencia"] = {"fonte": "https://loja-w.example.com/"}
+    gravar_json_resultado(saida / "resultado.json", [vazio, sem_arquivo])
+    plano = dry_run(saida)
+    assert plano.markdown_por_layout == {"md": 1, "direto": 0}
+    assert plano.markdown_ausente_por_layout == {"md": 0, "direto": 0}
+    assert plano.nao_migra["sem_snapshot_markdown_vazio"] == 1
+    assert plano.nao_migra["sem_snapshot_sem_markdown"] == 1
+    assert plano.contagens["snapshots"] == 0 and plano.contagens["ocorrencias"] == 2
+
+
+# ------------------------------------------------------------------ 5. confinamento dos caminhos
+def _arquivo_vira_link(s, tmp_path):
+    alvo = tmp_path / "fora.md"
+    alvo.write_text("# fora da saída\n", encoding="utf-8")
+    md = s.pasta / "lotes" / s.lote_a / "md" / "001.md"
+    md.unlink()
+    md.symlink_to(alvo)
+
+
+def _pasta_vira_link(pasta: Path, tmp_path: Path) -> None:
+    real = tmp_path / ("real-" + pasta.name)
+    pasta.rename(real)
+    pasta.symlink_to(real, target_is_directory=True)
+
+
+def _lote_vira_link(s, tmp_path):
+    _pasta_vira_link(s.pasta / "lotes" / s.lote_b, tmp_path)
+
+
+def _md_do_lote_vira_link(s, tmp_path):  # diretório intermediário
+    _pasta_vira_link(s.pasta / "lotes" / s.lote_a / "md", tmp_path)
+
+
+def _consulta_vira_link(s, tmp_path):
+    _pasta_vira_link(s.pasta / "consultas" / s.id_consulta, tmp_path)
+
+
+def _portfolio_vira_link(s, tmp_path):
+    arquivo = s.pasta / "workspace" / "portfolio.json"
+    copia = tmp_path / "portfolio-fora.json"
+    copia.write_bytes(arquivo.read_bytes())
+    arquivo.unlink()
+    arquivo.symlink_to(copia)
+
+
+def _historico_vira_link(s, tmp_path):
+    arquivo = s.pasta / "lotes" / "historico.json"
+    copia = tmp_path / "historico-fora.json"
+    copia.write_bytes(arquivo.read_bytes())
+    arquivo.unlink()
+    arquivo.symlink_to(copia)
+
+
+@pytest.mark.parametrize(
+    "preparar",
+    [
+        _arquivo_vira_link,
+        _lote_vira_link,
+        _md_do_lote_vira_link,
+        _consulta_vira_link,
+        _portfolio_vira_link,
+        _historico_vira_link,
+    ],
+    ids=[
+        "markdown",
+        "pasta-de-lote",
+        "pasta-intermediaria",
+        "consulta",
+        "portfolio",
+        "historico",
+    ],
+)
+def test_link_simbolico_na_saida_e_recusado_antes_de_qualquer_leitura(
+    s, tmp_path, monkeypatch, preparar
+):
+    preparar(s, tmp_path)
+
+    def leitor_chamado(*args, **kwargs):
+        raise AssertionError("leu conteúdo antes de validar os caminhos")
+
+    for nome in ("_ler_lotes", "_ler_ofertas", "_ler_markdown", "ler_json_resultado"):
+        monkeypatch.setattr(leitura, nome, leitor_chamado)
+    backup = tmp_path / "b0.tar.gz"
+    with pytest.raises(MigracaoRecusada) as erro:
+        dry_run(s.pasta)  # o dry-run também aplica a política
+    assert "link simbólico" in str(erro.value)
+    assert str(tmp_path) not in str(erro.value)  # só o caminho relativo
+    with pytest.raises(MigracaoRecusada):
+        migrar(s.pasta, backup=backup)
+    assert not backup.exists()
+    assert not pasta_do_banco(s.pasta).exists()
+
+
+def test_saida_sem_link_simbolico_passa_pela_validacao(s):
+    assert dry_run(s.pasta).contagens == CONTAGENS_PREVISTAS
