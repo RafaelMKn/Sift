@@ -28,7 +28,7 @@ layers =
     cli : zona_abertura
     web
     migracao_beta
-    pipeline : lotes : exportar
+    pipeline : lotes : exportar : execucao
     analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia
     observacoes
     empresas
