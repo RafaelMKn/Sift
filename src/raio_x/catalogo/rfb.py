@@ -11,6 +11,9 @@ jurídicas), aplica o recorte do Beta e entrega o lote ao `publicar` do catálog
 - Arquivo malformado ou com codificação inesperada recusa a importação inteira com
   `LoteRecusado`, antes de qualquer escrita no catálogo.
 - Geolocalização indisponível até a #111 decidir a fonte dos centroides (P9).
+- LGPD (#129): no nome empresarial do empresário individual (natureza 2135), o CPF e
+  qualquer sequência numérica que possa ser um CPF (`mascarar_cpf_no_nome`) são trocados
+  por uma máscara fixa antes de o registro chegar ao `publicar`.
 
 Memória: cada arquivo é lido em lotes de `tamanho_lote` registros. O que fica na
 memória é o recorte (estabelecimentos que passaram no filtro e as empresas deles) e
@@ -20,6 +23,7 @@ as tabelas de domínio; o `publicar` recebe o recorte inteiro de uma vez.
 from __future__ import annotations
 
 import csv
+import re
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -38,6 +42,22 @@ TAMANHO_LOTE_PADRAO = 50_000
 
 # Natureza jurídica "Empresário (Individual)" da tabela de naturezas jurídicas.
 NATUREZA_EMPRESARIO_INDIVIDUAL = "2135"
+
+# Máscara fixa do CPF no nome empresarial (#129): nenhum dígito, então nada do número
+# original sobrevive nem somado a outro campo.
+CPF_MASCARA = "***.***.***-**"
+
+# Dígito é só `[0-9]` (ASCII): a decodificação ISO-8859-1 não produz outros algarismos
+# decimais, e `¹ ² ³` não formam um número. A ordem das alternativas importa: o CNPJ
+# (14 dígitos, com ou sem pontuação) é reconhecido antes, para não ser tratado como CPF.
+_NUMERO_NO_NOME = re.compile(
+    r"(?P<cnpj>(?<![0-9])[0-9]{2}\.?[0-9]{3}\.?[0-9]{3}/?[0-9]{4}-?[0-9]{2}(?![0-9]))"
+    r"|(?P<cpf>(?<![0-9])[0-9]{3}[. ]?[0-9]{3}[. ]?[0-9]{3}[-. ]?[0-9]{2}(?![0-9]))"
+    r"|(?P<bloco>[0-9]+(?:[.\-][0-9]+)*)"
+)
+# Bloco de dígitos que não é CPF completo nem CNPJ (parcial, sem zeros à esquerda ou com
+# dígito a mais) e que já entrega parte do número: também é mascarado.
+_MIN_DIGITOS_DO_BLOCO = 6
 
 # Código da situação cadastral do layout (01, 2, 3, 4, 08) → situação gravada.
 SITUACOES_RFB = {
@@ -109,12 +129,17 @@ class _Recusa(Exception):  # noqa: N818 — sinal interno, vira `LoteRecusado`.
 
 @dataclass(frozen=True)
 class RecorteRfb:
-    """O recorte lido: registros prontos para `publicar` e contagens da leitura."""
+    """O recorte lido: registros prontos para `publicar` e contagens da leitura.
+
+    `nomes_mascarados` conta os nomes empresariais em que a máscara do CPF foi aplicada
+    (cada nome conta uma vez).
+    """
 
     estabelecimentos: tuple[dict[str, Any], ...]
     estabelecimentos_lidos: int
     lotes_lidos: int
     maior_lote: int
+    nomes_mascarados: int = 0
 
 
 class _Contagem:
@@ -375,6 +400,33 @@ def _ler_estabelecimentos(
     return parciais, lidos
 
 
+# ---------------------------------------------------------------- CPF no nome
+
+
+def mascarar_cpf_no_nome(nome: str) -> str:
+    """Troca por `CPF_MASCARA` o CPF e todo bloco de dígitos que possa ser parte dele.
+
+    - CPF completo: 11 dígitos, com ou sem pontuação, em qualquer posição do nome e
+      sem dígito vizinho.
+    - Bloco com 6 ou mais dígitos (pontos e hífens entre eles) que não seja CNPJ: CPF
+      parcial, sem zeros à esquerda ou com dígito a mais. Não se sabe qual é, então sai
+      inteiro.
+    - CNPJ (14 dígitos, com ou sem pontuação) e números curtos ficam como estão.
+    """
+
+    def trocar(achado: re.Match[str]) -> str:
+        if achado.lastgroup == "cnpj":
+            return achado.group()
+        texto = achado.group()
+        if achado.lastgroup == "cpf" or (
+            sum("0" <= c <= "9" for c in texto) >= _MIN_DIGITOS_DO_BLOCO
+        ):
+            return CPF_MASCARA
+        return texto
+
+    return _NUMERO_NO_NOME.sub(trocar, nome)
+
+
 # ------------------------------------------------------------------- empresas
 
 
@@ -404,8 +456,9 @@ def _juntar(
     empresas: dict[str, tuple[str, str, int]],
     naturezas: dict[str, str],
     coleta: Coleta,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], int]:
     saida: list[dict[str, Any]] = []
+    mascarados = 0
     for parcial in parciais:
         empresa = empresas.get(parcial.pop("_basico"))
         linha = parcial.pop("_linha")
@@ -420,15 +473,20 @@ def _juntar(
                 "natureza_desconhecida", T_EMPRESAS, linha_empresa, "natureza_juridica"
             )
             continue
+        individual = natureza == NATUREZA_EMPRESARIO_INDIVIDUAL
+        if individual:
+            razao_mascarada = mascarar_cpf_no_nome(razao)
+            mascarados += razao_mascarada != razao
+            razao = razao_mascarada
         saida.append(
             {
                 **parcial,
                 "nome_empresarial": razao,
                 "natureza_juridica": natureza,
-                "empresario_individual": natureza == NATUREZA_EMPRESARIO_INDIVIDUAL,
+                "empresario_individual": individual,
             }
         )
-    return saida
+    return saida, mascarados
 
 
 # ------------------------------------------------------------------- entrada
@@ -472,9 +530,11 @@ def ler_recorte_rfb(
         )
     except _Recusa as recusa:
         raise LoteRecusado([recusa.problema]) from None
-    registros = _juntar(parciais, dados, nomes_naturezas, coleta)
+    registros, mascarados = _juntar(parciais, dados, nomes_naturezas, coleta)
     coleta.exigir_vazia()
-    return RecorteRfb(tuple(registros), lidos, contagem.lotes, contagem.maior_lote)
+    return RecorteRfb(
+        tuple(registros), lidos, contagem.lotes, contagem.maior_lote, mascarados
+    )
 
 
 def importar_rfb(
