@@ -50,7 +50,7 @@ _Avoid_: Aprovação manual direta de dimensão
 
 ### Termos do domínio do Beta (Proposta, [ADR 0010](docs/adr/0010-glossario-e-fronteiras-de-dominio.md))
 
-Os nomes técnicos em inglês são os das tabelas e dos módulos propostos. Enquanto a ADR 0010 for Proposta, estes termos podem mudar; o **Catálogo público** já é decisão. Neles, "alvo" quer dizer uma Empresa ou uma Unidade.
+Os nomes técnicos em inglês são os das tabelas e dos módulos propostos. Enquanto a ADR 0010 for Proposta, estes termos podem mudar; só o **Catálogo público** (compartilhado, somente leitura, versionado, sem `workspace_id`) já é decisão. Neles, "alvo" quer dizer uma Empresa ou uma Unidade.
 
 **Empresa (`Company`)**:
 Empresa avaliada ou candidata dentro de um Workspace, com identificador próprio; o CNPJ raiz a relaciona a outras Empresas, mas não a identifica nem a funde.
@@ -77,7 +77,7 @@ Captura datada e imutável do conteúdo coletado numa fonte, com o hash do conte
 _Avoid_: Cópia da página, cache
 
 **Observação de campo (`FieldObservation`)**:
-Valor de um campo lido de um Snapshot e atribuído a um alvo, com origem, política da fonte, versão e datas. Uma nova leitura acrescenta; não sobrescreve.
+Valor de um campo lido de um Snapshot, com origem, política da fonte, versão e datas. Sempre preserva o vínculo com o recurso de origem (Identidade de recurso). O alvo é opcional (Empresa, Unidade ou nenhum): cabe à Unidade quando o trecho cita o CNPJ completo ou o endereço, à Empresa quando o trecho a identifica sem identificar a unidade, e fica sem alvo quando não identifica nenhuma (condições em proposta). Uma nova leitura acrescenta; não sobrescreve.
 _Avoid_: Dado atual, atributo
 
 **Execução de prospecção (`ProspectingRun`)** e **Execução de investigação (`InvestigationRun`)**:
@@ -101,7 +101,7 @@ A Lista reúne alvos por oferta, com histórico de entrada e saída. A Exportaç
 _Avoid_: Planilha do kit
 
 **Catálogo público**:
-Conjunto de dados abertos da RFB e do OpenStreetMap, compartilhado entre Workspaces, somente leitura, versionado e sem `workspace_id`. Um Workspace aponta para uma entrada dele e extrai valores como Ocorrência de fonte e Observação de campo; não copia o registro.
+Conjunto de dados abertos da RFB e do OpenStreetMap, compartilhado entre Workspaces, somente leitura, versionado e sem `workspace_id`. Um Workspace extrai valores dele como Ocorrência de fonte e Observação de campo. Em proposta, ainda sem decisão: apontar para uma entrada pela tripla `(fonte, versão do catálogo, chave natural)` e nunca copiar o registro.
 _Avoid_: Base de leads, cadastro do Workspace
 
 ## Termos aposentados

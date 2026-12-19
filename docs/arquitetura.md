@@ -56,14 +56,15 @@ flowchart LR
     Company -->|"tem"| Alias
     Establishment -->|"tem"| Alias
     Recurso -->|"aparece em"| Ocorrencia
-    CatEmp -.->|"apontada por"| Ocorrencia
-    CatEst -.->|"apontada por"| Ocorrencia
-    CatLocal -.->|"apontada por"| Ocorrencia
+    CatEmp -.->|"extraída em"| Ocorrencia
+    CatEst -.->|"extraída em"| Ocorrencia
+    CatLocal -.->|"extraída em"| Ocorrencia
     Ocorrencia -->|"gera"| Snapshot
     Ocorrencia -->|"produz"| Observacao
     Snapshot -->|"contém"| Evidence
-    Observacao -->|"descreve"| Company
-    Observacao -->|"descreve"| Establishment
+    Observacao -->|"origem"| Recurso
+    Observacao -.->|"alvo opcional"| Company
+    Observacao -.->|"alvo opcional"| Establishment
     Claim -->|"sustentada por"| Evidence
     Prospeccao -->|"origina"| Investigacao
     Investigacao -->|"divide em"| Item
