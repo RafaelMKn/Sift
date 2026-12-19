@@ -161,6 +161,27 @@ lote = ler_pontos("extrato-rj.osm.pbf")   # só lê; não grava
 
 Como verificar: `uv run pytest tests/test_catalogo_osm.py`.
 
+## CLI do catálogo (parte 4)
+
+Parte 4 da #33 ([#115](https://github.com/RafaelMKn/Sift/issues/115)): [`catalogo/comandos.py`](../../src/raio_x/catalogo/comandos.py) liga o pacote à CLI `raio-x` (ou `python -m raio_x`). Os comandos chamam `ler_recorte_rfb`, `ler_pontos`, `publicar`, `reverter`, `versao_atual` e `abrir`; não leem arquivo da RFB nem do OSM por conta própria, e não alteram `rfb.py`, `osm.py`, `modelo.py` nem `publicacao.py`. Toda opção é nomeada e `--raiz` é a pasta do catálogo.
+
+| Comando | O que faz | Saída (stdout, JSON com chaves ordenadas) |
+|---|---|---|
+| `raio-x catalogo importar --raiz R --rfb PASTA --osm EXTRATO --versao-rfb V --versao-osm V` | Lê a RFB e o OSM e publica **uma** versão com as duas tabelas (`publicar` com as duas fontes). Entrada igual à vigente não grava (`gravou: false`). | `versao`, `gravou`, `versao_anterior`, `entrada_sha256`, `linhas` (por tabela) |
+| `raio-x catalogo reverter --raiz R` | `reverter`: aponta o `ATUAL` para a versão anterior válida; não apaga versão. | `versao` (a vigente agora) e `revertida` (a que saiu) |
+| `raio-x catalogo situacao --raiz R` | Versão ATUAL, versão anterior declarada, esquema, hash da entrada e, por tabela, `linhas`, `fonte`, `versao_fonte`, `licenca`, `atribuicao` e `herdada_de`. | idem |
+| `raio-x catalogo consultar --raiz R [--uf UF] [--municipio COD] [--cnae C] [--tipo-negocio T] [--situacao-cadastral S] [--limite N] [--apos CURSOR]` | `estabelecimentos` da versão ATUAL, com os filtros combinados com E, em ordem de CNPJ. `--limite` vai de 1 a 10.000 (padrão 100). | `versao`, `itens` (as colunas de `estabelecimento`) e `proximo` (o cursor de `--apos`; `null` na última página) |
+
+- **Pasta da RFB.** `--rfb` é uma pasta com arquivos `.csv` ou `.zip` cujo nome começa por `empresas`, `estabelecimentos`, `cnaes`, `municipios` ou `naturezas`, seguido só de dígitos (`Empresas0.zip`, `Empresas1.zip`, `Cnaes.csv`). Os arquivos de um grupo são lidos como partes. Os demais nomes da pasta, como o do quadro de sócios, são ignorados e nunca abertos. Falta de um grupo, link simbólico ou algo que não é arquivo comum num nome do padrão recusa a importação.
+- **`--situacao-cadastral`** aceita `nula`, `ativa`, `suspensa`, `inapta` ou `baixada`, o texto que o importador da RFB grava. A biblioteca (`estabelecimentos(situacao_cadastral=...)`) compara com o texto gravado, sem lista fixa.
+- **O que `consultar` devolve.** As colunas de `estabelecimento` como estão gravadas, sem acrescentar nem derivar campo. Não há coluna de documento pessoal; a máscara do CPF do empresário individual é feita na leitura da RFB, pelo importador, e não aqui.
+- **Mesma resposta.** O stdout não traz tempo nem data: duas consultas sobre a mesma versão devolvem o mesmo texto. Uma versão nova pode mudar a resposta (o campo `versao` diz de qual versão veio a resposta).
+- **Recusa.** Toda recusa sai no stderr como `Execução recusada: <motivo>`, com código de saída 1 e sem traceback. O motivo é um texto fixo ou o código do catálogo (`LoteRecusado`: tabela, linha, campo e código; `ExtratoInvalido`: o motivo). O motivo não repete o valor recebido (opção, campo de arquivo) nem mostra caminho (um teste passa um valor-sentinela em cada opção e confere o stderr); da `PublicacaoFalhou` não saem a causa nem os caminhos dos restos, apenas a etapa e a quantidade. Uso incorreto da linha de comando (subcomando ou opção desconhecidos, opção sem valor, `--raiz` ou outra obrigatória ausente) também sai como recusa, com o texto fixo `uso inválido`, porque o `argparse` repetiria o valor. Erro de programação (exceção não prevista) não é recusa e mantém o traceback. Uma recusa antes da publicação não cria nem apaga arquivo (a pasta do catálogo nem chega a ser criada), exceto a trava de uso (`uso/<versao>.lock`) que todo leitor cria; a recusa na publicação segue as regras de "Publicar".
+- **Valores que o código não confere.** `--tipo-negocio`, `--cnae`, `--uf` e `--apos` são conferidos pela biblioteca (`ParametroInvalido`), e o texto dessa recusa é o dela. `--municipio` é só um texto não vazio: um código inexistente devolve zero itens.
+- **Métrica.** Uma linha de log `catalogo_metrica` por execução, recusada ou não, com `comando`, `resultado` (`ok`, `recusada` ou `falhou`), `recusa` (o código da recusa), `etapas_s` e `linhas`. Formato e campos em [observabilidade](observabilidade.md).
+
+Como verificar: `uv run pytest tests/test_catalogo_cli.py tests/test_catalogo_consulta.py`.
+
 ## Limites conhecidos
 
 - A trava é `fcntl.flock` num arquivo local: vale entre processos do mesmo host e não vale em disco de rede (ADR 0011). Onde `fcntl` não existe, `publicar`, `reverter` e `podar` levantam `CatalogoIndisponivel`; a leitura continua, sem a trava de uso.
@@ -174,7 +195,7 @@ Como verificar: `uv run pytest tests/test_catalogo_osm.py`.
 ```bash
 uv run pytest tests/test_catalogo_mapa_cnae.py tests/test_catalogo_validacao.py \
   tests/test_catalogo_publicacao.py tests/test_catalogo_consulta.py \
-  tests/test_catalogo_concorrencia.py tests/test_catalogo_rfb.py \
+  tests/test_catalogo_concorrencia.py tests/test_catalogo_rfb.py tests/test_catalogo_cli.py \
   tests/engenharia/test_ef_12_camadas.py
 bash verificar.d/py-importlinter.sh
 ```
