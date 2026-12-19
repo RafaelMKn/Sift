@@ -5,7 +5,6 @@ import re
 from dataclasses import dataclass, field
 
 LIMITE_BYTES = 500 * 1024  # a RFC 9309 manda ler ao menos 500 KiB.
-_PERCENTUAL = re.compile(r"%([0-9a-fA-F]{2})")
 
 
 class CrawlDelayInvalido(ValueError):
@@ -22,17 +21,60 @@ def _octetos_nao_ascii(texto: str) -> str:
     )
 
 
-def _normalizar(texto: str) -> str:
-    """Põe regra e caminho na mesma forma: não ASCII em `%XX` (UTF-8), `%XX` de caractere não
-    reservado decodificado e o resto do `%xx` em maiúsculas."""
+_TOKEN = re.compile(r"%[0-9a-fA-F]{2}|.", re.DOTALL)
+_RESERVADOS = ":/?#[]@!$&'()*+,;="  # RFC 3986, §2.2: gen-delims e sub-delims.
 
-    def trocar(achado: re.Match[str]) -> str:
-        caractere = chr(int(achado.group(1), 16))
-        if caractere.isalnum() and caractere.isascii() or caractere in "-._~":
-            return caractere
-        return "%" + achado.group(1).upper()
 
-    return _PERCENTUAL.sub(trocar, _octetos_nao_ascii(texto))
+def _normalizar(texto: str, *, regra: bool = False) -> str:
+    """Põe regra e caminho na mesma forma (RFC 9309 §2.2.2), comparável octeto a octeto.
+
+    - não ASCII: octetos UTF-8 em `%XX`, hexadecimal maiúsculo;
+    - `%XX` de caractere não reservado (letra, dígito, `-._~`): decodificado; os demais `%xx`
+      ficam em maiúsculas e **não** são decodificados (um reservado codificado continua codificado,
+      e `%25` continua `%25`);
+    - caractere reservado literal: vira `%XX`, para casar com a forma codificada (a segunda linha
+      da figura 4: `?baz=https://foo.bar` = `?baz=https%3A%2F%2Ffoo.bar`).
+
+    Ficam literais os quatro delimitadores de estrutura, para não fundir segmentos: o `/` do
+    caminho, o primeiro `?` (abre a consulta) e, dentro da consulta, o `&` e o `=`. Na consulta, o
+    `/` e os demais reservados viram `%XX`. Na regra, o `*` (curinga) e o `$` do fim (âncora) são
+    metacaracteres e ficam como estão; no caminho do pedido eles são caracteres comuns (`%2A`,
+    `%24`).
+    """
+    texto = _octetos_nao_ascii(texto)
+    saida: list[str] = []
+    consulta = False
+    for achado in _TOKEN.finditer(texto):
+        pedaco = achado.group()
+        if len(pedaco) == 3 and pedaco[0] == "%":
+            saida.append(_octeto(pedaco))
+        elif pedaco not in _RESERVADOS:
+            saida.append(pedaco)
+        elif _delimitador(pedaco, consulta, regra, achado.end() == len(texto)):
+            saida.append(pedaco)
+            consulta = consulta or pedaco == "?"
+        else:
+            saida.append(f"%{ord(pedaco):02X}")
+    return "".join(saida)
+
+
+def _octeto(pedaco: str) -> str:
+    """`%XX` de não reservado vira o caractere; o resto fica em maiúsculas, ainda codificado."""
+    caractere = chr(int(pedaco[1:], 16))
+    if caractere.isalnum() and caractere.isascii() or caractere in "-._~":
+        return caractere
+    return pedaco.upper()
+
+
+def _delimitador(caractere: str, consulta: bool, regra: bool, no_fim: bool) -> bool:
+    """O reservado literal fica como está (delimitador ou metacaractere) em vez de virar `%XX`."""
+    if caractere in "/?":
+        return not consulta
+    if caractere in "&=":
+        return consulta
+    if caractere == "*":
+        return regra
+    return caractere == "$" and regra and no_fim
 
 
 def _padrao(regra: str) -> re.Pattern[str]:
@@ -77,7 +119,7 @@ def _anotar(grupo: Grupo, chave: str, valor: str) -> None:
     if chave == "crawl-delay":
         grupo.atrasos.append(valor)
     elif valor:  # `Disallow:` vazio não proíbe nada e `Allow:` vazio não libera nada.
-        grupo.regras.append((chave == "allow", _normalizar(valor)))
+        grupo.regras.append((chave == "allow", _normalizar(valor, regra=True)))
 
 
 class Robots:

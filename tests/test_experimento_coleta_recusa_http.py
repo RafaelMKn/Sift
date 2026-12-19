@@ -292,6 +292,57 @@ def test_json_fora_de_login_continua_falha_de_conteudo(tmp_path):
     assert (resultado.status, resultado.motivo) == ("falha", "conteudo_nao_html")
 
 
+# ------------------------------------------------------------------ achado 7 (rodada 4): só o tipo de mídia conta
+TIPOS_NAO_HTML_COM_PARAMETRO = [
+    'text/plain; name="manual.html"',
+    "text/plain; charset=utf-8; filename=manual.html",
+    'application/json; profile="https://exemplo.example/html"',
+    "application/octet-stream;name=login.html",
+]
+TIPOS_HTML = [
+    "TEXT/HTML; charset=utf-8",
+    "text/html",
+    " text/html ;charset=utf-8",
+    "application/xhtml+xml",
+    "Application/XHTML+XML; charset=utf-8",
+]
+
+
+@pytest.mark.parametrize("tipo", TIPOS_NAO_HTML_COM_PARAMETRO)
+def test_parametro_que_cita_html_nao_habilita_o_sinal_de_senha(tmp_path, tipo):
+    site = Site({"/": _resposta(200, SENHA, tipo)})
+    (resultado, _) = _coletar_duas_vezes(tmp_path, site, URL)
+    assert (resultado.status, resultado.motivo) == ("falha", "conteudo_nao_html")
+    assert resultado.detalhe is None
+    assert site.extracoes == 0
+
+
+@pytest.mark.parametrize("tipo", TIPOS_NAO_HTML_COM_PARAMETRO)
+def test_parametro_que_cita_html_nao_tira_a_url_final_de_login(tmp_path, tipo):
+    site = Site({"/login": _resposta(200, SENHA, tipo)})
+    (resultado, _) = _coletar_duas_vezes(tmp_path, site, URL + "login")
+    assert (resultado.motivo, resultado.detalhe) == ("exige_login", "url_final_login")
+
+
+@pytest.mark.parametrize("tipo", TIPOS_HTML)
+def test_tipo_html_em_qualquer_caixa_ou_xhtml_habilita_o_sinal_de_senha(tmp_path, tipo):
+    site = Site({"/": _resposta(200, SENHA, tipo)})
+    (resultado, _) = _coletar_duas_vezes(tmp_path, site, URL)
+    assert (resultado.status, resultado.motivo, resultado.detalhe) == (
+        "nao_testavel",
+        "exige_login",
+        "formulario_senha",
+    )
+    assert site.extracoes == 0
+
+
+@pytest.mark.parametrize("tipo", TIPOS_HTML)
+def test_pagina_publica_em_tipo_html_continua_sendo_extraida(tmp_path, tipo):
+    site = Site({"/": _resposta(200, "<html><body>Catálogo</body></html>", tipo)})
+    (resultado, _) = _coletar_duas_vezes(tmp_path, site, URL)
+    assert resultado.status == "coletado"
+
+
 def test_pagina_publica_continua_sendo_extraida(tmp_path):
     site = Site({"/": _resposta(200, "<html><body>Catálogo aberto</body></html>")})
     (resultado, _) = _coletar_duas_vezes(tmp_path, site, URL)

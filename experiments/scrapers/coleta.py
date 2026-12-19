@@ -189,6 +189,13 @@ class ResultadoSite:
     detalhe: str | None = None
 
 
+def tipo_html(content_type: str | None) -> bool:
+    """Só o tipo de mídia (antes do `;`) conta: `text/html` ou `application/xhtml+xml`, em
+    qualquer caixa. Um parâmetro que cita HTML (`text/plain; name="a.html"`) não faz HTML."""
+    midia = (content_type or "").split(";", 1)[0].strip().lower()
+    return midia in ("text/html", "application/xhtml+xml")
+
+
 def pagina_e_desafio(resposta: Resposta) -> bool:
     """Heurística de captcha/desafio: marcador no corpo de uma página de bloqueio ou pequena."""
     tipo = (resposta.content_type or "").lower()
@@ -440,7 +447,7 @@ class Coletor:
             raise Recusa(motivo_de_bloqueio(resposta.status), f"http_{resposta.status}")
         if not sucesso:
             raise Falha(f"http_{resposta.status}")
-        if "html" not in (resposta.content_type or "").lower():
+        if not tipo_html(resposta.content_type):
             raise Falha("conteudo_nao_html")
 
     @staticmethod
@@ -452,8 +459,7 @@ class Coletor:
         """
         if parece_login(url_final):
             raise Recusa("exige_login", "url_final_login")
-        tipo = (resposta.content_type or "").lower()
-        if "html" in tipo and tem_campo_de_senha(resposta.corpo):
+        if tipo_html(resposta.content_type) and tem_campo_de_senha(resposta.corpo):
             raise Recusa("exige_login", "formulario_senha")
 
     def _executar(self, candidato: Candidato, conta: Contagem) -> dict[str, list[str]]:
