@@ -12,9 +12,9 @@ jurídicas), aplica o recorte do Beta e entrega o lote ao `publicar` do catálog
   `LoteRecusado`, antes de qualquer escrita no catálogo.
 - Geolocalização indisponível até a #111 decidir a fonte dos centroides (P9).
 - LGPD (#129): no nome empresarial e no nome fantasia do empresário individual (natureza
-  2135), o CPF e qualquer sequência numérica que possa ser um CPF
-  (`mascarar_cpf_no_nome`) são trocados por uma máscara fixa antes de o registro chegar
-  ao `publicar`.
+  2135), o CPF (11 dígitos, com ou sem pontuação; `mascarar_cpf_no_nome`) é trocado por
+  uma máscara fixa antes de o registro chegar ao `publicar`. Só o que é CPF pelo formato
+  muda: o resto do nome sai como entrou.
 
 Memória: cada arquivo é lido em lotes de `tamanho_lote` registros. O que fica na
 memória é o recorte (estabelecimentos que passaram no filtro e as empresas deles) e
@@ -51,14 +51,12 @@ CPF_MASCARA = "***.***.***-**"
 # Dígito é só `[0-9]` (ASCII): a decodificação ISO-8859-1 não produz outros algarismos
 # decimais, e `¹ ² ³` não formam um número. A ordem das alternativas importa: o CNPJ
 # (14 dígitos, com ou sem pontuação) é reconhecido antes, para não ser tratado como CPF.
+# CPF é só o formato de 11 dígitos, com ou sem pontuação, sem dígito vizinho: um número de
+# outro tamanho (série, lote, protocolo) não é CPF e fica como está (#129, L-051).
 _NUMERO_NO_NOME = re.compile(
     r"(?P<cnpj>(?<![0-9])[0-9]{2}\.?[0-9]{3}\.?[0-9]{3}/?[0-9]{4}-?[0-9]{2}(?![0-9]))"
     r"|(?P<cpf>(?<![0-9])[0-9]{3}[. ]?[0-9]{3}[. ]?[0-9]{3}[-. ]?[0-9]{2}(?![0-9]))"
-    r"|(?P<bloco>[0-9]+(?:[.\-][0-9]+)*)"
 )
-# Bloco de dígitos que não é CPF completo nem CNPJ (parcial, sem zeros à esquerda ou com
-# dígito a mais) e que já entrega parte do número: também é mascarado.
-_MIN_DIGITOS_DO_BLOCO = 6
 
 # Código da situação cadastral do layout (01, 2, 3, 4, 08) → situação gravada.
 SITUACOES_RFB = {
@@ -405,25 +403,19 @@ def _ler_estabelecimentos(
 
 
 def mascarar_cpf_no_nome(nome: str) -> str:
-    """Troca por `CPF_MASCARA` o CPF e todo bloco de dígitos que possa ser parte dele.
+    """Troca por `CPF_MASCARA` o CPF do nome, e só ele.
 
-    - CPF completo: 11 dígitos, com ou sem pontuação, em qualquer posição do nome e
-      sem dígito vizinho.
-    - Bloco com 6 ou mais dígitos (pontos e hífens entre eles) que não seja CNPJ: CPF
-      parcial, sem zeros à esquerda ou com dígito a mais. Não se sabe qual é, então sai
-      inteiro.
-    - CNPJ (14 dígitos, com ou sem pontuação) e números curtos ficam como estão.
+    - CPF: 11 dígitos, com ou sem pontuação (pontos, espaços e hífen entre os grupos),
+      em qualquer posição do nome e sem dígito vizinho. Só o CPF sai; o que está ao lado
+      dele, como um hífen e um dígito, fica.
+    - Todo o resto fica como está: CNPJ (14 dígitos, com ou sem pontuação), números
+      curtos e qualquer número que não tenha 11 dígitos (série, lote, protocolo, CPF
+      com zero à esquerda caído ou com dígito a mais), que o formato não distingue de
+      um CPF.
     """
 
     def trocar(achado: re.Match[str]) -> str:
-        if achado.lastgroup == "cnpj":
-            return achado.group()
-        texto = achado.group()
-        if achado.lastgroup == "cpf" or (
-            sum("0" <= c <= "9" for c in texto) >= _MIN_DIGITOS_DO_BLOCO
-        ):
-            return CPF_MASCARA
-        return texto
+        return CPF_MASCARA if achado.lastgroup == "cpf" else achado.group()
 
     return _NUMERO_NO_NOME.sub(trocar, nome)
 

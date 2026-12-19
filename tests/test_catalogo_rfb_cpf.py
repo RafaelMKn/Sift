@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import duckdb
 import pytest
 from catalogo_sintetico import arvore, cnpj_sintetico
 from test_catalogo_rfb import _empresa, _escrever_basicos, _estab
@@ -86,15 +87,9 @@ CASOS_MASCARADOS = {
     "dois_cpfs": ("{cpf} e {pont}", "{m} e {m}"),
     "cpf_e_cnpj_secos": ("Titular {cpf} {cnpj}", "Titular {m} {cnpj}"),
     "cpf_e_cnpj_pontuado": ("Titular {pont} {cnpj_pont}", "Titular {m} {cnpj_pont}"),
-    # Ambíguos: parcial, zero à esquerda caído, dígito a mais. Saem inteiros.
-    "dez_digitos": ("Titular 7182800100", "Titular {m}"),
-    "nove_digitos": ("Titular 271828001", "Titular {m}"),
-    "seis_digitos": ("Titular 271828", "Titular {m}"),
-    "parcial_com_pontos": ("Titular 271.828.001", "Titular {m}"),
-    "doze_digitos": ("Titular 271828001001", "Titular {m}"),
-    "treze_digitos": ("Titular 2718280010012", "Titular {m}"),
-    "quinze_digitos": ("Titular 271828001001234", "Titular {m}"),
-    "cpf_com_digito_vizinho": ("Titular 9{cpf}", "Titular {m}"),
+    # Só o CPF sai: um dígito fora dele, separado por hífen, fica onde está.
+    "pontuado_e_digito_apos_hifen": ("Titular {pont}-5", "Titular {m}-5"),
+    "seco_e_digito_apos_hifen": ("Titular {cpf}-5", "Titular {m}-5"),
 }
 
 CASOS_INTACTOS = {
@@ -108,6 +103,19 @@ CASOS_INTACTOS = {
     "cnpj_pontuado": "Titular {cnpj_pont}",
     "cnpj_no_inicio": "{cnpj} Titular",
     "cnpj_pontuado_no_fim": "Titular — {cnpj_pont}",
+    # Número que não é CPF pelo formato (11 dígitos) fica igual, qualquer que seja o
+    # tamanho: série, lote, protocolo (#129, L-051). Ver "Limites conhecidos" no doc.
+    "serie_de_seis_digitos_no_fim": "Oficina Sintética 271828",
+    "serie_de_seis_digitos_no_inicio": "271828 Oficina Sintética",
+    "serie_pontuada": "Oficina Sintética 271.828.001",
+    "nove_digitos": "Titular 271828001",
+    "dez_digitos": "Titular 7182800100",
+    "doze_digitos": "Titular 271828001001",
+    "treze_digitos": "Titular 2718280010012",
+    "quinze_digitos": "Titular 271828001001234",
+    "cpf_com_digito_vizinho": "Titular 9{cpf}",
+    "cpf_pontuado_com_digito_vizinho": "Titular 9{pont}",
+    "pontuado_com_tres_digitos_no_fim": "Titular 271.828.001-005",
 }
 
 
@@ -122,7 +130,7 @@ def _preencher(modelo: str) -> str:
 
 
 @pytest.mark.parametrize("caso", sorted(CASOS_MASCARADOS))
-def test_cpf_e_sequencia_ambigua_saem_mascarados(caso: str) -> None:
+def test_so_o_cpf_pelo_formato_sai_mascarado(caso: str) -> None:
     entrada, esperado = (_preencher(t) for t in CASOS_MASCARADOS[caso])
     assert mascarar_cpf_no_nome(entrada) == esperado
 
@@ -140,7 +148,6 @@ def test_nenhuma_janela_do_cpf_sobrevive_em_nenhuma_forma_de_escrita() -> None:
         lambda c: f"{c[:9]}-{c[9:]}",
         lambda c: f"{c[:3]}.{c[3:6]}.{c[6:]}",
         lambda c: f"{c[:3]} {c[3:6]} {c[6:9]} {c[9:]}",
-        lambda c: c[1:],  # zero à esquerda caído
     )
     for n in range(200):
         cpf = cpf_sintetico(n)
@@ -163,6 +170,11 @@ EI = "2135"
 # Número de outra faixa: nenhuma janela dele coincide com as dos CPFs mascarados.
 BASE_FORA_DO_EI = 314_159_000
 FORA_DO_EI = cpf_sintetico(90, base=BASE_FORA_DO_EI)
+# Números que não são CPF pelo formato, de outra faixa: ficam como estão (#129, L-051).
+SERIE = "161803"
+SERIE_PONTUADA = "161.803.398"
+DOZE_DIGITOS = "161803398874"
+DEZ_DIGITOS = "1618033988"
 
 
 def _cenario_cpf() -> dict[int, tuple[str, str, str]]:
@@ -186,7 +198,8 @@ def _cenario_cpf() -> dict[int, tuple[str, str, str]]:
             f"Titular Sintético 0004 {seco[4]} ME",
             f"Titular Sintético 0004 {m} ME",
         ),
-        5: (EI, f"Titular Sintético 0005 {seco[5][1:]}", f"Titular Sintético 0005 {m}"),
+        # Série de seis dígitos no fim do nome: não é CPF, sai como entrou.
+        5: (EI, f"Oficina Sintética 0005 {SERIE}", f"Oficina Sintética 0005 {SERIE}"),
         6: (EI, "Titular Sintético 0006", "Titular Sintético 0006"),
         7: (
             EI,
@@ -197,6 +210,34 @@ def _cenario_cpf() -> dict[int, tuple[str, str, str]]:
             EI,
             f"Titular Sintético 0008 {seco[8]} {cnpj_no_nome}",
             f"Titular Sintético 0008 {m} {cnpj_no_nome}",
+        ),
+        # Números que não são CPF pelo formato: nada muda.
+        11: (EI, f"{SERIE} Oficina Sintética 0011", f"{SERIE} Oficina Sintética 0011"),
+        12: (
+            EI,
+            f"Oficina Sintética 0012 {SERIE_PONTUADA}",
+            f"Oficina Sintética 0012 {SERIE_PONTUADA}",
+        ),
+        15: (
+            EI,
+            f"Oficina Sintética 0015 {DOZE_DIGITOS}",
+            f"Oficina Sintética 0015 {DOZE_DIGITOS}",
+        ),
+        16: (
+            EI,
+            f"Oficina Sintética 0016 {DEZ_DIGITOS}",
+            f"Oficina Sintética 0016 {DEZ_DIGITOS}",
+        ),
+        # CPF seguido de hífen e um dígito: sai só o CPF; o dígito de fora fica.
+        13: (
+            EI,
+            f"Titular Sintético 0013 {_pontuado(cpf_sintetico(41))}-5",
+            f"Titular Sintético 0013 {m}-5",
+        ),
+        14: (
+            EI,
+            f"Titular Sintético 0014 {cpf_sintetico(42)}-5",
+            f"Titular Sintético 0014 {m}-5",
         ),
         # Outras naturezas: nada muda, nem com o número no nome.
         9: (
@@ -229,8 +270,8 @@ def _cenario_fantasia() -> dict[int, tuple[str | None, str | None]]:
             f"Fantasia {m} Sintética 0002",
         ),
         3: (
-            f"Fantasia Sintética 0003 {cpf_sintetico(13)[1:]}",
-            f"Fantasia Sintética 0003 {m}",
+            f"Fantasia Sintética 0003 {SERIE}",
+            f"Fantasia Sintética 0003 {SERIE}",
         ),
         4: ("Fantasia Sintética 0004", "Fantasia Sintética 0004"),
         5: (
@@ -238,6 +279,14 @@ def _cenario_fantasia() -> dict[int, tuple[str | None, str | None]]:
             f"Fantasia Sintética 0005 {cnpj_no_nome}",
         ),
         6: (None, None),
+        11: (
+            f"{SERIE_PONTUADA} Fantasia Sintética",
+            f"{SERIE_PONTUADA} Fantasia Sintética",
+        ),
+        13: (
+            f"Fantasia Sintética 0013 {_pontuado(cpf_sintetico(43))}-5",
+            f"Fantasia Sintética 0013 {m}-5",
+        ),
         # Outras naturezas: nada muda.
         9: (
             f"Fantasia Sintética 0009 {FORA_DO_EI_FANTASIA}",
@@ -272,11 +321,25 @@ def _janelas(cpf: str) -> set[str]:
     }
 
 
+def _conteudo(caminho: Path) -> str:
+    """Bytes do arquivo mais, no Parquet, o texto de todas as células já descomprimido.
+
+    O Parquet é comprimido: o texto de um nome pode ficar partido em referências e a
+    busca nos bytes não o veria. Por isso a busca olha também as células lidas.
+    """
+    texto = caminho.read_bytes().decode("latin-1")
+    if caminho.suffix == ".parquet":
+        with duckdb.connect() as con:
+            linhas = con.execute("SELECT * FROM read_parquet(?)", [str(caminho)])
+            texto += "\n".join(str(c) for linha in linhas.fetchall() for c in linha)
+    return texto
+
+
 def _arquivos_com(raiz: Path, procurados: set[str]) -> dict[str, set[str]]:
     achados: dict[str, set[str]] = {}
     for caminho in sorted(p for p in raiz.rglob("*") if p.is_file()):
-        dados = caminho.read_bytes()
-        casou = {p for p in procurados if p.encode("ascii") in dados}
+        dados = _conteudo(caminho)
+        casou = {p for p in procurados if p in dados}
         if casou:
             achados[str(caminho.relative_to(raiz))] = casou
     return achados
@@ -322,25 +385,26 @@ def test_nenhum_digito_do_cpf_original_esta_nos_arquivos_publicados(
     publicado: tuple[Path, Any],
 ) -> None:
     raiz, _ = publicado
-    cpfs = {
-        n: cpf_sintetico(n) for n in (*range(1, 9), 11, 12, 13)
-    }  # 11 a 13: fantasia
+    # 1 a 4 e 8: nome empresarial; 41 e 42: nome com dígito de fora; 11, 12 e 43: fantasia.
+    cpfs = {n: cpf_sintetico(n) for n in (1, 2, 3, 4, 8, 11, 12, 41, 42, 43)}
     procurados = set().union(*(_janelas(c) for c in cpfs.values()))
     # O CNPJ do nome 7/8 e os do catálogo não contêm janela de nenhum CPF sintético.
     assert _arquivos_com(raiz, procurados) == {}
 
     # Controle positivo: a mesma busca enxerga um número que não foi mascarado (nome de
     # outra natureza), então ela vê o texto dos nomes nos arquivos publicados.
-    controle = _arquivos_com(raiz, {FORA_DO_EI, FORA_DO_EI_FANTASIA})
+    inteiros = {FORA_DO_EI, FORA_DO_EI_FANTASIA}
+    controle = _arquivos_com(raiz, inteiros)
     assert any(a.startswith("versoes/") and "estabelecimento" in a for a in controle)
-    assert set().union(*controle.values()) == {FORA_DO_EI, FORA_DO_EI_FANTASIA}
+    assert set().union(*controle.values()) == inteiros
 
 
 def test_o_recorte_conta_os_nomes_mascarados(tmp_path: Path) -> None:
     recorte = ler_recorte_rfb(**_arquivos(tmp_path, _cenario_cpf()))
-    # Nome empresarial: 1 a 5 e 8 trazem CPF; 6 e 7 não; 9 e 10 não são empresário
-    # individual. Nome fantasia: 1, 2 e 3 trazem CPF. Cada campo mascarado conta uma vez.
-    assert recorte.nomes_mascarados == 9
+    # Nome empresarial: 1 a 4, 8, 13 e 14 trazem CPF; 5 a 7, 11, 12, 15 e 16 não; 9 e 10
+    # não são empresário individual. Nome fantasia: 1, 2 e 13 trazem CPF. Cada campo
+    # mascarado conta uma vez.
+    assert recorte.nomes_mascarados == 10
 
 
 def test_nada_a_mascarar_conta_zero(tmp_path: Path) -> None:
