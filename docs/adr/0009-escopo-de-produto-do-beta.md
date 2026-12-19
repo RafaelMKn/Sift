@@ -8,7 +8,7 @@ Este registro consolida o escopo de produto do Beta. As seções 1 a 7 são **Ac
 
 ## Contexto
 
-As decisões de produto do Beta estão espalhadas pelo [registro de decisões](../decisoes.md), pelos ADRs anteriores e pelo backlog. Este registro reúne tudo num lugar só e separa a regra aceita do que ainda será calibrado. Parte das decisões vem de backlog anterior à abertura deste repositório. As fontes locais estão citadas onde existem, e este registro não supõe o conteúdo de documentos externos.
+As decisões de produto do Beta estão espalhadas pelo [registro de decisões](../decisoes.md) e pelos ADRs anteriores. Este registro reúne tudo num lugar só e separa a regra aceita do que ainda será calibrado. O escopo é o decidido na [issue #11](https://github.com/RafaelMKn/Sift/issues/11#issuecomment-7858260117); os pontos que o registro de decisões e os ADRs já trazem estão citados com link ao longo do texto.
 
 ## Decisão
 
