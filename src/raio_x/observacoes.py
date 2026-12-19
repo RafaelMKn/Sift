@@ -15,7 +15,7 @@ Camada de Domínio: regras e tipos, sem SQL. O armazenamento entra por injeção
 import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 from uuid import uuid4
 
@@ -36,6 +36,8 @@ from raio_x.erros import (
 )
 
 Linha = dict[str, Any]
+
+PRAZO_MINIMO_PADRAO = timedelta(hours=24)
 
 
 class ObservacaoInvalida(ErroSift, ValueError):
@@ -83,6 +85,17 @@ class FieldObservation:
     registrado_em: str
 
 
+@dataclass(frozen=True, slots=True)
+class ResultadoRetencao:
+    """O que a coleta de conteúdo sem referência removeu."""
+
+    conteudos_removidos: int
+    # Tamanho do conteúdo original, antes da compressão.
+    bytes_removidos: int
+    # Bytes que o conteúdo ocupava no arquivo de snapshots (comprimido).
+    bytes_armazenados_liberados: int
+
+
 class ArmazenamentoObservacoes(Protocol):
     """Porta de persistência de observações. Os `inserir_*` não sobrescrevem: devolvem False se a chave já existia."""
 
@@ -117,6 +130,25 @@ class ArmazenamentoObservacoes(Protocol):
     def gravar_conteudo(
         self, workspace_id: str, sha256: str, conteudo: bytes, criado_em: str
     ) -> bool: ...
+
+    def gravar_snapshot(
+        self,
+        workspace_id: str,
+        snapshot_id: str,
+        occurrence_id: str,
+        sha256: str,
+        conteudo: bytes,
+        capturado_em: str,
+        criado_em: str,
+    ) -> bool:
+        """Grava conteúdo e referência sob a mesma trava de escrita que a coleta usa."""
+        ...
+
+    def remover_conteudo_sem_referencia(
+        self, workspace_id: str, criado_antes_de: str
+    ) -> Linha:
+        """Remove o conteúdo sem referência criado antes do corte; devolve `removidos`, `bytes` e `bytes_armazenados`."""
+        ...
 
     def obter_ocorrencia(
         self, workspace_id: str, occurrence_id: str
@@ -265,11 +297,11 @@ class ServicoObservacoes:
         """Guarda o conteúdo (endereçado por SHA-256) e a referência; a referência nunca fica sem conteúdo.
 
         A origem é conferida antes de qualquer gravação: a ocorrência recebida precisa ser deste
-        Workspace e existir nele. O conteúdo é gravado primeiro e a referência depois. Se a
-        referência falhar, o conteúdo **não é apagado**: duas gravações podem compartilhar o mesmo
-        conteúdo (mesmo SHA-256) e a outra pode estar prestes a publicar a sua referência. Conteúdo
-        sem referência é inofensivo; só a limpeza futura (retenção), que não faz parte desta parte,
-        pode removê-lo.
+        Workspace e existir nele. O conteúdo e a referência são gravados sob a trava de escrita
+        do transacional, a mesma que a coleta (`coletar_conteudo_sem_referencia`) pega antes de
+        conferir as referências. Se a referência falhar, o conteúdo **não é apagado aqui**: o
+        outro arquivo já o confirmou e a coleta é quem decide, sob a trava. Conteúdo sem
+        referência é inofensivo e sai na retenção depois do prazo mínimo.
         """
         ws = validar_workspace(workspace_id)
         if not isinstance(ocorrencia, SourceOccurrence):
@@ -285,13 +317,12 @@ class ServicoObservacoes:
         )
         sha256 = hashlib.sha256(conteudo).hexdigest()
         agora = self._instante()
-        self._arm.gravar_conteudo(ws, sha256, conteudo, agora)
-        criada = self._arm.inserir_snapshot(
+        criada = self._arm.gravar_snapshot(
             ws,
             self._novo_id(),
             persistida.occurrence_id,
             sha256,
-            len(conteudo),
+            conteudo,
             capturado,
             agora,
         )
@@ -299,6 +330,41 @@ class ServicoObservacoes:
             self._arm.obter_snapshot_por_chave(ws, persistida.occurrence_id, sha256)
         )
         return Gravacao(_snapshot(linha), criada)
+
+    def coletar_conteudo_sem_referencia(
+        self, workspace_id: str, *, prazo_minimo: timedelta = PRAZO_MINIMO_PADRAO
+    ) -> ResultadoRetencao:
+        """Remove do Workspace o conteúdo sem Snapshot que o referencie e mais antigo que o prazo mínimo.
+
+        Execução explícita: nada a agenda. A conferência das referências e a remoção acontecem
+        sob a mesma trava de escrita da gravação (`registrar_snapshot`): com uma gravação em
+        andamento, a coleta espera o `busy_timeout` e falha com `BancoOcupado`, sem remover nada;
+        uma gravação que chega durante a coleta também espera e, se a coleta continuar, falha sem
+        deixar referência sem conteúdo. Conteúdo com referência nunca é removido. O prazo vem
+        do chamador (padrão de 24 h); `timedelta(0)` remove todo conteúdo sem referência criado
+        antes do instante da coleta. Prazo ausente, negativo ou de outro tipo é recusado antes
+        de qualquer remoção.
+        """
+        ws = validar_workspace(workspace_id)
+        if prazo_minimo is None:
+            raise ObservacaoInvalida("O prazo mínimo é obrigatório.")
+        if not isinstance(prazo_minimo, timedelta):
+            raise ObservacaoInvalida(
+                "O prazo mínimo precisa ser um intervalo de tempo (timedelta)."
+            )
+        if prazo_minimo < timedelta(0):
+            raise ObservacaoInvalida("O prazo mínimo não pode ser negativo.")
+        agora = datetime.fromisoformat(self._instante())
+        try:
+            corte = agora - prazo_minimo
+        except OverflowError:
+            raise ObservacaoInvalida("O prazo mínimo é grande demais.") from None
+        removido = self._arm.remover_conteudo_sem_referencia(ws, corte.isoformat())
+        return ResultadoRetencao(
+            conteudos_removidos=removido["removidos"],
+            bytes_removidos=removido["bytes"],
+            bytes_armazenados_liberados=removido["bytes_armazenados"],
+        )
 
     @staticmethod
     def _existente(linha: Linha | None) -> Linha:
