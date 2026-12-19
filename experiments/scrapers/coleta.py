@@ -431,20 +431,29 @@ class Coletor:
         # 401 pede credencial: o status decide antes de qualquer heurística de corpo.
         if resposta.status == 401:
             raise Recusa("exige_login", "http_401")
+        sucesso = 200 <= resposta.status < 300
+        if sucesso:
+            self._exigir_sem_login(resposta, url_final)
         if pagina_e_desafio(resposta):
             raise Recusa("bloqueio", "desafio")
         if resposta.status in STATUS_BLOQUEIO:
             raise Recusa(motivo_de_bloqueio(resposta.status), f"http_{resposta.status}")
-        if not 200 <= resposta.status < 300:
+        if not sucesso:
             raise Falha(f"http_{resposta.status}")
-        tipo = (resposta.content_type or "").lower()
-        if "html" not in tipo:
+        if "html" not in (resposta.content_type or "").lower():
             raise Falha("conteudo_nao_html")
-        # Tela de login que responde 200: a URL final (depois dos redirecionamentos) é de login ou
-        # a página tem campo de senha. Não há nova tentativa: o site vai para a reserva.
+
+    @staticmethod
+    def _exigir_sem_login(resposta: Resposta, url_final: str) -> None:
+        """Tela de login que responde 200: o motivo de login vale antes do de desafio.
+
+        A URL final (depois dos redirecionamentos) vale em qualquer tipo declarado, inclusive sem
+        `Content-Type`; o campo de senha só se procura em HTML. Não há nova tentativa.
+        """
         if parece_login(url_final):
             raise Recusa("exige_login", "url_final_login")
-        if tem_campo_de_senha(resposta.corpo):
+        tipo = (resposta.content_type or "").lower()
+        if "html" in tipo and tem_campo_de_senha(resposta.corpo):
             raise Recusa("exige_login", "formulario_senha")
 
     def _executar(self, candidato: Candidato, conta: Contagem) -> dict[str, list[str]]:

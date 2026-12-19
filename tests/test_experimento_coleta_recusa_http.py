@@ -217,6 +217,81 @@ def test_login_com_200_encerra_antes_da_extracao(tmp_path, url, pagina, detalhe)
     )  # sem nova tentativa (a 2ª rodada vem do cache).
 
 
+# ------------------------------------------------------------------ achado 7 (rodada 3): login vale em qualquer tipo
+CAPTCHA = "<div class='g-recaptcha'>captcha</div>"
+
+
+def _sem_tipo(corpo="Entrar"):
+    return httpx.Response(200, content=corpo.encode())
+
+
+TIPOS_DECLARADOS = {
+    "sem_tipo": lambda corpo: _sem_tipo(corpo),
+    "json": lambda corpo: _resposta(200, corpo, "application/json"),
+    "texto_puro": lambda corpo: _resposta(200, corpo, "text/plain"),
+}
+
+
+@pytest.mark.parametrize("tipo", TIPOS_DECLARADOS)
+@pytest.mark.parametrize("caminho", ["/login", "/area/login", "/entrar?next=/x"])
+def test_url_final_de_login_com_200_vale_em_qualquer_tipo_declarado(
+    tmp_path, tipo, caminho
+):
+    site = Site({caminho: TIPOS_DECLARADOS[tipo]("Entrar")})
+    frio, quente = _coletar_duas_vezes(
+        tmp_path, site, "http://loja.example.com" + caminho
+    )
+    for resultado in (frio, quente):
+        assert (resultado.status, resultado.motivo, resultado.detalhe) == (
+            "nao_testavel",
+            "exige_login",
+            "url_final_login",
+        )
+    assert site.extracoes == 0
+    assert site.pedidos.count(caminho) == 1
+
+
+def test_redirecionamento_para_login_continua_exige_login_sem_tipo(tmp_path):
+    site = Site(
+        {"/": _resposta(302, "", Location="/login"), "/login": _sem_tipo("Entrar")}
+    )
+    (resultado, _) = _coletar_duas_vezes(tmp_path, site, URL)
+    assert (resultado.motivo, resultado.detalhe) == (
+        "exige_login",
+        "redirecionamento_login",
+    )
+    assert site.extracoes == 0
+
+
+@pytest.mark.parametrize(
+    ("caminho", "pagina"),
+    [("/login", "<html>Entrar</html>"), ("/conta", SENHA)],
+)
+def test_login_com_marcador_de_desafio_segue_exige_login_e_nao_bloqueio(
+    tmp_path, caminho, pagina
+):
+    corpo = pagina.replace("</html>", CAPTCHA + "</html>")
+    site = Site({caminho: _resposta(200, corpo)})
+    (resultado, _) = _coletar_duas_vezes(
+        tmp_path, site, "http://loja.example.com" + caminho
+    )
+    assert (resultado.status, resultado.motivo) == ("nao_testavel", "exige_login")
+    assert resultado.detalhe in {"url_final_login", "formulario_senha"}
+    assert site.extracoes == 0
+
+
+def test_pagina_de_desafio_sem_sinal_de_login_continua_bloqueio(tmp_path):
+    site = Site({"/": _resposta(200, "<html>" + CAPTCHA + "</html>")})
+    (resultado, _) = _coletar_duas_vezes(tmp_path, site, URL)
+    assert (resultado.motivo, resultado.detalhe) == ("bloqueio", "desafio")
+
+
+def test_json_fora_de_login_continua_falha_de_conteudo(tmp_path):
+    site = Site({"/": _resposta(200, "{}", "application/json")})
+    (resultado, _) = _coletar_duas_vezes(tmp_path, site, URL)
+    assert (resultado.status, resultado.motivo) == ("falha", "conteudo_nao_html")
+
+
 def test_pagina_publica_continua_sendo_extraida(tmp_path):
     site = Site({"/": _resposta(200, "<html><body>Catálogo aberto</body></html>")})
     (resultado, _) = _coletar_duas_vezes(tmp_path, site, URL)
