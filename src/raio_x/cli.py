@@ -28,11 +28,13 @@ from raio_x.arquivos import (
     VersaoEsquemaNaoSuportada,
     conferir_resultado_gravavel,
     ler_json_resultado,
+    motivo_versao_recusada,
 )
 from raio_x.pipeline import analisar_pasta, coletar_csv, verificar_pasta
 from raio_x.observabilidade import configurar_logging
-from raio_x.portfolio import PortfolioVersaoNaoSuportada
+from raio_x.portfolio import VERSAO_ESQUEMA_PORTFOLIO, PortfolioVersaoNaoSuportada
 from raio_x.provedores_ia import (
+    VERSAO_ESQUEMA_CONFIG_IA,
     ConfigIA,
     ConfigIACorrompida,
     ConfigIAVersaoNaoSuportada,
@@ -47,6 +49,25 @@ _VERSAO_NAO_SUPORTADA = (
 # Recusas de entrada que a CLI mostra sem traceback: versão não suportada e
 # `config_ia.json` ilegível ou inválido (`ConfigIAVersaoNaoSuportada` é um caso dele).
 _RECUSAS = (*_VERSAO_NAO_SUPORTADA, ConfigIACorrompida)
+# Arquivo e versão vigente de cada recusa de versão que não carrega o nome (#68).
+_ARQUIVO_DA_RECUSA = {
+    ConfigIAVersaoNaoSuportada: ("config_ia.json", VERSAO_ESQUEMA_CONFIG_IA),
+    PortfolioVersaoNaoSuportada: ("portfolio.json", VERSAO_ESQUEMA_PORTFOLIO),
+}
+
+
+def _motivo_da_recusa(exc: BaseException) -> str:
+    """Motivo mostrado na recusa: a versão recebida nunca entra (contrato da #68).
+
+    A mensagem das exceções de versão repete o valor declarado no arquivo; a CLI mostra
+    só o nome do arquivo e a versão vigente. As demais recusas têm mensagem fixa.
+    """
+    for tipo, (nome, suportada) in _ARQUIVO_DA_RECUSA.items():
+        if isinstance(exc, tipo):
+            return motivo_versao_recusada(exc, nome=nome, suportada=suportada)
+    if isinstance(exc, VersaoEsquemaNaoSuportada):
+        return motivo_versao_recusada(exc)
+    return str(exc)
 
 
 def _coletar(entrada, saida):
@@ -111,7 +132,7 @@ def _conferir_importacao(saida) -> int | None:
         print("Execução recusada: resultado.json: JSON inválido.", file=sys.stderr)
         return 1
     except ValueError as exc:  # inclui VersaoEsquemaNaoSuportada
-        print(f"Execução recusada: {exc}", file=sys.stderr)
+        print(f"Execução recusada: {_motivo_da_recusa(exc)}", file=sys.stderr)
         return 1
     return None
 
@@ -309,7 +330,7 @@ def main(argv=None) -> int:
         if a.comando == "analisar":
             _resumo_analise(analisar_pasta(a.saida))
     except _RECUSAS as exc:
-        print(f"Execução recusada: {exc}", file=sys.stderr)
+        print(f"Execução recusada: {_motivo_da_recusa(exc)}", file=sys.stderr)
         return 1
     return 0
 

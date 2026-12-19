@@ -39,11 +39,15 @@ MENSAGEM_INVALIDA = (
 )
 
 
-def _mensagem_futura(versao: int) -> str:
+def _nao_suportada(nome: str, suportada: int) -> str:
+    """Motivo da recusa de versão inteira fora do suportado: sem o valor recebido (L-036)."""
     return (
-        f"resultado.json usa a versão de esquema {versao}, mais nova que a suportada "
-        f"({VERSAO_VIGENTE}). Atualize o Sift; o arquivo não foi alterado."
+        f"{nome}: versão de esquema não suportada por esta versão do Sift "
+        f"(suportada: {suportada}). O arquivo não foi alterado."
     )
+
+
+MENSAGEM_NAO_SUPORTADA = _nao_suportada("resultado.json", VERSAO_VIGENTE)
 
 
 def _envelope(versao) -> bytes:
@@ -68,9 +72,9 @@ RECUSADOS = [
     ("negativo", _envelope(-1), MENSAGEM_INVALIDA),
     ("negativo-grande", _envelope(-(10**12)), MENSAGEM_INVALIDA),
     ("sem-dados", b'{"versao_esquema": "2"}', MENSAGEM_INVALIDA),
-    ("futura-logo-acima", _envelope(VERSAO_VIGENTE + 1), _mensagem_futura(3)),
-    ("futura", _envelope(99), _mensagem_futura(99)),
-    ("futura-enorme", _envelope(10**12), _mensagem_futura(10**12)),
+    ("futura-logo-acima", _envelope(VERSAO_VIGENTE + 1), MENSAGEM_NAO_SUPORTADA),
+    ("futura", _envelope(99), MENSAGEM_NAO_SUPORTADA),
+    ("futura-enorme", _envelope(10**12), MENSAGEM_NAO_SUPORTADA),
 ]
 IDS_RECUSADOS = [caso[0] for caso in RECUSADOS]
 
@@ -275,23 +279,25 @@ def test_issue_68_executavel_real_recusa_sem_traceback_e_sem_navegador(
 
 
 # ------------------------------------------------- 3. `sift db importar` recusa
-DATABASE_URL_SINTETICA = "postgresql://sintetico:sintetico@banco.invalid:5432/sintetico"
+DATABASE_URL_SINTETICA = (
+    "postgresql://banco.invalid:5432/sintetico"  # sem credencial (L-038)
+)
 
 IMPORTAR_RECUSADOS = [
-    ("futura", _envelope(99), _mensagem_futura(99)),
-    ("futura-logo-acima", _envelope(VERSAO_VIGENTE + 1), _mensagem_futura(3)),
+    ("futura", _envelope(99), MENSAGEM_NAO_SUPORTADA),
+    ("futura-logo-acima", _envelope(VERSAO_VIGENTE + 1), MENSAGEM_NAO_SUPORTADA),
     ("texto", _envelope("2"), "resultado.json: versão de esquema inválida."),
     ("booleano", _envelope(True), "resultado.json: versão de esquema inválida."),
     ("nulo", _envelope(None), "resultado.json: versão de esquema inválida."),
     (
         "zero",
         _envelope(0),
-        f"resultado.json: versão de esquema 0 desconhecida (suportada: {VERSAO_VIGENTE}).",
+        MENSAGEM_NAO_SUPORTADA,
     ),
     (
         "versao-1-em-envelope",
         _envelope(1),
-        f"resultado.json: versão de esquema 1 desconhecida (suportada: {VERSAO_VIGENTE}).",
+        MENSAGEM_NAO_SUPORTADA,
     ),
     (
         "envelope-com-chave-extra",
@@ -431,20 +437,16 @@ def _config_ia(saida, conteudo: bytes):
 MENSAGEM_CONFIG_CORROMPIDA = "O arquivo config_ia.json está corrompido."
 
 
-def _mensagem_config_futura(versao):
-    return (
-        f"config_ia.json usa a versão de esquema {versao}, mais nova que a suportada "
-        f"({VERSAO_VIGENTE}). Atualize o Sift; o arquivo não foi alterado."
-    )
+MENSAGEM_CONFIG_NAO_SUPORTADA = _nao_suportada("config_ia.json", VERSAO_VIGENTE)
 
 
 CONFIG_RECUSADA = [
-    ("futura", _envelope(99), _mensagem_config_futura(99)),
-    ("futura-logo-acima", _envelope(VERSAO_VIGENTE + 1), _mensagem_config_futura(3)),
+    ("futura", _envelope(99), MENSAGEM_CONFIG_NAO_SUPORTADA),
+    ("futura-logo-acima", _envelope(VERSAO_VIGENTE + 1), MENSAGEM_CONFIG_NAO_SUPORTADA),
     (
         "versao-zero",
         b'{"versao_esquema": 0, "dados": {}}',
-        "config_ia.json: versão de esquema 0 desconhecida (suportada: 2).",
+        MENSAGEM_CONFIG_NAO_SUPORTADA,
     ),
     (
         "versao-texto",
@@ -581,3 +583,280 @@ def test_issue_68_config_ia_corrompida_nas_demais_etapas_recusa_sem_traceback(
     assert captura.err == f"Execução recusada: {MENSAGEM_CONFIG_CORROMPIDA}\n"
     assert "Traceback" not in captura.err
     assert _arvore(tmp_path) == antes
+
+
+# ------------- 5. a versão recebida nunca aparece na saída da recusa (L-036)
+# Valores-marcador distintos e improváveis: se algum aparecer no stdout ou no stderr, a
+# recusa ecoou o que recebeu. Zero, 1 e 3 não servem de marcador; esses casos são
+# provados pela igualdade exata da mensagem.
+MARC_TEXTO = "v-marcador-xyz"
+MARC_INTEIRO = 987654
+MARC_DECIMAL = 7.654321
+MARCADORES = (MARC_TEXTO, str(MARC_INTEIRO), str(MARC_DECIMAL))
+
+RECEBIDOS = [
+    ("texto", MARC_TEXTO),
+    ("decimal", MARC_DECIMAL),
+    ("booleano-true", True),
+    ("booleano-false", False),
+    ("nulo", None),
+    ("lista", [MARC_INTEIRO]),
+    ("objeto", {"marcador": MARC_INTEIRO}),
+    ("zero", 0),
+    ("negativo", -MARC_INTEIRO),
+    ("maior-que-a-vigente", MARC_INTEIRO),
+    ("logo-acima-da-vigente", VERSAO_VIGENTE + 1),
+    ("menor-que-a-vigente", 1),
+]
+IDS_RECEBIDOS = [c[0] for c in RECEBIDOS]
+# Subconjunto pelos executáveis reais: um por categoria de valor.
+RECEBIDOS_SUBPROCESSO = [
+    c
+    for c in RECEBIDOS
+    if c[0] in {"texto", "decimal", "booleano-false", "nulo", "lista", "negativo"}
+    or c[0] == "maior-que-a-vigente"
+]
+
+
+def _sem_marcadores(*saidas: str) -> None:
+    for saida in saidas:
+        for marcador in MARCADORES:
+            assert marcador not in saida, f"valor recebido ecoado: {marcador!r}"
+
+
+def _esperada_leitura(valor, nome: str, suportada: int) -> str:
+    # Leitor de `resultado.json`: não inteiro é inválido; inteiro diferente da vigente
+    # não é suportado (a versão 1 em envelope também, porque o envelope começa na 2).
+    if type(valor) is not int:
+        return f"{nome}: versão de esquema inválida."
+    return _nao_suportada(nome, suportada)
+
+
+def _envelope_com(valor, dados=None) -> bytes:
+    corpo = {"versao_esquema": valor, "dados": [] if dados is None else dados}
+    return json.dumps(corpo).encode("utf-8")
+
+
+@pytest.mark.parametrize(("valor",), [(c[1],) for c in RECEBIDOS], ids=IDS_RECEBIDOS)
+def test_issue_68_db_importar_nao_ecoa_a_versao_recebida(
+    tmp_path, monkeypatch, capsys, valor
+):
+    saida = _saida_com(tmp_path, _envelope_com(valor))
+    antes = _arvore(tmp_path)
+    monkeypatch.setenv("DATABASE_URL", DATABASE_URL_SINTETICA)
+
+    codigo = cli.main(["db", "importar", str(saida)])
+
+    capturado = capsys.readouterr()
+    assert codigo == 1
+    assert capturado.err == (
+        f"Execução recusada: {_esperada_leitura(valor, 'resultado.json', 2)}\n"
+    )
+    assert capturado.out == ""
+    _sem_marcadores(capturado.out, capturado.err)
+    assert _arvore(tmp_path) == antes
+
+
+@pytest.mark.parametrize(
+    ("valor",),
+    [(c[1],) for c in RECEBIDOS_SUBPROCESSO],
+    ids=[c[0] for c in RECEBIDOS_SUBPROCESSO],
+)
+def test_issue_68_sift_db_importar_real_nao_ecoa_a_versao_recebida(tmp_path, valor):
+    saida = _saida_com(tmp_path, _envelope_com(valor))
+    antes = _arvore(tmp_path)
+    env = {**os.environ, "DATABASE_URL": DATABASE_URL_SINTETICA}
+
+    proc = _executar(["-m", "raio_x", "db", "importar", str(saida)], tmp_path, env=env)
+
+    assert proc.returncode == 1, proc.stderr
+    assert proc.stderr == (
+        f"Execução recusada: {_esperada_leitura(valor, 'resultado.json', 2)}\n"
+    )
+    assert "Traceback" not in proc.stderr
+    _sem_marcadores(proc.stdout, proc.stderr)
+    assert _arvore(tmp_path) == antes
+
+
+def _esperada_guarda(valor) -> str:
+    # Guarda de gravação: inteiro de 1 a 2 é gravável (fora desta matriz); o que não é
+    # inteiro ou é menor que 1 é inválido; o resto é maior que a vigente.
+    if type(valor) is not int or valor < 1:
+        return MENSAGEM_INVALIDA
+    return MENSAGEM_NAO_SUPORTADA
+
+
+RECEBIDOS_RECUSADOS_NA_GUARDA = [c for c in RECEBIDOS if c[0] != "menor-que-a-vigente"]
+
+
+@pytest.mark.parametrize("comando", ["coletar", "rodar"])
+@pytest.mark.parametrize(
+    ("valor",),
+    [(c[1],) for c in RECEBIDOS_RECUSADOS_NA_GUARDA],
+    ids=[c[0] for c in RECEBIDOS_RECUSADOS_NA_GUARDA],
+)
+def test_issue_68_cli_coleta_nao_ecoa_a_versao_recebida(
+    tmp_path, capsys, buscador_falso, comando, valor
+):
+    saida = _saida_com(tmp_path, _envelope_com(valor))
+    entrada = _entrada(tmp_path)
+    antes = _arvore(tmp_path)
+
+    assert cli.main([comando, str(entrada), str(saida)]) == 1
+
+    capturado = capsys.readouterr()
+    assert capturado.err == f"Execução recusada: {_esperada_guarda(valor)}\n"
+    assert capturado.out == ""
+    _sem_marcadores(capturado.out, capturado.err)
+    assert buscador_falso.abertos == 0
+    assert _arvore(tmp_path) == antes
+
+
+@pytest.mark.parametrize(
+    ("valor",),
+    [(c[1],) for c in RECEBIDOS_RECUSADOS_NA_GUARDA],
+    ids=[c[0] for c in RECEBIDOS_RECUSADOS_NA_GUARDA],
+)
+def test_issue_68_guarda_e_coleta_direta_nao_ecoam_a_versao_recebida(
+    tmp_path, capsys, buscador_falso, valor
+):
+    # `python -m raio_x.coleta` imprime a recusa da guarda por conta própria.
+    saida = _saida_com(tmp_path, _envelope_com(valor))
+    entrada = _entrada(tmp_path)
+    antes = _arvore(tmp_path)
+
+    with pytest.raises(arquivos.VersaoEsquemaNaoSuportada) as erro:
+        arquivos.conferir_resultado_gravavel(saida / "resultado.json")
+    assert str(erro.value) == _esperada_guarda(valor)
+    _sem_marcadores(str(erro.value), repr(erro.value))
+
+    assert coleta.main([str(entrada), str(saida)]) == 1
+
+    capturado = capsys.readouterr()
+    assert capturado.err == f"Execução recusada: {_esperada_guarda(valor)}\n"
+    _sem_marcadores(capturado.out, capturado.err)
+    assert _arvore(tmp_path) == antes
+
+
+@pytest.mark.parametrize(
+    ("valor",),
+    [(c[1],) for c in RECEBIDOS_SUBPROCESSO],
+    ids=[c[0] for c in RECEBIDOS_SUBPROCESSO],
+)
+@pytest.mark.parametrize("comando", ["coletar", "rodar"])
+def test_issue_68_sift_coleta_real_nao_ecoa_a_versao_recebida(tmp_path, comando, valor):
+    saida = _saida_com(tmp_path, _envelope_com(valor))
+    entrada = _entrada(tmp_path)
+    antes = _arvore(tmp_path)
+
+    proc = _executar(["-m", "raio_x", comando, str(entrada), str(saida)], tmp_path)
+
+    assert proc.returncode == 1, proc.stderr
+    assert proc.stderr == f"Execução recusada: {_esperada_guarda(valor)}\n"
+    assert "Traceback" not in proc.stderr
+    _sem_marcadores(proc.stdout, proc.stderr)
+    assert _arvore(tmp_path) == antes
+
+
+def _esperada_config(valor) -> str:
+    # Leitor de `config_ia.json`: não inteiro vira configuração corrompida (mensagem
+    # fixa); inteiro diferente da vigente, versão não suportada.
+    if type(valor) is not int:
+        return MENSAGEM_CONFIG_CORROMPIDA
+    return MENSAGEM_CONFIG_NAO_SUPORTADA
+
+
+@pytest.mark.parametrize(("valor",), [(c[1],) for c in RECEBIDOS], ids=IDS_RECEBIDOS)
+def test_issue_68_rodar_nao_ecoa_a_versao_de_config_ia(
+    tmp_path, capsys, buscador_falso, valor
+):
+    saida = _saida_com_config(tmp_path, _envelope_com(valor, dados={}))
+    entrada = _entrada(tmp_path)
+    antes = _arvore(tmp_path)
+
+    assert cli.main(["rodar", str(entrada), str(saida)]) == 1
+
+    capturado = capsys.readouterr()
+    assert capturado.err == f"Execução recusada: {_esperada_config(valor)}\n"
+    assert capturado.out == ""
+    _sem_marcadores(capturado.out, capturado.err)
+    assert buscador_falso.abertos == 0
+    assert _arvore(tmp_path) == antes
+
+
+@pytest.mark.parametrize(
+    ("valor",),
+    [(c[1],) for c in RECEBIDOS_SUBPROCESSO],
+    ids=[c[0] for c in RECEBIDOS_SUBPROCESSO],
+)
+def test_issue_68_sift_rodar_real_nao_ecoa_a_versao_de_config_ia(tmp_path, valor):
+    saida = _saida_com_config(tmp_path, _envelope_com(valor, dados={}))
+    entrada = _entrada(tmp_path)
+    antes = _arvore(tmp_path)
+
+    proc = _executar(["-m", "raio_x", "rodar", str(entrada), str(saida)], tmp_path)
+
+    assert proc.returncode == 1, proc.stderr
+    assert proc.stderr == f"Execução recusada: {_esperada_config(valor)}\n"
+    assert "Traceback" not in proc.stderr
+    _sem_marcadores(proc.stdout, proc.stderr)
+    assert _arvore(tmp_path) == antes
+
+
+# `verificar` e `analisar` repassam a recusa do leitor: o valor recebido não aparece
+# nem no `resultado.json`, nem no `config_ia.json`, nem no `portfolio.json`.
+@pytest.mark.parametrize("comando", ["verificar", "analisar"])
+@pytest.mark.parametrize(
+    ("arquivo", "nome", "suportada", "montar"),
+    [
+        ("resultado.json", "resultado.json", 2, lambda v: _envelope_com(v)),
+        (
+            "workspace/config_ia.json",
+            "config_ia.json",
+            2,
+            lambda v: _envelope_com(v, dados={}),
+        ),
+        (
+            "workspace/portfolio.json",
+            "portfolio.json",
+            1,
+            lambda v: json.dumps({"versao_esquema": v, "ofertas": []}).encode(),
+        ),
+    ],
+    ids=["resultado", "config-ia", "portfolio"],
+)
+@pytest.mark.parametrize(
+    ("valor",),
+    [(c[1],) for c in RECEBIDOS if type(c[1]) is int and c[1] not in (1,)],
+    ids=[c[0] for c in RECEBIDOS if type(c[1]) is int and c[1] not in (1,)],
+)
+def test_issue_68_verificar_e_analisar_nao_ecoam_a_versao_recebida(
+    tmp_path, capsys, comando, arquivo, nome, suportada, montar, valor
+):
+    saida = _saida_com(tmp_path, _envelope(VERSAO_VIGENTE))
+    alvo = saida / arquivo
+    alvo.parent.mkdir(parents=True, exist_ok=True)
+    alvo.write_bytes(montar(valor))
+    antes = _arvore(tmp_path)
+
+    assert cli.main([comando, str(saida)]) == 1
+
+    capturado = capsys.readouterr()
+    assert capturado.err == f"Execução recusada: {_nao_suportada(nome, suportada)}\n"
+    assert capturado.out == ""
+    assert "Traceback" not in capturado.err
+    _sem_marcadores(capturado.out, capturado.err)
+    assert _arvore(tmp_path) == antes
+
+
+def test_issue_68_motivo_sem_nome_do_arquivo_segue_sem_valor():
+    # Exceção criada fora do helper (sem nome nem versão suportada) ainda tem motivo seguro.
+    erro = arquivos.VersaoEsquemaNaoSuportada(f"usa a versão {MARC_INTEIRO}")
+
+    motivo = arquivos.motivo_versao_recusada(erro)
+
+    assert motivo == (
+        "versão de esquema não suportada por esta versão do Sift. "
+        "O arquivo não foi alterado."
+    )
+    _sem_marcadores(motivo)

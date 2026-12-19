@@ -281,6 +281,14 @@ def _mensagem_versao_futura(nome, suportada):
     )
 
 
+def _mensagem_recusa(nome, suportada):
+    # Recusa mostrada pela CLI e pela guarda de gravação: sem a versão recebida (#68).
+    return (
+        f"{nome}: versão de esquema não suportada por esta versão do Sift "
+        f"(suportada: {suportada}). O arquivo não foi alterado."
+    )
+
+
 def _arvore(pasta):
     return {
         str(p.relative_to(pasta)): p.read_bytes()
@@ -321,7 +329,7 @@ def test_cli_coleta_recusa_versao_futura_antes_de_iniciar_o_navegador(
     assert cli.main([comando, str(csv), str(saida)]) == 1
 
     err = capsys.readouterr().err
-    assert f"Execução recusada: {_mensagem_versao_futura('resultado.json', 2)}\n" in err
+    assert f"Execução recusada: {_mensagem_recusa('resultado.json', 2)}\n" in err
     assert "Traceback" not in err
     assert navegadores == []  # a falha do navegador não esconde o erro de versão
     assert _arvore(tmp_path) == antes  # nenhum arquivo criado ou alterado
@@ -350,7 +358,7 @@ def test_cli_verificar_e_analisar_recusam_versao_futura_com_exit_1(
     assert cli.main([comando, str(saida)]) == 1
 
     err = capsys.readouterr().err
-    assert f"Execução recusada: {_mensagem_versao_futura(nome, suportada)}\n" in err
+    assert f"Execução recusada: {_mensagem_recusa(nome, suportada)}\n" in err
     assert "Traceback" not in err
     assert _arvore(tmp_path) == antes
 
@@ -372,8 +380,7 @@ def test_python_m_raio_x_recusa_versao_futura_sem_traceback(tmp_path):
 
     assert proc.returncode == 1
     assert (
-        f"Execução recusada: {_mensagem_versao_futura('resultado.json', 2)}\n"
-        in proc.stderr
+        f"Execução recusada: {_mensagem_recusa('resultado.json', 2)}\n" in proc.stderr
     )
     assert "Traceback" not in proc.stderr
     assert _arvore(tmp_path) == antes
@@ -415,7 +422,7 @@ def test_lote_web_recusa_versao_futura_antes_de_qualquer_escrita(tmp_path):
     tarefa = tarefas.obter(t["id"])
     assert tarefa["estado"] == "falhou"
     assert tarefa["erro"] == (
-        "VersaoEsquemaNaoSuportada: " + _mensagem_versao_futura("resultado.json", 2)
+        "VersaoEsquemaNaoSuportada: " + _mensagem_recusa("resultado.json", 2)
     )
     assert fabricas == []
     assert _arvore(tmp_path) == antes  # nem metricas_rodada.json nem portfolio.json
@@ -431,7 +438,7 @@ def test_salvar_coleta_recusa_resultado_de_versao_futura_antes_de_gravar_md(tmp_
     with pytest.raises(arquivos.VersaoEsquemaNaoSuportada) as erro:
         salvar_coleta(registros, saida)
 
-    assert str(erro.value) == _mensagem_versao_futura("resultado.json", 2)
+    assert str(erro.value) == _mensagem_recusa("resultado.json", 2)
     assert _arvore(saida) == antes
 
 
