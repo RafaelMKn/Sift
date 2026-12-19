@@ -235,4 +235,655 @@ def test_importar_emite_uma_metrica_com_etapas_e_linhas_lidas_aceitas_e_recusada
 
     assert codigo == 0
     (metrica,) = metricas(erro)
-    assert metrica["comando"] == "importar" and metrica["resultado"
+    assert metrica["comando"] == "importar" and metrica["resultado"] == "ok"
+    assert metrica["recusa"] is None
+    assert set(metrica["etapas_s"]) == {"leitura_rfb", "leitura_osm", "publicacao"}
+    assert all(isinstance(s, float) and s >= 0 for s in metrica["etapas_s"].values())
+    assert metrica["linhas"]["rfb"] == {
+        "lidas": esperado_rfb.estabelecimentos_lidos,
+        "aceitas": len(esperado_rfb.estabelecimentos),
+        "recusadas": 0,
+        "recusadas_por_motivo": {},
+    }
+    # O leitor do OSM só devolve o que aceita: o total lido fica `null`, nunca estimado.
+    assert metrica["linhas"]["osm"] == {
+        "lidas": None,
+        "aceitas": len(ler_pontos(osm)),
+        "recusadas": 0,
+        "recusadas_por_motivo": {},
+    }
+    assert esperado_rfb.estabelecimentos_lidos > len(esperado_rfb.estabelecimentos) > 0
+
+
+def _truncar_estabelecimentos(rfb: Path) -> None:
+    arquivo = rfb / "estabelecimentos.csv"
+    arquivo.write_bytes(arquivo.read_bytes()[:-40])
+
+
+def _municipio_desconhecido(rfb: Path) -> None:
+    arquivo = rfb / "estabelecimentos.csv"
+    texto = arquivo.read_bytes().replace(b'"9001"', b'"0000"')
+    arquivo.write_bytes(texto)
+
+
+@pytest.mark.parametrize(
+    ("estragar", "motivo"),
+    [
+        (_truncar_estabelecimentos, "colunas_inesperadas"),
+        (_municipio_desconhecido, "municipio_desconhecido"),
+    ],
+    ids=["arquivo-truncado", "municipio-fora-da-tabela"],
+)
+def test_recusa_da_rfb_conta_as_linhas_recusadas_por_motivo(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    estragar: Any,
+    motivo: str,
+) -> None:
+    rfb, osm = entradas(tmp_path / "entradas")
+    estragar(rfb)
+
+    codigo, saida, erro = _rodar(
+        capsys, *argumentos_importar(tmp_path / "catalogo", rfb, osm)[1:]
+    )
+
+    assert (codigo, saida) == (1, "")
+    assert len(_recusas(erro)) == 1 and motivo in _recusas(erro)[0]
+    (metrica,) = metricas(erro)
+    assert metrica["resultado"] == "recusada" and metrica["recusa"] == "lote_recusado"
+    por_motivo = metrica["linhas"]["rfb"]["recusadas_por_motivo"]
+    assert set(por_motivo) == {motivo} and por_motivo[motivo] >= 1
+    assert metrica["linhas"]["rfb"]["recusadas"] == sum(por_motivo.values())
+    assert "osm" not in metrica["linhas"]  # nada foi lido do OSM depois da recusa
+    assert not (tmp_path / "catalogo").exists()
+
+
+# ------------------------------------------------------ critério 2: toda recusa, em processo
+
+
+def _sem_pasta_rfb(base: dict[str, Path]) -> list[str]:
+    return [
+        "importar",
+        *_importar_com(base, rfb=str(base["rfb"].parent / "nao-existe")),
+    ]
+
+
+def _importar_com(base: dict[str, Path], **troca: str) -> list[str]:
+    valores = {
+        "raiz": str(base["raiz"]),
+        "rfb": str(base["rfb"]),
+        "osm": str(base["osm"]),
+        "versao-rfb": VERSAO_RFB,
+        "versao-osm": VERSAO_OSM,
+        **{k.replace("_", "-"): v for k, v in troca.items()},
+    }
+    return [
+        parte for chave, valor in valores.items() for parte in (f"--{chave}", valor)
+    ]
+
+
+def _sem_opcao(comando: str, opcao: str) -> Any:
+    def montar(base: dict[str, Path]) -> list[str]:
+        if comando == "importar":
+            argumentos = _importar_com(base)
+        else:
+            argumentos = ["--raiz", str(base["raiz"])]
+        indice = argumentos.index(opcao)
+        return [comando, *argumentos[:indice], *argumentos[indice + 2 :]]
+
+    return montar
+
+
+def _consultar(*extra: str) -> Any:
+    return lambda base: ["consultar", "--raiz", str(base["raiz"]), *extra]
+
+
+def _importar_ajustado(**troca: str) -> Any:
+    return lambda base: ["importar", *_importar_com(base, **troca)]
+
+
+RECUSAS_DE_USO = {
+    "sem-subcomando": lambda base: [],
+    "subcomando-desconhecido": lambda base: [SENTINELA],
+    "opcao-desconhecida": lambda base: ["situacao", f"--{SENTINELA}", SENTINELA],
+    "opcao-sem-valor": lambda base: ["situacao", "--raiz"],
+    "argumento-solto": lambda base: [
+        "situacao",
+        "--raiz",
+        str(base["raiz"]),
+        SENTINELA,
+    ],
+    "importar-sem-raiz": _sem_opcao("importar", "--raiz"),
+    "importar-sem-rfb": _sem_opcao("importar", "--rfb"),
+    "importar-sem-osm": _sem_opcao("importar", "--osm"),
+    "importar-sem-versao-rfb": _sem_opcao("importar", "--versao-rfb"),
+    "importar-sem-versao-osm": _sem_opcao("importar", "--versao-osm"),
+    "reverter-sem-raiz": lambda base: ["reverter"],
+    "situacao-sem-raiz": lambda base: ["situacao"],
+    "consultar-sem-raiz": lambda base: ["consultar"],
+    "raiz-vazia": lambda base: ["situacao", "--raiz", " "],
+}
+RECUSAS_DE_ENTRADA = {
+    "pasta-da-rfb-ausente": _sem_pasta_rfb,
+    "versao-da-rfb-vazia": _importar_ajustado(versao_rfb=" "),
+    "versao-do-osm-vazia": _importar_ajustado(versao_osm=" "),
+    "extrato-ausente": _importar_ajustado(osm=f"/nao/existe/{SENTINELA}.osm"),
+    "limite-nao-numerico": _consultar("--limite", SENTINELA),
+    "limite-zero": _consultar("--limite", "0"),
+    "limite-acima-do-maximo": _consultar("--limite", "10001"),
+    "limite-negativo": _consultar("--limite", "-3"),
+    "situacao-fora-do-vocabulario": _consultar("--situacao-cadastral", SENTINELA),
+    "tipo-de-negocio-fora-dos-cinco": _consultar("--tipo-negocio", SENTINELA),
+    "cnae-fora-do-mapa": _consultar("--cnae", "0000000"),
+    "uf-vazia": _consultar("--uf", " "),
+    "cursor-invalido": _consultar("--apos", SENTINELA),
+}
+
+
+@pytest.mark.parametrize(
+    "montar",
+    [*RECUSAS_DE_USO.values(), *RECUSAS_DE_ENTRADA.values()],
+    ids=[*RECUSAS_DE_USO, *RECUSAS_DE_ENTRADA],
+)
+def test_toda_recusa_sai_com_prefixo_codigo_1_sem_traceback_sem_eco_e_sem_caminho(
+    publicado: dict[str, Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    montar: Any,
+) -> None:
+    antes = _foto(tmp_path)
+
+    codigo, saida, erro = _rodar(capsys, *montar(publicado))
+
+    assert codigo == 1 and saida == ""
+    assert len(_recusas(erro)) == 1 and not erro.startswith("Traceback")
+    assert "Traceback" not in erro and 'File "' not in erro
+    assert SENTINELA not in erro and str(tmp_path) not in erro
+    (metrica,) = metricas(erro)
+    assert metrica["resultado"] == "recusada" and metrica["recusa"]
+    assert _foto(tmp_path) == antes  # nada foi gravado nem apagado
+
+
+def test_recusas_de_uso_e_de_entrada_citam_o_motivo_certo(
+    publicado: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    esperado = {
+        "sem-subcomando": "uso inválido",
+        "importar-sem-raiz": "--raiz é obrigatório",
+        "importar-sem-versao-osm": "--versao-osm é obrigatório",
+        "pasta-da-rfb-ausente": "a pasta da RFB não existe",
+        "extrato-ausente": "o extrato do OSM não existe",
+        "limite-zero": "--limite deve ser um inteiro de 1 a 10000",
+        "situacao-fora-do-vocabulario": "--situacao-cadastral deve ser nula, ativa",
+        "tipo-de-negocio-fora-dos-cinco": "`tipo_negocio`",
+        "cnae-fora-do-mapa": "CNAE do filtro",
+        "uf-vazia": "`uf`",
+        "cursor-invalido": "`apos`",
+    }
+    todas = {**RECUSAS_DE_USO, **RECUSAS_DE_ENTRADA}
+    for nome, trecho in esperado.items():
+        codigo, _, erro = _rodar(capsys, *todas[nome](publicado))
+        assert codigo == 1, nome
+        assert trecho in _recusas(erro)[0], nome
+
+
+def test_pasta_da_rfb_sem_um_grupo_de_arquivos_e_recusada_pelo_nome_do_grupo(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rfb, osm = entradas(tmp_path / "entradas")
+    (rfb / "naturezas.csv").unlink()
+
+    codigo, _, erro = _rodar(capsys, *argumentos_importar(tmp_path / "c", rfb, osm)[1:])
+
+    assert codigo == 1
+    assert _recusas(erro) == [f"{PREFIXO}a pasta da RFB não traz arquivo de naturezas."]
+    assert not (tmp_path / "c").exists()
+
+
+def test_arquivo_da_rfb_que_e_link_e_recusado_e_o_quadro_de_socios_nao_e_aberto(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rfb, osm = entradas(tmp_path / "entradas")
+    (rfb / "socios0.csv").write_bytes(b"\x00 nao deve ser lido")
+    (rfb / "empresas-anteriores.csv").write_bytes(b"\x00 fora do padrao de nome")
+    (rfb / "LEIAME.txt").write_text("outra extensão", encoding="utf-8")
+    alvo = tmp_path / "alvo.csv"
+    alvo.write_bytes((rfb / "cnaes.csv").read_bytes())
+    (rfb / "cnaes.csv").unlink()
+    (rfb / "cnaes.csv").symlink_to(alvo)
+
+    codigo, _, erro = _rodar(capsys, *argumentos_importar(tmp_path / "c", rfb, osm)[1:])
+
+    assert codigo == 1
+    assert _recusas(erro) == [
+        f"{PREFIXO}arquivo de cnaes da RFB é um link ou não é um arquivo comum."
+    ]
+    (rfb / "cnaes.csv").unlink()
+    alvo.rename(rfb / "cnaes.csv")
+    codigo, _, _ = _rodar(capsys, *argumentos_importar(tmp_path / "c", rfb, osm)[1:])
+    assert (
+        codigo == 0
+    )  # `socios0.csv` e o nome fora do padrão são ignorados, não abertos
+
+
+def test_pasta_da_rfb_aceita_partes_numeradas_e_zip(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import zipfile
+
+    rfb, osm = entradas(tmp_path / "entradas")
+    for grupo in ("Empresas0", "Estabelecimentos0", "Cnaes", "Municipios", "Naturezas"):
+        origem = rfb / f"{grupo.rstrip('0').lower()}.csv"
+        with zipfile.ZipFile(rfb / f"{grupo}.ZIP", "w") as pacote:
+            pacote.write(origem, "dados.csv")
+        origem.unlink()
+
+    codigo, saida, erro = _rodar(
+        capsys, *argumentos_importar(tmp_path / "c", rfb, osm)[1:]
+    )
+
+    assert codigo == 0, erro
+    assert json.loads(saida)["linhas"]["estabelecimento"] > 0
+
+
+@pytest.mark.parametrize(
+    "estragar",
+    ["extrato-ilegivel", "extrato-sem-fronteira", "rfb-truncada"],
+)
+def test_importar_recusado_preserva_o_catalogo_vigente_byte_a_byte(
+    publicado: dict[str, Path],
+    capsys: pytest.CaptureFixture[str],
+    estragar: str,
+) -> None:
+    rfb, osm = publicado["rfb"], publicado["osm"]
+    if estragar == "extrato-ilegivel":
+        osm = osm.with_name("lixo.osm.pbf")
+        osm.write_bytes(b"isto nao e um extrato")
+    elif estragar == "extrato-sem-fronteira":
+        osm = escrever_sem_fronteira(osm.parent)
+    else:
+        _truncar_estabelecimentos(rfb)
+    antes, vigente = _foto(publicado["raiz"]), versao_atual(publicado["raiz"])
+
+    codigo, saida, erro = _rodar(
+        capsys,
+        *argumentos_importar(publicado["raiz"], rfb, osm, versao_osm="2026-12-09")[1:],
+    )
+
+    assert (codigo, saida) == (1, "")
+    assert len(_recusas(erro)) == 1
+    assert _foto(publicado["raiz"]) == antes
+    assert versao_atual(publicado["raiz"]) == vigente
+
+
+def escrever_sem_fronteira(pasta: Path) -> Path:
+    from test_catalogo_osm import escrever
+
+    return escrever(pasta, "sem-fronteira.osm", fronteira=False)
+
+
+def test_extrato_recusado_conta_o_motivo_na_metrica(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rfb, _ = entradas(tmp_path / "entradas")
+    osm = escrever_sem_fronteira(tmp_path)
+
+    codigo, _, erro = _rodar(capsys, *argumentos_importar(tmp_path / "c", rfb, osm)[1:])
+
+    assert codigo == 1
+    assert _recusas(erro) == [
+        f"{PREFIXO}Extrato do OSM recusado: fronteira_da_uf_ausente."
+    ]
+    (metrica,) = metricas(erro)
+    assert metrica["linhas"]["osm"]["recusadas_por_motivo"] == {
+        "fronteira_da_uf_ausente": 1
+    }
+    assert set(metrica["etapas_s"]) == {"leitura_rfb", "leitura_osm"}
+
+
+def test_falha_da_publicacao_nao_mostra_a_causa_nem_caminho(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from raio_x.catalogo.erros import PublicacaoFalhou
+
+    def publicar_falha(*_: Any, **__: Any) -> None:
+        raise PublicacaoFalhou(
+            "gravacao",
+            OSError(f"disco cheio em {tmp_path}/{SENTINELA}"),
+            (tmp_path / "resto-a", tmp_path / "resto-b"),
+        )
+
+    monkeypatch.setattr(comandos, "publicar", publicar_falha)
+    rfb, osm = entradas(tmp_path / "entradas")
+
+    codigo, _, erro = _rodar(capsys, *argumentos_importar(tmp_path / "c", rfb, osm)[1:])
+
+    assert codigo == 1
+    assert _recusas(erro) == [
+        f"{PREFIXO}a publicação falhou na etapa gravacao; o ATUAL anterior foi "
+        "preservado. 2 item(ns) criado(s) por ela não puderam ser removidos."
+    ]
+    assert SENTINELA not in erro and str(tmp_path) not in erro
+
+
+@pytest.mark.parametrize(
+    ("falha", "motivo", "codigo_da_metrica"),
+    [
+        (
+            ErroCatalogo(f"detalhe interno em /srv/{SENTINELA}"),
+            "o catálogo recusou a operação.",
+            "catalogo_recusou",
+        ),
+        (
+            OSError(13, f"sem permissão em /srv/{SENTINELA}"),
+            "falha de leitura ou escrita ao acessar o catálogo.",
+            "erro_de_es",
+        ),
+        (
+            CatalogoIndisponivel(f"sem flock em /srv/{SENTINELA}"),
+            "esta plataforma não oferece a trava de arquivo (fcntl.flock) que a escrita exige.",
+            "catalogo_indisponivel",
+        ),
+    ],
+    ids=["erro-do-catalogo", "erro-de-es", "sem-flock"],
+)
+def test_falha_nao_prevista_do_catalogo_vira_recusa_com_texto_fixo(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    falha: Exception,
+    motivo: str,
+    codigo_da_metrica: str,
+) -> None:
+    def lancar(*_: Any, **__: Any) -> None:
+        raise falha
+
+    monkeypatch.setattr(comandos, "publicar", lancar)
+    rfb, osm = entradas(tmp_path / "entradas")
+
+    codigo, saida, erro = _rodar(
+        capsys, *argumentos_importar(tmp_path / "c", rfb, osm)[1:]
+    )
+
+    assert (codigo, saida) == (1, "")
+    assert _recusas(erro) == [f"{PREFIXO}{motivo}"]
+    assert SENTINELA not in erro and "/srv" not in erro
+    assert metricas(erro)[0]["recusa"] == codigo_da_metrica
+
+
+def test_erro_de_programacao_nao_vira_recusa_e_a_metrica_diz_que_falhou(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def quebrar(*_: Any, **__: Any) -> None:
+        raise RuntimeError("defeito")
+
+    monkeypatch.setattr(comandos, "publicar", quebrar)
+    rfb, osm = entradas(tmp_path / "entradas")
+
+    with pytest.raises(RuntimeError):
+        cli.main(argumentos_importar(tmp_path / "c", rfb, osm))
+
+    (metrica,) = metricas(capsys.readouterr().err)
+    assert (metrica["resultado"], metrica["recusa"]) == ("falhou", "RuntimeError")
+
+
+def test_raiz_que_e_um_arquivo_e_recusada_sem_mostrar_o_caminho(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rfb, osm = entradas(tmp_path / "entradas")
+    raiz = tmp_path / f"arquivo-{SENTINELA}"
+    raiz.write_text("não é uma pasta", encoding="utf-8")
+
+    codigo, _, erro = _rodar(capsys, *argumentos_importar(raiz, rfb, osm)[1:])
+
+    assert codigo == 1 and len(_recusas(erro)) == 1
+    assert SENTINELA not in erro and str(tmp_path) not in erro
+    assert raiz.read_text(encoding="utf-8") == "não é uma pasta"
+
+
+# ----------------------------------------------- reverter e situacao: efeitos e recusas
+
+
+def test_reverter_em_processo_aponta_o_atual_para_a_anterior_e_mede_a_etapa(
+    publicado: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    primeira = versao_atual(publicado["raiz"])
+    nova = argumentos_importar(
+        publicado["raiz"], publicado["rfb"], publicado["osm"], versao_osm="2026-12-02"
+    )
+    assert cli.main(nova) == 0
+    segunda = versao_atual(publicado["raiz"])
+    capsys.readouterr()
+
+    codigo, saida, erro = _rodar(capsys, "reverter", "--raiz", str(publicado["raiz"]))
+
+    assert codigo == 0
+    assert json.loads(saida) == {"versao": primeira, "revertida": segunda}
+    assert versao_atual(publicado["raiz"]) == primeira
+    (metrica,) = metricas(erro)
+    assert metrica["comando"] == "reverter" and set(metrica["etapas_s"]) == {"reversao"}
+
+
+def test_reverter_sem_anterior_valida_recusa_e_a_vigente_continua_consultavel(
+    publicado: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    vigente, antes = versao_atual(publicado["raiz"]), _foto(publicado["raiz"])
+
+    codigo, saida, erro = _rodar(capsys, "reverter", "--raiz", str(publicado["raiz"]))
+
+    assert (codigo, saida) == (1, "")
+    assert _recusas(erro) == [
+        f"{PREFIXO}não há versão anterior válida para reverter; a vigente continua valendo."
+    ]
+    assert versao_atual(publicado["raiz"]) == vigente
+    assert _foto(publicado["raiz"]) == antes
+    assert _rodar(capsys, "situacao", "--raiz", str(publicado["raiz"]))[0] == 0
+
+
+@pytest.mark.parametrize("comando", ["reverter", "situacao", "consultar"])
+def test_catalogo_sem_versao_publicada_e_recusado_sem_criar_nada(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], comando: str
+) -> None:
+    raiz = tmp_path / "vazio"
+
+    codigo, saida, erro = _rodar(capsys, comando, "--raiz", str(raiz))
+
+    assert (codigo, saida) == (1, "")
+    assert _recusas(erro) == [f"{PREFIXO}não há versão publicada neste catálogo."]
+    assert not raiz.exists()
+    (metrica,) = metricas(erro)
+    assert metrica["recusa"] == "sem_versao_atual"
+
+
+@pytest.mark.parametrize("comando", ["situacao", "consultar"])
+def test_versao_adulterada_e_recusada_sem_resultado_parcial(
+    publicado: dict[str, Path], capsys: pytest.CaptureFixture[str], comando: str
+) -> None:
+    versao = publicado["raiz"] / "versoes" / (versao_atual(publicado["raiz"]) or "")
+    parquet = sorted(versao.rglob("*.parquet"))[0]
+    parquet.write_bytes(parquet.read_bytes() + b"\x00")
+
+    codigo, saida, erro = _rodar(capsys, comando, "--raiz", str(publicado["raiz"]))
+
+    assert (codigo, saida) == (1, "")
+    assert _recusas(erro) == [
+        f"{PREFIXO}a versão do catálogo não passou na conferência do manifesto."
+    ]
+    assert str(publicado["raiz"]) not in erro
+
+
+def test_situacao_traz_versao_anterior_tabelas_e_fontes_em_json_ordenado(
+    publicado: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    codigo, saida, erro = _rodar(capsys, "situacao", "--raiz", str(publicado["raiz"]))
+
+    assert codigo == 0
+    situacao = json.loads(saida)
+    assert list(situacao) == sorted(situacao)
+    assert situacao["versao_anterior"] is None
+    assert set(situacao["tabelas"]) == {"estabelecimento", "ponto_osm"}
+    for tabela in situacao["tabelas"].values():
+        assert tabela["linhas"] > 0 and tabela["atribuicao"] and tabela["licenca"]
+    (metrica,) = metricas(erro)
+    assert metrica["comando"] == "situacao" and set(metrica["etapas_s"]) == {"leitura"}
+
+
+# ------------------------------------------------------------ consultar: filtros e paginas
+
+
+def _itens(saida: str) -> list[dict[str, Any]]:
+    itens: list[dict[str, Any]] = json.loads(saida)["itens"]
+    return itens
+
+
+def _todos_os_itens(
+    raiz: Path, capsys: pytest.CaptureFixture[str]
+) -> list[dict[str, Any]]:
+    codigo, saida, _ = _rodar(capsys, "consultar", "--raiz", str(raiz))
+    assert codigo == 0
+    return _itens(saida)
+
+
+def _pela_biblioteca(raiz: Path, **filtros: str) -> list[dict[str, Any]]:
+    """Resposta esperada: a consulta da biblioteca (já testada) com os mesmos filtros."""
+    with abrir(raiz) as catalogo:
+        pagina = catalogo.estabelecimentos(limite=10_000, **filtros)
+    itens: list[dict[str, Any]] = json.loads(
+        json.dumps([asdict(i) for i in pagina.itens])
+    )
+    return itens
+
+
+def test_consultar_filtra_por_uf_municipio_cnae_tipo_e_situacao(
+    publicado: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    raiz = publicado["raiz"]
+    todos = _todos_os_itens(raiz, capsys)
+    assert len(todos) > 3 and any(e["situacao_cadastral"] == "baixada" for e in todos)
+    e = todos[0]
+    casos: list[tuple[list[str], dict[str, str]]] = [
+        (["--uf", "RJ"], {"uf": "RJ"}),
+        (["--uf", "SP"], {"uf": "SP"}),
+        (["--municipio", e["municipio_codigo"]], {"municipio_codigo": e["municipio_codigo"]}),
+        (["--cnae", e["cnae_principal"]], {"cnae": e["cnae_principal"]}),
+        (
+            ["--tipo-negocio", e["tipo_negocio_esperado"]],
+            {"tipo_negocio": e["tipo_negocio_esperado"]},
+        ),
+        (
+            ["--situacao-cadastral", e["situacao_cadastral"]],
+            {"situacao_cadastral": e["situacao_cadastral"]},
+        ),
+        (["--situacao-cadastral", "baixada"], {"situacao_cadastral": "baixada"}),
+        (["--situacao-cadastral", "ativa"], {"situacao_cadastral": "ativa"}),
+        (
+            [
+                "--uf", "RJ",
+                "--municipio", e["municipio_codigo"],
+                "--tipo-negocio", e["tipo_negocio_esperado"],
+                "--situacao-cadastral", e["situacao_cadastral"],
+            ],
+            {
+                "uf": "RJ",
+                "municipio_codigo": e["municipio_codigo"],
+                "tipo_negocio": e["tipo_negocio_esperado"],
+                "situacao_cadastral": e["situacao_cadastral"],
+            },
+        ),
+    ]  # fmt: skip
+    achados = []
+    for argumentos, filtros in casos:
+        codigo, saida, _ = _rodar(capsys, "consultar", "--raiz", str(raiz), *argumentos)
+        assert codigo == 0, argumentos
+        assert _itens(saida) == _pela_biblioteca(raiz, **filtros), argumentos
+        achados.append(len(_itens(saida)))
+    # Cada filtro tira linhas ou ao menos devolve algo: o cenário exercita os dois lados.
+    assert (
+        achados[1] == 0 and 0 < achados[6] < len(todos) and 0 < achados[7] < len(todos)
+    )
+    assert 0 < achados[2] < len(todos) and achados[0] == len(todos)
+
+
+def test_municipio_inexistente_devolve_zero_itens_e_nao_e_recusa(
+    publicado: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    codigo, saida, _ = _rodar(
+        capsys, "consultar", "--raiz", str(publicado["raiz"]), "--municipio", "0000"
+    )
+
+    assert codigo == 0
+    assert _itens(saida) == [] and json.loads(saida)["proximo"] is None
+
+
+def test_consultar_pagina_pelo_cursor_sem_perder_nem_repetir(
+    publicado: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    raiz = str(publicado["raiz"])
+    todos = _todos_os_itens(publicado["raiz"], capsys)
+    colhidos: list[dict[str, Any]] = []
+    cursor: str | None = None
+    paginas = 0
+    while True:
+        extra = ["--apos", cursor] if cursor else []
+        codigo, saida, _ = _rodar(
+            capsys, "consultar", "--raiz", raiz, "--limite", "3", *extra
+        )
+        assert codigo == 0
+        pagina = json.loads(saida)
+        assert len(pagina["itens"]) <= 3
+        colhidos += pagina["itens"]
+        paginas += 1
+        cursor = pagina["proximo"]
+        if cursor is None:
+            break
+    assert colhidos == todos and paginas == -(-len(todos) // 3)
+    assert [e["cnpj"] for e in colhidos] == sorted(e["cnpj"] for e in colhidos)
+
+
+def test_consultar_repete_a_mesma_resposta_na_mesma_versao_e_muda_na_versao_nova(
+    publicado: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    raiz = str(publicado["raiz"])
+    comando = ("consultar", "--raiz", raiz, "--uf", "RJ", "--limite", "4")
+    primeira, segunda = _rodar(capsys, *comando), _rodar(capsys, *comando)
+
+    assert primeira[:2] == segunda[:2] and primeira[0] == 0
+    (metrica,) = metricas(primeira[2])
+    assert metrica["linhas"]["rfb"]["devolvidas"] == 4
+    assert set(metrica["etapas_s"]) == {"consulta"}
+
+    nova = argumentos_importar(
+        publicado["raiz"], publicado["rfb"], publicado["osm"], versao_osm="2026-12-02"
+    )
+    assert cli.main(nova) == 0
+    capsys.readouterr()
+    depois = _rodar(capsys, *comando)
+    assert json.loads(depois[1])["versao"] != json.loads(primeira[1])["versao"]
+
+
+def test_consultar_so_devolve_as_colunas_do_modelo_e_nenhum_cpf_sem_mascara(
+    publicado: dict[str, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    from raio_x.catalogo import Estabelecimento
+
+    codigo, saida, _ = _rodar(capsys, "consultar", "--raiz", str(publicado["raiz"]))
+
+    assert codigo == 0
+    colunas = {campo.name for campo in fields(Estabelecimento)}
+    assert all(set(item) == colunas for item in _itens(saida))
+    # CNPJ tem 14 dígitos; uma sequência de exatamente 11 seria um CPF sem máscara.
+    assert re.search(r"(?<!\d)\d{11}(?!\d)", saida) is None
+
+
+def test_ajuda_lista_os_quatro_subcomandos(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as saiu:
+        cli.main(["catalogo", "--help"])
+
+    assert saiu.value.code == 0
+    ajuda = capsys.readouterr().out
+    for nome in ("importar", "reverter", "situacao", "consultar"):
+        assert nome in ajuda
