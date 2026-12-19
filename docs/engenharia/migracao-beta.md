@@ -273,13 +273,18 @@ Há dois backups e dois caminhos de volta. Eles não se combinam:
 
 - **Caminho A, restore manual de `B0`:** volta os dados de `saida/`, sem mexer no código. Serve nos passos 2 a 5, que não trocam o código, e depois do passo 6 quando não há `BI` (o código não foi trocado por `scripts/implantar.sh`).
 - **Caminho B, rollback de implantação:** só `scripts/reverter.sh`. Ele restaura o backup **registrado pela implantação (`BI`)** com `sift restaurar <BI> <saida> --substituir` e só então volta o link `atual` ([rollback](runbooks/rollback.md)). Quando o código foi trocado, este é o único caminho: o script já restaura os dados.
-- **Nunca os dois em sequência.** Restaurar `B0` e depois rodar `reverter.sh` (ou o contrário) faria o segundo restore repor o estado de outro backup sobre o primeiro, e o estado final deixaria de ser o que se validou. O estado que cada caminho devolve é o do seu backup: `B0` para o A, `BI` para o B. Eles só coincidem se nada foi gravado em `saida/` entre os dois. O `BI` só existe depois da implantação; quando existir, gere a lista do manifesto (primeiro comando do item 5) para o `B0` e para o `BI`, compare-as com `diff` e registre a diferença antes de escolher o caminho.
+- **Nunca os dois em sequência.** Restaurar `B0` e depois rodar `reverter.sh` (ou o contrário) faria o segundo restore repor o estado de outro backup sobre o primeiro, e o estado final deixaria de ser o que se validou. O estado que cada caminho devolve é o do seu backup: `B0` para o A, `BI` para o B. Eles só coincidem se nada foi gravado em `saida/` entre os dois. O `BI` só existe depois da implantação; quando existir, restaure o `BI` num destino vazio, como no item 2, e rode o bloco do manifesto do item 5 com `BACKUP` igual ao `B0` e `SAIDA` igual a essa pasta. O que o bloco acusar é a diferença entre `B0` e `BI`: registre-a antes de escolher o caminho.
 
-1. **Passo 0: hashes e `B0`.** Feche a aplicação, colete os hashes de `saida/` e só então faça o backup. Guarde os dois fora de `saida/`. O `find` usa o mesmo critério do backup (todo arquivo regular, menos os temporários de escrita atômica; detalhe no item 5), para que `b0.sha` e o manifesto de `B0` tenham os mesmos arquivos.
+1. **Passo 0: hashes e `B0`.** Feche a aplicação, colete os hashes de `saida/` e só então faça o backup. Guarde os dois fora de `saida/`. O `find` usa o mesmo critério do backup (todo arquivo regular, menos os temporários de escrita atômica; detalhe no item 5), para que `b0.sha` e o manifesto de `B0` tenham os mesmos arquivos. O bloco para no primeiro erro: se a coleta dos hashes falhar, não deixa `b0.sha` e não faz o backup.
 
    ```bash
-   (cd saida && find . -regextype posix-extended -type f ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum) > ~/backups-sift/b0.sha
-   sift backup saida/ ~/backups-sift/b0.tar.gz
+   (
+     set -euo pipefail
+     mkdir -p ~/backups-sift
+     (cd saida && find . -regextype posix-extended -type f ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum -z) > ~/backups-sift/b0.sha.parcial
+     mv ~/backups-sift/b0.sha.parcial ~/backups-sift/b0.sha
+     sift backup saida/ ~/backups-sift/b0.tar.gz
+   )
    ```
 
 2. **Ensaio de restore** (parte do passo 0), num destino inexistente ou vazio, que o comando aceita sem `--substituir`. Confira o resultado como no item 5:
@@ -300,23 +305,48 @@ Há dois backups e dois caminhos de volta. Eles não se combinam:
 
    O conjunto comparado é o do backup, não um filtro próprio. O `sift backup` grava no manifesto todo arquivo regular de `saida/`, inclusive os ocultos e os arquivos comuns terminados em `.tmp`, e deixa de fora só os temporários de escrita atômica, de nome `.<nome>.<32 hex>.tmp` (`_TEMPORARIO_ATOMICO` e `_inventariar`, em `src/raio_x/db/__init__.py`). Um filtro `! -name '*.tmp'` diverge nos dois sentidos: acusa como ausente um arquivo comum `.tmp` que voltou intacto e o omite dos dois lados da alternativa, que então não vê bytes alterados nele.
 
-   Pelo manifesto (qualquer backup): os hashes esperados saem do manifesto, e os restaurados são calculados sobre os mesmos caminhos. Arquivo do manifesto ausente ou com bytes diferentes faz o `diff` sair com 1. Arquivo gravado depois da restauração não entra na comparação.
+   Pelo manifesto (qualquer backup): os hashes esperados saem do manifesto, e os restaurados são calculados sobre os mesmos caminhos. O bloco sai com 1 e **não imprime `igual`** quando qualquer etapa falha: backup ausente ou ilegível, manifesto inválido, pasta restaurada ausente, arquivo do manifesto ausente ou com bytes diferentes, ou número de arquivos da pasta diferente do número do manifesto. Só imprime `igual` depois de ler o manifesto e de as duas listas serem idênticas. Um manifesto válido sem arquivos, conferido com uma pasta restaurada sem arquivos, também é `igual`; lista vazia por falha de leitura é recusada. Rode-o antes de abrir o app: arquivo gravado depois da restauração faz a contagem falhar. As listas usam registros separados por NUL (`sha256sum -z`), então nomes com quebra de linha são comparados sem erro. O bloco usa GNU coreutils, sed e findutils.
 
    ```bash
-   BACKUP=~/backups-sift/b0.tar.gz   # no caminho B: o BI que o `reverter.sh --verificar` imprimiu
-   SAIDA=saida                       # no ensaio do item 2: /tmp/ensaio-saida
-   tar -xzOf "$BACKUP" MANIFESTO.json | python3 -c 'import json, sys
-   for rel, info in sorted(json.load(sys.stdin)["arquivos"].items()):
-       print(info["sha256"] + "  ./" + rel)' > /tmp/esperado.sha
-   (cd "$SAIDA" && sed 's/^[0-9a-f]\{64\}  //' /tmp/esperado.sha | tr '\n' '\0' | xargs -r0 sha256sum) > /tmp/restaurado.sha
-   diff /tmp/esperado.sha /tmp/restaurado.sha && echo igual
+   (
+     set -euo pipefail
+     BACKUP=${BACKUP:-$HOME/backups-sift/b0.tar.gz}   # no caminho B: o BI que o `reverter.sh --verificar` imprimiu
+     SAIDA=${SAIDA:-saida}                            # no ensaio do item 2: /tmp/ensaio-saida
+     falha() { echo "ERRO: $1" >&2; exit 1; }
+     [ -f "$BACKUP" ] || falha "backup de referência ausente: $BACKUP"
+     [ -d "$SAIDA" ] || falha "pasta restaurada ausente: $SAIDA"
+     python3 -c 'import json, re, sys, tarfile
+   with tarfile.open(sys.argv[1], "r:*") as tar:
+       manifesto = json.load(tar.extractfile("MANIFESTO.json"))
+   if manifesto["versao_backup"] != 1 or not isinstance(manifesto["arquivos"], dict):
+       sys.exit("manifesto inválido")
+   for rel, info in sorted(manifesto["arquivos"].items()):
+       if not re.fullmatch("[0-9a-f]{64}", info["sha256"]):
+           sys.exit("hash inválido no manifesto: " + rel)
+       sys.stdout.write(info["sha256"] + "  ./" + rel + "\x00")' "$BACKUP" > /tmp/esperado.sha || falha "não foi possível ler o manifesto de $BACKUP"
+     sed -z 's/^[0-9a-f]\{64\}  //' /tmp/esperado.sha | (cd "$SAIDA" && xargs -r0 sha256sum -z) > /tmp/restaurado.sha || falha "arquivo do manifesto ausente ou ilegível em $SAIDA"
+     n_ref=$(tr -cd '\0' < /tmp/esperado.sha | wc -c)
+     n_dir=$(cd "$SAIDA" && find . -regextype posix-extended -type f ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | tr -cd '\0' | wc -c)
+     [ "$n_ref" -eq "$n_dir" ] || falha "$SAIDA tem $n_dir arquivos e o manifesto, $n_ref"
+     cmp -s /tmp/esperado.sha /tmp/restaurado.sha || { diff <(tr '\0' '\n' < /tmp/esperado.sha) <(tr '\0' '\n' < /tmp/restaurado.sha) >&2 || true; falha "$SAIDA difere do manifesto"; }
+     echo igual
+   )
    ```
 
-   Pelos hashes do passo 0 (caminho A, alternativa): repita a coleta do passo 0, com o mesmo `find`, sobre a pasta restaurada e compare com `b0.sha`.
+   Pelos hashes do passo 0 (caminho A, alternativa): repita a coleta do passo 0, com o mesmo `find`, sobre a pasta restaurada e compare com `b0.sha`. O bloco também sai com 1, sem `igual`, se `b0.sha` estiver ausente ou ilegível, se a pasta restaurada não existir, se a coleta falhar ou se as listas diferirem. `b0.sha` vazio só confere com uma pasta restaurada vazia, isto é, com uma `saida/` que estava vazia no passo 0.
 
    ```bash
-   (cd "$SAIDA" && find . -regextype posix-extended -type f ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum) > /tmp/restaurado-b0.sha
-   diff ~/backups-sift/b0.sha /tmp/restaurado-b0.sha && echo igual
+   (
+     set -euo pipefail
+     B0SHA=${B0SHA:-$HOME/backups-sift/b0.sha}
+     SAIDA=${SAIDA:-saida}                            # no ensaio do item 2: /tmp/ensaio-saida
+     falha() { echo "ERRO: $1" >&2; exit 1; }
+     { [ -f "$B0SHA" ] && [ -r "$B0SHA" ]; } || falha "hashes do passo 0 ausentes ou ilegíveis: $B0SHA"
+     [ -d "$SAIDA" ] || falha "pasta restaurada ausente: $SAIDA"
+     (cd "$SAIDA" && find . -regextype posix-extended -type f ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum -z) > /tmp/restaurado-b0.sha || falha "não foi possível calcular os hashes de $SAIDA"
+     cmp -s "$B0SHA" /tmp/restaurado-b0.sha || { diff <(tr '\0' '\n' < "$B0SHA") <(tr '\0' '\n' < /tmp/restaurado-b0.sha) >&2 || true; falha "$SAIDA difere de $B0SHA"; }
+     echo igual
+   )
    ```
 
    Depois, abra o app e confira a fila e o histórico de lotes.
