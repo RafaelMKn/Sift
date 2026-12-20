@@ -39,6 +39,27 @@ def test_listar_execucoes_filtra_origem_e_aplica_limite(arm):
     assert len(arm.execucao.listar_execucoes(WS_A, limite=1)) == 1
 
 
+def test_listar_execucoes_pagina_pelo_cursor_sem_perder_nem_repetir(arm):
+    for n in range(7):  # instantes repetidos: o desempate pelo id também tem de paginar
+        _criar(arm, WS_A, f"run-{n}", "avulsa", f"2026-12-01T12:0{n // 3}:00+00:00")
+    esperado = [e["investigation_run_id"] for e in arm.execucao.listar_execucoes(WS_A)]
+    assert len(esperado) == 7
+    vistos, cursor = [], None
+    while True:
+        pagina = arm.execucao.listar_execucoes(WS_A, limite=2, antes_de=cursor)
+        vistos += [e["investigation_run_id"] for e in pagina]
+        if len(pagina) < 2:
+            break
+        cursor = (pagina[-1]["criada_em"], pagina[-1]["investigation_run_id"])
+    assert vistos == esperado
+
+
+@pytest.mark.parametrize("cursor", [("so-um",), ("a", "b", "c"), (1, "x"), "texto"])
+def test_listar_execucoes_recusa_cursor_invalido(arm, cursor):
+    with pytest.raises(ExecucaoInvalida):
+        arm.execucao.listar_execucoes(WS_A, antes_de=cursor)
+
+
 @pytest.mark.parametrize("limite", [0, -1, 10_001, True, "5", 1.5])
 def test_listar_execucoes_recusa_limite_invalido(arm, limite):
     with pytest.raises(ExecucaoInvalida):

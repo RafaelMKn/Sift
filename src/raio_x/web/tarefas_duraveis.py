@@ -70,7 +70,7 @@ LIMITE_TENTATIVAS_ITEM = 2
 ESTADOS_EM_ABERTO = ("na_fila", "rodando", "pausando", "pausada", "cancelando")
 ESTADOS_DE_RETOMADA = ("na_fila", "rodando", "pausando", "cancelando")
 ESTADOS_TERMINAIS = ("cancelada", "concluida", "falhou")
-LIMITE_LISTAGEM = 1000
+PAGINA_LISTAGEM = 500
 PASSO_DE_ESPERA_S = 1.0
 MENSAGEM_LOTE_EM_ANDAMENTO = "Já existe um processamento da planilha em andamento"
 MENSAGEM_NAO_ENCONTRADA = "Tarefa não encontrada"
@@ -85,6 +85,19 @@ _ETAPA_DO_ESTADO = {
     "concluida": "Concluída",
     "falhou": "Falhou",
 }
+# O cliente de hoje (`web/src/api.ts`, tipo `Tarefa`) só conhece quatro estados. As rotas de sempre
+# mostram o estado durável traduzido para eles; o estado completo vai em `estado_execucao`.
+_ESTADO_LEGADO = {
+    "na_fila": "na_fila",
+    "rodando": "rodando",
+    "pausando": "rodando",  # ainda termina o item em curso
+    "cancelando": "rodando",
+    "pausada": "na_fila",  # parada, à espera de `retomar`: não é terminal, o cliente segue consultando
+    "cancelada": "falhou",  # o histórico do lote já a registra como falha ("Tarefa cancelada")
+    "concluida": "concluida",
+    "falhou": "falhou",
+}
+ERRO_DA_CANCELADA = "Tarefa cancelada"
 _ETAPA_AO_VIVO = frozenset({"rodando", "pausando", "cancelando", "falhou"})
 _PEDIDOS = {
     "pausar": "pedir_pausa",
@@ -102,6 +115,7 @@ class PortaTarefas(ArmazenamentoCiclo, ArmazenamentoFila, Protocol):
         *,
         tipo_origem: str | None = None,
         limite: int = ...,
+        antes_de: tuple[str, str] | None = None,
     ) -> list[dict[str, Any]]: ...
 
     def contar_work_items(
@@ -246,14 +260,14 @@ class _Passada:
     def _iniciar(self) -> bool:
         """Põe a execução em `rodando`, ou fecha o pedido que ela já tinha. Falso se não há o que fazer."""
         ws = self.dono.ws
+        # Antes de fechar um pedido ou iniciar: nenhum item da execução pode ter lease vivo de outro dono.
+        self._aguardar_leases()
         estado = self._fechar_pedido()
         if estado == "na_fila":
             try:
                 estado = self.ciclo.iniciar(ws, self.run_id).estado
             except (TransicaoInvalida, EstadoAnteriorDivergente):
                 return False  # um pedido de pausa ou cancelamento chegou antes
-        elif estado == "rodando":
-            self._aguardar_leases()
         if estado == "rodando":
             self.dono.ao_iniciar(self.plano)
         return estado == "rodando"
@@ -451,11 +465,15 @@ class _Passada:
         resultados = list(self._resultados(ACAO_VERIFICAR).values())
         _gravar(self.pasta / "resultado.json", resultados)
         with self.dono.fechamento():
+            if not self.ciclo.pode_tomar_item(self.dono.ws, self.run_id):
+                return False  # pausa ou cancelamento pedidos: o laço os fecha
+            # Como no legado, o histórico vem antes do estado: se a gravação falhar, a tarefa falha
+            # com o erro dela (`_rodar`) e o lote não é ativado.
+            self.dono.ao_concluir(self.plano)
             try:
                 self.ciclo.concluir(self.dono.ws, self.run_id)
             except (TransicaoInvalida, EstadoAnteriorDivergente):
-                return False  # pausa ou cancelamento pedidos: o laço os fecha
-            self.dono.ao_concluir(self.plano)
+                return False
         return True
 
     def _falhar(self, motivo: str) -> bool:
@@ -564,7 +582,11 @@ class TarefasDuraveis:
             return ao_vivo
         return _ETAPA_DO_ESTADO[estado]
 
-    def _erro_de(self, run_id: str, linha: dict[str, Any]) -> str | None:
+    def _erro_de(
+        self, run_id: str, linha: dict[str, Any], *, legado: bool
+    ) -> str | None:
+        if legado and linha["estado"] == "cancelada":
+            return ERRO_DA_CANCELADA
         if linha["estado"] != "falhou":
             return None
         with self._trava:
@@ -588,9 +610,18 @@ class TarefasDuraveis:
         }
 
     def _visao(
-        self, porta: PortaTarefas, linha: dict[str, Any], arquivos: dict[str, str]
+        self,
+        porta: PortaTarefas,
+        linha: dict[str, Any],
+        arquivos: dict[str, str],
+        *,
+        legado: bool = False,
     ) -> Registro | None:
-        """A tarefa no formato de sempre (`/api/tarefas`), mais os campos novos da execução."""
+        """A tarefa no formato de sempre (`/api/tarefas`), mais os campos novos da execução.
+
+        `legado` (as rotas de sempre): `estado` traduzido para os quatro que o cliente conhece.
+        As rotas novas (pausar, cancelar, retomar) trazem o estado durável completo.
+        """
         run_id = linha["investigation_run_id"]
         plano = self._plano_de(porta, run_id)
         if plano is None:
@@ -602,14 +633,15 @@ class TarefasDuraveis:
         return {
             "id": run_id,
             "tipo": plano.tipo,
-            "estado": linha["estado"],
+            "estado": _ESTADO_LEGADO[linha["estado"]] if legado else linha["estado"],
             "etapa": self._etapa_de(run_id, linha["estado"]),
             "feitos": contagens.get("concluido", 0),
             "total": total,
             "criada_em": _segundos(linha["criada_em"]),
             "terminada_em": _segundos(linha["terminada_em"]),
-            "erro": self._erro_de(run_id, linha),
+            "erro": self._erro_de(run_id, linha, legado=legado),
             **self._campos_do_tipo(porta, linha, plano, arquivos),
+            "estado_execucao": linha["estado"],
             "investigation_run_id": run_id,
             "tipo_origem": linha["tipo_origem"],
             "prospecting_run_id": linha["prospecting_run_id"],
@@ -621,23 +653,37 @@ class TarefasDuraveis:
         return self._fechamento
 
     def listar(self) -> list[Registro]:
+        """Todas as tarefas da web, da mais nova para a mais antiga, sem teto (como a memória)."""
         with self._fechamento, self._abrir() as porta:
-            linhas = porta.listar_execucoes(
-                self.ws, tipo_origem="avulsa", limite=LIMITE_LISTAGEM
-            )
             arquivos = self._arquivos()
-            visoes = [self._visao(porta, linha, arquivos) for linha in linhas]
+            visoes: list[Registro | None] = []
+            cursor: tuple[str, str] | None = None
+            while True:
+                linhas = porta.listar_execucoes(
+                    self.ws,
+                    tipo_origem="avulsa",
+                    limite=PAGINA_LISTAGEM,
+                    antes_de=cursor,
+                )
+                visoes.extend(
+                    self._visao(porta, linha, arquivos, legado=True) for linha in linhas
+                )
+                if len(linhas) < PAGINA_LISTAGEM:
+                    break
+                cursor = (linhas[-1]["criada_em"], linhas[-1]["investigation_run_id"])
         return [v for v in visoes if v is not None]
 
     def obter(self, id_: str) -> Registro | None:
         with self._fechamento, self._abrir() as porta:
-            return self._obter(porta, id_)
+            return self._obter(porta, id_, legado=True)
 
-    def _obter(self, porta: PortaTarefas, id_: str) -> Registro | None:
+    def _obter(
+        self, porta: PortaTarefas, id_: str, *, legado: bool = False
+    ) -> Registro | None:
         linha = porta.obter_execucao(self.ws, id_)
         if linha is None:
             return None
-        return self._visao(porta, linha, self._arquivos())
+        return self._visao(porta, linha, self._arquivos(), legado=legado)
 
     # ------------------------------------------------------------------ criação
     def _lote_em_aberto(self, porta: PortaTarefas) -> bool:
@@ -793,12 +839,14 @@ class TarefasDuraveis:
 
     # ------------------------------------------------------------------ histórico de lotes
     def ao_iniciar(self, plano: _Plano) -> None:
+        """Sem engolir o erro, como o legado: histórico que não grava derruba a tarefa."""
         if plano.tipo == TIPO_LOTE:
-            self._historico(lambda h: h.atualizar(plano.ref, estado="rodando"))
+            HistoricoLotes(self.saida).atualizar(plano.ref, estado="rodando")
 
     def ao_concluir(self, plano: _Plano) -> None:
+        """Idem: ativar o lote faz parte de concluir a tarefa."""
         if plano.tipo == TIPO_LOTE:
-            self._historico(lambda h: h.concluir(plano.ref))
+            HistoricoLotes(self.saida).concluir(plano.ref)
 
     def ao_cancelar(self, plano: _Plano) -> None:
         if plano.tipo == TIPO_LOTE:

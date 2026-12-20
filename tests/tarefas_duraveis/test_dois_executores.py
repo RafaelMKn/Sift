@@ -1,0 +1,151 @@
+"""Rodada 2 do QA: dois apps sobre o mesmo SQLite nunca têm duas coletas ao mesmo tempo na mesma tarefa.
+
+O segundo app só fecha um pedido de pausa ou de cancelamento, e só inicia uma tarefa na fila, depois
+de o item do primeiro terminar ou de o lease dele vencer. Relógio injetado; sem `sleep` longo.
+"""
+
+import pytest
+
+pytest.importorskip("fastapi")
+from apoio import (  # noqa: E402
+    URL_A,
+    URL_B,
+    URL_C,
+    WS,
+    Buscador,
+    Relogio,
+    csv_de,
+    esperar,
+    esperar_estado,
+    execucao_do_banco,
+    itens_do_banco,
+    ligar,
+    montar,
+)
+
+from raio_x.execucao.ciclo import Ciclo  # noqa: E402
+from raio_x.execucao.fila import Fila  # noqa: E402
+
+LEASE_S = 60.0
+
+
+def _em_execucao(tmp_path, id_):
+    return [i for i in itens_do_banco(tmp_path, id_) if i["estado"] == "em_execucao"]
+
+
+def _estado(tmp_path, id_):
+    return execucao_do_banco(tmp_path, id_)["estado"]
+
+
+@pytest.mark.parametrize(
+    ("pedido", "aberto", "fechada"),
+    [("pausar", "pausando", "pausada"), ("cancelar", "cancelando", "cancelada")],
+)
+def test_subida_nao_fecha_pedido_enquanto_o_outro_app_tem_o_item(
+    tmp_path, pedido, aberto, fechada
+):
+    relogio = Relogio()
+    primeiro_buscador = Buscador(parar_na=1)
+    primeiro = montar(tmp_path, ligar(tmp_path, relogio), primeiro_buscador)
+    tarefa = primeiro.processar_planilha(csv_de(tmp_path, [URL_A, URL_B, URL_C]))
+    id_ = tarefa["id"]
+    assert primeiro_buscador.chegou.wait(10)
+    assert getattr(primeiro, pedido)(id_)["estado"] == aberto
+
+    visto_na_espera = []
+
+    def esperar_passo(segundos):
+        # O segundo app está esperando o lease: o pedido ainda não pode estar fechado.
+        visto_na_espera.append(
+            (_estado(tmp_path, id_), len(_em_execucao(tmp_path, id_)))
+        )
+        if len(visto_na_espera) == 1:
+            primeiro_buscador.liberar.set()  # o primeiro app termina a coleta e fecha o pedido
+            esperar(lambda: _estado(tmp_path, id_) == fechada)
+        relogio.avancar(1)
+
+    segundo_buscador = Buscador()
+    segundo = montar(
+        tmp_path, ligar(tmp_path, relogio, esperar=esperar_passo), segundo_buscador
+    )
+    relatorio = segundo.na_subida()
+    assert relatorio.retomadas == (id_,)
+    esperar(lambda: segundo._exec._work_queue.empty())  # noqa: SLF001
+    segundo._exec.shutdown(wait=True)  # noqa: SLF001
+    primeiro._exec.shutdown(wait=True)  # noqa: SLF001
+
+    assert visto_na_espera[0] == (aberto, 1)  # pedido aberto, item do primeiro vivo
+    assert _estado(tmp_path, id_) == fechada
+    assert not _em_execucao(tmp_path, id_)
+    assert segundo_buscador.urls == [] and primeiro_buscador.urls == [URL_A]
+
+
+def test_pausada_por_lease_vencido_so_depois_do_vencimento(tmp_path):
+    relogio = Relogio()
+    primeiro_buscador = Buscador(parar_na=1)
+    primeiro = montar(tmp_path, ligar(tmp_path, relogio), primeiro_buscador)
+    tarefa = primeiro.processar_planilha(csv_de(tmp_path, [URL_A, URL_B]))
+    id_ = tarefa["id"]
+    assert primeiro_buscador.chegou.wait(10)
+    primeiro.pausar(id_)
+    esperas = []
+
+    def esperar_passo(segundos):
+        esperas.append(_estado(tmp_path, id_))
+        relogio.avancar(LEASE_S + 1)  # o dono do item sumiu: o lease vence
+
+    segundo = montar(tmp_path, ligar(tmp_path, relogio, esperar=esperar_passo))
+    segundo.na_subida()
+    esperar(lambda: _estado(tmp_path, id_) == "pausada")
+    assert esperas == ["pausando"]  # esperou uma vez, ainda com o pedido aberto
+    primeiro_buscador.liberar.set()
+    primeiro._exec.shutdown(wait=True)  # noqa: SLF001
+    segundo._exec.shutdown(wait=True)  # noqa: SLF001
+
+
+def test_retomar_nao_comeca_enquanto_outro_dono_tem_item_da_tarefa(tmp_path):
+    """Tarefa na fila com um item em execução de outro dono: só segue quando o lease vence."""
+    relogio = Relogio()
+    primeiro = montar(tmp_path, ligar(tmp_path, relogio), Buscador())
+    solta = _segurar(primeiro)
+    tarefa = primeiro.processar_planilha(csv_de(tmp_path, [URL_A, URL_B]))
+    id_ = tarefa["id"]
+    primeiro._exec.shutdown(wait=False, cancel_futures=True)  # noqa: SLF001
+    solta.set()
+    execucao = ligar(tmp_path, relogio)
+    with (
+        execucao.abrir() as porta
+    ):  # outro dono tomou um item e a tarefa voltou à fila com ele vivo
+        ciclo = Ciclo(porta, agora=relogio)
+        ciclo.iniciar(WS, id_)
+        tomado = Fila(porta, WS, relogio=relogio).tomar(
+            "outro-app", duracao_lease_s=LEASE_S, investigation_run_id=id_
+        )
+        assert tomado is not None
+        ciclo.pedir_pausa(WS, id_)
+        ciclo.fechar_pedido(WS, id_)
+        ciclo.retomar(WS, id_)
+    assert _estado(tmp_path, id_) == "na_fila" and len(_em_execucao(tmp_path, id_)) == 1
+
+    vistos = []
+    buscador = Buscador()
+
+    def esperar_passo(segundos):
+        vistos.append((_estado(tmp_path, id_), len(buscador.urls)))
+        relogio.avancar(LEASE_S + 1)
+
+    segundo = montar(
+        tmp_path, ligar(tmp_path, relogio, esperar=esperar_passo), buscador
+    )
+    segundo.na_subida()
+    assert esperar_estado(segundo, id_)["estado"] == "concluida"
+    assert vistos == [("na_fila", 0)]  # nada rodou, nem o início, antes do lease vencer
+    segundo._exec.shutdown(wait=True)  # noqa: SLF001
+
+
+def _segurar(tarefas):
+    import threading
+
+    solta = threading.Event()
+    tarefas._exec.submit(lambda: solta.wait(10))  # noqa: SLF001
+    return solta

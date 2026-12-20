@@ -117,7 +117,7 @@ def esperar_estado(tarefas, id_, estados=TERMINAIS, prazo=10.0):
     limite = time.monotonic() + prazo
     while time.monotonic() < limite:
         tarefa = tarefas.obter(id_)
-        if tarefa is not None and tarefa["estado"] in estados:
+        if tarefa is not None and tarefa["estado_execucao"] in estados:
             return tarefa
         time.sleep(0.005)
     raise AssertionError(f"a tarefa não chegou a {estados}: {tarefas.obter(id_)}")

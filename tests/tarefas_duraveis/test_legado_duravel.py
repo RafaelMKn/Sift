@@ -26,7 +26,7 @@ CAMPOS_LEGADOS = {
     "id", "tipo", "estado", "etapa", "feitos", "total", "criada_em", "terminada_em", "erro",
 }  # fmt: skip
 CAMPOS_NOVOS = {
-    "investigation_run_id", "tipo_origem", "prospecting_run_id", "iniciada_em", "motivo",
+    "estado_execucao", "investigation_run_id", "tipo_origem", "prospecting_run_id", "iniciada_em", "motivo",
 }  # fmt: skip
 CSV = b"id,url\numa,https://example-a.com.br/\nduas,https://example-b.com.br/\n"
 
@@ -233,3 +233,27 @@ def test_estado_terminal_so_aparece_com_o_historico_do_lote_ja_gravado(
     esperar(terminou)
     assert vistos[0] == ("concluido" if gravacao == "concluir" else "falhou")
     tarefas._exec.shutdown(wait=True)  # noqa: SLF001
+
+
+def test_falha_ao_gravar_o_historico_ao_concluir_deixa_tarefa_e_lote_iguais_ao_legado(
+    cliente, monkeypatch, modo
+):
+    """Com erro de escrita ao concluir, a tarefa falha com o erro, o lote falha e nenhum lote é ativado."""
+    original = HistoricoLotes.concluir
+
+    def concluir_que_falha(self, lote_id):
+        raise OSError("disco cheio simulado")
+
+    monkeypatch.setattr(HistoricoLotes, "concluir", concluir_que_falha)
+    criada = _upload(cliente).json()
+    tarefa = _esperar(cliente, criada["id"])
+    assert tarefa["estado"] == "falhou", tarefa
+    assert tarefa["erro"] == "OSError: disco cheio simulado"
+    historico = cliente.get("/api/lotes").json()
+    (lote,) = historico["lotes"]
+    assert (
+        lote["estado"] == "falhou" and lote["erro"] == "OSError: disco cheio simulado"
+    )
+    assert historico["ativo"] is None
+    monkeypatch.setattr(HistoricoLotes, "concluir", original)
+    assert _upload(cliente).status_code == 202  # falha é terminal: o lote novo é aceito

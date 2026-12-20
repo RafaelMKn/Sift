@@ -6,7 +6,20 @@ Liga as tarefas da web (consulta avulsa e lote) às InvestigationRun das partes 
 
 - **Não muda:** `GET /api/tarefas`, `GET /api/tarefas/{id}`, `POST /api/tarefas/consulta`, `POST /api/tarefas/lote`, `POST /api/tarefas/lote/upload` e as rotas de lote. Os campos (`id`, `tipo`, `estado`, `etapa`, `feitos`, `total`, `criada_em`, `terminada_em`, `erro`, e `arquivo` e `lote_id` ou `url` e `resultado_id`), os códigos e as mensagens são os de antes. O contrato OpenAPI só ganha as três rotas novas (`tests/engenharia/test_ef_13_contratos.py`, `docs/api/openapi.json` sem remoções).
 - **Muda por trás:** com a execução durável ligada (`sift web` liga), cada tarefa é uma InvestigationRun avulsa e o `id` da tarefa é o `investigation_run_id` (10 caracteres hexadecimais, como antes). Sem ela (`criar_app` sem `execucao`, usado nos testes antigos), as tarefas continuam na memória, como eram, e só as três rotas novas respondem recusa.
-- **Acréscimos nos campos da tarefa** (só por adição): `investigation_run_id`, `tipo_origem`, `prospecting_run_id`, `iniciada_em` e `motivo`. Com eles a tarefa é um superconjunto da `Execucao` que o monitor da web já espera (`web/src/execucoes/tipos.ts`).
+- **Acréscimos nos campos da tarefa** (só por adição): `estado_execucao`, `investigation_run_id`, `tipo_origem`, `prospecting_run_id`, `iniciada_em` e `motivo`. Com eles a tarefa é um superconjunto da `Execucao` que o monitor da web já espera (`web/src/execucoes/tipos.ts`).
+
+## Estados nas rotas de sempre
+
+A execução tem 8 estados; o cliente de hoje (`web/src/api.ts`, `interface Tarefa`) só aceita `na_fila`, `rodando`, `concluida` e `falhou`. Um estado a mais derruba a tela de Consulta e mantém o polling de uma tarefa já parada (achado do QA na rodada 1). Por isso `GET /api/tarefas` e `GET /api/tarefas/{id}` traduzem o estado, e o estado completo vai ao lado em `estado_execucao`:
+
+| `estado_execucao` (durável) | `estado` nas rotas de sempre | Por quê |
+| --- | --- | --- |
+| `na_fila`, `rodando`, `concluida`, `falhou` | o mesmo | já eram do contrato |
+| `pausando`, `cancelando` | `rodando` | o item em curso ainda termina |
+| `pausada` | `na_fila` | parada à espera de `retomar`: não é terminal, o cliente segue consultando e `terminada_em` fica vazio |
+| `cancelada` | `falhou`, com `erro` = `Tarefa cancelada` | terminal, e é o que o histórico do lote já registra para ela |
+
+`etapa` continua dizendo o estado real (`Pausada`, `Cancelada`). As rotas novas (pausar, cancelar, retomar) devolvem o estado durável completo em `estado`, porque quem as chama conhece os estados novos. A Consulta e o monitor passam a ler `estado_execucao` quando o Frontend alinhar o cliente (parte 2 da #40); o teste `tests/tarefas_duraveis/test_contrato_legado.py` lê o `api.ts` e confere que as rotas de sempre só trazem os estados dele.
 
 ## Forma da execução
 
@@ -21,13 +34,13 @@ Cada item tem no máximo 2 tentativas (`LIMITE_TENTATIVAS_ITEM`): um lease que v
 - `feitos` é o número de itens `coletar` e `verificar` concluídos e `total` é o de itens `coletar` e `verificar`; o `preparar` não conta. Enquanto a execução não saiu da fila (`iniciada_em` vazio), `total` é 0, como na tarefa em memória.
 - `etapa` mostra o texto de sempre enquanto o processo vive e o nome do estado nos outros casos (`Na fila`, `Pausada`, `Cancelada`, `Concluída`).
 - `erro` é o texto da exceção enquanto o processo que a viu está vivo (igual ao de antes). Depois de um reinício só resta o código do banco em `motivo`, e `erro` o repete: o banco guarda só os códigos de `MOTIVOS_DE_FALHA` (`execucao-ciclo.md`), nunca texto livre (L-067).
-- A listagem traz as 1000 execuções avulsas mais novas do Workspace (`LIMITE_LISTAGEM`), da mais nova para a mais antiga. Antes não havia teto; o corte só aparece depois de mil tarefas.
+- A listagem traz todas as execuções avulsas do Workspace, da mais nova para a mais antiga, sem teto, como a lista em memória. O adaptador lê em páginas de 500 pelo cursor (`criada_em`, id) e a resposta não muda (`tests/tarefas_duraveis/test_contrato_legado.py`, de 1 a 1001 tarefas).
 
 ## Rotas novas
 
 | Rota | Efeito | Resposta |
 | --- | --- | --- |
-| `POST /api/tarefas/{id}/pausar` | pede a pausa (`pausando`; `pausada` quando o item em curso termina) | 200 e a tarefa |
+| `POST /api/tarefas/{id}/pausar` | pede a pausa (`pausando`; `pausada` quando o item em curso termina) | 200 e a tarefa, com o estado durável completo |
 | `POST /api/tarefas/{id}/cancelar` | pede o cancelamento (`cancelando`; `cancelada` ao fim do item em curso). Numa tarefa `na_fila` cancela na hora | 200 e a tarefa |
 | `POST /api/tarefas/{id}/retomar` | volta uma tarefa `pausada` à fila | 200 e a tarefa |
 
@@ -40,6 +53,7 @@ Pausar e cancelar são cooperativos: o item em curso termina e o executor, antes
 - Pausar não muda o lote no histórico (`rodando`); uma tarefa `pausada` continua contando como lote em aberto e bloqueia outro envio. Retomar a segue.
 - Cancelar põe o lote no histórico como `falhou`, com `Tarefa cancelada`, e libera um novo envio. O lote ativo não muda.
 - Concluir ativa o lote e falhar o marca `falhou`, como antes. O histórico dos lotes não ganha campo nem perde linha.
+- **Ordem e falha da gravação (L-088).** Como no legado, o histórico vem antes do estado: o executor grava `concluir` (ativa o lote) e só então conclui a execução, sob a mesma trava que as leituras e os pedidos usam. Se a gravação do histórico falhar (`OSError`, por exemplo), a tarefa falha com `OSError: <texto>`, o lote vai a `falhou` com o mesmo texto e nenhum lote é ativado, igual ao legado (`test_falha_ao_gravar_o_historico_ao_concluir_…`). O mesmo vale para a gravação de `rodando` ao iniciar. Ao falhar ou cancelar, a falha de gravar o histórico só é registrada no log (o estado da tarefa já vale e a subida seguinte alinha o lote).
 - O `resultado.json` do lote tem o mesmo conteúdo final. Enquanto a coleta corre, ele guarda só a linha coletada por último (cada coleta é gravada ao terminar, para sobreviver a um reinício); ao fim da coleta recebe todas as coletas, como o legado gravava de uma vez, e ao fim da última verificação recebe o resultado final. Nenhum desses estados intermediários é lido pelo lote ativo, porque o lote só é ativado ao concluir.
 
 ## Executor e subida
@@ -48,7 +62,7 @@ Uma thread executa (`ThreadPoolExecutor(max_workers=1)`): uma tarefa pesada por 
 
 **Subida.** O `lifespan` do app chama `Tarefas.na_subida()` uma vez: roda `Ciclo.recuperar_apos_reinicio` para o Workspace, alinha o histórico de lotes às execuções que terminaram sem o processo gravar (`lotes_reconciliados`) e põe no executor as tarefas `na_fila`, `rodando`, `pausando` e `cancelando`. Uma segunda chamada devolve o mesmo relatório e não faz nada. `pausada` e `cancelada` ficam como estão. Os itens `concluido` não voltam: um reinício no meio de um lote refaz no máximo o item que estava em curso (critério b, `tests/tarefas_duraveis/test_reinicio.py`).
 
-**Execução com lease vivo.** Se a subida encontra uma execução `rodando` cujo item ainda tem lease válido (outro processo, ou um reinício mais rápido que o lease), o executor espera, em passos de 1 s, até o lease vencer e o item voltar à fila, em vez de tomar o trabalho do outro dono.
+**Execução com lease vivo (L-092).** Antes de fechar um pedido de pausa ou de cancelamento, e antes de iniciar uma tarefa que voltou à fila, o executor espera, em passos de 1 s, que nenhum item da execução tenha lease válido (outro processo, ou um reinício mais rápido que o lease). Só então fecha o pedido (`pausando`→`pausada`, `cancelando`→`cancelada`) ou inicia. Assim a tarefa nunca fica `pausada` com um item `em_execucao`, e uma retomada nunca tem duas coletas ao mesmo tempo (`tests/tarefas_duraveis/test_dois_executores.py`, dois apps sobre o mesmo SQLite). Limite: se o dono do item sumiu, o lease vence (60 s) e o item volta à fila; a exclusão vale enquanto o dono renova o lease.
 
 ## Nenhum agendamento recorrente
 

@@ -1052,10 +1052,12 @@ class ExecucaoSqlite:
         *,
         tipo_origem: str | None = None,
         limite: int = _LIMITE_LISTAGEM,
+        antes_de: tuple[str, str] | None = None,
     ) -> list[Linha]:
         """Execuções do Workspace, da mais nova para a mais antiga (`criada_em`, depois o id).
 
         `tipo_origem` filtra por `avulsa`, `prospeccao` ou `migrada`. `limite` vai de 1 a 10.000.
+        `antes_de` é o cursor da página seguinte: o par (`criada_em`, id) da última linha vista.
         """
         _exigir_texto(workspace_id, "workspace_id")
         if tipo_origem is not None and tipo_origem not in _ORIGENS:
@@ -1072,6 +1074,13 @@ class ExecucaoSqlite:
         parametros: tuple[Any, ...] = (workspace_id,)
         if tipo_origem is not None:
             parametros += (tipo_origem,)
+        if antes_de is not None:
+            if len(antes_de) != 2 or not all(isinstance(c, str) for c in antes_de):
+                raise ExecucaoInvalida("O cursor deve ser o par (criada_em, id).")
+            filtro += (
+                " AND (criada_em < ? OR (criada_em = ? AND investigation_run_id < ?))"
+            )
+            parametros += (antes_de[0], antes_de[0], antes_de[1])
         return todos(
             self._c.tx.execute(
                 f"SELECT {_EXECUCAO} FROM investigation_run WHERE workspace_id = ?{filtro}"  # noqa: S608 — colunas e filtro fixos.

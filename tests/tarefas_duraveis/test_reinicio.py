@@ -187,7 +187,7 @@ def test_pausada_e_cancelada_continuam_como_estavam_e_nada_roda(tmp_path):
     tarefas = montar(tmp_path, ligar(tmp_path, relogio), depois)
     relatorio = tarefas.na_subida()
     assert relatorio.recuperadas == () and relatorio.retomadas == ()
-    assert {t["id"]: t["estado"] for t in tarefas.listar()} == {
+    assert {t["id"]: t["estado_execucao"] for t in tarefas.listar()} == {
         pausada["id"]: "pausada",
         cancelada["id"]: "cancelada",
     }

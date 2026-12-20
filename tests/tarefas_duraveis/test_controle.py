@@ -31,7 +31,7 @@ def _upload(cliente, conteudo=CSV):
 
 
 def _estado(cliente, id_):
-    return cliente.get(f"/api/tarefas/{id_}").json()["estado"]
+    return cliente.get(f"/api/tarefas/{id_}").json()["estado_execucao"]
 
 
 def _terminar(cliente, id_, estados):
@@ -70,7 +70,9 @@ def test_cancelar_em_andamento_impede_novas_coletas(cliente, buscador, tmp_path)
     buscador.liberar.set()
 
     fim = _terminar(cliente, tarefa["id"], ("cancelada",))
-    assert fim["terminada_em"] is not None and fim["erro"] is None
+    # As rotas de sempre mostram a cancelada como falha do contrato legado; o estado real vai ao lado.
+    assert fim["estado"] == "falhou" and fim["estado_execucao"] == "cancelada"
+    assert fim["terminada_em"] is not None and fim["erro"] == "Tarefa cancelada"
     assert buscador.urls == [URL_A]  # a coleta em curso terminou; nenhuma outra começou
     estados = [i["estado"] for i in itens_do_banco(tmp_path, tarefa["id"])]
     assert estados.count("concluido") == 2  # preparar + a coleta em curso
