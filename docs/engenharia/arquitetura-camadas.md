@@ -7,7 +7,7 @@ A [ADR 0007](../adr/0007-camadas-e-erros.md) registra a decisão. A [configuraç
 | Pontos de entrada | `__main__` → `cli`, `zona_abertura` |
 | Interface HTTP | `web` e seus submódulos |
 | Aplicação | `pipeline`, `lotes`, `exportar`, `execucao` (#145) |
-| Domínio | `analise`, `contatos`, `guardrails_*`, `liberacao`, `portfolio`, `verificacao_evidencia`; `orquestracao` (#196), acima de `observacoes`, `pistas` (#150) e `discovery` (#153), e, abaixo deles, `empresas` (#102); `site` (#169, #170), na mesma linha de `contatos`, com o [conector de sites](site.md): transporte e extração |
+| Domínio | `analise`, `contatos`, `guardrails_*`, `liberacao`, `portfolio`, `verificacao_evidencia`, `planejador_ia` (#203); `orquestracao` (#196), acima de `observacoes`, `pistas` (#150) e `discovery` (#153), e, abaixo deles, `empresas` (#102); `site` (#169, #170), na mesma linha de `contatos`, com o [conector de sites](site.md): transporte e extração |
 | Infraestrutura | `coleta`, `db`, `catalogo`, `provedores_ia` |
 | Núcleo compartilhado | `erros`, `sanitizacao`, `arquivos`, `observabilidade` |
 

@@ -45,7 +45,7 @@ ARQUIVO_TRAVA = ".publicacao.lock"
 PASTA_VERSOES = "versoes"
 PASTA_STAGING = "staging"
 PASTA_USO = "uso"
-NOME_VERSAO = re.compile(r"\d{6,}-[0-9a-f]{16}")
+NOME_VERSAO = re.compile(r"[0-9]{6,}-[0-9a-f]{16}")
 
 
 def exigir_flock() -> ModuleType:

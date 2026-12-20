@@ -37,8 +37,8 @@ from raio_x.discovery.plano import QueryPlan
 
 NOME = "catalogo"
 AVISO_OSM_SEM_CNAE = "catalogo:osm_nao_consultado_com_cnae"
-_CURSOR_RFB = re.compile(r"rfb:(\d{1,2}):(\d{14})?")
-_CURSOR_OSM = re.compile(r"osm:(\d{1,2}):((?:node|way|relation):[1-9]\d*)?")
+_CURSOR_RFB = re.compile(r"rfb:([0-9]{1,2}):([0-9]{14})?")
+_CURSOR_OSM = re.compile(r"osm:([0-9]{1,2}):((?:node|way|relation):[1-9][0-9]*)?")
 
 
 def _tipos_do_osm(etiquetas: dict[str, str]) -> tuple[str, ...]:

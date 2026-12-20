@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FonteDeExecucoes } from "./fonte";
-import { mensagemDoErro } from "./fonte";
+import { ErroFonte, mensagemDoErro } from "./fonte";
 import type {
   AcaoDeControle,
   DetalheDaExecucao,
@@ -30,7 +30,7 @@ export function useAcoes(
   fonte: FonteDeExecucoes,
   id: string,
   detalhe: Recurso<DetalheDaExecucao>,
-  eventos: Recurso<EventoDeExecucao[]>,
+  eventos: Recurso<EventoDeExecucao[]> | null,
 ) {
   const [resultado, setResultado] = useState<Resultado>({
     erro: null,
@@ -40,10 +40,15 @@ export function useAcoes(
   async function pedir(acao: AcaoDeControle) {
     setResultado({ erro: null, duplicada: null });
     try {
-      const nova = await fonte[acao](id);
-      if (acao === "duplicar")
+      if (acao === "duplicar") {
+        if (!fonte.duplicar)
+          throw new ErroFonte("indisponivel", "Ainda não disponível.");
+        const nova = await fonte.duplicar(id);
         setResultado({ erro: null, duplicada: nova.investigation_run_id });
-      else detalhe.definir((antes) => antes && { ...antes, execucao: nova });
+      } else {
+        const nova = await fonte[acao](id);
+        detalhe.definir((antes) => antes && { ...antes, execucao: nova });
+      }
     } catch (e) {
       setResultado({
         erro: `Não foi possível ${VERBO[acao]}: ${mensagemDoErro(e)}`,
@@ -51,7 +56,7 @@ export function useAcoes(
       });
     }
     detalhe.recarregar();
-    eventos.recarregar();
+    eventos?.recarregar();
   }
 
   return { resultado, pedir };

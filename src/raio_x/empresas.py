@@ -119,7 +119,7 @@ def _digito(base: str, pesos: tuple[int, ...]) -> str:
 def normalizar_cnpj(valor: str) -> str:
     """CNPJ completo só com os 14 dígitos, com dígitos verificadores conferidos."""
     texto = re.sub(r"[.\-/\s]", "", valor) if isinstance(valor, str) else ""
-    if not re.fullmatch(r"\d{14}", texto) or len(set(texto)) == 1:
+    if not re.fullmatch(r"[0-9]{14}", texto) or len(set(texto)) == 1:
         raise IdentidadeInvalida(
             "CNPJ inválido: informe 14 dígitos com dígitos verificadores corretos."
         )
@@ -135,7 +135,7 @@ def normalizar_cnpj(valor: str) -> str:
 def normalizar_cnpj_raiz(valor: str) -> str:
     """CNPJ raiz: os 8 primeiros dígitos (sem dígito verificador próprio)."""
     texto = re.sub(r"[.\-/\s]", "", valor) if isinstance(valor, str) else ""
-    if not re.fullmatch(r"\d{8}", texto):
+    if not re.fullmatch(r"[0-9]{8}", texto):
         raise IdentidadeInvalida("CNPJ raiz inválido: informe 8 dígitos.")
     return texto
 

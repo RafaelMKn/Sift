@@ -46,20 +46,34 @@ export const TRANSICOES: Readonly<
   falhou: [],
 };
 
-export type TipoOrigem = "avulsa" | "prospeccao" | "migrada";
+/**
+ * Estado que a fonte mandou e o monitor não conhece (ou não mandou). A tela
+ * mostra um aviso neutro, não oferece nenhum controle e não decide que a
+ * execução parou: o polling continua.
+ */
+export const ESTADO_DESCONHECIDO = "desconhecido";
+export type EstadoMonitorado = EstadoExecucao | typeof ESTADO_DESCONHECIDO;
+
+export const ORIGENS = ["avulsa", "prospeccao", "migrada"] as const;
+export type TipoOrigem = (typeof ORIGENS)[number];
 export type TipoExecucao = "prospecting_run" | "investigation_run";
 
 /** InvestigationRun, sem o `workspace_id` (a fonte já é de um Workspace). */
 export interface Execucao {
   investigation_run_id: string;
-  estado: EstadoExecucao;
-  tipo_origem: TipoOrigem;
+  estado: EstadoMonitorado;
+  /** Só com `estado` desconhecido: o texto que a fonte mandou (nulo se não mandou nada). */
+  estado_recebido?: string | null;
+  /** Nulo quando a fonte não informa a origem. */
+  tipo_origem: TipoOrigem | null;
   prospecting_run_id: string | null;
   criada_em: string;
   iniciada_em: string | null;
   terminada_em: string | null;
   /** 1 a 500 caracteres; só existe em estado terminal. */
   motivo: string | null;
+  /** Texto do erro quando a fonte o informa (a API de tarefas manda `erro` ao lado de `motivo`). */
+  erro?: string | null;
 }
 
 /** WorkItem. `dono`, `lease_expira_em` e `checkpoint` são da fila (#146) e a tela não os usa. */
@@ -100,10 +114,19 @@ export interface Orcamento {
   lidos: number;
 }
 
+/** Itens concluídos e total, os únicos contadores que a API de tarefas informa. */
+export interface Progresso {
+  feitos: number;
+  total: number;
+}
+
 export interface DetalheDaExecucao {
   execucao: Execucao;
-  itens: ItemDeTrabalho[];
+  /** Nulo quando a fonte não expõe os itens: o funil detalhado e os parciais ficam "ainda não disponível". */
+  itens: ItemDeTrabalho[] | null;
   orcamento: Orcamento | null;
+  /** Só `feitos` e `total`; nulo quando a fonte não informa (ou informa um valor inválido). */
+  progresso?: Progresso | null;
 }
 
 export type AcaoDeControle = "pausar" | "cancelar" | "retomar" | "duplicar";
@@ -137,18 +160,20 @@ export const PEDIDOS: Readonly<
 /** Estado novo que o pedido provoca a partir deste estado, ou nulo se ele não vale. */
 export function destinoDoPedido(
   acao: AcaoDeTransicao,
-  estado: EstadoExecucao,
+  estado: EstadoMonitorado,
 ): EstadoExecucao | null {
   return PEDIDOS[acao].find(([de]) => de === estado)?.[1] ?? null;
 }
 
+/** Estado desconhecido não aceita nenhum controle, nem duplicar. */
 export function podeExecutar(
   acao: AcaoDeControle,
-  estado: EstadoExecucao,
+  estado: EstadoMonitorado,
 ): boolean {
+  if (estado === ESTADO_DESCONHECIDO) return false;
   return acao === "duplicar" || destinoDoPedido(acao, estado) !== null;
 }
 
-export function ehTerminal(estado: EstadoExecucao): boolean {
-  return ESTADOS_TERMINAIS.includes(estado);
+export function ehTerminal(estado: EstadoMonitorado): boolean {
+  return estado !== ESTADO_DESCONHECIDO && ESTADOS_TERMINAIS.includes(estado);
 }

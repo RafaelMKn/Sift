@@ -58,7 +58,9 @@ describe("funil, orçamento, motivo e parciais", () => {
     await abrir("ex-concluida");
     expect(
       screen.getByRole("region", { name: "Meta e orçamento" }),
-    ).toHaveTextContent("A fonte não informou meta nem orçamento.");
+    ).toHaveTextContent(
+      "Ainda não disponível: a fonte não informou meta nem orçamento.",
+    );
   });
 
   it("execução parada mostra o motivo; execução em curso diz que não parou", async () => {
@@ -269,6 +271,27 @@ describe("controles", () => {
     });
     expect(aoPedir).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["concluida", "falhou", "cancelada", "cancelando"] as const)(
+    "a confirmação aberta fecha, sem pedido, quando o estado vira %s",
+    async (novo) => {
+      const aoPedir = vi.fn(async () => {});
+      const { rerender } = render(
+        <Controles estado="rodando" aoPedir={aoPedir} />,
+      );
+      await userEvent.click(botao("Cancelar execução"));
+      expect(botao("Confirmar cancelamento")).toBeVisible();
+      rerender(<Controles estado={novo} aoPedir={aoPedir} />);
+      expect(
+        screen.queryByRole("button", { name: "Confirmar cancelamento" }),
+      ).toBeNull();
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "O estado da execução mudou",
+      );
+      expect(botao("Cancelar execução")).toBeDisabled();
+      expect(aoPedir).not.toHaveBeenCalled();
+    },
+  );
 
   it("cancelar uma execução na fila mostra o instante do término na tela", async () => {
     await abrir("ex-na-fila");

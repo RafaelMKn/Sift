@@ -139,7 +139,7 @@ function copiar<T>(valor: T): T {
 /** Fonte em memória sobre dados sintéticos; cada chamada começa do zero. */
 export function criarFonteDeFixtures(
   dados: DadosDeFixture = DADOS_PADRAO,
-): FonteDeExecucoes {
+): Required<FonteDeExecucoes> {
   const estado = copiar(dados);
   let duplicadas = 0;
 

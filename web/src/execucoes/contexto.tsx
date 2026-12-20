@@ -1,6 +1,6 @@
 import { createContext, type ReactNode, useContext } from "react";
-import { criarFonteDeFixtures } from "./fixtures";
 import type { FonteDeExecucoes } from "./fonte";
+import { criarFonteHttp } from "./fonteHttp";
 
 export interface ConfigDoMonitor {
   fonte: FonteDeExecucoes;
@@ -11,11 +11,11 @@ export interface ConfigDoMonitor {
 export const INTERVALO_PADRAO_MS = 5000;
 
 /**
- * Até a #148 ligar a fonte real, as telas usam as fixtures. É aqui, e só aqui,
- * que a implementação real entra no lugar delas.
+ * As telas usam as rotas reais de tarefas. As fixtures só existem nos testes,
+ * que entregam a própria fonte ao `MonitorProvider`.
  */
 const PADRAO: ConfigDoMonitor = {
-  fonte: criarFonteDeFixtures(),
+  fonte: criarFonteHttp(),
   intervaloPadraoMs: INTERVALO_PADRAO_MS,
 };
 

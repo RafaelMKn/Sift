@@ -19,7 +19,7 @@ A execução tem 8 estados; o cliente de hoje (`web/src/api.ts`, `interface Tare
 | `pausada` | `na_fila` | parada à espera de `retomar`: não é terminal, o cliente segue consultando e `terminada_em` fica vazio |
 | `cancelada` | `falhou`, com `erro` = `Tarefa cancelada` | terminal, e é o que o histórico do lote já registra para ela |
 
-`etapa` continua dizendo o estado real (`Pausada`, `Cancelada`). As rotas novas (pausar, cancelar, retomar) devolvem o estado durável completo em `estado`, porque quem as chama conhece os estados novos. A Consulta e o monitor passam a ler `estado_execucao` quando o Frontend alinhar o cliente (parte 2 da #40); o teste `tests/tarefas_duraveis/test_contrato_legado.py` lê o `api.ts` e confere que as rotas de sempre só trazem os estados dele.
+`etapa` continua dizendo o estado real (`Pausada`, `Cancelada`). As rotas novas (pausar, cancelar, retomar) devolvem o estado durável completo em `estado`, porque quem as chama conhece os estados novos. O monitor da web lê `estado_execucao` desde a parte 2 da #40 (#207); a Consulta continua no `estado` das rotas de sempre; o teste `tests/tarefas_duraveis/test_contrato_legado.py` lê o `api.ts` e confere que as rotas de sempre só trazem os estados dele.
 
 ## Forma da execução
 
@@ -90,7 +90,8 @@ A `web` não importa `raio_x.db` (contrato de camadas). A `cli` monta `ExecucaoD
 
 - O banco novo fica em `<saida>/banco`. A pasta entra no `sift backup` como o resto da saída; antes de subir esta versão em produção, faça o backup.
 - A parte 4 não trouxe migração (a `0003` já existia); a `0006` (#195) acrescenta as tabelas de lotes (seção "Lotes no banco"). Caminho de volta: a `0003` e a `0006` são forward-only, e o código anterior **não abre** um banco que as registra (`MigracaoDivergente`); o retorno é restaurar o backup tirado antes (`sift backup` antes de subir, `sift restaurar … --substituir` para voltar) e subir o código anterior. Detalhes na seção "Lotes no banco".
-- O monitor da web (`web/src/execucoes`) ainda não chama estas rotas. As diferenças entre o que ele espera e o que existe são listadas no PR da #148 para a parte 2 da #40.
+- O monitor da web (`web/src/execucoes`, #207) chama `GET /api/tarefas`, `GET /api/tarefas/{id}` e as três rotas de controle por `fonteHttp.ts`: 404 vira `nao_encontrada`, 409 vira `transicao_invalida` com o `detail` do servidor, e rede ou 5xx viram `indisponivel`. Ele lê `estado_execucao`; um estado que não é dos 8, ou a ausência do campo (execução durável desligada), mostra um aviso neutro e nenhum botão. O polling do detalhe para em `cancelada`, `concluida` e `falhou`.
+- **O que o monitor ainda não tem fonte para mostrar** (a API de tarefas não expõe): eventos da execução (`RunEvent`, com a fonte de cada evento); os itens de trabalho (`WorkItem`), e com eles o funil detalhado (encontrados, únicos, investigados, em execução, pendentes, falharam, cancelados) e os resultados parciais; meta, orçamento e registros lidos; a ação de duplicar a pesquisa; e as execuções que não são avulsas (`GET /api/tarefas` só lista `tipo_origem` `avulsa`). Esses blocos dizem "Ainda não disponível" e mostram só `feitos` e `total`; nenhum número é estimado.
 
 ## Verificação
 

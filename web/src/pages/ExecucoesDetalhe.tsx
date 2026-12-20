@@ -5,20 +5,19 @@ import { Controles } from "../execucoes/Controles";
 import { useMonitor } from "../execucoes/contexto";
 import { EventosPorFonte } from "../execucoes/Eventos";
 import { Funil, OrcamentoDaExecucao } from "../execucoes/Funil";
-import {
-  calcularFunil,
-  maiorSequencia,
-  mesclarEventos,
-} from "../execucoes/funil";
+import type { FonteDeExecucoes } from "../execucoes/fonte";
+import { maiorSequencia, mesclarEventos } from "../execucoes/funil";
 import { ResultadosParciais } from "../execucoes/ResultadosParciais";
 import {
   EstadoTag,
   instante,
-  ROTULO_EXECUCAO,
-  ROTULO_ORIGEM,
+  rotuloDaOrigem,
+  rotuloDoEstado,
 } from "../execucoes/rotulos";
 import {
+  type AcaoDeControle,
   type DetalheDaExecucao,
+  ESTADO_DESCONHECIDO,
   type EventoDeExecucao,
   type Execucao,
   ehTerminal,
@@ -41,7 +40,7 @@ function Resumo({ execucao }: { execucao: Execucao }) {
       <div>
         <dt>Origem</dt>
         <dd>
-          {ROTULO_ORIGEM[execucao.tipo_origem]}
+          {rotuloDaOrigem(execucao.tipo_origem)}
           {execucao.prospecting_run_id && (
             <span className="mono"> ({execucao.prospecting_run_id})</span>
           )}
@@ -69,7 +68,19 @@ function MotivoDeParada({ execucao }: { execucao: Execucao }) {
     <section className="card exec-bloco" aria-labelledby="exec-motivo">
       <h2 id="exec-motivo">Motivo de parada</h2>
       {parou ? (
-        <p>{execucao.motivo ?? "A execução parou sem motivo registrado."}</p>
+        <>
+          {!execucao.motivo && !execucao.erro && (
+            <p>A execução parou sem motivo registrado.</p>
+          )}
+          {execucao.motivo && <p>{execucao.motivo}</p>}
+          {execucao.erro && execucao.erro !== execucao.motivo && (
+            <p>{execucao.erro}</p>
+          )}
+        </>
+      ) : execucao.estado === ESTADO_DESCONHECIDO ? (
+        <p className="muted">
+          O estado da execução é desconhecido: não dá para dizer se ela parou.
+        </p>
       ) : (
         <p className="muted">A execução ainda não parou.</p>
       )}
@@ -77,20 +88,39 @@ function MotivoDeParada({ execucao }: { execucao: Execucao }) {
   );
 }
 
+function AvisoDeEstadoDesconhecido({ execucao }: { execucao: Execucao }) {
+  if (execucao.estado !== ESTADO_DESCONHECIDO) return null;
+  const recebido = execucao.estado_recebido;
+  return (
+    <p className="exec-aviso" role="status">
+      Estado desconhecido{recebido ? ` (“${recebido}”)` : ""}. Os controles
+      ficam indisponíveis até o servidor informar um estado conhecido.
+    </p>
+  );
+}
+
+/** Os controles que a fonte oferece: duplicar só existe se ela o implementa. */
+function acoesDaFonte(fonte: FonteDeExecucoes): AcaoDeControle[] {
+  const acoes: AcaoDeControle[] = ["pausar", "retomar", "cancelar"];
+  return fonte.duplicar ? [...acoes, "duplicar"] : acoes;
+}
+
 function Painel({
   detalhe,
   eventos,
+  temEventos,
   erroEventos,
   aoRecarregarEventos,
 }: {
   detalhe: DetalheDaExecucao;
   eventos: readonly EventoDeExecucao[];
+  temEventos: boolean;
   erroEventos: string | null;
   aoRecarregarEventos: () => void;
 }) {
   return (
     <div className="exec-grade">
-      <Funil funil={calcularFunil(detalhe.itens)} />
+      <Funil itens={detalhe.itens} progresso={detalhe.progresso} />
       <OrcamentoDaExecucao orcamento={detalhe.orcamento} />
       <MotivoDeParada execucao={detalhe.execucao} />
       {erroEventos && (
@@ -100,7 +130,7 @@ function Painel({
           aoTentarDeNovo={aoRecarregarEventos}
         />
       )}
-      <EventosPorFonte eventos={eventos} />
+      <EventosPorFonte eventos={eventos} disponivel={temEventos} />
       <ResultadosParciais itens={detalhe.itens} />
     </div>
   );
@@ -112,12 +142,22 @@ function Monitor({ id }: { id: string }) {
   const titulo = useRef<HTMLHeadingElement>(null);
   const detalhe = useRecurso(() => fonte.detalhar(id), {
     intervaloMs: intervalo,
+    // Terminada, a execução não muda mais: não sai nenhuma leitura de polling.
+    parar: (d) => ehTerminal(d.execucao.estado),
   });
   const ultima = useRef(0);
+  const temEventos = Boolean(fonte.eventos);
+  const terminou = useRef(false);
+  terminou.current = detalhe.dados
+    ? ehTerminal(detalhe.dados.execucao.estado)
+    : false;
   const eventos = useRecurso<EventoDeExecucao[]>(
-    () => fonte.eventos(id, ultima.current),
+    temEventos
+      ? () => fonte.eventos?.(id, ultima.current) ?? Promise.resolve([])
+      : null,
     {
       intervaloMs: intervalo,
+      parar: () => terminou.current,
       combinar: (antes, novos) => {
         const todos = mesclarEventos(antes ?? [], novos);
         ultima.current = maiorSequencia(todos);
@@ -125,7 +165,13 @@ function Monitor({ id }: { id: string }) {
       },
     },
   );
-  const { resultado, pedir } = useAcoes(fonte, id, detalhe, eventos);
+  const { resultado, pedir } = useAcoes(
+    fonte,
+    id,
+    detalhe,
+    temEventos ? eventos : null,
+  );
+  const acoes = acoesDaFonte(fonte);
 
   useEffect(() => {
     titulo.current?.focus();
@@ -136,7 +182,7 @@ function Monitor({ id }: { id: string }) {
 
   function atualizar() {
     detalhe.recarregar();
-    eventos.recarregar();
+    if (temEventos) eventos.recarregar();
   }
 
   return (
@@ -148,10 +194,16 @@ function Monitor({ id }: { id: string }) {
             Execução {id}
           </h1>
           {dados && (
-            <EstadoTag rotulo={ROTULO_EXECUCAO[dados.execucao.estado]} />
+            <EstadoTag rotulo={rotuloDoEstado(dados.execucao.estado)} />
           )}
         </div>
-        {dados && <Controles estado={dados.execucao.estado} aoPedir={pedir} />}
+        {dados && dados.execucao.estado !== ESTADO_DESCONHECIDO && (
+          <Controles
+            estado={dados.execucao.estado}
+            aoPedir={pedir}
+            acoes={acoes}
+          />
+        )}
       </header>
       <div aria-live="polite">
         {resultado.erro && (
@@ -168,6 +220,7 @@ function Monitor({ id }: { id: string }) {
           </p>
         )}
       </div>
+      {dados && <AvisoDeEstadoDesconhecido execucao={dados.execucao} />}
       <BarraDeAtualizacao
         intervaloMs={intervalo}
         aoMudarIntervalo={setIntervalo}
@@ -202,6 +255,7 @@ function Monitor({ id }: { id: string }) {
           <Painel
             detalhe={dados}
             eventos={eventos.dados ?? []}
+            temEventos={temEventos}
             erroEventos={eventos.erro}
             aoRecarregarEventos={eventos.recarregar}
           />
