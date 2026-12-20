@@ -523,7 +523,7 @@ def test_consulta_em_bind_externo_nao_usa_claude_cli_salvo(
 
     monkeypatch.setenv("SIFT_ALLOW_LOCAL_CLI", "1")
     monkeypatch.setattr("raio_x.provedores_ia.cli_local_binario", lambda: "/bin/claude")
-    monkeypatch.setattr("raio_x.coleta.Crawl4AIBuscador", _buscador_falso)
+    monkeypatch.setattr("raio_x.site.conector.BuscadorSite", _buscador_falso)
     ConfigIA(tmp_path).atualizar(provedor_ativo="claude_cli")
     c = TestClient(criar_app(tmp_path, dist=tmp_path / "sem-dist", host="0.0.0.0"))  # noqa: S104 — endereço usado como dado de teste; não inicia servidor.
     status_ia = c.get("/api/status").json()["ia"]
@@ -549,7 +549,7 @@ def test_consulta_usa_provedor_modelos_e_host_da_configuracao(tmp_path, monkeypa
 
     monkeypatch.setattr("raio_x.provedores_ia.load_dotenv", lambda: None)
     monkeypatch.setenv("OPENAI_API_KEY", "chave-ficticia")
-    monkeypatch.setattr("raio_x.coleta.Crawl4AIBuscador", _buscador_falso)
+    monkeypatch.setattr("raio_x.site.conector.BuscadorSite", _buscador_falso)
     host = "0.0.0.0"  # noqa: S104 — endereço usado como dado de teste; não inicia servidor.
     ConfigIA(tmp_path).atualizar(
         provedor_ativo="openai",

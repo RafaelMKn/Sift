@@ -1,6 +1,6 @@
 """cli.py — Linha de comando do Sift.
 
-    raio-x coletar   entrada.csv saida/     # G1-G6 + coleta Crawl4AI + 404 (sem LLM)
+    raio-x coletar   entrada.csv saida/     # G1-G6 + coleta HTTP do site + 404 (sem LLM)
     raio-x verificar saida/                 # G19-G21 + verificação de evidência + liberação + análise
     raio-x analisar  saida/                 # só a análise (potencial, segmento e porte, fit) sobre saida/ já verificada
     raio-x rodar     entrada.csv saida/     # coletar e verificar (com análise) em sequência
@@ -132,9 +132,9 @@ def ligar_persistencia(pasta: Path | str) -> Persistencia:
 def _coletar(entrada, saida):
     # Antes do navegador: falha do Chromium não esconde a recusa de versão (#5).
     conferir_resultado_gravavel(Path(saida) / "resultado.json")
-    from raio_x.coleta import Crawl4AIBuscador  # importa crawl4ai só quando precisa
+    from raio_x.site.conector import BuscadorSite  # HTTP, sem navegador (#171)
 
-    with Crawl4AIBuscador() as buscador:
+    with BuscadorSite() as buscador:
         return coletar_csv(entrada, saida, buscador)
 
 
@@ -329,7 +329,7 @@ def main(argv=None) -> int:
         description="Sift: coleta, guardrails e verificação de evidência"
     )
     sub = p.add_subparsers(dest="comando", required=True)
-    c = sub.add_parser("coletar", help="G1-G6 + coleta Crawl4AI (sem LLM)")
+    c = sub.add_parser("coletar", help="G1-G6 + coleta HTTP do site (sem LLM)")
     c.add_argument("entrada")
     c.add_argument("saida")
     ajuda_saida = "pasta de resultados e do portfólio ativo da saída"

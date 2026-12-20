@@ -296,6 +296,8 @@ def buscador_falso(monkeypatch):
 
     _BuscadorFalso.abertos = 0
     monkeypatch.setattr(coleta, "Crawl4AIBuscador", _BuscadorFalso)
+    # A CLI `coletar` abre o buscador do conector de site (#171); `coleta.main` segue no Crawl4AI.
+    monkeypatch.setattr("raio_x.site.conector.BuscadorSite", _BuscadorFalso)
     return _BuscadorFalso
 
 

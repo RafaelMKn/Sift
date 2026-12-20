@@ -54,9 +54,12 @@ raio_x.migracao_beta.carga
 raio_x.migracao_beta.leitura
 raio_x.migracao_beta.relatorio
 raio_x.site
+raio_x.site.conector
 raio_x.site.corpo
 raio_x.site.extracao
+raio_x.site.manifesto
 raio_x.site.rede
 raio_x.site.ritmo
 raio_x.site.robots
+raio_x.site.texto
 raio_x.site.transporte

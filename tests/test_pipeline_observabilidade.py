@@ -226,7 +226,7 @@ def test_tarefa_da_web_herda_request_id_e_registra_a_rodada(ambiente, monkeypatc
     def buscador_falso():
         yield lambda url: ok(url)
 
-    monkeypatch.setattr("raio_x.coleta.Crawl4AIBuscador", buscador_falso)
+    monkeypatch.setattr("raio_x.site.conector.BuscadorSite", buscador_falso)
     cliente = TestClient(criar_app(ambiente.saida, dist=ambiente.tmp / "sem-dist"))
     resposta = cliente.post(
         "/api/tarefas/consulta",
