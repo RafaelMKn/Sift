@@ -609,13 +609,21 @@ def _converter(
 
 # Tabelas dos bancos temporários da leitura (#184): o registro parcial de cada
 # estabelecimento do recorte, a empresa de cada CNPJ básico e o registro final.
+#
+# Minimização (L-089): o nome do empresário individual traz o CPF e só se sabe que a empresa
+# é individual depois de ler o arquivo de empresas. Por isso o banco nunca guarda o nome
+# bruto desse caso: a razão social entra no banco já mascarada quando a natureza é a do
+# individual (`mascarada` diz se a máscara mudou o texto), e o nome fantasia entra sempre
+# mascarado; o texto original dele fica só na memória (`FantasiasCruas`), para a empresa
+# que não é individual, cujo nome é publicado como veio.
 ESQUEMA_PARCIAL = (
     "CREATE TABLE parcial (seq INTEGER PRIMARY KEY, basico TEXT NOT NULL, "
     "linha INTEGER NOT NULL, dados TEXT NOT NULL)"
 )
 ESQUEMA_EMPRESA = (
     "CREATE TABLE empresa (basico TEXT PRIMARY KEY, razao TEXT NOT NULL, "
-    "natureza TEXT NOT NULL, linha INTEGER NOT NULL) WITHOUT ROWID"
+    "natureza TEXT NOT NULL, linha INTEGER NOT NULL, mascarada INTEGER NOT NULL) "
+    "WITHOUT ROWID"
 )
 ESQUEMA_REGISTRO = (
     "CREATE TABLE registro (seq INTEGER PRIMARY KEY, dados TEXT NOT NULL)"
@@ -656,6 +664,25 @@ class _Basicos:
         return bool(self._bits[numero >> 3] & (1 << (numero & 7)))
 
 
+# Texto original do nome fantasia, por `seq` do registro parcial, só dos nomes em que a
+# máscara do CPF mudou algo. Fica na memória e nunca no banco (L-089); a lista cresce só
+# com os nomes fantasia que trazem um número de 11 dígitos, não com o recorte.
+FantasiasCruas = dict[int, str]
+
+
+def _fantasia_mascarada(
+    parcial: dict[str, Any], seq: int, cruas: FantasiasCruas
+) -> None:
+    """Põe no registro parcial o nome fantasia já mascarado; o original vai para `cruas`."""
+    fantasia = parcial["nome_fantasia"]
+    if fantasia is None:
+        return
+    mascarada = mascarar_cpf_no_nome(fantasia)
+    if mascarada != fantasia:
+        cruas[seq] = fantasia
+        parcial["nome_fantasia"] = mascarada
+
+
 def _ler_estabelecimentos(
     arquivos: Caminhos,
     municipios: dict[str, str],
@@ -663,18 +690,21 @@ def _ler_estabelecimentos(
     coleta: Coleta,
     parciais: sqlite3.Connection,
     basicos: _Basicos,
+    cruas: FantasiasCruas,
 ) -> int:
     """Grava no banco, em ordem de leitura, os estabelecimentos que passam no filtro.
 
     Devolve quantos estabelecimentos leu. O banco guarda o registro parcial (sem os dados
-    da empresa) em JSON; `basicos` recebe o CNPJ básico de cada um.
+    da empresa) em JSON, com o nome fantasia já mascarado; o original, se a máscara mudou
+    algo, vai para `cruas`. `basicos` recebe o CNPJ básico de cada um.
     """
     lidos = 0
+    seq = 0
     for primeiro, lote in _lotes(
         arquivos, T_ESTABELECIMENTOS, N_COLUNAS_ESTABELECIMENTOS, contagem
     ):
         lidos += len(lote)
-        achados: list[tuple[str, int, str]] = []
+        achados: list[tuple[int, str, int, str]] = []
         for deslocamento, colunas in enumerate(lote):
             linha = primeiro + deslocamento
             parcial, _ = _tentar(
@@ -688,10 +718,12 @@ def _ler_estabelecimentos(
                 basico = parcial.pop("_basico")
                 parcial.pop("_linha")
                 basicos.adicionar(basico)
-                achados.append((basico, linha, json.dumps(parcial)))
+                seq += 1
+                _fantasia_mascarada(parcial, seq, cruas)
+                achados.append((seq, basico, linha, json.dumps(parcial)))
         disco.gravar(
             parciais,
-            "INSERT INTO parcial (basico, linha, dados) VALUES (?, ?, ?)",
+            "INSERT INTO parcial (seq, basico, linha, dados) VALUES (?, ?, ?, ?)",
             achados,
         )
     contagem.conferir_teto(T_ESTABELECIMENTOS, lidos)
@@ -728,19 +760,27 @@ def _empresa_do_recorte(
     basicos: _Basicos,
     aceitas: _Basicos,
     coleta: Coleta,
-) -> tuple[str, tuple[str, str, int]] | None:
-    """Razão social, natureza e linha da empresa, se ela tem estabelecimento no recorte."""
+) -> tuple[str, tuple[str, str, int, int]] | None:
+    """Razão social, natureza, linha e se a máscara mudou a razão, da empresa do recorte.
+
+    Só entra a empresa que tem estabelecimento no recorte. A razão do empresário
+    individual sai já mascarada (L-089): o CPF não chega ao banco temporário.
+    """
     basico = colunas[E_BASICO].strip()
     if basico not in basicos:
         return None
     if basico in aceitas:
         coleta.adicionar("empresa_repetida", T_EMPRESAS, linha, "cnpj_basico")
     try:
-        dados = (colunas[E_RAZAO].strip(), colunas[E_NATUREZA].strip(), linha)
+        razao, natureza = colunas[E_RAZAO].strip(), colunas[E_NATUREZA].strip()
     except _CampoRuim as causa:
         causa.chave = basico  # a chave de quem perde a empresa por causa do descarte
         raise
-    return basico, dados
+    mascarada = 0
+    if natureza == NATUREZA_EMPRESARIO_INDIVIDUAL:
+        sem_cpf = mascarar_cpf_no_nome(razao)
+        mascarada, razao = int(sem_cpf != razao), sem_cpf
+    return basico, (razao, natureza, linha, mascarada)
 
 
 def _ler_empresas(
@@ -752,15 +792,15 @@ def _ler_empresas(
 ) -> set[str]:
     """Grava no banco só as empresas com estabelecimento no recorte (a última vale).
 
-    Guarda razão social, natureza jurídica e linha. Devolve os CNPJ básicos do recorte
-    cuja linha foi descartada por codificação.
+    Guarda razão social (mascarada, se for individual), natureza jurídica e linha. Devolve
+    os CNPJ básicos do recorte cuja linha foi descartada por codificação.
     """
     aceitas = _Basicos()
     descartadas: set[str] = set()
     lidos = 0
     for primeiro, lote in _lotes(arquivos, T_EMPRESAS, N_COLUNAS_EMPRESAS, contagem):
         lidos += len(lote)
-        achadas: list[tuple[str, str, str, int]] = []
+        achadas: list[tuple[str, str, str, int, int]] = []
         for deslocamento, colunas in enumerate(lote):
             linha = primeiro + deslocamento
             achada, causa = _tentar(
@@ -777,20 +817,12 @@ def _ler_empresas(
                 achadas.append((achada[0], *achada[1]))
         disco.gravar(
             empresas,
-            "INSERT OR REPLACE INTO empresa (basico, razao, natureza, linha) "
-            "VALUES (?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO empresa (basico, razao, natureza, linha, mascarada) "
+            "VALUES (?, ?, ?, ?, ?)",
             achadas,
         )
     contagem.conferir_teto(T_EMPRESAS, lidos)
     return descartadas
-
-
-def _mascarar_nomes(razao: str, fantasia: str | None) -> tuple[str, str | None, int]:
-    """Mascara o CPF do nome empresarial e do nome fantasia; conta os campos alterados."""
-    razao_mascarada = mascarar_cpf_no_nome(razao)
-    fantasia_mascarada = None if fantasia is None else mascarar_cpf_no_nome(fantasia)
-    alterados = (razao_mascarada != razao) + (fantasia_mascarada != fantasia)
-    return razao_mascarada, fantasia_mascarada, alterados
 
 
 class _Juncao:
@@ -803,14 +835,22 @@ class _Juncao:
 
 
 def _registro_final(
-    parcial: dict[str, Any], empresa: tuple[str, str], juncao: _Juncao
+    parcial: dict[str, Any],
+    empresa: tuple[str, str, int],
+    cru: str | None,
+    juncao: _Juncao,
 ) -> dict[str, Any]:
-    razao, natureza = empresa
-    individual = natureza == NATUREZA_EMPRESARIO_INDIVIDUAL
+    """Registro publicável: os nomes vêm mascarados do banco e só o individual os mantém.
+
+    A empresa que não é individual publica o nome fantasia como veio (`cru`, da memória).
+    """
+    razao, natureza, razao_mascarada = empresa
     fantasia = parcial["nome_fantasia"]
+    individual = natureza == NATUREZA_EMPRESARIO_INDIVIDUAL
     if individual:
-        razao, fantasia, alterados = _mascarar_nomes(razao, fantasia)
-        juncao.mascarados += alterados
+        juncao.mascarados += razao_mascarada + (cru is not None)
+    elif cru is not None:
+        fantasia = cru
     return {
         **parcial,
         "nome_fantasia": fantasia,
@@ -827,15 +867,19 @@ def _juntar(
     coleta: Coleta,
     empresas_descartadas: set[str],
     registros: sqlite3.Connection,
+    cruas: FantasiasCruas,
 ) -> _Juncao:
     """Junta cada parcial com a empresa dele e grava o registro final, na ordem de leitura."""
     juncao = _Juncao()
-    cursor = parciais.execute("SELECT basico, linha, dados FROM parcial ORDER BY seq")
+    cursor = parciais.execute(
+        "SELECT seq, basico, linha, dados FROM parcial ORDER BY seq"
+    )
     for lote in disco.lotes(cursor):
         finais: list[tuple[str]] = []
-        for basico, linha, dados in lote:
+        for seq, basico, linha, dados in lote:
             empresa = empresas.execute(
-                "SELECT razao, natureza, linha FROM empresa WHERE basico = ?", (basico,)
+                "SELECT razao, natureza, linha, mascarada FROM empresa WHERE basico = ?",
+                (basico,),
             ).fetchone()
             if empresa is None and basico in empresas_descartadas:
                 # A linha da empresa foi descartada por codificação (contada): o
@@ -847,7 +891,7 @@ def _juntar(
                     "empresa_ausente", T_ESTABELECIMENTOS, linha, "cnpj_basico"
                 )
                 continue
-            razao, natureza, linha_empresa = empresa
+            razao, natureza, linha_empresa, razao_mascarada = empresa
             if natureza not in naturezas:
                 coleta.adicionar(
                     "natureza_desconhecida",
@@ -856,7 +900,12 @@ def _juntar(
                     "natureza_juridica",
                 )
                 continue
-            final = _registro_final(json.loads(dados), (razao, natureza), juncao)
+            final = _registro_final(
+                json.loads(dados),
+                (razao, natureza, razao_mascarada),
+                cruas.get(seq),
+                juncao,
+            )
             finais.append((json.dumps(final),))
         juncao.total += len(finais)
         disco.gravar(registros, "INSERT INTO registro (dados) VALUES (?)", finais)
@@ -956,6 +1005,7 @@ def _ler_para_o_disco(
         nomes_naturezas = _tabela_de_dominio(
             arquivos["naturezas"], T_NATUREZAS, 4, contagem
         )
+        cruas: FantasiasCruas = {}
         with disco.banco(pasta / "parciais.db") as parciais:
             disco.criar(parciais, ESQUEMA_PARCIAL)
             basicos = _Basicos()
@@ -966,6 +1016,7 @@ def _ler_para_o_disco(
                 coleta,
                 parciais,
                 basicos,
+                cruas,
             )
             with disco.banco(pasta / "empresas.db") as empresas:
                 disco.criar(empresas, ESQUEMA_EMPRESA)
@@ -973,8 +1024,18 @@ def _ler_para_o_disco(
                     arquivos["empresas"], basicos, contagem, coleta, empresas
                 )
                 juncao = _juntar(
-                    parciais, empresas, nomes_naturezas, coleta, descartadas, registros
+                    parciais,
+                    empresas,
+                    nomes_naturezas,
+                    coleta,
+                    descartadas,
+                    registros,
+                    cruas,
                 )
+        # Os bancos da junção não servem depois dela: saem do disco antes das etapas
+        # seguintes, que podem durar e ser interrompidas.
+        for nome in ("parciais.db", "empresas.db"):
+            (pasta / nome).unlink(missing_ok=True)
     except _Recusa as recusa:
         raise LoteRecusado([recusa.problema]) from None
     coleta.exigir_vazia()

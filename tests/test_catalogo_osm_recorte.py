@@ -683,11 +683,12 @@ def test_todo_indice_de_localizacoes_fica_em_disco_inclusive_o_do_extrato_de_ori
     assert list(temporaria.iterdir()) == []
 
 
-def test_a_passada_de_origem_so_entrega_ao_python_as_vias_que_decidem(
+def test_a_passada_de_origem_so_consulta_os_nos_das_vias_que_decidem(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Nó nenhum e via nenhuma fora da lista passa pelo Python na leitura do extrato de
-    # origem: só as vias-membro das relações da lista e as vias da lista.
+    # Nó nenhum passa pelo Python na leitura do extrato de origem, e só as vias-membro das
+    # relações da lista e as vias da lista têm os nós consultados no índice (as outras vias
+    # passam só pelo id).
     nos_extra: list[No] = [(6002, -43.0, -22.0, {}), (6003, -43.1, -22.1, {})]
     via_solta: Via = (6100, [6002, 6003], {"highway": "path"})
     extrato = escrever_com(tmp_path, (nos_extra, [via_solta], []))

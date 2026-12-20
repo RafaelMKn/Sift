@@ -212,7 +212,11 @@ vigia.iniciar()
 with vigia.medir("osm"):
     leitura = ler_extrato(sys.argv[1])
 vigia.parar()
-print(json.dumps({"pontos": len(leitura.pontos), **vigia.picos["osm"]}))
+print(json.dumps({
+    "pontos": len(leitura.pontos),
+    "ignoradas": leitura.relatorio.relacoes_ignoradas_fora_do_recorte,
+    **vigia.picos["osm"],
+}))
 """
 
 
@@ -234,3 +238,44 @@ def test_issue_184_leitura_do_osm_nao_depende_do_espaco_de_ids(tmp_path: Path) -
     assert medida["pontos"] == PONTOS + 1 + VIAS_ESPALHADAS
     crescimento = medida["pico_anonima_mib"] - medida["antes_mib"]
     assert crescimento < LIMITE_ANONIMO_MIB, f"RssAnon cresceu {crescimento:.0f} MiB"
+
+
+# ------------------- relações externas com ids espalhados (o laudo do PR #190, bloqueio 1)
+
+RELACOES_EXTERNAS = (1, 20, 40, 160)
+# O pico com 160 relações externas pode passar do pico com 1 em no máximo isto. Sem a
+# correção, cada faixa de 33 milhões de ids de via tocada custava 4 MiB (31, 101 e 181 MiB
+# de pico com 1, 20 e 40 relações no laudo); com ela, a diferença fica no ruído do alocador.
+CRESCIMENTO_MAXIMO_MIB = 25
+
+
+def _ler_em_processo_novo(extrato: Path) -> dict[str, float]:
+    caminhos = [p for p in sys.path if p.endswith(("/src", "/experiments"))]
+    saida = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", _PROGRAMA, str(extrato), *caminhos],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return dict(json.loads(saida.stdout))
+
+
+def test_issue_184_relacoes_externas_espalhadas_nao_aumentam_o_pico(
+    tmp_path: Path,
+) -> None:
+    picos: dict[int, float] = {}
+    for externas in RELACOES_EXTERNAS:
+        extrato = escrever_osm(
+            tmp_path / f"externas-{externas}.osm",
+            pontos=PONTOS,
+            fora=0,
+            relacoes_externas=externas,
+        )
+        medida = _ler_em_processo_novo(extrato)
+        assert medida["pontos"] == PONTOS + 1  # o recorte não muda: só a de dentro
+        assert medida["ignoradas"] == externas  # as externas são contadas, não lidas
+        picos[externas] = medida["pico_anonima_mib"] - medida["antes_mib"]
+    crescimento = picos[max(RELACOES_EXTERNAS)] - picos[min(RELACOES_EXTERNAS)]
+    assert crescimento < CRESCIMENTO_MAXIMO_MIB, (
+        f"pico por nº de relações externas (MiB): {picos}"
+    )

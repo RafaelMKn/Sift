@@ -12,6 +12,9 @@ Dois botões independentes, para provar que o pico de cada etapa não cresce com
 - OSM: `fora` unidades de objetos inteiramente fora da caixa da fronteira (relação da
   lista, via, nós, uma via qualquer com 20 nós e um nó com etiqueta da lista). O conteúdo
   do RJ não muda. Dobrar `fora` dobra o extrato com o mesmo recorte.
+- OSM, relações externas espalhadas: `relacoes_externas` relações da lista, inteiramente
+  fora da caixa, cujas vias-membro (uma sem etiqueta e uma da lista) têm ids espalhados por
+  todo o espaço de ids do OSM real. É o caso que faz crescer qualquer índice de ids denso.
 """
 
 from __future__ import annotations
@@ -121,6 +124,7 @@ FORA = (-35.5, -22.5, -34.5, -21.5)
 FRONTEIRA = (-44.0, -23.0, -42.0, -21.0)
 ID_FORA = 10_000_000  # os ids de fora vêm depois dos do RJ, em cada tipo
 ID_ESPALHADO = 20_000_000  # as vias espalhadas do RJ vêm depois dos de fora
+ID_EXTERNO = 30_000_000  # as relações externas espalhadas vêm depois das do RJ
 MAIOR_NO = 12_000_000_000  # ordem de grandeza dos ids de nó do OSM real
 MAIOR_VIA = 1_400_000_000
 
@@ -221,15 +225,51 @@ def _via_espalhada(v: int, vias: int) -> str:
     return _via(via, [no, no + 1, no + 2, no + 3, no], {"shop": "clothes"})
 
 
+def _externa_base(r: int, total: int, maior: int) -> int:
+    """Id da unidade externa `r` de `total`, espalhada por todo o espaço de ids `maior`."""
+    return ID_EXTERNO + r * (maior // total)
+
+
+def _externa_nos(r: int, total: int) -> Iterator[str]:
+    """Quatro nós sem etiqueta da unidade externa `r`, longe da caixa da fronteira."""
+    base = _externa_base(r, total, MAIOR_NO)
+    for i, (x, y) in enumerate(_cantos(FORA)):
+        yield _no(base + i, x, y + r * 1e-6)
+
+
+def _externa_vias(r: int, total: int) -> Iterator[str]:
+    """Duas vias da unidade `r`: uma sem etiqueta e uma da lista, ambas fora da caixa."""
+    no = _externa_base(r, total, MAIOR_NO)
+    via = _externa_base(r, total, MAIOR_VIA)
+    ciclo = [no, no + 1, no + 2, no + 3, no]
+    yield _via(via, ciclo, {})
+    yield _via(via + 1, ciclo, {"shop": "clothes"})
+
+
+def _externa_relacao(r: int, total: int) -> str:
+    via = _externa_base(r, total, MAIOR_VIA)
+    membros = "".join(
+        f'<member type="way" ref="{v}" role="outer"/>' for v in (via, via + 1)
+    )
+    return f'<relation id="{via}" version="1">{membros}{_tags(DENTISTA)}</relation>\n'
+
+
 def escrever_osm(
-    caminho: Path, *, pontos: int, fora: int, vias_espalhadas: int = 0
+    caminho: Path,
+    *,
+    pontos: int,
+    fora: int,
+    vias_espalhadas: int = 0,
+    relacoes_externas: int = 0,
 ) -> Path:
     """Extrato `.osm` sintético: o RJ fixo e `fora` unidades inteiramente fora da caixa.
 
     O RJ traz `pontos` nós com etiqueta da lista e, se pedido, `vias_espalhadas` vias da
     lista dentro da caixa cujos ids de via e de nó se espalham por todo o espaço de ids do
-    OSM real (o índice de ids do Pyosmium guarda blocos por faixa de ids). Os ids ficam em
-    ordem dentro de cada tipo, como no `.osm.pbf` do Geofabrik.
+    OSM real (o índice de ids do Pyosmium guarda blocos por faixa de ids). Com
+    `relacoes_externas`, acrescenta essa quantidade de relações da lista inteiramente fora
+    da caixa, com as vias-membro em ids espalhados pelo espaço de ids (o recorte não muda).
+    Os ids ficam em ordem dentro de cada tipo, como no `.osm.pbf` do Geofabrik.
     """
     with caminho.open("w", encoding="utf-8") as saida:
         saida.write("<?xml version='1.0' encoding='UTF-8'?>\n")
@@ -239,13 +279,19 @@ def escrever_osm(
             saida.writelines(_unidade_nos(k))
         for v in range(vias_espalhadas):
             saida.writelines(_via_espalhada_nos(v, vias_espalhadas))
+        for r in range(relacoes_externas):
+            saida.writelines(_externa_nos(r, relacoes_externas))
         saida.writelines(_vias_do_rj())
         for k in range(fora):
             saida.writelines(_unidade_vias(k))
         for v in range(vias_espalhadas):
             saida.write(_via_espalhada(v, vias_espalhadas))
+        for r in range(relacoes_externas):
+            saida.writelines(_externa_vias(r, relacoes_externas))
         saida.writelines(_relacoes_do_rj())
         for k in range(fora):
             saida.write(_unidade_relacao(k))
+        for r in range(relacoes_externas):
+            saida.write(_externa_relacao(r, relacoes_externas))
         saida.write("</osm>\n")
     return caminho

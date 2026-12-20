@@ -9,13 +9,16 @@ atribuição do manifesto (P2). Nenhum ponto é ligado a CNPJ aqui: isso é da #
 Memória (#184): a leitura não guarda em memória nada que cresça com o extrato nem com o
 espaço de ids do OSM. A posição de todos os nós fica num índice em disco (`sparse_file_array`);
 os conjuntos de ids do Pyosmium (`IdSet`, `IdTracker`, `IdFilter`) são densos e ocupam 4 MiB
-por faixa de 33 milhões de ids, então só servem para ids de vias e de relações (no máximo
-~170 MiB); os ids de nós do recorte ficam num `array` e as posições vêm do índice.
+por faixa de 33 milhões de ids, então só servem para os ids do que fica no recorte (vias e
+relações gravadas); os ids de nós do recorte ficam num `array` e as posições vêm do índice.
+Os ids das vias que ainda vão ser classificadas (as de relações e as da lista, de dentro e
+de fora da caixa) ficam num banco SQLite em disco (`_ViasCandidatas`): o que está fora do
+recorte não pesa na memória, qualquer que seja o espaço de ids que ele ocupe.
 """
 
 from __future__ import annotations
 
-import tempfile
+import sqlite3
 from array import array
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
@@ -24,6 +27,7 @@ from typing import Any
 
 import osmium
 
+from raio_x.catalogo import disco
 from raio_x.catalogo.erros import ErroCatalogo
 from raio_x.catalogo.modelo import fonte_osm
 from raio_x.catalogo.publicacao import ResultadoPublicacao, publicar
@@ -637,6 +641,59 @@ def _reduzir_fronteira(extrato: Path, destino: Path, indice: str, pasta: Path) -
                 escritor.add_relation(rel)
 
 
+class _ViasCandidatas:
+    """Ids das vias que decidem o recorte, num banco em disco (#184).
+
+    Entram as vias-membro das relações da lista e as vias da lista, estejam dentro ou fora
+    da caixa: classificar quais tocam a caixa vem depois. Um `IdTracker` do Pyosmium
+    guardaria uma faixa densa de 4 MiB por 33 milhões de ids tocados; com ids de vias
+    espalhados pelo espaço do OSM real, a memória cresceria com o que está fora do
+    recorte. Aqui só um lote de ids fica em memória (`array`), o resto vai para o banco.
+    """
+
+    def __init__(self, caminho: Path) -> None:
+        self._con: sqlite3.Connection = disco.abrir(caminho)
+        disco.criar(
+            self._con, "CREATE TABLE candidata (id INTEGER PRIMARY KEY) WITHOUT ROWID"
+        )
+        self._lote = array("q")
+        self._minimo = 0
+        self._maximo = -1
+
+    def add_way(self, id_: int) -> None:
+        self._lote.append(id_)
+        if len(self._lote) >= disco.LOTE_DE_GRAVACAO:
+            self._descarregar()
+
+    def _descarregar(self) -> None:
+        disco.gravar(
+            self._con,
+            "INSERT OR IGNORE INTO candidata (id) VALUES (?)",
+            [(i,) for i in self._lote],
+        )
+        self._lote = array("q")
+
+    def concluir(self) -> None:
+        """Grava o último lote e anota a faixa de ids, para a consulta pular o banco."""
+        self._descarregar()
+        minimo, maximo = self._con.execute(
+            "SELECT MIN(id), MAX(id) FROM candidata"
+        ).fetchone()
+        if minimo is not None:
+            self._minimo, self._maximo = minimo, maximo
+
+    def __contains__(self, id_: int) -> bool:
+        if id_ < self._minimo or id_ > self._maximo:
+            return False
+        achada = self._con.execute(
+            "SELECT 1 FROM candidata WHERE id = ?", (id_,)
+        ).fetchone()
+        return achada is not None
+
+    def fechar(self) -> None:
+        self._con.close()
+
+
 def _marcar_vias_membro(alvo: Any, extrato: Path, chaves: Any) -> None:
     """Põe em `alvo` os ids das vias-membro das relações da lista."""
     for relacao in _entidades(extrato, osmium.osm.RELATION).with_filter(chaves):
@@ -683,15 +740,15 @@ def _vias_que_tocam(
 ) -> frozenset[int]:
     """Ids das vias de `alvo` que têm algum nó com posição conhecida dentro da `caixa`.
 
-    A posição de cada nó vem do `indice` em disco; só as vias de `alvo` chegam ao Python,
-    nenhum nó passa por ele, e só os ids das vias que tocam ficam guardados (um `set`
-    comum: o `IdSet` do Pyosmium é denso e ocupa até ~170 MiB para ids de via espalhados).
+    A posição de cada nó vem do `indice` em disco; nenhum nó passa pelo Python, as vias
+    passam uma a uma (só o id é consultado no banco de `alvo`) e só os ids das vias que
+    tocam ficam guardados (um `set` comum, do tamanho do recorte).
     """
     tocam: set[int] = set()
     mapa = osmium.index.create_map(indice)
     vias: Any = osmium.FileProcessor(str(extrato), osmium.osm.WAY)
-    for via in vias.with_filter(alvo.id_filter()):
-        if _toca_no_indice(via.nodes, caixa, mapa):
+    for via in vias:
+        if via.id in alvo and _toca_no_indice(via.nodes, caixa, mapa):
             tocam.add(via.id)
     return frozenset(tocam)
 
@@ -755,14 +812,17 @@ def reduzir_para_o_recorte(
     Limite conhecido: a via que cruza a caixa sem nenhum nó dentro dela não toca o recorte.
     """
     chaves = osmium.filter.KeyFilter(*sorted(CHAVES_DE_SELECAO))
-    alvo = osmium.IdTracker()
-    _marcar_vias_membro(alvo, extrato, chaves)
-    _marcar_vias_da_lista(alvo, extrato, chaves)
-    if indice is None:
-        indice = _indice_de_localizacoes(pasta, "indice-origem.bin")
-        _indexar_localizacoes(extrato, indice)
-    vias_que_tocam = _vias_que_tocam(extrato, alvo, caixa, indice)
-    del alvo  # solta o conjunto denso de ids de via antes de buscar as referências
+    alvo = _ViasCandidatas(pasta / "vias-candidatas.db")
+    try:
+        _marcar_vias_membro(alvo, extrato, chaves)
+        _marcar_vias_da_lista(alvo, extrato, chaves)
+        alvo.concluir()
+        if indice is None:
+            indice = _indice_de_localizacoes(pasta, "indice-origem.bin")
+            _indexar_localizacoes(extrato, indice)
+        vias_que_tocam = _vias_que_tocam(extrato, alvo, caixa, indice)
+    finally:
+        alvo.fechar()
     with _EscritorReduzido(destino, extrato, indice, pasta) as escritor:
         _gravar_nos_da_lista(escritor, extrato, caixa, chaves)
         _gravar_vias_da_lista(escritor, extrato, vias_que_tocam, chaves)
@@ -783,8 +843,7 @@ def ler_extrato(extrato: Path | str) -> LeituraOsm:
     if not caminho.is_file():
         raise ExtratoInvalido("extrato_ausente")
     try:
-        with tempfile.TemporaryDirectory(prefix="sift-osm-") as temporaria:
-            pasta = Path(temporaria)
+        with disco.pasta_temporaria("sift-osm-") as pasta:
             indice = _indice_de_localizacoes(pasta, "indice-origem.bin")
             _indexar_localizacoes(caminho, indice)
             reduzido_da_fronteira = pasta / "fronteira.osm.pbf"

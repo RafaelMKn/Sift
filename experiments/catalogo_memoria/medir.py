@@ -13,6 +13,12 @@ python experiments/catalogo_memoria/medir.py comparar --pasta /tmp/m184 \
 o mesmo recorte), cada uma num processo novo, e imprime o pico de cada etapa nas duas.
 `--recorte-dobrado` dobra também o recorte. O processo mede a si mesmo e para se a memória
 disponível do servidor cair abaixo de 1 GiB (`--minimo-disponivel-mib`).
+
+Nada que já exista é apagado nem sobrescrito: `--pasta` tem de não existir ou estar vazia
+(senão a execução é recusada com saída 2, antes de qualquer efeito), e as pastas `simples`
+e `dobrada` são criadas por ela. `--osm-relacoes-externas` acrescenta relações da lista
+inteiramente fora da caixa, com ids de via espalhados por todo o espaço de ids do OSM real
+(dobra na entrada dobrada, como o resto do que está de fora).
 """
 
 from __future__ import annotations
@@ -34,6 +40,7 @@ from typing import Any
 MIB = 1024 * 1024
 ETAPAS = ("leitura_rfb", "leitura_osm", "publicacao")
 SAIDA_ABORTADO = 75
+SAIDA_RECUSADA = 2
 
 
 def _campo_kib(arquivo: str, campo: str) -> int:
@@ -138,6 +145,10 @@ def rodar(args: argparse.Namespace) -> int:
     from raio_x.catalogo.comandos import executar
 
     pasta = Path(args.pasta)
+    destino = Path(args.saida)
+    for existente in (destino, pasta / "catalogo"):
+        if existente.exists() or existente.is_symlink():
+            return _recusar(f"{existente} já existe; `rodar` não sobrescreve.")
     vigia = Vigia(args.minimo_disponivel_mib)
     _instrumentar(vigia)
     raiz = pasta / "catalogo"
@@ -169,23 +180,31 @@ def rodar(args: argparse.Namespace) -> int:
         "menor_disponivel_mib": vigia.menor_disponivel,
         "etapas": vigia.picos,
     }
-    destino = Path(args.saida)
     destino.write_text(
         json.dumps(resultado, indent=1, sort_keys=True), encoding="utf-8"
     )
     return saida
 
 
+def _recusar(motivo: str) -> int:
+    sys.stderr.write(f"recusado: {motivo}\n")
+    return SAIDA_RECUSADA
+
+
 def gerar(args: argparse.Namespace) -> int:
     from catalogo_memoria.sintetico import escrever_osm, escrever_rfb
 
     pasta = Path(args.pasta)
+    for nome in ("rfb", "extrato.osm"):
+        if (pasta / nome).exists() or (pasta / nome).is_symlink():
+            return _recusar(f"{pasta / nome} já existe; `gerar` não sobrescreve.")
     escrever_rfb(pasta / "rfb", recorte=args.rfb_recorte, fora=args.rfb_fora)
     escrever_osm(
         pasta / "extrato.osm",
         pontos=args.osm_pontos,
         fora=args.osm_fora,
         vias_espalhadas=args.osm_vias_espalhadas,
+        relacoes_externas=args.osm_relacoes_externas,
     )
     return 0
 
@@ -211,9 +230,7 @@ def _filho(comando: str, args: argparse.Namespace, pasta: Path, **extra: Any) ->
 
 def _cenario(args: argparse.Namespace, nome: str, fator: int) -> dict[str, Any] | None:
     pasta = Path(args.pasta) / nome
-    if pasta.exists():
-        shutil.rmtree(pasta)  # só o que esta execução criou, dentro de `--pasta`
-    pasta.mkdir(parents=True)
+    pasta.mkdir()  # `comparar` já conferiu que `--pasta` está vazia: a pasta é nova
     recorte = args.rfb_recorte * (fator if args.recorte_dobrado else 1)
     fora = (args.rfb_recorte + args.rfb_fora) * fator - recorte
     pontos = args.osm_pontos * (fator if args.recorte_dobrado else 1)
@@ -225,6 +242,7 @@ def _cenario(args: argparse.Namespace, nome: str, fator: int) -> dict[str, Any] 
         rfb_fora=fora,
         osm_pontos=pontos,
         osm_fora=args.osm_fora * fator,
+        osm_relacoes_externas=args.osm_relacoes_externas * fator,
     )
     if codigo != 0:
         return None
@@ -235,7 +253,21 @@ def _cenario(args: argparse.Namespace, nome: str, fator: int) -> dict[str, Any] 
     return {"fator": fator, "recorte": recorte, **json.loads(saida.read_text("utf-8"))}
 
 
+def _pasta_livre(pasta: Path) -> str | None:
+    """Motivo da recusa se `pasta` não pode receber a execução; `None` se pode."""
+    if pasta.is_symlink() or (pasta.exists() and not pasta.is_dir()):
+        return f"{pasta} existe e não é uma pasta."
+    if pasta.is_dir() and any(pasta.iterdir()):
+        return f"{pasta} já tem conteúdo; use uma pasta nova ou vazia."
+    return None
+
+
 def comparar(args: argparse.Namespace) -> int:
+    pasta = Path(args.pasta)
+    motivo = _pasta_livre(pasta)
+    if motivo is not None:
+        return _recusar(motivo)
+    pasta.mkdir(parents=True, exist_ok=True)
     resultados = []
     for nome, fator in (("simples", 1), ("dobrada", 2)):
         medida = _cenario(args, nome, fator)
@@ -274,6 +306,7 @@ def _parser() -> argparse.ArgumentParser:
         s.add_argument("--osm-pontos", type=int, default=1_000)
         s.add_argument("--osm-fora", type=int, default=10_000)
         s.add_argument("--osm-vias-espalhadas", type=int, default=0)
+        s.add_argument("--osm-relacoes-externas", type=int, default=0)
         s.add_argument("--minimo-disponivel-mib", type=float, default=1024)
         if nome == "rodar":
             s.add_argument("--saida", required=True)

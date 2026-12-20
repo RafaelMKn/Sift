@@ -21,6 +21,7 @@ import argparse
 import json
 import logging
 import re
+import sqlite3
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
@@ -89,6 +90,12 @@ _FALHAS = {
     CatalogoIndisponivel: (
         "catalogo_indisponivel",
         "esta plataforma não oferece a trava de arquivo (fcntl.flock) que a escrita exige.",
+    ),
+    # Os bancos temporários da importação (#184) ficam em TMPDIR: disco cheio ou arquivo
+    # que sumiu aparecem como erro do SQLite, não como `OSError`.
+    sqlite3.Error: (
+        "erro_temporario",
+        "falha nos arquivos temporários da importação; confira o espaço livre em TMPDIR.",
     ),
 }
 
