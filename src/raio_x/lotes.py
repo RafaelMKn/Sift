@@ -220,6 +220,15 @@ class HistoricoLotes:
             self._arquivo, dados, versao_esquema=VERSAO_ESQUEMA_HISTORICO
         )
 
+    def ler_arquivo(self) -> dict:
+        """O histórico como está no arquivo (`{"ativo": ..., "lotes": [...]}`), validado.
+
+        Arquivo ausente é um histórico vazio; arquivo ilegível ou fora do formato é
+        `HistoricoCorrompido`. A importação para o banco (#195) é quem lê por aqui.
+        """
+        with _HISTORICO_LOCK:
+            return self._ler()
+
     def registrar(
         self, arquivo_original: str, total_urls: int, ignoradas: int, coluna_url: str
     ) -> dict:
@@ -362,6 +371,11 @@ def _data_utc_segundos(valor) -> bool:
         )
         and datetime.fromisoformat(valor).tzinfo == UTC
     )
+
+
+def validar_historico(dados) -> None:
+    """Confere o formato do histórico (o do arquivo e o que o banco deriva dele); `ValueError` se inválido."""
+    _validar_historico(dados)
 
 
 def _validar_historico(dados) -> None:

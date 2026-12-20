@@ -27,8 +27,9 @@ from raio_x.arquivos import (
     motivo_versao_recusada,
 )
 from raio_x.contatos import extrair_contatos
+from raio_x.db.sqlite import consultar_lotes_sem_tocar, pasta_do_banco
 from raio_x.empresas import IdentidadeInvalida, normalizar_recurso
-from raio_x.erros import ErroSift
+from raio_x.erros import BancoOcupado, ErroPersistencia, ErroSift
 from raio_x.lotes import HistoricoCorrompido, HistoricoLotes
 from raio_x.portfolio import (
     VERSAO_ESQUEMA_PORTFOLIO,
@@ -42,6 +43,9 @@ from raio_x.verificacao_evidencia import (
     trecho_na_pagina,
 )  # mesma regra do G22
 
+WORKSPACE_BETA = (
+    "beta"  # o Workspace único do Beta (#104); a carga e o histórico em banco usam este
+)
 TIPO_LOTE = "lote"
 TIPO_CONSULTA = "consulta"
 TIPO_RAIZ = "raiz"
@@ -160,6 +164,23 @@ def _registros_da_pasta(
 
 
 def _ler_lotes(saida: Path) -> list[dict[str, Any]]:
+    """Os lotes da origem: o banco, quando é ele a fonte (#195); senão o JSON.
+
+    Com o histórico já importado para o banco, o `lotes/historico.json` é só derivado e pode estar
+    atrás dele (a regravação depois do COMMIT é de melhor esforço): ler o arquivo perderia lote
+    confirmado. Sem banco, sem as tabelas de lote ou antes da importação, a fonte é o arquivo.
+    A leitura do banco não cria nem altera nada na pasta (vale no dry-run).
+    """
+    try:
+        do_banco = consultar_lotes_sem_tocar(pasta_do_banco(saida), WORKSPACE_BETA)
+    except BancoOcupado:
+        raise _recusa(
+            "O banco de lotes estava em uso durante a leitura; nada foi feito. Tente de novo."
+        ) from None
+    except ErroPersistencia:
+        raise _recusa("O banco de lotes (saida/banco) não pôde ser lido.") from None
+    if do_banco is not None:
+        return do_banco
     try:
         return HistoricoLotes(saida).listar()
     except HistoricoCorrompido:
