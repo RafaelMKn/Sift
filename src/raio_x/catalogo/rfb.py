@@ -22,24 +22,32 @@ jurídicas), aplica o recorte do Beta e entrega o lote ao `publicar` do catálog
   uma máscara fixa antes de o registro chegar ao `publicar`. Só o que é CPF pelo formato
   muda: o resto do nome sai como entrou.
 
-Memória: cada arquivo é lido em lotes de `tamanho_lote` registros. O que fica na
-memória é o recorte (estabelecimentos que passaram no filtro e as empresas deles) e
-as tabelas de domínio; o `publicar` recebe o recorte inteiro de uma vez.
+Memória (#184): cada arquivo é lido em lotes de `tamanho_lote` registros e o que a leitura
+acha vai para um banco SQLite temporário em disco (`disco.py`), em lotes, sem acumular
+listas nem dicionários do arquivo inteiro. Na memória ficam só o lote da vez, as tabelas de
+domínio (milhares de linhas), dois mapas de bits de tamanho fixo (os CNPJ básicos do
+recorte e as empresas já aceitas) e as contagens. A etapa devolve um `RecorteEmDisco`, que
+entrega os registros um a um para o `publicar`; a pasta temporária some quando o recorte é
+fechado. `ler_recorte_rfb` continua devolvendo o recorte inteiro em memória, para entradas
+pequenas e para os testes.
 """
 
 from __future__ import annotations
 
 import csv
+import json
 import re
+import sqlite3
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from functools import partial
 from itertools import islice
 from pathlib import Path
 from typing import IO, Any, NamedTuple
 
+from raio_x.catalogo import disco
 from raio_x.catalogo.erros import LoteRecusado, ParametroInvalido, Problema
 from raio_x.catalogo.mapa_cnae import MAPA_CNAE, Classificacao, classificar_cnae
 from raio_x.catalogo.modelo import UFS_RECORTE, fonte_rfb
@@ -599,18 +607,74 @@ def _converter(
         return None
 
 
+# Tabelas dos bancos temporários da leitura (#184): o registro parcial de cada
+# estabelecimento do recorte, a empresa de cada CNPJ básico e o registro final.
+ESQUEMA_PARCIAL = (
+    "CREATE TABLE parcial (seq INTEGER PRIMARY KEY, basico TEXT NOT NULL, "
+    "linha INTEGER NOT NULL, dados TEXT NOT NULL)"
+)
+ESQUEMA_EMPRESA = (
+    "CREATE TABLE empresa (basico TEXT PRIMARY KEY, razao TEXT NOT NULL, "
+    "natureza TEXT NOT NULL, linha INTEGER NOT NULL) WITHOUT ROWID"
+)
+ESQUEMA_REGISTRO = (
+    "CREATE TABLE registro (seq INTEGER PRIMARY KEY, dados TEXT NOT NULL)"
+)
+
+
+class _Basicos:
+    """Conjunto de CNPJ básicos em memória fixa (#184): um bit por número de 8 dígitos.
+
+    São 12,5 MB, quantos forem os básicos do recorte. Um básico que não é de 8 algarismos
+    ASCII (campo corrompido que a leitura deixou passar) vai para um conjunto à parte, que
+    só cresce com esse defeito.
+    """
+
+    _TAMANHO = 10**8 // 8
+
+    def __init__(self) -> None:
+        self._bits = bytearray(self._TAMANHO)
+        self._outros: set[str] = set()
+
+    @staticmethod
+    def _numero(basico: str) -> int | None:
+        if len(basico) == 8 and basico.isascii() and basico.isdigit():
+            return int(basico)
+        return None
+
+    def adicionar(self, basico: str) -> None:
+        numero = self._numero(basico)
+        if numero is None:
+            self._outros.add(basico)
+        else:
+            self._bits[numero >> 3] |= 1 << (numero & 7)
+
+    def __contains__(self, basico: str) -> bool:
+        numero = self._numero(basico)
+        if numero is None:
+            return basico in self._outros
+        return bool(self._bits[numero >> 3] & (1 << (numero & 7)))
+
+
 def _ler_estabelecimentos(
     arquivos: Caminhos,
     municipios: dict[str, str],
     contagem: _Contagem,
     coleta: Coleta,
-) -> tuple[list[dict[str, Any]], int]:
-    parciais: list[dict[str, Any]] = []
+    parciais: sqlite3.Connection,
+    basicos: _Basicos,
+) -> int:
+    """Grava no banco, em ordem de leitura, os estabelecimentos que passam no filtro.
+
+    Devolve quantos estabelecimentos leu. O banco guarda o registro parcial (sem os dados
+    da empresa) em JSON; `basicos` recebe o CNPJ básico de cada um.
+    """
     lidos = 0
     for primeiro, lote in _lotes(
         arquivos, T_ESTABELECIMENTOS, N_COLUNAS_ESTABELECIMENTOS, contagem
     ):
         lidos += len(lote)
+        achados: list[tuple[str, int, str]] = []
         for deslocamento, colunas in enumerate(lote):
             linha = primeiro + deslocamento
             parcial, _ = _tentar(
@@ -621,9 +685,17 @@ def _ler_estabelecimentos(
                 partial(_estabelecimento_do_recorte, colunas, linha, municipios),
             )
             if parcial is not None:
-                parciais.append(parcial)
+                basico = parcial.pop("_basico")
+                parcial.pop("_linha")
+                basicos.adicionar(basico)
+                achados.append((basico, linha, json.dumps(parcial)))
+        disco.gravar(
+            parciais,
+            "INSERT INTO parcial (basico, linha, dados) VALUES (?, ?, ?)",
+            achados,
+        )
     contagem.conferir_teto(T_ESTABELECIMENTOS, lidos)
-    return parciais, lidos
+    return lidos
 
 
 # ---------------------------------------------------------------- CPF no nome
@@ -653,15 +725,15 @@ def mascarar_cpf_no_nome(nome: str) -> str:
 def _empresa_do_recorte(
     colunas: _Campos,
     linha: int,
-    basicos: set[str],
-    empresas: dict[str, tuple[str, str, int]],
+    basicos: _Basicos,
+    aceitas: _Basicos,
     coleta: Coleta,
 ) -> tuple[str, tuple[str, str, int]] | None:
     """Razão social, natureza e linha da empresa, se ela tem estabelecimento no recorte."""
     basico = colunas[E_BASICO].strip()
     if basico not in basicos:
         return None
-    if basico in empresas:
+    if basico in aceitas:
         coleta.adicionar("empresa_repetida", T_EMPRESAS, linha, "cnpj_basico")
     try:
         dados = (colunas[E_RAZAO].strip(), colunas[E_NATUREZA].strip(), linha)
@@ -672,17 +744,23 @@ def _empresa_do_recorte(
 
 
 def _ler_empresas(
-    arquivos: Caminhos, basicos: set[str], contagem: _Contagem, coleta: Coleta
-) -> tuple[dict[str, tuple[str, str, int]], set[str]]:
-    """Razão social, natureza jurídica e linha só das empresas com estabelecimento no recorte.
+    arquivos: Caminhos,
+    basicos: _Basicos,
+    contagem: _Contagem,
+    coleta: Coleta,
+    empresas: sqlite3.Connection,
+) -> set[str]:
+    """Grava no banco só as empresas com estabelecimento no recorte (a última vale).
 
-    Devolve também os CNPJ básicos do recorte cuja linha foi descartada por codificação.
+    Guarda razão social, natureza jurídica e linha. Devolve os CNPJ básicos do recorte
+    cuja linha foi descartada por codificação.
     """
-    empresas: dict[str, tuple[str, str, int]] = {}
+    aceitas = _Basicos()
     descartadas: set[str] = set()
     lidos = 0
     for primeiro, lote in _lotes(arquivos, T_EMPRESAS, N_COLUNAS_EMPRESAS, contagem):
         lidos += len(lote)
+        achadas: list[tuple[str, str, str, int]] = []
         for deslocamento, colunas in enumerate(lote):
             linha = primeiro + deslocamento
             achada, causa = _tentar(
@@ -690,14 +768,21 @@ def _ler_empresas(
                 T_EMPRESAS,
                 contagem,
                 coleta,
-                partial(_empresa_do_recorte, colunas, linha, basicos, empresas),
+                partial(_empresa_do_recorte, colunas, linha, basicos, aceitas),
             )
             if causa is not None and causa.chave is not None:
                 descartadas.add(causa.chave)
             elif achada is not None:
-                empresas[achada[0]] = achada[1]
+                aceitas.adicionar(achada[0])
+                achadas.append((achada[0], *achada[1]))
+        disco.gravar(
+            empresas,
+            "INSERT OR REPLACE INTO empresa (basico, razao, natureza, linha) "
+            "VALUES (?, ?, ?, ?)",
+            achadas,
+        )
     contagem.conferir_teto(T_EMPRESAS, lidos)
-    return empresas, descartadas
+    return descartadas
 
 
 def _mascarar_nomes(razao: str, fantasia: str | None) -> tuple[str, str | None, int]:
@@ -708,54 +793,202 @@ def _mascarar_nomes(razao: str, fantasia: str | None) -> tuple[str, str | None, 
     return razao_mascarada, fantasia_mascarada, alterados
 
 
+class _Juncao:
+    """Contas da junção entre os estabelecimentos e as empresas do recorte."""
+
+    def __init__(self) -> None:
+        self.mascarados = 0
+        self.sem_empresa = 0
+        self.total = 0
+
+
+def _registro_final(
+    parcial: dict[str, Any], empresa: tuple[str, str], juncao: _Juncao
+) -> dict[str, Any]:
+    razao, natureza = empresa
+    individual = natureza == NATUREZA_EMPRESARIO_INDIVIDUAL
+    fantasia = parcial["nome_fantasia"]
+    if individual:
+        razao, fantasia, alterados = _mascarar_nomes(razao, fantasia)
+        juncao.mascarados += alterados
+    return {
+        **parcial,
+        "nome_fantasia": fantasia,
+        "nome_empresarial": razao,
+        "natureza_juridica": natureza,
+        "empresario_individual": individual,
+    }
+
+
 def _juntar(
-    parciais: list[dict[str, Any]],
-    empresas: dict[str, tuple[str, str, int]],
+    parciais: sqlite3.Connection,
+    empresas: sqlite3.Connection,
     naturezas: dict[str, str],
     coleta: Coleta,
     empresas_descartadas: set[str],
-) -> tuple[list[dict[str, Any]], int, int]:
-    saida: list[dict[str, Any]] = []
-    mascarados = 0
-    sem_empresa = 0
-    for parcial in parciais:
-        basico = parcial.pop("_basico")
-        empresa = empresas.get(basico)
-        linha = parcial.pop("_linha")
-        if empresa is None and basico in empresas_descartadas:
-            # A linha da empresa foi descartada por codificação (contada): o
-            # estabelecimento sai com ela, contado, e não é "empresa ausente" no arquivo.
-            sem_empresa += 1
-            continue
-        if empresa is None:
-            coleta.adicionar(
-                "empresa_ausente", T_ESTABELECIMENTOS, linha, "cnpj_basico"
-            )
-            continue
-        razao, natureza, linha_empresa = empresa
-        if natureza not in naturezas:
-            coleta.adicionar(
-                "natureza_desconhecida", T_EMPRESAS, linha_empresa, "natureza_juridica"
-            )
-            continue
-        individual = natureza == NATUREZA_EMPRESARIO_INDIVIDUAL
-        fantasia = parcial["nome_fantasia"]
-        if individual:
-            razao, fantasia, alterados = _mascarar_nomes(razao, fantasia)
-            mascarados += alterados
-        saida.append(
-            {
-                **parcial,
-                "nome_fantasia": fantasia,
-                "nome_empresarial": razao,
-                "natureza_juridica": natureza,
-                "empresario_individual": individual,
-            }
-        )
-    return saida, mascarados, sem_empresa
+    registros: sqlite3.Connection,
+) -> _Juncao:
+    """Junta cada parcial com a empresa dele e grava o registro final, na ordem de leitura."""
+    juncao = _Juncao()
+    cursor = parciais.execute("SELECT basico, linha, dados FROM parcial ORDER BY seq")
+    for lote in disco.lotes(cursor):
+        finais: list[tuple[str]] = []
+        for basico, linha, dados in lote:
+            empresa = empresas.execute(
+                "SELECT razao, natureza, linha FROM empresa WHERE basico = ?", (basico,)
+            ).fetchone()
+            if empresa is None and basico in empresas_descartadas:
+                # A linha da empresa foi descartada por codificação (contada): o
+                # estabelecimento sai com ela, contado, e não é "empresa ausente" no arquivo.
+                juncao.sem_empresa += 1
+                continue
+            if empresa is None:
+                coleta.adicionar(
+                    "empresa_ausente", T_ESTABELECIMENTOS, linha, "cnpj_basico"
+                )
+                continue
+            razao, natureza, linha_empresa = empresa
+            if natureza not in naturezas:
+                coleta.adicionar(
+                    "natureza_desconhecida",
+                    T_EMPRESAS,
+                    linha_empresa,
+                    "natureza_juridica",
+                )
+                continue
+            final = _registro_final(json.loads(dados), (razao, natureza), juncao)
+            finais.append((json.dumps(final),))
+        juncao.total += len(finais)
+        disco.gravar(registros, "INSERT INTO registro (dados) VALUES (?)", finais)
+    return juncao
 
 
 # ------------------------------------------------------------------- entrada
+
+
+@dataclass(frozen=True)
+class RecorteEmDisco:
+    """O recorte lido e guardado em disco (#184): os mesmos números de `RecorteRfb`.
+
+    `registros()` devolve, um a um e na ordem de leitura, os registros prontos para
+    `publicar`; `total` é quantos são. O banco e a pasta temporária valem só dentro do
+    `with` de `recorte_rfb_em_disco`.
+    """
+
+    total: int
+    estabelecimentos_lidos: int
+    lotes_lidos: int
+    maior_lote: int
+    nomes_mascarados: int
+    codificacao_ignorada: tuple[OcorrenciaCodificacao, ...]
+    codificacao_descartada: tuple[OcorrenciaCodificacao, ...]
+    estabelecimentos_sem_empresa_descartada: int
+    _registros: sqlite3.Connection
+
+    def registros(self) -> Iterator[dict[str, Any]]:
+        cursor = self._registros.execute("SELECT dados FROM registro ORDER BY seq")
+        for lote in disco.lotes(cursor):
+            for (dados,) in lote:
+                registro: dict[str, Any] = json.loads(dados)
+                yield registro
+
+
+def _conferir_lote(tamanho_lote: object) -> int:
+    if (
+        isinstance(tamanho_lote, bool)
+        or not isinstance(tamanho_lote, int)
+        or tamanho_lote < 1
+    ):
+        raise ParametroInvalido("tamanho_lote deve ser um inteiro a partir de 1.")
+    return tamanho_lote
+
+
+@contextmanager
+def recorte_rfb_em_disco(
+    *,
+    empresas: Caminhos,
+    estabelecimentos: Caminhos,
+    cnaes: Caminhos,
+    municipios: Caminhos,
+    naturezas: Caminhos,
+    tamanho_lote: int = TAMANHO_LOTE_PADRAO,
+) -> Iterator[RecorteEmDisco]:
+    """Lê os arquivos da RFB para o disco e entrega o recorte um registro por vez (#184).
+
+    Faz o que `ler_recorte_rfb` faz, com as mesmas recusas (`LoteRecusado` na entrada do
+    `with`), mas sem acumular o recorte em memória: a memória da leitura não depende do
+    tamanho dos arquivos nem do recorte, e a pasta temporária (em `TMPDIR`) some na saída
+    do `with`, também em erro. Não toca o catálogo.
+    """
+    tamanho_lote = _conferir_lote(tamanho_lote)
+    with ExitStack() as pilha:
+        pasta = pilha.enter_context(disco.pasta_temporaria("sift-rfb-"))
+        yield _ler_para_o_disco(
+            pasta,
+            pilha,
+            _Contagem(tamanho_lote),
+            Coleta(),
+            {
+                "empresas": empresas,
+                "estabelecimentos": estabelecimentos,
+                "cnaes": cnaes,
+                "municipios": municipios,
+                "naturezas": naturezas,
+            },
+        )
+
+
+def _ler_para_o_disco(
+    pasta: Path,
+    pilha: ExitStack,
+    contagem: _Contagem,
+    coleta: Coleta,
+    arquivos: dict[str, Caminhos],
+) -> RecorteEmDisco:
+    registros = pilha.enter_context(disco.banco(pasta / "registros.db"))
+    disco.criar(registros, ESQUEMA_REGISTRO)
+    try:
+        cnaes_rfb = _tabela_de_dominio(arquivos["cnaes"], T_CNAES, 7, contagem)
+        _conferir_cnaes_do_mapa(cnaes_rfb)
+        nomes_municipios = _tabela_de_dominio(
+            arquivos["municipios"], T_MUNICIPIOS, 4, contagem
+        )
+        nomes_naturezas = _tabela_de_dominio(
+            arquivos["naturezas"], T_NATUREZAS, 4, contagem
+        )
+        with disco.banco(pasta / "parciais.db") as parciais:
+            disco.criar(parciais, ESQUEMA_PARCIAL)
+            basicos = _Basicos()
+            lidos = _ler_estabelecimentos(
+                arquivos["estabelecimentos"],
+                nomes_municipios,
+                contagem,
+                coleta,
+                parciais,
+                basicos,
+            )
+            with disco.banco(pasta / "empresas.db") as empresas:
+                disco.criar(empresas, ESQUEMA_EMPRESA)
+                descartadas = _ler_empresas(
+                    arquivos["empresas"], basicos, contagem, coleta, empresas
+                )
+                juncao = _juntar(
+                    parciais, empresas, nomes_naturezas, coleta, descartadas, registros
+                )
+    except _Recusa as recusa:
+        raise LoteRecusado([recusa.problema]) from None
+    coleta.exigir_vazia()
+    return RecorteEmDisco(
+        juncao.total,
+        lidos,
+        contagem.lotes,
+        contagem.maior_lote,
+        juncao.mascarados,
+        contagem.relatorio_ignoradas(),
+        contagem.relatorio_descartadas(),
+        juncao.sem_empresa,
+        registros,
+    )
 
 
 def ler_recorte_rfb(
@@ -774,42 +1007,28 @@ def ler_recorte_rfb(
     ausente, ilegível, malformado ou em codificação inesperada, ou se o recorte tiver
     registro inconsistente com as tabelas de domínio; `ParametroInvalido` se
     `tamanho_lote` for menor que 1.
+
+    Devolve o recorte inteiro em memória, o que serve para entradas pequenas. Para a
+    carga real, use `recorte_rfb_em_disco`, que não depende do tamanho do recorte.
     """
-    if (
-        isinstance(tamanho_lote, bool)
-        or not isinstance(tamanho_lote, int)
-        or tamanho_lote < 1
-    ):
-        raise ParametroInvalido("tamanho_lote deve ser um inteiro a partir de 1.")
-    contagem = _Contagem(tamanho_lote)
-    coleta = Coleta()
-    try:
-        cnaes_rfb = _tabela_de_dominio(cnaes, T_CNAES, 7, contagem)
-        _conferir_cnaes_do_mapa(cnaes_rfb)
-        nomes_municipios = _tabela_de_dominio(municipios, T_MUNICIPIOS, 4, contagem)
-        nomes_naturezas = _tabela_de_dominio(naturezas, T_NATUREZAS, 4, contagem)
-        parciais, lidos = _ler_estabelecimentos(
-            estabelecimentos, nomes_municipios, contagem, coleta
+    with recorte_rfb_em_disco(
+        empresas=empresas,
+        estabelecimentos=estabelecimentos,
+        cnaes=cnaes,
+        municipios=municipios,
+        naturezas=naturezas,
+        tamanho_lote=tamanho_lote,
+    ) as recorte:
+        return RecorteRfb(
+            tuple(recorte.registros()),
+            recorte.estabelecimentos_lidos,
+            recorte.lotes_lidos,
+            recorte.maior_lote,
+            recorte.nomes_mascarados,
+            recorte.codificacao_ignorada,
+            recorte.codificacao_descartada,
+            recorte.estabelecimentos_sem_empresa_descartada,
         )
-        dados, empresas_descartadas = _ler_empresas(
-            empresas, {p["_basico"] for p in parciais}, contagem, coleta
-        )
-    except _Recusa as recusa:
-        raise LoteRecusado([recusa.problema]) from None
-    registros, mascarados, sem_empresa = _juntar(
-        parciais, dados, nomes_naturezas, coleta, empresas_descartadas
-    )
-    coleta.exigir_vazia()
-    return RecorteRfb(
-        tuple(registros),
-        lidos,
-        contagem.lotes,
-        contagem.maior_lote,
-        mascarados,
-        contagem.relatorio_ignoradas(),
-        contagem.relatorio_descartadas(),
-        sem_empresa,
-    )
 
 
 def importar_rfb(
@@ -832,16 +1051,16 @@ def importar_rfb(
     """
     if not isinstance(versao_fonte, str) or not versao_fonte.strip():
         raise ParametroInvalido("versao_fonte deve ser um texto não vazio.")
-    recorte = ler_recorte_rfb(
+    with recorte_rfb_em_disco(
         empresas=empresas,
         estabelecimentos=estabelecimentos,
         cnaes=cnaes,
         municipios=municipios,
         naturezas=naturezas,
         tamanho_lote=tamanho_lote,
-    )
-    return publicar(
-        raiz,
-        estabelecimentos=recorte.estabelecimentos,
-        fonte_estabelecimentos=fonte_rfb(versao_fonte.strip()),
-    )
+    ) as recorte:
+        return publicar(
+            raiz,
+            estabelecimentos=recorte.registros(),
+            fonte_estabelecimentos=fonte_rfb(versao_fonte.strip()),
+        )

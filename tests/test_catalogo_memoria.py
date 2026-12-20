@@ -1,0 +1,236 @@
+"""Memória da importação do catálogo por etapa (#184): não retém e não cresce com a entrada.
+
+A carga real do RJ foi derrubada pelo vigia de memória: a leitura da RFB terminou com
+2,5 a 2,9 GiB retidos (o recorte inteiro em dicionários) e a do OSM passou de 3 GiB. Aqui
+a CLI real roda sobre entradas sintéticas (`experiments/catalogo_memoria/sintetico.py`) e a
+memória de cada etapa é medida duas vezes, com a entrada simples e com a entrada dobrada
+(recorte e arquivo, o dobro de linhas e de objetos).
+
+- `tracemalloc` mede o que o Python aloca por etapa (pico e o que fica depois). É exato e
+  não depende do servidor; a margem sobre o dobro é de 30%, que cobre o que não é da
+  entrada (conexões, cache do SQLite e do `csv`, variação da coleta de lixo). Sem a
+  correção, o pico dobra (a razão fica perto de 2).
+- A memória nativa (DuckDB, Pyosmium) não aparece no `tracemalloc`: o teste do OSM mede o
+  `RssAnon` de um processo novo, com vias cujos ids se espalham por todo o espaço de ids
+  do OSM real, o caso em que o índice de ids do Pyosmium ocupava ~1,4 GiB.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tracemalloc
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+from catalogo_cli_sintetico import argumentos_importar, entradas
+from catalogo_memoria.sintetico import escrever_osm, escrever_rfb
+
+from raio_x.catalogo import comandos, disco
+from raio_x.catalogo import rfb as modulo_rfb
+
+ETAPAS = ("leitura_rfb", "leitura_osm", "publicacao")
+LOTE = 500  # lotes pequenos: a entrada de 4.500 linhas já passa de nove lotes
+LOTE_DE_GRAVACAO = 200  # idem para o que a etapa grava e lê do disco por vez
+RECORTE, FORA = 1_500, 3_000
+PONTOS, FORA_OSM = 60, 400
+# O pico dobrado pode passar do simples em até 30% (+ 64 KiB de piso para o ruído).
+LIMITE_DE_CRESCIMENTO = 1.3
+PISO = 64 * 1024
+# O que uma etapa deixa vivo depois dela: o handle da entrada de disco, nada do recorte.
+MARGEM_RETIDA = 256 * 1024
+
+
+def _importar(pasta: Path) -> tuple[int, dict[str, dict[str, int]]]:
+    """Roda `importar` e devolve, por etapa, o pico e o que ficou depois (alocações Python)."""
+    medidas: dict[str, dict[str, int]] = {}
+    original = comandos.Metrica.etapa
+
+    @contextmanager
+    def etapa(self: Any, nome: str) -> Iterator[None]:
+        if nome not in ETAPAS:
+            with original(self, nome):
+                yield
+            return
+        antes = tracemalloc.get_traced_memory()[0]
+        tracemalloc.reset_peak()
+        try:
+            with original(self, nome):
+                yield
+        finally:
+            atual, pico = tracemalloc.get_traced_memory()
+            medidas[nome] = {"pico": pico - antes, "retido": atual - antes}
+
+    comandos.Metrica.etapa = etapa  # type: ignore[method-assign]
+    argv = [
+        "importar",
+        "--raiz",
+        str(pasta / "catalogo"),
+        "--rfb",
+        str(pasta / "rfb"),
+        "--osm",
+        str(pasta / "extrato.osm"),
+        "--versao-rfb",
+        "2026-11",
+        "--versao-osm",
+        "2026-12-01",
+    ]
+    tracemalloc.start()
+    try:
+        codigo = comandos.executar(argv)
+    finally:
+        tracemalloc.stop()
+        comandos.Metrica.etapa = original  # type: ignore[method-assign]
+    return codigo, medidas
+
+
+def _medir(
+    pasta: Path, fator: int, monkeypatch: pytest.MonkeyPatch
+) -> dict[str, dict[str, int]]:
+    monkeypatch.setattr(modulo_rfb, "TAMANHO_LOTE_PADRAO", LOTE)
+    monkeypatch.setattr(disco, "LOTE_DE_GRAVACAO", LOTE_DE_GRAVACAO)
+    pasta.mkdir()
+    escrever_rfb(pasta / "rfb", recorte=RECORTE * fator, fora=FORA * fator)
+    escrever_osm(pasta / "extrato.osm", pontos=PONTOS * fator, fora=FORA_OSM * fator)
+    codigo, medidas = _importar(pasta)
+    assert codigo == 0
+    return medidas
+
+
+@pytest.fixture(scope="module")
+def medidas(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[str, dict[str, dict[str, int]]]:
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        raiz = tmp_path_factory.mktemp("memoria")
+        return {
+            "simples": _medir(raiz / "simples", 1, monkeypatch),
+            "dobrada": _medir(raiz / "dobrada", 2, monkeypatch),
+        }
+
+
+@pytest.mark.parametrize("etapa", ETAPAS)
+def test_issue_184_o_pico_da_etapa_nao_cresce_com_a_entrada(
+    medidas: dict[str, dict[str, dict[str, int]]], etapa: str
+) -> None:
+    simples, dobrada = (
+        medidas["simples"][etapa]["pico"],
+        medidas["dobrada"][etapa]["pico"],
+    )
+    assert dobrada <= simples * LIMITE_DE_CRESCIMENTO + PISO, (
+        f"{etapa}: pico {simples} B com a entrada simples e {dobrada} B com o dobro"
+    )
+
+
+def test_issue_184_a_leitura_da_rfb_nao_retem_o_recorte_depois_da_etapa(
+    medidas: dict[str, dict[str, dict[str, int]]],
+) -> None:
+    for tamanho in ("simples", "dobrada"):
+        retido = medidas[tamanho]["leitura_rfb"]["retido"]
+        assert retido <= MARGEM_RETIDA, f"{tamanho}: {retido} B vivos depois da etapa"
+
+
+@pytest.mark.parametrize("etapa", ["leitura_osm", "publicacao"])
+def test_issue_184_as_outras_etapas_tambem_devolvem_a_memoria(
+    medidas: dict[str, dict[str, dict[str, int]]], etapa: str
+) -> None:
+    for tamanho in ("simples", "dobrada"):
+        retido = medidas[tamanho][etapa]["retido"]
+        assert retido <= MARGEM_RETIDA, f"{tamanho}: {retido} B vivos depois da etapa"
+
+
+# --------------------------------------- o catálogo publicado não muda (mesmo hash)
+
+# Valores gerados com o código de antes da #184 (a `main` ca54aac), sobre as mesmas
+# entradas sintéticas: `entrada_sha256` e o SHA-256 do conteúdo de cada tabela. Na
+# conferência de antes e depois, os arquivos Parquet, o manifesto e o `LICENCAS.md`
+# também saíram byte a byte iguais (a árvore inteira da versão publicada).
+ESPERADO = {
+    "cli": {
+        "entrada_sha256": "9501748a944392159f061064740ceae5e758deebd0364118ca7c83016db934e2",
+        "linhas": {"estabelecimento": 5, "ponto_osm": 7},
+        "tabelas": {
+            "estabelecimento": "27fb83b8bd9b5d0573e4b1b5f4fe92245a650833c3302d78caa50e6f89462df1",
+            "ponto_osm": "4a99294b6e2aff97a710df32adf8f0617a3fe97b81eb47726b008c1d407f583b",
+        },
+    },
+    "sintetica": {
+        "entrada_sha256": "ec1f989408985a4130009021449926f875f0f12433a5494d473fbf60ec0f5176",
+        "linhas": {"estabelecimento": 3000, "ponto_osm": 341},
+        "tabelas": {
+            "estabelecimento": "52dc8e2a813b10ef22e260783297cf5ca1f9cb19a9742b605f3fe3450a919509",
+            "ponto_osm": "4f63dccef2da42728ddec034540340fc2159f4b2e8f227aff29cf720d146f25d",
+        },
+    },
+}
+
+
+def _entradas_do_caso(caso: str, pasta: Path) -> tuple[Path, Path]:
+    if caso == "cli":
+        return entradas(pasta)
+    rfb = escrever_rfb(pasta / "rfb", recorte=3000, fora=7000)["estabelecimentos"]
+    osm = escrever_osm(pasta / "extrato.osm", pontos=300, fora=300, vias_espalhadas=40)
+    return rfb.parent, osm
+
+
+@pytest.mark.parametrize("caso", sorted(ESPERADO))
+def test_issue_184_catalogo_publicado_e_identico_ao_de_antes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], caso: str
+) -> None:
+    rfb, osm = _entradas_do_caso(caso, tmp_path / "entradas")
+    raiz = tmp_path / "catalogo"
+    assert comandos.executar(argumentos_importar(raiz, rfb, osm)[1:]) == 0
+    resultado = json.loads(capsys.readouterr().out)
+    esperado = ESPERADO[caso]
+    assert resultado["entrada_sha256"] == esperado["entrada_sha256"]
+    assert resultado["linhas"] == esperado["linhas"]
+    (versao,) = (raiz / "versoes").iterdir()
+    manifesto = json.loads((versao / "MANIFESTO.json").read_text(encoding="utf-8"))
+    conteudo = {t: d["sha256_conteudo"] for t, d in manifesto["tabelas"].items()}
+    assert conteudo == esperado["tabelas"]
+
+
+# ------------------------------------------------- memória nativa do Pyosmium
+
+VIAS_ESPALHADAS = 400
+# Sem a correção o índice de ids do Pyosmium passa de 1,2 GiB com estas 400 vias; com ela,
+# a leitura do recorte fica na casa de algumas dezenas de MiB. 300 MiB separa os dois com
+# folga para o interpretador e as bibliotecas (cerca de 60 MiB) e para o que a CLI aloca.
+LIMITE_ANONIMO_MIB = 300
+
+_PROGRAMA = """
+import json, sys
+sys.path[:0] = sys.argv[2:]
+from catalogo_memoria.medir import Vigia, rss_anonimo_mib
+from raio_x.catalogo.osm import ler_extrato
+vigia = Vigia(minimo_disponivel_mib=768)
+vigia.iniciar()
+with vigia.medir("osm"):
+    leitura = ler_extrato(sys.argv[1])
+vigia.parar()
+print(json.dumps({"pontos": len(leitura.pontos), **vigia.picos["osm"]}))
+"""
+
+
+def test_issue_184_leitura_do_osm_nao_depende_do_espaco_de_ids(tmp_path: Path) -> None:
+    extrato = escrever_osm(
+        tmp_path / "espalhado.osm",
+        pontos=PONTOS,
+        fora=FORA_OSM,
+        vias_espalhadas=VIAS_ESPALHADAS,
+    )
+    caminhos = [p for p in sys.path if p.endswith(("/src", "/experiments"))]
+    saida = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", _PROGRAMA, str(extrato), *caminhos],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    medida = json.loads(saida.stdout)
+    assert medida["pontos"] == PONTOS + 1 + VIAS_ESPALHADAS
+    crescimento = medida["pico_anonima_mib"] - medida["antes_mib"]
+    assert crescimento < LIMITE_ANONIMO_MIB, f"RssAnon cresceu {crescimento:.0f} MiB"

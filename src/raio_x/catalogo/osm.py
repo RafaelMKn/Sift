@@ -5,12 +5,19 @@ cujas etiquetas estão em `ETIQUETAS` (a lista proposta de `docs/coleta/osm-etiq
 e que caem dentro do polígono da fronteira administrativa do RJ que vem no próprio
 extrato. O resultado é o lote da tabela `ponto_osm`, publicado com a licença ODbL e a
 atribuição do manifesto (P2). Nenhum ponto é ligado a CNPJ aqui: isso é da #35.
+
+Memória (#184): a leitura não guarda em memória nada que cresça com o extrato nem com o
+espaço de ids do OSM. A posição de todos os nós fica num índice em disco (`sparse_file_array`);
+os conjuntos de ids do Pyosmium (`IdSet`, `IdTracker`, `IdFilter`) são densos e ocupam 4 MiB
+por faixa de 33 milhões de ids, então só servem para ids de vias e de relações (no máximo
+~170 MiB); os ids de nós do recorte ficam num `array` e as posições vêm do índice.
 """
 
 from __future__ import annotations
 
 import tempfile
-from collections.abc import Iterable, Mapping
+from array import array
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -478,13 +485,153 @@ def _selecionar(
     )
 
 
-def _reduzir_fronteira(extrato: Path, destino: Path) -> None:
+class _EscritorReduzido:
+    """Grava um extrato reduzido e o completa com as referências, sem conjunto de ids de nós.
+
+    Faz o que o `osmium.BackReferenceWriter` faz (grava os objetos que recebe e depois
+    acrescenta o que eles referenciam: os nós das vias, as vias e as relações-membro das
+    relações e os nós destas vias), mas guarda os ids de nós num `array` e busca a posição
+    de cada um no índice em disco. O `BackReferenceWriter` guarda os ids de nós num
+    `IdSet` denso, que ocupa até ~1,4 GiB quando os ids do recorte se espalham pelo espaço
+    de ids do OSM, e esse uso não volta ao fim da leitura (#184). Os nós só referenciados
+    saem sem etiqueta (só a posição importa); a via e a relação referenciadas saem
+    completas, e as relações-membro sem completar as próprias, como no `depth=0`.
+
+    `indice` é o do Pyosmium com a posição de todos os nós do `extrato`, já gravado.
+    """
+
+    def __init__(self, destino: Path, extrato: Path, indice: str, pasta: Path) -> None:
+        self._destino, self._extrato, self._indice = destino, extrato, indice
+        self._diretos = pasta / f"{destino.name}.diretos.osm.pbf"
+        self._referenciados = pasta / f"{destino.name}.referenciados.osm.pbf"
+        self._escritor = osmium.SimpleWriter(self._diretos)
+        self._nos = array("q")
+        self._vias: set[int] = set()
+        self._relacoes: set[int] = set()
+        self._vias_escritas: set[int] = set()
+        self._relacoes_escritas: set[int] = set()
+
+    def __enter__(self) -> _EscritorReduzido:
+        return self
+
+    def __exit__(self, tipo: object, valor: object, retorno: object) -> None:
+        if tipo is None:
+            self.close()
+        else:
+            self._escritor.close()
+
+    def add_node(self, no: Any) -> None:
+        self._escritor.add_node(no)
+
+    def add_way(self, via: Any) -> None:
+        self._nos.extend(n.ref for n in via.nodes)
+        self._vias_escritas.add(via.id)
+        self._escritor.add_way(via)
+
+    def add_relation(self, relacao: Any) -> None:
+        for membro in relacao.members:
+            if membro.type == "n":
+                self._nos.append(membro.ref)
+            elif membro.type == "w":
+                self._vias.add(membro.ref)
+            else:
+                self._relacoes.add(membro.ref)
+        self._relacoes_escritas.add(relacao.id)
+        self._escritor.add_relation(relacao)
+
+    def close(self) -> None:
+        """Fecha o que foi gravado, busca as referências e escreve o extrato final."""
+        self._escritor.close()
+        self._buscar_referencias()
+        mapa = osmium.index.create_map(self._indice)
+        with osmium.SimpleWriter(self._destino) as saida:
+            self._mesclar_nos(saida, mapa)
+            self._mesclar(saida, osmium.osm.WAY)
+            self._mesclar(saida, osmium.osm.RELATION)
+
+    def _buscar_referencias(self) -> None:
+        """Copia do extrato as vias e as relações referenciadas e anota os nós das vias."""
+        vias = sorted(self._vias - self._vias_escritas)
+        relacoes = sorted(self._relacoes - self._relacoes_escritas)
+        with osmium.SimpleWriter(self._referenciados) as saida:
+            if vias:
+                processador: Any = osmium.FileProcessor(
+                    str(self._extrato), osmium.osm.WAY
+                )
+                for via in processador.with_filter(osmium.filter.IdFilter(vias)):
+                    self._nos.extend(n.ref for n in via.nodes)
+                    saida.add_way(via)
+            if relacoes:
+                processador = osmium.FileProcessor(
+                    str(self._extrato), osmium.osm.RELATION
+                )
+                for relacao in processador.with_filter(
+                    osmium.filter.IdFilter(relacoes)
+                ):
+                    saida.add_relation(relacao)
+
+    def _ids_dos_nos(self) -> Iterator[int]:
+        anterior = None
+        for id_ in sorted(self._nos):
+            if id_ != anterior:
+                yield id_
+            anterior = id_
+
+    def _mesclar_nos(self, saida: Any, mapa: Any) -> None:
+        """Os nós gravados e os referenciados, por id; o gravado vale mais que o do índice."""
+        diretos = iter(osmium.FileProcessor(str(self._diretos), osmium.osm.NODE))
+        direto = next(diretos, None)
+        for id_ in self._ids_dos_nos():
+            while direto is not None and direto.id <= id_:
+                saida.add_node(direto)
+                igual = direto.id == id_
+                direto = next(diretos, None)
+                if igual:
+                    break
+            else:
+                self._no_do_indice(saida, mapa, id_)
+                continue
+            if not igual:
+                self._no_do_indice(saida, mapa, id_)
+        while direto is not None:
+            saida.add_node(direto)
+            direto = next(diretos, None)
+
+    @staticmethod
+    def _no_do_indice(saida: Any, mapa: Any, id_: int) -> None:
+        try:
+            posicao = mapa.get(id_)
+        except KeyError:
+            return  # o nó não está no extrato: a via fica incompleta, como no original
+        saida.add_node(osmium.osm.mutable.Node(id=id_, location=posicao))
+
+    def _mesclar(self, saida: Any, tipo: Any) -> None:
+        """Os objetos gravados e os referenciados de um tipo, por id; o gravado vale mais."""
+        diretos: Iterator[Any] = iter(osmium.FileProcessor(str(self._diretos), tipo))
+        referenciados: Iterator[Any] = iter(
+            osmium.FileProcessor(str(self._referenciados), tipo)
+        )
+        direto, referenciado = next(diretos, None), next(referenciados, None)
+        while direto is not None or referenciado is not None:
+            if direto is not None and (
+                referenciado is None or direto.id <= referenciado.id
+            ):
+                if referenciado is not None and direto.id == referenciado.id:
+                    referenciado = next(referenciados, None)
+                saida.add(direto)
+                direto = next(diretos, None)
+            elif referenciado is not None:
+                saida.add(referenciado)
+                referenciado = next(referenciados, None)
+
+
+def _reduzir_fronteira(extrato: Path, destino: Path, indice: str, pasta: Path) -> None:
     """Grava em `destino` só a(s) relação(ões) da fronteira do RJ, com vias e nós.
 
     Não confere quantas são: `_ler_fronteira` recusa a ausente e a repetida.
     """
     objetos: Any = osmium.FileProcessor(str(extrato), osmium.osm.RELATION)
-    with osmium.BackReferenceWriter(destino, extrato, remove_tags=False) as escritor:
+    with _EscritorReduzido(destino, extrato, indice, pasta) as escritor:
         for rel in objetos:
             if _e_fronteira_da_uf(rel.tags):
                 escritor.add_relation(rel)
@@ -506,19 +653,47 @@ def _marcar_vias_da_lista(alvo: Any, extrato: Path, chaves: Any) -> None:
             alvo.add_way(via.id)
 
 
-def _vias_que_tocam(extrato: Path, alvo: Any, caixa: Caixa, indice: str) -> Any:
+def _indexar_localizacoes(extrato: Path, indice: str) -> None:
+    """Grava no `indice` (em disco) a posição de todos os nós do extrato (#184).
+
+    Uma passada só, inteira no Pyosmium: o filtro vazio não deixa nenhum objeto chegar ao
+    Python. As leituras seguintes consultam o índice sem passar pelos nós de novo.
+    """
+    nos: Any = osmium.FileProcessor(str(extrato), osmium.osm.NODE).with_locations(
+        indice
+    )
+    for _ in nos.with_filter(osmium.filter.IdFilter([])):
+        pass
+
+
+def _toca_no_indice(nos: Iterable[Any], caixa: Caixa, mapa: Any) -> bool:
+    """Algum nó tem posição conhecida no índice e ela cai na caixa; nó sem posição não conta."""
+    for no in nos:
+        try:
+            posicao = mapa.get(no.ref)
+        except KeyError:
+            continue
+        if posicao.valid() and caixa.contem(posicao.lon, posicao.lat):
+            return True
+    return False
+
+
+def _vias_que_tocam(
+    extrato: Path, alvo: Any, caixa: Caixa, indice: str
+) -> frozenset[int]:
     """Ids das vias de `alvo` que têm algum nó com posição conhecida dentro da `caixa`.
 
-    O Pyosmium indexa a posição de todos os nós no `indice` (em disco) e só entrega ao
-    Python as vias de `alvo`: nenhum nó passa pelo Python, e só os ids ficam guardados.
+    A posição de cada nó vem do `indice` em disco; só as vias de `alvo` chegam ao Python,
+    nenhum nó passa por ele, e só os ids das vias que tocam ficam guardados (um `set`
+    comum: o `IdSet` do Pyosmium é denso e ocupa até ~170 MiB para ids de via espalhados).
     """
-    tocam = osmium.index.IdSet()
-    nos_e_vias = osmium.osm.NODE | osmium.osm.WAY
-    objetos: Any = osmium.FileProcessor(str(extrato), nos_e_vias).with_locations(indice)
-    for via in objetos.with_filter(alvo.id_filter()):
-        if _toca(via.nodes, caixa):
-            tocam.set(via.id)
-    return tocam
+    tocam: set[int] = set()
+    mapa = osmium.index.create_map(indice)
+    vias: Any = osmium.FileProcessor(str(extrato), osmium.osm.WAY)
+    for via in vias.with_filter(alvo.id_filter()):
+        if _toca_no_indice(via.nodes, caixa, mapa):
+            tocam.add(via.id)
+    return frozenset(tocam)
 
 
 def _gravar_nos_da_lista(
@@ -533,7 +708,7 @@ def _gravar_nos_da_lista(
 
 
 def _gravar_vias_da_lista(
-    escritor: Any, extrato: Path, vias_que_tocam: Any, chaves: Any
+    escritor: Any, extrato: Path, vias_que_tocam: frozenset[int], chaves: Any
 ) -> None:
     for via in _entidades(extrato, osmium.osm.WAY).with_filter(chaves):
         if via.id in vias_que_tocam and tipos_esperados({t.k: t.v for t in via.tags}):
@@ -541,7 +716,7 @@ def _gravar_vias_da_lista(
 
 
 def _gravar_relacoes_que_tocam(
-    escritor: Any, extrato: Path, vias_que_tocam: Any, chaves: Any
+    escritor: Any, extrato: Path, vias_que_tocam: frozenset[int], chaves: Any
 ) -> int:
     """Grava as relações da lista que tocam a caixa e devolve quantas ignorou."""
     ignoradas = 0
@@ -556,7 +731,11 @@ def _gravar_relacoes_que_tocam(
 
 
 def reduzir_para_o_recorte(
-    extrato: Path, destino: Path, caixa: Caixa, pasta: Path
+    extrato: Path,
+    destino: Path,
+    caixa: Caixa,
+    pasta: Path,
+    indice: str | None = None,
 ) -> int:
     """Grava em `destino` só o que a leitura do recorte pode usar (#165) e conta as ignoradas.
 
@@ -570,15 +749,21 @@ def reduzir_para_o_recorte(
     inclusive os de fora da caixa). O extrato de origem não é alterado. Devolve quantas
     relações da lista foram ignoradas.
 
+    `indice` é o índice de localizações do extrato, se a quem chama já o gravou
+    (`_indexar_localizacoes`); sem ele, esta função grava o seu na `pasta`.
+
     Limite conhecido: a via que cruza a caixa sem nenhum nó dentro dela não toca o recorte.
     """
     chaves = osmium.filter.KeyFilter(*sorted(CHAVES_DE_SELECAO))
     alvo = osmium.IdTracker()
     _marcar_vias_membro(alvo, extrato, chaves)
     _marcar_vias_da_lista(alvo, extrato, chaves)
-    indice = _indice_de_localizacoes(pasta, "indice-origem.bin")
+    if indice is None:
+        indice = _indice_de_localizacoes(pasta, "indice-origem.bin")
+        _indexar_localizacoes(extrato, indice)
     vias_que_tocam = _vias_que_tocam(extrato, alvo, caixa, indice)
-    with osmium.BackReferenceWriter(destino, extrato, remove_tags=False) as escritor:
+    del alvo  # solta o conjunto denso de ids de via antes de buscar as referências
+    with _EscritorReduzido(destino, extrato, indice, pasta) as escritor:
         _gravar_nos_da_lista(escritor, extrato, caixa, chaves)
         _gravar_vias_da_lista(escritor, extrato, vias_que_tocam, chaves)
         return _gravar_relacoes_que_tocam(escritor, extrato, vias_que_tocam, chaves)
@@ -599,14 +784,17 @@ def ler_extrato(extrato: Path | str) -> LeituraOsm:
         raise ExtratoInvalido("extrato_ausente")
     try:
         with tempfile.TemporaryDirectory(prefix="sift-osm-") as temporaria:
-            reduzido_da_fronteira = Path(temporaria) / "fronteira.osm.pbf"
-            _reduzir_fronteira(caminho, reduzido_da_fronteira)
-            fronteira = _ler_fronteira(reduzido_da_fronteira, Path(temporaria))
-            reduzido = Path(temporaria) / "recorte.osm.pbf"
+            pasta = Path(temporaria)
+            indice = _indice_de_localizacoes(pasta, "indice-origem.bin")
+            _indexar_localizacoes(caminho, indice)
+            reduzido_da_fronteira = pasta / "fronteira.osm.pbf"
+            _reduzir_fronteira(caminho, reduzido_da_fronteira, indice, pasta)
+            fronteira = _ler_fronteira(reduzido_da_fronteira, pasta)
+            reduzido = pasta / "recorte.osm.pbf"
             ignoradas = reduzir_para_o_recorte(
-                caminho, reduzido, fronteira.caixa, Path(temporaria)
+                caminho, reduzido, fronteira.caixa, pasta, indice
             )
-            return _selecionar(reduzido, fronteira, ignoradas, Path(temporaria))
+            return _selecionar(reduzido, fronteira, ignoradas, pasta)
     except ExtratoInvalido:
         raise
     except (RuntimeError, OSError, ValueError, osmium.InvalidLocationError) as erro:

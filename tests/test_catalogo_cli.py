@@ -1043,9 +1043,16 @@ def _importar_com_lote_defeituoso(
     """Importa com os leitores trocados, para a validação do lote ver os registros defeituosos."""
     rfb, osm = entradas(tmp_path / "entradas")
     lido = SimpleNamespace(
-        estabelecimentos=estabelecimentos, estabelecimentos_lidos=len(estabelecimentos)
+        total=len(estabelecimentos),
+        estabelecimentos_lidos=len(estabelecimentos),
+        registros=lambda: iter(estabelecimentos),
     )
-    monkeypatch.setattr(comandos, "ler_recorte_rfb", lambda **_: lido)
+
+    @contextmanager
+    def recorte(**_: object) -> Iterator[SimpleNamespace]:
+        yield lido
+
+    monkeypatch.setattr(comandos, "recorte_rfb_em_disco", recorte)
     leitura = SimpleNamespace(pontos=pontos, relatorio=RelatorioOsm(0, 0))
     monkeypatch.setattr(comandos, "ler_extrato", lambda _extrato: leitura)
     assert cli.main(argumentos_importar(tmp_path / "catalogo", rfb, osm)) == 1
