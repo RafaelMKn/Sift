@@ -18,3 +18,30 @@ Para o caminho sintético `/Loja_1.Teste/`, `empresas.normalizar_recurso` com o 
 Por página ficam os primeiros 20 valores distintos (`LIMITE_LISTA`), na ordem do documento, com a primeira origem. Esse teto independe dos links institucionais, dos agregadores e dos limites de identidade. A ausência de perfis não indica que a empresa não tenha conta.
 
 Conforme o [manifesto de fontes](../coleta/politicas-fontes.md#instagram), a declaração é um dado do site. A extração não consulta a plataforma, não propõe ações e não grava nem exporta o perfil. Os [testes com HTML sintético](../../tests/site/test_extracao_perfis_declarados.py) cobrem o formato, os limites, a decisão de domínio e o isolamento.
+
+## Perfis da página que confirmou a empresa
+
+Na [busca transitória](../../src/raio_x/site/busca_transitoria.py), chame
+`buscar_dominio_com_perfis` quando precisar dos perfis junto com a confirmação.
+Ela recebe os mesmos argumentos de `buscar_dominio`. Escolha uma das duas entradas
+por tentativa. Cada chamada inicia uma busca independente, sujeita aos mesmos
+direitos. Por padrão, a busca web continua desabilitada.
+
+As duas entradas usam a mesma decisão por CNPJ. Com o [leitor da busca](leitor-busca.md),
+uma leitura parcial ou uma divergência de identidade entre páginas invalida a leitura.
+Sem confirmação, ambas devolvem `Desconhecido` com o mesmo motivo, sem perfis.
+Com confirmação, `buscar_dominio` continua devolvendo apenas `Confirmacao`.
+
+A nova entrada devolve `ConfirmacaoComPerfis`, um resultado imutável com dois campos.
+
+- `confirmacao` contém a mesma `Confirmacao` da busca de domínio.
+- `perfis_declarados` é a tupla de campos da página inicial vencedora cuja origem
+  coincide com a URL final confirmada, inclusive após redirecionamento elegível.
+  A seleção preserva a ordem, o seletor e o nome literal da extração. Sem declaração
+  dessa página, a tupla fica vazia e a confirmação continua válida.
+
+A seleção ocorre em memória, sem reler a página. A pista, os demais candidatos e
+as páginas prioritárias não fornecem perfis ao resultado. A declaração não prova
+titularidade nem autoriza consulta à plataforma, gravação, repasse ou exportação.
+Os [testes da busca com perfis](../../tests/site/test_busca_perfis.py) comparam
+as duas entradas com respostas sintéticas.
