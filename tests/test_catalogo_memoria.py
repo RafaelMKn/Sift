@@ -17,6 +17,7 @@ memória de cada etapa é medida duas vezes, com a entrada simples e com a entra
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -29,6 +30,7 @@ from typing import Any
 import pytest
 from catalogo_cli_sintetico import argumentos_importar, entradas
 from catalogo_memoria.sintetico import escrever_osm, escrever_rfb
+from test_catalogo_rfb import _empresa, _escrever_basicos, _estab
 
 from raio_x.catalogo import comandos, disco
 from raio_x.catalogo import rfb as modulo_rfb
@@ -279,3 +281,102 @@ def test_issue_184_relacoes_externas_espalhadas_nao_aumentam_o_pico(
     assert crescimento < CRESCIMENTO_MAXIMO_MIB, (
         f"pico por nº de relações externas (MiB): {picos}"
     )
+
+
+# --------------------- a máscara do CPF no pior caso não cria memória por registro (L-097)
+
+PIOR_CASO = (5_000, 20_000)
+# O que sobra entre 5 mil e 20 mil registros: o ruído do interpretador e do SQLite. Guardar
+# o nome original de cada registro custa ~125 B por linha (1,9 MB a mais com 15 mil).
+LIMITE_DO_PIOR_CASO = 256 * 1024
+NUMERO_DE_11_DIGITOS = "27182800107"  # sintético, com verificadores errados
+
+
+def _pico_da_leitura(pasta: Path, registros: int) -> tuple[int, int, int]:
+    """Pico das alocações Python da leitura e quantos nomes foram mascarados e publicados.
+
+    Todo estabelecimento do recorte traz um número de 11 dígitos no nome fantasia, então
+    todo registro aciona a máscara: metade são empresários individuais (nome mascarado) e
+    metade empresas comuns (nome publicado como veio), a regra decidida só depois de ler as
+    empresas.
+    """
+    arquivos = escrever_rfb(
+        pasta,
+        recorte=registros,
+        fora=0,
+        naturezas=("2135", "2062"),
+        numero_no_nome=NUMERO_DE_11_DIGITOS,
+    )
+    tracemalloc.start()
+    try:
+        with modulo_rfb.recorte_rfb_em_disco(
+            **arquivos,  # type: ignore[arg-type]
+            tamanho_lote=LOTE,
+        ) as recorte:
+            pico = tracemalloc.get_traced_memory()[1]
+            tracemalloc.stop()  # a conferência do que foi publicado não entra na medida
+            com_o_numero = sum(
+                NUMERO_DE_11_DIGITOS in r["nome_fantasia"] for r in recorte.registros()
+            )
+            return pico, recorte.nomes_mascarados, com_o_numero
+    finally:
+        if tracemalloc.is_tracing():
+            tracemalloc.stop()
+
+
+def test_issue_184_mascara_em_toda_linha_nao_cresce_a_memoria_da_leitura(
+    tmp_path: Path,
+) -> None:
+    medidas = {n: _pico_da_leitura(tmp_path / str(n), n) for n in PIOR_CASO}
+    menor, maior = PIOR_CASO
+    # A regra do campo vale nos dois tamanhos: só o individual (metade dos registros) tem o
+    # nome mascarado e a empresa comum o publica como veio.
+    assert {n: m[1] for n, m in medidas.items()} == {n: n // 2 for n in PIOR_CASO}
+    assert {n: m[2] for n, m in medidas.items()} == {n: n // 2 for n in PIOR_CASO}
+    pico = {n: m[0] for n, m in medidas.items()}
+    assert pico[maior] - pico[menor] <= LIMITE_DO_PIOR_CASO, (
+        f"pico de {pico[menor]} B com {menor} registros e {pico[maior]} B com {maior}"
+    )
+
+
+# ------- a máscara não muda com a leitura da natureza antes dos estabelecimentos (#184)
+
+NUMEROS_NO_NOME = (
+    "",
+    "52998224725",
+    "529.982.247-25",
+    "529 982 247 25",
+    "12345678000195",
+    "12.345.678/0001-95",
+    "1234567890",
+    "123456789012",
+)
+NATUREZAS_DO_CASO = ("2135", "2062", "2135", "2062", "2062")
+# Gerado com a leitura de antes da #184 (a `main` ca54aac), sobre as mesmas entradas:
+# SHA-256 do JSON dos registros, em ordem, e `nomes_mascarados`.
+ESPERADO_COM_NUMEROS = (
+    "56bcd05820d832270305d995dd9371e1555bac5a40eece4ee9588ca29f81d845",
+    114,
+)
+
+
+def _leitura_com_numeros(pasta: Path) -> tuple[str, int]:
+    estabelecimentos: list[list[str]] = []
+    empresas: list[list[str]] = []
+    for n in range(1, 401):
+        estabelecimento, empresa = _estab(n), _empresa(n, NATUREZAS_DO_CASO[n % 5])
+        numero = NUMEROS_NO_NOME[(n // 5) % len(NUMEROS_NO_NOME)]
+        estabelecimento[4] = f"Loja {numero} {n}" if n % 7 else ""
+        empresa[1] = f"Razão {NUMEROS_NO_NOME[(n // 3) % len(NUMEROS_NO_NOME)]} {n}"
+        estabelecimentos.append(estabelecimento)
+        empresas.append(empresa)
+    arquivos = _escrever_basicos(pasta, estabelecimentos, empresas)
+    recorte = modulo_rfb.ler_recorte_rfb(**arquivos, tamanho_lote=64)  # type: ignore[arg-type]
+    registros = json.dumps(recorte.estabelecimentos, ensure_ascii=False)
+    return hashlib.sha256(registros.encode()).hexdigest(), recorte.nomes_mascarados
+
+
+def test_issue_184_registros_com_numeros_nos_nomes_sao_os_de_antes(
+    tmp_path: Path,
+) -> None:
+    assert _leitura_com_numeros(tmp_path) == ESPERADO_COM_NUMEROS

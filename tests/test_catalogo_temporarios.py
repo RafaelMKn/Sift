@@ -7,7 +7,7 @@ Aqui a CLI real roda num processo novo, com um `TMPDIR` só do teste, e:
 
 - varre os arquivos temporários na transição entre a RFB e o OSM atrás de CPFs sintéticos
   (o do empresário individual nunca pode aparecer; o de empresa comum é publicado como
-  está e só existe na memória até a junção);
+  está e por isso entra sem máscara no banco da junção, que some em seguida);
 - encerra a própria importação nessa transição, com SIGTERM e com SIGINT, e confere que
   nada sobrou na pasta temporária;
 - simula falha de escrita no meio da junção e confere a recusa curta e a pasta limpa;

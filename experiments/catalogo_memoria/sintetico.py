@@ -47,12 +47,16 @@ def _linha_csv(campos: list[str]) -> bytes:
     return (";".join(f'"{c}"' for c in campos) + "\n").encode("iso-8859-1")
 
 
-def _estabelecimento(n: int, dentro: bool) -> list[str]:
+def _estabelecimento(n: int, dentro: bool, numero_no_nome: str | None) -> list[str]:
     cnpj = cnpj_sintetico(n)
     colunas = [""] * 30
     colunas[0:3] = [cnpj[:8], cnpj[8:12], cnpj[12:]]
     colunas[3] = "1"
-    colunas[4] = f"Fantasia Sintética {n:08d}"
+    colunas[4] = (
+        f"Fantasia Sintética {n:08d}"
+        if numero_no_nome is None
+        else f"Loja {numero_no_nome} n{n}"  # a letra isola o número dos dígitos de n
+    )
     colunas[5] = "02"
     # Fora do recorte: metade em outra UF e metade com CNAE fora do mapa.
     if dentro:
@@ -69,9 +73,9 @@ def _estabelecimento(n: int, dentro: bool) -> list[str]:
     return colunas
 
 
-def _empresa(n: int) -> list[str]:
+def _empresa(n: int, natureza: str) -> list[str]:
     razao = f"Empresa Sintética {n:08d} Ltda"
-    return [cnpj_sintetico(n)[:8], razao, NATUREZA, "49", "0,00", "05", ""]
+    return [cnpj_sintetico(n)[:8], razao, natureza, "49", "0,00", "05", ""]
 
 
 def _esta_no_recorte(i: int, total: int, recorte: int) -> bool:
@@ -79,11 +83,23 @@ def _esta_no_recorte(i: int, total: int, recorte: int) -> bool:
     return (i + 1) * recorte // total != i * recorte // total
 
 
-def escrever_rfb(pasta: Path, *, recorte: int, fora: int) -> dict[str, Path]:
+def escrever_rfb(
+    pasta: Path,
+    *,
+    recorte: int,
+    fora: int,
+    naturezas: tuple[str, ...] = (NATUREZA,),
+    numero_no_nome: str | None = None,
+) -> dict[str, Path]:
     """Cria os cinco arquivos da RFB em `pasta` e devolve os caminhos por grupo.
 
     `recorte` estabelecimentos entram no recorte; `fora` não entram. A tabela de CNAEs
     traz todas as subclasses do mapa. Dobrar `fora` com o mesmo `recorte` dobra a entrada.
+
+    `naturezas` são as naturezas jurídicas das empresas, em rodízio pelo número do CNPJ (a
+    do empresário individual é 2135). `numero_no_nome`, se vier, é um número de 11 dígitos
+    que entra no nome fantasia de todos os estabelecimentos: o pior caso da máscara do CPF,
+    em que toda linha aciona a transformação (L-097).
     """
     from raio_x.catalogo.mapa_cnae import MAPA_CNAE
 
@@ -103,15 +119,18 @@ def escrever_rfb(pasta: Path, *, recorte: int, fora: int) -> dict[str, Path]:
         for i in range(total):
             n = 1 + i
             dentro = _esta_no_recorte(i, total, recorte)
-            saida_e.write(_linha_csv(_estabelecimento(n, dentro)))
-            saida_p.write(_linha_csv(_empresa(n)))
+            saida_e.write(_linha_csv(_estabelecimento(n, dentro, numero_no_nome)))
+            saida_p.write(_linha_csv(_empresa(n, naturezas[n % len(naturezas)])))
     codigos = sorted({*MAPA_CNAE, CNAE_FORA_DO_MAPA, *OUTROS_CNAES})
     caminhos["cnaes"].write_bytes(
         b"".join(_linha_csv([c, f"Atividade sintética {c}"]) for c in codigos)
     )
     caminhos["municipios"].write_bytes(_linha_csv(list(MUNICIPIO)))
     caminhos["naturezas"].write_bytes(
-        _linha_csv([NATUREZA, "Sociedade Empresária Limitada"])
+        b"".join(
+            _linha_csv([natureza, "Sociedade Empresária Limitada"])
+            for natureza in naturezas
+        )
     )
     return caminhos
 
