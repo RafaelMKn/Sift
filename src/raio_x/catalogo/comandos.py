@@ -50,7 +50,7 @@ from raio_x.catalogo.modelo import (
 )
 from raio_x.catalogo.osm import ExtratoInvalido, ler_extrato
 from raio_x.catalogo.publicacao import publicar, reverter_versoes
-from raio_x.catalogo.rfb import SITUACOES_RFB, ler_recorte_rfb
+from raio_x.catalogo.rfb import SITUACOES_RFB, RecorteRfb, ler_recorte_rfb
 from raio_x.observabilidade import NOME_LOGGER
 from raio_x.observabilidade import etapa as etapa_do_log
 
@@ -397,6 +397,19 @@ def _importar(args: argparse.Namespace, metrica: Metrica) -> dict[str, Any]:
             "relacoes_descartadas_incompletas": relatorio.relacoes_descartadas_incompletas,
             "relacoes_ignoradas_fora_do_recorte": relatorio.relacoes_ignoradas_fora_do_recorte,
         },
+        "codificacao": _codificacao(recorte),
+    }
+
+
+def _codificacao(recorte: RecorteRfb) -> dict[str, Any]:
+    """Contagens de codificação da leitura da RFB (#160): tabela, coluna, motivo e total,
+    nunca o conteúdo de um campo."""
+    return {
+        "ignoradas": [o._asdict() for o in recorte.codificacao_ignorada],
+        "descartadas": [o._asdict() for o in recorte.codificacao_descartada],
+        "estabelecimentos_sem_empresa_descartada": (
+            recorte.estabelecimentos_sem_empresa_descartada
+        ),
     }
 
 

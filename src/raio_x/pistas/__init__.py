@@ -1,10 +1,12 @@
 """Grafo de pistas e roteador determinístico (#150, parte 1 da #37).
 
-Contrato das partes seguintes (Policy Gate #151, adaptadores #152): `docs/engenharia/pistas.md`.
+Contrato das partes seguintes (adaptadores #152) e do Policy Gate (#151, `politica.py`):
+`docs/engenharia/pistas.md`.
 """
 
 from raio_x.pistas.erros import ManifestoInvalido, PistaInvalida, ResultadoInvalido
 from raio_x.pistas.manifesto import FONTES_DE_POLITICA, Manifesto
+from raio_x.pistas.politica import DIREITOS_PADRAO, Direitos, MotivoNegacao, PolicyGate
 from raio_x.pistas.roteador import (
     Adaptador,
     AvaliadorPolitica,
@@ -28,6 +30,7 @@ from raio_x.pistas.tipos import (
 )
 
 __all__ = [
+    "DIREITOS_PADRAO",
     "ESCOPO_PADRAO",
     "FONTES_DE_POLITICA",
     "TIPOS_DE_NO",
@@ -37,14 +40,17 @@ __all__ = [
     "Clue",
     "Decisao",
     "Descarte",
+    "Direitos",
     "Edge",
     "EvidenciaRef",
     "Manifesto",
     "ManifestoInvalido",
     "Motivo",
+    "MotivoNegacao",
     "Node",
     "Origem",
     "PistaInvalida",
+    "PolicyGate",
     "Relacao",
     "ResultadoInvalido",
     "Result",
