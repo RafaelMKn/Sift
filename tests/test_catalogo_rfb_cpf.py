@@ -103,13 +103,12 @@ CASOS_INTACTOS = {
     "cnpj_pontuado": "Titular {cnpj_pont}",
     "cnpj_no_inicio": "{cnpj} Titular",
     "cnpj_pontuado_no_fim": "Titular — {cnpj_pont}",
-    # Número que não é CPF pelo formato (11 dígitos) fica igual, qualquer que seja o
-    # tamanho: série, lote, protocolo (#129, L-051). Ver "Limites conhecidos" no doc.
+    # Número fora de 9 a 11 dígitos fica igual: série, lote, protocolo (#129, L-051; a faixa
+    # de 9 a 11 dígitos passou a ser mascarada na #213, ver `test_catalogo_rfb_digitos.py`).
     "serie_de_seis_digitos_no_fim": "Oficina Sintética 271828",
     "serie_de_seis_digitos_no_inicio": "271828 Oficina Sintética",
-    "serie_pontuada": "Oficina Sintética 271.828.001",
-    "nove_digitos": "Titular 271828001",
-    "dez_digitos": "Titular 7182800100",
+    "serie_pontuada": "Oficina Sintética 271.828.00",
+    "oito_digitos": "Titular 27182800",
     "doze_digitos": "Titular 271828001001",
     "treze_digitos": "Titular 2718280010012",
     "quinze_digitos": "Titular 271828001001234",
@@ -170,11 +169,11 @@ EI = "2135"
 # Número de outra faixa: nenhuma janela dele coincide com as dos CPFs mascarados.
 BASE_FORA_DO_EI = 314_159_000
 FORA_DO_EI = cpf_sintetico(90, base=BASE_FORA_DO_EI)
-# Números que não são CPF pelo formato, de outra faixa: ficam como estão (#129, L-051).
+# Números fora de 9 a 11 dígitos, de outra faixa: ficam como estão (#129, L-051, #213).
 SERIE = "161803"
-SERIE_PONTUADA = "161.803.398"
+SERIE_PONTUADA = "161.803.39"
 DOZE_DIGITOS = "161803398874"
-DEZ_DIGITOS = "1618033988"
+TREZE_DIGITOS = "1618033988749"
 
 
 def _cenario_cpf() -> dict[int, tuple[str, str, str]]:
@@ -198,8 +197,9 @@ def _cenario_cpf() -> dict[int, tuple[str, str, str]]:
             f"Titular Sintético 0004 {seco[4]} ME",
             f"Titular Sintético 0004 {m} ME",
         ),
-        # Série de seis dígitos no fim do nome: não é CPF, sai como entrou.
-        5: (EI, f"Oficina Sintética 0005 {SERIE}", f"Oficina Sintética 0005 {SERIE}"),
+        # Série de seis dígitos no fim do nome: não é CPF, sai como entrou. (Sem outro
+        # número colado a ela por espaço: 4 + 6 dígitos separados por espaço são 10, #213.)
+        5: (EI, f"Oficina Sintética {SERIE} A", f"Oficina Sintética {SERIE} A"),
         6: (EI, "Titular Sintético 0006", "Titular Sintético 0006"),
         7: (
             EI,
@@ -225,8 +225,8 @@ def _cenario_cpf() -> dict[int, tuple[str, str, str]]:
         ),
         16: (
             EI,
-            f"Oficina Sintética 0016 {DEZ_DIGITOS}",
-            f"Oficina Sintética 0016 {DEZ_DIGITOS}",
+            f"Oficina Sintética 0016 {TREZE_DIGITOS}",
+            f"Oficina Sintética 0016 {TREZE_DIGITOS}",
         ),
         # CPF seguido de hífen e um dígito: sai só o CPF; o dígito de fora fica.
         13: (
@@ -270,8 +270,8 @@ def _cenario_fantasia() -> dict[int, tuple[str | None, str | None]]:
             f"Fantasia {m} Sintética 0002",
         ),
         3: (
-            f"Fantasia Sintética 0003 {SERIE}",
-            f"Fantasia Sintética 0003 {SERIE}",
+            f"Fantasia Sintética {SERIE} A",
+            f"Fantasia Sintética {SERIE} A",
         ),
         4: ("Fantasia Sintética 0004", "Fantasia Sintética 0004"),
         5: (
