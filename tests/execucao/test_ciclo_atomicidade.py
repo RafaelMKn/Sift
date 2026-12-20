@@ -11,6 +11,7 @@ import pytest
 from ciclo_sintetico import CapturaLog, Ids, Relogio, eventos, nomes, sequencias
 from execucao_sintetica import WS_A
 
+from raio_x.erros import ErroPersistencia
 from raio_x.execucao.ciclo import MOTIVO_NAO_CLASSIFICADO, MOTIVOS_DE_FALHA, Ciclo
 from raio_x.observabilidade import contexto_log
 
@@ -233,3 +234,122 @@ def test_o_registro_direto_de_transicao_tambem_nao_persiste_motivo_livre(arm):
         )
     assert evento.carga["motivo"] == MOTIVO_NAO_CLASSIFICADO
     assert _marcador() not in json.dumps(eventos(arm, "run-1"), default=str)
+
+
+# ------------------------------------------------ rodada 3: correlação do log (L-077) e transacao_unica (L-011)
+@pytest.mark.parametrize("forma", FORMAS)
+def test_o_log_leva_os_ids_do_contexto_em_que_o_evento_foi_registrado(arm, forma):
+    ciclo, _ = _montar(arm)
+    with (
+        CapturaLog() as log,
+        contexto_log(request_id="req-externo", rodada_id="rod-externa"),
+        _externa(arm, ciclo, forma),
+    ):
+        with contexto_log(
+            request_id="req-interno", rodada_id="rod-interna", lote_id="lote-interno"
+        ):
+            ciclo.iniciar(WS_A, "run-1")
+        assert (
+            log.linhas == []
+        )  # o contexto interno já fechou e a transação ainda não confirmou
+    # A transação de fora confirmou com o contexto externo ainda aberto.
+    [linha] = log.linhas
+    gravado = eventos(arm, "run-1")[-1]
+    esperado = ("req-interno", "rod-interna")
+    assert (linha["request_id"], linha["rodada_id"]) == esperado
+    assert (gravado["carga"]["request_id"], gravado["carga"]["rodada_id"]) == esperado
+    assert linha["lote_id"] == "lote-interno"
+    assert linha["carga"] == gravado["carga"]
+
+
+@pytest.mark.parametrize("forma", FORMAS)
+def test_evento_sem_contexto_nao_herda_os_ids_do_contexto_de_quem_confirma(arm, forma):
+    ciclo, _ = _montar(arm)
+    with (
+        CapturaLog() as log,
+        contexto_log(request_id="req-externo"),
+        _externa(arm, ciclo, forma),
+        contexto_log(request_id=None),
+    ):  # o evento nasce sem identificador
+        ciclo.iniciar(WS_A, "run-1")
+    [linha] = log.linhas
+    assert linha["request_id"] is None and linha["rodada_id"] is None
+    assert "request_id" not in eventos(arm, "run-1")[-1]["carga"]
+
+
+def _recusa_de_transacao_aberta_fora_do_adaptador():
+    return pytest.raises(ErroPersistencia, match="transação")
+
+
+def test_dentro_de_transacao_unica_a_operacao_e_recusada_antes_de_gravar(arm):
+    ciclo, _ = _montar(arm)
+    with CapturaLog() as log:
+        with arm.transacao_unica():
+            with _recusa_de_transacao_aberta_fora_do_adaptador():
+                ciclo.iniciar(WS_A, "run-1")
+            # Nada foi gravado, nem na própria transação ainda aberta.
+            assert _estado(arm) == "na_fila"
+            assert nomes(arm, "run-1") == ["execucao_criada"]
+        assert log.linhas == []
+    assert _estado(arm) == "na_fila"
+    assert sequencias(arm, "run-1") == [1]
+
+
+def test_o_rollback_da_transacao_unica_nao_deixa_linha_de_log(arm):
+    ciclo, _ = _montar(arm)
+    with CapturaLog() as log, pytest.raises(Quebra), arm.transacao_unica():
+        with _recusa_de_transacao_aberta_fora_do_adaptador():
+            ciclo.iniciar(WS_A, "run-1")
+        raise Quebra("desfaz a transação única")
+    assert log.linhas == []
+    assert _estado(arm) == "na_fila" and sequencias(arm, "run-1") == [1]
+
+
+def test_registrar_direto_dentro_de_transacao_unica_e_recusado_antes_de_gravar(arm):
+    ciclo, _ = _montar(arm)
+    with CapturaLog() as log, arm.transacao_unica():
+        with _recusa_de_transacao_aberta_fora_do_adaptador():
+            ciclo.eventos.registrar(WS_A, "run-1", "evento_sintetico", {"ok": 1})
+        assert sequencias(arm, "run-1") == [1]
+    assert log.linhas == [] and sequencias(arm, "run-1") == [1]
+
+
+def test_ao_confirmar_direto_dentro_de_transacao_unica_e_recusado_e_nao_roda_a_acao(
+    arm,
+):
+    chamadas: list[str] = []
+    with arm.transacao_unica(), _recusa_de_transacao_aberta_fora_do_adaptador():
+        arm.execucao.ao_confirmar(lambda: chamadas.append("x"))
+    assert chamadas == []
+
+
+def test_depois_da_recusa_o_adaptador_volta_a_gravar_normalmente(arm):
+    ciclo, _ = _montar(arm)
+    with arm.transacao_unica(), _recusa_de_transacao_aberta_fora_do_adaptador():
+        ciclo.iniciar(WS_A, "run-1")
+    with CapturaLog() as log:
+        ciclo.iniciar(WS_A, "run-1")
+    assert _estado(arm) == "rodando"
+    assert [linha["evento"] for linha in log.linhas] == ["execucao_iniciada"]
+
+
+def test_eventos_transacao_dentro_de_transacao_unica_e_recusada(arm):
+    ciclo, _ = _montar(arm)
+    with (
+        arm.transacao_unica(),
+        _recusa_de_transacao_aberta_fora_do_adaptador(),
+        ciclo.eventos.transacao(),
+    ):
+        pytest.fail("o bloco não pode abrir")
+
+
+def test_begin_cru_na_conexao_tambem_e_recusado_antes_de_gravar(arm):
+    ciclo, _ = _montar(arm)
+    arm.tx.execute("BEGIN IMMEDIATE")
+    try:
+        with _recusa_de_transacao_aberta_fora_do_adaptador():
+            ciclo.iniciar(WS_A, "run-1")
+        assert nomes(arm, "run-1") == ["execucao_criada"]
+        assert _estado(arm) == "na_fila"
+    finally:
+        arm.tx.execute("ROLLBACK")

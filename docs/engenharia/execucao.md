@@ -83,7 +83,7 @@ Regras que decorrem da tabela:
 
 A leitura que decide e a gravação ficam sob a mesma trava: uma transição pedida com o estado anterior errado é recusada sem gravar, mesmo que a outra conexão tenha confirmado agora (a recusa lê a versão atual, inclusive o que ainda está só no WAL; `tests/execucao/test_execucao_concorrencia.py` usa duas conexões reais ao mesmo arquivo). O mesmo vale para a sequência do evento: duas conexões escrevendo na mesma execução recebem sequências distintas e contínuas.
 
-Quem precisa de uma transição e do evento dela juntos usa `with armazenamento.execucao.transacao():`. É um bloco de escrita curto: nenhuma transação deve atravessar trabalho de rede ou de IA.
+Quem precisa de uma transição e do evento dela juntos usa `with armazenamento.execucao.transacao():`. É um bloco de escrita curto: nenhuma transação deve atravessar trabalho de rede ou de IA. O ciclo e os eventos de execução (#147) só se compõem com essa `transacao()` ou sem transação: dentro de uma transação aberta por outro caminho, como `ArmazenamentoSqlite.transacao_unica`, recusam com `ErroPersistencia` antes de gravar.
 
 Erros novos, em `raio_x.erros`: `ExecucaoInvalida` (também `ValueError`), `TransicaoInvalida` (é uma `ExecucaoInvalida`) e `EstadoAnteriorDivergente` (é um `ErroPersistencia`). Nenhuma rota os usa ainda; o mapeamento para HTTP é da parte 4.
 

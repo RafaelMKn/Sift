@@ -506,10 +506,24 @@ class ExecucaoSqlite:
         Rollback, erro ou a volta de um `transacao_atomica` que falhou descartam a ação. Serve
         para efeitos que não se desfazem, como a linha de log de um RunEvent.
         """
+        self._recusar_transacao_de_fora()
         if self._blocos == 0:
             acao()
         else:
             self._ao_confirmar.append(acao)
+
+    def _recusar_transacao_de_fora(self) -> None:
+        """Uma transação aberta fora de `transacao()` (por exemplo, `transacao_unica`) não é composta.
+
+        Quem confirma essa transação não é este adaptador, então a ação pós-COMMIT não teria o
+        que esperar e a linha de log sairia antes do COMMIT, sobrevivendo a um rollback. A recusa
+        vem antes de qualquer escrita.
+        """
+        if self._blocos == 0 and self._c.tx.in_transaction:
+            raise ErroPersistencia(
+                "Há uma transação aberta fora de `transacao()` (por exemplo, `transacao_unica`):"
+                " o ciclo e os eventos de execução não se compõem com ela."
+            )
 
     @contextmanager
     def transacao_atomica(self) -> Iterator[None]:
@@ -517,8 +531,10 @@ class ExecucaoSqlite:
 
         Se o bloco levanta erro, as escritas dele (e as ações `ao_confirmar` dele) são desfeitas
         e o erro segue; quem o trata na transação de fora ainda confirma o que veio antes. Sem
-        transação aberta, é a própria `transacao()`.
+        transação aberta, é a própria `transacao()`. Com uma transação aberta fora de
+        `transacao()` (como a `transacao_unica`), recusa com `ErroPersistencia` antes de gravar.
         """
+        self._recusar_transacao_de_fora()
         if not self._c.tx.in_transaction:
             with self.transacao():
                 yield

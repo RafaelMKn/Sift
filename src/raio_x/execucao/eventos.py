@@ -6,7 +6,7 @@ linha sai no log estruturado (logger `sift.execucao`) só depois que essa transa
 mudança desfeita não deixa linha de log. O relógio e o gerador de ids são injetados.
 
 Correlação (observabilidade.md): a `carga` leva `request_id` e `rodada_id` do contexto de log,
-quando existem. A `carga` nunca leva segredo nem conteúdo coletado: só estados, ids de trabalho,
+quando existem, e a linha de log sai com os mesmos ids, capturados no registro. A `carga` nunca leva segredo nem conteúdo coletado: só estados, ids de trabalho,
 nomes de ação, contadores e, na falha, um motivo de vocabulário fechado (`motivo_seguro`).
 
 Uso correto: quem muda o estado (ou o item) e registra o evento abre `with eventos.transacao():`
@@ -14,7 +14,8 @@ e chama as duas operações dentro dele (ou dentro de `armazenamento.transacao()
 mesma). Um bloco aninhado que falha se desfaz sozinho (SAVEPOINT), então a transição e o evento
 dela nunca ficam um sem o outro, mesmo que o chamador trate o erro e confirme a transação de
 fora. A linha de log é agendada com `ao_confirmar` do adaptador e só sai depois do COMMIT real
-dessa transação. Registrar fora de qualquer transação grava o evento e loga em seguida.
+dessa transação. Registrar fora de qualquer transação grava o evento e loga em seguida. Uma
+transação aberta fora do adaptador (`transacao_unica`) é recusada antes de gravar.
 """
 
 import logging
@@ -26,7 +27,7 @@ from typing import Any, Protocol
 
 from raio_x.erros import ExecucaoInvalida
 from raio_x.execucao.modelo import RunEvent
-from raio_x.observabilidade import NOME_LOGGER, ids_de_contexto
+from raio_x.observabilidade import NOME_LOGGER, contexto_log, ids_de_contexto
 
 __all__ = [
     "EVENTOS_DE_ITEM",
@@ -166,24 +167,29 @@ class Eventos:
         """Acrescenta o evento com a próxima sequência e o devolve.
 
         `request_id` e `rodada_id` do contexto de log entram na carga, quando existem. Nada é
-        gravado se a entrada for inválida (a recusa não consome sequência).
+        gravado se a entrada for inválida (a recusa não consome sequência). A linha de log sai
+        depois do COMMIT real, com os identificadores do contexto em que o evento foi registrado
+        (não os de quem confirmar a transação de fora). Com uma transação aberta fora do
+        adaptador (como a `transacao_unica`), o adaptador recusa antes de gravar.
         """
+        ids = ids_de_contexto()
         corpo: dict[str, Any] = dict(carga or {})
-        for nome, valor in ids_de_contexto().items():
+        for nome, valor in ids.items():
             if nome != "lote_id" and valor is not None:
                 corpo.setdefault(nome, valor)
-        gravado = RunEvent.de_linha(
-            self._arm.acrescentar_evento(
-                workspace_id,
-                TIPO_EXECUCAO,
-                execucao_id,
-                self._gerar_id(),
-                instante_iso(self._agora()),
-                evento,
-                corpo,
+        with self._arm.transacao_atomica():
+            gravado = RunEvent.de_linha(
+                self._arm.acrescentar_evento(
+                    workspace_id,
+                    TIPO_EXECUCAO,
+                    execucao_id,
+                    self._gerar_id(),
+                    instante_iso(self._agora()),
+                    evento,
+                    corpo,
+                )
             )
-        )
-        self._arm.ao_confirmar(lambda: self._logar(gravado))
+            self._arm.ao_confirmar(lambda: self._logar(gravado, ids))
         return gravado
 
     def registrar_criacao(
@@ -257,18 +263,21 @@ class Eventos:
         )
 
     @staticmethod
-    def _logar(evento: RunEvent) -> None:
+    def _logar(evento: RunEvent, ids: Mapping[str, str | None]) -> None:
         # A mesma linha do RunEvent: o nome do evento é a mensagem e a `carga` vai inteira. `ts`
-        # é o do formatador; o instante gravado no banco vai em `ts_evento`.
-        _LOG.info(
-            evento.evento,
-            extra={
-                "workspace_id": evento.workspace_id,
-                "tipo_execucao": evento.tipo_execucao,
-                "execucao_id": evento.execucao_id,
-                "event_id": evento.event_id,
-                "sequencia": evento.sequencia,
-                "ts_evento": evento.ts,
-                "carga": evento.carga,
-            },
-        )
+        # é o do formatador; o instante gravado no banco vai em `ts_evento`. O formatador lê o
+        # contexto de log na hora de emitir, e isto roda depois do COMMIT, talvez fora do contexto
+        # em que o evento nasceu: restaura os ids capturados no registro.
+        with contexto_log(**ids):
+            _LOG.info(
+                evento.evento,
+                extra={
+                    "workspace_id": evento.workspace_id,
+                    "tipo_execucao": evento.tipo_execucao,
+                    "execucao_id": evento.execucao_id,
+                    "event_id": evento.event_id,
+                    "sequencia": evento.sequencia,
+                    "ts_evento": evento.ts,
+                    "carga": evento.carga,
+                },
+            )

@@ -38,10 +38,9 @@ def test_o_adaptador_cumpre_a_porta_e_repete_as_constantes_do_modelo(arm):
     ):
         if nome.startswith("_"):
             continue
-        assert (
-            list(inspect.signature(funcao).parameters)
-            == list(inspect.signature(getattr(arm.execucao, nome)).parameters)
-            or nome
+        # A função da porta traz `self`; o método ligado do adaptador não.
+        assert list(inspect.signature(funcao).parameters)[1:] == list(
+            inspect.signature(getattr(arm.execucao, nome)).parameters
         ), nome
         assert hasattr(arm.execucao, nome)
     assert set(sqlite_execucao._TERMINAIS) == modelo.ESTADOS_TERMINAIS
