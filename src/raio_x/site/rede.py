@@ -9,11 +9,17 @@ certificado, porque o HTTP e o TLS seguem falando do nome da URL.
 
 Cópia adaptada de `experiments/scrapers/transporte.py` (`src` não importa de `experiments`); a
 lista de redes públicas é a do Policy Gate, sem duplicá-la.
+
+O prazo do pedido (`Prazo`) vale em cada etapa que espera a rede: resolução de DNS, conexão (com o
+fallback entre endereços), TLS, leitura e escrita. Cada etapa recebe no máximo o tempo que resta,
+em vez de um tempo limite fixo por operação.
 """
 
 import ipaddress
 import socket
+import ssl
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 
 import httpcore
 import httpx
@@ -25,6 +31,36 @@ Resolvedor = Callable[[str, int], list[str]]
 
 class DestinoNaoPublico(httpcore.ConnectError):
     """O nome resolveu para (ou a URL é) um endereço fora da internet pública."""
+
+
+class Prazo:
+    """Fim do pedido em curso no relógio injetado; a rede nunca espera além dele.
+
+    `definir(fim)` abre o prazo de um pedido e `definir(None)` o fecha (sem prazo, nada é limitado).
+    Uma instância serve a um só fluxo, como o transporte.
+    """
+
+    def __init__(self, relogio: Callable[[], float]) -> None:
+        self._relogio = relogio
+        self._fim: float | None = None
+
+    def definir(self, fim: float | None) -> None:
+        self._fim = fim
+
+    def restante(self) -> float | None:
+        """Segundos que faltam (pode ser zero ou negativo); `None` sem prazo."""
+        return None if self._fim is None else self._fim - self._relogio()
+
+    def limitar(
+        self, timeout: float | None, erro: type[httpcore.TimeoutException]
+    ) -> float | None:
+        """`timeout` do pedido, reduzido ao que resta; prazo esgotado levanta `erro`."""
+        restante = self.restante()
+        if restante is None:
+            return timeout
+        if restante <= 0:
+            raise erro("prazo do pedido esgotado")
+        return restante if timeout is None else min(timeout, restante)
 
 
 def _endereco(texto: str) -> Endereco | None:
@@ -40,6 +76,63 @@ def resolver_sistema(host: str, porta: int) -> list[str]:
     return list(dict.fromkeys(str(info[4][0]) for info in infos))
 
 
+def _resolver_no_prazo(
+    resolvedor: Resolvedor, host: str, porta: int, restante: float
+) -> list[str]:
+    """Espera a resolução por no máximo `restante` segundos.
+
+    A resolução do sistema (`getaddrinfo`) bloqueia e não se interrompe: ela roda num fio à parte
+    e, passado o prazo, a busca segue sem esperá-la (o fio termina quando o sistema responder).
+    """
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sift-dns")
+    futuro = executor.submit(resolvedor, host, porta)
+    try:
+        return futuro.result(timeout=restante)
+    except TimeoutError:
+        if (
+            futuro.done()
+        ):  # o próprio resolvedor levantou: continua sendo erro de resolução.
+            raise
+        raise httpcore.ConnectTimeout("resolução de DNS passou do prazo") from None
+    finally:
+        executor.shutdown(wait=False)
+
+
+class _FluxoComPrazo(httpcore.NetworkStream):
+    """Fluxo de rede cujas operações nunca esperam além do prazo do pedido."""
+
+    def __init__(self, base: httpcore.NetworkStream, prazo: Prazo) -> None:
+        self._base = base
+        self._prazo = prazo
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        return self._base.read(
+            max_bytes, self._prazo.limitar(timeout, httpcore.ReadTimeout)
+        )
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self._base.write(buffer, self._prazo.limitar(timeout, httpcore.WriteTimeout))
+
+    def close(self) -> None:
+        self._base.close()
+
+    def start_tls(
+        self,
+        ssl_context: ssl.SSLContext,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.NetworkStream:
+        seguro = self._base.start_tls(
+            ssl_context,
+            server_hostname,
+            self._prazo.limitar(timeout, httpcore.ConnectTimeout),
+        )
+        return _FluxoComPrazo(seguro, self._prazo)
+
+    def get_extra_info(self, info: str) -> object:
+        return self._base.get_extra_info(info)
+
+
 class BackendPublico(httpcore.NetworkBackend):
     """Abre a conexão TCP só depois de conferir todos os endereços do nome."""
 
@@ -47,9 +140,21 @@ class BackendPublico(httpcore.NetworkBackend):
         self,
         resolvedor: Resolvedor = resolver_sistema,
         base: httpcore.NetworkBackend | None = None,
+        prazo: Prazo | None = None,
     ) -> None:
         self._resolvedor = resolvedor
         self._base = base or httpcore.SyncBackend()
+        self._prazo = prazo
+
+    def _resolver(self, host: str, porta: int) -> list[str]:
+        restante = (
+            None
+            if self._prazo is None
+            else self._prazo.limitar(None, httpcore.ConnectTimeout)
+        )
+        if restante is None:
+            return self._resolvedor(host, porta)
+        return _resolver_no_prazo(self._resolvedor, host, porta, restante)
 
     def enderecos_publicos(self, host: str, porta: int) -> list[str]:
         """Resolve uma vez; recusa o nome inteiro se UM endereço não for público."""
@@ -58,7 +163,7 @@ class BackendPublico(httpcore.NetworkBackend):
             brutos = [str(literal)]
         else:
             try:
-                brutos = self._resolvedor(host, porta)
+                brutos = self._resolver(host, porta)
             except OSError as erro:
                 raise httpcore.ConnectError("nome não resolvido") from erro
         enderecos = [_endereco(bruto) for bruto in brutos]
@@ -78,17 +183,29 @@ class BackendPublico(httpcore.NetworkBackend):
     ) -> httpcore.NetworkStream:
         erro: Exception | None = None
         for endereco in self.enderecos_publicos(host, port):
+            # Cada tentativa gasta do mesmo saldo: sem ele, o fallback não tenta outro endereço.
+            limite = self._limitar(timeout)
             try:
-                return self._base.connect_tcp(
+                fluxo = self._base.connect_tcp(
                     endereco,
                     port,
-                    timeout=timeout,
+                    timeout=limite,
                     local_address=local_address,
                     socket_options=socket_options,
                 )
             except (httpcore.ConnectError, httpcore.ConnectTimeout) as falha:
                 erro = falha
+            else:
+                return self._com_prazo(fluxo)
         raise erro or httpcore.ConnectError("sem conexão")
+
+    def _limitar(self, timeout: float | None) -> float | None:
+        if self._prazo is None:
+            return timeout
+        return self._prazo.limitar(timeout, httpcore.ConnectTimeout)
+
+    def _com_prazo(self, fluxo: httpcore.NetworkStream) -> httpcore.NetworkStream:
+        return fluxo if self._prazo is None else _FluxoComPrazo(fluxo, self._prazo)
 
     def connect_unix_socket(
         self,
@@ -128,12 +245,14 @@ def cliente_publico(
     timeout_s: float,
     resolvedor: Resolvedor | None = None,
     rede: httpcore.NetworkBackend | None = None,
+    prazo: Prazo | None = None,
 ) -> httpx.Client:
     """Cliente do modo externo: sem redirect automático, sem ambiente e só endereço público.
 
-    `resolvedor` e `rede` só trocam o DNS e o socket, para os testes não tocarem a rede.
+    `resolvedor` e `rede` só trocam o DNS e o socket, para os testes não tocarem a rede. `prazo`,
+    quando dado, limita cada etapa de rede ao tempo que resta ao pedido.
     """
-    backend = BackendPublico(resolvedor or resolver_sistema, rede)
+    backend = BackendPublico(resolvedor or resolver_sistema, rede, prazo)
     return httpx.Client(
         timeout=httpx.Timeout(timeout_s),
         follow_redirects=False,

@@ -5,6 +5,7 @@ abre rede nem dorme: o relógio é uma variável, o servidor é um `httpx.MockTr
 uma tabela em memória.
 """
 
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -59,6 +60,18 @@ class FluxoLento(httpx.SyncByteStream):
             yield pedaco
 
 
+class FluxoQuebrado(httpx.SyncByteStream):
+    """Corpo que entrega `pedacos` e depois falha com `erro` (conexão que cai no meio)."""
+
+    def __init__(self, pedacos: list[bytes], erro: Exception) -> None:
+        self._pedacos = pedacos
+        self._erro = erro
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield from self._pedacos
+        raise self._erro
+
+
 Rota = httpx.Response | Callable[[httpx.Request], httpx.Response]
 
 
@@ -106,14 +119,27 @@ class GateSintetico:
     """Gate de mentira: nega o que estiver em `negados`, aprova o resto e anota cada chamada.
 
     `negados` mapeia a URL (a pedida, o destino do redirect ou o sub-recurso) ao motivo.
+    `negar_depois` mapeia a URL a `(n, motivo)`: as `n` primeiras consultas dessa URL são
+    aprovadas e as seguintes negadas (a autorização que deixa de valer entre duas tentativas).
+    `consultas` conta as consultas por URL.
     """
 
-    def __init__(self, negados: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        negados: Mapping[str, str] | None = None,
+        negar_depois: Mapping[str, tuple[int, str]] | None = None,
+    ) -> None:
         self.negados = dict(negados or {})
+        self.negar_depois = dict(negar_depois or {})
         self.chamadas: list[tuple[str, ...]] = []
+        self.consultas: Counter[str] = Counter()
 
     def _decidir(self, url: str) -> Decisao:
+        self.consultas[url] += 1
         motivo = self.negados.get(url)
+        depois = self.negar_depois.get(url)
+        if motivo is None and depois is not None and self.consultas[url] > depois[0]:
+            motivo = depois[1]
         return Decisao(True) if motivo is None else Decisao(False, motivo)
 
     def avaliar(self, acao: Action, manifesto: Manifesto, pista: Clue) -> Decisao:

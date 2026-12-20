@@ -7,6 +7,7 @@ import math
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 LIMITE_BYTES = 500 * 1024  # a RFC 9309 manda ler ao menos 500 KiB.
 
@@ -81,11 +82,42 @@ def _delimitador(caractere: str, consulta: bool, regra: bool, no_fim: bool) -> b
     return caractere == "$" and regra and no_fim
 
 
-def _padrao(regra: str) -> re.Pattern[str]:
+class _Padrao(NamedTuple):
+    """Regra do robots.txt já separada: trechos literais entre os `*` e a âncora `$` do fim."""
+
+    partes: tuple[str, ...]
+    ancorado: bool
+
+
+def _padrao(regra: str) -> _Padrao:
     ancorado = regra.endswith("$")
     corpo = regra[:-1] if ancorado else regra
-    expressao = ".*".join(re.escape(parte) for parte in corpo.split("*"))
-    return re.compile(expressao + ("$" if ancorado else ""), re.DOTALL)
+    return _Padrao(tuple(corpo.split("*")), ancorado)
+
+
+def _casa(padrao: _Padrao, alvo: str) -> bool:
+    """Casa o padrão no começo de `alvo` com custo linear, sem motor de regex.
+
+    As regras vêm do site e são hostis por definição: um motor com retrocesso pode gastar tempo
+    exponencial ou polinomial num `*a*a*a*b`. Aqui cada trecho literal é procurado uma só vez,
+    adiante da posição anterior (a primeira ocorrência deixa o máximo de texto para os trechos
+    seguintes), então o trabalho é proporcional ao tamanho do padrão mais o do alvo.
+    """
+    primeiro, *resto = padrao.partes
+    if not alvo.startswith(primeiro):
+        return False
+    posicao = len(primeiro)
+    if not resto:  # sem `*`: o `$` exige que o alvo termine aí.
+        return not padrao.ancorado or len(alvo) == posicao
+    for trecho in resto[:-1]:
+        achado = alvo.find(trecho, posicao)
+        if achado < 0:
+            return False
+        posicao = achado + len(trecho)
+    ultimo = resto[-1]
+    if padrao.ancorado:  # o último trecho tem de ser o fim do alvo, depois da posição.
+        return len(alvo) - len(ultimo) >= posicao and alvo.endswith(ultimo)
+    return alvo.find(ultimo, posicao) >= 0
 
 
 @dataclass
@@ -113,16 +145,20 @@ def _grupos(texto: str) -> list[Grupo]:
                 grupos.append(Grupo())
             grupos[-1].agentes.append(valor.lower())
             em_agentes = True
-        elif chave in ("allow", "disallow", "crawl-delay") and grupos:
+        elif chave == "crawl-delay" and grupos:
+            # Extensão: RFC 9309, §2.2.4, manda registros que não são do protocolo não
+            # interferirem no processamento dos definidos. Não encerra a sequência de
+            # `User-agent`, senão uma linha de atraso entre dois agentes parte o grupo e solta as
+            # regras de `Disallow` que vêm depois.
+            grupos[-1].atrasos.append(valor)
+        elif chave in ("allow", "disallow") and grupos:
             em_agentes = False
             _anotar(grupos[-1], chave, valor)
     return grupos
 
 
 def _anotar(grupo: Grupo, chave: str, valor: str) -> None:
-    if chave == "crawl-delay":
-        grupo.atrasos.append(valor)
-    elif valor:  # `Disallow:` vazio não proíbe nada e `Allow:` vazio não libera nada.
+    if valor:  # `Disallow:` vazio não proíbe nada e `Allow:` vazio não libera nada.
         grupo.regras.append((chave == "allow", _normalizar(valor, regra=True)))
 
 
@@ -162,7 +198,7 @@ class Robots:
         melhor_tamanho = -1
         resultado = True
         for permitir, padrao, tamanho in self._regras:
-            if padrao.match(alvo) and (
+            if _casa(padrao, alvo) and (
                 tamanho > melhor_tamanho or (tamanho == melhor_tamanho and permitir)
             ):
                 melhor_tamanho, resultado = tamanho, permitir

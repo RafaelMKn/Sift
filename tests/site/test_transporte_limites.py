@@ -1,6 +1,10 @@
 """Transporte do site (#169), critério 5: limites de páginas, bytes e tempo param e contam o
 motivo; validação dos limites. Relógio falso e servidor falso, sem rede."""
 
+import gzip
+import tracemalloc
+import zlib
+
 import httpx
 import pytest
 from transporte_falso import (
@@ -322,3 +326,204 @@ def test_resumo_lista_cada_resultado_sem_o_corpo() -> None:
         (None, Motivo.LIMITE_PAGINAS_HOST),
     ]
     assert all(r.corpo == b"" for r in resultados) and resultados[0].bytes_lidos == 8
+
+
+# ------------------------------------------------------ bytes limitados antes de descomprimir
+GZIP, DEFLATE_ZLIB, DEFLATE_CRU = 16 + zlib.MAX_WBITS, zlib.MAX_WBITS, -zlib.MAX_WBITS
+
+
+def comprimir(partes: list[bytes], janela: int) -> bytes:
+    compressor = zlib.compressobj(9, zlib.DEFLATED, janela)
+    return b"".join(compressor.compress(p) for p in partes) + compressor.flush()
+
+
+def rota_comprimida(m, bruto: bytes, codificacao: str, pedacos: int = 1):  # type: ignore[no-untyped-def]
+    """Resposta 200 cujo corpo TRANSFERIDO é `bruto` (o httpx só descomprime ao ler)."""
+    tamanho = max(len(bruto) // pedacos, 1)
+    fatias = [bruto[i : i + tamanho] for i in range(0, len(bruto), tamanho)]
+    return httpx.Response(
+        200,
+        headers={"content-type": "text/html", "content-encoding": codificacao},
+        stream=FluxoLento(m.relogio, fatias),
+    )
+
+
+@pytest.mark.parametrize(
+    ("janela", "codificacao"),
+    [(GZIP, "gzip"), (DEFLATE_ZLIB, "deflate"), (DEFLATE_CRU, "deflate")],
+)
+def test_bomba_de_compressao_nao_aloca_alem_do_limite(
+    janela: int, codificacao: str
+) -> None:
+    bomba = comprimir([b"\0" * (1 << 20)] * 20, janela)  # 20 MiB de zeros em ~20 KB.
+    assert len(bomba) < 100_000
+    m = montar(limites=Limites(max_bytes_por_pagina=1000))
+    m.servidor.rotas[f"{SITE}/a"] = rota_comprimida(m, bomba, codificacao)
+    tracemalloc.start()
+    try:
+        resultado = m.transporte.buscar(f"{SITE}/a")
+        _, pico = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert resultado.motivo is Motivo.LIMITE_BYTES_PAGINA and resultado.corpo == b""
+    assert pico < 1 << 20  # sem o limite na descompressão seriam 20 MiB de uma vez.
+
+
+def test_bomba_gasta_o_saldo_da_execucao_so_ate_o_limite() -> None:
+    bomba = comprimir([b"\0" * (1 << 20)] * 20, GZIP)
+    m = montar(
+        limites=Limites(max_bytes_por_execucao=5000, max_bytes_por_pagina=10_000)
+    )
+    m.servidor.rotas[f"{SITE}/a"] = rota_comprimida(m, bomba, "gzip")
+    resultado = m.transporte.buscar(f"{SITE}/a")
+    assert resultado.motivo is Motivo.LIMITE_BYTES_EXECUCAO
+    assert m.transporte.resumo().bytes_lidos < 1 << 20
+
+
+@pytest.mark.parametrize(
+    ("janela", "codificacao", "pedacos"),
+    [
+        (GZIP, "gzip", 1),
+        (GZIP, "gzip", 9),  # a entrada chega em pedaços pequenos.
+        (GZIP, "x-gzip", 3),
+        (DEFLATE_ZLIB, "deflate", 4),
+        (DEFLATE_CRU, "deflate", 4),  # servidores mandam deflate sem o cabeçalho zlib.
+        (GZIP, "GZIP", 2),
+        (GZIP, "identity, gzip", 2),
+    ],
+)
+def test_corpo_comprimido_dentro_do_limite_chega_descomprimido(
+    janela: int, codificacao: str, pedacos: int
+) -> None:
+    original = b"<html>" + b"ola mundo " * 300 + b"</html>"
+    m = montar(limites=Limites(max_bytes_por_pagina=10_000))
+    m.servidor.rotas[f"{SITE}/a"] = rota_comprimida(
+        m, comprimir([original], janela), codificacao, pedacos
+    )
+    resultado = m.transporte.buscar(f"{SITE}/a")
+    assert (resultado.motivo, resultado.corpo) == (None, original)
+    assert resultado.bytes_lidos == len(original)
+
+
+def test_pedido_so_aceita_gzip_e_deflate() -> None:
+    m = montar({f"{SITE}/a": pagina()})
+    m.transporte.buscar(f"{SITE}/a")
+    assert {c["accept-encoding"] for c in m.servidor.cabecalhos} == {"gzip, deflate"}
+
+
+@pytest.mark.parametrize(
+    "cabecalho", ["br", "zstd", "compress", "gzip, deflate", "gzip, br", "desconhecida"]
+)
+def test_codificacao_que_nao_da_para_limitar_para_a_leitura(cabecalho: str) -> None:
+    m = montar({f"{SITE}/b": pagina()})
+    m.servidor.rotas[f"{SITE}/a"] = rota_comprimida(m, b"qualquer coisa", cabecalho)
+    resultado = m.transporte.buscar(f"{SITE}/a")
+    assert (resultado.motivo, resultado.corpo) == (Motivo.CORPO_ILEGIVEL, b"")
+    assert m.transporte.resumo().motivos == {"corpo_ilegivel": 1}
+    assert m.transporte.buscar(f"{SITE}/b").motivo is None  # o domínio segue aberto.
+
+
+@pytest.mark.parametrize("estrago", ["lixo", "truncado", "mexido"])
+def test_corpo_comprimido_corrompido_ou_incompleto_nao_passa_como_valido(
+    estrago: str,
+) -> None:
+    valido = comprimir([b"<html>" + b"x" * 500 + b"</html>"], GZIP)
+    bruto = {
+        "lixo": b"isto nao e gzip nenhum",
+        "truncado": valido[: len(valido) // 2],
+        "mexido": valido[:12] + bytes(b ^ 0xFF for b in valido[12:20]) + valido[20:],
+    }[estrago]
+    m = montar()
+    m.servidor.rotas[f"{SITE}/a"] = rota_comprimida(m, bruto, "gzip")
+    resultado = m.transporte.buscar(f"{SITE}/a")
+    assert (resultado.motivo, resultado.corpo) == (Motivo.CORPO_ILEGIVEL, b"")
+    assert resultado.status == 200
+
+
+def test_corpo_vazio_com_codificacao_declarada_e_vazio() -> None:
+    m = montar()
+    m.servidor.rotas[f"{SITE}/a"] = httpx.Response(
+        200,
+        headers={"content-type": "text/html", "content-encoding": "gzip"},
+        stream=FluxoLento(m.relogio, []),
+    )
+    resultado = m.transporte.buscar(f"{SITE}/a")
+    assert (resultado.motivo, resultado.corpo) == (None, b"")
+
+
+def test_gzip_pre_lido_pelo_cliente_injetado_continua_valendo() -> None:
+    # Um MockTransport com `content=` já entrega a resposta lida e decodificada.
+    bruto = gzip.compress(b"a" * 50)
+    rota = httpx.Response(
+        200,
+        headers={"content-type": "text/html", "content-encoding": "gzip"},
+        content=bruto,
+    )
+    m = montar({f"{SITE}/a": rota})
+    assert m.transporte.buscar(f"{SITE}/a").corpo == b"a" * 50
+
+
+# ------------------------------------------------------ prazo restante em cada pedido de rede
+def registra_prazos(m, prazos: list[dict[str, float | None]]):  # type: ignore[no-untyped-def]
+    """Rota que anota o `timeout` que o transporte pediu ao httpx para cada pedido."""
+
+    def rota(pedido: httpx.Request) -> httpx.Response:
+        prazos.append(dict(pedido.extensions["timeout"]))
+        return pagina()
+
+    return rota
+
+
+def test_o_tempo_que_resta_vai_como_timeout_de_cada_pedido() -> None:
+    prazos: list[dict[str, float | None]] = []
+    m = montar(limites=Limites(tempo_por_pagina_s=10.0, tempo_por_execucao_s=3.0))
+    m.servidor.rotas[f"{SITE}/robots.txt"] = registra_prazos(m, prazos)
+    m.servidor.rotas[f"{SITE}/a"] = registra_prazos(m, prazos)
+    assert m.transporte.buscar(f"{SITE}/a").motivo is None
+    # O robots.txt sai com os 3 s da execução; a página, 1 s depois do ritmo, com os 2 que restam.
+    assert [set(p.values()) for p in prazos] == [{3.0}, {2.0}]
+
+
+def test_o_prazo_da_pagina_vale_quando_e_menor_que_o_da_execucao() -> None:
+    prazos: list[dict[str, float | None]] = []
+    m = montar(limites=Limites(tempo_por_pagina_s=4.0, tempo_por_execucao_s=300.0))
+    m.servidor.rotas[f"{SITE}/a"] = registra_prazos(m, prazos)
+    m.transporte.buscar(f"{SITE}/a")
+    assert {v for p in prazos for v in p.values()} == {4.0}
+
+
+def test_esgotar_o_prazo_da_execucao_na_rede_conta_o_motivo_da_execucao() -> None:
+    m = montar(limites=Limites(tempo_por_pagina_s=10.0, tempo_por_execucao_s=300.0))
+
+    def demora(_: httpx.Request) -> httpx.Response:
+        m.relogio.t += (
+            400  # o prazo da execução acabou enquanto o pedido esperava a rede.
+        )
+        raise httpx.ReadTimeout("demorou")
+
+    m.servidor.rotas[f"{SITE}/a"] = demora
+    resultado = m.transporte.buscar(f"{SITE}/a")
+    assert resultado.motivo is Motivo.LIMITE_TEMPO_EXECUCAO
+    assert m.transporte.resumo().parada is Motivo.LIMITE_TEMPO_EXECUCAO
+    pedidos = len(m.servidor.pedidos)
+    assert m.transporte.buscar(f"{SITE}/b").motivo is Motivo.LIMITE_TEMPO_EXECUCAO
+    assert len(m.servidor.pedidos) == pedidos  # parou: nenhum pedido novo.
+
+
+def test_esgotar_so_o_prazo_da_pagina_na_rede_conta_o_motivo_da_pagina() -> None:
+    m = montar(limites=Limites(tempo_por_pagina_s=5.0, tempo_por_execucao_s=300.0))
+
+    def demora(_: httpx.Request) -> httpx.Response:
+        m.relogio.t += 6
+        raise httpx.ConnectTimeout("demorou")
+
+    m.servidor.rotas[f"{SITE}/a"] = demora
+    assert m.transporte.buscar(f"{SITE}/a").motivo is Motivo.LIMITE_TEMPO_PAGINA
+    assert m.transporte.resumo().parada is None
+    assert m.transporte.buscar(f"{SITE}/b").motivo is None  # a execução segue.
+
+
+def test_deflate_que_nao_e_zlib_nem_cru_nao_passa_como_valido() -> None:
+    m = montar()
+    m.servidor.rotas[f"{SITE}/a"] = rota_comprimida(m, b"isto nao e deflate", "deflate")
+    assert m.transporte.buscar(f"{SITE}/a").motivo is Motivo.CORPO_ILEGIVEL

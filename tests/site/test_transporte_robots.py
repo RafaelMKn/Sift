@@ -123,7 +123,8 @@ def test_crawl_delay_de_outro_agente_nao_vale() -> None:
     m = montar(
         {
             ROBOTS: robots(
-                "User-agent: outro\nCrawl-delay: 20\n\nUser-agent: *\nAllow: /"
+                "User-agent: outro\nCrawl-delay: 20\nDisallow: /y\n\n"
+                "User-agent: *\nAllow: /"
             ),
             f"{SITE}/a": pagina(),
         }
