@@ -217,3 +217,89 @@ def test_issue_153_plano_serializado_nao_traz_tipos_fora_do_json() -> None:
     dados = json.loads(plano(exclusoes=["osm:relation:9"]).canonico())
     assert dados["exclusoes"] == ["osm:relation:9"]
     assert dados["icp"] is None
+
+
+# Dígitos escritos como escapes: arábico-índicos (U+0661...), arábico-índicos
+# estendidos (U+06F1...) e de largura total (U+FF11...), todos aceitos por `\d` sem ASCII.
+_ARABICOS = (
+    "\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u0661\u0662\u0663\u0664"
+)
+_ARABICOS_ESTENDIDOS = (
+    "\u06f1\u06f2\u06f3\u06f4\u06f5\u06f6\u06f7\u06f8\u06f9\u06f1\u06f2\u06f3\u06f4"
+)
+_LARGURA_TOTAL = (
+    "\uff11\uff12\uff13\uff14\uff15\uff16\uff17\uff18\uff19\uff11\uff12\uff13\uff14"
+)
+_SISTEMAS = {
+    "arabico": _ARABICOS,
+    "arabico_estendido": _ARABICOS_ESTENDIDOS,
+    "largura_total": _LARGURA_TOTAL,
+}
+_CNPJ_ASCII = cnpj_sintetico(98)
+
+CASOS_NAO_ASCII: list[tuple[str, dict[str, Any]]] = []
+for _nome, _digitos in _SISTEMAS.items():
+    CASOS_NAO_ASCII += [
+        (f"cnae_{_nome}", {"cnaes": [_digitos[:7]]}),
+        (f"cnae_{_nome}_misturado", {"cnaes": ["475120" + _digitos[0]]}),
+        (f"cnpj_{_nome}", {"exclusoes": ["cnpj:" + _digitos + _digitos[0]]}),
+        (
+            f"cnpj_{_nome}_misturado",
+            {"exclusoes": ["cnpj:" + _CNPJ_ASCII[:13] + _digitos[0]]},
+        ),
+        (f"osm_node_{_nome}", {"exclusoes": ["osm:node:" + _digitos[:3]]}),
+        (f"osm_way_{_nome}", {"exclusoes": ["osm:way:" + _digitos[0]]}),
+        (
+            f"osm_relation_{_nome}_misturado",
+            {"exclusoes": ["osm:relation:1" + _digitos[1]]},
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("mudanca", "campo"),
+    [(mudanca, next(iter(mudanca))) for _, mudanca in CASOS_NAO_ASCII],
+    ids=[nome for nome, _ in CASOS_NAO_ASCII],
+)
+def test_issue_185_digito_nao_ascii_e_recusado_sem_ecoar_o_valor(
+    mudanca: dict[str, Any], campo: str
+) -> None:
+    valor = mudanca[campo][0]
+    with pytest.raises(PlanoInvalido) as erro:
+        plano(**mudanca)
+    mensagem = str(erro.value)
+    assert f"`{campo}` tem valor fora do formato" in mensagem
+    assert valor not in mensagem
+    assert not any(ord(c) > 127 for c in mensagem)
+
+
+def test_issue_185_recusa_tambem_pelo_de_dict_e_pelo_de_json() -> None:
+    dados = plano().como_dict() | {"cnaes": [_ARABICOS[:7]]}
+    with pytest.raises(PlanoInvalido, match="`cnaes`"):
+        QueryPlan.de_dict(dados)
+    with pytest.raises(PlanoInvalido, match="`cnaes`"):
+        QueryPlan.de_json(json.dumps(dados))
+
+
+def test_issue_185_plano_ascii_mantem_forma_canonica_e_hash_fixos() -> None:
+    p = plano(
+        cnaes=["8630504", "4751201"],
+        exclusoes=["osm:relation:9223372036854775807", CNPJ_EXCLUIDO, "osm:node:7"],
+        municipios=["9001"],
+        tipos_negocio=["saas"],
+        texto="café",
+    )
+    assert p.canonico() == (
+        '{"cnaes":["4751201","8630504"],"escopo":"ambas",'
+        '"exclusoes":["cnpj:90000098000170","osm:node:7","osm:relation:9223372036854775807"],'
+        '"icp":null,"meta":50,"municipios":["9001"],"oferta":null,"orcamento":500,'
+        '"texto":"caf\\u00e9","tipos_negocio":["saas"],"ufs":["RJ"],"versao_plano":1}'
+    )
+    assert (
+        p.sha256 == "d7e990ddeb8635c0fc55d3ab69bb8bb5cb315d6ac6d808c5cd2f34e39346fba7"
+    )
+    simples = plano(cnaes=["4751201"], icp="icp-ref-1", oferta="oferta-ref-1")
+    assert (
+        simples.sha256
+        == "78bd95c1b86dd81586e71594fa545d199535395470889854761a75d9a7ed1f37"
+    )

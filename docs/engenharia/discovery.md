@@ -22,15 +22,16 @@ Fora desta parte, e não feito no código:
 | `texto` | texto | até 200 caracteres, espaços colapsados, sem caractere de controle |
 | `ufs` | lista | duas letras maiúsculas |
 | `municipios` | lista | código do município da RFB (`municipio_codigo` do catálogo) |
-| `cnaes` | lista | CNAE de 7 dígitos |
+| `cnaes` | lista | CNAE de 7 dígitos ASCII (`0-9`) |
 | `tipos_negocio` | lista | um dos cinco tipos do Beta (`raio_x.catalogo.TIPOS_NEGOCIO`) |
 | `icp`, `oferta` | texto ou `None` | referência opaca, até 200 caracteres, não vazia quando presente |
 | `meta` | inteiro | de 1 a 10.000: quantos candidatos promovíveis o plano quer |
 | `orcamento` | inteiro | de 1 a 1.000.000 e não menor que `meta`: o máximo de registros que as fontes entregam ao adaptador como conteúdo de página, inclusive os descartados (a sondagem de presença do adaptador do catálogo fica fora; veja "Adaptador de descoberta") |
 | `escopo` | texto | `novas`, `conhecidas` ou `ambas` (padrão `ambas`) |
-| `exclusoes` | lista | identidades de candidato: `cnpj:<14 dígitos>` ou `osm:<tipo>:<id>` |
+| `exclusoes` | lista | identidades de candidato: `cnpj:<14 dígitos ASCII>` ou `osm:<tipo>:<id>`, com o id em dígitos ASCII, sem zero à esquerda |
 
 - Cada lista tem no máximo 20 valores (1.000 nas exclusões). Dentro de um filtro, os valores valem como OU; entre filtros, como E. O produto de `ufs`, `municipios`, `cnaes` e `tipos_negocio` pode ter no máximo 64 combinações, porque cada combinação é uma consulta ao catálogo, feita uma de cada vez.
+- **Dígitos ASCII:** `cnaes`, `cnpj:` e `osm:` aceitam só os dígitos `0-9`. Dígito decimal de outro sistema (arábico-índico, arábico-índico estendido, largura total) é recusado como valor fora do formato, sem ecoar o valor, porque o catálogo só tem códigos ASCII e o valor bruto entraria no hash. O padrão é o mesmo da recusa de `--limite` na CLI (#149). `municipios` já usa `[0-9A-Za-z]`. A regra não muda a forma canônica nem o hash dos planos ASCII, e `versao_plano` continua 1.
 - Plano sem texto e sem filtro é recusado (plano vazio).
 - O plano se normaliza ao ser criado: listas sem repetição e em ordem, texto em NFC e sem espaços repetidos. Para editar, use `dataclasses.replace`: a validação roda de novo.
 - **Serialização canônica:** `canonico()` devolve o JSON com chaves em ordem, sem espaços e em ASCII, com `versao_plano` igual a 1. `sha256` é o SHA-256 desse texto. Planos equivalentes têm o mesmo hash. `QueryPlan.de_json` e `QueryPlan.de_dict` fazem o caminho de volta e recusam campo desconhecido, chave repetida, `NaN`, versão diferente de 1 e `meta` ou `orcamento` ausentes.
