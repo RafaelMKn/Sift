@@ -1,10 +1,14 @@
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ProspeccaoProvider } from "../prospeccao/contexto";
+import { MENSAGENS } from "../prospeccao/erros";
+import { criarFonteDeFixtures } from "../prospeccao/fixtures";
 import { ErroFonte } from "../prospeccao/fonte";
+import { criarFonteHttp } from "../prospeccao/http";
 import type { QueryPlan } from "../prospeccao/tipos";
 import {
   adiavel,
+  criarPrevia,
   fonteEspionada,
   identidadesDaPagina,
   linhasDaPrevia,
@@ -12,11 +16,12 @@ import {
   preencher,
   renderProspectar,
   revisar,
-  segurarInicio,
+  revisarPlano,
+  segurarSelecao,
   tabelaDaPrevia,
 } from "../test/prospeccao";
 import { screen, userEvent, within } from "../test/render";
-import { ProspectarInicio } from "./ProspectarInicio";
+import { ProspectarSelecao } from "./ProspectarSelecao";
 
 const PLANO: QueryPlan = {
   texto: "",
@@ -34,11 +39,6 @@ const PLANO: QueryPlan = {
 const botao = (nome: RegExp | string) =>
   screen.getByRole("button", { name: nome });
 const preparar = () => userEvent.setup();
-
-async function confirmar(usuario = preparar()) {
-  await usuario.click(botao(/^Confirmar orçamento/));
-  await screen.findByText(/Orçamento de .* confirmado\./);
-}
 
 describe("formulário do plano", () => {
   it("tem os campos do contrato, com rótulo, e o aviso de que a meta é um alvo", () => {
@@ -63,7 +63,7 @@ describe("formulário do plano", () => {
     expect(
       screen.getByText(/A meta é um alvo, não uma promessa/),
     ).toBeVisible();
-    expect(screen.getByText("Dados de exemplo")).toBeVisible();
+    expect(screen.queryByText("Dados de exemplo")).not.toBeInTheDocument();
   });
 
   it("mostra o erro de cada campo, liga cada um ao seu campo e leva o foco ao resumo", async () => {
@@ -88,7 +88,7 @@ describe("formulário do plano", () => {
     expect(screen.getByLabelText(/^UFs/)).toHaveAccessibleDescription(
       /`ufs` tem valor fora do formato\./,
     );
-    expect(fonte.criarPlano).not.toHaveBeenCalled();
+    expect(fonte.criar).not.toHaveBeenCalled();
   });
 
   it("o link do resumo leva o foco ao campo com erro, pelo teclado", async () => {
@@ -118,7 +118,7 @@ describe("formulário do plano", () => {
     expect(resumo).toHaveTextContent(
       "`orcamento` não pode ser menor que `meta`.",
     );
-    expect(fonte.criarPlano).not.toHaveBeenCalled();
+    expect(fonte.criar).not.toHaveBeenCalled();
   });
 
   it("mais de 64 combinações de filtros aparecem no grupo de filtros", async () => {
@@ -144,7 +144,7 @@ describe("formulário do plano", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "`ufs` tem valor fora do formato.",
     );
-    expect(fonte.criarPlano).not.toHaveBeenCalled();
+    expect(fonte.criar).not.toHaveBeenCalled();
   });
 
   it("campo em branco de ICP e oferta vira ausente", async () => {
@@ -154,13 +154,17 @@ describe("formulário do plano", () => {
     await preencher(usuario, { ufs: "RJ", meta: "8", orcamento: "100" });
     await usuario.click(botao("Revisar plano"));
     await screen.findByRole("heading", { level: 2, name: "Revisão do plano" });
-    expect(fonte.criarPlano).toHaveBeenCalledWith(
+    // Revisar o plano não envia nada: a fonte só é chamada depois de confirmar o orçamento.
+    expect(fonte.criar).not.toHaveBeenCalled();
+    await criarPrevia(usuario);
+    expect(fonte.criar).toHaveBeenCalledWith(
       expect.objectContaining({
         ufs: ["RJ"],
         icp: null,
         oferta: null,
         escopo: "ambas",
       }),
+      { meta: 8, orcamento: 100 },
     );
   });
 
@@ -207,62 +211,98 @@ describe("formulário do plano", () => {
   });
 });
 
-describe("estado de erro e carregamento ao criar o plano", () => {
-  it("erro da fonte aparece com o motivo e deixa tentar de novo, sem perder o que foi digitado", async () => {
-    const fonte = fonteEspionada();
-    fonte.criarPlano.mockRejectedValueOnce(
-      new ErroFonte("indisponivel", "Fonte fora do ar."),
-    );
-    const usuario = preparar();
+describe("estado de erro e carregamento ao criar a prévia", () => {
+  async function ateOPasso(
+    usuario: ReturnType<typeof preparar>,
+    fonte: ReturnType<typeof fonteEspionada>,
+  ) {
     renderProspectar(fonte);
     await preencher(usuario);
     await usuario.click(botao("Revisar plano"));
+    await screen.findByRole("heading", { level: 2, name: "Revisão do plano" });
+    await usuario.click(botao(/^Confirmar orçamento de/));
+  }
+
+  it("erro da fonte aparece com o motivo, mantém o orçamento confirmado e deixa tentar de novo", async () => {
+    const fonte = fonteEspionada();
+    fonte.criar.mockRejectedValueOnce(new ErroFonte("fonte_indisponivel"));
+    const usuario = preparar();
+    await ateOPasso(usuario, fonte);
+    await usuario.click(botao("Criar prévia"));
     const alerta = await screen.findByRole("alert");
-    expect(alerta).toHaveTextContent("Não foi possível criar o plano.");
-    expect(alerta).toHaveTextContent("Fonte fora do ar.");
-    expect(screen.getByLabelText(/^UFs/)).toHaveValue("RJ");
-    await usuario.click(botao("Revisar plano"));
+    expect(alerta).toHaveTextContent("A prévia não foi criada.");
+    expect(alerta).toHaveTextContent(MENSAGENS.fonte_indisponivel);
+    expect(
+      screen.getByText(/Orçamento de 100 registros confirmado\./),
+    ).toBeVisible();
+    expect(botao("Criar prévia")).toHaveFocus();
+    await usuario.click(botao("Criar prévia"));
     expect(
       await screen.findByRole("heading", {
         level: 2,
-        name: "Revisão do plano",
+        name: "Prospecção criada",
       }),
     ).toBeVisible();
-    expect(fonte.criarPlano).toHaveBeenCalledTimes(2);
+    expect(fonte.criar).toHaveBeenCalledTimes(2);
   });
 
-  it("enquanto o plano é criado o botão mostra o andamento e um segundo envio não sai", async () => {
+  it("a fonte que recusa a confirmação faz a tela pedir o orçamento de novo", async () => {
     const fonte = fonteEspionada();
-    const espera = adiavel<Awaited<ReturnType<typeof fonte.base.criarPlano>>>();
-    fonte.criarPlano.mockReturnValueOnce(espera.promessa);
+    fonte.criar.mockRejectedValueOnce(
+      new ErroFonte("orcamento_nao_confirmado"),
+    );
     const usuario = preparar();
-    renderProspectar(fonte);
-    await preencher(usuario);
-    const enviar = botao("Revisar plano");
+    await ateOPasso(usuario, fonte);
+    await usuario.click(botao("Criar prévia"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      MENSAGENS.orcamento_nao_confirmado,
+    );
+    expect(botao("Criar prévia")).toBeDisabled();
+    await usuario.click(botao(/^Confirmar orçamento de/));
+    await usuario.click(botao("Criar prévia"));
+    await screen.findByRole("heading", { level: 2, name: "Prospecção criada" });
+  });
+
+  it.each([
+    "plano_invalido",
+    "corpo_invalido",
+    "orcamento_nao_confirmado",
+    "fonte_indisponivel",
+    "prospeccao_indisponivel",
+    "sem_resposta",
+    "resposta_inesperada",
+  ] as const)(
+    "o erro %s de criar mostra a sua mensagem fixa",
+    async (codigo) => {
+      const fonte = fonteEspionada();
+      fonte.criar.mockRejectedValueOnce(new ErroFonte(codigo));
+      const usuario = preparar();
+      await ateOPasso(usuario, fonte);
+      await usuario.click(botao("Criar prévia"));
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        MENSAGENS[codigo],
+      );
+    },
+  );
+
+  it("enquanto a prévia é criada o botão mostra o andamento e um segundo clique não envia", async () => {
+    const fonte = fonteEspionada();
+    const espera = adiavel<Awaited<ReturnType<typeof fonte.base.criar>>>();
+    fonte.criar.mockReturnValueOnce(espera.promessa);
+    const usuario = preparar();
+    await ateOPasso(usuario, fonte);
+    const criar = botao("Criar prévia");
     act(() => {
-      fireEvent.click(enviar);
-      fireEvent.click(enviar);
+      fireEvent.click(criar);
+      fireEvent.click(criar);
     });
     expect(
-      await screen.findByRole("button", { name: "Criando o plano…" }),
-    ).toBeVisible();
-    expect(fonte.criarPlano).toHaveBeenCalledTimes(1);
-    espera.resolver(
-      await fonte.base.criarPlano({
-        texto: "",
-        ufs: ["RJ"],
-        municipios: [],
-        cnaes: [],
-        tipos_negocio: [],
-        icp: null,
-        oferta: null,
-        meta: 8,
-        orcamento: 100,
-        escopo: "ambas",
-        exclusoes: [],
-      }),
-    );
-    await screen.findByRole("heading", { level: 2, name: "Revisão do plano" });
+      await screen.findByRole("button", { name: "Criando a prévia…" }),
+    ).toBeDisabled();
+    expect(fonte.criar).toHaveBeenCalledTimes(1);
+    espera.resolver(await fonte.base.criar(PLANO, { meta: 8, orcamento: 100 }));
+    await screen.findByRole("heading", { level: 2, name: "Prospecção criada" });
+    expect(fonte.criar).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -270,7 +310,7 @@ describe("revisão do plano e prévia", () => {
   it("mostra o plano normalizado, a meta como alvo e o orçamento, com o foco no título", async () => {
     const usuario = preparar();
     renderProspectar(fonteEspionada());
-    await revisar(usuario, {
+    await revisarPlano(usuario, {
       ...PLANO_PADRAO,
       texto: "  loja   virtual ",
       ufs: "SP RJ RJ",
@@ -433,16 +473,13 @@ describe("revisão do plano e prévia", () => {
 
   it("erro ao ler a prévia aparece com saída e se recupera ao tentar de novo", async () => {
     const fonte = fonteEspionada();
-    fonte.lerPrevia.mockRejectedValueOnce(
-      new ErroFonte("indisponivel", "Prévia fora do ar."),
-    );
+    fonte.lerPrevia.mockRejectedValueOnce(new ErroFonte("fonte_indisponivel"));
     const usuario = preparar();
     renderProspectar(fonte);
-    await preencher(usuario);
-    await usuario.click(botao("Revisar plano"));
+    await revisar(usuario);
     const alerta = await screen.findByRole("alert");
     expect(alerta).toHaveTextContent("Não foi possível carregar a prévia.");
-    expect(alerta).toHaveTextContent("Prévia fora do ar.");
+    expect(alerta).toHaveTextContent(MENSAGENS.fonte_indisponivel);
     await usuario.click(
       within(alerta).getByRole("button", { name: "Tentar de novo" }),
     );
@@ -458,9 +495,7 @@ describe("revisão do plano e prévia", () => {
     renderProspectar(fonte);
     await revisar(usuario);
     const primeira = identidadesDaPagina();
-    fonte.lerPrevia.mockRejectedValueOnce(
-      new ErroFonte("cursor_invalido", "O cursor é de outro plano."),
-    );
+    fonte.lerPrevia.mockRejectedValueOnce(new ErroFonte("cursor_invalido"));
     await usuario.click(botao("Próxima página"));
     const alerta = await screen.findByRole("alert");
     expect(alerta).toHaveTextContent(
@@ -484,12 +519,10 @@ describe("revisão do plano e prévia", () => {
     await revisar(usuario);
     const primeira = identidadesDaPagina();
     expect(screen.getByText(/Página 1 de 2/)).toBeVisible();
-    fonte.lerPrevia.mockRejectedValueOnce(
-      new ErroFonte("indisponivel", "Prévia fora do ar."),
-    );
+    fonte.lerPrevia.mockRejectedValueOnce(new ErroFonte("fonte_indisponivel"));
     await usuario.click(botao("Próxima página"));
     const alerta = await screen.findByRole("alert");
-    expect(alerta).toHaveTextContent("Prévia fora do ar.");
+    expect(alerta).toHaveTextContent(MENSAGENS.fonte_indisponivel);
     expect(alerta).toHaveTextContent("Você continua na página 1.");
     // Nada avançou: mesmo número, mesma faixa e mesmos itens.
     expect(
@@ -514,9 +547,7 @@ describe("revisão do plano e prévia", () => {
     renderProspectar(fonte);
     await revisar(usuario);
     const primeira = identidadesDaPagina();
-    fonte.lerPrevia.mockRejectedValueOnce(
-      new ErroFonte("indisponivel", "Prévia fora do ar."),
-    );
+    fonte.lerPrevia.mockRejectedValueOnce(new ErroFonte("fonte_indisponivel"));
     await usuario.click(botao("Próxima página"));
     await screen.findByRole("alert");
     expect(identidadesDaPagina()).toEqual(primeira);
@@ -532,12 +563,11 @@ describe("revisão do plano e prévia", () => {
     fonte.lerPrevia.mockReturnValueOnce(espera.promessa);
     const usuario = preparar();
     renderProspectar(fonte);
-    await preencher(usuario);
-    await usuario.click(botao("Revisar plano"));
+    await revisar(usuario);
     expect(await screen.findByText("Carregando a prévia…")).toBeVisible();
     espera.resolver(
       await fonte.base.lerPrevia(
-        (await fonte.criarPlano.mock.results[0].value).plano_sha256,
+        (await fonte.criar.mock.results[0].value).prospecting_run_id,
         { tamanho: 5 },
       ),
     );
@@ -654,248 +684,423 @@ describe("paginação e seleção", () => {
   });
 });
 
-describe("orçamento confirmado antes de iniciar", () => {
-  it("sem confirmar, iniciar fica desligado e a fonte não é chamada", async () => {
-    const fonte = fonteEspionada();
+describe("orçamento confirmado antes de criar", () => {
+  /** Fonte HTTP de verdade com um `fetch` falso que responde como a fonte de fixtures. */
+  function fonteHttpFalsa() {
+    const base = criarFonteDeFixtures();
+    const chamadas: { metodo: string; url: string; corpo: unknown }[] = [];
+    const buscar = vi.fn(async (url: string, init?: RequestInit) => {
+      const corpo =
+        typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      chamadas.push({ metodo: init?.method ?? "GET", url, corpo });
+      const criada = await base.criar(corpo.plano, corpo.confirmacao_orcamento);
+      return new Response(JSON.stringify(criada), { status: 201 });
+    });
+    return { fonte: criarFonteHttp(buscar), buscar, chamadas };
+  }
+
+  it("sem confirmar, nenhuma requisição sai: nem ao revisar o plano nem ao clicar em criar", async () => {
+    const { fonte, buscar } = fonteHttpFalsa();
     const usuario = preparar();
     renderProspectar(fonte);
-    await revisar(usuario);
-    const iniciar = botao("Iniciar prospecção");
-    expect(iniciar).toBeDisabled();
+    await preencher(usuario);
+    await usuario.click(botao("Revisar plano"));
+    await screen.findByRole("heading", { level: 2, name: "Revisão do plano" });
+    expect(botao("Criar prévia")).toBeDisabled();
+    await usuario.click(botao("Criar prévia"));
+    fireEvent.click(botao("Criar prévia"));
     expect(
-      screen.getByText("Confirme o orçamento para poder iniciar."),
+      screen.getByText("Confirme o orçamento para poder criar a prévia."),
     ).toBeVisible();
-    await usuario.click(iniciar);
-    fireEvent.click(iniciar);
-    expect(fonte.iniciar).not.toHaveBeenCalled();
-    expect(fonte.confirmarOrcamento).not.toHaveBeenCalled();
+    expect(buscar).not.toHaveBeenCalled();
   });
 
-  it("o passo diz o orçamento e a meta como alvo; confirmar habilita iniciar e leva o foco ao aviso", async () => {
-    const fonte = fonteEspionada();
+  it("confirmar o orçamento também não envia nada; só criar envia, com a confirmação no corpo", async () => {
+    const { fonte, buscar, chamadas } = fonteHttpFalsa();
     const usuario = preparar();
     renderProspectar(fonte);
-    await revisar(usuario);
-    const passo = screen.getByRole("region", { name: "Orçamento e início" });
-    expect(passo).toHaveTextContent("até 100 registros das fontes");
-    expect(passo).toHaveTextContent("chegar a 8 candidatos");
-    expect(passo).toHaveTextContent("A meta é um alvo, não uma promessa");
-    await usuario.click(botao("Confirmar orçamento de 100 registros"));
-    const status = await screen.findByText(
-      "Orçamento de 100 registros confirmado.",
-    );
-    expect(status).toHaveFocus();
-    expect(fonte.confirmarOrcamento).toHaveBeenCalledWith(
-      expect.any(String),
-      100,
-    );
-    expect(botao("Iniciar prospecção")).toBeEnabled();
+    await preencher(usuario);
+    await usuario.click(botao("Revisar plano"));
+    await usuario.click(botao(/^Confirmar orçamento de 100 registros/));
+    expect(buscar).not.toHaveBeenCalled();
+    await usuario.click(botao("Criar prévia"));
+    await screen.findByRole("heading", { level: 2, name: "Prospecção criada" });
+    expect(chamadas[0]).toMatchObject({
+      metodo: "POST",
+      url: "/api/prospeccoes",
+      corpo: { confirmacao_orcamento: { meta: 8, orcamento: 100 } },
+    });
   });
 
-  it("falha ao confirmar mostra o motivo e devolve o foco ao botão", async () => {
-    const fonte = fonteEspionada();
-    fonte.confirmarOrcamento.mockRejectedValueOnce(
-      new ErroFonte("indisponivel", "Sem resposta."),
-    );
-    const usuario = preparar();
-    renderProspectar(fonte);
-    await revisar(usuario);
-    await usuario.click(botao(/^Confirmar orçamento/));
-    const alerta = await screen.findByText(
-      /Não foi possível confirmar: Sem resposta\./,
-    );
-    expect(alerta).toBeVisible();
-    await waitFor(() => expect(botao(/^Confirmar orçamento/)).toHaveFocus());
-    expect(botao("Iniciar prospecção")).toBeDisabled();
-  });
-
-  it("voltar para editar e rever o plano exige confirmar de novo", async () => {
+  it("o passo diz o orçamento e a meta como alvo; confirmar leva o foco ao aviso e liga o criar", async () => {
     const usuario = preparar();
     renderProspectar(fonteEspionada());
-    await revisar(usuario);
-    await confirmar(usuario);
+    await revisarPlano(usuario);
+    const passo = screen
+      .getByRole("heading", { level: 2, name: "Orçamento e prévia" })
+      .closest("section") as HTMLElement;
+    expect(passo).toHaveTextContent("até 100 registros");
+    expect(passo).toHaveTextContent("chegar a 8 candidatos");
+    expect(passo).toHaveTextContent("A meta é um alvo, não uma promessa");
+    expect(passo).toHaveTextContent("até lá, nada é enviado ao servidor");
+    expect(botao("Criar prévia")).toBeDisabled();
+    await usuario.click(botao("Confirmar orçamento de 100 registros"));
+    const aviso = await screen.findByText(
+      "Orçamento de 100 registros confirmado.",
+    );
+    await waitFor(() => expect(aviso).toHaveFocus());
+    expect(botao("Criar prévia")).toBeEnabled();
+  });
+
+  it("voltar para editar o plano e revê-lo exige confirmar de novo", async () => {
+    const fonte = fonteEspionada();
+    const usuario = preparar();
+    renderProspectar(fonte);
+    await revisarPlano(usuario);
+    await usuario.click(botao(/^Confirmar orçamento de/));
     await usuario.click(botao("Editar plano"));
     await usuario.click(botao("Revisar plano"));
     await screen.findByRole("heading", { level: 2, name: "Revisão do plano" });
-    expect(botao("Iniciar prospecção")).toBeDisabled();
+    expect(botao("Criar prévia")).toBeDisabled();
+    expect(fonte.criar).not.toHaveBeenCalled();
+  });
+
+  it("só a tecla Enter e Espaço nos botões leva ao mesmo caminho (teclado)", async () => {
+    const fonte = fonteEspionada();
+    const usuario = preparar();
+    renderProspectar(fonte);
+    await revisarPlano(usuario);
+    botao(/^Confirmar orçamento de/).focus();
+    await usuario.keyboard("{Enter}");
+    const criar = botao("Criar prévia");
+    expect(criar).toBeEnabled();
+    criar.focus();
+    await usuario.keyboard(" ");
+    await screen.findByRole("heading", { level: 2, name: "Prospecção criada" });
+    expect(fonte.criar).toHaveBeenCalledTimes(1);
   });
 });
 
-describe("iniciar: automático e manual passam pela mesma operação", () => {
-  it("automático: uma chamada a iniciar, com a seleção automática e a confirmação do orçamento", async () => {
+describe("seleção: automática e manual passam pela mesma operação", () => {
+  const resultadoDe = (fonte: ReturnType<typeof fonteEspionada>) =>
+    fonte.selecionar.mock.results[0].value as Promise<unknown>;
+
+  it("automática: uma chamada a selecionar, com o modo e sem identidades, e a tela diz o que foi criado", async () => {
     const fonte = fonteEspionada();
     const usuario = preparar();
     renderProspectar(fonte);
     await revisar(usuario);
-    await confirmar(usuario);
-    await usuario.click(botao("Iniciar prospecção"));
-    await screen.findByRole("heading", {
+    const id = (await fonte.criar.mock.results[0].value).prospecting_run_id;
+    expect(
+      screen.getByText(/os 8 candidatos da prévia serão selecionados/),
+    ).toBeVisible();
+    await usuario.click(botao("Selecionar todos os candidatos"));
+    const titulo = await screen.findByRole("heading", {
       level: 2,
-      name: "Início simulado da prospecção",
+      name: "Seleção feita",
     });
-    expect(fonte.iniciar).toHaveBeenCalledTimes(1);
+    expect(titulo).toHaveFocus();
+    expect(fonte.selecionar).toHaveBeenCalledTimes(1);
+    expect(fonte.selecionar).toHaveBeenCalledWith(id, { modo: "automatica" });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "8 execuções na fila, uma para cada candidato selecionado, no modo automático.",
+    );
+    expect(
+      within(
+        screen.getByRole("table", { name: "Execuções criadas" }),
+      ).getAllByRole("row"),
+    ).toHaveLength(9);
+    expect(fonte.base.execucoesCriadas()).toHaveLength(8);
+    await resultadoDe(fonte);
+  });
+
+  it("o texto de sucesso não promete mais do que a operação fez: sem link para execuções (L-082)", async () => {
+    const usuario = preparar();
+    renderProspectar(fonteEspionada());
+    await revisar(usuario);
+    await usuario.click(botao("Selecionar todos os candidatos"));
+    await screen.findByRole("heading", { level: 2, name: "Seleção feita" });
+    expect(
+      screen.getByText(
+        /O início de cada execução é do executor, não desta tela\./,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.queryByText(/simulad|exemplo/i)).not.toBeInTheDocument();
+  });
+
+  it("manual: chama a mesma operação, só com o modo e os escolhidos", async () => {
+    const fonte = fonteEspionada();
+    const usuario = preparar();
+    renderProspectar(fonte);
+    await revisar(usuario, { ...PLANO_PADRAO, manual: true });
+    const id = (await fonte.criar.mock.results[0].value).prospecting_run_id;
+    await usuario.click(
+      screen.getByRole("checkbox", { name: /Empresa Exemplo 01/ }),
+    );
+    await usuario.click(
+      screen.getByRole("checkbox", { name: /Empresa Exemplo 04/ }),
+    );
+    await usuario.click(botao("Selecionar os escolhidos"));
+    await screen.findByRole("heading", { level: 2, name: "Seleção feita" });
+    expect(fonte.selecionar).toHaveBeenCalledTimes(1);
+    const [chamadoId, pedido] = fonte.selecionar.mock.calls[0];
+    expect(chamadoId).toBe(id);
+    expect(pedido.modo).toBe("manual");
+    expect("identidades" in pedido && pedido.identidades).toHaveLength(2);
+    expect(screen.getByRole("status")).toHaveTextContent("2 execuções na fila");
+    expect(screen.getByRole("status")).toHaveTextContent("no modo manual");
+  });
+
+  it("manual sem ninguém selecionado não envia e diz por quê", async () => {
+    const fonte = fonteEspionada();
+    const usuario = preparar();
+    renderProspectar(fonte);
+    await revisar(usuario, { ...PLANO_PADRAO, manual: true });
+    expect(botao("Selecionar os escolhidos")).toBeDisabled();
+    expect(botao("Selecionar os escolhidos")).toHaveAccessibleDescription(
+      "Nenhum candidato selecionado. Escolha ao menos um na prévia.",
+    );
+    await usuario.click(botao("Selecionar os escolhidos"));
     expect(fonte.selecionar).not.toHaveBeenCalled();
-    const [pedido] = fonte.iniciar.mock.calls[0];
-    expect(pedido.selecao).toEqual({ modo: "automatica" });
-    expect(pedido.confirmacao).toEqual({
-      plano_sha256: pedido.plano_sha256,
+  });
+
+  it("prévia sem candidatos: não há o que selecionar", async () => {
+    const usuario = preparar();
+    renderProspectar(fonteEspionada());
+    await revisar(usuario, { ...PLANO_PADRAO, ufs: "SP" });
+    expect(botao("Selecionar todos os candidatos")).toBeDisabled();
+    expect(
+      screen.getByText("A prévia não tem candidatos para selecionar."),
+    ).toBeVisible();
+  });
+
+  it("repetir a mesma seleção (criada: false) é sucesso idempotente e diz que nada foi criado de novo", async () => {
+    const fonte = fonteEspionada();
+    fonte.selecionar.mockImplementationOnce(async (id, pedido) => {
+      await fonte.base.selecionar(id, pedido);
+      return fonte.base.selecionar(id, pedido);
+    });
+    const usuario = preparar();
+    renderProspectar(fonte);
+    await revisar(usuario);
+    await usuario.click(botao("Selecionar todos os candidatos"));
+    await screen.findByRole("heading", { level: 2, name: "Seleção já feita" });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Esta seleção já tinha sido feita no modo automático: as 8 execuções que ela criou continuam na fila e nenhuma execução nova foi criada.",
+    );
+    expect(fonte.base.execucoesCriadas()).toHaveLength(8);
+  });
+
+  it("outra seleção depois da feita (409) diz como a existente foi feita e não muda nada", async () => {
+    const fonte = fonteEspionada();
+    const usuario = preparar();
+    renderProspectar(fonte);
+    await revisar(usuario, { ...PLANO_PADRAO, manual: true });
+    const id = (await fonte.criar.mock.results[0].value).prospecting_run_id;
+    await fonte.base.selecionar(id, { modo: "automatica" });
+    await usuario.click(
+      screen.getByRole("checkbox", { name: /Empresa Exemplo 01/ }),
+    );
+    await usuario.click(botao("Selecionar os escolhidos"));
+    const alerta = await screen.findByRole("alert");
+    expect(alerta).toHaveTextContent("A seleção não foi feita.");
+    expect(alerta).toHaveTextContent(MENSAGENS.selecao_ja_feita);
+    expect(alerta).toHaveTextContent(
+      "Ela foi feita no modo automático, com 8 candidatos.",
+    );
+    expect(fonte.base.execucoesCriadas()).toHaveLength(8);
+    expect(botao("Selecionar os escolhidos")).toHaveFocus();
+  });
+
+  it("o 409 sem como ler a seleção existente mostra só a mensagem fixa", async () => {
+    const fonte = fonteEspionada();
+    fonte.selecionar.mockRejectedValueOnce(new ErroFonte("selecao_ja_feita"));
+    fonte.ler.mockRejectedValueOnce(new ErroFonte("sem_resposta"));
+    const usuario = preparar();
+    renderProspectar(fonte);
+    await revisar(usuario);
+    await usuario.click(botao("Selecionar todos os candidatos"));
+    const alerta = await screen.findByRole("alert");
+    expect(alerta).toHaveTextContent(MENSAGENS.selecao_ja_feita);
+    expect(alerta).not.toHaveTextContent("Ela foi feita");
+  });
+
+  it.each([
+    "selecao_invalida",
+    "prospeccao_inexistente",
+    "corpo_invalido",
+    "prospeccao_indisponivel",
+    "sem_resposta",
+  ] as const)(
+    "o erro %s mostra a sua mensagem fixa e deixa tentar de novo",
+    async (codigo) => {
+      const fonte = fonteEspionada();
+      fonte.selecionar.mockRejectedValueOnce(new ErroFonte(codigo));
+      const usuario = preparar();
+      renderProspectar(fonte);
+      await revisar(usuario);
+      await usuario.click(botao("Selecionar todos os candidatos"));
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        MENSAGENS[codigo],
+      );
+      await usuario.click(botao("Selecionar todos os candidatos"));
+      await screen.findByRole("heading", { level: 2, name: "Seleção feita" });
+    },
+  );
+
+  it("depois da seleção, Nova prospecção volta ao formulário vazio", async () => {
+    const usuario = preparar();
+    renderProspectar(fonteEspionada());
+    await revisar(usuario);
+    await usuario.click(botao("Selecionar todos os candidatos"));
+    await screen.findByRole("heading", { level: 2, name: "Seleção feita" });
+    await usuario.click(botao("Nova prospecção"));
+    expect(await screen.findByLabelText(/^UFs/)).toHaveValue("");
+  });
+});
+
+describe("duplicar", () => {
+  it("abre o passo da confirmação sem enviar nada; só confirmar duplica, com a meta e o orçamento do plano congelado", async () => {
+    const fonte = fonteEspionada();
+    // O plano congelado tem outra meta e outro orçamento que o do formulário.
+    fonte.criar.mockImplementationOnce(async (plano) =>
+      fonte.base.criar(
+        { ...plano, meta: 5, orcamento: 50 },
+        { meta: 5, orcamento: 50 },
+      ),
+    );
+    const usuario = preparar();
+    renderProspectar(fonte);
+    await preencher(usuario);
+    await usuario.click(botao("Revisar plano"));
+    await criarPrevia(usuario);
+    await usuario.click(botao("Duplicar prospecção"));
+    const passo = screen.getByRole("heading", {
+      level: 3,
+      name: "Duplicar prospecção",
+    });
+    expect(passo).toHaveFocus();
+    expect(fonte.duplicar).not.toHaveBeenCalled();
+    expect(passo.closest("section")).toHaveTextContent("até 50 registros");
+    await usuario.click(
+      botao("Confirmar orçamento de 50 registros e duplicar"),
+    );
+    await waitFor(() => expect(fonte.duplicar).toHaveBeenCalledTimes(1));
+    expect(fonte.duplicar).toHaveBeenCalledWith("pr-01", {
+      meta: 5,
+      orcamento: 50,
+    });
+    expect(await screen.findByText("pr-02")).toBeVisible();
+    expect(screen.getByText(/duplicada de/)).toHaveTextContent("pr-01");
+    expect(
+      await screen.findByRole("table", { name: "Candidatos da prévia" }),
+    ).toBeVisible();
+  });
+
+  it("a cópia tem a prévia e a seleção próprias: selecionar a cópia não toca a original", async () => {
+    const fonte = fonteEspionada();
+    const usuario = preparar();
+    renderProspectar(fonte);
+    await revisar(usuario);
+    await usuario.click(botao("Duplicar prospecção"));
+    await usuario.click(
+      botao(/^Confirmar orçamento de 100 registros e duplicar/),
+    );
+    await screen.findByText(/duplicada de/);
+    await usuario.click(botao("Selecionar todos os candidatos"));
+    await screen.findByRole("heading", { level: 2, name: "Seleção feita" });
+    expect(fonte.selecionar).toHaveBeenCalledWith("pr-02", {
+      modo: "automatica",
+    });
+    expect((await fonte.base.ler("pr-01")).estado).toBe("previa_pronta");
+  });
+
+  it("depois da seleção também dá para duplicar", async () => {
+    const fonte = fonteEspionada();
+    const usuario = preparar();
+    renderProspectar(fonte);
+    await revisar(usuario);
+    await usuario.click(botao("Selecionar todos os candidatos"));
+    await screen.findByRole("heading", { level: 2, name: "Seleção feita" });
+    await usuario.click(botao("Duplicar prospecção"));
+    await usuario.click(
+      botao(/^Confirmar orçamento de 100 registros e duplicar/),
+    );
+    expect(
+      await screen.findByRole("heading", {
+        level: 2,
+        name: "Prospecção criada",
+      }),
+    ).toBeVisible();
+    expect(fonte.duplicar).toHaveBeenCalledWith("pr-01", {
       meta: 8,
       orcamento: 100,
     });
   });
 
-  it("manual: valida a seleção na fonte e chama a mesma iniciar, só com os escolhidos", async () => {
+  it("erro ao duplicar mostra a mensagem fixa e mantém a prospecção; cancelar fecha o passo", async () => {
     const fonte = fonteEspionada();
-    const usuario = preparar();
-    renderProspectar(fonte);
-    await revisar(usuario, { ...PLANO_PADRAO, manual: true });
-    await confirmar(usuario);
-    for (const n of ["01", "02"])
-      await usuario.click(
-        screen.getByRole("checkbox", {
-          name: new RegExp(`Empresa Exemplo ${n}`),
-        }),
-      );
-    await usuario.click(botao("Iniciar prospecção"));
-    await screen.findByRole("heading", {
-      level: 2,
-      name: "Início simulado da prospecção",
-    });
-    expect(fonte.selecionar).toHaveBeenCalledTimes(1);
-    expect(fonte.iniciar).toHaveBeenCalledTimes(1);
-    const [pedido] = fonte.iniciar.mock.calls[0];
-    expect(pedido.selecao.modo).toBe("manual");
-    expect(pedido.selecao).toEqual({
-      modo: "manual",
-      identidades: fonte.selecionar.mock.calls[0][1],
-    });
-    expect(
-      (pedido.selecao as { identidades: string[] }).identidades,
-    ).toHaveLength(2);
-    // Mesma forma de pedido nos dois modos: só a seleção muda.
-    const { selecao: _s, ...resto } = pedido;
-    expect(Object.keys(resto).sort()).toEqual(["confirmacao", "plano_sha256"]);
-  });
-
-  it("manual sem ninguém selecionado não inicia e diz por quê", async () => {
-    const fonte = fonteEspionada();
-    const usuario = preparar();
-    renderProspectar(fonte);
-    await revisar(usuario, { ...PLANO_PADRAO, manual: true });
-    await confirmar(usuario);
-    const iniciar = botao("Iniciar prospecção");
-    expect(iniciar).toBeDisabled();
-    expect(iniciar).toHaveAccessibleDescription(
-      /Nenhum candidato selecionado\. Escolha ao menos um/,
-    );
-    await usuario.click(iniciar);
-    expect(fonte.iniciar).not.toHaveBeenCalled();
-  });
-
-  it("depois de iniciar, diz que o início é simulado, sem fila nem atalho para execuções, e deixa começar outra do zero", async () => {
-    const usuario = preparar();
-    renderProspectar(fonteEspionada());
-    await revisar(usuario);
-    await confirmar(usuario);
-    await usuario.click(botao("Iniciar prospecção"));
-    const titulo = await screen.findByRole("heading", {
-      level: 2,
-      name: "Início simulado da prospecção",
-    });
-    expect(titulo).toHaveFocus();
-    const aviso = screen.getByRole("status");
-    expect(aviso).toHaveTextContent("pr-01");
-    expect(aviso).toHaveTextContent("é simulado, com dados de exemplo");
-    expect(aviso).toHaveTextContent("Nenhuma execução foi criada");
-    // O monitor não mostra o registro: nada de fila nem de atalho (L-082).
-    expect(document.body).not.toHaveTextContent(/entrou na fila|na fila/);
-    expect(
-      screen.queryByRole("link", { name: /execuções/i }),
-    ).not.toBeInTheDocument();
-    await usuario.click(botao("Nova prospecção"));
-    expect(screen.getByLabelText(/^UFs/)).toHaveValue("");
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Plano da prospecção" }),
-    ).toHaveFocus();
-  });
-
-  it("erro ao iniciar mostra o motivo, mantém a confirmação e deixa tentar de novo", async () => {
-    const fonte = fonteEspionada();
-    fonte.iniciar.mockRejectedValueOnce(
-      new ErroFonte("indisponivel", "Fila cheia."),
+    fonte.duplicar.mockRejectedValueOnce(
+      new ErroFonte("orcamento_nao_confirmado"),
     );
     const usuario = preparar();
     renderProspectar(fonte);
     await revisar(usuario);
-    await confirmar(usuario);
-    await usuario.click(botao("Iniciar prospecção"));
+    await usuario.click(botao("Duplicar prospecção"));
+    await usuario.click(
+      botao(/^Confirmar orçamento de 100 registros e duplicar/),
+    );
+    const alerta = await screen.findByRole("alert");
+    expect(alerta).toHaveTextContent("A prospecção não foi duplicada.");
+    expect(alerta).toHaveTextContent(MENSAGENS.orcamento_nao_confirmado);
     expect(
-      await screen.findByText(/Não foi possível iniciar: Fila cheia\./),
+      screen.getByRole("heading", { level: 2, name: "Prospecção criada" }),
     ).toBeVisible();
-    await waitFor(() => expect(botao("Iniciar prospecção")).toHaveFocus());
-    await usuario.click(botao("Iniciar prospecção"));
-    await screen.findByRole("heading", {
-      level: 2,
-      name: "Início simulado da prospecção",
-    });
-    expect(fonte.iniciar).toHaveBeenCalledTimes(2);
-    expect(fonte.base.iniciadas()).toHaveLength(1);
+    await usuario.click(botao("Cancelar"));
+    expect(botao("Duplicar prospecção")).toBeVisible();
   });
 
-  it("se a fonte recusa a confirmação, a tela pede para confirmar de novo", async () => {
+  it("duplo clique duplica uma vez só", async () => {
     const fonte = fonteEspionada();
-    fonte.iniciar.mockRejectedValueOnce(
-      new ErroFonte(
-        "orcamento_nao_confirmado",
-        "Confirme o orçamento do plano antes de iniciar.",
-      ),
-    );
     const usuario = preparar();
     renderProspectar(fonte);
     await revisar(usuario);
-    await confirmar(usuario);
-    await usuario.click(botao("Iniciar prospecção"));
-    await screen.findByText(/Confirme o orçamento do plano antes de iniciar\./);
-    expect(botao(/^Confirmar orçamento/)).toBeEnabled();
-    expect(botao("Iniciar prospecção")).toBeDisabled();
+    await usuario.click(botao("Duplicar prospecção"));
+    await usuario.dblClick(
+      botao(/^Confirmar orçamento de 100 registros e duplicar/),
+    );
+    await screen.findByText(/duplicada de/);
+    expect(fonte.duplicar).toHaveBeenCalledTimes(1);
+    expect(fonte.base.leiturasDaFonte()).toBe(2);
   });
 });
 
-describe("iniciar não dispara dois pedidos seguidos", () => {
+describe("selecionar não dispara dois pedidos seguidos", () => {
   it("clique duplo com a resposta pendente dispara uma chamada só", async () => {
     const fonte = fonteEspionada();
-    const volta = segurarInicio(fonte);
+    const volta = segurarSelecao(fonte);
     const usuario = preparar();
     renderProspectar(fonte);
     await revisar(usuario);
-    await confirmar(usuario);
-    await usuario.dblClick(botao("Iniciar prospecção"));
-    expect(fonte.iniciar).toHaveBeenCalledTimes(1);
-    expect(botao(/Iniciando/)).toBeDisabled();
+    await usuario.dblClick(botao("Selecionar todos os candidatos"));
+    expect(fonte.selecionar).toHaveBeenCalledTimes(1);
+    expect(botao(/Selecionando/)).toBeDisabled();
     volta.resolver();
-    await screen.findByRole("heading", {
-      level: 2,
-      name: "Início simulado da prospecção",
-    });
-    expect(fonte.iniciar).toHaveBeenCalledTimes(1);
-    expect(fonte.base.iniciadas()).toHaveLength(1);
+    await screen.findByRole("heading", { level: 2, name: "Seleção feita" });
+    expect(fonte.selecionar).toHaveBeenCalledTimes(1);
+    expect(fonte.base.execucoesCriadas()).toHaveLength(8);
   });
 
-  it("um gesto de dois cliques com a fonte padrão, que responde na hora, inicia uma só prospecção", async () => {
+  it("um gesto de dois cliques com a fonte padrão, que responde na hora, seleciona uma vez só", async () => {
     const fonte = fonteEspionada();
     const usuario = preparar();
     renderProspectar(fonte);
     await revisar(usuario);
-    await confirmar(usuario);
-    await usuario.dblClick(botao("Iniciar prospecção"));
-    await screen.findByRole("heading", {
-      level: 2,
-      name: "Início simulado da prospecção",
-    });
-    expect(fonte.base.iniciadas().map((i) => i.prospecting_run_id)).toEqual([
-      "pr-01",
-    ]);
-    expect(fonte.iniciar).toHaveBeenCalledTimes(1);
+    await usuario.dblClick(botao("Selecionar todos os candidatos"));
+    await screen.findByRole("heading", { level: 2, name: "Seleção feita" });
+    expect(fonte.selecionar).toHaveBeenCalledTimes(1);
+    expect(fonte.base.execucoesCriadas()).toHaveLength(8);
   });
 
   it("dois cliques de gestos separados, mas o segundo já com a fonte respondida, também viram um só", async () => {
@@ -903,92 +1108,79 @@ describe("iniciar não dispara dois pedidos seguidos", () => {
     const usuario = preparar();
     renderProspectar(fonte);
     await revisar(usuario);
-    await confirmar(usuario);
-    const iniciar = botao("Iniciar prospecção");
+    const selecionar = botao("Selecionar todos os candidatos");
     await act(async () => {
-      fireEvent.click(iniciar, { detail: 1 });
-      fireEvent.click(iniciar, { detail: 2 });
+      fireEvent.click(selecionar, { detail: 1 });
+      fireEvent.click(selecionar, { detail: 2 });
     });
-    await screen.findByRole("heading", {
-      level: 2,
-      name: "Início simulado da prospecção",
-    });
-    expect(fonte.iniciar).toHaveBeenCalledTimes(1);
-    expect(fonte.base.iniciadas()).toHaveLength(1);
+    await screen.findByRole("heading", { level: 2, name: "Seleção feita" });
+    expect(fonte.selecionar).toHaveBeenCalledTimes(1);
   });
 
-  it("dois cliques antes de a tela redesenhar viram um pedido (manual inclui a seleção uma vez)", async () => {
+  it("dois cliques antes de a tela redesenhar viram um pedido", async () => {
     const fonte = fonteEspionada();
-    const volta = segurarInicio(fonte);
+    const volta = segurarSelecao(fonte);
     const usuario = preparar();
     renderProspectar(fonte);
     await revisar(usuario, { ...PLANO_PADRAO, manual: true });
-    await confirmar(usuario);
     await usuario.click(
       screen.getByRole("checkbox", { name: /Empresa Exemplo 01/ }),
     );
-    const iniciar = botao("Iniciar prospecção");
+    const selecionar = botao("Selecionar os escolhidos");
     act(() => {
-      fireEvent.click(iniciar);
-      fireEvent.click(iniciar);
+      fireEvent.click(selecionar);
+      fireEvent.click(selecionar);
     });
-    await waitFor(() => expect(fonte.iniciar).toHaveBeenCalledTimes(1));
-    expect(fonte.selecionar).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(fonte.selecionar).toHaveBeenCalledTimes(1));
     volta.resolver();
-    await screen.findByRole("heading", {
-      level: 2,
-      name: "Início simulado da prospecção",
-    });
-    expect(fonte.base.iniciadas()).toHaveLength(1);
+    await screen.findByRole("heading", { level: 2, name: "Seleção feita" });
+    expect(fonte.base.execucoesCriadas()).toHaveLength(1);
   });
 
   it("se o primeiro pedido falha na hora, o segundo clique do mesmo gesto não tenta de novo", async () => {
     const fonte = fonteEspionada();
-    fonte.iniciar.mockRejectedValueOnce(
-      new ErroFonte("indisponivel", "Fila cheia."),
-    );
+    fonte.selecionar.mockRejectedValueOnce(new ErroFonte("sem_resposta"));
     const usuario = preparar();
     renderProspectar(fonte);
     await revisar(usuario);
-    await confirmar(usuario);
-    await usuario.dblClick(botao("Iniciar prospecção"));
-    await screen.findByText(/Não foi possível iniciar: Fila cheia\./);
-    expect(fonte.iniciar).toHaveBeenCalledTimes(1);
-    expect(fonte.base.iniciadas()).toHaveLength(0);
+    await usuario.dblClick(botao("Selecionar todos os candidatos"));
+    await screen.findByText(MENSAGENS.sem_resposta);
+    expect(fonte.selecionar).toHaveBeenCalledTimes(1);
+    expect(fonte.base.execucoesCriadas()).toHaveLength(0);
   });
 
-  it("depois de iniciar com sucesso, um clique atrasado não inicia outra prospecção, mesmo que a tela ainda mostre o botão", async () => {
+  it("depois de selecionar com sucesso, um clique atrasado não seleciona de novo, mesmo que a tela ainda mostre o botão", async () => {
     const fonte = fonteEspionada();
-    const plano = (await fonte.base.criarPlano(PLANO)).plano_sha256;
-    const aoIniciada = vi.fn();
+    const criada = await fonte.base.criar(PLANO, { meta: 8, orcamento: 100 });
+    const aoSelecionada = vi.fn();
     const usuario = preparar();
     render(
       <ProspeccaoProvider fonte={fonte}>
-        <ProspectarInicio
-          sha={plano}
-          plano={PLANO}
+        <ProspectarSelecao
+          prospeccao={criada}
           manual={false}
           selecionados={new Set()}
-          aoIniciada={aoIniciada}
+          aoSelecionada={aoSelecionada}
         />
       </ProspeccaoProvider>,
     );
-    await confirmar(usuario);
-    const iniciar = botao("Iniciar prospecção");
-    await usuario.click(iniciar);
-    await waitFor(() => expect(aoIniciada).toHaveBeenCalledTimes(1));
-    await usuario.click(iniciar);
-    expect(fonte.iniciar).toHaveBeenCalledTimes(1);
-    expect(fonte.base.iniciadas()).toHaveLength(1);
+    const selecionar = botao("Selecionar todos os candidatos");
+    await usuario.click(selecionar);
+    await waitFor(() => expect(aoSelecionada).toHaveBeenCalledTimes(1));
+    await usuario.click(selecionar);
+    expect(fonte.selecionar).toHaveBeenCalledTimes(1);
+    expect(fonte.base.execucoesCriadas()).toHaveLength(8);
   });
 
-  it("duplo clique em confirmar o orçamento também sai uma vez", async () => {
+  it("duplo clique em criar a prévia, com a fonte que responde na hora, cria uma só", async () => {
     const fonte = fonteEspionada();
     const usuario = preparar();
     renderProspectar(fonte);
-    await revisar(usuario);
-    await usuario.dblClick(botao(/^Confirmar orçamento/));
-    await screen.findByText(/Orçamento de .* confirmado\./);
-    expect(fonte.confirmarOrcamento).toHaveBeenCalledTimes(1);
+    await revisarPlano(usuario);
+    await usuario.click(botao(/^Confirmar orçamento de/));
+    await usuario.dblClick(botao("Criar prévia"));
+    await screen.findByRole("heading", { level: 2, name: "Prospecção criada" });
+    expect(fonte.criar).toHaveBeenCalledTimes(1);
+    expect(fonte.base.leiturasDaFonte()).toBe(1);
   });
 });
