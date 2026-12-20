@@ -86,6 +86,7 @@ raio_x.migracao_beta.carga
 raio_x.migracao_beta.leitura
 raio_x.migracao_beta.relatorio
 raio_x.site
+raio_x.site.busca_transitoria
 raio_x.site.conector
 raio_x.site.corpo
 raio_x.site.extracao

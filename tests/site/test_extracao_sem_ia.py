@@ -32,6 +32,7 @@ DA_EXTRACAO = {"extracao.py", "__init__.py"}
 # O conector (#171) junta transporte e extração (e o Policy Gate). Pode usar `httpx` para o cliente
 # injetado, mas não abre socket, não roda processo, não toca banco e não chama IA nem navegador.
 DO_CONECTOR = {"conector.py", "manifesto.py", "texto.py"}
+DA_BUSCA = {"busca_transitoria.py"}
 PROIBIDOS_DO_CONECTOR = (PROIBIDOS - {"httpx", "http"}) | {
     "crawl4ai",
     "playwright",
@@ -71,7 +72,35 @@ def _de_raio_x(importados: set[str]) -> set[str]:
 
 def test_todo_modulo_do_pacote_esta_classificado():
     nomes = {arquivo.name for arquivo in PACOTE.glob("*.py")}
-    assert nomes == DO_TRANSPORTE | DA_EXTRACAO | DO_CONECTOR
+    assert nomes == DO_TRANSPORTE | DA_EXTRACAO | DO_CONECTOR | DA_BUSCA
+
+
+def test_busca_usa_decisao_do_conector_sem_importar_transporte_ia_ou_gravacao():
+    proibidos = (
+        PROIBIDOS
+        | PROIBIDOS_DO_CONECTOR
+        | {
+            "raio_x.db",
+            "raio_x.arquivos",
+            "raio_x.execucao",
+            "raio_x.exportar",
+            *(f"raio_x.site.{m[:-3]}" for m in DO_TRANSPORTE),
+        }
+    )
+    conector = "raio_x.site.conector"
+    permitidos = {
+        "LIMITE_DE_CANDIDATOS",
+        "Indicio",
+        "Situacao",
+        "decidir_dominio_oficial",
+    }
+    for nome in DA_BUSCA:
+        importados = _importados(PACOTE / nome)
+        for modulo in importados:
+            assert modulo not in proibidos
+            assert not modulo.startswith(tuple(f"{p}." for p in proibidos))
+            if modulo.startswith(f"{conector}."):
+                assert modulo.removeprefix(f"{conector}.") in permitidos
 
 
 def test_a_extracao_nao_importa_ia_nem_rede_nem_banco_nem_o_transporte():
