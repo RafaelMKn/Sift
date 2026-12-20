@@ -17,10 +17,11 @@ jurídicas), aplica o recorte do Beta e entrega o lote ao `publicar` do catálog
   (`codificacao_inesperada`): mais de 0,01% das linhas de uma tabela descartadas, ou NUL
   ou UTF-8 nas primeiras 1.000 linhas de um arquivo. O relatório só traz contagens.
 - Geolocalização indisponível até a #111 decidir a fonte dos centroides (P9).
-- LGPD (#129): no nome empresarial e no nome fantasia do empresário individual (natureza
-  2135), o CPF (11 dígitos, com ou sem pontuação; `mascarar_cpf_no_nome`) é trocado por
-  uma máscara fixa antes de o registro chegar ao `publicar`. Só o que é CPF pelo formato
-  muda: o resto do nome sai como entrou.
+- LGPD (#129, #213): no nome empresarial e no nome fantasia do empresário individual
+  (natureza 2135), a sequência de 9, 10 ou 11 dígitos (contígua ou com `.`, `-`, espaço ou
+  `/` entre os dígitos; `mascarar_cpf_no_nome`) é trocada por uma máscara fixa antes de o
+  registro chegar ao `publicar`. O resto do nome sai como entrou: de 1 a 8 dígitos, o CNPJ
+  e o número de 12 dígitos ou mais não mudam.
 
 Memória (#184): cada arquivo é lido em lotes de `tamanho_lote` registros e o que a leitura
 acha vai para um banco SQLite temporário em disco (`disco.py`), em lotes, sem acumular
@@ -64,13 +65,22 @@ NATUREZA_EMPRESARIO_INDIVIDUAL = "2135"
 CPF_MASCARA = "***.***.***-**"
 
 # Dígito é só `[0-9]` (ASCII): a decodificação ISO-8859-1 não produz outros algarismos
-# decimais, e `¹ ² ³` não formam um número. A ordem das alternativas importa: o CNPJ
-# (14 dígitos, com ou sem pontuação) é reconhecido antes, para não ser tratado como CPF.
-# CPF é só o formato de 11 dígitos, com ou sem pontuação, sem dígito vizinho: um número de
-# outro tamanho (série, lote, protocolo) não é CPF e fica como está (#129, L-051).
+# decimais, e `¹ ² ³` (nem dígito de outro sistema) não formam um número. A ordem das
+# alternativas importa: o CNPJ (14 dígitos, com ou sem pontuação) é reconhecido antes, para
+# não ser tratado como número pessoal. Depois dele:
+# - `cpf`: o formato de 11 dígitos 3-3-3-2, sem dígito vizinho (#129, L-051). Fica antes da
+#   alternativa seguinte para que `<CPF>-5` mascare só o CPF e deixe o `-5`;
+# - `numero`: de 9 a 11 dígitos (#213), contíguos ou com um separador (`.`, `-`, espaço ou
+#   `/`) entre dois dígitos quaisquer, em qualquer posição do nome e colados ou não a
+#   letras. A cadeia inteira de dígitos e separadores precisa ter de 9 a 11 dígitos: sem
+#   dígito colado nem dígito depois de separador nas pontas, o que deixa de fora o número
+#   de 12 dígitos ou mais e o de 8 ou menos (série, lote, protocolo, ano, "24 Horas").
+_SEPARADOR = r"[. /\-]"
 _NUMERO_NO_NOME = re.compile(
     r"(?P<cnpj>(?<![0-9])[0-9]{2}\.?[0-9]{3}\.?[0-9]{3}/?[0-9]{4}-?[0-9]{2}(?![0-9]))"
     r"|(?P<cpf>(?<![0-9])[0-9]{3}[. ]?[0-9]{3}[. ]?[0-9]{3}[-. ]?[0-9]{2}(?![0-9]))"
+    rf"|(?P<numero>(?<![0-9])(?<![0-9]{_SEPARADOR})"
+    rf"(?:[0-9]{_SEPARADOR}?){{8,10}}[0-9](?![0-9])(?!{_SEPARADOR}[0-9]))"
 )
 
 # Código da situação cadastral do layout (01, 2, 3, 4, 08) → situação gravada.
@@ -743,19 +753,20 @@ def _ler_estabelecimentos(
 
 
 def mascarar_cpf_no_nome(nome: str) -> str:
-    """Troca por `CPF_MASCARA` o CPF do nome, e só ele.
+    """Troca por `CPF_MASCARA` a sequência de 9 a 11 dígitos do nome (#129, #213).
 
-    - CPF: 11 dígitos, com ou sem pontuação (pontos, espaços e hífen entre os grupos),
-      em qualquer posição do nome e sem dígito vizinho. Só o CPF sai; o que está ao lado
-      dele, como um hífen e um dígito, fica.
-    - Todo o resto fica como está: CNPJ (14 dígitos, com ou sem pontuação), números
-      curtos e qualquer número que não tenha 11 dígitos (série, lote, protocolo, CPF
-      com zero à esquerda caído ou com dígito a mais), que o formato não distingue de
-      um CPF.
+    - Sequência de 9, 10 ou 11 dígitos ASCII (`[0-9]`), contígua ou com um separador
+      (`.`, `-`, espaço ou `/`) entre dois dígitos, em qualquer posição do nome e colada
+      ou não a letras. A cadeia de dígitos e separadores precisa ter de 9 a 11 dígitos:
+      o dígito que vem depois de um separador faz parte da cadeia. O CPF de 11 dígitos no formato
+      3-3-3-2 sai mesmo com um `-5` solto depois dele, que fica.
+    - Todo o resto fica como está: CNPJ (14 dígitos, com ou sem pontuação), números de 1
+      a 8 dígitos (ano, "24 Horas", série curta), números de 12 dígitos ou mais, e
+      dígitos que não são ASCII (`²`, arábico-índico, largura total).
     """
 
     def trocar(achado: re.Match[str]) -> str:
-        return CPF_MASCARA if achado.lastgroup == "cpf" else achado.group()
+        return CPF_MASCARA if achado.lastgroup in ("cpf", "numero") else achado.group()
 
     return _NUMERO_NO_NOME.sub(trocar, nome)
 
