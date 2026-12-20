@@ -1,6 +1,6 @@
 """tarefas.py — Execução em segundo plano do pipeline para o front.
 
-Uma tarefa por vez (um único navegador Crawl4AI). Dois tipos:
+Uma tarefa por vez (um único buscador HTTP do conector de site, sem navegador). Dois tipos:
   - lote:     processa a planilha em `saida/lotes/<lote_id>/` e ativa o lote ao concluir;
   - consulta: uma URL avulsa, gravada em `saida/consultas/<id>/` sem tocar na fila.
 
@@ -49,7 +49,7 @@ from raio_x.web.tarefas_duraveis import (
 from raio_x.web.tarefas_erros import AcaoRecusada, LoteEmAndamento, TarefaNaoEncontrada
 
 if TYPE_CHECKING:
-    from raio_x.coleta import Crawl4AIBuscador
+    from raio_x.site.conector import BuscadorSite
 
 __all__ = [
     "AcaoRecusada",
@@ -72,10 +72,10 @@ def _agora() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def buscador_padrao() -> "Crawl4AIBuscador":
-    from raio_x.coleta import Crawl4AIBuscador
+def buscador_padrao() -> "BuscadorSite":
+    from raio_x.site.conector import BuscadorSite
 
-    return Crawl4AIBuscador()
+    return BuscadorSite()
 
 
 class Tarefas:

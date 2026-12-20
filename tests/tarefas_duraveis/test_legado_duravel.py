@@ -64,7 +64,9 @@ def test_consulta_avulsa_tem_o_mesmo_contrato(cliente, modo):
         CAMPOS_NOVOS if modo == "duravel" else set()
     )
     assert re.fullmatch(r"[0-9a-f]{10}", criada["id"])
-    assert criada["tipo"] == "consulta" and criada["url"].endswith("lojanova.com.br/")
+    assert criada["tipo"] == "consulta" and criada["url"].endswith(
+        "example-lojanova.com.br/"
+    )
 
     tarefa = _esperar(cliente, criada["id"])
     assert tarefa["estado"] == "concluida", tarefa

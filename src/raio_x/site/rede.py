@@ -81,7 +81,7 @@ def resolver_sistema(host: str, porta: int) -> list[str]:
     return list(dict.fromkeys(str(info[4][0]) for info in infos))
 
 
-def _resolver_no_prazo(
+def resolver_no_prazo(
     resolvedor: Resolvedor, host: str, porta: int, restante: float
 ) -> list[str]:
     """Espera a resolução por no máximo `restante` segundos.
@@ -174,7 +174,7 @@ class BackendPublico(httpcore.NetworkBackend):
         )
         if restante is None:
             return self._resolvedor(host, porta)
-        return _resolver_no_prazo(self._resolvedor, host, porta, restante)
+        return resolver_no_prazo(self._resolvedor, host, porta, restante)
 
     def enderecos_publicos(self, host: str, porta: int) -> list[str]:
         """Resolve uma vez; recusa o nome inteiro se UM endereço não for público."""

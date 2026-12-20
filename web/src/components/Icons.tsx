@@ -37,6 +37,16 @@ export function FitIcon() {
   );
 }
 
+export function ProspectarIcon() {
+  return (
+    <Icon>
+      <circle cx="12" cy="12" r="8" />
+      <circle cx="12" cy="12" r="3.5" />
+      <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3" />
+    </Icon>
+  );
+}
+
 export function ProvedorIcon() {
   return (
     <Icon>
