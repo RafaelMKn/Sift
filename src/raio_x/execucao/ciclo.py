@@ -24,16 +24,27 @@ foi feita.
 """
 
 from collections.abc import Callable, Iterable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
 from raio_x.erros import ExecucaoInvalida, ReferenciaInexistente
-from raio_x.execucao.eventos import Eventos, agora_utc, instante_iso, novo_id
+from raio_x.execucao.eventos import (
+    MOTIVO_NAO_CLASSIFICADO,
+    MOTIVOS_DE_FALHA,
+    Eventos,
+    agora_utc,
+    instante_iso,
+    motivo_seguro,
+    novo_id,
+)
 from raio_x.execucao.modelo import ArmazenamentoExecucao, Execucao, validar_transicao
 
 __all__ = [
     "ESTADOS_A_RECUPERAR",
+    "MOTIVOS_DE_FALHA",
+    "MOTIVO_NAO_CLASSIFICADO",
     "ArmazenamentoCiclo",
     "Ciclo",
     "Recuperacao",
@@ -50,7 +61,15 @@ _CAMINHO_DA_RECUPERACAO: dict[str, tuple[str, ...]] = {
 
 
 class ArmazenamentoCiclo(ArmazenamentoExecucao, Protocol):
-    """A porta da parte 1 mais as duas leituras que a recuperação usa (adaptador, bloco #147)."""
+    """A porta da parte 1 mais o que o ciclo e os eventos usam (adaptador, bloco #147).
+
+    Duas garantias de transação (`transacao_atomica`, `ao_confirmar`) e as duas leituras da
+    recuperação.
+    """
+
+    def transacao_atomica(self) -> AbstractContextManager[None]: ...
+
+    def ao_confirmar(self, acao: Callable[[], None]) -> None: ...
 
     def listar_execucoes_por_estado(
         self, workspace_id: str, estados: tuple[str, ...]
@@ -195,7 +214,13 @@ class Ciclo:
     def falhar(
         self, workspace_id: str, investigation_run_id: str, motivo: str
     ) -> Execucao:
-        """`rodando`/`pausando -> falhou`, com motivo de 1 a 500 caracteres (sem segredo)."""
+        """`rodando`/`pausando -> falhou`, com um motivo de 1 a 500 caracteres.
+
+        O motivo é gravado na execução e no RunEvent, que não levam segredo nem conteúdo coletado;
+        por isso só um código de `MOTIVOS_DE_FALHA` é gravado como veio. Qualquer outro texto,
+        pedido o motivo que for, vira `MOTIVO_NAO_CLASSIFICADO`: a falha é registrada, o texto
+        livre não.
+        """
         return self._transitar(
             workspace_id,
             investigation_run_id,
@@ -267,6 +292,7 @@ class Ciclo:
     ) -> Execucao:
         """Decide e grava sob a transação aberta pelo chamador: valida, transiciona e registra."""
         validar_transicao(atual.estado, estado_novo)
+        motivo = motivo_seguro(motivo)
         nova = self._arm.transicionar_execucao(
             workspace_id,
             atual.investigation_run_id,

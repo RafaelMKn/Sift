@@ -1,10 +1,10 @@
 # Ciclo da execução, eventos e recuperação (#147, parte 3 da #34)
 
-Usa o esquema e o contrato da [parte 1](execucao.md) sem mudá-los: a mesma migração `0003`, as mesmas 14 transições de `raio_x.execucao.modelo.TRANSICOES`, nenhuma rota, nenhum `tarefas.py` e nenhum `app.py`. Entrega `raio_x.execucao.ciclo` (as operações), `raio_x.execucao.eventos` (o RunEvent e a linha de log) e duas leituras acrescentadas ao fim do adaptador `sqlite_execucao.py`. Fica de fora: a fila e os leases (#146), a ligação à `cli`, as rotas e as telas (parte 4), e o RunEvent órfão ao apagar uma `investigation_run` (nenhum código apaga execuções; o gatilho que isso pede é uma migração).
+Usa o esquema e o contrato da [parte 1](execucao.md) sem mudá-los: a mesma migração `0003`, as mesmas 14 transições de `raio_x.execucao.modelo.TRANSICOES`, nenhuma rota, nenhum `tarefas.py` e nenhum `app.py`. Entrega `raio_x.execucao.ciclo` (as operações), `raio_x.execucao.eventos` (o RunEvent e a linha de log) e, no adaptador `sqlite_execucao.py`, duas leituras e duas garantias de transação (SAVEPOINT e ação depois do COMMIT). Fica de fora: a fila e os leases (#146), a ligação à `cli`, as rotas e as telas (parte 4), e o RunEvent órfão ao apagar uma `investigation_run` (nenhum código apaga execuções; o gatilho que isso pede é uma migração).
 
 ## Operações (`Ciclo`)
 
-`Ciclo(armazenamento, agora=..., gerar_id=...)` recebe o adaptador pela porta `ArmazenamentoCiclo` (a da parte 1 mais as duas leituras novas); o relógio e o gerador de ids são injetados, e nenhuma operação dorme.
+`Ciclo(armazenamento, agora=..., gerar_id=...)` recebe o adaptador pela porta `ArmazenamentoCiclo` (a da parte 1 mais as duas garantias de transação e as duas leituras novas); o relógio e o gerador de ids são injetados, e nenhuma operação dorme.
 
 | Operação | Transição | Evento |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ Usa o esquema e o contrato da [parte 1](execucao.md) sem mudá-los: a mesma migr
 | `fechar_pedido` | `pausando -> pausada`, `cancelando -> cancelada`; em outro estado não faz nada | `execucao_pausada` ou `execucao_cancelada` |
 | `retomar` | `pausada -> na_fila` | `execucao_retomada` |
 | `concluir` | `rodando` ou `pausando -> concluida` | `execucao_concluida` |
-| `falhar(ws, id, motivo)` | `rodando` ou `pausando -> falhou`, com motivo de 1 a 500 caracteres | `execucao_falhou` |
+| `falhar(ws, id, motivo)` | `rodando` ou `pausando -> falhou`, com motivo de 1 a 500 caracteres; só um código de `MOTIVOS_DE_FALHA` é gravado como veio (ver "Motivo da falha") | `execucao_falhou` |
 | `pode_tomar_item(ws, id)` | só leitura: verdadeiro apenas em `rodando` | |
 | `recuperar_apos_reinicio(workspace_ids=None)` | veja abaixo | um por transição, com `origem: recuperacao` |
 
@@ -47,11 +47,17 @@ Chamada na subida, antes de aceitar trabalho: `Ciclo.recuperar_apos_reinicio()` 
 
 `Eventos` grava um RunEvent por transição e por término de WorkItem, com a próxima sequência da execução (contínua, sem buraco, por execução e por Workspace) e o `ts` do relógio injetado, em UTC com milissegundos. A mudança e o evento confirmam juntos ou são desfeitos juntos: o chamador abre `with eventos.transacao():` e faz as duas coisas dentro dele. A fila (#146) usa `registrar_termino_item(ws, execucao_id, work_item_id)` na mesma transação em que termina o item, uma vez por término; ele lê o item do banco e recusa, sem gravar, o que não existe, é de outra execução ou ainda não terminou. O formato da carga e o da linha de log estão em [observabilidade](observabilidade.md#alinhamento-com-runevent-e-métricas-de-benchmark).
 
-A linha de log só sai depois que a transação confirma. Se `registrar` for chamado fora de `eventos.transacao()`, o evento é gravado e logado na hora, sem a garantia de que uma transação externa vá confirmar.
+**Atomicidade com erro tratado.** Quando o chamador já abriu uma transação (por `eventos.transacao()` ou por `armazenamento.transacao()`), cada operação do ciclo roda num SAVEPOINT. Se ela falha depois de gravar a transição (por exemplo, ao gravar o evento) e o chamador trata o erro e confirma a transação de fora, a transição some junto com o evento que não existiu: nunca fica uma sem a outra, e o que veio antes na mesma transação continua. O estado e a sequência valem para quem os relê depois do commit.
+
+**Log só depois do COMMIT real.** A linha de log de cada evento é agendada com `ao_confirmar` do adaptador e só sai quando a transação aberta por `transacao()` de fato confirma, seja ela do `Eventos` ou do chamador. Rollback, erro ou a volta de um bloco aninhado desfeito descartam a linha. Fora de qualquer transação, `registrar` grava o evento e loga em seguida. Limite: uma transação aberta por fora do adaptador (SQL direto na conexão, sem `transacao()`) não é vista, e a linha sai quando o evento é registrado.
+
+**Motivo da falha.** O motivo vai para `investigation_run.motivo` e para a `carga` do RunEvent, e o contrato proíbe segredo e conteúdo coletado nos dois (`execucao.md`). Texto livre não dá essa garantia (o redator de log só conhece alguns formatos de chave), então a fronteira da persistência (`motivo_seguro`, usado por `Ciclo` e por `Eventos.registrar_transicao`) grava só um destes códigos, o mesmo valor na execução, no evento e no log: `limite_de_tentativas`, `fonte_indisponivel`, `tempo_esgotado`, `recusado_pela_politica`, `erro_interno` e `falha_nao_classificada`. Qualquer outro texto de 1 a 500 caracteres vira `falha_nao_classificada`: a falha é registrada e o texto não. Motivo ausente, vazio ou maior que 500 caracteres continua recusado com `ExecucaoInvalida`, sem gravar nada. Código novo exige acrescentá-lo a `MOTIVOS_DE_FALHA`.
 
 ## O que o adaptador ganhou
 
-Só acréscimo, no fim de `sqlite_execucao.py` (bloco `# ciclo e eventos (#147)`), e só leitura: `listar_execucoes_por_estado(workspace_id, estados)` e `listar_workspaces_com_execucao_em(estados)`. A segunda devolve só ids de Workspace, para a recuperação saber onde procurar; as duas recusam estado fora dos 8 do contrato (`ExecucaoInvalida`).
+No fim de `sqlite_execucao.py` (bloco `# ciclo e eventos (#147)`): as leituras `listar_execucoes_por_estado(workspace_id, estados)` e `listar_workspaces_com_execucao_em(estados)`, que só leem (a segunda devolve só ids de Workspace, para a recuperação saber onde procurar; as duas recusam estado fora dos 8 do contrato com `ExecucaoInvalida`), e as duas garantias de transação, `transacao_atomica()` (SAVEPOINT dentro de uma transação aberta) e `ao_confirmar(acao)` (ação depois do COMMIT real).
+
+Fora do bloco final, este PR mexe em código da parte 1: `__init__` ganhou o contador de blocos e a lista de ações pós-commit, e `transacao()` passou a rodar essas ações depois do COMMIT do bloco de fora e a descartá-las em erro. O comportamento de confirmar e desfazer não mudou, e a fila (#146) não precisa mudar: ela chama `transacao()` como antes.
 
 ## Verificação
 
