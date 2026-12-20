@@ -33,6 +33,7 @@ from raio_x.db.backup_sqlite import PASTA_BANCO
 from raio_x.db.sqlite_base import traduzindo, traduzir_erro
 from raio_x.db.sqlite_empresas import EmpresasSqlite
 from raio_x.db.sqlite_execucao import ExecucaoSqlite
+from raio_x.db.sqlite_grafo import GrafoSqlite
 from raio_x.db.sqlite_migracao import MigracaoSqlite
 from raio_x.db.sqlite_prospeccao import ProspeccaoSqlite
 from raio_x.db.sqlite_observacoes import ObservacoesSqlite
@@ -312,6 +313,7 @@ class ArmazenamentoSqlite:
         self.migracao = MigracaoSqlite(self)
         self.execucao = ExecucaoSqlite(self)
         self.prospeccao = ProspeccaoSqlite(self)
+        self.grafo = GrafoSqlite(self)
 
     @classmethod
     def abrir(
