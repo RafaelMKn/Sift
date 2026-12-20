@@ -4,6 +4,8 @@ Versão 2, termos lidos em **2026-12-11**.
 
 Este manifesto diz, para cada fonte candidata do laboratório de scrapers e benchmark, o que os termos de uso e as licenças permitem antes de qualquer coleta ou benchmark. É pesquisa documental: nenhuma coleta, scraping, conta, chave de API ou contrato foi usado para produzi-lo. Cada afirmação cita a fonte primária lida, com a data de acesso. A versão 2 registra as decisões do responsável pelo produto e o resultado da pesquisa de canais oficiais (busca web, Instagram, Reclame Aqui e BrasilAPI).
 
+Matriz go/no-go das fontes condicionais, com evidência: [Fontes condicionais](fontes-condicionais.md).
+
 ## Regras de leitura
 
 - **Status** usa só quatro valores:

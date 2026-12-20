@@ -1,6 +1,8 @@
 """Benchmark de coleta sobre a fixture sintética, pelo comando real (experiments/scrapers).
 
-Precisa do extra `experimentos` (extruct + lxml): sem ele o módulo é pulado.
+Roda só fora do CI: o comando respeita 1 requisição por segundo por domínio e leva minutos.
+Desde a #170 o `extruct` é dependência do projeto e o CI o instala, então a falta do extra
+`experimentos` já não pula o módulo; a variável `CI` (definida pelo GitHub Actions) pula.
 Rode `uv sync --frozen --extra web --extra db --extra dev --extra experimentos`.
 """
 
@@ -13,6 +15,11 @@ from pathlib import Path
 
 import pytest
 
+if os.environ.get("CI"):
+    pytest.skip(
+        "benchmark de coleta leva minutos (1 req/s por domínio): só fora do CI",
+        allow_module_level=True,
+    )
 pytest.importorskip("extruct", reason="extra opcional `experimentos` ausente")
 pytest.importorskip("lxml", reason="extra opcional `experimentos` ausente")
 
