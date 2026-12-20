@@ -7,30 +7,34 @@ Duas camadas, nesta ordem:
    - ela aponta uma FieldObservation do **mesmo campo** do Claim (e, se a observação tem alvo,
      o alvo é o do Claim) **e o valor da observação, normalizado, é o do Claim**: método
      `campo`; ou
-   - o **valor do Claim, normalizado, aparece no trecho**: método `valor_no_trecho`.
+   - o **valor do Claim, normalizado, aparece no trecho** sem negação na mesma frase: método
+     `valor_no_trecho`.
 
    Se a FieldObservation é do mesmo campo e alvo mas o valor normalizado **difere** do Claim, o
    resultado é `nao_sustenta` (método `campo`), com o valor da observação preservado: a
    divergência fica visível no vínculo e não conta como apoio ao Claim (L-107). Uma observação
    sem valor não decide pelo campo.
 
-   Fora disso o resultado é `inconclusivo`. A regra é só de presença do texto: ela não lê
-   negação ("não atendemos 24h" contém "24h"). Decidir isso é papel do `ValidadorSemantico`
-   (parte 3 da #41), que hoje só é consultado quando o resultado é `inconclusivo`.
+   Fora disso o resultado é `inconclusivo`, inclusive se uma das menções ao valor tiver
+   marcador de negação na mesma frase (#222).
 2. **Semântica**, por um `ValidadorSemantico` injetado, só para o que ficou `inconclusivo`.
 
 A normalização é a mesma para campo e valor: NFKC, `casefold` e espaços colapsados.
 """
 
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Protocol
 
 from raio_x.empresas import Alvo
 from raio_x.evidencias.tipos import Metodo, Veredito
 
-# Valor curto demais ("5", "sim") aparece em qualquer texto: não decide por presença.
+# Valor curto demais ("5", "RJ") aparece em qualquer texto: não decide por presença.
 MIN_VALOR_NO_TRECHO = 3
+
+# Palavras inteiras, sem acentos e em minúsculas. "deixou de" é um marcador composto.
+MARCADORES_NEGACAO = ("nao", "nunca", "sem", "nenhum", "deixou de", "exceto")
 
 
 class ValidadorSemantico(Protocol):
@@ -71,18 +75,47 @@ def valor_no_trecho(valor: str, trecho: str) -> bool:
     `123` não está em `1234`, e `ana` não está em `banana`. A borda só conta quando o valor
     começa ou termina em letra ou dígito.
     """
-    v, t = normalizar(valor), normalizar(trecho)
-    if len(v) < MIN_VALOR_NO_TRECHO:
-        return False
+    v = normalizar(valor)
+    return len(v) >= MIN_VALOR_NO_TRECHO and any(_ocorrencias(v, normalizar(trecho)))
+
+
+def _ocorrencias(v: str, t: str) -> Iterator[tuple[int, int]]:
+    """Intervalos do valor inteiro em texto já normalizado."""
     inicio = t.find(v)
     while inicio != -1:
         fim = inicio + len(v)
         antes = not v[0].isalnum() or inicio == 0 or not t[inicio - 1].isalnum()
         depois = not v[-1].isalnum() or fim == len(t) or not t[fim].isalnum()
         if antes and depois:
-            return True
+            yield inicio, fim
         inicio = t.find(v, inicio + 1)
-    return False
+
+
+def _tem_negacao(frase: str) -> bool:
+    sem_acentos = "".join(
+        c for c in unicodedata.normalize("NFD", frase) if not unicodedata.combining(c)
+    )
+    return any(any(_ocorrencias(m, sem_acentos)) for m in MARCADORES_NEGACAO)
+
+
+def _sustenta_por_presenca(valor: str, trecho: str) -> bool:
+    """Uma menção negada basta para deixar a decisão ao validador semântico."""
+    v, t = normalizar(valor), normalizar(trecho)
+    if len(v) < MIN_VALOR_NO_TRECHO:
+        return False
+    # Procure os limites fora do valor para preservar a pontuação dele (ex.: 1.200).
+    limites = t.replace("!", ".").replace("?", ".")
+    fim_frase = 0
+    for inicio, fim in _ocorrencias(v, t):
+        if fim <= fim_frase:
+            continue
+        inicio_frase = limites.rfind(".", 0, inicio) + 1
+        fim_frase = limites.find(".", fim)
+        if fim_frase == -1:
+            fim_frase = len(t)
+        if _tem_negacao(t[inicio_frase:fim_frase]):
+            return False
+    return fim_frase > 0
 
 
 def relevancia_deterministica(
@@ -110,6 +143,6 @@ def relevancia_deterministica(
             Metodo.CAMPO,
             valor_da_observacao,
         )
-    if trecho is not None and valor_no_trecho(valor, trecho):
+    if trecho is not None and _sustenta_por_presenca(valor, trecho):
         return Decisao(Veredito.SUSTENTA, Metodo.VALOR_NO_TRECHO, valor)
     return Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)

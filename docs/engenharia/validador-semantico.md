@@ -12,6 +12,15 @@ O `ServicoEvidencias` recebe o validador por injeção (`validador=ValidadorIA(.
 
 `evidencias` não importa `provedores_ia` nem `validador_ia`. O módulo novo fica numa camada própria, logo acima de `evidencias`, porque precisa do tipo `Veredito` dela; os contratos estão no [`.importlinter`](../../.importlinter) e na [arquitetura de camadas](arquitetura-camadas.md).
 
+## Relevância por presença do valor (#222)
+
+Depois da comparação pelo método `campo`, se ela não decidiu, a regra procura o valor normalizado inteiro (mínimo de três caracteres). A função `valor_no_trecho` verifica a presença literal. Para decidir se essa presença sustenta o Claim, a regra também verifica a frase de cada ocorrência.
+
+A constante `MARCADORES_NEGACAO` reúne `não`, `nunca`, `sem`, `nenhum`, `deixou de` e `exceto`. A busca dos marcadores considera palavras inteiras, ignora caixa e acentos e reduz espaços consecutivos a um. Ponto, exclamação e interrogação delimitam a frase fora do valor. A regra não interpreta a gramática. Mesmo quando o marcador pode se referir a outro assunto na mesma frase, a decisão fica em aberto.
+
+- Para o valor `24h`, tanto `Não atendemos 24h` quanto `Plantão 24h, exceto aos domingos` dão `inconclusivo`. Basta uma ocorrência com marcador, mesmo que haja outra afirmativa. O validador injetado decide. Sem ele e sem outro apoio, o Claim fica `desconhecido`.
+- Em `Atendemos 24h. Não entregamos.`, a negação está em outra frase. A decisão é `sustenta`, sem consultar o validador.
+
 ## Consulta
 
 - **Prompt:** `src/raio_x/prompts/validador_semantico.md`, carregado como mensagem de sistema.
@@ -41,8 +50,7 @@ Resposta fora do esquema tem uma nova tentativa (`TENTATIVAS = 2`, feita por `ex
 
 ## Limites conhecidos
 
-- **Negação no que a regra lexical já sustenta.** Um trecho como `Não atendemos 24h` sai da regra determinística como `sustenta` e não chega ao validador. Mudar isso exige rever o serviço de evidências (o validador avaliar também os `sustenta` da regra lexical), o que fica fora desta parte.
-- **Injeção que escreve o próprio valor.** Se um trecho injetado traz o valor do Claim, a regra determinística já o sustenta pela presença do texto, antes do validador. O lastro do validador é a mesma regra de presença, um pouco mais tolerante com pontuação.
+- **Injeção que escreve o próprio valor.** Se um trecho injetado traz o valor do Claim sem marcador de negação na mesma frase, a presença do texto pode sustentar o Claim antes do validador. O lastro do validador é a mesma regra de presença, um pouco mais tolerante com pontuação.
 - **IA real.** Só há IA simulada nos testes. O comportamento do esquema e do prompt com um provedor real, e o custo por chamada, ficam para a prova manual.
 
 ## Como verificar
