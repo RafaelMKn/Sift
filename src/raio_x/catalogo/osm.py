@@ -253,6 +253,11 @@ def _e_fronteira_da_uf(tags: Any) -> bool:
     )
 
 
+def _entidades(extrato: Path, tipo: Any) -> Any:
+    """Processador do Pyosmium só do tipo de objeto pedido, sem localizações."""
+    return osmium.FileProcessor(str(extrato), tipo)
+
+
 def _abrir(extrato: Path, *filtros: Any) -> Any:
     """Processador do Pyosmium com localizações e a montagem de áreas."""
     return osmium.FileProcessor(str(extrato)).with_locations().with_areas(*filtros)
@@ -310,21 +315,30 @@ def _centro(vertices: list[tuple[float, float]]) -> tuple[float, float]:
     )
 
 
-def _relacoes_da_lista(extrato: Path) -> dict[int, frozenset[int]]:
-    """Relações com etiqueta da lista que o Pyosmium deveria montar como área.
+def _da_lista(relacao: Any) -> bool:
+    """Relação com etiqueta da lista que o Pyosmium deveria montar como área.
 
-    Só `type=multipolygon` e `type=boundary` viram área; a chave é o id da relação e o
-    valor, as vias-membro. Quais delas tocam o recorte e quais estão completas é decidido
-    em `_selecionar`: perder em silêncio o objeto publicaria um lote parcial como se
-    fosse o extrato inteiro, então toda relação que toca o recorte e fica incompleta é
-    contada, e acima do teto o extrato é recusado.
+    Só `type=multipolygon` e `type=boundary` viram área.
+    """
+    return bool(
+        relacao.tags.get("type") in TIPOS_DE_RELACAO_COM_AREA
+        and tipos_esperados({t.k: t.v for t in relacao.tags})
+    )
+
+
+def _relacoes_da_lista(extrato: Path) -> dict[int, frozenset[int]]:
+    """Relações da lista do extrato: o id e as vias-membro de cada uma.
+
+    Lê o extrato já reduzido ao recorte, então só traz relações que tocam a caixa. Quais
+    estão completas é decidido em `_selecionar`: perder em silêncio o objeto publicaria
+    um lote parcial como se fosse o extrato inteiro, então toda relação que toca o recorte
+    e fica incompleta é contada, e acima do teto o extrato é recusado.
     """
     objetos: Any = osmium.FileProcessor(str(extrato), osmium.osm.RELATION)
     return {
         rel.id: frozenset(m.ref for m in rel.members if m.type == "w")
         for rel in objetos
-        if rel.tags.get("type") in TIPOS_DE_RELACAO_COM_AREA
-        and tipos_esperados({t.k: t.v for t in rel.tags})
+        if _da_lista(rel)
     }
 
 
@@ -385,13 +399,15 @@ def _registro(objeto: Any, posicao: tuple[str, int, float, float]) -> dict[str, 
     }
 
 
-def _selecionar(extrato: Path, fronteira: Fronteira) -> LeituraOsm:
+def _selecionar(
+    extrato: Path, fronteira: Fronteira, ignoradas_na_classificacao: int
+) -> LeituraOsm:
     """Pontos da lista dentro da fronteira, lidos do extrato reduzido ao recorte.
 
-    Uma relação da lista toca o recorte quando algum nó conhecido de uma via-membro cai na
-    caixa da fronteira. As que não tocam são ignoradas e contadas. As que tocam e não têm
-    a geometria inteira são descartadas e contadas, e nenhuma delas vira ponto; acima de
-    1% das que tocam, o extrato é recusado (`geometria_incompleta`).
+    O extrato reduzido só traz as relações que tocam o recorte (as de fora foram ignoradas
+    e contadas por `reduzir_para_o_recorte`, `ignoradas_na_classificacao`). As que tocam e
+    não têm a geometria inteira são descartadas e contadas, e nenhuma delas vira ponto;
+    acima de 1% das que tocam, o extrato é recusado (`geometria_incompleta`).
     """
     caixa = fronteira.caixa
     esperadas = _relacoes_da_lista(extrato)
@@ -433,7 +449,9 @@ def _selecionar(extrato: Path, fronteira: Fronteira) -> LeituraOsm:
     return LeituraOsm(
         pontos,
         RelatorioOsm(
-            relacoes_ignoradas_fora_do_recorte=len(esperadas) - len(tocam),
+            relacoes_ignoradas_fora_do_recorte=(
+                ignoradas_na_classificacao + len(esperadas) - len(tocam)
+            ),
             relacoes_descartadas_incompletas=len(descartadas),
         ),
     )
@@ -451,33 +469,56 @@ def _reduzir_fronteira(extrato: Path, destino: Path) -> None:
                 escritor.add_relation(rel)
 
 
-def reduzir_para_o_recorte(extrato: Path, destino: Path, caixa: Caixa) -> None:
-    """Grava em `destino` só o que a leitura do recorte pode usar (#165).
+def reduzir_para_o_recorte(extrato: Path, destino: Path, caixa: Caixa) -> int:
+    """Grava em `destino` só o que a leitura do recorte pode usar (#165) e conta as ignoradas.
 
-    Entram: o nó da lista dentro da `caixa`; a via da lista; a relação da lista de tipo
-    `multipolygon` ou `boundary`; e, de cada via e relação gravada, as vias-membro e os nós
-    (a referência completa). Nenhum outro nó é gravado: nó fora da caixa só vem se
-    pertencer a uma via ou relação da lista, que ainda podem tocar a caixa. Quem toca de
-    fato é decidido na leitura do arquivo reduzido, que cabe na memória. O extrato de
-    origem não é alterado.
+    Classifica antes de carregar localizações ou montar anéis, em passagens que só guardam
+    ids em conjuntos densos (C++): os nós com posição dentro da `caixa`; as vias-membro de
+    relações da lista que têm algum desses nós; e, com elas, as relações da lista que
+    tocam a caixa. Relação da lista sem via-membro assim é ignorada e contada, e nada dela
+    é gravado. Entram em `destino`: o nó da lista dentro da caixa; a via da lista com nó na
+    caixa; a relação da lista que toca; e, de cada via e relação gravada, as vias-membro e
+    todos os nós (a referência completa, inclusive os de fora da caixa). O extrato de
+    origem não é alterado. Devolve quantas relações da lista foram ignoradas.
+
+    Limite conhecido: a via que cruza a caixa sem nenhum nó dentro dela não toca o recorte.
     """
-    objetos: Any = osmium.FileProcessor(str(extrato)).with_filter(
-        osmium.filter.KeyFilter(*sorted(CHAVES_DE_SELECAO))
-    )
+    chaves = osmium.filter.KeyFilter(*sorted(CHAVES_DE_SELECAO))
+    membros = osmium.IdTracker()  # vias-membro das relações da lista
+    for relacao in _entidades(extrato, osmium.osm.RELATION).with_filter(chaves):
+        if _da_lista(relacao):
+            for membro in relacao.members:
+                if membro.type == "w":
+                    membros.add_way(membro.ref)
+    na_caixa = osmium.IdTracker()  # nós com posição conhecida dentro da caixa
+    for no in _entidades(extrato, osmium.osm.NODE):
+        if no.location.valid() and caixa.contem(no.location.lon, no.location.lat):
+            na_caixa.add_node(no.id)
+    vias_que_tocam = osmium.index.IdSet()
+    for via in _entidades(extrato, osmium.osm.WAY).with_filter(membros.id_filter()):
+        if na_caixa.contains_any_references(via):
+            vias_que_tocam.set(via.id)
+    ignoradas = 0
     with osmium.BackReferenceWriter(destino, extrato, remove_tags=False) as escritor:
-        for objeto in objetos:
-            if not tipos_esperados({t.k: t.v for t in objeto.tags}):
-                continue
-            if objeto.is_node():
-                local = objeto.location
-                if not local.valid():
+        for no in _entidades(extrato, osmium.osm.NODE).with_filter(chaves):
+            if tipos_esperados({t.k: t.v for t in no.tags}):
+                if not no.location.valid():
                     raise ExtratoInvalido("localizacao_invalida")
-                if caixa.contem(local.lon, local.lat):
-                    escritor.add_node(objeto)
-            elif objeto.is_way():
-                escritor.add_way(objeto)
-            elif objeto.tags.get("type") in TIPOS_DE_RELACAO_COM_AREA:
-                escritor.add_relation(objeto)
+                if caixa.contem(no.location.lon, no.location.lat):
+                    escritor.add_node(no)
+        for via in _entidades(extrato, osmium.osm.WAY).with_filter(chaves):
+            if tipos_esperados(
+                {t.k: t.v for t in via.tags}
+            ) and na_caixa.contains_any_references(via):
+                escritor.add_way(via)
+        for relacao in _entidades(extrato, osmium.osm.RELATION).with_filter(chaves):
+            if not _da_lista(relacao):
+                continue
+            if any(m.type == "w" and m.ref in vias_que_tocam for m in relacao.members):
+                escritor.add_relation(relacao)
+            else:
+                ignoradas += 1
+    return ignoradas
 
 
 def ler_extrato(extrato: Path | str) -> LeituraOsm:
@@ -499,8 +540,8 @@ def ler_extrato(extrato: Path | str) -> LeituraOsm:
             _reduzir_fronteira(caminho, reduzido_da_fronteira)
             fronteira = _ler_fronteira(reduzido_da_fronteira)
             reduzido = Path(temporaria) / "recorte.osm.pbf"
-            reduzir_para_o_recorte(caminho, reduzido, fronteira.caixa)
-            return _selecionar(reduzido, fronteira)
+            ignoradas = reduzir_para_o_recorte(caminho, reduzido, fronteira.caixa)
+            return _selecionar(reduzido, fronteira, ignoradas)
     except ExtratoInvalido:
         raise
     except (RuntimeError, OSError, ValueError, osmium.InvalidLocationError) as erro:

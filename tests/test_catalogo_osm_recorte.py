@@ -7,7 +7,9 @@ sintética de `test_catalogo_osm` tem caixa envolvente de longitude -44 a -40 e 
 
 from __future__ import annotations
 
+import gc
 import tempfile
+import tracemalloc
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -126,6 +128,26 @@ def quebrada(
     base: int, defeito: str, caixa: tuple[float, float, float, float]
 ) -> Pedaco:
     return DEFEITOS[defeito](relacao_quadrada(base, caixa), base)
+
+
+def varias_fora(inicio: int, quantas: int) -> Pedaco:
+    """`quantas` relações da lista inteiramente fora da caixa, cada uma com nós próprios.
+
+    Alterna a completa e as quebradas (`anel_aberto`, `sem_membros`, `no_ausente`).
+    """
+    variedade = [None, "anel_aberto", "sem_membros", "no_ausente"]
+    nos: list[No] = []
+    vias: list[Via] = []
+    relacoes: list[Relacao] = []
+    for i in range(quantas):
+        base, defeito = inicio + 30 * i, variedade[i % len(variedade)]
+        n, v, r = (
+            relacao_quadrada(base, FORA)
+            if defeito is None
+            else quebrada(base, defeito, FORA)
+        )
+        nos, vias, relacoes = nos + n, vias + v, relacoes + r
+    return nos, vias, relacoes
 
 
 # ------------------------------------------- critério 1: fora do recorte não recusa
@@ -389,17 +411,189 @@ def test_nos_de_fora_do_retangulo_nao_sao_guardados(tmp_path: Path) -> None:
     ids = _ids_do_reduzido(reduzido)
 
     # Nenhum nó solto de fora, nem o da lista que fica fora da caixa, nem o sem etiqueta
-    # dentro dela: só entram os nós da lista na caixa e os das vias e relações candidatas.
+    # dentro dela, nem os da via e da relação da lista que ficam inteiras fora da caixa
+    # (320 e 360): só entram os nós da lista na caixa e os das vias e relações que tocam.
     for fora in (20, 30, 31, 32, 6000, 6001, 6002, 6003, 6004, 6005):
         assert fora not in ids["node"]
+    for fora in (320, 321, 322, 323, 360, 361, 362, 363):
+        assert fora not in ids["node"]
     assert {10, 11, 12, 13, 14, 21, 22, 23} <= ids["node"]  # da lista, na caixa
-    assert {300, 301, 302, 303} <= ids["node"]  # via da lista
-    assert {340, 341, 342, 343} <= ids["node"]  # relação da lista: candidata
-    assert 6100 not in ids["way"]  # via sem etiqueta da lista
-    assert ids["relation"] == {400, 401}
-    # Nada além do esperado: 8 nós da lista na caixa e 4 por via da lista (310, 330) ou
-    # relação candidata (400, 401).
-    assert len(ids["node"]) == 8 + 4 * 4
+    assert {300, 301, 302, 303} <= ids["node"]  # via da lista que toca a caixa
+    assert {340, 341, 342, 343} <= ids["node"]  # relação da lista que toca a caixa
+    assert ids["way"] == {310, 350}  # a 330 (da lista, fora) e a 6100 não entram
+    assert ids["relation"] == {400}  # a 401 está fora da caixa
+    # Nada além do esperado: 8 nós da lista na caixa e 4 por via da lista (310) ou
+    # relação (400) que toca a caixa.
+    assert len(ids["node"]) == 8 + 4 * 2
+
+
+VOLUMES_EXTERNOS = (0, 25, 250)
+
+
+def _guardado_com(pasta: Path, quantas: int) -> tuple[dict[str, set[int]], int | None]:
+    """Ids do extrato reduzido e as ignoradas, com o RJ fixo e `quantas` relações de fora."""
+    pasta.mkdir()
+    extrato = escrever_com(pasta, varias_fora(100000, quantas))
+    caixa = modulo_osm._ler_fronteira(extrato).caixa  # noqa: SLF001
+    reduzido = pasta / "reduzido.osm.pbf"
+    ignoradas = reduzir_para_o_recorte(extrato, reduzido, caixa)
+    return _ids_do_reduzido(reduzido), ignoradas
+
+
+@pytest.mark.parametrize("quantas", VOLUMES_EXTERNOS)
+def test_issue_165_o_extrato_reduzido_nao_cresce_com_as_relacoes_de_fora(
+    tmp_path: Path, quantas: int
+) -> None:
+    # O conteúdo do RJ é o mesmo; só varia o volume de relações da lista inteiramente
+    # fora da caixa, cada uma com os nós dela. O que fica guardado (e vai para o índice
+    # de localizações e para a validação) não pode crescer com esse volume (L-065).
+    base, _ = _guardado_com(tmp_path / "base", 0)
+    guardado, ignoradas = _guardado_com(tmp_path / "com-fora", quantas)
+    assert guardado == base
+    assert len(guardado["node"]) == 8 + 4 * 2  # só o RJ: nenhum nó das de fora
+    assert ignoradas == 1 + quantas  # a 401 do extrato base e as de fora
+
+
+def test_pico_de_alocacoes_python_nao_cresce_com_as_relacoes_de_fora(
+    tmp_path: Path,
+) -> None:
+    # O mesmo RJ lido com 0 e com 250 relações de fora (1.000 nós a mais no extrato). O
+    # pico do Python passava de 49 KB para 276 KB (+227 KB); agora fica no mesmo patamar
+    # (alguns KB de diferença). A margem de 100 KB cobre a variação da coleta de lixo; a
+    # prova exata é o conjunto guardado do teste acima.
+    # Mede só alocações do Python: o índice do Pyosmium é do DevOps, na #116 (L-013).
+    def pico(quantas: int) -> int:
+        pasta = tmp_path / f"pico{quantas}"
+        pasta.mkdir()
+        extrato = escrever_com(pasta, varias_fora(100000, quantas))
+        gc.collect()
+        tracemalloc.start()
+        try:
+            ler_extrato(extrato)
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    sem_fora, com_fora = pico(0), pico(250)
+    assert com_fora < sem_fora + 100_000
+
+
+@pytest.mark.parametrize("quantas", VOLUMES_EXTERNOS)
+def test_relacoes_de_fora_sao_contadas_sem_mudar_os_pontos(
+    tmp_path: Path, quantas: int
+) -> None:
+    extrato = escrever_com(tmp_path, varias_fora(100000, quantas))
+    leitura = ler_extrato(extrato)
+    assert chaves(leitura.pontos) == set(ESPERADOS)
+    assert leitura.relatorio == RelatorioOsm(1 + quantas, 0)
+
+
+def test_relacao_que_toca_a_caixa_guarda_tambem_os_nos_de_fora_dela(
+    tmp_path: Path,
+) -> None:
+    # A exceção necessária à montagem: a via-membro tem 3 nós na caixa e 1 fora dela. A
+    # relação toca, então a referência vem inteira, inclusive o nó de fora.
+    nos: list[No] = [
+        (7000, -43.3, -22.3, {}),
+        (7001, -43.1, -22.3, {}),
+        (7002, -43.1, -22.1, {}),
+        (7003, -45.0, -22.2, {}),  # fora da caixa (oeste de -44)
+    ]
+    via: Via = (7010, [7000, 7001, 7002, 7003, 7000], {})
+    relacao: Relacao = (7020, [("way", 7010, "outer")], dict(DENTISTA))
+    extrato = escrever_com(tmp_path, (nos, [via], [relacao]))
+    reduzido = tmp_path / "toca.osm.pbf"
+    caixa = modulo_osm._ler_fronteira(extrato).caixa  # noqa: SLF001
+    reduzir_para_o_recorte(extrato, reduzido, caixa)
+    ids = _ids_do_reduzido(reduzido)
+    assert {7000, 7001, 7002, 7003} <= ids["node"]
+    assert ids["way"] >= {7010}
+    leitura = ler_extrato(extrato)
+    assert ("relation", 7020) in chaves(leitura.pontos)
+    assert leitura.relatorio == RelatorioOsm(1, 0)
+
+
+def test_relacao_que_toca_por_uma_via_guarda_a_outra_via_e_o_membro_que_e_no(
+    tmp_path: Path,
+) -> None:
+    # Dois anéis externos: um dentro da caixa e outro bem fora dela, mais um nó-membro
+    # (rótulo). A relação toca por um deles; o outro vem pela referência completa.
+    nos_dentro, via_dentro = _anel(7400, DENTRO)
+    nos_fora, via_fora = _anel(7500, FORA)
+    rotulo: No = (7600, -43.2, -22.2, {})
+    relacao: Relacao = (
+        7620,
+        [
+            ("way", via_dentro[0], "outer"),
+            ("way", via_fora[0], "outer"),
+            ("node", 7600, "label"),
+        ],
+        dict(DENTISTA),
+    )
+    extrato = escrever_com(
+        tmp_path, (nos_dentro + nos_fora + [rotulo], [via_dentro, via_fora], [relacao])
+    )
+    leitura = ler_extrato(extrato)
+    assert chaves(leitura.pontos) == set(ESPERADOS) | {("relation", 7620)}
+    assert leitura.relatorio == RelatorioOsm(1, 0)
+    reduzido = tmp_path / "dois-aneis.osm.pbf"
+    caixa = modulo_osm._ler_fronteira(extrato).caixa  # noqa: SLF001
+    reduzir_para_o_recorte(extrato, reduzido, caixa)
+    assert {7500, 7501, 7502, 7503} <= _ids_do_reduzido(reduzido)["node"]
+
+
+def test_relacao_da_lista_que_nao_e_de_area_nao_conta_nem_e_guardada(
+    tmp_path: Path,
+) -> None:
+    # `type=route` com etiqueta da lista não vira área: não entra em nenhuma contagem.
+    nos, via = _anel(7700, DENTRO)
+    rota: Relacao = (
+        7720,
+        [("way", via[0], "route")],
+        {"type": "route", "amenity": "dentist"},
+    )
+    extrato = escrever_com(tmp_path, (nos, [via], [rota]))
+    leitura = ler_extrato(extrato)
+    assert chaves(leitura.pontos) == set(ESPERADOS)
+    assert leitura.relatorio == RelatorioOsm(1, 0)  # só a 401 do extrato base
+
+
+def test_via_que_cruza_a_caixa_sem_nenhum_no_dentro_e_ignorada_limite_conhecido(
+    tmp_path: Path,
+) -> None:
+    # LIMITE CONHECIDO: o anel envolve a caixa inteira, mas nenhum nó dele cai nela. Sem
+    # nó conhecido na caixa a relação não toca o recorte: é ignorada e contada.
+    nos: list[No] = [
+        (7100, -46.0, -24.5, {}),
+        (7101, -38.0, -24.5, {}),
+        (7102, -42.0, -19.0, {}),
+    ]
+    via: Via = (7110, [7100, 7101, 7102, 7100], {})
+    relacao: Relacao = (7120, [("way", 7110, "outer")], dict(DENTISTA))
+    leitura = ler_extrato(escrever_com(tmp_path, (nos, [via], [relacao])))
+    assert chaves(leitura.pontos) == set(ESPERADOS)
+    assert leitura.relatorio == RelatorioOsm(2, 0)
+
+
+def test_via_da_lista_solta_que_toca_a_caixa_entra_e_a_de_fora_nao(
+    tmp_path: Path,
+) -> None:
+    nos_dentro, via_dentro = _anel(7200, DENTRO)
+    nos_fora, via_fora = _anel(7300, FORA)
+    etiqueta = {"shop": "clothes"}
+    extrato = escrever_com(
+        tmp_path,
+        (
+            nos_dentro + nos_fora,
+            [
+                (via_dentro[0], via_dentro[1], etiqueta),
+                (via_fora[0], via_fora[1], etiqueta),
+            ],
+            [],
+        ),
+    )
+    leitura = ler_extrato(extrato)
+    assert chaves(leitura.pontos) == set(ESPERADOS) | {("way", 7210)}
 
 
 def test_leitura_nao_deixa_arquivo_temporario_para_tras(
