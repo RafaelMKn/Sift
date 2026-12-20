@@ -5,13 +5,13 @@
 Na raiz do worktree, com o Node indicado em `.nvmrc` e o `uv` do projeto:
 
 ```sh
-uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra crawl
+uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra e2e
 npm --prefix web ci --no-audit --no-fund
 .venv/bin/python -m playwright install --only-shell chromium
 ./verificar.sh e2e
 ```
 
-No Ubuntu do CI, o Playwright também instala as bibliotecas do sistema com `--with-deps`. O Playwright Python já vem no lock pelo extra `crawl`; não é necessário adicionar um pacote npm ou manter outro lock. A instalação inicial de dependências e do Chromium pode precisar de rede; a compilação e as jornadas não precisam.
+No Ubuntu do CI, o Playwright também instala as bibliotecas do sistema com `--with-deps`. O Playwright Python vem no lock pelo extra `e2e`; não é necessário adicionar um pacote npm ou manter outro lock. A instalação inicial de dependências e do Chromium pode precisar de rede; a compilação e as jornadas não precisam.
 
 `./verificar.sh e2e` recompila `web/dist` e roda apenas a marca `e2e`. O grupo fica fora de `./verificar.sh tudo` e da seleção padrão do pytest. O workflow `E2E` roda em push para `main`, diariamente às 06:23 UTC e em PRs que alterem `web/**`, `src/raio_x/web/**` ou o próprio harness e suas dependências diretas.
 
@@ -21,7 +21,7 @@ No Ubuntu do CI, o Playwright também instala as bibliotecas do sistema com `--w
 - **CSV:** envia um arquivo pela interface, espera o lote ficar concluído e ativo, baixa o CSV pelo link da fila e confere os dados do lead exportado.
 - **Portfólio:** cadastra, recarrega para confirmar a leitura, edita e arquiva uma oferta. O arquivamento é a exclusão lógica do produto; com o filtro, a oferta continua acessível após recarregar.
 
-O FastAPI real serve `web/dist` com Uvicorn em uma porta efêmera em `127.0.0.1`, com armazenamento temporário por jornada. Um `http.server`, também em loopback e porta efêmera, serve os catálogos sintéticos de `tests/e2e/sites/`. As URLs inseridas na interface passam pela validação real; depois, o buscador de teste mapeia essas URLs para os arquivos locais, sem resolver os domínios ou seguir redirecionamentos. `servidor_app.py` injeta as respostas de IA pela costura de execução do provedor, sem editar `src/`, sem credenciais reais e sem carregar `.env`. As jornadas não avaliam a qualidade da IA real nem a navegação do coletor Crawl4AI.
+O FastAPI real serve `web/dist` com Uvicorn em uma porta efêmera em `127.0.0.1`, com armazenamento temporário por jornada. Um `http.server`, também em loopback e porta efêmera, serve os catálogos sintéticos de `tests/e2e/sites/`. As URLs inseridas na interface passam pela validação real; depois, o buscador de teste mapeia essas URLs para os arquivos locais, sem resolver os domínios ou seguir redirecionamentos. `servidor_app.py` injeta as respostas de IA pela costura de execução do provedor, sem editar `src/`, sem credenciais reais e sem carregar `.env`. As jornadas não avaliam a qualidade da IA real nem a leitura real dos sites pelo conector HTTP.
 
 O pytest-socket permite apenas `--allow-hosts=127.0.0.1,localhost` (além dos sockets Unix já permitidos pela suíte). O Uvicorn roda em outro processo e aplica sua própria restrição de conexões. No Chromium, a interceptação do Playwright permite somente as origens locais do app e das fixtures; até a fonte externa do CSS é abortada. Service Workers e WebSockets são bloqueados. O navegador também usa um proxy local sem listener, com exceção só das duas portas do harness; os demais nomes não são resolvidos pelo navegador. Essas guardas não substituem um sandbox do sistema operacional.
 

@@ -8,7 +8,7 @@ elif [[ -x .venv/Scripts/python.exe ]]; then
 fi
 
 if [[ -z ${python:-} ]] || ! "$python" -c 'import bs4, playwright.sync_api, pytest_socket, raio_x, uvicorn' 2>/dev/null; then
-  printf 'Ambiente E2E incompleto. Rode: uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra crawl\n' >&2
+  printf 'Ambiente E2E incompleto. Rode: uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra e2e\n' >&2
   exit 1
 fi
 

@@ -134,7 +134,7 @@ def ligar_persistencia(pasta: Path | str) -> Persistencia:
 
 
 def _coletar(entrada, saida):
-    # Antes do navegador: falha do Chromium não esconde a recusa de versão (#5).
+    # Antes do buscador: uma falha dele não esconde a recusa de versão (#5).
     conferir_resultado_gravavel(Path(saida) / "resultado.json")
     from raio_x.site.conector import BuscadorSite  # HTTP, sem navegador (#171)
 

@@ -1,4 +1,4 @@
-"""Conector de site no contrato de pistas, no lugar do Crawl4AI (#171, parte 3 da #38).
+"""Conector de site no contrato de pistas (#171, parte 3 da #38). Substituiu o Crawl4AI, retirado na parte 5.
 
 Junta o transporte (`raio_x.site.transporte`, #169) e a extração (`raio_x.site.extracao`, #170):
 
@@ -6,9 +6,9 @@ Junta o transporte (`raio_x.site.transporte`, #169) e a extração (`raio_x.site
   prioritárias de um domínio e devolve, como arestas `declara`, os CNPJs que o próprio site mostra.
   `resolver_dominio_oficial` escolhe o domínio oficial por evidência e, na dúvida, manda para a
   revisão humana, sem escolher sozinho.
-- `BuscadorSite` é o buscador do caminho padrão da análise: um `Callable[[str], dict]` com o mesmo
-  formato que o `Crawl4AIBuscador` devolvia (`status`, `url_final`, `evidencia_loja`, `markdown`,
-  `erro`), então `coleta.coletar_linha` e o resto da análise não mudam.
+- `BuscadorSite` é o buscador do caminho padrão da análise: um `Callable[[str], dict]` com o formato
+  que o Crawl4AI entregava (`status`, `url_final`, `evidencia_loja`, `markdown`, `erro`), então
+  `coleta.coletar_linha` e o resto da análise não mudam.
 
 O Policy Gate é montado aqui, com o resolvedor de DNS sob o prazo da execução (`ResolvedorNoPrazo`).
 Não há navegador nem IA: página que depende de JavaScript é marcada `renderizacao_necessaria`.
@@ -18,6 +18,7 @@ Contrato completo: `docs/engenharia/site.md`, seção Conector.
 import codecs
 import hashlib
 import math
+import re
 import time
 import unicodedata
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -31,7 +32,6 @@ from urllib.parse import urlsplit
 import httpcore
 import httpx
 
-from raio_x.coleta import MARCAS_DE_BLOQUEIO, MIN_CARACTERES_EVIDENCIA
 from raio_x.empresas import IdentidadeInvalida, normalizar_cnpj, normalizar_recurso
 from raio_x.guardrails_url import avaliar_url
 from raio_x.pistas import (
@@ -56,6 +56,16 @@ from raio_x.site.manifesto import (
 from raio_x.site.rede import Resolvedor, resolver_no_prazo, resolver_sistema
 from raio_x.site.texto import Link, PaginaLida, TextoInvalido, ler_pagina
 from raio_x.site.transporte import EstadoPorDominio, Limites, Pagina, Transporte
+
+# Sinais de página bloqueada ou vazia (WAF, captcha, exige JS) e tamanho mínimo do texto para
+# `evidencia_loja`. Moram aqui (antes em `coleta.py`) porque `coleta` chama o conector, e não o
+# contrário; os valores são os mesmos de antes.
+MARCAS_DE_BLOQUEIO: Final = re.compile(
+    r"access denied|captcha|just a moment|attention required|403 forbidden|"
+    r"verify you are human|enable javascript|request blocked",
+    re.I,
+)
+MIN_CARACTERES_EVIDENCIA: Final = 300
 
 PORTA_DO_GATE: Final = (
     443  # o Gate só quer os endereços do nome; a porta não muda a resposta.
@@ -519,7 +529,7 @@ def _entrada(pagina: PaginaDoSite) -> dict[str, Any]:
 
 
 def resposta_do_site(leitura: LeituraDoSite) -> dict[str, Any]:
-    """Converte a leitura no formato do `Crawl4AIBuscador` (`resposta_crawl4ai` em `coleta.py`).
+    """Converte a leitura no formato de resposta da coleta (o que o Crawl4AI entregava, hoje retirado).
 
     `status` e `url_final` são os da página inicial; `erro` leva o motivo de uma parada do
     transporte (`robots_proibe`, `bloqueio`, ...), `renderizacao_necessaria` ou o problema do
@@ -555,7 +565,7 @@ def resposta_do_site(leitura: LeituraDoSite) -> dict[str, Any]:
 
 
 class BuscadorSite:
-    """Buscador do caminho padrão: no lugar do `Crawl4AIBuscador`, mesmo formato de resposta.
+    """Buscador do caminho padrão da coleta (CLI `coletar`, `python -m raio_x.coleta` e web).
 
     Contexto síncrono e `Callable[[str], dict]`. Cada site (domínio registrável) tem o seu
     `Transporte`, aberto no primeiro pedido e fechado quando outro site chega: prazo e limites de

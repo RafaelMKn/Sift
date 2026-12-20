@@ -266,7 +266,7 @@ Dados de PyPI e da API pública do GitHub, consultados em 2026-12-11. "Último c
 
 Fontes: páginas PyPI `https://pypi.org/pypi/<pacote>/json` e API `https://api.github.com/repos/<dono>/<repo>` (licença, issues abertas, último commit), acesso em 2026-12-11.
 
-**Crawl4AI: retirado das candidatas** (decisão 9: não usar). O protótipo atual ainda o usa (`pyproject.toml`, `src/raio_x/coleta.py` e `subir.sh`), e a troca por HTTPX + lxml/Extruct é de outra frente, fora deste manifesto. Como não será usado, a exigência de atribuição da licença dele deixa de valer para o Sift.
+**Crawl4AI: retirado das candidatas** (decisão 9: não usar). O protótipo deixou de usá-lo em 20/12/2026 (parte 5 da #38): a coleta passou a usar o conector HTTPX + lxml/Extruct, e ele saiu de `pyproject.toml`, `src/raio_x/coleta.py` e `subir.sh`. Como não será usado, a exigência de atribuição da licença dele deixa de valer para o Sift.
 
 ## Perguntas a confirmar
 

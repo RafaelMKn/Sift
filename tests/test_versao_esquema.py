@@ -309,19 +309,19 @@ def _saida_com_resultado_futuro(tmp_path):
 
 
 @pytest.mark.parametrize("comando", ["coletar", "rodar"])
-def test_cli_coleta_recusa_versao_futura_antes_de_iniciar_o_navegador(
+def test_cli_coleta_recusa_versao_futura_antes_de_iniciar_o_buscador(
     tmp_path, monkeypatch, capsys, comando
 ):
-    from raio_x import cli, coleta
+    from raio_x import cli
 
-    navegadores = []
+    buscadores = []
 
-    class ChromiumQueFalha:
-        def __init__(self):
-            navegadores.append(self)
-            raise RuntimeError("Chromium não inicializou")
+    class BuscadorQueFalha:
+        def __init__(self, *args, **kwargs):
+            buscadores.append(self)
+            raise RuntimeError("buscador não inicializou")
 
-    monkeypatch.setattr(coleta, "Crawl4AIBuscador", ChromiumQueFalha)
+    monkeypatch.setattr("raio_x.site.conector.BuscadorSite", BuscadorQueFalha)
     csv = escrever_csv(tmp_path, [(7, "https://example.com.br/")])
     saida = _saida_com_resultado_futuro(tmp_path)
     antes = _arvore(tmp_path)
@@ -331,7 +331,7 @@ def test_cli_coleta_recusa_versao_futura_antes_de_iniciar_o_navegador(
     err = capsys.readouterr().err
     assert f"Execução recusada: {_mensagem_recusa('resultado.json', 2)}\n" in err
     assert "Traceback" not in err
-    assert navegadores == []  # a falha do navegador não esconde o erro de versão
+    assert buscadores == []  # a falha do buscador não esconde o erro de versão
     assert _arvore(tmp_path) == antes  # nenhum arquivo criado ou alterado
 
 

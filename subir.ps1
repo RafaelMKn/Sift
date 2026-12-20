@@ -4,10 +4,9 @@
 
 .DESCRIPTION
   1. Sincroniza .venv com uv.lock ou, sem uv, instala o pacote por pip.
-  2. Instala o navegador do Crawl4AI (uma vez).
-  3. Cria .env a partir de .env.example, se faltar.
-  4. Instala as dependências do front e compila web/dist.
-  5. Inicia o Sift (`sift web`, também disponível como `raio-x web`) e abre o navegador.
+  2. Cria .env a partir de .env.example, se faltar.
+  3. Instala as dependências do front e compila web/dist.
+  4. Inicia o Sift (`sift web`, também disponível como `raio-x web`) e abre o navegador.
 
 .EXAMPLE
   .\subir.ps1
@@ -36,7 +35,7 @@ if (-not $Rapido) {
 
   if (Get-Command uv -ErrorAction SilentlyContinue) {
     Passo "Sincronizando o ambiente Python com uv.lock"
-    & uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra crawl
+    & uv sync --frozen --python 3.12 --extra web --extra db --extra dev
     if ($LASTEXITCODE -ne 0) { Falhar "uv sync falhou" }
   } else {
     $pyBase = (Get-Command python -ErrorAction SilentlyContinue)
@@ -50,18 +49,10 @@ if (-not $Rapido) {
       if ($LASTEXITCODE -ne 0) { Falhar "não foi possível criar .venv" }
     }
 
-    Passo "Instalando o pacote sift (web, crawl, dev)"
+    Passo "Instalando o pacote sift (web, dev)"
     & $py -m pip install --quiet --upgrade pip
-    & $py -m pip install --quiet -e ".[web,crawl,dev]"
+    & $py -m pip install --quiet -e ".[web,dev]"
     if ($LASTEXITCODE -ne 0) { Falhar "pip install falhou" }
-  }
-
-  $marcaCrawl = Join-Path $PSScriptRoot ".venv\.crawl4ai-ok"
-  if (-not (Test-Path $marcaCrawl)) {
-    Passo "Instalando o navegador do Crawl4AI (só na primeira vez)"
-    & (Join-Path $PSScriptRoot ".venv\Scripts\crawl4ai-setup.exe")
-    if ($LASTEXITCODE -eq 0) { New-Item -ItemType File $marcaCrawl | Out-Null }
-    else { Write-Host "Aviso: crawl4ai-setup falhou; a consulta ao vivo pode não funcionar." -ForegroundColor Yellow }
   }
 
   if (-not (Test-Path ".env")) {

@@ -38,7 +38,7 @@ Use esta lista antes de pedir revisão ou merge. Itens condicionais valem quando
 - [ ] Não introduza segredos, achados de SAST nem dependências vulneráveis — check: [workflow de segurança](../../.github/workflows/seguranca.yml)
 - [ ] Fixe actions externas por SHA — check: [pinagem de actions](../../verificar.d/py-actions-fixadas.sh)
 - [ ] Valide a sintaxe dos workflows — check: [actionlint](../../verificar.d/py-actionlint.sh)
-- [ ] Preserve o menor privilégio no Compose, Chromium e permissões de workflows — check: [testes de infraestrutura](../../tests/engenharia/test_ef_09_menor_privilegio.py)
+- [ ] Preserve o menor privilégio no Compose e nas permissões de workflows — check: [testes de infraestrutura](../../tests/engenharia/test_ef_09_menor_privilegio.py)
 - [ ] Preserve a escrita atômica do JSON e `workspace_id` em novas tabelas — check: [testes de persistência](../../tests/engenharia/test_ef_15_persistencia.py)
 - [ ] Crie migrações novas em vez de editar as já aplicadas — check: [testes de checksum](../../tests/test_db_migracoes_checksum.py)
 - [ ] Não edite, renomeie nem remova migração já publicada na `main` — check: [migrações imutáveis no PR](../../verificar.d/py-migracoes-imutaveis.sh)
