@@ -66,8 +66,16 @@ def _contagens(banco):
         arm.fechar()
 
 
+def _pedido(plano=None, confirmacao=CONFIRMACAO):
+    """O corpo de criar: o plano e a confirmação do orçamento (ADR 0009, seção 1)."""
+    return {
+        "plano": PLANO if plano is None else plano,
+        "confirmacao_orcamento": confirmacao,
+    }
+
+
 def _criar(cliente, plano=None):
-    r = cliente.post("/api/prospeccoes", json=PLANO if plano is None else plano)
+    r = cliente.post("/api/prospeccoes", json=_pedido(plano))
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -132,7 +140,6 @@ def test_selecao_persiste_e_cria_as_execucoes(cliente, pastas):
         json={
             "modo": "manual",
             "identidades": CANDIDATOS[:2],
-            "confirmacao_orcamento": CONFIRMACAO,
         },
     )
     assert r.status_code == 201, r.text
@@ -161,7 +168,6 @@ def test_selecao_persiste_e_cria_as_execucoes(cliente, pastas):
         json={
             "modo": "manual",
             "identidades": CANDIDATOS[:2],
-            "confirmacao_orcamento": CONFIRMACAO,
         },
     )
     assert r2.status_code == 200 and r2.json()["criada"] is False
@@ -171,14 +177,13 @@ def test_selecao_persiste_e_cria_as_execucoes(cliente, pastas):
 def test_selecao_diferente_da_feita_e_conflito_sem_efeito(cliente, pastas):
     p = _criar(cliente)
     url = f"/api/prospeccoes/{p['prospecting_run_id']}/selecao"
-    cliente.post(url, json={"modo": "automatica", "confirmacao_orcamento": CONFIRMACAO})
+    cliente.post(url, json={"modo": "automatica"})
     antes = _contagens(pastas[0])
     r = cliente.post(
         url,
         json={
             "modo": "manual",
             "identidades": CANDIDATOS[:1],
-            "confirmacao_orcamento": CONFIRMACAO,
         },
     )
     _erro(r, 409, "selecao_ja_feita")
@@ -187,7 +192,10 @@ def test_selecao_diferente_da_feita_e_conflito_sem_efeito(cliente, pastas):
 
 def test_duplicar_cria_nova_prospeccao_do_mesmo_plano(cliente):
     p = _criar(cliente)
-    r = cliente.post(f"/api/prospeccoes/{p['prospecting_run_id']}/duplicar")
+    r = cliente.post(
+        f"/api/prospeccoes/{p['prospecting_run_id']}/duplicar",
+        json={"confirmacao_orcamento": CONFIRMACAO},
+    )
     assert r.status_code == 201
     d = r.json()
     assert d["prospecting_run_id"] != p["prospecting_run_id"]
@@ -201,11 +209,24 @@ def test_duplicar_cria_nova_prospeccao_do_mesmo_plano(cliente):
         (
             "post",
             "/api/prospeccoes",
-            {"ufs": ["RJ"], "meta": 10},
+            _pedido({"ufs": ["RJ"], "meta": 10}),
             422,
             "plano_invalido",
         ),
-        ("post", "/api/prospeccoes", {**PLANO, "ufs": ["R"]}, 422, "plano_invalido"),
+        (
+            "post",
+            "/api/prospeccoes",
+            _pedido({**PLANO, "ufs": ["R"]}),
+            422,
+            "plano_invalido",
+        ),
+        (
+            "post",
+            "/api/prospeccoes",
+            {"plano": PLANO, "extra": 1},
+            422,
+            "corpo_invalido",
+        ),
         ("post", "/api/prospeccoes", [1, 2], 422, "corpo_invalido"),
         ("post", "/api/prospeccoes", "texto", 422, "corpo_invalido"),
         ("get", "/api/prospeccoes/inexistente", None, 404, "prospeccao_inexistente"),
@@ -226,7 +247,7 @@ def test_duplicar_cria_nova_prospeccao_do_mesmo_plano(cliente):
         (
             "post",
             "/api/prospeccoes/inexistente/selecao",
-            {"modo": "automatica", "confirmacao_orcamento": CONFIRMACAO},
+            {"modo": "automatica"},
             404,
             "prospeccao_inexistente",
         ),
@@ -240,40 +261,17 @@ def test_matriz_de_erros_do_pedido(cliente, metodo, caminho, corpo, status, codi
 @pytest.mark.parametrize(
     ("corpo", "status", "codigo"),
     [
-        ({"modo": "automatica"}, 422, "orcamento_nao_confirmado"),
+        # a seleção não repete a confirmação: o campo não existe neste corpo
         (
-            {
-                "modo": "automatica",
-                "confirmacao_orcamento": {"meta": 11, "orcamento": 100},
-            },
+            {"modo": "automatica", "confirmacao_orcamento": CONFIRMACAO},
             422,
-            "orcamento_nao_confirmado",
+            "corpo_invalido",
         ),
-        ({"modo": "x", "confirmacao_orcamento": CONFIRMACAO}, 422, "selecao_invalida"),
-        ({"confirmacao_orcamento": CONFIRMACAO}, 422, "selecao_invalida"),
-        (
-            {"modo": "manual", "identidades": [], "confirmacao_orcamento": CONFIRMACAO},
-            422,
-            "selecao_invalida",
-        ),
-        (
-            {
-                "modo": "manual",
-                "identidades": [SEGREDO],
-                "confirmacao_orcamento": CONFIRMACAO,
-            },
-            422,
-            "selecao_invalida",
-        ),
-        (
-            {
-                "modo": "manual",
-                "identidades": [1],
-                "confirmacao_orcamento": CONFIRMACAO,
-            },
-            422,
-            "selecao_invalida",
-        ),
+        ({"modo": "x"}, 422, "selecao_invalida"),
+        ({}, 422, "selecao_invalida"),
+        ({"modo": "manual", "identidades": []}, 422, "selecao_invalida"),
+        ({"modo": "manual", "identidades": [SEGREDO]}, 422, "selecao_invalida"),
+        ({"modo": "manual", "identidades": [1]}, 422, "selecao_invalida"),
         ({"modo": "automatica", "extra": SEGREDO}, 422, "corpo_invalido"),
         ({"modo": 5}, 422, "corpo_invalido"),
     ],
@@ -313,7 +311,7 @@ def test_previa_recusa_pagina_e_cursor_ruins_sem_eco(cliente, params):
 
 def test_plano_recusado_nao_ecoa_o_valor_nem_grava(cliente, pastas):
     antes = _contagens(pastas[0])
-    r = cliente.post("/api/prospeccoes", json={**PLANO, "ufs": [SEGREDO]})
+    r = cliente.post("/api/prospeccoes", json=_pedido({**PLANO, "ufs": [SEGREDO]}))
     _erro(r, 422, "plano_invalido")
     assert SEGREDO not in r.text
     r = cliente.post(
@@ -337,7 +335,7 @@ def test_sem_catalogo_publicado_e_fonte_indisponivel_sem_gravar(tmp_path):
         prospeccao=ligar_prospeccao(banco, tmp_path / "vazio", WS),
     )
     with TestClient(app) as c:
-        r = c.post("/api/prospeccoes", json=PLANO)
+        r = c.post("/api/prospeccoes", json=_pedido())
     _erro(r, 503, "fonte_indisponivel")
     assert _contagens(banco)["prospecting_run"] == 0
 
@@ -345,7 +343,7 @@ def test_sem_catalogo_publicado_e_fonte_indisponivel_sem_gravar(tmp_path):
 def test_sem_prospeccao_ligada_a_api_responde_503(tmp_path):
     with TestClient(criar_app(tmp_path / "saida", dist=tmp_path / "sem-dist")) as c:
         for r in (
-            c.post("/api/prospeccoes", json=PLANO),
+            c.post("/api/prospeccoes", json=_pedido()),
             c.get("/api/prospeccoes/x"),
             c.get("/api/prospeccoes/x/previa"),
             c.post("/api/prospeccoes/x/selecao", json={"modo": "automatica"}),
@@ -377,7 +375,7 @@ def test_workspace_vem_do_servidor_e_o_outro_nao_ve_a_prospeccao(tmp_path, pasta
         ) as b,
     ):
         p = a.post(
-            "/api/prospeccoes", json=PLANO, headers={"X-Workspace": "outro"}
+            "/api/prospeccoes", json=_pedido(), headers={"X-Workspace": "outro"}
         ).json()
         rid = p["prospecting_run_id"]
         _erro(b.get(f"/api/prospeccoes/{rid}"), 404, "prospeccao_inexistente")
@@ -386,7 +384,7 @@ def test_workspace_vem_do_servidor_e_o_outro_nao_ve_a_prospeccao(tmp_path, pasta
         _erro(
             b.post(
                 f"/api/prospeccoes/{rid}/selecao",
-                json={"modo": "automatica", "confirmacao_orcamento": CONFIRMACAO},
+                json={"modo": "automatica"},
             ),
             404,
             "prospeccao_inexistente",

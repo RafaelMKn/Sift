@@ -53,6 +53,24 @@
         "title": "Body_upload_lote_api_tarefas_lote_upload_post",
         "type": "object"
       },
+      "DetalheDoErro": {
+        "properties": {
+          "codigo": {
+            "title": "Codigo",
+            "type": "string"
+          },
+          "mensagem": {
+            "title": "Mensagem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "codigo",
+          "mensagem"
+        ],
+        "title": "DetalheDoErro",
+        "type": "object"
+      },
       "EdicaoConfigIA": {
         "additionalProperties": false,
         "properties": {
@@ -121,6 +139,37 @@
         "title": "EdicaoOferta",
         "type": "object"
       },
+      "ErroDeProspeccao": {
+        "description": "O corpo de todo erro das rotas de prospecção (não é a lista de validação do FastAPI).",
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/DetalheDoErro"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "ErroDeProspeccao",
+        "type": "object"
+      },
+      "ExecucaoCriada": {
+        "properties": {
+          "identidade": {
+            "title": "Identidade",
+            "type": "string"
+          },
+          "investigation_run_id": {
+            "title": "Investigation Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "identidade",
+          "investigation_run_id"
+        ],
+        "title": "ExecucaoCriada",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -132,6 +181,48 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "ItemDaPreviaResposta": {
+        "properties": {
+          "candidato": {
+            "additionalProperties": true,
+            "title": "Candidato",
+            "type": "object"
+          },
+          "identidade": {
+            "title": "Identidade",
+            "type": "string"
+          },
+          "investigation_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Investigation Run Id"
+          },
+          "resolucao": {
+            "additionalProperties": true,
+            "title": "Resolucao",
+            "type": "object"
+          },
+          "selecionado": {
+            "title": "Selecionado",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "identidade",
+          "candidato",
+          "resolucao",
+          "selecionado",
+          "investigation_run_id"
+        ],
+        "title": "ItemDaPreviaResposta",
         "type": "object"
       },
       "NovaOferta": {
@@ -171,6 +262,106 @@
         "title": "NovaOferta",
         "type": "object"
       },
+      "PaginaDaPreviaResposta": {
+        "properties": {
+          "ambiguos": {
+            "items": {
+              "$ref": "#/components/schemas/ItemDaPreviaResposta"
+            },
+            "title": "Ambiguos",
+            "type": "array"
+          },
+          "avisos": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Avisos",
+            "type": "array"
+          },
+          "contagens": {
+            "additionalProperties": true,
+            "title": "Contagens",
+            "type": "object"
+          },
+          "estado": {
+            "title": "Estado",
+            "type": "string"
+          },
+          "itens": {
+            "items": {
+              "$ref": "#/components/schemas/ItemDaPreviaResposta"
+            },
+            "title": "Itens",
+            "type": "array"
+          },
+          "orcamento_esgotado": {
+            "title": "Orcamento Esgotado",
+            "type": "boolean"
+          },
+          "plano_sha256": {
+            "title": "Plano Sha256",
+            "type": "string"
+          },
+          "prospecting_run_id": {
+            "title": "Prospecting Run Id",
+            "type": "string"
+          },
+          "proximo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proximo"
+          },
+          "recusas": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Recusas",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_ambiguos": {
+            "title": "Total Ambiguos",
+            "type": "integer"
+          },
+          "versoes": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Versoes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "prospecting_run_id",
+          "plano_sha256",
+          "estado",
+          "itens",
+          "proximo",
+          "total",
+          "ambiguos",
+          "total_ambiguos",
+          "contagens",
+          "recusas",
+          "avisos",
+          "orcamento_esgotado",
+          "versoes"
+        ],
+        "title": "PaginaDaPreviaResposta",
+        "type": "object"
+      },
       "PedidoConsulta": {
         "properties": {
           "url": {
@@ -184,9 +375,8 @@
         "title": "PedidoConsulta",
         "type": "object"
       },
-      "PedidoDeSelecao": {
+      "PedidoDeCriacao": {
         "additionalProperties": false,
-        "description": "O corpo da seleção. O serviço confere os valores; aqui só a forma e os campos permitidos.",
         "properties": {
           "confirmacao_orcamento": {
             "anyOf": [
@@ -198,8 +388,49 @@
                 "type": "null"
               }
             ],
+            "description": "`{meta, orcamento}` iguais aos do plano: sem isso a fonte não é lida.",
             "title": "Confirmacao Orcamento"
           },
+          "plano": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "O QueryPlan (JSON), com `meta` e `orcamento`.",
+            "title": "Plano"
+          }
+        },
+        "title": "PedidoDeCriacao",
+        "type": "object"
+      },
+      "PedidoDeDuplicacao": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmacao_orcamento": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`{meta, orcamento}` iguais aos do plano congelado.",
+            "title": "Confirmacao Orcamento"
+          }
+        },
+        "title": "PedidoDeDuplicacao",
+        "type": "object"
+      },
+      "PedidoDeSelecao": {
+        "additionalProperties": false,
+        "properties": {
           "identidades": {
             "anyOf": [
               {
@@ -242,6 +473,181 @@
           }
         },
         "title": "PedidoLote",
+        "type": "object"
+      },
+      "ProspeccaoResposta": {
+        "properties": {
+          "avisos": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Avisos",
+            "type": "array"
+          },
+          "contagens": {
+            "additionalProperties": true,
+            "title": "Contagens",
+            "type": "object"
+          },
+          "criada_em": {
+            "title": "Criada Em",
+            "type": "string"
+          },
+          "duplicada_de": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duplicada De"
+          },
+          "estado": {
+            "title": "Estado",
+            "type": "string"
+          },
+          "modo_selecao": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modo Selecao"
+          },
+          "orcamento_esgotado": {
+            "title": "Orcamento Esgotado",
+            "type": "boolean"
+          },
+          "plano": {
+            "additionalProperties": true,
+            "title": "Plano",
+            "type": "object"
+          },
+          "plano_sha256": {
+            "title": "Plano Sha256",
+            "type": "string"
+          },
+          "prospecting_run_id": {
+            "title": "Prospecting Run Id",
+            "type": "string"
+          },
+          "recusas": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Recusas",
+            "type": "array"
+          },
+          "selecionada_em": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selecionada Em"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_ambiguos": {
+            "title": "Total Ambiguos",
+            "type": "integer"
+          },
+          "total_selecionados": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Selecionados"
+          },
+          "versoes": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Versoes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "prospecting_run_id",
+          "estado",
+          "plano_sha256",
+          "plano",
+          "duplicada_de",
+          "versoes",
+          "contagens",
+          "recusas",
+          "avisos",
+          "orcamento_esgotado",
+          "total",
+          "total_ambiguos",
+          "modo_selecao",
+          "total_selecionados",
+          "criada_em",
+          "selecionada_em"
+        ],
+        "title": "ProspeccaoResposta",
+        "type": "object"
+      },
+      "SelecaoResposta": {
+        "properties": {
+          "criada": {
+            "title": "Criada",
+            "type": "boolean"
+          },
+          "execucoes": {
+            "items": {
+              "$ref": "#/components/schemas/ExecucaoCriada"
+            },
+            "title": "Execucoes",
+            "type": "array"
+          },
+          "identidades": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Identidades",
+            "type": "array"
+          },
+          "modo": {
+            "title": "Modo",
+            "type": "string"
+          },
+          "plano_sha256": {
+            "title": "Plano Sha256",
+            "type": "string"
+          },
+          "prospecting_run_id": {
+            "title": "Prospecting Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prospecting_run_id",
+          "plano_sha256",
+          "modo",
+          "identidades",
+          "execucoes",
+          "criada"
+        ],
+        "title": "SelecaoResposta",
         "type": "object"
       },
       "ValidationError": {
@@ -885,9 +1291,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": true,
-                "title": "Plano",
-                "type": "object"
+                "$ref": "#/components/schemas/PedidoDeCriacao"
               }
             }
           },
@@ -897,20 +1301,32 @@
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ProspeccaoResposta"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "Prospecção criada, com o plano congelado e a prévia pronta."
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Pedido recusado, sem efeito: `plano_invalido`, `orcamento_nao_confirmado`, `corpo_invalido`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Sem catálogo configurado (`prospeccao_indisponivel`) ou fonte que não abre (`fonte_indisponivel`)."
           }
         },
         "summary": "Criar"
@@ -934,20 +1350,32 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProspeccaoResposta"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "A prospecção."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Não há prospecção com esse id neste Workspace (`prospeccao_inexistente`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Sem catálogo configurado (`prospeccao_indisponivel`) ou fonte que não abre (`fonte_indisponivel`)."
           }
         },
         "summary": "Obter"
@@ -967,24 +1395,63 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PedidoDeDuplicacao"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Pedido"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ProspeccaoResposta"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "Nova prospecção com o plano congelado da outra e descoberta nova."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Não há prospecção com esse id neste Workspace (`prospeccao_inexistente`)."
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Pedido recusado, sem efeito: `plano_invalido`, `orcamento_nao_confirmado`, `corpo_invalido`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Sem catálogo configurado (`prospeccao_indisponivel`) ou fonte que não abre (`fonte_indisponivel`)."
           }
         },
         "summary": "Duplicar"
@@ -1034,20 +1501,42 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PaginaDaPreviaResposta"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "Uma página da prévia; a mesma página devolve o mesmo conteúdo."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Não há prospecção com esse id neste Workspace (`prospeccao_inexistente`)."
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "`cursor_invalido` (tamanho ou cursor ruins) ou `corpo_invalido`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Sem catálogo configurado (`prospeccao_indisponivel`) ou fonte que não abre (`fonte_indisponivel`)."
           }
         },
         "summary": "Previa"
@@ -1081,20 +1570,62 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SelecaoResposta"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "A mesma seleção repetida: devolve a que existe (`criada` falso)."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelecaoResposta"
+                }
+              }
+            },
+            "description": "Seleção gravada, com uma execução na fila por escolhido."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Não há prospecção com esse id neste Workspace (`prospeccao_inexistente`)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Outra seleção já foi feita nesta prospecção (`selecao_ja_feita`)."
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "`selecao_invalida` ou `corpo_invalido`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Sem catálogo configurado (`prospeccao_indisponivel`) ou fonte que não abre (`fonte_indisponivel`)."
           }
         },
         "summary": "Selecionar"

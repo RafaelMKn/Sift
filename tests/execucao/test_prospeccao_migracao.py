@@ -13,6 +13,7 @@ from prospeccao_sintetica import inserir_candidato, inserir_prospeccao
 from raio_x.db import migracoes
 from raio_x.db import sqlite as banco
 from raio_x.db.sqlite import ArmazenamentoSqlite
+from raio_x.erros import ConflitoDeIdentidade, ReferenciaInexistente
 
 PASTA = Path(banco.__file__).parent / "migrations" / "sqlite" / "transacional"
 # As três primeiras já foram aplicadas em bancos de quem migrou: seus bytes não mudam.
@@ -385,3 +386,132 @@ def test_a_identidade_do_candidato_e_unica_na_prospeccao_e_a_posicao_na_chave(ar
 def test_o_esquema_recusa_prospeccao_incoerente(arm, sobre):
     with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
         inserir_prospeccao(arm.tx, **sobre)
+
+
+# ------------------------------------------------------------------ origens legadas da 0003 (L-027)
+ORFAS = [
+    (WS_A, "r-orfa-1", "p-legado"),
+    (WS_A, "r-orfa-2", "p-legado"),
+    (WS_B, "r-orfa-1", "p-outro-legado"),
+]
+
+
+def _banco_ate_0003_com_origens_legadas(tmp_path: Path) -> Path:
+    """O banco da 0003 com cada forma de execução que ela aceitava: avulsa, migrada e prospecção.
+
+    A execução de prospecção da 0003 apontava para uma ProspectingRun que ainda não existia (sem
+    chave estrangeira): o vínculo é órfão, e a 0004 tem de decidir o que fazer com ele.
+    """
+    dados = _banco_ate_0003(tmp_path)
+    conexao = sqlite3.connect(dados / "sift.sqlite3", isolation_level=None)
+    conexao.execute("PRAGMA foreign_keys = ON")
+    conexao.execute(
+        "INSERT INTO company (workspace_id, company_id, nome, criado_em)"
+        " VALUES (?, 'c-1', 'Empresa Exemplo', ?)",
+        (WS_A, AGORA),
+    )
+    conexao.execute(
+        "INSERT INTO migracao_lead (workspace_id, origem, id_legado, tipo_origem, company_id,"
+        " dominio_legado, migrado_em) VALUES (?, 'raiz', '1', 'raiz', 'c-1', 'example.com', ?)",
+        (WS_A, AGORA),
+    )
+    conexao.execute(
+        "INSERT INTO investigation_run (workspace_id, investigation_run_id, estado, tipo_origem,"
+        " origem, id_legado, migrado_em, criada_em) VALUES (?, 'r-migrada', 'concluida',"
+        " 'migrada', 'raiz', '1', ?, ?)",
+        (WS_A, AGORA, AGORA),
+    )
+    for ws, run, prospeccao in ORFAS:
+        conexao.execute(
+            "INSERT INTO investigation_run (workspace_id, investigation_run_id, estado,"
+            " tipo_origem, prospecting_run_id, criada_em) VALUES (?, ?, 'na_fila', 'prospeccao', ?, ?)",
+            (ws, run, prospeccao, AGORA),
+        )
+    conexao.close()
+    return dados
+
+
+def _orfas(conexao: sqlite3.Connection) -> list[tuple[str, str, str]]:
+    return conexao.execute(
+        "SELECT workspace_id, investigation_run_id, prospecting_run_id"
+        " FROM investigation_run_prospeccao_orfa ORDER BY 1, 2"
+    ).fetchall()
+
+
+def test_a_0004_preserva_as_execucoes_legadas_e_lista_as_de_prospeccao_sem_origem(
+    tmp_path,
+):
+    dados = _banco_ate_0003_com_origens_legadas(tmp_path)
+    previo = sqlite3.connect(dados / "sift.sqlite3")
+    antes = _fotografia(previo)
+    previo.close()
+    assert len(antes["investigation_run"]) == 8  # 4 avulsas, 1 migrada, 3 de prospecção
+
+    arm = ArmazenamentoSqlite.abrir(dados)
+    try:
+        # Nada foi apagado nem inventado: nenhuma ProspectingRun foi criada para cobrir o órfão.
+        assert _fotografia(arm.tx) == antes
+        assert arm.tx.execute("SELECT count(*) FROM prospecting_run").fetchone()[0] == 0
+        # O tratamento explícito: a visão lista cada vínculo sem ProspectingRun, para conferência.
+        assert _orfas(arm.tx) == sorted(ORFAS)
+        assert arm.tx.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    finally:
+        arm.fechar()
+
+
+def test_repetir_a_insercao_de_uma_execucao_legada_continua_idempotente(tmp_path):
+    arm = ArmazenamentoSqlite.abrir(_banco_ate_0003_com_origens_legadas(tmp_path))
+    try:
+        antes = arm.tx.execute(
+            "SELECT * FROM investigation_run ORDER BY 1, 2"
+        ).fetchall()
+        # Como na 0003: o mesmo id com os mesmos dados é `False`, não `ReferenciaInexistente`.
+        for ws, run, prospeccao in ORFAS:
+            assert (
+                arm.execucao.inserir_execucao(ws, run, "prospeccao", prospeccao, AGORA)
+                is False
+            )
+        assert arm.execucao.inserir_execucao(WS_A, "r1", "avulsa", None, AGORA) is False
+        # Dado diferente continua sendo recusado, e nada muda.
+        for ws, run, tipo, prospeccao, criada in (
+            (WS_A, "r-orfa-1", "prospeccao", "p-legado", DEPOIS),
+            (WS_A, "r-orfa-1", "prospeccao", "p-outro", AGORA),
+            (WS_A, "r-orfa-1", "avulsa", None, AGORA),
+        ):
+            with pytest.raises(ConflitoDeIdentidade):
+                arm.execucao.inserir_execucao(ws, run, tipo, prospeccao, criada)
+        assert (
+            arm.tx.execute("SELECT * FROM investigation_run ORDER BY 1, 2").fetchall()
+            == antes
+        )
+    finally:
+        arm.fechar()
+
+
+def test_execucao_nova_de_prospeccao_continua_exigindo_a_prospeccao_que_existe(
+    tmp_path,
+):
+    arm = ArmazenamentoSqlite.abrir(_banco_ate_0003_com_origens_legadas(tmp_path))
+    try:
+        # O vínculo órfão da 0003 não vira alvo válido para execução nova.
+        with pytest.raises(ReferenciaInexistente):
+            arm.execucao.inserir_execucao(
+                WS_A, "r-nova", "prospeccao", "p-legado", AGORA
+            )
+        inserir_prospeccao(arm.tx, WS_A, "p-real")
+        assert arm.execucao.inserir_execucao(
+            WS_A, "r-nova", "prospeccao", "p-real", AGORA
+        )
+        assert (WS_A, "r-nova", "p-real") not in _orfas(arm.tx)
+        # Se a ProspectingRun do id legado passar a existir, o vínculo deixa de ser órfão.
+        inserir_prospeccao(arm.tx, WS_A, "p-legado")
+        assert _orfas(arm.tx) == [(WS_B, "r-orfa-1", "p-outro-legado")]
+    finally:
+        arm.fechar()
+
+
+def test_banco_novo_nao_tem_vinculo_orfao(arm):
+    assert _orfas(arm.tx) == []
+    inserir_prospeccao(arm.tx, WS_A, "p-1")
+    _nova_execucao(arm.tx, WS_A, "r-1", "p-1")
+    assert _orfas(arm.tx) == []

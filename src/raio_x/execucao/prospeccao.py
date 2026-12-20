@@ -11,8 +11,11 @@ Regras que o serviço garante:
   da descoberta são gravados uma vez e nunca mudam (o banco recusa a alteração). Ler a prévia
   nunca refaz a descoberta: a mesma página devolve o mesmo conteúdo, e o cursor é de uma só
   prospecção.
+- **Orçamento confirmado antes da primeira leitura (ADR 0009, seção 1).** Criar e duplicar exigem a
+  `meta` e o `orcamento` do plano, iguais aos dele. Sem a confirmação, a recusa vem antes de a
+  fonte ser aberta: nada é lido, gravado nem emitido como evento.
 - **Seleção única, com decisão e efeito na mesma transação.** Dentro de `BEGIN IMMEDIATE`, o
-  serviço relê a prospecção, confere o orçamento confirmado e as identidades, cria uma
+  serviço relê a prospecção, confere as identidades, cria uma
   InvestigationRun por candidato escolhido (com o RunEvent dela), marca a seleção e registra o
   RunEvent da prospecção. Tudo confirma junto ou nada confirma. Uma recusa não grava nada, nem
   evento. Repetir a mesma seleção devolve a que já existe; outra seleção é `SelecaoJaFeita`.
@@ -208,23 +211,34 @@ class ServicoProspeccao:
         self._eventos = Eventos(execucao, agora=agora, gerar_id=gerar_id)
 
     # ------------------------------------------------------------------ criar e duplicar
-    def criar(self, plano: object) -> Prospeccao:
+    def criar(
+        self, plano: object, confirmacao: Mapping[str, Any] | None = None
+    ) -> Prospeccao:
         """Congela o plano, descobre os candidatos e grava a prospecção com a prévia pronta.
 
-        `plano` é o objeto do QueryPlan; a `versao_plano` pode faltar (vale 1). Plano inválido é
-        `PlanoRecusado`, com o campo e sem o valor; fonte que não abre é `FonteIndisponivel`. Nada é
-        gravado nas recusas.
+        `plano` é o objeto do QueryPlan; a `versao_plano` pode faltar (vale 1). `confirmacao` é a
+        `meta` e o `orcamento` do plano, repetidos por quem o aprovou: sem ela, ou com outros
+        valores, é `OrcamentoNaoConfirmado` e a fonte nem é aberta. Plano inválido é `PlanoRecusado`,
+        com o campo e sem o valor; fonte que não abre é `FonteIndisponivel`. Nada é gravado nas
+        recusas.
         """
-        return self._criar(self._plano(plano), duplicada_de=None)
+        quadro = self._plano(plano)
+        self._conferir_confirmacao(quadro, confirmacao)
+        return self._criar(quadro, duplicada_de=None)
 
-    def duplicar(self, prospecting_run_id: str) -> Prospeccao:
+    def duplicar(
+        self, prospecting_run_id: str, confirmacao: Mapping[str, Any] | None = None
+    ) -> Prospeccao:
         """Uma execução nova com o plano congelado da outra, em qualquer estado dela.
 
-        A descoberta roda de novo (o catálogo e o Workspace podem ter mudado), com id novo; a
-        original, a prévia e a seleção dela não mudam, e nada da seleção é copiado.
+        A confirmação do orçamento vale de novo (é uma execução nova, com leitura nova), e é a do
+        plano congelado da origem. A descoberta roda de novo (o catálogo e o Workspace podem ter
+        mudado), com id novo; a original, a prévia e a seleção dela não mudam, e nada da seleção
+        é copiado.
         """
         origem = self._ler(prospecting_run_id)
         plano = self._plano_gravado(origem)
+        self._conferir_confirmacao(plano, confirmacao)
         return self._criar(plano, duplicada_de=origem.prospecting_run_id)
 
     def _plano(self, plano: object) -> QueryPlan:
@@ -253,6 +267,7 @@ class ServicoProspeccao:
         carga: dict[str, Any] = {
             "estado_novo": "previa_pronta",
             "plano_sha256": plano.sha256,
+            "confirmacao": {"meta": plano.meta, "orcamento": plano.orcamento},
             "total": len(descoberta.candidatos),
             "total_ambiguos": len(descoberta.ambiguos),
             "orcamento_esgotado": descoberta.orcamento_esgotado,
@@ -394,20 +409,18 @@ class ServicoProspeccao:
         *,
         modo: str,
         identidades: Sequence[str] | None,
-        confirmacao: Mapping[str, Any] | None,
     ) -> ResultadoDaSelecao:
         """Escolhe os candidatos e cria uma InvestigationRun (`na_fila`) para cada um.
 
         `modo` `automatica` escolhe todos os candidatos da prévia (no máximo a `meta`); `manual`
         exige `identidades`, um subconjunto não vazio, sem repetição, dos candidatos (ambíguo não
-        se escolhe). A `confirmacao` repete a `meta` e o `orcamento` do plano congelado: sem ela,
-        nada é criado. A seleção é única: repeti-la igual devolve a que existe (`criada` falso);
-        outra é `SelecaoJaFeita`. As execuções criadas só entram na fila; quem as inicia é o executor.
+        se escolhe). O orçamento já foi confirmado ao criar a prospecção (ela não existe sem isso).
+        A seleção é única: repeti-la igual devolve a que existe (`criada` falso); outra é
+        `SelecaoJaFeita`. As execuções criadas só entram na fila; quem as inicia é o executor.
         """
         manual = self._conferir_pedido(modo, identidades)
         with self._eventos.transacao():
             run = self._ler(prospecting_run_id)
-            self._conferir_confirmacao(run, confirmacao)
             escolhidas = self._escolhidas(run, manual)
             if run.estado == "selecionada":
                 return self._repetida(run, modo, escolhidas)
@@ -437,9 +450,12 @@ class ServicoProspeccao:
         return tuple(identidades)
 
     @staticmethod
-    def _conferir_confirmacao(run: Prospeccao, confirmacao: object) -> None:
-        """O orçamento confirmado é o do plano congelado, não outro número que a tela mostrou."""
-        esperado = {"meta": run.plano["meta"], "orcamento": run.plano["orcamento"]}
+    def _conferir_confirmacao(plano: QueryPlan, confirmacao: object) -> None:
+        """O orçamento confirmado é o do plano, não outro número que a tela mostrou.
+
+        Roda antes de a fonte ser aberta: a recusa não lê o catálogo, não grava e não emite evento.
+        """
+        esperado = {"meta": plano.meta, "orcamento": plano.orcamento}
         recebido = (
             {k: confirmacao.get(k) for k in esperado}
             if isinstance(confirmacao, Mapping) and set(confirmacao) == set(esperado)
@@ -449,7 +465,7 @@ class ServicoProspeccao:
             isinstance(v, bool) or v != esperado[k] for k, v in recebido.items()
         ):
             raise OrcamentoNaoConfirmado(
-                "Confirme a meta e o orçamento do plano congelado antes de selecionar."
+                "Confirme a meta e o orçamento do plano antes de a prospecção ler as fontes."
             )
 
     def _escolhidas(

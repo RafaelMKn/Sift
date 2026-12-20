@@ -3,7 +3,8 @@
 -- docs/engenharia/prospeccao.md).
 -- Forward-only: não há `down`; o caminho de volta é o backup tirado antes da migração (`sift backup`,
 -- ADR 0008). Não altera a 0001, a 0002 nem a 0003 (arquivos intactos) e não refaz nenhuma tabela:
--- só cria tabelas, índices e gatilhos novos e troca o gatilho `run_event_execucao_existe` da 0003.
+-- só cria tabelas, índices, gatilhos e uma visão de auditoria novos e troca o gatilho
+-- `run_event_execucao_existe` da 0003.
 -- `workspace_id` é a primeira coluna de toda tabela, de toda chave primária, única e estrangeira.
 -- Nenhuma coluna de qualificação (estado de execução não é estado de qualificação).
 -- Por que não há chave estrangeira em `investigation_run.prospecting_run_id`: o SQLite não acrescenta
@@ -144,15 +145,35 @@ END;
 -- A listagem da prévia e a busca de uma identidade escolhida usam a chave única e a primária.
 
 -- O vínculo da execução de investigação com a prospecção de onde nasceu (no lugar da chave
--- estrangeira, veja o cabeçalho): a ProspectingRun precisa existir no mesmo Workspace.
+-- estrangeira, veja o cabeçalho): a execução NOVA de prospecção só nasce apontando para uma
+-- ProspectingRun que existe no mesmo Workspace.
+-- A 0003 deixava gravar `tipo_origem = 'prospeccao'` sem ProspectingRun (a tabela nem existia): essas
+-- execuções legadas continuam no banco, intactas (a migração não apaga nem inventa ProspectingRun).
+-- O gatilho só vale para a linha que ainda não existe: repetir a inserção de uma execução que já está
+-- gravada é decidido por `ON CONFLICT DO NOTHING` e pela comparação do adaptador (igual: nada muda;
+-- diferente: ConflitoDeIdentidade), como para qualquer outra origem, e não vira `alvo_inexistente`.
 CREATE TRIGGER investigation_run_prospeccao_existe BEFORE INSERT ON investigation_run
-WHEN NEW.tipo_origem = 'prospeccao'
+WHEN NEW.tipo_origem = 'prospeccao' AND NOT EXISTS (
+    SELECT 1 FROM investigation_run
+    WHERE workspace_id = NEW.workspace_id AND investigation_run_id = NEW.investigation_run_id
+)
 BEGIN
     SELECT RAISE(ABORT, 'alvo_inexistente') WHERE NOT EXISTS (
         SELECT 1 FROM prospecting_run
         WHERE workspace_id = NEW.workspace_id AND prospecting_run_id = NEW.prospecting_run_id
     );
 END;
+
+-- Auditoria das execuções legadas de prospecção que não têm ProspectingRun (a consulta que o
+-- `PRAGMA foreign_key_check` não faz, porque o vínculo é por gatilho): vazia num banco que nasceu na
+-- 0004; num banco que veio da 0003, lista o que ficou sem origem, para o dono decidir.
+CREATE VIEW investigation_run_prospeccao_orfa AS
+SELECT i.workspace_id, i.investigation_run_id, i.prospecting_run_id
+FROM investigation_run AS i
+WHERE i.tipo_origem = 'prospeccao' AND NOT EXISTS (
+    SELECT 1 FROM prospecting_run AS p
+    WHERE p.workspace_id = i.workspace_id AND p.prospecting_run_id = i.prospecting_run_id
+);
 
 -- O RunEvent passa a aceitar a execução de prospecção: o gatilho da 0003 só conferia a
 -- InvestigationRun e recusava `prospecting_run` (a 0003 já dizia que a #154 o trocaria).

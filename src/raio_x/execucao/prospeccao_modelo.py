@@ -229,9 +229,13 @@ class ResultadoDaSelecao:
 class PortaProspeccao(Protocol):
     """O que a borda HTTP usa do serviço. Toda operação vale para o Workspace do serviço."""
 
-    def criar(self, plano: object) -> Prospeccao: ...
+    def criar(
+        self, plano: object, confirmacao: Mapping[str, Any] | None = None
+    ) -> Prospeccao: ...
 
-    def duplicar(self, prospecting_run_id: str) -> Prospeccao: ...
+    def duplicar(
+        self, prospecting_run_id: str, confirmacao: Mapping[str, Any] | None = None
+    ) -> Prospeccao: ...
 
     def obter(self, prospecting_run_id: str) -> Prospeccao: ...
 
@@ -249,5 +253,4 @@ class PortaProspeccao(Protocol):
         *,
         modo: str,
         identidades: Sequence[str] | None,
-        confirmacao: Mapping[str, Any] | None,
     ) -> ResultadoDaSelecao: ...

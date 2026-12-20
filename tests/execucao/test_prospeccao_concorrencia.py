@@ -32,7 +32,7 @@ def mundo(tmp_path):
     publicar_catalogo(catalogo)
     preparo = ArmazenamentoSqlite.abrir(pasta)
     preparar_workspace(preparo, WS_A)
-    p = novo_servico(preparo, catalogo, WS_A).criar(PLANO)
+    p = novo_servico(preparo, catalogo, WS_A).criar(PLANO, CONFIRMACAO)
     preparo.fechar()
     return pasta, catalogo, p.prospecting_run_id
 
@@ -65,9 +65,7 @@ def _disputar(mundo, pedidos):
             servico = novo_servico(arm, catalogo, WS_A, gerar_id=Contador(f"fio{n}"))
             largada.wait(timeout=10)
             try:
-                resultados[n] = servico.selecionar(
-                    run_id, confirmacao=CONFIRMACAO, **pedido
-                )
+                resultados[n] = servico.selecionar(run_id, **pedido)
             except ErroSift as erro:
                 resultados[n] = erro
         finally:
@@ -126,16 +124,13 @@ def test_a_segunda_conexao_decide_sobre_o_estado_atual_mesmo_com_a_primeira_so_n
         sa = novo_servico(a, catalogo, WS_A, gerar_id=Contador("a"))
         sb = novo_servico(b, catalogo, WS_A, gerar_id=Contador("b"))
         assert sb.obter(run_id).estado == "previa_pronta"  # b leu antes de a selecionar
-        sa.selecionar(
-            run_id, modo="manual", identidades=CANDIDATOS[:1], confirmacao=CONFIRMACAO
-        )
+        sa.selecionar(run_id, modo="manual", identidades=CANDIDATOS[:1])
         antes = _contagens(pasta)
         with pytest.raises(ErroSift) as erro:
             sb.selecionar(
                 run_id,
                 modo="manual",
                 identidades=CANDIDATOS[1:2],
-                confirmacao=CONFIRMACAO,
             )
         assert type(erro.value).__name__ == "SelecaoJaFeita"
         assert _contagens(pasta) == antes == (1, 1, 1)
