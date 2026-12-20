@@ -303,15 +303,37 @@ def test_registros_em_threads_nao_perdem_lotes(tmp_path):
     assert all(historico.pasta(lote["lote_id"]).is_dir() for lote in registrados)
 
 
-def test_concluir_sem_ativar_guarda_o_lote_concluido_e_mantem_o_ativo(tmp_path):
+def test_desfazer_conclusao_devolve_o_lote_e_o_ponteiro_ao_que_eram(tmp_path):
     historico = lotes.HistoricoLotes(tmp_path)
     a, b = (historico.registrar("leads.csv", 1, 0, "url")["lote_id"] for _ in range(2))
     historico.concluir(a)
-    sem_ativar = lotes.HistoricoLotes(tmp_path, ativar_ao_concluir=False)
-    concluido = sem_ativar.concluir(b)
-    assert concluido["estado"] == "concluido" and concluido["ativo"] is False
+    historico.concluir(b)
+    desfeito = historico.desfazer_conclusao(b, a)
+    assert desfeito["estado"] == "rodando" and desfeito["terminado_em"] is None
+    assert desfeito["ativo"] is False
     ativo = historico.ativo()
-    assert ativo is not None and ativo["lote_id"] == a  # o ponteiro não andou
-    assert historico.ativar(b)["ativo"] is True  # só a ativação explícita o move
+    assert ativo is not None and ativo["lote_id"] == a
+    historico.concluir(b)
+    historico.desfazer_conclusao(b, None)  # sem ativo antes da conclusão
+    assert historico.ativo() is None
+
+
+def test_desfazer_conclusao_nao_tira_o_ponteiro_que_outro_lote_tomou(tmp_path):
+    historico = lotes.HistoricoLotes(tmp_path)
+    a, b = (historico.registrar("leads.csv", 1, 0, "url")["lote_id"] for _ in range(2))
+    historico.concluir(a)
+    historico.concluir(b)
+    historico.ativar(a)  # alguém ativou outro lote depois da conclusão de `b`
+    historico.desfazer_conclusao(b, None)
     ativo = historico.ativo()
-    assert ativo is not None and ativo["lote_id"] == b
+    assert ativo is not None and ativo["lote_id"] == a
+    assert historico.obter(b)["estado"] == "rodando"  # type: ignore[index]
+
+
+def test_lote_que_falhou_nunca_fica_como_o_ativo(tmp_path):
+    historico = lotes.HistoricoLotes(tmp_path)
+    a = historico.registrar("leads.csv", 1, 0, "url")["lote_id"]
+    historico.concluir(a)
+    falho = historico.falhar(a, "Falha depois de concluir.")
+    assert falho["estado"] == "falhou" and falho["ativo"] is False
+    assert historico.ativo() is None

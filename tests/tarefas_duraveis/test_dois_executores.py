@@ -183,6 +183,21 @@ class _Revezamento:
         return ok(url)
 
 
+def _parar_no_intervalo(monkeypatch, tarefas, depois):
+    """Segura `tarefas` no intervalo entre dois itens (antes de fechar o pedido), quando `depois()` for verdade."""
+    no_intervalo, seguir = threading.Event(), threading.Event()
+    fechar_pedido = _Passada._fechar_pedido  # noqa: SLF001
+
+    def com_intervalo(self):
+        if self.dono is tarefas._duravel and depois() and not no_intervalo.is_set():  # noqa: SLF001
+            no_intervalo.set()
+            assert seguir.wait(10), "o teste não liberou o app parado no intervalo"
+        return fechar_pedido(self)
+
+    monkeypatch.setattr(_Passada, "_fechar_pedido", com_intervalo)
+    return no_intervalo, seguir
+
+
 def test_dois_apps_na_mesma_execucao_nunca_tem_dois_itens_em_execucao(
     tmp_path, monkeypatch
 ):
@@ -197,17 +212,9 @@ def test_dois_apps_na_mesma_execucao_nunca_tem_dois_itens_em_execucao(
     segundo = montar(tmp_path, ligar(tmp_path, relogio, esperar=esperar_pouco), busca)
 
     # O primeiro app para num intervalo entre itens, logo depois da coleta 1: aí o segundo toma a 2.
-    no_intervalo, seguir = threading.Event(), threading.Event()
-    fechar_pedido = _Passada._fechar_pedido  # noqa: SLF001
-
-    def com_intervalo(self):
-        parar = self.dono is primeiro._duravel and busca.liberar[0].is_set()  # noqa: SLF001
-        if parar and not no_intervalo.is_set():
-            no_intervalo.set()
-            assert seguir.wait(10), "o teste não liberou o primeiro app"
-        return fechar_pedido(self)
-
-    monkeypatch.setattr(_Passada, "_fechar_pedido", com_intervalo)
+    no_intervalo, seguir = _parar_no_intervalo(
+        monkeypatch, primeiro, busca.liberar[0].is_set
+    )
 
     tarefa = primeiro.processar_planilha(csv_de(tmp_path, [URL_A, URL_B, URL_C]))
     id_ = tarefa["id"]
@@ -232,3 +239,87 @@ def test_dois_apps_na_mesma_execucao_nunca_tem_dois_itens_em_execucao(
     assert sorted(busca.urls) == [URL_A, URL_B, URL_C]  # nenhuma coleta repetida
     primeiro._exec.shutdown(wait=True)  # noqa: SLF001
     segundo._exec.shutdown(wait=True)  # noqa: SLF001
+
+
+PEDIDOS = [("pausar", "pausando", "pausada"), ("cancelar", "cancelando", "cancelada")]
+
+
+@pytest.mark.parametrize(("pedido", "aberto", "fechada"), PEDIDOS)
+def test_dois_apps_pedido_nao_fecha_no_laco_com_item_de_outro_app(
+    tmp_path, monkeypatch, pedido, aberto, fechada
+):
+    """Rodada 4 (achado 1): o dono antigo, de volta ao laço, só fecha o pedido sem lease vivo do adotante."""
+    relogio = Relogio()  # parado: nenhum lease vence durante o teste
+
+    def esperar_pouco(_segundos):
+        time.sleep(0.005)
+
+    busca = _Revezamento()
+    primeiro = montar(tmp_path, ligar(tmp_path, relogio, esperar=esperar_pouco), busca)
+    segundo = montar(tmp_path, ligar(tmp_path, relogio, esperar=esperar_pouco), busca)
+    no_intervalo, seguir = _parar_no_intervalo(
+        monkeypatch, primeiro, busca.liberar[0].is_set
+    )
+    tarefa = primeiro.processar_planilha(csv_de(tmp_path, [URL_A, URL_B, URL_C]))
+    id_ = tarefa["id"]
+    assert busca.chegou[0].wait(10)
+    segundo.na_subida()  # adota a execução e espera o lease do primeiro
+    busca.liberar[0].set()
+    assert no_intervalo.wait(10)  # o primeiro acabou a coleta 1 e está entre dois itens
+    assert busca.chegou[1].wait(10)  # o segundo toma a coleta 2 e a segura
+    assert getattr(segundo, pedido)(id_)["estado"] == aberto
+    seguir.set()  # o primeiro volta ao laço com o pedido aberto e o item do segundo vivo
+
+    time.sleep(0.3)  # tempo de sobra para o primeiro app fechar o pedido, se pudesse
+    assert _estado(tmp_path, id_) == aberto
+    assert len(_em_execucao(tmp_path, id_)) == 1
+    busca.liberar[1].set()  # o segundo termina a coleta 2 e só então o pedido fecha
+    esperar_estado(primeiro, id_, (fechada,))
+    assert not _em_execucao(tmp_path, id_)
+    assert busca.urls == [URL_A, URL_B]  # nenhuma coleta depois do pedido
+    primeiro._exec.shutdown(wait=True)  # noqa: SLF001
+    segundo._exec.shutdown(wait=True)  # noqa: SLF001
+
+
+@pytest.mark.parametrize(("pedido", "aberto", "fechada"), PEDIDOS)
+def test_pedido_nao_fecha_no_laco_com_lease_vivo_de_outro_dono(
+    tmp_path, monkeypatch, pedido, aberto, fechada
+):
+    """Rodada 4 (achado 1), com uma instância: o lease vivo é de um consumidor de fora."""
+    relogio = Relogio()
+    buscador = Buscador(parar_na=1)
+    app = montar(
+        tmp_path,
+        ligar(tmp_path, relogio, esperar=lambda _s: time.sleep(0.005)),
+        buscador,
+    )
+    no_intervalo, seguir = _parar_no_intervalo(
+        monkeypatch, app, buscador.liberar.is_set
+    )
+    tarefa = app.processar_planilha(csv_de(tmp_path, [URL_A, URL_B, URL_C]))
+    id_ = tarefa["id"]
+    assert buscador.chegou.wait(10)
+    buscador.liberar.set()
+    assert no_intervalo.wait(10)  # o app acabou a coleta 1 e está entre dois itens
+    with ligar(
+        tmp_path, relogio
+    ).abrir() as porta:  # outro processo toma um item e pede o pedido
+        tomado = Fila(porta, WS, relogio=relogio).tomar(
+            "outro-app", duracao_lease_s=LEASE_S, investigation_run_id=id_
+        )
+        assert tomado is not None
+        getattr(Ciclo(porta, agora=relogio), _PEDIDO_DO_CICLO[pedido])(WS, id_)
+    assert _estado(tmp_path, id_) == aberto
+    seguir.set()
+
+    time.sleep(0.3)
+    assert _estado(tmp_path, id_) == aberto  # lease vivo: o pedido segue aberto
+    assert len(_em_execucao(tmp_path, id_)) == 1
+    relogio.avancar(LEASE_S + 1)  # o outro dono sumiu: o lease vence e o pedido fecha
+    esperar_estado(app, id_, (fechada,))
+    assert not _em_execucao(tmp_path, id_)
+    assert buscador.urls == [URL_A]  # a coleta do outro dono nem chegou a rodar aqui
+    app._exec.shutdown(wait=True)  # noqa: SLF001
+
+
+_PEDIDO_DO_CICLO = {"pausar": "pedir_pausa", "cancelar": "pedir_cancelamento"}

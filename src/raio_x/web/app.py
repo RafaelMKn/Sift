@@ -244,6 +244,7 @@ def criar_app(
 
     @app.post("/api/lotes/{lote_id}/ativar", response_model=None)
     def ativar_lote(lote_id: str) -> dict[str, Any]:
+        tarefas.exigir_lote_ativavel(lote_id)
         return historico.ativar(lote_id)
 
     @app.get("/api/status", response_model=None)

@@ -261,3 +261,30 @@ def test_falha_ao_gravar_o_historico_ao_concluir_deixa_tarefa_e_lote_iguais_ao_l
     assert (
         _esperar(cliente, novo.json()["id"])["estado"] == "concluida"
     )  # sem deixar tarefa viva
+
+
+def test_falha_ao_gravar_o_ponteiro_ativo_deixa_tarefa_e_lote_iguais_ao_legado(
+    cliente, monkeypatch, modo
+):
+    """Rodada 4 (achado 3): o ponteiro do lote ativo que não grava falha a tarefa, nos dois modos."""
+    primeiro = _upload(cliente).json()
+    assert _esperar(cliente, primeiro["id"])["estado"] == "concluida"
+    antigo = cliente.get("/api/lotes").json()["ativo"]
+    assert antigo == primeiro["lote_id"]
+    original = HistoricoLotes._gravar  # noqa: SLF001
+
+    def gravar(self, dados):
+        if dados["ativo"] not in (None, antigo):  # só a escrita que move o ponteiro
+            raise OSError("ponteiro simulado")
+        return original(self, dados)
+
+    monkeypatch.setattr(HistoricoLotes, "_gravar", gravar)
+    criada = _upload(cliente).json()
+    tarefa = _esperar(cliente, criada["id"])
+    assert tarefa["estado"] == "falhou", tarefa
+    assert tarefa["erro"] == "OSError: ponteiro simulado"
+    historico = cliente.get("/api/lotes").json()
+    lotes = {lote["lote_id"]: lote for lote in historico["lotes"]}
+    assert lotes[criada["lote_id"]]["estado"] == "falhou"
+    assert lotes[criada["lote_id"]]["erro"] == "OSError: ponteiro simulado"
+    assert historico["ativo"] == antigo  # o ponteiro segue no lote anterior

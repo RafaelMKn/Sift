@@ -196,15 +196,9 @@ def _com_ativo(lote: dict, ativo: str | None) -> dict:
 class HistoricoLotes:
     """Índice persistente dos lotes de uma saída."""
 
-    def __init__(self, saida: Path, *, ativar_ao_concluir: bool = True):
-        """`ativar_ao_concluir=False`: `concluir` marca o lote concluído sem torná-lo o ativo.
-
-        Quem confirma a conclusão em outro lugar (as tarefas duráveis, #148) só ativa o lote
-        depois dessa confirmação, com `ativar`.
-        """
+    def __init__(self, saida: Path):
         self._saida = saida.resolve()
         self._arquivo = self._saida / "lotes" / "historico.json"
-        self._ativar_ao_concluir = ativar_ao_concluir
 
     def _ler(self) -> dict:
         try:
@@ -276,15 +270,36 @@ class HistoricoLotes:
             dados = self._ler()
             lote = _exigir_lote(dados, lote_id)
             lote.update(estado="concluido", terminado_em=_agora_iso())
-            if self._ativar_ao_concluir:
-                dados["ativo"] = lote_id
+            dados["ativo"] = lote_id
+            self._gravar(dados)
+            return _com_ativo(lote, dados["ativo"])
+
+    def desfazer_conclusao(self, lote_id: str, ativo_anterior: str | None) -> dict:
+        """Volta o lote a `rodando` e, se ele ainda for o ativo, o ponteiro ao que era antes de `concluir`.
+
+        Quem concluiu o lote antes de a execução terminar de fato (#148) desfaz a conclusão quando a
+        transição durável falha ou perde para um pedido de outro app. Um ponteiro que outro lote
+        já tomou nesse meio-tempo fica como está.
+        """
+        with _HISTORICO_LOCK:
+            dados = self._ler()
+            lote = _exigir_lote(dados, lote_id)
+            lote.update(estado="rodando", terminado_em=None)
+            if dados["ativo"] == lote_id:
+                dados["ativo"] = ativo_anterior
             self._gravar(dados)
             return _com_ativo(lote, dados["ativo"])
 
     def falhar(self, lote_id: str, erro: str) -> dict:
-        return self.atualizar(
-            lote_id, estado="falhou", terminado_em=_agora_iso(), erro=erro
-        )
+        """Marca o lote `falhou`. Um lote que falhou nunca fica como o ativo."""
+        with _HISTORICO_LOCK:
+            dados = self._ler()
+            lote = _exigir_lote(dados, lote_id)
+            lote.update(estado="falhou", terminado_em=_agora_iso(), erro=erro)
+            if dados["ativo"] == lote_id:
+                dados["ativo"] = None
+            self._gravar(dados)
+            return _com_ativo(lote, dados["ativo"])
 
     def ativar(self, lote_id: str) -> dict:
         with _HISTORICO_LOCK:

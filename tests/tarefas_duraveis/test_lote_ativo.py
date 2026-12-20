@@ -1,7 +1,8 @@
-"""Rodada 3 do QA: o lote ativo é sempre um lote concluído cuja execução está concluída no banco.
+"""Rodadas 3 e 4 do QA: o lote ativo só passa a ser um lote cuja execução termina `concluida` no banco.
 
-A conclusão guarda o lote `concluido` sem ativá-lo, a transição durável decide e só então o lote é
-ativado. Se a transição perde (um pedido de outro app) ou falha, o ponteiro ativo não anda.
+O histórico grava a conclusão e o ponteiro numa escrita só, logo antes da transição durável; se a
+transição perde (um pedido de outro app) ou falha, a conclusão e o ponteiro são desfeitos. Enquanto a
+transição não confirma, a rota de ativação recusa o lote: ela decide pelo banco, não pelo histórico.
 """
 
 import threading
@@ -15,12 +16,15 @@ from apoio import (  # noqa: E402
     Relogio,
     csv_de,
     esperar_estado,
+    execucao_do_banco,
     ligar,
     montar,
 )
+from fastapi.testclient import TestClient  # noqa: E402
 
 from raio_x.execucao.ciclo import Ciclo  # noqa: E402
 from raio_x.lotes import HistoricoLotes  # noqa: E402
+from raio_x.web.app import criar_app  # noqa: E402
 
 
 def _lote_concluido(tmp_path, tarefas):
@@ -39,6 +43,11 @@ def _estados_dos_lotes(tmp_path):
         lote["lote_id"]: (lote["estado"], lote["erro"])
         for lote in HistoricoLotes(tmp_path / "saida").listar()
     }
+
+
+def _cliente(tmp_path, tarefas):
+    app = criar_app(tmp_path / "saida", dist=tmp_path / "sem-dist", tarefas=tarefas)
+    return TestClient(app)
 
 
 @pytest.mark.parametrize("anterior", [False, True], ids=["sem_ativo", "com_ativo"])
@@ -97,19 +106,72 @@ def test_falha_na_transicao_depois_do_historico_nao_ativa_o_lote(tmp_path, monke
     tarefas._exec.shutdown(wait=True)  # noqa: SLF001
 
 
-def test_lote_so_e_ativado_depois_da_transicao_duravel(tmp_path, monkeypatch):
-    tarefas = montar(tmp_path)
-    visto = {}
+@pytest.mark.parametrize("apps", [1, 2], ids=["uma_instancia", "duas_instancias"])
+def test_rota_de_ativacao_recusa_o_lote_ate_a_transicao_duravel(
+    tmp_path, monkeypatch, apps
+):
+    """O histórico já diz `concluido`, mas a execução ainda está `rodando`: a rota decide pelo banco."""
+    relogio = Relogio()
+    primeiro = montar(tmp_path, ligar(tmp_path, relogio), Buscador())
+    segundo = (
+        primeiro
+        if apps == 1
+        else montar(tmp_path, ligar(tmp_path, relogio), Buscador())
+    )
+    chegou, soltar = threading.Event(), threading.Event()
     original = Ciclo.concluir
 
-    def espiar(self, *args, **kwargs):
-        visto["ativo_antes"] = _ativo(tmp_path)
-        resultado = original(self, *args, **kwargs)
-        visto["ativo_logo_depois"] = _ativo(tmp_path)
-        return resultado
+    def suspensa(self, *args, **kwargs):
+        chegou.set()
+        assert soltar.wait(10), "o teste não liberou a transição"
+        return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(Ciclo, "concluir", espiar)
-    lote = _lote_concluido(tmp_path, tarefas)
-    assert visto == {"ativo_antes": None, "ativo_logo_depois": None}
-    assert _ativo(tmp_path) == lote
-    tarefas._exec.shutdown(wait=True)  # noqa: SLF001
+    monkeypatch.setattr(Ciclo, "concluir", suspensa)
+    with _cliente(tmp_path, segundo) as cliente:
+        tarefa = primeiro.processar_planilha(csv_de(tmp_path, [URL_A]))
+        lote = tarefa["lote_id"]
+        assert chegou.wait(10)  # o histórico foi gravado; a transição ainda não
+        assert execucao_do_banco(tmp_path, tarefa["id"])["estado"] == "rodando"
+        recusa = cliente.post(f"/api/lotes/{lote}/ativar")
+        assert recusa.status_code == 409, recusa.text
+        assert recusa.json()["detail"] == f"O lote {lote} ainda não está concluído."
+
+        soltar.set()
+        assert esperar_estado(primeiro, tarefa["id"])["estado"] == "concluida"
+        aceita = cliente.post(f"/api/lotes/{lote}/ativar")
+        assert aceita.status_code == 200, aceita.text
+        assert cliente.get("/api/lotes").json()["ativo"] == lote
+    primeiro._exec.shutdown(wait=True)  # noqa: SLF001
+    segundo._exec.shutdown(wait=True)  # noqa: SLF001
+
+
+def test_transicao_que_perde_desfaz_o_lote_e_recusa_a_ativacao(tmp_path, monkeypatch):
+    """Com a transição suspensa, outro app cancela: o lote volta a `rodando` e termina `falhou`."""
+    relogio = Relogio()
+    primeiro = montar(tmp_path, ligar(tmp_path, relogio), Buscador())
+    segundo = montar(tmp_path, ligar(tmp_path, relogio), Buscador())
+    antigo = _lote_concluido(tmp_path, primeiro)
+    chegou, soltar = threading.Event(), threading.Event()
+    original = Ciclo.concluir
+
+    def suspensa(self, *args, **kwargs):
+        chegou.set()
+        assert soltar.wait(10), "o teste não liberou a transição"
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Ciclo, "concluir", suspensa)
+    with _cliente(tmp_path, segundo) as cliente:
+        tarefa = primeiro.processar_planilha(csv_de(tmp_path, [URL_A]))
+        assert chegou.wait(10)
+        assert segundo.cancelar(tarefa["id"])["estado"] == "cancelando"
+        soltar.set()
+        esperar_estado(primeiro, tarefa["id"], ("cancelada",))
+        assert _estados_dos_lotes(tmp_path)[tarefa["lote_id"]] == (
+            "falhou",
+            "Tarefa cancelada",
+        )
+        assert _ativo(tmp_path) == antigo
+        assert cliente.get("/api/lotes").json()["ativo"] == antigo
+        assert cliente.post(f"/api/lotes/{tarefa['lote_id']}/ativar").status_code == 409
+    primeiro._exec.shutdown(wait=True)  # noqa: SLF001
+    segundo._exec.shutdown(wait=True)  # noqa: SLF001

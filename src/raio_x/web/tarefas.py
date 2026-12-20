@@ -135,6 +135,11 @@ class Tarefas:
         """Recupera as tarefas de antes do reinício, uma vez. Sem execução durável, não há o que recuperar."""
         return None if self._duravel is None else self._duravel.na_subida()
 
+    def exigir_lote_ativavel(self, lote_id: str) -> None:
+        """A rota de ativação só aceita lote cuja execução já terminou `concluida` (rodada 4 do QA, #148)."""
+        if self._duravel is not None:
+            self._duravel.exigir_lote_ativavel(HistoricoLotes(self.saida), lote_id)
+
     def pausar(self, id_: str) -> _Registro:
         return self._pedido("pausar", id_)
 
