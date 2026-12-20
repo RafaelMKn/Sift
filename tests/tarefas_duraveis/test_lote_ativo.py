@@ -5,7 +5,12 @@ transição perde (um pedido de outro app) ou falha, a conclusão e o ponteiro s
 transição não confirma, a rota de ativação recusa o lote: ela decide pelo banco, não pelo histórico.
 """
 
+import json
+import os
+import subprocess
+import sys
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -44,6 +49,35 @@ def _estados_dos_lotes(tmp_path):
         lote["lote_id"]: (lote["estado"], lote["erro"])
         for lote in HistoricoLotes(tmp_path / "saida").listar()
     }
+
+
+_ATIVAR_FORA = """
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from raio_x.lotes import HistoricoLotes
+
+historico = HistoricoLotes(Path(sys.argv[2]))
+visto = historico.ativo()
+historico.ativar(sys.argv[3])
+print(json.dumps({"pid": os.getpid(), "visto": visto and visto["lote_id"]}))
+"""
+
+
+def _ativar_em_outro_processo(tmp_path, lote_id):
+    """Ativa o lote por um interpretador à parte: outra leitura do arquivo, outra trava, sem memória comum."""
+    import raio_x
+
+    fonte = str(Path(raio_x.__file__).resolve().parent.parent)
+    saida = str((tmp_path / "saida").resolve())
+    resposta = subprocess.run(  # noqa: S603 — executável do próprio teste, argumentos fixos
+        [sys.executable, "-I", "-c", _ATIVAR_FORA, fonte, saida, lote_id],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    return json.loads(resposta.stdout)
 
 
 def _cliente(tmp_path, tarefas):
@@ -217,29 +251,34 @@ def test_dupla_conclusao_de_duas_instancias_mantem_lote_concluido_e_ativo(
 
 
 @pytest.mark.parametrize(
-    ("parada", "ativacao_manual", "ativo_final"),
+    ("parada", "ativacao", "ativo_final"),
     [
-        ("antes_da_escrita", False, "novo"),
-        ("antes_da_escrita", True, "antigo"),
-        ("antes_da_transicao", False, "novo"),
-        ("antes_da_transicao", True, "antigo"),
+        ("antes_da_escrita", None, "novo"),
+        ("antes_da_escrita", "rota", "antigo"),
+        ("antes_da_transicao", None, "novo"),
+        ("antes_da_transicao", "rota", "antigo"),
+        ("antes_da_escrita", "outro_processo", "antigo"),
+        ("antes_da_transicao", "outro_processo", "antigo"),
     ],
     ids=[
         "outra_conclui_antes_e_ninguem_mexe",
         "outra_conclui_antes_e_ha_ativacao_manual",
         "esta_escreve_antes_da_outra_concluir",
         "ativacao_manual_depois_da_escrita_desta",
+        "ativacao_manual_de_outro_processo_antes_da_escrita_desta",
+        "ativacao_manual_de_outro_processo_depois_da_escrita_desta",
     ],
 )
 def test_dupla_conclusao_nao_toma_o_ponteiro_de_volta_nem_apaga_a_ativacao_manual(
-    tmp_path, monkeypatch, parada, ativacao_manual, ativo_final
+    tmp_path, monkeypatch, parada, ativacao, ativo_final
 ):
     """Rodada 6 (QA em 3f25db4): quem perde a conclusão não sobrescreve o ponteiro que ficou.
 
     A primeira instância para antes de gravar o histórico (`antes_da_escrita`) ou antes da
     transição no banco (`antes_da_transicao`); a segunda adota a execução e a conclui. Com ativação
     manual do lote de antes (depois da conclusão da segunda), a escolha manual fica; sem ela, o
-    ponteiro fica no lote novo. O lote termina `concluido` e a execução `concluida` nos quatro casos.
+    ponteiro fica no lote novo. A ativação vem da rota do segundo app ou de outro processo, que lê e
+    grava o arquivo por conta própria. O lote termina `concluido` e a execução `concluida` sempre.
     """
     relogio = Relogio()
     primeiro = montar(tmp_path, ligar(tmp_path, relogio), Buscador())
@@ -272,8 +311,15 @@ def test_dupla_conclusao_nao_toma_o_ponteiro_de_volta_nem_apaga_a_ativacao_manua
         assert execucao_do_banco(tmp_path, tarefa["id"])["estado"] == "concluida"
         assert not buscador_adotante.urls  # a adotante não repetiu a coleta
         assert _ativo(tmp_path) == novo
-        if ativacao_manual:
+        if ativacao == "rota":
             assert cliente.post(f"/api/lotes/{antigo}/ativar").status_code == 200
+        elif ativacao == "outro_processo":
+            fora = _ativar_em_outro_processo(tmp_path, antigo)
+            assert fora["pid"] != os.getpid()
+            assert (
+                fora["visto"] == novo
+            )  # leu do disco o que a segunda instância gravou
+        if ativacao:
             assert _ativo(tmp_path) == antigo
     finally:
         seguir.set()
