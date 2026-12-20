@@ -16,3 +16,6 @@ openrouter.ai: src/raio_x/provedores_ia.py chama este endpoint; o teste confere 
 python.org: data/urls_exemplo.csv (fora de tests/) traz www.python.org na linha 1 e test_db_seed.py confere o seed
 printer.lan: src/raio_x/pistas/politica.py recusa hosts com sufixo .lan como rede interna; o teste confere a recusa pelo nome
 home.arpa: src/raio_x/pistas/politica.py recusa o sufixo home.arpa (RFC 8375) como rede interna; o teste confere a recusa pelo nome
+linktr.ee: src/raio_x/site/extracao.py lista o domínio como agregador de links; os testes da extração conferem a classificação
+guiamais.com.br: src/raio_x/site/extracao.py lista o domínio como diretório de empresas; os testes da extração conferem a classificação
+web.whatsapp.com: src/raio_x/site/extracao.py reconhece o host como link de WhatsApp com número; os testes da extração conferem o link

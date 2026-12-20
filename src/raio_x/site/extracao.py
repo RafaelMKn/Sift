@@ -1,0 +1,648 @@
+"""Extração determinística de dados de uma página de site, sem IA e sem rede (#170, parte 2 da #38).
+
+`extrair(url, html)` recebe a URL da página e o HTML já buscado e devolve `DadosDoSite`: cada
+valor vem com a origem (URL da página, seletor e trecho) para rastrear até a fonte. Campo não
+encontrado fica ausente (tupla vazia). Contrato completo: `docs/engenharia/site.md`.
+
+Ordem: o JSON-LD é lido do HTML como veio (Extruct); depois a árvore é sanitizada (sem script,
+estilo, comentário, atributo de evento nem elemento embutido) e só então saem o texto e os links.
+"""
+
+import re
+import unicodedata
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+from typing import Any, Final, NamedTuple
+from urllib.parse import parse_qs, unquote, urljoin, urlsplit, urlunsplit
+
+import lxml.html
+from extruct.jsonld import JsonLdExtractor
+from lxml import etree
+from lxml.html.clean import Cleaner
+
+from raio_x.contatos import LIMITE, extrair_contatos
+from raio_x.empresas import IdentidadeInvalida, normalizar_cnpj
+from raio_x.erros import ErroSift
+
+LIMITE_HTML: Final = 2_000_000
+LIMITE_URL: Final = 2048
+LIMITE_TRECHO: Final = 160
+LIMITE_LISTA: Final = 20
+LIMITE_JSON_LD: Final = 60
+SELETOR_JSON_LD: Final = 'script[type="application/ld+json"]'
+
+_BLOCOS: Final = frozenset(
+    [
+        "address",
+        "article",
+        "aside",
+        "blockquote",
+        "body",
+        "br",
+        "dd",
+        "div",
+        "dl",
+        "dt",
+        "fieldset",
+        "figcaption",
+        "figure",
+        "footer",
+        "form",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "header",
+        "hr",
+        "li",
+        "main",
+        "nav",
+        "ol",
+        "p",
+        "pre",
+        "section",
+        "table",
+        "tbody",
+        "td",
+        "tfoot",
+        "th",
+        "thead",
+        "tr",
+        "ul",
+    ]
+)
+_TITULOS: Final = frozenset(f"h{n}" for n in range(1, 7))
+_PROPRIEDADES_JSON_LD: Final = (
+    "name",
+    "legalName",
+    "url",
+    "sameAs",
+    "telephone",
+    "email",
+    "taxID",
+)
+_PROPRIEDADES_DE_CONTATO: Final = ("telephone", "email", "taxID")
+_PROPRIEDADES_DE_LINK: Final = ("url", "sameAs")
+_PROFUNDIDADE_JSON_LD: Final = 8
+_NOS_JSON_LD: Final = 500
+_BLOCOS_JSON_LD: Final = 20
+_TIPO_SERVICO: Final = "Service"
+
+_RE_CNPJ = re.compile(r"(?<![\w./-])\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}(?!\d|[./-]\d)")
+_RE_FRASE = re.compile(r"(?<=[.!?;])\s+")
+_RE_WA_ME = re.compile(r"/\+?(\d{10,15})/?")
+_RE_FONE_WA = re.compile(r"\+?\d{10,15}")
+_RE_ZAP = re.compile(
+    r"\b(?:whats\s?app|zap|wpp)\b[^\d+(\n]{0,25}(?P<resto>[+(\d][^\n]{0,30})",
+    re.IGNORECASE,
+)
+_HOSTS_WHATSAPP: Final = frozenset(
+    {"api.whatsapp.com", "web.whatsapp.com", "whatsapp.com"}
+)
+
+_TITULOS_DE_SERVICOS: Final = frozenset(
+    {
+        "servicos",
+        "nossos servicos",
+        "o que fazemos",
+        "solucoes",
+        "nossas solucoes",
+        "areas de atuacao",
+        "especialidades",
+    }
+)
+_IDS_DE_SERVICOS: Final = ("servicos", "services", "solucoes")
+_LIMITE_SERVICO: Final = 120
+_PAGINAS_INSTITUCIONAIS: Final = frozenset(
+    {
+        "sobre",
+        "sobre nos",
+        "quem somos",
+        "institucional",
+        "a empresa",
+        "empresa",
+        "equipe",
+        "nossa equipe",
+        "contato",
+        "contatos",
+        "fale conosco",
+        "servicos",
+        "nossos servicos",
+        "trabalhe conosco",
+        "politica de privacidade",
+        "privacidade",
+        "termos de uso",
+        "termos",
+    }
+)
+_AGREGADORES: Final = (
+    "linktr.ee",
+    "beacons.ai",
+    "bio.link",
+    "guiamais.com.br",
+    "telelistas.net",
+    "apontador.com.br",
+    "reclameaqui.com.br",
+    "tripadvisor.com",
+    "tripadvisor.com.br",
+    "yelp.com",
+    "yelp.com.br",
+    "g.page",
+    "maps.app.goo.gl",
+)
+
+_LIMPEZA = Cleaner(
+    scripts=True,
+    javascript=True,
+    comments=True,
+    style=True,
+    inline_style=True,
+    processing_instructions=True,
+    embedded=True,
+    frames=True,
+    forms=True,
+    meta=True,
+    links=True,
+    page_structure=False,
+    remove_unknown_tags=False,
+    safe_attrs_only=True,
+    safe_attrs=frozenset({"href"}),
+    kill_tags={"svg", "math", "template", "noscript", "object", "embed", "applet"},
+)
+
+
+class ExtracaoInvalida(ErroSift, ValueError):
+    """URL ou HTML recusado antes da extração. A mensagem não repete o que foi recebido."""
+
+
+@dataclass(frozen=True, slots=True)
+class Origem:
+    """De onde o valor saiu: a URL da página, o seletor do ponto e o início do trecho."""
+
+    url: str
+    seletor: str
+    trecho: str
+
+
+@dataclass(frozen=True, slots=True)
+class Campo:
+    """Um valor extraído e a sua origem. `rotulo` só é usado no JSON-LD (`Tipo.propriedade`)."""
+
+    valor: str
+    origem: Origem
+    rotulo: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class DadosDoSite:
+    """Campos extraídos de uma página. Campo não encontrado é uma tupla vazia."""
+
+    url: str
+    json_ld: tuple[Campo, ...] = ()
+    cnpjs: tuple[Campo, ...] = ()
+    servicos: tuple[Campo, ...] = ()
+    links_institucionais: tuple[Campo, ...] = ()
+    links_agregadores: tuple[Campo, ...] = ()
+    emails: tuple[Campo, ...] = ()
+    telefones: tuple[Campo, ...] = ()
+    whatsapps: tuple[Campo, ...] = ()
+
+
+class _Pedaco(NamedTuple):
+    texto: str
+    seletor: str
+    tipo: str  # "texto", "href" ou "json"
+
+
+# ------------------------------------------------------------------ entrada
+
+
+def _validar_url(url: object) -> str:
+    erro = ExtracaoInvalida("URL da página inválida: informe uma URL http(s) com host.")
+    if not isinstance(url, str) or not url or len(url) > LIMITE_URL:
+        raise erro
+    if any(ord(c) <= 32 or ord(c) == 127 for c in url):
+        raise erro
+    try:
+        partes = urlsplit(url)
+        partes.port  # noqa: B018 - porta inválida levanta ValueError
+    except ValueError:
+        raise erro from None
+    if partes.scheme not in ("http", "https") or not partes.hostname:
+        raise erro
+    if partes.username is not None or partes.password is not None:
+        raise erro
+    return urlunsplit(partes._replace(fragment=""))
+
+
+def _validar_html(html: object) -> str:
+    if not isinstance(html, str) or not html.strip():
+        raise ExtracaoInvalida("HTML inválido: informe o texto da página, não vazio.")
+    if len(html) > LIMITE_HTML:
+        raise ExtracaoInvalida(f"HTML acima do limite de {LIMITE_HTML} caracteres.")
+    return html
+
+
+def _ler_arvore(html: str) -> Any:
+    try:
+        return lxml.html.document_fromstring(
+            html.encode("utf-8", errors="replace"),
+            parser=lxml.html.HTMLParser(encoding="utf-8"),
+        )
+    except (etree.LxmlError, ValueError):
+        raise ExtracaoInvalida("HTML inválido: a página não pôde ser lida.") from None
+
+
+# ------------------------------------------------------------------ texto
+
+
+def _compactar(texto: str) -> str:
+    return " ".join(texto.split())
+
+
+def _sem_acento(texto: str) -> str:
+    base = unicodedata.normalize("NFKD", texto)
+    return "".join(c for c in base if not unicodedata.combining(c)).casefold()
+
+
+def _texto_seguro(valor: object, limite: int = 300) -> str | None:
+    """Texto de uma só linha, sem marcação nem caractere de controle; senão `None`."""
+    if not isinstance(valor, str):
+        return None
+    texto = _compactar(valor)
+    if not texto or len(texto) > limite or "<" in texto or ">" in texto:
+        return None
+    if any(unicodedata.category(c) == "Cc" for c in texto):
+        return None
+    return texto
+
+
+def _seletor(elemento: Any) -> str:
+    tags: list[str] = []
+    no = elemento
+    while no is not None and len(tags) < 3:
+        tags.append(no.tag if isinstance(no.tag, str) else "?")
+        no = no.getparent()
+    return " > ".join(reversed(tags))
+
+
+def _frases(texto: str | None, seletor: str) -> Iterator[_Pedaco]:
+    for frase in _RE_FRASE.split(_compactar(texto or "")):
+        if frase:
+            yield _Pedaco(frase, seletor, "texto")
+
+
+def _href_de_contato(elemento: Any) -> _Pedaco | None:
+    href = unquote(str(elemento.get("href") or "").strip())
+    for esquema in ("mailto:", "tel:"):
+        if href.lower().startswith(esquema):
+            return _Pedaco(_compactar(href), f'a[href^="{esquema}"]', "href")
+    return None
+
+
+def _pedacos_da_pagina(arvore: Any) -> list[_Pedaco]:
+    """Texto visível por bloco (inline junta, bloco separa) e os `mailto:` e `tel:` do HTML."""
+    saida: list[_Pedaco] = []
+    buffer: list[str] = []
+    pilha: list[str] = []
+
+    def esvaziar() -> None:
+        saida.extend(_frases("".join(buffer), pilha[-1] if pilha else ""))
+        buffer.clear()
+
+    for evento, no in etree.iterwalk(arvore, events=("start", "end")):
+        if not isinstance(no.tag, str):
+            continue
+        bloco = no.tag in _BLOCOS
+        if evento == "start":
+            if bloco:
+                esvaziar()
+                pilha.append(_seletor(no))
+            if no.tag == "a" and (href := _href_de_contato(no)):
+                saida.append(href)
+            buffer.append(no.text or "")
+        else:
+            if bloco:
+                esvaziar()
+                pilha.pop()
+            buffer.append(no.tail or "")
+    esvaziar()
+    return saida
+
+
+def _origem(url: str, pedaco: _Pedaco) -> Origem:
+    return Origem(url, pedaco.seletor, pedaco.texto[:LIMITE_TRECHO])
+
+
+def _unicos(campos: Iterable[Campo], limite: int = LIMITE) -> tuple[Campo, ...]:
+    vistos: dict[str, Campo] = {}
+    for campo in campos:
+        if len(vistos) >= limite:
+            break
+        vistos.setdefault(campo.valor, campo)
+    return tuple(vistos.values())
+
+
+# ------------------------------------------------------------------ JSON-LD
+
+
+def _nos_json_ld(arvore: Any) -> list[dict[str, Any]]:
+    """Objetos JSON-LD (Extruct), um bloco por vez: bloco ilegível é ignorado, os demais ficam."""
+    extrator = JsonLdExtractor()
+    itens: list[Any] = []
+    for bloco in arvore.xpath('//script[@type="application/ld+json"]')[
+        :_BLOCOS_JSON_LD
+    ]:
+        try:
+            itens.extend(extrator.extract_items(bloco))
+        except (ValueError, RecursionError):
+            continue
+    return [no for item in itens for no in _percorrer(item) if "@type" in no]
+
+
+def _percorrer(valor: Any, profundidade: int = 0) -> Iterator[dict[str, Any]]:
+    if profundidade > _PROFUNDIDADE_JSON_LD:
+        return
+    if isinstance(valor, dict):
+        yield valor
+        filhos = list(valor.values())
+    elif isinstance(valor, list):
+        filhos = valor
+    else:
+        return
+    for filho in filhos[:_NOS_JSON_LD]:
+        yield from _percorrer(filho, profundidade + 1)
+
+
+def _tipos(no: dict[str, Any]) -> list[str]:
+    brutos = no.get("@type")
+    lista = brutos if isinstance(brutos, list) else [brutos]
+    tipos = [_texto_seguro(t, 80) for t in lista]
+    return [t.rstrip("/").rsplit("/", 1)[-1] for t in tipos if t]
+
+
+def _valores(no: dict[str, Any], propriedade: str, base: str) -> list[str]:
+    brutos = no.get(propriedade)
+    lista = brutos if isinstance(brutos, list) else [brutos]
+    textos = [_texto_seguro(v) for v in lista[:LIMITE_LISTA]]
+    if propriedade in _PROPRIEDADES_DE_LINK:
+        return [u for t in textos if t and (u := _link(t, base))]
+    return [t for t in textos if t]
+
+
+def _campos_json_ld(nos: list[dict[str, Any]], url: str) -> Iterator[tuple[str, Campo]]:
+    """(tipo, campo) de cada propriedade permitida; o tipo `@type` sai como o próprio valor."""
+    for no in nos:
+        for tipo in _tipos(no):
+            origem = Origem(url, SELETOR_JSON_LD, tipo)
+            yield tipo, Campo(tipo, origem, "@type")
+            for propriedade in _PROPRIEDADES_JSON_LD:
+                for valor in _valores(no, propriedade, url):
+                    origem = Origem(url, SELETOR_JSON_LD, valor[:LIMITE_TRECHO])
+                    yield tipo, Campo(valor, origem, f"{tipo}.{propriedade}")
+
+
+def _json_ld(nos: list[dict[str, Any]], url: str) -> tuple[Campo, ...]:
+    campos = (c for _, c in _campos_json_ld(nos, url))
+    return tuple(dict.fromkeys(campos))[:LIMITE_JSON_LD]
+
+
+def _pedacos_json_ld(nos: list[dict[str, Any]], url: str) -> list[_Pedaco]:
+    saida = []
+    for no in nos:
+        for propriedade in _PROPRIEDADES_DE_CONTATO:
+            for valor in _valores(no, propriedade, url):
+                saida.append(_Pedaco(valor, SELETOR_JSON_LD, "json"))
+    return saida
+
+
+def _servicos_json_ld(nos: list[dict[str, Any]], url: str) -> Iterator[Campo]:
+    for tipo, campo in _campos_json_ld(nos, url):
+        if tipo == _TIPO_SERVICO and campo.rotulo == f"{tipo}.name":
+            yield Campo(campo.valor, campo.origem)
+
+
+# ------------------------------------------------------------------ CNPJ
+
+
+def _cnpjs(pedacos: list[_Pedaco], url: str) -> tuple[Campo, ...]:
+    def achados() -> Iterator[Campo]:
+        for pedaco in pedacos:
+            for achado in _RE_CNPJ.finditer(pedaco.texto):
+                try:
+                    cnpj = normalizar_cnpj(achado.group())
+                except IdentidadeInvalida:
+                    continue
+                yield Campo(cnpj, _origem(url, pedaco))
+
+    return _unicos(achados())
+
+
+# ------------------------------------------------------------------ contatos
+
+
+def _contatos(pedacos: list[_Pedaco]) -> list[tuple[_Pedaco, dict[str, Any]]]:
+    return [(p, extrair_contatos(p.texto)) for p in pedacos]
+
+
+def _emails(
+    contatos: list[tuple[_Pedaco, dict[str, Any]]], url: str
+) -> tuple[Campo, ...]:
+    return _unicos(
+        Campo(str(e["email"]), _origem(url, p))
+        for p, achados in contatos
+        for e in achados["emails"]
+    )
+
+
+def _telefones(
+    contatos: list[tuple[_Pedaco, dict[str, Any]]], url: str
+) -> tuple[Campo, ...]:
+    return _unicos(
+        Campo(str(t["e164"]), _origem(url, p))
+        for p, achados in contatos
+        for t in achados["telefones"]
+    )
+
+
+def _e164_de_whatsapp(digitos: str) -> str | None:
+    """Normaliza o número de um link pelo mesmo critério de `raio_x.contatos`."""
+    telefones = extrair_contatos(f"wa.me/{digitos}")["telefones"]
+    return str(telefones[0]["e164"]) if telefones else None
+
+
+def _digitos_do_link(href: str) -> str | None:
+    """Número escrito no link do próprio site. Link sem número (botão genérico) dá `None`."""
+    try:
+        partes = urlsplit(href.strip())
+    except ValueError:
+        return None
+    host = (partes.hostname or "").removeprefix("www.")
+    if partes.scheme not in ("http", "https"):
+        return None
+    if host == "wa.me":
+        achado = _RE_WA_ME.fullmatch(partes.path)
+        return achado.group(1) if achado else None
+    if host in _HOSTS_WHATSAPP and partes.path.rstrip("/") == "/send":
+        fones = parse_qs(partes.query).get("phone", [])
+        if len(fones) == 1 and _RE_FONE_WA.fullmatch(fones[0]):
+            return fones[0].lstrip("+")
+    return None
+
+
+def _whatsapp_de_links(arvore: Any, url: str) -> Iterator[Campo]:
+    for ancora in arvore.iter("a"):
+        href = str(ancora.get("href") or "")
+        digitos = _digitos_do_link(href)
+        e164 = _e164_de_whatsapp(digitos) if digitos else None
+        if e164:
+            host = "wa.me" if "wa.me" in href else "whatsapp.com"
+            origem = Origem(
+                url,
+                f'a[href*="{host}"]',
+                _compactar(ancora.text_content())[:LIMITE_TRECHO],
+            )
+            yield Campo(e164, origem)
+
+
+def _whatsapp_de_texto(pedacos: list[_Pedaco], url: str) -> Iterator[Campo]:
+    """Número que o texto declara logo depois da palavra WhatsApp (o primeiro que couber)."""
+    for pedaco in pedacos:
+        if pedaco.tipo != "texto":
+            continue
+        for declarado in _RE_ZAP.finditer(pedaco.texto):
+            telefones = extrair_contatos(declarado.group("resto"))["telefones"]
+            elegiveis = [t for t in telefones if t["whatsapp"]]
+            if elegiveis:
+                yield Campo(str(elegiveis[0]["e164"]), _origem(url, pedaco))
+
+
+# ------------------------------------------------------------------ serviços e links
+
+
+def _item_de_servico(item: Any, url: str) -> Campo | None:
+    texto = _texto_seguro(item.text_content(), _LIMITE_SERVICO)
+    return Campo(texto, Origem(url, _seletor(item), texto)) if texto else None
+
+
+def _irmaos_ate_o_proximo_titulo(titulo: Any) -> Iterator[Any]:
+    nivel = int(titulo.tag[1])
+    for irmao in titulo.itersiblings():
+        if (
+            isinstance(irmao.tag, str)
+            and irmao.tag in _TITULOS
+            and int(irmao.tag[1]) <= nivel
+        ):
+            return
+        yield irmao
+
+
+def _itens_sob_titulos(arvore: Any) -> Iterator[Any]:
+    for titulo in arvore.iter(*sorted(_TITULOS)):
+        if (
+            _sem_acento(_compactar(titulo.text_content())).strip(" :")
+            in _TITULOS_DE_SERVICOS
+        ):
+            for irmao in _irmaos_ate_o_proximo_titulo(titulo):
+                if isinstance(irmao.tag, str):
+                    yield from irmao.iter("li")
+
+
+def _itens_em_secoes(arvore: Any) -> Iterator[Any]:
+    for secao in arvore.iter("section", "div"):
+        if _sem_acento(secao.get("id") or "") in _IDS_DE_SERVICOS:
+            yield from secao.iter("li")
+
+
+def _servicos(arvore: Any, nos: list[dict[str, Any]], url: str) -> tuple[Campo, ...]:
+    itens = (*_itens_sob_titulos(arvore), *_itens_em_secoes(arvore))
+    do_html = (c for i in itens if (c := _item_de_servico(i, url)))
+    return _unicos((*do_html, *_servicos_json_ld(nos, url)), LIMITE_LISTA)
+
+
+def _link(href: str, base: str) -> str | None:
+    """URL http(s) absoluta, sem fragmento nem credencial; senão `None`."""
+    bruto = href.strip()
+    if not bruto or bruto.startswith("#") or len(bruto) > LIMITE_URL:
+        return None
+    try:
+        partes = urlsplit(urljoin(base, bruto))
+        partes.port  # noqa: B018 - porta inválida levanta ValueError
+    except ValueError:
+        return None
+    if partes.scheme not in ("http", "https") or not partes.hostname:
+        return None
+    if partes.username is not None or partes.password is not None:
+        return None
+    return urlunsplit(partes._replace(fragment=""))
+
+
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or "").removeprefix("www.")
+
+
+def _institucional(link: str, texto: str) -> bool:
+    caminho = [_sem_acento(s).replace("-", " ") for s in urlsplit(link).path.split("/")]
+    nomes = {_sem_acento(texto).strip(" :"), *caminho}
+    return bool(nomes & _PAGINAS_INSTITUCIONAIS)
+
+
+def _agregador(link: str) -> bool:
+    partes = urlsplit(link)
+    host = _host(link)
+    if any(host == d or host.endswith(f".{d}") for d in _AGREGADORES):
+        return True
+    google = host.startswith("google.") or host.startswith("maps.google.")
+    return google and partes.path.startswith("/maps")
+
+
+def _links(arvore: Any, url: str) -> tuple[tuple[Campo, ...], tuple[Campo, ...]]:
+    institucionais: list[Campo] = []
+    agregadores: list[Campo] = []
+    for ancora in arvore.iter("a"):
+        link = _link(str(ancora.get("href") or ""), url)
+        if not link:
+            continue
+        texto = _compactar(ancora.text_content())
+        campo = Campo(link, Origem(url, "a[href]", texto[:LIMITE_TRECHO]))
+        if _agregador(link):
+            agregadores.append(campo)
+        elif _host(link) == _host(url) and _institucional(link, texto):
+            institucionais.append(campo)
+    return (
+        _unicos(institucionais, LIMITE_LISTA),
+        _unicos(agregadores, LIMITE_LISTA),
+    )
+
+
+# ------------------------------------------------------------------ entrada principal
+
+
+def _whatsapps(arvore: Any, pedacos: list[_Pedaco], url: str) -> tuple[Campo, ...]:
+    return _unicos(
+        (*_whatsapp_de_links(arvore, url), *_whatsapp_de_texto(pedacos, url))
+    )
+
+
+def extrair(url: str, html: str) -> DadosDoSite:
+    """Extrai os campos de uma página. Sem rede e sem IA; `ExtracaoInvalida` se a entrada não serve."""
+    url = _validar_url(url)
+    arvore = _ler_arvore(_validar_html(html))
+    nos = _nos_json_ld(arvore)
+    _LIMPEZA(arvore)
+    pedacos = _pedacos_json_ld(nos, url) + _pedacos_da_pagina(arvore)
+    contatos = _contatos(pedacos)
+    institucionais, agregadores = _links(arvore, url)
+    return DadosDoSite(
+        url=url,
+        json_ld=_json_ld(nos, url),
+        cnpjs=_cnpjs(pedacos, url),
+        servicos=_servicos(arvore, nos, url),
+        links_institucionais=institucionais,
+        links_agregadores=agregadores,
+        emails=_emails(contatos, url),
+        telefones=_telefones(contatos, url),
+        whatsapps=_whatsapps(arvore, pedacos, url),
+    )
