@@ -5,6 +5,7 @@ a API mostra. Só dados sintéticos; coleta e verificação falsas.
 """
 
 import re
+import time
 
 import pytest
 
@@ -14,6 +15,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from raio_x.lotes import HistoricoLotes  # noqa: E402
 from raio_x.web.app import criar_app  # noqa: E402
+from raio_x.web import tarefas_duraveis  # noqa: E402
 from raio_x.web.tarefas import Tarefas  # noqa: E402
 from raio_x.web.tarefas_erros import LoteEmAndamento  # noqa: E402
 
@@ -199,3 +201,35 @@ def test_disputa_de_lote_entre_dois_processos_deixa_uma_execucao_e_historico_lim
     assert esperar_estado(vencedor, primeiro["id"])["estado"] == "concluida"
     vencedor._exec.shutdown(wait=True)  # noqa: SLF001
     perdedor._exec.shutdown(wait=True)  # noqa: SLF001
+
+
+@pytest.mark.parametrize(
+    ("buscador", "estado_final", "gravacao"),
+    [(Buscador(), "concluida", "concluir"), (Buscador(falhar_abrindo=RuntimeError("x"), falhas=99), "falhou", "falhar")],
+    ids=["conclui", "falha"],
+)  # fmt: skip
+def test_estado_terminal_so_aparece_com_o_historico_do_lote_ja_gravado(
+    tmp_path, monkeypatch, buscador, estado_final, gravacao
+):
+    """Quem vê a tarefa terminal já encontra o histórico do lote atualizado (como na tarefa em memória)."""
+    original = getattr(HistoricoLotes, gravacao)
+
+    def devagar(self, *args, **kwargs):
+        time.sleep(0.3)  # abre a janela entre o estado terminal e o histórico
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(tarefas_duraveis.HistoricoLotes, gravacao, devagar)
+    tarefas = montar(tmp_path, buscador=buscador)
+    tarefa = tarefas.processar_planilha(csv_de(tmp_path, [URL_A]))
+    historico = HistoricoLotes(tmp_path / "saida")
+    vistos = []
+
+    def terminou():
+        visto = tarefas.obter(tarefa["id"])["estado"]
+        if visto == estado_final:
+            vistos.append(historico.listar()[0]["estado"])
+        return visto == estado_final
+
+    esperar(terminou)
+    assert vistos[0] == ("concluido" if gravacao == "concluir" else "falhou")
+    tarefas._exec.shutdown(wait=True)  # noqa: SLF001

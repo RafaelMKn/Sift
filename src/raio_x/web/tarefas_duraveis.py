@@ -246,7 +246,7 @@ class _Passada:
     def _iniciar(self) -> bool:
         """Põe a execução em `rodando`, ou fecha o pedido que ela já tinha. Falso se não há o que fazer."""
         ws = self.dono.ws
-        estado = self.ciclo.fechar_pedido(ws, self.run_id).estado
+        estado = self._fechar_pedido()
         if estado == "na_fila":
             try:
                 estado = self.ciclo.iniciar(ws, self.run_id).estado
@@ -254,11 +254,17 @@ class _Passada:
                 return False  # um pedido de pausa ou cancelamento chegou antes
         elif estado == "rodando":
             self._aguardar_leases()
-        if estado == "cancelada":
-            self.dono.ao_cancelar(self.plano)
         if estado == "rodando":
             self.dono.ao_iniciar(self.plano)
         return estado == "rodando"
+
+    def _fechar_pedido(self) -> str:
+        """Fecha o pedido pendente; um cancelamento fechado grava o histórico antes de ficar visível."""
+        with self.dono.fechamento():
+            estado = self.ciclo.fechar_pedido(self.dono.ws, self.run_id).estado
+            if estado == "cancelada":
+                self.dono.ao_cancelar(self.plano)
+        return estado
 
     def _aguardar_leases(self) -> None:
         """Uma execução já `rodando` (adotada na subida) só segue quando nenhum item dela tem lease vivo."""
@@ -283,12 +289,8 @@ class _Passada:
 
     # ------------------------------------------------------------------ laço
     def _laco(self) -> None:
-        ws = self.dono.ws
         while True:
-            estado = self.ciclo.fechar_pedido(ws, self.run_id).estado
-            if estado != "rodando":
-                if estado == "cancelada":
-                    self.dono.ao_cancelar(self.plano)
+            if self._fechar_pedido() != "rodando":
                 return
             item = self._tomar()
             if item is None:
@@ -448,20 +450,22 @@ class _Passada:
         """Todos os itens terminaram: grava o resultado e conclui. Falso se um pedido chegou antes."""
         resultados = list(self._resultados(ACAO_VERIFICAR).values())
         _gravar(self.pasta / "resultado.json", resultados)
-        try:
-            self.ciclo.concluir(self.dono.ws, self.run_id)
-        except (TransicaoInvalida, EstadoAnteriorDivergente):
-            return False  # pausa ou cancelamento pedidos: o laço os fecha
-        self.dono.ao_concluir(self.plano)
+        with self.dono.fechamento():
+            try:
+                self.ciclo.concluir(self.dono.ws, self.run_id)
+            except (TransicaoInvalida, EstadoAnteriorDivergente):
+                return False  # pausa ou cancelamento pedidos: o laço os fecha
+            self.dono.ao_concluir(self.plano)
         return True
 
     def _falhar(self, motivo: str) -> bool:
         """Falha a execução com um código do vocabulário. Falso se um pedido chegou antes."""
-        try:
-            self.ciclo.falhar(self.dono.ws, self.run_id, motivo)
-        except (TransicaoInvalida, EstadoAnteriorDivergente):
-            return False
-        self.dono.ao_falhar(self.run_id, self.plano)
+        with self.dono.fechamento():
+            try:
+                self.ciclo.falhar(self.dono.ws, self.run_id, motivo)
+            except (TransicaoInvalida, EstadoAnteriorDivergente):
+                return False
+            self.dono.ao_falhar(self.run_id, self.plano)
         return True
 
 
@@ -491,6 +495,9 @@ class TarefasDuraveis:
         self._submeter = submeter
         self.consumidor = f"web-{uuid.uuid4().hex}"
         self._trava = threading.RLock()
+        # Estado terminal e histórico do lote mudam juntos: quem lê a tarefa nunca vê o
+        # estado novo com o histórico antigo (o legado gravava o histórico antes).
+        self._fechamento = threading.RLock()
         self._etapas: dict[str, str] = {}
         self._erros: dict[str, str] = {}
         self._subida: RelatorioSubida | None = None
@@ -610,8 +617,11 @@ class TarefasDuraveis:
             "motivo": linha["motivo"],
         }
 
+    def fechamento(self) -> AbstractContextManager[object]:
+        return self._fechamento
+
     def listar(self) -> list[Registro]:
-        with self._abrir() as porta:
+        with self._fechamento, self._abrir() as porta:
             linhas = porta.listar_execucoes(
                 self.ws, tipo_origem="avulsa", limite=LIMITE_LISTAGEM
             )
@@ -620,7 +630,7 @@ class TarefasDuraveis:
         return [v for v in visoes if v is not None]
 
     def obter(self, id_: str) -> Registro | None:
-        with self._abrir() as porta:
+        with self._fechamento, self._abrir() as porta:
             return self._obter(porta, id_)
 
     def _obter(self, porta: PortaTarefas, id_: str) -> Registro | None:
@@ -726,23 +736,24 @@ class TarefasDuraveis:
         return self._pedir(id_, "retomar")
 
     def _pedir(self, id_: str, pedido: str) -> Registro:
-        with self._abrir() as porta:
-            plano = self._plano_de(porta, id_)
-            if plano is None:
+        with self._fechamento:
+            with self._abrir() as porta:
+                plano = self._plano_de(porta, id_)
+                if plano is None:
+                    raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA)
+                try:
+                    getattr(self._ciclo(porta), _PEDIDOS[pedido])(self.ws, id_)
+                except ReferenciaInexistente as erro:
+                    raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA) from erro
+                except TransicaoInvalida as erro:
+                    raise AcaoRecusada(self._recusa(porta, id_, pedido)) from erro
+                visao = self._obter(porta, id_)
+            if visao is None:
                 raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA)
-            try:
-                getattr(self._ciclo(porta), _PEDIDOS[pedido])(self.ws, id_)
-            except ReferenciaInexistente as erro:
-                raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA) from erro
-            except TransicaoInvalida as erro:
-                raise AcaoRecusada(self._recusa(porta, id_, pedido)) from erro
-            visao = self._obter(porta, id_)
-        if visao is None:
-            raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA)
+            if pedido != "retomar" and visao["estado"] == "cancelada":
+                self.ao_cancelar(plano)
         if pedido == "retomar":
             self._agendar(id_)
-        elif visao["estado"] == "cancelada":
-            self.ao_cancelar(plano)
         return visao
 
     def _recusa(self, porta: PortaTarefas, id_: str, pedido: str) -> str:
@@ -767,17 +778,18 @@ class TarefasDuraveis:
             self._falha_inesperada(run_id)
 
     def _falha_inesperada(self, run_id: str) -> None:
-        try:
-            with self._abrir() as porta:
-                plano = self._plano_de(porta, run_id)
-                self._ciclo(porta).falhar(self.ws, run_id, "erro_interno")
-        except (TransicaoInvalida, EstadoAnteriorDivergente):
-            return  # a execução já não está rodando (pausada, cancelada ou terminada): o estado vale
-        except Exception:  # noqa: BLE001 — sem banco não há como registrar; a falha já foi logada.
-            _LOG.exception("falha_nao_registrada", extra={"tarefa_id": run_id})
-            return
-        if plano is not None:
-            self.ao_falhar(run_id, plano)
+        with self._fechamento:
+            try:
+                with self._abrir() as porta:
+                    plano = self._plano_de(porta, run_id)
+                    self._ciclo(porta).falhar(self.ws, run_id, "erro_interno")
+            except (TransicaoInvalida, EstadoAnteriorDivergente):
+                return  # a execução já não está rodando (pausada, cancelada ou terminada): o estado vale
+            except Exception:  # noqa: BLE001 — sem banco não há como registrar; a falha já foi logada.
+                _LOG.exception("falha_nao_registrada", extra={"tarefa_id": run_id})
+                return
+            if plano is not None:
+                self.ao_falhar(run_id, plano)
 
     # ------------------------------------------------------------------ histórico de lotes
     def ao_iniciar(self, plano: _Plano) -> None:
