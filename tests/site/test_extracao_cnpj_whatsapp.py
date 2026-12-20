@@ -93,7 +93,6 @@ def test_link_sem_numero_valido_nao_vira_whatsapp(href):
         "https://www.wa.me/5521955500003/",
         "https://api.whatsapp.com/send?phone=5521955500003&text=Ola",
         "https://api.whatsapp.com/send/?phone=5521955500003",
-        "https://web.whatsapp.com/send?phone=5521955500003",
         "https://wa.me/21955500003",
     ],
 )

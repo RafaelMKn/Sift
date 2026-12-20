@@ -550,14 +550,25 @@ def _itens_sob_titulos(arvore: Any) -> Iterator[Any]:
                     yield from irmao.iter("li")
 
 
-def _itens_em_secoes(arvore: Any) -> Iterator[Any]:
+def _secoes_de_servicos(arvore: Any) -> frozenset[Any]:
+    """Seções que o `id` marca como de serviços. Lida antes da limpeza, que descarta o `id`."""
+    return frozenset(
+        secao
+        for secao in arvore.iter("section", "div")
+        if _sem_acento(secao.get("id") or "") in _IDS_DE_SERVICOS
+    )
+
+
+def _itens_em_secoes(arvore: Any, marcadas: frozenset[Any]) -> Iterator[Any]:
     for secao in arvore.iter("section", "div"):
-        if _sem_acento(secao.get("id") or "") in _IDS_DE_SERVICOS:
+        if secao in marcadas:
             yield from secao.iter("li")
 
 
-def _servicos(arvore: Any, nos: list[dict[str, Any]], url: str) -> tuple[Campo, ...]:
-    itens = (*_itens_sob_titulos(arvore), *_itens_em_secoes(arvore))
+def _servicos(
+    arvore: Any, marcadas: frozenset[Any], nos: list[dict[str, Any]], url: str
+) -> tuple[Campo, ...]:
+    itens = (*_itens_sob_titulos(arvore), *_itens_em_secoes(arvore, marcadas))
     do_html = (c for i in itens if (c := _item_de_servico(i, url)))
     return _unicos((*do_html, *_servicos_json_ld(nos, url)), LIMITE_LISTA)
 
@@ -631,6 +642,7 @@ def extrair(url: str, html: str) -> DadosDoSite:
     url = _validar_url(url)
     arvore = _ler_arvore(_validar_html(html))
     nos = _nos_json_ld(arvore)
+    secoes = _secoes_de_servicos(arvore)
     _LIMPEZA(arvore)
     pedacos = _pedacos_json_ld(nos, url) + _pedacos_da_pagina(arvore)
     contatos = _contatos(pedacos)
@@ -639,7 +651,7 @@ def extrair(url: str, html: str) -> DadosDoSite:
         url=url,
         json_ld=_json_ld(nos, url),
         cnpjs=_cnpjs(pedacos, url),
-        servicos=_servicos(arvore, nos, url),
+        servicos=_servicos(arvore, secoes, nos, url),
         links_institucionais=institucionais,
         links_agregadores=agregadores,
         emails=_emails(contatos, url),

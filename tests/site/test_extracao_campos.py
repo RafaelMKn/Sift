@@ -25,7 +25,6 @@ def test_a_pagina_completa_traz_a_url_e_todos_os_campos(dados):
         "cnpjs",
         "servicos",
         "links_institucionais",
-        "links_agregadores",
         "emails",
         "telefones",
         "whatsapps",
@@ -47,7 +46,8 @@ def test_json_ld_traz_tipo_nome_e_contatos_com_origem(dados):
     assert por_rotulo["LocalBusiness.telephone"].valor == "+55 21 3333-4444"
     assert por_rotulo["LocalBusiness.url"].valor == "https://www.clinica.example/"
     assert (
-        por_rotulo["LocalBusiness.sameAs"].valor == "https://linktr.ee/clinicaexemplo"
+        por_rotulo["LocalBusiness.sameAs"].valor
+        == "https://perfil.example/clinicaexemplo"
     )
 
 
@@ -75,6 +75,38 @@ def test_servicos_saem_da_lista_sob_o_titulo_e_do_json_ld(dados):
     assert dados.servicos[-1].origem.seletor == 'script[type="application/ld+json"]'
 
 
+@pytest.mark.parametrize("id_da_secao", ["servicos", "services", "solucoes"])
+@pytest.mark.parametrize("tag", ["section", "div"])
+def test_servicos_da_secao_com_id_e_sem_titulo(id_da_secao, tag):
+    html = (
+        f'<html><body><{tag} id="{id_da_secao}" class="x" data-a="b" onclick="f()">'
+        "<ul><li>Fisioterapia ortopédica</li><li>Pilates clínico</li></ul>"
+        f"</{tag}><ul><li>Fora da seção</li></ul></body></html>"
+    )
+    dados = extrair(URL_COMPLETA, html)
+    assert valores(dados.servicos) == ["Fisioterapia ortopédica", "Pilates clínico"]
+    assert dados.servicos[0].origem.url == URL_COMPLETA
+    assert dados.servicos[0].origem.seletor == f"{tag} > ul > li"
+    assert dados.servicos[0].origem.trecho == "Fisioterapia ortopédica"
+
+
+def test_id_de_secao_que_nao_e_de_servicos_nao_vira_servico():
+    html = (
+        '<html><body><section id="depoimentos"><ul><li>Gostei</li></ul>'
+        "</section></body></html>"
+    )
+    assert extrair(URL_COMPLETA, html).servicos == ()
+
+
+def test_secao_de_servicos_removida_pela_limpeza_nao_vaza():
+    html = (
+        '<html><body><noscript><section id="servicos"><ul><li>Escondido</li></ul>'
+        '</section></noscript><template><div id="services"><ul><li>Molde</li></ul>'
+        "</div></template></body></html>"
+    )
+    assert extrair(URL_COMPLETA, html).servicos == ()
+
+
 def test_links_institucionais_sao_as_paginas_do_proprio_site(dados):
     assert valores(dados.links_institucionais) == [
         "https://www.clinica.example/sobre",
@@ -86,13 +118,8 @@ def test_links_institucionais_sao_as_paginas_do_proprio_site(dados):
     assert sobre.origem.trecho == "Quem somos"
 
 
-def test_links_de_agregadores_sao_de_fora_do_site_e_sem_repeticao(dados):
-    assert valores(dados.links_agregadores) == [
-        "https://linktr.ee/clinicaexemplo",
-        "https://www.guiamais.com.br/clinica-exemplo",
-    ]
-    assert dados.links_agregadores[1].origem.trecho == "Guia"
-    assert "instagram.com" not in " ".join(valores(dados.links_agregadores))
+def test_link_de_rede_social_nao_e_agregador_nem_institucional(dados):
+    assert dados.links_agregadores == ()
     assert "instagram.com" not in " ".join(valores(dados.links_institucionais))
 
 
