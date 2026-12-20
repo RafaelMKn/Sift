@@ -1,5 +1,5 @@
 // O monitor sobre a fonte HTTP (as rotas reais de tarefas), com `fetch` falso e dados sintéticos.
-import { act, waitFor } from "@testing-library/react";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { criarFonteHttp } from "../execucoes/fonteHttp";
 import { ESTADOS_EXECUCAO } from "../execucoes/tipos";
@@ -298,6 +298,105 @@ describe("controles idempotentes", () => {
     expect(screen.getByRole("banner")).toHaveTextContent("Pausada");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(servidor.pedidos("pausar")).toBe(1);
+  });
+});
+
+// Só o cancelamento pede confirmação. A confirmação aberta vale para o estado em
+// que foi aberta: se a releitura trouxer outro em que cancelar não vale mais, ela
+// fecha com um aviso e nenhum POST sai (L-110). O servidor recusaria com 409.
+describe("confirmação de cancelamento aberta enquanto o estado muda", () => {
+  afterEach(() => vi.useRealTimers());
+
+  async function abrirConfirmacao(servidor: Servidor) {
+    await abrirDetalhe(servidor, "run-a");
+    await userEvent.click(botao("Cancelar execução"));
+    await screen.findByRole("button", { name: "Confirmar cancelamento" });
+  }
+
+  const confirmacao = () =>
+    screen.queryByRole("button", { name: "Confirmar cancelamento" });
+
+  it.each([
+    ["concluida", "Concluída"],
+    ["falhou", "Falhou"],
+    ["cancelada", "Cancelada"],
+    ["cancelando", "Cancelando"],
+  ])(
+    "se a releitura trouxer %s, a confirmação fecha com aviso e nenhum POST sai",
+    async (novo, rotulo) => {
+      const servidor = criarServidorDeTarefas([tarefa("run-a", "rodando")]);
+      await abrirConfirmacao(servidor);
+      servidor.mudar("run-a", { estado_execucao: novo });
+      await userEvent.click(botao("Atualizar agora"));
+      await waitFor(() =>
+        expect(screen.getByRole("banner")).toHaveTextContent(rotulo),
+      );
+      expect(confirmacao()).toBeNull();
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "O estado da execução mudou",
+      );
+      expect(botao("Cancelar execução")).toBeDisabled();
+      expect(servidor.pedidos()).toBe(0);
+    },
+  );
+
+  it("o polling também fecha a confirmação, e o foco não cai no corpo da página", async () => {
+    const servidor = criarServidorDeTarefas([tarefa("run-a", "rodando")]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    abrir(servidor, "/execucoes/run-a", 1000);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    // O user-event espera um timer real; com relógio falso o clique vai direto.
+    fireEvent.click(botao("Cancelar execução"));
+    expect(confirmacao()).not.toBeNull();
+    servidor.mudar("run-a", { estado_execucao: "concluida" });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(screen.getByRole("banner")).toHaveTextContent("Concluída");
+    expect(confirmacao()).toBeNull();
+    expect(
+      screen.getByRole("group", { name: "Controles da execução" }),
+    ).toHaveFocus();
+    expect(servidor.pedidos()).toBe(0);
+  });
+
+  it("caso de controle: com o estado ainda compatível a confirmação segue e faz um POST só", async () => {
+    const servidor = criarServidorDeTarefas([tarefa("run-a", "rodando")]);
+    await abrirConfirmacao(servidor);
+    // Outro processo pediu a pausa: cancelar ainda vale em pausando.
+    servidor.mudar("run-a", { estado_execucao: "pausando" });
+    await userEvent.click(botao("Atualizar agora"));
+    await waitFor(() =>
+      expect(screen.getByRole("banner")).toHaveTextContent("Pausando"),
+    );
+    expect(confirmacao()).not.toBeNull();
+    expect(screen.queryByText(/O estado da execução mudou/)).toBeNull();
+    await userEvent.dblClick(botao("Confirmar cancelamento"));
+    await waitFor(() =>
+      expect(screen.getByRole("banner")).toHaveTextContent("Cancelando"),
+    );
+    expect(servidor.pedidos()).toBe(1);
+    expect(servidor.pedidos("cancelar")).toBe(1);
+  });
+
+  it("a confirmação segue enquanto cancelar vale e só fecha quando deixa de valer", async () => {
+    const servidor = criarServidorDeTarefas([tarefa("run-a", "pausada")]);
+    await abrirConfirmacao(servidor);
+    servidor.mudar("run-a", { estado_execucao: "na_fila" });
+    await userEvent.click(botao("Atualizar agora"));
+    // Na fila cancelar ainda vale: a confirmação não fecha.
+    await waitFor(() =>
+      expect(screen.getByRole("banner")).toHaveTextContent("Na fila"),
+    );
+    expect(confirmacao()).not.toBeNull();
+    servidor.mudar("run-a", { estado_execucao: "concluida" });
+    await userEvent.click(botao("Atualizar agora"));
+    await waitFor(() => expect(confirmacao()).toBeNull());
+    expect(botao("Pausar")).toBeDisabled();
+    expect(botao("Retomar")).toBeDisabled();
+    expect(servidor.pedidos()).toBe(0);
   });
 });
 

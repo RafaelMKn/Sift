@@ -272,6 +272,27 @@ describe("controles", () => {
     expect(aoPedir).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["concluida", "falhou", "cancelada", "cancelando"] as const)(
+    "a confirmação aberta fecha, sem pedido, quando o estado vira %s",
+    async (novo) => {
+      const aoPedir = vi.fn(async () => {});
+      const { rerender } = render(
+        <Controles estado="rodando" aoPedir={aoPedir} />,
+      );
+      await userEvent.click(botao("Cancelar execução"));
+      expect(botao("Confirmar cancelamento")).toBeVisible();
+      rerender(<Controles estado={novo} aoPedir={aoPedir} />);
+      expect(
+        screen.queryByRole("button", { name: "Confirmar cancelamento" }),
+      ).toBeNull();
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "O estado da execução mudou",
+      );
+      expect(botao("Cancelar execução")).toBeDisabled();
+      expect(aoPedir).not.toHaveBeenCalled();
+    },
+  );
+
   it("cancelar uma execução na fila mostra o instante do término na tela", async () => {
     await abrir("ex-na-fila");
     expect(valorDo("Terminada")).toBe("—");

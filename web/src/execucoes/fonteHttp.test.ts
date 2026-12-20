@@ -167,6 +167,22 @@ describe("erros", () => {
     expect(erro.message).toHaveLength(500);
   });
 
+  it.each([
+    [499, 499],
+    [500, 500],
+    [501, 500],
+  ])(
+    "mensagem de %i caracteres do servidor fica com %i (limite de 500 incluído)",
+    async (tamanho, esperado) => {
+      const detalhe = "b".repeat(tamanho);
+      const erro = await erroDe(
+        fonteComResposta(409, { detail: detalhe }).pausar("x"),
+      );
+      expect(erro.message).toHaveLength(esperado);
+      expect(erro.message).toBe(detalhe.slice(0, 500));
+    },
+  );
+
   it.each([500, 502, 503, 400, 422])(
     "HTTP %i vira indisponivel",
     async (status) => {
