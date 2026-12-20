@@ -47,7 +47,7 @@ layers =
     web
     migracao_beta
     pipeline : lotes : exportar : execucao
-    analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : site
+    analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : planejador_ia : site
     orquestracao
     observacoes : pistas : discovery
     empresas

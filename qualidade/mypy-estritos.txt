@@ -51,7 +51,9 @@ raio_x.orquestracao.lacunas
 raio_x.orquestracao.orcamento
 raio_x.orquestracao.orquestrador
 raio_x.orquestracao.parada
+raio_x.orquestracao.planejamento
 raio_x.orquestracao.prioridade
+raio_x.planejador_ia
 raio_x.db.sqlite
 raio_x.db.sqlite_base
 raio_x.db.sqlite_empresas
