@@ -294,10 +294,16 @@ class _Contagem:
 
 
 class _LinhasSuspeitas:
-    """Quantas linhas lidas até agora pedem olhar campo a campo (para marcar o registro)."""
+    """Estado da leitura de um arquivo, compartilhado entre o leitor de linhas e o de registros.
+
+    `total` conta as linhas lidas até agora que pedem olhar campo a campo (para marcar o
+    registro). `inicio_do_registro` é a linha física em que começa o registro que o leitor
+    de CSV está montando: uma recusa da amostra cita essa linha, não a da continuação.
+    """
 
     def __init__(self) -> None:
         self.total = 0
+        self.inicio_do_registro = 1
 
 
 # ------------------------------------------------------------------ leitura
@@ -323,25 +329,26 @@ def _abrir_binario(caminho: Path, tabela: str) -> Iterator[IO[bytes]]:
         raise _Recusa("arquivo_ilegivel", tabela) from None
 
 
-def _decodificar(bruta: bytes, tabela: str, linha: int) -> str:
+def _decodificar(bruta: bytes, tabela: str, linha: int, inicio: int) -> str:
     """Lê a linha como ISO-8859-1, a codificação dos arquivos publicados.
 
     Nas primeiras `LINHAS_DA_AMOSTRA` linhas do arquivo, NUL (UTF-16/32) ou UTF-8 válido
     com acento (inclusive com BOM) recusam a carga: é o sinal de arquivo inteiro na
     codificação errada. Depois delas, e para C1, quem decide é o campo (`_CampoRuim`):
     em texto ISO-8859-1 um byte isolado fora do padrão é sujeira do dado, não prova de
-    arquivo em outra codificação (#160).
+    arquivo em outra codificação (#160). `linha` é a linha física (decide se está na
+    amostra); a recusa cita `inicio`, a linha em que o registro começa.
     """
     if linha <= LINHAS_DA_AMOSTRA:
         if b"\x00" in bruta:
-            raise _Recusa("codificacao_inesperada", tabela, linha)
+            raise _Recusa("codificacao_inesperada", tabela, inicio)
         if not bruta.isascii():
             try:
                 bruta.decode("utf-8")
             except UnicodeDecodeError:
                 pass
             else:
-                raise _Recusa("codificacao_inesperada", tabela, linha)
+                raise _Recusa("codificacao_inesperada", tabela, inicio)
     return bruta.decode("iso-8859-1")
 
 
@@ -349,7 +356,7 @@ def _linhas_texto(
     binario: IO[bytes], tabela: str, suspeitas: _LinhasSuspeitas
 ) -> Iterator[str]:
     for numero, bruta in enumerate(binario, start=1):
-        texto = _decodificar(bruta, tabela, numero)
+        texto = _decodificar(bruta, tabela, numero, suspeitas.inicio_do_registro)
         if (not bruta.isascii() or b"\x00" in bruta) and _SUSPEITA.search(texto):
             suspeitas.total += 1
         yield texto
@@ -368,6 +375,7 @@ def _registros(
     fim_anterior = 0
     for registro in leitor:
         inicio, fim_anterior = fim_anterior + 1, leitor.line_num
+        suspeitas.inicio_do_registro = fim_anterior + 1
         if suspeitas.total != anterior:
             anterior = suspeitas.total
             problemas = _problemas_do_registro(registro)

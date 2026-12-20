@@ -664,6 +664,37 @@ def test_registro_que_comeca_na_amostra_recusa_tambem_com_utf8_na_linha_de_fora(
     ]
 
 
+@pytest.mark.parametrize("motivo", ["nul", "utf8"])
+@pytest.mark.parametrize(
+    "amostra", [FRONTEIRA, None], ids=["amostra-10", "amostra-1000"]
+)
+def test_issue_160_recusa_antecipada_cita_a_linha_em_que_o_registro_comeca(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    motivo: str,
+    amostra: int | None,
+) -> None:
+    """NUL ou UTF-8 na 2ª linha de um registro que começa na penúltima linha da amostra.
+
+    A linha física com o problema (a última da amostra) é recusada antes de o leitor de
+    CSV entregar o registro; mesmo assim a recusa cita a linha em que ele começa.
+    """
+    if amostra is not None:
+        monkeypatch.setattr(modulo_rfb, "LINHAS_DA_AMOSTRA", amostra)
+    limite = modulo_rfb.LINHAS_DA_AMOSTRA
+    registro = _estab(1)
+    registro[29] = "abre\n" + BRUTOS[motivo].decode("iso-8859-1")
+    arquivos = _escrever_basicos(
+        tmp_path, _fundo_estabs(limite - 2) + [registro], _empresas(1)
+    )
+
+    erro = _refusa(arquivos)
+
+    assert _motivos_de_problemas(erro) == [
+        ("codificacao_inesperada", "rfb_estabelecimentos", limite - 1)
+    ]
+
+
 def test_registro_que_comeca_depois_da_amostra_aceita_e_conta(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
