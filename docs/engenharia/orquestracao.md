@@ -153,7 +153,7 @@ bash verificar.d/py-importlinter.sh
 python scripts/checar-mypy-estritos.py
 ```
 
-Os testes rodam com o `pytest-socket` bloqueando sockets (`--disable-socket` no `pyproject.toml`) e só usam domínios reservados (`example.com`), CNPJ sintético e adaptadores falsos. O pacote está em `mypy.ini` e em `qualidade/mypy-estritos.txt`, módulo a módulo.
+Os testes rodam com o `pytest-socket` bloqueando sockets (`--disable-socket` no `pyproject.toml`) e só usam domínios reservados (`example.com`), CNPJ sintético e adaptadores falsos. O pacote está em `mypy.ini` e em `qualidade/mypy-estritos.txt`, módulo a módulo. O `calibracao.json` entra no pacote instalado por `orquestracao/*.json` no `package-data` do `pyproject.toml`, e `tests/orquestracao/test_orquestracao_empacotamento.py` confere isso.
 
 ## Fora desta parte
 
@@ -161,4 +161,3 @@ Os testes rodam com o `pytest-socket` bloqueando sockets (`--disable-socket` no 
 - **Parte 3 (#39), com a fila durável (#152) e o grafo persistido (#148):** reserva de orçamento atômica entre processos, justiça entre execuções, circuit breaker por fonte, failover para outra fonte elegível, cancelamento durável e o motivo de parada gravado como `RunEvent`. Aqui o orçamento, o cancelamento e o grafo vivem na memória de um processo.
 - **M4:** a implementação real dos gates impeditivos baratos (`AvaliadorDeGates`).
 - **Concorrência de Actions:** o laço executa uma Action por vez; só o `BudgetLedger` é seguro para uso concorrente.
-- **Empacotamento:** `calibracao.json` ainda não está em `package-data` do `pyproject.toml`; hoje o arquivo é lido do código-fonte. Isso entra quando o pacote for ligado a um serviço.
