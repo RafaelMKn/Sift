@@ -12,8 +12,10 @@ O que a fila garante, e como:
   que já existe, qualquer que seja o estado dele, e não grava nada.
 - Um só dono: `tomar` escolhe e grava sob a mesma trava de escrita; item com lease válido nunca é
   entregue. Quem age depois (renovar, checkpoint, concluir, falhar) é conferido na própria
-  transação que grava: precisa ser o dono vigente (mesmo `dono`, mesma `tentativa`, lease ainda
-  válido). Quem não é recebe `LeaseInvalido` e nada é gravado.
+  transação que grava: precisa ser o dono vigente (item deste Workspace, mesmo `dono`, mesma
+  `tentativa`, lease ainda válido). Quem não é recebe `LeaseInvalido` e nada é gravado.
+- Relógio sob a trava: o armazenamento lê o relógio depois de obter a trava de escrita, então
+  esperar por ela não deixa um lease vencido valer. Lease ilegível ou sem fuso conta como vencido.
 - Retry limitado: cada tomada soma uma tentativa. `falhar`, e também um lease que venceu, devolvem
   o item à fila se ainda sobra tentativa e o dão por `falhou` quando as tentativas chegam ao
   `limite_tentativas` do item. O checkpoint e o resultado parcial ficam no item, então a retomada
@@ -28,10 +30,15 @@ tentativas: um item que falhou volta a ser elegível na hora.
 import math
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from raio_x.erros import ConflitoDeIdentidade, ExecucaoInvalida, ReferenciaInexistente
+from raio_x.erros import (
+    ConflitoDeIdentidade,
+    ExecucaoInvalida,
+    LeaseInvalido,
+    ReferenciaInexistente,
+)
 from raio_x.execucao.modelo import ArmazenamentoExecucao, Linha, WorkItem
 
 __all__ = [
@@ -58,16 +65,20 @@ EXECUCAO_SEM_ITEM_NOVO = frozenset({"cancelando", "cancelada", "concluida", "fal
 
 
 class ArmazenamentoFila(ArmazenamentoExecucao, Protocol):
-    """A porta da fila: a da execução (parte 1) mais as operações de lease. `agora` e
-    `lease_expira_em` são instantes UTC canônicos (`AAAA-MM-DDTHH:MM:SS.ffffff+00:00`)."""
+    """A porta da fila: a da execução (parte 1) mais as operações de lease.
+
+    `relogio` devolve o instante UTC canônico (`AAAA-MM-DDTHH:MM:SS.ffffff+00:00`) e é chamado
+    pelo armazenamento DEPOIS de obter a trava de escrita: a validade do lease e o prazo de uma
+    tomada contam desse instante, não de um lido antes de uma espera pela trava.
+    """
 
     def tomar_work_item(
         self,
         workspace_id: str,
         consumidor: str,
         *,
-        agora: str,
-        lease_expira_em: str,
+        relogio: Callable[[], str],
+        duracao_lease_s: float,
         investigation_run_id: str | None = None,
     ) -> Linha | None:
         """Solta os leases vencidos e entrega o item pendente mais antigo, ou `None`."""
@@ -80,8 +91,8 @@ class ArmazenamentoFila(ArmazenamentoExecucao, Protocol):
         *,
         dono: str,
         tentativa: int,
-        agora: str,
-        lease_expira_em: str,
+        relogio: Callable[[], str],
+        duracao_lease_s: float,
     ) -> Linha:
         """Estende (nunca encurta) o lease do dono vigente; senão `LeaseInvalido`."""
         ...
@@ -93,7 +104,7 @@ class ArmazenamentoFila(ArmazenamentoExecucao, Protocol):
         *,
         dono: str,
         tentativa: int,
-        agora: str,
+        relogio: Callable[[], str],
         checkpoint: Any,
         resultado_parcial: Any,
     ) -> Linha:
@@ -107,7 +118,7 @@ class ArmazenamentoFila(ArmazenamentoExecucao, Protocol):
         *,
         dono: str,
         tentativa: int,
-        agora: str,
+        relogio: Callable[[], str],
         resultado: Any,
     ) -> Linha:
         """Conclui o item do dono vigente; o resultado substitui o parcial."""
@@ -120,7 +131,7 @@ class ArmazenamentoFila(ArmazenamentoExecucao, Protocol):
         *,
         dono: str,
         tentativa: int,
-        agora: str,
+        relogio: Callable[[], str],
     ) -> Linha:
         """`pendente` se sobra tentativa, senão `falhou`; só o dono vigente."""
         ...
@@ -129,7 +140,7 @@ class ArmazenamentoFila(ArmazenamentoExecucao, Protocol):
         self,
         workspace_id: str,
         *,
-        agora: str,
+        relogio: Callable[[], str],
         investigation_run_id: str | None = None,
     ) -> list[Linha]:
         """Devolve à fila (ou dá por `falhou`) os itens de lease vencido; devolve os alterados."""
@@ -150,7 +161,7 @@ def _texto(valor: object, campo: str) -> str:
     return valor
 
 
-def _duracao(valor: object) -> timedelta:
+def _duracao(valor: object) -> None:
     if (
         isinstance(valor, bool)
         or not isinstance(valor, int | float)
@@ -160,7 +171,6 @@ def _duracao(valor: object) -> timedelta:
         raise ExecucaoInvalida(
             f"A duração do lease deve ser um número de segundos maior que 0 e até {DURACAO_MAXIMA_LEASE_S}."
         )
-    return timedelta(seconds=valor)
 
 
 def _consumidor(valor: object) -> str:
@@ -197,9 +207,9 @@ class Fila:
             )
         return agora.astimezone(UTC)
 
-    @staticmethod
-    def _instante(valor: datetime) -> str:
-        return valor.isoformat(timespec="microseconds")
+    def _agora_canonico(self) -> str:
+        """O instante de agora em UTC canônico. É o `relogio` que o armazenamento chama sob a trava."""
+        return self._agora().isoformat(timespec="microseconds")
 
     # ------------------------------------------------------------------ enfileirar
     def enfileirar(
@@ -235,7 +245,6 @@ class Fila:
             raise ExecucaoInvalida(
                 "O limite de tentativas deve ser um inteiro de 1 em diante."
             )
-        agora = self._instante(self._agora())
         with self._arm.transacao():  # a decisão e a gravação sob a mesma trava
             existente = self._arm.obter_work_item_por_chave(
                 self._ws, investigation_run_id, acao, recurso, escopo
@@ -267,7 +276,7 @@ class Fila:
                 recurso,
                 escopo,
                 limite_tentativas,
-                agora,
+                self._agora_canonico(),  # lido sob a trava
             )
             return WorkItem.de_linha(linha), criado
 
@@ -283,24 +292,26 @@ class Fila:
 
         Pronto é pendente, de execução `rodando`, ou com lease vencido que ainda tem tentativa. Os
         leases vencidos são soltos na mesma transação. O item devolvido traz o checkpoint e o
-        resultado parcial gravados antes, para o consumidor retomar sem repetir o que já fez.
+        resultado parcial gravados antes, para o consumidor retomar sem repetir o que já fez. O
+        relógio é lido sob a trava de escrita: a espera por ela não encurta nem vence o lease.
         """
         _consumidor(consumidor)
-        duracao = _duracao(duracao_lease_s)
-        agora = self._agora()
+        _duracao(duracao_lease_s)
         linha = self._arm.tomar_work_item(
             self._ws,
             consumidor,
-            agora=self._instante(agora),
-            lease_expira_em=self._instante(agora + duracao),
+            relogio=self._agora_canonico,
+            duracao_lease_s=duracao_lease_s,
             investigation_run_id=investigation_run_id,
         )
         return None if linha is None else WorkItem.de_linha(linha)
 
-    @staticmethod
-    def _posse(item: WorkItem) -> dict[str, Any]:
+    def _posse(self, item: WorkItem) -> dict[str, Any]:
+        """Quem age sobre o item: o dono, a tentativa e o Workspace de origem (chave composta do item)."""
         if not isinstance(item, WorkItem):
             raise ExecucaoInvalida("O item deve ser o que a fila entregou.")
+        if item.workspace_id != self._ws:
+            raise LeaseInvalido("O item é de outro Workspace; nada foi gravado.")
         return {
             "work_item_id": item.work_item_id,
             "dono": item.dono,
@@ -309,14 +320,13 @@ class Fila:
 
     def renovar(self, item: WorkItem, *, duracao_lease_s: float = 60) -> WorkItem:
         """Estende o lease do item por `duracao_lease_s` a partir de agora; nunca o encurta."""
-        duracao = _duracao(duracao_lease_s)
-        agora = self._agora()
+        _duracao(duracao_lease_s)
         return WorkItem.de_linha(
             self._arm.renovar_lease(
                 self._ws,
                 **self._posse(item),
-                agora=self._instante(agora),
-                lease_expira_em=self._instante(agora + duracao),
+                relogio=self._agora_canonico,
+                duracao_lease_s=duracao_lease_s,
             )
         )
 
@@ -332,7 +342,7 @@ class Fila:
             self._arm.gravar_checkpoint(
                 self._ws,
                 **self._posse(item),
-                agora=self._instante(self._agora()),
+                relogio=self._agora_canonico,
                 checkpoint=checkpoint,
                 resultado_parcial=resultado_parcial,
             )
@@ -344,7 +354,7 @@ class Fila:
             self._arm.concluir_work_item(
                 self._ws,
                 **self._posse(item),
-                agora=self._instante(self._agora()),
+                relogio=self._agora_canonico,
                 resultado=resultado,
             )
         )
@@ -355,7 +365,7 @@ class Fila:
             self._arm.falhar_work_item(
                 self._ws,
                 **self._posse(item),
-                agora=self._instante(self._agora()),
+                relogio=self._agora_canonico,
             )
         )
 
@@ -367,7 +377,7 @@ class Fila:
             WorkItem.de_linha(linha)
             for linha in self._arm.liberar_leases_vencidos(
                 self._ws,
-                agora=self._instante(self._agora()),
+                relogio=self._agora_canonico,
                 investigation_run_id=investigation_run_id,
             )
         ]

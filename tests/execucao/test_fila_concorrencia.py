@@ -4,6 +4,8 @@ Sem `sleep`: o relógio é injetado e fixo, e a largada vem de `Barrier`. Um tes
 processo consumidor no meio do trabalho.
 """
 
+import json
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -14,6 +16,7 @@ import pytest
 from execucao_sintetica import AGORA, WS_A
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
+from raio_x.erros import LeaseInvalido
 from raio_x.execucao.fila import Fila
 
 INICIO = datetime(2026, 12, 1, 12, 0, 0, tzinfo=UTC)
@@ -192,3 +195,123 @@ def test_processo_consumidor_morto_no_meio_tem_o_item_retomado_do_checkpoint(pas
         assert len(arm.execucao.listar_work_items(WS_A, RUN)) == 1
     finally:
         arm.fechar()
+
+
+def test_espera_pela_trava_que_cruza_a_validade_do_lease_recusa_a_escrita(pasta):
+    """Achado 1 (L-011), com duas conexões reais: outra transação segura a trava de escrita e só
+    deixa o relógio passar do prazo antes de soltá-la; quem esperava já não é o dono."""
+    _preparar(pasta, 1)
+    agora = [INICIO]
+    trava_tomada = threading.Event()
+    leu_o_relogio = threading.Event()
+    falhas: list[BaseException] = []
+
+    def relogio() -> datetime:
+        leu_o_relogio.set()
+        return agora[0]
+
+    arm = ArmazenamentoSqlite.abrir(pasta)
+    try:
+        tomado = Fila(arm.execucao, WS_A, relogio=lambda: INICIO).tomar(
+            "w1", duracao_lease_s=30
+        )
+        caminho = arm.tx.execute("PRAGMA database_list").fetchone()[2]
+
+        def segurar_a_trava() -> None:
+            outra = sqlite3.connect(caminho, isolation_level=None, timeout=5)
+            try:
+                outra.execute("BEGIN IMMEDIATE")
+                trava_tomada.set()
+                # Quem lê o relógio antes de ter a trava o fixa em INICIO e avisa aqui; quem o lê
+                # depois só avisa quando esta transação já terminou.
+                leu_o_relogio.wait(timeout=0.3)
+                agora[0] = INICIO + timedelta(
+                    seconds=31
+                )  # o lease venceu com a trava presa
+                outra.execute("ROLLBACK")
+            except BaseException as erro:  # noqa: BLE001 — repassada ao teste.
+                falhas.append(erro)
+                trava_tomada.set()
+            finally:
+                outra.close()
+
+        fio = threading.Thread(target=segurar_a_trava)
+        fio.start()
+        assert trava_tomada.wait(timeout=10)
+        atrasada = Fila(arm.execucao, WS_A, relogio=relogio)
+        with pytest.raises(LeaseInvalido):
+            atrasada.renovar(
+                tomado, duracao_lease_s=30
+            )  # espera a trava, que só sai após 31 s
+        fio.join(timeout=30)
+        assert not fio.is_alive() and falhas == []
+        (linha,) = arm.execucao.listar_work_items(WS_A, RUN)
+        assert (
+            linha["lease_expira_em"] == "2026-12-01T12:00:30.000000+00:00"
+        )  # intocado
+    finally:
+        arm.fechar()
+
+
+_CONSUMIDOR_DE_UM_PROCESSO = """
+import json, sys, time
+from pathlib import Path
+from raio_x.db.sqlite import ArmazenamentoSqlite
+from raio_x.execucao.fila import Fila
+
+pasta, nome, sinais = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+arm = ArmazenamentoSqlite.abrir(pasta)
+fila = Fila(arm.execucao, "ws-a")  # relógio real: este processo não combina nada com o outro
+item = fila.tomar(nome, duracao_lease_s=300)
+(sinais / nome).write_text("segurando")  # só segue quando os dois seguram um item ao mesmo tempo
+limite = time.monotonic() + 30
+while len(list(sinais.iterdir())) < 2:
+    if time.monotonic() > limite:
+        sys.exit(3)
+    time.sleep(0.01)
+feitos = []
+while item is not None:
+    feitos.append(item.work_item_id)
+    fila.concluir(item, resultado={"por": nome})
+    item = fila.tomar(nome, duracao_lease_s=300)
+arm.fechar()
+print(json.dumps(feitos))
+"""
+
+
+def test_dois_processos_consumindo_a_mesma_fila_executam_cada_item_uma_vez(
+    pasta, tmp_path
+):
+    """Critério 1 com processos de verdade: cada um com a sua conexão, os dois participam."""
+    _preparar(pasta, 24)
+    sinais = tmp_path / "sinais"
+    sinais.mkdir()
+    comando = [sys.executable, "-c", _CONSUMIDOR_DE_UM_PROCESSO, str(pasta)]
+    processos = {
+        nome: subprocess.Popen(  # noqa: S603 — interpretador do próprio teste, código fixo.
+            [*comando, nome, str(sinais)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for nome in ("proc-a", "proc-b")
+    }
+    feitos: dict[str, list[str]] = {}
+    for nome, processo in processos.items():
+        saida, erro = processo.communicate(timeout=60)
+        assert processo.returncode == 0, erro
+        feitos[nome] = json.loads(saida)
+    assert all(feitos.values())  # os dois processos executaram itens
+    execucoes = Counter(item for ids in feitos.values() for item in ids)
+    linhas = _linhas(pasta)
+    assert len(linhas) == 24
+    assert set(execucoes) == {linha["work_item_id"] for linha in linhas}
+    assert set(execucoes.values()) == {1}  # cada item foi executado exatamente uma vez
+    assert {(linha["estado"], linha["tentativas"]) for linha in linhas} == {
+        ("concluido", 1)
+    }
+    por_quem = {item: nome for nome, ids in feitos.items() for item in ids}
+    assert all(
+        linha["resultado_parcial"] == {"por": por_quem[linha["work_item_id"]]}
+        for linha in linhas
+    )

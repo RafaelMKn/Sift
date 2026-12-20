@@ -6,6 +6,7 @@ Relógio injetado (`Relogio`): nenhum teste dorme. Só dados sintéticos.
 import dataclasses
 import inspect
 import math
+import sqlite3
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
@@ -559,15 +560,9 @@ def test_item_que_nao_esta_em_execucao_e_recusado(fila, arm, operacao):
 
 
 @pytest.mark.parametrize("operacao", sorted(OPERACOES))
-def test_item_inexistente_ou_de_outro_workspace_e_recusado(
-    fila, arm, relogio, operacao
-):
+def test_item_inexistente_e_recusado_sem_gravar(fila, arm, operacao):
     tomado = _preparar_tomado(fila)
-    levar_a(arm, WS_B, "run-1", "rodando")
-    fila_b = Fila(arm.execucao, WS_B, relogio=relogio, gerar_id=Ids())
     antes = _foto(arm)
-    with pytest.raises(ReferenciaInexistente):
-        OPERACOES[operacao](fila_b, tomado)
     with pytest.raises(ReferenciaInexistente):
         OPERACOES[operacao](
             fila, dataclasses.replace(tomado, work_item_id="nao-existe")
@@ -860,7 +855,16 @@ def test_operacao_com_algo_que_nao_e_o_item_entregue_e_recusada(fila):
 
 # ------------------------------------------------------------ o adaptador recusa sozinho (sem passar pela Fila)
 CANONICO = "2026-12-01T12:00:00.000000+00:00"
-DEPOIS_CANONICO = "2026-12-01T12:01:00.000000+00:00"
+
+
+def _relogio_do_adaptador(instante=CANONICO):
+    return lambda: instante
+
+
+def test_os_limites_do_adaptador_repetem_os_da_fila():
+    adaptador = sqlite_execucao.ExecucaoSqlite
+    assert adaptador._LIMITE_DO_LEASE_S == DURACAO_MAXIMA_LEASE_S
+    assert adaptador._LIMITE_DO_DONO == modulo_fila.LIMITE_DO_DONO
 
 
 @pytest.mark.parametrize(
@@ -876,38 +880,75 @@ DEPOIS_CANONICO = "2026-12-01T12:01:00.000000+00:00"
         20261201,
     ],
 )
-def test_adaptador_recusa_instante_fora_do_formato_canonico(arm, instante):
-    levar_a(arm, WS_A, "run-1", "rodando")
+def test_adaptador_recusa_relogio_que_devolve_instante_fora_do_formato_canonico(
+    arm, fila, instante
+):
+    """O relógio é lido sob a trava; um instante inválido desfaz a transação sem gravar nada."""
+    _enfileirar(fila)
+    tomado = fila.tomar("w1", duracao_lease_s=60)
+    relogio = _relogio_do_adaptador(instante)
+    ident = {"dono": "w1", "tentativa": 1, "relogio": relogio}
     antes = _foto(arm)
-    with pytest.raises(ExecucaoInvalida, match="canônico"):
-        arm.execucao.tomar_work_item(
-            WS_A, "w1", agora=instante, lease_expira_em=DEPOIS_CANONICO
-        )
-    with pytest.raises(ExecucaoInvalida, match="canônico"):
-        arm.execucao.tomar_work_item(
-            WS_A, "w1", agora=CANONICO, lease_expira_em=instante
-        )
-    with pytest.raises(ExecucaoInvalida, match="canônico"):
-        arm.execucao.liberar_leases_vencidos(WS_A, agora=instante)
-    assert _foto(arm) == antes
-
-
-@pytest.mark.parametrize("fim", [CANONICO, "2026-12-01T11:59:59.999999+00:00"])
-def test_adaptador_recusa_validade_que_nao_e_posterior_a_agora(arm, fim):
-    levar_a(arm, WS_A, "run-1", "rodando")
-    antes = _foto(arm)
-    with pytest.raises(ExecucaoInvalida, match="posterior"):
-        arm.execucao.tomar_work_item(WS_A, "w1", agora=CANONICO, lease_expira_em=fim)
-    with pytest.raises(ExecucaoInvalida, match="posterior"):
-        arm.execucao.renovar_lease(
+    chamadas = [
+        lambda: arm.execucao.tomar_work_item(
+            WS_A, "w2", relogio=relogio, duracao_lease_s=60
+        ),
+        lambda: arm.execucao.renovar_lease(
+            WS_A, tomado.work_item_id, **ident, duracao_lease_s=60
+        ),
+        lambda: arm.execucao.gravar_checkpoint(
             WS_A,
-            "i",
-            dono="w1",
-            tentativa=1,
-            agora=CANONICO,
-            lease_expira_em=fim,
-        )
+            tomado.work_item_id,
+            **ident,
+            checkpoint={"a": 1},
+            resultado_parcial=None,
+        ),
+        lambda: arm.execucao.concluir_work_item(
+            WS_A, tomado.work_item_id, **ident, resultado=None
+        ),
+        lambda: arm.execucao.falhar_work_item(WS_A, tomado.work_item_id, **ident),
+        lambda: arm.execucao.liberar_leases_vencidos(WS_A, relogio=relogio),
+    ]
+    for chamada in chamadas:
+        with pytest.raises(ExecucaoInvalida, match="canônico"):
+            chamada()
     assert _foto(arm) == antes
+    assert not arm.tx.in_transaction
+
+
+@pytest.mark.parametrize("relogio", ["ontem", None, 20261201, CANONICO])
+def test_adaptador_recusa_relogio_que_nao_e_uma_funcao(arm, relogio):
+    levar_a(arm, WS_A, "run-1", "rodando")
+    antes = _foto(arm)
+    with pytest.raises(ExecucaoInvalida, match="relógio"):
+        arm.execucao.tomar_work_item(WS_A, "w1", relogio=relogio, duracao_lease_s=60)
+    with pytest.raises(ExecucaoInvalida, match="relógio"):
+        arm.execucao.liberar_leases_vencidos(WS_A, relogio=relogio)
+    assert _foto(arm) == antes
+
+
+@pytest.mark.parametrize(
+    "duracao",
+    [0, -5, math.nan, math.inf, True, "30", None, DURACAO_MAXIMA_LEASE_S + 1],
+)
+def test_adaptador_recusa_duracao_de_lease_invalida_sem_ler_o_relogio(arm, duracao):
+    levar_a(arm, WS_A, "run-1", "rodando")
+    antes = _foto(arm)
+    lidos: list[str] = []
+
+    def relogio():
+        lidos.append("lido")
+        return CANONICO
+
+    with pytest.raises(ExecucaoInvalida, match="duração"):
+        arm.execucao.tomar_work_item(
+            WS_A, "w1", relogio=relogio, duracao_lease_s=duracao
+        )
+    with pytest.raises(ExecucaoInvalida, match="duração"):
+        arm.execucao.renovar_lease(
+            WS_A, "i", dono="w1", tentativa=1, relogio=relogio, duracao_lease_s=duracao
+        )
+    assert lidos == [] and _foto(arm) == antes
 
 
 @pytest.mark.parametrize(
@@ -921,7 +962,7 @@ def test_adaptador_recusa_validade_que_nao_e_posterior_a_agora(arm, fim):
         {"tentativa": True},
         {"tentativa": 1.0},
         {"work_item_id": ""},
-        {"agora": "ontem"},
+        {"relogio": "ontem"},
     ],
 )
 def test_adaptador_recusa_posse_malformada_em_toda_operacao(arm, fila, mudanca):
@@ -931,15 +972,13 @@ def test_adaptador_recusa_posse_malformada_em_toda_operacao(arm, fila, mudanca):
         "work_item_id": tomado.work_item_id,
         "dono": "w1",
         "tentativa": 1,
-        "agora": CANONICO,
+        "relogio": _relogio_do_adaptador(),
     }
     base.update(mudanca)
     ident, comuns = base.pop("work_item_id"), base
     antes = _foto(arm)
     chamadas = [
-        lambda: arm.execucao.renovar_lease(
-            WS_A, ident, **comuns, lease_expira_em=DEPOIS_CANONICO
-        ),
+        lambda: arm.execucao.renovar_lease(WS_A, ident, **comuns, duracao_lease_s=60),
         lambda: arm.execucao.gravar_checkpoint(
             WS_A, ident, **comuns, checkpoint={"a": 1}, resultado_parcial=None
         ),
@@ -957,13 +996,229 @@ def test_adaptador_exige_run_id_nao_vazio_ao_filtrar(arm):
         lambda: arm.execucao.tomar_work_item(
             WS_A,
             "w1",
-            agora=CANONICO,
-            lease_expira_em=DEPOIS_CANONICO,
+            relogio=_relogio_do_adaptador(),
+            duracao_lease_s=60,
             investigation_run_id="",
         ),
         lambda: arm.execucao.liberar_leases_vencidos(
-            WS_A, agora=CANONICO, investigation_run_id=""
+            WS_A, relogio=_relogio_do_adaptador(), investigation_run_id=""
         ),
     ):
         with pytest.raises(ExecucaoInvalida):
             chamada()
+
+
+# ------------------------------------------------------------ rodada 2 (QA do PR #168)
+# Achado 1 (L-011): o relógio é lido DEPOIS de a escrita obter a trava, para validar o lease e
+# para calcular o prazo de uma tomada.
+class RelogioNaTrava:
+    """Relógio que só passa do prazo depois que a escrita já tem a trava.
+
+    Simula a espera pelo `BEGIN IMMEDIATE` que cruza a validade de um lease: antes de a trava ser
+    tomada o relógio marca `antes`; com a trava tomada, `depois`. Quem lê o relógio antes de
+    pedir a trava vê `antes`. A trava é detectada por uma segunda conexão que tenta escrever.
+    """
+
+    def __init__(self, arm, antes: datetime, depois: datetime) -> None:
+        self._caminho = arm.tx.execute("PRAGMA database_list").fetchone()[2]
+        self.antes, self.depois = antes, depois
+        self.leituras: list[bool] = []
+
+    def __call__(self) -> datetime:
+        sonda = sqlite3.connect(self._caminho, timeout=0, isolation_level=None)
+        try:
+            try:
+                sonda.execute("BEGIN IMMEDIATE")
+                sonda.execute("ROLLBACK")
+                travado = False
+            except sqlite3.OperationalError:
+                travado = True
+        finally:
+            sonda.close()
+        self.leituras.append(travado)
+        return self.depois if travado else self.antes
+
+
+def _fila_com_relogio_na_trava(arm, antes_s, depois_s):
+    relogio = RelogioNaTrava(
+        arm, INICIO + timedelta(seconds=antes_s), INICIO + timedelta(seconds=depois_s)
+    )
+    return Fila(arm.execucao, WS_A, relogio=relogio, gerar_id=Ids()), relogio
+
+
+@pytest.mark.parametrize("operacao", sorted(OPERACOES))
+def test_a_validade_do_lease_e_conferida_com_o_relogio_lido_sob_a_trava(
+    fila, arm, operacao
+):
+    """O lease vale até 30 s. Antes da trava o relógio marca 10 s; com a trava, 31 s: recusa."""
+    tomado = _preparar_tomado(fila)
+    atrasada, relogio = _fila_com_relogio_na_trava(arm, 10, 31)
+    antes = _foto(arm)
+    with pytest.raises(LeaseInvalido, match="dono vigente"):
+        OPERACOES[operacao](atrasada, tomado)
+    assert relogio.leituras == [True]  # lido uma vez, e com a trava tomada
+    assert _foto(arm) == antes
+
+
+def test_a_tomada_ve_o_lease_vencido_durante_a_espera_pela_trava(fila, arm):
+    primeiro = _preparar_tomado(fila)  # w1, lease até 30 s
+    atrasada, relogio = _fila_com_relogio_na_trava(arm, 10, 31)
+    retomado = atrasada.tomar("w2", duracao_lease_s=30)
+    assert retomado is not None
+    assert (retomado.work_item_id, retomado.dono, retomado.tentativas) == (
+        primeiro.work_item_id,
+        "w2",
+        2,
+    )
+    assert relogio.leituras == [True]
+
+
+def test_o_prazo_da_tomada_conta_do_relogio_sob_a_trava(fila, arm):
+    _enfileirar(fila)
+    atrasada, _ = _fila_com_relogio_na_trava(arm, 10, 40)
+    tomado = atrasada.tomar("w1", duracao_lease_s=30)
+    assert tomado.lease_expira_em == "2026-12-01T12:01:10.000000+00:00"  # 40 s + 30 s
+
+
+def test_o_prazo_da_renovacao_conta_do_relogio_sob_a_trava(fila, arm):
+    tomado = _preparar_tomado(fila)  # até 30 s
+    atrasada, _ = _fila_com_relogio_na_trava(arm, 5, 20)
+    renovado = atrasada.renovar(tomado, duracao_lease_s=30)
+    assert renovado.lease_expira_em == "2026-12-01T12:00:50.000000+00:00"  # 20 s + 30 s
+
+
+def test_liberar_vencidos_usa_o_relogio_sob_a_trava(fila, arm):
+    tomado = _preparar_tomado(fila)
+    atrasada, relogio = _fila_com_relogio_na_trava(arm, 10, 31)
+    soltos = atrasada.liberar_vencidos()
+    assert [(i.work_item_id, i.estado, i.dono) for i in soltos] == [
+        (tomado.work_item_id, "pendente", None)
+    ]
+    assert relogio.leituras == [True]
+
+
+# Achado 2 (L-068): a posse inclui o Workspace do item.
+@pytest.mark.parametrize("operacao", sorted(OPERACOES))
+def test_item_de_outro_workspace_nao_altera_o_item_de_mesmo_id_do_destino(
+    arm, relogio, operacao
+):
+    levar_a(arm, WS_A, "run-1", "rodando")
+    levar_a(arm, WS_B, "run-1", "rodando")
+    fila_a = Fila(arm.execucao, WS_A, relogio=relogio, gerar_id=lambda: "mesmo-id")
+    fila_b = Fila(arm.execucao, WS_B, relogio=relogio, gerar_id=lambda: "mesmo-id")
+    fila_a.enfileirar("run-1", "coletar", "dominio:a.example", "home")
+    fila_b.enfileirar("run-1", "coletar", "dominio:b.example", "home")
+    de_a = fila_a.tomar("w1", duracao_lease_s=30)
+    de_b = fila_b.tomar(
+        "w1", duracao_lease_s=30
+    )  # mesmo dono, mesma tentativa, lease válido
+    assert de_a.work_item_id == de_b.work_item_id
+    assert (de_a.workspace_id, de_b.workspace_id) == (WS_A, WS_B)
+    antes = _foto(arm)
+    with pytest.raises(LeaseInvalido, match="outro Workspace"):
+        OPERACOES[operacao](fila_b, de_a)
+    assert _foto(arm) == antes  # a linha do destino, e a de origem, ficaram intactas
+    assert (
+        OPERACOES["renovar"](fila_b, de_b).workspace_id == WS_B
+    )  # o dono legítimo age
+
+
+def test_a_recusa_de_outro_workspace_nao_traz_ids_nem_dono(arm, relogio):
+    levar_a(arm, WS_A, "run-1", "rodando")
+    levar_a(arm, WS_B, "run-1", "rodando")
+    fila_a = Fila(arm.execucao, WS_A, relogio=relogio, gerar_id=lambda: "id-secreto")
+    fila_b = Fila(arm.execucao, WS_B, relogio=relogio)
+    fila_a.enfileirar("run-1", "coletar", "r", "e")
+    de_a = fila_a.tomar("dono-secreto", duracao_lease_s=30)
+    with pytest.raises(LeaseInvalido) as erro:
+        fila_b.concluir(de_a, resultado=1)
+    texto = str(erro.value)
+    assert not {"id-secreto", "dono-secreto", WS_A, WS_B} & set(texto.split())
+    assert "id-secreto" not in texto and "dono-secreto" not in texto
+
+
+# Achado 3 (L-013): lease ilegível ou sem fuso conta como vencido (mesma regra da recuperação, #167).
+ILEGIVEIS = [
+    "ilegivel",  # ordena depois de qualquer data
+    "2999-01-01T00:00:00",  # sem fuso
+    "2999-01-01",  # sem hora nem fuso
+    "2999-99-99T00:00:00+00:00",  # data que não existe, com fuso
+]
+
+
+def _estragar_lease(arm, item, valor):
+    arm.tx.execute(
+        "UPDATE work_item SET lease_expira_em = ? WHERE workspace_id = ? AND work_item_id = ?",
+        (valor, WS_A, item.work_item_id),
+    )
+
+
+@pytest.mark.parametrize("lease", ILEGIVEIS)
+def test_lease_ilegivel_ou_sem_fuso_conta_como_vencido_e_o_item_e_retomado(
+    fila, arm, lease
+):
+    tomado = _preparar_tomado(fila)
+    _estragar_lease(arm, tomado, lease)
+    retomado = fila.tomar("w2", duracao_lease_s=30)
+    assert retomado is not None
+    assert (retomado.work_item_id, retomado.dono, retomado.tentativas) == (
+        tomado.work_item_id,
+        "w2",
+        2,
+    )
+
+
+@pytest.mark.parametrize("lease", ILEGIVEIS)
+def test_liberar_vencidos_solta_o_lease_ilegivel_e_respeita_o_limite(fila, arm, lease):
+    (um,) = _enfileirar(fila, limite=3)
+    (dois,) = fila.enfileirar(
+        "run-1", "coletar", "dominio:fim.example", "home", limite_tentativas=1
+    )[:1]
+    primeiro, segundo = (
+        fila.tomar("w1", duracao_lease_s=30),
+        fila.tomar("w1", duracao_lease_s=30),
+    )
+    assert {primeiro.work_item_id, segundo.work_item_id} == {
+        um.work_item_id,
+        dois.work_item_id,
+    }
+    _estragar_lease(arm, primeiro, lease)
+    _estragar_lease(arm, segundo, lease)
+    soltos = {
+        i.work_item_id: (i.estado, i.dono, i.lease_expira_em)
+        for i in fila.liberar_vencidos()
+    }
+    assert soltos == {
+        um.work_item_id: ("pendente", None, None),
+        dois.work_item_id: ("falhou", None, None),  # a única tentativa já foi gasta
+    }
+
+
+@pytest.mark.parametrize("lease", ILEGIVEIS)
+@pytest.mark.parametrize("operacao", sorted(OPERACOES))
+def test_dono_de_lease_ilegivel_nao_escreve(fila, arm, operacao, lease):
+    tomado = _preparar_tomado(fila)
+    _estragar_lease(arm, tomado, lease)
+    antes = _foto(arm)
+    with pytest.raises(LeaseInvalido, match="dono vigente"):
+        OPERACOES[operacao](fila, tomado)
+    assert _foto(arm) == antes
+
+
+@pytest.mark.parametrize(
+    "lease", ["2999-01-01T00:00:00+00:00", "2999-01-01T00:00:00-03:00"]
+)
+def test_lease_legivel_com_fuso_no_futuro_continua_valido(fila, arm, lease):
+    tomado = _preparar_tomado(fila)
+    _estragar_lease(arm, tomado, lease)
+    assert fila.liberar_vencidos() == []
+    assert fila.tomar("w2", duracao_lease_s=30) is None
+
+
+def test_renovar_um_lease_com_outro_fuso_grava_o_maior_em_utc_canonico(fila, arm):
+    tomado = _preparar_tomado(fila)
+    _estragar_lease(arm, tomado, "2999-01-01T00:00:00-03:00")  # 03:00 UTC
+    renovado = fila.renovar(
+        tomado, duracao_lease_s=30
+    )  # o novo prazo é bem menor: não encurta
+    assert renovado.lease_expira_em == "2999-01-01T03:00:00.000000+00:00"
