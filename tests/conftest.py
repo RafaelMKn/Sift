@@ -1,4 +1,5 @@
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -86,10 +87,18 @@ def _pg_url():
     pgserver = pytest.importorskip(
         "pgserver", reason="instale pgserver ou defina DATABASE_URL_TESTE"
     )
-    servidor = pgserver.get_server(
-        tempfile.mkdtemp(prefix="raio-x-pg-"), cleanup_mode="stop"
-    )
-    yield servidor.get_uri()
+    # `cleanup_mode="delete"` para o servidor e apaga a pasta de dados; o `finally` repete
+    # a remoção para o caso de teste que falha, de erro ao subir o servidor ou de parada
+    # que não chegou ao fim (#159). O modo `"stop"` deixava uma pasta `raio-x-pg-*` por sessão.
+    pgdata = Path(tempfile.mkdtemp(prefix="raio-x-pg-"))
+    try:
+        servidor = pgserver.get_server(pgdata, cleanup_mode="delete")
+        try:
+            yield servidor.get_uri()
+        finally:
+            servidor.cleanup()
+    finally:
+        shutil.rmtree(pgdata, ignore_errors=True)
 
 
 @pytest.fixture

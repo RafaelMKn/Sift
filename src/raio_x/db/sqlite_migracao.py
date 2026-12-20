@@ -15,8 +15,8 @@ _LEAD = (
     " arquivo_markdown, migrado_em"
 )
 _EXECUCAO = (
-    "workspace_id, investigation_run_id, origem, id_legado, rodada_id, iniciada_em,"
-    " versao_codigo, migrado_em"
+    "workspace_id, investigation_run_id, estado, tipo_origem, origem, id_legado, rodada_id,"
+    " iniciada_em, versao_codigo, migrado_em, criada_em"
 )
 _REGISTRO = "workspace_id, origem, id_legado, rodada_id, registro, sha256, migrado_em"
 _EVIDENCIA = "workspace_id, evidence_id, snapshot_id, trecho, tipo, url_origem, coletado_em, registrado_em"
@@ -170,7 +170,7 @@ class MigracaoSqlite:
         with escrita(self._c.tx) as tx:
             return (
                 tx.execute(
-                    f"INSERT INTO investigation_run ({_EXECUCAO}) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",  # noqa: S608
+                    f"INSERT INTO investigation_run ({_EXECUCAO}) VALUES (?, ?, 'concluida', 'migrada', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",  # noqa: S608
                     (
                         workspace_id,
                         investigation_run_id,
@@ -179,6 +179,7 @@ class MigracaoSqlite:
                         rodada_id,
                         iniciada_em,
                         versao_codigo,
+                        migrado_em,
                         migrado_em,
                     ),
                 ).rowcount

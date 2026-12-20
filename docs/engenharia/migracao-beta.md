@@ -161,7 +161,7 @@ A #104 é a parte 3 da #32. Implementa os passos 1 a 4 e a carga do passo 3 num 
   | `lote_legado` | Seção 2, linha "Lote": o agrupamento de `lotes/historico.json`, que a ADR 0010 não tem como entidade |
   | `oferta` | Seção 2, linha de `workspace/portfolio.json`, e proposta 3 da seção 8: o `id` do portfólio vira `oferta_id` |
   | `migracao_lead` | Passos 2 e 4: a tabela de correspondência `(origem, id_legado)` para `company_id`, com o domínio legado e o caminho do markdown |
-  | `investigation_run` | Seção 2, linha "Rodada", e a chave de idempotência `(origem, id, rodada_id)` da seção 3 |
+  | `investigation_run` | Seção 2, linha "Rodada", e a chave de idempotência `(origem, id, rodada_id)` da seção 3; a migração `0003` (#145) a refaz com o estado de execução, mantendo estas linhas como `migrada` e `concluida` ([execuções duráveis](execucao.md)) |
   | `registro_legado` | Seção 2: a cópia fiel do registro de `resultado.json`, uma por `(origem, id, rodada_id)` |
   | `evidence` | Seção 2, linha de `verificacao.dimensoes[].evidencias[]`, e proposta 4 da seção 8: Evidence só com Snapshot |
 
