@@ -381,25 +381,28 @@ def _evidencias_do_claim(servico, ws: str, claim_id: str, prazo_dias: int) -> di
 
 
 def _evidencias(a) -> int:
-    """`raio-x evidencias claim ID`: só leitura. Não cria o banco: sem ele, o comando recusa."""
+    """`raio-x evidencias claim ID`: consulta o banco transacional existente."""
+    from datetime import UTC, date, datetime
+
     from raio_x.db.sqlite import (
-        ARQUIVO_TRANSACIONAL,
-        ArmazenamentoSqlite,
+        consultar_evidencias_sem_tocar,
         pasta_do_banco,
     )
     from raio_x.evidencias import ServicoEvidencias
 
-    pasta = pasta_do_banco(a.saida)
-    if not (pasta / ARQUIVO_TRANSACIONAL).is_file():
-        print(
-            "Leitura recusada: a pasta de saída não tem banco SQLite.", file=sys.stderr
-        )
-        return 1
     try:
-        with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
+        maximo = (date.max - datetime.now(UTC).date()).days
+        if not 1 <= a.prazo_dias <= maximo:
+            raise ValueError(
+                f"O prazo precisa estar no intervalo de 1 a {maximo} dias."
+            )
+        with consultar_evidencias_sem_tocar(pasta_do_banco(a.saida)) as (
+            evidencias,
+            observacoes,
+        ):
             servico = ServicoEvidencias(
-                armazenamento.evidencias,
-                armazenamento.observacoes,
+                evidencias,
+                observacoes,
                 fonte_restrita=_sem_escrita,
             )
             saida = _evidencias_do_claim(servico, a.workspace, a.claim_id, a.prazo_dias)

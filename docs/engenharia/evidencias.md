@@ -168,7 +168,9 @@ A tabela `evidence` da `0002` é a da migração do Beta (trecho obrigatório, s
 raio-x evidencias claim CLAIM_ID --saida saida/ --prazo-dias 30 [--workspace beta]
 ```
 
-Só lê: não cria o banco (sem `saida/banco/sift.sqlite3` o comando recusa) e abre o arquivo como os demais comandos, aplicando migrações pendentes. Imprime JSON com o Claim, a situação (estado, valor vigente e o prazo usado), as evidências (com a relevância e o método de cada vínculo) e o histórico de revisões, só do Workspace pedido (padrão: o do Beta). Numa fonte restrita, `trecho` e `valor_evidenciado` saem `null`, com o hash. O `--prazo-dias` é obrigatório porque a política de frescor por campo é da #42. Claim inexistente ou de outro Workspace sai com código 1 e mensagem fixa.
+O comando lê `saida/banco/sift.sqlite3` com o esquema de evidências da migração `0007` já aplicado. Banco ausente, esquema pendente ou Claim inexistente no Workspace retornam código 1. A consulta preserva os arquivos do banco e dispensa o arquivo de snapshots.
+
+O JSON traz o Claim, a situação (estado, valor vigente e prazo usado), as evidências (com relevância e método de cada vínculo) e o histórico de revisões do Workspace pedido (padrão: o do Beta). Numa fonte restrita, `trecho` e `valor_evidenciado` saem `null`, com o hash. O `--prazo-dias` é obrigatório até a política de frescor por campo da #42. Aceita de 1 dia até o número de dias entre a data corrente em UTC e 31/12/9999. Inteiros fora desse intervalo são recusados com código 1 antes da abertura do banco.
 
 ### Migração e caminho de volta
 

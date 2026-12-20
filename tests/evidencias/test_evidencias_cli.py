@@ -5,8 +5,12 @@ Só leitura, só do Workspace pedido, e sem payload de fonte restrita. Só dados
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
+from datetime import UTC, date, datetime
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -22,7 +26,13 @@ from evidencias_sinteticas import (
 from evidencias_sqlite_suporte import abrir_backend, servico_sobre
 
 from raio_x import cli
-from raio_x.db.sqlite import pasta_do_banco
+from raio_x.db.sqlite import (
+    ARQUIVO_SNAPSHOTS,
+    ARQUIVO_TRANSACIONAL,
+    PASTA_MIGRACOES,
+    aplicar_migracoes,
+    pasta_do_banco,
+)
 
 
 @pytest.fixture
@@ -147,24 +157,88 @@ def test_sem_banco_recusa_e_nao_cria_nada(capsys, tmp_path):
     assert list(vazia.iterdir()) == []
 
 
-def test_o_comando_nao_grava_nada(capsys, saida):
-    from raio_x.db.sqlite import ArmazenamentoSqlite
+def _estado_do_banco(pasta):
+    arquivos = {p.name: sha256(p.read_bytes()).hexdigest() for p in pasta.iterdir()}
+    uri = (pasta / ARQUIVO_TRANSACIONAL).as_uri()
+    with closing(sqlite3.connect(f"{uri}?mode=ro&immutable=1", uri=True)) as banco:
+        esquema_e_dados = tuple(banco.iterdump())
+    return arquivos, esquema_e_dados
 
-    def contagens():
-        with ArmazenamentoSqlite.abrir(pasta_do_banco(saida)) as arm:
-            return [
-                arm.tx.execute(f"SELECT count(*) FROM {t}").fetchone()[0]  # noqa: S608
-                for t in (
-                    "claim",
-                    "claim_evidence",
-                    "claim_evidence_ref",
-                    "claim_revision",
-                )
-            ]
 
-    antes = contagens()
-    _rodar(capsys, saida)
-    assert contagens() == antes == [2, 2, 2, 1]
+@pytest.fixture
+def saida_0006(tmp_path):
+    saida = tmp_path / "saida"
+    pasta = pasta_do_banco(saida)
+    pasta.mkdir(parents=True)
+    migrations = tmp_path / "migracoes"
+    migrations.mkdir()
+    for arquivo in sorted((PASTA_MIGRACOES / "transacional").glob("*.sql"))[:6]:
+        (migrations / arquivo.name).write_bytes(arquivo.read_bytes())
+    with closing(
+        sqlite3.connect(pasta / ARQUIVO_TRANSACIONAL, isolation_level=None)
+    ) as banco:
+        assert aplicar_migracoes(banco, migrations)[-1] == "0006_lotes"
+        banco.execute(
+            "INSERT INTO resource_identity VALUES (?, 'dominio', 'example.com', ?)",
+            (WS_A, "2026-01-15T12:00:00+00:00"),
+        )
+    return saida
+
+
+def test_issue_217_esquema_pendente_recusa_sem_migrar(capsys, saida_0006):
+    pasta = pasta_do_banco(saida_0006)
+    antes = _estado_do_banco(pasta)
+    assert set(antes[0]) == {ARQUIVO_TRANSACIONAL}
+    assert any("0006_lotes" in linha for linha in antes[1])
+
+    codigo, out, err = _rodar(capsys, saida_0006, claim="inexistente")
+
+    assert _estado_do_banco(pasta) == antes
+    assert (codigo, out) == (1, "")
+    assert "esquema" in err and "0007" in err
+
+
+@pytest.mark.parametrize("claim", ["claim-1", "inexistente"])
+def test_issue_217_leitura_0007_preserva_banco_sem_snapshots(
+    capsys, saida, tmp_path, claim
+):
+    pasta = pasta_do_banco(saida)
+    (pasta / ARQUIVO_SNAPSHOTS).rename(tmp_path / ARQUIVO_SNAPSHOTS)
+    antes = _estado_do_banco(pasta)
+    assert any("0007_evidencias" in linha for linha in antes[1])
+
+    codigo, out, err = _rodar(capsys, saida, claim=claim)
+
+    assert _estado_do_banco(pasta) == antes
+    if claim == "claim-1":
+        assert (codigo, err) == (0, "")
+        assert json.loads(out)["claim"]["claim_id"] == claim
+    else:
+        assert (codigo, out) == (1, "")
+        assert "não existe neste Workspace" in err
+
+
+@pytest.mark.parametrize("prazo", ["1000000000", "999999999", "apos_data_maxima"])
+def test_issue_217_prazo_fora_do_limite_recusa_sem_efeitos(capsys, saida_0006, prazo):
+    if prazo == "apos_data_maxima":
+        prazo = str((date.max - datetime.now(UTC).date()).days + 1)
+    pasta = pasta_do_banco(saida_0006)
+    antes = _estado_do_banco(pasta)
+
+    codigo, out, err = _rodar(capsys, saida_0006, prazo=prazo)
+
+    assert _estado_do_banco(pasta) == antes
+    assert (codigo, out) == (1, "")
+    assert "prazo" in err and "intervalo" in err
+    assert prazo not in err
+
+
+@pytest.mark.parametrize("limite", ["minimo", "data_maxima"])
+def test_issue_217_aceita_prazo_nos_limites(capsys, saida, limite):
+    prazo = 1 if limite == "minimo" else (date.max - datetime.now(UTC).date()).days
+    codigo, out, err = _rodar(capsys, saida, prazo=str(prazo))
+    assert (codigo, err) == (0, "")
+    assert json.loads(out)["situacao"]["prazo_dias"] == prazo
 
 
 def test_prazo_que_nao_e_inteiro_e_recusado_sem_repetir_o_valor(capsys, saida):
