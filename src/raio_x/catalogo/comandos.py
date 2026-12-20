@@ -1,6 +1,6 @@
 """Subcomandos `raio-x catalogo ...` (#33, parte 4): importar, reverter, situacao e consultar.
 
-A CLI liga o que o pacote já tem: `ler_recorte_rfb`, `ler_extrato`, `publicar`, `reverter`,
+A CLI liga o que o pacote já tem: `recorte_rfb_em_disco`, `ler_extrato`, `publicar`, `reverter`,
 `versao_atual` e `abrir`. Ela não lê arquivo da RFB ou do OSM por conta própria.
 
 Recusa no padrão da CLI: `Execução recusada: <motivo>` no stderr, código de saída 1, sem
@@ -21,10 +21,11 @@ import argparse
 import json
 import logging
 import re
+import sqlite3
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from time import perf_counter
@@ -50,7 +51,13 @@ from raio_x.catalogo.modelo import (
 )
 from raio_x.catalogo.osm import ExtratoInvalido, ler_extrato
 from raio_x.catalogo.publicacao import publicar, reverter_versoes
-from raio_x.catalogo.rfb import SITUACOES_RFB, RecorteRfb, ler_recorte_rfb
+from raio_x.catalogo import rfb as modulo_rfb
+from raio_x.catalogo.rfb import (
+    SITUACOES_RFB,
+    RecorteEmDisco,
+    RecorteRfb,
+    recorte_rfb_em_disco,
+)
 from raio_x.observabilidade import NOME_LOGGER
 from raio_x.observabilidade import etapa as etapa_do_log
 
@@ -83,6 +90,12 @@ _FALHAS = {
     CatalogoIndisponivel: (
         "catalogo_indisponivel",
         "esta plataforma não oferece a trava de arquivo (fcntl.flock) que a escrita exige.",
+    ),
+    # Os bancos temporários da importação (#184) ficam em TMPDIR: disco cheio ou arquivo
+    # que sumiu aparecem como erro do SQLite, não como `OSError`.
+    sqlite3.Error: (
+        "erro_temporario",
+        "falha nos arquivos temporários da importação; confira o espaço livre em TMPDIR.",
     ),
 }
 
@@ -345,63 +358,69 @@ def _importar(args: argparse.Namespace, metrica: Metrica) -> dict[str, Any]:
             "extrato_ausente", "o extrato do OSM não existe ou não é um arquivo."
         )
     arquivos = _arquivos_rfb(Path(args.rfb))
-    with metrica.etapa("leitura_rfb"):
-        recorte = ler_recorte_rfb(
-            empresas=arquivos["empresas"],
-            estabelecimentos=arquivos["estabelecimentos"],
-            cnaes=arquivos["cnaes"],
-            municipios=arquivos["municipios"],
-            naturezas=arquivos["naturezas"],
+    with ExitStack() as pilha:
+        # O recorte da RFB fica num banco temporário em disco (#184) até o fim da
+        # importação: a memória de cada etapa não depende do tamanho da entrada.
+        with metrica.etapa("leitura_rfb"):
+            recorte = pilha.enter_context(
+                recorte_rfb_em_disco(
+                    empresas=arquivos["empresas"],
+                    estabelecimentos=arquivos["estabelecimentos"],
+                    cnaes=arquivos["cnaes"],
+                    municipios=arquivos["municipios"],
+                    naturezas=arquivos["naturezas"],
+                    tamanho_lote=modulo_rfb.TAMANHO_LOTE_PADRAO,
+                )
+            )
+        metrica.fonte(
+            "rfb",
+            lidas=recorte.estabelecimentos_lidos,
+            aceitas=recorte.total,
+            recusadas=0,
+            problemas=0,
+            recusadas_por_motivo={},
+            diagnosticos_na_amostra=0,
         )
-    metrica.fonte(
-        "rfb",
-        lidas=recorte.estabelecimentos_lidos,
-        aceitas=len(recorte.estabelecimentos),
-        recusadas=0,
-        problemas=0,
-        recusadas_por_motivo={},
-        diagnosticos_na_amostra=0,
-    )
-    with metrica.etapa("leitura_osm"):
-        leitura = ler_extrato(extrato)
-    pontos, relatorio = leitura.pontos, leitura.relatorio
-    # O leitor do OSM só devolve os objetos aceitos: o total lido não é informado (null).
-    metrica.fonte(
-        "osm",
-        lidas=None,
-        aceitas=len(pontos),
-        recusadas=0,
-        problemas=0,
-        recusadas_por_motivo={},
-        diagnosticos_na_amostra=0,
-    )
-    with metrica.etapa("publicacao"):
-        resultado = publicar(
-            args.raiz,
-            estabelecimentos=recorte.estabelecimentos,
-            fonte_estabelecimentos=fonte_rfb(versao_rfb),
-            pontos_osm=pontos,
-            fonte_pontos_osm=fonte_osm(versao_osm),
+        with metrica.etapa("leitura_osm"):
+            leitura = ler_extrato(extrato)
+        pontos, relatorio = leitura.pontos, leitura.relatorio
+        # O leitor do OSM só devolve os objetos aceitos: o total lido não é informado (null).
+        metrica.fonte(
+            "osm",
+            lidas=None,
+            aceitas=len(pontos),
+            recusadas=0,
+            problemas=0,
+            recusadas_por_motivo={},
+            diagnosticos_na_amostra=0,
         )
-    return {
-        "versao": resultado.versao,
-        "gravou": resultado.gravou,
-        "versao_anterior": resultado.versao_anterior,
-        "entrada_sha256": resultado.entrada_sha256,
-        "linhas": {
-            TABELA_ESTABELECIMENTO: len(recorte.estabelecimentos),
-            TABELA_PONTO_OSM: len(pontos),
-        },
-        # Só contagens (#165): nenhum id, etiqueta nem coordenada de objeto do extrato.
-        "relatorio_osm": {
-            "relacoes_descartadas_incompletas": relatorio.relacoes_descartadas_incompletas,
-            "relacoes_ignoradas_fora_do_recorte": relatorio.relacoes_ignoradas_fora_do_recorte,
-        },
-        "codificacao": _codificacao(recorte),
-    }
+        with metrica.etapa("publicacao"):
+            resultado = publicar(
+                args.raiz,
+                estabelecimentos=recorte.registros(),
+                fonte_estabelecimentos=fonte_rfb(versao_rfb),
+                pontos_osm=pontos,
+                fonte_pontos_osm=fonte_osm(versao_osm),
+            )
+        return {
+            "versao": resultado.versao,
+            "gravou": resultado.gravou,
+            "versao_anterior": resultado.versao_anterior,
+            "entrada_sha256": resultado.entrada_sha256,
+            "linhas": {
+                TABELA_ESTABELECIMENTO: recorte.total,
+                TABELA_PONTO_OSM: len(pontos),
+            },
+            # Só contagens (#165): nenhum id, etiqueta nem coordenada de objeto do extrato.
+            "relatorio_osm": {
+                "relacoes_descartadas_incompletas": relatorio.relacoes_descartadas_incompletas,
+                "relacoes_ignoradas_fora_do_recorte": relatorio.relacoes_ignoradas_fora_do_recorte,
+            },
+            "codificacao": _codificacao(recorte),
+        }
 
 
-def _codificacao(recorte: RecorteRfb) -> dict[str, Any]:
+def _codificacao(recorte: RecorteRfb | RecorteEmDisco) -> dict[str, Any]:
     """Contagens de codificação da leitura da RFB (#160): tabela, coluna, motivo e total,
     nunca o conteúdo de um campo."""
     return {
