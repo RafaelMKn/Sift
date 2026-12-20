@@ -9,6 +9,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 from apoio import (  # noqa: E402
+    historico_do_banco,
     INICIO,
     URL_A,
     URL_B,
@@ -25,7 +26,6 @@ from apoio import (  # noqa: E402
 )
 from fastapi.testclient import TestClient  # noqa: E402
 
-from raio_x.lotes import HistoricoLotes  # noqa: E402
 from raio_x.web.app import criar_app  # noqa: E402
 from raio_x.web.tarefas import ExecucaoDuravel  # noqa: E402
 from raio_x.web.tarefas_erros import TarefaNaoEncontrada  # noqa: E402
@@ -88,7 +88,7 @@ def test_falha_do_lote_grava_no_historico_e_libera_novo_envio(tmp_path):
     tarefa = tarefas.processar_planilha(csv_de(tmp_path, [URL_A]))
     fim = esperar_estado(tarefas, tarefa["id"])
     assert fim["estado"] == "falhou" and fim["erro"] == "RuntimeError: Falha simulada"
-    (lote,) = HistoricoLotes(tmp_path / "saida").listar()
+    (lote,) = historico_do_banco(tmp_path).listar()
     assert lote["estado"] == "falhou" and lote["erro"] == "RuntimeError: Falha simulada"
     tarefas.exigir_lote_disponivel()  # não levanta: falha é estado terminal
     tarefas._exec.shutdown(wait=True)  # noqa: SLF001

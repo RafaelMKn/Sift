@@ -11,6 +11,7 @@ raio_x.web.erros
 raio_x.web.processamento
 raio_x.web.prospeccoes
 raio_x.web.tarefas
+raio_x.web.lotes_duraveis
 raio_x.web.tarefas_duraveis
 raio_x.web.tarefas_erros
 raio_x.catalogo
@@ -69,6 +70,7 @@ raio_x.db.sqlite_observacoes
 raio_x.db.backup_sqlite
 raio_x.db.sqlite_migracao
 raio_x.db.sqlite_execucao
+raio_x.db.sqlite_lotes
 raio_x.db.sqlite_prospeccao
 raio_x.db.sqlite_grafo
 raio_x.execucao
