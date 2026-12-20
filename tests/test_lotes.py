@@ -301,3 +301,17 @@ def test_registros_em_threads_nao_perdem_lotes(tmp_path):
         lote["lote_id"]: lote for lote in registrados
     }
     assert all(historico.pasta(lote["lote_id"]).is_dir() for lote in registrados)
+
+
+def test_concluir_sem_ativar_guarda_o_lote_concluido_e_mantem_o_ativo(tmp_path):
+    historico = lotes.HistoricoLotes(tmp_path)
+    a, b = (historico.registrar("leads.csv", 1, 0, "url")["lote_id"] for _ in range(2))
+    historico.concluir(a)
+    sem_ativar = lotes.HistoricoLotes(tmp_path, ativar_ao_concluir=False)
+    concluido = sem_ativar.concluir(b)
+    assert concluido["estado"] == "concluido" and concluido["ativo"] is False
+    ativo = historico.ativo()
+    assert ativo is not None and ativo["lote_id"] == a  # o ponteiro não andou
+    assert historico.ativar(b)["ativo"] is True  # só a ativação explícita o move
+    ativo = historico.ativo()
+    assert ativo is not None and ativo["lote_id"] == b

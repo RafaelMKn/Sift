@@ -196,9 +196,15 @@ def _com_ativo(lote: dict, ativo: str | None) -> dict:
 class HistoricoLotes:
     """Índice persistente dos lotes de uma saída."""
 
-    def __init__(self, saida: Path):
+    def __init__(self, saida: Path, *, ativar_ao_concluir: bool = True):
+        """`ativar_ao_concluir=False`: `concluir` marca o lote concluído sem torná-lo o ativo.
+
+        Quem confirma a conclusão em outro lugar (as tarefas duráveis, #148) só ativa o lote
+        depois dessa confirmação, com `ativar`.
+        """
         self._saida = saida.resolve()
         self._arquivo = self._saida / "lotes" / "historico.json"
+        self._ativar_ao_concluir = ativar_ao_concluir
 
     def _ler(self) -> dict:
         try:
@@ -270,9 +276,10 @@ class HistoricoLotes:
             dados = self._ler()
             lote = _exigir_lote(dados, lote_id)
             lote.update(estado="concluido", terminado_em=_agora_iso())
-            dados["ativo"] = lote_id
+            if self._ativar_ao_concluir:
+                dados["ativo"] = lote_id
             self._gravar(dados)
-            return _com_ativo(lote, lote_id)
+            return _com_ativo(lote, dados["ativo"])
 
     def falhar(self, lote_id: str, erro: str) -> dict:
         return self.atualizar(

@@ -256,4 +256,8 @@ def test_falha_ao_gravar_o_historico_ao_concluir_deixa_tarefa_e_lote_iguais_ao_l
     )
     assert historico["ativo"] is None
     monkeypatch.setattr(HistoricoLotes, "concluir", original)
-    assert _upload(cliente).status_code == 202  # falha é terminal: o lote novo é aceito
+    novo = _upload(cliente)
+    assert novo.status_code == 202  # falha é terminal: o lote novo é aceito
+    assert (
+        _esperar(cliente, novo.json()["id"])["estado"] == "concluida"
+    )  # sem deixar tarefa viva

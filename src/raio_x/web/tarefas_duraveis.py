@@ -314,9 +314,18 @@ class _Passada:
                 return
 
     def _tomar(self) -> Any | None:
+        """Toma o próximo item, só se ninguém mais tem item da execução em curso (L-092).
+
+        A conferência e a tomada ficam na mesma transação de escrita: com dois executores sobre a
+        mesma execução (dois apps no mesmo banco), um só tem item em execução por vez, em toda
+        tomada e não só na entrada da passada. Os leases vencidos se soltam antes de contar.
+        """
         with self.ciclo.eventos.transacao():
             if not self.ciclo.pode_tomar_item(self.dono.ws, self.run_id):
                 return None
+            self.fila.liberar_vencidos(self.run_id)
+            if self._contagens().get("em_execucao"):
+                return None  # item de outro dono com lease vivo: `_sem_itens` espera um passo
             return self.fila.tomar(
                 self.dono.consumidor,
                 duracao_lease_s=self.dono.execucao.lease_s,
@@ -467,13 +476,17 @@ class _Passada:
         with self.dono.fechamento():
             if not self.ciclo.pode_tomar_item(self.dono.ws, self.run_id):
                 return False  # pausa ou cancelamento pedidos: o laço os fecha
-            # Como no legado, o histórico vem antes do estado: se a gravação falhar, a tarefa falha
-            # com o erro dela (`_rodar`) e o lote não é ativado.
+            # O lote ativo é sempre um lote concluído cuja execução está concluída no banco:
+            # o histórico guarda `concluido` sem ativar (se a gravação falhar, a tarefa falha com o
+            # erro dela, como no legado), a transição durável decide e só então o lote é ativado.
             self.dono.ao_concluir(self.plano)
             try:
                 self.ciclo.concluir(self.dono.ws, self.run_id)
             except (TransicaoInvalida, EstadoAnteriorDivergente):
+                # Um pedido de outro app chegou antes da transição: o lote volta a `rodando`.
+                self.dono.ao_desfazer_conclusao(self.plano)
                 return False
+            self.dono.ao_ativar(self.plano)
         return True
 
     def _falhar(self, motivo: str) -> bool:
@@ -841,12 +854,30 @@ class TarefasDuraveis:
     def ao_iniciar(self, plano: _Plano) -> None:
         """Sem engolir o erro, como o legado: histórico que não grava derruba a tarefa."""
         if plano.tipo == TIPO_LOTE:
-            HistoricoLotes(self.saida).atualizar(plano.ref, estado="rodando")
+            HistoricoLotes(self.saida).atualizar(
+                plano.ref, estado="rodando", terminado_em=None
+            )
 
     def ao_concluir(self, plano: _Plano) -> None:
-        """Idem: ativar o lote faz parte de concluir a tarefa."""
+        """Idem: marca o lote `concluido` SEM ativá-lo; a ativação vem depois da transição (`ao_ativar`)."""
         if plano.tipo == TIPO_LOTE:
-            HistoricoLotes(self.saida).concluir(plano.ref)
+            HistoricoLotes(self.saida, ativar_ao_concluir=False).concluir(plano.ref)
+
+    def ao_ativar(self, plano: _Plano) -> None:
+        """A execução já está `concluida` no banco: o lote passa a ser o ativo.
+
+        Uma falha aqui só vai ao log: a tarefa não pode mais falhar, o lote fica `concluido` e se
+        ativa pela rota de sempre (`POST /api/lotes/{id}/ativar`).
+        """
+        if plano.tipo == TIPO_LOTE:
+            self._historico(lambda h: h.ativar(plano.ref))
+
+    def ao_desfazer_conclusao(self, plano: _Plano) -> None:
+        """A transição perdeu para um pedido de pausa ou de cancelamento: o lote volta a `rodando`."""
+        if plano.tipo == TIPO_LOTE:
+            self._historico(
+                lambda h: h.atualizar(plano.ref, estado="rodando", terminado_em=None)
+            )
 
     def ao_cancelar(self, plano: _Plano) -> None:
         if plano.tipo == TIPO_LOTE:

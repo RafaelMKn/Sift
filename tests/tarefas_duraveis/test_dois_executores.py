@@ -4,6 +4,10 @@ O segundo app só fecha um pedido de pausa ou de cancelamento, e só inicia uma 
 de o item do primeiro terminar ou de o lease dele vencer. Relógio injetado; sem `sleep` longo.
 """
 
+import threading
+import time
+from contextlib import contextmanager
+
 import pytest
 
 pytest.importorskip("fastapi")
@@ -23,8 +27,11 @@ from apoio import (  # noqa: E402
     montar,
 )
 
+from test_pipeline import ok  # noqa: E402
+
 from raio_x.execucao.ciclo import Ciclo  # noqa: E402
 from raio_x.execucao.fila import Fila  # noqa: E402
+from raio_x.web.tarefas_duraveis import _Passada  # noqa: E402
 
 LEASE_S = 60.0
 
@@ -144,8 +151,84 @@ def test_retomar_nao_comeca_enquanto_outro_dono_tem_item_da_tarefa(tmp_path):
 
 
 def _segurar(tarefas):
-    import threading
-
     solta = threading.Event()
     tarefas._exec.submit(lambda: solta.wait(10))  # noqa: SLF001
     return solta
+
+
+class _Revezamento:
+    """Buscador dos dois apps: cada coleta espera o teste e conta quantas rodam ao mesmo tempo."""
+
+    def __init__(self):
+        self.urls: list[str] = []
+        self.ativas = self.max_ativas = 0
+        self._trava = threading.Lock()
+        self.chegou = [threading.Event() for _ in range(10)]
+        self.liberar = [threading.Event() for _ in range(10)]
+
+    @contextmanager
+    def __call__(self):
+        yield self._buscar
+
+    def _buscar(self, url):
+        with self._trava:
+            n = len(self.urls)
+            self.urls.append(url)
+            self.ativas += 1
+            self.max_ativas = max(self.max_ativas, self.ativas)
+        self.chegou[n].set()
+        assert self.liberar[n].wait(10), "o teste não liberou a coleta"
+        with self._trava:
+            self.ativas -= 1
+        return ok(url)
+
+
+def test_dois_apps_na_mesma_execucao_nunca_tem_dois_itens_em_execucao(
+    tmp_path, monkeypatch
+):
+    """Depois da adoção, o adotante toma o item que o dono original deixa livre; o dono não toma outro."""
+    relogio = Relogio()  # parado: nenhum lease vence durante o teste
+
+    def esperar_pouco(_segundos):
+        time.sleep(0.005)
+
+    busca = _Revezamento()
+    primeiro = montar(tmp_path, ligar(tmp_path, relogio, esperar=esperar_pouco), busca)
+    segundo = montar(tmp_path, ligar(tmp_path, relogio, esperar=esperar_pouco), busca)
+
+    # O primeiro app para num intervalo entre itens, logo depois da coleta 1: aí o segundo toma a 2.
+    no_intervalo, seguir = threading.Event(), threading.Event()
+    fechar_pedido = _Passada._fechar_pedido  # noqa: SLF001
+
+    def com_intervalo(self):
+        parar = self.dono is primeiro._duravel and busca.liberar[0].is_set()  # noqa: SLF001
+        if parar and not no_intervalo.is_set():
+            no_intervalo.set()
+            assert seguir.wait(10), "o teste não liberou o primeiro app"
+        return fechar_pedido(self)
+
+    monkeypatch.setattr(_Passada, "_fechar_pedido", com_intervalo)
+
+    tarefa = primeiro.processar_planilha(csv_de(tmp_path, [URL_A, URL_B, URL_C]))
+    id_ = tarefa["id"]
+    assert busca.chegou[0].wait(10)  # o primeiro app segura a coleta 1
+    segundo.na_subida()  # o segundo adota a execução e espera o lease
+    busca.liberar[0].set()
+    assert no_intervalo.wait(10)  # o primeiro terminou a coleta 1 e parou entre itens
+    assert busca.chegou[1].wait(10)  # o segundo toma a coleta 2 e a segura
+    seguir.set()  # o primeiro volta a tentar tomar um item
+
+    time.sleep(0.3)  # tempo de sobra para o primeiro app tomar mais um item, se pudesse
+    assert len(busca.urls) == 2, busca.urls
+    assert len(_em_execucao(tmp_path, id_)) == 1
+    busca.liberar[1].set()
+    assert busca.chegou[2].wait(10)  # a coleta 3 vai a quem tomar primeiro; ainda um só
+    time.sleep(0.1)
+    assert len(busca.urls) == 3 and len(_em_execucao(tmp_path, id_)) == 1
+    busca.liberar[2].set()
+
+    assert esperar_estado(primeiro, id_)["estado"] == "concluida"
+    assert busca.max_ativas == 1
+    assert sorted(busca.urls) == [URL_A, URL_B, URL_C]  # nenhuma coleta repetida
+    primeiro._exec.shutdown(wait=True)  # noqa: SLF001
+    segundo._exec.shutdown(wait=True)  # noqa: SLF001
