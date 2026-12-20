@@ -1,6 +1,6 @@
 """A API da prospecção (#154) liga pelo ponto de entrada suportado: `raio-x web` (L-094).
 
-O app que o comando entrega ao servidor é capturado em `uvicorn.run`; o banco e o catálogo são
+O app que o comando entrega ao servidor é capturado no lugar do uvicorn; o banco e o catálogo são
 sintéticos. Sem catálogo configurado, o 503 explicativo continua.
 """
 
