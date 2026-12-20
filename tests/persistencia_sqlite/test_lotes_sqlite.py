@@ -188,3 +188,44 @@ def test_transacao_da_execucao_desfaz_lote_e_ponteiro_juntos(lotes):
     with lotes.transacao():
         lotes.concluir_lote(WS_A, "L1", DEPOIS)
     assert lotes.lote_ativo(WS_A) == "L1"
+
+
+# ---------------------------------------------------------------- rodada 2: herança do histórico em JSON
+def test_importar_aceita_tarefa_id_vazio_e_registrar_continua_recusando(arm):
+    execucao = arm.execucao
+    herdado = _lote("L1", estado="concluido", tarefa_id="", terminado_em=DEPOIS)
+    assert execucao.importar_lotes(WS_A, [herdado], "L1", AGORA) == 1
+    # Os onze campos saem como entraram, sem a marca da importação.
+    assert execucao.obter_lote(WS_A, "L1") == {**herdado, "ativo": True}
+    assert "importado" not in execucao.listar_lotes(WS_A)[0]
+    # A garantia da 0006 para lote novo segue de pé: `''` não entra por `registrar_lote`.
+    with pytest.raises(ErroPersistencia):
+        execucao.registrar_lote(WS_A, _lote("L2", tarefa_id=""))
+    assert execucao.obter_lote(WS_A, "L2") is None
+    # Nem uma atualização de lote registrado depois (`importado = 0`) grava `''`.
+    execucao.registrar_lote(WS_A, _lote("L3", tarefa_id="exec-1"))
+    with pytest.raises(ErroPersistencia):
+        execucao.atualizar_lote(WS_A, "L3", {"tarefa_id": ""})
+    assert execucao.obter_lote(WS_A, "L3")["tarefa_id"] == "exec-1"
+
+
+def test_ativar_lote_concluido_com_execucao_nao_terminada_e_nao_concluido(arm):
+    execucao = arm.execucao
+    execucao.importar_lotes(WS_A, [], None, AGORA)
+    execucao.registrar_lote(WS_A, _lote("L1", estado="na_fila", tarefa_id="run-1"))
+    execucao.inserir_execucao(WS_A, "run-1", "avulsa", None, AGORA)
+    # Lote concluído (como o JSON herdado diz) e execução ainda `na_fila`: não é ativável.
+    arm.tx.execute("UPDATE lote SET estado = 'concluido' WHERE lote_id = 'L1'")
+    assert execucao.ativar_lote(WS_A, "L1") == "nao_concluido"
+    assert execucao.lote_ativo(WS_A) is None
+    # A execução de OUTRO Workspace com o mesmo id não conta.
+    execucao.importar_lotes(WS_B, [], None, AGORA)
+    execucao.registrar_lote(WS_B, _lote("L1", estado="concluido", tarefa_id="run-1"))
+    assert execucao.ativar_lote(WS_B, "L1") == "ok"
+    # Execução concluída (ou sem execução no banco): o estado do lote decide.
+    for antes, depois in (("na_fila", "rodando"), ("rodando", "concluida")):
+        execucao.transicionar_execucao(
+            WS_A, "run-1", estado_anterior=antes, estado_novo=depois, em=DEPOIS
+        )
+    assert execucao.ativar_lote(WS_A, "L1") == "ok"
+    assert execucao.lote_ativo(WS_A) == "L1"

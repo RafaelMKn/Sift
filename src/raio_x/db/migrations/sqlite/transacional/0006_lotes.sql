@@ -13,6 +13,10 @@
 -- `tarefa_id` é o id da tarefa da web (o `investigation_run_id` na execução durável) e não tem chave
 -- estrangeira: lotes de antes da execução durável trazem ids de tarefas que nunca existiram aqui.
 -- Os instantes são texto ISO 8601 em UTC com precisão de segundos, como o arquivo os gravava.
+-- `importado` marca a linha que veio do histórico em JSON (1) e a distingue do lote registrado
+-- depois (0, o padrão). O validador legado aceita `tarefa_id` vazio (`""`); um lote novo nunca o
+-- traz. Por isso só a linha importada pode ter `tarefa_id = ''`: a garantia de `tarefa_id` não
+-- vazio segue valendo para todo lote registrado pelo código novo. A coluna não sai nas consultas.
 CREATE TABLE lote (
     workspace_id TEXT NOT NULL,
     lote_id TEXT NOT NULL CHECK (lote_id <> ''),
@@ -24,8 +28,9 @@ CREATE TABLE lote (
     coluna_url TEXT NOT NULL,
     estado TEXT NOT NULL CHECK (estado IN ('na_fila', 'rodando', 'concluido', 'falhou')),
     erro TEXT,
-    tarefa_id TEXT CHECK (tarefa_id IS NULL OR tarefa_id <> ''),
+    tarefa_id TEXT CHECK (tarefa_id IS NULL OR tarefa_id <> '' OR importado = 1),
     pasta TEXT NOT NULL CHECK (pasta = 'lotes/' || lote_id),
+    importado INTEGER NOT NULL DEFAULT 0 CHECK (importado IN (0, 1)),
     PRIMARY KEY (workspace_id, lote_id)
 );
 

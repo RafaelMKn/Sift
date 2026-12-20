@@ -4,15 +4,16 @@ Só dados sintéticos: ids e domínios reservados (RFC 2606).
 """
 
 import re
+import shutil
 import sqlite3
 from pathlib import Path
 
 import pytest
 from test_grafo_migracao import CHECKSUMS, PASTA, _banco_ate_0004, _fotografia, _objetos
 
-from raio_x.db import migracoes
+from raio_x.db import criar_backup, migracoes, restaurar_backup
 from raio_x.db import sqlite as banco
-from raio_x.db.sqlite import ArmazenamentoSqlite
+from raio_x.db.sqlite import ArmazenamentoSqlite, MigracaoDivergente
 
 ARQUIVO_0005 = PASTA / "0005_grafo_de_pistas.sql"
 ARQUIVO_0006 = PASTA / "0006_lotes.sql"
@@ -175,3 +176,87 @@ def test_toda_chave_das_tabelas_novas_comeca_por_workspace_id(tmp_path):
         assert arm.tx.execute("PRAGMA foreign_key_list(lote_ativo)").fetchall()
     finally:
         arm.fechar()
+
+
+# ---------------------------------------------------------------- rodada 2: o caminho de volta é o backup
+GUIA = (
+    Path(__file__).resolve().parents[2] / "docs" / "engenharia" / "execucao-tarefas.md"
+)
+EM = "2026-12-20T09:00:00+00:00"
+
+
+def _versao_anterior(monkeypatch, tmp_path: Path) -> None:
+    """O código de antes da `0006`: só conhece as migrações 0001 a 0005 (as dos snapshots não mudam)."""
+    pasta = tmp_path / "migracoes-anteriores"
+    if not pasta.exists():
+        pasta.mkdir()
+        _pasta_ate_a_0005(pasta / "transacional")
+        shutil.copytree(banco.PASTA_MIGRACOES / "snapshots", pasta / "snapshots")
+    monkeypatch.setattr(banco, "PASTA_MIGRACOES", pasta)
+
+
+def test_o_caminho_de_volta_e_o_backup_e_o_codigo_anterior_abre_o_banco_restaurado(
+    tmp_path, monkeypatch
+):
+    saida = tmp_path / "saida"
+    pasta_do_banco = saida / "banco"
+    with (
+        monkeypatch.context() as anterior
+    ):  # a versão que está em produção antes de subir esta
+        _versao_anterior(anterior, tmp_path)
+        with ArmazenamentoSqlite.abrir(pasta_do_banco) as arm:
+            assert arm.execucao.inserir_execucao("beta", "exec-1", "avulsa", None, EM)
+    backup = criar_backup(saida, tmp_path / "antes-da-migracao.tar.gz")  # `sift backup`
+
+    # Sobe o código novo: aplica a 0006 e passa a guardar lotes.
+    with ArmazenamentoSqlite.abrir(pasta_do_banco) as arm:
+        assert arm.execucao.importar_lotes("beta", [], None, EM) == 0
+        assert arm.tx.execute(
+            "SELECT count(*) FROM schema_migracao WHERE versao = '0006_lotes'"
+        ).fetchone() == (1,)
+
+    # Voltar SÓ o código não funciona: o banco registra a 0006 e o código anterior não a conhece.
+    with monkeypatch.context() as anterior:
+        _versao_anterior(anterior, tmp_path)
+        with pytest.raises(MigracaoDivergente, match="0006_lotes"):
+            ArmazenamentoSqlite.abrir(pasta_do_banco)
+
+    # O ponto de recuperação é o backup tirado antes: restaurado, o código anterior abre o banco.
+    restaurar_backup(backup, saida, substituir=True)
+    assert list(
+        tmp_path.glob("saida.anterior-*")
+    )  # a pasta migrada fica guardada ao lado
+    with monkeypatch.context() as anterior:
+        _versao_anterior(anterior, tmp_path)
+        with ArmazenamentoSqlite.abrir(pasta_do_banco) as arm:
+            assert arm.execucao.obter_execucao("beta", "exec-1")["estado"] == "na_fila"
+            versoes = [
+                v
+                for (v,) in arm.tx.execute(
+                    "SELECT versao FROM schema_migracao ORDER BY 1"
+                ).fetchall()
+            ]
+            assert versoes[-1] == "0005_grafo_de_pistas"
+            assert not {"lote", "lote_ativo"} & {
+                n for (n,) in arm.tx.execute("SELECT name FROM sqlite_master")
+            }
+    # E o código novo sobe de novo sobre o banco restaurado (a 0006 é reaplicada).
+    with ArmazenamentoSqlite.abrir(pasta_do_banco) as arm:
+        assert arm.execucao.lotes_importados("beta") is False
+        assert arm.execucao.obter_execucao("beta", "exec-1")["estado"] == "na_fila"
+
+
+def test_o_guia_nao_promete_voltar_so_o_codigo():
+    """O texto do caminho de volta diz o que acontece (`MigracaoDivergente`) e aponta o backup."""
+    paragrafos = [
+        linha
+        for linha in GUIA.read_text(encoding="utf-8").splitlines()
+        if "Caminho de volta" in linha and "0006" in linha
+    ]
+    assert len(paragrafos) == 2  # a seção "Lotes no banco" e o resumo da parte 4
+    for texto in paragrafos:
+        assert "MigracaoDivergente" in texto
+        assert "sift backup" in texto and "sift restaurar" in texto
+        assert "volta a ler o `historico.json`" not in texto
+        assert "volta às tarefas em memória" not in texto
+        assert "Voltar não corrompe nada" not in texto

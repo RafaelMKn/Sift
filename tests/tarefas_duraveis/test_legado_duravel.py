@@ -288,7 +288,8 @@ def test_falha_ao_gravar_o_historico_ao_concluir(cliente, tmp_path, monkeypatch,
         assert tarefa["estado"] == "concluida" and tarefa["erro"] is None, tarefa
         assert lote["estado"] == "concluido" and lote["erro"] is None
         assert historico["ativo"] == criada["lote_id"]
-        assert not (tmp_path / "saida" / "lotes" / "historico.json").exists()
+        # A subida gravou o arquivo vazio; a regravação que falhou o deixou como estava (atrás do banco).
+        assert _json_do_historico(tmp_path) == []
         monkeypatch.setattr(lotes_duraveis, "gravar_json_atomico", original)
     novo = _upload(cliente)
     assert novo.status_code == 202  # a tarefa anterior é terminal: o lote novo é aceito

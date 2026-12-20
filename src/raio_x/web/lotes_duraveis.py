@@ -149,11 +149,12 @@ class HistoricoDuravel:
         """Regrava o JSON a partir do banco, depois do COMMIT da transação aberta (ou já, sem ela)."""
         porta.ao_confirmar(partial(self._regravar, porta))
 
-    def _regravar(self, porta: PortaLotes) -> None:
+    def _regravar(self, porta: PortaLotes, *, forcar: bool = False) -> None:
+        """Regrava o arquivo derivado. Sem lote e sem arquivo, só a subida (`forcar`) o recria vazio."""
         try:
             with trava_entre_processos(self._trava):
                 lotes = porta.listar_lotes(self._ws)
-                if not lotes and not self._arquivo.exists():
+                if not forcar and not lotes and not self._arquivo.exists():
                     return
                 dados = {
                     "ativo": next((x["lote_id"] for x in lotes if x["ativo"]), None),
@@ -170,10 +171,10 @@ class HistoricoDuravel:
             _LOG.exception("historico_json_nao_regravado")
 
     def regravar_na_subida(self) -> None:
-        """Importa o que faltar e regrava o arquivo, que pode ter sumido ou estar corrompido."""
+        """Importa o que faltar e regrava o arquivo (mesmo vazio), que pode ter sumido ou estar corrompido."""
         with self._abrir() as porta:
             self.garantir_importacao(porta)
-            self.derivar(porta)
+            porta.ao_confirmar(partial(self._regravar, porta, forcar=True))
 
     # ------------------------------------------------------------------ dentro da transação do chamador
     def ao_iniciar(self, porta: PortaLotes, lote_id: str) -> None:

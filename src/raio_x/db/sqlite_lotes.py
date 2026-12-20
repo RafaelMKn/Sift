@@ -77,7 +77,8 @@ class LotesSqlite:
         """Importa o histórico em JSON, uma vez por Workspace, e devolve quantos lotes entraram.
 
         Tudo ou nada, e sem efeito depois da primeira vez: com a linha do ponteiro já criada, o banco
-        é a fonte e nada do arquivo volta (devolve 0). Um lote já presente não é alterado.
+        é a fonte e nada do arquivo volta (devolve 0). Um lote já presente não é alterado. A linha
+        entra com `importado = 1`: só ela pode trazer o `tarefa_id` vazio que o validador legado aceita.
         """
         with escrita(self._c.tx) as tx:
             if self.lotes_importados(workspace_id):
@@ -85,8 +86,8 @@ class LotesSqlite:
             entraram = 0
             for lote in lotes:
                 entraram += tx.execute(
-                    f"INSERT INTO lote (workspace_id, {', '.join(CAMPOS_DO_LOTE)})"  # noqa: S608 — colunas fixas.
-                    f" VALUES (?, {', '.join('?' for _ in CAMPOS_DO_LOTE)})"
+                    f"INSERT INTO lote (workspace_id, {', '.join(CAMPOS_DO_LOTE)}, importado)"  # noqa: S608 — colunas fixas.
+                    f" VALUES (?, {', '.join('?' for _ in CAMPOS_DO_LOTE)}, 1)"
                     " ON CONFLICT DO NOTHING",
                     (workspace_id, *(lote[c] for c in CAMPOS_DO_LOTE)),
                 ).rowcount
@@ -215,18 +216,29 @@ class LotesSqlite:
 
     @traduzindo
     def ativar_lote(self, workspace_id: str, lote_id: str) -> str:
-        """Ativa o lote se ele está concluído; devolve `ok`, `inexistente` ou `nao_concluido`."""
+        """Ativa o lote se ele e a execução ligada a ele estão concluídos.
+
+        Devolve `ok`, `inexistente` ou `nao_concluido`. Um lote concluído no histórico herdado, cuja
+        execução ligada (`tarefa_id`) existe no banco e não terminou, ainda não é ativável: é o que o
+        arquivo antigo respondia com 409. Sem execução no banco (lote anterior à execução durável),
+        vale só o estado do lote.
+        """
         with escrita(self._c.tx) as tx:
             self._exigir_importacao(workspace_id)
             atual = um(
                 tx.execute(
-                    "SELECT estado FROM lote WHERE workspace_id = ? AND lote_id = ?",
+                    "SELECT l.estado, e.estado AS estado_da_execucao FROM lote AS l"
+                    " LEFT JOIN investigation_run AS e ON e.workspace_id = l.workspace_id"
+                    " AND e.investigation_run_id = l.tarefa_id"
+                    " WHERE l.workspace_id = ? AND l.lote_id = ?",
                     (workspace_id, lote_id),
                 )
             )
             if atual is None:
                 return ATIVAR_INEXISTENTE
             if atual["estado"] != "concluido":
+                return ATIVAR_NAO_CONCLUIDO
+            if atual["estado_da_execucao"] not in (None, "concluida"):
                 return ATIVAR_NAO_CONCLUIDO
             tx.execute(
                 "UPDATE lote_ativo SET lote_id = ? WHERE workspace_id = ?",
