@@ -12,6 +12,7 @@ raio_x.web.processamento
 raio_x.web.prospeccoes
 raio_x.web.tarefas
 raio_x.web.lotes_duraveis
+raio_x.web.tarefas_detalhe
 raio_x.web.tarefas_duraveis
 raio_x.web.tarefas_erros
 raio_x.catalogo
