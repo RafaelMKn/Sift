@@ -69,7 +69,7 @@ with Transporte(gate, manifesto, limites=Limites()) as transporte:
 5. robots.txt da origem (esquema, host e porta), lido uma vez por origem; o pedido dele também passa por `avaliar_subrecurso` e pelo ritmo.
 6. Ritmo do domínio, pedido `GET` e leitura do corpo com os limites de bytes e tempo.
 7. Em redirect (301, 302, 303, 307, 308 com `Location`): destino canônico, `avaliar_redirect(atual, destino)` a cada salto e, aprovado, os passos 5 e 6 de novo para o destino. O destino negado não é buscado.
-8. Depois de um 429, o pedido espera o `Retry-After` (ritmo do domínio), consulta o Gate de novo e só então é reenviado (`avaliar`, `avaliar_redirect` ou `avaliar_subrecurso`, o que valeu para ele; também no robots.txt). A decisão vale para o instante do envio, não para o da primeira tentativa. Negado, não é reenviado.
+8. Depois de um 429, o pedido espera o `Retry-After` (ritmo do domínio), consulta o Gate de novo e só então é reenviado (`avaliar`, `avaliar_redirect` ou `avaliar_subrecurso`, o que valeu para ele; também no robots.txt). A decisão vale para o instante do envio, não para o da primeira tentativa, e o intervalo do pedido seguinte do domínio conta desse envio, não do fim da espera (o Gate pode demorar). Negado, não é reenviado.
 9. Em toda consulta ao Gate (passos 4, 5, 7 e 8), o prazo da execução é conferido assim que ela responde e antes de a decisão ser lida: se venceu enquanto o Gate trabalhava, o motivo é `limite_tempo_execucao`, aprovada ou negada a decisão, e nada é enviado.
 
 ### robots.txt

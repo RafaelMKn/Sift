@@ -759,6 +759,8 @@ class Transporte:
         self._ritmo.aguardar(dominio)
         if depois_da_espera is not None:
             depois_da_espera()
+            # O Gate pode ter demorado: o início do pedido, para o intervalo do próximo, é agora.
+            self._ritmo.marcar(dominio)
         self._pedidos += 1
         return self._requisitar(url, teto_pagina)
 

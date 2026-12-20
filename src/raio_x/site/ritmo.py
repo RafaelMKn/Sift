@@ -62,5 +62,9 @@ class Ritmo:
         espera = self.espera_necessaria(nome)
         if espera > 0:
             self._dormir(espera)
-        self._dominio(nome).ultimo = self._relogio()
+        self.marcar(nome)
         return espera
+
+    def marcar(self, nome: str) -> None:
+        """Marca agora como o início do pedido (de novo, se algo demorou entre a espera e o envio)."""
+        self._dominio(nome).ultimo = self._relogio()

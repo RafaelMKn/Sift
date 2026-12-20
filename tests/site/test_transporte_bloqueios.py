@@ -506,3 +506,20 @@ def test_gate_dentro_do_prazo_continua_decidindo_normalmente() -> None:
         "politica",
     )
     assert m.transporte.resumo().parada is None
+
+
+# ----------------------------- o intervalo do próximo pedido conta do envio real do reenvio
+@pytest.mark.parametrize("caminho", CAMINHOS)
+def test_gate_lento_no_reenvio_do_429_nao_encurta_o_intervalo_do_pedido_seguinte(
+    caminho: str,
+) -> None:
+    gate = GateSintetico()
+    m, url, buscar = _caminho_com_429(caminho, gate)
+    gate.demoras[(url, 2)] = 3.0  # o Gate aprova, mas leva 3 s na consulta do reenvio.
+    assert buscar().motivo is None
+    m.transporte.buscar(f"{SITE}/proxima")
+    pedidos = m.servidor.pedidos
+    reenvio = [i for i, (_, u) in enumerate(pedidos) if u == url][1]
+    envio, seguinte = pedidos[reenvio][0], pedidos[reenvio + 1][0]
+    assert envio - m.servidor.instantes(url.removeprefix(SITE))[0] >= 2.0 + 3.0
+    assert seguinte - envio >= 1.0  # o intervalo mínimo vale a partir do envio real.
