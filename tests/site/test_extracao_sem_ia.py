@@ -24,6 +24,9 @@ PROIBIDOS = {
     "urllib.request",
 }
 PERMITIDOS_DE_RAIO_X = {"raio_x.contatos", "raio_x.empresas", "raio_x.erros"}
+# O transporte (#169) busca a página: fala com a rede e com o Policy Gate por definição. Esta guarda
+# vale para a extração (#170), que recebe o HTML já buscado.
+DO_TRANSPORTE = {"corpo.py", "rede.py", "ritmo.py", "robots.py", "transporte.py"}
 
 SCRIPT = """
 import sys
@@ -53,6 +56,8 @@ def _importados(arquivo: Path) -> set[str]:
 
 def test_o_pacote_nao_importa_ia_nem_rede_nem_banco():
     for arquivo in PACOTE.glob("*.py"):
+        if arquivo.name in DO_TRANSPORTE:
+            continue
         importados = _importados(arquivo)
         assert not (importados & PROIBIDOS), arquivo.name
         de_raio_x = {n for n in importados if n.startswith("raio_x.")}
