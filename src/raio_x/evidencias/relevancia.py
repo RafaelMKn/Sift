@@ -207,10 +207,14 @@ def _ocorrencias(v: str, t: str) -> Iterator[tuple[int, int]]:
         inicio = t.find(v, inicio + 1)
 
 
-def _tem_negacao(frase: str) -> bool:
-    sem_acentos = "".join(
+def _sem_acentos(frase: str) -> str:
+    return "".join(
         c for c in unicodedata.normalize("NFD", frase) if not unicodedata.combining(c)
     )
+
+
+def _tem_negacao(frase: str) -> bool:
+    sem_acentos = _sem_acentos(frase)
     return any(any(_ocorrencias(m, sem_acentos)) for m in MARCADORES_NEGACAO)
 
 
@@ -268,16 +272,99 @@ def _permite_fala(
     return introducao.rpartition(" ")[2] in _VERBOS_DE_FALA
 
 
+# Depois de “há”, uma duração pode introduzir o predicado da citação.
+# Mesmo “que” pode pertencer a uma construção temporal (“há anos que…”).
+_INDICIOS_DE_DURACAO = frozenset(
+    [
+        "pouco",
+        "muito",
+        "bastante",
+        "tanto",
+        "ontem",
+        "hoje",
+        "tempo",
+        "tempos",
+        "instante",
+        "instantes",
+        "momento",
+        "momentos",
+        "segundo",
+        "segundos",
+        "minuto",
+        "minutos",
+        "hora",
+        "horas",
+        "dia",
+        "dias",
+        "noite",
+        "noites",
+        "semana",
+        "semanas",
+        "quinzena",
+        "quinzenas",
+        "mes",
+        "meses",
+        "bimestre",
+        "bimestres",
+        "trimestre",
+        "trimestres",
+        "semestre",
+        "semestres",
+        "ano",
+        "anos",
+        "decada",
+        "decadas",
+        "seculo",
+        "seculos",
+        "periodo",
+        "periodos",
+        "intervalo",
+        "intervalos",
+        "eternidade",
+        "eras",
+        "ciclo",
+        "ciclos",
+    ]
+)
+
+
+def _ha_existencial(complemento: list[str], *, negada: bool) -> bool:
+    """Exija indício de entidade, como em “há lojas que…” ou “há lojas sem…”."""
+    if negada:
+        # Em “não há entregas” a negação já incide sobre o verbo.
+        return (
+            bool(complemento)
+            and _sem_acentos(complemento[0].rstrip(".!?")) not in _INDICIOS_DE_DURACAO
+        )
+    for i, palavra in enumerate(complemento):
+        if palavra in {"que", "sem"}:
+            grupo = complemento[:i]
+            return (
+                bool(grupo)
+                and grupo[-1].isalpha()
+                and i + 1 < len(complemento)
+                and not _tem_negacao(" ".join(grupo))
+            )
+        if _sem_acentos(palavra) in _INDICIOS_DE_DURACAO or not (
+            palavra.isalpha() or palavra.isdecimal()
+        ):
+            return False
+    return False
+
+
 def _indicio_de_oracao(texto: str) -> bool:
     """Procure uma oração que dispense a citação como sujeito."""
-    palavras = texto.casefold().split(" ", 3)
+    palavras = texto.casefold().split(" ")
     negacoes = {"não", "nao", "nunca"}
-    if palavras[0] in negacoes:
+    negada = palavras[0] in negacoes
+    if negada:
         palavras = palavras[1:]
     if not palavras:
         return False
     primeira = palavras[0].rstrip(".!?")
-    if primeira in {"nós", "eu", "há"}:
+    if primeira in {"há", "ha"}:
+        return _ha_existencial(palavras[1:], negada=negada)
+    if primeira in {"nós", "eu"}:
         return True
     if primeira in {"a", "o", "as", "os"}:
         return len(palavras) >= 3 and palavras[2] in negacoes
@@ -295,12 +382,18 @@ def _fecha_fala(
     nova_fala = seguinte[:1] in _ABERTURA_DAS_ASPAS.values()
     if nova_fala:
         seguinte = seguinte[1:]
-    exclamacao = (
+    oracao_seguinte = frase.endswith("!") and _indicio_de_oracao(seguinte)
+    # Uma inicial maiúscula em “Há dois meses” não resolve a ambiguidade,
+    # mesmo quando há um verbo de fala antes das aspas.
+    if (
         frase.endswith("!")
-        and "?" not in fala
-        and _indicio_de_oracao(fala)
-        and _indicio_de_oracao(seguinte)
-    )
+        and not nova_fala
+        and not oracao_seguinte
+        and seguinte.partition(" ")[0].casefold() in {"há", "ha"}
+        and any(_ocorrencias(valor, frase.casefold()))
+    ):
+        return False
+    exclamacao = oracao_seguinte and "?" not in fala and _indicio_de_oracao(fala)
     if not _permite_fala(
         antes.strip(), fala, valor, abreviacao, nova_fala or exclamacao
     ):

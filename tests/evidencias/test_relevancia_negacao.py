@@ -291,6 +291,75 @@ CITACOES_NA_ORACAO = tuple(
 )
 
 
+def _predicados_com_duracao(sinal: str) -> tuple[str, ...]:
+    return tuple(
+        f"{abre}Atendemos 24h{sinal}{fecha} {ha} dois meses {predicado}."
+        for abre, fecha in ASPAS
+        for ha in ("há", "Há")
+        for predicado in ("deixou de ser verdade", "não descreve mais o serviço")
+    )
+
+
+DURACOES = _predicados_com_duracao("!") + (
+    "“Abrimos 24h!” há uma semana não vale mais.",
+    "“Atendemos 24h!” HÁ 15 DIAS DEIXOU DE SER NOSSO LEMA.",
+    "“Atendemos 24h!” há quase um ano, não corresponde à realidade.",
+    "“Atendemos 24h!” há muito não se aplica.",
+    "“Atendemos 24h!” há 30 min. não é verdade.",
+    "“Atendemos 24h!” há 2h não é verdade.",
+    "“Atendemos 24h!” há um bom tempo que não é verdade.",
+    "“Atendemos 24h!” há dois meses que deixou de ser verdade.",
+    "“Atendemos 24h!” há anos que não vale.",
+    "“Atendemos 24h!” há pouco que não é verdade.",
+    "“Atendemos 24h!” há 5min que não descreve o serviço.",
+    "“Atendemos 24h!” há uma eternidade que não é verdade.",
+    "“Atendemos 24h!” há um intervalo indefinido não reflete o que fazemos.",
+    "“Atendemos 24h!” Há dois meses não vale. Há lojas que fazem entregas.",
+    "“Atendemos 24h!” há dois meses não é o lema que usamos.",
+    "“Atendemos 24h!” há 30 dias que não é o lema da loja.",
+    "“Atendemos 24h!” há 6 semanas, não é mais o que prometemos.",
+    "“Atendemos 24h!” há dias que não vale, mas há lojas que atendem.",
+    "“Atendemos 24h!” há pouco mais de um mês que não é verdade.",
+    "“Atendemos 24h!” há uma década que não se aplica.",
+    "“Atendemos 24h!” há um período que não pode mais ser usado.",
+    "“Atendemos 24h!” há 2 que não é verdade.",
+    "“Atendemos 24h!” há um bom bocado não se aplica",
+    "“Atendemos 24h!” há não",
+    "“Atendemos 24h!” há um intervalo não se aplica.",
+    "“Atendemos 24h!” há muito que não é verdade.",
+    "“Atendemos 24h!” há alguns meses não faz sentido, mesmo que seja feriado.",
+    "“Atendemos 24h!” há pouco deixou de valer para as lojas que abriram.",
+    "“Atendemos 24h!” há um mes que nao vale.",
+    "“Atendemos 24h!” há 2h e meia que não consta do catálogo.",
+    "“Atendemos 24h!” não há muito tempo deixou de ser verdade.",
+    "“Atendemos 24h!” há dois ciclos não reflete o que fazemos.",
+    "“Atendemos 24h!” há um tempo não. Há filiais que fazem entregas.",
+    "“Atendemos 24h!” há não sei quanto tempo não vale.",
+    "“Atendemos 24h!” Há 2 semanas que não.",
+    "A loja informou: “Atendemos 24h!” Há dois meses não descreve o serviço.",
+)
+SEM_EXCLAMACAO = tuple(
+    trecho for sinal in ("", "?", "?!") for trecho in _predicados_com_duracao(sinal)
+)
+VIZINHAS_INDEPENDENTES = tuple(
+    trecho
+    for abre, fecha in ASPAS
+    for negada in ("Há duas lojas que não fazem entregas", "Não fazemos entregas")
+    for trecho in (
+        f"{abre}Atendemos 24h!{fecha} {negada}.",
+        f"{abre}{negada}!{fecha} Atendemos 24h.",
+        f"{negada}. {abre}Atendemos 24h!{fecha}",
+    )
+) + (
+    "“Atendemos 24h!” há unidades que não entregam.",
+    "“Atendemos 24h!” HÁ 3 EQUIPES QUE NUNCA FECHAM.",
+    "“Atendemos 24h!” Há uma filial que deixou de entregar.",
+    "“Atendemos 24h!” Não há entregas aos domingos.",
+    "“Atendemos 24h!” Há duas unidades sem entrega.",
+    "“Atendemos 24h!” Há lojas que não entregam aos domingos.",
+)
+
+
 NEGACOES = (
     "Não atendemos 24h.",
     *NEGACOES_COM_PONTO,
@@ -301,6 +370,8 @@ NEGACOES = (
     *DESCRICOES,
     *RELATIVAS,
     *CITACOES_NA_ORACAO,
+    *DURACOES,
+    *SEM_EXCLAMACAO,
     *_exclamacoes(""),
     *_falas_principais(""),
     *_falas_com_introducao(""),
@@ -311,6 +382,7 @@ FRASES_SEPARADAS = (
     *FALAS_AUTONOMAS,
     *FALAS_INDEPENDENTES,
     *EXCLAMACOES,
+    *VIZINHAS_INDEPENDENTES,
     *_falas_principais("."),
     "A loja informou: “Não fazemos entregas!” Atendimento 24h.",
     'A loja perguntou: "Não há entrega?" Atendimento 24h.',
@@ -404,6 +476,16 @@ def test_issue_222_ponto_final_independe_da_introducao(
     assert _decidir(com_ponto) == Decisao(
         Veredito.SUSTENTA, Metodo.VALOR_NO_TRECHO, "24h"
     )
+
+
+@pytest.mark.parametrize("trecho", DURACOES + SEM_EXCLAMACAO)
+def test_issue_222_duracao_nao_separa_predicado_negado(trecho: str) -> None:
+    assert _decidir(trecho) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
+
+
+@pytest.mark.parametrize("trecho", VIZINHAS_INDEPENDENTES)
+def test_issue_222_existencial_ou_fala_independente_sustenta(trecho: str) -> None:
+    assert _decidir(trecho) == Decisao(Veredito.SUSTENTA, Metodo.VALOR_NO_TRECHO, "24h")
 
 
 @pytest.mark.parametrize("trecho", EXCLAMACOES)
