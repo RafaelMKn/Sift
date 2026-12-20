@@ -5,6 +5,7 @@ import sqlite3
 
 import pytest
 from execucao_sintetica import AGORA, DEPOIS, WS_A, WS_B, levar_a
+from prospeccao_sintetica import gravar_prospeccao
 
 from raio_x.db import sqlite_execucao
 from raio_x.erros import (
@@ -101,6 +102,9 @@ def test_criar_de_novo_com_os_mesmos_dados_nao_duplica_e_com_outros_dados_recusa
     assert arm.execucao.inserir_execucao(WS_A, "run-1", "avulsa", None, AGORA) is True
     assert arm.execucao.inserir_execucao(WS_A, "run-1", "avulsa", None, AGORA) is False
     assert arm.execucao.obter_execucao(WS_A, "run-1")["criada_em"] == AGORA
+    gravar_prospeccao(
+        arm, run_id="p-1"
+    )  # a origem existe: a recusa é por dado diferente
     with pytest.raises(ConflitoDeIdentidade, match="outros dados"):
         arm.execucao.inserir_execucao(WS_A, "run-1", "prospeccao", "p-1", AGORA)
     assert arm.tx.execute("SELECT count(*) FROM investigation_run").fetchone()[0] == 1
@@ -117,6 +121,7 @@ def test_repetir_o_id_com_dado_divergente_e_recusado_sem_gravar(
     arm, tipo, prospeccao, criada_em
 ):
     arm.execucao.inserir_execucao(WS_A, "run-1", "avulsa", None, AGORA)
+    gravar_prospeccao(arm, run_id="p-1")
     antes = arm.execucao.obter_execucao(WS_A, "run-1")
     with pytest.raises(ConflitoDeIdentidade, match="outros dados"):
         arm.execucao.inserir_execucao(WS_A, "run-1", tipo, prospeccao, criada_em)
@@ -126,6 +131,8 @@ def test_repetir_o_id_com_dado_divergente_e_recusado_sem_gravar(
 
 
 def test_repetir_o_id_de_uma_execucao_de_prospeccao_confere_o_vinculo(arm):
+    gravar_prospeccao(arm, run_id="p-1")
+    gravar_prospeccao(arm, run_id="p-2")
     assert arm.execucao.inserir_execucao(WS_A, "run-p", "prospeccao", "p-1", AGORA)
     assert not arm.execucao.inserir_execucao(WS_A, "run-p", "prospeccao", "p-1", AGORA)
     with pytest.raises(ConflitoDeIdentidade, match="outros dados"):
@@ -159,9 +166,22 @@ def test_criar_recusa_id_vazio_e_criada_em_vazia(arm):
 
 
 def test_execucao_de_prospeccao_guarda_o_id_da_prospeccao(arm):
+    gravar_prospeccao(arm, run_id="p-1")
     assert arm.execucao.inserir_execucao(WS_A, "run-p", "prospeccao", "p-1", AGORA)
     linha = arm.execucao.obter_execucao(WS_A, "run-p")
     assert (linha["tipo_origem"], linha["prospecting_run_id"]) == ("prospeccao", "p-1")
+
+
+def test_execucao_de_prospeccao_exige_a_prospeccao_do_mesmo_workspace(arm):
+    gravar_prospeccao(arm, run_id="p-1")
+    antes = arm.tx.execute("SELECT count(*) FROM investigation_run").fetchone()[0]
+    with pytest.raises(ReferenciaInexistente):
+        arm.execucao.inserir_execucao(WS_A, "run-1", "prospeccao", "p-9", AGORA)
+    with pytest.raises(ReferenciaInexistente):  # existe, mas é do outro Workspace
+        arm.execucao.inserir_execucao(WS_B, "run-1", "prospeccao", "p-1", AGORA)
+    assert (
+        arm.tx.execute("SELECT count(*) FROM investigation_run").fetchone()[0] == antes
+    )
 
 
 def test_a_mesma_execucao_em_dois_workspaces_sao_duas_e_uma_nao_enxerga_a_outra(arm):
@@ -585,7 +605,7 @@ def test_evento_recusado_nao_consome_sequencia(arm):
     assert arm.tx.execute("SELECT count(*) FROM run_event").fetchone()[0] == 2
 
 
-def test_evento_de_execucao_inexistente_ou_de_outro_workspace_ou_de_prospeccao_e_recusado(
+def test_evento_de_execucao_inexistente_ou_de_outro_workspace_ou_de_outro_tipo_e_recusado(
     arm,
 ):
     levar_a(arm, WS_A, "run-1", "na_fila")
@@ -596,9 +616,22 @@ def test_evento_de_execucao_inexistente_ou_de_outro_workspace_ou_de_prospeccao_e
         ev(WS_B, "investigation_run", "run-1", "e1", AGORA, "a", {})
     with pytest.raises(
         ReferenciaInexistente
-    ):  # sem tabela de ProspectingRun ainda (#154)
+    ):  # `run-1` é uma InvestigationRun, não uma ProspectingRun
         ev(WS_A, "prospecting_run", "run-1", "e1", AGORA, "a", {})
+    gravar_prospeccao(arm, run_id="p-1")
+    with pytest.raises(
+        ReferenciaInexistente
+    ):  # a ProspectingRun existe, mas no outro Workspace
+        ev(WS_B, "prospecting_run", "p-1", "e1", AGORA, "a", {})
+    with pytest.raises(ReferenciaInexistente):  # e `p-1` não é uma InvestigationRun
+        ev(WS_A, "investigation_run", "p-1", "e1", AGORA, "a", {})
     assert arm.tx.execute("SELECT count(*) FROM run_event").fetchone()[0] == 0
+    # Com a ProspectingRun no Workspace certo, o evento entra, com a sequência dela.
+    primeiro = ev(WS_A, "prospecting_run", "p-1", "e1", AGORA, "a", {})
+    assert primeiro["sequencia"] == 1
+    assert (
+        ev(WS_A, "investigation_run", "run-1", "e2", AGORA, "a", {})["sequencia"] == 1
+    )
 
 
 @pytest.mark.parametrize(

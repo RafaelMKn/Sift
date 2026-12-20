@@ -9,6 +9,7 @@ raio_x.web.app
 raio_x.web.dados
 raio_x.web.erros
 raio_x.web.processamento
+raio_x.web.prospeccoes
 raio_x.web.tarefas
 raio_x.web.tarefas_duraveis
 raio_x.web.tarefas_erros
@@ -47,11 +48,14 @@ raio_x.db.sqlite_observacoes
 raio_x.db.backup_sqlite
 raio_x.db.sqlite_migracao
 raio_x.db.sqlite_execucao
+raio_x.db.sqlite_prospeccao
 raio_x.execucao
 raio_x.execucao.ciclo
 raio_x.execucao.eventos
 raio_x.execucao.fila
 raio_x.execucao.modelo
+raio_x.execucao.prospeccao
+raio_x.execucao.prospeccao_modelo
 raio_x.migracao_beta
 raio_x.migracao_beta.carga
 raio_x.migracao_beta.leitura

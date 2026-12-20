@@ -29,6 +29,9 @@ Rotas (CSV de importação do portfólio e markdown são texto):
     POST /api/tarefas/lote/previa     valida e mostra prévia; multipart: arquivo, coluna_url (opcional)
     POST /api/tarefas/lote/upload     cria lote; multipart: arquivo, coluna_url (opcional)
     POST /api/tarefas/consulta        {"url": "https://..."}
+    POST /api/prospeccoes             cria a ProspectingRun: congela o QueryPlan e a prévia (#154)
+    GET  /api/prospeccoes/{id}        a prospecção; /previa (?tamanho=&apos=) pagina; /selecao e /duplicar (POST)
+                                      (rotas em `web/prospeccoes.py`; só existem com `prospeccao=` ligada)
 
 Fila, exportação CSV, lojas, markdown e fit aceitam ?lote_id=; sem ele, usam o ativo ou a saída raiz.
 
@@ -67,6 +70,7 @@ from raio_x.provedores_ia import ConfigIA
 from raio_x.observabilidade import contexto_log, ler_metricas
 from raio_x.web import dados
 from raio_x.web.erros import registrar_erros
+from raio_x.web.prospeccoes import FabricaDeProspeccao, registrar_prospeccoes
 from raio_x.web.tarefas import ExecucaoDuravel, Tarefas
 
 _LOG = logging.getLogger("sift.web")
@@ -189,6 +193,7 @@ def criar_app(
     dist: Path | None = None,
     tarefas: Tarefas | None = None,
     host: str = "127.0.0.1",
+    prospeccao: FabricaDeProspeccao | None = None,
     execucao: ExecucaoDuravel | None = None,
 ) -> FastAPI:
     saida = Path(saida).resolve()
@@ -273,6 +278,7 @@ def criar_app(
         return cfg.detalhe_config(host=host)
 
     registrar_erros(app, endpoint_config_ia=atualizar_config_ia)
+    registrar_prospeccoes(app, prospeccao)
 
     @app.get("/api/fila", response_model=None)
     def fila(lote_id: str | None = None) -> dict[str, Any]:

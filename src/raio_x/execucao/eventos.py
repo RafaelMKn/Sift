@@ -163,8 +163,13 @@ class Eventos:
         execucao_id: str,
         evento: str,
         carga: Mapping[str, Any] | None = None,
+        *,
+        tipo_execucao: str = TIPO_EXECUCAO,
     ) -> RunEvent:
         """Acrescenta o evento com a próxima sequência e o devolve.
+
+        `tipo_execucao` é `investigation_run` (o padrão) ou `prospecting_run` (#154): a sequência é
+        por execução, então cada tipo e cada id tem a sua.
 
         `request_id` e `rodada_id` do contexto de log entram na carga, quando existem. Nada é
         gravado se a entrada for inválida (a recusa não consome sequência). A linha de log sai
@@ -181,7 +186,7 @@ class Eventos:
             gravado = RunEvent.de_linha(
                 self._arm.acrescentar_evento(
                     workspace_id,
-                    TIPO_EXECUCAO,
+                    tipo_execucao,
                     execucao_id,
                     self._gerar_id(),
                     instante_iso(self._agora()),
