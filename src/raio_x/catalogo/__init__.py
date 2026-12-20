@@ -1,8 +1,11 @@
-"""Catálogo regional em Parquet versionado, com publicação atômica (#33, parte 1).
+"""Catálogo regional em Parquet versionado, com publicação atômica (#33).
 
-Contrato estável das partes seguintes (importadores, CLI): ver
-`docs/engenharia/catalogo.md`. O importador da RFB é `rfb.py` (#113); este pacote ainda
-não lê arquivos do OSM.
+Contrato: ver `docs/engenharia/catalogo.md`. O pacote tem a publicação, a reversão e a poda
+(`publicacao.py`), as consultas paginadas sobre uma versão (`consulta.py`), o importador da RFB
+(`rfb.py`, #113), o importador de pontos do OSM (`osm.py`, #33 parte 3) e os subcomandos
+`raio-x catalogo ...` (`comandos.py`, #33 parte 4). Este `__init__` reexporta as funções de
+publicação e de consulta, o modelo, o mapa de CNAE, a validação e o importador da RFB; o
+importador do OSM e os subcomandos ficam nos módulos próprios.
 """
 
 from raio_x.catalogo.consulta import VersaoCatalogo, abrir
