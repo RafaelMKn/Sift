@@ -22,10 +22,9 @@
       "texto": "loja",
       "cnaes": ["\u0661\u0662\u0663\u0664\u0665\u0666\u0667"]
     },
-    "aceito": true,
-    "normalizado": {
-      "cnaes": ["\u0661\u0662\u0663\u0664\u0665\u0666\u0667"]
-    }
+    "aceito": false,
+    "campo": "cnaes",
+    "servidor_aceita": "#185"
   },
   {
     "nome": "cnae com digitos devanagari",
@@ -35,7 +34,9 @@
       "texto": "loja",
       "cnaes": ["\u0967\u0968\u0969\u096a\u096b\u096c\u096d"]
     },
-    "aceito": true
+    "aceito": false,
+    "campo": "cnaes",
+    "servidor_aceita": "#185"
   },
   {
     "nome": "cnae com digitos de largura total",
@@ -45,7 +46,9 @@
       "texto": "loja",
       "cnaes": ["\uff11\uff12\uff13\uff14\uff15\uff16\uff17"]
     },
-    "aceito": true
+    "aceito": false,
+    "campo": "cnaes",
+    "servidor_aceita": "#185"
   },
   {
     "nome": "cnae misturando ASCII e outro sistema",
@@ -55,7 +58,9 @@
       "texto": "loja",
       "cnaes": ["1\u066234567"]
     },
-    "aceito": true
+    "aceito": false,
+    "campo": "cnaes",
+    "servidor_aceita": "#185"
   },
   {
     "nome": "cnae com digitos matematicos fora do plano basico",
@@ -67,7 +72,22 @@
         "\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce"
       ]
     },
-    "aceito": true
+    "aceito": false,
+    "campo": "cnaes",
+    "servidor_aceita": "#185"
+  },
+  {
+    "nome": "cnae ASCII",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "cnaes": ["4781400", "1000000", "4781400"]
+    },
+    "aceito": true,
+    "normalizado": {
+      "cnaes": ["1000000", "4781400"]
+    }
   },
   {
     "nome": "cnae com expoentes (categoria No, nao Nd)",
@@ -198,25 +218,6 @@
       ]
     },
     "aceito": true
-  },
-  {
-    "nome": "ordem por ponto de codigo, nao por unidade UTF-16",
-    "entrada": {
-      "meta": 5,
-      "orcamento": 50,
-      "texto": "loja",
-      "cnaes": [
-        "\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce",
-        "\uff10\uff10\uff10\uff10\uff10\uff10\uff10"
-      ]
-    },
-    "aceito": true,
-    "normalizado": {
-      "cnaes": [
-        "\uff10\uff10\uff10\uff10\uff10\uff10\uff10",
-        "\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce"
-      ]
-    }
   },
   {
     "nome": "uf em maiusculas",
@@ -429,7 +430,9 @@
         "cnpj:\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661"
       ]
     },
-    "aceito": true
+    "aceito": false,
+    "campo": "exclusoes",
+    "servidor_aceita": "#185"
   },
   {
     "nome": "exclusao cnpj ASCII",
@@ -459,7 +462,9 @@
       "texto": "loja",
       "exclusoes": ["osm:way:1\u0662\u0663"]
     },
-    "aceito": true
+    "aceito": false,
+    "campo": "exclusoes",
+    "servidor_aceita": "#185"
   },
   {
     "nome": "exclusao osm com 19 digitos",

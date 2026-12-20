@@ -27,15 +27,16 @@ class Recusa extends Error {}
 
 /**
  * Os formatos do contrato, com a âncora que o `fullmatch` do Python faz sozinho.
- * O `\d` do `re` do Python, em texto, é qualquer dígito Unicode (categoria Nd);
- * aqui é `\p{Nd}` com a flag `u`. Trocar por `[0-9]` recusaria o que o servidor aceita.
+ * Dígito é só `0-9`. O `\d` do `re` do Python em texto aceita qualquer dígito
+ * Unicode, e o `QueryPlan` ainda aceita o CNAE e a exclusão assim: isso é defeito
+ * do servidor (#185), não regra a copiar; o cliente recusa o que o servidor deve
+ * recusar. A UF é `[A-Z]{2}` sem converter a caixa (`ß` viraria `SS`).
  */
 export const PADROES = {
-  cnae: /^\p{Nd}{7}$/u,
+  cnae: /^[0-9]{7}$/,
   uf: /^[A-Z]{2}$/,
   municipio: /^[0-9A-Za-z]{1,16}$/,
-  exclusao:
-    /^(?:cnpj:\p{Nd}{14}|osm:(?:node|way|relation):[1-9]\p{Nd}{0,18})$/u,
+  exclusao: /^(?:cnpj:[0-9]{14}|osm:(?:node|way|relation):[1-9][0-9]{0,18})$/,
 };
 // Os espaços de `str.split()` do Python; `\s` do JS difere em \x1c-\x1f, \x85 e \ufeff.
 const ESPACOS =
@@ -69,16 +70,6 @@ function referencia(valor: unknown): string | null {
   return texto;
 }
 
-/** Ordem por ponto de código, como o `sorted` do Python; `.sort()` do JS ordena por unidade UTF-16. */
-const porPontoDeCodigo = (a: string, b: string) => {
-  const [x, y] = [[...a], [...b]];
-  for (let i = 0; i < Math.min(x.length, y.length); i++) {
-    const diferenca = (x[i]?.codePointAt(0) ?? 0) - (y[i]?.codePointAt(0) ?? 0);
-    if (diferenca !== 0) return diferenca;
-  }
-  return x.length - y.length;
-};
-
 function conjunto(
   valor: unknown,
   aceita: (v: string) => boolean,
@@ -86,7 +77,7 @@ function conjunto(
 ): string[] {
   if (!Array.isArray(valor)) recusar("deve ser uma lista");
   if (!valor.every((v) => typeof v === "string")) recusar("deve ter só textos");
-  const itens = [...new Set<string>(valor)].sort(porPontoDeCodigo);
+  const itens = [...new Set<string>(valor)].sort();
   if (itens.length > maximo) recusar(`passa de ${numero(maximo)} valores`);
   if (!itens.every(aceita)) recusar("tem valor fora do formato");
   return itens;
