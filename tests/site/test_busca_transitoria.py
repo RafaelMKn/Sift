@@ -1,10 +1,12 @@
 """Busca transitória (#230), com DNS, busca e leitura simulados e Policy Gate real."""
 
+import json
 import logging
 from dataclasses import asdict, replace
 from unittest.mock import Mock, call
 
 import pytest
+from catalogo_sintetico import cnpj_sintetico
 from site_conector import CNPJ, CNPJ_OUTRO, PUBLICO, formatado, html
 
 from raio_x import arquivos, exportar
@@ -24,7 +26,7 @@ from raio_x.pistas import (
 )
 from raio_x.site.busca_transitoria import Confirmacao, Desconhecido, buscar_dominio
 from raio_x.site.conector import LIMITE_DE_CANDIDATOS
-from raio_x.site.extracao import extrair
+from raio_x.site.extracao import DadosDoSite, extrair
 from raio_x.site.manifesto import FONTE_SITES
 
 ALVO = Clue(Node("cnpj", CNPJ), "completo")
@@ -259,6 +261,7 @@ def test_resposta_interrompida_nao_inicia_leitura():
     [
         ("sucesso", Confirmacao("example.com", PAGINA, FONTE_SITES)),
         ("recusa", Desconhecido("sem_evidencia")),
+        ("parcial", Desconhecido("identidade_incompleta")),
         ("busca", Desconhecido("falha_na_verificacao")),
         ("leitura", Desconhecido("falha_na_verificacao")),
     ],
@@ -281,6 +284,10 @@ def test_pista_nao_sai_da_consulta(
     def ler(dominio):
         if caso == "leitura":
             raise OSError(URL)
+        if caso == "parcial":
+            return pagina(
+                texto=f'CNPJ {CNPJ}<script type="application/ld+json">{{</script>'
+            )
         return pagina(texto="Clínica Teste" if caso == "recusa" else None)
 
     escritas = Mock()
@@ -314,3 +321,139 @@ def test_pista_nao_sai_da_consulta(
     )
     escritas.assert_not_called()
     assert not list(tmp_path.iterdir())
+
+
+def bloco(objeto):
+    return f'<script type="application/ld+json">{json.dumps(objeto)}</script>'
+
+
+def organizacao(**campos):
+    return {"@type": "Organization", **campos}
+
+
+def com_identidade(conteudo):
+    return extrair(PAGINA, html(f"<p>CNPJ {formatado(CNPJ)}</p>{conteudo}").decode())
+
+
+def decidir(dados):
+    return executar(lambda _: [URL], lambda _: dados, direitos=DIREITOS)
+
+
+@pytest.mark.parametrize("total", [20, 21])
+@pytest.mark.parametrize("primeiro", [False, True])
+def test_issue_230_conflito_no_limite_de_blocos(total, primeiro):
+    neutros = bloco(organizacao()) * (total - 1)
+    outro = bloco(organizacao(taxID=CNPJ_OUTRO))
+    dados = com_identidade(outro + neutros if primeiro else neutros + outro)
+    assert (CNPJ_OUTRO in {c.valor for c in dados.cnpjs}) == (primeiro or total == 20)
+    assert decidir(dados) == Desconhecido(
+        "cnpj_ambiguo" if total == 20 else "identidade_incompleta"
+    )
+    assert dados.identidade_completa is (total == 20)
+
+
+def aninhar(niveis, valor):
+    for _ in range(niveis):
+        valor = {"filho": valor}
+    return valor
+
+
+@pytest.mark.parametrize(
+    ("completo", "parcial"),
+    [
+        (
+            bloco(organizacao()) * 20,
+            bloco(organizacao()) * 20 + bloco(organizacao(taxID=CNPJ_OUTRO)),
+        ),
+        (
+            bloco(organizacao(taxID=[CNPJ] * 20)),
+            bloco(organizacao(taxID=[CNPJ] * 20 + [CNPJ_OUTRO])),
+        ),
+        (
+            bloco({"@graph": [{}] * 499 + [organizacao(taxID=CNPJ)]}),
+            bloco({"@graph": [{}] * 500 + [organizacao(taxID=CNPJ_OUTRO)]}),
+        ),
+        (
+            bloco(aninhar(8, organizacao(taxID=CNPJ))),
+            bloco(aninhar(9, organizacao(taxID=CNPJ_OUTRO))),
+        ),
+        (
+            bloco([organizacao(name=str(i)) for i in range(59)]),
+            bloco(
+                [organizacao(name=str(i)) for i in range(59)]
+                + [organizacao(taxID=CNPJ_OUTRO)]
+            ),
+        ),
+    ],
+    ids=["blocos", "lista", "nos", "profundidade", "campos"],
+)
+def test_identidade_exatamente_no_limite_e_apos_corte(completo, parcial):
+    controle = com_identidade(completo)
+    assert controle.identidade_completa is True
+    assert decidir(controle) == Confirmacao("example.com", PAGINA)
+    dados = com_identidade(parcial)
+    assert dados.identidade_completa is False
+    assert decidir(dados) == Desconhecido("identidade_incompleta")
+
+
+@pytest.mark.parametrize("total", [5, 6])
+def test_cinco_campos_nao_provam_completude(total):
+    dados = pagina(
+        texto=" ".join(
+            f"CNPJ {formatado(cnpj_sintetico(n))}" for n in range(11, 11 + total)
+        )
+    )
+    assert len(dados.cnpjs) == 5
+    assert dados.identidade_completa is (total == 5)
+    assert decidir(dados) == Desconhecido(
+        "cnpj_ambiguo" if total == 5 else "identidade_incompleta"
+    )
+
+
+@pytest.mark.parametrize(
+    "conteudo",
+    [
+        '<script type="application/ld+json">{"taxID":</script>',
+        '<script type="application/ld+json">{"x":NaN}</script>',
+        bloco(organizacao(taxID=CNPJ_OUTRO)).replace(
+            "application/ld+json", "Application/ld+json; charset=utf-8"
+        ),
+        bloco(organizacao(taxID="incompleto")),
+        '<script type="application/ld+json">{"@type":"Organization","taxID":"'
+        + CNPJ_OUTRO
+        + '","taxID":"'
+        + CNPJ
+        + '"}</script>',
+        bloco({"taxID": CNPJ_OUTRO}),
+        bloco(organizacao(taxID={"@value": CNPJ_OUTRO})),
+        bloco(organizacao(taxID="x" * 301 + CNPJ_OUTRO)),
+        bloco([organizacao(), None]),
+        bloco(42),
+        "<div>" * 300 + f"CNPJ {CNPJ_OUTRO}" + "</div>" * 300,
+        "CNPJ " + CNPJ_OUTRO[:6] + "\ufffd" + CNPJ_OUTRO[7:],
+        "CNPJ " + CNPJ_OUTRO[:-1] + str((int(CNPJ_OUTRO[-1]) + 1) % 10),
+    ],
+)
+def test_identidade_ilegivel_nao_valida_o_resumo(conteudo):
+    dados = com_identidade(conteudo)
+    assert CNPJ in {c.valor for c in dados.cnpjs}
+    assert dados.identidade_completa is False
+    assert decidir(dados) == Desconhecido("identidade_incompleta")
+
+
+def test_leitor_sem_prova_ou_segunda_pagina_parcial_invalida_o_conjunto():
+    dados = pagina()
+    resumo = DadosDoSite(PAGINA, cnpjs=dados.cnpjs)
+    for leitura in [resumo, replace(dados, identidade_completa=1), object()]:
+        assert decidir(leitura) == Desconhecido("identidade_incompleta")
+    leitor = Mock(side_effect=[dados, DadosDoSite(OUTRA)])
+    assert executar(lambda _: [URL, OUTRA], leitor, direitos=DIREITOS) == Desconhecido(
+        "identidade_incompleta"
+    )
+    assert decidir(dados) == Confirmacao("example.com", PAGINA)
+
+
+def test_taxid_so_no_json_ld_completo_confirma():
+    dados = pagina(texto=bloco(organizacao(taxID=CNPJ)))
+    assert dados.identidade_completa is True
+    assert decidir(dados) == Confirmacao("example.com", PAGINA)

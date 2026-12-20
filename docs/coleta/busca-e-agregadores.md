@@ -63,6 +63,15 @@ evitar decidir com evidência parcial. Verifica cada URL com origem na busca
 e só entrega ao leitor o domínio registrável aprovado, uma vez por domínio.
 
 O leitor deve devolver uma página elegível completa ou indicar indisponibilidade.
+Para cada candidato, a busca exige que o leitor ateste a extração completa
+da identidade (`DadosDoSite.identidade_completa` igual a `True`). O valor
+padrão é falso. O leitor deve mantê-lo falso se o corpo recebido for parcial.
+O [extrator](../../src/raio_x/site/extracao.py) sinaliza perdas ao ler o HTML,
+os CNPJs e o JSON-LD, inclusive blocos ilegíveis e cortes por limites de blocos,
+campos, listas, nós ou profundidade. A quantidade de campos devolvidos não
+prova completude. Sem essa prova, o conjunto inteiro fica com domínio
+desconhecido e motivo `identidade_incompleta`.
+
 A integração confere a URL da página e usa `decidir_dominio_oficial` sobre o
 conjunto. Exige um único domínio com o CNPJ completo do alvo e nenhum outro
 CNPJ na página que o confirma. Devolve o domínio, a URL dessa página e a origem

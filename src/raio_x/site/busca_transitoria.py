@@ -135,6 +135,11 @@ def _ler(
         pagina = ler_site(dominio.valor)
         if pagina is None:
             return Desconhecido("site_indisponivel")
+        if (
+            not isinstance(pagina, DadosDoSite)
+            or pagina.identidade_completa is not True
+        ):
+            return Desconhecido("identidade_incompleta")
         final = _url(pagina.url)
         decisao = gate.avaliar_redirect(f"https://{dominio.valor}/", final.valor)
         if not decisao.aprovada:

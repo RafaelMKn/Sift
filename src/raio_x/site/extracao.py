@@ -8,6 +8,7 @@ Ordem: o JSON-LD é lido do HTML como veio (Extruct); depois a árvore é saniti
 estilo, comentário, atributo de evento nem elemento embutido) e só então saem o texto e os links.
 """
 
+import json
 import re
 import unicodedata
 from collections.abc import Iterable, Iterator
@@ -208,6 +209,15 @@ class DadosDoSite:
     emails: tuple[Campo, ...] = ()
     telefones: tuple[Campo, ...] = ()
     whatsapps: tuple[Campo, ...] = ()
+    # Um resumo construído por outro leitor não prova que a identidade foi lida por inteiro.
+    identidade_completa: bool = False
+
+
+@dataclass(slots=True)
+class _Leitura:
+    """Sinal local à página. Qualquer perda impede usar o resumo para provar unicidade."""
+
+    completa: bool = True
 
 
 class _Pedaco(NamedTuple):
@@ -245,14 +255,19 @@ def _validar_html(html: object) -> str:
     return html
 
 
-def _ler_arvore(html: str) -> Any:
+def _ler_arvore(html: str, leitura: _Leitura) -> Any:
+    parser = lxml.html.HTMLParser(encoding="utf-8")
     try:
-        return lxml.html.document_fromstring(
-            html.encode("utf-8", errors="replace"),
-            parser=lxml.html.HTMLParser(encoding="utf-8"),
+        arvore = lxml.html.document_fromstring(
+            html.encode("utf-8", errors="replace"), parser=parser
         )
     except (etree.LxmlError, ValueError):
         raise ExtracaoInvalida("HTML inválido: a página não pôde ser lida.") from None
+    if parser.error_log.filter_from_errors() or re.search(
+        r"[\x00\ufffd\ud800-\udfff]", html
+    ):
+        leitura.completa = False
+    return arvore
 
 
 # ------------------------------------------------------------------ texto
@@ -336,10 +351,14 @@ def _origem(url: str, pedaco: _Pedaco) -> Origem:
     return Origem(url, pedaco.seletor, pedaco.texto[:LIMITE_TRECHO])
 
 
-def _unicos(campos: Iterable[Campo], limite: int = LIMITE) -> tuple[Campo, ...]:
+def _unicos(
+    campos: Iterable[Campo], limite: int = LIMITE, *, leitura: _Leitura | None = None
+) -> tuple[Campo, ...]:
     vistos: dict[str, Campo] = {}
     for campo in campos:
         if len(vistos) >= limite:
+            if leitura is not None:
+                leitura.completa = False
             break
         vistos.setdefault(campo.valor, campo)
     return tuple(vistos.values())
@@ -348,32 +367,106 @@ def _unicos(campos: Iterable[Campo], limite: int = LIMITE) -> tuple[Campo, ...]:
 # ------------------------------------------------------------------ JSON-LD
 
 
-def _nos_json_ld(arvore: Any) -> list[dict[str, Any]]:
+def _sem_repeticao(pares: list[tuple[str, Any]]) -> dict[str, Any]:
+    objeto = dict(pares)
+    if len(objeto) != len(pares):
+        raise ValueError("Chave JSON repetida.")
+    return objeto
+
+
+def _numero_invalido(_: str) -> None:
+    raise ValueError("Constante numérica inválida em JSON.")
+
+
+def _bloco_integro(bloco: Any, itens: list[Any]) -> bool:
+    """Extruct tolera sintaxe inválida e pode omitir itens ou sobrescrever chaves.
+
+    Só atesta o bloco se a decodificação estrita do mesmo texto concordar com ele.
+    A extração habitual continua aproveitando o que o Extruct conseguiu ler.
+    """
+    try:
+        objeto = json.loads(
+            bloco.text or "",
+            object_pairs_hook=_sem_repeticao,
+            parse_constant=_numero_invalido,
+        )
+        lista = objeto if isinstance(objeto, list) else [objeto]
+        return (
+            len(lista) <= _NOS_JSON_LD
+            and all(isinstance(i, dict) for i in lista)
+            and lista == itens
+        )
+    except (ValueError, RecursionError):
+        return False
+
+
+def _blocos_json_ld(arvore: Any, leitura: _Leitura) -> Iterator[Any]:
+    """Não ampliar o que o Extruct lê. Um tipo equivalente não lido invalida a prova."""
+    quantidade = 0
+    for bloco in arvore.iter("script"):
+        tipo = bloco.get("type", "")
+        if tipo.partition(";")[0].strip().lower() != "application/ld+json":
+            continue
+        if tipo != "application/ld+json":
+            leitura.completa = False
+            continue
+        quantidade += 1
+        if quantidade > _BLOCOS_JSON_LD:
+            leitura.completa = False
+            break
+        yield bloco
+
+
+def _nos_json_ld(arvore: Any, leitura: _Leitura) -> list[dict[str, Any]]:
     """Objetos JSON-LD (Extruct), um bloco por vez: bloco ilegível é ignorado, os demais ficam."""
     extrator = JsonLdExtractor()
     itens: list[Any] = []
-    for bloco in arvore.xpath('//script[@type="application/ld+json"]')[
-        :_BLOCOS_JSON_LD
-    ]:
+    for bloco in _blocos_json_ld(arvore, leitura):
         try:
-            itens.extend(extrator.extract_items(bloco))
+            lidos = extrator.extract_items(bloco)
         except (ValueError, RecursionError):
+            leitura.completa = False
             continue
-    return [no for item in itens for no in _percorrer(item) if "@type" in no]
+        if leitura.completa and not _bloco_integro(bloco, lidos):
+            leitura.completa = False
+        itens.extend(lidos)
+    return [no for item in itens for no in _percorrer(item, leitura) if "@type" in no]
 
 
-def _percorrer(valor: Any, profundidade: int = 0) -> Iterator[dict[str, Any]]:
-    if profundidade > _PROFUNDIDADE_JSON_LD:
+def _identidade_legivel(no: dict[str, Any]) -> bool:
+    if "taxID" not in no:
+        return True
+    valores = no["taxID"]
+    lista = valores if isinstance(valores, list) else [valores]
+    if not _tipos(no) or not 0 < len(lista) <= LIMITE_LISTA:
+        return False
+    try:
+        for valor in lista:
+            normalizar_cnpj(_texto_seguro(valor) or "")
+    except IdentidadeInvalida:
+        return False
+    return True
+
+
+def _percorrer(
+    valor: Any, leitura: _Leitura, profundidade: int = 0
+) -> Iterator[dict[str, Any]]:
+    if not isinstance(valor, dict | list):
         return
+    if profundidade > _PROFUNDIDADE_JSON_LD:
+        leitura.completa = False
+        return
+    if len(valor) > _NOS_JSON_LD:
+        leitura.completa = False
     if isinstance(valor, dict):
+        if not _identidade_legivel(valor):
+            leitura.completa = False
         yield valor
         filhos = list(valor.values())
-    elif isinstance(valor, list):
-        filhos = valor
     else:
-        return
+        filhos = valor
     for filho in filhos[:_NOS_JSON_LD]:
-        yield from _percorrer(filho, profundidade + 1)
+        yield from _percorrer(filho, leitura, profundidade + 1)
 
 
 def _tipos(no: dict[str, Any]) -> list[str]:
@@ -404,9 +497,14 @@ def _campos_json_ld(nos: list[dict[str, Any]], url: str) -> Iterator[tuple[str, 
                     yield tipo, Campo(valor, origem, f"{tipo}.{propriedade}")
 
 
-def _json_ld(nos: list[dict[str, Any]], url: str) -> tuple[Campo, ...]:
+def _json_ld(
+    nos: list[dict[str, Any]], url: str, leitura: _Leitura
+) -> tuple[Campo, ...]:
     campos = (c for _, c in _campos_json_ld(nos, url))
-    return tuple(dict.fromkeys(campos))[:LIMITE_JSON_LD]
+    unicos = dict.fromkeys(campos)
+    if len(unicos) > LIMITE_JSON_LD:
+        leitura.completa = False
+    return tuple(unicos)[:LIMITE_JSON_LD]
 
 
 def _pedacos_json_ld(nos: list[dict[str, Any]], url: str) -> list[_Pedaco]:
@@ -427,17 +525,18 @@ def _servicos_json_ld(nos: list[dict[str, Any]], url: str) -> Iterator[Campo]:
 # ------------------------------------------------------------------ CNPJ
 
 
-def _cnpjs(pedacos: list[_Pedaco], url: str) -> tuple[Campo, ...]:
+def _cnpjs(pedacos: list[_Pedaco], url: str, leitura: _Leitura) -> tuple[Campo, ...]:
     def achados() -> Iterator[Campo]:
         for pedaco in pedacos:
             for achado in _RE_CNPJ.finditer(pedaco.texto):
                 try:
                     cnpj = normalizar_cnpj(achado.group())
                 except IdentidadeInvalida:
+                    leitura.completa = False
                     continue
                 yield Campo(cnpj, _origem(url, pedaco))
 
-    return _unicos(achados())
+    return _unicos(achados(), leitura=leitura)
 
 
 # ------------------------------------------------------------------ contatos
@@ -640,17 +739,21 @@ def _whatsapps(arvore: Any, pedacos: list[_Pedaco], url: str) -> tuple[Campo, ..
 def extrair(url: str, html: str) -> DadosDoSite:
     """Extrai os campos de uma página. Sem rede e sem IA; `ExtracaoInvalida` se a entrada não serve."""
     url = _validar_url(url)
-    arvore = _ler_arvore(_validar_html(html))
-    nos = _nos_json_ld(arvore)
+    leitura = _Leitura()
+    arvore = _ler_arvore(_validar_html(html), leitura)
+    nos = _nos_json_ld(arvore, leitura)
     secoes = _secoes_de_servicos(arvore)
     _LIMPEZA(arvore)
     pedacos = _pedacos_json_ld(nos, url) + _pedacos_da_pagina(arvore)
     contatos = _contatos(pedacos)
     institucionais, agregadores = _links(arvore, url)
+    json_ld = _json_ld(nos, url, leitura)
+    cnpjs = _cnpjs(pedacos, url, leitura)
     return DadosDoSite(
         url=url,
-        json_ld=_json_ld(nos, url),
-        cnpjs=_cnpjs(pedacos, url),
+        json_ld=json_ld,
+        cnpjs=cnpjs,
+        identidade_completa=leitura.completa,
         servicos=_servicos(arvore, secoes, nos, url),
         links_institucionais=institucionais,
         links_agregadores=agregadores,
