@@ -14,7 +14,7 @@ Nenhuma mensagem de erro traz caminho nem valor gravado.
 
 import json
 import sqlite3
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
@@ -94,6 +94,9 @@ def _evento(linha: Linha) -> Linha:
 class ExecucaoSqlite:
     def __init__(self, conexoes: Conexoes) -> None:
         self._c = conexoes
+        self._blocos = 0  # `transacao()` abertas nesta conexão (#147: ações pós-commit)
+        self._ao_confirmar: list[Callable[[], None]] = []
+        self._savepoints = 0
 
     @contextmanager
     def transacao(self) -> Iterator[None]:
@@ -103,12 +106,29 @@ class ExecucaoSqlite:
         operação se junta à transação em vez de abrir outra. É assim que uma transição e o seu
         RunEvent (ou um item concluído e o evento dele) ficam juntos, sem que a camada de
         Aplicação precise importar `raio_x.db`. Não segure o bloco durante trabalho de rede ou de IA.
+
+        As ações registradas por `ao_confirmar` rodam só depois do COMMIT do bloco de fora; um
+        erro as descarta (#147).
         """
+        raiz = self._blocos == 0
+        self._blocos += 1
         try:
             with escrita(self._c.tx):
                 yield
         except sqlite3.Error as erro:
+            if raiz:
+                self._ao_confirmar = []
             raise traduzir_erro(erro) from erro
+        except BaseException:
+            if raiz:
+                self._ao_confirmar = []
+            raise
+        finally:
+            self._blocos -= 1
+        if raiz:
+            acoes, self._ao_confirmar = self._ao_confirmar, []
+            for acao in acoes:
+                acao()
 
     # ------------------------------------------------------------------ InvestigationRun
     @traduzindo
@@ -476,7 +496,55 @@ class ExecucaoSqlite:
         return [_evento(linha) for linha in linhas]
 
     # ------------------------------------------------------------------ ciclo e eventos (#147)
-    # Só acréscimo: leituras que a recuperação após reinício usa. Nada aqui grava.
+    # Acréscimo: a recuperação após reinício lê (nada aqui grava) e o RunEvent precisa de duas
+    # garantias da transação: um bloco aninhado que falha se desfaz sozinho (SAVEPOINT) e o log só
+    # sai depois do COMMIT real. O ajuste em `__init__` e `transacao()` acima é só o contador de
+    # blocos e a descarga das ações pós-commit.
+    def ao_confirmar(self, acao: Callable[[], None]) -> None:
+        """Roda `acao` depois do COMMIT da transação aberta por `transacao()`; fora dela, já.
+
+        Rollback, erro ou a volta de um `transacao_atomica` que falhou descartam a ação. Serve
+        para efeitos que não se desfazem, como a linha de log de um RunEvent.
+        """
+        if self._blocos == 0:
+            acao()
+        else:
+            self._ao_confirmar.append(acao)
+
+    @contextmanager
+    def transacao_atomica(self) -> Iterator[None]:
+        """Como `transacao()`, mas dentro de uma transação aberta vira um SAVEPOINT.
+
+        Se o bloco levanta erro, as escritas dele (e as ações `ao_confirmar` dele) são desfeitas
+        e o erro segue; quem o trata na transação de fora ainda confirma o que veio antes. Sem
+        transação aberta, é a própria `transacao()`.
+        """
+        if not self._c.tx.in_transaction:
+            with self.transacao():
+                yield
+            return
+        self._savepoints += 1
+        nome = f"sift_sp_{self._savepoints}"
+        marca = len(self._ao_confirmar)
+        try:
+            self._c.tx.execute(f"SAVEPOINT {nome}")
+        except sqlite3.Error as erro:
+            raise traduzir_erro(erro) from erro
+        try:
+            yield
+        except BaseException:
+            del self._ao_confirmar[marca:]
+            # Um erro grave do SQLite pode ter desfeito a transação inteira: aí não há o que voltar.
+            if self._c.tx.in_transaction:
+                self._c.tx.execute(f"ROLLBACK TO {nome}")
+                self._c.tx.execute(f"RELEASE {nome}")
+            raise
+        try:
+            self._c.tx.execute(f"RELEASE {nome}")
+        except sqlite3.Error as erro:
+            raise traduzir_erro(erro) from erro
+
+    # Leituras da recuperação (#147):
     _ESTADOS_DA_EXECUCAO = (
         "na_fila",
         "rodando",

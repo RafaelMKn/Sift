@@ -7,15 +7,17 @@ mudança desfeita não deixa linha de log. O relógio e o gerador de ids são in
 
 Correlação (observabilidade.md): a `carga` leva `request_id` e `rodada_id` do contexto de log,
 quando existem. A `carga` nunca leva segredo nem conteúdo coletado: só estados, ids de trabalho,
-nomes de ação e contadores.
+nomes de ação, contadores e, na falha, um motivo de vocabulário fechado (`motivo_seguro`).
 
 Uso correto: quem muda o estado (ou o item) e registra o evento abre `with eventos.transacao():`
-e chama as duas operações dentro dele. Registrar fora desse bloco grava o evento e loga na hora,
-sem a garantia de que uma transação externa vá confirmar.
+e chama as duas operações dentro dele (ou dentro de `armazenamento.transacao()`: a garantia é a
+mesma). Um bloco aninhado que falha se desfaz sozinho (SAVEPOINT), então a transição e o evento
+dela nunca ficam um sem o outro, mesmo que o chamador trate o erro e confirme a transação de
+fora. A linha de log é agendada com `ao_confirmar` do adaptador e só sai depois do COMMIT real
+dessa transação. Registrar fora de qualquer transação grava o evento e loga em seguida.
 """
 
 import logging
-import threading
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
@@ -30,11 +32,14 @@ __all__ = [
     "EVENTOS_DE_ITEM",
     "EVENTOS_DE_TRANSICAO",
     "EVENTO_CRIADA",
+    "MOTIVOS_DE_FALHA",
+    "MOTIVO_NAO_CLASSIFICADO",
     "TIPO_EXECUCAO",
     "Eventos",
     "PortaEventos",
     "agora_utc",
     "instante_iso",
+    "motivo_seguro",
     "novo_id",
 ]
 
@@ -61,12 +66,28 @@ EVENTOS_DE_ITEM: Mapping[str, str] = {
     "cancelado": "item_cancelado",
 }
 _LIMITE_MOTIVO = 500
+# Motivo da falha: um código de vocabulário fechado, nunca texto livre. O motivo é gravado na
+# execução e no RunEvent, e o contrato (execucao.md) proíbe segredo e conteúdo coletado nos dois.
+# O que não é um destes códigos é gravado como `MOTIVO_NAO_CLASSIFICADO`.
+MOTIVO_NAO_CLASSIFICADO = "falha_nao_classificada"
+MOTIVOS_DE_FALHA = frozenset(
+    {
+        "limite_de_tentativas",
+        "fonte_indisponivel",
+        "tempo_esgotado",
+        "recusado_pela_politica",
+        "erro_interno",
+        MOTIVO_NAO_CLASSIFICADO,
+    }
+)
 
 
 class PortaEventos(Protocol):
     """O que o registro de eventos usa do armazenamento (subconjunto de `ArmazenamentoExecucao`)."""
 
-    def transacao(self) -> AbstractContextManager[None]: ...
+    def transacao_atomica(self) -> AbstractContextManager[None]: ...
+
+    def ao_confirmar(self, acao: Callable[[], None]) -> None: ...
 
     def acrescentar_evento(
         self,
@@ -99,10 +120,17 @@ def instante_iso(instante: datetime) -> str:
     return instante.astimezone(UTC).isoformat(timespec="milliseconds")
 
 
-class _Estado(threading.local):
-    def __init__(self) -> None:
-        self.profundidade = 0
-        self.pendentes: list[RunEvent] = []
+def motivo_seguro(motivo: str | None) -> str | None:
+    """O motivo como pode ser gravado: um código de `MOTIVOS_DE_FALHA` ou `MOTIVO_NAO_CLASSIFICADO`.
+
+    Recusa o que não é texto de 1 a 500 caracteres (`ExecucaoInvalida`) e deixa `None` passar; o
+    banco e o ciclo decidem se o estado exige motivo. O texto livre nunca é gravado.
+    """
+    if motivo is None:
+        return None
+    if not isinstance(motivo, str) or not 1 <= len(motivo) <= _LIMITE_MOTIVO:
+        raise ExecucaoInvalida(f"O motivo deve ter de 1 a {_LIMITE_MOTIVO} caracteres.")
+    return motivo if motivo in MOTIVOS_DE_FALHA else MOTIVO_NAO_CLASSIFICADO
 
 
 class Eventos:
@@ -116,32 +144,17 @@ class Eventos:
         self._arm = armazenamento
         self._agora = agora
         self._gerar_id = gerar_id
-        self._estado = _Estado()
 
     @contextmanager
     def transacao(self) -> Iterator[None]:
-        """Transação do adaptador; as linhas de log dos eventos do bloco saem só ao confirmar.
+        """Transação do adaptador, com SAVEPOINT quando já há uma aberta.
 
-        Aninhável: só o bloco de fora confirma e loga. Erro dentro do bloco desfaz tudo e
-        descarta as linhas pendentes.
+        Erro dentro do bloco desfaz o que o bloco gravou e descarta as linhas de log dele; quem
+        trata o erro numa transação de fora ainda confirma o resto. A linha de log de cada evento
+        sai só depois do COMMIT real da transação de fora.
         """
-        estado = self._estado
-        if estado.profundidade == 0:
-            estado.pendentes = []
-        estado.profundidade += 1
-        try:
-            with self._arm.transacao():
-                yield
-        except BaseException:
-            if estado.profundidade == 1:
-                estado.pendentes = []
-            raise
-        finally:
-            estado.profundidade -= 1
-        if estado.profundidade == 0:
-            pendentes, estado.pendentes = estado.pendentes, []
-            for evento in pendentes:
-                self._logar(evento)
+        with self._arm.transacao_atomica():
+            yield
 
     def registrar(
         self,
@@ -170,10 +183,7 @@ class Eventos:
                 corpo,
             )
         )
-        if self._estado.profundidade > 0:
-            self._estado.pendentes.append(gravado)
-        else:
-            self._logar(gravado)
+        self._arm.ao_confirmar(lambda: self._logar(gravado))
         return gravado
 
     def registrar_criacao(
@@ -199,13 +209,13 @@ class Eventos:
         origem: str,
         motivo: str | None = None,
     ) -> RunEvent:
-        """Evento de uma transição já gravada na mesma transação. `origem`: quem a causou."""
+        """Evento de uma transição já gravada na mesma transação. `origem`: quem a causou.
+
+        O motivo vai para a `carga` como `motivo_seguro` o devolve, nunca como texto livre.
+        """
         if estado_novo not in EVENTOS_DE_TRANSICAO:
             raise ExecucaoInvalida("Estado de execução desconhecido.")
-        if motivo is not None and not 1 <= len(motivo) <= _LIMITE_MOTIVO:
-            raise ExecucaoInvalida(
-                f"O motivo deve ter de 1 a {_LIMITE_MOTIVO} caracteres."
-            )
+        motivo = motivo_seguro(motivo)
         carga: dict[str, Any] = {
             "estado_anterior": estado_anterior,
             "estado_novo": estado_novo,

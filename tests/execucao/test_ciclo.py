@@ -137,9 +137,9 @@ def test_ciclo_completo_pausa_retoma_e_conclui_com_um_evento_por_transicao(arm):
 def test_falhar_grava_o_motivo_e_o_evento_o_leva(arm):
     ciclo, _ = montar(arm)
     _levar(ciclo, WS_A, "run-1", "rodando")
-    execucao = ciclo.falhar(WS_A, "run-1", "limite de tentativas")
-    assert (execucao.estado, execucao.motivo) == ("falhou", "limite de tentativas")
-    assert eventos(arm, "run-1")[-1]["carga"]["motivo"] == "limite de tentativas"
+    execucao = ciclo.falhar(WS_A, "run-1", "limite_de_tentativas")
+    assert (execucao.estado, execucao.motivo) == ("falhou", "limite_de_tentativas")
+    assert eventos(arm, "run-1")[-1]["carga"]["motivo"] == "limite_de_tentativas"
 
 
 def test_pedido_na_fila_fecha_direto_porque_nada_roda(arm):

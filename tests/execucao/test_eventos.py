@@ -109,16 +109,6 @@ def test_recusa_nao_deixa_linha_de_log(arm):
     assert log.linhas == []
 
 
-def test_o_log_redige_segredo_de_formato_conhecido_no_motivo(arm):
-    """O motivo é texto do chamador e não deve levar segredo; o log redige o que reconhece."""
-    ciclo, _ = montar(arm)
-    ciclo.criar_avulsa(WS_A, investigation_run_id="run-1")
-    ciclo.iniciar(WS_A, "run-1")
-    with CapturaLog() as log:
-        ciclo.falhar(WS_A, "run-1", "falhou com Bearer abcdefghijklmnop123456")
-    assert "abcdefghijklmnop123456" not in json.dumps(log.linhas)
-
-
 # ---------------------------------------------------------------- término de WorkItem
 def test_termino_de_item_acrescenta_evento_sem_recurso_nem_resultado(arm):
     ciclo, _ = montar(arm)
