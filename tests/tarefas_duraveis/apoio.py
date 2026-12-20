@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
+from raio_x.web.lotes_duraveis import HistoricoDuravel
 from raio_x.web.tarefas import ExecucaoDuravel, Tarefas
 
 from test_pipeline import VerificadorFalso, escrever_csv, ok
@@ -145,3 +146,11 @@ def eventos_do_banco(tmp_path, run_id):
 def execucao_do_banco(tmp_path, run_id):
     with ArmazenamentoSqlite.abrir(tmp_path / "saida" / "banco") as arm:
         return arm.execucao.obter_execucao(WS, run_id)
+
+
+def historico_do_banco(tmp_path) -> HistoricoDuravel:
+    """O histórico dos lotes lido do banco (a fonte). O `historico.json` é derivado e só é regravado
+    depois do COMMIT: quem confere o estado logo depois de a tarefa terminar lê o banco, não o arquivo."""
+    return HistoricoDuravel(
+        tmp_path / "saida", WS, abrir_em(tmp_path / "saida" / "banco")
+    )

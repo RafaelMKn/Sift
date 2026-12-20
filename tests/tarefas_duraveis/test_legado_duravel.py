@@ -10,12 +10,21 @@ import time
 import pytest
 
 pytest.importorskip("fastapi")
-from apoio import URL_A, Buscador, csv_de, esperar, esperar_estado, ligar, montar  # noqa: E402
+from apoio import (  # noqa: E402
+    URL_A,
+    Buscador,
+    csv_de,
+    esperar,
+    esperar_estado,
+    historico_do_banco,
+    ligar,
+    montar,
+)
 from fastapi.testclient import TestClient  # noqa: E402
 
 from raio_x.lotes import HistoricoLotes  # noqa: E402
 from raio_x.web.app import criar_app  # noqa: E402
-from raio_x.web import tarefas_duraveis  # noqa: E402
+from raio_x.web import lotes_duraveis, tarefas_duraveis  # noqa: E402
 from raio_x.web.tarefas import Tarefas  # noqa: E402
 from raio_x.web.tarefas_erros import LoteEmAndamento  # noqa: E402
 
@@ -192,7 +201,7 @@ def test_disputa_de_lote_entre_dois_processos_deixa_uma_execucao_e_historico_lim
     assert [t["id"] for t in vencedor.listar()] == [primeiro["id"]]
     estados = {
         lote["lote_id"]: lote["estado"]
-        for lote in HistoricoLotes(tmp_path / "saida").listar()
+        for lote in historico_do_banco(tmp_path).listar()
     }
     assert len(estados) == 2
     assert sorted(estados.values())[0] == "falhou"
@@ -205,23 +214,25 @@ def test_disputa_de_lote_entre_dois_processos_deixa_uma_execucao_e_historico_lim
 
 @pytest.mark.parametrize(
     ("buscador", "estado_final", "gravacao"),
-    [(Buscador(), "concluida", "concluir"), (Buscador(falhar_abrindo=RuntimeError("x"), falhas=99), "falhou", "falhar")],
+    [(Buscador(), "concluida", "ao_concluir"), (Buscador(falhar_abrindo=RuntimeError("x"), falhas=99), "falhou", "ao_falhar")],
     ids=["conclui", "falha"],
 )  # fmt: skip
 def test_estado_terminal_so_aparece_com_o_historico_do_lote_ja_gravado(
     tmp_path, monkeypatch, buscador, estado_final, gravacao
 ):
-    """Quem vê a tarefa terminal já encontra o histórico do lote atualizado (como na tarefa em memória)."""
-    original = getattr(HistoricoLotes, gravacao)
+    """Quem vê a tarefa terminal já encontra o lote atualizado: os dois confirmam na mesma transação (#195)."""
+    original = getattr(tarefas_duraveis.HistoricoDuravel, gravacao)
 
     def devagar(self, *args, **kwargs):
-        time.sleep(0.3)  # abre a janela entre o estado terminal e o histórico
+        time.sleep(
+            0.3
+        )  # abre a janela entre o estado terminal e o histórico, dentro da transação
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(tarefas_duraveis.HistoricoLotes, gravacao, devagar)
+    monkeypatch.setattr(tarefas_duraveis.HistoricoDuravel, gravacao, devagar)
     tarefas = montar(tmp_path, buscador=buscador)
     tarefa = tarefas.processar_planilha(csv_de(tmp_path, [URL_A]))
-    historico = HistoricoLotes(tmp_path / "saida")
+    historico = tarefas.historico
     vistos = []
 
     def terminou():
@@ -231,60 +242,99 @@ def test_estado_terminal_so_aparece_com_o_historico_do_lote_ja_gravado(
         return visto == estado_final
 
     esperar(terminou)
-    assert vistos[0] == ("concluido" if gravacao == "concluir" else "falhou")
+    assert vistos[0] == ("concluido" if gravacao == "ao_concluir" else "falhou")
     tarefas._exec.shutdown(wait=True)  # noqa: SLF001
 
 
-def test_falha_ao_gravar_o_historico_ao_concluir_deixa_tarefa_e_lote_iguais_ao_legado(
-    cliente, monkeypatch, modo
-):
-    """Com erro de escrita ao concluir, a tarefa falha com o erro, o lote falha e nenhum lote é ativado."""
-    original = HistoricoLotes.concluir
+def _json_do_historico(tmp_path):
+    return HistoricoLotes(tmp_path / "saida").listar()
 
-    def concluir_que_falha(self, lote_id):
-        raise OSError("disco cheio simulado")
 
-    monkeypatch.setattr(HistoricoLotes, "concluir", concluir_que_falha)
+def test_falha_ao_gravar_o_historico_ao_concluir(cliente, tmp_path, monkeypatch, modo):
+    """Em memória, o erro de escrita do JSON falha a tarefa e o lote, como sempre.
+
+    Com a execução durável (#195, mudança declarada) o banco é a fonte e o JSON é derivado: o erro ao
+    gravá-lo só vai ao log. A tarefa conclui, o lote conclui e é o ativo, e o arquivo se conserta na
+    próxima gravação.
+    """
+    if modo == "memoria":
+        original = HistoricoLotes.concluir
+
+        def concluir_que_falha(self, lote_id):
+            raise OSError("disco cheio simulado")
+
+        monkeypatch.setattr(HistoricoLotes, "concluir", concluir_que_falha)
+    else:
+        original = lotes_duraveis.gravar_json_atomico
+
+        def gravar_que_falha(*args, **kwargs):
+            raise OSError("disco cheio simulado")
+
+        monkeypatch.setattr(lotes_duraveis, "gravar_json_atomico", gravar_que_falha)
     criada = _upload(cliente).json()
     tarefa = _esperar(cliente, criada["id"])
-    assert tarefa["estado"] == "falhou", tarefa
-    assert tarefa["erro"] == "OSError: disco cheio simulado"
     historico = cliente.get("/api/lotes").json()
     (lote,) = historico["lotes"]
-    assert (
-        lote["estado"] == "falhou" and lote["erro"] == "OSError: disco cheio simulado"
-    )
-    assert historico["ativo"] is None
-    monkeypatch.setattr(HistoricoLotes, "concluir", original)
+    if modo == "memoria":
+        assert tarefa["estado"] == "falhou", tarefa
+        assert tarefa["erro"] == "OSError: disco cheio simulado"
+        assert (
+            lote["estado"] == "falhou"
+            and lote["erro"] == "OSError: disco cheio simulado"
+        )
+        assert historico["ativo"] is None
+        monkeypatch.setattr(HistoricoLotes, "concluir", original)
+    else:
+        assert tarefa["estado"] == "concluida" and tarefa["erro"] is None, tarefa
+        assert lote["estado"] == "concluido" and lote["erro"] is None
+        assert historico["ativo"] == criada["lote_id"]
+        # A subida gravou o arquivo vazio; a regravação que falhou o deixou como estava (atrás do banco).
+        assert _json_do_historico(tmp_path) == []
+        monkeypatch.setattr(lotes_duraveis, "gravar_json_atomico", original)
     novo = _upload(cliente)
-    assert novo.status_code == 202  # falha é terminal: o lote novo é aceito
+    assert novo.status_code == 202  # a tarefa anterior é terminal: o lote novo é aceito
     assert (
         _esperar(cliente, novo.json()["id"])["estado"] == "concluida"
     )  # sem deixar tarefa viva
+    if modo == "duravel":  # a gravação seguinte conserta o arquivo derivado
+        assert {x["lote_id"] for x in _json_do_historico(tmp_path)} == {
+            x["lote_id"] for x in cliente.get("/api/lotes").json()["lotes"]
+        }
 
 
-def test_falha_ao_gravar_o_ponteiro_ativo_deixa_tarefa_e_lote_iguais_ao_legado(
-    cliente, monkeypatch, modo
-):
-    """Rodada 4 (achado 3): o ponteiro do lote ativo que não grava falha a tarefa, nos dois modos."""
+def test_falha_ao_gravar_o_ponteiro_ativo(cliente, tmp_path, monkeypatch, modo):
+    """Memória: o ponteiro que não grava falha a tarefa. Durável (#195): o ponteiro vai ao banco com a
+    conclusão, na mesma transação, e a falha do JSON derivado não muda o resultado nem o ponteiro."""
     primeiro = _upload(cliente).json()
     assert _esperar(cliente, primeiro["id"])["estado"] == "concluida"
     antigo = cliente.get("/api/lotes").json()["ativo"]
     assert antigo == primeiro["lote_id"]
-    original = HistoricoLotes._gravar  # noqa: SLF001
+    if modo == "memoria":
+        original = HistoricoLotes._gravar  # noqa: SLF001
 
-    def gravar(self, dados):
-        if dados["ativo"] not in (None, antigo):  # só a escrita que move o ponteiro
+        def gravar(self, dados):
+            if dados["ativo"] not in (None, antigo):  # só a escrita que move o ponteiro
+                raise OSError("ponteiro simulado")
+            return original(self, dados)
+
+        monkeypatch.setattr(HistoricoLotes, "_gravar", gravar)
+    else:
+
+        def gravar_json(*_args, **_kwargs):
             raise OSError("ponteiro simulado")
-        return original(self, dados)
 
-    monkeypatch.setattr(HistoricoLotes, "_gravar", gravar)
+        monkeypatch.setattr(lotes_duraveis, "gravar_json_atomico", gravar_json)
     criada = _upload(cliente).json()
     tarefa = _esperar(cliente, criada["id"])
-    assert tarefa["estado"] == "falhou", tarefa
-    assert tarefa["erro"] == "OSError: ponteiro simulado"
     historico = cliente.get("/api/lotes").json()
     lotes = {lote["lote_id"]: lote for lote in historico["lotes"]}
+    if modo == "duravel":
+        assert tarefa["estado"] == "concluida", tarefa
+        assert lotes[criada["lote_id"]]["estado"] == "concluido"
+        assert historico["ativo"] == criada["lote_id"]
+        return
+    assert tarefa["estado"] == "falhou", tarefa
+    assert tarefa["erro"] == "OSError: ponteiro simulado"
     assert lotes[criada["lote_id"]]["estado"] == "falhou"
     assert lotes[criada["lote_id"]]["erro"] == "OSError: ponteiro simulado"
     assert historico["ativo"] == antigo  # o ponteiro segue no lote anterior

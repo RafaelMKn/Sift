@@ -38,6 +38,7 @@ from raio_x.web.processamento import (
     preparar_processamento,
     verificar_linha,
 )
+from raio_x.web.lotes_duraveis import HistoricoDuravel
 from raio_x.web.tarefas_duraveis import (
     MENSAGEM_LOTE_EM_ANDAMENTO,
     MENSAGEM_NAO_ENCONTRADA,
@@ -135,10 +136,12 @@ class Tarefas:
         """Recupera as tarefas de antes do reinício, uma vez. Sem execução durável, não há o que recuperar."""
         return None if self._duravel is None else self._duravel.na_subida()
 
-    def exigir_lote_ativavel(self, lote_id: str) -> None:
-        """A rota de ativação só aceita lote cuja execução já terminou `concluida` (rodada 4 do QA, #148)."""
+    @property
+    def historico(self) -> "HistoricoLotes | HistoricoDuravel":
+        """O histórico dos lotes: no banco com a execução durável (#195), no JSON em memória."""
         if self._duravel is not None:
-            self._duravel.exigir_lote_ativavel(HistoricoLotes(self.saida), lote_id)
+            return self._duravel.historico
+        return HistoricoLotes(self.saida)
 
     def pausar(self, id_: str) -> _Registro:
         return self._pedido("pausar", id_)
@@ -200,7 +203,7 @@ class Tarefas:
     def processar_lote(
         self, planilha: PlanilhaLida, arquivo_original: str, conteudo: bytes
     ) -> _Registro:
-        historico = HistoricoLotes(self.saida)
+        historico = self.historico
         with self._lock:
             # A checagem e o registro precisam ser indivisíveis entre os dois disparos HTTP.
             self.exigir_lote_disponivel()
@@ -219,7 +222,7 @@ class Tarefas:
                 raise
             if self._duravel is not None:
                 with contexto_log(lote_id=lote_id):
-                    return self._duravel.criar_lote(historico, lote_id, planilha.itens)
+                    return self._duravel.criar_lote(lote_id, planilha.itens)
             t = self._nova("lote", arquivo=arquivo_original, lote_id=lote_id)
             historico.atualizar(lote_id, tarefa_id=t["id"])
             with contexto_log(lote_id=lote_id):

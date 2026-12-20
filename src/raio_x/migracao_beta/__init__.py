@@ -24,12 +24,16 @@ from raio_x.empresas import ServicoEmpresas
 from raio_x.erros import BancoOcupado, ErroPersistencia
 from raio_x.migracao_beta.carga import (
     POLITICA_FONTE,
-    WORKSPACE_BETA,
     MigracaoFalhou,
     carregar,
     conferir_sem_divergencia,
 )
-from raio_x.migracao_beta.leitura import Inventario, MigracaoRecusada, inventariar
+from raio_x.migracao_beta.leitura import (
+    WORKSPACE_BETA,
+    Inventario,
+    MigracaoRecusada,
+    inventariar,
+)
 from raio_x.migracao_beta.relatorio import RelatorioMigracao, planejar
 from raio_x.observacoes import ServicoObservacoes
 
