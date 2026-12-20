@@ -26,10 +26,12 @@ import os
 import runpy
 import sys
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Any, Self
 
 from raio_x.arquivos import (
     VersaoEsquemaInvalida,
@@ -39,6 +41,7 @@ from raio_x.arquivos import (
     motivo_versao_recusada,
 )
 from raio_x.empresas import ServicoEmpresas
+from raio_x.erros import ErroSift
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.pipeline import analisar_pasta, coletar_csv, verificar_pasta
 from raio_x.observabilidade import configurar_logging
@@ -57,6 +60,7 @@ from raio_x.provedores_ia import (
 if TYPE_CHECKING:
     from raio_x.db.sqlite import ArmazenamentoSqlite
     from raio_x.web.prospeccoes import FabricaDeProspeccao
+    from raio_x.web.tarefas import ExecucaoDuravel
 
 # Arquivo de saída com versão de esquema mais nova que a suportada (#5).
 _VERSAO_NAO_SUPORTADA = (
@@ -306,31 +310,61 @@ def _restaurar(a) -> int:
     return 0
 
 
+def ligar_execucao_web(saida: Path | str) -> "ExecucaoDuravel":
+    """Raiz de composição das tarefas da web (#148): o armazenamento SQLite da saída, por injeção.
+
+    A `web` não importa o `db` (contrato do .importlinter): recebe só esta ligação, que abre uma
+    conexão a cada uso e a fecha em seguida, porque a conexão do SQLite não passa de uma thread
+    para outra. O Workspace é o do Beta, o mesmo da migração dos JSON. Abre uma vez já aqui, para
+    que um banco ilegível ou de versão mais nova falhe antes do servidor subir.
+    """
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.migracao_beta import WORKSPACE_BETA
+    from raio_x.web.tarefas import ExecucaoDuravel
+
+    pasta = pasta_do_banco(Path(saida).resolve())
+
+    @contextmanager
+    def abrir() -> Iterator[Any]:
+        with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
+            yield armazenamento.execucao
+
+    with abrir():
+        pass
+    return ExecucaoDuravel(WORKSPACE_BETA, abrir)
+
+
 def _raiz_do_catalogo(a) -> str | None:
     """A raiz do catálogo que liga a prospecção: `--catalogo` vence `SIFT_CATALOGO_RAIZ`."""
     return a.catalogo or os.environ.get("SIFT_CATALOGO_RAIZ") or None
 
 
-def _app_da_web(a):
+def _app_da_web(a, execucao):
     """O app que o servidor entrega; com catálogo configurado, a API de prospecção vem ligada."""
     from raio_x.web.app import criar_app
 
     raiz = _raiz_do_catalogo(a)
     if raiz is None:
-        return criar_app(a.saida, host=a.host)
+        return criar_app(a.saida, host=a.host, execucao=execucao)
     from raio_x.db.sqlite import pasta_do_banco
 
     return criar_app(
         a.saida,
         host=a.host,
         prospeccao=ligar_prospeccao(pasta_do_banco(a.saida), raiz),
+        execucao=execucao,
     )
 
 
 def _web(a) -> int:
     import uvicorn
 
-    app = _app_da_web(a)
+    try:
+        execucao = ligar_execucao_web(a.saida)
+    except ErroSift as exc:
+        print(f"Servidor recusado: {exc}", file=sys.stderr)
+        return 1
+    app = _app_da_web(a, execucao)
     print(
         f"Sift em http://{a.host}:{a.porta}  (saída: {Path(a.saida).resolve()})",
         flush=True,

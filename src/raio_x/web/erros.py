@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from raio_x.arquivos import VersaoEsquemaNaoSuportada
-from raio_x.erros import ErroSift
+from raio_x.erros import BancoOcupado, ErroPersistencia, ErroSift
 from raio_x.exportar import FiltroInvalido
 from raio_x.lotes import (
     ErroPlanilha,
@@ -31,7 +31,7 @@ from raio_x.provedores_ia import (
     ProvedorNaoPermitido,
 )
 from raio_x.web.prospeccoes import eh_rota_de_prospeccao, resposta_de_corpo_invalido
-from raio_x.web.tarefas import LoteEmAndamento
+from raio_x.web.tarefas_erros import AcaoRecusada, LoteEmAndamento, TarefaNaoEncontrada
 
 # Nos 500 conhecidos, não publique caminhos internos ou a causa da corrupção.
 _RESPOSTAS: dict[type[ErroSift], tuple[int, str | None]] = {
@@ -53,12 +53,17 @@ _RESPOSTAS: dict[type[ErroSift], tuple[int, str | None]] = {
     PortfolioVersaoNaoSuportada: (500, None),  # só nome do arquivo e versões (#5)
     FiltroInvalido: (422, None),
     LoteEmAndamento: (409, None),
+    AcaoRecusada: (409, None),
+    TarefaNaoEncontrada: (404, None),
     LoteNaoEncontrado: (404, None),
     LoteNaoAtivavel: (409, None),
     HistoricoCorrompido: (
         500,
         "Histórico de lotes corrompido: lotes/historico.json não foi alterado.",
     ),
+    # Execuções duráveis (#148): as mensagens do armazenamento nunca trazem caminho nem valor.
+    BancoOcupado: (503, None),
+    ErroPersistencia: (500, None),
 }
 
 
