@@ -547,6 +547,33 @@ def test_relacao_que_toca_por_uma_via_guarda_a_outra_via_e_o_membro_que_e_no(
     assert {7500, 7501, 7502, 7503} <= _ids_do_reduzido(reduzido)["node"]
 
 
+def test_issue_165_subarea_externa_referenciada_por_relacao_aceita_conta_uma_vez(
+    tmp_path: Path,
+) -> None:
+    # A relação aceita (dentro da caixa) referencia como `subarea` uma relação da lista
+    # inteiramente fora dela. A subárea volta ao reduzido pela referência completa, mas
+    # é uma relação externa ignorada: conta uma única vez e não vira ponto (L-066).
+    nos_f, vias_f, (filha,) = relacao_quadrada(8000, FORA)
+    limite = {"type": "boundary", "boundary": "administrative", "amenity": "dentist"}
+    externa: Pedaco = (nos_f, vias_f, [(filha[0], filha[1], dict(limite))])
+    nos_d, vias_d, (mae,) = relacao_quadrada(8100, DENTRO)
+    subarea = ("relation", filha[0], "subarea")
+    aceita: Pedaco = (nos_d, vias_d, [(mae[0], [*mae[1], subarea], dict(limite))])
+    extrato = escrever_com(tmp_path, externa, aceita)
+
+    leitura = ler_extrato(extrato)
+
+    assert chaves(leitura.pontos) == set(ESPERADOS) | {("relation", mae[0])}
+    # 1 da base do extrato de teste + a subárea externa, cada uma contada uma vez.
+    assert leitura.relatorio == RelatorioOsm(2, 0)
+    reduzido = tmp_path / "subarea.osm.pbf"
+    caixa = modulo_osm._ler_fronteira(extrato, pasta_do(extrato)).caixa  # noqa: SLF001
+    assert reduzir_para_o_recorte(extrato, reduzido, caixa, reduzido.parent) == 2
+    # A condição que o catalogo.md documenta: a subárea fica no reduzido só para preservar
+    # a referência da relação aceita.
+    assert {mae[0], filha[0]} <= _ids_do_reduzido(reduzido)["relation"]
+
+
 def test_relacao_da_lista_que_nao_e_de_area_nao_conta_nem_e_guardada(
     tmp_path: Path,
 ) -> None:

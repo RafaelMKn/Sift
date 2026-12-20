@@ -423,9 +423,11 @@ def _selecionar(
     """Pontos da lista dentro da fronteira, lidos do extrato reduzido ao recorte.
 
     O extrato reduzido só traz as relações que tocam o recorte (as de fora foram ignoradas
-    e contadas por `reduzir_para_o_recorte`, `ignoradas_na_classificacao`). As que tocam e
-    não têm a geometria inteira são descartadas e contadas, e nenhuma delas vira ponto;
-    acima de 1% das que tocam, o extrato é recusado (`geometria_incompleta`).
+    e contadas uma única vez por `reduzir_para_o_recorte`, `ignoradas_na_classificacao`).
+    Uma relação de fora que volta ao reduzido só como `subarea` de uma relação que toca é
+    mantida pela referência: não é contada de novo aqui e não vira ponto (L-066). As que
+    tocam e não têm a geometria inteira são descartadas e contadas, e nenhuma delas vira
+    ponto; acima de 1% das que tocam, o extrato é recusado (`geometria_incompleta`).
     """
     caixa = fronteira.caixa
     esperadas = _relacoes_da_lista(extrato)
@@ -470,9 +472,7 @@ def _selecionar(
     return LeituraOsm(
         pontos,
         RelatorioOsm(
-            relacoes_ignoradas_fora_do_recorte=(
-                ignoradas_na_classificacao + len(esperadas) - len(tocam)
-            ),
+            relacoes_ignoradas_fora_do_recorte=ignoradas_na_classificacao,
             relacoes_descartadas_incompletas=len(descartadas),
         ),
     )
