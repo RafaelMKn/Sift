@@ -18,8 +18,8 @@ em vez de um tempo limite fixo por operação.
 import ipaddress
 import socket
 import ssl
+import threading
 from collections.abc import Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor
 
 import httpcore
 import httpx
@@ -27,6 +27,11 @@ import httpx
 from raio_x.pistas.politica import Endereco, endereco_publico
 
 Resolvedor = Callable[[str, int], list[str]]
+
+# Resoluções de DNS que podem estar em andamento ao mesmo tempo no processo (as que passaram do
+# prazo e seguem presas no sistema contam). Esgotado o limite, a conexão é recusada sem criar fio.
+MAX_RESOLUCOES_PENDENTES = 4
+_PENDENTES = threading.BoundedSemaphore(MAX_RESOLUCOES_PENDENTES)
 
 
 class DestinoNaoPublico(httpcore.ConnectError):
@@ -82,20 +87,35 @@ def _resolver_no_prazo(
     """Espera a resolução por no máximo `restante` segundos.
 
     A resolução do sistema (`getaddrinfo`) bloqueia e não se interrompe: ela roda num fio à parte
-    e, passado o prazo, a busca segue sem esperá-la (o fio termina quando o sistema responder).
+    e, passado o prazo, a busca segue sem esperá-la. Esse fio continua contando no limite
+    compartilhado `MAX_RESOLUCOES_PENDENTES` até o sistema responder, então uma sequência de
+    nomes que travam não acumula fios: a resolução que passar do limite é recusada, sem fio novo.
+    O fio é `daemon`: um nome preso não segura o encerramento do processo.
     """
-    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sift-dns")
-    futuro = executor.submit(resolvedor, host, porta)
+    if not _PENDENTES.acquire(blocking=False):
+        raise httpcore.ConnectTimeout("resoluções de DNS pendentes demais")
+    pronto = threading.Event()
+    resultado: list[list[str] | BaseException] = []
+
+    def trabalho() -> None:
+        try:
+            resultado.append(resolvedor(host, porta))
+        except BaseException as erro:  # noqa: BLE001 — repassado a quem espera.
+            resultado.append(erro)
+        finally:
+            _PENDENTES.release()
+            pronto.set()
+
     try:
-        return futuro.result(timeout=restante)
-    except TimeoutError:
-        if (
-            futuro.done()
-        ):  # o próprio resolvedor levantou: continua sendo erro de resolução.
-            raise
-        raise httpcore.ConnectTimeout("resolução de DNS passou do prazo") from None
-    finally:
-        executor.shutdown(wait=False)
+        threading.Thread(target=trabalho, name="sift-dns", daemon=True).start()
+    except BaseException:
+        _PENDENTES.release()
+        raise
+    if not pronto.wait(restante):
+        raise httpcore.ConnectTimeout("resolução de DNS passou do prazo")
+    if isinstance(resultado[0], BaseException):
+        raise resultado[0]
+    return resultado[0]
 
 
 class _FluxoComPrazo(httpcore.NetworkStream):

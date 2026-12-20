@@ -268,6 +268,13 @@ class _Teto:
 
 
 @dataclass
+class _Contador:
+    """Bytes que vieram pela rede numa resposta (antes de descomprimir)."""
+
+    valor: int = 0
+
+
+@dataclass
 class _Percurso:
     """Estado de uma busca: o que foi pedido, onde ela está e a quem ela pertence."""
 
@@ -577,13 +584,23 @@ class Transporte:
             p.consulta = lambda: self._politica.avaliar(acao, self._manifesto, pista)
         else:
             p.consulta = self._consulta_de_subrecurso(p.pai or "", p.atual)
-        self._exigir(p.consulta())
+        self._decidir(p.consulta)
 
     def _consulta_de_subrecurso(self, pagina: str, url: str) -> Consulta:
         return lambda: self._politica.avaliar_subrecurso(pagina, url)
 
     def _consulta_de_redirect(self, de: str, para: str) -> Consulta:
         return lambda: self._politica.avaliar_redirect(de, para)
+
+    def _decidir(self, consulta: Consulta, *, encerra: bool = False) -> None:
+        """Consulta o Gate e exige aprovação, conferindo antes o prazo da execução.
+
+        A consulta pode demorar (o Gate resolve o nome por conta própria). Se o prazo da execução
+        venceu enquanto ela corria, o motivo é o do prazo, aprovada ou negada a decisão (L-075).
+        """
+        decisao = consulta()
+        self._conferir_tempo_da_execucao()
+        self._exigir(decisao, encerra=encerra)
 
     @staticmethod
     def _exigir(decisao: Decisao, *, encerra: bool = False) -> None:
@@ -629,7 +646,7 @@ class Transporte:
                 Motivo.EXIGE_LOGIN, detalhe="redirect_login", status=resposta.status
             )
         p.consulta = self._consulta_de_redirect(p.atual, destino)
-        self._exigir(p.consulta())
+        self._decidir(p.consulta)
         return destino
 
     @staticmethod
@@ -669,7 +686,7 @@ class Transporte:
         url = f"{origem}/robots.txt"
         teto = min(LIMITE_ROBOTS_BYTES, self._limites.max_bytes_por_pagina)
         consulta = self._consulta_de_subrecurso(p.atual, url)
-        self._exigir(consulta(), encerra=True)
+        self._decidir(consulta, encerra=True)
         try:
             for _ in range(self._limites.max_redirects + 1):
                 resposta = self._trocar(url, teto, consulta, encerra=True)
@@ -677,7 +694,7 @@ class Transporte:
                     return resposta
                 destino = self._destino_do_robots(url, resposta)
                 consulta = self._consulta_de_redirect(url, destino)
-                self._exigir(consulta(), encerra=True)
+                self._decidir(consulta, encerra=True)
                 url = destino
         except _Parar as parada:
             if parada.motivo is Motivo.REDIRECT_INVALIDO:
@@ -710,24 +727,38 @@ class Transporte:
     ) -> _Resposta:
         """Um pedido com ritmo; no 429 espera o Retry-After (com teto) e tenta uma vez mais.
 
-        A nova tentativa consulta o Policy Gate de novo, depois da espera: a autorização vale
-        por pedido, não por busca (L-076).
+        A nova tentativa espera primeiro, consulta o Policy Gate de novo depois da espera e só
+        então envia: a autorização vale por pedido, não por busca, e uma decisão tomada antes da
+        espera poderia já ter vencido quando o pedido sai (L-076).
         """
         dominio = _dominio_de(url)
         resposta = self._uma_troca(url, dominio, teto_pagina)
         if resposta.status == 429:
             self._adiar_por_429(dominio, resposta)
-            self._exigir(consulta(), encerra=encerra)
-            resposta = self._uma_troca(url, dominio, teto_pagina)
+            resposta = self._uma_troca(
+                url,
+                dominio,
+                teto_pagina,
+                depois_da_espera=lambda: self._decidir(consulta, encerra=encerra),
+            )
             if resposta.status == 429:
                 raise _Parar(Motivo.LIMITE_429, encerra=True, status=429)
         self._classificar(resposta)
         return resposta
 
-    def _uma_troca(self, url: str, dominio: str, teto_pagina: int) -> _Resposta:
+    def _uma_troca(
+        self,
+        url: str,
+        dominio: str,
+        teto_pagina: int,
+        depois_da_espera: Callable[[], None] | None = None,
+    ) -> _Resposta:
+        """Ritmo do domínio, o que precisar decidir depois da espera, e só então o pedido."""
         self._conferir_execucao()
         self._conferir_tempo_da_execucao(self._ritmo.espera_necessaria(dominio))
         self._ritmo.aguardar(dominio)
+        if depois_da_espera is not None:
+            depois_da_espera()
         self._pedidos += 1
         return self._requisitar(url, teto_pagina)
 
@@ -826,16 +857,21 @@ class Transporte:
         status: int,
         tipo: str | None,
     ) -> bytes:
-        """Lê o corpo contando os bytes transferidos e os expandidos, e para ao esgotar o saldo."""
+        """Lê o corpo contando os bytes transferidos e os expandidos, e para ao esgotar o saldo.
+
+        O saldo da execução perde o maior dos dois totais, também numa leitura interrompida.
+        """
         declarado = _tamanho_declarado(bruta.headers)
         if declarado is not None and declarado > teto.bytes:
             raise _Parar(teto.motivo, status=status, tipo=tipo)
         partes: list[bytes] = []
         total = 0
+        transferidos = _Contador()
+        antes = self._bytes
         try:
-            for pedaco in self._pedacos(bruta, teto, status, tipo):
+            for pedaco in self._pedacos(bruta, teto, status, tipo, transferidos):
                 total += len(pedaco)
-                self._bytes += len(pedaco)
+                self._bytes = antes + max(total, transferidos.valor)
                 if total > teto.bytes:
                     raise _Parar(
                         teto.motivo, status=status, tipo=tipo, bytes_lidos=total
@@ -846,10 +882,17 @@ class Transporte:
             raise _Parar(
                 Motivo.CORPO_ILEGIVEL, status=status, tipo=tipo, bytes_lidos=total
             ) from None
+        finally:
+            self._bytes = antes + max(total, transferidos.valor)
         return b"".join(partes)
 
     def _pedacos(
-        self, bruta: httpx.Response, teto: _Teto, status: int, tipo: str | None
+        self,
+        bruta: httpx.Response,
+        teto: _Teto,
+        status: int,
+        tipo: str | None,
+        transferidos: _Contador,
     ) -> Iterator[bytes]:
         """Pedaços do corpo, expandidos aos poucos (`raio_x.site.corpo`), nunca de uma vez."""
         if bruta.is_stream_consumed:
@@ -857,19 +900,25 @@ class Transporte:
             yield from bruta.iter_bytes()
             return
         yield from expandir(
-            self._transferidos(bruta, teto, status, tipo), codificacao(bruta.headers)
+            self._transferidos(bruta, teto, status, tipo, transferidos),
+            codificacao(bruta.headers),
         )
 
     @staticmethod
     def _transferidos(
-        bruta: httpx.Response, teto: _Teto, status: int, tipo: str | None
+        bruta: httpx.Response,
+        teto: _Teto,
+        status: int,
+        tipo: str | None,
+        contador: _Contador,
     ) -> Iterator[bytes]:
         """Bytes que vieram pela rede, antes de descomprimir; o saldo vale para eles também."""
-        lidos = 0
         for pedaco in bruta.iter_raw():
-            lidos += len(pedaco)
-            if lidos > teto.bytes:
-                raise _Parar(teto.motivo, status=status, tipo=tipo, bytes_lidos=lidos)
+            contador.valor += len(pedaco)
+            if contador.valor > teto.bytes:
+                raise _Parar(
+                    teto.motivo, status=status, tipo=tipo, bytes_lidos=contador.valor
+                )
             yield pedaco
 
     def _conferir_tempo(

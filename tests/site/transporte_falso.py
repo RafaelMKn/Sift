@@ -121,21 +121,30 @@ class GateSintetico:
     `negados` mapeia a URL (a pedida, o destino do redirect ou o sub-recurso) ao motivo.
     `negar_depois` mapeia a URL a `(n, motivo)`: as `n` primeiras consultas dessa URL são
     aprovadas e as seguintes negadas (a autorização que deixa de valer entre duas tentativas).
-    `consultas` conta as consultas por URL.
+    `consultas` conta as consultas por URL e `instantes` guarda o instante de cada uma no relógio
+    falso (o `montar` liga o relógio). `demoras` mapeia `(URL, n)` ao tempo que a `n`-ésima
+    consulta dessa URL gasta, como um Gate que resolve o nome e demora.
     """
 
     def __init__(
         self,
         negados: Mapping[str, str] | None = None,
         negar_depois: Mapping[str, tuple[int, str]] | None = None,
+        demoras: Mapping[tuple[str, int], float] | None = None,
     ) -> None:
         self.negados = dict(negados or {})
         self.negar_depois = dict(negar_depois or {})
+        self.demoras = dict(demoras or {})
+        self.relogio: Relogio | None = None
         self.chamadas: list[tuple[str, ...]] = []
         self.consultas: Counter[str] = Counter()
+        self.instantes: dict[str, list[float]] = {}
 
     def _decidir(self, url: str) -> Decisao:
         self.consultas[url] += 1
+        if self.relogio is not None:
+            self.instantes.setdefault(url, []).append(self.relogio.t)
+            self.relogio.t += self.demoras.get((url, self.consultas[url]), 0.0)
         motivo = self.negados.get(url)
         depois = self.negar_depois.get(url)
         if motivo is None and depois is not None and self.consultas[url] > depois[0]:
@@ -189,6 +198,7 @@ def montar(
     relogio = Relogio()
     servidor = Servidor(relogio, dict(rotas or {}))
     gate = gate or GateSintetico()
+    gate.relogio = relogio
     transporte = Transporte(
         gate,
         manifesto(),

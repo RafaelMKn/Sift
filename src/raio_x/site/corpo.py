@@ -6,8 +6,10 @@ poder parar a leitura. Aqui a leitura vem dos bytes transferidos (`Response.iter
 chamada ao descompressor devolve no máximo `PASSO` bytes: quem consome conta o que recebe e
 interrompe ao esgotar o saldo, e o que ainda não foi expandido nunca é alocado.
 
-Só `gzip` e `deflate` (o pedido anuncia só esses dois). Qualquer outra codificação, uma lista
-delas ou um fluxo corrompido ou incompleto levanta `CorpoIlegivel`, sem repetir o conteúdo.
+Só `gzip` e `deflate` (o pedido anuncia só esses dois). Um `gzip` de vários membros é lido até o
+fim (o corpo é a concatenação deles). Qualquer outra codificação, uma lista delas, um fluxo
+corrompido ou incompleto, ou dados que sobram depois do fim do fluxo (e não são outro membro
+`gzip` válido) levantam `CorpoIlegivel`, sem repetir o conteúdo.
 """
 
 import zlib
@@ -75,14 +77,29 @@ class _Descompressor:
         self._visto = True
 
     def _drenar(self, dados: bytes) -> Iterator[bytes]:
-        entrada = dados
+        pendente = dados
         while True:
-            saida = self._z.decompress(entrada, PASSO)
-            entrada = self._z.unconsumed_tail
+            if self._z.eof:
+                if not pendente:
+                    return
+                self._abrir_outro_membro()
+            saida = self._z.decompress(pendente, PASSO)
             if saida:
                 yield saida
-            if len(saida) < PASSO and not entrada:
+            pendente = self._z.unused_data if self._z.eof else self._z.unconsumed_tail
+            if not self._z.eof and not pendente and len(saida) < PASSO:
                 return
+
+    def _abrir_outro_membro(self) -> None:
+        """Dados depois do fim de um fluxo: em `gzip`, o próximo membro (RFC 1952, 2.2).
+
+        Um `gzip` pode juntar vários membros e o corpo é a concatenação deles. `deflate` tem um
+        fluxo só, e o que sobrar depois do fim dele (ou depois de um membro `gzip`, se não for
+        outro membro válido) não é corpo: o leitor devolve `corpo_ilegivel`, não um corpo parcial.
+        """
+        if self._nome != "gzip":
+            raise CorpoIlegivel("dados depois do fim do corpo comprimido.")
+        self._z = zlib.decompressobj(_JANELAS["gzip"])
 
     def concluir(self) -> None:
         """Fluxo que acabou antes do fim do bloco comprimido não passa como corpo válido."""

@@ -11,7 +11,7 @@ import httpcore
 import pytest
 from transporte_falso import SITE, GateSintetico, Relogio, manifesto
 
-from raio_x.site.rede import BackendPublico, Prazo
+from raio_x.site.rede import MAX_RESOLUCOES_PENDENTES, BackendPublico, Prazo
 from raio_x.site.transporte import Limites, Motivo, Transporte
 
 A = "93.184.216.34"
@@ -222,6 +222,107 @@ def test_sem_prazo_o_dns_roda_no_proprio_fluxo() -> None:
         "example.com", 443
     )
     assert fios == [threading.current_thread()]
+
+
+# ------------------------------------------------------- resoluções pendentes têm limite (L-075)
+def _fios_de_dns() -> list[threading.Thread]:
+    return [f for f in threading.enumerate() if f.name == "sift-dns"]
+
+
+def _esperar_os_fios_de_dns() -> None:
+    for fio in _fios_de_dns():
+        fio.join(timeout=5)
+    assert _fios_de_dns() == []
+
+
+def test_resolucoes_presas_nao_acumulam_fios_alem_do_limite() -> None:
+    solto = threading.Event()
+    chamadas: list[str] = []
+
+    def trava(host: str, porta: int) -> list[str]:
+        chamadas.append(host)
+        solto.wait(10)
+        return [A]
+
+    relogio = Relogio()
+    prazo = Prazo(time.monotonic)
+    rede = BackendPublico(trava, BaseGravadora(relogio), prazo)
+    try:
+        for _ in range(MAX_RESOLUCOES_PENDENTES):
+            prazo.definir(time.monotonic() + 0.02)
+            with pytest.raises(httpcore.ConnectTimeout):
+                rede.connect_tcp("example.com", 443, timeout=10.0)
+        assert len(_fios_de_dns()) == MAX_RESOLUCOES_PENDENTES
+        # Uma a mais: recusada de imediato, sem criar fio nem chamar o resolvedor.
+        prazo.definir(time.monotonic() + 5.0)
+        inicio = time.monotonic()
+        with pytest.raises(httpcore.ConnectTimeout, match="pendentes"):
+            rede.connect_tcp("example.com", 443, timeout=10.0)
+        assert time.monotonic() - inicio < 1.0
+        assert len(chamadas) == MAX_RESOLUCOES_PENDENTES
+        assert len(_fios_de_dns()) == MAX_RESOLUCOES_PENDENTES
+    finally:
+        solto.set()
+        _esperar_os_fios_de_dns()
+
+
+def test_o_limite_de_resolucoes_e_liberado_quando_o_fio_termina() -> None:
+    solto = threading.Event()
+    prazo = Prazo(time.monotonic)
+
+    def trava(host: str, porta: int) -> list[str]:
+        solto.wait(10)
+        return [A]
+
+    rede = BackendPublico(trava, BaseGravadora(Relogio()), prazo)
+    try:
+        for _ in range(MAX_RESOLUCOES_PENDENTES):
+            prazo.definir(time.monotonic() + 0.02)
+            with pytest.raises(httpcore.ConnectTimeout):
+                rede.connect_tcp("example.com", 443, timeout=10.0)
+    finally:
+        solto.set()
+        _esperar_os_fios_de_dns()
+    # Os fios terminaram: o limite voltou inteiro e uma resolução normal passa.
+    base = BaseGravadora(Relogio())
+    prazo.definir(time.monotonic() + 5.0)
+    BackendPublico(lambda *_: [A], base, prazo).connect_tcp("example.com", 443)
+    assert base.conexoes == [(A, pytest.approx(5.0, abs=1.0))]
+
+
+def test_fio_que_nao_consegue_nascer_devolve_a_vaga_do_limite(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prazo = Prazo(time.monotonic)
+    rede = BackendPublico(lambda *_: [A], BaseGravadora(Relogio()), prazo)
+    with monkeypatch.context() as ctx:
+
+        def sem_fio(self: threading.Thread) -> None:
+            raise RuntimeError("can't start new thread")
+
+        ctx.setattr(threading.Thread, "start", sem_fio)
+        for _ in range(MAX_RESOLUCOES_PENDENTES + 1):
+            prazo.definir(time.monotonic() + 5.0)
+            with pytest.raises(RuntimeError, match="start new thread"):
+                rede.connect_tcp("example.com", 443)
+    prazo.definir(time.monotonic() + 5.0)  # a vaga voltou: a resolução normal passa.
+    rede.connect_tcp("example.com", 443)
+
+
+def test_o_fio_de_dns_nao_segura_o_encerramento_do_processo() -> None:
+    solto = threading.Event()
+    prazo = Prazo(time.monotonic)
+    rede = BackendPublico(
+        lambda *_: solto.wait(10) and [A], BaseGravadora(Relogio()), prazo
+    )
+    prazo.definir(time.monotonic() + 0.02)
+    try:
+        with pytest.raises(httpcore.ConnectTimeout):
+            rede.connect_tcp("example.com", 443, timeout=10.0)
+        assert [f.daemon for f in _fios_de_dns()] == [True]
+    finally:
+        solto.set()
+        _esperar_os_fios_de_dns()
 
 
 # ------------------------------------------------------------------- ligado ao transporte

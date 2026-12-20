@@ -2,6 +2,7 @@
 motivo; validação dos limites. Relógio falso e servidor falso, sem rede."""
 
 import gzip
+import random
 import tracemalloc
 import zlib
 
@@ -527,3 +528,123 @@ def test_deflate_que_nao_e_zlib_nem_cru_nao_passa_como_valido() -> None:
     m = montar()
     m.servidor.rotas[f"{SITE}/a"] = rota_comprimida(m, b"isto nao e deflate", "deflate")
     assert m.transporte.buscar(f"{SITE}/a").motivo is Motivo.CORPO_ILEGIVEL
+
+
+# ------------------------------------------------------------- gzip de vários membros (L-078)
+PRIMEIRO = b"<html><body>primeiro membro. "
+SEGUNDO = b"segundo membro.</body></html>"
+
+
+@pytest.mark.parametrize("pedacos", [1, 2, 7, 1000])
+def test_gzip_de_dois_membros_devolve_o_corpo_inteiro(pedacos: int) -> None:
+    bruto = comprimir([PRIMEIRO], GZIP) + comprimir([SEGUNDO], GZIP)
+    m = montar(limites=Limites(max_bytes_por_pagina=10_000))
+    m.servidor.rotas[f"{SITE}/a"] = rota_comprimida(m, bruto, "gzip", pedacos)
+    resultado = m.transporte.buscar(f"{SITE}/a")
+    assert (resultado.motivo, resultado.corpo) == (None, PRIMEIRO + SEGUNDO)
+
+
+def test_gzip_de_tres_membros_com_um_vazio_devolve_a_concatenacao() -> None:
+    bruto = b"".join(comprimir([p], GZIP) for p in (PRIMEIRO, b"", SEGUNDO))
+    m = montar()
+    m.servidor.rotas[f"{SITE}/a"] = rota_comprimida(m, bruto, "gzip", 5)
+    assert m.transporte.buscar(f"{SITE}/a").corpo == PRIMEIRO + SEGUNDO
+
+
+@pytest.mark.parametrize("pedacos", [1, 3, 1000])
+@pytest.mark.parametrize(
+    "resto",
+    [b"lixo depois do membro", b"\x00\x00\x00\x00", b"\x1f\x8b", b"\x1f\x8b\x08"],
+)
+def test_membro_gzip_valido_seguido_de_lixo_e_corpo_ilegivel(
+    resto: bytes, pedacos: int
+) -> None:
+    bruto = comprimir([PRIMEIRO], GZIP) + resto
+    m = montar()
+    m.servidor.rotas[f"{SITE}/a"] = rota_comprimida(m, bruto, "gzip", pedacos)
+    resultado = m.transporte.buscar(f"{SITE}/a")
+    assert (resultado.motivo, resultado.corpo) == (Motivo.CORPO_ILEGIVEL, b"")
+
+
+def test_segundo_membro_gzip_truncado_e_corpo_ilegivel() -> None:
+    segundo = comprimir([SEGUNDO * 20], GZIP)
+    bruto = comprimir([PRIMEIRO], GZIP) + segundo[: len(segundo) // 2]
+    m = montar()
+    m.servidor.rotas[f"{SITE}/a"] = rota_comprimida(m, bruto, "gzip", 4)
+    assert m.transporte.buscar(f"{SITE}/a").motivo is Motivo.CORPO_ILEGIVEL
+
+
+@pytest.mark.parametrize("janela", [DEFLATE_ZLIB, DEFLATE_CRU])
+def test_deflate_com_dados_depois_do_fim_do_fluxo_e_corpo_ilegivel(janela: int) -> None:
+    # `deflate` tem um fluxo só: um segundo fluxo ou lixo depois do fim não é corpo.
+    for resto in (comprimir([SEGUNDO], janela), b"lixo"):
+        bruto = comprimir([PRIMEIRO], janela) + resto
+        m = montar()
+        m.servidor.rotas[f"{SITE}/a"] = rota_comprimida(m, bruto, "deflate", 3)
+        assert m.transporte.buscar(f"{SITE}/a").motivo is Motivo.CORPO_ILEGIVEL
+
+
+def test_gzip_de_varios_membros_continua_sob_o_limite_de_bytes() -> None:
+    bomba = b"".join(comprimir([b"\0" * (1 << 20)] * 4, GZIP) for _ in range(5))
+    m = montar(limites=Limites(max_bytes_por_pagina=1000))
+    m.servidor.rotas[f"{SITE}/a"] = rota_comprimida(m, bomba, "gzip")
+    tracemalloc.start()
+    try:
+        resultado = m.transporte.buscar(f"{SITE}/a")
+        _, pico = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert resultado.motivo is Motivo.LIMITE_BYTES_PAGINA and pico < 1 << 20
+
+
+# ------------------------------------------- o saldo da execução perde o maior dos dois totais
+def _aleatorio(n: int) -> bytes:
+    return random.Random(169).randbytes(n)  # noqa: S311 — conteúdo sintético repetível.
+
+
+def test_saldo_da_execucao_perde_os_bytes_transferidos_quando_passam_dos_expandidos() -> (
+    None
+):
+    original = _aleatorio(2000)  # não comprime: a entrada fica maior que a saída.
+    bruto = comprimir([original], GZIP)
+    assert len(bruto) > len(original)
+    m = montar(limites=Limites(max_bytes_por_pagina=10_000))
+    m.servidor.rotas[f"{SITE}/robots.txt"] = httpx.Response(404, content=b"")
+    m.servidor.rotas[f"{SITE}/a"] = rota_comprimida(m, bruto, "gzip", 3)
+    resultado = m.transporte.buscar(f"{SITE}/a")
+    assert resultado.corpo == original
+    assert m.transporte.resumo().bytes_lidos == len(bruto)
+
+
+def test_leitura_interrompida_tambem_debita_o_que_ja_foi_transferido() -> None:
+    bruto = comprimir([_aleatorio(3000)], GZIP)
+    cortado = bruto[: len(bruto) - 40]  # termina antes do fim do membro.
+    m = montar(limites=Limites(max_bytes_por_pagina=10_000))
+    m.servidor.rotas[f"{SITE}/robots.txt"] = httpx.Response(404, content=b"")
+    m.servidor.rotas[f"{SITE}/a"] = rota_comprimida(m, cortado, "gzip", 3)
+    assert m.transporte.buscar(f"{SITE}/a").motivo is Motivo.CORPO_ILEGIVEL
+    assert m.transporte.resumo().bytes_lidos == len(cortado)
+
+
+@pytest.mark.parametrize("pedacos", [1, 4, 1000])
+def test_robots_gzip_de_dois_membros_vale_inteiro(pedacos: int) -> None:
+    # A regra que proíbe está no segundo membro: lido só o primeiro, a página sairia.
+    bruto = comprimir([b"User-agent: *\nAllow: /ok\n"], GZIP) + comprimir(
+        [b"Disallow: /proibido\n"], GZIP
+    )
+    m = montar({f"{SITE}/proibido": pagina(), f"{SITE}/ok": pagina()})
+    m.servidor.rotas[f"{SITE}/robots.txt"] = rota_comprimida(m, bruto, "gzip", pedacos)
+    assert m.transporte.buscar(f"{SITE}/proibido").motivo is Motivo.ROBOTS_PROIBE
+    assert m.transporte.buscar(f"{SITE}/ok").motivo is None
+
+
+@pytest.mark.parametrize("resto", [b"lixo", b"\x1f\x8b\x08"])
+def test_robots_gzip_com_lixo_depois_do_membro_e_corpo_ilegivel_e_nao_busca_a_pagina(
+    resto: bytes,
+) -> None:
+    bruto = comprimir([b"User-agent: *\nDisallow: /proibido\n"], GZIP) + resto
+    m = montar({f"{SITE}/a": pagina()})
+    m.servidor.rotas[f"{SITE}/robots.txt"] = rota_comprimida(m, bruto, "gzip", 4)
+    resultado = m.transporte.buscar(f"{SITE}/a")
+    assert resultado.motivo is Motivo.CORPO_ILEGIVEL
+    assert m.servidor.urls() == [f"{SITE}/robots.txt"]

@@ -363,3 +363,146 @@ def test_429_no_robots_repete_a_consulta_do_robots_e_a_negacao_encerra_o_dominio
     assert m.servidor.urls() == [ROBOTS]  # nem o segundo robots.txt, nem a página.
     assert gate.consultas[ROBOTS] == 2
     assert m.transporte.buscar(f"{SITE}/a").motivo is Motivo.DOMINIO_ENCERRADO
+
+
+# ------------------------------------------- a espera do 429 vem antes da nova consulta ao Gate
+def _caminho_com_429(caminho: str, gate: GateSintetico, espera: str = "2"):  # type: ignore[no-untyped-def]
+    """Monta um dos quatro caminhos com um 429 no primeiro envio; devolve `(m, url, buscar)`."""
+    a, b, img = f"{SITE}/a", f"{SITE}/b", f"{SITE}/logo.png"
+    retry = {"retry-after": espera}
+    if caminho == "pagina":
+        m = montar({a: limitado(1, **retry)}, gate=gate)
+        return m, a, lambda: m.transporte.buscar(a)
+    if caminho == "redirect":
+        rotas = {
+            a: httpx.Response(302, headers={"location": "/b"}),
+            b: limitado(1, **retry),
+        }
+        m = montar(rotas, gate=gate)
+        return m, b, lambda: m.transporte.buscar(a)
+    if caminho == "subrecurso":
+        m = montar({img: limitado(1, **retry)}, gate=gate)
+        return m, img, lambda: m.transporte.buscar_subrecurso(a, img)
+    m = montar({ROBOTS: limitado(1, **retry), a: pagina()}, gate=gate)
+    return m, ROBOTS, lambda: m.transporte.buscar(a)
+
+
+CAMINHOS = ["pagina", "redirect", "subrecurso", "robots"]
+
+
+@pytest.mark.parametrize("caminho", CAMINHOS)
+def test_429_espera_antes_de_consultar_o_gate_e_so_depois_envia(caminho: str) -> None:
+    gate = GateSintetico()
+    m, url, buscar = _caminho_com_429(caminho, gate)
+    assert buscar().motivo is None
+    envios = m.servidor.instantes(url.removeprefix(SITE))
+    consultas = gate.instantes[url]
+    assert len(envios) == 2 and gate.consultas[url] == 2
+    # Espera, consulta e envio: a segunda consulta sai depois do Retry-After e no instante do envio.
+    assert envios[1] - envios[0] >= 2.0
+    assert consultas[1] - envios[0] >= 2.0
+    assert consultas[1] == envios[1]
+
+
+@pytest.mark.parametrize("caminho", CAMINHOS)
+def test_429_gate_que_nega_depois_da_espera_nao_deixa_o_envio_sair(
+    caminho: str,
+) -> None:
+    gate = GateSintetico()
+    m, url, buscar = _caminho_com_429(caminho, gate)
+    gate.negar_depois[url] = (1, "autorizacao_vencida")
+    resultado = buscar()
+    assert (resultado.motivo, resultado.detalhe) == (
+        Motivo.NEGADO_PELO_GATE,
+        "autorizacao_vencida",
+    )
+    envios = m.servidor.instantes(url.removeprefix(SITE))
+    assert len(envios) == 1  # só o primeiro, que levou o 429.
+    assert gate.instantes[url][1] - envios[0] >= 2.0  # a negação veio depois da espera.
+
+
+# ------------------------------------- prazo da execução conferido quando o Gate responde (L-075)
+def _gate_lento(url: str, n: int, **kwargs):  # type: ignore[no-untyped-def]
+    return GateSintetico(demoras={(url, n): 400.0}, **kwargs)
+
+
+def test_prazo_vencido_durante_o_gate_da_pagina_vale_mais_que_a_negacao() -> None:
+    a = f"{SITE}/a"
+    gate = _gate_lento(a, 1, negados={a: "politica"})
+    m = montar({a: pagina()}, limites=Limites(tempo_por_execucao_s=300.0), gate=gate)
+    resultado = m.transporte.buscar(a)
+    assert resultado.motivo is Motivo.LIMITE_TEMPO_EXECUCAO
+    assert m.transporte.resumo().parada is Motivo.LIMITE_TEMPO_EXECUCAO
+    assert m.servidor.urls() == []
+
+
+def test_prazo_vencido_durante_o_gate_aprovado_tambem_nao_envia_nada() -> None:
+    a = f"{SITE}/a"
+    m = montar(
+        {a: pagina()},
+        limites=Limites(tempo_por_execucao_s=300.0),
+        gate=_gate_lento(a, 1),
+    )
+    assert m.transporte.buscar(a).motivo is Motivo.LIMITE_TEMPO_EXECUCAO
+    assert m.servidor.urls() == []
+
+
+def test_prazo_vencido_durante_o_gate_do_redirect_vale_mais_que_a_negacao() -> None:
+    a, b = f"{SITE}/a", f"{SITE}/b"
+    gate = _gate_lento(b, 1, negados={b: "politica"})
+    m = montar(
+        {a: httpx.Response(302, headers={"location": "/b"}), b: pagina()},
+        limites=Limites(tempo_por_execucao_s=300.0),
+        gate=gate,
+    )
+    assert m.transporte.buscar(a).motivo is Motivo.LIMITE_TEMPO_EXECUCAO
+    assert b not in m.servidor.urls()
+
+
+def test_prazo_vencido_durante_o_gate_do_subrecurso_vale_mais_que_a_negacao() -> None:
+    img = f"{SITE}/logo.png"
+    gate = _gate_lento(img, 1, negados={img: "politica"})
+    m = montar({img: pagina()}, limites=Limites(tempo_por_execucao_s=300.0), gate=gate)
+    resultado = m.transporte.buscar_subrecurso(f"{SITE}/a", img)
+    assert resultado.motivo is Motivo.LIMITE_TEMPO_EXECUCAO
+    assert m.servidor.urls() == []
+
+
+def test_prazo_vencido_durante_o_gate_do_robots_vale_mais_que_a_negacao() -> None:
+    gate = _gate_lento(ROBOTS, 1, negados={ROBOTS: "politica"})
+    m = montar(
+        {f"{SITE}/a": pagina()},
+        limites=Limites(tempo_por_execucao_s=300.0),
+        gate=gate,
+    )
+    resultado = m.transporte.buscar(f"{SITE}/a")
+    assert resultado.motivo is Motivo.LIMITE_TEMPO_EXECUCAO
+    assert m.servidor.urls() == []
+
+
+@pytest.mark.parametrize("nega", [True, False])
+def test_prazo_vencido_durante_o_gate_depois_do_429_nao_reenvia(nega: bool) -> None:
+    a = f"{SITE}/a"
+    gate = _gate_lento(a, 2, negados={})
+    if nega:
+        gate.negar_depois[a] = (1, "politica")
+    m = montar(
+        {a: limitado(1, **{"retry-after": "2"})},
+        limites=Limites(tempo_por_execucao_s=300.0),
+        gate=gate,
+    )
+    resultado = m.transporte.buscar(a)
+    assert resultado.motivo is Motivo.LIMITE_TEMPO_EXECUCAO
+    assert len(m.servidor.instantes("/a")) == 1
+
+
+def test_gate_dentro_do_prazo_continua_decidindo_normalmente() -> None:
+    a = f"{SITE}/a"
+    gate = GateSintetico(negados={a: "politica"}, demoras={(a, 1): 5.0})
+    m = montar({a: pagina()}, limites=Limites(tempo_por_execucao_s=300.0), gate=gate)
+    resultado = m.transporte.buscar(a)
+    assert (resultado.motivo, resultado.detalhe) == (
+        Motivo.NEGADO_PELO_GATE,
+        "politica",
+    )
+    assert m.transporte.resumo().parada is None
