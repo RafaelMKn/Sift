@@ -1,6 +1,6 @@
 # Conector de sites
 
-Parte da [#38](https://github.com/RafaelMKn/Sift/issues/38): coleta e leitura dos sites das empresas, pela regra de coleta da [decisão 1](../coleta/politicas-fontes.md#decisões-registradas) (HTTPX e lxml/Extruct, sem Crawl4AI). O pacote é [`src/raio_x/site/`](../../src/raio_x/site/). Este documento descreve só o que existe no código. A seção Transporte é a parte 1 da #38 ([#169](https://github.com/RafaelMKn/Sift/issues/169)): busca da página, robots.txt, ritmo, limites e Policy Gate. A seção Extração é a parte 2 ([#170](https://github.com/RafaelMKn/Sift/issues/170)): os campos da página já buscada.
+Parte da [#38](https://github.com/RafaelMKn/Sift/issues/38): coleta e leitura dos sites das empresas, pela regra de coleta da [decisão 1](../coleta/politicas-fontes.md#decisões-registradas) (HTTPX e lxml/Extruct, sem Crawl4AI). O pacote é [`src/raio_x/site/`](../../src/raio_x/site/). Este documento descreve só o que existe no código. A seção Transporte é a parte 1 da #38 ([#169](https://github.com/RafaelMKn/Sift/issues/169)): busca da página, robots.txt, ritmo, limites e Policy Gate. A seção Extração é a parte 2 ([#170](https://github.com/RafaelMKn/Sift/issues/170)): os campos da página já buscada. A seção Conector é a parte 3 ([#171](https://github.com/RafaelMKn/Sift/issues/171)): junta as duas no contrato de pistas e no caminho padrão da coleta.
 
 ## Transporte
 
@@ -107,7 +107,7 @@ No máximo 1 pedido por segundo por domínio registrável, ou o `Crawl-delay` do
 
 Sem `cliente`, o transporte usa um `httpx.Client` de [`rede.py`](../../src/raio_x/site/rede.py): sem redirect automático, sem proxy nem variável de ambiente, sem HTTP/2, e o jar de cookies é limpo depois de cada pedido (não há sessão). A conexão só abre para endereço público: o nome é resolvido **uma** vez na hora de conectar, todos os endereços devolvidos são conferidos com `endereco_publico` do Policy Gate, um endereço interno recusa o nome inteiro (`destino_nao_publico`) e a conexão vai para o endereço conferido, com o nome da URL no `Host` e no SNI. É a defesa contra DNS rebinding que o Gate delega ao conector ([pistas](pistas.md)). Num `cliente` injetado, essa conferência não existe: ela é do transporte do cliente.
 
-O prazo vale em cada etapa que espera a rede. Cada pedido recebe o menor entre o tempo que resta à página e o que resta à execução: o httpx o recebe como `timeout` do pedido e, no cliente próprio, um `Prazo` o aplica também à resolução de DNS, à conexão (cada endereço do fallback gasta do mesmo saldo e, sem saldo, o próximo nem é tentado), ao TLS, à leitura e à escrita. Prazo esgotado na rede volta com o motivo do prazo que acabou (`limite_tempo_execucao`, se a execução passou do limite; senão `limite_tempo_pagina`). A resolução do sistema não se interrompe: ela roda num fio `daemon` à parte e, passado o prazo, a busca segue sem esperar por ela. O fio continua contando no limite compartilhado de `MAX_RESOLUCOES_PENDENTES` (4) resoluções em andamento no processo, até o sistema responder: com o limite esgotado, a conexão é recusada na hora, sem criar fio novo (volta como tempo esgotado), e um nome que trava não segura o encerramento do processo. O DNS que o próprio Policy Gate faz para decidir não passa por aqui: quem monta o Gate com um resolvedor sob o prazo da execução é a composição (#171). Num `cliente` injetado só vale o `timeout` do pedido.
+O prazo vale em cada etapa que espera a rede. Cada pedido recebe o menor entre o tempo que resta à página e o que resta à execução: o httpx o recebe como `timeout` do pedido e, no cliente próprio, um `Prazo` o aplica também à resolução de DNS, à conexão (cada endereço do fallback gasta do mesmo saldo e, sem saldo, o próximo nem é tentado), ao TLS, à leitura e à escrita. Prazo esgotado na rede volta com o motivo do prazo que acabou (`limite_tempo_execucao`, se a execução passou do limite; senão `limite_tempo_pagina`). A resolução do sistema não se interrompe: ela roda num fio `daemon` à parte e, passado o prazo, a busca segue sem esperar por ela. O fio continua contando no limite compartilhado de `MAX_RESOLUCOES_PENDENTES` (4) resoluções em andamento no processo, até o sistema responder: com o limite esgotado, a conexão é recusada na hora, sem criar fio novo (volta como tempo esgotado), e um nome que trava não segura o encerramento do processo. O DNS que o próprio Policy Gate faz para decidir não passa por aqui: quem monta o Gate com um resolvedor sob o prazo da execução é o conector (seção Conector), com `restante_da_execucao()` e `rede.resolver_no_prazo`. Num `cliente` injetado só vale o `timeout` do pedido.
 
 O pedido anuncia `Accept-Encoding: gzip, deflate`, e o corpo é lido dos bytes transferidos e expandido por [`corpo.py`](../../src/raio_x/site/corpo.py) em passos pequenos. Um `gzip` de vários membros é lido até o fim e o corpo é a concatenação deles. Outra codificação, uma lista delas, um fluxo corrompido ou incompleto, ou dados que sobram depois do fim do fluxo (e não são outro membro `gzip` válido) voltam como `corpo_ilegivel`, na página e no robots.txt.
 
@@ -209,3 +209,68 @@ bash verificar.d/py-importlinter.sh
 ```
 
 As fixtures e os testes usam domínios reservados (`.example`). Os hosts que o código reconhece pelo nome (`wa.me`, `api.whatsapp.com`, `web.whatsapp.com`, `linktr.ee`, `guiamais.com.br` e `instagram.com`) aparecem nos testes que provam essa classificação; os de agregadores e do `web.whatsapp.com` ficam em [`test_extracao_hosts_reais.py`](../../tests/site/test_extracao_hosts_reais.py), e as exceções à checagem de domínios estão em [`dominios_excecoes.txt`](../../tests/engenharia/dominios_excecoes.txt). Como essa lista vale para todo `tests/`, [`test_hosts_reais_so_no_modulo_proprio.py`](../../tests/site/test_hosts_reais_so_no_modulo_proprio.py) falha se `linktr.ee`, `guiamais.com.br` ou `web.whatsapp.com` aparecer em outro arquivo de `tests/`. Os CNPJs são sintéticos gerados por `cnpj_sintetico` de [`tests/catalogo_sintetico.py`](../../tests/catalogo_sintetico.py); o teste de cada campo confere que o CNPJ escrito na fixture é o gerado.
+
+## Conector
+
+[`conector.py`](../../src/raio_x/site/conector.py) liga o transporte e a extração ao contrato de [pistas](pistas.md) e ao caminho padrão da coleta, no lugar do Crawl4AI. O manifesto está em [`manifesto.py`](../../src/raio_x/site/manifesto.py) e o texto da página em markdown, em [`texto.py`](../../src/raio_x/site/texto.py). Sem IA, sem navegador e sem rede própria: tudo passa pelo transporte.
+
+### Interface
+
+- `abrir_transporte(limites=None, *, cliente, relogio, dormir, resolvedor_dns, guardrail_url, rede)` monta o Policy Gate e o transporte de uma execução. `guardrail_url` é o `avaliar_url` real por padrão.
+- `ConectorSite(transporte)` é o adaptador de pistas: `manifesto` (`leitor_site`, aceita `dominio`, emite `cnpj`, capacidade `ler_site`, custo 2, limite 10, política "Sites das empresas (HTTPX + lxml, Extruct)") e `executar(acao) -> Result`. Uma ação de outro adaptador, outra capacidade ou outro tipo de nó levanta `PistaInvalida`. O resultado traz uma aresta `DECLARA` de domínio para cada CNPJ válido encontrado na página, com a origem e a Evidência (`site:` mais 24 caracteres do SHA-256 do texto), sem repetir o nó.
+- `ConectorSite.resolver_dominio_oficial(candidatos, *, cnpj, dominios_do_catalogo)` lê os candidatos (no máximo 5, `ValueError` acima) e devolve a decisão abaixo.
+- `BuscadorSite` é o buscador do caminho padrão: contexto síncrono e chamável `buscar(url) -> dict`, no formato de hoje da coleta.
+
+### Páginas lidas
+
+A página inicial (a URL pedida) e, a partir dos links dela, uma página de cada categoria: sobre, serviços, contato e agendamento, nessa ordem. A categoria vem do texto do link ou de um segmento do caminho (sem acento, sem maiúsculas); só vale o mesmo site (mesmo host, ignorando `www`). Cada página passa pelo transporte, com robots.txt, ritmo e os limites da seção Transporte. Uma página que falha não derruba as outras. Página inicial dependente de JavaScript não segue para as demais.
+
+### Domínio oficial
+
+`decidir_dominio_oficial` não escolhe entre iguais. Os indícios de cada domínio candidato são: veio do catálogo (`catalogo`), o JSON-LD da página o declara como `url` (`json_ld`), o CNPJ da empresa aparece na página, no texto ou no `taxID` do JSON-LD (`cnpj_na_pagina`), ou a página mostra o CNPJ de outra empresa (`cnpj_divergente`, que descarta o candidato). Só `cnpj_na_pagina` é prova de identidade. O resultado é `OFICIAL`, `REVISAO_HUMANA` ou `SEM_EVIDENCIA`, com o motivo:
+
+| Situação | Motivo | Quando |
+| --- | --- | --- |
+| `OFICIAL` | `cnpj_na_pagina` | só um domínio mostra o CNPJ e o catálogo não aponta outro |
+| `OFICIAL` | `unico_candidato_declarado` | sem CNPJ na página, um só candidato válido, declarado pelo catálogo ou pelo JSON-LD |
+| `REVISAO_HUMANA` | `mais_de_um_dominio_com_o_cnpj` | mais de um domínio mostra o CNPJ |
+| `REVISAO_HUMANA` | `evidencias_apontam_dominios_diferentes` | um domínio mostra o CNPJ e o catálogo aponta outro |
+| `REVISAO_HUMANA` | `candidatos_ambiguos`, `candidatos_sem_evidencia` | dois ou mais candidatos válidos, sem CNPJ que desempate |
+| `REVISAO_HUMANA` | `cnpj_divergente` | todos os candidatos mostram o CNPJ de outra empresa |
+| `SEM_EVIDENCIA` | `sem_candidato`, `sem_evidencia` | nenhum candidato, ou um só, sem nenhum indício |
+
+Domínio ambíguo vai para revisão humana: a decisão não escolhe um deles.
+
+### Policy Gate sob o prazo da execução
+
+O Gate é montado com `ResolvedorNoPrazo`: a resolução de DNS da autorização usa o saldo que resta à execução (`Transporte.restante_da_execucao()`), o mesmo fio `daemon` e o mesmo limite compartilhado de `MAX_RESOLUCOES_PENDENTES` do transporte (`rede.resolver_no_prazo`). Prazo esgotado ou limite cheio viram `OSError` (o Gate nega com `dns_nao_resolveu`) e o transporte termina a busca com `limite_tempo_execucao`, sem esperar a resolução.
+
+### Formato da coleta
+
+`BuscadorSite` devolve as chaves de hoje (`status`, `url_final`, `evidencia_loja`, `markdown`, `erro`) mais `renderizacao_necessaria` e `paginas`. O markdown é o da página inicial seguido de `---` e `Fonte: <url>` mais o texto de cada página prioritária. `evidencia_loja` segue a regra de hoje (status 200, texto de pelo menos `MIN_CARACTERES_EVIDENCIA` e sem marca de bloqueio). A coleta (`coletar_linha`) e o resto do pipeline não mudam. Um transporte é aberto por site (domínio registrável) e fechado quando outro site chega, então robots.txt, ritmo e limites valem por site, inclusive na recuperação de 404 pela raiz.
+
+### Dependência de JavaScript
+
+Página com pouco texto visível (menos de 200 caracteres) e script ativo, aviso de `noscript` sobre JavaScript ou raiz de aplicativo vazia (`root`, `app`, `__next`, `__nuxt`, `___gatsby`, `svelte`) volta com `renderizacao_necessaria: true`, `evidencia_loja: false` e `erro` começando por `renderizacao_necessaria`. A coleta registra `inconclusiva` com essa pendência. Não há navegador: a página não é renderizada nem contornada, e fica para uma etapa posterior.
+
+### Diferenças em relação ao Crawl4AI
+
+- Redirect para outro domínio é negado pelo Gate: o registro fica `inconclusiva` com a pendência `negado_pelo_gate: redirect_para_fora`, e não mais `redirecionada_outro_dominio`.
+- O texto vem do HTML recebido, sem renderizar; menus e blocos montados por script não aparecem.
+- robots.txt, ritmo e limites do transporte passam a valer: página que o robots.txt proíbe fica `inconclusiva` com a pendência `robots_proibe`.
+
+### O que o conector não faz
+
+- `python -m raio_x.coleta` (coleta direta, em `raio_x.coleta`) continua com o `Crawl4AIBuscador`: `coleta` fica abaixo de `site` nas camadas e não pode importá-lo. O comando `coletar` e a web usam o conector.
+- Não renderiza JavaScript, não lê termos de uso e não grava o grafo de pistas: quem chama `executar` e decide o que guardar é o orquestrador.
+
+### Verificação do conector
+
+```bash
+.venv/bin/pytest -q tests/site/test_conector_pistas.py tests/site/test_conector_dominio.py tests/site/test_conector_compat.py tests/site/test_conector_js.py tests/site/test_conector_prazo.py tests/site/test_conector_caminho_padrao.py tests/site/test_conector_texto.py
+.venv/bin/pytest -q tests/site/test_extracao_sem_ia.py
+bash verificar.d/py-mypy.sh
+bash verificar.d/py-importlinter.sh
+```
+
+Os testes usam domínios reservados e CNPJs de `cnpj_sintetico`; o Policy Gate real é o mesmo, com um guardrail de URL sintético que aprova os domínios reservados. [`test_conector_caminho_padrao.py`](../../tests/site/test_conector_caminho_padrao.py) falha se o caminho padrão importar ou chamar o Crawl4AI, e [`test_extracao_sem_ia.py`](../../tests/site/test_extracao_sem_ia.py) mantém a extração estrita: ela não importa o transporte nem o conector.

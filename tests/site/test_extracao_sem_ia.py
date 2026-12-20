@@ -24,9 +24,20 @@ PROIBIDOS = {
     "urllib.request",
 }
 PERMITIDOS_DE_RAIO_X = {"raio_x.contatos", "raio_x.empresas", "raio_x.erros"}
-# O transporte (#169) busca a página: fala com a rede e com o Policy Gate por definição. Esta guarda
-# vale para a extração (#170), que recebe o HTML já buscado.
+# O transporte (#169) busca a página: fala com a rede e com o Policy Gate por definição.
 DO_TRANSPORTE = {"corpo.py", "rede.py", "ritmo.py", "robots.py", "transporte.py"}
+# A extração (#170) recebe o HTML já buscado: guarda ESTRITA, sem isenção para o prefixo
+# `raio_x.site`. Ela não importa transporte, rede, conector nem IA (ressalva do QA no PR #179).
+DA_EXTRACAO = {"extracao.py", "__init__.py"}
+# O conector (#171) junta transporte e extração (e o Policy Gate). Pode usar `httpx` para o cliente
+# injetado, mas não abre socket, não roda processo, não toca banco e não chama IA nem navegador.
+DO_CONECTOR = {"conector.py", "manifesto.py", "texto.py"}
+PROIBIDOS_DO_CONECTOR = (PROIBIDOS - {"httpx", "http"}) | {
+    "crawl4ai",
+    "playwright",
+    "selenium",
+    "raio_x.provedores_ia",
+}
 
 SCRIPT = """
 import sys
@@ -54,19 +65,45 @@ def _importados(arquivo: Path) -> set[str]:
     return nomes
 
 
-def test_o_pacote_nao_importa_ia_nem_rede_nem_banco():
-    for arquivo in PACOTE.glob("*.py"):
-        if arquivo.name in DO_TRANSPORTE:
-            continue
-        importados = _importados(arquivo)
-        assert not (importados & PROIBIDOS), arquivo.name
-        de_raio_x = {n for n in importados if n.startswith("raio_x.")}
-        assert {n for n in de_raio_x if not n.startswith("raio_x.site")} <= (
+def _de_raio_x(importados: set[str]) -> set[str]:
+    return {n for n in importados if n.startswith("raio_x.")}
+
+
+def test_todo_modulo_do_pacote_esta_classificado():
+    nomes = {arquivo.name for arquivo in PACOTE.glob("*.py")}
+    assert nomes == DO_TRANSPORTE | DA_EXTRACAO | DO_CONECTOR
+
+
+def test_a_extracao_nao_importa_ia_nem_rede_nem_banco_nem_o_transporte():
+    for nome in sorted(DA_EXTRACAO):
+        importados = _importados(PACOTE / nome)
+        assert not (importados & PROIBIDOS), nome
+        # Sem prefixo isento: nada de `raio_x.site.*` (transporte, rede, conector) na extração.
+        assert _de_raio_x(importados) <= (
             PERMITIDOS_DE_RAIO_X
             | {"raio_x.contatos.LIMITE", "raio_x.contatos.extrair_contatos"}
             | {"raio_x.empresas.IdentidadeInvalida", "raio_x.empresas.normalizar_cnpj"}
             | {"raio_x.erros.ErroSift"}
-        ), arquivo.name
+        ), nome
+
+
+def test_o_conector_nao_importa_ia_navegador_socket_nem_banco():
+    for nome in sorted(DO_CONECTOR):
+        importados = _importados(PACOTE / nome)
+        proibidos = {
+            n
+            for n in importados
+            if n in PROIBIDOS_DO_CONECTOR
+            or any(n.startswith(f"{p}.") for p in PROIBIDOS_DO_CONECTOR)
+        }
+        assert not proibidos, (nome, proibidos)
+
+
+def test_so_o_conector_junta_transporte_e_extracao():
+    for nome in sorted(DA_EXTRACAO | DO_CONECTOR - {"conector.py"}):
+        irmaos = {n for n in _importados(PACOTE / nome) if n.startswith("raio_x.site.")}
+        assert not (irmaos & {f"raio_x.site.{m[:-3]}" for m in DO_TRANSPORTE}), nome
+        assert not any(n.startswith("raio_x.site.conector") for n in irmaos), nome
 
 
 def test_sem_provedor_de_ia_os_contatos_validos_continuam(tmp_path):

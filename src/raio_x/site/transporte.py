@@ -494,6 +494,10 @@ class Transporte:
         _texto("url", url)
         return self._percorrer(_Percurso(url, Papel.SUBRECURSO, pagina))
 
+    def restante_da_execucao(self) -> float:
+        """Segundos que faltam ao prazo da execução (zero ou negativo se ele passou)."""
+        return self._limites.tempo_por_execucao_s - (self._relogio() - self._inicio)
+
     def resumo(self) -> Resumo:
         return Resumo(
             paginas=self._paginas,
