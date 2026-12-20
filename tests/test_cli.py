@@ -39,7 +39,7 @@ def test_web_repassa_host_para_app_e_uvicorn(monkeypatch, tmp_path):
     chamadas = []
     aplicacao = object()
 
-    def criar_app(saida, *, host=None):
+    def criar_app(saida, *, host=None, **_ligacoes):
         chamadas.append((saida, host))
         return aplicacao
 

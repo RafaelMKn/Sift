@@ -8,8 +8,11 @@ raio_x.web
 raio_x.web.app
 raio_x.web.dados
 raio_x.web.erros
+raio_x.web.processamento
 raio_x.web.prospeccoes
 raio_x.web.tarefas
+raio_x.web.tarefas_duraveis
+raio_x.web.tarefas_erros
 raio_x.catalogo
 raio_x.catalogo.armazenamento
 raio_x.catalogo.comandos
