@@ -48,7 +48,7 @@ from raio_x.discovery.resolucao import (
 TAMANHO_LOTE = 200
 MAX_PAGINA = 1_000
 MAX_RECUSAS = 50
-_CURSOR = re.compile(r"([0-9a-f]{16})\.(\d{1,9})")
+_CURSOR = re.compile(r"([0-9a-f]{16})\.([0-9]{1,9})")
 
 
 @dataclass(frozen=True, slots=True)

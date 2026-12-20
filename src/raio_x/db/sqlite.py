@@ -43,7 +43,7 @@ BUSY_TIMEOUT_MAXIMO_MS = 3_600_000
 PASTA_MIGRACOES = Path(__file__).parent / "migrations" / "sqlite"
 ARQUIVO_TRANSACIONAL = "sift.sqlite3"
 ARQUIVO_SNAPSHOTS = "snapshots.sqlite3"
-_NOME_DE_MIGRACAO = re.compile(r"\d{4}_[a-z0-9_]+")
+_NOME_DE_MIGRACAO = re.compile(r"[0-9]{4}_[a-z0-9_]+")
 
 
 def pasta_do_banco(saida: Path | str) -> Path:

@@ -73,7 +73,7 @@ __all__ = [
 TIPO_EXECUCAO = "prospecting_run"
 EVENTO_CRIADA = "prospeccao_criada"
 EVENTO_SELECIONADA = "prospeccao_selecionada"
-_CURSOR = re.compile(r"([0-9a-f]{16})\.(\d{1,9})")
+_CURSOR = re.compile(r"([0-9a-f]{16})\.([0-9]{1,9})")
 _MENSAGEM_DO_CATALOGO = "O catálogo recusou um filtro do plano."
 
 
