@@ -1,0 +1,62 @@
+# Ciclo da execução, eventos e recuperação (#147, parte 3 da #34)
+
+Usa o esquema e o contrato da [parte 1](execucao.md) sem mudá-los: a mesma migração `0003`, as mesmas 14 transições de `raio_x.execucao.modelo.TRANSICOES`, nenhuma rota, nenhum `tarefas.py` e nenhum `app.py`. Entrega `raio_x.execucao.ciclo` (as operações), `raio_x.execucao.eventos` (o RunEvent e a linha de log) e duas leituras acrescentadas ao fim do adaptador `sqlite_execucao.py`. Fica de fora: a fila e os leases (#146), a ligação à `cli`, as rotas e as telas (parte 4), e o RunEvent órfão ao apagar uma `investigation_run` (nenhum código apaga execuções; o gatilho que isso pede é uma migração).
+
+## Operações (`Ciclo`)
+
+`Ciclo(armazenamento, agora=..., gerar_id=...)` recebe o adaptador pela porta `ArmazenamentoCiclo` (a da parte 1 mais as duas leituras novas); o relógio e o gerador de ids são injetados, e nenhuma operação dorme.
+
+| Operação | Transição | Evento |
+| --- | --- | --- |
+| `criar_avulsa(ws, investigation_run_id=None)` | cria em `na_fila` | `execucao_criada` |
+| `duplicar(ws, id)` | cria outra avulsa em `na_fila`, com id novo, sem itens | `execucao_criada`, com `duplicada_de` na carga |
+| `iniciar` | `na_fila -> rodando` | `execucao_iniciada` |
+| `pedir_pausa` | `rodando -> pausando`; na fila, direto `na_fila -> pausada` | `execucao_pausa_pedida` ou `execucao_pausada` |
+| `pedir_cancelamento` | `rodando` ou `pausando -> cancelando`; `na_fila` ou `pausada -> cancelada` | `execucao_cancelamento_pedido` ou `execucao_cancelada` |
+| `fechar_pedido` | `pausando -> pausada`, `cancelando -> cancelada`; em outro estado não faz nada | `execucao_pausada` ou `execucao_cancelada` |
+| `retomar` | `pausada -> na_fila` | `execucao_retomada` |
+| `concluir` | `rodando` ou `pausando -> concluida` | `execucao_concluida` |
+| `falhar(ws, id, motivo)` | `rodando` ou `pausando -> falhou`, com motivo de 1 a 500 caracteres | `execucao_falhou` |
+| `pode_tomar_item(ws, id)` | só leitura: verdadeiro apenas em `rodando` | |
+| `recuperar_apos_reinicio(workspace_ids=None)` | veja abaixo | um por transição, com `origem: recuperacao` |
+
+- **Cooperativo.** O pedido só muda o estado. O executor chama `fechar_pedido` entre os itens e só toma outro item se o estado devolvido for `rodando`. A fila (#146) chama `pode_tomar_item` na mesma transação em que toma o item: uma execução `na_fila`, `pausando`, `pausada`, `cancelando` ou terminada não entrega item novo. Pausada retoma do ponto em que parou porque itens terminados não são tocados: ao voltar a `rodando` só os `pendente` são tomados.
+- **Recusa sem efeito.** Cada operação lê o estado, decide e grava a transição e o evento na mesma transação de escrita (`BEGIN IMMEDIATE`). Uma transição fora do contrato (inclusive repetir um pedido: `pausando -> pausando`), uma execução inexistente ou de outro Workspace, um motivo inválido ou um relógio sem fuso é recusado com erro de domínio (`TransicaoInvalida`, `ReferenciaInexistente`, `ExecucaoInvalida`) sem gravar nada, nem evento, nem linha de log.
+- **Duplicar** não altera a origem (estado, itens e eventos dela ficam iguais) e não copia itens: quem monta o trabalho da nova execução é o orquestrador. A cópia é sempre `avulsa`, mesmo quando a origem é de prospecção ou migrada.
+- **Concluir** não confere os itens: quem executa decide quando acabou. Uma execução sem itens pode ser concluída.
+- Cancelar não muda os itens `pendente`; passar a `cancelado` os itens que sobraram é da fila.
+
+## Recuperação após reinício
+
+Chamada na subida, antes de aceitar trabalho: `Ciclo.recuperar_apos_reinicio()` olha todos os Workspaces com execução em `rodando`, `pausando` ou `cancelando` (ou só os de `workspace_ids`). Não há agendamento recorrente.
+
+**Premissa desta parte.** A execução não tem lease próprio; o lease é do WorkItem (`dono` e `lease_expira_em`). Uma execução tem lease válido se algum item seu está `em_execucao` com `lease_expira_em` no futuro, pelo relógio injetado; um lease ilegível ou sem fuso conta como vencido. Com lease válido a execução é mantida e não ganha evento; a que outro processo já tirou do estado entre a listagem e a transação também fica como está. As duas aparecem em `mantidas` do relatório. Quando a fila (#146) existir, a regra pode ser refinada, sem mudar as transições.
+
+| Estado encontrado, sem lease válido | Resultado | Transições |
+| --- | --- | --- |
+| `rodando` | `na_fila` | `rodando -> pausando -> pausada -> na_fila` |
+| `pausando` | `pausada` | `pausando -> pausada` |
+| `cancelando` | `cancelada` | `cancelando -> cancelada` |
+
+- O contrato da parte 1 não tem `rodando -> na_fila`, então `rodando` volta à fila pelo caminho que ele permite, em três transições e três eventos na mesma transação de uma só execução: ou tudo confirma, ou a execução fica como estava. Uma transição direta pediria migração nova (o gatilho `investigation_run_transicao` é parte do esquema) e não foi feita; fica como proposta ao Tech Lead.
+- `iniciada_em` não é reescrita. A execução devolvida à fila volta a `rodando` por `iniciar`, e só toma itens `pendente`.
+- Itens `em_execucao` com lease vencido são da fila liberar (#146); a recuperação não altera nenhum item, então um item terminado nunca é refeito. Um item que estava em andamento quando o processo caiu pode rodar de novo depois que a fila o liberar, como em qualquer retry.
+- É idempotente: rodar de novo não acha mais nada. Cada execução é relida sob a trava de escrita; a que outro processo já mudou fica como está.
+
+## RunEvent e log
+
+`Eventos` grava um RunEvent por transição e por término de WorkItem, com a próxima sequência da execução (contínua, sem buraco, por execução e por Workspace) e o `ts` do relógio injetado, em UTC com milissegundos. A mudança e o evento confirmam juntos ou são desfeitos juntos: o chamador abre `with eventos.transacao():` e faz as duas coisas dentro dele. A fila (#146) usa `registrar_termino_item(ws, execucao_id, work_item_id)` na mesma transação em que termina o item, uma vez por término; ele lê o item do banco e recusa, sem gravar, o que não existe, é de outra execução ou ainda não terminou. O formato da carga e o da linha de log estão em [observabilidade](observabilidade.md#alinhamento-com-runevent-e-métricas-de-benchmark).
+
+A linha de log só sai depois que a transação confirma. Se `registrar` for chamado fora de `eventos.transacao()`, o evento é gravado e logado na hora, sem a garantia de que uma transação externa vá confirmar.
+
+## O que o adaptador ganhou
+
+Só acréscimo, no fim de `sqlite_execucao.py` (bloco `# ciclo e eventos (#147)`), e só leitura: `listar_execucoes_por_estado(workspace_id, estados)` e `listar_workspaces_com_execucao_em(estados)`. A segunda devolve só ids de Workspace, para a recuperação saber onde procurar; as duas recusam estado fora dos 8 do contrato (`ExecucaoInvalida`).
+
+## Verificação
+
+```bash
+uv run pytest -q tests/execucao
+bash verificar.d/py-importlinter.sh
+uv run python scripts/checar-mypy-estritos.py
+```

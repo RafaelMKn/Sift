@@ -1,0 +1,343 @@
+"""Ciclo da InvestigationRun (#147): criar, iniciar, pausar, cancelar, retomar, concluir, falhar e recuperar.
+
+Camada de Aplicação: usa só a porta de persistência e as transições do contrato da parte 1
+(`raio_x.execucao.modelo.TRANSICOES`); nenhuma transição nova. Cada operação lê o estado, decide e grava
+a transição e o RunEvent dela sob a MESMA transação (`BEGIN IMMEDIATE`): uma recusa não grava nada,
+nem evento. Relógio e gerador de ids são injetados; nada aqui dorme nem agenda trabalho recorrente.
+
+Pausa e cancelamento são cooperativos. O pedido muda o estado para `pausando` ou `cancelando`
+(ou fecha direto em `pausada`/`cancelada` quando a execução ainda está na fila e nada roda). Quem
+executa chama `fechar_pedido` entre os itens: ele fecha o pedido em `pausada` ou `cancelada` e só
+continua se o estado voltado for `rodando`. A fila (#146) consulta `pode_tomar_item` na mesma
+transação em que toma um item: só a execução `rodando` entrega item novo.
+
+Recuperação após reinício (`recuperar_apos_reinicio`). A execução não tem lease próprio; o lease é do
+WorkItem (`dono` e `lease_expira_em`, só em `em_execucao`). Premissa desta parte: uma execução em
+`rodando`, `pausando` ou `cancelando` tem "lease válido" se algum item seu está `em_execucao` com
+`lease_expira_em` ainda no futuro; sem isso nada a executa e ela é recuperada. Um lease ilegível ou
+sem fuso conta como vencido. O contrato não tem `rodando -> na_fila`, então `rodando` volta à fila
+pelo caminho que ele permite, `rodando -> pausando -> pausada -> na_fila`, em três transições e três
+eventos numa só transação; `pausando` fecha em `pausada` e `cancelando` em `cancelada`. Itens
+`em_execucao` com lease vencido são da fila (#146) liberar; itens já terminados não se tocam, então
+nada que terminou é refeito. Uma transição direta `rodando -> na_fila` pediria migração nova e não
+foi feita.
+"""
+
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Protocol
+
+from raio_x.erros import ExecucaoInvalida, ReferenciaInexistente
+from raio_x.execucao.eventos import Eventos, agora_utc, instante_iso, novo_id
+from raio_x.execucao.modelo import ArmazenamentoExecucao, Execucao, validar_transicao
+
+__all__ = [
+    "ESTADOS_A_RECUPERAR",
+    "ArmazenamentoCiclo",
+    "Ciclo",
+    "Recuperacao",
+    "RelatorioRecuperacao",
+]
+
+ESTADOS_A_RECUPERAR = ("rodando", "pausando", "cancelando")
+# Caminho de cada estado a recuperar, pelas transições do contrato: os estados seguintes, em ordem.
+_CAMINHO_DA_RECUPERACAO: dict[str, tuple[str, ...]] = {
+    "rodando": ("pausando", "pausada", "na_fila"),
+    "pausando": ("pausada",),
+    "cancelando": ("cancelada",),
+}
+
+
+class ArmazenamentoCiclo(ArmazenamentoExecucao, Protocol):
+    """A porta da parte 1 mais as duas leituras que a recuperação usa (adaptador, bloco #147)."""
+
+    def listar_execucoes_por_estado(
+        self, workspace_id: str, estados: tuple[str, ...]
+    ) -> list[dict[str, object]]: ...
+
+    def listar_workspaces_com_execucao_em(
+        self, estados: tuple[str, ...]
+    ) -> list[str]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Recuperacao:
+    workspace_id: str
+    investigation_run_id: str
+    estado_anterior: str
+    estado_final: str
+
+
+@dataclass(frozen=True, slots=True)
+class RelatorioRecuperacao:
+    recuperadas: tuple[Recuperacao, ...]
+    # Em andamento por outro executor: lease válido, ou outro processo recuperou antes.
+    mantidas: tuple[tuple[str, str], ...]
+
+
+def _exigir_texto(valor: object, campo: str) -> str:
+    if not isinstance(valor, str) or not valor:
+        raise ExecucaoInvalida(f"O campo {campo} é obrigatório e não pode ser vazio.")
+    return valor
+
+
+def _lease_vale(lease: object, agora: datetime) -> bool:
+    if not isinstance(lease, str):
+        return False
+    try:
+        expira = datetime.fromisoformat(lease)
+    except ValueError:
+        return False
+    return expira.tzinfo is not None and expira > agora
+
+
+class Ciclo:
+    def __init__(
+        self,
+        armazenamento: ArmazenamentoCiclo,
+        *,
+        agora: Callable[[], datetime] = agora_utc,
+        gerar_id: Callable[[], str] = novo_id,
+        eventos: Eventos | None = None,
+    ) -> None:
+        self._arm = armazenamento
+        self._agora = agora
+        self._gerar_id = gerar_id
+        self.eventos = eventos or Eventos(armazenamento, agora=agora, gerar_id=gerar_id)
+
+    # ------------------------------------------------------------------ criar e duplicar
+    def criar_avulsa(
+        self, workspace_id: str, *, investigation_run_id: str | None = None
+    ) -> Execucao:
+        """Cria a InvestigationRun avulsa em `na_fila`, com o evento `execucao_criada`.
+
+        Sem id, gera um novo. Repetir um id já criado com os mesmos dados não duplica nem acrescenta
+        evento; com dados diferentes é `ConflitoDeIdentidade`.
+        """
+        _exigir_texto(workspace_id, "workspace_id")
+        run_id = (
+            self._gerar_id()
+            if investigation_run_id is None
+            else _exigir_texto(investigation_run_id, "investigation_run_id")
+        )
+        return self._criar(workspace_id, run_id, None)
+
+    def duplicar(self, workspace_id: str, investigation_run_id: str) -> Execucao:
+        """Cria uma InvestigationRun avulsa NOVA, com id novo, a partir de uma pesquisa existente.
+
+        A origem pode estar em qualquer estado e não é alterada: nem o estado, nem os itens, nem os
+        eventos dela. A nova começa em `na_fila`, sem itens, e o evento de criação dela cita o id de
+        origem (`duplicada_de`). Duplicar nunca reaproveita o id.
+        """
+        _exigir_texto(workspace_id, "workspace_id")
+        _exigir_texto(investigation_run_id, "investigation_run_id")
+        with self.eventos.transacao():
+            if self._arm.obter_execucao(workspace_id, investigation_run_id) is None:
+                raise ReferenciaInexistente(
+                    "A execução não existe neste Workspace; nada foi gravado."
+                )
+            return self._criar(
+                workspace_id, self._gerar_id(), {"duplicada_de": investigation_run_id}
+            )
+
+    def _criar(
+        self, workspace_id: str, run_id: str, extra: dict[str, str] | None
+    ) -> Execucao:
+        with self.eventos.transacao():
+            if self._arm.inserir_execucao(
+                workspace_id, run_id, "avulsa", None, instante_iso(self._agora())
+            ):
+                self.eventos.registrar_criacao(workspace_id, run_id, extra)
+            return self._ler(workspace_id, run_id)
+
+    # ------------------------------------------------------------------ transições
+    def iniciar(self, workspace_id: str, investigation_run_id: str) -> Execucao:
+        """`na_fila -> rodando`. Quem executa chama ao tomar a execução da fila."""
+        return self._transitar(
+            workspace_id, investigation_run_id, lambda _: "rodando", origem="executor"
+        )
+
+    def pedir_pausa(self, workspace_id: str, investigation_run_id: str) -> Execucao:
+        """`rodando -> pausando` (cooperativo) ou, na fila, direto `na_fila -> pausada`."""
+        return self._transitar(
+            workspace_id,
+            investigation_run_id,
+            lambda atual: "pausada" if atual == "na_fila" else "pausando",
+            origem="pedido",
+        )
+
+    def pedir_cancelamento(
+        self, workspace_id: str, investigation_run_id: str
+    ) -> Execucao:
+        """`rodando`/`pausando -> cancelando` (cooperativo); `na_fila`/`pausada -> cancelada`."""
+        return self._transitar(
+            workspace_id,
+            investigation_run_id,
+            lambda atual: (
+                "cancelada" if atual in {"na_fila", "pausada"} else "cancelando"
+            ),
+            origem="pedido",
+        )
+
+    def retomar(self, workspace_id: str, investigation_run_id: str) -> Execucao:
+        """`pausada -> na_fila`. O estado `rodando` só se alcança saindo da fila."""
+        return self._transitar(
+            workspace_id, investigation_run_id, lambda _: "na_fila", origem="pedido"
+        )
+
+    def concluir(self, workspace_id: str, investigation_run_id: str) -> Execucao:
+        """`rodando`/`pausando -> concluida`."""
+        return self._transitar(
+            workspace_id, investigation_run_id, lambda _: "concluida", origem="executor"
+        )
+
+    def falhar(
+        self, workspace_id: str, investigation_run_id: str, motivo: str
+    ) -> Execucao:
+        """`rodando`/`pausando -> falhou`, com motivo de 1 a 500 caracteres (sem segredo)."""
+        return self._transitar(
+            workspace_id,
+            investigation_run_id,
+            lambda _: "falhou",
+            origem="executor",
+            motivo=motivo,
+        )
+
+    def fechar_pedido(self, workspace_id: str, investigation_run_id: str) -> Execucao:
+        """Chamado pelo executor entre os itens: fecha o pedido de pausa ou de cancelamento.
+
+        `pausando -> pausada` e `cancelando -> cancelada`. Em `rodando` não faz nada e não grava
+        evento. O executor só pode pegar outro item se o estado devolvido for `rodando`.
+        """
+        _exigir_texto(workspace_id, "workspace_id")
+        _exigir_texto(investigation_run_id, "investigation_run_id")
+        fechamentos = {"pausando": "pausada", "cancelando": "cancelada"}
+        with self.eventos.transacao():
+            atual = self._ler(workspace_id, investigation_run_id)
+            if atual.estado not in fechamentos:
+                return atual
+            return self._gravar(
+                workspace_id,
+                atual,
+                fechamentos[atual.estado],
+                origem="executor",
+                motivo=None,
+            )
+
+    def pode_tomar_item(self, workspace_id: str, investigation_run_id: str) -> bool:
+        """True só para a execução `rodando`: pausada, cancelada, na fila ou terminada não entrega item.
+
+        Para a decisão valer, a fila chama isto na mesma transação (`eventos.transacao()`) em que
+        toma o item; fora dela o estado pode mudar logo depois.
+        """
+        return (
+            self._ler(
+                _exigir_texto(workspace_id, "workspace_id"),
+                _exigir_texto(investigation_run_id, "investigation_run_id"),
+            ).estado
+            == "rodando"
+        )
+
+    def _transitar(
+        self,
+        workspace_id: str,
+        run_id: str,
+        alvo: Callable[[str], str],
+        *,
+        origem: str,
+        motivo: str | None = None,
+    ) -> Execucao:
+        _exigir_texto(workspace_id, "workspace_id")
+        _exigir_texto(run_id, "investigation_run_id")
+        with self.eventos.transacao():
+            atual = self._ler(workspace_id, run_id)
+            return self._gravar(
+                workspace_id, atual, alvo(atual.estado), origem=origem, motivo=motivo
+            )
+
+    def _gravar(
+        self,
+        workspace_id: str,
+        atual: Execucao,
+        estado_novo: str,
+        *,
+        origem: str,
+        motivo: str | None,
+    ) -> Execucao:
+        """Decide e grava sob a transação aberta pelo chamador: valida, transiciona e registra."""
+        validar_transicao(atual.estado, estado_novo)
+        nova = self._arm.transicionar_execucao(
+            workspace_id,
+            atual.investigation_run_id,
+            estado_anterior=atual.estado,
+            estado_novo=estado_novo,
+            em=instante_iso(self._agora()),
+            motivo=motivo,
+        )
+        self.eventos.registrar_transicao(
+            workspace_id,
+            atual.investigation_run_id,
+            estado_anterior=atual.estado,
+            estado_novo=estado_novo,
+            origem=origem,
+            motivo=motivo,
+        )
+        return Execucao.de_linha(nova)
+
+    def _ler(self, workspace_id: str, run_id: str) -> Execucao:
+        linha = self._arm.obter_execucao(workspace_id, run_id)
+        if linha is None:
+            raise ReferenciaInexistente(
+                "A execução não existe neste Workspace; nada foi gravado."
+            )
+        return Execucao.de_linha(linha)
+
+    # ------------------------------------------------------------------ recuperação
+    def recuperar_apos_reinicio(
+        self, workspace_ids: Iterable[str] | None = None
+    ) -> RelatorioRecuperacao:
+        """Na subida: tira de `rodando`, `pausando` e `cancelando` as execuções sem lease válido.
+
+        Sem `workspace_ids`, olha todos os Workspaces que têm execução nesses estados. Cada
+        execução é recuperada numa transação própria, relendo o estado sob a trava: a que outro
+        processo já mudou, ou que tem lease válido, fica como está. Rodar de novo não faz nada
+        (idempotente). Não toca em itens.
+        """
+        ids = (
+            self._arm.listar_workspaces_com_execucao_em(ESTADOS_A_RECUPERAR)
+            if workspace_ids is None
+            else [_exigir_texto(w, "workspace_id") for w in workspace_ids]
+        )
+        recuperadas: list[Recuperacao] = []
+        mantidas: list[tuple[str, str]] = []
+        for workspace_id in ids:
+            for linha in self._arm.listar_execucoes_por_estado(
+                workspace_id, ESTADOS_A_RECUPERAR
+            ):
+                run_id = str(linha["investigation_run_id"])
+                feita = self._recuperar_uma(workspace_id, run_id)
+                if feita is None:
+                    mantidas.append((workspace_id, run_id))
+                else:
+                    recuperadas.append(feita)
+        return RelatorioRecuperacao(tuple(recuperadas), tuple(mantidas))
+
+    def _recuperar_uma(self, workspace_id: str, run_id: str) -> Recuperacao | None:
+        with self.eventos.transacao():
+            atual = self._ler(workspace_id, run_id)
+            if atual.estado not in ESTADOS_A_RECUPERAR:
+                return None
+            agora = self._agora()
+            if any(
+                item["estado"] == "em_execucao"
+                and _lease_vale(item["lease_expira_em"], agora)
+                for item in self._arm.listar_work_items(workspace_id, run_id)
+            ):
+                return None
+            estado = atual
+            for proximo in _CAMINHO_DA_RECUPERACAO[atual.estado]:
+                estado = self._gravar(
+                    workspace_id, estado, proximo, origem="recuperacao", motivo=None
+                )
+            return Recuperacao(workspace_id, run_id, atual.estado, estado.estado)

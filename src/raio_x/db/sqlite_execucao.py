@@ -474,3 +474,52 @@ class ExecucaoSqlite:
             )
         )
         return [_evento(linha) for linha in linhas]
+
+    # ------------------------------------------------------------------ ciclo e eventos (#147)
+    # Só acréscimo: leituras que a recuperação após reinício usa. Nada aqui grava.
+    _ESTADOS_DA_EXECUCAO = (
+        "na_fila",
+        "rodando",
+        "pausando",
+        "pausada",
+        "cancelando",
+        "cancelada",
+        "concluida",
+        "falhou",
+    )
+
+    @classmethod
+    def _estados_validos(cls, estados: tuple[str, ...]) -> tuple[str, ...]:
+        validos = tuple(estados)
+        if not validos or any(e not in cls._ESTADOS_DA_EXECUCAO for e in validos):
+            raise ExecucaoInvalida("Estado de execução inválido.")
+        return validos
+
+    @traduzindo
+    def listar_execucoes_por_estado(
+        self, workspace_id: str, estados: tuple[str, ...]
+    ) -> list[Linha]:
+        """Execuções do Workspace nos estados dados, da mais antiga para a mais nova."""
+        validos = self._estados_validos(estados)
+        marcas = ", ".join("?" for _ in validos)
+        return todos(
+            self._c.tx.execute(
+                f"SELECT {_EXECUCAO} FROM investigation_run WHERE workspace_id = ?"  # noqa: S608 — colunas e marcas fixas.
+                f" AND estado IN ({marcas}) ORDER BY criada_em, investigation_run_id",
+                (workspace_id, *validos),
+            )
+        )
+
+    @traduzindo
+    def listar_workspaces_com_execucao_em(self, estados: tuple[str, ...]) -> list[str]:
+        """Os Workspaces que têm alguma execução nos estados dados. Só devolve os ids, em ordem."""
+        validos = self._estados_validos(estados)
+        marcas = ", ".join("?" for _ in validos)
+        return [
+            linha[0]
+            for linha in self._c.tx.execute(
+                "SELECT DISTINCT workspace_id FROM investigation_run"  # noqa: S608 — marcas fixas.
+                f" WHERE estado IN ({marcas}) ORDER BY workspace_id",
+                validos,
+            ).fetchall()
+        ]
