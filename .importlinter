@@ -32,6 +32,12 @@ forbidden_modules = raio_x.provedores_ia
 # proíbe o import direto, não a cadeia que o validador literal já tem.
 allow_indirect_imports = True
 
+[importlinter:contract:evidencias-sem-validador-ia]
+name = Evidências recebem o validador com IA só por injeção
+type = forbidden
+source_modules = raio_x.evidencias
+forbidden_modules = raio_x.validador_ia
+
 [importlinter:contract:sem-ciclos]
 name = Módulos irmãos não formam ciclos
 type = acyclic_siblings
@@ -66,6 +72,7 @@ layers =
     web
     migracao_beta
     pipeline : lotes : exportar : execucao
+    validador_ia
     evidencias
     analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : planejador_ia : site
     orquestracao

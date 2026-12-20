@@ -201,37 +201,54 @@ class HistoricoDuravel:
         self, arquivo_original: str, total_urls: int, ignoradas: int, coluna_url: str
     ) -> Lote:
         with self._abrir() as porta:
-            self.garantir_importacao(porta)
-            agora = _agora()
-            while True:
-                lote_id = f"L{agora:%Y%m%d%H%M%S}{uuid4().hex[:4]}"
-                pasta = f"lotes/{lote_id}"
-                if (
-                    porta.obter_lote(self._ws, lote_id) is None
-                    and not (self._saida / pasta).exists()
-                ):
-                    break
-            lote = {
-                "lote_id": lote_id,
-                "arquivo_original": PureWindowsPath(arquivo_original).name,
-                "criado_em": agora.isoformat(timespec="seconds"),
-                "terminado_em": None,
-                "total_urls": total_urls,
-                "ignoradas": ignoradas,
-                "coluna_url": coluna_url,
-                "estado": "na_fila",
-                "erro": None,
-                "tarefa_id": None,
-                "pasta": pasta,
-            }
-            (self._saida / pasta).mkdir(parents=True)
-            try:
-                porta.registrar_lote(self._ws, lote)
-                self.derivar(porta)
-            except BaseException:
-                (self._saida / pasta).rmdir()
-                raise
-            return {**lote, "ativo": False}
+            lote = self.ao_registrar(
+                porta, arquivo_original, total_urls, ignoradas, coluna_url
+            )
+            self.derivar(porta)
+            return lote
+
+    def ao_registrar(
+        self,
+        porta: PortaLotes,
+        arquivo_original: str,
+        total_urls: int,
+        ignoradas: int,
+        coluna_url: str,
+    ) -> Lote:
+        """Cria a pasta e insere o lote pela conexão do chamador.
+
+        Depois do retorno, o chamador assume a pasta e agenda a atualização do JSON.
+        """
+        self.garantir_importacao(porta)
+        agora = _agora()
+        while True:
+            lote_id = f"L{agora:%Y%m%d%H%M%S}{uuid4().hex[:4]}"
+            pasta = f"lotes/{lote_id}"
+            if (
+                porta.obter_lote(self._ws, lote_id) is None
+                and not (self._saida / pasta).exists()
+            ):
+                break
+        lote = {
+            "lote_id": lote_id,
+            "arquivo_original": PureWindowsPath(arquivo_original).name,
+            "criado_em": agora.isoformat(timespec="seconds"),
+            "terminado_em": None,
+            "total_urls": total_urls,
+            "ignoradas": ignoradas,
+            "coluna_url": coluna_url,
+            "estado": "na_fila",
+            "erro": None,
+            "tarefa_id": None,
+            "pasta": pasta,
+        }
+        (self._saida / pasta).mkdir(parents=True)
+        try:
+            porta.registrar_lote(self._ws, lote)
+        except BaseException:
+            (self._saida / pasta).rmdir()
+            raise
+        return {**lote, "ativo": False}
 
     def atualizar(self, lote_id: str, **campos: Any) -> Lote:
         proibidos = campos.keys() - _CAMPOS_ATUALIZAVEIS

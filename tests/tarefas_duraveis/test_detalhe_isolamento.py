@@ -3,15 +3,14 @@
 import pytest
 
 pytest.importorskip("fastapi")
-from apoio import URL_A, Buscador, esperar, ligar  # noqa: E402
-from apoio_detalhe import contar_tabelas, portas, semear, todos_os_estados  # noqa: E402
+from apoio import Buscador, esperar, ligar  # noqa: E402
+from apoio_detalhe import URL_A, contar_tabelas, portas, semear, todos_os_estados  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from test_pipeline import VerificadorFalso  # noqa: E402
 
 from raio_x.web.app import criar_app  # noqa: E402
 from raio_x.web.tarefas import Tarefas  # noqa: E402
 from raio_x.web.tarefas_duraveis import MENSAGEM_NAO_ENCONTRADA, MENSAGEM_SEM_DETALHE  # noqa: E402
-
-from test_pipeline import VerificadorFalso  # noqa: E402
 
 ROTAS = [
     ("GET", "/api/tarefas/{id}"),

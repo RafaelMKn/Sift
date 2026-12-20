@@ -3,15 +3,14 @@
 import pytest
 
 pytest.importorskip("fastapi")
-from apoio import URL_A, URL_B, URL_C, Buscador, esperar, ligar  # noqa: E402
-from apoio_detalhe import linhas, portas, semear, todos_os_estados  # noqa: E402
+from apoio import Buscador, esperar, ligar  # noqa: E402
+from apoio_detalhe import URL_A, URL_B, URL_C, linhas, portas, semear, todos_os_estados  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from test_pipeline import VerificadorFalso  # noqa: E402
 
 from raio_x.execucao.modelo import ESTADOS_DO_ITEM  # noqa: E402
 from raio_x.web.app import criar_app  # noqa: E402
 from raio_x.web.tarefas import Tarefas  # noqa: E402
-
-from test_pipeline import VerificadorFalso  # noqa: E402
 
 CSV = f"id,url\n1,{URL_A}\n2,{URL_B}\n3,{URL_C}\n".encode()
 

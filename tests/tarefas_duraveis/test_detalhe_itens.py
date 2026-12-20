@@ -3,9 +3,10 @@
 import pytest
 
 pytest.importorskip("fastapi")
-from apoio import URL_A, WS, Buscador, ligar  # noqa: E402
-from apoio_detalhe import MARCADOR, portas, semear, todos_os_estados  # noqa: E402
+from apoio import WS, Buscador, ligar  # noqa: E402
+from apoio_detalhe import MARCADOR, URL_A, URL_B, portas, semear, todos_os_estados  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from test_pipeline import VerificadorFalso  # noqa: E402
 
 from raio_x.db.sqlite import ArmazenamentoSqlite  # noqa: E402
 from raio_x.erros import ExecucaoInvalida  # noqa: E402
@@ -13,8 +14,6 @@ from raio_x.execucao.modelo import ESTADOS_DO_ITEM  # noqa: E402
 from raio_x.web.app import criar_app  # noqa: E402
 from raio_x.web.tarefas import Tarefas  # noqa: E402
 from raio_x.web.tarefas_detalhe import EstadoDoItem  # noqa: E402
-
-from test_pipeline import VerificadorFalso  # noqa: E402
 
 CAMPOS = {
     "acao",
@@ -78,17 +77,17 @@ def test_itens_so_com_os_campos_do_contrato_e_sem_resultado_parcial(cliente, tmp
 
 
 def test_item_de_outra_execucao_nunca_aparece(cliente, tmp_path):
-    semear(tmp_path, "run-a", todos_os_estados("https://example-a.com.br/"))
-    semear(tmp_path, "run-b", todos_os_estados("https://example-b.com.br/")[:3])
+    semear(tmp_path, "run-a", todos_os_estados(URL_A))
+    semear(tmp_path, "run-b", todos_os_estados(URL_B)[:3])
     a = _itens(cliente, "run-a").json()["itens"]
     b = _itens(cliente, "run-b").json()["itens"]
     assert len(a) == 8 and len(b) == 4
-    assert all("example-b" not in i["recurso"] for i in a)
-    assert all("example-a" not in i["recurso"] for i in b)
+    assert all(URL_B not in i["recurso"] for i in a)
+    assert all(URL_A not in i["recurso"] for i in b)
     for estado in ESTADOS_DO_ITEM:
         filtrados = _itens(cliente, "run-b", estado=estado).json()["itens"]
         assert all(i["estado"] == estado for i in filtrados)
-        assert all("example-a" not in i["recurso"] for i in filtrados)
+        assert all(URL_A not in i["recurso"] for i in filtrados)
 
 
 @pytest.mark.parametrize("estado", ESTADOS_DO_ITEM)
@@ -211,10 +210,7 @@ def test_os_dois_extremos_do_limite_valem(cliente, tmp_path, limite):
 
 
 def test_limite_padrao_e_100_e_depois_alem_do_fim_e_vazio(cliente, tmp_path):
-    lote = [
-        ("coletar", f"https://example-a.com.br/{n}", f"{n}:L{n}", "pendente")
-        for n in range(1, 121)
-    ]
+    lote = [("coletar", f"{URL_A}{n}", f"{n}:L{n}", "pendente") for n in range(1, 121)]
     semear(tmp_path, "run-grande", lote)
     pagina = _itens(cliente, "run-grande").json()
     assert len(pagina["itens"]) == 100 and pagina["proximo"] is not None

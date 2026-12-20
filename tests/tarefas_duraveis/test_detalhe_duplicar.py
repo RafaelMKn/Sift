@@ -1,14 +1,13 @@
 """Critério 4 da #211: `POST /api/tarefas/{id}/duplicar` cria com a mesma entrada e respeita o lote em aberto."""
 
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 import pytest
 
 pytest.importorskip("fastapi")
 from apoio import (  # noqa: E402
-    URL_A,
-    URL_B,
-    URL_C,
     WS,
     Buscador,
     esperar,
@@ -17,19 +16,25 @@ from apoio import (  # noqa: E402
     itens_do_banco,
     ligar,
 )
-from apoio_detalhe import contar_tabelas, linhas  # noqa: E402
+from apoio_detalhe import (  # noqa: E402
+    URL_A,
+    URL_B,
+    URL_C,
+    contar_tabelas,
+    linhas,
+    portas,  # noqa: E402
+)
 from fastapi.testclient import TestClient  # noqa: E402
+from test_pipeline import VerificadorFalso  # noqa: E402
 
 from raio_x.erros import ExecucaoInvalida, ReferenciaInexistente  # noqa: E402
+from raio_x.web import tarefas_duraveis  # noqa: E402
 from raio_x.web.app import criar_app  # noqa: E402
 from raio_x.web.tarefas import Tarefas  # noqa: E402
 from raio_x.web.tarefas_duraveis import (  # noqa: E402
     MENSAGEM_LOTE_EM_ANDAMENTO,
     TarefasDuraveis,
 )
-
-from apoio_detalhe import portas  # noqa: E402
-from test_pipeline import VerificadorFalso  # noqa: E402
 
 CSV = f"id,url\n1,{URL_A}\n2,{URL_B}\n3,{URL_C}\n".encode()
 
@@ -177,6 +182,36 @@ def test_duplicar_consulta_repete_a_url_e_nao_sobrescreve_o_resultado(
     assert primeiro["carga"]["duplicada_de"] == origem["id"]
 
 
+def test_issue_211_resultados_distintos_no_mesmo_segundo(
+    cliente, tmp_path, monkeypatch
+):
+    class RelogioFixo(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 20, 12, 0, 0, tzinfo=tz)
+
+    ids = iter(("ab12000000", "ab12000001"))
+    monkeypatch.setattr(tarefas_duraveis, "datetime", RelogioFixo)
+    monkeypatch.setattr(tarefas_duraveis, "_novo_id", lambda: next(ids))
+    resposta = cliente.post("/api/tarefas/consulta", json={"url": URL_A})
+    assert resposta.status_code == 202, resposta.text
+    origem = _aguardar(cliente, resposta.json()["id"], ("concluida",))
+    consultas = tmp_path / "saida" / "consultas"
+    original = consultas / origem["resultado_id"] / "resultado.json"
+    antes = b'[{"marcador": "resultado sintetico da origem"}]'
+    original.write_bytes(antes)
+
+    resposta = cliente.post(f"/api/tarefas/{origem['id']}/duplicar")
+    assert resposta.status_code == 201, resposta.text
+    copia = _aguardar(cliente, resposta.json()["id"], ("concluida",))
+    assert copia["id"] != origem["id"]
+    assert (copia["resultado_id"] == origem["resultado_id"], original.read_bytes()) == (
+        False,
+        antes,
+    )
+    assert (consultas / copia["resultado_id"] / "resultado.json").is_file()
+
+
 def test_origem_cancelada_pode_ser_duplicada(tmp_path):
     buscador = Buscador(parar_na=1)
     with TestClient(_montar(tmp_path, buscador)) as cliente:
@@ -239,8 +274,8 @@ def test_id_da_linha_e_o_mesmo_na_copia(cliente, tmp_path, planilha, escopos):
 # ------------------------------------------------------------------------ o lote em aberto
 @pytest.fixture
 def com_lote_em_aberto(tmp_path):
-    """Um lote `X` concluído e um lote `Y` parado na primeira coleta (em aberto, 4º acesso do buscador)."""
-    buscador = Buscador(parar_na=4)
+    """Um lote `X` concluído e um lote `Y` parado na primeira coleta (em aberto, 2º acesso do buscador)."""
+    buscador = Buscador(parar_na=2)
     with TestClient(_montar(tmp_path, buscador)) as cliente:
         x = _enviar(cliente)
         _aguardar(cliente, x["id"])
@@ -262,7 +297,7 @@ def test_com_outro_lote_em_aberto_e_409_e_nada_e_gravado(com_lote_em_aberto, tmp
     assert resposta.json() == {"detail": MENSAGEM_LOTE_EM_ANDAMENTO}
     assert _foto(tmp_path) == antes  # nenhuma execução, item, evento, lote nem pasta
     assert sorted(p.name for p in (tmp_path / "saida" / "lotes").iterdir()) == arquivos
-    assert len(buscador.urls) == 4  # e nada rodou
+    assert buscador.urls == [URL_A, URL_A]  # e nada rodou
 
 
 def test_duplicar_o_lote_que_ainda_esta_em_aberto_tambem_e_409(
@@ -277,7 +312,7 @@ def test_duplicar_o_lote_que_ainda_esta_em_aberto_tambem_e_409(
 def test_a_regra_do_lote_nao_vale_para_consulta(com_lote_em_aberto):
     cliente, *_ = com_lote_em_aberto
     # Uma consulta avulsa pode ser duplicada com um lote em aberto: a regra é só do lote.
-    # O buscador do fixture está parado no 4º acesso: a consulta de origem nasce e fica na fila.
+    # O buscador do fixture está parado no 2º acesso: a consulta de origem nasce e fica na fila.
     origem = cliente.post("/api/tarefas/consulta", json={"url": URL_B}).json()
     resposta = cliente.post(f"/api/tarefas/{origem['id']}/duplicar")
     assert resposta.status_code == 201, resposta.text
@@ -285,7 +320,7 @@ def test_a_regra_do_lote_nao_vale_para_consulta(com_lote_em_aberto):
 
 
 def test_duplo_post_com_o_primeiro_ainda_aberto_cria_so_uma(tmp_path):
-    buscador = Buscador(parar_na=4)
+    buscador = Buscador(parar_na=2)
     with TestClient(_montar(tmp_path, buscador)) as cliente:
         x = _enviar(cliente)
         _aguardar(cliente, x["id"])
@@ -310,7 +345,7 @@ def test_duplo_post_com_o_primeiro_ainda_aberto_cria_so_uma(tmp_path):
 
 
 def test_dois_post_ao_mesmo_tempo_criam_uma_so(tmp_path):
-    buscador = Buscador(parar_na=4)
+    buscador = Buscador(parar_na=2)
     with TestClient(_montar(tmp_path, buscador)) as cliente:
         x = _enviar(cliente)
         _aguardar(cliente, x["id"])
@@ -334,6 +369,62 @@ def test_dois_post_ao_mesmo_tempo_criam_uma_so(tmp_path):
         )
 
 
+def test_issue_211_409_em_duas_instancias_nao_deixa_residuos(tmp_path, monkeypatch):
+    with (
+        TestClient(_montar(tmp_path, Buscador())) as app_a,
+        TestClient(_montar(tmp_path, Buscador())) as app_b,
+    ):
+        origem = _enviar(app_a)
+        _aguardar(app_a, origem["id"], ("concluida",))
+        antes, pastas_antes = _foto(tmp_path)
+        lotes = tmp_path / "saida" / "lotes"
+        entrada = lotes / origem["lote_id"] / "entrada.csv"
+        largada, apos_leitura = threading.Barrier(2), threading.Barrier(2)
+        checar = TarefasDuraveis.exigir_lote_disponivel
+
+        def sincronizar_leitura_antiga(self):
+            checar(self)
+            apos_leitura.wait(10)
+
+        # No código antigo, ambas as instâncias passam pela leitura antes de escrever.
+        monkeypatch.setattr(
+            TarefasDuraveis, "exigir_lote_disponivel", sincronizar_leitura_antiga
+        )
+        # Com o executor pausado, a única escrita legítima é a criação da tarefa vencedora.
+        monkeypatch.setattr(TarefasDuraveis, "_agendar", lambda self, id_: None)
+        rota = f"/api/tarefas/{origem['id']}/duplicar"
+
+        def duplicar(app):
+            largada.wait(10)
+            return app.post(rota)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            respostas = list(pool.map(duplicar, (app_a, app_b)))
+
+        assert sorted(r.status_code for r in respostas) == [201, 409]
+        criada, recusada = sorted(respostas, key=lambda r: r.status_code)
+        assert recusada.json() == {"detail": MENSAGEM_LOTE_EM_ANDAMENTO}
+        nova = criada.json()
+        depois, pastas_depois = _foto(tmp_path)
+        assert depois == tuple(a + b for a, b in zip(antes, (1, 7, 1, 1), strict=True))
+        assert set(pastas_depois) == {*pastas_antes, nova["lote_id"]}
+        pasta_nova = lotes / nova["lote_id"]
+        assert list(pasta_nova.iterdir()) == [pasta_nova / "entrada.csv"]
+        assert (pasta_nova / "entrada.csv").read_bytes() == entrada.read_bytes() == CSV
+        assert _entrada(tmp_path, nova["id"]) == _entrada(tmp_path, origem["id"])
+        assert (
+            eventos_do_banco(tmp_path, nova["id"])[0]["carga"]["duplicada_de"]
+            == origem["id"]
+        )
+        assert {
+            lote["lote_id"]: lote["tarefa_id"]
+            for lote in app_a.get("/api/lotes").json()["lotes"]
+        } == {
+            origem["lote_id"]: origem["id"],
+            nova["lote_id"]: nova["id"],
+        }
+
+
 # --------------------------------------------------------------------------- falha no meio
 def test_falha_no_meio_nao_deixa_execucao_item_nem_evento_e_nao_trava_o_lote(
     tmp_path, monkeypatch
@@ -343,7 +434,8 @@ def test_falha_no_meio_nao_deixa_execucao_item_nem_evento_e_nao_trava_o_lote(
     ) as cliente:
         x = _enviar(cliente)
         _aguardar(cliente, x["id"])
-        antes = _foto(tmp_path)[0]
+        antes = _foto(tmp_path)
+        entrada = tmp_path / "saida" / "lotes" / x["lote_id"] / "entrada.csv"
         chamadas = []
         original = TarefasDuraveis._enfileirar
 
@@ -360,19 +452,8 @@ def test_falha_no_meio_nao_deixa_execucao_item_nem_evento_e_nao_trava_o_lote(
         monkeypatch.undo()
 
         assert resposta.status_code == 500 and len(chamadas) == 4
-        execucoes, itens, eventos, lotes = _foto(tmp_path)[0]
-        assert (execucoes, itens, eventos) == antes[:3]  # a transação desfez tudo
-        assert (
-            lotes == antes[3] + 1
-        )  # só o lote novo, marcado como falho (não fica em aberto)
-        novo = [
-            x_
-            for x_ in cliente.get("/api/lotes").json()["lotes"]
-            if x_["lote_id"] != x["lote_id"]
-        ]
-        assert [n["estado"] for n in novo] == ["falhou"] and novo[0][
-            "tarefa_id"
-        ] is None
+        assert _foto(tmp_path) == antes
+        assert entrada.read_bytes() == CSV
         # Nada ficou em aberto: duplicar de novo funciona.
         assert cliente.post(f"/api/tarefas/{x['id']}/duplicar").status_code == 201
 

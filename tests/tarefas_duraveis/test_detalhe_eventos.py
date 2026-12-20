@@ -7,24 +7,20 @@ import pytest
 
 pytest.importorskip("fastapi")
 from apoio import (  # noqa: E402
-    URL_A,
-    URL_B,
-    URL_C,
     WS,
     Buscador,
     esperar,
     eventos_do_banco,
     ligar,
 )
-from apoio_detalhe import portas, semear  # noqa: E402
+from apoio_detalhe import URL_A, URL_B, URL_C, portas, semear  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from test_pipeline import VerificadorFalso  # noqa: E402
 
 from raio_x.execucao.eventos import Eventos  # noqa: E402
 from raio_x.web.app import criar_app  # noqa: E402
 from raio_x.web.tarefas import Tarefas  # noqa: E402
 from raio_x.web.tarefas_detalhe import CARGA_PERMITIDA, carga_permitida  # noqa: E402
-
-from test_pipeline import VerificadorFalso  # noqa: E402
 
 CSV = f"id,url\n1,{URL_A}\n2,{URL_B}\n3,{URL_C}\n".encode()
 DOC = Path(__file__).resolve().parents[2] / "docs" / "engenharia" / "observabilidade.md"
@@ -196,7 +192,7 @@ def test_carga_so_com_chaves_da_lista_de_permissao(tmp_path):
                     "acao": "coletar",
                     "estado": "concluido",
                     "tentativas": 1,
-                    "recurso": "https://example-a.com.br/",
+                    "recurso": URL_A,
                     "checkpoint": {"passo": MARCADOR_EXTRA},
                     "resultado_parcial": MARCADOR_EXTRA,
                     "dono": MARCADOR_EXTRA,
@@ -209,7 +205,7 @@ def test_carga_so_com_chaves_da_lista_de_permissao(tmp_path):
             eventos.registrar(WS, "run-filtro", "execucao_falhou", {"motivo": {"a": 1}})
         resposta = cliente.get("/api/tarefas/run-filtro/eventos")
         assert MARCADOR_EXTRA not in resposta.text
-        assert "https://example-a" not in resposta.text
+        assert URL_A not in resposta.text
         por_evento = {e["evento"]: e["carga"] for e in resposta.json()["eventos"]}
         assert por_evento["item_concluido"] == {
             "work_item_id": "i-1",

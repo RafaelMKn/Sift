@@ -14,6 +14,10 @@ from raio_x.db.sqlite import ARQUIVO_TRANSACIONAL, ArmazenamentoSqlite
 from raio_x.execucao.ciclo import Ciclo
 from raio_x.execucao.fila import Fila
 
+URL_A = "https://example.com/a/"
+URL_B = "https://example.com/b/"
+URL_C = "https://example.com/c/"
+
 MARCADOR = "marcador-sintetico-de-resultado"
 
 
@@ -85,7 +89,7 @@ def semear(
     return run_id
 
 
-def todos_os_estados(prefixo="https://example-a.com.br/"):
+def todos_os_estados(prefixo=URL_A):
     """Itens `coletar` e `verificar` nos cinco estados, com um repetido para o funil contar mais de um."""
     estados = [
         "concluido",
