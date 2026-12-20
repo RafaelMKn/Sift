@@ -2,6 +2,7 @@
 
 import argparse
 import socket
+import sys
 from contextlib import nullcontext
 from http.client import HTTPConnection
 from pathlib import Path
@@ -17,6 +18,7 @@ from raio_x.web.app import criar_app
 from raio_x.web.tarefas import Tarefas
 
 HOST = "127.0.0.1"
+TESTES = Path(__file__).resolve().parents[1]
 DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
 SITES = {
     "https://consulta-sift.example.com/": "/aurora.html",
@@ -96,6 +98,37 @@ def analisar_falso(_system, user, schema, *_args, **_kwargs):
     )
 
 
+def ligar_prospeccao_sintetica(workspace: Path, saida: Path):
+    """A API da prospecção (#154) sobre um catálogo e um Workspace sintéticos, na pasta do teste.
+
+    É a mesma `ligar_prospeccao` que `raio-x web --catalogo RAIZ` usa. O catálogo tem 9
+    estabelecimentos sintéticos de RJ: 1 já conhecido do Workspace, 1 ambíguo (a raiz tem duas
+    Companies) e 7 novos, então a prévia de meta 10 tem 8 candidatos (duas páginas) e 1 ambíguo.
+    """
+    # Os dados sintéticos são os dos testes de integração; este processo não herda o pythonpath do pytest.
+    sys.path[:0] = [str(TESTES), str(TESTES / "execucao")]
+    from catalogo_sintetico import FONTE_RFB, estabelecimento
+    from prospeccao_sintetica import preparar_workspace
+
+    from raio_x.catalogo import publicar
+    from raio_x.cli import ligar_prospeccao
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+
+    catalogo = workspace / "catalogo"
+    publicar(
+        catalogo,
+        estabelecimentos=[estabelecimento(n) for n in range(1, 10)],
+        fonte_estabelecimentos=FONTE_RFB,
+    )
+    banco = pasta_do_banco(saida)
+    armazenamento = ArmazenamentoSqlite.abrir(banco)
+    try:
+        preparar_workspace(armazenamento, "beta")
+    finally:
+        armazenamento.fechar()
+    return ligar_prospeccao(banco, catalogo)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
@@ -115,7 +148,8 @@ def main():
         ConfigIA(saida).atualizar(provedor_ativo="openai")
         buscar = buscador_fixture(args.porta_sites)
         tarefas = Tarefas(saida, fabrica_buscador=lambda: nullcontext(buscar))
-        app = criar_app(saida, dist=DIST, tarefas=tarefas)
+        prospeccao = ligar_prospeccao_sintetica(args.workspace, saida)
+        app = criar_app(saida, dist=DIST, tarefas=tarefas, prospeccao=prospeccao)
         servidor = uvicorn.Server(
             uvicorn.Config(app, ws="none", timeout_graceful_shutdown=3)
         )

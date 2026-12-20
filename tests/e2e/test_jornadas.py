@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -103,3 +104,96 @@ def test_portfolio_cria_le_edita_e_arquiva_oferta(pagina: Page, app_url: str):
     pagina.reload()
     portfolio.get_by_label("Incluir arquivadas").check()
     expect(oferta.get_by_text("Arquivada", exact=True)).to_be_visible()
+
+
+def _revisar_plano_de_prospeccao(pagina: Page, app_url: str, manual: bool = False):
+    """Do menu até a revisão do plano: UF RJ, meta 10 e orçamento 100 (nada vai ao servidor ainda)."""
+    from playwright.sync_api import expect
+
+    pagina.goto(app_url)
+    pagina.get_by_role("link", name="Prospectar").click()
+    expect(pagina.get_by_role("heading", name="Prospectar", exact=True)).to_be_visible()
+    pagina.get_by_label(re.compile("^UFs")).fill("RJ")
+    pagina.get_by_label(re.compile("^Meta de candidatos")).fill("10")
+    pagina.get_by_label(re.compile("^Orçamento")).fill("100")
+    if manual:
+        pagina.get_by_role("radio", name=re.compile("^Manual")).check()
+    pagina.get_by_role("button", name="Revisar plano").click()
+    expect(pagina.get_by_role("heading", name="Revisão do plano")).to_be_visible()
+
+
+def _criar_previa(pagina: Page):
+    """Confirma o orçamento, cria a prévia e confere o que o catálogo sintético dá: 8 candidatos."""
+    from playwright.sync_api import expect
+
+    criar = pagina.get_by_role("button", name="Criar prévia")
+    expect(criar).to_be_disabled()
+    pagina.get_by_role("button", name=re.compile("^Confirmar orçamento de 100")).click()
+    criar.click()
+    expect(pagina.get_by_role("heading", name="Prospecção criada")).to_be_visible()
+    expect(pagina.get_by_text("8 de 10 candidatos")).to_be_visible()
+    expect(pagina.get_by_text(re.compile("Página 1 de 2"))).to_be_visible()
+    expect(pagina.get_by_role("heading", name="Ambíguos (1)")).to_be_visible()
+
+
+def test_prospeccao_automatica_cria_previa_seleciona_e_duplica(
+    pagina: Page, app_url: str
+):
+    from playwright.sync_api import expect
+
+    _revisar_plano_de_prospeccao(pagina, app_url)
+    _criar_previa(pagina)
+    tabela = pagina.get_by_role("table", name="Candidatos da prévia")
+    expect(tabela.get_by_role("row")).to_have_count(6)  # cabeçalho e 5 candidatos
+    pagina.get_by_role("button", name="Próxima página").click()
+    expect(pagina.get_by_text(re.compile("Página 2 de 2"))).to_be_visible()
+    expect(tabela.get_by_role("row")).to_have_count(4)  # cabeçalho e 3 candidatos
+    pagina.get_by_role("button", name="Página anterior").click()
+    expect(pagina.get_by_text(re.compile("Página 1 de 2"))).to_be_visible()
+
+    pagina.get_by_role("button", name="Selecionar todos os candidatos").click()
+    expect(pagina.get_by_role("heading", name="Seleção feita")).to_be_visible()
+    expect(
+        pagina.get_by_text(
+            "8 execuções na fila, uma para cada candidato selecionado, no modo automático."
+        )
+    ).to_be_visible()
+    execucoes = pagina.get_by_role("table", name="Execuções criadas")
+    expect(execucoes.get_by_role("row")).to_have_count(9)  # cabeçalho e 8 execuções
+
+    pagina.get_by_role("button", name="Duplicar prospecção").click()
+    pagina.get_by_role(
+        "button", name=re.compile("^Confirmar orçamento de 100 registros e duplicar")
+    ).click()
+    expect(pagina.get_by_role("heading", name="Prospecção criada")).to_be_visible()
+    expect(pagina.get_by_text(re.compile("duplicada de"))).to_be_visible()
+    expect(pagina.get_by_text("8 de 10 candidatos")).to_be_visible()
+
+
+def test_prospeccao_manual_seleciona_entre_paginas(pagina: Page, app_url: str):
+    from playwright.sync_api import expect
+
+    _revisar_plano_de_prospeccao(pagina, app_url, manual=True)
+    _criar_previa(pagina)
+    caixas = pagina.get_by_role("table", name="Candidatos da prévia").get_by_role(
+        "checkbox"
+    )
+    expect(
+        pagina.get_by_role("button", name="Selecionar os escolhidos")
+    ).to_be_disabled()
+    caixas.nth(0).check()
+    caixas.nth(1).check()
+    pagina.get_by_role("button", name="Próxima página").click()
+    expect(pagina.get_by_text(re.compile("Página 2 de 2"))).to_be_visible()
+    caixas.nth(0).check()
+    expect(pagina.get_by_text("3 candidatos selecionados.")).to_be_visible()
+
+    pagina.get_by_role("button", name="Selecionar os escolhidos").click()
+    expect(pagina.get_by_role("heading", name="Seleção feita")).to_be_visible()
+    expect(
+        pagina.get_by_text(
+            "3 execuções na fila, uma para cada candidato selecionado, no modo manual."
+        )
+    ).to_be_visible()
+    execucoes = pagina.get_by_role("table", name="Execuções criadas")
+    expect(execucoes.get_by_role("row")).to_have_count(4)  # cabeçalho e 3 execuções
