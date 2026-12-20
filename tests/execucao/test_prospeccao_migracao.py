@@ -100,7 +100,13 @@ def test_a_0004_aplica_sobre_a_0003_sem_alterar_nenhum_dado_existente(tmp_path):
         versoes = [
             r[0] for r in tx.execute("SELECT versao FROM schema_migracao ORDER BY 1")
         ]
-        assert versoes[-1] == "0004_prospecting_run" and len(versoes) == 4
+        # As migrações seguintes (a 0005 é da #152) só acrescentam: a 0004 continua registrada.
+        assert versoes[:4] == [
+            "0001_fundacao",
+            "0002_migracao_beta",
+            "0003_execucao_duravel",
+            "0004_prospecting_run",
+        ]
         assert _fotografia(tx) == antes
         # Nenhuma tabela existente foi refeita: o esquema delas é o mesmo, byte a byte, mais o
         # gatilho do vínculo com a ProspectingRun.
