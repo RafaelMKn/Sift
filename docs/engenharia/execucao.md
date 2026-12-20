@@ -2,7 +2,7 @@
 
 Fecha o esquema e o contrato que as partes 2, 3 e 4 da [#34](https://github.com/RafaelMKn/Sift/issues/34) usam para rodar em paralelo, cada uma em arquivos próprios. Os nomes e as chaves vêm da [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md) (InvestigationRun, WorkItem, RunEvent) e o armazenamento da [ADR 0011](../adr/0011-armazenamento-beta.md) (SQLite em WAL). O banco e as migrações estão em [banco transacional SQLite](persistencia-sqlite.md).
 
-O que esta parte entrega: a migração `0003_execucao_duravel.sql`, o módulo `raio_x.execucao` (tipos e máquina de estados pura), o adaptador `raio_x.db.sqlite_execucao` e os testes de `tests/execucao`. O que ela não entrega: fila e leases (entregues na [parte 2, #146](#fila-durável-146)), ciclo da execução e eventos (#147), a tabela da ProspectingRun ([#154](https://github.com/RafaelMKn/Sift/issues/154)), tarefas, rotas e telas. Nenhuma rota, nenhum `tarefas.py` e nenhum `app.py` mudam, e nada liga o adaptador à `cli` ainda.
+O que esta parte entrega: a migração `0003_execucao_duravel.sql`, o módulo `raio_x.execucao` (tipos e máquina de estados pura), o adaptador `raio_x.db.sqlite_execucao` e os testes de `tests/execucao`. O que ela não entrega: fila e leases (entregues na [parte 2, #146](#fila-durável-146)), ciclo da execução e eventos (#147), a tabela da ProspectingRun ([#154](https://github.com/RafaelMKn/Sift/issues/154)), tarefas, rotas e telas. Nenhuma rota, nenhum `tarefas.py` e nenhum `app.py` mudam, e nada liga o adaptador à `cli` ainda. A [parte 4 (#148)](execucao-tarefas.md) liga as tarefas da web e a `cli` a ele.
 
 ## Estado de execução não é estado de qualificação
 

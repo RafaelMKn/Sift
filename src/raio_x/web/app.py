@@ -22,18 +22,25 @@ Rotas (CSV de importação do portfólio e markdown são texto):
     GET  /api/fit                     matriz loja x produto (vazia até o agente de fit gravar)
     GET  /api/tarefas                 tarefas em andamento e concluídas
     GET  /api/tarefas/{id}
+    POST /api/tarefas/{id}/pausar     pausa a tarefa (cooperativo: termina o item em curso)
+    POST /api/tarefas/{id}/cancelar   cancela a tarefa (cooperativo; nenhuma ação nova começa)
+    POST /api/tarefas/{id}/retomar    devolve à fila a tarefa pausada
     POST /api/tarefas/lote            cria lote do kit; {"arquivo": "data/urls_exemplo.csv"} (opcional)
     POST /api/tarefas/lote/previa     valida e mostra prévia; multipart: arquivo, coluna_url (opcional)
     POST /api/tarefas/lote/upload     cria lote; multipart: arquivo, coluna_url (opcional)
     POST /api/tarefas/consulta        {"url": "https://..."}
 
 Fila, exportação CSV, lojas, markdown e fit aceitam ?lote_id=; sem ele, usam o ativo ou a saída raiz.
+
+As tarefas só sobrevivem ao reinício, e só podem ser pausadas, canceladas e retomadas, quando o
+servidor recebe `execucao` (ligada pela `cli`): veja `raio_x.web.tarefas_duraveis`.
 """
 
 import logging
 import os
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime, UTC
 from pathlib import Path, PureWindowsPath
 from time import perf_counter
@@ -60,7 +67,7 @@ from raio_x.provedores_ia import ConfigIA
 from raio_x.observabilidade import contexto_log, ler_metricas
 from raio_x.web import dados
 from raio_x.web.erros import registrar_erros
-from raio_x.web.tarefas import Tarefas
+from raio_x.web.tarefas import ExecucaoDuravel, Tarefas
 
 _LOG = logging.getLogger("sift.web")
 _CABECALHO_REQUEST_ID = "X-Request-ID"
@@ -148,17 +155,52 @@ def _ler_upload(
     return nome, conteudo, ler_csv_leads(conteudo, (coluna_url or "").strip() or None)
 
 
+def _na_subida(
+    tarefas: Tarefas,
+) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    """A subida do app: a recuperação do ciclo roda uma vez, aqui, e nunca de novo (sem agendamento)."""
+
+    @asynccontextmanager
+    async def subida(_app: FastAPI) -> AsyncIterator[None]:
+        await run_in_threadpool(tarefas.na_subida)
+        yield
+
+    return subida
+
+
+def _rotas_de_controle(app: FastAPI, tarefas: Tarefas) -> None:
+    """Pausar, cancelar e retomar uma tarefa (#148): rotas novas, por acréscimo."""
+
+    @app.post("/api/tarefas/{id_}/pausar", response_model=None)
+    def pausar_tarefa(id_: str) -> dict[str, Any]:
+        return tarefas.pausar(id_)
+
+    @app.post("/api/tarefas/{id_}/cancelar", response_model=None)
+    def cancelar_tarefa(id_: str) -> dict[str, Any]:
+        return tarefas.cancelar(id_)
+
+    @app.post("/api/tarefas/{id_}/retomar", response_model=None)
+    def retomar_tarefa(id_: str) -> dict[str, Any]:
+        return tarefas.retomar(id_)
+
+
 def criar_app(
     saida: Path | str = "saida",
     dist: Path | None = None,
     tarefas: Tarefas | None = None,
     host: str = "127.0.0.1",
+    execucao: ExecucaoDuravel | None = None,
 ) -> FastAPI:
     saida = Path(saida).resolve()
     if tarefas is None:
-        tarefas = Tarefas(saida, host=host)
+        tarefas = Tarefas(saida, host=host, execucao=execucao)
     historico = HistoricoLotes(saida)
-    app = FastAPI(title="Sift", docs_url="/api/docs", openapi_url="/api/openapi.json")
+    app = FastAPI(
+        title="Sift",
+        docs_url="/api/docs",
+        openapi_url="/api/openapi.json",
+        lifespan=_na_subida(tarefas),
+    )
     instalar_request_id(app)
 
     def _resolver_lote(
@@ -355,6 +397,8 @@ def criar_app(
         if not t:
             raise HTTPException(404, "Tarefa não encontrada")
         return t
+
+    _rotas_de_controle(app, tarefas)
 
     @app.post("/api/tarefas/consulta", status_code=202, response_model=None)
     def nova_consulta(p: PedidoConsulta) -> dict[str, Any]:
