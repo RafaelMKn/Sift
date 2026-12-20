@@ -38,6 +38,13 @@ raio_x.pistas.manifesto
 raio_x.pistas.politica
 raio_x.pistas.roteador
 raio_x.pistas.tipos
+raio_x.evidencias
+raio_x.evidencias.armazenamento
+raio_x.evidencias.erros
+raio_x.evidencias.estado
+raio_x.evidencias.relevancia
+raio_x.evidencias.servico
+raio_x.evidencias.tipos
 raio_x.db.sqlite
 raio_x.db.sqlite_base
 raio_x.db.sqlite_empresas

@@ -13,6 +13,25 @@ type = forbidden
 source_modules = raio_x.web
 forbidden_modules = raio_x.catalogo
 
+[importlinter:contract:evidencias-sem-infraestrutura]
+name = Evidências não dependem de db, web, coleta nem catálogo
+type = forbidden
+source_modules = raio_x.evidencias
+forbidden_modules =
+    raio_x.db
+    raio_x.web
+    raio_x.coleta
+    raio_x.catalogo
+
+[importlinter:contract:evidencias-sem-ia-direta]
+name = Evidências não importam provedores_ia
+type = forbidden
+source_modules = raio_x.evidencias
+forbidden_modules = raio_x.provedores_ia
+# `verificacao_evidencia` (a função literal `trecho_na_pagina`) importa `provedores_ia`; o
+# contrato proíbe o import direto, não a cadeia que o validador literal já tem.
+allow_indirect_imports = True
+
 [importlinter:contract:sem-ciclos]
 name = Módulos irmãos não formam ciclos
 type = acyclic_siblings
@@ -29,6 +48,7 @@ layers =
     web
     migracao_beta
     pipeline : lotes : exportar : execucao
+    evidencias
     analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : site
     observacoes : pistas : discovery
     empresas

@@ -1,0 +1,61 @@
+"""Estado de um Claim, derivado das evidências que o sustentam (#200).
+
+Função pura: não lê armazenamento nem relógio. Quem chama passa o instante e o prazo.
+A política de frescor (qual prazo vale para cada campo) é da #42; aqui o prazo é um parâmetro.
+
+Ordem de decisão (a primeira que vale):
+
+1. `desconhecido`: nenhuma evidência sustenta o Claim.
+2. `conflitante`: as evidências que sustentam, junto com o valor do Claim, mostram mais de um
+   valor para o mesmo alvo e campo. Todas ficam preservadas e consultáveis.
+3. `restrito`: toda evidência que sustenta é de fonte restrita (sem trecho guardado).
+4. `desatualizado`: a evidência mais recente que sustenta foi coletada há mais que o prazo.
+5. `observado`: há evidência do tipo `observado` que sustenta.
+6. `estimado`: só há evidência do tipo `estimado`.
+
+A natureza (fato, relato de terceiro ou hipótese) e as revisões humanas não mudam o estado.
+"""
+
+from collections.abc import Iterable, Sequence
+from datetime import datetime, timedelta
+
+from raio_x.evidencias.relevancia import normalizar
+from raio_x.evidencias.tipos import (
+    EstadoClaim,
+    EvidenciaDoClaim,
+    TipoEvidencia,
+    Veredito,
+)
+
+
+def sustentam(evidencias: Iterable[EvidenciaDoClaim]) -> tuple[EvidenciaDoClaim, ...]:
+    """As evidências cuja relevância para o Claim é `sustenta`."""
+    return tuple(e for e in evidencias if e.ref.relevancia is Veredito.SUSTENTA)
+
+
+def em_conflito(valores: Iterable[str]) -> bool:
+    """Há mais de um valor distinto, comparados depois de normalizados."""
+    return len({normalizar(v) for v in valores}) > 1
+
+
+def derivar_estado(
+    sustentam_o_claim: Sequence[EvidenciaDoClaim],
+    *,
+    conflito: bool,
+    agora: datetime,
+    prazo: timedelta,
+) -> EstadoClaim:
+    if not sustentam_o_claim:
+        return EstadoClaim.DESCONHECIDO
+    if conflito:
+        return EstadoClaim.CONFLITANTE
+    if all(e.evidencia.restrita for e in sustentam_o_claim):
+        return EstadoClaim.RESTRITO
+    recente = max(
+        datetime.fromisoformat(e.evidencia.coletada_em) for e in sustentam_o_claim
+    )
+    if agora - recente > prazo:
+        return EstadoClaim.DESATUALIZADO
+    if any(e.evidencia.tipo is TipoEvidencia.OBSERVADO for e in sustentam_o_claim):
+        return EstadoClaim.OBSERVADO
+    return EstadoClaim.ESTIMADO

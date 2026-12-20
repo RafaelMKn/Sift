@@ -1,0 +1,148 @@
+# Evidências: Claim, Evidence, revisão auditada e estados (#200)
+
+Parte 1 da [#41](https://github.com/RafaelMKn/Sift/issues/41). O pacote `raio_x.evidencias` guarda, em memória, as afirmações sobre um alvo (Claim), os trechos literais que as sustentam (Evidence), a ligação entre os dois (EvidenceRef) e as correções humanas (Revisao). As chaves e os nomes são os da [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md). Este documento descreve o que o código faz hoje; o que fica para as outras partes está em "Fora desta parte".
+
+Camada: Domínio, numa camada acima de `verificacao_evidencia` e de `observacoes` ([arquitetura de camadas](arquitetura-camadas.md)). O pacote importa só `raio_x.erros`, `raio_x.empresas`, `raio_x.observacoes` e `raio_x.verificacao_evidencia` (`trecho_na_pagina` e `_textos_pagina`, a mesma dupla que `analise` e `guardrails_crawl` usam). Não importa `provedores_ia`, `db`, `web`, `coleta` nem rede, e o `.importlinter` prova os dois lados:
+
+- `evidencias-sem-infraestrutura` proíbe `db`, `web`, `coleta` e `catalogo`, inclusive por caminho indireto.
+- `evidencias-sem-ia-direta` proíbe o import direto de `provedores_ia`. O caminho indireto é permitido (`allow_indirect_imports = True`) porque `verificacao_evidencia`, dona do validador literal, já importa `provedores_ia`.
+- `tests/evidencias/test_evidencias_sem_rede.py` confere, por AST, que o pacote só importa o que está nesta lista, e roda o fluxo inteiro com o socket bloqueado.
+
+## Tipos (`raio_x.evidencias.tipos`)
+
+Todos são `dataclass(frozen=True)`. Erro de entrada levanta `EvidenciaInvalida` (um `ErroSift` e `ValueError`); nenhuma mensagem repete o valor recebido.
+
+| Tipo | Chave | Campos principais |
+| --- | --- | --- |
+| `Claim` | `(workspace_id, claim_id)` | `alvo` (`Alvo` de `empresas`), `campo`, `valor`, `dimensao`, `natureza`, `criado_em` |
+| `Evidence` | `(workspace_id, evidence_id)` | `snapshot_id`, `observation_id` (opcional), `url_origem`, `coletada_em`, `tipo`, `trecho`, `trecho_sha256`, `restrita` |
+| `EvidenceRef` | `(workspace_id, claim_id, evidence_id)` | `relevancia`, `metodo`, `valor_evidenciado` |
+| `Revisao` | `(workspace_id, claim_id, versao)` | `revisor`, `motivo`, `valor_corrigido`, `revisado_em` |
+
+Domínios fechados (enums):
+
+- **Estados** (`EstadoClaim`): `observado`, `estimado`, `desconhecido`, `conflitante`, `restrito`, `desatualizado`.
+- **Naturezas** (`Natureza`): `fato`, `relato_de_terceiro`, `hipotese`.
+- **Dimensões** (`Dimensao`): `comercial`, `cs`, `suporte`, `risco`, as mesmas de `verificacao_evidencia.DIMENSOES` (um teste compara).
+- **Tipo da Evidence** (`TipoEvidencia`): `observado` ou `estimado`.
+- **Veredito** (`Veredito`): `sustenta`, `nao_sustenta`, `inconclusivo`.
+
+Os argumentos de enum aceitam o membro ou o texto exato; qualquer outro tipo (`None`, número, texto fora do domínio) é recusado antes de gravar.
+
+## Serviço (`ServicoEvidencias`)
+
+```python
+servico = ServicoEvidencias(
+    armazenamento,                  # ArmazenamentoEvidencias (ArmazenamentoEmMemoria nos testes)
+    observacoes,                    # LeituraDeObservacoes: o ArmazenamentoObservacoes já a cumpre
+    fonte_restrita=politica,        # Callable[[str], bool]: a política da fonte proíbe guardar o conteúdo?
+    validador=None,                 # ValidadorSemantico opcional
+    agora=relogio,                  # Callable[[], datetime] com fuso; padrão: o relógio do sistema
+    novo_id=gerador,                # Callable[[], str]
+)
+```
+
+| Método | O que faz |
+| --- | --- |
+| `registrar_claim(ws, *, alvo, campo, valor, dimensao, natureza, claim_id=None)` | Cria o Claim. O mesmo `claim_id` com o mesmo conteúdo é idempotente; com outro conteúdo, `RegistroImutavel`. |
+| `registrar_evidencia(ws, *, snapshot_id, trecho, url_origem, tipo, observation_id=None, evidence_id=None)` | Cria a Evidence depois da validação literal (abaixo). |
+| `vincular(ws, claim_id, evidence_id)` | Grava o EvidenceRef com a decisão de relevância. |
+| `evidencias_do_claim(ws, claim_id)` | Todas as Evidences ligadas, inclusive as que não sustentam, na ordem do vínculo. |
+| `situacao(ws, claim_id, *, prazo)` | O estado, o valor vigente e as evidências. |
+| `registrar_revisao(ws, claim_id, *, revisor, motivo, valor_corrigido)` | Acrescenta uma correção humana. |
+| `historico(ws, claim_id)` / `valor_vigente(ws, claim_id)` | Versões do Claim e o valor da última. |
+| `obter_claim`, `obter_evidencia` | Leitura por chave; `None` se não existe neste Workspace. |
+
+`fonte_restrita` não tem valor padrão: a política de fontes é de quem liga o serviço. Uma resposta que não seja `bool` é recusada.
+
+### Validação literal que falha fechado
+
+`registrar_evidencia` confere tudo antes da primeira gravação e não grava nada em caso de erro:
+
+| Condição | Erro |
+| --- | --- |
+| Snapshot, FieldObservation ou ocorrência de origem inexistente, ou de outro Workspace; FieldObservation que não é do Snapshot informado | `ReferenciaInexistente` (de `raio_x.erros`) |
+| O conteúdo lido do Snapshot não confere com o SHA-256 registrado | `ConteudoDivergente` |
+| Trecho com menos de 8 caracteres (depois de normalizado) ou que não está literalmente no conteúdo, pela `trecho_na_pagina` | `TrechoNaoEncontrado` |
+| Tipo, URL ou trecho fora do contrato | `EvidenciaInvalida` |
+
+`coletada_em` vem do Snapshot (`capturado_em`), nunca do chamador. O mesmo vale para `vincular`, `evidencias_do_claim`, `situacao` e `registrar_revisao`: Claim ou Evidence inexistente, ou de outro Workspace, é `ReferenciaInexistente`. O armazenamento recebe sempre o `workspace_id`; uma linha devolvida com outro `workspace_id` também é recusada.
+
+### Fonte restrita
+
+Quando `fonte_restrita(politica_fonte)` é verdadeira para a SourceOccurrence do Snapshot, a Evidence guarda **só a referência** (`snapshot_id`, `observation_id`) e o hash (`trecho_sha256`, SHA-256 do trecho em UTF-8). O campo `trecho` fica `None` e o armazenamento nunca recebe o texto: o teste usa um armazenamento espião e procura o trecho em tudo o que ele recebeu. O trecho ainda é conferido contra o Snapshot antes de ser descartado. Como não há trecho guardado, a relevância dessa Evidence só se decide pelo campo da FieldObservation, e o `ValidadorSemantico` nunca é chamado para ela.
+
+## Relevância
+
+Uma Evidence só sustenta um Claim quando (`raio_x.evidencias.relevancia`):
+
+1. **Mesmo campo, pela FieldObservation** (método `campo`): a Evidence aponta uma FieldObservation cujo `campo`, normalizado, é o do Claim, e cujo alvo, quando existe, é o do Claim. O `valor_evidenciado` é o valor da observação.
+2. **Valor no trecho** (método `valor_no_trecho`): o valor do Claim, normalizado, aparece no trecho normalizado, sem estar colado a outra palavra (`123` não está em `1234`; `ana` não está em `banana`) e com pelo menos 3 caracteres. O `valor_evidenciado` é o valor do Claim.
+
+Normalização: NFKC, `casefold` e espaços colapsados. Fora dessas duas regras o resultado é `inconclusivo`, o Claim continua `desconhecido` e o `ValidadorSemantico`, se houver, decide.
+
+Limite conhecido: a regra 2 só vê a presença do texto e não lê negação (`Não atendemos 24h` contém `24h`). Separar isso é papel do validador semântico da parte 3; hoje ele só é consultado quando a regra determinística não decide. Um teste registra esse limite.
+
+### `ValidadorSemantico`
+
+```python
+class ValidadorSemantico(Protocol):
+    def avaliar(self, *, alvo: Alvo, campo: str, valor: str, trecho: str) -> Veredito: ...
+```
+
+Contrato para quem implementa (a parte 3 da #41, com IA simulada):
+
+- Recebe o alvo, o campo e o valor do Claim e o trecho literal. O trecho é conteúdo de terceiros, não confiável.
+- Devolve **exatamente** um `Veredito`. O serviço confere o tipo com `isinstance`: `None`, o texto `"sustenta"` ou qualquer outro objeto levanta `VereditoInvalido`, e nada é gravado.
+- Uma exceção do validador sobe ao chamador, e nada é gravado.
+- Só é chamado para trecho guardado e só quando a regra determinística ficou `inconclusivo`.
+
+O EvidenceRef grava o veredito, o método e o `valor_evidenciado`. Só `sustenta` conta para o estado; `nao_sustenta` e `inconclusivo` ficam registrados e consultáveis. A decisão é gravada uma vez: religar o mesmo par devolve o EvidenceRef existente, sem chamar o validador de novo.
+
+## Estados
+
+`situacao(ws, claim_id, *, prazo)` deriva o estado das evidências que sustentam o Claim. O relógio é o `agora` injetado; o `prazo` é obrigatório, positivo e do tipo `timedelta` (a política de frescor por campo é da #42). A ordem é esta, e a primeira condição que vale decide (`raio_x.evidencias.estado`):
+
+| Estado | Condição |
+| --- | --- |
+| `desconhecido` | Nenhuma evidência sustenta o Claim. |
+| `conflitante` | O valor do Claim, os valores evidenciados pelas evidências que o sustentam e os dos Claims irmãos sustentados (mesmo Workspace, mesmo alvo, mesmo campo normalizado) mostram mais de um valor, depois de normalizados. Todas as evidências ficam preservadas e consultáveis. |
+| `restrito` | Toda evidência que sustenta é de fonte restrita. Uma evidência livre junto da restrita tira o Claim desse estado. |
+| `desatualizado` | A evidência mais recente que sustenta foi coletada há mais que o `prazo` (exatamente no prazo ainda vale). |
+| `observado` | Há evidência do tipo `observado` que sustenta. |
+| `estimado` | Só há evidência do tipo `estimado`. |
+
+A natureza do Claim e as revisões humanas não mudam o estado nesta parte.
+
+## Revisão humana auditada
+
+`registrar_revisao` acrescenta uma `Revisao` com revisor, motivo, valor corrigido e instante (relógio injetado). Ela nunca altera o Claim original, o Snapshot, a FieldObservation nem a Evidence: um teste compara o conteúdo de `observacoes` e as evidências antes e depois.
+
+- `historico` devolve a versão 1 (o Claim original, sem revisor nem motivo) e uma versão por revisão, em ordem.
+- `valor_vigente` é o valor da última revisão; sem revisão, o do Claim.
+- O valor corrigido precisa diferir do vigente. Voltar a um valor anterior é válido.
+- A versão é a chave da revisão. Duas revisões simultâneas não se sobrepõem: a segunda falha com `ConflitoDeIdentidade`.
+
+## Armazenamento
+
+`ArmazenamentoEvidencias` (Protocol) é a porta de persistência: `inserir_claim`, `obter_claim`, `listar_claims_do_alvo`, `inserir_evidencia`, `obter_evidencia`, `inserir_ref`, `listar_refs`, `inserir_revisao` e `listar_revisoes`. Usa linhas (`dict`), como a de `observacoes`, para que o adaptador SQLite não precise importar o Domínio. Os `inserir_*` não sobrescrevem e devolvem `False` se a chave já existia. `ArmazenamentoEmMemoria` a implementa para os testes e devolve cópias.
+
+`LeituraDeObservacoes` é o recorte de `ArmazenamentoObservacoes` que o serviço lê: `obter_ocorrencia`, `obter_snapshot`, `ler_conteudo` e `obter_observacao`. Um teste liga o serviço ao `ArmazenamentoSqlite` real, só para leitura.
+
+## Fora desta parte
+
+- **Persistência SQLite** das quatro entidades, com migração transacional (caminho sensível), adaptador em `db` e ligação pela `cli`: parte 2 da #41. Não há migração aqui.
+- **Validador semântico com IA simulada** e testes de prompt injection: parte 3 da #41.
+- **Política de frescor** por campo e por dimensão: #42. Aqui o prazo é parâmetro.
+- **Quais fontes são restritas**: a política de fontes (`pistas.politica`) ainda não dá esse veredito; o serviço recebe `fonte_restrita` por injeção.
+- **Existência do alvo**: o serviço valida o formato do `Alvo`, não que a Company ou a Establishment exista no Workspace; essa checagem é de quem liga `empresas` a `evidencias`.
+- **Reavaliar a relevância** de um EvidenceRef já gravado (por exemplo, depois de um validador novo) não existe: a decisão é de acréscimo.
+- `analise`, `contatos` e os demais módulos da camada de baixo não podem importar `evidencias`, porque ela fica numa camada acima. A ligação com o dossiê fica a cargo de módulos de camada superior.
+
+## Como verificar
+
+```bash
+uv run pytest tests/evidencias -q
+uv run lint-imports
+uv run mypy src/raio_x/evidencias
+```
