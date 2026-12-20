@@ -1,0 +1,26 @@
+{
+  "heuristica": {
+    "versao": "h1",
+    "pesos": {
+      "custo": 1.0,
+      "novidade": 0.5,
+      "utilidade": 3.0,
+      "qualidade": 1.0
+    },
+    "limites": {
+      "custo_de_referencia": 10
+    },
+    "pontos_por_classe": {
+      "gate_impeditivo": 3,
+      "comercial": 2,
+      "opcional": 1
+    },
+    "qualidade": {
+      "padrao": 0.5,
+      "por_adaptador": {}
+    }
+  },
+  "capacidades": {
+    "ler_site": ["cnpj"]
+  }
+}

@@ -45,6 +45,16 @@ raio_x.evidencias.estado
 raio_x.evidencias.relevancia
 raio_x.evidencias.servico
 raio_x.evidencias.tipos
+raio_x.orquestracao
+raio_x.orquestracao.calibracao
+raio_x.orquestracao.configuracao
+raio_x.orquestracao.erros
+raio_x.orquestracao.gates
+raio_x.orquestracao.lacunas
+raio_x.orquestracao.orcamento
+raio_x.orquestracao.orquestrador
+raio_x.orquestracao.parada
+raio_x.orquestracao.prioridade
 raio_x.db.sqlite
 raio_x.db.sqlite_base
 raio_x.db.sqlite_empresas

@@ -37,6 +37,24 @@ name = Módulos irmãos não formam ciclos
 type = acyclic_siblings
 ancestors = raio_x
 
+[importlinter:contract:orquestracao-isolada]
+name = Orquestração não depende de IA, guardrails, rede nem banco
+type = forbidden
+source_modules = raio_x.orquestracao
+forbidden_modules =
+    raio_x.provedores_ia
+    raio_x.guardrails_crawl
+    raio_x.guardrails_lead
+    raio_x.guardrails_url
+    raio_x.db
+    raio_x.coleta
+    raio_x.catalogo
+    raio_x.execucao
+    raio_x.web
+    raio_x.site
+    raio_x.discovery
+    raio_x.observacoes
+
 [importlinter:contract:camadas]
 name = Dependências seguem das interfaces ao núcleo compartilhado
 type = layers
@@ -50,6 +68,7 @@ layers =
     pipeline : lotes : exportar : execucao
     evidencias
     analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : site
+    orquestracao
     observacoes : pistas : discovery
     empresas
     coleta : db : catalogo : provedores_ia

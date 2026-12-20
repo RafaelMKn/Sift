@@ -1,0 +1,34 @@
+"""Erros do orquestrador (#196). As mensagens nomeiam o campo e não repetem o valor recusado."""
+
+from raio_x.erros import ErroSift
+
+
+class OrquestracaoInvalida(ErroSift, ValueError):
+    """Entrada ou configuração fora do contrato de `raio_x.orquestracao`."""
+
+
+class ConfiguracaoInvalida(OrquestracaoInvalida):
+    """Calibração recusada na carga; a mensagem aponta o campo, nunca o valor."""
+
+
+class ReservaInvalida(OrquestracaoInvalida):
+    """Reserva que não é deste orçamento ou que já foi confirmada ou liberada."""
+
+
+class OrcamentoRecusado(ErroSift):
+    """A reserva foi recusada (falha fechada). Nada foi reservado."""
+
+
+class OrcamentoExcedido(OrcamentoRecusado):
+    """Alguma dimensão passaria do limite; `dimensoes` lista as que não cabem."""
+
+    def __init__(self, dimensoes: tuple[str, ...]) -> None:
+        super().__init__(f"Orçamento insuficiente em: {', '.join(dimensoes)}.")
+        self.dimensoes = dimensoes
+
+
+class AdmissaoFechada(OrcamentoRecusado):
+    """Um gasto acima do reservado fechou a admissão de trabalho novo."""
+
+    def __init__(self) -> None:
+        super().__init__("Admissão fechada: houve gasto acima do reservado.")
