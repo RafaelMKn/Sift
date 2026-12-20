@@ -246,19 +246,12 @@ def _tem_valor_ou_negacao(texto: str, valor: str) -> bool:
     return any(_ocorrencias(valor, trecho)) or _tem_negacao(trecho)
 
 
-def _fecha_fala(
-    frase: str, fechamento: str, seguinte: str, valor: str, abreviacao: bool
+def _permite_fala(
+    antes: str, fala: str, valor: str, abreviacao: bool, nova_fala: bool
 ) -> bool:
-    """O ponto de uma descrição entre sujeito e predicado não encerra a frase."""
-    antes, abre, fala = frase.rpartition(_ABERTURA_DAS_ASPAS[fechamento])
-    antes = antes.strip()
-    if not abre:
-        return False
+    """Uma oração subordinada pode terminar no mesmo verbo que introduz uma fala."""
     if antes and antes[-1] != ":" and unicodedata.category(antes[-1]) != "Pd":
         return False
-
-    # Em “o plantão que a loja anunciou”, o verbo ainda integra o sujeito.
-    # Examine a introdução inteira, inclusive se o marcador está nas aspas.
     introducao = antes[:-1].rstrip().casefold()
     if any(any(_ocorrencias(m, introducao)) for m in _INDICIOS_DE_SUBORDINACAO):
         return False
@@ -267,17 +260,22 @@ def _fecha_fala(
     if abreviacao and (sinal_antes or not _tem_valor_ou_negacao(fala, valor)):
         return False
 
-    # Se o sinal já vem na introdução ou a citação pode ser o sujeito
-    # de um predicado negado, exija indício positivo de discurso direto.
-    nova_fala = seguinte[:1] in _ABERTURA_DAS_ASPAS.values()
-    if sinal_antes or not _tem_negacao(fala.casefold()):
-        if antes:
-            verbo = introducao.rpartition(" ")[2]
-            if verbo not in _VERBOS_DE_FALA:
-                return False
-        elif not nova_fala:
-            return False
+    if not sinal_antes and _tem_negacao(fala.casefold()):
+        return True
+    # Sem introdução, uma citação afirmativa pode ser o próprio sujeito.
+    if not antes:
+        return nova_fala
+    return introducao.rpartition(" ")[2] in _VERBOS_DE_FALA
 
+
+def _fecha_fala(
+    frase: str, fechamento: str, seguinte: str, valor: str, abreviacao: bool
+) -> bool:
+    """O ponto de uma descrição entre sujeito e predicado não encerra a frase."""
+    antes, abre, fala = frase.rpartition(_ABERTURA_DAS_ASPAS[fechamento])
+    nova_fala = seguinte[:1] in _ABERTURA_DAS_ASPAS.values()
+    if not abre or not _permite_fala(antes.strip(), fala, valor, abreviacao, nova_fala):
+        return False
     if nova_fala:
         seguinte = seguinte[1:]
     if not (seguinte[:1].isupper() or seguinte[:1].isdecimal()):
