@@ -1,6 +1,7 @@
 """Sem IA e sem rede: os contatos válidos continuam disponíveis (#170)."""
 
 import ast
+import collections.abc
 import subprocess
 import sys
 from pathlib import Path
@@ -32,6 +33,7 @@ DA_EXTRACAO = {"extracao.py", "__init__.py"}
 # O conector (#171) junta transporte e extração (e o Policy Gate). Pode usar `httpx` para o cliente
 # injetado, mas não abre socket, não roda processo, não toca banco e não chama IA nem navegador.
 DO_CONECTOR = {"conector.py", "manifesto.py", "texto.py"}
+DE_AGREGADORES = {"agregadores.py"}
 DA_BUSCA = {"busca_transitoria.py"}
 PROIBIDOS_DO_CONECTOR = (PROIBIDOS - {"httpx", "http"}) | {
     "crawl4ai",
@@ -72,7 +74,16 @@ def _de_raio_x(importados: set[str]) -> set[str]:
 
 def test_todo_modulo_do_pacote_esta_classificado():
     nomes = {arquivo.name for arquivo in PACOTE.glob("*.py")}
-    assert nomes == DO_TRANSPORTE | DA_EXTRACAO | DO_CONECTOR | DA_BUSCA
+    assert (
+        nomes == DO_TRANSPORTE | DA_EXTRACAO | DO_CONECTOR | DA_BUSCA | DE_AGREGADORES
+    )
+
+
+def test_agregadores_so_importa_tipos_e_contrato_de_pistas():
+    permitidos = {collections.abc.__name__, "dataclasses", "typing", "raio_x.pistas"}
+    for nome in DE_AGREGADORES:
+        for modulo in _importados(PACOTE / nome):
+            assert modulo in permitidos or modulo.rpartition(".")[0] in permitidos
 
 
 def test_busca_usa_decisao_do_conector_sem_importar_transporte_ia_ou_gravacao():
