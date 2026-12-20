@@ -128,9 +128,14 @@ class ExecucaoSqlite:
         Aplicação precise importar `raio_x.db`. Não segure o bloco durante trabalho de rede ou de IA.
 
         As ações registradas por `ao_confirmar` rodam só depois do COMMIT do bloco de fora; um
-        erro as descarta (#147).
+        erro as descarta (#147). Como bloco raiz, recusa com `ErroPersistencia`, antes de gravar
+        e sem contar o bloco, uma transação já aberta por outro caminho (por exemplo,
+        `transacao_unica`): `escrita()` só aderiria a ela, e quem confirma é a de fora, não este
+        adaptador.
         """
         raiz = self._blocos == 0
+        if raiz:
+            self._recusar_transacao_de_fora()
         self._blocos += 1
         try:
             with escrita(self._c.tx):

@@ -353,3 +353,47 @@ def test_begin_cru_na_conexao_tambem_e_recusado_antes_de_gravar(arm):
         assert _estado(arm) == "na_fila"
     finally:
         arm.tx.execute("ROLLBACK")
+
+
+# ------------------------------------------------ rodada 4: transacao() do adaptador dentro de transacao_unica (L-011)
+def test_transacao_do_adaptador_dentro_de_transacao_unica_e_recusada_e_o_rollback_nao_deixa_log(
+    arm,
+):
+    ciclo, _ = _montar(arm)
+    with CapturaLog() as log, pytest.raises(Quebra), arm.transacao_unica():
+        with _recusa_de_transacao_aberta_fora_do_adaptador(), arm.execucao.transacao():
+            ciclo.iniciar(WS_A, "run-1")
+        # A recusa veio antes de qualquer escrita: nem a transação ainda aberta viu a transição.
+        assert _estado(arm) == "na_fila" and nomes(arm, "run-1") == ["execucao_criada"]
+        raise Quebra("desfaz a transação única")
+    assert log.linhas == []
+    assert _estado(arm) == "na_fila" and nomes(arm, "run-1") == ["execucao_criada"]
+
+
+def test_transacao_do_adaptador_recusada_dentro_de_transacao_unica_nao_deixa_nada_ao_confirmar(
+    arm,
+):
+    ciclo, _ = _montar(arm)
+    with CapturaLog() as log:
+        with (
+            arm.transacao_unica(),
+            _recusa_de_transacao_aberta_fora_do_adaptador(),
+            arm.execucao.transacao(),
+        ):
+            ciclo.iniciar(WS_A, "run-1")
+        assert log.linhas == []  # nem depois do COMMIT de fora: nada foi registrado
+    assert _estado(arm) == "na_fila" and sequencias(arm, "run-1") == [1]
+
+
+def test_depois_da_recusa_da_transacao_o_adaptador_volta_a_gravar_com_um_so_log(arm):
+    ciclo, _ = _montar(arm)
+    with (
+        arm.transacao_unica(),
+        _recusa_de_transacao_aberta_fora_do_adaptador(),
+        arm.execucao.transacao(),
+    ):
+        pytest.fail("o bloco não pode abrir")
+    # Raiz de novo: o contador de blocos não ficou preso na recusa.
+    with CapturaLog() as log:
+        ciclo.iniciar(WS_A, "run-1")
+    assert _estado(arm) == "rodando" and len(log.linhas) == 1
