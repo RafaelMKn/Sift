@@ -239,8 +239,8 @@ class Eventos:
         """Evento do término de um WorkItem, lido do banco na mesma transação em que ele terminou.
 
         Recusa, sem gravar nada, o item que não existe, que é de outra execução ou que ainda não
-        terminou. Quem termina o item (a fila, #146) chama isto uma vez por término, dentro do
-        mesmo `with eventos.transacao():`. A carga não leva `recurso`, `checkpoint` nem
+        terminou. Quem termina o item (o executor, que o conclui pela `Fila`, #146) chama isto uma vez por
+        término, dentro do mesmo `with eventos.transacao():`. A carga não leva `recurso`, `checkpoint` nem
         `resultado_parcial`: só ids, a ação, o estado e as tentativas.
         """
         if not isinstance(work_item_id, str) or not work_item_id:

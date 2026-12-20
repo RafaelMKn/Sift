@@ -1,8 +1,8 @@
 """Apoio sintético do ciclo e dos eventos (#147): relógio injetado, a fila simulada e um executor mínimo.
 
-Sem rede, sem `sleep` e sem dado real. A fila de verdade é da #146; aqui `tomar` e `terminar`
-fazem, por SQL, só o que ela fará (item `pendente -> em_execucao -> concluido`), para provar o que o
-ciclo promete: nenhum item novo fora de `rodando` e nenhum item terminado é refeito.
+Sem rede, sem `sleep` e sem dado real. A fila de verdade é da #146 (`test_ciclo_sobre_fila.py` roda o ciclo sobre ela); aqui `tomar` e
+`terminar` fazem, por SQL, só o que ela faz (item `pendente -> em_execucao -> concluido`), para provar
+o que o ciclo promete: nenhum item novo fora de `rodando` e nenhum item terminado é refeito.
 """
 
 import json

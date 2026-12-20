@@ -8,8 +8,8 @@ nem evento. Relógio e gerador de ids são injetados; nada aqui dorme nem agenda
 Pausa e cancelamento são cooperativos. O pedido muda o estado para `pausando` ou `cancelando`
 (ou fecha direto em `pausada`/`cancelada` quando a execução ainda está na fila e nada roda). Quem
 executa chama `fechar_pedido` entre os itens: ele fecha o pedido em `pausada` ou `cancelada` e só
-continua se o estado voltado for `rodando`. A fila (#146) consulta `pode_tomar_item` na mesma
-transação em que toma um item: só a execução `rodando` entrega item novo.
+continua se o estado voltado for `rodando`. Quem executa consulta `pode_tomar_item` na mesma
+transação em que toma um item da fila (#146): só a execução `rodando` entrega item novo.
 
 Recuperação após reinício (`recuperar_apos_reinicio`). A execução não tem lease próprio; o lease é do
 WorkItem (`dono` e `lease_expira_em`, só em `em_execucao`). Premissa desta parte: uma execução em
@@ -253,8 +253,8 @@ class Ciclo:
     def pode_tomar_item(self, workspace_id: str, investigation_run_id: str) -> bool:
         """True só para a execução `rodando`: pausada, cancelada, na fila ou terminada não entrega item.
 
-        Para a decisão valer, a fila chama isto na mesma transação (`eventos.transacao()`) em que
-        toma o item; fora dela o estado pode mudar logo depois.
+        Para a decisão valer, o executor chama isto na mesma transação (`eventos.transacao()`) em que
+        toma o item da fila; fora dela o estado pode mudar logo depois.
         """
         return (
             self._ler(
