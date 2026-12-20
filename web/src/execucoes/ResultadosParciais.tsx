@@ -4,13 +4,20 @@ import type { ItemDeTrabalho } from "./tipos";
 export function ResultadosParciais({
   itens,
 }: {
-  itens: readonly ItemDeTrabalho[];
+  /** Nulo quando a fonte não expõe os itens. */
+  itens: readonly ItemDeTrabalho[] | null;
 }) {
-  const comResultado = itens.filter((i) => i.resultado_parcial !== null);
+  const comResultado = (itens ?? []).filter(
+    (i) => i.resultado_parcial !== null,
+  );
   return (
     <section className="card exec-bloco" aria-labelledby="exec-parciais">
       <h2 id="exec-parciais">Resultados parciais</h2>
-      {comResultado.length === 0 ? (
+      {itens === null ? (
+        <p className="muted">
+          Ainda não disponível: a API de tarefas não expõe os itens.
+        </p>
+      ) : comResultado.length === 0 ? (
         <p className="muted">Nenhum item guardou resultado parcial.</p>
       ) : (
         <ul className="exec-parciais">

@@ -1,7 +1,7 @@
 import { type MouseEvent, useEffect, useRef, useState } from "react";
 import {
   type AcaoDeControle,
-  type EstadoExecucao,
+  type EstadoMonitorado,
   podeExecutar,
 } from "./tipos";
 
@@ -22,23 +22,42 @@ const ORDEM: readonly AcaoDeControle[] = [
  * Os quatro controles. Enquanto um pedido não volta, todos ficam desabilitados
  * e um segundo clique é ignorado mesmo antes de a tela redesenhar; os cliques
  * seguintes de um duplo clique também, mesmo que o pedido volte na hora. Cancelar
- * não tem volta e pede uma confirmação.
+ * não tem volta e pede uma confirmação, que vale para o estado em que foi aberta:
+ * se uma releitura trouxer um estado em que cancelar não vale mais, a confirmação
+ * fecha com um aviso e nenhum pedido sai.
  */
 export function Controles({
   estado,
   aoPedir,
+  acoes = ORDEM,
 }: {
-  estado: EstadoExecucao;
+  estado: EstadoMonitorado;
   aoPedir: (acao: AcaoDeControle) => Promise<void>;
+  /** Os controles que a fonte oferece; os outros nem aparecem. */
+  acoes?: readonly AcaoDeControle[];
 }) {
   const [pedindo, setPedindo] = useState<AcaoDeControle | null>(null);
   const [confirmando, setConfirmando] = useState(false);
+  const [mudou, setMudou] = useState(false);
   const trava = useRef(false);
   const confirmar = useRef<HTMLButtonElement>(null);
   const grupo = useRef<HTMLFieldSetElement>(null);
   const devolverFoco = useRef(false);
 
   const voltarAoCancelar = useRef(false);
+
+  // A confirmação só existe enquanto cancelar vale no estado atual: sem isto, um
+  // estado novo (ex.: concluída) deixaria o botão de confirmar vivo e o servidor
+  // recusaria o pedido com 409.
+  const invalidada = confirmando && !podeExecutar("cancelar", estado);
+  const confirmacaoAberta = confirmando && !invalidada;
+
+  useEffect(() => {
+    if (!invalidada) return;
+    setConfirmando(false);
+    setMudou(true);
+    devolverFoco.current = true;
+  }, [invalidada]);
 
   useEffect(() => {
     if (confirmando) confirmar.current?.focus();
@@ -50,19 +69,20 @@ export function Controles({
     }
   }, [confirmando]);
 
-  // Botão desabilitado perde o foco; ao fim do pedido ele volta para o primeiro
-  // controle que ainda vale (ou para o grupo), em vez de cair no corpo da página.
+  // Botão desabilitado (ou a confirmação que fechou) perde o foco; ao fim do pedido
+  // ou do fechamento ele volta para o primeiro controle que ainda vale (ou para o
+  // grupo), em vez de cair no corpo da página.
   useEffect(() => {
-    if (pedindo !== null || !devolverFoco.current) return;
+    if (pedindo !== null || confirmando || !devolverFoco.current) return;
     devolverFoco.current = false;
     const livre = grupo.current?.querySelector<HTMLButtonElement>(
       "button:not(:disabled)",
     );
     (livre ?? grupo.current)?.focus();
-  }, [pedindo]);
+  }, [pedindo, confirmando]);
 
   async function pedir(acao: AcaoDeControle) {
-    if (trava.current) return;
+    if (trava.current || !podeExecutar(acao, estado)) return;
     trava.current = true;
     devolverFoco.current = true;
     setConfirmando(false);
@@ -81,11 +101,12 @@ export function Controles({
 
   function clicar(acao: AcaoDeControle, e: MouseEvent) {
     if (repeticao(e)) return;
+    setMudou(false);
     if (acao === "cancelar") setConfirmando(true);
     else void pedir(acao);
   }
 
-  if (confirmando) {
+  if (confirmacaoAberta) {
     return (
       <fieldset className="exec-controles">
         <legend>Cancelar esta execução? Não há como desfazer.</legend>
@@ -116,7 +137,7 @@ export function Controles({
   return (
     <fieldset ref={grupo} tabIndex={-1} className="exec-controles">
       <legend className="sr-only">Controles da execução</legend>
-      {ORDEM.map((acao) => (
+      {ORDEM.filter((acao) => acoes.includes(acao)).map((acao) => (
         <button
           key={acao}
           type="button"
@@ -129,6 +150,12 @@ export function Controles({
           {pedindo === acao ? `${ROTULO[acao]}…` : ROTULO[acao]}
         </button>
       ))}
+      {mudou && (
+        <p role="status" className="muted">
+          O estado da execução mudou e a confirmação foi fechada: cancelar não
+          vale mais nesse estado.
+        </p>
+      )}
     </fieldset>
   );
 }

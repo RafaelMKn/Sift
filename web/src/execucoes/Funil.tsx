@@ -1,5 +1,5 @@
-import type { Funil as DadosDoFunil } from "./funil";
-import type { Orcamento } from "./tipos";
+import { calcularFunil, type Funil as DadosDoFunil } from "./funil";
+import type { ItemDeTrabalho, Orcamento, Progresso } from "./tipos";
 
 const CAMPOS: ReadonlyArray<readonly [keyof DadosDoFunil, string]> = [
   ["encontrados", "Encontrados (com repetições)"],
@@ -11,10 +11,9 @@ const CAMPOS: ReadonlyArray<readonly [keyof DadosDoFunil, string]> = [
   ["cancelados", "Cancelados"],
 ];
 
-export function Funil({ funil }: { funil: DadosDoFunil }) {
+function Detalhado({ funil }: { funil: DadosDoFunil }) {
   return (
-    <section className="card exec-bloco" aria-labelledby="exec-funil">
-      <h2 id="exec-funil">Funil</h2>
+    <>
       <dl className="exec-funil">
         {CAMPOS.map(([campo, rotulo]) => (
           <div key={campo}>
@@ -27,6 +26,62 @@ export function Funil({ funil }: { funil: DadosDoFunil }) {
         Os números contam registros únicos pela chave acao, recurso e escopo; a
         repetição só entra em “Encontrados”.
       </p>
+    </>
+  );
+}
+
+/** Só o que a API de tarefas informa: itens feitos e total. Nada de etapa nem de fonte. */
+function SoProgresso({ progresso }: { progresso: Progresso }) {
+  return (
+    <>
+      <dl className="exec-funil">
+        <div>
+          <dt>Feitos</dt>
+          <dd className="num">{progresso.feitos}</dd>
+        </div>
+        <div>
+          <dt>Total</dt>
+          <dd className="num">{progresso.total}</dd>
+        </div>
+      </dl>
+      {progresso.total > 0 && (
+        <progress
+          className="exec-progresso"
+          max={progresso.total}
+          value={progresso.feitos}
+          aria-label="Itens feitos"
+        />
+      )}
+      <p className="muted">
+        O funil detalhado por etapa e por fonte ainda não está disponível.
+      </p>
+    </>
+  );
+}
+
+/**
+ * Com itens, o funil completo. Sem itens, só `feitos` e `total` (se a fonte os
+ * informa) ou o aviso de que ainda não há dado: nenhum outro contador aparece.
+ */
+export function Funil({
+  itens,
+  progresso = null,
+}: {
+  itens: readonly ItemDeTrabalho[] | null;
+  progresso?: Progresso | null;
+}) {
+  return (
+    <section className="card exec-bloco" aria-labelledby="exec-funil">
+      <h2 id="exec-funil">Funil</h2>
+      {itens ? (
+        <Detalhado funil={calcularFunil(itens)} />
+      ) : progresso ? (
+        <SoProgresso progresso={progresso} />
+      ) : (
+        <p className="muted">
+          Ainda não disponível: a fonte não informou itens.
+        </p>
+      )}
     </section>
   );
 }
@@ -59,7 +114,9 @@ export function OrcamentoDaExecucao({
           />
         </>
       ) : (
-        <p className="muted">A fonte não informou meta nem orçamento.</p>
+        <p className="muted">
+          Ainda não disponível: a fonte não informou meta nem orçamento.
+        </p>
       )}
     </section>
   );
