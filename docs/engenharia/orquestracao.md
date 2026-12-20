@@ -1,6 +1,6 @@
-# Orquestração: orçamento, lacunas, prioridade, parada e planejador semântico (#196, #203)
+# Orquestração: orçamento, lacunas, prioridade, parada, planejador semântico e execução durável (#196, #203, #215)
 
-Parte 1 da [#39](https://github.com/RafaelMKn/Sift/issues/39). O pacote `raio_x.orquestracao` é o orquestrador determinístico das investigações: decide a ordem em que as Actions aprovadas pelo roteador de [pistas](pistas.md) rodam e quando a investigação para. Roda em memória, sem IA, sem banco e sem rede. Este documento descreve o que o código faz hoje; o que fica para as outras partes está em "Fora desta parte".
+Parte 1 da [#39](https://github.com/RafaelMKn/Sift/issues/39). O pacote `raio_x.orquestracao` é o orquestrador determinístico das investigações: decide a ordem em que as Actions aprovadas pelo roteador de [pistas](pistas.md) rodam e quando a investigação para. Roda em memória, sem IA, sem banco e sem rede; a parte 3a (#215) põe o mesmo laço sobre a fila durável, o grafo persistido e um orçamento compartilhado entre processos, que entram por injeção (seção "Execução durável"). Este documento descreve o que o código faz hoje; o que fica para as outras partes está em "Fora desta parte".
 
 Camada: Domínio, numa linha própria acima de `observacoes : pistas : discovery` ([arquitetura de camadas](arquitetura-camadas.md)). O pacote importa `raio_x.erros` e `raio_x.pistas`; `pistas` traz `empresas` por baixo. O contrato `orquestracao-isolada` do [`.importlinter`](../../.importlinter) proíbe o pacote de depender de `provedores_ia`, `guardrails_*`, `db`, `coleta`, `catalogo`, `execucao`, `web`, `site`, `discovery` e `observacoes`, direta ou indiretamente. Um teste (`tests/orquestracao/test_orquestracao_fronteiras.py`) confere os imports, a ausência de módulos de rede, de relógio e de sorteio, e faz o contrato falhar de propósito num pacote descartável.
 
@@ -10,15 +10,16 @@ O código de `raio_x.pistas` não muda. O orquestrador usa os passos do roteador
 
 | Módulo | O que traz |
 | --- | --- |
-| `orcamento` | `Dimensoes`, `BudgetLedger`, `Reserva`, `Violacao` |
+| `orcamento` | `Dimensoes`, `BudgetLedger`, `Reserva`, `Violacao`; e, para o modo compartilhado (#215), a porta `ArmazenamentoOrcamento` (Protocol) e `Compartilhamento` |
 | `lacunas` | `Objetivo`, `Capacidades`, `Lacuna`, `GapAnalyzer`, `ClasseDeCampo` |
 | `prioridade` | `Heuristica`, `Pesos`, `PontosPorClasse`, `Pontuacao`, `PriorityScheduler` |
 | `parada` | `MotivoDeParada`, `Situacao`, `StopEvaluator` |
 | `gates` | `AvaliadorDeGates` (Protocol) e `VeredictoDeGate` |
 | `orquestrador` | `Orquestrador`, `Retrato`, `Passo`, e os Protocols `Estimador`, `Medidor` e `ExtratorDeCampos` com os padrões `UmaAcaoPorPasso` e `CamposPorTipoDeNo` |
 | `planejamento` | Gancho do planejador semântico (#203): o Protocol `PlanejadorSemantico`, `Candidata`, `Proposta`, `Planejamento`, `OrigemDaEscolha` e `MotivoDoFallback` |
+| `duravel` | Execução durável (#215): `OrquestradorDuravel`, `CodigoDeParada`, `CalibracaoDuravel`, `EVENTO_DE_PARADA` e as portas (Protocols) `FilaDuravel`, `ItemDaFila`, `GrafoPersistido`, `RegistroDeEventos`, `CicloDaExecucao` e `LeitorDeExecucao` |
 | `calibracao` | `Calibracao`: leitura validada de `calibracao.json` |
-| `erros` | `ConfiguracaoInvalida`, `OrquestracaoInvalida`, `ReservaInvalida`, `OrcamentoExcedido`, `AdmissaoFechada` |
+| `erros` | `ConfiguracaoInvalida`, `OrquestracaoInvalida`, `ReservaInvalida`, `OrcamentoExcedido`, `AdmissaoFechada`, `AguardandoVez` |
 
 Tudo é reexportado por `raio_x.orquestracao`, menos `validar` e `RegistroDePistas`, que ficam em `raio_x.orquestracao.planejamento`.
 
@@ -194,6 +195,69 @@ orquestrador = Orquestrador(..., planejador=planejador)
 - **Custo por chamada:** não medido. A chamada passa por `medir_chamada_ia`, como as outras chamadas de IA.
 - **Testes:** `tests/planejador_ia/` usa `executar_estruturado` real com um SDK falso que devolve respostas roteirizadas, sem chave e sem rede (o `pytest-socket` bloqueia sockets). A rodada com IA real fica para a prova manual.
 
+## Execução durável (#215)
+
+Parte 3a da [#39](https://github.com/RafaelMKn/Sift/issues/39). `OrquestradorDuravel` roda o laço da seção "Orquestrador" sobre uma InvestigationRun persistida: a [fila durável](execucao.md#fila-durável-146) (`raio_x.execucao.fila.Fila`), o grafo persistido (`ServicoGrafo`), os RunEvents (`Eventos`), o ciclo de vida (`Ciclo`) e um `BudgetLedger` compartilhado. O pacote continua sem importar `raio_x.execucao` nem `raio_x.db` (contrato `orquestracao-isolada`): cada peça entra por injeção e é aceita por tipagem estrutural, pelos Protocols de `raio_x.orquestracao.duravel`. Nada em `raio_x.execucao`, `raio_x.web`, `provedores_ia` ou `guardrails_*` mudou.
+
+```python
+orcamento = BudgetLedger(
+    limites,
+    armazenamento=OrcamentoSqlite(arm, workspace_id=ws, orcamento_id="orcamento-do-lote"),
+    dono=run_id,                                   # a própria execução
+    compartilhamento=calibracao.duravel.compartilhamento,
+)
+orquestrador = OrquestradorDuravel(
+    workspace_id=ws, investigation_run_id=run_id,
+    consumidor="processo-1",                       # único por processo, como na fila
+    fila=fila, grafo=servico_grafo, eventos=eventos, ciclo=ciclo,
+    execucoes=arm.execucao,                        # obter_execucao
+    calibracao=calibracao.duravel,
+    esperar=esperar_a_vez,                         # Callable[[], None]: a pausa entre dois pedidos da vez
+    orcamento=orcamento,
+    ...,                                           # os mesmos parâmetros do Orquestrador, menos `cancelada`
+)
+retrato = orquestrador.executar([semente])
+```
+
+Todas as peças ficam sobre o mesmo armazenamento (a mesma conexão), para que as transações delas se juntem. Use um orquestrador por execução de cada vez.
+
+### O passo
+
+1. **Partida.** A execução precisa estar `na_fila` (o orquestrador a inicia), `rodando`, `pausando` ou `cancelando`. Em outro estado (`concluida`, `falhou`, `cancelada`, `pausada`), `executar` levanta `OrquestracaoInvalida` e nada é gravado.
+2. **Cancelamento.** O sinal `cancelada` da parte 1 é "a execução não está `rodando`", lido do banco. Pedir cancelamento ou pausa pelo `Ciclo` faz o laço parar antes de admitir a próxima Action.
+3. **Reserva.** Como na parte 1, mas no orçamento compartilhado. `AguardandoVez` (o rodízio deu a vez a outra execução) faz o laço chamar `esperar` e pedir de novo; o cancelamento é conferido a cada volta.
+4. **Item.** Numa transação, o orquestrador confere que a execução ainda está `rodando` e grava pelo `ServicoGrafo` o retrato do roteador com só a Action escolhida, que vira um WorkItem pendente. Depois toma o lease dele pela fila (`duracao_do_lease_s`) e vincula a reserva a esse lease. Se a execução saiu de `rodando` nesse meio, a reserva é liberada e a Action volta às pendentes.
+5. **Ação.** Grava o checkpoint (`{"passo": n}`), roda o adaptador fora de qualquer transação, mede e renova o lease.
+6. **Conclusão, numa transação.** Confirma o gasto, grava o grafo com o resultado (se a execução ainda aceita conteúdo novo), conclui o item (o resultado gravado é só `{"arestas", "gasto"}`) e registra o RunEvent do término. Ou tudo confirma, ou nada.
+7. **Falha.** Erro no adaptador, no medidor ou em qualquer gravação devolve o item à fila (`falhar`), libera a reserva e para a execução com o código `erro`; o erro sobe. Um item que não está pendente na hora de ser tomado (já trabalhado por outro processo) também para com `erro`, sem rodar nada: retomar fica para a parte 3b.
+
+### Parada
+
+A última transição da execução e o RunEvent `orquestracao_parada` são gravados na mesma transação: se um falha, o outro não fica. A carga do evento é `{"codigo", "estado_final", "passos"}`, com o código fixo de `CodigoDeParada`, nunca texto livre.
+
+| Situação | `codigo` | Estado final |
+| --- | --- | --- |
+| Meta atingida | `meta_atingida` | `concluida` |
+| Sem Action pendente (`pistas_esgotadas` da parte 1) | `sem_pistas` | `concluida`: não é falha |
+| Nenhuma Action cabe no orçamento, ou admissão fechada | `orcamento` | `concluida` |
+| `limite_de_passos` | `limite_de_passos` | `concluida` |
+| Gate impeditivo reprovado | `gate_impeditivo` | `concluida` |
+| Cancelamento pedido | `cancelada` | `cancelada` |
+| Pausa pedida | `pausada` | `pausada` |
+| Erro no laço | `erro` | `falhou`, com o motivo `erro_interno` (ou o fechamento do pedido, se havia um) |
+
+Ao parar, por qualquer motivo, a execução sai do rodízio do orçamento (`BudgetLedger.encerrar`).
+
+### Orçamento compartilhado
+
+Com um `ArmazenamentoOrcamento` injetado, o `BudgetLedger` é a visão de um `dono` (a InvestigationRun) sobre um orçamento persistido; sem ele, nada muda em relação à seção "BudgetLedger". O adaptador SQLite é `raio_x.db.sqlite_orcamento.OrcamentoSqlite`, com a migração [`0007_orcamento_compartilhado.sql`](../../src/raio_x/db/migrations/sqlite/transacional/0007_orcamento_compartilhado.sql).
+
+- **Reserva atômica entre processos.** Cada operação roda numa transação `BEGIN IMMEDIATE`: o relógio é lido já sob a trava, as reservas que deixaram de valer são apagadas e a decisão e a gravação acontecem juntas. Um gatilho no banco recusa ainda qualquer reserva que passe do limite. O teste usa duas conexões em threads e dois processos de verdade, 25 rodadas cada, e confere que o confirmado nunca passa do limite em nenhuma dimensão.
+- **Validade da reserva.** Sem vínculo, a reserva vale até `validade_da_reserva_s`. `vincular(reserva, work_item_id, dono_do_lease, tentativa)` a liga ao lease de um WorkItem da própria execução; daí em diante ela vale enquanto o lease vale (item `em_execucao`, mesmo dono do lease, mesma tentativa, prazo no futuro). Lease vencido ou item falhado liberam a reserva sozinhos, e ela não pode mais ser confirmada (`ReservaInvalida`). Um item já cobrado não é vinculado de novo: o reprocesso cobra uma vez só.
+- **Rodízio (justiça).** A espera de uma execução é o número de admissões, de qualquer dono, desde a última admissão dela (ou desde que ela começou a pedir). Quem pede recebe `AguardandoVez`, sem reservar nada, se outra execução com demanda viva espera há `max_passos_sem_admissao` (N) admissões ou mais e há mais tempo que ela. Assim, com orçamento suficiente, nenhuma execução que está pedindo fica mais de N admissões sem a sua. A demanda vale por `validade_da_vez_s` sem ser renovada (um processo que morreu deixa de segurar a vez). O rodízio conta a partir do primeiro pedido registrado: a trava do SQLite não tem fila, então um processo que ainda espera a trava ainda não está no rodízio.
+- **Violação.** Gasto acima do reservado fecha a admissão do orçamento inteiro, para todos os donos.
+- **Imutável.** Os limites de um orçamento aberto, os gastos confirmados e as violações não mudam nem são apagados (gatilhos `registro_imutavel`). Abrir de novo com outros limites é `ConflitoDeIdentidade`.
+
 ## Calibração
 
 Os números ficam em [`calibracao.json`](../../src/raio_x/orquestracao/calibracao.json), não no código. `Calibracao.ler()` lê o arquivo versionado (ou outro caminho); `Calibracao.carregar(dados)` e `Heuristica.carregar(dados)` aceitam o dicionário já lido de JSON.
@@ -206,15 +270,20 @@ Os números ficam em [`calibracao.json`](../../src/raio_x/orquestracao/calibraca
 | `heuristica.pontos_por_classe` | `gate_impeditivo`, `comercial`, `opcional`: quanto vale preencher uma lacuna de cada classe, de 0 a 1 000 000. |
 | `heuristica.qualidade` | `padrao` (0 a 1) e `por_adaptador` (nome do adaptador, de 0 a 1). |
 | `capacidades` | `capacidade → lista de campos` que ela pode preencher. |
+| `execucao_duravel.duracao_do_lease_s` | Lease de cada Action na fila, em segundos (maior que 0 e até 3 600, o teto da fila). |
+| `execucao_duravel.compartilhamento.max_passos_sem_admissao` | O N do rodízio: inteiro maior ou igual a 1. |
+| `execucao_duravel.compartilhamento.validade_da_vez_s` | Quanto vale a demanda de uma execução no rodízio sem ser renovada (maior que 0 e até 3 600). |
+| `execucao_duravel.compartilhamento.validade_da_reserva_s` | Quanto vale uma reserva ainda sem vínculo com um lease (maior que 0 e até 3 600). |
 
 Configuração inválida levanta `ConfiguracaoInvalida` com o nome do campo (`pesos.custo`) e sem repetir o valor recebido: campo ausente (inclusive `versao`), campo desconhecido, peso negativo, peso ou ponto acima de 1 000 000, não numérico, não finito ou booleano, faixa errada, JSON inválido e chave repetida. O nome de um campo desconhecido só aparece quando tem o formato seguro `[a-z][a-z0-9_]*`.
 
-**Como calibrar.** Troque os números em `calibracao.json` e a `heuristica.versao` no mesmo PR; o retrato passa a citar a versão nova. Os valores iniciais (`h1`) são um ponto de partida arbitrário, sem medição: não saem de dados reais. A calibração com dados medidos fica para quando houver execuções reais (parte 3).
+**Como calibrar.** Troque os números em `calibracao.json` e a `heuristica.versao` no mesmo PR; o retrato passa a citar a versão nova. Os valores iniciais (`h1`) são um ponto de partida arbitrário, sem medição: não saem de dados reais. O mesmo vale para `execucao_duravel` (lease de 300 s, N = 4, validades de 60 s). A calibração com dados medidos fica para quando houver execuções reais (parte 3).
 
 ## Verificação
 
 ```bash
 uv run pytest tests/orquestracao tests/planejador_ia
+uv run pytest tests/persistencia_sqlite tests/execucao/test_grafo_migracao.py   # a migração 0007
 bash verificar.d/py-importlinter.sh
 python scripts/checar-mypy-estritos.py
 ```
@@ -224,6 +293,7 @@ Os testes rodam com o `pytest-socket` bloqueando sockets (`--disable-socket` no 
 ## Fora desta parte
 
 - **Parte 2 (#39):** feita na #203 (seção "Planejador semântico"). A rodada com IA real e a medição de custo por chamada ficam para a prova manual.
-- **Parte 3 (#39), com a fila durável (#152) e o grafo persistido (#148):** reserva de orçamento atômica entre processos, justiça entre execuções, circuit breaker por fonte, failover para outra fonte elegível, cancelamento durável e o motivo de parada gravado como `RunEvent`. Aqui o orçamento, o cancelamento e o grafo vivem na memória de um processo.
+- **Parte 3a (#39):** feita na #215 (seção "Execução durável"): reserva atômica entre processos, justiça entre execuções, cancelamento durável e o `RunEvent` da parada.
+- **Parte 3b (#39):** retomar uma execução que já tinha itens trabalhados (failover depois da queda de um processo), circuit breaker por fonte e failover para outra fonte elegível.
 - **M4:** a implementação real dos gates impeditivos baratos (`AvaliadorDeGates`).
 - **Concorrência de Actions:** o laço executa uma Action por vez; só o `BudgetLedger` é seguro para uso concorrente.

@@ -1,4 +1,4 @@
-"""Calibração versionada do orquestrador (#196): heurística e mapa de capacidades.
+"""Calibração versionada do orquestrador (#196): heurística, mapa de capacidades e execução durável (#215).
 
 Os números ficam em `calibracao.json`, ao lado deste módulo, e nunca no código. A leitura recusa
 JSON inválido, campo repetido, campo ausente ou desconhecido e número fora da faixa, nomeando o
@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from raio_x.orquestracao.configuracao import conferir_campos, secao
+from raio_x.orquestracao.duravel import CalibracaoDuravel
 from raio_x.orquestracao.erros import ConfiguracaoInvalida
 from raio_x.orquestracao.lacunas import Capacidades
 from raio_x.orquestracao.prioridade import Heuristica
@@ -23,14 +24,18 @@ CAMINHO_PADRAO = Path(__file__).with_name("calibracao.json")
 class Calibracao:
     heuristica: Heuristica
     capacidades: Capacidades
+    duravel: CalibracaoDuravel
 
     @classmethod
     def carregar(cls, dados: Mapping[str, Any]) -> "Calibracao":
         dados = secao("calibracao", dados)
-        conferir_campos("calibracao", dados, ("heuristica", "capacidades"))
+        conferir_campos(
+            "calibracao", dados, ("heuristica", "capacidades", "execucao_duravel")
+        )
         return cls(
             Heuristica.carregar(dados["heuristica"]),
             Capacidades.carregar(dados["capacidades"]),
+            CalibracaoDuravel.carregar(dados["execucao_duravel"]),
         )
 
     @classmethod
