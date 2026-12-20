@@ -288,6 +288,15 @@ _INDICIOS_DE_DURACAO = frozenset(
         "instantes",
         "momento",
         "momentos",
+        "ms",
+        "s",
+        "seg",
+        "segs",
+        "min",
+        "mins",
+        "h",
+        "hr",
+        "hrs",
         "segundo",
         "segundos",
         "minuto",
@@ -328,6 +337,17 @@ _INDICIOS_DE_DURACAO = frozenset(
 )
 
 
+def _introduz_complemento(palavra: str) -> bool:
+    """O inciso pode começar no mesmo token, como em “que,” ou “sem(antes…)”."""
+    for marcador in ("que", "sem"):
+        if palavra.startswith(marcador):
+            resto = palavra[len(marcador) :]
+            return (
+                not resto or resto[0] in ",–—" or unicodedata.category(resto[0]) == "Ps"
+            )
+    return False
+
+
 def _ha_existencial(complemento: list[str], *, negada: bool) -> bool:
     """Exija indício de entidade, como em “há lojas que…” ou “há lojas sem…”."""
     if negada:
@@ -337,7 +357,7 @@ def _ha_existencial(complemento: list[str], *, negada: bool) -> bool:
             and _sem_acentos(complemento[0].rstrip(".!?")) not in _INDICIOS_DE_DURACAO
         )
     for i, palavra in enumerate(complemento):
-        if palavra in {"que", "sem"}:
+        if _introduz_complemento(palavra):
             grupo = complemento[:i]
             return (
                 bool(grupo)

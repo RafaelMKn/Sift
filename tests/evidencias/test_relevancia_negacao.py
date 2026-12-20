@@ -300,6 +300,51 @@ def _predicados_com_duracao(sinal: str) -> tuple[str, ...]:
     )
 
 
+INCISOS = (
+    "que aos domingos",
+    "que, aos domingos,",
+    "que,aos domingos,",
+    "que , aos domingos ,",
+    "QUE,\u00a0aos domingos,",
+    "que (aos domingos)",
+    "que(aos domingos)",
+    "que—por enquanto—",
+    "que – por enquanto –",
+    "que[por enquanto]",
+)
+VIZINHAS_COM_INCISO = tuple(
+    trecho
+    for abre, fecha in ASPAS
+    for ha in ("Há", "há")
+    for inciso in INCISOS
+    for trecho in (
+        f"{abre}Atendemos 24h!{fecha} {ha} duas lojas {inciso} não fazem entregas.",
+        f"{abre}{ha} duas lojas {inciso} não fazem entregas!{fecha} Atendemos 24h.",
+    )
+) + (
+    "“Atendemos 24h!” Há duas lojas sem, por enquanto, serviço de entrega.",
+    "“Atendemos 24h!” HÁ 3 FILIAIS SEM—POR ORA—ENTREGA.",
+)
+DURACOES_COM_INCISO = tuple(
+    f"{abre}Atendemos 24h!{fecha} {ha} anos {inciso} não vale."
+    for abre, fecha in ASPAS
+    for ha in ("Há", "há")
+    for inciso in INCISOS
+)
+FRONTEIRAS_AMBIGUAS = (
+    "“Atendemos 24h!” há duas lojas querendo, hoje, não abrir.",
+    "“Atendemos 24h!” há dois encontros semanais, mas não aos domingos.",
+    "“Atendemos 24h!” há duas lojas que2, aos domingos, não entregam.",
+    "“Atendemos 24h!” há duas lojas que_não entregam, nunca.",
+    "“Atendemos 24h!” há duas lojas que-não entregam, nunca.",
+    "“Atendemos 24h!” há duas lojas sem,",
+    "“Atendemos 24h!” há 2 meses sem, por ora, confirmação.",
+    "“Atendemos 24h!” há 30 min que, na prática, não vale.",
+    "“Atendemos 24h!” há 2 h que não vale.",
+    "“Atendemos 24h!” há 15 seg que, na prática, não vale.",
+)
+
+
 DURACOES = _predicados_com_duracao("!") + (
     "“Abrimos 24h!” há uma semana não vale mais.",
     "“Atendemos 24h!” HÁ 15 DIAS DEIXOU DE SER NOSSO LEMA.",
@@ -371,6 +416,8 @@ NEGACOES = (
     *RELATIVAS,
     *CITACOES_NA_ORACAO,
     *DURACOES,
+    *DURACOES_COM_INCISO,
+    *FRONTEIRAS_AMBIGUAS,
     *SEM_EXCLAMACAO,
     *_exclamacoes(""),
     *_falas_principais(""),
@@ -383,6 +430,7 @@ FRASES_SEPARADAS = (
     *FALAS_INDEPENDENTES,
     *EXCLAMACOES,
     *VIZINHAS_INDEPENDENTES,
+    *VIZINHAS_COM_INCISO,
     *_falas_principais("."),
     "A loja informou: “Não fazemos entregas!” Atendimento 24h.",
     'A loja perguntou: "Não há entrega?" Atendimento 24h.',
@@ -476,6 +524,16 @@ def test_issue_222_ponto_final_independe_da_introducao(
     assert _decidir(com_ponto) == Decisao(
         Veredito.SUSTENTA, Metodo.VALOR_NO_TRECHO, "24h"
     )
+
+
+@pytest.mark.parametrize("trecho", VIZINHAS_COM_INCISO)
+def test_issue_222_inciso_preserva_oracao_existencial(trecho: str) -> None:
+    assert _decidir(trecho) == Decisao(Veredito.SUSTENTA, Metodo.VALOR_NO_TRECHO, "24h")
+
+
+@pytest.mark.parametrize("trecho", DURACOES_COM_INCISO + FRONTEIRAS_AMBIGUAS)
+def test_issue_222_inciso_nao_basta_para_separar_oracoes(trecho: str) -> None:
+    assert _decidir(trecho) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
 
 
 @pytest.mark.parametrize("trecho", DURACOES + SEM_EXCLAMACAO)
