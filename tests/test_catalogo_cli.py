@@ -273,8 +273,10 @@ def test_importar_mostra_so_as_contagens_das_relacoes_do_osm(
     for texto in (saida, erro):
         assert "Livraria" not in texto
         assert "dentist" not in texto
-        assert "1020" not in texto
-        assert "1120" not in texto
+        # O id inteiro, não como pedaço de outro número: a duração de uma etapa (`0.1020`,
+        # `1020.5`) pode trazer esses dígitos sem vazar nada do extrato.
+        assert not re.search(r"(?<![0-9.])1020(?![0-9]|\.[0-9])", texto)
+        assert not re.search(r"(?<![0-9.])1120(?![0-9]|\.[0-9])", texto)
 
 
 def test_importar_recusa_o_extrato_quando_as_descartadas_passam_do_teto(
