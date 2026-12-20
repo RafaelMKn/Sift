@@ -16,7 +16,7 @@ Todos são `dataclass(frozen=True)`. Erro de entrada levanta `EvidenciaInvalida`
 | --- | --- | --- |
 | `Claim` | `(workspace_id, claim_id)` | `alvo` (`Alvo` de `empresas`), `campo`, `valor`, `dimensao`, `natureza`, `criado_em` |
 | `Evidence` | `(workspace_id, evidence_id)` | `snapshot_id`, `observation_id` (opcional), `url_origem`, `coletada_em`, `tipo`, `trecho`, `trecho_sha256`, `restrita` |
-| `EvidenceRef` | `(workspace_id, claim_id, evidence_id)` | `relevancia`, `metodo`, `valor_evidenciado` |
+| `EvidenceRef` | `(workspace_id, claim_id, evidence_id)` | `relevancia`, `metodo`, `valor_evidenciado`, `valor_sha256` |
 | `Revisao` | `(workspace_id, claim_id, versao)` | `revisor`, `motivo`, `valor_corrigido`, `revisado_em` |
 
 Domínios fechados (enums):
@@ -70,7 +70,9 @@ servico = ServicoEvidencias(
 
 ### Fonte restrita
 
-Quando `fonte_restrita(politica_fonte)` é verdadeira para a SourceOccurrence do Snapshot, a Evidence guarda **só a referência** (`snapshot_id`, `observation_id`) e o hash (`trecho_sha256`, SHA-256 do trecho em UTF-8). O campo `trecho` fica `None` e o armazenamento nunca recebe o texto: o teste usa um armazenamento espião e procura o trecho em tudo o que ele recebeu. O trecho ainda é conferido contra o Snapshot antes de ser descartado. Como não há trecho guardado, a relevância dessa Evidence só se decide pelo campo da FieldObservation, e o `ValidadorSemantico` nunca é chamado para ela.
+Quando `fonte_restrita(politica_fonte)` é verdadeira para a SourceOccurrence do Snapshot, a Evidence guarda **só a referência** (`snapshot_id`, `observation_id`) e o hash (`trecho_sha256`, SHA-256 do trecho em UTF-8). O campo `trecho` fica `None` e o armazenamento nunca recebe o texto: o teste usa um armazenamento espião e procura o trecho em tudo o que ele recebeu. O trecho ainda é conferido contra o Snapshot antes de ser descartado. A mesma retenção vale para **tudo o que deriva** da fonte restrita (L-103). Ao vincular, o EvidenceRef dessa Evidence guarda `valor_evidenciado = None` e só o `valor_sha256` (SHA-256 do valor normalizado), porque o valor da FieldObservation é conteúdo extraído da fonte e pode repetir o trecho protegido. O hash basta para comparar valores no cálculo do conflito sem guardá-los. O armazenamento espião dos testes registra **todas** as escritas do fluxo (Claim, Evidence, EvidenceRef e Revisao) e prova que nenhuma escrita de Evidence ou de vínculo de fonte restrita carrega o trecho nem o valor extraído. O `valor` do próprio Claim é uma afirmação do chamador, não conteúdo da fonte, e continua guardado.
+
+Como não há trecho guardado, a relevância dessa Evidence só se decide pelo campo da FieldObservation, e o `ValidadorSemantico` nunca é chamado para ela.
 
 ## Relevância
 
@@ -82,6 +84,8 @@ Uma Evidence só sustenta um Claim quando (`raio_x.evidencias.relevancia`):
 Normalização: NFKC, `casefold` e espaços colapsados. Fora dessas duas regras o resultado é `inconclusivo`, o Claim continua `desconhecido` e o `ValidadorSemantico`, se houver, decide.
 
 Limite conhecido: a regra 2 só vê a presença do texto e não lê negação (`Não atendemos 24h` contém `24h`). Separar isso é papel do validador semântico da parte 3; hoje ele só é consultado quando a regra determinística não decide. Um teste registra esse limite.
+
+**Para a parte 3:** tratar negação exige rever também os casos que a regra lexical **resolve** hoje, não só os `inconclusivo`. Um trecho como `Não atendemos 24h` já sai da regra 2 como `sustenta` e nunca chegaria ao validador; ligar o validador só aos inconclusivos deixa esse caso passar. A parte 3 precisa decidir se o validador também avalia os `sustenta` da regra lexical (ou se a regra 2 passa a só propor) e cobrir isso com testes.
 
 ### `ValidadorSemantico`
 
@@ -97,7 +101,7 @@ Contrato para quem implementa (a parte 3 da #41, com IA simulada):
 - Uma exceção do validador sobe ao chamador, e nada é gravado.
 - Só é chamado para trecho guardado e só quando a regra determinística ficou `inconclusivo`.
 
-O EvidenceRef grava o veredito, o método e o `valor_evidenciado`. Só `sustenta` conta para o estado; `nao_sustenta` e `inconclusivo` ficam registrados e consultáveis. A decisão é gravada uma vez: religar o mesmo par devolve o EvidenceRef existente, sem chamar o validador de novo.
+O EvidenceRef grava o veredito, o método, o `valor_evidenciado` e o `valor_sha256` (este é o único guardado quando a fonte é restrita). Só `sustenta` conta para o estado; `nao_sustenta` e `inconclusivo` ficam registrados e consultáveis. A decisão é gravada uma vez: religar o mesmo par devolve o EvidenceRef existente, sem chamar o validador de novo.
 
 ## Estados
 
@@ -106,11 +110,13 @@ O EvidenceRef grava o veredito, o método e o `valor_evidenciado`. Só `sustenta
 | Estado | Condição |
 | --- | --- |
 | `desconhecido` | Nenhuma evidência sustenta o Claim. |
-| `conflitante` | O valor do Claim, os valores evidenciados pelas evidências que o sustentam e os dos Claims irmãos sustentados (mesmo Workspace, mesmo alvo, mesmo campo normalizado) mostram mais de um valor, depois de normalizados. Todas as evidências ficam preservadas e consultáveis. |
+| `conflitante` | **Duas ou mais evidências válidas** (que sustentam) mostram valores distintos, depois de normalizados, para o mesmo alvo e campo (L-104). Contam as evidências do Claim e as dos Claims irmãos (mesmo Workspace, mesmo alvo, mesmo campo normalizado), comparadas pelo `valor_sha256`. O valor registrado no próprio Claim não conta: a afirmação não é evidência. Todas as evidências ficam preservadas e consultáveis. |
 | `restrito` | Toda evidência que sustenta é de fonte restrita. Uma evidência livre junto da restrita tira o Claim desse estado. |
 | `desatualizado` | A evidência mais recente que sustenta foi coletada há mais que o `prazo` (exatamente no prazo ainda vale). |
 | `observado` | Há evidência do tipo `observado` que sustenta. |
 | `estimado` | Só há evidência do tipo `estimado`. |
+
+Uma só evidência com valor diferente do Claim **não** é conflito. Ela sustenta o Claim (é observação relevante para o alvo e o campo), e o estado segue a regra comum, em geral `observado`. A divergência fica visível em `EvidenciaDoClaim.ref.valor_evidenciado` contra `Claim.valor` (em fonte restrita, só pelo hash) e a correção é a revisão humana. Conflito aparece quando entra a segunda evidência com outro valor.
 
 A natureza do Claim e as revisões humanas não mudam o estado nesta parte.
 
@@ -121,11 +127,11 @@ A natureza do Claim e as revisões humanas não mudam o estado nesta parte.
 - `historico` devolve a versão 1 (o Claim original, sem revisor nem motivo) e uma versão por revisão, em ordem.
 - `valor_vigente` é o valor da última revisão; sem revisão, o do Claim.
 - O valor corrigido precisa diferir do vigente. Voltar a um valor anterior é válido.
-- A versão é a chave da revisão. Duas revisões simultâneas não se sobrepõem: a segunda falha com `ConflitoDeIdentidade`.
+- A versão é a chave da revisão. Duas revisões simultâneas da mesma versão não se sobrepõem: só uma confirma e a outra falha com `ConflitoDeIdentidade`. Toda confirmação devolvida fica no histórico (L-105). A garantia é do adaptador (próxima seção); o teste usa duas threads e uma barreira, sem `sleep`, sobre o `ArmazenamentoEmMemoria` real.
 
 ## Armazenamento
 
-`ArmazenamentoEvidencias` (Protocol) é a porta de persistência: `inserir_claim`, `obter_claim`, `listar_claims_do_alvo`, `inserir_evidencia`, `obter_evidencia`, `inserir_ref`, `listar_refs`, `inserir_revisao` e `listar_revisoes`. Usa linhas (`dict`), como a de `observacoes`, para que o adaptador SQLite não precise importar o Domínio. Os `inserir_*` não sobrescrevem e devolvem `False` se a chave já existia. `ArmazenamentoEmMemoria` a implementa para os testes e devolve cópias.
+`ArmazenamentoEvidencias` (Protocol) é a porta de persistência: `inserir_claim`, `obter_claim`, `listar_claims_do_alvo`, `inserir_evidencia`, `obter_evidencia`, `inserir_ref`, `listar_refs`, `inserir_revisao` e `listar_revisoes`. Usa linhas (`dict`), como a de `observacoes`, para que o adaptador SQLite não precise importar o Domínio. Os `inserir_*` não sobrescrevem e devolvem `False` se a chave já existia; **conferir a chave e gravar a linha é uma operação indivisível do adaptador**, de modo que, de duas gravações da mesma chave, uma devolve `True` e a outra `False`, sem perder nenhuma confirmação (L-105). `ArmazenamentoEmMemoria` a implementa para os testes, com um `RLock` por instância, e devolve cópias. O adaptador SQL da parte 2 cumpre isso com a chave primária (`INSERT` que falha ou `ON CONFLICT DO NOTHING`).
 
 `LeituraDeObservacoes` é o recorte de `ArmazenamentoObservacoes` que o serviço lê: `obter_ocorrencia`, `obter_snapshot`, `ler_conteudo` e `obter_observacao`. Um teste liga o serviço ao `ArmazenamentoSqlite` real, só para leitura.
 

@@ -99,6 +99,10 @@ class EvidenceRef:
 
     `valor_evidenciado` é o valor que a evidência mostra para o campo: o da FieldObservation
     (método `campo`) ou o do próprio Claim (método `valor_no_trecho` ou `validador_semantico`).
+    `valor_sha256` é o SHA-256 do valor normalizado e serve para comparar valores sem guardá-los.
+
+    Numa Evidence de fonte restrita o EvidenceRef guarda só o hash: `valor_evidenciado` é
+    `None`, como o `trecho` da própria Evidence (L-103).
     """
 
     workspace_id: str
@@ -107,6 +111,7 @@ class EvidenceRef:
     relevancia: Veredito
     metodo: Metodo
     valor_evidenciado: str | None
+    valor_sha256: str | None
     criado_em: str
 
 

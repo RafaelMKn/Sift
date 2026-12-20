@@ -6,8 +6,10 @@ A política de frescor (qual prazo vale para cada campo) é da #42; aqui o prazo
 Ordem de decisão (a primeira que vale):
 
 1. `desconhecido`: nenhuma evidência sustenta o Claim.
-2. `conflitante`: as evidências que sustentam, junto com o valor do Claim, mostram mais de um
-   valor para o mesmo alvo e campo. Todas ficam preservadas e consultáveis.
+2. `conflitante`: duas ou mais evidências que sustentam mostram valores distintos para o mesmo
+   alvo e campo. O valor registrado no próprio Claim não conta: a afirmação não é evidência
+   (L-104). Uma só evidência, mesmo com valor diferente do Claim, não é conflito. Todas ficam
+   preservadas e consultáveis.
 3. `restrito`: toda evidência que sustenta é de fonte restrita (sem trecho guardado).
 4. `desatualizado`: a evidência mais recente que sustenta foi coletada há mais que o prazo.
 5. `observado`: há evidência do tipo `observado` que sustenta.
@@ -34,7 +36,11 @@ def sustentam(evidencias: Iterable[EvidenciaDoClaim]) -> tuple[EvidenciaDoClaim,
 
 
 def em_conflito(valores: Iterable[str]) -> bool:
-    """Há mais de um valor distinto, comparados depois de normalizados."""
+    """Há mais de um valor distinto, comparados depois de normalizados.
+
+    O serviço passa os hashes dos valores normalizados (`EvidenceRef.valor_sha256`), para que
+    uma fonte restrita entre na conta sem guardar o valor.
+    """
     return len({normalizar(v) for v in valores}) > 1
 
 

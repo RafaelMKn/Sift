@@ -146,6 +146,7 @@ def _ref(linha: Linha) -> EvidenceRef:
         relevancia=Veredito(linha["relevancia"]),
         metodo=Metodo(linha["metodo"]),
         valor_evidenciado=linha["valor_evidenciado"],
+        valor_sha256=linha["valor_sha256"],
         criado_em=linha["criado_em"],
     )
 
@@ -164,6 +165,26 @@ def _revisao(linha: Linha) -> Revisao:
 
 def _igual(existente: Linha, dados: Linha) -> bool:
     return all(existente.get(k) == v for k, v in dados.items())
+
+
+def _hash_do_valor(valor: str) -> str:
+    """SHA-256 do valor normalizado: compara valores sem precisar guardá-los."""
+    return hashlib.sha256(normalizar(valor).encode()).hexdigest()
+
+
+def _dados_do_vinculo(decisao: Decisao, *, restrita: bool) -> Linha:
+    """Linha do EvidenceRef. Numa Evidence de fonte restrita, só a referência e o hash (L-103).
+
+    O valor que a FieldObservation mostra é conteúdo extraído da fonte e pode repetir o
+    trecho protegido; a mesma retenção da Evidence vale para tudo o que dela deriva.
+    """
+    valor = decisao.valor_evidenciado
+    return {
+        "relevancia": decisao.relevancia.value,
+        "metodo": decisao.metodo.value,
+        "valor_evidenciado": None if restrita else valor,
+        "valor_sha256": None if valor is None else _hash_do_valor(valor),
+    }
 
 
 def _semantica(validador: ValidadorSemantico, claim: Claim, trecho: str) -> Decisao:
@@ -371,11 +392,7 @@ class ServicoEvidencias:
             if existente["evidence_id"] == evidencia.evidence_id:
                 return Gravacao(_ref(existente), False)
         decisao = self._decidir(ws, claim, evidencia)
-        dados: Linha = {
-            "relevancia": decisao.relevancia.value,
-            "metodo": decisao.metodo.value,
-            "valor_evidenciado": decisao.valor_evidenciado,
-        }
+        dados = _dados_do_vinculo(decisao, restrita=evidencia.restrita)
         criada = self._arm.inserir_ref(
             ws, claim.claim_id, evidencia.evidence_id, dados, self._instante()
         )
@@ -504,15 +521,19 @@ class ServicoEvidencias:
         sustentam_o_claim = sustentam(todas)
         estado = derivar_estado(
             sustentam_o_claim,
-            conflito=bool(sustentam_o_claim)
-            and em_conflito(self._valores_do_alvo_e_campo(ws, claim)),
+            conflito=em_conflito(self._valores_evidenciados(ws, claim)),
             agora=datetime.fromisoformat(self._instante()),
             prazo=prazo,
         )
         return SituacaoDoClaim(claim, estado, self.valor_vigente(ws, claim_id), todas)
 
-    def _valores_do_alvo_e_campo(self, ws: str, claim: Claim) -> list[str]:
-        """Valores do Claim e das evidências que o sustentam, e dos Claims irmãos (mesmo alvo e campo) sustentados."""
+    def _valores_evidenciados(self, ws: str, claim: Claim) -> list[str]:
+        """Hashes dos valores que as evidências que sustentam mostram, para o alvo e campo do Claim.
+
+        Entram as evidências válidas (`sustenta`) do Claim e as dos Claims irmãos (mesmo alvo e
+        campo). O valor registrado no próprio Claim **não** entra: a afirmação não é evidência
+        (L-104). Há conflito quando duas ou mais evidências mostram valores distintos.
+        """
         valores: list[str] = []
         chave = normalizar(claim.campo)
         for linha in self._arm.listar_claims_do_alvo(
@@ -521,12 +542,9 @@ class ServicoEvidencias:
             irmao = _claim(linha)
             if normalizar(irmao.campo) != chave:
                 continue
-            refs = sustentam(self.evidencias_do_claim(ws, irmao.claim_id))
-            if refs:
-                valores.append(irmao.valor)
-                valores.extend(
-                    e.ref.valor_evidenciado
-                    for e in refs
-                    if e.ref.valor_evidenciado is not None
-                )
+            valores.extend(
+                e.ref.valor_sha256
+                for e in sustentam(self.evidencias_do_claim(ws, irmao.claim_id))
+                if e.ref.valor_sha256 is not None
+            )
         return valores

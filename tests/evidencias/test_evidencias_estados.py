@@ -131,11 +131,66 @@ def test_evidencia_do_mesmo_valor_nao_e_conflito():
     assert _estado(c, claim) is EstadoClaim.OBSERVADO
 
 
-def test_observacao_com_outro_valor_que_o_do_claim_e_conflito():
+def test_conflito_exige_duas_evidencias_validas_com_valores_distintos():
+    """L-104: zero, uma e duas evidências, sempre pelo serviço público."""
     c = montar()
     claim = claim_telefone(c, valor=TEL_1)
-    ev = evidencia(c, trecho=TRECHO_TEL_2, observation_id="obs-tel-2")
+    assert _estado(c, claim) is EstadoClaim.DESCONHECIDO  # zero evidências
+
+    # Uma só evidência, de valor diferente do Claim, não é conflito. O estado é `observado`:
+    # a evidência observada e relevante para o alvo e o campo sustenta o Claim; a divergência
+    # fica visível no EvidenceRef (`valor_evidenciado` != `Claim.valor`) para a revisão humana.
+    divergente = evidencia(c, trecho=TRECHO_TEL_2, observation_id="obs-tel-2")
+    c.servico.vincular(WS_A, claim.claim_id, divergente.evidence_id)
+    situacao = c.servico.situacao(WS_A, claim.claim_id, prazo=PRAZO)
+    assert situacao.estado is EstadoClaim.OBSERVADO
+    assert len(situacao.evidencias) == 1
+    assert situacao.evidencias[0].ref.valor_evidenciado == TEL_2
+    assert situacao.evidencias[0].ref.valor_evidenciado != claim.valor
+
+    # A segunda evidência, com outro valor para o mesmo alvo e campo, é o conflito.
+    igual = evidencia(c, trecho=TRECHO_TEL_1, observation_id="obs-tel-1")
+    c.servico.vincular(WS_A, claim.claim_id, igual.evidence_id)
+    situacao = c.servico.situacao(WS_A, claim.claim_id, prazo=PRAZO)
+    assert situacao.estado is EstadoClaim.CONFLITANTE
+    assert {e.evidencia.evidence_id for e in situacao.evidencias} == {
+        divergente.evidence_id,
+        igual.evidence_id,
+    }
+
+
+def test_o_valor_do_proprio_claim_nao_conta_como_evidencia_no_conflito():
+    c = montar()
+    claim = claim_telefone(c, valor=TEL_1)
+    # O trecho traz o valor do Claim; a observação só confirma o mesmo campo e valor.
+    ev = evidencia(c, trecho=TRECHO_TEL_1, observation_id="obs-tel-1")
     c.servico.vincular(WS_A, claim.claim_id, ev.evidence_id)
+    assert _estado(c, claim) is EstadoClaim.OBSERVADO
+
+
+def test_evidencia_que_nao_sustenta_nao_entra_na_conta_do_conflito():
+    c = montar()
+    claim = claim_telefone(c, valor=TEL_1)
+    c.servico.vincular(
+        WS_A, claim.claim_id, evidencia(c, trecho=TRECHO_TEL_1).evidence_id
+    )
+    # Mesmo campo e outro valor no trecho, mas sem observação nem valor do Claim: inconclusivo.
+    c.servico.vincular(
+        WS_A, claim.claim_id, evidencia(c, trecho=TRECHO_HORARIO).evidence_id
+    )
+    assert _estado(c, claim) is EstadoClaim.OBSERVADO
+
+
+def test_conflito_entre_fonte_restrita_e_fonte_livre_compara_pelo_hash():
+    c = montar()
+    claim = claim_telefone(c, valor=TEL_1)
+    restrita = evidencia(
+        c, snapshot_id="snap-restrito", observation_id="obs-tel-restrito"
+    )  # mostra TEL_1, mas só o hash fica guardado
+    livre = evidencia(c, trecho=TRECHO_TEL_2, observation_id="obs-tel-2")
+    c.servico.vincular(WS_A, claim.claim_id, restrita.evidence_id)
+    assert _estado(c, claim) is EstadoClaim.RESTRITO
+    c.servico.vincular(WS_A, claim.claim_id, livre.evidence_id)
     assert _estado(c, claim) is EstadoClaim.CONFLITANTE
 
 

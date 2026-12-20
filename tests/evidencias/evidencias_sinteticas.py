@@ -25,6 +25,7 @@ URL = "https://www.example.com/contato"
 
 TEL_1 = "(11) 5555-0101"
 TEL_2 = "(11) 5555-0102"
+TEL_RESTRITO = "(11) 5555-0777"  # valor da FieldObservation de fonte restrita
 TRECHO_TEL_1 = f"Telefone comercial: {TEL_1}"
 TRECHO_TEL_2 = f"Telefone alternativo: {TEL_2}"
 TRECHO_HORARIO = "Horário de atendimento: segunda a sexta, das 9h às 18h"
@@ -133,17 +134,50 @@ class ValidadorFalso:
 
 
 class ArmazenamentoEspiao(ArmazenamentoEmMemoria):
-    """Guarda tudo o que `inserir_evidencia` recebeu, para provar o que não foi entregue."""
+    """Guarda tudo o que cada `inserir_*` recebeu, para provar o que não foi entregue (L-103)."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.recebido: list[tuple[str, str, Linha, str]] = []
+        self.recebido: list[tuple[str, str, Linha, str]] = []  # Evidence
+        self.refs_recebidos: list[tuple[str, str, str, Linha, str]] = []  # EvidenceRef
+        self.escritas: list[tuple[str, tuple[object, ...]]] = []  # todas, em ordem
+
+    def inserir_claim(
+        self, workspace_id: str, claim_id: str, dados: Linha, criado_em: str
+    ) -> bool:
+        self.escritas.append(("claim", (workspace_id, claim_id, dict(dados))))
+        return super().inserir_claim(workspace_id, claim_id, dados, criado_em)
 
     def inserir_evidencia(
         self, workspace_id: str, evidence_id: str, dados: Linha, criado_em: str
     ) -> bool:
         self.recebido.append((workspace_id, evidence_id, dict(dados), criado_em))
+        self.escritas.append(("evidencia", (workspace_id, evidence_id, dict(dados))))
         return super().inserir_evidencia(workspace_id, evidence_id, dados, criado_em)
+
+    def inserir_ref(
+        self,
+        workspace_id: str,
+        claim_id: str,
+        evidence_id: str,
+        dados: Linha,
+        criado_em: str,
+    ) -> bool:
+        self.refs_recebidos.append(
+            (workspace_id, claim_id, evidence_id, dict(dados), criado_em)
+        )
+        self.escritas.append(
+            ("ref", (workspace_id, claim_id, evidence_id, dict(dados)))
+        )
+        return super().inserir_ref(
+            workspace_id, claim_id, evidence_id, dados, criado_em
+        )
+
+    def inserir_revisao(
+        self, workspace_id: str, claim_id: str, versao: int, dados: Linha
+    ) -> bool:
+        self.escritas.append(("revisao", (workspace_id, claim_id, versao, dict(dados))))
+        return super().inserir_revisao(workspace_id, claim_id, versao, dados)
 
 
 @dataclass

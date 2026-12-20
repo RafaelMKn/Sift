@@ -1,16 +1,23 @@
 """Evidence: validação literal que falha fechado, isolamento por Workspace e fonte restrita (#200)."""
 
+import hashlib
+
 import pytest
 from evidencias_sinteticas import (
     ALVO,
     PAGINA,
+    PRAZO,
     TEL_1,
+    TEL_2,
+    TEL_RESTRITO,
     TRECHO_HORARIO,
     TRECHO_TEL_1,
+    TRECHO_TEL_2,
     URL,
     WS_A,
     WS_B,
     ArmazenamentoEspiao,
+    claim_telefone,
     evidencia,
     montar,
 )
@@ -289,3 +296,47 @@ def test_o_mesmo_par_nao_se_repete_no_armazenamento_de_refs():
     assert not c.armazenamento.inserir_ref(
         WS_A, claim.claim_id, ev.evidence_id, {}, "t"
     )
+
+
+def _normalizado_sha256(texto: str) -> str:
+    return hashlib.sha256(" ".join(texto.casefold().split()).encode()).hexdigest()
+
+
+def test_fonte_restrita_nenhuma_escrita_derivada_carrega_o_valor_extraido():
+    """L-103: o vínculo também só grava referência e hash, nunca o valor da FieldObservation."""
+    espiao = ArmazenamentoEspiao()
+    c = montar(armazenamento=espiao)
+    c.observacoes.adicionar_observacao(
+        WS_A, "obs-restrita-valor", "snap-restrito", "telefone", TEL_RESTRITO
+    )
+    claim = claim_telefone(c)  # o Claim tem outro valor: o do vínculo vem só da fonte
+    ev = evidencia(c, snapshot_id="snap-restrito", observation_id="obs-restrita-valor")
+    ref = c.servico.vincular(WS_A, claim.claim_id, ev.evidence_id).entidade
+
+    gravado_pela_fonte = repr(
+        [e for e in espiao.escritas if e[0] in {"evidencia", "ref"}]
+    )
+    assert TEL_RESTRITO not in gravado_pela_fonte
+    assert TRECHO_TEL_1 not in gravado_pela_fonte
+    assert len(espiao.refs_recebidos) == 1
+    dados = espiao.refs_recebidos[0][3]
+    assert dados["valor_evidenciado"] is None
+    assert dados["valor_sha256"] == _normalizado_sha256(TEL_RESTRITO)
+    # O que o serviço devolve e o que ficou guardado seguem o mesmo contrato.
+    assert ref.valor_evidenciado is None
+    assert ref.valor_sha256 == _normalizado_sha256(TEL_RESTRITO)
+    assert espiao.listar_refs(WS_A, claim.claim_id)[0]["valor_evidenciado"] is None
+    assert TEL_RESTRITO not in repr(
+        c.servico.situacao(WS_A, claim.claim_id, prazo=PRAZO)
+    )
+
+
+def test_fonte_livre_guarda_o_valor_evidenciado_e_o_hash_no_vinculo():
+    espiao = ArmazenamentoEspiao()
+    c = montar(armazenamento=espiao)
+    claim = claim_telefone(c)
+    ev = evidencia(c, observation_id="obs-tel-2", trecho=TRECHO_TEL_2)
+    ref = c.servico.vincular(WS_A, claim.claim_id, ev.evidence_id).entidade
+    assert ref.valor_evidenciado == TEL_2
+    assert ref.valor_sha256 == _normalizado_sha256(TEL_2)
+    assert espiao.refs_recebidos[0][3]["valor_evidenciado"] == TEL_2
