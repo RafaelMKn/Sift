@@ -74,7 +74,8 @@ def _linhas(conexao: sqlite3.Connection, colunas: str) -> list[tuple[object, ...
 def test_a_0003_nao_toca_a_0001_nem_a_0002():
     assert migracoes.checksum(PASTA / "0001_fundacao.sql") == CHECKSUM_0001
     assert migracoes.checksum(PASTA / "0002_migracao_beta.sql") == CHECKSUM_0002
-    assert sorted(p.name for p in PASTA.glob("*.sql")) == [
+    # As migrações seguintes (a 0004 é da #154) só acrescentam: estas três não mudam.
+    assert sorted(p.name for p in PASTA.glob("*.sql"))[:3] == [
         "0001_fundacao.sql",
         "0002_migracao_beta.sql",
         "0003_execucao_duravel.sql",
@@ -95,7 +96,7 @@ def test_a_0003_aplica_sobre_0001_e_0002_e_preserva_as_execucoes_migradas(tmp_pa
             r[0]
             for r in tx.execute("SELECT versao FROM schema_migracao ORDER BY versao")
         ]
-        assert versoes == [
+        assert versoes[:3] == [
             "0001_fundacao",
             "0002_migracao_beta",
             "0003_execucao_duravel",
@@ -173,7 +174,13 @@ def test_nenhuma_coluna_das_tabelas_novas_e_de_qualificacao(tmp_path):
     arm = ArmazenamentoSqlite.abrir(tmp_path / "novo")
     try:
         proibidas = ("qualific", "fit", "gate", "score", "ranking", "icp", "veredito")
-        for tabela in ("investigation_run", "work_item", "run_event"):
+        for tabela in (
+            "investigation_run",
+            "work_item",
+            "run_event",
+            "prospecting_run",
+            "prospecting_candidate",
+        ):
             for coluna in arm.tx.execute(f"PRAGMA table_info({tabela})"):  # noqa: S608
                 assert not any(p in coluna[1] for p in proibidas), (tabela, coluna[1])
     finally:

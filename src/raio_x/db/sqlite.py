@@ -34,6 +34,7 @@ from raio_x.db.sqlite_base import traduzindo, traduzir_erro
 from raio_x.db.sqlite_empresas import EmpresasSqlite
 from raio_x.db.sqlite_execucao import ExecucaoSqlite
 from raio_x.db.sqlite_migracao import MigracaoSqlite
+from raio_x.db.sqlite_prospeccao import ProspeccaoSqlite
 from raio_x.db.sqlite_observacoes import ObservacoesSqlite
 from raio_x.erros import BancoOcupado, ErroPersistencia
 
@@ -293,7 +294,7 @@ def _aplicar_uma(
 
 
 class ArmazenamentoSqlite:
-    """Os dois arquivos abertos e os adaptadores das portas `empresas`, `observacoes`, `migracao` e `execucao`."""
+    """Os dois arquivos abertos e os adaptadores das portas `empresas`, `observacoes`, `migracao`, `execucao` e `prospeccao`."""
 
     def __init__(
         self,
@@ -310,6 +311,7 @@ class ArmazenamentoSqlite:
         self.observacoes = ObservacoesSqlite(self)
         self.migracao = MigracaoSqlite(self)
         self.execucao = ExecucaoSqlite(self)
+        self.prospeccao = ProspeccaoSqlite(self)
 
     @classmethod
     def abrir(

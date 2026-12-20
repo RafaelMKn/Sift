@@ -10,7 +10,7 @@
     raio-x db importar saida/ [--lote planilha_kit:urls_exemplo.csv]
     raio-x backup saida/ destino/           # saida/ -> .tar.gz verificável (feche o app antes)
     raio-x restaurar arquivo.tar.gz saida/ [--substituir]
-    raio-x web [--saida saida/] [--host 127.0.0.1] [--porta 8000]   # API + front (extra [web])
+    raio-x web [--saida saida/] [--host 127.0.0.1] [--porta 8000] [--catalogo RAIZ]   # API + front (extra [web])
     raio-x catalogo importar --raiz R --rfb pasta/ --osm extrato.osm.pbf --versao-rfb V --versao-osm V
     raio-x catalogo reverter|situacao --raiz R
     raio-x catalogo consultar --raiz R [--uf UF] [--municipio COD] [--cnae C] [--tipo-negocio T]
@@ -56,6 +56,7 @@ from raio_x.provedores_ia import (
 
 if TYPE_CHECKING:
     from raio_x.db.sqlite import ArmazenamentoSqlite
+    from raio_x.web.prospeccoes import FabricaDeProspeccao
 
 # Arquivo de saída com versão de esquema mais nova que a suportada (#5).
 _VERSAO_NAO_SUPORTADA = (
@@ -127,6 +128,50 @@ def ligar_persistencia(pasta: Path | str) -> Persistencia:
         ServicoObservacoes(armazenamento.observacoes),
         armazenamento,
     )
+
+
+def ligar_prospeccao(
+    pasta_do_banco: Path | str,
+    raiz_do_catalogo: Path | str,
+    workspace_id: str = "beta",
+) -> "FabricaDeProspeccao":
+    """Raiz de composição da ProspectingRun (#154): uma porta nova por pedido, no mesmo Workspace.
+
+    A conexão do SQLite é de uma thread só e o FastAPI roda cada rota numa thread do pool; por isso
+    a `web` recebe esta fábrica, não um serviço já aberto. O banco e o catálogo são abertos aqui, e a
+    `web` nunca os importa (contratos `web-sem-db` e `web-sem-catalogo` do .importlinter). O catálogo
+    é aberto só quando a descoberta precisa dele: sem versão publicada, a recusa é `fonte_indisponivel`.
+    """
+    from contextlib import contextmanager
+
+    from raio_x.catalogo import abrir as abrir_catalogo
+    from raio_x.db.sqlite import ArmazenamentoSqlite
+    from raio_x.discovery import AdaptadorCatalogo, Descobridor, ResolvedorDeEmpresas
+    from raio_x.execucao.prospeccao import ServicoProspeccao
+
+    @contextmanager
+    def porta():
+        armazenamento = ArmazenamentoSqlite.abrir(pasta_do_banco)
+
+        @contextmanager
+        def descobridor():
+            with abrir_catalogo(raiz_do_catalogo) as versao:
+                yield Descobridor(
+                    [AdaptadorCatalogo(versao)],
+                    ResolvedorDeEmpresas(armazenamento.empresas, workspace_id),
+                )
+
+        try:
+            yield ServicoProspeccao(
+                workspace_id=workspace_id,
+                execucao=armazenamento.execucao,
+                prospeccao=armazenamento.prospeccao,
+                fabrica=descobridor,
+            )
+        finally:
+            armazenamento.fechar()
+
+    return porta
 
 
 def _coletar(entrada, saida):
@@ -261,17 +306,36 @@ def _restaurar(a) -> int:
     return 0
 
 
-def _web(a) -> int:
-    import uvicorn
+def _raiz_do_catalogo(a) -> str | None:
+    """A raiz do catálogo que liga a prospecção: `--catalogo` vence `SIFT_CATALOGO_RAIZ`."""
+    return a.catalogo or os.environ.get("SIFT_CATALOGO_RAIZ") or None
+
+
+def _app_da_web(a):
+    """O app que o servidor entrega; com catálogo configurado, a API de prospecção vem ligada."""
     from raio_x.web.app import criar_app
 
+    raiz = _raiz_do_catalogo(a)
+    if raiz is None:
+        return criar_app(a.saida, host=a.host)
+    from raio_x.db.sqlite import pasta_do_banco
+
+    return criar_app(
+        a.saida,
+        host=a.host,
+        prospeccao=ligar_prospeccao(pasta_do_banco(a.saida), raiz),
+    )
+
+
+def _web(a) -> int:
+    import uvicorn
+
+    app = _app_da_web(a)
     print(
         f"Sift em http://{a.host}:{a.porta}  (saída: {Path(a.saida).resolve()})",
         flush=True,
     )
-    uvicorn.run(
-        criar_app(a.saida, host=a.host), host=a.host, port=a.porta, log_level="warning"
-    )
+    uvicorn.run(app, host=a.host, port=a.porta, log_level="warning")
     return 0
 
 
@@ -386,6 +450,13 @@ def main(argv=None) -> int:
     w.add_argument("--saida", default="saida")
     w.add_argument("--host", default="127.0.0.1")
     w.add_argument("--porta", type=int, default=8000)
+    w.add_argument(
+        "--catalogo",
+        default=None,
+        metavar="RAIZ",
+        help="raiz do catálogo regional que a prospecção (/api/prospeccoes) lê; "
+        "sem ela a variável SIFT_CATALOGO_RAIZ; sem nenhuma, a API responde 503",
+    )
 
     a = p.parse_args(argv)
     if a.comando == "zona":
