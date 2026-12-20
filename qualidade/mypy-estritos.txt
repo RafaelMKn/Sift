@@ -51,3 +51,5 @@ raio_x.migracao_beta
 raio_x.migracao_beta.carga
 raio_x.migracao_beta.leitura
 raio_x.migracao_beta.relatorio
+raio_x.site
+raio_x.site.extracao
