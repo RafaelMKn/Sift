@@ -495,3 +495,221 @@ def test_issue_213_nenhum_digito_do_numero_esta_nos_arquivos_publicados(
         itens = {e.cnpj: e for e in catalogo.estabelecimentos(limite=10).itens}
     assert itens[cnpj_sintetico(1)].nome_empresarial == f"Titular {CPF_MASCARA}"
     assert itens[cnpj_sintetico(3)].nome_empresarial == f"Empresa {numero(44, 9)}"
+
+
+# ------------- rodada 2 (QA, #214): limite da cadeia inteira também no caminho do CPF antigo
+#
+# Cadeia = dígitos unidos por um único separador (`.`, `-`, espaço ou `/`). De 9 a 11
+# dígitos a cadeia inteira vira a máscara; de 12 em diante fica inteira, em qualquer borda.
+# Para o CPF antigo (11 dígitos 3-3-3-2), só `.`, `-` e `/` colam o vizinho: o espaço
+# separa dois números, como na #129 (`0001 <CPF>`, `<CPF> <CNPJ>`). Exceção histórica da
+# #129: `<CPF>-5` (hífen e um único dígito isolado) sai mascarado e o `-5` fica. A segunda
+# aplicação da máscara nunca muda o resultado.
+
+TODOS_OS_SEPARADORES = {"ponto": ".", "hifen": "-", "espaco": " ", "barra": "/"}
+LADOS = (
+    "direita_mais_1",
+    "esquerda_mais_1",
+    "onze_mais_nove",
+    "nove_mais_onze",
+    "onze_mais_dez",
+)
+
+
+def _cpf_antigo(n: int, pontuado: bool) -> str:
+    """11 dígitos no formato antigo (3-3-3-2), seco ou pontuado; DV inválido."""
+    c = numero(n, 11)
+    return f"{c[:3]}.{c[3:6]}.{c[6:9]}-{c[9:]}" if pontuado else c
+
+
+def _casos_de_borda() -> list[tuple[str, str, str]]:
+    """(id, nome, esperado): 11 e 12 dígitos nas duas bordas, todos os separadores."""
+    m = CPF_MASCARA
+    casos: list[tuple[str, str, str]] = []
+    n = 50
+    for forma, pontuado in (("seco", False), ("pontuado", True)):
+        for nome_sep, sep in TODOS_OS_SEPARADORES.items():
+            n += 1
+            cpf = _cpf_antigo(n, pontuado)
+            nove, dez = numero(n + 100, 9), numero(n + 200, 10)
+            junto = sep in ".-/"  # cola o vizinho: a cadeia de 12 ou mais fica inteira
+            nomes = {
+                # 12 dígitos: o dígito extra à direita. Só `-` é a exceção da #129.
+                "direita_mais_1": (
+                    f"Titular {cpf}{sep}5 ME",
+                    f"Titular {m}-5 ME"
+                    if sep == "-"
+                    else (None if junto else f"Titular {m} 5 ME"),
+                ),
+                # 12 dígitos: o dígito extra à esquerda.
+                "esquerda_mais_1": (
+                    f"Titular 5{sep}{cpf} ME",
+                    None if junto else f"Titular 5 {m} ME",
+                ),
+                # 11 + 9, 9 + 11 e 11 + 10 (20 e 21 dígitos).
+                "onze_mais_nove": (
+                    f"Titular {cpf}{sep}{nove}",
+                    None if junto else f"Titular {m} {m}",
+                ),
+                "nove_mais_onze": (
+                    f"Titular {nove}{sep}{cpf}",
+                    None if junto else f"Titular {m} {m}",
+                ),
+                "onze_mais_dez": (
+                    f"Titular {cpf}{sep}{dez}",
+                    None if junto else f"Titular {m} {m}",
+                ),
+            }
+            for lado in LADOS:
+                nome, esperado = nomes[lado]
+                casos.append((f"{forma}_{nome_sep}_{lado}", nome, esperado or nome))
+    # Dígito à direita do CPF antigo: só o `-d` exato e isolado é a exceção.
+    cpf = _cpf_antigo(60, False)
+    fora = numero(61, 11)
+    fora = f"{fora[:4]}.{fora[4:8]}.{fora[8:]}"  # 4-4-3: não é o formato antigo
+    for id_, nome, esperado in (
+        ("hifen_e_dois_digitos", f"Titular {cpf}-55", f"Titular {cpf}-55"),
+        ("hifen_digito_e_ponto_digito", f"Titular {cpf}-5.5", f"Titular {cpf}-5.5"),
+        ("hifen_digito_e_barra_digito", f"Titular {cpf}-5/5", f"Titular {cpf}-5/5"),
+        ("hifen_digito_e_hifen_digito", f"Titular {cpf}-5-5", f"Titular {cpf}-5-5"),
+        ("hifen_digito_e_depois_letra", f"Titular {cpf}-5 x", f"Titular {m}-5 x"),
+        ("hifen_digito_e_depois_barra", f"Titular {cpf}-5/", f"Titular {m}-5/"),
+        ("hifen_digito_e_espaco_digito", f"Titular {cpf}-5 7", f"Titular {m}-5 7"),
+        ("hifen_digito_no_fim", f"{cpf}-5", f"{m}-5"),
+        (
+            "onze_fora_do_formato_antigo_mais_um",
+            f"Titular {fora}-5",
+            f"Titular {fora}-5",
+        ),
+    ):
+        casos.append((id_, nome, esperado))
+    return casos
+
+
+BORDAS = _casos_de_borda()
+
+
+@pytest.mark.parametrize(
+    ("entrada", "esperado"), [c[1:] for c in BORDAS], ids=[c[0] for c in BORDAS]
+)
+def test_issue_213_r2_cadeia_inteira_nas_duas_bordas_e_segunda_aplicacao(
+    entrada: str, esperado: str
+) -> None:
+    saida = mascarar_cpf_no_nome(entrada)
+    assert saida == esperado
+    assert mascarar_cpf_no_nome(saida) == saida  # segunda aplicação: mesmo resultado
+
+
+def test_issue_213_r2_matriz_de_borda_cobre_todos_os_separadores() -> None:
+    ids = {c[0] for c in BORDAS}
+    for forma in ("seco", "pontuado"):
+        for sep in TODOS_OS_SEPARADORES:
+            for lado in LADOS:
+                assert f"{forma}_{sep}_{lado}" in ids
+    # Fica inteira toda cadeia colada por `.`, `-` ou `/` (menos a exceção do `-5`).
+    inteiras = {c[0] for c in BORDAS if c[1] == c[2]}
+    for forma in ("seco", "pontuado"):
+        for sep in ("ponto", "hifen", "barra"):
+            for lado in LADOS:
+                if (sep, lado) != ("hifen", "direita_mais_1"):
+                    assert f"{forma}_{sep}_{lado}" in inteiras
+    # Muda o que o espaço separa e a exceção do hífen.
+    mudam = {c[0] for c in BORDAS if c[1] != c[2]}
+    assert mudam == (
+        {f"{f}_espaco_{lado}" for f in ("seco", "pontuado") for lado in LADOS}
+        | {f"{f}_hifen_direita_mais_1" for f in ("seco", "pontuado")}
+        | {
+            "hifen_digito_e_depois_letra",
+            "hifen_digito_e_depois_barra",
+            "hifen_digito_e_espaco_digito",
+            "hifen_digito_no_fim",
+        }
+    )
+
+
+def test_issue_213_r2_o_efeito_da_barra_com_nove_digitos_nao_muda_na_segunda_chamada() -> (
+    None
+):
+    # Reprodução do laudo: 11 dígitos no formato antigo, `/` e 9 dígitos.
+    nome = f"Titular {_cpf_antigo(70, False)}/{numero(71, 9)}"
+    primeira = mascarar_cpf_no_nome(nome)
+    assert primeira == nome
+    assert mascarar_cpf_no_nome(primeira) == primeira
+
+
+def test_issue_213_r2_cpf_antigo_e_um_digito_por_barra_nao_e_mascarado_em_parte() -> (
+    None
+):
+    # Reprodução do laudo: CPF no formato antigo, `/` e um dígito: cadeia de 12, inteira.
+    nome = f"Titular {_cpf_antigo(72, True)}/5"
+    assert mascarar_cpf_no_nome(nome) == nome
+
+
+def test_issue_213_r2_espaco_separa_o_cpf_antigo_do_vizinho_como_na_129() -> None:
+    m = CPF_MASCARA
+    cpf = _cpf_antigo(73, False)
+    assert mascarar_cpf_no_nome(f"Titular 0001 {cpf}") == f"Titular 0001 {m}"
+    assert mascarar_cpf_no_nome(f"Titular {cpf} {cnpj_sintetico(9)}") == (
+        f"Titular {m} {cnpj_sintetico(9)}"
+    )
+    # O vizinho de 9 dígitos que sobra vira cadeia própria, já na primeira chamada.
+    nome = f"Titular {cpf} {numero(74, 9)}"
+    assert mascarar_cpf_no_nome(nome) == f"Titular {m} {m}"
+
+
+def _cenario_bordas() -> dict[int, tuple[str, str, str, str]]:
+    return {
+        n: (id_, EI, nome, f"Loja {nome}")
+        for n, (id_, nome, _esperado) in enumerate(BORDAS, start=1)
+    }
+
+
+@pytest.fixture(scope="module")
+def recorte_bordas(tmp_path_factory: pytest.TempPathFactory) -> Any:
+    pasta = tmp_path_factory.mktemp("bordas213")
+    return ler_recorte_rfb(**_arquivos(pasta, _cenario_bordas()))
+
+
+def test_issue_213_r2_leitor_nos_dois_campos_com_o_contador_exato(
+    recorte_bordas: Any,
+) -> None:
+    por_cnpj = {e["cnpj"]: e for e in recorte_bordas.estabelecimentos}
+    assert len(por_cnpj) == len(BORDAS)
+    for n, (id_, _entrada, esperado) in enumerate(BORDAS, start=1):
+        registro = por_cnpj[cnpj_sintetico(n)]
+        assert registro["nome_empresarial"] == esperado, id_
+        assert registro["nome_fantasia"] == f"Loja {esperado}", id_
+    # Contador: dois campos por nome que mudou; zero para a cadeia que fica inteira.
+    mudaram = sum(1 for _id, entrada, esperado in BORDAS if entrada != esperado)
+    assert mudaram == 2 * 5 + 2 + 4  # espaço (5 lados x 2 formas) + `-5` + 4 extras
+    assert recorte_bordas.nomes_mascarados == 2 * mudaram
+
+
+def test_issue_213_r2_cadeia_de_12_digitos_conta_zero_e_nao_muda_no_ei(
+    tmp_path: Path,
+) -> None:
+    recorte = _recorte(
+        tmp_path,
+        [
+            (
+                EI,
+                f"Titular {_cpf_antigo(80, True)}/5",
+                f"Loja {_cpf_antigo(81, False)}.5",
+            )
+        ],
+    )
+    assert recorte.nomes_mascarados == 0
+    assert recorte.estabelecimentos[0]["nome_empresarial"] == (
+        f"Titular {_cpf_antigo(80, True)}/5"
+    )
+
+
+def test_issue_213_r2_quem_nao_e_ei_nao_muda_nas_bordas(tmp_path: Path) -> None:
+    nomes = {
+        n: (id_, NAO_EI, e, f"Loja {e}") for n, (id_, e, _x) in enumerate(BORDAS, 1)
+    }
+    recorte = ler_recorte_rfb(**_arquivos(tmp_path, nomes))
+    por_cnpj = {e["cnpj"]: e for e in recorte.estabelecimentos}
+    for n, (id_, entrada, _esperado) in enumerate(BORDAS, start=1):
+        assert por_cnpj[cnpj_sintetico(n)]["nome_empresarial"] == entrada, id_
+    assert recorte.nomes_mascarados == 0
