@@ -109,6 +109,11 @@ def escrever_com(
     return caminho
 
 
+def pasta_do(extrato: Path) -> Path:
+    """Pasta onde `_ler_fronteira` grava o índice de localizações do teste."""
+    return extrato.parent
+
+
 def chaves(pontos: list[dict[str, Any]]) -> set[tuple[str, int]]:
     return {(p["tipo_objeto"], p["osm_id"]) for p in pontos}
 
@@ -398,7 +403,7 @@ def test_nos_de_fora_do_retangulo_nao_sao_guardados(tmp_path: Path) -> None:
     ]
     via_solta: Via = (6100, [6002, 6003], {"highway": "path"})
     extrato = escrever_com(tmp_path, (nos_extra, [via_solta], []))
-    caixa = modulo_osm._ler_fronteira(extrato).caixa  # noqa: SLF001
+    caixa = modulo_osm._ler_fronteira(extrato, pasta_do(extrato)).caixa  # noqa: SLF001
     assert (caixa.oeste, caixa.sul, caixa.leste, caixa.norte) == (
         -44.0,
         -23.5,
@@ -434,7 +439,7 @@ def _guardado_com(pasta: Path, quantas: int) -> tuple[dict[str, set[int]], int |
     """Ids do extrato reduzido e as ignoradas, com o RJ fixo e `quantas` relações de fora."""
     pasta.mkdir()
     extrato = escrever_com(pasta, varias_fora(100000, quantas))
-    caixa = modulo_osm._ler_fronteira(extrato).caixa  # noqa: SLF001
+    caixa = modulo_osm._ler_fronteira(extrato, pasta_do(extrato)).caixa  # noqa: SLF001
     reduzido = pasta / "reduzido.osm.pbf"
     ignoradas = reduzir_para_o_recorte(extrato, reduzido, caixa)
     return _ids_do_reduzido(reduzido), ignoradas
@@ -503,7 +508,7 @@ def test_relacao_que_toca_a_caixa_guarda_tambem_os_nos_de_fora_dela(
     relacao: Relacao = (7020, [("way", 7010, "outer")], dict(DENTISTA))
     extrato = escrever_com(tmp_path, (nos, [via], [relacao]))
     reduzido = tmp_path / "toca.osm.pbf"
-    caixa = modulo_osm._ler_fronteira(extrato).caixa  # noqa: SLF001
+    caixa = modulo_osm._ler_fronteira(extrato, pasta_do(extrato)).caixa  # noqa: SLF001
     reduzir_para_o_recorte(extrato, reduzido, caixa)
     ids = _ids_do_reduzido(reduzido)
     assert {7000, 7001, 7002, 7003} <= ids["node"]
@@ -537,7 +542,7 @@ def test_relacao_que_toca_por_uma_via_guarda_a_outra_via_e_o_membro_que_e_no(
     assert chaves(leitura.pontos) == set(ESPERADOS) | {("relation", 7620)}
     assert leitura.relatorio == RelatorioOsm(1, 0)
     reduzido = tmp_path / "dois-aneis.osm.pbf"
-    caixa = modulo_osm._ler_fronteira(extrato).caixa  # noqa: SLF001
+    caixa = modulo_osm._ler_fronteira(extrato, pasta_do(extrato)).caixa  # noqa: SLF001
     reduzir_para_o_recorte(extrato, reduzido, caixa)
     assert {7500, 7501, 7502, 7503} <= _ids_do_reduzido(reduzido)["node"]
 
@@ -594,6 +599,94 @@ def test_via_da_lista_solta_que_toca_a_caixa_entra_e_a_de_fora_nao(
     )
     leitura = ler_extrato(extrato)
     assert chaves(leitura.pontos) == set(ESPERADOS) | {("way", 7210)}
+
+
+class EspiaoDeIndices:
+    """Registra cada `with_locations` do Pyosmium: o arquivo lido e o índice pedido."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.chamadas: list[tuple[str, str, bool]] = []
+        original = osmium.FileProcessor.with_locations
+        espiao = self
+
+        def registrar(self: Any, storage: str = "flex_mem") -> Any:
+            resultado = original(self, storage)
+            partes = storage.split(",", 1)
+            existe = len(partes) == 2 and Path(partes[1]).exists()
+            espiao.chamadas.append((str(self._file), storage, existe))
+            return resultado
+
+        monkeypatch.setattr(osmium.FileProcessor, "with_locations", registrar)
+
+    def arquivos_de_indice(self) -> list[Path]:
+        return [Path(s.split(",", 1)[1]) for _, s, _ in self.chamadas]
+
+
+def _temporaria_do_teste(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    temporaria = tmp_path / "tmp"
+    temporaria.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temporaria))
+    return temporaria
+
+
+def test_o_indice_de_localizacoes_fica_em_disco_e_o_extrato_de_origem_nao_o_usa(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    temporaria = _temporaria_do_teste(tmp_path, monkeypatch)
+    espiao = EspiaoDeIndices(monkeypatch)
+    extrato = escrever_com(tmp_path, varias_fora(100000, 3))
+    assert chaves(ler_extrato(extrato).pontos) == set(ESPERADOS)
+    # Os dois extratos reduzidos são lidos com índice; nenhum com o de memória.
+    assert len(espiao.chamadas) == 2
+    for arquivo, storage, existe in espiao.chamadas:
+        assert storage.startswith(
+            f"{modulo_osm.INDICE_EM_DISCO},{temporaria}/sift-osm-"
+        )
+        assert existe  # o arquivo do índice existe enquanto o objeto é lido
+        assert arquivo != str(extrato)  # o extrato de origem nunca é indexado
+    assert {Path(a).name for a, _, _ in espiao.chamadas} == {
+        "fronteira.osm.pbf",
+        "recorte.osm.pbf",
+    }
+    assert not any(p.exists() for p in espiao.arquivos_de_indice())
+    assert list(temporaria.iterdir()) == []
+
+
+def test_o_indice_em_disco_e_apagado_tambem_na_recusa(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    temporaria = _temporaria_do_teste(tmp_path, monkeypatch)
+    espiao = EspiaoDeIndices(monkeypatch)
+    quebrado = escrever_com(tmp_path, quebrada(1000, "anel_aberto", DENTRO))
+    with pytest.raises(ExtratoInvalido) as erro:
+        ler_extrato(quebrado)
+    assert erro.value.motivo == "geometria_incompleta"
+    assert len(espiao.arquivos_de_indice()) == 2  # a recusa vem depois dos dois índices
+    assert not any(p.exists() for p in espiao.arquivos_de_indice())
+    assert list(temporaria.iterdir()) == []
+
+
+def test_o_indice_em_disco_e_apagado_tambem_em_erro_inesperado(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    temporaria = _temporaria_do_teste(tmp_path, monkeypatch)
+    espiao = EspiaoDeIndices(monkeypatch)
+
+    def estoura(*_: Any) -> None:
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(modulo_osm, "_selecionar", estoura)
+    with pytest.raises(ExtratoInvalido) as erro:
+        ler_extrato(escrever_com(tmp_path))
+    assert erro.value.motivo == "extrato_ilegivel"
+    assert len(espiao.arquivos_de_indice()) == 1  # só o da fronteira chegou a existir
+    assert not any(p.exists() for p in espiao.arquivos_de_indice())
+    assert list(temporaria.iterdir()) == []
+
+
+def test_so_o_indice_em_disco_e_aceito_pelo_osmium_na_instalacao() -> None:
+    # O tipo escolhido existe no Pyosmium instalado (o do uv.lock).
+    assert modulo_osm.INDICE_EM_DISCO in osmium.index.map_types()
 
 
 def test_leitura_nao_deixa_arquivo_temporario_para_tras(
@@ -656,7 +749,7 @@ def test_no_da_lista_sem_localizacao_recusa_o_extrato_antes_de_qualquer_filtro(
 
 
 def test_caixa_da_fronteira_inclui_as_bordas_e_ignora_o_resto(tmp_path: Path) -> None:
-    caixa = modulo_osm._ler_fronteira(escrever_com(tmp_path)).caixa  # noqa: SLF001
+    caixa = modulo_osm._ler_fronteira(escrever_com(tmp_path), tmp_path).caixa  # noqa: SLF001
     for lon, lat in [(-44.0, -23.5), (-40.0, -21.0), (-42.0, -22.0)]:
         assert caixa.contem(lon, lat)
     for lon, lat in [

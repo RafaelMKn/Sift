@@ -103,6 +103,8 @@ CHAVES_DE_SELECAO = frozenset(etiqueta.split("=")[0] for etiqueta in ETIQUETAS)
 # Relações da lista que tocam o recorte e ficam incompletas: acima desta fração (1%)
 # delas, o extrato é cortado ou corrompido e a carga é recusada (`geometria_incompleta`).
 TETO_DESCARTADAS_POR_CEM = 1
+# Tipo do índice de localizações dos nós: em arquivo, nunca na memória (`_indice_de_localizacoes`).
+INDICE_EM_DISCO = "sparse_file_array"
 
 Anel = tuple[tuple[float, float], ...]  # vértices (longitude, latitude)
 
@@ -258,9 +260,24 @@ def _entidades(extrato: Path, tipo: Any) -> Any:
     return osmium.FileProcessor(str(extrato), tipo)
 
 
-def _abrir(extrato: Path, *filtros: Any) -> Any:
-    """Processador do Pyosmium com localizações e a montagem de áreas."""
-    return osmium.FileProcessor(str(extrato)).with_locations().with_areas(*filtros)
+def _indice_de_localizacoes(pasta: Path, nome: str) -> str:
+    """Índice de localizações dos nós EM DISCO, num arquivo da pasta temporária da leitura.
+
+    Único ponto que cria um índice: o padrão do Pyosmium (`flex_mem`) guarda a posição de
+    todos os nós na memória, e foi o que estourou o limite com o extrato do Sudeste.
+    `sparse_file_array` guarda um registro (id, longitude, latitude) por nó num arquivo e
+    não depende do maior id (o `dense_file_array` ocupa o espaço de todos os ids até o
+    maior, e os ids do OSM passam de 10 bilhões). Exige o extrato ordenado por id, como o
+    `.osm.pbf` do Geofabrik. O arquivo some com a pasta temporária, também na recusa.
+    """
+    return f"{INDICE_EM_DISCO},{pasta / nome}"
+
+
+def _abrir(extrato: Path, indice: str, *filtros: Any) -> Any:
+    """Processador do Pyosmium com localizações (índice em disco) e a montagem de áreas."""
+    return (
+        osmium.FileProcessor(str(extrato)).with_locations(indice).with_areas(*filtros)
+    )
 
 
 def _vias_da_fronteira(extrato: Path) -> frozenset[int]:
@@ -278,15 +295,16 @@ def _vias_da_fronteira(extrato: Path) -> frozenset[int]:
     return relacoes[0]
 
 
-def _ler_fronteira(extrato: Path) -> Fronteira:
+def _ler_fronteira(extrato: Path, pasta: Path) -> Fronteira:
     """Monta a fronteira e recusa a que o Pyosmium só conseguiu montar em parte."""
     vias = _vias_da_fronteira(extrato)
     vistas: set[int] = set()
     nos_das_vias: set[int] = set()
     aneis: AneisDaArea | None = None
     fronteira: Fronteira | None = None
+    indice = _indice_de_localizacoes(pasta, "indice-fronteira.bin")
     for objeto in _abrir(
-        extrato, osmium.filter.TagFilter(("boundary", "administrative"))
+        extrato, indice, osmium.filter.TagFilter(("boundary", "administrative"))
     ):
         if objeto.is_way() and objeto.id in vias:
             vistas.add(objeto.id)
@@ -400,7 +418,7 @@ def _registro(objeto: Any, posicao: tuple[str, int, float, float]) -> dict[str, 
 
 
 def _selecionar(
-    extrato: Path, fronteira: Fronteira, ignoradas_na_classificacao: int
+    extrato: Path, fronteira: Fronteira, ignoradas_na_classificacao: int, pasta: Path
 ) -> LeituraOsm:
     """Pontos da lista dentro da fronteira, lidos do extrato reduzido ao recorte.
 
@@ -416,7 +434,10 @@ def _selecionar(
     vias_no_recorte: set[int] = set()
     aneis_das_relacoes: dict[int, AneisDaArea] = {}
     candidatos: list[tuple[int | None, dict[str, Any]]] = []
-    for objeto in _abrir(extrato, osmium.filter.KeyFilter(*sorted(CHAVES_GUARDADAS))):
+    indice = _indice_de_localizacoes(pasta, "indice-recorte.bin")
+    for objeto in _abrir(
+        extrato, indice, osmium.filter.KeyFilter(*sorted(CHAVES_GUARDADAS))
+    ):
         if objeto.is_way() and objeto.id in vias_das_relacoes:
             nos_das_vias[objeto.id] = {n.ref for n in objeto.nodes}
             if _toca(objeto.nodes, caixa):
@@ -576,10 +597,10 @@ def ler_extrato(extrato: Path | str) -> LeituraOsm:
         with tempfile.TemporaryDirectory(prefix="sift-osm-") as temporaria:
             reduzido_da_fronteira = Path(temporaria) / "fronteira.osm.pbf"
             _reduzir_fronteira(caminho, reduzido_da_fronteira)
-            fronteira = _ler_fronteira(reduzido_da_fronteira)
+            fronteira = _ler_fronteira(reduzido_da_fronteira, Path(temporaria))
             reduzido = Path(temporaria) / "recorte.osm.pbf"
             ignoradas = reduzir_para_o_recorte(caminho, reduzido, fronteira.caixa)
-            return _selecionar(reduzido, fronteira, ignoradas)
+            return _selecionar(reduzido, fronteira, ignoradas, Path(temporaria))
     except ExtratoInvalido:
         raise
     except (RuntimeError, OSError, ValueError, osmium.InvalidLocationError) as erro:
