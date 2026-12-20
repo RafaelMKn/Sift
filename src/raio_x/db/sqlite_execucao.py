@@ -558,16 +558,24 @@ class ExecucaoSqlite:
 
     @classmethod
     def _duracao(cls, valor: object) -> timedelta:
+        """A duração do lease como `timedelta`, sempre de pelo menos 1 microssegundo.
+
+        O `timedelta` tem resolução de 1 microssegundo: `0.0000001` s é positivo, mas vira zero, e um
+        lease de duração zero já nasce vencido (o prazo é igual ao relógio). A conferência é feita
+        sobre o valor convertido, antes de qualquer leitura do relógio ou gravação.
+        """
         if (
             isinstance(valor, bool)
             or not isinstance(valor, int | float)
             or not math.isfinite(valor)
             or not 0 < valor <= cls._LIMITE_DO_LEASE_S
+            or (duracao := timedelta(seconds=valor)) <= timedelta(0)
         ):
             raise ExecucaoInvalida(
-                f"A duração do lease deve ser um número de segundos maior que 0 e até {cls._LIMITE_DO_LEASE_S}."
+                "A duração do lease deve ser um número de segundos de pelo menos 1 microssegundo"
+                f" e até {cls._LIMITE_DO_LEASE_S}."
             )
-        return timedelta(seconds=valor)
+        return duracao
 
     @staticmethod
     def _fim_do_lease(agora: str, duracao: timedelta) -> datetime:

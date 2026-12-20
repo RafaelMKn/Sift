@@ -1222,3 +1222,65 @@ def test_renovar_um_lease_com_outro_fuso_grava_o_maior_em_utc_canonico(fila, arm
         tomado, duracao_lease_s=30
     )  # o novo prazo é bem menor: não encurta
     assert renovado.lease_expira_em == "2999-01-01T03:00:00.000000+00:00"
+
+
+# Rodada 3 (QA do PR #168, L-012): a duração positiva que vira zero na conversão para
+# `timedelta` (resolução de 1 microssegundo) dava um lease já vencido e gastava uma tentativa.
+ABAIXO_DA_RESOLUCAO = [
+    1e-7,
+    4.9e-7,
+    5e-7,
+]  # `timedelta(seconds=...)` arredonda todas para 0
+
+
+@pytest.mark.parametrize("duracao", ABAIXO_DA_RESOLUCAO)
+def test_tomar_com_duracao_abaixo_da_resolucao_e_recusado_sem_gravar(
+    fila, arm, duracao
+):
+    (item,) = _enfileirar(fila)
+    antes = _foto(arm)
+    with pytest.raises(ExecucaoInvalida, match="duração"):
+        fila.tomar("w1", duracao_lease_s=duracao)
+    assert _foto(arm) == antes
+    lido = arm.execucao.obter_work_item(WS_A, item.work_item_id)
+    assert (lido["estado"], lido["tentativas"], lido["dono"]) == ("pendente", 0, None)
+
+
+@pytest.mark.parametrize("duracao", ABAIXO_DA_RESOLUCAO)
+def test_o_adaptador_recusa_duracao_abaixo_da_resolucao_antes_de_ler_o_relogio(
+    fila, arm, duracao
+):
+    _enfileirar(fila)
+    antes = _foto(arm)
+    lidos: list[str] = []
+
+    def relogio():
+        lidos.append("lido")
+        return CANONICO
+
+    with pytest.raises(ExecucaoInvalida, match="duração"):
+        arm.execucao.tomar_work_item(
+            WS_A, "w1", relogio=relogio, duracao_lease_s=duracao
+        )
+    assert lidos == [] and _foto(arm) == antes
+
+
+@pytest.mark.parametrize("duracao", ABAIXO_DA_RESOLUCAO)
+def test_renovar_com_duracao_abaixo_da_resolucao_e_recusado_sem_gravar(
+    fila, arm, duracao
+):
+    tomado = _preparar_tomado(fila)
+    antes = _foto(arm)
+    with pytest.raises(ExecucaoInvalida, match="duração"):
+        fila.renovar(tomado, duracao_lease_s=duracao)
+    assert _foto(arm) == antes
+
+
+def test_um_microssegundo_ainda_e_aceito_e_o_lease_vale_depois_do_relogio(
+    fila, relogio
+):
+    _enfileirar(fila)
+    tomado = fila.tomar("w1", duracao_lease_s=0.000001)
+    assert tomado is not None and tomado.tentativas == 1
+    assert tomado.lease_expira_em == "2026-12-01T12:00:00.000001+00:00"
+    assert datetime.fromisoformat(tomado.lease_expira_em) > relogio()
