@@ -4,7 +4,7 @@ Parte 1 da [#35](https://github.com/RafaelMKn/Sift/issues/35), na issue [#153](h
 
 Fora desta parte, e não feito no código:
 
-- gravar `ProspectingRun` e a prévia com seleção (parte 2, depois do esquema de execução da [#145](https://github.com/RafaelMKn/Sift/issues/145), na [#154](https://github.com/RafaelMKn/Sift/issues/154));
+- gravar `ProspectingRun` e a prévia com seleção (parte 2, depois do esquema de execução da [#145](https://github.com/RafaelMKn/Sift/issues/145)): entregue na [#154](https://github.com/RafaelMKn/Sift/issues/154), em [prospecção](prospeccao.md);
 - busca web e qualquer fonte que o [manifesto de fontes](../coleta/politicas-fontes.md) não autorize para descoberta;
 - interpretar `icp` e `oferta` (o ICP versionado é da [#46](https://github.com/RafaelMKn/Sift/issues/46));
 - alterar o catálogo, `empresas.py`, `tarefas.py`, a web ou a CLI. A CLI `catalogo consultar` da [#115](https://github.com/RafaelMKn/Sift/issues/115) usa a mesma API de leitura do catálogo e não é usada aqui.
@@ -114,7 +114,7 @@ Sem `cnaes` no plano, o aviso do OSM não existe e as mesmas regras valem, conta
 
 `Descoberta.pagina(tamanho, apos=None)` devolve uma `PaginaDeCandidatos` (`itens`, `proximo`, `total`) sobre `candidatos`, que o resultado congela. O tamanho vai de 1 a 1.000. O cursor é `<impressão>.<posição>`: a impressão resume o hash do plano, a versão de cada adaptador e tudo o que a lista devolve de cada item: o candidato, a situação, o critério, as Companies e a Establishment resolvidas. Cursor de outro plano, de outra versão do catálogo ou de outro estado do Workspace (uma empresa que passou a ser conhecida, ou a mesma situação com outra Company ou outra Establishment) levanta `CursorInvalido`, assim como cursor malformado ou além do fim. O mesmo plano, a mesma versão do catálogo e o mesmo estado do Workspace dão a mesma `Descoberta` e as mesmas páginas; `descobrir` não grava nada no Workspace nem no catálogo.
 
-Refazer a descoberta a cada página relê o catálogo; guardar a `Descoberta` em memória e paginá-la não. A persistência dela é da #154.
+Refazer a descoberta a cada página relê o catálogo; guardar a `Descoberta` em memória e paginá-la não. A #154 guarda a `Descoberta` na ProspectingRun e pagina por posição gravada, sem refazer a descoberta ([prospecção](prospeccao.md)).
 
 ## Como verificar
 

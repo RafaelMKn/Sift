@@ -1,0 +1,107 @@
+# ProspectingRun: plano congelado, prévia paginada e seleção (#154)
+
+Parte 2 da [#35](https://github.com/RafaelMKn/Sift/issues/35). A parte 1 ([descoberta](discovery.md)) calcula a `Descoberta` de um `QueryPlan` sem gravar nada; esta parte a grava. Os nomes e as chaves vêm da [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md): a ProspectingRun tem a chave `(workspace_id, prospecting_run_id)` e liga ao esquema de execução da [#145](execucao.md) por `investigation_run.prospecting_run_id` e pelo RunEvent.
+
+O que entra: a migração `0004_prospecting_run.sql`, `raio_x.db.sqlite_prospeccao` (adaptador), `raio_x.execucao.prospeccao` (serviço), `raio_x.execucao.prospeccao_modelo` (tipos, erros e porta, o único módulo que a `web` importa) e `raio_x.web.prospeccoes` (rotas). Não entra: tela (`web/`), execução dos itens (o executor é a parte 4 da [#34](https://github.com/RafaelMKn/Sift/issues/34)) e a ligação do `raio-x web` a um catálogo (pendente, abaixo).
+
+## Estados
+
+```text
+previa_pronta ──seleção──▶ selecionada        (uma vez; não volta)
+```
+
+- **Criar** é descobrir e gravar numa só chamada: a descoberta roda **antes** da transação de escrita, e o plano, o resultado e o evento `prospeccao_criada` entram juntos. Plano recusado ou fonte indisponível não grava nada (não há estado `falhou`: não existe execução a falhar).
+- **O plano não muda depois de criado.** O JSON do plano, o hash (`QueryPlan.sha256`, da parte 1), a impressão, as versões das fontes, as contagens, as recusas, os avisos e os candidatos são imutáveis: o banco recusa o `UPDATE` (`registro_imutavel`), e a prospecção não se apaga. A única mudança de uma prospecção é `previa_pronta` → `selecionada`, junto com as marcas dos escolhidos.
+- **Duplicar** cria **outra** prospecção do mesmo plano: relê o plano gravado, confere o hash gravado, descobre de novo (o catálogo pode ter outra versão), e grava `duplicada_de`. A original não é tocada.
+- **A prévia é idempotente.** Ler uma página nunca descobre de novo nem grava: a mesma página volta igual até a seleção, que só acrescenta as marcas `selecionado` e o `investigation_run_id` de cada escolhido.
+
+## Candidatos e ambíguos
+
+Cada candidato resolvido tem `identidade` (única na prospecção), `candidato`, `resolucao` e a marca de seleção. Os ambíguos (a raiz de CNPJ casa com mais de uma Company do Workspace) ficam gravados à parte e **não são selecionáveis**: o ambíguo precisa ser resolvido pelo operador antes. A prévia devolve os primeiros 200 e `total_ambiguos`.
+
+A descoberta para na `meta` de candidatos promovíveis, então uma seleção nunca passa da `meta` do plano.
+
+## Seleção
+
+`POST /api/prospeccoes/{id}/selecao` com `{"modo", "identidades", "confirmacao_orcamento": {"meta", "orcamento"}}`:
+
+- `modo: "automatica"`: todos os candidatos da prévia (nenhum ambíguo); não leva `identidades`.
+- `modo: "manual"`: de 1 a 10.000 identidades, sem repetição, todas candidatas desta prospecção (ambíguas ou desconhecidas são recusadas sem repetir o valor).
+- `confirmacao_orcamento` precisa ser exatamente a `meta` e o `orcamento` do plano congelado, não outro número que a tela mostrou.
+
+Tudo numa transação: a decisão (a prospecção ainda está em `previa_pronta`?) e os efeitos ficam juntos. Para cada escolhido, cria uma InvestigationRun `na_fila` com `tipo_origem = prospeccao` e `prospecting_run_id`, registra a criação (RunEvent) e grava a marca; no fim muda a prospecção para `selecionada` e registra `prospeccao_selecionada`. O banco confere que o número de marcados é o `total_selecionados` (`selecao_incoerente`). Nenhum WorkItem é criado: **iniciar** é do executor (parte 4 da #34).
+
+Repetir a mesma seleção devolve a mesma resposta com `criada: false` (HTTP 200) e não grava nada; uma seleção diferente da feita é `selecao_ja_feita` (409), sem efeito. Duas seleções ao mesmo tempo: a trava de escrita do SQLite ordena, uma ganha e a outra vê `selecionada`.
+
+## Rotas
+
+Só por acréscimo; as rotas existentes não mudam (o snapshot do OpenAPI só ganha caminhos). O Workspace é do servidor (quem monta a fábrica em `raio_x.cli.ligar_prospeccao`), nunca do pedido: nenhum cabeçalho ou campo o escolhe, e a prospecção de outro Workspace é `prospeccao_inexistente`.
+
+| Rota | O que faz | Sucesso |
+| --- | --- | --- |
+| `POST /api/prospeccoes` | corpo: o `QueryPlan` (`versao_plano` pode faltar e vale 1); congela o plano e a prévia | 201, a prospecção (`prospecting_run_id`, `plano_sha256`, `plano`, `total`, `total_ambiguos`, `contagens`, `recusas`, `avisos`, `versoes`, `estado`...) |
+| `GET /api/prospeccoes/{id}` | a prospecção | 200 |
+| `GET /api/prospeccoes/{id}/previa?tamanho=&apos=` | uma página: `itens`, `proximo`, `total`, `ambiguos`, `total_ambiguos`, `contagens`, `recusas`, `avisos`, `orcamento_esgotado`, `versoes`. `tamanho` de 1 a 1.000 (padrão 50); `apos` é o `proximo` da página anterior | 200 |
+| `POST /api/prospeccoes/{id}/selecao` | seleciona e cria as InvestigationRuns | 201, ou 200 se repetida (`criada: false`) |
+| `POST /api/prospeccoes/{id}/duplicar` | nova prospecção do mesmo plano | 201 |
+
+O cursor `proximo` é opaco e amarrado à prospecção (Workspace, id e hash do plano): o de outra prospecção, ou adulterado, é `cursor_invalido`.
+
+### Erros
+
+`{"detail": {"codigo": "...", "mensagem": "..."}}`. A mensagem é fixa: nunca repete o plano, a identidade, o cursor nem o corpo recebido (o 422 padrão do FastAPI repetiria; nestas rotas ele vira `corpo_invalido`). O OpenAPI descreve o 422 padrão; o corpo real é o desta tabela.
+
+| `codigo` | HTTP | Quando |
+| --- | --- | --- |
+| `plano_invalido` | 422 | o plano não é um `QueryPlan` válido, ou o catálogo recusou um filtro |
+| `corpo_invalido` | 422 | JSON ilegível, tipo errado, campo desconhecido ou parâmetro de consulta mal formado |
+| `cursor_invalido` | 422 | `apos` malformado ou de outra prospecção; `tamanho` fora de 1 a 1.000 |
+| `selecao_invalida` | 422 | modo desconhecido, lista vazia/repetida/grande demais, identidade ambígua ou desconhecida |
+| `orcamento_nao_confirmado` | 422 | a confirmação falta ou não é a `meta` e o `orcamento` do plano congelado |
+| `prospeccao_inexistente` | 404 | não há prospecção com esse id neste Workspace |
+| `selecao_ja_feita` | 409 | a prospecção já foi selecionada de outro modo ou com outros candidatos |
+| `fonte_indisponivel` | 503 | a fonte de descoberta não abriu (por exemplo, nenhum catálogo publicado); nada é gravado |
+| `prospeccao_indisponivel` | 503 | esta instância do app não tem a prospecção ligada |
+
+### Divergências da proposta da tela (PR #183)
+
+A tela propõe (`web/src/prospeccao/fonte.ts`, `tipos.ts`) `criarPlano`, `lerPrevia`, `selecionar`, `confirmarOrcamento` e `iniciar`, todas por `plano_sha256`. Os nomes dos campos da prévia foram mantidos (`itens`, `proximo`, `total`, `ambiguos`, `contagens`, `recusas`, `avisos`, `orcamento_esgotado`). O que diverge, e por quê:
+
+- **Chave da rota:** `prospecting_run_id` (a chave da ADR 0010), não `plano_sha256`. O mesmo plano pode ter várias prospecções (duplicar), então o hash não identifica uma. O hash continua em toda resposta.
+- **`criarPlano` também descobre e grava a prévia** (a proposta só congelava o plano), porque a prévia precisa ser estável e paginável sem refazer a descoberta.
+- **Sem `confirmarOrcamento` nem `iniciar` separados:** a confirmação vai no corpo da seleção (e é conferida contra o plano congelado) e a seleção cria as InvestigationRuns `na_fila`; iniciar é do executor da parte 4 da #34.
+- **`modo` `automatica`/`manual` na seleção:** o modo não está no `QueryPlan` (pendência da #183); fica na prospecção, fora do hash do plano. A seleção manual é um subconjunto dos candidatos; nunca passa da `meta`.
+- **Códigos de erro:** os da proposta que existem aqui são `plano_invalido`, `cursor_invalido`, `selecao_invalida` e `orcamento_nao_confirmado`. `plano_desconhecido` virou `prospeccao_inexistente` (404, a chave mudou) e `indisponivel` virou `fonte_indisponivel`/`prospeccao_indisponivel` (503). Novos: `selecao_ja_feita` e `corpo_invalido`. Fonte fora do ar é erro (nada é criado), não aviso: não há código de aviso de "fonte indisponível" (outra pendência da #183).
+- **Itens com mais campos:** `identidade`, `selecionado` e `investigation_run_id` em cada item. Ambíguos limitados a 200 mais `total_ambiguos`.
+- **`versoes`** é `[{"adaptador", "versao"}]` (a tela não a mostra).
+- **`plano`** na resposta não é o `plano` do corpo literal: traz os campos já normalizados e `versao_plano`.
+
+## Eventos
+
+`Eventos` (parte 3 da #34) com `tipo_execucao = prospecting_run`, na mesma transação do efeito; o log só sai depois do COMMIT. A `carga` tem só estado, contadores e hash, nunca identidade nem plano:
+
+- `prospeccao_criada`: `estado_novo`, `plano_sha256`, `total`, `total_ambiguos`, `orcamento_esgotado` (e `duplicada_de` quando é duplicata).
+- `prospeccao_selecionada`: `estado_anterior`, `estado_novo`, `modo`, `total_selecionados`, `plano_sha256`.
+
+Cada InvestigationRun criada pela seleção registra a criação com `{prospecting_run_id}`.
+
+## Migração `0004` e caminho de volta
+
+`src/raio_x/db/migrations/sqlite/transacional/0004_prospecting_run.sql`. Forward-only (não há `down`); a `0001`, a `0002` e a `0003` ficam intactas. Cria `prospecting_run` e `prospecting_candidate` (chaves com `workspace_id` primeiro), os gatilhos de imutabilidade, de seleção e de não exclusão, o gatilho `investigation_run_prospeccao_existe` e troca o `run_event_execucao_existe`.
+
+- **Sem chave estrangeira em `investigation_run.prospecting_run_id`.** O SQLite não acrescenta chave estrangeira a tabela existente, e refazer `investigation_run` (pai de `work_item`) dentro da transação da migração falha ao confirmar (`FOREIGN KEY constraint failed`, também com `defer_foreign_keys`). O vínculo é por gatilho: inserir uma InvestigationRun de origem `prospeccao` exige que a prospecção exista no mesmo Workspace (`alvo_inexistente`), e a prospecção não se apaga nem muda de identidade, que é o que a chave estrangeira garantiria.
+- **Caminho de volta:** antes de abrir o banco com este código, faça `sift backup`; o retorno é `sift restaurar` desse backup e voltar o código anterior. Um banco já migrado pela `0004` não é aceito pelo código anterior (versão desconhecida, `MigracaoDivergente`), como na [ADR 0008](../adr/0008-persistencia-e-isolamento.md). A migração só cria objetos novos; não toca em dado existente.
+
+## Ligação ao app
+
+`raio_x.web.app.criar_app(..., prospeccao=fabrica)` recebe uma **fábrica** que abre uma porta por pedido (a conexão do SQLite é de uma thread só e o FastAPI roda cada rota numa thread do pool). `raio_x.cli.ligar_prospeccao(pasta_do_banco, raiz_do_catalogo, workspace_id)` monta essa fábrica; a `web` não importa `db` nem `catalogo` (contratos do `.importlinter`). Sem a fábrica, as rotas respondem 503 `prospeccao_indisponivel`.
+
+**Pendente:** `raio-x web` ainda não liga a fábrica, porque não há raiz de catálogo padrão nem opção de linha de comando para ela. A ligação (flag ou configuração) fica para a issue que expõe a tela, junto com o executor.
+
+## Como verificar
+
+```bash
+.venv/bin/pytest -q tests/execucao/test_prospeccao_migracao.py tests/execucao/test_prospeccao_adaptador.py \
+  tests/execucao/test_prospeccao_servico.py tests/execucao/test_prospeccao_concorrencia.py \
+  tests/execucao/test_prospeccao_web.py
+```

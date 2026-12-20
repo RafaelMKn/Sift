@@ -452,8 +452,8 @@ class ExecucaoSqlite:
         """Acrescenta o evento com a próxima sequência da execução (1, 2, 3, ... sem buraco).
 
         A sequência é lida sob a trava de escrita e o gatilho do banco só aceita a seguinte. Evento
-        de execução que não existe no Workspace é `ReferenciaInexistente`. Enquanto a ProspectingRun
-        não tem tabela (#154), um evento de `prospecting_run` também é recusado assim.
+        de execução que não existe no Workspace é `ReferenciaInexistente`, também para
+        `prospecting_run` (a tabela da `0004`, #154).
         """
         if tipo_execucao not in _TIPOS_DE_EXECUCAO:
             raise ExecucaoInvalida("Tipo de execução inválido.")

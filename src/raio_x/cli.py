@@ -56,6 +56,7 @@ from raio_x.provedores_ia import (
 
 if TYPE_CHECKING:
     from raio_x.db.sqlite import ArmazenamentoSqlite
+    from raio_x.web.prospeccoes import FabricaDeProspeccao
 
 # Arquivo de saída com versão de esquema mais nova que a suportada (#5).
 _VERSAO_NAO_SUPORTADA = (
@@ -127,6 +128,50 @@ def ligar_persistencia(pasta: Path | str) -> Persistencia:
         ServicoObservacoes(armazenamento.observacoes),
         armazenamento,
     )
+
+
+def ligar_prospeccao(
+    pasta_do_banco: Path | str,
+    raiz_do_catalogo: Path | str,
+    workspace_id: str = "beta",
+) -> "FabricaDeProspeccao":
+    """Raiz de composição da ProspectingRun (#154): uma porta nova por pedido, no mesmo Workspace.
+
+    A conexão do SQLite é de uma thread só e o FastAPI roda cada rota numa thread do pool; por isso
+    a `web` recebe esta fábrica, não um serviço já aberto. O banco e o catálogo são abertos aqui, e a
+    `web` nunca os importa (contratos `web-sem-db` e `web-sem-catalogo` do .importlinter). O catálogo
+    é aberto só quando a descoberta precisa dele: sem versão publicada, a recusa é `fonte_indisponivel`.
+    """
+    from contextlib import contextmanager
+
+    from raio_x.catalogo import abrir as abrir_catalogo
+    from raio_x.db.sqlite import ArmazenamentoSqlite
+    from raio_x.discovery import AdaptadorCatalogo, Descobridor, ResolvedorDeEmpresas
+    from raio_x.execucao.prospeccao import ServicoProspeccao
+
+    @contextmanager
+    def porta():
+        armazenamento = ArmazenamentoSqlite.abrir(pasta_do_banco)
+
+        @contextmanager
+        def descobridor():
+            with abrir_catalogo(raiz_do_catalogo) as versao:
+                yield Descobridor(
+                    [AdaptadorCatalogo(versao)],
+                    ResolvedorDeEmpresas(armazenamento.empresas, workspace_id),
+                )
+
+        try:
+            yield ServicoProspeccao(
+                workspace_id=workspace_id,
+                execucao=armazenamento.execucao,
+                prospeccao=armazenamento.prospeccao,
+                fabrica=descobridor,
+            )
+        finally:
+            armazenamento.fechar()
+
+    return porta
 
 
 def _coletar(entrada, saida):

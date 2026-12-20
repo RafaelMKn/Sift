@@ -184,6 +184,49 @@
         "title": "PedidoConsulta",
         "type": "object"
       },
+      "PedidoDeSelecao": {
+        "additionalProperties": false,
+        "description": "O corpo da seleção. O serviço confere os valores; aqui só a forma e os campos permitidos.",
+        "properties": {
+          "confirmacao_orcamento": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmacao Orcamento"
+          },
+          "identidades": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identidades"
+          },
+          "modo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modo"
+          }
+        },
+        "title": "PedidoDeSelecao",
+        "type": "object"
+      },
       "PedidoLote": {
         "properties": {
           "arquivo": {
@@ -833,6 +876,228 @@
           }
         },
         "summary": "Produtos"
+      }
+    },
+    "/api/prospeccoes": {
+      "post": {
+        "operationId": "criar_api_prospeccoes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Plano",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Criar"
+      }
+    },
+    "/api/prospeccoes/{prospecting_run_id}": {
+      "get": {
+        "operationId": "obter_api_prospeccoes__prospecting_run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prospecting_run_id",
+            "required": true,
+            "schema": {
+              "title": "Prospecting Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Obter"
+      }
+    },
+    "/api/prospeccoes/{prospecting_run_id}/duplicar": {
+      "post": {
+        "operationId": "duplicar_api_prospeccoes__prospecting_run_id__duplicar_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prospecting_run_id",
+            "required": true,
+            "schema": {
+              "title": "Prospecting Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Duplicar"
+      }
+    },
+    "/api/prospeccoes/{prospecting_run_id}/previa": {
+      "get": {
+        "operationId": "previa_api_prospeccoes__prospecting_run_id__previa_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prospecting_run_id",
+            "required": true,
+            "schema": {
+              "title": "Prospecting Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tamanho",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Tamanho",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "apos",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Apos"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Previa"
+      }
+    },
+    "/api/prospeccoes/{prospecting_run_id}/selecao": {
+      "post": {
+        "operationId": "selecionar_api_prospeccoes__prospecting_run_id__selecao_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prospecting_run_id",
+            "required": true,
+            "schema": {
+              "title": "Prospecting Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeSelecao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Selecionar"
       }
     },
     "/api/status": {
