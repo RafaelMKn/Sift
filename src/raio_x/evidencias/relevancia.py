@@ -36,11 +36,34 @@ MIN_VALOR_NO_TRECHO = 3
 # Palavras inteiras, sem acentos e em minúsculas. "deixou de" é um marcador composto.
 MARCADORES_NEGACAO = ("nao", "nunca", "sem", "nenhum", "deixou de", "exceto")
 
-
 # Formas abreviadas que podem terminar em ponto seguido de espaço.
 _ABREVIACOES = frozenset(
     {"aprox", "art", "av", "dr", "dra", "etc", "ex", "obs", "prof", "sra", "sr", "tel"}
 )
+# Após uma quantidade, o ponto pode abreviar tempo, medida ou contagem.
+_UNIDADES = frozenset(
+    {
+        "ms",
+        "seg",
+        "segs",
+        "min",
+        "mins",
+        "hr",
+        "hrs",
+        "cm",
+        "mm",
+        "km",
+        "mts",
+        "mg",
+        "kg",
+        "ml",
+        "un",
+        "und",
+        "unid",
+        "unids",
+    }
+)
+_ASPAS_FINAIS = "\"'”’»"
 
 
 class ValidadorSemantico(Protocol):
@@ -104,16 +127,43 @@ def _tem_negacao(frase: str) -> bool:
     return any(any(_ocorrencias(m, sem_acentos)) for m in MARCADORES_NEGACAO)
 
 
+def _unidade_apos_numero(texto: str, inicio: int, pos: int) -> bool:
+    """Reconhece tanto '10 min.' como '10min.', sem cortar uma continuação."""
+    palavra = texto[inicio:pos]
+    unidade = palavra.lstrip("0123456789")
+    if unidade != palavra:
+        # Uma forma compacta como "24h." também pode encerrar a frase.
+        return unidade in _UNIDADES
+    if inicio < 2 or texto[inicio - 1] != " " or not texto[inicio - 2].isdecimal():
+        return False
+    if unidade in _UNIDADES:
+        return True
+    # Se uma forma curta precede uma continuação, prefira não separar.
+    return (
+        len(unidade) <= 3
+        and unidade.isalpha()
+        and texto.startswith(
+            (" e ", " nem ", " ou ", " com ", " não ", " nao ", " nunca ", " sem "),
+            pos + 1,
+        )
+    )
+
+
 def _ponto_final(texto: str, pos: int) -> bool:
     """Na dúvida, mantenha o marcador e o valor juntos (#222)."""
-    # Sem espaço, o ponto pode ser interno a um número (1.200) ou abreviação (p.ex.).
-    if pos + 1 < len(texto) and texto[pos + 1] != " ":
+    depois = pos + 1
+    while depois < len(texto) and texto[depois] in _ASPAS_FINAIS:
+        depois += 1
+    if depois < len(texto) and texto[depois] != " ":
         return False
+    if depois > pos + 1:
+        return True  # O ponto encerra a citação, inclusive após uma unidade.
     inicio = pos
     while inicio and texto[inicio - 1].isalnum():
         inicio -= 1
+    if _unidade_apos_numero(texto, inicio, pos):
+        return False
     palavra = texto[inicio:pos]
-    # "24h." pode encerrar a frase. O h final não é uma inicial.
     if not palavra.isalpha():
         return True
     if len(palavra) == 1 or palavra in _ABREVIACOES:

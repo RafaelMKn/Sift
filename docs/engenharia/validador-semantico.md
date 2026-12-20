@@ -18,8 +18,11 @@ Depois da comparação pelo método `campo`, se ela não decidiu, a regra procur
 
 A constante `MARCADORES_NEGACAO` reúne `não`, `nunca`, `sem`, `nenhum`, `deixou de` e `exceto`. A busca dos marcadores considera palavras inteiras, ignora caixa e acentos e reduz espaços consecutivos a um. A regra não interpreta a gramática. Mesmo quando o marcador pode se referir a outro assunto na mesma frase, a decisão fica em aberto.
 
-Fora do valor, exclamação e interrogação separam frases. Um ponto no meio do texto só separa frases se vier antes de um espaço e não parecer abreviação. A regra preserva iniciais, abreviações compostas como `p.ex.` e as formas de `_ABREVIACOES`, como `aprox.` e `Dra.`. É uma heurística lexical. Uma abreviação desconhecida pode passar por fim de frase, e uma abreviação no fim de uma frase pode unir duas frases.
+Fora do valor, exclamação e interrogação separam frases. Para o ponto, a regra considera o que vem antes e depois dele.
 
+- O ponto antes de aspas de fechamento seguidas de espaço encerra a citação. Em `A loja informou: “Não fazemos entregas.” Atendimento 24h por telefone.`, a negação fica na primeira frase e a segunda sustenta `24h`. Aspas retas têm o mesmo efeito. Sem o ponto, as aspas sozinhas não separam as frases.
+- A regra preserva pontos internos, iniciais, abreviações compostas como `p.ex.` e as formas de `_ABREVIACOES`, como `aprox.` e `Dra.`. Após uma quantidade, trata as formas de `_UNIDADES` como abreviações, com ou sem espaço entre número e unidade. Em `Não oferecemos retorno em 10 min. nem plantão 24h.`, o ponto de `min.` não encerra a frase. O resultado é `inconclusivo`.
+- Por cautela, também preserva uma forma de até três letras separada do número por espaço quando a próxima palavra sugere continuação, como em `20 pol. nem`. A heurística pode unir frases numa fronteira ambígua ou cortar uma abreviação desconhecida.
 - Em `Não há 1.200 vagas nem atendimento 24h.` e `Não atendemos, p.ex., 24h.`, os pontos internos não separam a negação do valor. A decisão é `inconclusivo`. Em `Não houve 1.200 inscrições. Atendimento 24h.`, o ponto depois de `inscrições` separa as frases e o trecho sustenta `24h`.
 - Para o valor `24h`, tanto `Não atendemos 24h` quanto `Plantão 24h, exceto aos domingos` dão `inconclusivo`. Basta uma ocorrência com marcador, mesmo que haja outra afirmativa. O validador injetado decide. Sem ele e sem outro apoio, o Claim fica `desconhecido`.
 - Em `Atendemos 24h. Não entregamos.`, a negação está em outra frase. A decisão é `sustenta`, sem consultar o validador.
