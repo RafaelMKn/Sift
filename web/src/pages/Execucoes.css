@@ -1,0 +1,176 @@
+/* Monitor de execuções. Só tokens de global.css; escopo em .execucoes. */
+.execucoes .page-head {
+  align-items: flex-start;
+}
+.execucoes .page-head > div {
+  display: grid;
+  gap: var(--ds-space-2);
+}
+.execucoes .page-head h1 {
+  overflow-wrap: anywhere;
+}
+.execucoes .page-head .tag {
+  justify-self: start;
+}
+.execucoes .exec-barra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-3);
+  margin-bottom: var(--ds-space-5);
+  font-size: var(--ds-text-sm);
+}
+.execucoes .exec-barra .input {
+  width: auto;
+  min-height: calc(36 * var(--u));
+}
+.execucoes .exec-aviso {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3) var(--ds-space-4);
+  margin-bottom: var(--ds-space-4);
+  border: 1px solid var(--ds-line-default);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-info-bg);
+  color: var(--ds-text-primary);
+}
+.execucoes .exec-aviso.erro {
+  background: var(--ds-danger-bg);
+  border-color: var(--ds-danger-border);
+}
+.execucoes .exec-aviso p {
+  margin-top: var(--ds-space-1);
+}
+.execucoes .exec-controles {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+.execucoes .exec-controles legend {
+  flex: 1 1 100%;
+  padding: 0;
+  font-size: var(--ds-text-sm);
+}
+.execucoes .exec-controles .btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* lista */
+.execucoes .exec-tabela {
+  overflow-x: auto;
+}
+.execucoes .exec-tabela table {
+  width: 100%;
+  min-width: calc(860 * var(--u));
+  border-collapse: collapse;
+  font-size: var(--ds-text-sm);
+}
+.execucoes .exec-tabela th,
+.execucoes .exec-tabela td {
+  padding: var(--ds-space-3) var(--ds-space-4);
+  text-align: left;
+  border-bottom: 1px solid var(--ds-line-default);
+  white-space: nowrap;
+}
+.execucoes .exec-tabela td:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.execucoes .exec-tabela thead th {
+  background: var(--ds-bg-canvas);
+  color: var(--ds-text-secondary);
+  font-weight: 500;
+}
+.execucoes .exec-tabela tbody th {
+  font-weight: 500;
+}
+
+/* detalhe */
+.execucoes .exec-resumo {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(180 * var(--u)), 1fr));
+  gap: var(--ds-space-3);
+  margin-bottom: var(--ds-space-5);
+  font-size: var(--ds-text-sm);
+}
+.execucoes dt {
+  color: var(--ds-text-muted);
+}
+.execucoes dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.execucoes .exec-grade {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(280 * var(--u)), 1fr));
+  gap: var(--ds-space-4);
+}
+.execucoes .exec-grade > .exec-aviso {
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}
+.execucoes .exec-bloco {
+  display: grid;
+  align-content: start;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-4);
+}
+.execucoes .exec-bloco h2 {
+  font-size: var(--ds-text-lg);
+}
+.execucoes .exec-funil {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(120 * var(--u)), 1fr));
+  gap: var(--ds-space-3);
+}
+.execucoes .exec-funil dd {
+  font-size: var(--ds-text-xl);
+  font-weight: 600;
+}
+.execucoes .exec-progresso {
+  width: 100%;
+  accent-color: var(--ds-accent);
+}
+.execucoes .exec-fonte h3 {
+  font-size: var(--ds-text-base);
+  margin-bottom: var(--ds-space-2);
+}
+.execucoes .exec-eventos,
+.execucoes .exec-parciais {
+  display: grid;
+  gap: var(--ds-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--ds-text-sm);
+}
+.execucoes .exec-parciais pre {
+  margin-top: var(--ds-space-2);
+  padding: var(--ds-space-3);
+  background: var(--ds-bg-canvas);
+  border: 1px solid var(--ds-line-default);
+  border-radius: var(--ds-radius-sm);
+  font-size: var(--ds-text-xs);
+  overflow-x: auto;
+}
+.execucoes summary {
+  cursor: pointer;
+}
+
+@media (max-width: 670px) {
+  .execucoes .exec-controles {
+    width: 100%;
+  }
+  .execucoes .exec-controles .btn {
+    flex: 1 1 calc(140 * var(--u));
+  }
+}
