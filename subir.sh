@@ -33,7 +33,7 @@ if [ "$RAPIDO" = 0 ]; then
 
   if command -v uv >/dev/null; then
     passo "Sincronizando o ambiente Python com uv.lock"
-    uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra crawl
+    uv sync --frozen --python 3.12 --extra web --extra db --extra dev
   else
     PYBASE="$(command -v python3 || command -v python || true)"
     [ -n "$PYBASE" ] || falhar "Python 3.12+ não encontrado."
@@ -42,17 +42,11 @@ if [ "$RAPIDO" = 0 ]; then
     if [ ! -d .venv ]; then passo "Criando ambiente virtual .venv"; "$PYBASE" -m venv .venv; fi
     if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=.venv/Scripts/python.exe; fi
 
-    passo "Instalando o pacote sift (web, crawl, dev)"
+    passo "Instalando o pacote sift (web, dev)"
     "$PY" -m pip install --quiet --upgrade pip
-    "$PY" -m pip install --quiet -e ".[web,crawl,dev]"
+    "$PY" -m pip install --quiet -e ".[web,dev]"
   fi
   if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=.venv/Scripts/python.exe; fi
-
-  if [ ! -f .venv/.crawl4ai-ok ]; then
-    passo "Instalando o navegador do Crawl4AI (só na primeira vez)"
-    if "$(dirname "$PY")/crawl4ai-setup"; then touch .venv/.crawl4ai-ok
-    else echo "Aviso: crawl4ai-setup falhou; a consulta ao vivo pode não funcionar." >&2; fi
-  fi
 
   [ -f .env ] || { passo "Criando .env a partir de .env.example"; cp .env.example .env; }
 

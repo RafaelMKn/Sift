@@ -38,5 +38,6 @@ layers =
 # Exceções não se aplicam aos contratos de ciclos nem de acesso ao db.
 ignore_imports =
     raio_x.coleta -> raio_x.guardrails_url
+    raio_x.coleta -> raio_x.site.conector
     raio_x.db.importar -> raio_x.guardrails_url
     raio_x.db.importar -> raio_x.liberacao

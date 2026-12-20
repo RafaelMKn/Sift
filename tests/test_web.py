@@ -1,6 +1,6 @@
 """API do front (raio_x.web): fila, loja, fit e tarefas em segundo plano.
 
-Crawl4AI e LLM são falsos; os testes cobrem a leitura do resultado.json e a orquestração.
+O buscador e o LLM são falsos; os testes cobrem a leitura do resultado.json e a orquestração.
 """
 
 import json

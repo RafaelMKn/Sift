@@ -7,7 +7,7 @@ Cobre quatro pontos, todos com fixtures sintéticas (`example.com`):
    tocar no arquivo (hash igual antes e depois). Legado sem `versao_esquema` e versões
    inteiras de 1 a 2 seguem graváveis.
 2. A recusa vale pelos pontos de entrada reais da coleta: `sift coletar`, `sift rodar`,
-   o módulo `raio_x.coleta` e `salvar_coleta` (lote da web), sem abrir o navegador.
+   o módulo `raio_x.coleta` e `salvar_coleta` (lote da web), sem abrir o buscador.
 3. `sift db importar` recusa `resultado.json` ilegível, de versão futura ou inválida
    antes de conectar ao banco, com motivo no stderr, exit 1 e sem traceback.
 4. `sift rodar` valida `config_ia.json` antes de iniciar a coleta.
@@ -134,7 +134,7 @@ class _BuscadorFalso:
 @pytest.fixture
 def buscador_falso(monkeypatch):
     _BuscadorFalso.abertos = 0
-    monkeypatch.setattr(coleta, "Crawl4AIBuscador", _BuscadorFalso)
+    monkeypatch.setattr("raio_x.site.conector.BuscadorSite", _BuscadorFalso)
     return _BuscadorFalso
 
 
@@ -258,7 +258,7 @@ SUBPROCESSO = [caso for caso in RECUSADOS if caso[0] in {"texto", "futura"}]
     [["-m", "raio_x", "coletar"], ["-m", "raio_x", "rodar"], ["-m", "raio_x.coleta"]],
     ids=["sift-coletar", "sift-rodar", "coleta-direta"],
 )
-def test_issue_68_executavel_real_recusa_sem_traceback_e_sem_navegador(
+def test_issue_68_executavel_real_recusa_sem_traceback_e_sem_buscador(
     tmp_path, modulo, conteudo, mensagem
 ):
     saida = _saida_com(tmp_path, conteudo)
@@ -267,8 +267,8 @@ def test_issue_68_executavel_real_recusa_sem_traceback_e_sem_navegador(
 
     proc = _executar([*modulo, str(entrada), str(saida)], tmp_path)
 
-    # Sem `crawl4ai` instalado, abrir o navegador falharia com outro erro: o stderr
-    # exato prova que a recusa de versão veio antes dele.
+    # Sem rede, abrir o buscador falharia com outro erro: o stderr exato prova que a
+    # recusa de versão veio antes dele.
     assert proc.returncode == 1, proc.stderr
     assert proc.stderr == f"Execução recusada: {mensagem}\n"
     assert "Traceback" not in proc.stderr
@@ -521,7 +521,7 @@ def test_issue_68_sift_rodar_real_recusa_config_ia_sem_traceback(
 
     proc = _executar(["-m", "raio_x", "rodar", str(entrada), str(saida)], tmp_path)
 
-    # Sem `crawl4ai` instalado, iniciar a coleta falharia com outro erro.
+    # Sem rede, iniciar a coleta falharia com outro erro.
     assert proc.returncode == 1, proc.stderr
     assert proc.stderr == f"Execução recusada: {mensagem}\n"
     assert "Traceback" not in proc.stderr
