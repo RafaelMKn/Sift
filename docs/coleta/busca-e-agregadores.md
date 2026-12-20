@@ -72,6 +72,13 @@ campos, listas, nós ou profundidade. A quantidade de campos devolvidos não
 prova completude. Sem essa prova, o conjunto inteiro fica com domínio
 desconhecido e motivo `identidade_incompleta`.
 
+No texto visível, a extração reconhece o CNPJ compacto e a máscara com
+espaços comuns ou não separáveis junto à pontuação. Quando só há espaços
+entre os grupos, exige o rótulo CNPJ e os grupos de 2, 3, 3, 4 e 2 dígitos.
+Os dígitos verificadores são conferidos antes da deduplicação. Repetições
+da mesma identidade contam uma vez. Uma sequência de 14 dígitos separados
+que possa reunir números independentes deixa a leitura inconclusiva.
+
 A integração confere a URL da página e usa `decidir_dominio_oficial` sobre o
 conjunto. Exige um único domínio com o CNPJ completo do alvo e nenhum outro
 CNPJ na página que o confirma. Devolve o domínio, a URL dessa página e a origem

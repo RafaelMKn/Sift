@@ -91,8 +91,16 @@ _NOS_JSON_LD: Final = 500
 _BLOCOS_JSON_LD: Final = 20
 _TIPO_SERVICO: Final = "Service"
 
-_RE_CNPJ = re.compile(r"(?<![\w./-])\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}(?!\d|[./-]\d)")
+# A captura inclui os separadores de normalizar_cnpj. A forma decide se é
+# seguro atribuir os dígitos a um único número, antes de publicar o campo.
+_RE_CNPJ = re.compile(r"(?<![\w./-])\d(?:[ ./-]*+\d){13}(?!\d|[./-]\d)")
+_MASCARA_CNPJ = re.compile(
+    r"\d{2}(?: ?\. ?)?\d{3}(?: ?\. ?)?\d{3}(?: ?/ ?)?\d{4}(?: ?- ?)?\d{2}"
+)
+_GRUPOS_CNPJ = re.compile(r"\d{2} \d{3} \d{3} \d{4} \d{2}")
+_ROTULO_CNPJ = re.compile(r"\bCNPJ ?:? ?\Z", re.IGNORECASE)
 _RE_FRASE = re.compile(r"(?<=[.!?;])\s+")
+_FRASE_CNPJ = re.compile(r"(?<=[!?;]) |(?<=\.) (?!\d)")
 _RE_WA_ME = re.compile(r"/\+?(\d{10,15})/?")
 _RE_FONE_WA = re.compile(r"\+?\d{10,15}")
 _RE_ZAP = re.compile(
@@ -303,8 +311,8 @@ def _seletor(elemento: Any) -> str:
     return " > ".join(reversed(tags))
 
 
-def _frases(texto: str | None, seletor: str) -> Iterator[_Pedaco]:
-    for frase in _RE_FRASE.split(_compactar(texto or "")):
+def _frases(texto: str, seletor: str, separador: re.Pattern[str]) -> Iterator[_Pedaco]:
+    for frase in separador.split(texto):
         if frase:
             yield _Pedaco(frase, seletor, "texto")
 
@@ -317,14 +325,23 @@ def _href_de_contato(elemento: Any) -> _Pedaco | None:
     return None
 
 
-def _pedacos_da_pagina(arvore: Any) -> list[_Pedaco]:
+def _pedacos_da_pagina(arvore: Any) -> tuple[list[_Pedaco], list[_Pedaco]]:
     """Texto visível por bloco (inline junta, bloco separa) e os `mailto:` e `tel:` do HTML."""
     saida: list[_Pedaco] = []
+    identidade: list[_Pedaco] = []
     buffer: list[str] = []
     pilha: list[str] = []
 
     def esvaziar() -> None:
-        saida.extend(_frases("".join(buffer), pilha[-1] if pilha else ""))
+        texto = _compactar("".join(buffer))
+        seletor = pilha[-1] if pilha else ""
+        frases = list(_frases(texto, seletor, _RE_FRASE))
+        saida.extend(frases)
+        # Só para o CNPJ, o ponto entre grupos de dígitos não termina a frase.
+        if re.search(r"\d ?\. \d", texto):
+            identidade.extend(_frases(texto, seletor, _FRASE_CNPJ))
+        else:
+            identidade.extend(frases)
         buffer.clear()
 
     for evento, no in etree.iterwalk(arvore, events=("start", "end")):
@@ -337,6 +354,7 @@ def _pedacos_da_pagina(arvore: Any) -> list[_Pedaco]:
                 pilha.append(_seletor(no))
             if no.tag == "a" and (href := _href_de_contato(no)):
                 saida.append(href)
+                identidade.append(href)
             buffer.append(no.text or "")
         else:
             if bloco:
@@ -344,7 +362,7 @@ def _pedacos_da_pagina(arvore: Any) -> list[_Pedaco]:
                 pilha.pop()
             buffer.append(no.tail or "")
     esvaziar()
-    return saida
+    return saida, identidade
 
 
 def _origem(url: str, pedaco: _Pedaco) -> Origem:
@@ -525,10 +543,28 @@ def _servicos_json_ld(nos: list[dict[str, Any]], url: str) -> Iterator[Campo]:
 # ------------------------------------------------------------------ CNPJ
 
 
+def _forma_inequivoca(achado: re.Match[str]) -> bool:
+    numero = achado.group()
+    # O texto já está compactado. Basta olhar o rótulo local, mesmo em blocos longos.
+    prefixo = achado.string[max(0, achado.start() - 8) : achado.start()]
+    rotulado = _ROTULO_CNPJ.search(prefixo) is not None
+    if _MASCARA_CNPJ.fullmatch(numero):
+        # Um ponto seguido de espaço pode ser o fim de uma frase independente.
+        if " " in numero and not rotulado:
+            return numero.count(".") == 2 and "/" in numero and "-" in numero
+        return True
+    # Só espaços entre grupos exigem o rótulo e a divisão exata da máscara.
+    # Não formar um CNPJ concatenando, por exemplo, dois números de sete dígitos.
+    return rotulado and _GRUPOS_CNPJ.fullmatch(numero) is not None
+
+
 def _cnpjs(pedacos: list[_Pedaco], url: str, leitura: _Leitura) -> tuple[Campo, ...]:
     def achados() -> Iterator[Campo]:
         for pedaco in pedacos:
             for achado in _RE_CNPJ.finditer(pedaco.texto):
+                if not _forma_inequivoca(achado):
+                    leitura.completa = False
+                    continue
                 try:
                     cnpj = normalizar_cnpj(achado.group())
                 except IdentidadeInvalida:
@@ -744,11 +780,13 @@ def extrair(url: str, html: str) -> DadosDoSite:
     nos = _nos_json_ld(arvore, leitura)
     secoes = _secoes_de_servicos(arvore)
     _LIMPEZA(arvore)
-    pedacos = _pedacos_json_ld(nos, url) + _pedacos_da_pagina(arvore)
+    da_pagina, identidade = _pedacos_da_pagina(arvore)
+    do_json = _pedacos_json_ld(nos, url)
+    pedacos = do_json + da_pagina
     contatos = _contatos(pedacos)
     institucionais, agregadores = _links(arvore, url)
     json_ld = _json_ld(nos, url, leitura)
-    cnpjs = _cnpjs(pedacos, url, leitura)
+    cnpjs = _cnpjs(do_json + identidade, url, leitura)
     return DadosDoSite(
         url=url,
         json_ld=json_ld,

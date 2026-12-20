@@ -12,6 +12,7 @@ from site_conector import CNPJ, CNPJ_OUTRO, PUBLICO, formatado, html
 from raio_x import arquivos, exportar
 from raio_x.db.sqlite_execucao import ExecucaoSqlite
 from raio_x.db.sqlite_grafo import GrafoSqlite
+from raio_x.empresas import normalizar_cnpj
 from raio_x.pistas import (
     DIREITOS_PADRAO,
     Clue,
@@ -337,6 +338,91 @@ def com_identidade(conteudo):
 
 def decidir(dados):
     return executar(lambda _: [URL], lambda _: dados, direitos=DIREITOS)
+
+
+def grafias(cnpj):
+    a, b, c, d, e = cnpj[:2], cnpj[2:5], cnpj[5:8], cnpj[8:12], cnpj[12:]
+    espacos = f"{a} . {b} . {c} / {d} - {e}"
+    canonico = formatado(cnpj)
+    return [
+        espacos,
+        espacos.replace(" ", "\u00a0"),
+        canonico.replace("/", " /"),
+        canonico.replace("-", "- "),
+        f"{a} {b} {c} {d} {e}",
+        canonico.replace("/", "\u00a0/"),
+        canonico.replace("-", "-\u00a0"),
+        canonico.replace(".", ". ", 1),
+        canonico.replace(".", " .", 1),
+        canonico.replace("/", "/ "),
+        canonico.replace("-", " -"),
+        canonico,
+        cnpj,
+    ]
+
+
+def paragrafo_cnpj(valor):
+    return f"<p>CNPJ: {valor}</p>"
+
+
+@pytest.mark.parametrize("segundo", grafias(CNPJ_OUTRO))
+@pytest.mark.parametrize("invertido", [False, True])
+def test_issue_230_cnpj_divergente_com_separadores(segundo, invertido):
+    assert normalizar_cnpj(segundo) == CNPJ_OUTRO != CNPJ
+    alvo, outro = paragrafo_cnpj(formatado(CNPJ)), paragrafo_cnpj(segundo)
+    dados = extrair(PAGINA, html(outro + alvo if invertido else alvo + outro).decode())
+    assert decidir(dados) == Desconhecido("cnpj_ambiguo")
+    assert dados.identidade_completa is True
+    assert {campo.valor for campo in dados.cnpjs} == {CNPJ, CNPJ_OUTRO}
+
+
+@pytest.mark.parametrize("valor", grafias(CNPJ))
+def test_mesmo_cnpj_unico_e_repetido_nao_cria_conflito(valor):
+    assert normalizar_cnpj(valor) == CNPJ
+    for repeticao in ("", paragrafo_cnpj(CNPJ)):
+        dados = extrair(PAGINA, html(paragrafo_cnpj(valor) + repeticao).decode())
+        assert dados.identidade_completa is True
+        assert [c.valor for c in dados.cnpjs] == [CNPJ]
+        assert decidir(dados) == Confirmacao("example.com", PAGINA)
+
+
+@pytest.mark.parametrize(
+    "trecho",
+    [
+        f"{CNPJ[:7]} {CNPJ[7:]}",
+        f"{CNPJ[:8]} {CNPJ[8:]}",
+        f"{CNPJ[:2]}. {CNPJ[2:]}",
+        grafias(CNPJ)[4],
+        " ".join(CNPJ),
+    ],
+)
+def test_numeros_independentes_nao_viram_prova(trecho):
+    assert normalizar_cnpj(trecho) == CNPJ
+    dados = pagina(texto=f"Referências: {trecho}")
+    assert not dados.cnpjs
+    assert decidir(dados) == Desconhecido("identidade_incompleta")
+    parcial = com_identidade(f"<p>Referências: {trecho}</p>")
+    assert decidir(parcial) == Desconhecido("identidade_incompleta")
+
+
+def test_nao_junta_paragrafos_ou_rotulos_nem_aproveita_numero_maior():
+    for texto in (
+        f"<p>{CNPJ[:7]}</p><p>{CNPJ[7:]}</p>",
+        f"<p>Item {CNPJ[:8]} lote {CNPJ[8:]}</p>",
+        f"<p>Protocolo 1{CNPJ}</p>",
+        f"<p>CNPJ {formatado(CNPJ)}0</p>",
+    ):
+        dados = extrair(PAGINA, html(texto).decode())
+        assert not dados.cnpjs
+        assert decidir(dados) == Desconhecido("sem_evidencia")
+
+
+def test_formato_nao_interpretavel_nao_prova_unicidade():
+    segundo = CNPJ_OUTRO[:6] + " " + CNPJ_OUTRO[6:]
+    assert normalizar_cnpj(segundo) == CNPJ_OUTRO
+    dados = com_identidade(paragrafo_cnpj(segundo))
+    assert [c.valor for c in dados.cnpjs] == [CNPJ]
+    assert decidir(dados) == Desconhecido("identidade_incompleta")
 
 
 @pytest.mark.parametrize("total", [20, 21])
