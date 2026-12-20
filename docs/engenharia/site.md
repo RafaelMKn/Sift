@@ -114,8 +114,8 @@ O pedido anuncia `Accept-Encoding: gzip, deflate`, e o corpo é lido dos bytes t
 
 ### O que o transporte não faz
 
-- Não lê os termos de uso do site: a decisão 1 pede também que o termo do site não proíba a coleta, e essa checagem não está aqui (o experimento tinha `termos.py`, que não foi copiado).
-- Não renderiza JavaScript, não extrai campos, não guarda cache e não segue links.
+- Não lê os termos de uso do site: o Beta não os lê, e respeitá-los é responsabilidade do operador ([#189](https://github.com/RafaelMKn/Sift/issues/189)).
+- Não renderiza JavaScript (a coleta do Beta é só HTTP, [#172](https://github.com/RafaelMKn/Sift/issues/172)), não extrai campos, não guarda cache e não segue links.
 - Não aceita IPv6 literal na URL (`url_invalida`).
 - Não decodifica `br`, `zstd` nem várias codificações empilhadas (`corpo_ilegivel`).
 - Não configura o logger `httpx`: se alguém ligar o nível INFO dele, o próprio `httpx` registra a URL de cada pedido.
@@ -252,7 +252,7 @@ O Gate é montado com `ResolvedorNoPrazo`: a resolução de DNS da autorização
 
 ### Dependência de JavaScript
 
-Página com pouco texto visível (menos de 200 caracteres) e script ativo, aviso de `noscript` sobre JavaScript ou raiz de aplicativo vazia (`root`, `app`, `__next`, `__nuxt`, `___gatsby`, `svelte`) é marcada, sem navegador: a entrada dela em `paginas` leva `renderizacao_necessaria: true`, `erro` começando por `renderizacao_necessaria` e `markdown` vazio. Na página inicial, a marca sobe para a resposta (`renderizacao_necessaria: true`, `evidencia_loja: false`, `erro` com a marca) e a coleta registra `inconclusiva` com essa pendência; as prioritárias não são buscadas. Uma prioritária marcada não muda a resposta da inicial, só a entrada dela. A página não é renderizada nem contornada e fica para uma etapa posterior.
+Página com pouco texto visível (menos de 200 caracteres) e script ativo, aviso de `noscript` sobre JavaScript ou raiz de aplicativo vazia (`root`, `app`, `__next`, `__nuxt`, `___gatsby`, `svelte`) é marcada, sem navegador: a entrada dela em `paginas` leva `renderizacao_necessaria: true`, `erro` começando por `renderizacao_necessaria` e `markdown` vazio. Na página inicial, a marca sobe para a resposta (`renderizacao_necessaria: true`, `evidencia_loja: false`, `erro` com a marca) e a coleta registra `inconclusiva` com essa pendência; as prioritárias não são buscadas. Uma prioritária marcada não muda a resposta da inicial, só a entrada dela. A página não é renderizada nem contornada: a coleta do Beta é só HTTP, e a página marcada com `renderizacao_necessaria` não é renderizada no Beta ([#172](https://github.com/RafaelMKn/Sift/issues/172)).
 
 ### Histórico: diferenças em relação ao Crawl4AI (retirado)
 
@@ -266,8 +266,8 @@ O Crawl4AI saiu do código e das dependências na parte 5 da #38. A lista abaixo
 ### O que o conector não faz
 
 - Não há outro buscador: `python -m raio_x.coleta`, o comando `coletar` e a web usam o `BuscadorSite`. `coleta` fica abaixo de `site` nas camadas; por isso `coleta.main` importa o conector dentro da função e o `.importlinter` lista essa importação em `ignore_imports`, e `MARCAS_DE_BLOQUEIO` e `MIN_CARACTERES_EVIDENCIA` moram em `conector.py`, para o conector não importar `coleta`.
-- Não lê os termos de uso do site: a lacuna é a mesma do transporte e está na [#189](https://github.com/RafaelMKn/Sift/issues/189), aguardando decisão do Rafael.
-- Não renderiza JavaScript e não grava o grafo de pistas: quem chama `executar` e decide o que guardar é o orquestrador.
+- Não lê os termos de uso do site: o Beta não os lê, e respeitá-los é responsabilidade do operador ([#189](https://github.com/RafaelMKn/Sift/issues/189)).
+- Não renderiza JavaScript (a coleta do Beta é só HTTP, [#172](https://github.com/RafaelMKn/Sift/issues/172)) e não grava o grafo de pistas: quem chama `executar` e decide o que guardar é o orquestrador.
 
 ### Verificação do conector
 
