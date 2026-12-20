@@ -188,7 +188,7 @@ def _tudo_o_que_ficou(arm, log):
     [
         "falhou com {m}",
         "conteudo coletado: pagina de cliente exemplo com dado interno",
-        "erro em https://empresa.example/area?token=segredo-sintetico-123",
+        "erro em https://empresa.example/area?pagina=trecho-sintetico-123",
     ],
 )
 def test_motivo_livre_nao_chega_a_execucao_nem_ao_evento_nem_ao_log(arm, texto):
@@ -198,7 +198,7 @@ def test_motivo_livre_nao_chega_a_execucao_nem_ao_evento_nem_ao_log(arm, texto):
     with CapturaLog() as log:
         execucao = ciclo.falhar(WS_A, "run-1", motivo)
     gravado = _tudo_o_que_ficou(arm, log)
-    for trecho in (_marcador(), "coletado", "empresa.example", "segredo-sintetico"):
+    for trecho in (_marcador(), "coletado", "empresa.example", "trecho-sintetico"):
         assert trecho not in gravado
     # O diagnóstico seguro continua disponível, igual nos três lugares.
     assert execucao.estado == "falhou" and execucao.motivo == MOTIVO_NAO_CLASSIFICADO
