@@ -11,6 +11,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 from apoio import (  # noqa: E402
+    historico_do_banco,
     URL_A,
     URL_B,
     URL_C,
@@ -26,7 +27,6 @@ from apoio import (  # noqa: E402
 )
 from fastapi.testclient import TestClient  # noqa: E402
 
-from raio_x.lotes import HistoricoLotes  # noqa: E402
 from raio_x.web.app import criar_app  # noqa: E402
 
 LEASE_S = 60.0
@@ -90,7 +90,7 @@ def test_queda_no_meio_nao_perde_a_tarefa_nem_repete_item_concluido(tmp_path):
     assert (
         eventos.count("execucao_iniciada") == 2 and eventos[-1] == "execucao_concluida"
     )
-    historico = HistoricoLotes(tmp_path / "saida").listar()
+    historico = historico_do_banco(tmp_path).listar()
     assert [(lote["estado"], lote["ativo"]) for lote in historico] == [
         ("concluido", True)
     ]

@@ -10,7 +10,16 @@ import time
 import pytest
 
 pytest.importorskip("fastapi")
-from apoio import URL_A, Buscador, csv_de, esperar, esperar_estado, ligar, montar  # noqa: E402
+from apoio import (  # noqa: E402
+    URL_A,
+    Buscador,
+    csv_de,
+    esperar,
+    esperar_estado,
+    historico_do_banco,
+    ligar,
+    montar,
+)
 from fastapi.testclient import TestClient  # noqa: E402
 
 from raio_x.lotes import HistoricoLotes  # noqa: E402
@@ -192,7 +201,7 @@ def test_disputa_de_lote_entre_dois_processos_deixa_uma_execucao_e_historico_lim
     assert [t["id"] for t in vencedor.listar()] == [primeiro["id"]]
     estados = {
         lote["lote_id"]: lote["estado"]
-        for lote in HistoricoLotes(tmp_path / "saida").listar()
+        for lote in historico_do_banco(tmp_path).listar()
     }
     assert len(estados) == 2
     assert sorted(estados.values())[0] == "falhou"

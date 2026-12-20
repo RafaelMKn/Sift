@@ -13,6 +13,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 from apoio import (  # noqa: E402
+    historico_do_banco,
     URL_A,
     Buscador,
     Relogio,
@@ -25,7 +26,6 @@ from apoio import (  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from raio_x.execucao.ciclo import Ciclo  # noqa: E402
-from raio_x.lotes import HistoricoLotes  # noqa: E402
 from raio_x.web import tarefas_duraveis  # noqa: E402
 from raio_x.web.app import criar_app  # noqa: E402
 
@@ -37,14 +37,14 @@ def _lote_concluido(tmp_path, tarefas):
 
 
 def _ativo(tmp_path):
-    ativo = HistoricoLotes(tmp_path / "saida").ativo()
+    ativo = historico_do_banco(tmp_path).ativo()
     return None if ativo is None else ativo["lote_id"]
 
 
 def _estados_dos_lotes(tmp_path):
     return {
         lote["lote_id"]: (lote["estado"], lote["erro"])
-        for lote in HistoricoLotes(tmp_path / "saida").listar()
+        for lote in historico_do_banco(tmp_path).listar()
     }
 
 
