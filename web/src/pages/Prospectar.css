@@ -1,0 +1,232 @@
+/* Tela de prospecção. Só tokens de global.css; escopo em .prospectar. */
+.prospectar .page-head > div {
+  display: grid;
+  gap: var(--ds-space-2);
+}
+.prospectar > h2 {
+  margin-bottom: var(--ds-space-3);
+  font-size: var(--ds-text-lg);
+}
+
+/* formulário */
+.prospectar .pq-form {
+  display: grid;
+  gap: var(--ds-space-5);
+  padding: var(--ds-space-5);
+}
+.prospectar .pq-campo {
+  display: grid;
+  gap: var(--ds-space-1);
+  align-content: start;
+  min-width: 0;
+}
+.prospectar .pq-campo label,
+.prospectar .pq-grupo legend {
+  font-weight: 500;
+}
+.prospectar .pq-dica {
+  font-size: var(--ds-text-sm);
+}
+.prospectar .pq-duas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(260 * var(--u)), 1fr));
+  gap: var(--ds-space-4);
+}
+.prospectar .pq-grupo {
+  display: grid;
+  gap: var(--ds-space-2);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.prospectar .pq-grupo legend {
+  padding: 0;
+  margin-bottom: var(--ds-space-1);
+}
+.prospectar .pq-filtros {
+  padding: var(--ds-space-4);
+  border: 1px solid var(--ds-line-default);
+  border-radius: var(--ds-radius-sm);
+  gap: var(--ds-space-4);
+}
+.prospectar .pq-opcao {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ds-space-2);
+  min-height: calc(32 * var(--u));
+  font-size: var(--ds-text-base);
+}
+.prospectar .pq-opcao input {
+  margin-top: var(--ds-space-1);
+  accent-color: var(--ds-accent);
+}
+.prospectar .pq-erro {
+  color: var(--ds-danger);
+  font-size: var(--ds-text-sm);
+}
+.prospectar .input[aria-invalid="true"] {
+  border-color: var(--ds-danger-border);
+}
+.prospectar textarea.input {
+  resize: vertical;
+}
+.prospectar .pq-resumo-erros {
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border: 1px solid var(--ds-danger-border);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-danger-bg);
+}
+.prospectar .pq-resumo-erros ul {
+  margin: var(--ds-space-2) 0 0;
+  padding-left: var(--ds-space-5);
+  font-size: var(--ds-text-sm);
+}
+.prospectar .pq-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-3);
+}
+
+/* avisos */
+.prospectar .pq-aviso {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border: 1px solid var(--ds-warning-border);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-warning-bg);
+  color: var(--ds-text-primary);
+}
+.prospectar .pq-aviso.erro {
+  border-color: var(--ds-danger-border);
+  background: var(--ds-danger-bg);
+}
+.prospectar .pq-aviso p {
+  margin-top: var(--ds-space-1);
+}
+.prospectar .pq-aviso ul {
+  margin: var(--ds-space-1) 0 0;
+  padding-left: var(--ds-space-5);
+  font-size: var(--ds-text-sm);
+}
+.prospectar .pq-ok {
+  color: var(--ds-success);
+  font-weight: 500;
+}
+
+/* revisão */
+.prospectar .pq-revisao {
+  display: grid;
+  gap: var(--ds-space-5);
+}
+.prospectar .pq-plano,
+.prospectar .pq-inicio,
+.prospectar .pq-iniciada {
+  display: grid;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-4) var(--ds-space-5);
+}
+.prospectar h2 {
+  font-size: var(--ds-text-lg);
+}
+.prospectar h3 {
+  font-size: var(--ds-text-base);
+}
+.prospectar .pq-resumo-plano {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(200 * var(--u)), 1fr));
+  gap: var(--ds-space-3);
+  margin: 0;
+  font-size: var(--ds-text-sm);
+}
+.prospectar dt {
+  color: var(--ds-text-muted);
+}
+.prospectar dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.prospectar .pq-previa {
+  display: grid;
+  gap: var(--ds-space-4);
+  align-content: start;
+}
+.prospectar .pq-resumo {
+  display: grid;
+  gap: var(--ds-space-1);
+}
+.prospectar .pq-tabela {
+  overflow-x: auto;
+}
+.prospectar .pq-tabela table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--ds-text-sm);
+}
+.prospectar .pq-tabela th,
+.prospectar .pq-tabela td {
+  padding: var(--ds-space-3);
+  text-align: left;
+  border-bottom: 1px solid var(--ds-line-default);
+}
+.prospectar .pq-tabela td {
+  white-space: nowrap;
+}
+.prospectar .pq-tabela thead th {
+  background: var(--ds-bg-canvas);
+  color: var(--ds-text-secondary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.prospectar .pq-tabela tbody th {
+  font-weight: 500;
+}
+.prospectar .pq-tabela input[type="checkbox"] {
+  width: calc(18 * var(--u));
+  height: calc(18 * var(--u));
+  accent-color: var(--ds-accent);
+}
+.prospectar .pq-id {
+  display: block;
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-xs);
+  font-weight: 400;
+  white-space: nowrap;
+}
+.prospectar .pq-paginacao {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  font-size: var(--ds-text-sm);
+}
+.prospectar .btn[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.prospectar .btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.prospectar .pq-ambiguos {
+  display: grid;
+  gap: var(--ds-space-2);
+}
+
+@media (max-width: 670px) {
+  .prospectar .pq-form {
+    padding: var(--ds-space-4);
+  }
+  .prospectar .pq-acoes .btn {
+    flex: 1 1 calc(140 * var(--u));
+  }
+  .prospectar .pq-paginacao {
+    justify-content: center;
+  }
+}
