@@ -247,7 +247,7 @@ def _tem_valor_ou_negacao(texto: str, valor: str) -> bool:
 
 
 def _permite_fala(
-    antes: str, fala: str, valor: str, abreviacao: bool, nova_fala: bool
+    antes: str, fala: str, valor: str, abreviacao: bool, vizinha_independente: bool
 ) -> bool:
     """Uma oração subordinada pode terminar no mesmo verbo que introduz uma fala."""
     if antes and antes[-1] != ":" and unicodedata.category(antes[-1]) != "Pd":
@@ -264,20 +264,49 @@ def _permite_fala(
         return True
     # Sem introdução, uma citação afirmativa pode ser o próprio sujeito.
     if not antes:
-        return nova_fala
+        return vizinha_independente
     return introducao.rpartition(" ")[2] in _VERBOS_DE_FALA
+
+
+def _indicio_de_oracao(texto: str) -> bool:
+    """Procure uma oração que dispense a citação como sujeito."""
+    palavras = texto.casefold().split(" ", 3)
+    negacoes = {"não", "nao", "nunca"}
+    if palavras[0] in negacoes:
+        palavras = palavras[1:]
+    if not palavras:
+        return False
+    primeira = palavras[0].rstrip(".!?")
+    if primeira in {"nós", "eu", "há"}:
+        return True
+    if primeira in {"a", "o", "as", "os"}:
+        return len(palavras) >= 3 and palavras[2] in negacoes
+    # Primeira pessoa do plural, como em “atendemos” e “não entregamos”.
+    return primeira.isalpha() and primeira.endswith(("amos", "emos", "imos", "omos"))
 
 
 def _fecha_fala(
     frase: str, fechamento: str, seguinte: str, valor: str, abreviacao: bool
 ) -> bool:
     """O ponto de uma descrição entre sujeito e predicado não encerra a frase."""
-    antes, abre, fala = frase.rpartition(_ABERTURA_DAS_ASPAS[fechamento])
-    nova_fala = seguinte[:1] in _ABERTURA_DAS_ASPAS.values()
-    if not abre or not _permite_fala(antes.strip(), fala, valor, abreviacao, nova_fala):
+    antes, abre, fala = frase[:-1].rpartition(_ABERTURA_DAS_ASPAS[fechamento])
+    if not abre:
         return False
+    nova_fala = seguinte[:1] in _ABERTURA_DAS_ASPAS.values()
     if nova_fala:
         seguinte = seguinte[1:]
+    exclamacao = (
+        frase.endswith("!")
+        and "?" not in fala
+        and _indicio_de_oracao(fala)
+        and _indicio_de_oracao(seguinte)
+    )
+    if not _permite_fala(
+        antes.strip(), fala, valor, abreviacao, nova_fala or exclamacao
+    ):
+        return False
+    if exclamacao:
+        return True
     if not (seguinte[:1].isupper() or seguinte[:1].isdecimal()):
         return False
     return seguinte.partition(" ")[0].casefold() not in _CONECTIVOS
@@ -308,7 +337,7 @@ def _fim_de_frase(texto: str, pos: int, inicio_frase: int, valor: str) -> bool:
     abreviacao = texto[pos] == "." and _pode_abreviar(texto, pos, depois)
     if depois > pos + 1:
         return _fecha_fala(
-            texto[inicio_frase:pos],
+            texto[inicio_frase : pos + 1],
             texto[pos + 1],
             texto[depois + 1 :],
             valor,

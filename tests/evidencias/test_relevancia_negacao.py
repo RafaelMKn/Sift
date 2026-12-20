@@ -249,6 +249,48 @@ def _falas_principais(ponto: str) -> tuple[str, ...]:
     )
 
 
+def _exclamacoes(sinal: str) -> tuple[str, ...]:
+    """Mesmas falas, nas duas ordens, com ou sem o sinal antes das aspas."""
+    return tuple(
+        caixa(f"{intro}{abre}{fala}{sinal}{fecha} {vizinha}.")
+        for intro in ("", "A loja informou: ", "A equipe esclareceu — ")
+        for abre, fecha in ASPAS
+        for fala, vizinha in (
+            ("Atendemos 24h", "Não fazemos entregas"),
+            ("Não fazemos entregas", "Atendemos 24h"),
+        )
+        for caixa in (str, str.upper, str.lower)
+    )
+
+
+EXCLAMACOES = _exclamacoes("!") + (
+    "“Abrimos 24h!” Nunca entregamos aos domingos.",
+    "“Prestamos suporte 24h!” NAO ACEITAMOS ENCOMENDAS.",
+    "“Atendemos 24h!” A loja não entrega.",
+    "“Atendemos 24h!” Nós não fazemos entregas.",
+    "“Atendemos 24h!” Não há entregas.",
+    "“Respondemos 24h!!” Não fazemos visitas.",
+)
+CITACOES_NA_ORACAO = tuple(
+    trecho
+    for abre, fecha in ASPAS
+    for trecho in (
+        f"{abre}Plantão 24h!{fecha} NUNCA EXISTIU.",
+        f"{abre}Suporte 24h!{fecha} NÃO OFERECEMOS.",
+        f"{abre}Atendemos 24h!{fecha} NÃO É VERDADE.",
+        f"{abre}Atendemos 24h!{fecha} Não",
+        f"{abre}Atendemos 24h!{fecha} NUNCA EXISTIU.",
+        f"{abre}Atendemos 24h!{fecha} NÃO ESTÁ NO CONTRATO.",
+        f"{abre}Atendemos 24h!{fecha} deixou de ser nosso lema.",
+        f"O plano que a loja anunciou — {abre}Atendemos 24h!{fecha} NUNCA EXISTIU.",
+        f"O lema que a equipe adotou: {abre}Atendemos 24h!{fecha} NÃO USAMOS mais.",
+        f"O lema {abre}Atendemos 24h!{fecha} não usamos mais.",
+        f"{abre}Atendemos 24h?{fecha} Não fazemos entregas.",
+        f"{abre}Atendemos 24h?!{fecha} Não fazemos entregas.",
+    )
+)
+
+
 NEGACOES = (
     "Não atendemos 24h.",
     *NEGACOES_COM_PONTO,
@@ -258,6 +300,8 @@ NEGACOES = (
     *EXPRESSOES_INSERIDAS,
     *DESCRICOES,
     *RELATIVAS,
+    *CITACOES_NA_ORACAO,
+    *_exclamacoes(""),
     *_falas_principais(""),
     *_falas_com_introducao(""),
 )
@@ -266,6 +310,7 @@ FRASES_SEPARADAS = (
     *FALAS_COM_PONTO,
     *FALAS_AUTONOMAS,
     *FALAS_INDEPENDENTES,
+    *EXCLAMACOES,
     *_falas_principais("."),
     "A loja informou: “Não fazemos entregas!” Atendimento 24h.",
     'A loja perguntou: "Não há entrega?" Atendimento 24h.',
@@ -359,6 +404,16 @@ def test_issue_222_ponto_final_independe_da_introducao(
     assert _decidir(com_ponto) == Decisao(
         Veredito.SUSTENTA, Metodo.VALOR_NO_TRECHO, "24h"
     )
+
+
+@pytest.mark.parametrize("trecho", EXCLAMACOES)
+def test_issue_222_exclamacao_autonoma_separa_a_vizinha(trecho: str) -> None:
+    assert _decidir(trecho) == Decisao(Veredito.SUSTENTA, Metodo.VALOR_NO_TRECHO, "24h")
+
+
+@pytest.mark.parametrize("trecho", CITACOES_NA_ORACAO + _exclamacoes(""))
+def test_issue_222_citacao_sem_fronteira_confirmada(trecho: str) -> None:
+    assert _decidir(trecho) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
 
 
 @pytest.mark.parametrize("trecho", RELATIVAS)
