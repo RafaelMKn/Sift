@@ -1,5 +1,5 @@
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Controles } from "../execucoes/Controles";
 import { DADOS_PADRAO } from "../execucoes/fixtures";
 import { ErroFonte } from "../execucoes/fonte";
@@ -230,6 +230,53 @@ describe("controles", () => {
     volta.resolver();
     await waitFor(() => expect(botao("Duplicar pesquisa")).toBeEnabled());
     expect(fonte.pausar).toHaveBeenCalledTimes(1);
+  });
+
+  it("um gesto de dois cliques em Duplicar cria uma só execução com a fonte padrão, que responde na hora", async () => {
+    const fonte = await abrir("ex-concluida");
+    await userEvent.dblClick(botao("Duplicar pesquisa"));
+    await screen.findByRole("status");
+    const copias = (await fonte.base.listar()).filter((e) =>
+      e.investigation_run_id.startsWith("ex-concluida-copia-"),
+    );
+    expect(copias.map((e) => e.investigation_run_id)).toEqual([
+      "ex-concluida-copia-1",
+    ]);
+    expect(fonte.duplicar).toHaveBeenCalledTimes(1);
+  });
+
+  it("dois gestos separados em Duplicar continuam valendo dois pedidos", async () => {
+    const fonte = await abrir("ex-concluida");
+    await userEvent.click(botao("Duplicar pesquisa"));
+    await waitFor(() => expect(botao("Duplicar pesquisa")).toBeEnabled());
+    await userEvent.click(botao("Duplicar pesquisa"));
+    await waitFor(() => expect(fonte.duplicar).toHaveBeenCalledTimes(2));
+    expect(
+      (await fonte.base.listar()).filter((e) =>
+        e.investigation_run_id.startsWith("ex-concluida-copia-"),
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("o segundo clique do gesto na confirmação de cancelamento não pede de novo", async () => {
+    const aoPedir = vi.fn(async () => {});
+    render(<Controles estado="rodando" aoPedir={aoPedir} />);
+    await userEvent.click(botao("Cancelar execução"));
+    const confirmar = botao("Confirmar cancelamento");
+    await act(async () => {
+      fireEvent.click(confirmar, { detail: 1 });
+      fireEvent.click(confirmar, { detail: 2 });
+    });
+    expect(aoPedir).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancelar uma execução na fila mostra o instante do término na tela", async () => {
+    await abrir("ex-na-fila");
+    expect(valorDo("Terminada")).toBe("—");
+    await userEvent.click(botao("Cancelar execução"));
+    await userEvent.click(botao("Confirmar cancelamento"));
+    await screen.findByText("Cancelada", { selector: ".tag" });
+    await waitFor(() => expect(valorDo("Terminada")).not.toBe("—"));
   });
 
   it("dois cliques antes de a tela redesenhar também viram um pedido", async () => {

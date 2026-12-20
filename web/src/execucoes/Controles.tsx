@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
 import {
   type AcaoDeControle,
   type EstadoExecucao,
@@ -20,7 +20,8 @@ const ORDEM: readonly AcaoDeControle[] = [
 
 /**
  * Os quatro controles. Enquanto um pedido não volta, todos ficam desabilitados
- * e um segundo clique é ignorado mesmo antes de a tela redesenhar. Cancelar
+ * e um segundo clique é ignorado mesmo antes de a tela redesenhar; os cliques
+ * seguintes de um duplo clique também, mesmo que o pedido volte na hora. Cancelar
  * não tem volta e pede uma confirmação.
  */
 export function Controles({
@@ -74,7 +75,12 @@ export function Controles({
     }
   }
 
-  function clicar(acao: AcaoDeControle) {
+  // O segundo clique de um duplo clique (detail > 1) é do mesmo gesto: sem isto,
+  // uma fonte que responde na hora solta a trava entre os dois cliques.
+  const repeticao = (e: MouseEvent) => e.detail > 1;
+
+  function clicar(acao: AcaoDeControle, e: MouseEvent) {
+    if (repeticao(e)) return;
     if (acao === "cancelar") setConfirmando(true);
     else void pedir(acao);
   }
@@ -87,7 +93,9 @@ export function Controles({
           ref={confirmar}
           type="button"
           className="btn danger sm"
-          onClick={() => void pedir("cancelar")}
+          onClick={(e) => {
+            if (!repeticao(e)) void pedir("cancelar");
+          }}
         >
           Confirmar cancelamento
         </button>
@@ -116,7 +124,7 @@ export function Controles({
           className={`btn sm ${acao === "cancelar" ? "danger" : "ghost"}`}
           disabled={pedindo !== null || !podeExecutar(acao, estado)}
           aria-busy={pedindo === acao}
-          onClick={() => clicar(acao)}
+          onClick={(e) => clicar(acao, e)}
         >
           {pedindo === acao ? `${ROTULO[acao]}…` : ROTULO[acao]}
         </button>

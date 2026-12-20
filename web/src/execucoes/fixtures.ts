@@ -8,6 +8,7 @@ import {
   destinoDoPedido,
   type EventoDeExecucao,
   type Execucao,
+  ehTerminal,
   type ItemDeTrabalho,
   type Orcamento,
 } from "./tipos";
@@ -151,12 +152,12 @@ export function criarFonteDeFixtures(
     return encontrada;
   }
 
-  function registrar(id: string, nome: string) {
+  /** Registra o evento e devolve o instante dele, que é o do término se a transição terminar a execução. */
+  function registrar(id: string, nome: string): string {
     const seq = estado.eventos.filter((e) => e.execucao_id === id).length + 1;
-    estado.eventos.push({
-      ...evento(id, seq, nome),
-      ts: `2026-01-10T11:${String(seq % 60).padStart(2, "0")}:00Z`,
-    });
+    const ts = `2026-01-10T11:${String(seq % 60).padStart(2, "0")}:00Z`;
+    estado.eventos.push({ ...evento(id, seq, nome), ts });
+    return ts;
   }
 
   function pedir(acao: AcaoDeTransicao, id: string): Execucao {
@@ -168,7 +169,9 @@ export function criarFonteDeFixtures(
         `Não dá para ${acao} uma execução em ${alvo.estado}.`,
       );
     alvo.estado = destino;
-    registrar(id, `execucao_${destino}`);
+    const quando = registrar(id, `execucao_${destino}`);
+    // execucao.md: terminada_em é obrigatório ao entrar num estado terminal.
+    if (ehTerminal(destino)) alvo.terminada_em = quando;
     return copiar(alvo);
   }
 
