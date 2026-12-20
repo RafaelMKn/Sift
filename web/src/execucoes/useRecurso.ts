@@ -28,6 +28,11 @@ export interface Recurso<T> {
   definir: (atualizar: (anterior: T | null) => T | null) => void;
 }
 
+/** O recurso diz que não muda mais (por exemplo, a execução terminou). */
+function recursoParou<T>(dados: T | null, parar?: (dados: T) => boolean) {
+  return dados !== null && (parar?.(dados) ?? false);
+}
+
 /**
  * Carrega e atualiza por polling. O próximo pedido só sai depois que o anterior
  * volta, então não há pedidos sobrepostos. Respostas fora de ordem não
@@ -40,7 +45,7 @@ export function useRecurso<T>(
   const [dados, setDados] = useState<T | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [codigoDoErro, setCodigo] = useState<CodigoErroFonte | null>(null);
-  const [carregando, setCarregando] = useState(true);
+  const [carregando, setCarregando] = useState(buscar !== null);
   const [atualizadoEm, setAtualizadoEm] = useState<Date | null>(null);
   const atual = useRef<T | null>(null);
   const emitido = useRef(0);
@@ -62,28 +67,29 @@ export function useRecurso<T>(
     setDados(novo);
   }, []);
 
-  const buscarUmaVez = useCallback(async () => {
-    const buscarAgora = buscarRef.current;
-    if (!buscarAgora) return;
-    const ticket = ++emitido.current;
-    try {
-      const resposta = await buscarAgora();
-      if (!vivo.current) return;
-      const juntar = combinarRef.current;
-      if (juntar) gravar(juntar(atual.current, resposta));
-      else if (ticket > aplicado.current) {
-        aplicado.current = ticket;
-        gravar(resposta);
+  const buscarUmaVez = useCallback(
+    async (buscarAgora: () => Promise<T>) => {
+      const ticket = ++emitido.current;
+      try {
+        const resposta = await buscarAgora();
+        if (!vivo.current) return;
+        const juntar = combinarRef.current;
+        if (juntar) gravar(juntar(atual.current, resposta));
+        else if (ticket > aplicado.current) {
+          aplicado.current = ticket;
+          gravar(resposta);
+        }
+        setErro(null);
+        setCodigo(null);
+        setAtualizadoEm(new Date());
+      } catch (e) {
+        if (!vivo.current) return;
+        setErro(mensagemDoErro(e));
+        setCodigo(e instanceof ErroFonte ? e.codigo : null);
       }
-      setErro(null);
-      setCodigo(null);
-      setAtualizadoEm(new Date());
-    } catch (e) {
-      if (!vivo.current) return;
-      setErro(mensagemDoErro(e));
-      setCodigo(e instanceof ErroFonte ? e.codigo : null);
-    }
-  }, [gravar]);
+    },
+    [gravar],
+  );
 
   // Um pedido por vez. Um pedido novo durante outro vira uma repetição logo
   // depois, para nunca perder o que mudou enquanto o anterior voltava. O
@@ -93,19 +99,18 @@ export function useRecurso<T>(
       repetir.current = true;
       return;
     }
+    const buscarAgora = buscarRef.current;
+    if (!buscarAgora) return setCarregando(false);
     emVoo.current = true;
     clearTimeout(timer.current);
     do {
       repetir.current = false;
-      await buscarUmaVez();
+      await buscarUmaVez(buscarAgora);
     } while (repetir.current && vivo.current);
     emVoo.current = false;
     if (!vivo.current) return;
     setCarregando(false);
-    const dadosAtuais = atual.current;
-    const parou =
-      dadosAtuais !== null && (pararRef.current?.(dadosAtuais) ?? false);
-    if (intervaloRef.current && !parou)
+    if (intervaloRef.current && !recursoParou(atual.current, pararRef.current))
       timer.current = setTimeout(() => void carregar(), intervaloRef.current);
   }, [buscarUmaVez]);
 

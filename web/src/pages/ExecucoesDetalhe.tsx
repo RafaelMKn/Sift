@@ -5,6 +5,7 @@ import { Controles } from "../execucoes/Controles";
 import { useMonitor } from "../execucoes/contexto";
 import { EventosPorFonte } from "../execucoes/Eventos";
 import { Funil, OrcamentoDaExecucao } from "../execucoes/Funil";
+import type { FonteDeExecucoes } from "../execucoes/fonte";
 import { maiorSequencia, mesclarEventos } from "../execucoes/funil";
 import { ResultadosParciais } from "../execucoes/ResultadosParciais";
 import {
@@ -87,6 +88,23 @@ function MotivoDeParada({ execucao }: { execucao: Execucao }) {
   );
 }
 
+function AvisoDeEstadoDesconhecido({ execucao }: { execucao: Execucao }) {
+  if (execucao.estado !== ESTADO_DESCONHECIDO) return null;
+  const recebido = execucao.estado_recebido;
+  return (
+    <p className="exec-aviso" role="status">
+      Estado desconhecido{recebido ? ` (“${recebido}”)` : ""}. Os controles
+      ficam indisponíveis até o servidor informar um estado conhecido.
+    </p>
+  );
+}
+
+/** Os controles que a fonte oferece: duplicar só existe se ela o implementa. */
+function acoesDaFonte(fonte: FonteDeExecucoes): AcaoDeControle[] {
+  const acoes: AcaoDeControle[] = ["pausar", "retomar", "cancelar"];
+  return fonte.duplicar ? [...acoes, "duplicar"] : acoes;
+}
+
 function Painel({
   detalhe,
   eventos,
@@ -153,8 +171,7 @@ function Monitor({ id }: { id: string }) {
     detalhe,
     temEventos ? eventos : null,
   );
-  const acoes: AcaoDeControle[] = ["pausar", "retomar", "cancelar"];
-  if (fonte.duplicar) acoes.push("duplicar");
+  const acoes = acoesDaFonte(fonte);
 
   useEffect(() => {
     titulo.current?.focus();
@@ -203,16 +220,7 @@ function Monitor({ id }: { id: string }) {
           </p>
         )}
       </div>
-      {dados?.execucao.estado === ESTADO_DESCONHECIDO && (
-        <p className="exec-aviso" role="status">
-          Estado desconhecido
-          {dados.execucao.estado_recebido
-            ? ` (“${dados.execucao.estado_recebido}”)`
-            : ""}
-          . Os controles ficam indisponíveis até o servidor informar um estado
-          conhecido.
-        </p>
-      )}
+      {dados && <AvisoDeEstadoDesconhecido execucao={dados.execucao} />}
       <BarraDeAtualizacao
         intervaloMs={intervalo}
         aoMudarIntervalo={setIntervalo}
