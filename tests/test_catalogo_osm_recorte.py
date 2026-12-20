@@ -683,24 +683,25 @@ def test_todo_indice_de_localizacoes_fica_em_disco_inclusive_o_do_extrato_de_ori
     assert list(temporaria.iterdir()) == []
 
 
-def test_a_passada_de_origem_so_entrega_ao_python_as_vias_que_decidem(
+def test_a_passada_de_origem_so_consulta_os_nos_das_vias_que_decidem(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Nó nenhum e via nenhuma fora da lista passa pelo Python na leitura do extrato de
-    # origem: só as vias-membro das relações da lista e as vias da lista.
+    # Nó nenhum passa pelo Python na leitura do extrato de origem, e só as vias-membro das
+    # relações da lista e as vias da lista têm os nós consultados no índice (as outras vias
+    # passam só pelo id).
     nos_extra: list[No] = [(6002, -43.0, -22.0, {}), (6003, -43.1, -22.1, {})]
     via_solta: Via = (6100, [6002, 6003], {"highway": "path"})
     extrato = escrever_com(tmp_path, (nos_extra, [via_solta], []))
     caixa = modulo_osm._ler_fronteira(extrato, tmp_path).caixa  # noqa: SLF001
     entregues: set[int] = set()
-    original = modulo_osm._toca  # noqa: SLF001
+    original = modulo_osm._toca_no_indice  # noqa: SLF001
 
-    def espiar(nos: Any, caixa_: Any) -> bool:
+    def espiar(nos: Any, caixa_: Any, mapa: Any) -> bool:
         lista = list(nos)
         entregues.update(n.ref for n in lista)
-        return original(lista, caixa_)
+        return original(lista, caixa_, mapa)
 
-    monkeypatch.setattr(modulo_osm, "_toca", espiar)
+    monkeypatch.setattr(modulo_osm, "_toca_no_indice", espiar)
     reduzir_para_o_recorte(extrato, tmp_path / "r.osm.pbf", caixa, tmp_path)
     assert not {6002, 6003} & entregues  # via sem etiqueta e fora de relação
     assert {340, 341, 342, 343} <= entregues  # via-membro da relação 400
@@ -814,3 +815,85 @@ def test_caixa_da_fronteira_inclui_as_bordas_e_ignora_o_resto(tmp_path: Path) ->
         (-42.0, -20.99),
     ]:
         assert not caixa.contem(lon, lat)
+
+
+# ------------------------------------------------ #184: o escritor sem IdSet de nós
+
+
+def _reduzir_com(
+    escritor: Any, extrato: Path, relacoes: set[int], vias_diretas: set[int]
+) -> None:
+    """Grava no `escritor` as relações e as vias dadas, lidas do extrato."""
+    for objeto in osmium.FileProcessor(
+        str(extrato), osmium.osm.WAY | osmium.osm.RELATION
+    ):
+        if objeto.is_way() and objeto.id in vias_diretas:
+            escritor.add_way(objeto)
+        elif objeto.is_relation() and objeto.id in relacoes:
+            escritor.add_relation(objeto)
+
+
+def _detalhes(caminho: Path) -> dict[str, Any]:
+    """O que o reduzido guarda: ids, nós de cada via, membros de cada relação, posições."""
+    saida: dict[str, Any] = {"vias": {}, "relacoes": {}, "nos": {}}
+    for objeto in osmium.FileProcessor(str(caminho)):
+        if objeto.is_node():
+            saida["nos"][objeto.id] = (objeto.location.lon, objeto.location.lat)
+        elif objeto.is_way():
+            saida["vias"][objeto.id] = (
+                [n.ref for n in objeto.nodes],
+                dict(objeto.tags),
+            )
+        else:
+            saida["relacoes"][objeto.id] = [(m.type, m.ref) for m in objeto.members]
+    return saida
+
+
+def test_issue_184_o_escritor_reduzido_guarda_o_mesmo_que_o_back_reference_writer(
+    tmp_path: Path,
+) -> None:
+    # Uma relação com membro nó, membro via (inteira e etiquetada) e membro relação (a
+    # relação-membro entra sem completar as próprias), e uma via direta. O escritor novo
+    # guarda os mesmos objetos e as mesmas posições que o `BackReferenceWriter`.
+    nos: list[No] = [
+        (8000, -43.3, -22.3, {}),
+        (8001, -43.1, -22.3, {"shop": "books"}),
+        (8002, -43.1, -22.1, {}),
+        (8003, -45.0, -22.2, {}),  # fora da caixa
+        (8004, -43.2, -22.2, {"name": "membro-no"}),
+        (8005, -43.0, -22.0, {}),
+        (8006, -43.4, -22.4, {}),
+    ]
+    vias: list[Via] = [
+        (8010, [8000, 8001, 8002, 8003, 8000], {"building": "yes"}),
+        (8011, [8005, 8006], {"highway": "path"}),
+        (8012, [8001, 8002], {}),
+    ]
+    relacoes: list[Relacao] = [
+        (
+            8020,
+            [
+                ("node", 8004, "label"),
+                ("way", 8010, "outer"),
+                ("relation", 8021, "subarea"),
+            ],
+            dict(DENTISTA),
+        ),
+        (8021, [("way", 8011, "outer")], dict(DENTISTA)),
+    ]
+    extrato = escrever_com(tmp_path, (nos, vias, relacoes))
+    indice = modulo_osm._indice_de_localizacoes(tmp_path, "indice.bin")  # noqa: SLF001
+    modulo_osm._indexar_localizacoes(extrato, indice)  # noqa: SLF001
+
+    esperado, obtido = tmp_path / "esperado.osm.pbf", tmp_path / "obtido.osm.pbf"
+    with osmium.BackReferenceWriter(esperado, extrato, remove_tags=False) as escritor:
+        _reduzir_com(escritor, extrato, {8020}, {8012})
+    with modulo_osm._EscritorReduzido(obtido, extrato, indice, tmp_path) as escritor:  # noqa: SLF001
+        _reduzir_com(escritor, extrato, {8020}, {8012})
+
+    antes, depois = _detalhes(esperado), _detalhes(obtido)
+    assert depois["vias"] == antes["vias"]
+    assert depois["relacoes"] == antes["relacoes"]
+    assert depois["nos"] == antes["nos"]
+    assert set(depois["vias"]) == {8010, 8012}  # a via da relação-membro não vem
+    assert set(depois["relacoes"]) == {8020, 8021}

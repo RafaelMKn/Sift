@@ -9,8 +9,8 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Callable, Iterable, Mapping
-from typing import Any
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from typing import Any, NamedTuple
 
 from raio_x.catalogo.erros import ContadorProblemas, LoteRecusado, Problema
 from raio_x.catalogo.mapa_cnae import classificar_cnae
@@ -259,14 +259,19 @@ def _conferir_geografia(
 # --------------------------------------------------------------- tabelas
 
 
-def _percorrer(
+def _percorrer_em_fluxo(
     registros: Iterable[object],
     campos: Campos,
     tabela: str,
     coleta: Coleta,
     conferir: Callable[[Registro, set[str], Coleta, int], None],
-) -> list[Registro]:
-    saida: list[Registro] = []
+) -> Iterator[Registro]:
+    """Valida os registros um a um, na ordem de entrada, sem guardar nenhum (#184).
+
+    O que cada registro tem de errado vai para `coleta`; o registro normalizado sai com
+    `_linha` (1 = primeiro) e `_valida`. O lote vazio é um problema da tabela, levantado
+    quando o fluxo termina.
+    """
     lidos = 0
     for linha, registro in enumerate(registros, start=1):
         lidos += 1
@@ -278,10 +283,19 @@ def _percorrer(
         )
         conferir(normalizado, invalidos, coleta, linha)
         normalizado["_linha"] = linha
-        saida.append(normalizado)
+        yield normalizado
     if not lidos:
         coleta.adicionar("lote_vazio", tabela)
-    return saida
+
+
+def _percorrer(
+    registros: Iterable[object],
+    campos: Campos,
+    tabela: str,
+    coleta: Coleta,
+    conferir: Callable[[Registro, set[str], Coleta, int], None],
+) -> list[Registro]:
+    return list(_percorrer_em_fluxo(registros, campos, tabela, coleta, conferir))
 
 
 def _sem_repeticao(
@@ -355,6 +369,73 @@ def normalizar_pontos_osm(
         if "etiquetas" in registro:
             registro["etiquetas_json"] = registro.pop("etiquetas")
     return _finalizar(saida, lambda r: (r.get("tipo_objeto", ""), r.get("osm_id", 0)))
+
+
+class RegistroNormalizado(NamedTuple):
+    """Registro validado do fluxo: posição na entrada, chave de ordem e o registro final.
+
+    `chave` é o texto que ordena a tabela (o CNPJ; ou o tipo do objeto e o id, com o id
+    preenchido com zeros) e é `None` quando a chave do registro é inválida: um registro
+    assim já gerou problema e o lote será recusado.
+    """
+
+    linha: int
+    chave: str | None
+    registro: Registro
+
+
+def _chave_estabelecimento(registro: Registro) -> str | None:
+    return registro["cnpj"] if registro.get("_valida") and "cnpj" in registro else None
+
+
+def _chave_ponto(registro: Registro) -> str | None:
+    if not registro.get("_valida"):
+        return None
+    return f"{registro['tipo_objeto']}\x00{registro['osm_id']:030d}"
+
+
+def _final_estabelecimento(registro: Registro) -> Registro:
+    return {k: v for k, v in registro.items() if k not in {"_linha", "_valida"}}
+
+
+def _final_ponto(registro: Registro) -> Registro:
+    final = _final_estabelecimento(registro)
+    if "etiquetas" in final:
+        final["etiquetas_json"] = final.pop("etiquetas")
+    return final
+
+
+_FLUXOS: dict[str, tuple[Campos, Any, Any, Any]] = {
+    TABELA_ESTABELECIMENTO: (
+        CAMPOS_ESTABELECIMENTO,
+        _conferir_estabelecimento,
+        _chave_estabelecimento,
+        _final_estabelecimento,
+    ),
+    TABELA_PONTO_OSM: (
+        CAMPOS_PONTO_OSM,
+        _conferir_ponto,
+        _chave_ponto,
+        _final_ponto,
+    ),
+}
+
+
+def normalizar_em_fluxo(
+    tabela: str, registros: Iterable[object], coleta: Coleta
+) -> Iterator[RegistroNormalizado]:
+    """Valida e normaliza uma tabela registro a registro, sem guardá-la em memória (#184).
+
+    Faz o mesmo que `normalizar_estabelecimentos` e `normalizar_pontos_osm`, com as mesmas
+    regras e os mesmos problemas em `coleta`, menos duas coisas que precisam da tabela
+    inteira: a ordenação por chave e o registro repetido. Quem consome o fluxo guarda as
+    chaves (em disco), ordena e levanta `cnpj_repetido` ou `ponto_repetido` pela linha.
+    """
+    campos, conferir, chave, final = _FLUXOS[tabela]
+    for normalizado in _percorrer_em_fluxo(registros, campos, tabela, coleta, conferir):
+        yield RegistroNormalizado(
+            normalizado["_linha"], chave(normalizado), final(normalizado)
+        )
 
 
 def validar_estabelecimentos(registros: Iterable[object]) -> list[Registro]:

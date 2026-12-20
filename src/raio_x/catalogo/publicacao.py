@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import shutil
+import sqlite3
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -21,7 +22,7 @@ from typing import Any, cast
 
 import duckdb
 
-from raio_x.catalogo import armazenamento, consulta
+from raio_x.catalogo import armazenamento, consulta, disco
 from raio_x.catalogo.armazenamento import (
     ARQUIVO_LICENCAS,
     ARQUIVO_MANIFESTO,
@@ -45,12 +46,7 @@ from raio_x.catalogo.modelo import (
     VERSAO_ESQUEMA,
     FonteTabela,
 )
-from raio_x.catalogo.validacao import (
-    Coleta,
-    normalizar_estabelecimentos,
-    normalizar_pontos_osm,
-    validar_fonte,
-)
+from raio_x.catalogo.validacao import Coleta, normalizar_em_fluxo, validar_fonte
 
 ETAPAS = ("staging", "gravacao", "manifesto", "promocao", "ponteiro")
 CAMPOS_FONTE = ("fonte", "versao_fonte", "licenca", "atribuicao")
@@ -59,6 +55,14 @@ COLUNAS = {
     TABELA_PONTO_OSM: COLUNAS_PONTO_OSM,
 }
 ORDEM = {TABELA_ESTABELECIMENTO: "cnpj", TABELA_PONTO_OSM: "tipo_objeto, osm_id"}
+# Código do problema e campo do registro repetido, por tabela.
+REPETIDO = {
+    TABELA_ESTABELECIMENTO: ("cnpj_repetido", "cnpj"),
+    TABELA_PONTO_OSM: ("ponto_repetido", "osm_id"),
+}
+# Teto de memória do DuckDB ao gravar os Parquet (#184): o que não cabe vai para o disco,
+# na pasta de staging. Sem teto, o DuckDB usa até 80% da memória do servidor.
+MEMORIA_DUCKDB = "512MB"
 
 
 @dataclass(frozen=True)
@@ -89,7 +93,7 @@ class _Tabela:
     linhas: int
     sha256_conteudo: str
     fonte: dict[str, str | None]
-    ndjson: bytes | None = None  # só nas tabelas com dados novos
+    normalizada: _Normalizada | None = None  # só nas tabelas com dados novos
     herdada_de: str | None = None
     arquivos: list[str] = field(default_factory=list)
 
@@ -125,48 +129,107 @@ def _linha_json(registro: Mapping[str, Any]) -> bytes:
     return texto.encode("utf-8") + b"\n"
 
 
+class _Normalizada:
+    """Tabela validada e guardada em disco, na ordem de gravação (#184).
+
+    Cada registro normalizado vira uma linha NDJSON num banco temporário, com a chave que
+    ordena a tabela. Nada da tabela fica em memória: `ndjson()` devolve as linhas por
+    chave, uma a uma, quantas vezes for preciso.
+    """
+
+    def __init__(self, nome: str, con: sqlite3.Connection) -> None:
+        self.nome = nome
+        self.con = con
+        con.execute(
+            "CREATE TABLE registro (linha INTEGER PRIMARY KEY, "
+            "chave TEXT NOT NULL, json BLOB NOT NULL)"
+        )
+
+    def guardar(self, registros: Iterable[object], coleta: Coleta) -> None:
+        """Valida o fluxo e guarda os registros de chave válida; o resto vira problema."""
+        lote: list[tuple[int, str, bytes]] = []
+        self.con.execute("BEGIN")
+        for item in normalizar_em_fluxo(self.nome, registros, coleta):
+            if item.chave is None:
+                continue
+            lote.append((item.linha, item.chave, _linha_json(item.registro)))
+            if len(lote) >= disco.LOTE_DE_GRAVACAO:
+                self._gravar(lote)
+        self._gravar(lote)
+        self.con.execute("COMMIT")
+        self.con.execute("CREATE INDEX registro_chave ON registro (chave, linha)")
+        self._marcar_repetidos(coleta)
+
+    def _gravar(self, lote: list[tuple[int, str, bytes]]) -> None:
+        self.con.executemany("INSERT INTO registro VALUES (?, ?, ?)", lote)
+        lote.clear()
+
+    def _marcar_repetidos(self, coleta: Coleta) -> None:
+        """Um problema por registro cuja chave já apareceu antes, na ordem da entrada."""
+        codigo, campo = REPETIDO[self.nome]
+        repetidos = self.con.execute(
+            "SELECT r.linha FROM registro r WHERE EXISTS "
+            "(SELECT 1 FROM registro o WHERE o.chave = r.chave AND o.linha < r.linha) "
+            "ORDER BY r.linha"
+        )
+        for (linha,) in repetidos:
+            coleta.adicionar(codigo, self.nome, linha, campo)
+
+    def ndjson(self) -> Iterator[bytes]:
+        """As linhas NDJSON da tabela, ordenadas pela chave."""
+        cursor = self.con.execute("SELECT json FROM registro ORDER BY chave, linha")
+        for lote in disco.lotes(cursor):
+            for (linha,) in lote:
+                yield linha
+
+
+@contextlib.contextmanager
 def _validar_lote(
     estabelecimentos: Iterable[object] | None,
     fonte_estabelecimentos: FonteTabela | None,
     pontos_osm: Iterable[object] | None,
     fonte_pontos_osm: FonteTabela | None,
-) -> dict[str, tuple[list[dict[str, Any]], FonteTabela]]:
-    """Valida o que veio; nada é gravado. Devolve tabela → (registros, fonte)."""
+    pasta: Path,
+) -> Iterator[dict[str, tuple[_Normalizada, FonteTabela]]]:
+    """Valida o que veio, em disco e em fluxo; nada é gravado no catálogo.
+
+    Devolve tabela → (registros normalizados, fonte) e fecha os bancos ao sair.
+    """
     coleta = Coleta()
     entradas = (
-        (
-            TABELA_ESTABELECIMENTO,
-            estabelecimentos,
-            fonte_estabelecimentos,
-            normalizar_estabelecimentos,
-        ),
-        (TABELA_PONTO_OSM, pontos_osm, fonte_pontos_osm, normalizar_pontos_osm),
+        (TABELA_ESTABELECIMENTO, estabelecimentos, fonte_estabelecimentos),
+        (TABELA_PONTO_OSM, pontos_osm, fonte_pontos_osm),
     )
-    lidas: dict[str, tuple[list[dict[str, Any]], FonteTabela | None]] = {}
-    for tabela, registros, fonte, normalizar in entradas:
-        if registros is not None:
-            lidas[tabela] = (normalizar(registros, coleta), fonte)
-            validar_fonte(tabela, fonte, coleta)
-    if not lidas:
-        coleta.adicionar("lote_vazio", "catalogo")
-    coleta.exigir_vazia()
-    return {
-        t: (registros, fonte)
-        for t, (registros, fonte) in lidas.items()
-        if fonte is not None
-    }
+    with contextlib.ExitStack() as pilha:
+        lidas: dict[str, tuple[_Normalizada, FonteTabela | None]] = {}
+        for tabela, registros, fonte in entradas:
+            if registros is not None:
+                con = pilha.enter_context(disco.banco(pasta / f"{tabela}.db"))
+                normalizada = _Normalizada(tabela, con)
+                normalizada.guardar(registros, coleta)
+                lidas[tabela] = (normalizada, fonte)
+                validar_fonte(tabela, fonte, coleta)
+        if not lidas:
+            coleta.adicionar("lote_vazio", "catalogo")
+        coleta.exigir_vazia()
+        yield {
+            t: (normalizada, fonte)
+            for t, (normalizada, fonte) in lidas.items()
+            if fonte is not None
+        }
 
 
-def _tabela_nova(
-    nome: str, registros: list[dict[str, Any]], fonte: FonteTabela
-) -> _Tabela:
-    ndjson = b"".join(_linha_json(r) for r in registros)
+def _tabela_nova(nome: str, normalizada: _Normalizada, fonte: FonteTabela) -> _Tabela:
+    resumo, linhas = hashlib.sha256(), 0
+    for linha in normalizada.ndjson():
+        resumo.update(linha)
+        linhas += 1
     return _Tabela(
         nome=nome,
-        linhas=len(registros),
-        sha256_conteudo=hashlib.sha256(ndjson).hexdigest(),
+        linhas=linhas,
+        sha256_conteudo=resumo.hexdigest(),
         fonte={campo: getattr(fonte, campo) for campo in CAMPOS_FONTE},
-        ndjson=ndjson,
+        normalizada=normalizada,
     )
 
 
@@ -213,7 +276,7 @@ def _atual_validada(
 
 
 def _montar_contexto(
-    raiz: Path, novas: dict[str, tuple[list[dict[str, Any]], FonteTabela]]
+    raiz: Path, novas: dict[str, tuple[_Normalizada, FonteTabela]]
 ) -> _Contexto | ResultadoPublicacao:
     """Relê o estado sob a trava; devolve o contexto da publicação ou o no-op."""
     nome, atual, erro = _atual_validada(raiz)
@@ -222,8 +285,8 @@ def _montar_contexto(
     tabelas: dict[str, _Tabela] = {}
     for tabela in TABELAS:
         if tabela in novas:
-            registros, fonte = novas[tabela]
-            tabelas[tabela] = _tabela_nova(tabela, registros, fonte)
+            normalizada, fonte = novas[tabela]
+            tabelas[tabela] = _tabela_nova(tabela, normalizada, fonte)
         else:
             tabelas[tabela] = _tabela_herdada(tabela, atual)
     entrada = _hash_da_entrada(tabelas)
@@ -248,7 +311,9 @@ def _etapa_staging(ctx: _Contexto) -> None:
     ctx.entrada_dir.mkdir()
     ctx.versao_dir.mkdir()
     for tabela in ctx.tabelas.values():
-        (ctx.entrada_dir / f"{tabela.nome}.ndjson").write_bytes(tabela.ndjson or b"")
+        with (ctx.entrada_dir / f"{tabela.nome}.ndjson").open("wb") as arquivo:
+            if tabela.normalizada is not None:
+                arquivo.writelines(tabela.normalizada.ndjson())
 
 
 def _sql_leitura(tabela: str) -> str:
@@ -258,6 +323,16 @@ def _sql_leitura(tabela: str) -> str:
     return (
         f"SELECT {lista} FROM read_json(?, format = 'newline_delimited', "  # noqa: S608
         f"columns = {{{colunas}}}) ORDER BY {ORDEM[tabela]}"
+    )
+
+
+def _conectar(ctx: _Contexto) -> duckdb.DuckDBPyConnection:
+    """DuckDB em memória com teto (`MEMORIA_DUCKDB`); o excedente vai para o staging."""
+    return duckdb.connect(
+        config={
+            "memory_limit": MEMORIA_DUCKDB,
+            "temp_directory": str(cast(Path, ctx.staging) / "duckdb"),
+        }
     )
 
 
@@ -311,7 +386,7 @@ def _texto_licencas(tabelas: dict[str, _Tabela]) -> str:
 
 
 def _etapa_gravacao(ctx: _Contexto) -> None:
-    con = duckdb.connect()
+    con = _conectar(ctx)
     try:
         for tabela in ctx.tabelas.values():
             if tabela.herdada_de is not None:
@@ -333,7 +408,7 @@ def _contar(con: duckdb.DuckDBPyConnection, pasta: Path, arquivos: list[str]) ->
 
 
 def _etapa_manifesto(ctx: _Contexto) -> None:
-    con = duckdb.connect()
+    con = _conectar(ctx)
     try:
         for tabela in ctx.tabelas.values():
             if _contar(con, ctx.versao_dir, tabela.arquivos) != tabela.linhas:
@@ -466,18 +541,25 @@ def publicar(
     uma versão vigente que não confere.
     """
     raiz = Path(raiz)
-    novas = _validar_lote(
-        estabelecimentos, fonte_estabelecimentos, pontos_osm, fonte_pontos_osm
-    )
-    armazenamento.exigir_flock()
-    with _sob_trava(raiz):
-        contexto = _montar_contexto(raiz, novas)
-        if isinstance(contexto, ResultadoPublicacao):
-            return contexto
-        _executar_etapas(contexto)
-        return ResultadoPublicacao(
-            contexto.versao, True, contexto.entrada, contexto.anterior
-        )
+    with (
+        disco.pasta_temporaria("sift-publicar-") as pasta,
+        _validar_lote(
+            estabelecimentos,
+            fonte_estabelecimentos,
+            pontos_osm,
+            fonte_pontos_osm,
+            pasta,
+        ) as novas,
+    ):
+        armazenamento.exigir_flock()
+        with _sob_trava(raiz):
+            contexto = _montar_contexto(raiz, novas)
+            if isinstance(contexto, ResultadoPublicacao):
+                return contexto
+            _executar_etapas(contexto)
+            return ResultadoPublicacao(
+                contexto.versao, True, contexto.entrada, contexto.anterior
+            )
 
 
 def versao_atual(raiz: Path | str) -> str | None:
