@@ -183,7 +183,7 @@ Uma URL final que o adaptador reporte sem ter pedido o aval do salto ainda passa
 
 ## Para a persistência do grafo (#152)
 
-A #152 grava o grafo e liga as Actions aprovadas a WorkItems e as pistas aceitas, descartadas e negadas a RunEvents (conforme a issue). O roteador não grava nada. As saídas que ela consome, todas em `Roteamento`:
+A #152 (entregue, [grafo de pistas persistido](grafo-de-pistas.md)) grava o grafo e liga as Actions aprovadas a WorkItems e as pistas aceitas, descartadas e negadas a RunEvents. O roteador não grava nada e não mudou. As saídas que ela consome, todas em `Roteamento`:
 
 - `arestas` e `nos`: o grafo aceito, em ordem natural. Cada `Edge` traz `origem` e `evidencia`.
 - `acoes`: as Actions aprovadas, na ordem de emissão; `Action.chave` é a tríade `(acao, recurso, escopo)` da idempotência.
@@ -196,7 +196,7 @@ Implemente `manifesto` (um `Manifesto`) e `executar(acao) -> Result`. Devolva s�
 
 ## Fora desta parte
 
-- **Persistência e WorkItem:** o roteador não grava nada; gravar o grafo e ligar Actions a WorkItems e descartes a RunEvents é a #152 (parte 3).
+- **Persistência e WorkItem:** o roteador não grava nada; o grafo, a ligação das Actions a WorkItems e os RunEvents das pistas estão em [grafo de pistas persistido](grafo-de-pistas.md) (#152, parte 3), que só lê o `Roteamento`.
 - **Política real:** está em `politica.py` (#151; seção "Policy Gate"). O roteador só exige uma `Decisao`.
 - **Adaptadores reais, orçamento de custo e tentativa de um adaptador alternativo quando o escolhido é negado:** não existem aqui. `custo_total` só soma o custo declarado.
 

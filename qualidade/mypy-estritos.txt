@@ -57,10 +57,12 @@ raio_x.db.backup_sqlite
 raio_x.db.sqlite_migracao
 raio_x.db.sqlite_execucao
 raio_x.db.sqlite_prospeccao
+raio_x.db.sqlite_grafo
 raio_x.execucao
 raio_x.execucao.ciclo
 raio_x.execucao.eventos
 raio_x.execucao.fila
+raio_x.execucao.grafo
 raio_x.execucao.modelo
 raio_x.execucao.prospeccao
 raio_x.execucao.prospeccao_modelo
