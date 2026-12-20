@@ -68,14 +68,43 @@ NEGACOES_COM_CITACAO = tuple(
     "A loja informou: “Não há retorno em 10 min” Atendimento 24h.",
     'A loja informou: "Não há retorno em 10 min" Atendimento 24h.',
 )
+
+
+def _falas(ponto: str) -> tuple[str, ...]:
+    """Pares mínimos do laudo: só muda o ponto antes do fechamento da fala."""
+    return tuple(
+        f"A loja informou{intro} {abre}Não há retorno em {prazo}{ponto}{fecha} {vizinha}"
+        for intro in (":", " —")
+        for abre, fecha in ASPAS
+        for prazo in ("10 min", "dez minutos")
+        for vizinha in (
+            "Atendimento 24h.",
+            f"{abre}Atendimento 24h permanece disponível.{fecha}",
+        )
+    )
+
+
+SEM_FRONTEIRA_REAL = _falas("") + (
+    "A loja informou — “Não há retorno em 10 min.” “no atendimento 24h”.",
+    "Não prometemos — “10 min.” “Atendimento 24h”.",
+    "O atendimento 24h com prazo — “10 min.” NÃO existe.",
+)
+FALAS_COM_PONTO = _falas(".") + (
+    "A loja informou – «Não há retorno em 30 seg.» “Atendimento 24h.”",
+    "A loja informou — “Atendimento 24h em 10 min.” “Não há entregas.”",
+)
+
+
 NEGACOES = (
     "Não atendemos 24h.",
     *NEGACOES_COM_PONTO,
     *NEGACOES_COM_UNIDADE,
     *NEGACOES_COM_CITACAO,
+    *SEM_FRONTEIRA_REAL,
 )
 FRASE_VIZINHA = "Não houve 1.200 inscrições. Atendimento 24h."
 FRASES_SEPARADAS = (
+    *FALAS_COM_PONTO,
     FRASE_VIZINHA,
     "A loja informou: “Não fazemos entregas.” Atendimento 24h por telefone.",
     'A loja informou: "Não fazemos entregas." Atendimento 24h por telefone.',
@@ -141,6 +170,16 @@ def test_issue_222_unidade_antes_da_continuacao_preserva_negacao(trecho: str) ->
 
 @pytest.mark.parametrize("trecho", NEGACOES_COM_CITACAO)
 def test_issue_222_citacao_na_mesma_frase_preserva_negacao(trecho: str) -> None:
+    assert _decidir(trecho) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
+
+
+@pytest.mark.parametrize("trecho", FALAS_COM_PONTO)
+def test_issue_222_fala_completa_separa_a_afirmacao(trecho: str) -> None:
+    assert _decidir(trecho) == Decisao(Veredito.SUSTENTA, Metodo.VALOR_NO_TRECHO, "24h")
+
+
+@pytest.mark.parametrize("trecho", SEM_FRONTEIRA_REAL)
+def test_issue_222_sem_fronteira_real_preserva_negacao(trecho: str) -> None:
     assert _decidir(trecho) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
 
 
@@ -264,6 +303,8 @@ def test_frase_vizinha_sustenta_sem_consultar_validador(
     claim = claim_telefone(c, campo="horario", valor="24h")
     ev = evidencia(c, snapshot_id="plantao", trecho=trecho)
     ref = c.servico.vincular(WS_A, claim.claim_id, ev.evidence_id).entidade
+    assert c.servico.vincular(WS_A, claim.claim_id, ev.evidence_id).entidade == ref
+    assert len(c.armazenamento.listar_refs(WS_A, claim.claim_id)) == 1
     assert ref.relevancia is Veredito.SUSTENTA
     assert ref.metodo is Metodo.VALOR_NO_TRECHO
     if falso is not None:

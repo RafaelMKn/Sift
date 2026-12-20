@@ -160,14 +160,22 @@ def _unidade_apos_numero(texto: str, inicio: int, pos: int, depois: int) -> bool
 
 def _fecha_fala(texto: str, inicio: int, pos: int, depois: int) -> bool:
     """Uma abreviação pode terminar uma fala, mas citar só a medida não a encerra."""
-    proxima = texto[depois + 1 : depois + 2]
-    if not (proxima.isupper() or proxima.isdecimal()):
+    # A próxima frase também pode ser uma fala. Examine a inicial dentro das aspas.
+    seguinte = depois + 1
+    if texto[seguinte : seguinte + 1] in _ABERTURA_DAS_ASPAS.values():
+        seguinte += 1
+    inicial = texto[seguinte : seguinte + 1]
+    if not (inicial.isupper() or inicial.isdecimal()):
         return False
     abertura = _ABERTURA_DAS_ASPAS.get(texto[pos + 1 : pos + 2])
     if abertura is None:
         return False
     abre = texto.rfind(abertura, 0, inicio)
-    if abre < 0 or (abre > 0 and texto[:abre].rstrip()[-1:] not in ":.!?"):
+    if abre < 0:
+        return False
+    # Aceite também os traços da categoria Unicode Pd, como travessão e meia-risca.
+    antes = texto[:abre].rstrip()
+    if antes and antes[-1] not in ":.!?" and unicodedata.category(antes[-1]) != "Pd":
         return False
     # Exija texto antes da quantidade ou abreviação dentro da fala.
     prefixo = texto[abre + 1 : inicio].rpartition(" ")[0]
