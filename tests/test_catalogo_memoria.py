@@ -31,6 +31,7 @@ import pytest
 from catalogo_cli_sintetico import argumentos_importar, entradas
 from catalogo_memoria.sintetico import escrever_osm, escrever_rfb
 from test_catalogo_rfb import _empresa, _escrever_basicos, _estab
+from test_catalogo_rfb_cpf import cpf_sintetico
 
 from raio_x.catalogo import comandos, disco
 from raio_x.catalogo import rfb as modulo_rfb
@@ -289,7 +290,7 @@ PIOR_CASO = (5_000, 20_000)
 # O que sobra entre 5 mil e 20 mil registros: o ruído do interpretador e do SQLite. Guardar
 # o nome original de cada registro custa ~125 B por linha (1,9 MB a mais com 15 mil).
 LIMITE_DO_PIOR_CASO = 256 * 1024
-NUMERO_DE_11_DIGITOS = "27182800107"  # sintético, com verificadores errados
+NUMERO_DE_11_DIGITOS = cpf_sintetico(7)  # verificadores errados (o gerador confere)
 
 
 def _pico_da_leitura(pasta: Path, registros: int) -> tuple[int, int, int]:
@@ -394,11 +395,12 @@ def test_issue_184_empresas_fora_do_recorte_com_basico_malformado_nao_crescem_a_
 
 # ------- a máscara não muda com a leitura da natureza antes dos estabelecimentos (#184)
 
+_CPF_DO_CASO = cpf_sintetico(3)  # verificadores errados (o gerador confere)
 NUMEROS_NO_NOME = (
     "",
-    "52998224725",
-    "529.982.247-25",
-    "529 982 247 25",
+    _CPF_DO_CASO,
+    f"{_CPF_DO_CASO[:3]}.{_CPF_DO_CASO[3:6]}.{_CPF_DO_CASO[6:9]}-{_CPF_DO_CASO[9:]}",
+    f"{_CPF_DO_CASO[:3]} {_CPF_DO_CASO[3:6]} {_CPF_DO_CASO[6:9]} {_CPF_DO_CASO[9:]}",
     "12345678000195",
     "12.345.678/0001-95",
     "1234567890",
@@ -408,7 +410,7 @@ NATUREZAS_DO_CASO = ("2135", "2062", "2135", "2062", "2062")
 # Gerado com a leitura de antes da #184 (a `main` ca54aac), sobre as mesmas entradas:
 # SHA-256 do JSON dos registros, em ordem, e `nomes_mascarados`.
 ESPERADO_COM_NUMEROS = (
-    "56bcd05820d832270305d995dd9371e1555bac5a40eece4ee9588ca29f81d845",
+    "70ff80be7bd7901dd922dddc834fe033f41cd5007856ef7b6bd854f7c50685bd",
     114,
 )
 

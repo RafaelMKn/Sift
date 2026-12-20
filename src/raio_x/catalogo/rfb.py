@@ -892,12 +892,13 @@ def _registro_final(
     """Registro publicável: os dois nomes já vêm do banco como serão publicados.
 
     A razão social do individual veio mascarada, o nome fantasia vem mascarado ou, para a
-    empresa que não é individual, como veio (`_mascarar_fantasia`).
+    empresa que não é individual, como veio (`_mascarar_fantasia`). Conta todo campo em que
+    a máscara mudou o texto, inclusive o nome fantasia de empresa que não é individual mas
+    cujo CNPJ básico a primeira passada não guarda (sai mascarado por precaução).
     """
     razao, natureza, razao_mascarada = empresa
     individual = natureza == NATUREZA_EMPRESARIO_INDIVIDUAL
-    if individual:
-        juncao.mascarados += razao_mascarada + fantasia_mascarada
+    juncao.mascarados += razao_mascarada + fantasia_mascarada
     return {
         **parcial,
         "nome_empresarial": razao,
