@@ -1,0 +1,1217 @@
+[
+  {
+    "nome": "plano minimo",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja"
+    },
+    "aceito": true,
+    "normalizado": {
+      "texto": "loja",
+      "ufs": [],
+      "icp": null,
+      "escopo": "ambas"
+    }
+  },
+  {
+    "nome": "cnae com digitos arabe-indicos",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "cnaes": ["\u0661\u0662\u0663\u0664\u0665\u0666\u0667"]
+    },
+    "aceito": true,
+    "normalizado": {
+      "cnaes": ["\u0661\u0662\u0663\u0664\u0665\u0666\u0667"]
+    }
+  },
+  {
+    "nome": "cnae com digitos devanagari",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "cnaes": ["\u0967\u0968\u0969\u096a\u096b\u096c\u096d"]
+    },
+    "aceito": true
+  },
+  {
+    "nome": "cnae com digitos de largura total",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "cnaes": ["\uff11\uff12\uff13\uff14\uff15\uff16\uff17"]
+    },
+    "aceito": true
+  },
+  {
+    "nome": "cnae misturando ASCII e outro sistema",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "cnaes": ["1\u066234567"]
+    },
+    "aceito": true
+  },
+  {
+    "nome": "cnae com digitos matematicos fora do plano basico",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "cnaes": [
+        "\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce"
+      ]
+    },
+    "aceito": true
+  },
+  {
+    "nome": "cnae com expoentes (categoria No, nao Nd)",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "cnaes": ["\u00b2\u00b3\u00b9\u2074\u2075\u2076\u2077"]
+    },
+    "aceito": false,
+    "campo": "cnaes"
+  },
+  {
+    "nome": "cnae com 6 digitos",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "cnaes": ["478140"]
+    },
+    "aceito": false,
+    "campo": "cnaes"
+  },
+  {
+    "nome": "cnae com 8 digitos",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "cnaes": ["47814001"]
+    },
+    "aceito": false,
+    "campo": "cnaes"
+  },
+  {
+    "nome": "cnae com quebra de linha no fim",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "cnaes": ["4781400\n"]
+    },
+    "aceito": false,
+    "campo": "cnaes"
+  },
+  {
+    "nome": "cnae com espaco no inicio",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "cnaes": [" 4781400"]
+    },
+    "aceito": false,
+    "campo": "cnaes"
+  },
+  {
+    "nome": "cnae com letra",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "cnaes": ["478140a"]
+    },
+    "aceito": false,
+    "campo": "cnaes"
+  },
+  {
+    "nome": "cnae com 21 valores",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "cnaes": [
+        "1000000",
+        "1000001",
+        "1000002",
+        "1000003",
+        "1000004",
+        "1000005",
+        "1000006",
+        "1000007",
+        "1000008",
+        "1000009",
+        "1000010",
+        "1000011",
+        "1000012",
+        "1000013",
+        "1000014",
+        "1000015",
+        "1000016",
+        "1000017",
+        "1000018",
+        "1000019",
+        "1000020"
+      ]
+    },
+    "aceito": false,
+    "campo": "cnaes"
+  },
+  {
+    "nome": "cnae com 20 valores",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "cnaes": [
+        "1000000",
+        "1000001",
+        "1000002",
+        "1000003",
+        "1000004",
+        "1000005",
+        "1000006",
+        "1000007",
+        "1000008",
+        "1000009",
+        "1000010",
+        "1000011",
+        "1000012",
+        "1000013",
+        "1000014",
+        "1000015",
+        "1000016",
+        "1000017",
+        "1000018",
+        "1000019"
+      ]
+    },
+    "aceito": true
+  },
+  {
+    "nome": "ordem por ponto de codigo, nao por unidade UTF-16",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "cnaes": [
+        "\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce",
+        "\uff10\uff10\uff10\uff10\uff10\uff10\uff10"
+      ]
+    },
+    "aceito": true,
+    "normalizado": {
+      "cnaes": [
+        "\uff10\uff10\uff10\uff10\uff10\uff10\uff10",
+        "\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce\ud835\udfce"
+      ]
+    }
+  },
+  {
+    "nome": "uf em maiusculas",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "ufs": ["SP", "RJ", "RJ"]
+    },
+    "aceito": true,
+    "normalizado": {
+      "ufs": ["RJ", "SP"]
+    }
+  },
+  {
+    "nome": "uf em minusculas",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "ufs": ["rj"]
+    },
+    "aceito": false,
+    "campo": "ufs"
+  },
+  {
+    "nome": "uf com caixa mista",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "ufs": ["Rj"]
+    },
+    "aceito": false,
+    "campo": "ufs"
+  },
+  {
+    "nome": "uf eszett (vira SS so em maiusculas)",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "ufs": ["\u00df"]
+    },
+    "aceito": false,
+    "campo": "ufs"
+  },
+  {
+    "nome": "uf com letra latina fora de A-Z",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "ufs": ["\u00c9\u00c9"]
+    },
+    "aceito": false,
+    "campo": "ufs"
+  },
+  {
+    "nome": "uf de largura total",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "ufs": ["\uff32\uff2a"]
+    },
+    "aceito": false,
+    "campo": "ufs"
+  },
+  {
+    "nome": "uf com 3 letras",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "ufs": ["RJX"]
+    },
+    "aceito": false,
+    "campo": "ufs"
+  },
+  {
+    "nome": "uf com digito",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "ufs": ["R1"]
+    },
+    "aceito": false,
+    "campo": "ufs"
+  },
+  {
+    "nome": "uf com quebra de linha no fim",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "ufs": ["RJ\n"]
+    },
+    "aceito": false,
+    "campo": "ufs"
+  },
+  {
+    "nome": "municipio de 16 caracteres",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "municipios": ["aaaaaaaaaaaaaaaa"]
+    },
+    "aceito": true
+  },
+  {
+    "nome": "municipio de 17 caracteres",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "municipios": ["aaaaaaaaaaaaaaaaa"]
+    },
+    "aceito": false,
+    "campo": "municipios"
+  },
+  {
+    "nome": "municipio vazio",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "municipios": [""]
+    },
+    "aceito": false,
+    "campo": "municipios"
+  },
+  {
+    "nome": "municipio com digito arabe-indico",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "municipios": ["\u0663"]
+    },
+    "aceito": false,
+    "campo": "municipios"
+  },
+  {
+    "nome": "municipio com letra acentuada",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "municipios": ["\u00e9"]
+    },
+    "aceito": false,
+    "campo": "municipios"
+  },
+  {
+    "nome": "municipio com letra de largura total",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "municipios": ["\uff41"]
+    },
+    "aceito": false,
+    "campo": "municipios"
+  },
+  {
+    "nome": "tipos de negocio repetidos",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "tipos_negocio": ["saas", "saas", "clinica"]
+    },
+    "aceito": true,
+    "normalizado": {
+      "tipos_negocio": ["clinica", "saas"]
+    }
+  },
+  {
+    "nome": "tipo de negocio desconhecido",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "tipos_negocio": ["padaria"]
+    },
+    "aceito": false,
+    "campo": "tipos_negocio"
+  },
+  {
+    "nome": "tipo de negocio com caixa diferente",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "tipos_negocio": ["Clinica"]
+    },
+    "aceito": false,
+    "campo": "tipos_negocio"
+  },
+  {
+    "nome": "exclusao cnpj com digitos arabe-indicos",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "exclusoes": [
+        "cnpj:\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661\u0661"
+      ]
+    },
+    "aceito": true
+  },
+  {
+    "nome": "exclusao cnpj ASCII",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "exclusoes": ["cnpj:90000001000129"]
+    },
+    "aceito": true
+  },
+  {
+    "nome": "exclusao osm node",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "exclusoes": ["osm:node:1"]
+    },
+    "aceito": true
+  },
+  {
+    "nome": "exclusao osm com primeiro digito ASCII e demais de outro sistema",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "exclusoes": ["osm:way:1\u0662\u0663"]
+    },
+    "aceito": true
+  },
+  {
+    "nome": "exclusao osm com 19 digitos",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "exclusoes": ["osm:relation:9999999999999999999"]
+    },
+    "aceito": true
+  },
+  {
+    "nome": "exclusao osm com 20 digitos",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "exclusoes": ["osm:node:11111111111111111111"]
+    },
+    "aceito": false,
+    "campo": "exclusoes"
+  },
+  {
+    "nome": "exclusao osm com primeiro digito de outro sistema",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "exclusoes": ["osm:node:\u0661"]
+    },
+    "aceito": false,
+    "campo": "exclusoes"
+  },
+  {
+    "nome": "exclusao osm com zero a esquerda",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "exclusoes": ["osm:node:01"]
+    },
+    "aceito": false,
+    "campo": "exclusoes"
+  },
+  {
+    "nome": "exclusao osm com tipo desconhecido",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "exclusoes": ["osm:poi:1"]
+    },
+    "aceito": false,
+    "campo": "exclusoes"
+  },
+  {
+    "nome": "exclusao cnpj com 13 digitos",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "exclusoes": ["cnpj:9000000100012"]
+    },
+    "aceito": false,
+    "campo": "exclusoes"
+  },
+  {
+    "nome": "exclusao cnpj com 15 digitos",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "exclusoes": ["cnpj:900000010001291"]
+    },
+    "aceito": false,
+    "campo": "exclusoes"
+  },
+  {
+    "nome": "exclusao sem prefixo",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "exclusoes": ["90000001000129"]
+    },
+    "aceito": false,
+    "campo": "exclusoes"
+  },
+  {
+    "nome": "exclusao com quebra de linha no fim",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "exclusoes": ["cnpj:90000001000129\n"]
+    },
+    "aceito": false,
+    "campo": "exclusoes"
+  },
+  {
+    "nome": "texto colapsa espacos",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "  a   b \t c "
+    },
+    "aceito": true,
+    "normalizado": {
+      "texto": "a b c"
+    }
+  },
+  {
+    "nome": "texto normaliza em NFC",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "Cli\u0301nica"
+    },
+    "aceito": true,
+    "normalizado": {
+      "texto": "Cl\u00ednica"
+    }
+  },
+  {
+    "nome": "texto normaliza o angstrom em NFC",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "\u212b"
+    },
+    "aceito": true,
+    "normalizado": {
+      "texto": "\u00c5"
+    }
+  },
+  {
+    "nome": "espaco sem quebra e separador",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "a\u00a0b"
+    },
+    "aceito": true,
+    "normalizado": {
+      "texto": "a b"
+    }
+  },
+  {
+    "nome": "separador de linha Unicode e espaco",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "a\u2028b"
+    },
+    "aceito": true,
+    "normalizado": {
+      "texto": "a b"
+    }
+  },
+  {
+    "nome": "controle \\x85 e espaco para o Python",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "a\u0085b"
+    },
+    "aceito": true,
+    "normalizado": {
+      "texto": "a b"
+    }
+  },
+  {
+    "nome": "controle \\x1c e espaco para o Python",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "a\u001cb"
+    },
+    "aceito": true,
+    "normalizado": {
+      "texto": "a b"
+    }
+  },
+  {
+    "nome": "texto com BEL",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "a\u0007b"
+    },
+    "aceito": false,
+    "campo": "texto"
+  },
+  {
+    "nome": "texto com NUL",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "a\u0000b"
+    },
+    "aceito": false,
+    "campo": "texto"
+  },
+  {
+    "nome": "texto com espaco de largura zero (Cf)",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "a\u200bb"
+    },
+    "aceito": false,
+    "campo": "texto"
+  },
+  {
+    "nome": "texto com BOM no meio (Cf)",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "a\ufeffb"
+    },
+    "aceito": false,
+    "campo": "texto"
+  },
+  {
+    "nome": "texto com separador de vogal mongol (Cf)",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "a\u180eb"
+    },
+    "aceito": false,
+    "campo": "texto"
+  },
+  {
+    "nome": "texto com controle de direcao (Cf)",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "a\u202eb"
+    },
+    "aceito": false,
+    "campo": "texto"
+  },
+  {
+    "nome": "texto com ponto de codigo nao atribuido (Cn)",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "a\u0378b"
+    },
+    "aceito": false,
+    "campo": "texto"
+  },
+  {
+    "nome": "texto com uso privado (Co)",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "a\ue000b"
+    },
+    "aceito": false,
+    "campo": "texto"
+  },
+  {
+    "nome": "texto com substituto isolado (Cs)",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "a\ud800b"
+    },
+    "aceito": false,
+    "campo": "texto"
+  },
+  {
+    "nome": "texto de 200 caracteres",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "aceito": true
+  },
+  {
+    "nome": "texto de 201 caracteres",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "aceito": false,
+    "campo": "texto"
+  },
+  {
+    "nome": "texto com 200 emojis (conta pontos de codigo)",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
+    },
+    "aceito": true
+  },
+  {
+    "nome": "texto com 201 emojis",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00\ud83d\ude00"
+    },
+    "aceito": false,
+    "campo": "texto"
+  },
+  {
+    "nome": "texto com 249 caracteres que viram 200 ao colapsar",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa                                                  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "aceito": true
+  },
+  {
+    "nome": "texto que nao e texto",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": 5
+    },
+    "aceito": false,
+    "campo": "texto"
+  },
+  {
+    "nome": "icp ausente vale nulo",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja"
+    },
+    "aceito": true,
+    "normalizado": {
+      "icp": null,
+      "oferta": null
+    }
+  },
+  {
+    "nome": "icp nulo",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "icp": null,
+      "oferta": null
+    },
+    "aceito": true
+  },
+  {
+    "nome": "icp com espacos nas pontas",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "icp": "  ref-1 "
+    },
+    "aceito": true,
+    "normalizado": {
+      "icp": "ref-1"
+    }
+  },
+  {
+    "nome": "icp vazio",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "icp": ""
+    },
+    "aceito": false,
+    "campo": "icp"
+  },
+  {
+    "nome": "icp so de espacos",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "icp": "   "
+    },
+    "aceito": false,
+    "campo": "icp"
+  },
+  {
+    "nome": "oferta de 201 caracteres",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "oferta": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "aceito": false,
+    "campo": "oferta"
+  },
+  {
+    "nome": "icp com controle",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "icp": "a\u0000"
+    },
+    "aceito": false,
+    "campo": "icp"
+  },
+  {
+    "nome": "oferta que nao e texto",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "oferta": 7
+    },
+    "aceito": false,
+    "campo": "oferta"
+  },
+  {
+    "nome": "meta 1 e orcamento 1",
+    "entrada": {
+      "meta": 1,
+      "orcamento": 1,
+      "texto": "loja"
+    },
+    "aceito": true
+  },
+  {
+    "nome": "meta 10000 e orcamento 1000000",
+    "entrada": {
+      "meta": 10000,
+      "orcamento": 1000000,
+      "texto": "loja"
+    },
+    "aceito": true
+  },
+  {
+    "nome": "meta 0",
+    "entrada": {
+      "meta": 0,
+      "orcamento": 50,
+      "texto": "loja"
+    },
+    "aceito": false,
+    "campo": "meta"
+  },
+  {
+    "nome": "meta 10001",
+    "entrada": {
+      "meta": 10001,
+      "orcamento": 1000000,
+      "texto": "loja"
+    },
+    "aceito": false,
+    "campo": "meta"
+  },
+  {
+    "nome": "meta negativa",
+    "entrada": {
+      "meta": -1,
+      "orcamento": 50,
+      "texto": "loja"
+    },
+    "aceito": false,
+    "campo": "meta"
+  },
+  {
+    "nome": "meta decimal",
+    "entrada": {
+      "meta": 1.5,
+      "orcamento": 50,
+      "texto": "loja"
+    },
+    "aceito": false,
+    "campo": "meta"
+  },
+  {
+    "nome": "meta em texto",
+    "entrada": {
+      "meta": "5",
+      "orcamento": 50,
+      "texto": "loja"
+    },
+    "aceito": false,
+    "campo": "meta"
+  },
+  {
+    "nome": "meta booleana",
+    "entrada": {
+      "meta": true,
+      "orcamento": 50,
+      "texto": "loja"
+    },
+    "aceito": false,
+    "campo": "meta"
+  },
+  {
+    "nome": "meta nula",
+    "entrada": {
+      "meta": null,
+      "orcamento": 50,
+      "texto": "loja"
+    },
+    "aceito": false,
+    "campo": "meta"
+  },
+  {
+    "nome": "orcamento 1000001",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 1000001,
+      "texto": "loja"
+    },
+    "aceito": false,
+    "campo": "orcamento"
+  },
+  {
+    "nome": "orcamento em texto",
+    "entrada": {
+      "meta": 5,
+      "orcamento": "50",
+      "texto": "loja"
+    },
+    "aceito": false,
+    "campo": "orcamento"
+  },
+  {
+    "nome": "orcamento menor que a meta",
+    "entrada": {
+      "meta": 10,
+      "orcamento": 9,
+      "texto": "loja"
+    },
+    "aceito": false,
+    "campo": "orcamento"
+  },
+  {
+    "nome": "orcamento igual a meta",
+    "entrada": {
+      "meta": 10,
+      "orcamento": 10,
+      "texto": "loja"
+    },
+    "aceito": true
+  },
+  {
+    "nome": "meta ausente",
+    "entrada": {
+      "texto": "loja",
+      "orcamento": 50
+    },
+    "aceito": false,
+    "campo": "meta"
+  },
+  {
+    "nome": "orcamento ausente",
+    "entrada": {
+      "texto": "loja",
+      "meta": 5
+    },
+    "aceito": false,
+    "campo": "orcamento"
+  },
+  {
+    "nome": "escopo novas",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "escopo": "novas"
+    },
+    "aceito": true
+  },
+  {
+    "nome": "escopo desconhecido",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "escopo": "todas"
+    },
+    "aceito": false,
+    "campo": "escopo"
+  },
+  {
+    "nome": "escopo com caixa diferente",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "escopo": "Novas"
+    },
+    "aceito": false,
+    "campo": "escopo"
+  },
+  {
+    "nome": "escopo que nao e texto",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "escopo": 3
+    },
+    "aceito": false,
+    "campo": "escopo"
+  },
+  {
+    "nome": "filtro que nao e lista",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "ufs": "RJ"
+    },
+    "aceito": false,
+    "campo": "ufs"
+  },
+  {
+    "nome": "filtro nulo",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "ufs": null
+    },
+    "aceito": false,
+    "campo": "ufs"
+  },
+  {
+    "nome": "filtro com item que nao e texto",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "ufs": ["RJ", 3]
+    },
+    "aceito": false,
+    "campo": "ufs"
+  },
+  {
+    "nome": "duas listas invalidas ao mesmo tempo",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "ufs": ["rj"],
+      "cnaes": ["1"]
+    },
+    "aceito": false,
+    "campo": "ufs",
+    "tambem": ["cnaes"]
+  },
+  {
+    "nome": "plano vazio",
+    "entrada": {
+      "meta": 1,
+      "orcamento": 1
+    },
+    "aceito": false,
+    "campo": "texto"
+  },
+  {
+    "nome": "plano so com espacos",
+    "entrada": {
+      "meta": 1,
+      "orcamento": 1,
+      "texto": "   "
+    },
+    "aceito": false,
+    "campo": "texto"
+  },
+  {
+    "nome": "um filtro basta",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "",
+      "tipos_negocio": ["clinica"]
+    },
+    "aceito": true
+  },
+  {
+    "nome": "64 combinacoes",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "ufs": ["AA", "BB", "CC", "DD", "EE", "FF", "GG", "HH"],
+      "municipios": [
+        "1000",
+        "1001",
+        "1002",
+        "1003",
+        "1004",
+        "1005",
+        "1006",
+        "1007"
+      ]
+    },
+    "aceito": true
+  },
+  {
+    "nome": "65 combinacoes",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "ufs": ["AA", "BB", "CC", "DD", "EE"],
+      "municipios": [
+        "1000",
+        "1001",
+        "1002",
+        "1003",
+        "1004",
+        "1005",
+        "1006",
+        "1007",
+        "1008",
+        "1009",
+        "1010",
+        "1011",
+        "1012"
+      ]
+    },
+    "aceito": false,
+    "campo": "filtros"
+  },
+  {
+    "nome": "plano que nao e objeto (lista)",
+    "entrada": [],
+    "aceito": false,
+    "campo": "plano"
+  },
+  {
+    "nome": "plano que nao e objeto (texto)",
+    "entrada": "plano",
+    "aceito": false,
+    "campo": "plano"
+  },
+  {
+    "nome": "plano com campo desconhecido",
+    "entrada": {
+      "meta": 5,
+      "orcamento": 50,
+      "texto": "loja",
+      "prioridade": 1
+    },
+    "aceito": false,
+    "campo": "plano"
+  }
+]

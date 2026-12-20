@@ -224,7 +224,7 @@ export function ProspectarFormulario({
         <Campo
           campo="ufs"
           rotulo="UFs"
-          dica="Duas letras, separadas por espaço ou vírgula. Ex.: RJ"
+          dica="Duas letras maiúsculas, separadas por espaço ou vírgula. Ex.: RJ"
           erro={erros.ufs}
         >
           {(p) => (

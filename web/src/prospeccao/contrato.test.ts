@@ -123,11 +123,19 @@ describe("os tipos conferem com docs/engenharia/discovery.md", () => {
   });
 
   it("os formatos de UF, município, CNAE e exclusão são os do Python", () => {
-    const ancorado = (nome: string) => `^${padrao(nome)}$`;
+    // `\d` do `re` em texto é Unicode (Nd); no JS, `\p{Nd}` com a flag `u`.
+    const doJs = (nome: string) => padrao(nome).replaceAll("\\d", "\\p{Nd}");
+    const ancorado = (nome: string) => `^${doJs(nome)}$`;
     expect(PADROES.cnae.source).toBe(ancorado("_CNAE"));
     expect(PADROES.uf.source).toBe(ancorado("_UF"));
     expect(PADROES.municipio.source).toBe(ancorado("_MUNICIPIO"));
-    expect(PADROES.exclusao.source).toBe(`^(?:${padrao("_EXCLUSAO")})$`);
+    expect(PADROES.exclusao.source).toBe(`^(?:${doJs("_EXCLUSAO")})$`);
+    for (const nome of ["_CNAE", "_UF", "_MUNICIPIO", "_EXCLUSAO"])
+      expect(plano_py).toMatch(
+        new RegExp(`^${nome} = re\\.compile\\(r"[^"]*"\\)$`, "m"),
+      );
+    for (const p of Object.values(PADROES))
+      expect(p.flags).toBe(p.source.includes("\\p{") ? "u" : "");
   });
 
   it("as regras de recusa citadas no documento existem", () => {

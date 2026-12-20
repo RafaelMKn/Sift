@@ -3,6 +3,7 @@ import {
   CATALOGO_PADRAO,
   cnpjSintetico,
   criarFonteDeFixtures,
+  LOTE_DA_FIXTURE,
 } from "./fixtures";
 import { ErroFonte, type PreviaDoPlano } from "./fonte";
 import { identidadeDe, type QueryPlan } from "./tipos";
@@ -188,6 +189,42 @@ describe("regras da descoberta na fonte de fixtures", () => {
     expect(p.itens.every((i) => i.candidato.fonte === "rfb")).toBe(true);
   });
 
+  it("um lote conta inteiro em lidos, mesmo que a meta feche no primeiro item dele", async () => {
+    // Mesmos números do teste do descobridor em Python (L-058): lote de 2, meta 1, orçamento acima de 2.
+    expect(LOTE_DA_FIXTURE).toBe(2);
+    const { fonte, sha } = await criar(
+      com({ meta: 1, orcamento: 10 }),
+      criarFonteDeFixtures(CATALOGO_PADRAO, 2),
+    );
+    const p = await fonte.lerPrevia(sha, { tamanho: 100 });
+    expect(p.total).toBe(1);
+    expect(p.contagens.lidos).toBe(2);
+    // O segundo item do lote foi lido, mas não é processado depois da meta.
+    expect(p.contagens.unicos).toBe(1);
+    expect(p.orcamento_esgotado).toBe(false);
+    const umPorVez = await criar(
+      com({ meta: 1, orcamento: 10 }),
+      criarFonteDeFixtures(CATALOGO_PADRAO, 1),
+    );
+    const unico = await umPorVez.fonte.lerPrevia(umPorVez.sha, {
+      tamanho: 100,
+    });
+    expect(unico.contagens.lidos).toBe(1);
+  });
+
+  it("o último lote é cortado pelo saldo do orçamento e o lote da meta não passa dele", async () => {
+    const lote3 = criarFonteDeFixtures(CATALOGO_PADRAO, 3);
+    const { sha } = await criar(com({ meta: 8, orcamento: 8 }), lote3);
+    const p = await lote3.lerPrevia(sha, { tamanho: 100 });
+    // Lotes de 3, 3 e 2: o último é só o saldo.
+    expect(p.contagens.lidos).toBe(8);
+    expect(p.orcamento_esgotado).toBe(true);
+    const meta = await criar(com({ meta: 1, orcamento: 1 }), lote3);
+    const m = await lote3.lerPrevia(meta.sha, { tamanho: 100 });
+    expect(m.contagens.lidos).toBe(1);
+    expect(m.orcamento_esgotado).toBe(false);
+  });
+
   it("registro recusado pela fonte conta em lidos e em recusados, com o código", async () => {
     const { fonte, sha } = await criar(com({ meta: 100, orcamento: 100 }));
     const p = await fonte.lerPrevia(sha, { tamanho: 100 });
@@ -197,7 +234,7 @@ describe("regras da descoberta na fonte de fixtures", () => {
     expect(p.contagens.recusados).toBe(1);
   });
 
-  it("invariantes da contagem: lidos = únicos + duplicados + excluídos + recusados, e únicos = promovidos + ambíguos + fora do escopo", async () => {
+  it("invariantes da contagem: lidos >= únicos + duplicados + excluídos + recusados (= sem corte da meta), e únicos = promovidos + ambíguos + fora do escopo", async () => {
     for (const extra of [
       { meta: 100, orcamento: 100 },
       { meta: 4, orcamento: 100, escopo: "novas" as const },
@@ -210,7 +247,14 @@ describe("regras da descoberta na fonte de fixtures", () => {
         total,
         ambiguos,
       } = await fonte.lerPrevia(sha, { tamanho: 100 });
-      expect(c.lidos).toBe(c.unicos + c.duplicados + c.excluidos + c.recusados);
+      // Igual, salvo quando a meta fecha no meio do último lote: o resto dele só é lido.
+      expect(c.lidos).toBeGreaterThanOrEqual(
+        c.unicos + c.duplicados + c.excluidos + c.recusados,
+      );
+      if (total + ambiguos.length < extra.meta)
+        expect(c.lidos).toBe(
+          c.unicos + c.duplicados + c.excluidos + c.recusados,
+        );
       expect(c.unicos).toBe(total + ambiguos.length + c.fora_do_escopo);
       expect(c.lidos).toBeLessThanOrEqual(extra.orcamento);
     }

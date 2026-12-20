@@ -18,6 +18,13 @@ import {
 /** Candidatos por página da prévia (o contrato aceita de 1 a 1.000). */
 export const TAMANHO_DA_PAGINA = 5;
 
+/** Um cursor por página visitada; o último é o da página que aparece. */
+type Cursores = (string | null)[];
+interface Pagina {
+  cursores: Cursores;
+  previa: PreviaDoPlano;
+}
+
 const MOTIVO_DA_RECUSA: Record<string, string> = {
   cnpj_invalido: "CNPJ com dígitos verificadores inválidos",
   registro_nao_normalizado: "registro fora do formato",
@@ -249,23 +256,28 @@ export function ProspectarPrevia({
   aoEditar: () => void;
 }) {
   const { fonte } = useProspeccao();
-  // Um cursor por página visitada; o último é o da página que aparece.
-  const [cursores, setCursores] = useState<(string | null)[]>([null]);
-  const [tentativa, setTentativa] = useState(0);
-  const [previa, setPrevia] = useState<PreviaDoPlano | null>(null);
+  // A página que a pessoa vê é a última que a fonte confirmou: ela guarda juntos o
+  // caminho de cursores (um por página visitada), o número da página e os itens.
+  // O `alvo` é a página pedida; só vira a confirmada quando a resposta chega, então
+  // a falha numa página não deixa número e itens em páginas diferentes (L-081).
+  const [confirmada, setConfirmada] = useState<Pagina | null>(null);
+  const [alvo, setAlvo] = useState<{ cursores: Cursores }>({
+    cursores: [null],
+  });
   const [erro, setErro] = useState<ErroFonte | Error | null>(null);
   const [carregando, setCarregando] = useState(true);
-  const apos = cursores[cursores.length - 1];
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `tentativa` só serve para reler a mesma página
   useEffect(() => {
     let ativo = true;
     setCarregando(true);
     fonte
-      .lerPrevia(sha, { tamanho: TAMANHO_DA_PAGINA, apos })
-      .then((p) => {
+      .lerPrevia(sha, {
+        tamanho: TAMANHO_DA_PAGINA,
+        apos: alvo.cursores[alvo.cursores.length - 1],
+      })
+      .then((previa) => {
         if (!ativo) return;
-        setPrevia(p);
+        setConfirmada({ cursores: alvo.cursores, previa });
         setErro(null);
       })
       .catch((e: unknown) => {
@@ -278,16 +290,21 @@ export function ProspectarPrevia({
     return () => {
       ativo = false;
     };
-  }, [fonte, sha, apos, tentativa]);
+  }, [fonte, sha, alvo]);
 
+  const previa = confirmada?.previa ?? null;
+  const pagina = confirmada?.cursores.length ?? 1;
   const tentarDeNovo = () => {
     // Cursor de outra versão da prévia não volta a valer: recomeça da primeira página.
     if (erro instanceof ErroFonte && erro.codigo === "cursor_invalido")
-      setCursores([null]);
-    setTentativa((t) => t + 1);
+      setAlvo({ cursores: [null] });
+    else setAlvo({ cursores: alvo.cursores });
+  };
+  // Voltar e avançar partem da página confirmada, não da pedida: sem resposta, não anda.
+  const ir = (cursores: Cursores) => {
+    if (!carregando) setAlvo({ cursores });
   };
 
-  const pagina = cursores.length;
   const inicio = (pagina - 1) * TAMANHO_DA_PAGINA + 1;
   return (
     <section
@@ -310,7 +327,7 @@ export function ProspectarPrevia({
           }
           detalhe={
             previa
-              ? `${erro.message} Mostrando a última página carregada.`
+              ? `${erro.message} Você continua na página ${pagina}.`
               : erro.message
           }
           aoTentarDeNovo={tentarDeNovo}
@@ -364,12 +381,12 @@ export function ProspectarPrevia({
                 carregando={carregando}
                 temProxima={previa.proximo !== null}
                 aoVoltar={() => {
-                  if (pagina > 1 && !carregando)
-                    setCursores((c) => c.slice(0, -1));
+                  if (confirmada && pagina > 1)
+                    ir(confirmada.cursores.slice(0, -1));
                 }}
                 aoAvancar={() => {
-                  if (previa.proximo !== null && !carregando)
-                    setCursores((c) => [...c, previa.proximo]);
+                  if (confirmada && previa.proximo !== null)
+                    ir([...confirmada.cursores, previa.proximo]);
                 }}
               />
             </>

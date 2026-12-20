@@ -135,11 +135,23 @@ describe("formulário do plano", () => {
     );
   });
 
-  it("campo em branco de ICP e oferta vira ausente e UF em minúsculas é aceita como digitada em maiúsculas", async () => {
+  it("UF em minúsculas é recusada como no QueryPlan, sem virar maiúscula", async () => {
     const fonte = fonteEspionada();
     const usuario = preparar();
     renderProspectar(fonte);
     await preencher(usuario, { ufs: "rj", meta: "8", orcamento: "100" });
+    await usuario.click(botao("Revisar plano"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "`ufs` tem valor fora do formato.",
+    );
+    expect(fonte.criarPlano).not.toHaveBeenCalled();
+  });
+
+  it("campo em branco de ICP e oferta vira ausente", async () => {
+    const fonte = fonteEspionada();
+    const usuario = preparar();
+    renderProspectar(fonte);
+    await preencher(usuario, { ufs: "RJ", meta: "8", orcamento: "100" });
     await usuario.click(botao("Revisar plano"));
     await screen.findByRole("heading", { level: 2, name: "Revisão do plano" });
     expect(fonte.criarPlano).toHaveBeenCalledWith(
@@ -293,6 +305,17 @@ describe("revisão do plano e prévia", () => {
     ).toBeVisible();
   });
 
+  it("a meta fecha no primeiro item do lote e a prévia conta o lote inteiro como lido", async () => {
+    const usuario = preparar();
+    renderProspectar(fonteEspionada());
+    await revisar(usuario, { ...PLANO_PADRAO, meta: "1", orcamento: "100" });
+    expect(await screen.findByText(/1 de 1 candidatos/)).toBeVisible();
+    expect(screen.getByText(/Meta atingida\./)).toBeVisible();
+    // Lote de 2 registros (LOTE_DA_FIXTURE): 1 candidato e 2 lidos (L-058).
+    expect(screen.getByText(/2 de até 100 registros lidos/)).toBeVisible();
+    expect(linhasDaPrevia()).toHaveLength(1);
+  });
+
   it("estado vazio explica o que fazer e leva de volta ao formulário", async () => {
     const usuario = preparar();
     renderProspectar(fonteEspionada());
@@ -443,7 +466,7 @@ describe("revisão do plano e prévia", () => {
     expect(alerta).toHaveTextContent(
       "Não foi possível carregar esta página da prévia.",
     );
-    expect(alerta).toHaveTextContent("Mostrando a última página carregada.");
+    expect(alerta).toHaveTextContent("Você continua na página 1.");
     expect(identidadesDaPagina()).toEqual(primeira);
     await usuario.click(
       within(alerta).getByRole("button", { name: "Tentar de novo" }),
@@ -452,6 +475,55 @@ describe("revisão do plano e prévia", () => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
     );
     expect(screen.getByText(/Página 1 de 2/)).toBeVisible();
+  });
+
+  it("falha ao ler a próxima página: continua na confirmada (número, faixa e itens) e só avança com a resposta", async () => {
+    const fonte = fonteEspionada();
+    const usuario = preparar();
+    renderProspectar(fonte);
+    await revisar(usuario);
+    const primeira = identidadesDaPagina();
+    expect(screen.getByText(/Página 1 de 2/)).toBeVisible();
+    fonte.lerPrevia.mockRejectedValueOnce(
+      new ErroFonte("indisponivel", "Prévia fora do ar."),
+    );
+    await usuario.click(botao("Próxima página"));
+    const alerta = await screen.findByRole("alert");
+    expect(alerta).toHaveTextContent("Prévia fora do ar.");
+    expect(alerta).toHaveTextContent("Você continua na página 1.");
+    // Nada avançou: mesmo número, mesma faixa e mesmos itens.
+    expect(
+      screen.getByText(/Página 1 de 2 \(candidatos 1–5 de /),
+    ).toBeVisible();
+    expect(screen.queryByText(/Página 2 de/)).not.toBeInTheDocument();
+    expect(identidadesDaPagina()).toEqual(primeira);
+    expect(botao("Página anterior")).toHaveAttribute("aria-disabled", "true");
+    // Tentar de novo lê a mesma página pedida e, com a resposta, avança.
+    await usuario.click(
+      within(alerta).getByRole("button", { name: "Tentar de novo" }),
+    );
+    expect(await screen.findByText(/Página 2 de 2/)).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(identidadesDaPagina()).not.toEqual(primeira);
+    expect(screen.queryByText(/Página 3 de/)).not.toBeInTheDocument();
+  });
+
+  it("falha na próxima página e novo clique em Próxima lê a página 2, não a 3", async () => {
+    const fonte = fonteEspionada();
+    const usuario = preparar();
+    renderProspectar(fonte);
+    await revisar(usuario);
+    const primeira = identidadesDaPagina();
+    fonte.lerPrevia.mockRejectedValueOnce(
+      new ErroFonte("indisponivel", "Prévia fora do ar."),
+    );
+    await usuario.click(botao("Próxima página"));
+    await screen.findByRole("alert");
+    expect(identidadesDaPagina()).toEqual(primeira);
+    await usuario.click(botao("Próxima página"));
+    expect(await screen.findByText(/Página 2 de 2/)).toBeVisible();
+    expect(screen.queryByText(/Página 3 de/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("carregando: mostra o andamento enquanto a fonte não responde", async () => {
@@ -659,7 +731,7 @@ describe("iniciar: automático e manual passam pela mesma operação", () => {
     await usuario.click(botao("Iniciar prospecção"));
     await screen.findByRole("heading", {
       level: 2,
-      name: "Prospecção iniciada",
+      name: "Início simulado da prospecção",
     });
     expect(fonte.iniciar).toHaveBeenCalledTimes(1);
     expect(fonte.selecionar).not.toHaveBeenCalled();
@@ -687,7 +759,7 @@ describe("iniciar: automático e manual passam pela mesma operação", () => {
     await usuario.click(botao("Iniciar prospecção"));
     await screen.findByRole("heading", {
       level: 2,
-      name: "Prospecção iniciada",
+      name: "Início simulado da prospecção",
     });
     expect(fonte.selecionar).toHaveBeenCalledTimes(1);
     expect(fonte.iniciar).toHaveBeenCalledTimes(1);
@@ -720,7 +792,7 @@ describe("iniciar: automático e manual passam pela mesma operação", () => {
     expect(fonte.iniciar).not.toHaveBeenCalled();
   });
 
-  it("depois de iniciar, mostra o id, leva às execuções e deixa começar outra prospecção do zero", async () => {
+  it("depois de iniciar, diz que o início é simulado, sem fila nem atalho para execuções, e deixa começar outra do zero", async () => {
     const usuario = preparar();
     renderProspectar(fonteEspionada());
     await revisar(usuario);
@@ -728,16 +800,18 @@ describe("iniciar: automático e manual passam pela mesma operação", () => {
     await usuario.click(botao("Iniciar prospecção"));
     const titulo = await screen.findByRole("heading", {
       level: 2,
-      name: "Prospecção iniciada",
+      name: "Início simulado da prospecção",
     });
     expect(titulo).toHaveFocus();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "A prospecção pr-01 entrou na fila.",
-    );
-    expect(screen.getByRole("link", { name: "Ver execuções" })).toHaveAttribute(
-      "href",
-      "/execucoes",
-    );
+    const aviso = screen.getByRole("status");
+    expect(aviso).toHaveTextContent("pr-01");
+    expect(aviso).toHaveTextContent("é simulado, com dados de exemplo");
+    expect(aviso).toHaveTextContent("Nenhuma execução foi criada");
+    // O monitor não mostra o registro: nada de fila nem de atalho (L-082).
+    expect(document.body).not.toHaveTextContent(/entrou na fila|na fila/);
+    expect(
+      screen.queryByRole("link", { name: /execuções/i }),
+    ).not.toBeInTheDocument();
     await usuario.click(botao("Nova prospecção"));
     expect(screen.getByLabelText(/^UFs/)).toHaveValue("");
     expect(
@@ -762,7 +836,7 @@ describe("iniciar: automático e manual passam pela mesma operação", () => {
     await usuario.click(botao("Iniciar prospecção"));
     await screen.findByRole("heading", {
       level: 2,
-      name: "Prospecção iniciada",
+      name: "Início simulado da prospecção",
     });
     expect(fonte.iniciar).toHaveBeenCalledTimes(2);
     expect(fonte.base.iniciadas()).toHaveLength(1);
@@ -801,7 +875,7 @@ describe("iniciar não dispara dois pedidos seguidos", () => {
     volta.resolver();
     await screen.findByRole("heading", {
       level: 2,
-      name: "Prospecção iniciada",
+      name: "Início simulado da prospecção",
     });
     expect(fonte.iniciar).toHaveBeenCalledTimes(1);
     expect(fonte.base.iniciadas()).toHaveLength(1);
@@ -816,7 +890,7 @@ describe("iniciar não dispara dois pedidos seguidos", () => {
     await usuario.dblClick(botao("Iniciar prospecção"));
     await screen.findByRole("heading", {
       level: 2,
-      name: "Prospecção iniciada",
+      name: "Início simulado da prospecção",
     });
     expect(fonte.base.iniciadas().map((i) => i.prospecting_run_id)).toEqual([
       "pr-01",
@@ -837,7 +911,7 @@ describe("iniciar não dispara dois pedidos seguidos", () => {
     });
     await screen.findByRole("heading", {
       level: 2,
-      name: "Prospecção iniciada",
+      name: "Início simulado da prospecção",
     });
     expect(fonte.iniciar).toHaveBeenCalledTimes(1);
     expect(fonte.base.iniciadas()).toHaveLength(1);
@@ -863,7 +937,7 @@ describe("iniciar não dispara dois pedidos seguidos", () => {
     volta.resolver();
     await screen.findByRole("heading", {
       level: 2,
-      name: "Prospecção iniciada",
+      name: "Início simulado da prospecção",
     });
     expect(fonte.base.iniciadas()).toHaveLength(1);
   });

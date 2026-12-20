@@ -180,10 +180,9 @@ const noEscopo = (plano: QueryPlan, situacao: Situacao) =>
   plano.escopo === "ambas" ||
   (plano.escopo === "novas") === (situacao === "nova");
 
-/** Lê um registro: o conta como lido e o manda para recusa, exclusão, ambíguos, candidatos ou fora do escopo. */
+/** Processa um registro já lido: recusa, exclusão, ambíguos, candidatos ou fora do escopo. */
 function ler(plano: QueryPlan, registro: RegistroDoCatalogo, leitura: Leitura) {
   const { contagens } = leitura;
-  contagens.lidos += 1;
   if (registro.recusa) {
     contagens.recusados += 1;
     leitura.recusas.push({ adaptador: "catalogo", codigo: registro.recusa });
@@ -198,9 +197,45 @@ function ler(plano: QueryPlan, registro: RegistroDoCatalogo, leitura: Leitura) {
   }
 }
 
+/**
+ * Registros por lote da fixture. O adaptador real entrega até 200 por consulta
+ * (`TAMANHO_LOTE` em descoberta.py); com o catálogo de exemplo isso caberia em um
+ * lote só e a prévia nunca mostraria a leitura parcial. Dois deixa o contrato à vista.
+ */
+export const LOTE_DA_FIXTURE = 2;
+
+/**
+ * Lê em lotes, como o descobridor: cada lote é o menor entre `lote` e o saldo do
+ * orçamento, e conta inteiro em `lidos`, mesmo que a meta feche no meio dele (os
+ * itens depois da meta não são processados). Devolve se o orçamento acabou antes
+ * da meta com registro ainda por ler: o único caso de `orcamento_esgotado`.
+ */
+function lerEmLotes(
+  plano: QueryPlan,
+  aLer: readonly RegistroDoCatalogo[],
+  lote: number,
+  leitura: Leitura,
+): boolean {
+  const { contagens, candidatos } = leitura;
+  let posicao = 0;
+  while (posicao < aLer.length && candidatos.length < plano.meta) {
+    const saldo = plano.orcamento - contagens.lidos;
+    if (saldo <= 0) return true;
+    const pagina = aLer.slice(posicao, posicao + Math.min(lote, saldo));
+    posicao += pagina.length;
+    contagens.lidos += pagina.length;
+    for (const registro of pagina) {
+      if (candidatos.length >= plano.meta) break;
+      ler(plano, registro, leitura);
+    }
+  }
+  return false;
+}
+
 function descobrir(
   plano: QueryPlan,
   catalogo: readonly RegistroDoCatalogo[],
+  lote: number,
 ): Descoberta {
   const aLer = catalogo.filter(
     (r) =>
@@ -220,15 +255,7 @@ function descobrir(
       recusados: 0,
     },
   };
-  let orcamentoEsgotado = false;
-  for (const registro of aLer) {
-    if (leitura.candidatos.length >= plano.meta) break;
-    if (leitura.contagens.lidos >= plano.orcamento) {
-      orcamentoEsgotado = true;
-      break;
-    }
-    ler(plano, registro, leitura);
-  }
+  const orcamentoEsgotado = lerEmLotes(plano, aLer, lote, leitura);
   const { candidatos, ambiguos, recusas, contagens } = leitura;
   const avisos = [
     ...(plano.texto ? [AVISO_TEXTO] : []),
@@ -288,6 +315,7 @@ export interface FonteDeFixtures extends FonteDeProspeccao {
 /** Fonte em memória sobre o catálogo sintético; cada chamada começa do zero. */
 export function criarFonteDeFixtures(
   catalogo: readonly RegistroDoCatalogo[] = CATALOGO_PADRAO,
+  lote: number = LOTE_DA_FIXTURE,
 ): FonteDeFixtures {
   const planos = new Map<string, Descoberta>();
   const confirmados = new Set<string>();
@@ -333,7 +361,7 @@ export function criarFonteDeFixtures(
         );
       const sha = sha256DoPlano(validado.plano);
       if (!planos.has(sha))
-        planos.set(sha, descobrir(validado.plano, catalogo));
+        planos.set(sha, descobrir(validado.plano, catalogo, lote));
       return { plano_sha256: sha, plano: copiar(validado.plano) };
     },
     async lerPrevia(sha, { tamanho, apos }) {

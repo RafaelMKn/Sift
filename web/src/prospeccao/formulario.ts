@@ -49,13 +49,13 @@ function numero(texto: string): number | string | undefined {
 
 /**
  * Do formulário para o objeto que `validarPlano` confere. Campo em branco vira
- * ausente (o contrato recusa referência vazia), e a UF vai em maiúsculas
- * porque o campo é de duas letras; o resto segue como digitado.
+ * ausente (o contrato recusa referência vazia); o resto segue como digitado,
+ * sem conversão de caixa que o `QueryPlan` não faça (`ß` viraria `SS`).
  */
 export function paraEntrada(v: ValoresDoFormulario): Record<string, unknown> {
   const entrada: Record<string, unknown> = {
     texto: v.texto,
-    ufs: lista(v.ufs.toUpperCase()),
+    ufs: lista(v.ufs),
     municipios: lista(v.municipios),
     cnaes: lista(v.cnaes),
     tipos_negocio: v.tipos_negocio,

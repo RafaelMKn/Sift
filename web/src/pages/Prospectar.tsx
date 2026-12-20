@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
 import { mensagemDoErro } from "../execucoes/fonte";
 import { useProspeccao } from "../prospeccao/contexto";
 import type { PlanoCriado, ProspeccaoIniciada } from "../prospeccao/fonte";
@@ -24,16 +23,18 @@ function Iniciada({
   return (
     <section aria-labelledby="pq-iniciada" className="card pq-iniciada">
       <h2 id="pq-iniciada" ref={titulo} tabIndex={-1}>
-        Prospecção iniciada
+        Início simulado da prospecção
       </h2>
       <p role="status">
-        A prospecção <span className="mono">{iniciada.prospecting_run_id}</span>{" "}
-        entrou na fila. O orçamento confirmado é o limite dela.
+        O início da prospecção{" "}
+        <span className="mono">{iniciada.prospecting_run_id}</span> é simulado,
+        com dados de exemplo. Nenhuma execução foi criada e nada aparece em
+        Execuções.
+      </p>
+      <p className="muted">
+        O orçamento confirmado seria o limite de leitura de uma execução real.
       </p>
       <div className="pq-acoes">
-        <Link to="/execucoes" className="btn">
-          Ver execuções
-        </Link>
         <button type="button" className="btn ghost" onClick={aoRecomecar}>
           Nova prospecção
         </button>

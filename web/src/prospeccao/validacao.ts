@@ -25,12 +25,17 @@ export type ResultadoDaValidacao =
 
 class Recusa extends Error {}
 
-/** Os formatos do contrato, com a âncora que o `fullmatch` do Python faz sozinho. */
+/**
+ * Os formatos do contrato, com a âncora que o `fullmatch` do Python faz sozinho.
+ * O `\d` do `re` do Python, em texto, é qualquer dígito Unicode (categoria Nd);
+ * aqui é `\p{Nd}` com a flag `u`. Trocar por `[0-9]` recusaria o que o servidor aceita.
+ */
 export const PADROES = {
-  cnae: /^\d{7}$/,
+  cnae: /^\p{Nd}{7}$/u,
   uf: /^[A-Z]{2}$/,
   municipio: /^[0-9A-Za-z]{1,16}$/,
-  exclusao: /^(?:cnpj:\d{14}|osm:(?:node|way|relation):[1-9]\d{0,18})$/,
+  exclusao:
+    /^(?:cnpj:\p{Nd}{14}|osm:(?:node|way|relation):[1-9]\p{Nd}{0,18})$/u,
 };
 // Os espaços de `str.split()` do Python; `\s` do JS difere em \x1c-\x1f, \x85 e \ufeff.
 const ESPACOS =
@@ -64,6 +69,16 @@ function referencia(valor: unknown): string | null {
   return texto;
 }
 
+/** Ordem por ponto de código, como o `sorted` do Python; `.sort()` do JS ordena por unidade UTF-16. */
+const porPontoDeCodigo = (a: string, b: string) => {
+  const [x, y] = [[...a], [...b]];
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const diferenca = (x[i]?.codePointAt(0) ?? 0) - (y[i]?.codePointAt(0) ?? 0);
+    if (diferenca !== 0) return diferenca;
+  }
+  return x.length - y.length;
+};
+
 function conjunto(
   valor: unknown,
   aceita: (v: string) => boolean,
@@ -71,7 +86,7 @@ function conjunto(
 ): string[] {
   if (!Array.isArray(valor)) recusar("deve ser uma lista");
   if (!valor.every((v) => typeof v === "string")) recusar("deve ter só textos");
-  const itens = [...new Set<string>(valor)].sort();
+  const itens = [...new Set<string>(valor)].sort(porPontoDeCodigo);
   if (itens.length > maximo) recusar(`passa de ${numero(maximo)} valores`);
   if (!itens.every(aceita)) recusar("tem valor fora do formato");
   return itens;
