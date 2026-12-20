@@ -17,6 +17,15 @@ from raio_x.orquestracao.gates import AvaliadorDeGates, VeredictoDeGate
 from raio_x.orquestracao.lacunas import Capacidades, GapAnalyzer, Lacuna, Objetivo
 from raio_x.orquestracao.orcamento import BudgetLedger, Dimensoes, Reserva, Violacao
 from raio_x.orquestracao.parada import MotivoDeParada, Situacao, StopEvaluator
+from raio_x.orquestracao.planejamento import (
+    Candidata,
+    MotivoDoFallback,
+    OrigemDaEscolha,
+    Planejamento,
+    PlanejadorSemantico,
+    RegistroDePistas,
+    validar,
+)
 from raio_x.orquestracao.prioridade import Heuristica, Pontuacao, PriorityScheduler
 from raio_x.pistas import (
     Action,
@@ -97,6 +106,7 @@ class Retrato:
     campos_conhecidos: tuple[str, ...]
     versao_da_heuristica: str
     roteamento: Roteamento
+    planejamento: tuple[Planejamento, ...] = ()
 
     @property
     def acoes_executadas(self) -> tuple[Action, ...]:
@@ -124,6 +134,7 @@ class Orquestrador:
         medidor: Medidor | None = None,
         extrator: ExtratorDeCampos | None = None,
         conhecidos_iniciais: Iterable[str] = (),
+        planejador: PlanejadorSemantico | None = None,
     ) -> None:
         if isinstance(limite_de_passos, bool) or not (
             isinstance(limite_de_passos, int) and limite_de_passos >= 1
@@ -136,6 +147,12 @@ class Orquestrador:
                 "avaliador_de_gates é obrigatório quando o objetivo tem gates."
             )
         lista = list(adaptadores)
+        # Sem planejador, a política vai direto ao roteador, como na parte 1.
+        self._planejador: tuple[PlanejadorSemantico, RegistroDePistas] | None = None
+        if planejador is not None:
+            origens = RegistroDePistas(avaliador_de_politica)
+            self._planejador = (planejador, origens)
+            avaliador_de_politica = origens
         self._roteador = Roteador(
             alvo=alvo,
             adaptadores=lista,
@@ -162,6 +179,7 @@ class Orquestrador:
         self._pendentes: list[Action] = []
         self._passos: list[Passo] = []
         self._usos: Counter[str] = Counter()
+        self._planejamento: list[Planejamento] = []
 
     # ------------------------------------------------------------------ interface
     def executar(self, sementes: Iterable[Node]) -> Retrato:
@@ -187,12 +205,20 @@ class Orquestrador:
         return None
 
     def _reservar_a_melhor(self) -> tuple[Pontuacao, Reserva] | None:
+        lacunas = self._lacunas()
         ordem = self._agendador.ordenar(
             self._pendentes,
             manifestos=self._manifestos,
-            lacunas=self._lacunas(),
+            lacunas=lacunas,
             usos=self._usos,
         )
+        if self._planejador is not None:
+            escolha = self._reservar_a_proposta(*self._planejador, ordem, lacunas)
+            if not isinstance(escolha, MotivoDoFallback):
+                return escolha
+            self._planejamento.append(
+                Planejamento(len(self._passos), OrigemDaEscolha.FALLBACK, escolha)
+            )
         for pontuacao in ordem:
             acao = pontuacao.acao
             estimativa = self._estimador.estimar(acao, self._manifestos[acao.adaptador])
@@ -201,6 +227,67 @@ class Orquestrador:
             except OrcamentoRecusado:
                 continue  # esta não cabe; uma Action mais barata ainda pode caber.
         return None
+
+    # ------------------------------------------------------------------ planejador
+    def _reservar_a_proposta(
+        self,
+        planejador: PlanejadorSemantico,
+        origens: RegistroDePistas,
+        ordem: tuple[Pontuacao, ...],
+        lacunas: tuple[Lacuna, ...],
+    ) -> tuple[Pontuacao, Reserva] | MotivoDoFallback:
+        """Consulta o planejador e reserva a candidata proposta, ou devolve o motivo do fallback.
+
+        Falha fechado: proposta inválida, exceção ou tempo esgotado não executam nada fora da lista
+        e deixam no Retrato só o código do motivo.
+        """
+        candidatas = self._candidatas(origens, ordem)
+        try:
+            proposta = planejador.propor(candidatas, lacunas, self._conhecidos())
+        except TimeoutError:
+            return MotivoDoFallback.TEMPO_ESGOTADO
+        except Exception:  # noqa: BLE001 — falha do planejador cai no fallback, sem repetir a mensagem.
+            return MotivoDoFallback.ERRO_DO_PLANEJADOR
+        try:
+            validada = validar(proposta, candidatas, lacunas)
+        except Exception:  # noqa: BLE001 — um objeto que quebra a comparação é proposta inválida.
+            return MotivoDoFallback.PROPOSTA_INVALIDA
+        if isinstance(validada, MotivoDoFallback):
+            return validada
+        candidata, normalizada = validada
+        estimativa = self._estimador.estimar(
+            candidata.acao, self._manifestos[candidata.acao.adaptador]
+        )
+        try:
+            reserva = self._orcamento.reservar(estimativa)
+        except OrcamentoRecusado:
+            return MotivoDoFallback.ACIMA_DO_ORCAMENTO
+        self._planejamento.append(
+            Planejamento(
+                len(self._passos), OrigemDaEscolha.PLANEJADOR, proposta=normalizada
+            )
+        )
+        return candidata.pontuacao, reserva
+
+    def _candidatas(
+        self, origens: RegistroDePistas, ordem: tuple[Pontuacao, ...]
+    ) -> tuple[Candidata, ...]:
+        """A lista enumerada: as pendentes na ordem da parte 1, com a pista e as evidências.
+
+        Toda Action pendente passou pela política, então cada uma tem pista de origem registrada.
+        """
+        arestas = self._roteador.instantaneo().arestas
+        candidatas: list[Candidata] = []
+        for pontuacao in ordem:
+            acao = pontuacao.acao
+            pista = origens.origem(acao.chave)
+            if pista is None:
+                raise OrquestracaoInvalida("Action pendente sem pista de origem.")
+            evidencias = {
+                a.evidencia.evidence_id for a in arestas if a.para == acao.recurso
+            }
+            candidatas.append(Candidata(pontuacao, pista, tuple(sorted(evidencias))))
+        return tuple(candidatas)
 
     def _executar(self, pontuacao: Pontuacao, reserva: Reserva) -> None:
         acao = pontuacao.acao
@@ -281,4 +368,5 @@ class Orquestrador:
             campos_conhecidos=tuple(sorted(sabidos)),
             versao_da_heuristica=self._agendador.versao,
             roteamento=roteamento,
+            planejamento=tuple(self._planejamento),
         )

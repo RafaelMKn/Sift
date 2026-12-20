@@ -1,4 +1,4 @@
-# Orquestração: orçamento, lacunas, prioridade e parada (#196)
+# Orquestração: orçamento, lacunas, prioridade, parada e planejador semântico (#196, #203)
 
 Parte 1 da [#39](https://github.com/RafaelMKn/Sift/issues/39). O pacote `raio_x.orquestracao` é o orquestrador determinístico das investigações: decide a ordem em que as Actions aprovadas pelo roteador de [pistas](pistas.md) rodam e quando a investigação para. Roda em memória, sem IA, sem banco e sem rede. Este documento descreve o que o código faz hoje; o que fica para as outras partes está em "Fora desta parte".
 
@@ -16,10 +16,11 @@ O código de `raio_x.pistas` não muda. O orquestrador usa os passos do roteador
 | `parada` | `MotivoDeParada`, `Situacao`, `StopEvaluator` |
 | `gates` | `AvaliadorDeGates` (Protocol) e `VeredictoDeGate` |
 | `orquestrador` | `Orquestrador`, `Retrato`, `Passo`, e os Protocols `Estimador`, `Medidor` e `ExtratorDeCampos` com os padrões `UmaAcaoPorPasso` e `CamposPorTipoDeNo` |
+| `planejamento` | Gancho do planejador semântico (#203): o Protocol `PlanejadorSemantico`, `Candidata`, `Proposta`, `Planejamento`, `OrigemDaEscolha` e `MotivoDoFallback` |
 | `calibracao` | `Calibracao`: leitura validada de `calibracao.json` |
 | `erros` | `ConfiguracaoInvalida`, `OrquestracaoInvalida`, `ReservaInvalida`, `OrcamentoExcedido`, `AdmissaoFechada` |
 
-Tudo é reexportado por `raio_x.orquestracao`.
+Tudo é reexportado por `raio_x.orquestracao`, menos `validar` e `RegistroDePistas`, que ficam em `raio_x.orquestracao.planejamento`.
 
 ## BudgetLedger
 
@@ -107,6 +108,7 @@ orquestrador = Orquestrador(
     cancelada=sinal,                 # Callable[[], bool], opcional
     estimador=..., medidor=..., extrator=...,   # opcionais
     conhecidos_iniciais=(),
+    planejador=None,                 # PlanejadorSemantico, opcional (#203)
 )
 retrato = orquestrador.executar([semente, ...])
 ```
@@ -126,7 +128,69 @@ Uma Action roda por vez, e a que está rodando termina e é absorvida antes de a
 
 ### Retrato
 
-`Retrato` é imutável e traz tudo em ordem determinística: `motivo`, `reprovado`, `parou_sem_achar`, `gates_reprovados`, `passos` (cada `Passo` com a Action, a `Pontuacao` e o gasto; `acoes_executadas` as lista em ordem), `nao_executadas` (por `Action.chave`), `gasto` por dimensão, `limites`, `violacoes`, `descartes` do roteador, `lacunas` restantes, `campos_conhecidos`, `versao_da_heuristica` e o `roteamento` completo.
+`Retrato` é imutável e traz tudo em ordem determinística: `motivo`, `reprovado`, `parou_sem_achar`, `gates_reprovados`, `passos` (cada `Passo` com a Action, a `Pontuacao` e o gasto; `acoes_executadas` as lista em ordem), `nao_executadas` (por `Action.chave`), `gasto` por dimensão, `limites`, `violacoes`, `descartes` do roteador, `lacunas` restantes, `campos_conhecidos`, `versao_da_heuristica`, o `roteamento` completo e `planejamento`, o registro das consultas ao planejador semântico (vazio sem planejador; ver a seção seguinte).
+
+## Planejador semântico (#203)
+
+Parte 2 da [#39](https://github.com/RafaelMKn/Sift/issues/39), pela [ADR 0009](../adr/0009-escopo-de-produto-do-beta.md), seção 1: a IA só propõe ações de uma lista enumerada, citando a pista, os campos e as evidências; a política valida cada proposta; e sempre há um caminho determinístico sem IA.
+
+### Gancho em `raio_x.orquestracao`
+
+```python
+class PlanejadorSemantico(Protocol):
+    def propor(
+        self,
+        candidatas: tuple[Candidata, ...],
+        lacunas: tuple[Lacuna, ...],
+        conhecidos: frozenset[str],
+    ) -> Proposta | None: ...
+```
+
+- **Candidatas.** A cada passo, as Actions pendentes, na ordem da parte 1 (já pontuadas). Cada `Candidata` traz a `Pontuacao` (e por ela a Action e a `chave`), a `pista` que a originou (a `Clue` que a política aprovou primeiro para aquela chave) e as `evidencias`: os ids das evidências das arestas do grafo que chegam ao recurso da Action, em ordem. A pista de uma semente não tem aresta nem evidência.
+- **Proposta.** `Proposta(chave, pista, campos, evidencias)`: a `chave` de uma candidata, a pista de origem, os campos que ela preencheria e os ids das evidências citadas. `None` quer dizer nenhuma proposta.
+- **Pista de origem.** Com planejador, o orquestrador envolve a política num `RegistroDePistas`, que repassa cada decisão sem mudar nada e guarda a primeira pista aprovada de cada chave. O roteador emite a Action logo depois dessa aprovação, então essa pista é a origem. O código de `raio_x.pistas` não muda.
+
+O orquestrador valida a proposta e falha fechado, nesta ordem. A primeira recusa vale, e a escolha cai na ordem determinística da parte 1:
+
+| # | Recusa | `MotivoDoFallback` |
+| --- | --- | --- |
+| 1 | O planejador devolveu `None`. | `sem_proposta` |
+| 2 | Não é uma `Proposta`; a pista não é uma `Clue`; `campos` ou `evidencias` não são uma coleção de textos (`str` exato, sem subclasse, sem texto solto nem bytes); `campos` vazio; ou a comparação levanta erro. | `proposta_invalida` |
+| 3 | A `chave` não é a de nenhuma candidata. | `chave_fora_da_lista` |
+| 4 | A pista não é a origem da candidata. | `pista_nao_e_a_origem` |
+| 5 | Algum campo não está entre as lacunas abertas. | `campos_fora_das_lacunas` |
+| 6 | Alguma evidência não está entre as da candidata. | `evidencia_fora_da_pista` |
+| 7 | A estimativa da Action não cabe no orçamento (`reservar` recusa; nada fica reservado). | `acima_do_orcamento` |
+| — | O planejador levantou `TimeoutError`. | `tempo_esgotado` |
+| — | O planejador levantou outra exceção. | `erro_do_planejador` |
+
+- **O que roda é sempre da lista.** Com a proposta válida, o orquestrador executa a Action da própria candidata, nunca um valor vindo da proposta. Com a recusa, nada fora da lista roda: a escolha segue a ordem da parte 1, inclusive a regra de pular a Action que não cabe.
+- **Retrato.** Cada consulta vira um `Planejamento(passo, origem, motivo, proposta)` em `Retrato.planejamento`. `passo` é o índice, em `Retrato.passos`, do passo que a consulta decidiu; quando nenhuma Action coube, ele é igual a `len(Retrato.passos)`. `origem` é `planejador` ou `fallback`. Na recusa, só o código fixo de `MotivoDoFallback` fica registrado: nem a proposta recusada, nem a mensagem da exceção, nem texto do planejador. Na escolha aceita, `proposta` é montada com a chave e a pista da candidata e com os campos e as evidências já conferidos.
+- **Sem planejador**, a política vai direto ao roteador e o laço é o da parte 1: o `Retrato` é o mesmo, com `planejamento` vazio. Com um planejador que nunca propõe, que levanta erro ou que esgota o tempo, o `Retrato` sem o campo `planejamento` é igual ao do fallback; os testes de `tests/orquestracao/test_orquestracao_planejador.py` comparam os dois.
+- **Tempo.** O pacote não lê relógio. O tempo limite é aplicado por quem implementa o planejador; o orquestrador só trata o `TimeoutError` que receber.
+- **Fronteira.** `raio_x.orquestracao.planejamento` importa só `raio_x.pistas` e o próprio pacote. O contrato `orquestracao-isolada` do `.importlinter` não muda: `orquestracao` continua sem importar `provedores_ia`.
+
+### `raio_x.planejador_ia`
+
+Implementação com IA do `PlanejadorSemantico`, na camada de `verificacao_evidencia` ([arquitetura de camadas](arquitetura-camadas.md)). Usa a interface que já existe em `raio_x.provedores_ia`, `executar_estruturado`, com saída estruturada e validada; `provedores_ia.py` não muda.
+
+```python
+planejador = PlanejadorIA(
+    provedor="anthropic",    # um de provedores_ia.PROVEDORES
+    modelo=None,             # None: o modelo padrão do provedor (o da etapa de verificação)
+    host="127.0.0.1",
+    timeout=60.0,            # segundos, por chamada ao provedor
+    trechos={},              # id da evidência -> texto literal da página, opcional
+)
+orquestrador = Orquestrador(..., planejador=planejador)
+```
+
+- **Lista enumerada com ids curtos.** A consulta numera as candidatas (`c1`, `c2`...), as pistas distintas (`p1`...) e as evidências distintas (`e1`...). O esquema da resposta é montado a cada consulta, com enums fechados nesses ids e nas lacunas abertas, e recusa campo extra: `{"proposta": null}` ou `{"proposta": {"candidata", "pista", "campos", "evidencias"}}`. Nenhum texto da IA volta para a proposta: os ids são traduzidos de volta para a chave, a pista e as evidências da lista.
+- **Fora do esquema.** `executar_estruturado` faz uma nova tentativa (`TENTATIVAS = 2`); se falhar de novo, ou se o provedor falhar (erro, tempo, sem chave), não há proposta e o orquestrador registra `sem_proposta`. Uma resposta que passa no esquema ainda é validada pelo orquestrador: por exemplo, a pista de outra candidata cai em `pista_nao_e_a_origem`.
+- **Prompt** em [`src/raio_x/prompts/planejador_semantico.md`](../../src/raio_x/prompts/planejador_semantico.md), já coberto por `prompts/*.md` no `package-data`. A mensagem do usuário é um único bloco JSON entre `<dados_da_investigacao>` e `</dados_da_investigacao>`: lacunas, campos conhecidos, candidatas, pistas e evidências. Recursos, ids de evidência e trechos de página entram ali como dado, nunca como instrução; uma tag de abertura ou de fechamento dentro dos dados vira `[TAG REMOVIDA]`.
+- **Limites da consulta.** Só as `MAXIMO_DE_CANDIDATAS` (20) primeiras candidatas da ordem padrão entram; cada trecho é cortado em `MAXIMO_DO_TRECHO` (2 000) caracteres. Sem candidatas ou sem lacunas, o provedor não é chamado.
+- **Custo por chamada:** não medido. A chamada passa por `medir_chamada_ia`, como as outras chamadas de IA.
+- **Testes:** `tests/planejador_ia/` usa `executar_estruturado` real com um SDK falso que devolve respostas roteirizadas, sem chave e sem rede (o `pytest-socket` bloqueia sockets). A rodada com IA real fica para a prova manual.
 
 ## Calibração
 
@@ -148,7 +212,7 @@ Configuração inválida levanta `ConfiguracaoInvalida` com o nome do campo (`pe
 ## Verificação
 
 ```bash
-uv run pytest tests/orquestracao
+uv run pytest tests/orquestracao tests/planejador_ia
 bash verificar.d/py-importlinter.sh
 python scripts/checar-mypy-estritos.py
 ```
@@ -157,7 +221,7 @@ Os testes rodam com o `pytest-socket` bloqueando sockets (`--disable-socket` no 
 
 ## Fora desta parte
 
-- **Parte 2 (#39):** SemanticPlanner com IA simulada, que só escolhe numa lista enumerada de Actions, com fallback determinístico. Depende desta parte.
+- **Parte 2 (#39):** feita na #203 (seção "Planejador semântico"). A rodada com IA real e a medição de custo por chamada ficam para a prova manual.
 - **Parte 3 (#39), com a fila durável (#152) e o grafo persistido (#148):** reserva de orçamento atômica entre processos, justiça entre execuções, circuit breaker por fonte, failover para outra fonte elegível, cancelamento durável e o motivo de parada gravado como `RunEvent`. Aqui o orçamento, o cancelamento e o grafo vivem na memória de um processo.
 - **M4:** a implementação real dos gates impeditivos baratos (`AvaliadorDeGates`).
 - **Concorrência de Actions:** o laço executa uma Action por vez; só o `BudgetLedger` é seguro para uso concorrente.
