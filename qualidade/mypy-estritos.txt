@@ -47,6 +47,7 @@ raio_x.db.sqlite_execucao
 raio_x.execucao
 raio_x.execucao.ciclo
 raio_x.execucao.eventos
+raio_x.execucao.fila
 raio_x.execucao.modelo
 raio_x.migracao_beta
 raio_x.migracao_beta.carga
