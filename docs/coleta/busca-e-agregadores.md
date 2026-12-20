@@ -126,6 +126,28 @@ Segundo as [regras do roteador](../engenharia/pistas.md#regras), uma recusa
 por origem não bloqueia outra origem para a mesma tríade. Outro escopo exige
 avaliação própria. Os limites global e por adaptador contêm cadeias de ações distintas.
 
+## Adaptador sintético de agregadores
+
+O [Agregador](../../src/raio_x/site/agregadores.py) não tem transporte padrão.
+Há uma instância por investigação, com uma página vinculada ao alvo. O
+[roteador de pistas](../engenharia/pistas.md) confere o vínculo das descobertas
+e submete cada ação ao Policy Gate. A política padrão nega a leitura.
+Só os [testes](../../tests/site/test_agregadores.py) simulam a permissão.
+
+A entrada de `ler_links` é a `url_canonica` exata da página no escopo padrão.
+O manifesto limita a leitura a uma ação, com custo sintético de uma unidade.
+O leitor injetado recebe esse nó e entrega os destinos declarados. Para cada
+domínio ou perfil, um verificador independente precisa fornecer uma
+`EvidenciaRef` permitida para aquela origem e aquele destino institucional.
+Uma referência ausente, um item inválido ou uma interrupção invalida a leitura
+inteira. Uma página sem links produz um `Result` vazio.
+
+O adaptador devolve arestas `links_to` sem afirmar identidade. Ele não visita
+os destinos nem grava a resposta. Um perfil é um nó `perfil_plataforma`,
+distinto da página de entrada. Qualquer nova ação depende dos direitos de
+repasse e de execução avaliados pelo roteador, inclusive na volta ao site.
+A integração real e a medição de custos permanecem na #52.
+
 ## Como medir na etapa seguinte
 
 Proposta para a #52. **Precisão e custo marginal não medidos.** Comparar cada
