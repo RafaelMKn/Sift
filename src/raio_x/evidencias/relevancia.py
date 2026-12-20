@@ -63,7 +63,7 @@ _UNIDADES = frozenset(
         "unids",
     }
 )
-_ASPAS_FINAIS = "\"'”’»"
+_ABERTURA_DAS_ASPAS = {'"': '"', "'": "'", "”": "“", "’": "‘", "»": "«"}
 
 
 class ValidadorSemantico(Protocol):
@@ -94,8 +94,12 @@ class Decisao:
     valor_evidenciado: str | None
 
 
+def _uniformizar(texto: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", texto).split())
+
+
 def normalizar(texto: str) -> str:
-    return " ".join(unicodedata.normalize("NFKC", texto).casefold().split())
+    return _uniformizar(texto).casefold()
 
 
 def valor_no_trecho(valor: str, trecho: str) -> bool:
@@ -127,9 +131,9 @@ def _tem_negacao(frase: str) -> bool:
     return any(any(_ocorrencias(m, sem_acentos)) for m in MARCADORES_NEGACAO)
 
 
-def _unidade_apos_numero(texto: str, inicio: int, pos: int) -> bool:
+def _unidade_apos_numero(texto: str, inicio: int, pos: int, depois: int) -> bool:
     """Reconhece tanto '10 min.' como '10min.', sem cortar uma continuação."""
-    palavra = texto[inicio:pos]
+    palavra = texto[inicio:pos].casefold()
     unidade = palavra.lstrip("0123456789")
     if unidade != palavra:
         # Uma forma compacta como "24h." também pode encerrar a frase.
@@ -138,55 +142,78 @@ def _unidade_apos_numero(texto: str, inicio: int, pos: int) -> bool:
         return False
     if unidade in _UNIDADES:
         return True
-    # Se uma forma curta precede uma continuação, prefira não separar.
-    return (
-        len(unidade) <= 3
-        and unidade.isalpha()
-        and texto.startswith(
-            (" e ", " nem ", " ou ", " com ", " não ", " nao ", " nunca ", " sem "),
-            pos + 1,
-        )
-    )
+    # Preserve também formas curtas citadas ou seguidas de continuação.
+    if len(unidade) > 3 or not unidade.isalpha():
+        return False
+    proxima = texto[depois + 1 :].partition(" ")[0].casefold()
+    return depois > pos + 1 or proxima in {
+        "e",
+        "nem",
+        "ou",
+        "com",
+        "não",
+        "nao",
+        "nunca",
+        "sem",
+    }
+
+
+def _fecha_fala(texto: str, inicio: int, pos: int, depois: int) -> bool:
+    """Uma abreviação pode terminar uma fala, mas citar só a medida não a encerra."""
+    proxima = texto[depois + 1 : depois + 2]
+    if not (proxima.isupper() or proxima.isdecimal()):
+        return False
+    abertura = _ABERTURA_DAS_ASPAS.get(texto[pos + 1 : pos + 2])
+    if abertura is None:
+        return False
+    abre = texto.rfind(abertura, 0, inicio)
+    if abre < 0 or (abre > 0 and texto[:abre].rstrip()[-1:] not in ":.!?"):
+        return False
+    # Exija texto antes da quantidade ou abreviação dentro da fala.
+    prefixo = texto[abre + 1 : inicio].rpartition(" ")[0]
+    return any(c.isalpha() for c in prefixo)
 
 
 def _ponto_final(texto: str, pos: int) -> bool:
     """Na dúvida, mantenha o marcador e o valor juntos (#222)."""
     depois = pos + 1
-    while depois < len(texto) and texto[depois] in _ASPAS_FINAIS:
+    while depois < len(texto) and texto[depois] in _ABERTURA_DAS_ASPAS:
         depois += 1
     if depois < len(texto) and texto[depois] != " ":
         return False
-    if depois > pos + 1:
-        return True  # O ponto encerra a citação, inclusive após uma unidade.
     inicio = pos
     while inicio and texto[inicio - 1].isalnum():
         inicio -= 1
-    if _unidade_apos_numero(texto, inicio, pos):
-        return False
-    palavra = texto[inicio:pos]
-    if not palavra.isalpha():
-        return True
-    if len(palavra) == 1 or palavra in _ABREVIACOES:
-        return False
-    # O último ponto de uma abreviação composta também pode preceder um espaço.
-    return inicio == 0 or texto[inicio - 1] != "."
+    palavra = texto[inicio:pos].casefold()
+    abreviacao = palavra.isalpha() and (
+        len(palavra) == 1
+        or palavra in _ABREVIACOES
+        or (inicio > 0 and texto[inicio - 1] == ".")
+    )
+    if abreviacao or _unidade_apos_numero(texto, inicio, pos, depois):
+        return _fecha_fala(texto, inicio, pos, depois)
+    return True
 
 
 def _limites_de_frase(texto: str) -> str:
-    """Marque os fins de frase sem mudar os índices do texto normalizado."""
+    """Preserve a caixa para detectar frases e os índices após casefold (ß vira ss)."""
     return "".join(
-        "." if c in "!?" or (c == "." and _ponto_final(texto, i)) else " "
+        "."
+        if c in "!?" or (c == "." and _ponto_final(texto, i))
+        else " " * len(c.casefold())
         for i, c in enumerate(texto)
     )
 
 
 def _sustenta_por_presenca(valor: str, trecho: str) -> bool:
     """Uma menção negada basta para deixar a decisão ao validador semântico."""
-    v, t = normalizar(valor), normalizar(trecho)
+    v = normalizar(valor)
     if len(v) < MIN_VALOR_NO_TRECHO:
         return False
     # Procure os limites fora do valor para preservar a pontuação dele (ex.: 1.200).
-    limites = _limites_de_frase(t)
+    texto = _uniformizar(trecho)
+    limites = _limites_de_frase(texto)
+    t = texto.casefold()
     fim_frase = 0
     for inicio, fim in _ocorrencias(v, t):
         if fim <= fim_frase:

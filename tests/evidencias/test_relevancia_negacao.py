@@ -40,7 +40,40 @@ NEGACOES_COM_UNIDADE = (
     "Não oferecemos pacotes de 50 unid. nem suporte 24h.",
     "O plano 24h para 50 unid. não está disponível.",
 )
-NEGACOES = ("Não atendemos 24h.", *NEGACOES_COM_PONTO, *NEGACOES_COM_UNIDADE)
+ASPAS = (("“", "”"), ('"', '"'))
+PRAZOS_CITADOS = tuple(
+    f"{abre}10 min{ponto}{fecha}" for abre, fecha in ASPAS for ponto in (".", "")
+)
+NEGACOES_COM_CITACAO = tuple(
+    frase
+    for prazo in PRAZOS_CITADOS
+    for frase in (
+        f"Não existe retorno de {prazo} no atendimento 24h.",
+        f"O atendimento 24h com prazo anunciado como {prazo} não está disponível.",
+        f"Nunca houve retorno em {prazo} no atendimento 24h.",
+        f"O plantão 24h com retorno em {prazo} nunca existiu.",
+    )
+) + (
+    "NUNCA HOUVE RETORNO EM “10 MIN.” NO ATENDIMENTO 24H.",
+    "O atendimento 24h com prazo de 10 min.” NÃO está disponível.",
+    "A loja não anunciou: “10 min.” NO ATENDIMENTO 24H.",
+    "Não há prazo de “30 seg.” para atendimento 24h.",
+    "O plantão 24h com prazo de ‘10min.’ não existe.",
+    "Não há telas de “20 pol.” no serviço 24h.",
+    "Não anunciamos “retorno em 10 min.” no atendimento 24h.",
+    "A loja não anunciou: “10 min.” no atendimento 24h.",
+    "A loja informou: “Não há retorno em 10 min.” no atendimento 24h.",
+    "“Plantão 24h em 10 min.” nunca foi uma opção.",
+    "Não usamos “p.ex.” no anúncio de atendimento 24h.",
+    "A loja informou: “Não há retorno em 10 min” Atendimento 24h.",
+    'A loja informou: "Não há retorno em 10 min" Atendimento 24h.',
+)
+NEGACOES = (
+    "Não atendemos 24h.",
+    *NEGACOES_COM_PONTO,
+    *NEGACOES_COM_UNIDADE,
+    *NEGACOES_COM_CITACAO,
+)
 FRASE_VIZINHA = "Não houve 1.200 inscrições. Atendimento 24h."
 FRASES_SEPARADAS = (
     FRASE_VIZINHA,
@@ -50,6 +83,11 @@ FRASES_SEPARADAS = (
     "A loja informou: “Atendimento 24h.” Não fazemos entregas.",
     'A loja informou: "Atendimento 24h." Não fazemos entregas.',
     "A loja informou: “Não há retorno em 10 min.” Atendimento 24h.",
+    'A loja informou: "Não há retorno em 10 min." Atendimento 24h.',
+    "“Não há retorno em 10 min.” Atendimento 24h.",
+    "A loja informou: “Atendimento 24h em 10 min.” Não entregamos.",
+    "A loja informou: “Não há retorno em 10 min.” 24h de suporte.",
+    "A loja Maß informou: “Não há retorno em 10 min.” Atendimento 24h.",
     "Não aceitamos devoluções após 10 dias. Atendimento 24h.",
 )
 
@@ -101,6 +139,21 @@ def test_issue_222_unidade_antes_da_continuacao_preserva_negacao(trecho: str) ->
     assert _decidir(trecho) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
 
 
+@pytest.mark.parametrize("trecho", NEGACOES_COM_CITACAO)
+def test_issue_222_citacao_na_mesma_frase_preserva_negacao(trecho: str) -> None:
+    assert _decidir(trecho) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
+
+
+@pytest.mark.parametrize(("abre", "fecha"), ASPAS)
+def test_issue_222_fala_terminada_em_unidade(abre: str, fecha: str) -> None:
+    inicio = f"A loja informou: {abre}Não há retorno em 10 min"
+    fim = f"{fecha} Atendimento 24h."
+    assert _decidir(inicio + fim) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
+    assert _decidir(inicio + "." + fim) == Decisao(
+        Veredito.SUSTENTA, Metodo.VALOR_NO_TRECHO, "24h"
+    )
+
+
 @pytest.mark.parametrize(("abre", "fecha"), [("“", "”"), ('"', '"'), ("", "")])
 def test_issue_222_so_o_ponto_separa_a_citacao(abre: str, fecha: str) -> None:
     inicio = f"A loja informou: {abre}Não fazemos entregas"
@@ -121,6 +174,7 @@ def test_issue_222_negacao_com_numero_por_extenso() -> None:
     ("trecho", "valor"),
     [
         ("Atendemos 24H.", "24h"),
+        ("Atendemos 24h com retorno em “10 min.” no plantão.", "24h"),
         ("Atendemos 24h com suporte 24h", "24h"),
         ("Plantão 24h semanal, de segunda a domingo.", "24h"),
         ("Atendimento 24h. Não entregamos.", "24h"),
