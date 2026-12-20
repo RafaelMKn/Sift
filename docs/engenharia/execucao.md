@@ -42,7 +42,7 @@ A tabela da migração `0002`, com estas colunas a mais: `estado`, `tipo_origem`
 
 - `tipo_execucao`: `prospecting_run` ou `investigation_run`, e `execucao_id` o id dela; o par é a `execucao` da ADR 0010. O esquema já aceita os dois valores. Enquanto não existe tabela de ProspectingRun, um evento de `prospecting_run` é recusado (`ReferenciaInexistente`), porque não há como conferir que a execução existe; a migração da #154 troca o gatilho `run_event_execucao_existe`.
 - `sequencia`: começa em 1 em cada execução, sem buraco, independente das outras execuções e dos outros Workspaces. O gatilho `run_event_sequencia_seguinte` só aceita a próxima; o adaptador a calcula sob a trava de escrita.
-- `ts`, `evento` (1 a 100 caracteres) e `carga`: um objeto JSON de até 64 KiB (65.536 caracteres). A correlação com `request_id` e `rodada_id` da [observabilidade](observabilidade.md) vai na `carga`, e o alinhamento das linhas de log é da #147. A `carga` não leva segredo nem conteúdo coletado.
+- `ts`, `evento` (1 a 100 caracteres) e `carga`: um objeto JSON de até 64 KiB (65.536 caracteres). A correlação com `request_id` e `rodada_id` da [observabilidade](observabilidade.md) vai na `carga`, e o alinhamento das linhas de log está em [ciclo, eventos e recuperação](execucao-ciclo.md) (#147). A `carga` não leva segredo nem conteúdo coletado.
 - Só de acréscimo: `UPDATE` e `DELETE` são recusados por gatilho (`registro_imutavel`).
 
 ## Máquina de estados da InvestigationRun
@@ -83,7 +83,7 @@ Regras que decorrem da tabela:
 
 A leitura que decide e a gravação ficam sob a mesma trava: uma transição pedida com o estado anterior errado é recusada sem gravar, mesmo que a outra conexão tenha confirmado agora (a recusa lê a versão atual, inclusive o que ainda está só no WAL; `tests/execucao/test_execucao_concorrencia.py` usa duas conexões reais ao mesmo arquivo). O mesmo vale para a sequência do evento: duas conexões escrevendo na mesma execução recebem sequências distintas e contínuas.
 
-Quem precisa de uma transição e do evento dela juntos usa `with armazenamento.execucao.transacao():`. É um bloco de escrita curto: nenhuma transação deve atravessar trabalho de rede ou de IA.
+Quem precisa de uma transição e do evento dela juntos usa `with armazenamento.execucao.transacao():`. É um bloco de escrita curto: nenhuma transação deve atravessar trabalho de rede ou de IA. O ciclo e os eventos de execução (#147) só se compõem com essa `transacao()` ou sem transação: dentro de uma transação aberta por outro caminho, como `ArmazenamentoSqlite.transacao_unica`, recusam com `ErroPersistencia` antes de gravar. A própria `transacao()` do adaptador também recusa assim quando seria o bloco de fora e já há uma transação aberta por outro caminho: ela só aderiria a essa transação, que o adaptador não confirma.
 
 Erros novos, em `raio_x.erros`: `ExecucaoInvalida` (também `ValueError`), `TransicaoInvalida` (é uma `ExecucaoInvalida`) e `EstadoAnteriorDivergente` (é um `ErroPersistencia`). Nenhuma rota os usa ainda; o mapeamento para HTTP é da parte 4.
 
@@ -98,7 +98,7 @@ Cada parte em arquivos próprios; nenhuma muda a migração `0003`, a máquina d
 | #154, ProspectingRun | uma migração própria, depois da `0003` | `inserir_execucao` com `tipo_origem="prospeccao"` e `prospecting_run_id` | A tabela `prospecting_run`, a chave estrangeira de `investigation_run.prospecting_run_id` (que exige refazer a tabela, como a 0003 fez) e a troca do gatilho `run_event_execucao_existe` para aceitar `prospecting_run`. |
 | Parte 4, tarefas e rotas | `web/tarefas.py`, `web/app.py` e rotas | `raio_x.execucao.modelo` (tipos, estados e a porta) | A ligação do adaptador por injeção na `cli`, como `ligar_persistencia`: `web` não importa `db`, direta ou indiretamente (contrato `web-sem-db` do `.importlinter`). O módulo `execucao.modelo` não importa `db`, e as partes #146 e #147 recebem o adaptador pela porta, sem importá-lo, para a `web` poder usá-las. |
 
-`raio_x.execucao` fica na camada de Aplicação do contrato de camadas, ao lado de `pipeline`, `lotes` e `exportar` ([arquitetura de camadas](arquitetura-camadas.md)). O que a `0003` e o adaptador não resolvem, e que cada parte decide: o que acontece na subida depois de um reinício e o formato das linhas de log (#147). A #146 decidiu quando um item novo entra numa execução, a política de retry e o tempo de um lease (próxima seção).
+`raio_x.execucao` fica na camada de Aplicação do contrato de camadas, ao lado de `pipeline`, `lotes` e `exportar` ([arquitetura de camadas](arquitetura-camadas.md)). O que a `0003` e o adaptador não resolvem, e que cada parte decide: o que acontece na subida depois de um reinício e o formato das linhas de log (#147, em [ciclo, eventos e recuperação](execucao-ciclo.md)). A #146 decidiu quando um item novo entra numa execução, a política de retry e o tempo de um lease (próxima seção).
 
 ## Fila durável (#146)
 
