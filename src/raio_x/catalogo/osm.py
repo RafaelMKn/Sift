@@ -469,6 +469,71 @@ def _reduzir_fronteira(extrato: Path, destino: Path) -> None:
                 escritor.add_relation(rel)
 
 
+def _vias_membro_das_relacoes(extrato: Path, chaves: Any) -> Any:
+    """Ids das vias-membro das relações da lista (só ids, num `IdTracker`)."""
+    membros = osmium.IdTracker()
+    for relacao in _entidades(extrato, osmium.osm.RELATION).with_filter(chaves):
+        if _da_lista(relacao):
+            for membro in relacao.members:
+                if membro.type == "w":
+                    membros.add_way(membro.ref)
+    return membros
+
+
+def _nos_na_caixa(extrato: Path, caixa: Caixa) -> Any:
+    """Ids dos nós com posição conhecida dentro da `caixa` (só ids, num `IdTracker`)."""
+    na_caixa = osmium.IdTracker()
+    for no in _entidades(extrato, osmium.osm.NODE):
+        if no.location.valid() and caixa.contem(no.location.lon, no.location.lat):
+            na_caixa.add_node(no.id)
+    return na_caixa
+
+
+def _vias_que_tocam(extrato: Path, membros: Any, na_caixa: Any) -> Any:
+    """Ids das vias-membro que têm algum nó na caixa."""
+    tocam = osmium.index.IdSet()
+    for via in _entidades(extrato, osmium.osm.WAY).with_filter(membros.id_filter()):
+        if na_caixa.contains_any_references(via):
+            tocam.set(via.id)
+    return tocam
+
+
+def _gravar_nos_da_lista(
+    escritor: Any, extrato: Path, caixa: Caixa, chaves: Any
+) -> None:
+    for no in _entidades(extrato, osmium.osm.NODE).with_filter(chaves):
+        if tipos_esperados({t.k: t.v for t in no.tags}):
+            if not no.location.valid():
+                raise ExtratoInvalido("localizacao_invalida")
+            if caixa.contem(no.location.lon, no.location.lat):
+                escritor.add_node(no)
+
+
+def _gravar_vias_da_lista(
+    escritor: Any, extrato: Path, na_caixa: Any, chaves: Any
+) -> None:
+    for via in _entidades(extrato, osmium.osm.WAY).with_filter(chaves):
+        if tipos_esperados(
+            {t.k: t.v for t in via.tags}
+        ) and na_caixa.contains_any_references(via):
+            escritor.add_way(via)
+
+
+def _gravar_relacoes_que_tocam(
+    escritor: Any, extrato: Path, vias_que_tocam: Any, chaves: Any
+) -> int:
+    """Grava as relações da lista que tocam a caixa e devolve quantas ignorou."""
+    ignoradas = 0
+    for relacao in _entidades(extrato, osmium.osm.RELATION).with_filter(chaves):
+        if not _da_lista(relacao):
+            continue
+        if any(m.type == "w" and m.ref in vias_que_tocam for m in relacao.members):
+            escritor.add_relation(relacao)
+        else:
+            ignoradas += 1
+    return ignoradas
+
+
 def reduzir_para_o_recorte(extrato: Path, destino: Path, caixa: Caixa) -> int:
     """Grava em `destino` só o que a leitura do recorte pode usar (#165) e conta as ignoradas.
 
@@ -484,41 +549,14 @@ def reduzir_para_o_recorte(extrato: Path, destino: Path, caixa: Caixa) -> int:
     Limite conhecido: a via que cruza a caixa sem nenhum nó dentro dela não toca o recorte.
     """
     chaves = osmium.filter.KeyFilter(*sorted(CHAVES_DE_SELECAO))
-    membros = osmium.IdTracker()  # vias-membro das relações da lista
-    for relacao in _entidades(extrato, osmium.osm.RELATION).with_filter(chaves):
-        if _da_lista(relacao):
-            for membro in relacao.members:
-                if membro.type == "w":
-                    membros.add_way(membro.ref)
-    na_caixa = osmium.IdTracker()  # nós com posição conhecida dentro da caixa
-    for no in _entidades(extrato, osmium.osm.NODE):
-        if no.location.valid() and caixa.contem(no.location.lon, no.location.lat):
-            na_caixa.add_node(no.id)
-    vias_que_tocam = osmium.index.IdSet()
-    for via in _entidades(extrato, osmium.osm.WAY).with_filter(membros.id_filter()):
-        if na_caixa.contains_any_references(via):
-            vias_que_tocam.set(via.id)
-    ignoradas = 0
+    na_caixa = _nos_na_caixa(extrato, caixa)
+    vias_que_tocam = _vias_que_tocam(
+        extrato, _vias_membro_das_relacoes(extrato, chaves), na_caixa
+    )
     with osmium.BackReferenceWriter(destino, extrato, remove_tags=False) as escritor:
-        for no in _entidades(extrato, osmium.osm.NODE).with_filter(chaves):
-            if tipos_esperados({t.k: t.v for t in no.tags}):
-                if not no.location.valid():
-                    raise ExtratoInvalido("localizacao_invalida")
-                if caixa.contem(no.location.lon, no.location.lat):
-                    escritor.add_node(no)
-        for via in _entidades(extrato, osmium.osm.WAY).with_filter(chaves):
-            if tipos_esperados(
-                {t.k: t.v for t in via.tags}
-            ) and na_caixa.contains_any_references(via):
-                escritor.add_way(via)
-        for relacao in _entidades(extrato, osmium.osm.RELATION).with_filter(chaves):
-            if not _da_lista(relacao):
-                continue
-            if any(m.type == "w" and m.ref in vias_que_tocam for m in relacao.members):
-                escritor.add_relation(relacao)
-            else:
-                ignoradas += 1
-    return ignoradas
+        _gravar_nos_da_lista(escritor, extrato, caixa, chaves)
+        _gravar_vias_da_lista(escritor, extrato, na_caixa, chaves)
+        return _gravar_relacoes_que_tocam(escritor, extrato, vias_que_tocam, chaves)
 
 
 def ler_extrato(extrato: Path | str) -> LeituraOsm:
