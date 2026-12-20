@@ -78,7 +78,7 @@ Como não há trecho guardado, a relevância dessa Evidence só se decide pelo c
 
 Uma Evidence só sustenta um Claim quando (`raio_x.evidencias.relevancia`):
 
-1. **Mesmo campo, pela FieldObservation** (método `campo`): a Evidence aponta uma FieldObservation cujo `campo`, normalizado, é o do Claim, e cujo alvo, quando existe, é o do Claim. O `valor_evidenciado` é o valor da observação.
+1. **Mesmo campo, pela FieldObservation** (método `campo`): a Evidence aponta uma FieldObservation cujo `campo`, normalizado, é o do Claim, e cujo alvo, quando existe, é o do Claim. Quem decide é o valor da observação, comparado com o do Claim pela mesma normalização: **igual** é `sustenta`; **diferente** é `nao_sustenta` (L-107). Nos dois casos o `valor_evidenciado` é o valor da observação, e a divergência fica visível no vínculo (em fonte restrita, só o `valor_sha256`). Uma observação sem valor não decide pelo campo e cai na regra 2.
 2. **Valor no trecho** (método `valor_no_trecho`): o valor do Claim, normalizado, aparece no trecho normalizado, sem estar colado a outra palavra (`123` não está em `1234`; `ana` não está em `banana`) e com pelo menos 3 caracteres. O `valor_evidenciado` é o valor do Claim.
 
 Normalização: NFKC, `casefold` e espaços colapsados. Fora dessas duas regras o resultado é `inconclusivo`, o Claim continua `desconhecido` e o `ValidadorSemantico`, se houver, decide.
@@ -101,7 +101,7 @@ Contrato para quem implementa (a parte 3 da #41, com IA simulada):
 - Uma exceção do validador sobe ao chamador, e nada é gravado.
 - Só é chamado para trecho guardado e só quando a regra determinística ficou `inconclusivo`.
 
-O EvidenceRef grava o veredito, o método, o `valor_evidenciado` e o `valor_sha256` (este é o único guardado quando a fonte é restrita). Só `sustenta` conta para o estado; `nao_sustenta` e `inconclusivo` ficam registrados e consultáveis. A decisão é gravada uma vez: religar o mesmo par devolve o EvidenceRef existente, sem chamar o validador de novo.
+O EvidenceRef grava o veredito, o método, o `valor_evidenciado` e o `valor_sha256` (este é o único guardado quando a fonte é restrita). Só `sustenta` dá apoio ao Claim e conta para os estados de confirmação; `nao_sustenta` e `inconclusivo` ficam registrados e consultáveis. Uma `nao_sustenta` pelo método `campo` (a observação mostra outro valor) entra, além disso, na conta do conflito (próxima seção). A decisão é gravada uma vez: religar o mesmo par devolve o EvidenceRef existente, sem chamar o validador de novo.
 
 ## Estados
 
@@ -109,16 +109,16 @@ O EvidenceRef grava o veredito, o método, o `valor_evidenciado` e o `valor_sha2
 
 | Estado | Condição |
 | --- | --- |
-| `desconhecido` | Nenhuma evidência sustenta o Claim. |
-| `conflitante` | **Duas ou mais evidências distintas e válidas** (`evidence_id` diferentes, que sustentam) mostram valores distintos, depois de normalizados, para o mesmo alvo e campo (L-104). Contam as evidências do Claim e as dos Claims irmãos (mesmo Workspace, mesmo alvo, mesmo campo normalizado), comparadas pelos pares `(evidence_id, valor_sha256)`. O valor registrado no próprio Claim não conta: a afirmação não é evidência. Todas as evidências ficam preservadas e consultáveis. |
+| `desconhecido` | Nenhuma evidência sustenta o Claim. Evidência que diverge do valor do Claim (`nao_sustenta` pelo método `campo`) não sustenta: fica consultável, mas sozinha deixa o Claim `desconhecido`. |
+| `conflitante` | **Duas ou mais evidências distintas** (`evidence_id` diferentes), que sustentam ou que divergem pelo método `campo`, mostram valores distintos, depois de normalizados, para o mesmo alvo e campo, e o Claim tem ao menos uma evidência que sustenta (L-104, L-107). Contam as evidências do Claim e as dos Claims irmãos (mesmo Workspace, mesmo alvo, mesmo campo normalizado), comparadas pelos pares `(evidence_id, valor_sha256)`. O valor registrado no próprio Claim não conta: a afirmação não é evidência. Todas as evidências ficam preservadas e consultáveis. |
 | `restrito` | Toda evidência que sustenta é de fonte restrita. Uma evidência livre junto da restrita tira o Claim desse estado. |
 | `desatualizado` | A evidência mais recente que sustenta foi coletada há mais que o `prazo` (exatamente no prazo ainda vale). |
 | `observado` | Há evidência do tipo `observado` que sustenta. |
 | `estimado` | Só há evidência do tipo `estimado`. |
 
-Uma só evidência com valor diferente do Claim **não** é conflito. Ela sustenta o Claim (é observação relevante para o alvo e o campo), e o estado segue a regra comum, em geral `observado`. A divergência fica visível em `EvidenciaDoClaim.ref.valor_evidenciado` contra `Claim.valor` (em fonte restrita, só pelo hash) e a correção é a revisão humana. Conflito aparece quando entra a segunda evidência, com outro `evidence_id`, mostrando outro valor.
+Uma só evidência com valor diferente do Claim **não** é conflito e **não** sustenta o Claim (L-107). O vínculo é `nao_sustenta` pelo método `campo`, guarda o valor da observação (em fonte restrita, só o hash) e fica em `situacao(...).evidencias`; o Claim segue `desconhecido` até alguma evidência sustentar, e a correção é a revisão humana. Conflito aparece quando há uma evidência que sustenta e outra, com outro `evidence_id`, que diverge (ou duas que sustentam valores distintos): `conflitante`. Contam, para o conflito, as evidências do mesmo alvo e campo que sustentam ou que divergem pelo método `campo`; uma `nao_sustenta` do validador semântico não tem valor e não entra. As divergentes que mostram o mesmo valor entre si não são conflito.
 
-A mesma Evidence ligada a Claims irmãos também **não** é conflito. Um trecho que traz dois valores pode sustentar o Claim A (valor X) e o irmão B (valor Y): os dois vínculos levam hashes diferentes, mas há uma Evidence só, e um vínculo não é uma evidência nova. Nesse caso cada Claim fica `observado`, sustentado pelo mesmo trecho, e `situacao(...).evidencias` de cada um traz essa Evidence uma vez. Se outra Evidence distinta mostrar um valor que difere de algum desses pares, aí há conflito.
+A mesma Evidence ligada a Claims irmãos também **não** é conflito. Um trecho que traz dois valores pode sustentar o Claim A (valor X) e o irmão B (valor Y): os dois vínculos levam hashes diferentes, mas há uma Evidence só, e um vínculo não é uma evidência nova. Nesse caso cada Claim fica `observado`, sustentado pelo mesmo trecho, e `situacao(...).evidencias` de cada um traz essa Evidence uma vez. Se outra Evidence distinta mostrar um valor que difere de algum desses pares, aí há conflito. O mesmo vale para uma Evidence que diverge de um Claim e sustenta o irmão: ela é uma só, e não há conflito.
 
 A natureza do Claim e as revisões humanas não mudam o estado nesta parte.
 

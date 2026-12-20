@@ -5,8 +5,14 @@ Duas camadas, nesta ordem:
 1. **Determinística** (`relevancia_deterministica`). Sem IA e sem rede. Uma Evidence só
    sustenta um Claim quando:
    - ela aponta uma FieldObservation do **mesmo campo** do Claim (e, se a observação tem alvo,
-     o alvo é o do Claim): método `campo`; ou
+     o alvo é o do Claim) **e o valor da observação, normalizado, é o do Claim**: método
+     `campo`; ou
    - o **valor do Claim, normalizado, aparece no trecho**: método `valor_no_trecho`.
+
+   Se a FieldObservation é do mesmo campo e alvo mas o valor normalizado **difere** do Claim, o
+   resultado é `nao_sustenta` (método `campo`), com o valor da observação preservado: a
+   divergência fica visível no vínculo e não conta como apoio ao Claim (L-107). Uma observação
+   sem valor não decide pelo campo.
 
    Fora disso o resultado é `inconclusivo`. A regra é só de presença do texto: ela não lê
    negação ("não atendemos 24h" contém "24h"). Decidir isso é papel do `ValidadorSemantico`
@@ -92,10 +98,18 @@ def relevancia_deterministica(
     """Aplica a regra determinística. `trecho` é `None` numa Evidence de fonte restrita."""
     if (
         campo_da_observacao is not None
+        and valor_da_observacao is not None
         and normalizar(campo_da_observacao) == normalizar(campo)
         and (alvo_da_observacao is None or alvo_da_observacao == alvo)
     ):
-        return Decisao(Veredito.SUSTENTA, Metodo.CAMPO, valor_da_observacao)
+        # Mesmo campo e mesmo alvo: só confirma o Claim quem mostra o mesmo valor (L-107).
+        # A observação com outro valor é preservada com o valor que mostra, mas não sustenta.
+        igual = normalizar(valor_da_observacao) == normalizar(valor)
+        return Decisao(
+            Veredito.SUSTENTA if igual else Veredito.NAO_SUSTENTA,
+            Metodo.CAMPO,
+            valor_da_observacao,
+        )
     if trecho is not None and valor_no_trecho(valor, trecho):
         return Decisao(Veredito.SUSTENTA, Metodo.VALOR_NO_TRECHO, valor)
     return Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)

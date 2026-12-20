@@ -132,23 +132,23 @@ def test_evidencia_do_mesmo_valor_nao_e_conflito():
 
 
 def test_conflito_exige_duas_evidencias_validas_com_valores_distintos():
-    """L-104: zero, uma e duas evidências, sempre pelo serviço público."""
+    """L-104 e L-107: zero, uma e duas evidências, sempre pelo serviço público."""
     c = montar()
     claim = claim_telefone(c, valor=TEL_1)
     assert _estado(c, claim) is EstadoClaim.DESCONHECIDO  # zero evidências
 
-    # Uma só evidência, de valor diferente do Claim, não é conflito. O estado é `observado`:
-    # a evidência observada e relevante para o alvo e o campo sustenta o Claim; a divergência
-    # fica visível no EvidenceRef (`valor_evidenciado` != `Claim.valor`) para a revisão humana.
+    # Uma só evidência, de valor diferente do Claim, não é conflito nem sustentação: o vínculo
+    # fica `nao_sustenta` (a divergência é visível no EvidenceRef) e o Claim segue `desconhecido`.
     divergente = evidencia(c, trecho=TRECHO_TEL_2, observation_id="obs-tel-2")
-    c.servico.vincular(WS_A, claim.claim_id, divergente.evidence_id)
+    ref = c.servico.vincular(WS_A, claim.claim_id, divergente.evidence_id).entidade
+    assert ref.relevancia is Veredito.NAO_SUSTENTA
     situacao = c.servico.situacao(WS_A, claim.claim_id, prazo=PRAZO)
-    assert situacao.estado is EstadoClaim.OBSERVADO
+    assert situacao.estado is EstadoClaim.DESCONHECIDO
     assert len(situacao.evidencias) == 1
     assert situacao.evidencias[0].ref.valor_evidenciado == TEL_2
     assert situacao.evidencias[0].ref.valor_evidenciado != claim.valor
 
-    # A segunda evidência, com outro valor para o mesmo alvo e campo, é o conflito.
+    # A segunda evidência, distinta, que sustenta o valor do Claim, contra a que diverge: conflito.
     igual = evidencia(c, trecho=TRECHO_TEL_1, observation_id="obs-tel-1")
     c.servico.vincular(WS_A, claim.claim_id, igual.evidence_id)
     situacao = c.servico.situacao(WS_A, claim.claim_id, prazo=PRAZO)
@@ -157,6 +157,54 @@ def test_conflito_exige_duas_evidencias_validas_com_valores_distintos():
         divergente.evidence_id,
         igual.evidence_id,
     }
+
+
+def test_evidencia_que_sustenta_e_outra_distinta_que_diverge_ficam_conflitantes():
+    c = montar()
+    claim = claim_telefone(c, valor=TEL_1)
+    a = evidencia(c, trecho=TRECHO_TEL_1, observation_id="obs-tel-1")
+    b = evidencia(c, trecho=TRECHO_TEL_2, observation_id="obs-tel-2")
+    ref_a = c.servico.vincular(WS_A, claim.claim_id, a.evidence_id).entidade
+    ref_b = c.servico.vincular(WS_A, claim.claim_id, b.evidence_id).entidade
+    assert (ref_a.relevancia, ref_b.relevancia) == (
+        Veredito.SUSTENTA,
+        Veredito.NAO_SUSTENTA,
+    )
+    situacao = c.servico.situacao(WS_A, claim.claim_id, prazo=PRAZO)
+    assert situacao.estado is EstadoClaim.CONFLITANTE
+    assert [e.ref.relevancia for e in situacao.evidencias] == [
+        Veredito.SUSTENTA,
+        Veredito.NAO_SUSTENTA,
+    ]
+
+
+def test_duas_evidencias_que_divergem_do_claim_no_mesmo_valor_nao_sao_conflito():
+    c = montar()
+    claim = claim_telefone(c, valor=TEL_1)
+    for observation_id in ("obs-tel-2", "obs-tel-2"):
+        c.servico.vincular(
+            WS_A,
+            claim.claim_id,
+            evidencia(
+                c, trecho=TRECHO_TEL_2, observation_id=observation_id
+            ).evidence_id,
+        )
+    assert _estado(c, claim) is EstadoClaim.DESCONHECIDO
+
+
+def test_a_mesma_evidencia_que_diverge_de_um_claim_e_sustenta_o_irmao_nao_e_conflito():
+    c = montar()
+    a = claim_telefone(c, valor=TEL_1)
+    b = claim_telefone(c, valor=TEL_2)
+    unica = evidencia(c, trecho=TRECHO_TEL_2, observation_id="obs-tel-2")
+    ref_a = c.servico.vincular(WS_A, a.claim_id, unica.evidence_id).entidade
+    ref_b = c.servico.vincular(WS_A, b.claim_id, unica.evidence_id).entidade
+    assert (ref_a.relevancia, ref_b.relevancia) == (
+        Veredito.NAO_SUSTENTA,
+        Veredito.SUSTENTA,
+    )
+    assert _estado(c, a) is EstadoClaim.DESCONHECIDO
+    assert _estado(c, b) is EstadoClaim.OBSERVADO
 
 
 def test_o_valor_do_proprio_claim_nao_conta_como_evidencia_no_conflito():

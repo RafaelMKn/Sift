@@ -187,6 +187,13 @@ def _dados_do_vinculo(decisao: Decisao, *, restrita: bool) -> Linha:
     }
 
 
+def _se_pronuncia(ref: EvidenceRef) -> bool:
+    """O vínculo sustenta o Claim ou diverge dele pelo método `campo` (a observação mostra outro valor)."""
+    return ref.relevancia is Veredito.SUSTENTA or (
+        ref.relevancia is Veredito.NAO_SUSTENTA and ref.metodo is Metodo.CAMPO
+    )
+
+
 def _semantica(validador: ValidadorSemantico, claim: Claim, trecho: str) -> Decisao:
     """Consulta o validador injetado e confere o **tipo** da resposta; falha fechado."""
     veredito: object = validador.avaliar(
@@ -528,12 +535,13 @@ class ServicoEvidencias:
         return SituacaoDoClaim(claim, estado, self.valor_vigente(ws, claim_id), todas)
 
     def _valores_por_evidencia(self, ws: str, claim: Claim) -> list[tuple[str, str]]:
-        """Pares `(evidence_id, hash do valor)` das evidências que sustentam, para o alvo e campo.
+        """Pares `(evidence_id, hash do valor)` das evidências que se pronunciam, para o alvo e campo.
 
-        Entram as evidências válidas (`sustenta`) do Claim e as dos Claims irmãos (mesmo alvo e
-        campo). O valor registrado no próprio Claim **não** entra: a afirmação não é evidência
-        (L-104). Guardar o `evidence_id` junto do valor impede contar a mesma Evidence duas
-        vezes quando ela está ligada a Claims irmãos com valores diferentes.
+        Entram as evidências do Claim e as dos Claims irmãos (mesmo alvo e campo) que sustentam
+        ou que divergem pelo método `campo` (a observação mostra outro valor). O valor registrado
+        no próprio Claim **não** entra: a afirmação não é evidência (L-104). Guardar o
+        `evidence_id` junto do valor impede contar a mesma Evidence duas vezes quando ela está
+        ligada a Claims irmãos com valores diferentes.
         """
         pares: list[tuple[str, str]] = []
         chave = normalizar(claim.campo)
@@ -543,9 +551,8 @@ class ServicoEvidencias:
             irmao = _claim(linha)
             if normalizar(irmao.campo) != chave:
                 continue
-            pares.extend(
-                (e.ref.evidence_id, e.ref.valor_sha256)
-                for e in sustentam(self.evidencias_do_claim(ws, irmao.claim_id))
-                if e.ref.valor_sha256 is not None
-            )
+            for e in self.evidencias_do_claim(ws, irmao.claim_id):
+                valor = e.ref.valor_sha256
+                if valor is not None and _se_pronuncia(e.ref):
+                    pares.append((e.ref.evidence_id, valor))
         return pares

@@ -1,5 +1,7 @@
 """Relevância determinística e `ValidadorSemantico` injetado (#200, critério 1)."""
 
+import hashlib
+
 import pytest
 from evidencias_sinteticas import (
     ALVO,
@@ -7,9 +9,11 @@ from evidencias_sinteticas import (
     PRAZO,
     TEL_1,
     TEL_2,
+    TEL_RESTRITO,
     TRECHO_HORARIO,
     TRECHO_TEL_1,
     WS_A,
+    ArmazenamentoEspiao,
     ValidadorFalso,
     claim_telefone,
     evidencia,
@@ -17,7 +21,16 @@ from evidencias_sinteticas import (
 )
 
 from raio_x.evidencias import EstadoClaim, Metodo, Veredito, VereditoInvalido
-from raio_x.evidencias.relevancia import normalizar, valor_no_trecho
+from raio_x.evidencias.relevancia import (
+    Decisao,
+    normalizar,
+    relevancia_deterministica,
+    valor_no_trecho,
+)
+
+
+def _hash(valor):
+    return hashlib.sha256(normalizar(valor).encode()).hexdigest()
 
 
 # --------------------------------------------------------------- critério 1
@@ -121,6 +134,111 @@ def test_observacao_atribuida_ao_mesmo_alvo_sustenta():
     ev = evidencia(c, trecho=TRECHO_HORARIO, observation_id="obs-mesmo-alvo")
     ref = c.servico.vincular(WS_A, claim.claim_id, ev.evidence_id).entidade
     assert ref.relevancia is Veredito.SUSTENTA
+
+
+# --------------------------------------------------------------- L-107: divergente não é apoio
+def test_observacao_do_mesmo_campo_com_valor_divergente_nao_sustenta_e_guarda_os_dois_valores():
+    validador = ValidadorFalso(Veredito.SUSTENTA)
+    c = montar(validador=validador)
+    c.observacoes.adicionar_observacao(
+        WS_A, "obs-div", "snap-1", "telefone", TEL_2, alvo=ALVO
+    )
+    claim = claim_telefone(c, valor=TEL_1)
+    ev = evidencia(c, trecho=TRECHO_HORARIO, observation_id="obs-div")
+    ref = c.servico.vincular(WS_A, claim.claim_id, ev.evidence_id).entidade
+    # O veredito público não marca apoio ao valor do Claim...
+    assert ref.relevancia is Veredito.NAO_SUSTENTA
+    assert ref.metodo is Metodo.CAMPO
+    # ...e a divergência fica visível: o valor da observação e o do Claim, com o hash.
+    assert ref.valor_evidenciado == TEL_2
+    assert ref.valor_sha256 == _hash(TEL_2)
+    assert ref.valor_sha256 != _hash(claim.valor)
+    assert validador.chamadas == []
+    # O estado, em asserção separada: sem sustentação, o Claim fica desconhecido.
+    situacao = c.servico.situacao(WS_A, claim.claim_id, prazo=PRAZO)
+    assert situacao.estado is EstadoClaim.DESCONHECIDO
+    assert [e.evidencia.evidence_id for e in situacao.evidencias] == [ev.evidence_id]
+    assert [e.ref.relevancia for e in situacao.evidencias] == [Veredito.NAO_SUSTENTA]
+    assert [e.ref.valor_evidenciado for e in situacao.evidencias] == [TEL_2]
+
+
+@pytest.mark.parametrize(
+    ("valor_do_claim", "valor_da_observacao"),
+    [
+        ("Sim", "sim"),  # caixa
+        ("Atende  24h", " atende 24H "),  # espaços
+        ("５５５５-0101", "5555-0101"),  # largura plena (NFKC)
+    ],
+)
+def test_observacao_do_mesmo_campo_com_valor_igual_depois_de_normalizar_sustenta(
+    valor_do_claim, valor_da_observacao
+):
+    c = montar()
+    c.observacoes.adicionar_observacao(
+        WS_A, "obs-igual", "snap-1", "telefone", valor_da_observacao
+    )
+    claim = claim_telefone(c, valor=valor_do_claim)
+    ev = evidencia(c, trecho=TRECHO_HORARIO, observation_id="obs-igual")
+    ref = c.servico.vincular(WS_A, claim.claim_id, ev.evidence_id).entidade
+    assert (ref.relevancia, ref.metodo) == (Veredito.SUSTENTA, Metodo.CAMPO)
+    assert ref.valor_evidenciado == valor_da_observacao
+    assert ref.valor_sha256 == _hash(valor_do_claim)
+    assert c.servico.situacao(WS_A, claim.claim_id, prazo=PRAZO).estado is (
+        EstadoClaim.OBSERVADO
+    )
+
+
+def test_observacao_divergente_de_fonte_restrita_guarda_so_o_hash_e_nao_sustenta():
+    armazenamento = ArmazenamentoEspiao()
+    c = montar(armazenamento=armazenamento)
+    c.observacoes.adicionar_observacao(
+        WS_A, "obs-restrito-div", "snap-restrito", "telefone", TEL_RESTRITO
+    )
+    claim = claim_telefone(c, valor=TEL_1)
+    ev = evidencia(c, snapshot_id="snap-restrito", observation_id="obs-restrito-div")
+    ref = c.servico.vincular(WS_A, claim.claim_id, ev.evidence_id).entidade
+    assert (ref.relevancia, ref.metodo) == (Veredito.NAO_SUSTENTA, Metodo.CAMPO)
+    assert ref.valor_evidenciado is None
+    assert ref.valor_sha256 == _hash(TEL_RESTRITO)
+    assert TEL_RESTRITO not in repr(armazenamento.escritas)
+    assert c.servico.situacao(WS_A, claim.claim_id, prazo=PRAZO).estado is (
+        EstadoClaim.DESCONHECIDO
+    )
+
+
+def test_relevancia_deterministica_compara_o_valor_da_observacao_com_o_do_claim():
+    comum = {
+        "alvo": ALVO,
+        "campo": "telefone",
+        "valor": TEL_1,
+        "trecho": None,
+        "campo_da_observacao": "Telefone",
+        "alvo_da_observacao": None,
+    }
+    igual = " (11)  5555-0101"
+    assert relevancia_deterministica(**comum, valor_da_observacao=igual) == Decisao(
+        Veredito.SUSTENTA, Metodo.CAMPO, igual
+    )
+    assert relevancia_deterministica(**comum, valor_da_observacao=TEL_2) == Decisao(
+        Veredito.NAO_SUSTENTA, Metodo.CAMPO, TEL_2
+    )
+
+
+def test_observacao_do_campo_sem_valor_nao_decide_pelo_campo():
+    comum = {
+        "alvo": ALVO,
+        "campo": "telefone",
+        "valor": TEL_1,
+        "campo_da_observacao": "telefone",
+        "valor_da_observacao": None,
+        "alvo_da_observacao": None,
+    }
+    assert relevancia_deterministica(**comum, trecho=None) == Decisao(
+        Veredito.INCONCLUSIVO, Metodo.NENHUM, None
+    )
+    assert relevancia_deterministica(**comum, trecho=TRECHO_TEL_1) == Decisao(
+        Veredito.SUSTENTA, Metodo.VALOR_NO_TRECHO, TEL_1
+    )
 
 
 # --------------------------------------------------------------- L-012: o tipo do retorno, não só a igualdade

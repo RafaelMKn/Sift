@@ -5,12 +5,16 @@ A política de frescor (qual prazo vale para cada campo) é da #42; aqui o prazo
 
 Ordem de decisão (a primeira que vale):
 
-1. `desconhecido`: nenhuma evidência sustenta o Claim.
-2. `conflitante`: duas ou mais evidências **distintas** (`evidence_id` diferentes) que sustentam
-   mostram valores distintos para o mesmo alvo e campo. O valor registrado no próprio Claim
-   não conta: a afirmação não é evidência (L-104). Uma só evidência, mesmo com valor diferente
-   do Claim, não é conflito, e a mesma Evidence ligada a Claims irmãos com valores diferentes
-   também não: cada vínculo não é uma evidência nova. Todas ficam preservadas e consultáveis.
+1. `desconhecido`: nenhuma evidência sustenta o Claim. Uma evidência que diverge do valor do
+   Claim (`nao_sustenta` pelo método `campo`) não sustenta: ela fica consultável, mas sozinha
+   deixa o Claim `desconhecido` (L-107).
+2. `conflitante`: duas ou mais evidências **distintas** (`evidence_id` diferentes), que
+   sustentam ou que divergem pelo método `campo`, mostram valores distintos para o mesmo alvo
+   e campo, e o Claim tem ao menos uma evidência que sustenta. O valor registrado no próprio
+   Claim não conta: a afirmação não é evidência (L-104). Uma só evidência, mesmo com valor
+   diferente do Claim, não é conflito, e a mesma Evidence ligada a Claims irmãos com valores
+   diferentes também não: cada vínculo não é uma evidência nova. Todas ficam preservadas e
+   consultáveis.
 3. `restrito`: toda evidência que sustenta é de fonte restrita (sem trecho guardado).
 4. `desatualizado`: a evidência mais recente que sustenta foi coletada há mais que o prazo.
 5. `observado`: há evidência do tipo `observado` que sustenta.
