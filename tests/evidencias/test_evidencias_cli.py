@@ -1,0 +1,208 @@
+"""Comando `raio-x evidencias claim` (#217): lê o Claim, a situação, as evidências e as revisões.
+
+Só leitura, só do Workspace pedido, e sem payload de fonte restrita. Só dados sintéticos (L-001).
+"""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from evidencias_sinteticas import (
+    ALVO,
+    TEL_1,
+    TEL_2,
+    TRECHO_TEL_1,
+    URL,
+    WS_A,
+    WS_B,
+)
+from evidencias_sqlite_suporte import abrir_backend, servico_sobre
+
+from raio_x import cli
+from raio_x.db.sqlite import pasta_do_banco
+
+
+@pytest.fixture
+def saida(tmp_path):
+    """Uma pasta de saída com o banco SQLite em `banco/`, já com um Claim, duas evidências e uma revisão."""
+    pasta = pasta_do_banco(tmp_path / "saida")
+    b = abrir_backend("sqlite", tmp_path)  # cria `tmp_path/dados`
+    b.fechar()
+    pasta.parent.mkdir(parents=True)
+    (tmp_path / "dados").rename(pasta)
+    from raio_x.db.sqlite import ArmazenamentoSqlite
+
+    with ArmazenamentoSqlite.abrir(pasta) as arm:
+        servico, _ = servico_sobre(arm.evidencias, arm.observacoes)
+        claim = servico.registrar_claim(
+            WS_A, alvo=ALVO, campo="telefone", valor=TEL_1,
+            dimensao="comercial", natureza="fato", claim_id="claim-1",
+        ).entidade  # fmt: skip
+        livre = servico.registrar_evidencia(
+            WS_A, snapshot_id="snap-1", trecho=TRECHO_TEL_1, url_origem=URL,
+            tipo="observado", observation_id="obs-tel-1", evidence_id="ev-livre",
+        ).entidade  # fmt: skip
+        restrita = servico.registrar_evidencia(
+            WS_A, snapshot_id="snap-restrito", trecho=TRECHO_TEL_1, url_origem=URL,
+            tipo="observado", observation_id="obs-tel-restrito", evidence_id="ev-restrita",
+        ).entidade  # fmt: skip
+        servico.vincular(WS_A, claim.claim_id, livre.evidence_id)
+        servico.vincular(WS_A, claim.claim_id, restrita.evidence_id)
+        servico.registrar_revisao(
+            WS_A, claim.claim_id, revisor="revisora-1",
+            motivo="Número trocado", valor_corrigido=TEL_2,
+        )  # fmt: skip
+        servico.registrar_claim(
+            WS_B, alvo=ALVO, campo="telefone", valor="(11) 5555-0999",
+            dimensao="comercial", natureza="fato", claim_id="claim-b",
+        )  # fmt: skip
+    return tmp_path / "saida"
+
+
+def _rodar(capsys, saida, *extra, claim="claim-1", prazo="3650", workspace=WS_A):
+    argv = ["evidencias", "claim", claim, "--saida", str(saida), "--prazo-dias", prazo]
+    if workspace is not None:
+        argv += ["--workspace", workspace]
+    codigo = cli.main([*argv, *extra])
+    saida_padrao = capsys.readouterr()
+    return codigo, saida_padrao.out, saida_padrao.err
+
+
+def test_mostra_claim_situacao_evidencias_e_historico(capsys, saida):
+    codigo, out, err = _rodar(capsys, saida)
+    assert (codigo, err) == (0, "")
+    dados = json.loads(out)
+    assert dados["claim"]["claim_id"] == "claim-1"
+    assert dados["claim"]["valor"] == TEL_1
+    assert dados["situacao"]["estado"] == "observado"
+    assert dados["situacao"]["valor_vigente"] == TEL_2
+    assert [e["evidence_id"] for e in dados["evidencias"]] == [
+        "ev-livre",
+        "ev-restrita",
+    ]
+    assert [(h["versao"], h["valor"], h["revisor"]) for h in dados["historico"]] == [
+        (1, TEL_1, None),
+        (2, TEL_2, "revisora-1"),
+    ]
+
+
+def test_fonte_restrita_mostra_so_referencia_e_hash(capsys, saida):
+    _, out, _ = _rodar(capsys, saida)
+    por_id = {e["evidence_id"]: e for e in json.loads(out)["evidencias"]}
+    restrita = por_id["ev-restrita"]
+    assert (
+        restrita["trecho"],
+        restrita["valor_evidenciado"],
+        restrita["restrita"],
+    ) == (
+        None,
+        None,
+        True,
+    )
+    assert len(restrita["trecho_sha256"]) == 64
+    assert restrita["snapshot_id"] == "snap-restrito"
+    assert por_id["ev-livre"]["trecho"] == TRECHO_TEL_1
+
+
+def test_claim_de_outro_workspace_nao_aparece(capsys, saida):
+    codigo, out, err = _rodar(capsys, saida, claim="claim-b")
+    assert (codigo, out) == (1, "")
+    assert "não existe neste Workspace" in err
+    assert "5555-0999" not in err
+    codigo, out, _ = _rodar(capsys, saida, claim="claim-b", workspace=WS_B)
+    assert codigo == 0
+    assert json.loads(out)["claim"]["valor"] == "(11) 5555-0999"
+    assert json.loads(out)["evidencias"] == []
+
+
+def test_o_workspace_padrao_e_o_do_beta(capsys, saida):
+    codigo, _, err = _rodar(capsys, saida, workspace=None)
+    assert codigo == 1  # os Claims do teste são de ws-a; o padrão é `beta`
+    assert "não existe neste Workspace" in err
+
+
+@pytest.mark.parametrize("prazo", ["0", "-5"])
+def test_prazo_nao_positivo_e_recusado_com_motivo(capsys, saida, prazo):
+    codigo, out, err = _rodar(capsys, saida, prazo=prazo)
+    assert (codigo, out) == (1, "")
+    assert "prazo" in err
+
+
+@pytest.mark.parametrize("workspace", ["", "com espaço", "a" * 65])
+def test_workspace_invalido_e_recusado_com_motivo(capsys, saida, workspace):
+    codigo, out, err = _rodar(capsys, saida, workspace=workspace)
+    assert (codigo, out) == (1, "")
+    assert "workspace_id inválido" in err
+
+
+def test_sem_banco_recusa_e_nao_cria_nada(capsys, tmp_path):
+    vazia = tmp_path / "vazia"
+    vazia.mkdir()
+    codigo, out, err = _rodar(capsys, vazia)
+    assert (codigo, out) == (1, "")
+    assert "não tem banco" in err
+    assert list(vazia.iterdir()) == []
+
+
+def test_o_comando_nao_grava_nada(capsys, saida):
+    from raio_x.db.sqlite import ArmazenamentoSqlite
+
+    def contagens():
+        with ArmazenamentoSqlite.abrir(pasta_do_banco(saida)) as arm:
+            return [
+                arm.tx.execute(f"SELECT count(*) FROM {t}").fetchone()[0]  # noqa: S608
+                for t in (
+                    "claim",
+                    "claim_evidence",
+                    "claim_evidence_ref",
+                    "claim_revision",
+                )
+            ]
+
+    antes = contagens()
+    _rodar(capsys, saida)
+    assert contagens() == antes == [2, 2, 2, 1]
+
+
+def test_prazo_que_nao_e_inteiro_e_recusado_sem_repetir_o_valor(capsys, saida):
+    valor = "valor-sintetico-recusado"
+    with pytest.raises(SystemExit) as saiu:
+        _rodar(capsys, saida, prazo=valor)
+    assert saiu.value.code == 2
+    assert valor not in capsys.readouterr().err
+
+
+def test_a_saida_em_terminal_ascii_sai_em_utf8_com_acentos(saida):
+    """O comando real, com `PYTHONIOENCODING=ascii` e stdout redirecionado (L-026)."""
+    raiz = Path(cli.__file__).resolve().parents[1]
+    ambiente = {
+        **os.environ,
+        "PYTHONIOENCODING": "ascii",
+        "PYTHONPATH": str(raiz),
+    }
+    resultado = subprocess.run(  # noqa: S603 — comando fixo, argumentos sintéticos.
+        [
+            sys.executable,
+            "-m",
+            "raio_x",
+            "evidencias",
+            "claim",
+            "claim-1",
+            "--saida",
+            str(saida),
+            "--prazo-dias",
+            "3650",
+            "--workspace",
+            WS_A,
+        ],
+        capture_output=True,
+        env=ambiente,
+        check=False,
+        timeout=120,
+    )
+    assert resultado.returncode == 0, resultado.stderr.decode("utf-8", "replace")
+    dados = json.loads(resultado.stdout.decode("utf-8"))
+    assert dados["historico"][1]["motivo"] == "Número trocado"

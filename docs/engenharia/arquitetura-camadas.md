@@ -23,6 +23,8 @@ Uma camada pode alcançar diretamente uma camada inferior; o contrato não exige
 
 `empresas` e `observacoes` definem as portas de persistência; o adaptador SQLite fica em `db` (`db.sqlite*`) e não importa o Domínio. Quem liga os dois é a `cli`, por injeção (`raio_x.cli.ligar_persistencia`). `observacoes` fica numa camada acima de `empresas` porque usa `ResourceIdentity` e `Alvo`; os dois ficam abaixo de `analise` e dos demais módulos de Domínio, sem importá-los. O contrato do `.importlinter` só ganhou essas duas linhas de camada; nenhuma exceção nova. Detalhes do armazenamento: [banco transacional SQLite](persistencia-sqlite.md).
 
+`evidencias` (#200) define a porta `ArmazenamentoEvidencias`, e o adaptador SQLite fica em `db` ([`raio_x.db.sqlite_evidencias`](../../src/raio_x/db/sqlite_evidencias.py), `ArmazenamentoSqlite.evidencias`, #217). Ele recebe e devolve linhas (`dict`) e não importa `evidencias`; o contrato `evidencias-sem-infraestrutura` continua valendo no sentido contrário (`evidencias` não importa `db`). A `cli` liga os dois, por injeção, no comando `raio-x evidencias claim`. Persistência, migração e caminho de volta: [evidências](evidencias.md#persistência-sqlite-217).
+
 ## Erros
 
 Defina falhas esperadas no módulo responsável, derivando de [`ErroSift`](../../src/raio_x/erros.py). Preserve a classe padrão anterior (`ValueError`, `LookupError` etc.) quando ela fizer parte da interface legada. O domínio não importa FastAPI e não decide status HTTP.
