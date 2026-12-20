@@ -33,10 +33,11 @@ MAX_COMBINACOES = 64
 MAX_META = 10_000
 MAX_ORCAMENTO = 1_000_000
 
-_CNAE = re.compile(r"\d{7}")
+# `\d` sem `re.ASCII` aceita qualquer dígito decimal Unicode; o catálogo só tem ASCII.
+_CNAE = re.compile(r"\d{7}", re.ASCII)
 _UF = re.compile(r"[A-Z]{2}")
 _MUNICIPIO = re.compile(r"[0-9A-Za-z]{1,16}")
-_EXCLUSAO = re.compile(r"cnpj:\d{14}|osm:(?:node|way|relation):[1-9]\d{0,18}")
+_EXCLUSAO = re.compile(r"cnpj:\d{14}|osm:(?:node|way|relation):[1-9]\d{0,18}", re.ASCII)
 
 
 def _recusar(campo: str, motivo: str) -> PlanoInvalido:
@@ -130,7 +131,7 @@ class QueryPlan:
     """O plano de uma descoberta. `meta` e `orcamento` são obrigatórios.
 
     - `texto`: busca livre; o adaptador do catálogo não a aplica (veja `capabilities`).
-    - `ufs`, `municipios` (código do município da RFB), `cnaes` (7 dígitos) e
+    - `ufs`, `municipios` (código do município da RFB), `cnaes` (7 dígitos ASCII) e
       `tipos_negocio` (um dos cinco do Beta): filtros em lista.
     - `meta`: quantos candidatos promovíveis o plano quer; `orcamento`: o máximo de
       registros que as fontes entregam ao adaptador como conteúdo de página, inclusive
@@ -138,7 +139,8 @@ class QueryPlan:
       catálogo local, de no máximo um registro por combinação e sem entregá-lo, fica
       fora; um adaptador de fonte remota conta qualquer sondagem.
     - `escopo`: `novas`, `conhecidas` ou `ambas`.
-    - `exclusoes`: identidades de candidato (`cnpj:<14 dígitos>` ou `osm:<tipo>:<id>`).
+    - `exclusoes`: identidades de candidato (`cnpj:<14 dígitos>` ou
+      `osm:<tipo>:<id>`), só com dígitos ASCII.
     """
 
     meta: int
