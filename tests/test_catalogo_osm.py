@@ -353,8 +353,11 @@ def test_extrato_invalido_recusa_sem_tocar_no_catalogo_publicado(
     assert arvore(raiz) == antes
 
 
-# Relação da lista (multipolígono) com geometria que o Pyosmium não monta por inteiro:
-# o arquivo é recusado, e não só o objeto (#114, achado do QA no head 813143a).
+# Relação da lista (multipolígono) que toca o recorte com geometria que o Pyosmium não
+# monta por inteiro: aqui é a única que toca, 100% acima do teto de 1% (#165), e o
+# arquivo é recusado (#114, achado do QA no head 813143a). Sem nenhum nó conhecido na
+# caixa da fronteira (via-membro ausente, relação sem membros) a relação é ignorada e
+# contada: `test_catalogo_osm_recorte.py`.
 
 
 def _trocar(pasta: Path, antigo: str, novo: str, *, no_fim: bool = False) -> Path:
@@ -367,15 +370,6 @@ def _trocar(pasta: Path, antigo: str, novo: str, *, no_fim: bool = False) -> Pat
     else:
         texto = texto.replace(antigo, novo, 1)
     caminho.write_text(texto, encoding="utf-8")
-    return caminho
-
-
-def _relacao_sem_a_via_externa(pasta: Path) -> Path:
-    caminho = escrever(pasta)
-    texto = caminho.read_text(encoding="utf-8")
-    sem_via = re.sub(r'<way id="350".*?</way>', "", texto, flags=re.S)
-    assert sem_via != texto
-    caminho.write_text(sem_via, encoding="utf-8")
     return caminho
 
 
@@ -392,10 +386,6 @@ def _relacao_com_anel_aberto(pasta: Path) -> Path:
     return _trocar(pasta, '<nd ref="340"/>', "", no_fim=True)
 
 
-def _relacao_sem_membros(pasta: Path) -> Path:
-    return _trocar(pasta, '<member type="way" ref="350" role="outer"/>', "")
-
-
 def _relacao_com_via_de_no_ausente(pasta: Path) -> Path:
     return _trocar(pasta, '<nd ref="341"/>', '<nd ref="99999"/>')
 
@@ -403,10 +393,8 @@ def _relacao_com_via_de_no_ausente(pasta: Path) -> Path:
 @pytest.mark.parametrize(
     ("montar", "motivo"),
     [
-        (_relacao_sem_a_via_externa, "geometria_incompleta"),
         (_relacao_com_via_interna_ausente, "geometria_incompleta"),
         (_relacao_com_anel_aberto, "geometria_incompleta"),
-        (_relacao_sem_membros, "geometria_incompleta"),
         (_relacao_com_via_de_no_ausente, "geometria_incompleta"),
     ],
 )
