@@ -337,3 +337,21 @@ def test_lote_que_falhou_nunca_fica_como_o_ativo(tmp_path):
     falho = historico.falhar(a, "Falha depois de concluir.")
     assert falho["estado"] == "falhou" and falho["ativo"] is False
     assert historico.ativo() is None
+
+
+def test_desfazer_conclusao_nao_move_o_ponteiro_quando_o_anterior_e_o_proprio_lote(
+    tmp_path,
+):
+    """Duas instâncias concluindo o mesmo lote: o `anterior` de uma delas já é o lote."""
+    historico = lotes.HistoricoLotes(tmp_path)
+    a, b = (historico.registrar("leads.csv", 1, 0, "url")["lote_id"] for _ in range(2))
+    historico.concluir(a)
+    historico.concluir(b)  # a primeira instância moveu o ponteiro de `a` para `b`
+    historico.desfazer_conclusao(b, b)  # a segunda viu `b` como o ativo de antes
+    ativo = historico.ativo()
+    assert (
+        ativo is not None and ativo["lote_id"] == b
+    )  # fica para o desfazer de quem sabe o anterior
+    historico.desfazer_conclusao(b, a)
+    ativo = historico.ativo()
+    assert ativo is not None and ativo["lote_id"] == a

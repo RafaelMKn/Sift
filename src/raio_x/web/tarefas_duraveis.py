@@ -506,12 +506,27 @@ class _Passada:
             anterior = self.dono.ao_concluir(self.plano)
             try:
                 self.ciclo.concluir(self.dono.ws, self.run_id)
-            except BaseException as erro:
+            except (TransicaoInvalida, EstadoAnteriorDivergente):
+                return self._perdeu_a_transicao(anterior)
+            except BaseException:
                 self.dono.ao_desfazer_conclusao(self.plano, anterior)
-                if isinstance(erro, (TransicaoInvalida, EstadoAnteriorDivergente)):
-                    return False
                 raise
         return True
+
+    def _perdeu_a_transicao(self, anterior: str | None) -> bool:
+        """A transição `concluida` não saiu: vê por quê, no banco, antes de mexer no histórico.
+
+        Se a execução já está `concluida`, outra instância venceu a mesma conclusão: o lote segue
+        `concluido` e ativo (só se refaz, sem mover o ponteiro, se alguém o desfez) e a passada acaba.
+        Em qualquer outro estado (cancelando, cancelada, pausada, falhou) o pedido ganhou a corrida:
+        a conclusão e o ponteiro são desfeitos e o laço fecha o pedido.
+        """
+        linha = self.porta.obter_execucao(self.dono.ws, self.run_id)
+        if linha is not None and linha["estado"] == "concluida":
+            self.dono.ao_garantir_conclusao(self.plano)
+            return True
+        self.dono.ao_desfazer_conclusao(self.plano, anterior)
+        return False
 
     def _falhar(self, motivo: str) -> bool:
         """Falha a execução com um código do vocabulário. Falso se um pedido chegou antes."""
@@ -894,6 +909,22 @@ class TarefasDuraveis:
         ativo = historico.ativo()
         historico.concluir(plano.ref)
         return None if ativo is None else str(ativo["lote_id"])
+
+    def ao_garantir_conclusao(self, plano: _Plano) -> None:
+        """A execução já está `concluida` (outra instância a concluiu): o lote tem de estar `concluido`.
+
+        Idempotente: um lote já `concluido` fica como está, com o ponteiro onde estiver (quem o moveu
+        depois, por exemplo na ativação manual de outro lote, tinha direito). Só um lote que alguém
+        devolveu a `rodando` é concluído de novo, e então volta a ser o ativo.
+        """
+        if plano.tipo == TIPO_LOTE:
+            self._historico(lambda h: self._concluir_se_preciso(h, plano.ref))
+
+    @staticmethod
+    def _concluir_se_preciso(historico: HistoricoLotes, lote_id: str) -> None:
+        lote = historico.obter(lote_id)
+        if lote is None or lote["estado"] != "concluido":
+            historico.concluir(lote_id)
 
     def ao_desfazer_conclusao(self, plano: _Plano, anterior: str | None) -> None:
         """A transição perdeu para um pedido ou falhou: o lote volta a `rodando` e o ponteiro ao que era."""

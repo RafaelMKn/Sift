@@ -175,3 +175,41 @@ def test_transicao_que_perde_desfaz_o_lote_e_recusa_a_ativacao(tmp_path, monkeyp
         assert cliente.post(f"/api/lotes/{tarefa['lote_id']}/ativar").status_code == 409
     primeiro._exec.shutdown(wait=True)  # noqa: SLF001
     segundo._exec.shutdown(wait=True)  # noqa: SLF001
+
+
+def test_dupla_conclusao_de_duas_instancias_mantem_lote_concluido_e_ativo(
+    tmp_path, monkeypatch
+):
+    """Rodada 5 (QA em a09529d): as duas instâncias terminam a mesma execução; a que perde não desfaz nada.
+
+    O dono original para antes da transição, o adotante conclui a execução, e o dono volta e recebe
+    `TransicaoInvalida`: a execução está `concluida`, então o lote segue `concluido` e ativo.
+    """
+    relogio = Relogio()
+    primeiro = montar(tmp_path, ligar(tmp_path, relogio), Buscador())
+    segundo = montar(tmp_path, ligar(tmp_path, relogio), Buscador())
+    chegou, seguir = threading.Event(), threading.Event()
+    original = Ciclo.concluir
+
+    def concluir(ciclo, *args, **kwargs):
+        if not chegou.is_set():  # só a primeira tentativa, a do dono original
+            chegou.set()
+            assert seguir.wait(10), "o teste não liberou o dono original"
+        return original(ciclo, *args, **kwargs)
+
+    monkeypatch.setattr(Ciclo, "concluir", concluir)
+    try:
+        tarefa = primeiro.processar_planilha(csv_de(tmp_path, [URL_A]))
+        assert chegou.wait(10)
+        assert execucao_do_banco(tmp_path, tarefa["id"])["estado"] == "rodando"
+        assert tarefa["id"] in segundo.na_subida().retomadas
+        segundo._exec.shutdown(wait=True)  # noqa: SLF001
+        assert execucao_do_banco(tmp_path, tarefa["id"])["estado"] == "concluida"
+    finally:
+        seguir.set()
+        primeiro._exec.shutdown(wait=True)  # noqa: SLF001
+        segundo._exec.shutdown(wait=True)  # noqa: SLF001
+
+    assert execucao_do_banco(tmp_path, tarefa["id"])["estado"] == "concluida"
+    assert _estados_dos_lotes(tmp_path)[tarefa["lote_id"]][0] == "concluido"
+    assert _ativo(tmp_path) == tarefa["lote_id"]
