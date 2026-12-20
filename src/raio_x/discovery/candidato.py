@@ -15,7 +15,7 @@ from typing import Any
 from raio_x.discovery.erros import CandidatoInvalido, CnpjInvalido
 from raio_x.empresas import IdentidadeInvalida, normalizar_cnpj, normalizar_recurso
 
-_CNPJ = re.compile(r"\d{14}")
+_CNPJ = re.compile(r"[0-9]{14}")
 _TEXTOS = (
     "nome",
     "uf",

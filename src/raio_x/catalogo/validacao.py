@@ -23,8 +23,8 @@ from raio_x.catalogo.modelo import (
     FonteTabela,
 )
 
-CNPJ = re.compile(r"\d{14}")
-CNAE = re.compile(r"\d{7}")
+CNPJ = re.compile(r"[0-9]{14}")
+CNAE = re.compile(r"[0-9]{7}")
 Registro = dict[str, Any]
 
 
