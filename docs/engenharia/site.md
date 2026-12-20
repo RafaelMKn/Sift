@@ -1,0 +1,124 @@
+# Conector de sites
+
+Parte da [#38](https://github.com/RafaelMKn/Sift/issues/38): coleta e leitura dos sites das empresas, pela regra de coleta da [decisão 1](../coleta/politicas-fontes.md#decisões-registradas) (HTTPX, sem Crawl4AI). O pacote é [`src/raio_x/site/`](../../src/raio_x/site/). Este documento descreve só o que existe no código. A seção abaixo é a do transporte (parte 1, [#169](https://github.com/RafaelMKn/Sift/issues/169)); a extração dos campos da página é a parte 2 da #38.
+
+## Transporte
+
+[`transporte.py`](../../src/raio_x/site/transporte.py) busca páginas públicas de um site por HTTPX, sem login e sem navegador. Ele não extrai nada: devolve o corpo da resposta e o motivo, quando parou. Os módulos de apoio são [`robots.py`](../../src/raio_x/site/robots.py) (robots.txt, RFC 9309), [`ritmo.py`](../../src/raio_x/site/ritmo.py) (intervalo por domínio) e [`rede.py`](../../src/raio_x/site/rede.py) (conexão só com endereço público). `robots.py` e `rede.py` são cópias adaptadas de `experiments/scrapers/`: `src` não importa de `experiments`.
+
+### Interface
+
+```python
+from raio_x.site.transporte import Limites, Transporte
+
+with Transporte(gate, manifesto, limites=Limites()) as transporte:
+    pagina = transporte.buscar("https://www.empresa.example/contato")
+    imagem = transporte.buscar_subrecurso(pagina_url, "https://www.empresa.example/logo.png")
+    resumo = transporte.resumo()
+```
+
+- `gate`: o `PolicyGate` de [`raio_x.pistas.politica`](../../src/raio_x/pistas/politica.py) ([contrato](pistas.md)) ou qualquer objeto com `avaliar`, `avaliar_redirect` e `avaliar_subrecurso`. O resolvedor de DNS e o guardrail de URL entram no Gate por injeção, como já descrito em [pistas](pistas.md).
+- `manifesto`: o `Manifesto` do adaptador que busca; a `politica` dele é a fonte que o Gate confere (`Sites das empresas (HTTPX + lxml, Extruct)` é a que o Gate libera por padrão).
+- `cliente`, `relogio`, `dormir` e `agora_utc` são injetáveis para os testes: um `httpx.Client` com `httpx.MockTransport`, um relógio monotônico falso, uma espera que só avança o relógio e a hora UTC. Sem `cliente`, o transporte cria o dele (ver "Rede"). Um cliente injetado que segue redirect sozinho é recusado, porque o redirect passaria por cima do Gate.
+- Uma instância serve a uma execução num só fluxo; ela não é segura entre threads.
+
+`buscar` e `buscar_subrecurso` não levantam exceção por causa do site: devolvem uma `Pagina` com o `Motivo`. Levantam `TransporteInvalido` (um `ValueError`) quando o argumento não é um texto não vazio, quando a dependência passada à construção não serve e quando um `Limites` tem valor inválido. A mensagem não repete o valor recebido. URL que não vira URL válida (esquema que não é `http` ou `https`, sem host, com usuário ou senha, porta inválida, espaço ou caractere de controle, host fora do formato de nome DNS ou IPv4, inclusive IPv6 literal) volta como `Motivo.URL_INVALIDA`, sem chamar o Gate nem a rede.
+
+### Resultado
+
+| Campo de `Pagina` | Conteúdo |
+| --- | --- |
+| `url_final` | URL canônica em que a busca terminou (depois dos redirects aprovados). Fora do `repr`. |
+| `status` | Status HTTP da resposta final; `None` quando nenhuma resposta chegou. |
+| `tipo_conteudo`, `tipo_midia` | Cabeçalho `Content-Type` (até 200 caracteres) e só o tipo de mídia, em minúsculas. |
+| `bytes_lidos` | Bytes do corpo da resposta final lidos até o fim ou até o limite. |
+| `motivo` | `None` quando uma resposta foi entregue (qualquer status que não encerra o domínio); senão o `Motivo` de parada. |
+| `detalhe` | Código estável: o motivo do Gate em `negado_pelo_gate`, o motivo que encerrou o domínio em `dominio_encerrado`. Nunca texto do site. |
+| `papel` | `pagina` ou `subrecurso`. |
+| `corpo` | Bytes da resposta, só em resposta 2xx. Fora do `repr`. |
+
+`Transporte.resumo()` devolve o total de páginas, de pedidos (o robots.txt conta) e de bytes lidos, a `parada` da execução (quando algum limite da execução foi atingido), a contagem de páginas devolvidas por `Motivo` e, fora do `repr`, os domínios encerrados e a lista de resultados sem o corpo. O transporte não escreve em `logging`; nenhum campo com URL ou corpo aparece no `repr` do resultado nem na mensagem de uma exceção.
+
+| `Motivo` | Quando |
+| --- | --- |
+| `url_invalida`, `redirect_invalido` | URL pedida, ou destino de redirect, que não é utilizável. |
+| `negado_pelo_gate` | O Policy Gate negou (`avaliar`, `avaliar_redirect` ou `avaliar_subrecurso`) ou respondeu algo que não é uma aprovação explícita. |
+| `robots_proibe` | O robots.txt proíbe o caminho para o agente `sift`. |
+| `robots_inacessivel` | robots.txt com status 5xx (ou 3xx sem destino utilizável, ou redirect em laço): proibido, e o domínio é encerrado. |
+| `crawl_delay_invalido`, `crawl_delay_acima_do_teto` | `Crawl-delay` que não é um número finito e não negativo, ou acima de `crawl_delay_max_s`: o domínio é encerrado. |
+| `exige_login` | Status 401 (encerra o domínio) ou redirect para um caminho de login (só a busca). |
+| `bloqueio` | Status 403, 407 ou 451: encerra o domínio. |
+| `desafio` | Captcha ou página de desafio: encerra o domínio. |
+| `retry_after_invalido`, `retry_after_acima_do_teto`, `limite_429` | 429 sem `Retry-After` legível, com espera acima do teto, ou um segundo 429 depois de esperar: encerram o domínio. |
+| `dominio_encerrado` | Pedido a um domínio já encerrado; nada é enviado. |
+| `redirects_demais` | Mais de `max_redirects` saltos. |
+| `destino_nao_publico` | O nome resolveu para endereço fora da internet pública: encerra o domínio. |
+| `erro_de_rede` | Falha de conexão ou de leitura que não é tempo esgotado. |
+| `limite_paginas_host`, `limite_subrecursos_host`, `limite_bytes_pagina`, `limite_tempo_pagina` | Limite por host ou por página (a execução segue). |
+| `limite_paginas_execucao`, `limite_bytes_execucao`, `limite_tempo_execucao` | Limite da execução: o transporte para e não faz mais nenhum pedido. |
+
+"Encerrar o domínio" quer dizer que todo pedido seguinte ao mesmo domínio registrável (`www.empresa.example` e `loja.empresa.example` contam como `empresa.example`) volta com `dominio_encerrado`, sem nenhum pedido.
+
+### Ordem de cada busca
+
+1. Limites da execução (parada anterior, bytes, tempo). Parado, devolve o motivo sem pedir nada.
+2. URL canônica (`url_canonica` de `raio_x.empresas`: esquema e host em minúsculas, sem fragmento).
+3. Domínio encerrado e limite de páginas (ou de sub-recursos) do host.
+4. Policy Gate: `avaliar` para a página, com uma `Action` (`buscar_pagina`) e uma `Clue` semente sobre a URL; `avaliar_subrecurso(pagina, url)` para o sub-recurso. Negado não busca, nem o robots.txt.
+5. robots.txt da origem (esquema, host e porta), lido uma vez por origem; o pedido dele também passa por `avaliar_subrecurso` e pelo ritmo.
+6. Ritmo do domínio, pedido `GET` e leitura do corpo com os limites de bytes e tempo.
+7. Em redirect (301, 302, 303, 307, 308 com `Location`): destino canônico, `avaliar_redirect(atual, destino)` a cada salto e, aprovado, os passos 5 e 6 de novo para o destino. O destino negado não é buscado.
+
+### robots.txt
+
+RFC 9309: grupos por `User-agent`, regra mais longa vence, empate libera, `*` e `$`, comparação por octetos UTF-8 normalizados. Um robots.txt com mais de 500 KiB não é lido: a busca volta com `limite_bytes_pagina` e não pede a página. Resposta 2xx é lida; qualquer outro 4xx (404, 410...) vale como "sem robots.txt" e libera tudo; 5xx e redirect sem saída proíbem e encerram o domínio; 401, 403, 407 e 451 encerram o domínio, como em qualquer pedido. Erro de rede ao buscar o robots.txt não busca a página (`erro_de_rede`) e a próxima busca tenta de novo. O agente é `sift` (`User-Agent: Sift/0.1`).
+
+### Ritmo e Crawl-delay
+
+No máximo 1 pedido por segundo por domínio registrável, ou o `Crawl-delay` do robots.txt, se maior: o intervalo é medido entre os **inícios** de dois pedidos (robots.txt, páginas, redirects e sub-recursos contam). Tempo que o chamador já gastou conta para o intervalo. O `Crawl-delay` é lido do robots.txt de cada origem e vale para o domínio todo dali em diante. Um `Crawl-delay` acima de `crawl_delay_max_s` encerra o domínio em vez de ser encurtado.
+
+### Limites
+
+`Limites` é validado na criação (inteiros e segundos positivos; `max_redirects` aceita 0).
+
+| Campo | Padrão | Efeito |
+| --- | --- | --- |
+| `max_paginas_por_host` | 10 | Páginas com ao menos um pedido por domínio. Robots.txt, página negada e página proibida não contam. |
+| `max_subrecursos_por_host` | 20 | O mesmo, para sub-recursos. |
+| `max_paginas_por_execucao` | 100 | Páginas da execução. |
+| `max_bytes_por_pagina` | 2 MiB | Corpo da resposta, depois de descomprimir. Passou, a leitura para e a página volta sem corpo (`limite_bytes_pagina`). Um `Content-Length` acima do limite nem lê o corpo. |
+| `max_bytes_por_execucao` | 50 MiB | Soma dos corpos lidos, robots.txt incluído. |
+| `tempo_por_pagina_s` | 10 | Tempo de cada resposta (cabeçalhos e corpo), sem contar a espera do ritmo. Também é o tempo limite do socket do cliente próprio. |
+| `tempo_por_execucao_s` | 300 | Tempo desde a criação do transporte, com as esperas do ritmo e do 429. Um pedido cuja espera já passaria do limite não sai. |
+| `max_redirects` | 5 | Saltos por busca; o mesmo vale para o robots.txt. |
+| `crawl_delay_max_s` | 30 | Teto do `Crawl-delay` aceito. |
+| `retry_after_max_s` | 30 | Teto do `Retry-After` aceito. |
+
+### Bloqueios
+
+- **403, 407 e 451** (`bloqueio`), **401** (`exige_login`) e **captcha ou página de desafio** (`desafio`) encerram o domínio. Desafio é um marcador (`captcha`, `cf-turnstile`, `cf-challenge`, `cf-chl`, `just a moment...`) no corpo de uma resposta HTML (ou sem tipo) que não é 200 ou que tem menos de 16 KiB; é uma heurística, e uma página pequena que só cita captcha também encerra o domínio. O transporte não tenta resolver nem contornar o desafio.
+- **429**: o `Retry-After` (segundos inteiros ou data HTTP) é respeitado. Ausente ou ilegível, encerra o domínio; acima de `retry_after_max_s`, encerra sem esperar; dentro do teto, o ritmo do domínio só libera o pedido depois dessa espera e a busca tenta **uma** vez mais. Um segundo 429 encerra o domínio (`limite_429`).
+- **Redirect para tela de login** (caminho com `login`, `signin`, `entrar`, `auth`, `sso` e parecidos) volta como `exige_login` e não é buscado; o domínio segue aberto. O transporte não detecta formulário de senha numa página 200.
+
+### Rede
+
+Sem `cliente`, o transporte usa um `httpx.Client` de [`rede.py`](../../src/raio_x/site/rede.py): sem redirect automático, sem proxy nem variável de ambiente, sem HTTP/2, e o jar de cookies é limpo depois de cada pedido (não há sessão). A conexão só abre para endereço público: o nome é resolvido **uma** vez na hora de conectar, todos os endereços devolvidos são conferidos com `endereco_publico` do Policy Gate, um endereço interno recusa o nome inteiro (`destino_nao_publico`) e a conexão vai para o endereço conferido, com o nome da URL no `Host` e no SNI. É a defesa contra DNS rebinding que o Gate delega ao conector ([pistas](pistas.md)). Num `cliente` injetado, essa conferência não existe: ela é do transporte do cliente.
+
+### O que o transporte não faz
+
+- Não lê os termos de uso do site: a decisão 1 pede também que o termo do site não proíba a coleta, e essa checagem não está aqui (o experimento tinha `termos.py`, que não foi copiado).
+- Não renderiza JavaScript, não extrai campos, não guarda cache e não segue links.
+- Não aceita IPv6 literal na URL (`url_invalida`).
+- Não configura o logger `httpx`: se alguém ligar o nível INFO dele, o próprio `httpx` registra a URL de cada pedido.
+- O tempo da execução e o do ritmo usam o relógio monotônico injetado; só o `Retry-After` em data HTTP usa a hora UTC injetada.
+
+## Verificação
+
+```bash
+uv run pytest tests/site/test_transporte_robots.py tests/site/test_transporte_robots_rfc.py \
+  tests/site/test_transporte_ritmo.py tests/site/test_transporte_gate.py \
+  tests/site/test_transporte_bloqueios.py tests/site/test_transporte_limites.py \
+  tests/site/test_transporte_entrada.py tests/site/test_transporte_rede.py
+```
+
+Os testes rodam sem rede (`pytest-socket` bloqueia o socket e o DNS): o servidor é um `httpx.MockTransport`, o relógio e a espera são falsos e os domínios são `example.com`, `example.org` e `example.net`. Cada critério da #169 tem o seu arquivo: robots.txt e `Crawl-delay` (`test_transporte_robots*.py`), ritmo (`test_transporte_ritmo.py`), Gate em redirect e sub-recurso (`test_transporte_gate.py`), 403, captcha e 429 (`test_transporte_bloqueios.py`), limites (`test_transporte_limites.py`) e ausência de rede (`test_transporte_rede.py`).
