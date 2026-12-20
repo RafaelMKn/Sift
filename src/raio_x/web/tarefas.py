@@ -8,6 +8,13 @@ Com o provedor de IA ativo indisponível, a verificação de evidência é pulad
 `aguardando_verificacao`, com o motivo explícito. Depois da verificação roda a análise
 (potencial, segmento, porte e fit por produto) nas linhas com dimensão liberada.
 Cada tarefa captura o portfólio ativo da saída raiz antes da coleta.
+
+Duas formas de guardar as tarefas, a mesma API:
+  - em memória (sem `execucao`): as tarefas somem com o processo, como sempre;
+  - duráveis (com `execucao`, ligada pela `cli`): cada tarefa é uma InvestigationRun avulsa com
+    WorkItems (`raio_x.web.tarefas_duraveis`). Sobrevivem ao reinício, e só nesta forma valem
+    pausar, cancelar e retomar. Os campos de cada tarefa, os códigos HTTP e o histórico de lotes
+    são os mesmos nas duas.
 """
 
 import contextvars
@@ -22,22 +29,37 @@ from functools import partial
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
-from raio_x.arquivos import conferir_resultado_gravavel
-from raio_x.erros import ErroSift
 from raio_x.lotes import LIMITE_BYTES, HistoricoLotes, PlanilhaLida, ler_csv_leads
-from raio_x.pipeline import (
-    _gravar,
-    analisar_registro,
-    nova_rodada,
-    salvar_coleta,
-    verificar_registro,
+from raio_x.pipeline import _gravar, salvar_coleta
+from raio_x.observabilidade import contexto_log, rodada_medida
+from raio_x.web.processamento import (
+    avaliar_itens,
+    configurar_verificacao,
+    preparar_processamento,
+    verificar_linha,
 )
-from raio_x.portfolio import Portfolio
-from raio_x.provedores_ia import ConfigIA
-from raio_x.observabilidade import contexto_log, etapa, rodada_medida
+from raio_x.web.tarefas_duraveis import (
+    MENSAGEM_LOTE_EM_ANDAMENTO,
+    MENSAGEM_NAO_ENCONTRADA,
+    MENSAGEM_SEM_EXECUCAO,
+    ExecucaoDuravel,
+    RelatorioSubida,
+    TarefasDuraveis,
+)
+from raio_x.web.tarefas_erros import AcaoRecusada, LoteEmAndamento, TarefaNaoEncontrada
 
 if TYPE_CHECKING:
     from raio_x.site.conector import BuscadorSite
+
+__all__ = [
+    "AcaoRecusada",
+    "ExecucaoDuravel",
+    "LoteEmAndamento",
+    "RelatorioSubida",
+    "TarefaNaoEncontrada",
+    "Tarefas",
+    "buscador_padrao",
+]
 
 _LOG = logging.getLogger("sift.tarefas")
 
@@ -56,10 +78,6 @@ def buscador_padrao() -> "BuscadorSite":
     return BuscadorSite()
 
 
-class LoteEmAndamento(ErroSift):
-    """Já existe uma tarefa de lote pendente ou em execução."""
-
-
 class Tarefas:
     def __init__(
         self,
@@ -70,6 +88,7 @@ class Tarefas:
         verificar_fn: _EtapaIA | None = None,
         analisar_fn: _EtapaIA | None = None,
         host: str = "127.0.0.1",
+        execucao: ExecucaoDuravel | None = None,
     ) -> None:
         self.saida = Path(saida)
         self.host = host
@@ -79,9 +98,24 @@ class Tarefas:
         self._exec = ThreadPoolExecutor(max_workers=1, thread_name_prefix="raio-x")
         self._lock = threading.RLock()
         self._tarefas: dict[str, _Registro] = {}
+        self._duravel = (
+            None
+            if execucao is None
+            else TarefasDuraveis(
+                saida=self.saida,
+                host=host,
+                execucao=execucao,
+                fabrica_buscador=fabrica_buscador,
+                verificar_fn=verificar_fn,
+                analisar_fn=analisar_fn,
+                submeter=self._submeter,
+            )
+        )
 
     # ----------------------------------------------------------- consulta pública
     def listar(self) -> list[_Registro]:
+        if self._duravel is not None:
+            return self._duravel.listar()
         with self._lock:
             return sorted(
                 (dict(t) for t in self._tarefas.values()),
@@ -90,9 +124,38 @@ class Tarefas:
             )
 
     def obter(self, id_: str) -> _Registro | None:
+        if self._duravel is not None:
+            return self._duravel.obter(id_)
         with self._lock:
             t = self._tarefas.get(id_)
             return dict(t) if t else None
+
+    # ----------------------------------------------------------- execução durável
+    def na_subida(self) -> RelatorioSubida | None:
+        """Recupera as tarefas de antes do reinício, uma vez. Sem execução durável, não há o que recuperar."""
+        return None if self._duravel is None else self._duravel.na_subida()
+
+    def exigir_lote_ativavel(self, lote_id: str) -> None:
+        """A rota de ativação só aceita lote cuja execução já terminou `concluida` (rodada 4 do QA, #148)."""
+        if self._duravel is not None:
+            self._duravel.exigir_lote_ativavel(HistoricoLotes(self.saida), lote_id)
+
+    def pausar(self, id_: str) -> _Registro:
+        return self._pedido("pausar", id_)
+
+    def cancelar(self, id_: str) -> _Registro:
+        return self._pedido("cancelar", id_)
+
+    def retomar(self, id_: str) -> _Registro:
+        return self._pedido("retomar", id_)
+
+    def _pedido(self, pedido: str, id_: str) -> _Registro:
+        if self._duravel is None:
+            if self.obter(id_) is None:
+                raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA)
+            raise AcaoRecusada(MENSAGEM_SEM_EXECUCAO)
+        tarefa: _Registro = getattr(self._duravel, pedido)(id_)
+        return tarefa
 
     def _nova(self, tipo: str, **extra: object) -> _Registro:
         t: _Registro = {
@@ -117,14 +180,15 @@ class Tarefas:
 
     # ----------------------------------------------------------- disparo
     def exigir_lote_disponivel(self) -> None:
+        if self._duravel is not None:
+            self._duravel.exigir_lote_disponivel()
+            return
         with self._lock:
             if any(
                 t["tipo"] == "lote" and t["estado"] in ("na_fila", "rodando")
                 for t in self._tarefas.values()
             ):
-                raise LoteEmAndamento(
-                    "Já existe um processamento da planilha em andamento"
-                )
+                raise LoteEmAndamento(MENSAGEM_LOTE_EM_ANDAMENTO)
 
     def processar_planilha(self, csv_path: Path) -> _Registro:
         self.exigir_lote_disponivel()
@@ -153,6 +217,9 @@ class Tarefas:
             except OSError as e:
                 historico.falhar(lote_id, f"{type(e).__name__}: {e}")
                 raise
+            if self._duravel is not None:
+                with contexto_log(lote_id=lote_id):
+                    return self._duravel.criar_lote(historico, lote_id, planilha.itens)
             t = self._nova("lote", arquivo=arquivo_original, lote_id=lote_id)
             historico.atualizar(lote_id, tarefa_id=t["id"])
             with contexto_log(lote_id=lote_id):
@@ -164,6 +231,8 @@ class Tarefas:
             return dict(t)
 
     def consultar_url(self, url: str) -> _Registro:
+        if self._duravel is not None:
+            return self._duravel.criar_consulta(url)
         t = self._nova("consulta", url=url, resultado_id=None)
         self._submeter(lambda: self._rodar(t["id"], self._consulta, url))
         return dict(t)
@@ -195,13 +264,9 @@ class Tarefas:
         self, id_: str, itens: list[_Registro], rodada: _Registro
     ) -> list[_Registro]:
         from raio_x.coleta import coletar_linha
-        from raio_x.guardrails_url import avaliar_lote
 
         self._atualizar(id_, etapa="Guardrails de URL (G1–G6)", total=len(itens) * 2)
-        with etapa("guardrails_url"):
-            avaliados = avaliar_lote([i["url_bruta"] for i in itens])
-        for n, (a, i) in enumerate(zip(avaliados, itens, strict=False), 1):
-            a["id"], a["url_bruta"] = i["id"] or str(n), i["url_bruta"]
+        avaliados = avaliar_itens(itens)
         registros = []
         with self.fabrica_buscador() as buscar:
             for n, a in enumerate(avaliados, 1):
@@ -217,35 +282,11 @@ class Tarefas:
         pasta: Path,
         produtos: list[dict[str, str]],
     ) -> list[_Registro]:
-        cfg = ConfigIA(self.saida)
-        fn, analisar_fn = self.verificar_fn, self.analisar_fn
-        if fn is None:
-            status = cfg.status_ia(host=self.host)
-            provedor = status["provedor_ativo"]
-            if not status["configurado"]:
-                motivo = (
-                    f"Provedor {provedor} indisponível: {status['motivo_indisponivel']}"
-                )
-                for r in registros:
-                    r["motivo_sem_verificacao"] = motivo
-                return registros
-            from raio_x.verificacao_evidencia import verificar
-
-            modelo_verificacao = status["modelo_verificacao"]
-            fn = partial(
-                verificar, provedor=provedor, modelo=modelo_verificacao, host=self.host
-            )
-            if analisar_fn is None:
-                from raio_x.analise import analisar
-
-                analisar_fn = partial(
-                    analisar,
-                    provedor=provedor,
-                    modelo=status["modelo_analise"],
-                    host=self.host,
-                )
-        else:
-            modelo_verificacao = cfg.modelo_para("verificacao")
+        cfg = configurar_verificacao(
+            self.saida, self.host, self.verificar_fn, self.analisar_fn
+        )
+        if cfg.verificar is None:
+            return [verificar_linha(cfg, r, pasta, produtos) for r in registros]
         base = len(registros)
         saida = []
         for n, r in enumerate(registros, 1):
@@ -254,23 +295,17 @@ class Tarefas:
                 etapa=f"Verificando evidência {r['url_bruta']}",
                 feitos=base + n - 1,
             )
-            reg = verificar_registro(r, pasta, fn, modelo_verificacao)
-            if analisar_fn is not None:
-                self._atualizar(
-                    id_,
-                    etapa=f"Analisando potencial, segmento, porte e fit {r['url_bruta']}",
-                )
-                reg = analisar_registro(reg, pasta, analisar_fn, produtos=produtos)
-            saida.append(reg)
+            analisando = partial(
+                self._atualizar,
+                id_,
+                etapa=f"Analisando potencial, segmento, porte e fit {r['url_bruta']}",
+            )
+            saida.append(verificar_linha(cfg, r, pasta, produtos, analisando))
         return saida
 
     def _processar(self, id_: str, itens: list[_Registro], pasta: Path) -> None:
         # Antes de qualquer escrita (portfólio seed, métricas, md/) e da rede (#5).
-        conferir_resultado_gravavel(pasta / "resultado.json")
-        if self.verificar_fn is None:
-            ConfigIA(self.saida).ler()
-        produtos = Portfolio(self.saida).produtos_ativos()
-        rodada = nova_rodada()
+        produtos, rodada = preparar_processamento(self.saida, pasta, self.verificar_fn)
         with rodada_medida(pasta, rodada["rodada_id"]):
             registros = self._coletar(id_, itens, rodada)
             salvar_coleta(registros, pasta)

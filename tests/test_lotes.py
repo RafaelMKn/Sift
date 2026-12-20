@@ -301,3 +301,87 @@ def test_registros_em_threads_nao_perdem_lotes(tmp_path):
         lote["lote_id"]: lote for lote in registrados
     }
     assert all(historico.pasta(lote["lote_id"]).is_dir() for lote in registrados)
+
+
+def test_desfazer_conclusao_devolve_o_lote_e_o_ponteiro_ao_que_eram(tmp_path):
+    historico = lotes.HistoricoLotes(tmp_path)
+    a, b = (historico.registrar("leads.csv", 1, 0, "url")["lote_id"] for _ in range(2))
+    historico.concluir(a)
+    historico.concluir(b)
+    desfeito = historico.desfazer_conclusao(b, a)
+    assert desfeito["estado"] == "rodando" and desfeito["terminado_em"] is None
+    assert desfeito["ativo"] is False
+    ativo = historico.ativo()
+    assert ativo is not None and ativo["lote_id"] == a
+    historico.concluir(b)
+    historico.desfazer_conclusao(b, None)  # sem ativo antes da conclusão
+    assert historico.ativo() is None
+
+
+def test_desfazer_conclusao_nao_tira_o_ponteiro_que_outro_lote_tomou(tmp_path):
+    historico = lotes.HistoricoLotes(tmp_path)
+    a, b = (historico.registrar("leads.csv", 1, 0, "url")["lote_id"] for _ in range(2))
+    historico.concluir(a)
+    historico.concluir(b)
+    historico.ativar(a)  # alguém ativou outro lote depois da conclusão de `b`
+    historico.desfazer_conclusao(b, None)
+    ativo = historico.ativo()
+    assert ativo is not None and ativo["lote_id"] == a
+    assert historico.obter(b)["estado"] == "rodando"  # type: ignore[index]
+
+
+def test_lote_que_falhou_nunca_fica_como_o_ativo(tmp_path):
+    historico = lotes.HistoricoLotes(tmp_path)
+    a = historico.registrar("leads.csv", 1, 0, "url")["lote_id"]
+    historico.concluir(a)
+    falho = historico.falhar(a, "Falha depois de concluir.")
+    assert falho["estado"] == "falhou" and falho["ativo"] is False
+    assert historico.ativo() is None
+
+
+def test_desfazer_conclusao_nao_move_o_ponteiro_quando_o_anterior_e_o_proprio_lote(
+    tmp_path,
+):
+    """Duas instâncias concluindo o mesmo lote: o `anterior` de uma delas já é o lote."""
+    historico = lotes.HistoricoLotes(tmp_path)
+    a, b = (historico.registrar("leads.csv", 1, 0, "url")["lote_id"] for _ in range(2))
+    historico.concluir(a)
+    historico.concluir(b)  # a primeira instância moveu o ponteiro de `a` para `b`
+    historico.desfazer_conclusao(b, b)  # a segunda viu `b` como o ativo de antes
+    ativo = historico.ativo()
+    assert (
+        ativo is not None and ativo["lote_id"] == b
+    )  # fica para o desfazer de quem sabe o anterior
+    historico.desfazer_conclusao(b, a)
+    ativo = historico.ativo()
+    assert ativo is not None and ativo["lote_id"] == a
+
+
+def test_concluir_de_lote_ja_concluido_nao_move_o_ponteiro_nem_o_horario(tmp_path):
+    """Duas instâncias concluindo o mesmo lote: a segunda não toma o ponteiro de volta."""
+    historico = lotes.HistoricoLotes(tmp_path)
+    a, b = (historico.registrar("leads.csv", 1, 0, "url")["lote_id"] for _ in range(2))
+    historico.concluir(a)
+    primeira = historico.concluir(b)
+    historico.ativar(a)  # escolha manual depois da conclusão de `b`
+    segunda = lotes.HistoricoLotes(tmp_path)
+    repetida = segunda.concluir(b)
+    ativo = historico.ativo()
+    assert ativo is not None and ativo["lote_id"] == a
+    assert repetida["estado"] == "concluido" and repetida["ativo"] is False
+    assert repetida["terminado_em"] == primeira["terminado_em"]
+    assert (
+        segunda.ativo_encontrado == a
+    )  # o que a segunda chamada viu, na mesma escrita
+
+
+def test_concluir_guarda_o_ativo_que_encontrou_para_o_desfazer(tmp_path):
+    historico = lotes.HistoricoLotes(tmp_path)
+    a, b = (historico.registrar("leads.csv", 1, 0, "url")["lote_id"] for _ in range(2))
+    historico.concluir(a)
+    assert historico.ativo_encontrado is None
+    historico.concluir(b)
+    assert historico.ativo_encontrado == a
+    historico.desfazer_conclusao(b, historico.ativo_encontrado)
+    ativo = historico.ativo()
+    assert ativo is not None and ativo["lote_id"] == a

@@ -2,7 +2,9 @@
 
 Camada de Domínio, acima de `pistas`: orçamento com reserva que falha fechado, análise de
 lacunas, prioridade por heurística versionada, avaliação de parada e o laço sobre os passos do
-roteador (`iniciar`, `receber`, `instantaneo`). Contrato: `docs/engenharia/orquestracao.md`.
+roteador (`iniciar`, `receber`, `instantaneo`). O gancho `PlanejadorSemantico` (#203, parte 2)
+deixa um planejador injetado propor a próxima Action da lista; o pacote valida e falha fechado.
+Contrato: `docs/engenharia/orquestracao.md`.
 """
 
 from raio_x.orquestracao.calibracao import CAMINHO_PADRAO, Calibracao
@@ -39,6 +41,14 @@ from raio_x.orquestracao.orquestrador import (
     UmaAcaoPorPasso,
 )
 from raio_x.orquestracao.parada import MotivoDeParada, Situacao, StopEvaluator
+from raio_x.orquestracao.planejamento import (
+    Candidata,
+    MotivoDoFallback,
+    OrigemDaEscolha,
+    Planejamento,
+    PlanejadorSemantico,
+    Proposta,
+)
 from raio_x.orquestracao.prioridade import (
     Heuristica,
     Pesos,
@@ -54,6 +64,7 @@ __all__ = [
     "BudgetLedger",
     "Calibracao",
     "CamposPorTipoDeNo",
+    "Candidata",
     "Capacidades",
     "ClasseDeCampo",
     "ConfiguracaoInvalida",
@@ -65,16 +76,21 @@ __all__ = [
     "Lacuna",
     "Medidor",
     "MotivoDeParada",
+    "MotivoDoFallback",
     "Objetivo",
     "OrcamentoExcedido",
     "OrcamentoRecusado",
+    "OrigemDaEscolha",
     "Orquestrador",
     "OrquestracaoInvalida",
     "Passo",
     "Pesos",
+    "PlanejadorSemantico",
+    "Planejamento",
     "Pontuacao",
     "PontosPorClasse",
     "PriorityScheduler",
+    "Proposta",
     "Reserva",
     "ReservaInvalida",
     "Retrato",

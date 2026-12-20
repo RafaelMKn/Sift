@@ -71,7 +71,8 @@ def ler_resultado(pasta: Path) -> list[dict[str, Any]]:
 
 def _id_ordem(id_: object) -> tuple[int, int, str]:
     s = str(id_)
-    return (0, int(s), s) if s.isdigit() else (1, 0, s)
+    # Só dígitos ASCII viram número (#206); os demais ids ordenam como texto.
+    return (0, int(s), s) if s.isascii() and s.isdigit() else (1, 0, s)
 
 
 def _dominio(url: str | None) -> str | None:

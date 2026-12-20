@@ -52,7 +52,12 @@ def ler_planilha(caminho) -> list[dict]:
 
 
 def _nome_md(id_) -> str:
-    return f"{int(id_):03d}.md" if str(id_).isdigit() else f"{id_}.md"
+    # Só dígitos ASCII viram número (#206): `²` quebraria `int()` e um dígito de outro sistema
+    # colidiria com o id ASCII de mesmo valor; esses ids seguem o caminho do id não numérico.
+    texto = str(id_)
+    return (
+        f"{int(texto):03d}.md" if texto.isascii() and texto.isdigit() else f"{id_}.md"
+    )
 
 
 def coletar_csv(caminho_csv, pasta, buscar) -> list[dict]:

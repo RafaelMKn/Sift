@@ -52,6 +52,7 @@ _EVENTO = (
 )
 
 _ORIGENS_NOVAS = ("avulsa", "prospeccao")
+_ORIGENS = ("avulsa", "prospeccao", "migrada")
 _TERMINAIS = ("cancelada", "concluida", "falhou")
 _TIPOS_DE_EXECUCAO = ("prospecting_run", "investigation_run")
 _LIMITE_MOTIVO = 500
@@ -1039,3 +1040,84 @@ class ExecucaoSqlite:
             return self._liberar_vencidos(
                 tx, workspace_id, self._ler_relogio(leitura), investigation_run_id
             )
+
+    # ------------------------------------------------------------------ tarefas da web (#148)
+    # Acréscimo da parte 4: só leituras (nada aqui grava), para a web listar as tarefas e contar o
+    # andamento sem carregar o checkpoint e o resultado de cada item. Toda consulta começa por
+    # `workspace_id`.
+    @traduzindo
+    def listar_execucoes(
+        self,
+        workspace_id: str,
+        *,
+        tipo_origem: str | None = None,
+        limite: int = _LIMITE_LISTAGEM,
+        antes_de: tuple[str, str] | None = None,
+    ) -> list[Linha]:
+        """Execuções do Workspace, da mais nova para a mais antiga (`criada_em`, depois o id).
+
+        `tipo_origem` filtra por `avulsa`, `prospeccao` ou `migrada`. `limite` vai de 1 a 10.000.
+        `antes_de` é o cursor da página seguinte: o par (`criada_em`, id) da última linha vista.
+        """
+        _exigir_texto(workspace_id, "workspace_id")
+        if tipo_origem is not None and tipo_origem not in _ORIGENS:
+            raise ExecucaoInvalida("Tipo de origem inválido.")
+        if (
+            isinstance(limite, bool)
+            or not isinstance(limite, int)
+            or not 1 <= limite <= _LIMITE_LISTAGEM
+        ):
+            raise ExecucaoInvalida(
+                f"O limite deve ser um inteiro de 1 a {_LIMITE_LISTAGEM}."
+            )
+        filtro = "" if tipo_origem is None else " AND tipo_origem = ?"
+        parametros: tuple[Any, ...] = (workspace_id,)
+        if tipo_origem is not None:
+            parametros += (tipo_origem,)
+        if antes_de is not None:
+            if len(antes_de) != 2 or not all(isinstance(c, str) for c in antes_de):
+                raise ExecucaoInvalida("O cursor deve ser o par (criada_em, id).")
+            filtro += (
+                " AND (criada_em < ? OR (criada_em = ? AND investigation_run_id < ?))"
+            )
+            parametros += (antes_de[0], antes_de[0], antes_de[1])
+        return todos(
+            self._c.tx.execute(
+                f"SELECT {_EXECUCAO} FROM investigation_run WHERE workspace_id = ?{filtro}"  # noqa: S608 — colunas e filtro fixos.
+                " ORDER BY criada_em DESC, investigation_run_id DESC LIMIT ?",
+                (*parametros, limite),
+            )
+        )
+
+    @traduzindo
+    def contar_work_items(
+        self, workspace_id: str, investigation_run_id: str
+    ) -> list[Linha]:
+        """Quantos itens há por `acao` e `estado` na execução: `[{acao, estado, quantidade}]`."""
+        _exigir_texto(workspace_id, "workspace_id")
+        _exigir_texto(investigation_run_id, "investigation_run_id")
+        return todos(
+            self._c.tx.execute(
+                "SELECT acao, estado, COUNT(*) AS quantidade FROM work_item"
+                " WHERE workspace_id = ? AND investigation_run_id = ?"
+                " GROUP BY acao, estado ORDER BY acao, estado",
+                (workspace_id, investigation_run_id),
+            )
+        )
+
+    @traduzindo
+    def listar_work_items_por_acao(
+        self, workspace_id: str, investigation_run_id: str, acao: str
+    ) -> list[Linha]:
+        """Os itens da execução com a `acao` dada, na ordem de criação."""
+        _exigir_texto(workspace_id, "workspace_id")
+        _exigir_texto(investigation_run_id, "investigation_run_id")
+        _exigir_texto(acao, "acao")
+        linhas = todos(
+            self._c.tx.execute(
+                f"SELECT {_ITEM} FROM work_item WHERE workspace_id = ? AND investigation_run_id = ?"  # noqa: S608 — colunas fixas.
+                " AND acao = ? ORDER BY rowid",
+                (workspace_id, investigation_run_id, acao),
+            )
+        )
+        return [_item(linha) or linha for linha in linhas]

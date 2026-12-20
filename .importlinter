@@ -28,8 +28,8 @@ name = Evidências não importam provedores_ia
 type = forbidden
 source_modules = raio_x.evidencias
 forbidden_modules = raio_x.provedores_ia
-# `verificacao_evidencia` (a função literal `trecho_na_pagina`) importa `provedores_ia`; o
-# contrato proíbe o import direto, não a cadeia que o validador literal já tem.
+# O módulo da função literal (`trecho_na_pagina`) já importa `provedores_ia`; o contrato
+# proíbe o import direto, não a cadeia que o validador literal já tem.
 allow_indirect_imports = True
 
 [importlinter:contract:sem-ciclos]
@@ -67,7 +67,7 @@ layers =
     migracao_beta
     pipeline : lotes : exportar : execucao
     evidencias
-    analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : site
+    analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : planejador_ia : site
     orquestracao
     observacoes : pistas : discovery
     empresas
