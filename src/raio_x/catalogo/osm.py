@@ -490,31 +490,33 @@ def _reduzir_fronteira(extrato: Path, destino: Path) -> None:
                 escritor.add_relation(rel)
 
 
-def _vias_membro_das_relacoes(extrato: Path, chaves: Any) -> Any:
-    """Ids das vias-membro das relações da lista (só ids, num `IdTracker`)."""
-    membros = osmium.IdTracker()
+def _marcar_vias_membro(alvo: Any, extrato: Path, chaves: Any) -> None:
+    """Põe em `alvo` os ids das vias-membro das relações da lista."""
     for relacao in _entidades(extrato, osmium.osm.RELATION).with_filter(chaves):
         if _da_lista(relacao):
             for membro in relacao.members:
                 if membro.type == "w":
-                    membros.add_way(membro.ref)
-    return membros
+                    alvo.add_way(membro.ref)
 
 
-def _nos_na_caixa(extrato: Path, caixa: Caixa) -> Any:
-    """Ids dos nós com posição conhecida dentro da `caixa` (só ids, num `IdTracker`)."""
-    na_caixa = osmium.IdTracker()
-    for no in _entidades(extrato, osmium.osm.NODE):
-        if no.location.valid() and caixa.contem(no.location.lon, no.location.lat):
-            na_caixa.add_node(no.id)
-    return na_caixa
+def _marcar_vias_da_lista(alvo: Any, extrato: Path, chaves: Any) -> None:
+    """Põe em `alvo` os ids das vias com etiqueta da lista."""
+    for via in _entidades(extrato, osmium.osm.WAY).with_filter(chaves):
+        if tipos_esperados({t.k: t.v for t in via.tags}):
+            alvo.add_way(via.id)
 
 
-def _vias_que_tocam(extrato: Path, membros: Any, na_caixa: Any) -> Any:
-    """Ids das vias-membro que têm algum nó na caixa."""
+def _vias_que_tocam(extrato: Path, alvo: Any, caixa: Caixa, indice: str) -> Any:
+    """Ids das vias de `alvo` que têm algum nó com posição conhecida dentro da `caixa`.
+
+    O Pyosmium indexa a posição de todos os nós no `indice` (em disco) e só entrega ao
+    Python as vias de `alvo`: nenhum nó passa pelo Python, e só os ids ficam guardados.
+    """
     tocam = osmium.index.IdSet()
-    for via in _entidades(extrato, osmium.osm.WAY).with_filter(membros.id_filter()):
-        if na_caixa.contains_any_references(via):
+    nos_e_vias = osmium.osm.NODE | osmium.osm.WAY
+    objetos: Any = osmium.FileProcessor(str(extrato), nos_e_vias).with_locations(indice)
+    for via in objetos.with_filter(alvo.id_filter()):
+        if _toca(via.nodes, caixa):
             tocam.set(via.id)
     return tocam
 
@@ -531,12 +533,10 @@ def _gravar_nos_da_lista(
 
 
 def _gravar_vias_da_lista(
-    escritor: Any, extrato: Path, na_caixa: Any, chaves: Any
+    escritor: Any, extrato: Path, vias_que_tocam: Any, chaves: Any
 ) -> None:
     for via in _entidades(extrato, osmium.osm.WAY).with_filter(chaves):
-        if tipos_esperados(
-            {t.k: t.v for t in via.tags}
-        ) and na_caixa.contains_any_references(via):
+        if via.id in vias_que_tocam and tipos_esperados({t.k: t.v for t in via.tags}):
             escritor.add_way(via)
 
 
@@ -555,28 +555,32 @@ def _gravar_relacoes_que_tocam(
     return ignoradas
 
 
-def reduzir_para_o_recorte(extrato: Path, destino: Path, caixa: Caixa) -> int:
+def reduzir_para_o_recorte(
+    extrato: Path, destino: Path, caixa: Caixa, pasta: Path
+) -> int:
     """Grava em `destino` só o que a leitura do recorte pode usar (#165) e conta as ignoradas.
 
-    Classifica antes de carregar localizações ou montar anéis, em passagens que só guardam
-    ids em conjuntos densos (C++): os nós com posição dentro da `caixa`; as vias-membro de
-    relações da lista que têm algum desses nós; e, com elas, as relações da lista que
-    tocam a caixa. Relação da lista sem via-membro assim é ignorada e contada, e nada dela
-    é gravado. Entram em `destino`: o nó da lista dentro da caixa; a via da lista com nó na
-    caixa; a relação da lista que toca; e, de cada via e relação gravada, as vias-membro e
-    todos os nós (a referência completa, inclusive os de fora da caixa). O extrato de
-    origem não é alterado. Devolve quantas relações da lista foram ignoradas.
+    Classifica antes de carregar localizações ou montar anéis em Python, só com ids:
+    primeiro as vias que decidem (as vias-membro de relações da lista e as vias da lista);
+    depois, com o índice de localizações em disco (arquivo na `pasta`), quais delas têm
+    algum nó com posição dentro da `caixa`. As relações da lista que não têm via-membro
+    assim são ignoradas e contadas, e nada delas é gravado. Entram em `destino`: o nó da
+    lista dentro da caixa; a via da lista com nó na caixa; a relação da lista que toca; e,
+    de cada via e relação gravada, as vias-membro e todos os nós (a referência completa,
+    inclusive os de fora da caixa). O extrato de origem não é alterado. Devolve quantas
+    relações da lista foram ignoradas.
 
     Limite conhecido: a via que cruza a caixa sem nenhum nó dentro dela não toca o recorte.
     """
     chaves = osmium.filter.KeyFilter(*sorted(CHAVES_DE_SELECAO))
-    na_caixa = _nos_na_caixa(extrato, caixa)
-    vias_que_tocam = _vias_que_tocam(
-        extrato, _vias_membro_das_relacoes(extrato, chaves), na_caixa
-    )
+    alvo = osmium.IdTracker()
+    _marcar_vias_membro(alvo, extrato, chaves)
+    _marcar_vias_da_lista(alvo, extrato, chaves)
+    indice = _indice_de_localizacoes(pasta, "indice-origem.bin")
+    vias_que_tocam = _vias_que_tocam(extrato, alvo, caixa, indice)
     with osmium.BackReferenceWriter(destino, extrato, remove_tags=False) as escritor:
         _gravar_nos_da_lista(escritor, extrato, caixa, chaves)
-        _gravar_vias_da_lista(escritor, extrato, na_caixa, chaves)
+        _gravar_vias_da_lista(escritor, extrato, vias_que_tocam, chaves)
         return _gravar_relacoes_que_tocam(escritor, extrato, vias_que_tocam, chaves)
 
 
@@ -599,7 +603,9 @@ def ler_extrato(extrato: Path | str) -> LeituraOsm:
             _reduzir_fronteira(caminho, reduzido_da_fronteira)
             fronteira = _ler_fronteira(reduzido_da_fronteira, Path(temporaria))
             reduzido = Path(temporaria) / "recorte.osm.pbf"
-            ignoradas = reduzir_para_o_recorte(caminho, reduzido, fronteira.caixa)
+            ignoradas = reduzir_para_o_recorte(
+                caminho, reduzido, fronteira.caixa, Path(temporaria)
+            )
             return _selecionar(reduzido, fronteira, ignoradas, Path(temporaria))
     except ExtratoInvalido:
         raise

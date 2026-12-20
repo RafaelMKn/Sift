@@ -412,7 +412,7 @@ def test_nos_de_fora_do_retangulo_nao_sao_guardados(tmp_path: Path) -> None:
     )
 
     reduzido = tmp_path / "reduzido.osm.pbf"
-    reduzir_para_o_recorte(extrato, reduzido, caixa)
+    reduzir_para_o_recorte(extrato, reduzido, caixa, reduzido.parent)
     ids = _ids_do_reduzido(reduzido)
 
     # Nenhum nó solto de fora, nem o da lista que fica fora da caixa, nem o sem etiqueta
@@ -441,7 +441,7 @@ def _guardado_com(pasta: Path, quantas: int) -> tuple[dict[str, set[int]], int |
     extrato = escrever_com(pasta, varias_fora(100000, quantas))
     caixa = modulo_osm._ler_fronteira(extrato, pasta_do(extrato)).caixa  # noqa: SLF001
     reduzido = pasta / "reduzido.osm.pbf"
-    ignoradas = reduzir_para_o_recorte(extrato, reduzido, caixa)
+    ignoradas = reduzir_para_o_recorte(extrato, reduzido, caixa, reduzido.parent)
     return _ids_do_reduzido(reduzido), ignoradas
 
 
@@ -509,7 +509,7 @@ def test_relacao_que_toca_a_caixa_guarda_tambem_os_nos_de_fora_dela(
     extrato = escrever_com(tmp_path, (nos, [via], [relacao]))
     reduzido = tmp_path / "toca.osm.pbf"
     caixa = modulo_osm._ler_fronteira(extrato, pasta_do(extrato)).caixa  # noqa: SLF001
-    reduzir_para_o_recorte(extrato, reduzido, caixa)
+    reduzir_para_o_recorte(extrato, reduzido, caixa, reduzido.parent)
     ids = _ids_do_reduzido(reduzido)
     assert {7000, 7001, 7002, 7003} <= ids["node"]
     assert ids["way"] >= {7010}
@@ -543,7 +543,7 @@ def test_relacao_que_toca_por_uma_via_guarda_a_outra_via_e_o_membro_que_e_no(
     assert leitura.relatorio == RelatorioOsm(1, 0)
     reduzido = tmp_path / "dois-aneis.osm.pbf"
     caixa = modulo_osm._ler_fronteira(extrato, pasta_do(extrato)).caixa  # noqa: SLF001
-    reduzir_para_o_recorte(extrato, reduzido, caixa)
+    reduzir_para_o_recorte(extrato, reduzido, caixa, reduzido.parent)
     assert {7500, 7501, 7502, 7503} <= _ids_do_reduzido(reduzido)["node"]
 
 
@@ -629,27 +629,55 @@ def _temporaria_do_teste(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
     return temporaria
 
 
-def test_o_indice_de_localizacoes_fica_em_disco_e_o_extrato_de_origem_nao_o_usa(
+def test_todo_indice_de_localizacoes_fica_em_disco_inclusive_o_do_extrato_de_origem(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     temporaria = _temporaria_do_teste(tmp_path, monkeypatch)
     espiao = EspiaoDeIndices(monkeypatch)
     extrato = escrever_com(tmp_path, varias_fora(100000, 3))
     assert chaves(ler_extrato(extrato).pontos) == set(ESPERADOS)
-    # Os dois extratos reduzidos são lidos com índice; nenhum com o de memória.
-    assert len(espiao.chamadas) == 2
-    for arquivo, storage, existe in espiao.chamadas:
+    # Três leituras com localizações: a de origem e as dos dois extratos reduzidos. Nenhuma
+    # usa o índice em memória (`flex_mem`, o padrão do Pyosmium).
+    assert len(espiao.chamadas) == 3
+    for _, storage, existe in espiao.chamadas:
         assert storage.startswith(
             f"{modulo_osm.INDICE_EM_DISCO},{temporaria}/sift-osm-"
         )
         assert existe  # o arquivo do índice existe enquanto o objeto é lido
-        assert arquivo != str(extrato)  # o extrato de origem nunca é indexado
     assert {Path(a).name for a, _, _ in espiao.chamadas} == {
+        extrato.name,
         "fronteira.osm.pbf",
         "recorte.osm.pbf",
     }
+    assert (
+        len({s for _, s, _ in espiao.chamadas}) == 3
+    )  # um arquivo de índice por leitura
     assert not any(p.exists() for p in espiao.arquivos_de_indice())
     assert list(temporaria.iterdir()) == []
+
+
+def test_a_passada_de_origem_so_entrega_ao_python_as_vias_que_decidem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Nó nenhum e via nenhuma fora da lista passa pelo Python na leitura do extrato de
+    # origem: só as vias-membro das relações da lista e as vias da lista.
+    nos_extra: list[No] = [(6002, -43.0, -22.0, {}), (6003, -43.1, -22.1, {})]
+    via_solta: Via = (6100, [6002, 6003], {"highway": "path"})
+    extrato = escrever_com(tmp_path, (nos_extra, [via_solta], []))
+    caixa = modulo_osm._ler_fronteira(extrato, tmp_path).caixa  # noqa: SLF001
+    entregues: set[int] = set()
+    original = modulo_osm._toca  # noqa: SLF001
+
+    def espiar(nos: Any, caixa_: Any) -> bool:
+        lista = list(nos)
+        entregues.update(n.ref for n in lista)
+        return original(lista, caixa_)
+
+    monkeypatch.setattr(modulo_osm, "_toca", espiar)
+    reduzir_para_o_recorte(extrato, tmp_path / "r.osm.pbf", caixa, tmp_path)
+    assert not {6002, 6003} & entregues  # via sem etiqueta e fora de relação
+    assert {340, 341, 342, 343} <= entregues  # via-membro da relação 400
+    assert {300, 301, 302, 303} <= entregues  # via da lista (310)
 
 
 def test_o_indice_em_disco_e_apagado_tambem_na_recusa(
@@ -661,7 +689,7 @@ def test_o_indice_em_disco_e_apagado_tambem_na_recusa(
     with pytest.raises(ExtratoInvalido) as erro:
         ler_extrato(quebrado)
     assert erro.value.motivo == "geometria_incompleta"
-    assert len(espiao.arquivos_de_indice()) == 2  # a recusa vem depois dos dois índices
+    assert len(espiao.arquivos_de_indice()) == 3  # a recusa vem depois dos três índices
     assert not any(p.exists() for p in espiao.arquivos_de_indice())
     assert list(temporaria.iterdir()) == []
 
@@ -679,7 +707,7 @@ def test_o_indice_em_disco_e_apagado_tambem_em_erro_inesperado(
     with pytest.raises(ExtratoInvalido) as erro:
         ler_extrato(escrever_com(tmp_path))
     assert erro.value.motivo == "extrato_ilegivel"
-    assert len(espiao.arquivos_de_indice()) == 1  # só o da fronteira chegou a existir
+    assert len(espiao.arquivos_de_indice()) == 2  # só o da fronteira e o da origem
     assert not any(p.exists() for p in espiao.arquivos_de_indice())
     assert list(temporaria.iterdir()) == []
 
