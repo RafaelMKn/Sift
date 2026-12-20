@@ -26,7 +26,7 @@ from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import Any, Self
 
 from raio_x.db import migracoes
 from raio_x.db.backup_sqlite import PASTA_BANCO
@@ -35,6 +35,7 @@ from raio_x.db.sqlite_empresas import EmpresasSqlite
 from raio_x.db.sqlite_evidencias import EvidenciasSqlite
 from raio_x.db.sqlite_execucao import ExecucaoSqlite
 from raio_x.db.sqlite_grafo import GrafoSqlite
+from raio_x.db.sqlite_lotes import LotesSqlite
 from raio_x.db.sqlite_migracao import MigracaoSqlite
 from raio_x.db.sqlite_prospeccao import ProspeccaoSqlite
 from raio_x.db.sqlite_observacoes import ObservacoesSqlite
@@ -107,21 +108,13 @@ def _abrir_leitura_previa(caminho: Path, temporaria: Path) -> sqlite3.Connection
 
 
 @contextmanager
-def consultar_migracao_sem_tocar(pasta: Path | str) -> Iterator[MigracaoSqlite | None]:
-    """Lê as tabelas da migração (#104) sem criar, migrar nem alterar nada na pasta do banco.
+def _leitura_sem_tocar(
+    pasta: Path | str,
+) -> Iterator[tuple[sqlite3.Connection, set[str]] | None]:
+    """Abre o banco transacional só para leitura e entrega a conexão e os nomes das tabelas.
 
-    Devolve `None` se o arquivo transacional não existe ou ainda não tem as tabelas da migração
-    `0002`: nada foi migrado. Sem `-wal` com conteúdo, abre o arquivo com `mode=ro` e `immutable=1`
-    (sem trava, sem `-wal` nem `-shm` novos). Com commits ainda no WAL (outra conexão aberta, ou um
-    desligamento sem o checkpoint), `immutable=1` não os veria e ler o WAL escreveria no `-shm`: a
-    leitura é feita numa cópia temporária do arquivo e do `-wal`, fora da pasta do banco. Os
-    originais só são lidos (o hash e o instante de modificação dos arquivos do banco não mudam).
-    A cópia só vale se o tamanho, o instante de modificação e o inode do arquivo e do `-wal` forem
-    os mesmos antes e depois de copiar; se não forem, ela é refeita uma vez e, se mudarem de novo,
-    levanta `BancoOcupado`. O que a comparação não pega: uma escrita que deixe esses três valores
-    iguais (o instante de modificação tem a resolução do sistema de arquivos) e uma escrita
-    durante a leitura sem `-wal` com conteúdo, que não é copiada. A conferência definitiva é a que
-    roda dentro da transação de escrita, e é ela que garante o resultado.
+    Devolve `None` se o arquivo não existe. Não cria, não migra e não altera nada na pasta do banco
+    (o mecanismo está descrito em `consultar_migracao_sem_tocar`).
     """
     caminho = Path(pasta) / ARQUIVO_TRANSACIONAL
     if not caminho.is_file():
@@ -146,12 +139,56 @@ def consultar_migracao_sem_tocar(pasta: Path | str) -> Iterator[MigracaoSqlite |
                 }
             except sqlite3.Error as erro:
                 raise traduzir_erro(erro) from erro
-            if not set(_TABELAS_DA_MIGRACAO) <= nomes:
-                yield None
-            else:
-                yield MigracaoSqlite(_SoLeitura(conexao))
+            yield conexao, nomes
         finally:
             conexao.close()
+
+
+@contextmanager
+def consultar_migracao_sem_tocar(pasta: Path | str) -> Iterator[MigracaoSqlite | None]:
+    """Lê as tabelas da migração (#104) sem criar, migrar nem alterar nada na pasta do banco.
+
+    Devolve `None` se o arquivo transacional não existe ou ainda não tem as tabelas da migração
+    `0002`: nada foi migrado. Sem `-wal` com conteúdo, abre o arquivo com `mode=ro` e `immutable=1`
+    (sem trava, sem `-wal` nem `-shm` novos). Com commits ainda no WAL (outra conexão aberta, ou um
+    desligamento sem o checkpoint), `immutable=1` não os veria e ler o WAL escreveria no `-shm`: a
+    leitura é feita numa cópia temporária do arquivo e do `-wal`, fora da pasta do banco. Os
+    originais só são lidos (o hash e o instante de modificação dos arquivos do banco não mudam).
+    A cópia só vale se o tamanho, o instante de modificação e o inode do arquivo e do `-wal` forem
+    os mesmos antes e depois de copiar; se não forem, ela é refeita uma vez e, se mudarem de novo,
+    levanta `BancoOcupado`. O que a comparação não pega: uma escrita que deixe esses três valores
+    iguais (o instante de modificação tem a resolução do sistema de arquivos) e uma escrita
+    durante a leitura sem `-wal` com conteúdo, que não é copiada. A conferência definitiva é a que
+    roda dentro da transação de escrita, e é ela que garante o resultado.
+    """
+    with _leitura_sem_tocar(pasta) as aberto:
+        if aberto is None or not set(_TABELAS_DA_MIGRACAO) <= aberto[1]:
+            yield None
+        else:
+            yield MigracaoSqlite(_SoLeitura(aberto[0]))
+
+
+class _LeitorDeLotes(LotesSqlite):
+    def __init__(self, conexao: sqlite3.Connection) -> None:
+        self._c = _SoLeitura(conexao)
+
+
+def consultar_lotes_sem_tocar(
+    pasta: Path | str, workspace_id: str
+) -> list[dict[str, Any]] | None:
+    """Lê os lotes do banco (#195) sem criar, migrar nem alterar nada, como `consultar_migracao_sem_tocar`.
+
+    Devolve `None` se não há banco, se ele ainda não tem as tabelas de lote ou se o histórico em JSON
+    ainda não foi importado para o Workspace (a fonte ainda é o arquivo). Do contrário devolve os
+    lotes na ordem do histórico, com `ativo`, como o histórico em JSON os entregava.
+    """
+    with _leitura_sem_tocar(pasta) as aberto:
+        if aberto is None or not {"lote", "lote_ativo"} <= aberto[1]:
+            return None
+        leitor = _LeitorDeLotes(aberto[0])
+        if not leitor.lotes_importados(workspace_id):
+            return None
+        return leitor.listar_lotes(workspace_id)
 
 
 def abrir_conexao(caminho: Path, busy_timeout_ms: int) -> sqlite3.Connection:

@@ -29,6 +29,7 @@ from raio_x.db.sqlite_base import (
     traduzir_erro,
     um,
 )
+from raio_x.db.sqlite_lotes import LotesSqlite
 from raio_x.erros import (
     ConflitoDeIdentidade,
     ErroPersistencia,
@@ -112,7 +113,7 @@ def _lease_lido(valor: object) -> datetime | None:
     return lido if lido.tzinfo is not None else None
 
 
-class ExecucaoSqlite:
+class ExecucaoSqlite(LotesSqlite):
     def __init__(self, conexoes: Conexoes) -> None:
         self._c = conexoes
         self._blocos = 0  # `transacao()` abertas nesta conexão (#147: ações pós-commit)

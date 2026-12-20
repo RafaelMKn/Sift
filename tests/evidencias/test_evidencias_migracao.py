@@ -1,4 +1,4 @@
-"""Migração 0007 (#217): aplica sobre um banco com a 0001 a 0005, só acrescenta e reaplica sem erro.
+"""Migração 0007 (#217): aplica sobre um banco com a 0001 a 0006, só acrescenta e reaplica sem erro.
 
 Só dados sintéticos: ids e domínios reservados (RFC 2606).
 """
@@ -15,13 +15,14 @@ from raio_x.db.sqlite import ArmazenamentoSqlite
 
 PASTA = Path(banco.__file__).parent / "migrations" / "sqlite" / "transacional"
 ARQUIVO = PASTA / "0007_evidencias.sql"
-# As cinco primeiras já foram aplicadas em bancos de quem migrou: seus bytes não mudam.
+# As seis primeiras já foram aplicadas em bancos de quem migrou: seus bytes não mudam.
 CHECKSUMS = {
     "0001_fundacao": "f6dcf73bae6fdc08bc6d16660ac62a4bf4fb9c7f463928f21715fd4f647a7c10",
     "0002_migracao_beta": "a2471bbd42f3353554a45bef30a8c714a4ab32844877b48e2f16abaffb6be088",
     "0003_execucao_duravel": "c03983354519fbfb884958b4afb0370d580959a68364617d115ae1c7cfd1db90",
     "0004_prospecting_run": "e534c9c7af374e00b5702e7e8e66778fb8dcb39f5712be56b9ab772c16ffd9a4",
     "0005_grafo_de_pistas": "5276b25958bf75f0643a3dafa19d30b0719b1c2318570a720a74edfb44be7c8c",
+    "0006_lotes": "ffed47a7ed7d05f43071b07028bcbae365c869ebc96f3de83bcf97bb590671d9",
 }
 TABELAS_NOVAS = {"claim", "claim_evidence", "claim_evidence_ref", "claim_revision"}
 AGORA = "2026-01-15T12:00:00+00:00"
@@ -35,9 +36,9 @@ TABELAS_ANTIGAS = (
 )
 
 
-def _banco_ate_0005(tmp_path: Path) -> Path:
-    """Diretório de dados cujo banco só tem a 0001 a 0005, com um Snapshot, uma observação e a `evidence` da 0002."""
-    pasta = tmp_path / "so-ate-0005"
+def _banco_ate_0006(tmp_path: Path) -> Path:
+    """Diretório de dados cujo banco só tem a 0001 a 0006, com um Snapshot, uma observação e a `evidence` da 0002."""
+    pasta = tmp_path / "so-ate-0006"
     pasta.mkdir()
     for nome in CHECKSUMS:
         (pasta / f"{nome}.sql").write_text(
@@ -92,7 +93,7 @@ def _objetos(conexao: sqlite3.Connection) -> dict[tuple[str, str], str | None]:
     }
 
 
-def test_a_0007_nao_toca_a_0001_a_0005():
+def test_a_0007_nao_toca_a_0001_a_0006():
     for nome, checksum in CHECKSUMS.items():
         assert migracoes.checksum(PASTA / f"{nome}.sql") == checksum
     assert "0007_evidencias.sql" in {p.name for p in PASTA.glob("*.sql")}
@@ -124,10 +125,10 @@ def test_a_0007_so_tem_comandos_de_criacao_e_nenhum_que_mude_o_que_existe():
             assert re.search(r"\bON\s+(claim\w*)\b", c, re.IGNORECASE), c.split("\n")[0]
 
 
-def test_a_0007_aplica_sobre_a_0005_sem_alterar_nenhum_objeto_nem_dado_existente(
+def test_a_0007_aplica_sobre_a_0006_sem_alterar_nenhum_objeto_nem_dado_existente(
     tmp_path,
 ):
-    dados = _banco_ate_0005(tmp_path)
+    dados = _banco_ate_0006(tmp_path)
     previo = sqlite3.connect(dados / "sift.sqlite3")
     antes = _fotografia(previo)
     objetos_antes = _objetos(previo)
@@ -176,7 +177,7 @@ def test_a_0007_aplica_sobre_a_0005_sem_alterar_nenhum_objeto_nem_dado_existente
     try:
         assert (
             de_novo.tx.execute("SELECT count(*) FROM schema_migracao").fetchone()[0]
-            == 6
+            == 7
         )
         assert de_novo.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0007_evidencias'"
@@ -211,10 +212,10 @@ def test_uma_0007_editada_depois_de_aplicada_aborta(tmp_path):
 
 
 def test_uma_0007_que_falha_e_desfeita_e_nao_e_registrada(tmp_path):
-    dados = _banco_ate_0005(tmp_path)
+    dados = _banco_ate_0006(tmp_path)
     ruim = tmp_path / "ruim"
     ruim.mkdir()
-    for p in PASTA.glob("000[1-5]_*.sql"):
+    for p in PASTA.glob("000[1-6]_*.sql"):
         (ruim / p.name).write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
     (ruim / ARQUIVO.name).write_text(
         ARQUIVO.read_text(encoding="utf-8") + "\nCREATE TABLE claim (x TEXT);\n",

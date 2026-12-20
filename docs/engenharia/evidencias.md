@@ -172,7 +172,7 @@ Só lê: não cria o banco (sem `saida/banco/sift.sqlite3` o comando recusa) e a
 
 ### Migração e caminho de volta
 
-A `0007` só cria tabelas, índices e gatilhos novos; não altera a `0001` a `0005`, não refaz tabela e não toca em dado existente (`tests/evidencias/test_evidencias_migracao.py`). Como as demais, é só para frente: não há `down`. O caminho de volta é restaurar o backup tirado antes de migrar (`raio-x backup`, [persistência local](persistencia.md)); as quatro tabelas nascem vazias. Aplicar de novo não faz nada, e editar a `0007` depois de aplicada aborta a abertura (checksum, ADR 0008).
+A `0007` só cria tabelas, índices e gatilhos novos; não altera a `0001` a `0006`, não refaz tabela e não toca em dado existente (`tests/evidencias/test_evidencias_migracao.py`). Como as demais, é só para frente: não há `down`. O caminho de volta é restaurar o backup tirado antes de migrar (`raio-x backup`, [persistência local](persistencia.md)); as quatro tabelas nascem vazias. Aplicar de novo não faz nada, e editar a `0007` depois de aplicada aborta a abertura (checksum, ADR 0008).
 
 ## Fora desta parte
 

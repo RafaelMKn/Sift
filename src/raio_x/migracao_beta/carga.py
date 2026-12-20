@@ -34,7 +34,6 @@ from raio_x.migracao_beta.leitura import (
 from raio_x.migracao_beta.relatorio import CHAVES_DE_CONTAGEM
 from raio_x.observacoes import ServicoObservacoes
 
-WORKSPACE_BETA = "beta"
 POLITICA_FONTE = (
     "legado-beta"  # política de fonte das ocorrências e observações migradas
 )

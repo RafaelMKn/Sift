@@ -43,9 +43,9 @@ from raio_x.erros import (
 from raio_x.execucao.ciclo import ArmazenamentoCiclo, Ciclo
 from raio_x.execucao.eventos import agora_utc
 from raio_x.execucao.fila import ArmazenamentoFila, Fila
-from raio_x.lotes import HistoricoLotes, LoteNaoAtivavel
 from raio_x.observabilidade import rodada_medida
 from raio_x.pipeline import _gravar, salvar_coleta
+from raio_x.web.lotes_duraveis import HistoricoDuravel, PortaLotes
 from raio_x.web.processamento import (
     ConfigVerificacao,
     EtapaIA,
@@ -108,8 +108,8 @@ _PEDIDOS = {
 }
 
 
-class PortaTarefas(ArmazenamentoCiclo, ArmazenamentoFila, Protocol):
-    """O que as tarefas usam do armazenamento: o ciclo, a fila e três leituras (parte 4)."""
+class PortaTarefas(ArmazenamentoCiclo, ArmazenamentoFila, PortaLotes, Protocol):
+    """O que as tarefas usam do armazenamento: o ciclo, a fila, os lotes (#195) e três leituras (parte 4)."""
 
     def listar_execucoes(
         self,
@@ -267,11 +267,16 @@ class _Passada:
         estado = self._fechar_pedido()
         if estado == "na_fila":
             try:
-                estado = self.ciclo.iniciar(ws, self.run_id).estado
+                # A saída da fila e o lote `rodando` mudam juntos (#195).
+                with self.ciclo.eventos.transacao():
+                    estado = self.ciclo.iniciar(ws, self.run_id).estado
+                    self.dono.ao_iniciar(self.porta, self.plano)
             except (TransicaoInvalida, EstadoAnteriorDivergente):
                 return False  # um pedido de pausa ou cancelamento chegou antes
-        if estado == "rodando":
-            self.dono.ao_iniciar(self.plano)
+        elif estado == "rodando":
+            # Execução adotada na subida: o lote já devia estar `rodando`.
+            with self.ciclo.eventos.transacao():
+                self.dono.ao_iniciar(self.porta, self.plano)
         return estado == "rodando"
 
     def _fechar_pedido(self) -> str:
@@ -279,13 +284,10 @@ class _Passada:
 
         Se um item de outro dono ainda está em curso, o pedido segue aberto e a passada espera um
         passo: quem termina o item (ou o vencimento do lease) é que deixa fechar. Um cancelamento
-        fechado grava o histórico antes de ficar visível.
+        fechado marca o lote `falhou` na mesma transação (#195).
         """
         while True:
-            with self.dono.fechamento():
-                estado = self._tentar_fechar_pedido()
-                if estado == "cancelada":
-                    self.dono.ao_cancelar(self.plano)
+            estado = self._tentar_fechar_pedido()
             if estado is not None:
                 return estado
             self.dono.execucao.esperar(PASSO_DE_ESPERA_S)
@@ -302,7 +304,14 @@ class _Passada:
                 self.fila.liberar_vencidos(self.run_id)
                 if self._contagens().get("em_execucao"):
                     return None
-            return self.ciclo.fechar_pedido(self.dono.ws, self.run_id).estado
+            estado = self.ciclo.fechar_pedido(self.dono.ws, self.run_id).estado
+            if (
+                atual is not None
+                and atual["estado"] == "cancelando"
+                and estado == "cancelada"
+            ):
+                self.dono.ao_cancelar(self.porta, self.plano)
+            return estado
 
     def _aguardar_leases(self) -> None:
         """Uma execução já `rodando` (adotada na subida) só segue quando nenhum item dela tem lease vivo."""
@@ -494,49 +503,43 @@ class _Passada:
 
     # ------------------------------------------------------------------ fim da execução
     def _concluir(self) -> bool:
-        """Todos os itens terminaram: grava o resultado e conclui. Falso se um pedido chegou antes."""
+        """Todos os itens terminaram: grava o resultado e conclui. Falso se um pedido chegou antes.
+
+        A transição `concluida`, o lote `concluido` e o lote ativo mudam na MESMA transação (#195):
+        quem perde a corrida (um pedido de outro app, ou outra instância que concluiu a mesma
+        execução) não grava nada, e não há estado provisório que a rota de ativação ou outro processo
+        possa ler.
+        """
         resultados = list(self._resultados(ACAO_VERIFICAR).values())
         _gravar(self.pasta / "resultado.json", resultados)
-        with self.dono.fechamento():
-            if not self.ciclo.pode_tomar_item(self.dono.ws, self.run_id):
-                return False  # pausa ou cancelamento pedidos: o laço os fecha
-            # O histórico grava o lote `concluido` e o ponteiro ativo antes da transição, como no
-            # legado: se a gravação falha, a tarefa falha com o erro dela. Se a transição falha ou
-            # perde para um pedido de outro app, a conclusão e o ponteiro são desfeitos.
-            anterior = self.dono.ao_concluir(self.plano)
-            try:
+        try:
+            with self.ciclo.eventos.transacao():
+                if not self.ciclo.pode_tomar_item(self.dono.ws, self.run_id):
+                    return False  # pausa ou cancelamento pedidos: o laço os fecha
                 self.ciclo.concluir(self.dono.ws, self.run_id)
-            except (TransicaoInvalida, EstadoAnteriorDivergente):
-                return self._perdeu_a_transicao(anterior)
-            except BaseException:
-                self.dono.ao_desfazer_conclusao(self.plano, anterior)
-                raise
+                self.dono.ao_concluir(self.porta, self.plano)
+        except (TransicaoInvalida, EstadoAnteriorDivergente):
+            return self._perdeu_a_transicao()
         return True
 
-    def _perdeu_a_transicao(self, anterior: str | None) -> bool:
-        """A transição `concluida` não saiu: vê por quê, no banco, antes de mexer no histórico.
+    def _perdeu_a_transicao(self) -> bool:
+        """A transição `concluida` não saiu e nada foi gravado: vê por quê, no banco.
 
-        Se a execução já está `concluida`, outra instância venceu a mesma conclusão: o lote segue
-        `concluido` e o ponteiro fica onde está, inclusive sobre uma ativação manual feita no meio da
-        corrida (só se refaz o lote se alguém o desfez) e a passada acaba.
-        Em qualquer outro estado (cancelando, cancelada, pausada, falhou) o pedido ganhou a corrida:
-        a conclusão e o ponteiro são desfeitos e o laço fecha o pedido.
+        Se a execução já está `concluida`, outra instância venceu a mesma conclusão (com o lote e o
+        ponteiro na transação dela) e a passada acaba. Em qualquer outro estado (cancelando,
+        cancelada, pausada, falhou) o pedido ganhou a corrida e o laço o fecha.
         """
         linha = self.porta.obter_execucao(self.dono.ws, self.run_id)
-        if linha is not None and linha["estado"] == "concluida":
-            self.dono.ao_garantir_conclusao(self.plano)
-            return True
-        self.dono.ao_desfazer_conclusao(self.plano, anterior)
-        return False
+        return linha is not None and linha["estado"] == "concluida"
 
     def _falhar(self, motivo: str) -> bool:
         """Falha a execução com um código do vocabulário. Falso se um pedido chegou antes."""
-        with self.dono.fechamento():
-            try:
+        try:
+            with self.ciclo.eventos.transacao():
                 self.ciclo.falhar(self.dono.ws, self.run_id, motivo)
-            except (TransicaoInvalida, EstadoAnteriorDivergente):
-                return False
-            self.dono.ao_falhar(self.run_id, self.plano)
+                self.dono.ao_falhar(self.porta, self.run_id, self.plano)
+        except (TransicaoInvalida, EstadoAnteriorDivergente):
+            return False
         return True
 
 
@@ -566,9 +569,8 @@ class TarefasDuraveis:
         self._submeter = submeter
         self.consumidor = f"web-{uuid.uuid4().hex}"
         self._trava = threading.RLock()
-        # Estado terminal e histórico do lote mudam juntos: quem lê a tarefa nunca vê o
-        # estado novo com o histórico antigo (o legado gravava o histórico antes).
-        self._fechamento = threading.RLock()
+        # O histórico dos lotes mora no banco, na mesma transação do estado da tarefa (#195).
+        self.historico = HistoricoDuravel(saida, execucao.workspace_id, execucao.abrir)
         self._etapas: dict[str, str] = {}
         self._erros: dict[str, str] = {}
         self._subida: RelatorioSubida | None = None
@@ -584,7 +586,7 @@ class TarefasDuraveis:
 
     def pasta_de(self, plano: _Plano) -> Path:
         if plano.tipo == TIPO_LOTE:
-            return HistoricoLotes(self.saida).pasta(plano.ref)
+            return self.historico.pasta(plano.ref)
         return self.saida / "consultas" / plano.ref
 
     def etapa(self, run_id: str, texto: str) -> None:
@@ -623,7 +625,7 @@ class TarefasDuraveis:
         try:
             return {
                 lote["lote_id"]: lote["arquivo_original"]
-                for lote in HistoricoLotes(self.saida).listar()
+                for lote in self.historico.listar()
             }
         except (ErroSift, OSError):
             return {}
@@ -702,12 +704,9 @@ class TarefasDuraveis:
             "motivo": linha["motivo"],
         }
 
-    def fechamento(self) -> AbstractContextManager[object]:
-        return self._fechamento
-
     def listar(self) -> list[Registro]:
         """Todas as tarefas da web, da mais nova para a mais antiga, sem teto (como a memória)."""
-        with self._fechamento, self._abrir() as porta:
+        with self._abrir() as porta:
             arquivos = self._arquivos()
             visoes: list[Registro | None] = []
             cursor: tuple[str, str] | None = None
@@ -727,7 +726,7 @@ class TarefasDuraveis:
         return [v for v in visoes if v is not None]
 
     def obter(self, id_: str) -> Registro | None:
-        with self._fechamento, self._abrir() as porta:
+        with self._abrir() as porta:
             return self._obter(porta, id_, legado=True)
 
     def _obter(
@@ -773,6 +772,9 @@ class TarefasDuraveis:
                 for acao in (ACAO_COLETAR, ACAO_VERIFICAR):
                     for escopo, url in linhas:
                         self._enfileirar(fila, run_id, acao, url, escopo)
+                # A tarefa do lote nasce ligada a ele (#195).
+                if plano.tipo == TIPO_LOTE:
+                    self.historico.ao_vincular(porta, plano.ref, run_id)
         return run_id
 
     @staticmethod
@@ -783,21 +785,18 @@ class TarefasDuraveis:
             run_id, acao, recurso, escopo, limite_tentativas=LIMITE_TENTATIVAS_ITEM
         )
 
-    def criar_lote(
-        self, historico: HistoricoLotes, lote_id: str, itens: list[Registro]
-    ) -> Registro:
-        """A tarefa do lote já registrado no histórico: cria a execução e a põe na fila do executor."""
+    def criar_lote(self, lote_id: str, itens: list[Registro]) -> Registro:
+        """A tarefa do lote já registrado no histórico: cria a execução e a põe na fila do executor.
+
+        A execução, os itens e a ligação do lote a ela nascem na mesma transação (#195): ou nasce
+        tudo ou nada.
+        """
         try:
             run_id = self._criar_execucao(_novo_id(), _Plano(TIPO_LOTE, lote_id), itens)
         except BaseException as erro:
             # O lote já está no histórico: sem execução, ele não pode ficar `na_fila` para sempre.
             texto = f"{type(erro).__name__}: {erro}"
-            self._historico(lambda h: h.falhar(lote_id, texto))
-            raise
-        try:
-            historico.atualizar(lote_id, tarefa_id=run_id)
-        except BaseException:
-            self._desfazer_criacao(run_id)
+            self._historico_seguro(lambda h: h.falhar(lote_id, texto))
             raise
         return self._despachar(run_id)
 
@@ -816,14 +815,6 @@ class TarefasDuraveis:
         self._agendar(run_id)
         return visao
 
-    def _desfazer_criacao(self, run_id: str) -> None:
-        """A execução nasceu mas o lote não a registrou: cancela-a para nada a pegar depois."""
-        try:
-            with self._abrir() as porta:
-                self._ciclo(porta).pedir_cancelamento(self.ws, run_id)
-        except Exception:  # noqa: BLE001 — a falha original é a que sobe.
-            _LOG.exception("criacao_nao_desfeita", extra={"tarefa_id": run_id})
-
     # ------------------------------------------------------------------ pedidos
     def pausar(self, id_: str) -> Registro:
         return self._pedir(id_, "pausar")
@@ -835,22 +826,25 @@ class TarefasDuraveis:
         return self._pedir(id_, "retomar")
 
     def _pedir(self, id_: str, pedido: str) -> Registro:
-        with self._fechamento:
-            with self._abrir() as porta:
-                plano = self._plano_de(porta, id_)
-                if plano is None:
-                    raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA)
-                try:
-                    getattr(self._ciclo(porta), _PEDIDOS[pedido])(self.ws, id_)
-                except ReferenciaInexistente as erro:
-                    raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA) from erro
-                except TransicaoInvalida as erro:
-                    raise AcaoRecusada(self._recusa(porta, id_, pedido)) from erro
-                visao = self._obter(porta, id_)
-            if visao is None:
+        with self._abrir() as porta:
+            plano = self._plano_de(porta, id_)
+            if plano is None:
                 raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA)
-            if pedido != "retomar" and visao["estado"] == "cancelada":
-                self.ao_cancelar(plano)
+            try:
+                # O pedido e, se ele cancela de vez uma tarefa na fila, o lote `falhou`: uma transação só.
+                with self._ciclo(porta).eventos.transacao():
+                    execucao = getattr(self._ciclo(porta), _PEDIDOS[pedido])(
+                        self.ws, id_
+                    )
+                    if pedido != "retomar" and execucao.estado == "cancelada":
+                        self.ao_cancelar(porta, plano)
+            except ReferenciaInexistente as erro:
+                raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA) from erro
+            except TransicaoInvalida as erro:
+                raise AcaoRecusada(self._recusa(porta, id_, pedido)) from erro
+            visao = self._obter(porta, id_)
+        if visao is None:
+            raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA)
         if pedido == "retomar":
             self._agendar(id_)
         return visao
@@ -877,86 +871,44 @@ class TarefasDuraveis:
             self._falha_inesperada(run_id)
 
     def _falha_inesperada(self, run_id: str) -> None:
-        with self._fechamento:
-            try:
-                with self._abrir() as porta:
-                    plano = self._plano_de(porta, run_id)
+        try:
+            with self._abrir() as porta:
+                plano = self._plano_de(porta, run_id)
+                with self._ciclo(porta).eventos.transacao():
                     self._ciclo(porta).falhar(self.ws, run_id, "erro_interno")
-            except (TransicaoInvalida, EstadoAnteriorDivergente):
-                return  # a execução já não está rodando (pausada, cancelada ou terminada): o estado vale
-            except Exception:  # noqa: BLE001 — sem banco não há como registrar; a falha já foi logada.
-                _LOG.exception("falha_nao_registrada", extra={"tarefa_id": run_id})
-                return
-            if plano is not None:
-                self.ao_falhar(run_id, plano)
+                    if plano is not None:
+                        self.ao_falhar(porta, run_id, plano)
+        except (TransicaoInvalida, EstadoAnteriorDivergente):
+            return  # a execução já não está rodando (pausada, cancelada ou terminada): o estado vale
+        except Exception:  # noqa: BLE001 — sem banco não há como registrar; a falha já foi logada.
+            _LOG.exception("falha_nao_registrada", extra={"tarefa_id": run_id})
 
     # ------------------------------------------------------------------ histórico de lotes
-    def ao_iniciar(self, plano: _Plano) -> None:
-        """Sem engolir o erro, como o legado: histórico que não grava derruba a tarefa."""
+    # Cada gancho roda DENTRO da transação que muda o estado da tarefa (#195): o lote, o ponteiro do
+    # lote ativo e o estado da execução confirmam juntos ou não confirmam. O arquivo JSON é regravado
+    # só depois do COMMIT, e a falha dele não derruba a tarefa (`HistoricoDuravel`).
+    def ao_iniciar(self, porta: PortaTarefas, plano: _Plano) -> None:
         if plano.tipo == TIPO_LOTE:
-            HistoricoLotes(self.saida).atualizar(
-                plano.ref, estado="rodando", terminado_em=None
-            )
+            self.historico.ao_iniciar(porta, plano.ref)
 
-    def ao_concluir(self, plano: _Plano) -> str | None:
-        """Idem: marca o lote `concluido` e o torna o ativo. Devolve o lote que era o ativo antes.
-
-        Roda antes da transição durável (`ao_desfazer_conclusao` a desfaz). A rota de ativação não
-        confia neste histórico: só aceita lote cuja execução está `concluida` no banco. O ativo de
-        antes vem da mesma escrita que concluiu o lote. Se outra instância já o concluiu, a escrita
-        não muda nada (o ponteiro de quem concluiu primeiro, ou da ativação manual que veio depois,
-        fica) e o ativo de antes é o que estava lá.
-        """
-        if plano.tipo != TIPO_LOTE:
-            return None
-        historico = HistoricoLotes(self.saida)
-        historico.concluir(plano.ref)
-        return historico.ativo_encontrado
-
-    def ao_garantir_conclusao(self, plano: _Plano) -> None:
-        """A execução já está `concluida` (outra instância a concluiu): o lote tem de estar `concluido`.
-
-        `HistoricoLotes.concluir` é idempotente: um lote já `concluido` fica como está, com o ponteiro
-        onde estiver (quem o moveu depois, por exemplo na ativação manual de outro lote, tinha
-        direito). Só um lote que alguém devolveu a `rodando` é concluído de novo, e então volta a ser
-        o ativo.
-        """
+    def ao_concluir(self, porta: PortaTarefas, plano: _Plano) -> None:
+        """Marca o lote `concluido` e o torna o ativo, junto da transição `concluida`."""
         if plano.tipo == TIPO_LOTE:
-            self._historico(lambda h: h.concluir(plano.ref))
+            self.historico.ao_concluir(porta, plano.ref)
 
-    def ao_desfazer_conclusao(self, plano: _Plano, anterior: str | None) -> None:
-        """A transição perdeu para um pedido ou falhou: o lote volta a `rodando` e o ponteiro ao que era."""
+    def ao_cancelar(self, porta: PortaTarefas, plano: _Plano) -> None:
         if plano.tipo == TIPO_LOTE:
-            self._historico(lambda h: h.desfazer_conclusao(plano.ref, anterior))
+            self.historico.ao_falhar(porta, plano.ref, ERRO_DA_CANCELADA)
 
-    def exigir_lote_ativavel(self, historico: HistoricoLotes, lote_id: str) -> None:
-        """Só o lote cuja execução está `concluida` no banco pode ser ativado (a rota de ativação).
-
-        O histórico em JSON guarda `concluido` um instante antes da transição durável: quem decide é
-        a execução, lida pela `tarefa_id` do lote. Lote sem execução no banco (de antes da execução
-        durável) segue o que o histórico diz.
-        """
-        lote = historico.obter(lote_id)
-        if lote is None or not lote["tarefa_id"]:
-            return
-        with self._abrir() as porta:
-            linha = porta.obter_execucao(self.ws, lote["tarefa_id"])
-        if linha is not None and linha["estado"] != "concluida":
-            raise LoteNaoAtivavel(f"O lote {lote_id} ainda não está concluído.")
-
-    def ao_cancelar(self, plano: _Plano) -> None:
-        if plano.tipo == TIPO_LOTE:
-            self._historico(lambda h: h.falhar(plano.ref, "Tarefa cancelada"))
-
-    def ao_falhar(self, run_id: str, plano: _Plano) -> None:
+    def ao_falhar(self, porta: PortaTarefas, run_id: str, plano: _Plano) -> None:
         if plano.tipo == TIPO_LOTE:
             with self._trava:
                 texto = self._erros.get(run_id) or "A tarefa falhou"
-            self._historico(lambda h: h.falhar(plano.ref, texto))
+            self.historico.ao_falhar(porta, plano.ref, texto)
 
-    def _historico(self, acao: Callable[[HistoricoLotes], object]) -> None:
+    def _historico_seguro(self, acao: Callable[[HistoricoDuravel], object]) -> None:
         try:
-            acao(HistoricoLotes(self.saida))
+            acao(self.historico)
         except Exception:  # noqa: BLE001 — falha ao gravar histórico não pode substituir o estado da tarefa.
             _LOG.exception("historico_do_lote_nao_gravado")
 
@@ -974,6 +926,7 @@ class TarefasDuraveis:
             return self._subida
 
     def _recuperar(self) -> RelatorioSubida:
+        self._importar_e_regravar_seguro()
         with self._abrir() as porta:
             relatorio = self._ciclo(porta).recuperar_apos_reinicio([self.ws])
             reconciliados = self._reconciliar_lotes_seguro(porta)
@@ -995,35 +948,41 @@ class TarefasDuraveis:
             if self._plano_de(porta, str(linha["investigation_run_id"])) is not None
         ]
 
+    def _importar_e_regravar_seguro(self) -> None:
+        """Importa o histórico em JSON na primeira subida e regrava o arquivo a partir do banco."""
+        try:
+            self.historico.regravar_na_subida()
+        except (ErroSift, OSError):
+            # JSON corrompido antes da importação: a API de lotes o recusa.
+            _LOG.exception("historico_nao_importado")
+
     def _reconciliar_lotes_seguro(self, porta: PortaTarefas) -> list[str]:
         try:
             return self._reconciliar_lotes(porta)
-        except (
-            ErroSift,
-            OSError,
-        ):  # histórico ilegível: a API de lotes já o recusa por conta própria
+        except (ErroSift, OSError):  # sem o histórico não há o que alinhar
             _LOG.exception("lotes_nao_reconciliados")
             return []
 
     def _reconciliar_lotes(self, porta: PortaTarefas) -> list[str]:
-        """Alinha o histórico de lotes à execução que terminou sem que o processo o tenha gravado."""
-        historico = HistoricoLotes(self.saida)
+        """Alinha o lote à execução que terminou sem que ele fosse alinhado (lotes de antes da #195)."""
         feitos = []
-        for lote in historico.listar():
+        for lote in porta.listar_lotes(self.ws):
             if lote["estado"] in ("na_fila", "rodando") and lote["tarefa_id"]:
                 linha = porta.obter_execucao(self.ws, lote["tarefa_id"])
                 if linha is not None and linha["estado"] in ESTADOS_TERMINAIS:
-                    self._fechar_lote(historico, lote["lote_id"], linha)
+                    with self._ciclo(porta).eventos.transacao():
+                        self._fechar_lote(porta, lote["lote_id"], linha)
                     feitos.append(lote["lote_id"])
         return feitos
 
-    @staticmethod
     def _fechar_lote(
-        historico: HistoricoLotes, lote_id: str, linha: dict[str, Any]
+        self, porta: PortaTarefas, lote_id: str, linha: dict[str, Any]
     ) -> None:
         if linha["estado"] == "concluida":
-            historico.concluir(lote_id)
+            self.historico.ao_concluir(porta, lote_id)
         elif linha["estado"] == "cancelada":
-            historico.falhar(lote_id, "Tarefa cancelada")
+            self.historico.ao_falhar(porta, lote_id, ERRO_DA_CANCELADA)
         else:
-            historico.falhar(lote_id, f"A tarefa falhou: {linha['motivo']}")
+            self.historico.ao_falhar(
+                porta, lote_id, f"A tarefa falhou: {linha['motivo']}"
+            )

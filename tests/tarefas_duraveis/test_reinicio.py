@@ -11,6 +11,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 from apoio import (  # noqa: E402
+    historico_do_banco,
     URL_A,
     URL_B,
     URL_C,
@@ -26,7 +27,6 @@ from apoio import (  # noqa: E402
 )
 from fastapi.testclient import TestClient  # noqa: E402
 
-from raio_x.lotes import HistoricoLotes  # noqa: E402
 from raio_x.web.app import criar_app  # noqa: E402
 
 LEASE_S = 60.0
@@ -90,7 +90,7 @@ def test_queda_no_meio_nao_perde_a_tarefa_nem_repete_item_concluido(tmp_path):
     assert (
         eventos.count("execucao_iniciada") == 2 and eventos[-1] == "execucao_concluida"
     )
-    historico = HistoricoLotes(tmp_path / "saida").listar()
+    historico = historico_do_banco(tmp_path).listar()
     assert [(lote["estado"], lote["ativo"]) for lote in historico] == [
         ("concluido", True)
     ]
@@ -224,14 +224,14 @@ def test_historico_de_lote_que_ficou_para_tras_e_alinhado_na_subida(tmp_path):
     tarefa = _lote(antes, tmp_path, (URL_A,))
     esperar_estado(antes, tarefa["id"])
     antes._exec.shutdown(wait=True)  # noqa: SLF001
-    # O processo caiu entre concluir a execução e gravar o histórico: o lote ficou `rodando`.
-    historico = HistoricoLotes(tmp_path / "saida")
+    # Um lote de antes da #195, que a execução terminou sem o alinhar: o lote ficou `rodando`.
+    historico = antes.historico
     historico.atualizar(tarefa["lote_id"], estado="rodando")
     assert historico.listar()[0]["estado"] == "rodando"
 
     tarefas = montar(tmp_path, ligar(tmp_path, relogio), Buscador())
     relatorio = tarefas.na_subida()
     assert relatorio.lotes_reconciliados == (tarefa["lote_id"],)
-    (lote,) = HistoricoLotes(tmp_path / "saida").listar()
+    (lote,) = tarefas.historico.listar()
     assert lote["estado"] == "concluido"
     tarefas._exec.shutdown(wait=True)  # noqa: SLF001
