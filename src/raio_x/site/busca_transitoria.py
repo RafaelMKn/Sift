@@ -10,6 +10,8 @@ from dataclasses import dataclass, replace
 from itertools import islice
 from urllib.parse import urlsplit
 
+from raio_x.discovery import Candidato
+from raio_x.discovery import Origem as OrigemCandidato
 from raio_x.empresas import IdentidadeInvalida, normalizar_cnpj
 from raio_x.pistas import (
     DIREITOS_PADRAO,
@@ -25,6 +27,7 @@ from raio_x.pistas import (
     Relacao,
 )
 from raio_x.pistas.politica import GuardrailUrl, Resolvedor
+from raio_x.pistas.tipos import RELACOES_QUE_AMPLIAM
 from raio_x.site.conector import (
     LIMITE_DE_CANDIDATOS,
     Indicio,
@@ -243,3 +246,59 @@ def buscar_dominio_com_perfis(
         if campo.origem.url == confirmacao.url
     )
     return ConfirmacaoComPerfis(confirmacao, perfis)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ConsultaCandidato:
+    """Dados mínimos para o simulador, sem a linha do catálogo nem a pista."""
+
+    nome: str
+    cnpj: str
+    municipio_nome: str
+
+
+def _pista_rfb(alvo: Clue) -> bool:
+    aresta = alvo.aresta
+    return (
+        aresta is not None
+        and aresta.origem.fonte == "Dados abertos RFB/CNPJ"
+        and aresta.relacao in RELACOES_QUE_AMPLIAM
+        and aresta.escopo == alvo.escopo
+        and aresta.para == alvo.recurso
+        and alvo.recurso.tipo == "cnpj"
+    )
+
+
+def buscar_dominio_do_candidato(
+    candidato: Candidato,
+    alvo: Clue,
+    *,
+    consultar: Callable[[ConsultaCandidato], Iterable[str]],
+    ler_site: Callable[[str], DadosDoSite | None],
+    resolvedor: Resolvedor,
+    guardrail_url: GuardrailUrl,
+    direitos: Mapping[str, Direitos] = DIREITOS_PADRAO,
+) -> ConfirmacaoComPerfis | Desconhecido:
+    """Usa uma linha RFB e sua pista original em uma consulta simulada em memória."""
+    if not isinstance(alvo, Clue) or not _pista_rfb(alvo):
+        return Desconhecido("pista_rfb_invalida")
+    if not isinstance(candidato, Candidato) or (
+        candidato.fonte != "rfb"
+        or candidato.origens != (OrigemCandidato("rfb", candidato.chave),)
+        or candidato.chave != candidato.cnpj
+        or candidato.cnpj != alvo.recurso.valor
+    ):
+        return Desconhecido("candidato_invalido")
+    nome, municipio = candidato.nome, candidato.municipio_nome
+    if not nome or not municipio:
+        return Desconhecido("candidato_incompleto")
+
+    # A consulta só é montada quando a busca autoriza o repasse da pista.
+    return buscar_dominio_com_perfis(
+        alvo,
+        consultar=lambda cnpj: consultar(ConsultaCandidato(nome, cnpj, municipio)),
+        ler_site=ler_site,
+        resolvedor=resolvedor,
+        guardrail_url=guardrail_url,
+        direitos=direitos,
+    )
