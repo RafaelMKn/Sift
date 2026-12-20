@@ -37,6 +37,7 @@ DA_EXTRACAO = {"extracao.py", "__init__.py"}
 # injetado, mas não abre socket, não roda processo, não toca banco e não chama IA nem navegador.
 DO_CONECTOR = {"conector.py", "manifesto.py", "texto.py"}
 DE_AGREGADORES = {"agregadores.py"}
+DO_LEITOR = {"leitor_busca.py"}
 DA_BUSCA = {"busca_transitoria.py"}
 PROIBIDOS_DO_CONECTOR = (PROIBIDOS - {"httpx", "http"}) | {
     "crawl4ai",
@@ -92,7 +93,13 @@ def _de_raio_x(importados: set[str]) -> set[str]:
 def test_todo_modulo_do_pacote_esta_classificado():
     nomes = {arquivo.name for arquivo in PACOTE.glob("*.py")}
     assert (
-        nomes == DO_TRANSPORTE | DA_EXTRACAO | DO_CONECTOR | DA_BUSCA | DE_AGREGADORES
+        nomes
+        == DO_TRANSPORTE
+        | DA_EXTRACAO
+        | DO_CONECTOR
+        | DA_BUSCA
+        | DE_AGREGADORES
+        | DO_LEITOR
     )
 
 
@@ -304,3 +311,59 @@ def test_a_extracao_nao_abre_conexao(monkeypatch):
         monkeypatch.setattr(socket, nome, _proibido)
     dados = extrair(URL_COMPLETA, ler("pagina_completa.html"))
     assert dados.emails and dados.telefones
+
+
+def _verificar_leitor(codigo: str) -> None:
+    permitidos = {
+        "collections.abc.Callable",
+        "urllib.parse.urlsplit",
+        "raio_x.empresas.normalizar_cnpj",
+        "raio_x.empresas.normalizar_recurso",
+        "raio_x.site.conector.TIPOS_HTML",
+        "raio_x.site.conector.LeituraDoSite",
+        "raio_x.site.conector.PaginaDoSite",
+        "raio_x.site.extracao.DadosDoSite",
+    }
+    for origem, nome in _importacoes(codigo):
+        assert origem and nome in permitidos, f"dependência proibida no leitor: {nome}"
+
+
+def test_leitor_so_importa_contratos_e_normalizadores():
+    for nome in DO_LEITOR:
+        _verificar_leitor((PACOTE / nome).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("prefixo", ["raio_x.site", "", "..site"])
+def test_leitor_recusa_juncao_de_transporte_e_extracao(prefixo):
+    base = prefixo + "."
+    contrato = f"from {base}conector import LeituraDoSite as Leitura"
+    _verificar_leitor(contrato)
+    for caminho in (
+        "conector import ler_site as ler",
+        "conector import abrir_transporte",
+        "conector import *",
+        "transporte import Transporte",
+        "extracao import extrair",
+        "busca_transitoria import buscar_dominio",
+    ):
+        with pytest.raises(AssertionError, match="dependência proibida no leitor"):
+            _verificar_leitor(f"{contrato}\nfrom {base}{caminho}")
+
+
+@pytest.mark.parametrize(
+    "codigo",
+    [
+        "import raio_x.site.conector as c",
+        "from . import conector",
+        "from raio_x.site import transporte",
+        "from .. import db",
+        "from raio_x import exportar",
+        "from .. import provedores_ia",
+        "import httpx",
+        "import socket",
+        "import sqlite3",
+    ],
+)
+def test_leitor_recusa_namespace_e_infraestrutura(codigo):
+    with pytest.raises(AssertionError, match="dependência proibida no leitor"):
+        _verificar_leitor(codigo)
