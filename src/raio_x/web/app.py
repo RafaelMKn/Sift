@@ -60,7 +60,6 @@ from pydantic import BaseModel, ConfigDict, with_config
 from raio_x.exportar import filtrar_lojas, gerar_csv
 from raio_x.lotes import (
     LIMITE_BYTES,
-    HistoricoLotes,
     LoteNaoEncontrado,
     PlanilhaLida,
     ler_csv_leads,
@@ -199,7 +198,7 @@ def criar_app(
     saida = Path(saida).resolve()
     if tarefas is None:
         tarefas = Tarefas(saida, host=host, execucao=execucao)
-    historico = HistoricoLotes(saida)
+    historico = tarefas.historico
     app = FastAPI(
         title="Sift",
         docs_url="/api/docs",
@@ -249,7 +248,6 @@ def criar_app(
 
     @app.post("/api/lotes/{lote_id}/ativar", response_model=None)
     def ativar_lote(lote_id: str) -> dict[str, Any]:
-        tarefas.exigir_lote_ativavel(lote_id)
         return historico.ativar(lote_id)
 
     @app.get("/api/status", response_model=None)

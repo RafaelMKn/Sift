@@ -224,14 +224,14 @@ def test_historico_de_lote_que_ficou_para_tras_e_alinhado_na_subida(tmp_path):
     tarefa = _lote(antes, tmp_path, (URL_A,))
     esperar_estado(antes, tarefa["id"])
     antes._exec.shutdown(wait=True)  # noqa: SLF001
-    # O processo caiu entre concluir a execução e gravar o histórico: o lote ficou `rodando`.
-    historico = HistoricoLotes(tmp_path / "saida")
+    # Um lote de antes da #195, que a execução terminou sem o alinhar: o lote ficou `rodando`.
+    historico = antes.historico
     historico.atualizar(tarefa["lote_id"], estado="rodando")
     assert historico.listar()[0]["estado"] == "rodando"
 
     tarefas = montar(tmp_path, ligar(tmp_path, relogio), Buscador())
     relatorio = tarefas.na_subida()
     assert relatorio.lotes_reconciliados == (tarefa["lote_id"],)
-    (lote,) = HistoricoLotes(tmp_path / "saida").listar()
+    (lote,) = tarefas.historico.listar()
     assert lote["estado"] == "concluido"
     tarefas._exec.shutdown(wait=True)  # noqa: SLF001

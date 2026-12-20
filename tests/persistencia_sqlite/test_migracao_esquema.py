@@ -27,6 +27,7 @@ TABELAS_NOVAS = {
 TABELAS_0003 = {"work_item", "run_event"}
 TABELAS_0004 = {"prospecting_run", "prospecting_candidate"}
 TABELAS_0005 = {"grafo_no", "grafo_aresta", "grafo_acao", "grafo_descarte"}
+TABELAS_0006 = {"lote", "lote_ativo"}
 PASTA = Path(banco.__file__).parent / "migrations" / "sqlite" / "transacional"
 
 
@@ -54,7 +55,12 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
     try:
         assert (
             _tabelas(arm.tx)
-            == tabelas_0001 | TABELAS_NOVAS | TABELAS_0003 | TABELAS_0004 | TABELAS_0005
+            == tabelas_0001
+            | TABELAS_NOVAS
+            | TABELAS_0003
+            | TABELAS_0004
+            | TABELAS_0005
+            | TABELAS_0006
         )
         versoes = [
             r[0]
@@ -68,6 +74,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             "0003_execucao_duravel",
             "0004_prospecting_run",
             "0005_grafo_de_pistas",
+            "0006_lotes",
         ]
         assert arm.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0002_migracao_beta'"
