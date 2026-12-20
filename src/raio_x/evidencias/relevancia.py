@@ -66,8 +66,7 @@ _UNIDADES = frozenset(
 _ABERTURA_DAS_ASPAS = {'"': '"', "'": "'", "”": "“", "’": "‘", "»": "«"}
 
 
-# Indícios de complemento e de predicado ligado ao sujeito anterior
-# quando o texto continua depois de uma citação.
+# Indícios de complemento depois de uma citação.
 _CONECTIVOS = frozenset(
     [
         "ao",
@@ -94,24 +93,35 @@ _CONECTIVOS = frozenset(
         "por",
     ]
 )
-_VERBOS_DE_LIGACAO = frozenset(
-    [
-        "é",
-        "era",
-        "são",
-        "eram",
-        "foi",
-        "foram",
-        "será",
-        "serão",
-        "está",
-        "estão",
-        "estava",
-        "estavam",
-        "fica",
-        "ficam",
-        "ficou",
-    ]
+# Indícios positivos de discurso direto. Um nome ou particípio antes do
+# travessão também pode introduzir uma descrição que integra o sujeito.
+_VERBOS_DE_FALA = frozenset(
+    {
+        "afirma",
+        "afirmou",
+        "anuncia",
+        "anunciou",
+        "avisa",
+        "avisou",
+        "comunica",
+        "comunicou",
+        "confirma",
+        "confirmou",
+        "declara",
+        "declarou",
+        "diz",
+        "disse",
+        "esclarece",
+        "esclareceu",
+        "explica",
+        "explicou",
+        "informa",
+        "informou",
+        "relata",
+        "relatou",
+        "responde",
+        "respondeu",
+    }
 )
 
 
@@ -212,42 +222,37 @@ def _tem_valor_ou_negacao(texto: str, valor: str) -> bool:
     return any(_ocorrencias(valor, trecho)) or _tem_negacao(trecho)
 
 
-def _inicia_frase(seguinte: str) -> bool:
-    """Maiúscula ou dígito é um indício fraco se há sinais de continuação."""
-    if seguinte[:1] in _ABERTURA_DAS_ASPAS.values():
-        seguinte = seguinte[1:]
-    if not (seguinte[:1].isupper() or seguinte[:1].isdecimal()):
-        return False
-    primeira, _, resto = seguinte.casefold().partition(" ")
-    if primeira in _CONECTIVOS:
-        return False
-    return not (
-        _tem_negacao(primeira) and resto.partition(" ")[0] in _VERBOS_DE_LIGACAO
-    )
-
-
 def _fecha_fala(
     frase: str, fechamento: str, seguinte: str, valor: str, abreviacao: bool
 ) -> bool:
-    """Distinga o ponto final da fala do ponto de uma abreviação citada (#222)."""
+    """O ponto de uma descrição entre sujeito e predicado não encerra a frase."""
     antes, abre, fala = frase.rpartition(_ABERTURA_DAS_ASPAS[fechamento])
+    antes = antes.strip()
     if not abre:
         return False
-    sinal_na_introducao = _tem_valor_ou_negacao(antes, valor)
-    if not abreviacao:
-        # Uma nova frase encerra o alcance da introdução. Um complemento
-        # como “PARA o atendimento” ainda pode fazer parte da mesma oração.
-        return not sinal_na_introducao or _inicia_frase(seguinte)
-
-    # No ponto ambíguo, a própria fala deve conter o valor ou a negação.
-    if sinal_na_introducao:
-        return False
-    antes = antes.rstrip()
     if antes and antes[-1] != ":" and unicodedata.category(antes[-1]) != "Pd":
         return False
-    if not _tem_valor_ou_negacao(fala, valor):
+
+    sinal_antes = _tem_valor_ou_negacao(antes, valor)
+    if abreviacao and (sinal_antes or not _tem_valor_ou_negacao(fala, valor)):
         return False
-    return _inicia_frase(seguinte)
+
+    # Se o sinal já vem na introdução ou a citação pode ser o sujeito
+    # de um predicado negado, exija indício positivo de discurso direto.
+    nova_fala = seguinte[:1] in _ABERTURA_DAS_ASPAS.values()
+    if sinal_antes or not _tem_negacao(fala.casefold()):
+        if antes:
+            verbo = antes[:-1].rstrip().rpartition(" ")[2].casefold()
+            if verbo not in _VERBOS_DE_FALA:
+                return False
+        elif not nova_fala:
+            return False
+
+    if nova_fala:
+        seguinte = seguinte[1:]
+    if not (seguinte[:1].isupper() or seguinte[:1].isdecimal()):
+        return False
+    return seguinte.partition(" ")[0].casefold() not in _CONECTIVOS
 
 
 def _ponto_final(texto: str, pos: int, inicio_frase: int, valor: str) -> bool:

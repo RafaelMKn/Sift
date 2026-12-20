@@ -154,6 +154,50 @@ def _falas_com_introducao(ponto: str) -> tuple[str, ...]:
     )
 
 
+def _descricoes_no_sujeito() -> tuple[str, ...]:
+    """Pares do laudo e variações em que a citação integra a oração."""
+    return tuple(
+        f"{inicio} {abre}{descricao}{ponto}{fecha} {fim}."
+        for abre, fecha in ASPAS
+        for ponto in (".", "")
+        for descricao in ("retorno imediato", "retorno em 10 min")
+        for inicio, predicado in (
+            ("O plantão 24h anunciado como", "nunca existiu"),
+            ("O plantão 24h anunciado como", "deixou de funcionar"),
+            ("O plantão 24h anunciado —", "não atende mais"),
+            ("O plantão 24h com o lema:", "deixou de operar"),
+            ("O serviço nunca divulgado como", "funciona 24h"),
+            ("A oferta deixou de incluir a opção —", "de plantão 24h"),
+        )
+        for fim in (predicado, predicado.upper())
+    )
+
+
+DESCRICOES = _descricoes_no_sujeito() + (
+    "O plano descrito como “Plantão 24h.” DEIXOU DE OPERAR.",
+    "A opção — “Atendimento 24h.” NUNCA FUNCIONOU.",
+    "“Atendimento 24h.” NUNCA FUNCIONOU.",
+    "“Atendimento 24h em 10 min.” DEIXOU DE EXISTIR.",
+    "A oferta não inclui “retorno imediato.” NO PLANTÃO 24h.",
+    "A loja informou: “Não fazemos entregas.” NO PLANTÃO 24h.",
+    "O plantão 24h anunciado como “Retorno imediato.” Não atende.",
+    "O pacote 24h de nome “Resposta rápida.” SÓ FUNCIONA SEM ENTREGAS.",
+)
+FALAS_INDEPENDENTES = tuple(
+    frase
+    for abre, fecha in ASPAS
+    for intro in (":", " —")
+    for frase in (
+        f"No plantão 24h, a loja declarou{intro} {abre}O prazo mudou.{fecha} "
+        "NUNCA EXISTIU entrega expressa.",
+        f"A loja informou{intro} {abre}O plantão funciona 24h.{fecha} "
+        "DEIXOU DE FUNCIONAR a entrega expressa.",
+        f"A loja esclareceu{intro} {abre}Nunca atendemos em 10 min.{fecha} "
+        "ATENDIMENTO 24H.",
+    )
+)
+
+
 NEGACOES = (
     "Não atendemos 24h.",
     *NEGACOES_COM_PONTO,
@@ -161,12 +205,17 @@ NEGACOES = (
     *NEGACOES_COM_CITACAO,
     *SEM_FRONTEIRA_REAL,
     *EXPRESSOES_INSERIDAS,
+    *DESCRICOES,
     *_falas_com_introducao(""),
 )
 FRASE_VIZINHA = "Não houve 1.200 inscrições. Atendimento 24h."
 FRASES_SEPARADAS = (
     *FALAS_COM_PONTO,
     *FALAS_AUTONOMAS,
+    *FALAS_INDEPENDENTES,
+    "A loja informou ontem: “Não fazemos entregas.” Atendimento 24h.",
+    "“Atendimento 24h.” “Não fazemos entregas.”",
+    "Aviso — “Não há retorno em 10 min.” Atendimento 24h.",
     *_falas_com_introducao("."),
     FRASE_VIZINHA,
     "A loja informou: “Não fazemos entregas.” Atendimento 24h por telefone.",
@@ -254,7 +303,12 @@ def test_issue_222_ponto_final_independe_da_introducao(
     )
 
 
-@pytest.mark.parametrize("trecho", FALAS_AUTONOMAS)
+@pytest.mark.parametrize("trecho", DESCRICOES)
+def test_issue_222_descricao_nao_separa_sujeito_e_predicado(trecho: str) -> None:
+    assert _decidir(trecho) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
+
+
+@pytest.mark.parametrize("trecho", FALAS_AUTONOMAS + FALAS_INDEPENDENTES)
 def test_issue_222_fala_autonoma_preserva_apoio(trecho: str) -> None:
     assert _decidir(trecho) == Decisao(Veredito.SUSTENTA, Metodo.VALOR_NO_TRECHO, "24h")
 
