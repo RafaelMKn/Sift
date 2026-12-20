@@ -17,7 +17,6 @@ PERMITIDOS_DE_RAIO_X = {
 }
 # Biblioteca padrão: nada de rede, processo nem arquivo.
 PERMITIDOS_DA_BIBLIOTECA_PADRAO = {
-    "collections.abc",
     "contextlib",
     "copy",
     "dataclasses",
@@ -53,6 +52,7 @@ def test_o_pacote_so_importa_o_que_o_contrato_permite():
             assert (
                 nome in PERMITIDOS_DE_RAIO_X
                 or nome in PERMITIDOS_DA_BIBLIOTECA_PADRAO
+                or nome.split(".") == ["collections", "abc"]
                 or nome == "raio_x.evidencias"
                 or nome.startswith("raio_x.evidencias.")
             ), f"{arquivo.name} importa {nome}"
