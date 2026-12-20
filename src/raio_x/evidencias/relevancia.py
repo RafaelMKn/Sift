@@ -66,6 +66,55 @@ _UNIDADES = frozenset(
 _ABERTURA_DAS_ASPAS = {'"': '"', "'": "'", "”": "“", "’": "‘", "»": "«"}
 
 
+# Indícios de complemento e de predicado ligado ao sujeito anterior. Só pesam
+# na fronteira ambígua entre uma abreviação citada e o restante do trecho.
+_CONECTIVOS = frozenset(
+    [
+        "ao",
+        "aos",
+        "à",
+        "às",
+        "com",
+        "da",
+        "das",
+        "de",
+        "do",
+        "dos",
+        "e",
+        "em",
+        "na",
+        "nas",
+        "nem",
+        "no",
+        "nos",
+        "ou",
+        "para",
+        "pelo",
+        "pela",
+        "por",
+    ]
+)
+_VERBOS_DE_LIGACAO = frozenset(
+    [
+        "é",
+        "era",
+        "são",
+        "eram",
+        "foi",
+        "foram",
+        "será",
+        "serão",
+        "está",
+        "estão",
+        "estava",
+        "estavam",
+        "fica",
+        "ficam",
+        "ficou",
+    ]
+)
+
+
 class ValidadorSemantico(Protocol):
     """Decide se um trecho sustenta o valor de um campo, quando a regra determinística não decide.
 
@@ -158,31 +207,45 @@ def _unidade_apos_numero(texto: str, inicio: int, pos: int, depois: int) -> bool
     }
 
 
-def _fecha_fala(texto: str, inicio: int, pos: int, depois: int) -> bool:
-    """Uma abreviação pode terminar uma fala, mas citar só a medida não a encerra."""
-    # A próxima frase também pode ser uma fala. Examine a inicial dentro das aspas.
-    seguinte = depois + 1
-    if texto[seguinte : seguinte + 1] in _ABERTURA_DAS_ASPAS.values():
-        seguinte += 1
-    inicial = texto[seguinte : seguinte + 1]
-    if not (inicial.isupper() or inicial.isdecimal()):
-        return False
-    abertura = _ABERTURA_DAS_ASPAS.get(texto[pos + 1 : pos + 2])
-    if abertura is None:
-        return False
-    abre = texto.rfind(abertura, 0, inicio)
-    if abre < 0:
-        return False
-    # Aceite também os traços da categoria Unicode Pd, como travessão e meia-risca.
-    antes = texto[:abre].rstrip()
-    if antes and antes[-1] not in ":.!?" and unicodedata.category(antes[-1]) != "Pd":
-        return False
-    # Exija texto antes da quantidade ou abreviação dentro da fala.
-    prefixo = texto[abre + 1 : inicio].rpartition(" ")[0]
-    return any(c.isalpha() for c in prefixo)
+def _tem_valor_ou_negacao(texto: str, valor: str) -> bool:
+    trecho = texto.casefold()
+    return any(_ocorrencias(valor, trecho)) or _tem_negacao(trecho)
 
 
-def _ponto_final(texto: str, pos: int) -> bool:
+def _inicia_frase(seguinte: str) -> bool:
+    """Maiúscula ou dígito é um indício fraco se há sinais de continuação."""
+    if seguinte[:1] in _ABERTURA_DAS_ASPAS.values():
+        seguinte = seguinte[1:]
+    if not (seguinte[:1].isupper() or seguinte[:1].isdecimal()):
+        return False
+    primeira, _, resto = seguinte.casefold().partition(" ")
+    if primeira in _CONECTIVOS:
+        return False
+    return not (
+        _tem_negacao(primeira) and resto.partition(" ")[0] in _VERBOS_DE_LIGACAO
+    )
+
+
+def _fecha_fala(
+    frase: str, fechamento: str, seguinte: str, valor: str, abreviacao: bool
+) -> bool:
+    """A citação não pode interromper uma relação iniciada fora dela (#222)."""
+    antes, abre, fala = frase.rpartition(_ABERTURA_DAS_ASPAS[fechamento])
+    if not abre or _tem_valor_ou_negacao(antes, valor):
+        return False
+    if not abreviacao:
+        return True
+
+    # No ponto ambíguo, a própria fala deve conter o valor ou a negação.
+    antes = antes.rstrip()
+    if antes and antes[-1] != ":" and unicodedata.category(antes[-1]) != "Pd":
+        return False
+    if not _tem_valor_ou_negacao(fala, valor):
+        return False
+    return _inicia_frase(seguinte)
+
+
+def _ponto_final(texto: str, pos: int, inicio_frase: int, valor: str) -> bool:
     """Na dúvida, mantenha o marcador e o valor juntos (#222)."""
     depois = pos + 1
     while depois < len(texto) and texto[depois] in _ABERTURA_DAS_ASPAS:
@@ -198,19 +261,30 @@ def _ponto_final(texto: str, pos: int) -> bool:
         or palavra in _ABREVIACOES
         or (inicio > 0 and texto[inicio - 1] == ".")
     )
-    if abreviacao or _unidade_apos_numero(texto, inicio, pos, depois):
-        return _fecha_fala(texto, inicio, pos, depois)
-    return True
+    abreviacao = abreviacao or _unidade_apos_numero(texto, inicio, pos, depois)
+    if depois > pos + 1:
+        return _fecha_fala(
+            texto[inicio_frase:pos],
+            texto[pos + 1],
+            texto[depois + 1 :],
+            valor,
+            abreviacao,
+        )
+    return not abreviacao
 
 
-def _limites_de_frase(texto: str) -> str:
-    """Preserve a caixa para detectar frases e os índices após casefold (ß vira ss)."""
-    return "".join(
-        "."
-        if c in "!?" or (c == "." and _ponto_final(texto, i))
-        else " " * len(c.casefold())
-        for i, c in enumerate(texto)
-    )
+def _limites_de_frase(texto: str, valor: str) -> str:
+    """O contexto da citação começa depois do último fim de frase confirmado."""
+    limites = []
+    inicio = 0
+    for i, c in enumerate(texto):
+        if c in "!?" or (c == "." and _ponto_final(texto, i, inicio, valor)):
+            limites.append(".")
+            inicio = i + 1
+        else:
+            # Mantenha os índices da busca após casefold (ß vira ss).
+            limites.append(" " * len(c.casefold()))
+    return "".join(limites)
 
 
 def _sustenta_por_presenca(valor: str, trecho: str) -> bool:
@@ -220,7 +294,7 @@ def _sustenta_por_presenca(valor: str, trecho: str) -> bool:
         return False
     # Procure os limites fora do valor para preservar a pontuação dele (ex.: 1.200).
     texto = _uniformizar(trecho)
-    limites = _limites_de_frase(texto)
+    limites = _limites_de_frase(texto, v)
     t = texto.casefold()
     fim_frase = 0
     for inicio, fim in _ocorrencias(v, t):

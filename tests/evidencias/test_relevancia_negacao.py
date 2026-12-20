@@ -95,16 +95,63 @@ FALAS_COM_PONTO = _falas(".") + (
 )
 
 
+def _expressoes_inseridas() -> tuple[str, ...]:
+    casos = []
+    for intro in (" —", ":"):
+        for abre, fecha in ASPAS:
+            for prazo in (
+                "retorno em 10 min.",
+                "retorno em 10 min",
+                "RETORNO EM 10 MIN.",
+            ):
+                meio = f"{intro} {abre}{prazo}{fecha}"
+                for negacao, complemento in (("NÃO", "PARA"), ("não", "para")):
+                    casos.append(
+                        f"O atendimento 24h com o prazo anunciado{meio} {negacao} está disponível."
+                    )
+                    casos.append(
+                        f"O catálogo NÃO inclui{meio} {complemento} o atendimento 24h."
+                    )
+    return tuple(casos)
+
+
+EXPRESSOES_INSERIDAS = _expressoes_inseridas() + (
+    "A loja informou — “Não há retorno em 10 min.” NO atendimento 24h.",
+    'A loja informou: "Não há retorno em 10 min." PARA o atendimento 24h.',
+    "“Plantão 24h em 10 min.” NUNCA foi uma opção.",
+    "“Plantão 24h em 10 min.” NÃO ESTÁ disponível.",
+    "A loja informou: “Não há retorno em 10 min.” atendimento 24h.",
+    "O catálogo nunca inclui — “Retorno em 30 seg.” NO atendimento 24h.",
+    "O atendimento 24h com prazo: “Espera de 30 seg.” NUNCA existiu.",
+    "A oferta 24h com garantia — “Retorno em 10min.” DEIXOU DE existir.",
+    "Não há, p.ex., a opção — “Retorno em 10 min.” NO plano 24h.",
+    "O catálogo NÃO inclui — “Retorno em dez minutos.” PARA o atendimento 24h.",
+    "A proposta 24h com cláusula — “Não há retorno em 10 min.” NÃO foi aprovada.",
+    "O catálogo NÃO inclui — “Atendimento 24h em 10 min.” PARA o plano 24h.",
+)
+FALAS_AUTONOMAS = (
+    "A loja informou — “NÃO HÁ RETORNO EM 10 MIN.” ATENDIMENTO 24H.",
+    "A loja informou — “Não há retorno em 10 min.” A unidade atende 24h.",
+    "A loja informou — “Não há retorno em 10 min.” É possível ligar 24h.",
+    'A loja informou: "Nunca respondemos em 30 seg." Atendimento 24h.',
+    "Não enviamos produtos. A loja informou — “Não há retorno em 10 min.” Atendimento 24h.",
+    "A loja informou — “Não há retorno em 10 min.” “Atendimento 24h.”",
+    "A loja informou — “Atendimento 24h em 30 seg.” Não há entregas.",
+)
+
+
 NEGACOES = (
     "Não atendemos 24h.",
     *NEGACOES_COM_PONTO,
     *NEGACOES_COM_UNIDADE,
     *NEGACOES_COM_CITACAO,
     *SEM_FRONTEIRA_REAL,
+    *EXPRESSOES_INSERIDAS,
 )
 FRASE_VIZINHA = "Não houve 1.200 inscrições. Atendimento 24h."
 FRASES_SEPARADAS = (
     *FALAS_COM_PONTO,
+    *FALAS_AUTONOMAS,
     FRASE_VIZINHA,
     "A loja informou: “Não fazemos entregas.” Atendimento 24h por telefone.",
     'A loja informou: "Não fazemos entregas." Atendimento 24h por telefone.',
@@ -173,6 +220,16 @@ def test_issue_222_citacao_na_mesma_frase_preserva_negacao(trecho: str) -> None:
     assert _decidir(trecho) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
 
 
+@pytest.mark.parametrize("trecho", EXPRESSOES_INSERIDAS)
+def test_issue_222_expressao_inserida_nao_separa_negacao(trecho: str) -> None:
+    assert _decidir(trecho) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
+
+
+@pytest.mark.parametrize("trecho", FALAS_AUTONOMAS)
+def test_issue_222_fala_autonoma_preserva_apoio(trecho: str) -> None:
+    assert _decidir(trecho) == Decisao(Veredito.SUSTENTA, Metodo.VALOR_NO_TRECHO, "24h")
+
+
 @pytest.mark.parametrize("trecho", FALAS_COM_PONTO)
 def test_issue_222_fala_completa_separa_a_afirmacao(trecho: str) -> None:
     assert _decidir(trecho) == Decisao(Veredito.SUSTENTA, Metodo.VALOR_NO_TRECHO, "24h")
@@ -213,6 +270,8 @@ def test_issue_222_negacao_com_numero_por_extenso() -> None:
     ("trecho", "valor"),
     [
         ("Atendemos 24H.", "24h"),
+        ("A loja anuncia “retorno em 10 min.” no atendimento 24h.", "24h"),
+        ("A loja anuncia: “Retorno em 10 min.” Atendimento 24h.", "24h"),
         ("Atendemos 24h com retorno em “10 min.” no plantão.", "24h"),
         ("Atendemos 24h com suporte 24h", "24h"),
         ("Plantão 24h semanal, de segunda a domingo.", "24h"),
