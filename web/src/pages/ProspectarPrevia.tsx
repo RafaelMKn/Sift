@@ -1,19 +1,18 @@
 import { useEffect, useState } from "react";
 import { EstadoTag } from "../execucoes/rotulos";
 import { useProspeccao } from "../prospeccao/contexto";
-import { ErroFonte, type PreviaDoPlano } from "../prospeccao/fonte";
+import { ErroFonte } from "../prospeccao/fonte";
 import {
   ROTULO_SITUACAO,
   ROTULO_TIPO,
   textoDoAviso,
 } from "../prospeccao/rotulos";
 import {
-  type CandidatoResolvido,
-  identidadeDe,
   type QueryPlan,
   TIPOS_NEGOCIO,
   type TipoNegocio,
 } from "../prospeccao/tipos";
+import type { ItemDaPrevia, PaginaDaPrevia } from "../prospeccao/tiposApi";
 
 /** Candidatos por página da prévia (o contrato aceita de 1 a 1.000). */
 export const TAMANHO_DA_PAGINA = 5;
@@ -22,7 +21,7 @@ export const TAMANHO_DA_PAGINA = 5;
 type Cursores = (string | null)[];
 interface Pagina {
   cursores: Cursores;
-  previa: PreviaDoPlano;
+  previa: PaginaDaPrevia;
 }
 
 const MOTIVO_DA_RECUSA: Record<string, string> = {
@@ -59,13 +58,13 @@ const rotuloDoTipo = (tipo: string | null) =>
     ? ROTULO_TIPO[tipo as TipoNegocio]
     : (tipo ?? "—");
 
-function Celulas({ item }: { item: CandidatoResolvido }) {
+function Celulas({ item }: { item: ItemDaPrevia }) {
   const { candidato, resolucao } = item;
   return (
     <>
       <th scope="row">
         {candidato.nome ?? "Sem nome"}
-        <span className="mono pq-id">{identidadeDe(candidato)}</span>
+        <span className="mono pq-id">{item.identidade}</span>
       </th>
       <td>{candidato.fonte.toUpperCase()}</td>
       <td>{candidato.municipio_nome ?? "—"}</td>
@@ -93,7 +92,7 @@ function Tabela({
   aoAlternar,
 }: {
   legenda: string;
-  itens: readonly CandidatoResolvido[];
+  itens: readonly ItemDaPrevia[];
   manual: boolean;
   selecionados?: ReadonlySet<string>;
   aoAlternar?: (identidade: string, marcado: boolean) => void;
@@ -117,7 +116,7 @@ function Tabela({
         </thead>
         <tbody>
           {itens.map((item) => {
-            const id = identidadeDe(item.candidato);
+            const id = item.identidade;
             return (
               <tr key={id}>
                 {manual && (
@@ -144,7 +143,7 @@ function Resumo({
   previa,
   plano,
 }: {
-  previa: PreviaDoPlano;
+  previa: PaginaDaPrevia;
   plano: QueryPlan;
 }) {
   const { contagens } = previa;
@@ -179,10 +178,21 @@ function Resumo({
   );
 }
 
-function Ambiguos({ itens }: { itens: readonly CandidatoResolvido[] }) {
+function Ambiguos({
+  itens,
+  total,
+}: {
+  itens: readonly ItemDaPrevia[];
+  total: number;
+}) {
   return (
     <section aria-labelledby="pq-ambiguos" className="pq-ambiguos">
-      <h3 id="pq-ambiguos">Ambíguos ({itens.length})</h3>
+      <h3 id="pq-ambiguos">Ambíguos ({total})</h3>
+      {total > itens.length && (
+        <p className="muted">
+          A prévia mostra os primeiros {itens.length} ambíguos.
+        </p>
+      )}
       <p className="muted">
         Mais de uma empresa do Workspace tem a mesma raiz de CNPJ. Esses
         candidatos não entram na prévia nem na seleção e esperam a revisão
@@ -241,14 +251,14 @@ function Paginacao({
 }
 
 export function ProspectarPrevia({
-  sha,
+  id,
   plano,
   manual,
   selecionados,
   aoAlternar,
   aoEditar,
 }: {
-  sha: string;
+  id: string;
   plano: QueryPlan;
   manual: boolean;
   selecionados: ReadonlySet<string>;
@@ -271,7 +281,7 @@ export function ProspectarPrevia({
     let ativo = true;
     setCarregando(true);
     fonte
-      .lerPrevia(sha, {
+      .lerPrevia(id, {
         tamanho: TAMANHO_DA_PAGINA,
         apos: alvo.cursores[alvo.cursores.length - 1],
       })
@@ -290,7 +300,7 @@ export function ProspectarPrevia({
     return () => {
       ativo = false;
     };
-  }, [fonte, sha, alvo]);
+  }, [fonte, id, alvo]);
 
   const previa = confirmada?.previa ?? null;
   const pagina = confirmada?.cursores.length ?? 1;
@@ -352,7 +362,7 @@ export function ProspectarPrevia({
             <div className="empty-state">
               <h3>Nenhum candidato encontrado</h3>
               <p>
-                {previa.ambiguos.length > 0
+                {previa.total_ambiguos > 0
                   ? "Nenhum candidato pode ser promovido; veja os ambíguos abaixo."
                   : "Amplie os filtros, mude o escopo ou aumente o orçamento."}
               </p>
@@ -391,7 +401,9 @@ export function ProspectarPrevia({
               />
             </>
           )}
-          {previa.ambiguos.length > 0 && <Ambiguos itens={previa.ambiguos} />}
+          {previa.total_ambiguos > 0 && (
+            <Ambiguos itens={previa.ambiguos} total={previa.total_ambiguos} />
+          )}
         </>
       )}
     </section>
