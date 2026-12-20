@@ -2,10 +2,9 @@
 
 **Sem fonte autorizada ou sem confirmação, o domínio fica desconhecido.** A
 [decisão P5](https://github.com/RafaelMKn/Sift/issues/52#issuecomment-7859113949)
-separa a pista transitória da URL que o próprio site permite confirmar. A
-[implementação da #52](https://github.com/RafaelMKn/Sift/issues/52) ainda deve
-incorporar P5 ao [manifesto](politicas-fontes.md#busca-web), onde a pergunta
-continua aberta. Este estudo não muda direitos nem habilita conectores.
+já consta do [manifesto](politicas-fontes.md#busca-web). A busca indica
+candidatos em memória. Só o site confirmado pode dar origem à URL registrada.
+A decisão mantém os direitos vigentes e a busca real desativada.
 A [matriz de fontes condicionais](fontes-condicionais.md) cobre as demais opções já avaliadas.
 
 ## Opções de descoberta
@@ -49,11 +48,27 @@ repasse na consulta e conferir a identidade localmente.
 
 P5 também admite confirmação pela razão social publicada ou por vínculo a partir
 de fonte já elegível. A origem gravada continua sendo o site confirmado.
-Na proposta, a resposta da busca e a URL candidata ficam fora do grafo persistido,
+A resposta da busca e a URL candidata ficam fora do grafo persistido,
 das filas duráveis, dos registros de diagnóstico, das amostras de teste e da
 exportação, inclusive em caso de erro. Não encaminhar o resultado a outra
 fonte de busca. A confirmação não resolve a [pendência P4](politicas-fontes.md)
 sobre exportação de trechos e dados pessoais.
+
+A [integração transitória](../../src/raio_x/site/busca_transitoria.py)
+recebe uma pista de CNPJ e adaptadores injetados. O Policy Gate verifica a
+origem do alvo e a permissão de busca. Sem direito de repasse da busca,
+a consulta também para antes de começar. A integração aceita até cinco URLs
+por consulta, incluindo repetições. Acima disso, recusa o conjunto para
+evitar decidir com evidência parcial. Verifica cada URL com origem na busca
+e só entrega ao leitor o domínio registrável aprovado, uma vez por domínio.
+
+O leitor deve devolver uma página elegível completa ou indicar indisponibilidade.
+A integração confere a URL da página e usa `decidir_dominio_oficial` sobre o
+conjunto. Exige um único domínio com o CNPJ completo do alvo e nenhum outro
+CNPJ na página que o confirma. Devolve o domínio, a URL dessa página e a origem
+no site. Em caso de recusa, ambiguidade ou falha, devolve somente o motivo
+do domínio desconhecido. Não grava nem repete operações. Os demais meios de
+confirmação e a integração de produção ficam na [#52](https://github.com/RafaelMKn/Sift/issues/52).
 
 Para verificar o site, exigir página pública sem login, permissão do
 `robots.txt` e ausência de proibição nos termos, sem contornar bloqueios.
