@@ -1,88 +1,52 @@
 import { useEffect, useRef, useState } from "react";
-import { mensagemDoErro } from "../execucoes/fonte";
-import { useProspeccao } from "../prospeccao/contexto";
-import type { PlanoCriado, ProspeccaoIniciada } from "../prospeccao/fonte";
 import {
   VALORES_INICIAIS,
   type ValoresDoFormulario,
 } from "../prospeccao/formulario";
 import type { QueryPlan } from "../prospeccao/tipos";
+import type { Prospeccao, ResultadoDaSelecao } from "../prospeccao/tiposApi";
 import "./Prospectar.css";
 import { ProspectarFormulario } from "./ProspectarFormulario";
+import { ProspectarPlano } from "./ProspectarPlano";
 import { ProspectarRevisao } from "./ProspectarRevisao";
+import { ProspectarSelecionada } from "./ProspectarSelecionada";
 
-function Iniciada({
-  iniciada,
-  aoRecomecar,
-}: {
-  iniciada: ProspeccaoIniciada;
-  aoRecomecar: () => void;
-}) {
-  const titulo = useRef<HTMLHeadingElement>(null);
-  useEffect(() => titulo.current?.focus(), []);
-  return (
-    <section aria-labelledby="pq-iniciada" className="card pq-iniciada">
-      <h2 id="pq-iniciada" ref={titulo} tabIndex={-1}>
-        Início simulado da prospecção
-      </h2>
-      <p role="status">
-        O início da prospecção{" "}
-        <span className="mono">{iniciada.prospecting_run_id}</span> é simulado,
-        com dados de exemplo. Nenhuma execução foi criada e nada aparece em
-        Execuções.
-      </p>
-      <p className="muted">
-        O orçamento confirmado seria o limite de leitura de uma execução real.
-      </p>
-      <div className="pq-acoes">
-        <button type="button" className="btn ghost" onClick={aoRecomecar}>
-          Nova prospecção
-        </button>
-      </div>
-    </section>
-  );
-}
+/**
+ * Em que passo a pessoa está. O plano só vai ao servidor em `plano`, depois de o orçamento
+ * ser confirmado; dali em diante a prospecção existe e é identificada pelo seu id.
+ */
+type Passo =
+  | { passo: "formulario" }
+  | { passo: "plano"; plano: QueryPlan }
+  | { passo: "criada"; prospeccao: Prospeccao }
+  | {
+      passo: "selecionada";
+      prospeccao: Prospeccao;
+      resultado: ResultadoDaSelecao;
+    };
 
 export default function Prospectar() {
-  const { fonte } = useProspeccao();
   const [valores, setValores] = useState<ValoresDoFormulario>(VALORES_INICIAIS);
-  const [criado, setCriado] = useState<PlanoCriado | null>(null);
-  const [iniciada, setIniciada] = useState<ProspeccaoIniciada | null>(null);
-  const [ocupado, setOcupado] = useState(false);
-  const [erro, setErro] = useState<string | null>(null);
-  const trava = useRef(false);
+  const [atual, setAtual] = useState<Passo>({ passo: "formulario" });
   const titulo = useRef<HTMLHeadingElement>(null);
   const voltou = useRef(false);
 
-  // Ao voltar da revisão para o formulário, o foco vai para o título do formulário.
+  // Ao voltar ao formulário, o foco vai para o título do formulário.
   useEffect(() => {
-    if (criado === null && iniciada === null && voltou.current) {
+    if (atual.passo === "formulario" && voltou.current) {
       voltou.current = false;
       titulo.current?.focus();
     }
-  }, [criado, iniciada]);
-
-  async function revisar(plano: QueryPlan) {
-    if (trava.current) return;
-    trava.current = true;
-    setOcupado(true);
-    setErro(null);
-    try {
-      setCriado(await fonte.criarPlano(plano));
-    } catch (e) {
-      setErro(mensagemDoErro(e));
-    } finally {
-      trava.current = false;
-      setOcupado(false);
-    }
-  }
+  }, [atual]);
 
   function recomecar(limpar: boolean) {
     voltou.current = true;
     if (limpar) setValores(VALORES_INICIAIS);
-    setCriado(null);
-    setIniciada(null);
+    setAtual({ passo: "formulario" });
   }
+
+  const criada = (prospeccao: Prospeccao) =>
+    setAtual({ passo: "criada", prospeccao });
 
   return (
     <div className="page prospectar">
@@ -90,21 +54,39 @@ export default function Prospectar() {
         <div>
           <h1>Prospectar</h1>
           <p>
-            Defina o plano, revise a prévia e confirme o orçamento antes de
-            iniciar.
+            Defina o plano, confirme o orçamento, revise a prévia e selecione os
+            candidatos.
           </p>
         </div>
-        <span className="tag dot neutral">Dados de exemplo</span>
       </header>
-      {iniciada ? (
-        <Iniciada iniciada={iniciada} aoRecomecar={() => recomecar(true)} />
-      ) : criado ? (
+      {atual.passo === "selecionada" ? (
+        <ProspectarSelecionada
+          prospeccao={atual.prospeccao}
+          resultado={atual.resultado}
+          aoDuplicada={criada}
+          aoRecomecar={() => recomecar(true)}
+        />
+      ) : atual.passo === "criada" ? (
         <ProspectarRevisao
-          key={criado.plano_sha256}
-          criado={criado}
+          key={atual.prospeccao.prospecting_run_id}
+          prospeccao={atual.prospeccao}
           aprovacao={valores.aprovacao}
           aoEditar={() => recomecar(false)}
-          aoIniciada={setIniciada}
+          aoDuplicada={criada}
+          aoSelecionada={(resultado) =>
+            setAtual({
+              passo: "selecionada",
+              prospeccao: atual.prospeccao,
+              resultado,
+            })
+          }
+        />
+      ) : atual.passo === "plano" ? (
+        <ProspectarPlano
+          plano={atual.plano}
+          aprovacao={valores.aprovacao}
+          aoEditar={() => recomecar(false)}
+          aoCriada={criada}
         />
       ) : (
         <>
@@ -114,9 +96,7 @@ export default function Prospectar() {
           <ProspectarFormulario
             valores={valores}
             aoMudar={setValores}
-            aoRevisar={(plano) => void revisar(plano)}
-            ocupado={ocupado}
-            erroDaFonte={erro}
+            aoRevisar={(plano) => setAtual({ passo: "plano", plano })}
           />
         </>
       )}

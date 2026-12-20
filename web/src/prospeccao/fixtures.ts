@@ -5,11 +5,7 @@
 // `docs/engenharia/discovery.md` (filtros, exclusões, escopo, ambíguos, meta e
 // orçamento), lendo o catálogo registro a registro.
 import { jsonAscii, sha256Ascii, sha256DoPlano } from "./canonico";
-import {
-  ErroFonte,
-  type FonteDeProspeccao,
-  type ProspeccaoIniciada,
-} from "./fonte";
+import { ErroFonte, type FonteDeProspeccao } from "./fonte";
 import {
   type Candidato,
   type CandidatoResolvido,
@@ -22,6 +18,16 @@ import {
   type Resolucao,
   type Situacao,
 } from "./tipos";
+import type {
+  ConfirmacaoDeOrcamento,
+  ExecucaoCriada,
+  ItemDaPrevia,
+  ModoDeSelecao,
+  PedidoDeSelecao,
+  Prospeccao,
+  ResultadoDaSelecao,
+} from "./tiposApi";
+import { LIMITE_DA_SELECAO } from "./tiposApi";
 import { validarPlano } from "./validacao";
 
 /** Um registro do catálogo sintético, na ordem em que as fontes o entregam. */
@@ -280,27 +286,24 @@ function descobrir(
 
 const CURSOR = /^([0-9a-f]{16})\.(\d{1,9})$/;
 
-function posicaoDoCursor(
-  d: Descoberta,
-  apos: string | null | undefined,
-): number {
-  if (apos === null || apos === undefined) return 0;
-  const achado = CURSOR.exec(apos);
-  if (!achado)
-    throw new ErroFonte("cursor_invalido", "O cursor está malformado.");
-  if (achado[1] !== d.impressao)
-    throw new ErroFonte(
-      "cursor_invalido",
-      "O cursor é de outro plano ou de outro estado do catálogo; recomece a prévia.",
-    );
-  const posicao = Number(achado[2]);
-  if (posicao > d.candidatos.length)
-    throw new ErroFonte(
-      "cursor_invalido",
-      "O cursor está além do fim do resultado.",
-    );
-  return posicao;
+/** A prévia devolve até 200 ambíguos e informa o total (docs/engenharia/prospeccao.md). */
+const LIMITE_DE_AMBIGUOS = 200;
+
+/** O que a fixture guarda de cada prospecção; só o estado muda, e só na seleção. */
+interface Registro {
+  id: string;
+  descoberta: Descoberta;
+  sha: string;
+  duplicada_de: string | null;
+  criada_em: string;
+  estado: Prospeccao["estado"];
+  selecao: ResultadoDaSelecao | null;
+  selecionada_em: string | null;
 }
+
+const INSTANTE = Date.UTC(2026, 11, 1, 12, 0, 0);
+const instante = (n: number) =>
+  new Date(INSTANTE + n * 1000).toISOString().replace("Z", "+00:00");
 
 function copiar<T>(valor: T): T {
   return structuredClone(valor);
@@ -308,8 +311,10 @@ function copiar<T>(valor: T): T {
 
 /** A fonte de fixtures, com o que só os testes precisam ver. */
 export interface FonteDeFixtures extends FonteDeProspeccao {
-  /** Prospecções iniciadas até agora, na ordem. */
-  iniciadas(): ProspeccaoIniciada[];
+  /** Execuções criadas pelas seleções até agora, na ordem. */
+  execucoesCriadas(): ExecucaoCriada[];
+  /** Quantas chamadas a `criar` e a `duplicar` chegaram a ler a fonte. */
+  leiturasDaFonte(): number;
 }
 
 /** Fonte em memória sobre o catálogo sintético; cada chamada começa do zero. */
@@ -317,116 +322,200 @@ export function criarFonteDeFixtures(
   catalogo: readonly RegistroDoCatalogo[] = CATALOGO_PADRAO,
   lote: number = LOTE_DA_FIXTURE,
 ): FonteDeFixtures {
-  const planos = new Map<string, Descoberta>();
-  const confirmados = new Set<string>();
-  const iniciadas: ProspeccaoIniciada[] = [];
+  const registros = new Map<string, Registro>();
+  const execucoes: ExecucaoCriada[] = [];
+  let leituras = 0;
 
-  function achar(sha: string): Descoberta {
-    const d = planos.get(sha);
-    if (!d) throw new ErroFonte("plano_desconhecido", "Plano não encontrado.");
-    return d;
+  function achar(id: string): Registro {
+    const registro = registros.get(id);
+    if (!registro) throw new ErroFonte("prospeccao_inexistente");
+    return registro;
   }
 
-  function conferirSelecao(d: Descoberta, identidades: string[]): string[] {
-    if (identidades.length === 0)
-      throw new ErroFonte(
-        "selecao_invalida",
-        "Selecione ao menos um candidato.",
-      );
-    if (new Set(identidades).size !== identidades.length)
-      throw new ErroFonte("selecao_invalida", "A seleção repete candidatos.");
-    const promovidos = new Set(
-      d.candidatos.map((c) => identidadeDe(c.candidato)),
+  /** Orçamento confirmado: `{meta, orcamento}` iguais aos do plano, antes de ler a fonte. */
+  function conferirConfirmacao(
+    plano: QueryPlan,
+    confirmacao: ConfirmacaoDeOrcamento | undefined,
+  ) {
+    if (
+      !confirmacao ||
+      confirmacao.meta !== plano.meta ||
+      confirmacao.orcamento !== plano.orcamento
+    )
+      throw new ErroFonte("orcamento_nao_confirmado");
+  }
+
+  function gravar(plano: QueryPlan, duplicadaDe: string | null): Prospeccao {
+    leituras += 1;
+    const numero = registros.size + 1;
+    const registro: Registro = {
+      id: `pr-${String(numero).padStart(2, "0")}`,
+      descoberta: descobrir(plano, catalogo, lote),
+      sha: sha256DoPlano(plano),
+      duplicada_de: duplicadaDe,
+      criada_em: instante(numero),
+      estado: "previa_pronta",
+      selecao: null,
+      selecionada_em: null,
+    };
+    registros.set(registro.id, registro);
+    return visao(registro);
+  }
+
+  function visao(r: Registro): Prospeccao {
+    const d = r.descoberta;
+    return copiar({
+      prospecting_run_id: r.id,
+      estado: r.estado,
+      plano_sha256: r.sha,
+      plano: { ...d.plano, versao_plano: 1 },
+      duplicada_de: r.duplicada_de,
+      versoes: [{ adaptador: "catalogo", versao: "000001-fixture" }],
+      contagens: d.contagens,
+      recusas: d.recusas,
+      avisos: d.avisos,
+      orcamento_esgotado: d.orcamento_esgotado,
+      total: d.candidatos.length,
+      total_ambiguos: d.ambiguos.length,
+      modo_selecao: r.selecao?.modo ?? null,
+      total_selecionados: r.selecao?.identidades.length ?? null,
+      criada_em: r.criada_em,
+      selecionada_em: r.selecionada_em,
+    });
+  }
+
+  /** O cursor é opaco e amarrado à prospecção (id e hash do plano) e ao resultado. */
+  function impressao(r: Registro): string {
+    return sha256Ascii(jsonAscii([r.id, r.sha, r.descoberta.candidatos])).slice(
+      0,
+      16,
     );
-    const ambiguos = new Set(d.ambiguos.map((c) => identidadeDe(c.candidato)));
-    for (const id of identidades) {
-      if (ambiguos.has(id))
-        throw new ErroFonte(
-          "selecao_invalida",
-          "Candidato ambíguo não pode ser selecionado: ele espera a revisão humana.",
-        );
-      if (!promovidos.has(id))
-        throw new ErroFonte("selecao_invalida", "Candidato fora da prévia.");
-    }
+  }
+
+  function posicaoDoCursor(r: Registro, apos: string | null | undefined) {
+    if (apos === null || apos === undefined) return 0;
+    const achado = CURSOR.exec(apos);
+    if (!achado || achado[1] !== impressao(r))
+      throw new ErroFonte("cursor_invalido");
+    const posicao = Number(achado[2]);
+    if (posicao > r.descoberta.candidatos.length)
+      throw new ErroFonte("cursor_invalido");
+    return posicao;
+  }
+
+  function item(r: Registro, c: CandidatoResolvido): ItemDaPrevia {
+    const identidade = identidadeDe(c.candidato);
+    const execucao = r.selecao?.execucoes.find(
+      (e) => e.identidade === identidade,
+    );
+    return {
+      identidade,
+      candidato: c.candidato,
+      resolucao: c.resolucao,
+      selecionado: execucao !== undefined,
+      investigation_run_id: execucao?.investigation_run_id ?? null,
+    };
+  }
+
+  /** As identidades que o pedido escolhe, ou a recusa `selecao_invalida`. */
+  function escolhidas(r: Registro, pedido: PedidoDeSelecao): string[] {
+    const { candidatos, ambiguos } = r.descoberta;
+    const promovidos = candidatos.map((c) => identidadeDe(c.candidato));
+    if (pedido.modo === "automatica")
+      return "identidades" in pedido ? invalida() : promovidos;
+    if (pedido.modo !== "manual") return invalida();
+    const { identidades } = pedido;
+    const livres = new Set(promovidos);
+    const duvidosos = new Set(ambiguos.map((c) => identidadeDe(c.candidato)));
+    if (
+      !Array.isArray(identidades) ||
+      identidades.length < 1 ||
+      identidades.length > LIMITE_DA_SELECAO ||
+      new Set(identidades).size !== identidades.length ||
+      identidades.some((i) => duvidosos.has(i) || !livres.has(i))
+    )
+      return invalida();
     return [...identidades];
   }
+  const invalida = (): never => {
+    throw new ErroFonte("selecao_invalida");
+  };
+
+  const mesmaSelecao = (
+    feita: ResultadoDaSelecao,
+    modo: ModoDeSelecao,
+    identidades: string[],
+  ) =>
+    feita.modo === modo &&
+    feita.identidades.length === identidades.length &&
+    feita.identidades.every((i) => identidades.includes(i));
 
   return {
-    async criarPlano(plano) {
+    async criar(plano, confirmacao) {
       const validado = validarPlano(plano);
-      if (!validado.ok)
-        throw new ErroFonte(
-          "plano_invalido",
-          Object.values(validado.erros).join(" "),
-        );
-      const sha = sha256DoPlano(validado.plano);
-      if (!planos.has(sha))
-        planos.set(sha, descobrir(validado.plano, catalogo, lote));
-      return { plano_sha256: sha, plano: copiar(validado.plano) };
+      if (!validado.ok) throw new ErroFonte("plano_invalido");
+      conferirConfirmacao(validado.plano, confirmacao);
+      return gravar(validado.plano, null);
     },
-    async lerPrevia(sha, { tamanho, apos }) {
-      const d = achar(sha);
+    async ler(id) {
+      return visao(achar(id));
+    },
+    async lerPrevia(id, { tamanho, apos }) {
+      const r = achar(id);
       if (!Number.isInteger(tamanho) || tamanho < 1 || tamanho > LIMITES.pagina)
-        throw new ErroFonte(
-          "cursor_invalido",
-          `\`tamanho\` deve ser um inteiro entre 1 e ${LIMITES.pagina}.`,
-        );
-      const inicio = posicaoDoCursor(d, apos);
+        throw new ErroFonte("cursor_invalido");
+      const d = r.descoberta;
+      const inicio = posicaoDoCursor(r, apos);
       const fim = inicio + tamanho;
       return copiar({
-        plano_sha256: sha,
-        itens: d.candidatos.slice(inicio, fim),
-        proximo: fim < d.candidatos.length ? `${d.impressao}.${fim}` : null,
+        prospecting_run_id: r.id,
+        plano_sha256: r.sha,
+        estado: r.estado,
+        itens: d.candidatos.slice(inicio, fim).map((c) => item(r, c)),
+        proximo: fim < d.candidatos.length ? `${impressao(r)}.${fim}` : null,
         total: d.candidatos.length,
-        ambiguos: d.ambiguos,
+        ambiguos: d.ambiguos
+          .slice(0, LIMITE_DE_AMBIGUOS)
+          .map((c) => item(r, c)),
+        total_ambiguos: d.ambiguos.length,
         contagens: d.contagens,
         recusas: d.recusas,
         avisos: d.avisos,
         orcamento_esgotado: d.orcamento_esgotado,
+        versoes: [{ adaptador: "catalogo", versao: "000001-fixture" }],
       });
     },
-    async selecionar(sha, identidades) {
-      return {
-        plano_sha256: sha,
-        identidades: conferirSelecao(achar(sha), identidades),
+    async selecionar(id, pedido) {
+      const r = achar(id);
+      const identidades = escolhidas(r, pedido);
+      if (r.selecao) {
+        if (!mesmaSelecao(r.selecao, pedido.modo, identidades))
+          throw new ErroFonte("selecao_ja_feita");
+        return { ...copiar(r.selecao), criada: false };
+      }
+      const feitas = identidades.map((identidade) => ({
+        identidade,
+        investigation_run_id: `ir-${String(execucoes.length + 1).padStart(3, "0")}`,
+      }));
+      execucoes.push(...feitas);
+      r.selecao = {
+        prospecting_run_id: r.id,
+        plano_sha256: r.sha,
+        modo: pedido.modo,
+        identidades,
+        execucoes: feitas,
+        criada: true,
       };
+      r.estado = "selecionada";
+      r.selecionada_em = instante(registros.size + execucoes.length);
+      return copiar(r.selecao);
     },
-    async confirmarOrcamento(sha, orcamento) {
-      const { plano } = achar(sha);
-      if (orcamento !== plano.orcamento)
-        throw new ErroFonte(
-          "orcamento_nao_confirmado",
-          "O orçamento confirmado não é o do plano.",
-        );
-      confirmados.add(sha);
-      return {
-        plano_sha256: sha,
-        meta: plano.meta,
-        orcamento: plano.orcamento,
-      };
+    async duplicar(id, confirmacao) {
+      const r = achar(id);
+      conferirConfirmacao(r.descoberta.plano, confirmacao);
+      return gravar(r.descoberta.plano, r.id);
     },
-    async iniciar(pedido) {
-      const d = achar(pedido.plano_sha256);
-      const { confirmacao } = pedido;
-      if (
-        !confirmados.has(pedido.plano_sha256) ||
-        confirmacao?.plano_sha256 !== pedido.plano_sha256 ||
-        confirmacao.orcamento !== d.plano.orcamento ||
-        confirmacao.meta !== d.plano.meta
-      )
-        throw new ErroFonte(
-          "orcamento_nao_confirmado",
-          "Confirme o orçamento do plano antes de iniciar.",
-        );
-      if (pedido.selecao.modo === "manual")
-        conferirSelecao(d, pedido.selecao.identidades);
-      const iniciada = {
-        prospecting_run_id: `pr-${String(iniciadas.length + 1).padStart(2, "0")}`,
-        plano_sha256: pedido.plano_sha256,
-      };
-      iniciadas.push(iniciada);
-      return { ...iniciada };
-    },
-    iniciadas: () => copiar(iniciadas),
+    execucoesCriadas: () => copiar(execucoes),
+    leiturasDaFonte: () => leituras,
   };
 }
