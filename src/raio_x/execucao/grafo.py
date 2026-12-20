@@ -280,7 +280,8 @@ def _linha_da_aresta(aresta: Edge) -> dict[str, Any]:
     }
 
 
-def _planejar(roteamento: object) -> _Plano:
+def _validar_retrato(roteamento: object) -> tuple[Roteamento, set[tuple[str, str]]]:
+    """O que o serviço aceita gravar: um `Roteamento` cujas pontas, origens e Actions citam nós dele."""
     if not isinstance(roteamento, Roteamento):
         raise ExecucaoInvalida("O roteamento deve ser o que o roteador devolveu.")
     if not all(isinstance(n, Node) for n in roteamento.nos):
@@ -298,7 +299,12 @@ def _planejar(roteamento: object) -> _Plano:
             raise _incoerente()
     if any(_chave_do_no(a.recurso) not in nos for a in roteamento.acoes):
         raise _incoerente()
-    descartes: list[tuple[str, str, Node]] = []
+    return roteamento, nos
+
+
+def _decisoes(roteamento: Roteamento) -> tuple[tuple[str, str, Node], ...]:
+    """Cada descarte como `(decisao, codigo, recurso)`: a negação da política é `negada`, o resto `descartada`."""
+    decisoes: list[tuple[str, str, Node]] = []
     for d in roteamento.descartes:
         if not isinstance(d, Descarte) or not isinstance(d.recurso, Node):
             raise _incoerente()
@@ -308,14 +314,19 @@ def _planejar(roteamento: object) -> _Plano:
                 if d.detalhe in _CODIGOS_DE_NEGACAO
                 else NEGACAO_NAO_CLASSIFICADA
             )
-            descartes.append(("negada", codigo, d.recurso))
+            decisoes.append(("negada", codigo, d.recurso))
         else:
-            descartes.append(("descartada", Motivo(d.motivo).value, d.recurso))
+            decisoes.append(("descartada", Motivo(d.motivo).value, d.recurso))
+    return tuple(decisoes)
+
+
+def _planejar(roteamento: object) -> _Plano:
+    retrato, nos = _validar_retrato(roteamento)
     return _Plano(
         nos=tuple(sorted(nos)),
-        arestas=tuple(_linha_da_aresta(a) for a in roteamento.arestas),
-        acoes=tuple(roteamento.acoes),
-        descartes=tuple(descartes),
+        arestas=tuple(_linha_da_aresta(a) for a in retrato.arestas),
+        acoes=tuple(retrato.acoes),
+        descartes=_decisoes(retrato),
     )
 
 
