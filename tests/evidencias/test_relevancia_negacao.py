@@ -198,6 +198,57 @@ FALAS_INDEPENDENTES = tuple(
 )
 
 
+def _oracoes_relativas() -> tuple[str, ...]:
+    """A mesma descrição pode vir após um verbo que qualifica o sujeito."""
+    return tuple(
+        f"{inicio}{sinal} {abre}retorno imediato{ponto}{fecha} {fim}."
+        for abre, fecha in ASPAS
+        for sinal in (" —", ":")
+        for ponto in (".", "")
+        for inicio, predicado in (
+            ("O plantão 24h que a loja anunciou", "nunca existiu"),
+            ("O plantão 24h que a loja anunciou", "deixou de funcionar"),
+            ("O plantão 24h sobre o qual a loja informou", "não funciona"),
+            ("O serviço que a loja nunca confirmou", "funciona 24h"),
+        )
+        for fim in (predicado, predicado.upper())
+    )
+
+
+RELATIVAS = _oracoes_relativas() + (
+    "O plantão 24h que a loja anunciou — “Retorno imediato!” NUNCA EXISTIU.",
+    'O plantão 24h que a loja anunciou: "Retorno imediato?" DEIXOU DE FUNCIONAR.',
+    "O plantão 24h que a loja anunciou — “Retorno imediato?!” NÃO EXISTE.",
+    "O plantão 24h QUE, após consulta, a loja esclareceu: “Entrega rápida.” NÃO EXISTE.",
+    "O plantão 24h cujo prazo a equipe declarou — “Retorno imediato.” DEIXOU DE OPERAR.",
+    "O setor onde a equipe nunca anunciou: “Entrega rápida.” FUNCIONA 24h.",
+    "O plano que a loja anunciou — “Suporte 24h.” NUNCA EXISTIU.",
+    "O plantão 24h, segundo a loja anunciou: “Retorno imediato.” NUNCA EXISTIU.",
+    "O plantão 24h de que a loja falou e que a equipe confirmou: “Hoje.” NÃO EXISTE.",
+    "O plano para o qual a loja declarou — “24h.” NUNCA FUNCIONOU.",
+    "O plano que a loja anunciou — “Suporte 24h em 10 min.” DEIXOU DE EXISTIR.",
+    "A opção que a loja explicou: “Sem espera.” FUNCIONA 24h.",
+    "O plantão 24h, conforme a loja avisou — “Retorno imediato.” NÃO FUNCIONA.",
+)
+
+
+def _falas_principais(ponto: str) -> tuple[str, ...]:
+    return tuple(
+        f"{inicio}{sinal} {abre}{fala}{ponto}{fecha} {fim}."
+        for abre, fecha in ASPAS
+        for sinal in (" —", ":")
+        for inicio, fala, fim in (
+            (
+                "No plantão 24h, a loja anunciou",
+                "O prazo mudou",
+                "NUNCA EXISTIU entrega",
+            ),
+            ("A loja nunca confirmou", "retorno imediato", "FUNCIONA 24h"),
+            ("A loja esclareceu", "Temos suporte 24h", "DEIXOU DE FUNCIONAR a entrega"),
+        )
+    )
+
+
 NEGACOES = (
     "Não atendemos 24h.",
     *NEGACOES_COM_PONTO,
@@ -206,6 +257,8 @@ NEGACOES = (
     *SEM_FRONTEIRA_REAL,
     *EXPRESSOES_INSERIDAS,
     *DESCRICOES,
+    *RELATIVAS,
+    *_falas_principais(""),
     *_falas_com_introducao(""),
 )
 FRASE_VIZINHA = "Não houve 1.200 inscrições. Atendimento 24h."
@@ -213,6 +266,11 @@ FRASES_SEPARADAS = (
     *FALAS_COM_PONTO,
     *FALAS_AUTONOMAS,
     *FALAS_INDEPENDENTES,
+    *_falas_principais("."),
+    "A loja informou: “Não fazemos entregas!” Atendimento 24h.",
+    'A loja perguntou: "Não há entrega?" Atendimento 24h.',
+    "A equipe do parque informou: “Atendemos 24h.” Não fazemos entregas.",
+    "Que dia é hoje? A loja anunciou: “Atendemos 24h.” Não entregamos.",
     "A loja informou ontem: “Não fazemos entregas.” Atendimento 24h.",
     "“Atendimento 24h.” “Não fazemos entregas.”",
     "Aviso — “Não há retorno em 10 min.” Atendimento 24h.",
@@ -295,6 +353,24 @@ def test_issue_222_expressao_inserida_nao_separa_negacao(trecho: str) -> None:
     tuple(zip(_falas_com_introducao("."), _falas_com_introducao(""), strict=True)),
 )
 def test_issue_222_ponto_final_independe_da_introducao(
+    com_ponto: str, sem_ponto: str
+) -> None:
+    assert _decidir(sem_ponto) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
+    assert _decidir(com_ponto) == Decisao(
+        Veredito.SUSTENTA, Metodo.VALOR_NO_TRECHO, "24h"
+    )
+
+
+@pytest.mark.parametrize("trecho", RELATIVAS)
+def test_issue_222_verbo_em_oracao_relativa_preserva_negacao(trecho: str) -> None:
+    assert _decidir(trecho) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
+
+
+@pytest.mark.parametrize(
+    ("com_ponto", "sem_ponto"),
+    tuple(zip(_falas_principais("."), _falas_principais(""), strict=True)),
+)
+def test_issue_222_verbo_na_oracao_principal_separa_fala_com_ponto(
     com_ponto: str, sem_ponto: str
 ) -> None:
     assert _decidir(sem_ponto) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)

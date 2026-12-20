@@ -93,6 +93,30 @@ _CONECTIVOS = frozenset(
         "por",
     ]
 )
+# Pronomes e advérbios relativos, além de sinais de fala intercalada.
+# O verbo pode qualificar o sujeito em vez de introduzir uma fala autônoma.
+_INDICIOS_DE_SUBORDINACAO = (
+    "que",
+    "quem",
+    "qual",
+    "quais",
+    "cujo",
+    "cuja",
+    "cujos",
+    "cujas",
+    "quanto",
+    "quanta",
+    "quantos",
+    "quantas",
+    "onde",
+    "aonde",
+    "donde",
+    "quando",
+    "como",
+    "conforme",
+    "segundo",
+    "consoante",
+)
 # Indícios positivos de discurso direto. Um nome ou particípio antes do
 # travessão também pode introduzir uma descrição que integra o sujeito.
 _VERBOS_DE_FALA = frozenset(
@@ -233,6 +257,12 @@ def _fecha_fala(
     if antes and antes[-1] != ":" and unicodedata.category(antes[-1]) != "Pd":
         return False
 
+    # Em “o plantão que a loja anunciou”, o verbo ainda integra o sujeito.
+    # Examine a introdução inteira, inclusive se o marcador está nas aspas.
+    introducao = antes[:-1].rstrip().casefold()
+    if any(any(_ocorrencias(m, introducao)) for m in _INDICIOS_DE_SUBORDINACAO):
+        return False
+
     sinal_antes = _tem_valor_ou_negacao(antes, valor)
     if abreviacao and (sinal_antes or not _tem_valor_ou_negacao(fala, valor)):
         return False
@@ -242,7 +272,7 @@ def _fecha_fala(
     nova_fala = seguinte[:1] in _ABERTURA_DAS_ASPAS.values()
     if sinal_antes or not _tem_negacao(fala.casefold()):
         if antes:
-            verbo = antes[:-1].rstrip().rpartition(" ")[2].casefold()
+            verbo = introducao.rpartition(" ")[2]
             if verbo not in _VERBOS_DE_FALA:
                 return False
         elif not nova_fala:
@@ -255,13 +285,7 @@ def _fecha_fala(
     return seguinte.partition(" ")[0].casefold() not in _CONECTIVOS
 
 
-def _ponto_final(texto: str, pos: int, inicio_frase: int, valor: str) -> bool:
-    """Na dúvida, mantenha o marcador e o valor juntos (#222)."""
-    depois = pos + 1
-    while depois < len(texto) and texto[depois] in _ABERTURA_DAS_ASPAS:
-        depois += 1
-    if depois < len(texto) and texto[depois] != " ":
-        return False
+def _pode_abreviar(texto: str, pos: int, depois: int) -> bool:
     inicio = pos
     while inicio and texto[inicio - 1].isalnum():
         inicio -= 1
@@ -271,7 +295,19 @@ def _ponto_final(texto: str, pos: int, inicio_frase: int, valor: str) -> bool:
         or palavra in _ABREVIACOES
         or (inicio > 0 and texto[inicio - 1] == ".")
     )
-    abreviacao = abreviacao or _unidade_apos_numero(texto, inicio, pos, depois)
+    return abreviacao or _unidade_apos_numero(texto, inicio, pos, depois)
+
+
+def _fim_de_frase(texto: str, pos: int, inicio_frase: int, valor: str) -> bool:
+    """Avalie o último sinal de pontuação antes das aspas, inclusive em ?!."""
+    depois = pos + 1
+    while depois < len(texto) and texto[depois] in _ABERTURA_DAS_ASPAS:
+        depois += 1
+    if depois == pos + 1 and texto[pos] in "!?":
+        return depois == len(texto) or texto[depois] not in "!?"
+    if depois < len(texto) and texto[depois] != " ":
+        return False
+    abreviacao = texto[pos] == "." and _pode_abreviar(texto, pos, depois)
     if depois > pos + 1:
         return _fecha_fala(
             texto[inicio_frase:pos],
@@ -288,7 +324,7 @@ def _limites_de_frase(texto: str, valor: str) -> str:
     limites = []
     inicio = 0
     for i, c in enumerate(texto):
-        if c in "!?" or (c == "." and _ponto_final(texto, i, inicio, valor)):
+        if c in ".!?" and _fim_de_frase(texto, i, inicio, valor):
             limites.append(".")
             inicio = i + 1
         else:
