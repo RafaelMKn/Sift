@@ -82,7 +82,12 @@ export function ProspectarPlano({
           A validação deste formulário não substitui a do servidor.
         </p>
         <div className="pq-acoes">
-          <button type="button" className="btn ghost sm" onClick={aoEditar}>
+          <button
+            type="button"
+            className="btn ghost sm"
+            disabled={ocupado}
+            onClick={aoEditar}
+          >
             Editar plano
           </button>
         </div>
