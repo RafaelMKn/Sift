@@ -1,6 +1,6 @@
 # Catracas de qualidade (EF.11)
 
-Com as dependências do lock instaladas (`uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra crawl` e `npm ci --no-audit --no-fund` em `web/`), rode `./verificar.sh tudo`. Os canários Python também usam os binários do front instalados pelo npm. O workflow [CI](../../.github/workflows/ci.yml) usa os mesmos plugins; o job `resumo` mostra resultados e métricas, inclusive as já medidas antes de uma falha.
+Com as dependências do lock instaladas (`uv sync --frozen --python 3.12 --extra web --extra db --extra dev` e `npm ci --no-audit --no-fund` em `web/`), rode `./verificar.sh tudo`. Os canários Python também usam os binários do front instalados pelo npm. O workflow [CI](../../.github/workflows/ci.yml) usa os mesmos plugins; o job `resumo` mostra resultados e métricas, inclusive as já medidas antes de uma falha.
 
 ## Ferramentas do job Python
 

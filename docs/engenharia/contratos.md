@@ -7,7 +7,7 @@ O [snapshot versionado](../api/openapi.json) é gerado por `criar_app().openapi(
 Na raiz do worktree:
 
 ```bash
-uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra crawl
+uv sync --frozen --python 3.12 --extra web --extra db --extra dev
 .venv/bin/python scripts/gerar-openapi.py         # atualiza docs/api/openapi.json
 .venv/bin/python scripts/gerar-openapi.py --check # detecta snapshot faltante ou desatualizado
 bash verificar.d/py-contratos.sh                  # verifica o snapshot e os JSON Schemas

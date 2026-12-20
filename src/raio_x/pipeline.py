@@ -1,7 +1,7 @@
 """pipeline.py — Orquestra coleta -> guardrails de crawl -> verificação de evidência -> liberação.
 
 Etapas:
-    coletar_csv     planilha (id, url_bruta) -> G1-G6 (guardrails_url) -> Crawl4AI e 404 (coleta)
+    coletar_csv     planilha (id, url_bruta) -> G1-G6 (guardrails_url) -> buscador do conector de site e 404 (coleta)
                     -> saida/resultado.json + saida/md/NNN.md            (sem LLM)
     verificar_pasta saida/ -> G19-G21 (guardrails_crawl.analisar_conteudo) sobre o .md
                     -> verificação de evidência (LLM, ADR 0001) -> decidir_liberacao

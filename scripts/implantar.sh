@@ -87,7 +87,7 @@ mkdir -- "$destino"
 git -C "$repo" archive --format=tar "$tag" | tar -x -C "$destino"
 printf 'tag=%s\ncommit=%s\n' "$tag" "$commit" >"$destino/.implantacao"
 
-preparar_padrao='uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra crawl &&
+preparar_padrao='uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra e2e &&
 if [ -n "${WEB_DIST_TAR:-}" ]; then tar -xzf "$WEB_DIST_TAR" -C web;
 else npm --prefix web ci --no-audit --no-fund && npm --prefix web run build; fi &&
 .venv/bin/python -m playwright install --only-shell chromium'

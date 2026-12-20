@@ -8,7 +8,7 @@ a API em processo sobre `tests/fixtures/sinteticas/`, sem rede e sem IA real:
 - o provedor de IA é falso (`executar_estruturado` substituído), mas as travas de
   evidência literal, de segmento/porte e de Fit continuam as reais.
 
-Mede o custo do próprio Sift. A latência de rede, do Crawl4AI e do provedor de IA
+Mede o custo do próprio Sift. A latência de rede (inclusive a leitura real dos sites) e do provedor de IA
 real fica fora (veja `docs/engenharia/baseline.md`).
 
 Uso (na raiz):

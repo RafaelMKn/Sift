@@ -5,7 +5,7 @@
 - O buscador devolve as páginas HTML locais do manifesto `sites.toml`. Uma URL fora do manifesto é erro, nunca um acesso à rede.
 - O provedor de IA é falso: só a chamada `executar_estruturado` é substituída. A validação Pydantic, as travas de evidência literal, a liberação e as travas de Fit continuam reais.
 
-A medição cobre o custo do próprio Sift. Ficam fora a latência de rede e do Crawl4AI/Chromium, a do provedor de IA real e a do navegador. A rede real e a IA real são execuções manuais (`rede` e `llm`, veja [testes](testes.md)).
+A medição cobre o custo do próprio Sift. Ficam fora a latência de rede (inclusive a leitura real dos sites pelo conector), a do provedor de IA real e a do navegador. A rede real e a IA real são execuções manuais (`rede` e `llm`, veja [testes](testes.md)).
 
 ## Como rodar
 

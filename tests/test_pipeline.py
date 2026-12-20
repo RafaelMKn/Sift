@@ -1,6 +1,6 @@
 """Pipeline: coleta -> guardrails de crawl (G19-G21) -> verificação de evidência -> liberação.
 
-O buscador (Crawl4AI) e a verificação de evidência (LLM) são injetados como falsos:
+O buscador (conector de site) e a verificação de evidência (LLM) são injetados como falsos:
 estes testes cobrem só a orquestração e o formato de saída.
 """
 

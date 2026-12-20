@@ -42,7 +42,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - name: Instalar dependências Python
-        run: uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra crawl
+        run: uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra e2e
       - name: Instalar dependências web
         run: npm ci --no-audit --no-fund
         working-directory: web

@@ -2,7 +2,7 @@
 verificacao_evidencia.py — Segunda camada de guardrails (não determinística) do Sift.
 
 Roda depois dos guardrails de crawl G17-G21. O modelo do provedor selecionado lê o .md
-coletado pelo Crawl4AI, classifica `tipo_negocio` e decide, por dimensão do raio-x
+coletado pelo conector de site, classifica `tipo_negocio` e decide, por dimensão do raio-x
 (comercial, cs, suporte, risco), se a evidência basta para liberar a análise pela IA.
 Não dá nota de validade da empresa.
 
