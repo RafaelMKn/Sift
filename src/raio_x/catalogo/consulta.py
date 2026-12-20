@@ -38,8 +38,8 @@ from raio_x.catalogo.modelo import (
 LIMITE_PADRAO = 100
 LIMITE_MAXIMO = 10_000
 TENTATIVAS_DE_ABERTURA = 3
-CNPJ = re.compile(r"\d{14}")
-CURSOR_OSM = re.compile(r"(node|way|relation):([1-9]\d*)")
+CNPJ = re.compile(r"[0-9]{14}")
+CURSOR_OSM = re.compile(r"(node|way|relation):([1-9][0-9]*)")
 
 
 def _lista_colunas(colunas: tuple[tuple[str, str], ...]) -> str:

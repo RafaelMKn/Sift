@@ -17,7 +17,7 @@ ESCOPO_PADRAO = "completo"
 
 _ROTULO = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _SEPARADORES_CNPJ = re.compile(r"[.\-/\s]")
-_CNPJ = re.compile(r"\d{14}")
+_CNPJ = re.compile(r"[0-9]{14}")
 
 
 class Relacao(StrEnum):

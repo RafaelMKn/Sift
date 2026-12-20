@@ -74,7 +74,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^\\d{14}$"
+            "pattern": "^[0-9]{14}$"
           }
         },
         "politicas_encontradas": {
