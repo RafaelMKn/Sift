@@ -115,3 +115,54 @@ def test_issue_184_a_primeira_passada_nao_muda_as_contagens_de_lotes(
         sem_a_passada = (recorte.lotes_lidos, recorte.maior_lote, recorte.total)
     assert com_a_passada == sem_a_passada
     assert com_a_passada[2] == 7
+
+
+# ------- CNPJ básico fora do padrão de 8 dígitos ASCII: o lado seguro (L-089, L-098)
+
+FORA_DO_PADRAO = "1234567²"  # oito caracteres que `isdigit` aceita, mas não são ASCII
+NUMERO = "52998224725"  # sintético, com verificadores errados
+
+
+def test_issue_184_basico_fora_do_padrao_nao_entra_no_conjunto(tmp_path: Path) -> None:
+    comum_fora = _empresa(1)
+    comum_fora[0] = "B0000001"  # oito caracteres, uma letra
+    curto = _empresa(2)
+    curto[0] = "123"
+    superscrito = _empresa(3)
+    superscrito[0] = FORA_DO_PADRAO
+    conjunto = _naturezas(tmp_path, [comum_fora, curto, superscrito, _empresa(4)])
+    assert [e[0] in conjunto for e in (comum_fora, curto, superscrito)] == [False] * 3
+    assert _basico(4) in conjunto  # o de 8 dígitos ASCII segue valendo
+
+
+def _fantasia_publicada(pasta: Path, basico: str, natureza: str) -> str:
+    estabelecimento, empresa = _estab(1), _empresa(1, natureza)
+    estabelecimento[0] = empresa[0] = basico
+    estabelecimento[4] = f"Loja {NUMERO} Alfa"
+    arquivos = _escrever_basicos(pasta, [estabelecimento], [empresa])
+    with recorte_rfb_em_disco(**arquivos, tamanho_lote=3) as recorte:  # type: ignore[arg-type]
+        (registro,) = list(recorte.registros())
+    return str(registro["nome_fantasia"])
+
+
+def test_issue_184_estabelecimento_de_basico_fora_do_padrao_sai_mascarado(
+    tmp_path: Path,
+) -> None:
+    """Empresa que não é individual, mas cujo básico a primeira passada não guarda."""
+    assert _fantasia_publicada(tmp_path / "a", FORA_DO_PADRAO, "2062") == (
+        "Loja " + modulo_rfb.CPF_MASCARA + " Alfa"
+    )
+    assert _fantasia_publicada(tmp_path / "b", FORA_DO_PADRAO, "2135") == (
+        "Loja " + modulo_rfb.CPF_MASCARA + " Alfa"
+    )
+
+
+def test_issue_184_basico_de_8_digitos_ascii_publica_o_nome_da_empresa_comum_como_veio(
+    tmp_path: Path,
+) -> None:
+    assert (
+        _fantasia_publicada(tmp_path / "a", "12345678", "2062") == f"Loja {NUMERO} Alfa"
+    )
+    assert _fantasia_publicada(tmp_path / "b", "12345678", "2135") == (
+        "Loja " + modulo_rfb.CPF_MASCARA + " Alfa"
+    )

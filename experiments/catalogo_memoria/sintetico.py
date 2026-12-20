@@ -78,6 +78,27 @@ def _empresa(n: int, natureza: str) -> list[str]:
     return [cnpj_sintetico(n)[:8], razao, natureza, "49", "0,00", "05", ""]
 
 
+def _estabelecimento_fora_do_padrao(k: int) -> list[str]:
+    """Estabelecimento de outra UF cujo CNPJ básico é malformado (letra e sete dígitos)."""
+    colunas = _estabelecimento(k + 1, False, None)
+    colunas[0] = f"B{k:07d}"
+    colunas[11], colunas[19] = CNAE_DO_MAPA, "SP"
+    return colunas
+
+
+def _empresa_com_basico_fora_do_padrao(k: int) -> list[str]:
+    """Empresa de CNPJ básico malformado (letra e sete dígitos), sem estabelecimento."""
+    return [
+        f"B{k:07d}",
+        f"Empresa Sem Estabelecimento {k:08d}",
+        NATUREZA,
+        "49",
+        "0,00",
+        "05",
+        "",
+    ]
+
+
 def _esta_no_recorte(i: int, total: int, recorte: int) -> bool:
     """`recorte` posições espalhadas de modo uniforme entre as `total` linhas."""
     return (i + 1) * recorte // total != i * recorte // total
@@ -90,6 +111,7 @@ def escrever_rfb(
     fora: int,
     naturezas: tuple[str, ...] = (NATUREZA,),
     numero_no_nome: str | None = None,
+    empresas_sem_estabelecimento: int = 0,
 ) -> dict[str, Path]:
     """Cria os cinco arquivos da RFB em `pasta` e devolve os caminhos por grupo.
 
@@ -99,7 +121,9 @@ def escrever_rfb(
     `naturezas` são as naturezas jurídicas das empresas, em rodízio pelo número do CNPJ (a
     do empresário individual é 2135). `numero_no_nome`, se vier, é um número de 11 dígitos
     que entra no nome fantasia de todos os estabelecimentos: o pior caso da máscara do CPF,
-    em que toda linha aciona a transformação (L-097).
+    em que toda linha aciona a transformação (L-097). `empresas_sem_estabelecimento` são
+    empresas e estabelecimentos a mais, todos fora do recorte (outra UF) e com o CNPJ
+    básico fora do padrão de 8 dígitos (L-098): a entrada cresce e o recorte não.
     """
     from raio_x.catalogo.mapa_cnae import MAPA_CNAE
 
@@ -121,6 +145,9 @@ def escrever_rfb(
             dentro = _esta_no_recorte(i, total, recorte)
             saida_e.write(_linha_csv(_estabelecimento(n, dentro, numero_no_nome)))
             saida_p.write(_linha_csv(_empresa(n, naturezas[n % len(naturezas)])))
+        for k in range(empresas_sem_estabelecimento):
+            saida_e.write(_linha_csv(_estabelecimento_fora_do_padrao(k)))
+            saida_p.write(_linha_csv(_empresa_com_basico_fora_do_padrao(k)))
     codigos = sorted({*MAPA_CNAE, CNAE_FORA_DO_MAPA, *OUTROS_CNAES})
     caminhos["cnaes"].write_bytes(
         b"".join(_linha_csv([c, f"Atividade sintética {c}"]) for c in codigos)

@@ -635,15 +635,18 @@ ESQUEMA_REGISTRO = (
 class _Basicos:
     """Conjunto de CNPJ básicos em memória fixa (#184): um bit por número de 8 dígitos.
 
-    São 12,5 MB, quantos forem os básicos do recorte. Um básico que não é de 8 algarismos
-    ASCII (campo corrompido que a leitura deixou passar) vai para um conjunto à parte, que
-    só cresce com esse defeito.
+    São 12,5 MB, quantos forem os básicos. Um básico que não é de 8 algarismos ASCII
+    (campo corrompido que a leitura deixou passar) só tem lugar onde o conjunto é do
+    recorte (`com_reserva`): vai para um conjunto à parte, que cresce com o recorte e não
+    com o arquivo. Sem reserva (a primeira passada, que lê todas as empresas, inclusive as
+    de fora do recorte) esse básico é ignorado: não entra, e `in` o dá como ausente.
     """
 
     _TAMANHO = 10**8 // 8
 
-    def __init__(self) -> None:
+    def __init__(self, *, com_reserva: bool = True) -> None:
         self._bits = bytearray(self._TAMANHO)
+        self._com_reserva = com_reserva
         self._outros: set[str] = set()
 
     @staticmethod
@@ -655,7 +658,8 @@ class _Basicos:
     def adicionar(self, basico: str) -> None:
         numero = self._numero(basico)
         if numero is None:
-            self._outros.add(basico)
+            if self._com_reserva:
+                self._outros.add(basico)
         else:
             self._bits[numero >> 3] |= 1 << (numero & 7)
 
@@ -798,8 +802,13 @@ def _ler_naturezas(arquivos: Caminhos, tamanho_lote: int) -> _Basicos:
     básico, razão ou natureza) decide. O que esta passada conta ou recusa não vale: a
     contagem e as recusas vêm da leitura seguinte, que lê os mesmos arquivos, na ordem de
     sempre; por isso uma recusa aqui só interrompe a passada.
+
+    Um básico que não é de 8 algarismos ASCII não é guardado (a passada lê as empresas de
+    fora do recorte, e guardá-lo faria a memória crescer com o arquivo, L-098): o
+    estabelecimento dele não é conhecido como de empresa não individual, então o nome
+    fantasia sai mascarado, o lado seguro (L-089).
     """
-    nao_individuais = _Basicos()
+    nao_individuais = _Basicos(com_reserva=False)
     try:
         for _, lote in _lotes(
             arquivos, T_EMPRESAS, N_COLUNAS_EMPRESAS, _Contagem(tamanho_lote)

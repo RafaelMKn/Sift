@@ -339,6 +339,59 @@ def test_issue_184_mascara_em_toda_linha_nao_cresce_a_memoria_da_leitura(
     )
 
 
+# ----- empresas de fora do recorte com CNPJ básico malformado não criam memória (L-098)
+
+EMPRESAS_SEM_ESTABELECIMENTO = (5_000, 20_000)
+RECORTE_DO_CASO = 500
+
+
+def _pico_com_empresas_sem_estabelecimento(
+    pasta: Path, empresas: int
+) -> tuple[int, int]:
+    """Pico das alocações Python da leitura e quantos registros ela devolveu.
+
+    O recorte e o lote ficam fixos; só o arquivo de empresas cresce, com empresas que não
+    têm estabelecimento no recorte e cujo CNPJ básico não tem 8 dígitos.
+    """
+    arquivos = escrever_rfb(
+        pasta,
+        recorte=RECORTE_DO_CASO,
+        fora=0,
+        empresas_sem_estabelecimento=empresas,
+    )
+    tracemalloc.start()
+    try:
+        with modulo_rfb.recorte_rfb_em_disco(
+            **arquivos,  # type: ignore[arg-type]
+            tamanho_lote=LOTE,
+        ) as recorte:
+            pico = tracemalloc.get_traced_memory()[1]
+            tracemalloc.stop()
+            return pico, sum(1 for _ in recorte.registros())
+    finally:
+        if tracemalloc.is_tracing():
+            tracemalloc.stop()
+
+
+def test_issue_184_empresas_fora_do_recorte_com_basico_malformado_nao_crescem_a_memoria(
+    tmp_path: Path,
+) -> None:
+    medidas = {
+        n: _pico_com_empresas_sem_estabelecimento(tmp_path / str(n), n)
+        for n in EMPRESAS_SEM_ESTABELECIMENTO
+    }
+    menor, maior = EMPRESAS_SEM_ESTABELECIMENTO
+    # O recorte não muda; só a entrada cresce.
+    assert {n: m[1] for n, m in medidas.items()} == {
+        menor: RECORTE_DO_CASO,
+        maior: RECORTE_DO_CASO,
+    }
+    assert medidas[maior][0] - medidas[menor][0] <= LIMITE_DO_PIOR_CASO, (
+        f"pico de {medidas[menor][0]} B com {menor} empresas a mais e "
+        f"{medidas[maior][0]} B com {maior}"
+    )
+
+
 # ------- a máscara não muda com a leitura da natureza antes dos estabelecimentos (#184)
 
 NUMEROS_NO_NOME = (
