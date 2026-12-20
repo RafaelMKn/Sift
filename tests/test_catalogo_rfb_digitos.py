@@ -713,3 +713,247 @@ def test_issue_213_r2_quem_nao_e_ei_nao_muda_nas_bordas(tmp_path: Path) -> None:
     for n, (id_, entrada, _esperado) in enumerate(BORDAS, start=1):
         assert por_cnpj[cnpj_sintetico(n)]["nome_empresarial"] == entrada, id_
     assert recorte.nomes_mascarados == 0
+
+
+# ------------- rodada 3 (QA, #214): a fronteira do CPF antigo separado por espaço
+#
+# Decisão do Tech Lead no PR: o comportamento fica. Uma cadeia de 12 dígitos ou mais fica
+# inteira, salvo quando contém um CPF no formato antigo (3-3-3-2) separado do vizinho por
+# espaço: aí o CPF é mascarado e o vizinho vale como número próprio (9 a 11 dígitos
+# mascara; 8 ou menos e 12 ou mais ficam). Preservar esses casos inteiros deixaria um CPF
+# visível, contra a #111 e o portão da #116. Cada caso abaixo roda pelo leitor, nos DOIS
+# campos (nome empresarial e nome fantasia), com o contador exato, e na segunda aplicação.
+
+
+def _digitos_de(n: int, tamanho: int) -> str:
+    """`tamanho` dígitos sintéticos (qualquer tamanho): CPFs de DV inválido emendados."""
+    texto = "".join(cpf_sintetico(n + i) for i in range(tamanho // 11 + 1))
+    return texto[:tamanho]
+
+
+def _fronteira_cpf_separado_por_espaco() -> list[tuple[str, str, str]]:
+    """(id, nome, esperado): o CPF antigo separado por espaço do vizinho."""
+    m = CPF_MASCARA
+    casos: list[tuple[str, str, str]] = []
+    for forma, pontuado in (("seco", False), ("pontuado", True)):
+        cpf = _cpf_antigo(110, pontuado)
+        # (a) vizinho de 9, 10 ou 11 dígitos: duas máscaras, uma contagem por campo.
+        for tamanho in (9, 10, 11):
+            vizinho = numero(120 + tamanho, tamanho)
+            casos.append(
+                (
+                    f"{forma}_cpf_e_{tamanho}_digitos",
+                    f"Titular {cpf} {vizinho}",
+                    f"Titular {m} {m}",
+                )
+            )
+            casos.append(
+                (
+                    f"{forma}_{tamanho}_digitos_e_cpf",
+                    f"Titular {vizinho} {cpf}",
+                    f"Titular {m} {m}",
+                )
+            )
+        # (b) vizinho de 1 a 8 dígitos: só o CPF.
+        for tamanho in (1, 2, 8):
+            vizinho = numero(130 + tamanho, tamanho)
+            casos.append(
+                (
+                    f"{forma}_cpf_e_{tamanho}_digitos_so_o_cpf",
+                    f"Titular {cpf} {vizinho}",
+                    f"Titular {m} {vizinho}",
+                )
+            )
+            casos.append(
+                (
+                    f"{forma}_{tamanho}_digitos_e_cpf_so_o_cpf",
+                    f"Titular {vizinho} {cpf}",
+                    f"Titular {vizinho} {m}",
+                )
+            )
+        # (b) vizinho de 12 dígitos ou mais: o vizinho fica, o CPF sai.
+        for tamanho in (12, 15):
+            vizinho = _digitos_de(140 + tamanho, tamanho)
+            casos.append(
+                (
+                    f"{forma}_cpf_e_{tamanho}_digitos_so_o_cpf",
+                    f"Titular {cpf} {vizinho}",
+                    f"Titular {m} {vizinho}",
+                )
+            )
+            casos.append(
+                (
+                    f"{forma}_{tamanho}_digitos_e_cpf_so_o_cpf",
+                    f"Titular {vizinho} {cpf}",
+                    f"Titular {vizinho} {m}",
+                )
+            )
+    return casos
+
+
+def _fronteira_cadeia_sem_cpf_antigo() -> list[tuple[str, str, str]]:
+    """(id, nome, esperado): 12 dígitos ou mais, com espaço, sem CPF no formato antigo."""
+    casos: list[tuple[str, str, str]] = []
+    for tamanho, grupo in ((12, 4), (12, 3), (12, 2), (16, 4), (20, 4), (13, 5)):
+        digitos = _digitos_de(150 + tamanho + grupo, tamanho)
+        nome = " ".join(_grupos(digitos, grupo))
+        casos.append(
+            (
+                f"{tamanho}_digitos_em_grupos_de_{grupo}",
+                f"Titular {nome}",
+                f"Titular {nome}",
+            )
+        )
+    misto = _digitos_de(170, 12)
+    nome = f"{misto[:4]}.{misto[4:8]} {misto[8:]}"
+    casos.append(("12_digitos_ponto_e_espaco", f"Titular {nome}", f"Titular {nome}"))
+    return casos
+
+
+def _fronteira_cpf_antigo_colado() -> list[tuple[str, str, str]]:
+    """(id, nome, esperado): CPF antigo colado ao vizinho por `.`, `-` ou `/`: inteiro."""
+    casos: list[tuple[str, str, str]] = []
+    for forma, pontuado in (("seco", False), ("pontuado", True)):
+        cpf = _cpf_antigo(180, pontuado)
+        for nome_sep, sep in (("ponto", "."), ("hifen", "-"), ("barra", "/")):
+            for tamanho in (9, 10, 11):
+                vizinho = numero(190 + tamanho, tamanho)
+                for lado, nome in (
+                    ("cpf_e_vizinho", f"Titular {cpf}{sep}{vizinho}"),
+                    ("vizinho_e_cpf", f"Titular {vizinho}{sep}{cpf}"),
+                ):
+                    casos.append((f"{forma}_{nome_sep}_{tamanho}_{lado}", nome, nome))
+    return casos
+
+
+FRONTEIRA_ESPACO = _fronteira_cpf_separado_por_espaco()
+FRONTEIRA_SEM_CPF = _fronteira_cadeia_sem_cpf_antigo()
+FRONTEIRA_COLADO = _fronteira_cpf_antigo_colado()
+
+
+def _confere_nos_dois_campos(
+    pasta: Path, entrada: str, esperado: str, natureza: str = EI
+) -> None:
+    """Pelo leitor: os dois nomes e o contador; depois a segunda aplicação."""
+    recorte = ler_recorte_rfb(
+        **_arquivos(pasta, {1: ("r3", natureza, entrada, f"Loja {entrada}")})
+    )
+    registro = recorte.estabelecimentos[0]
+    assert registro["nome_empresarial"] == esperado
+    assert registro["nome_fantasia"] == f"Loja {esperado}"
+    mudou = natureza == EI and entrada != esperado
+    assert recorte.nomes_mascarados == (
+        2 if mudou else 0
+    )  # um por campo, nunca por máscara
+    # Segunda aplicação: o resultado é estável, na função e nos dois campos.
+    assert mascarar_cpf_no_nome(esperado) == esperado
+    assert mascarar_cpf_no_nome(f"Loja {esperado}") == f"Loja {esperado}"
+
+
+def _por_caso(casos: list[tuple[str, str, str]]) -> Any:
+    return pytest.mark.parametrize(
+        ("entrada", "esperado"), [c[1:] for c in casos], ids=[c[0] for c in casos]
+    )
+
+
+@_por_caso(
+    [c for c in FRONTEIRA_ESPACO if c[1] != c[2] and c[2].count(CPF_MASCARA) == 2]
+)
+def test_issue_213_r3_cpf_antigo_separado_por_espaco_de_vizinho_de_9_a_11_mascara_os_dois(
+    tmp_path: Path, entrada: str, esperado: str
+) -> None:
+    assert esperado.count(CPF_MASCARA) == 2
+    assert mascarar_cpf_no_nome(entrada) == esperado
+    _confere_nos_dois_campos(tmp_path, entrada, esperado)
+
+
+@_por_caso([c for c in FRONTEIRA_ESPACO if c[2].count(CPF_MASCARA) == 1])
+def test_issue_213_r3_cpf_antigo_separado_por_espaco_de_vizinho_de_8_ou_menos_ou_12_ou_mais_mascara_so_o_cpf(
+    tmp_path: Path, entrada: str, esperado: str
+) -> None:
+    assert esperado.count(CPF_MASCARA) == 1
+    assert mascarar_cpf_no_nome(entrada) == esperado
+    _confere_nos_dois_campos(tmp_path, entrada, esperado)
+
+
+def test_issue_213_r3_cpf_antigo_e_um_digito_por_espaco_mascara_so_o_cpf(
+    tmp_path: Path,
+) -> None:
+    cpf = _cpf_antigo(200, False)
+    _confere_nos_dois_campos(tmp_path, f"Titular {cpf} 5", f"Titular {CPF_MASCARA} 5")
+
+
+def test_issue_213_r3_um_digito_e_cpf_antigo_por_espaco_mascara_so_o_cpf(
+    tmp_path: Path,
+) -> None:
+    cpf = _cpf_antigo(201, True)
+    _confere_nos_dois_campos(tmp_path, f"Titular 5 {cpf}", f"Titular 5 {CPF_MASCARA}")
+
+
+def test_issue_213_r3_cadeia_com_espaco_que_traz_cpf_antigo_mascara_so_o_cpf(
+    tmp_path: Path,
+) -> None:
+    # 14 dígitos em grupos 3-3-3-3-2: os três últimos grupos e o par final são um CPF no
+    # formato antigo, separado por espaço do primeiro grupo, que vale como número próprio.
+    digitos = _digitos_de(210, 14)
+    nome = " ".join([*_grupos(digitos[:12]), digitos[12:]])
+    esperado = f"{digitos[:3]} {CPF_MASCARA}"
+    _confere_nos_dois_campos(tmp_path, f"Titular {nome}", f"Titular {esperado}")
+
+
+@_por_caso(FRONTEIRA_SEM_CPF)
+def test_issue_213_r3_cadeia_de_12_ou_mais_com_espacos_sem_cpf_antigo_fica_inteira_e_conta_zero(
+    tmp_path: Path, entrada: str, esperado: str
+) -> None:
+    assert entrada == esperado
+    assert mascarar_cpf_no_nome(entrada) == entrada
+    _confere_nos_dois_campos(tmp_path, entrada, esperado)
+
+
+@_por_caso(FRONTEIRA_COLADO)
+def test_issue_213_r3_cpf_antigo_colado_por_ponto_hifen_ou_barra_a_9_a_11_digitos_fica_inteiro(
+    tmp_path: Path, entrada: str, esperado: str
+) -> None:
+    assert entrada == esperado
+    assert mascarar_cpf_no_nome(entrada) == entrada
+    _confere_nos_dois_campos(tmp_path, entrada, esperado)
+
+
+def test_issue_213_r3_hifen_e_um_digito_isolado_depois_do_cpf_antigo_e_a_outra_excecao(
+    tmp_path: Path,
+) -> None:
+    cpf = _cpf_antigo(220, False)
+    _confere_nos_dois_campos(tmp_path, f"Titular {cpf}-5", f"Titular {CPF_MASCARA}-5")
+
+
+def test_issue_213_r3_a_matriz_da_fronteira_cobre_as_quatro_regras() -> None:
+    ids = {c[0] for c in FRONTEIRA_ESPACO}
+    for forma in ("seco", "pontuado"):
+        for tamanho in (9, 10, 11):
+            assert f"{forma}_cpf_e_{tamanho}_digitos" in ids
+            assert f"{forma}_{tamanho}_digitos_e_cpf" in ids
+        for tamanho in (1, 2, 8, 12, 15):
+            assert f"{forma}_cpf_e_{tamanho}_digitos_so_o_cpf" in ids
+            assert f"{forma}_{tamanho}_digitos_e_cpf_so_o_cpf" in ids
+    assert len(FRONTEIRA_COLADO) == 2 * 3 * 3 * 2  # forma x separador x tamanho x lado
+    assert all(c[1] == c[2] for c in FRONTEIRA_COLADO + FRONTEIRA_SEM_CPF)
+    # Nenhum caso de fixture traz um CPF de DV válido.
+    for _id, entrada, _esperado in (
+        FRONTEIRA_ESPACO + FRONTEIRA_COLADO + FRONTEIRA_SEM_CPF
+    ):
+        for trecho in _grupos(_digitos(entrada), 11):
+            if len(trecho) == 11:
+                assert not _cpf_valido(trecho), _id
+
+
+def test_issue_213_r3_quem_nao_e_ei_nao_muda_na_fronteira(tmp_path: Path) -> None:
+    todos = FRONTEIRA_ESPACO + FRONTEIRA_SEM_CPF + FRONTEIRA_COLADO
+    nomes = {
+        n: (id_, NAO_EI, e, f"Loja {e}") for n, (id_, e, _x) in enumerate(todos, 1)
+    }
+    recorte = ler_recorte_rfb(**_arquivos(tmp_path, nomes))
+    por_cnpj = {e["cnpj"]: e for e in recorte.estabelecimentos}
+    for n, (id_, entrada, _esperado) in enumerate(todos, start=1):
+        assert por_cnpj[cnpj_sintetico(n)]["nome_empresarial"] == entrada, id_
+        assert por_cnpj[cnpj_sintetico(n)]["nome_fantasia"] == f"Loja {entrada}", id_
+    assert recorte.nomes_mascarados == 0

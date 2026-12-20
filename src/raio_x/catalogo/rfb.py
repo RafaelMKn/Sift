@@ -21,7 +21,9 @@ jurídicas), aplica o recorte do Beta e entrega o lote ao `publicar` do catálog
   (natureza 2135), a sequência de 9, 10 ou 11 dígitos (contígua ou com `.`, `-`, espaço ou
   `/` entre os dígitos; `mascarar_cpf_no_nome`) é trocada por uma máscara fixa antes de o
   registro chegar ao `publicar`. O resto do nome sai como entrou: de 1 a 8 dígitos, o CNPJ
-  e o número de 12 dígitos ou mais não mudam.
+  e o número de 12 dígitos ou mais não mudam, salvo as duas exceções da #129 para o CPF no
+  formato antigo (`<CPF>-5` e o CPF separado do vizinho por espaço), descritas em
+  `mascarar_cpf_no_nome`.
 
 Memória (#184): cada arquivo é lido em lotes de `tamanho_lote` registros e o que a leitura
 acha vai para um banco SQLite temporário em disco (`disco.py`), em lotes, sem acumular
@@ -768,13 +770,18 @@ def mascarar_cpf_no_nome(nome: str) -> str:
       (`.`, `-`, espaço ou `/`) entre dois dígitos, em qualquer posição do nome e colada
       ou não a letras. A cadeia INTEIRA de dígitos e separadores, nas duas pontas, precisa
       ter de 9 a 11 dígitos: o dígito que vem depois de um separador faz parte da cadeia.
-      Para o CPF de 11 dígitos no formato 3-3-3-2 (#129), só `.`, `-` e `/` colam um
-      vizinho; o espaço separa dois números (`0001 <CPF>`). Exceção histórica da #129:
-      `<CPF>-5` (hífen e um único dígito isolado) sai mascarado e o `-5` fica.
+      Duas exceções, ambas da #129 e ambas só para o CPF de 11 dígitos no formato 3-3-3-2:
+      (1) `<CPF>-5` (hífen e um único dígito isolado) sai mascarado e o `-5` fica; (2) só
+      `.`, `-` e `/` colam um vizinho, e o espaço separa dois números (`0001 <CPF>`,
+      `<CPF> <CNPJ>`): o CPF é mascarado e o vizinho vale como número próprio (9 a 11
+      dígitos mascara; 8 ou menos e 12 ou mais ficam). Preservar o CPF inteiro nesse caso
+      deixaria um CPF visível, contra a #111.
     - Todo o resto fica como está: CNPJ (14 dígitos, com ou sem pontuação), números de 1
       a 8 dígitos (ano, "24 Horas", série curta), cadeias de 12 dígitos ou mais (inteiras,
-      com qualquer separador, em qualquer borda), e dígitos que não são ASCII (`²`,
-      arábico-índico, largura total). A segunda aplicação da máscara não muda o resultado.
+      com qualquer separador, em qualquer borda, salvo quando trazem um CPF no formato
+      antigo separado do vizinho por espaço, as duas exceções acima), e dígitos que não
+      são ASCII (`²`, arábico-índico, largura total). A segunda aplicação da máscara não
+      muda o resultado.
     """
 
     def trocar(achado: re.Match[str]) -> str:
