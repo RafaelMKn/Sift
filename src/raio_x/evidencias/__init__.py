@@ -1,0 +1,58 @@
+"""Claim, Evidence, revisão auditada e estados, em memória (#200, parte 1 da #41).
+
+Contrato, estados e regra de relevância: `docs/engenharia/evidencias.md`.
+"""
+
+from raio_x.evidencias.armazenamento import (
+    ArmazenamentoEmMemoria,
+    ArmazenamentoEvidencias,
+    LeituraDeObservacoes,
+)
+from raio_x.evidencias.erros import (
+    ConteudoDivergente,
+    EvidenciaInvalida,
+    TrechoNaoEncontrado,
+    VereditoInvalido,
+)
+from raio_x.evidencias.relevancia import ValidadorSemantico
+from raio_x.evidencias.servico import ServicoEvidencias
+from raio_x.evidencias.tipos import (
+    Claim,
+    Dimensao,
+    EstadoClaim,
+    Evidence,
+    EvidenceRef,
+    EvidenciaDoClaim,
+    Metodo,
+    Natureza,
+    Revisao,
+    SituacaoDoClaim,
+    TipoEvidencia,
+    Veredito,
+    VersaoDoClaim,
+)
+
+__all__ = [
+    "ArmazenamentoEmMemoria",
+    "ArmazenamentoEvidencias",
+    "Claim",
+    "ConteudoDivergente",
+    "Dimensao",
+    "EstadoClaim",
+    "EvidenciaDoClaim",
+    "EvidenciaInvalida",
+    "Evidence",
+    "EvidenceRef",
+    "LeituraDeObservacoes",
+    "Metodo",
+    "Natureza",
+    "Revisao",
+    "ServicoEvidencias",
+    "SituacaoDoClaim",
+    "TipoEvidencia",
+    "TrechoNaoEncontrado",
+    "ValidadorSemantico",
+    "Veredito",
+    "VereditoInvalido",
+    "VersaoDoClaim",
+]
