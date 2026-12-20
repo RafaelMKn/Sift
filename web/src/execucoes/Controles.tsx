@@ -1,0 +1,134 @@
+import { type MouseEvent, useEffect, useRef, useState } from "react";
+import {
+  type AcaoDeControle,
+  type EstadoExecucao,
+  podeExecutar,
+} from "./tipos";
+
+const ROTULO: Record<AcaoDeControle, string> = {
+  pausar: "Pausar",
+  cancelar: "Cancelar execução",
+  retomar: "Retomar",
+  duplicar: "Duplicar pesquisa",
+};
+const ORDEM: readonly AcaoDeControle[] = [
+  "pausar",
+  "retomar",
+  "cancelar",
+  "duplicar",
+];
+
+/**
+ * Os quatro controles. Enquanto um pedido não volta, todos ficam desabilitados
+ * e um segundo clique é ignorado mesmo antes de a tela redesenhar; os cliques
+ * seguintes de um duplo clique também, mesmo que o pedido volte na hora. Cancelar
+ * não tem volta e pede uma confirmação.
+ */
+export function Controles({
+  estado,
+  aoPedir,
+}: {
+  estado: EstadoExecucao;
+  aoPedir: (acao: AcaoDeControle) => Promise<void>;
+}) {
+  const [pedindo, setPedindo] = useState<AcaoDeControle | null>(null);
+  const [confirmando, setConfirmando] = useState(false);
+  const trava = useRef(false);
+  const confirmar = useRef<HTMLButtonElement>(null);
+  const grupo = useRef<HTMLFieldSetElement>(null);
+  const devolverFoco = useRef(false);
+
+  const voltarAoCancelar = useRef(false);
+
+  useEffect(() => {
+    if (confirmando) confirmar.current?.focus();
+    else if (voltarAoCancelar.current) {
+      voltarAoCancelar.current = false;
+      grupo.current
+        ?.querySelector<HTMLButtonElement>('[data-acao="cancelar"]')
+        ?.focus();
+    }
+  }, [confirmando]);
+
+  // Botão desabilitado perde o foco; ao fim do pedido ele volta para o primeiro
+  // controle que ainda vale (ou para o grupo), em vez de cair no corpo da página.
+  useEffect(() => {
+    if (pedindo !== null || !devolverFoco.current) return;
+    devolverFoco.current = false;
+    const livre = grupo.current?.querySelector<HTMLButtonElement>(
+      "button:not(:disabled)",
+    );
+    (livre ?? grupo.current)?.focus();
+  }, [pedindo]);
+
+  async function pedir(acao: AcaoDeControle) {
+    if (trava.current) return;
+    trava.current = true;
+    devolverFoco.current = true;
+    setConfirmando(false);
+    setPedindo(acao);
+    try {
+      await aoPedir(acao);
+    } finally {
+      trava.current = false;
+      setPedindo(null);
+    }
+  }
+
+  // O segundo clique de um duplo clique (detail > 1) é do mesmo gesto: sem isto,
+  // uma fonte que responde na hora solta a trava entre os dois cliques.
+  const repeticao = (e: MouseEvent) => e.detail > 1;
+
+  function clicar(acao: AcaoDeControle, e: MouseEvent) {
+    if (repeticao(e)) return;
+    if (acao === "cancelar") setConfirmando(true);
+    else void pedir(acao);
+  }
+
+  if (confirmando) {
+    return (
+      <fieldset className="exec-controles">
+        <legend>Cancelar esta execução? Não há como desfazer.</legend>
+        <button
+          ref={confirmar}
+          type="button"
+          className="btn danger sm"
+          onClick={(e) => {
+            if (!repeticao(e)) void pedir("cancelar");
+          }}
+        >
+          Confirmar cancelamento
+        </button>
+        <button
+          type="button"
+          className="btn ghost sm"
+          onClick={() => {
+            voltarAoCancelar.current = true;
+            setConfirmando(false);
+          }}
+        >
+          Manter execução
+        </button>
+      </fieldset>
+    );
+  }
+
+  return (
+    <fieldset ref={grupo} tabIndex={-1} className="exec-controles">
+      <legend className="sr-only">Controles da execução</legend>
+      {ORDEM.map((acao) => (
+        <button
+          key={acao}
+          type="button"
+          data-acao={acao}
+          className={`btn sm ${acao === "cancelar" ? "danger" : "ghost"}`}
+          disabled={pedindo !== null || !podeExecutar(acao, estado)}
+          aria-busy={pedindo === acao}
+          onClick={(e) => clicar(acao, e)}
+        >
+          {pedindo === acao ? `${ROTULO[acao]}…` : ROTULO[acao]}
+        </button>
+      ))}
+    </fieldset>
+  );
+}

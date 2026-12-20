@@ -1,0 +1,135 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { type CodigoErroFonte, ErroFonte, mensagemDoErro } from "./fonte";
+
+export interface OpcoesDoRecurso<T> {
+  /** Intervalo do polling em ms; nulo ou 0 desliga. */
+  intervaloMs: number | null;
+  /**
+   * Junta a resposta ao que já existe. Com `combinar` a resposta é sempre
+   * aplicada (juntar é idempotente); sem ele vale só a mais nova já emitida.
+   */
+  combinar?: (anterior: T | null, resposta: T) => T;
+}
+
+export interface Recurso<T> {
+  dados: T | null;
+  erro: string | null;
+  /** Código do erro quando a fonte o informou (ex.: `nao_encontrada`). */
+  codigoDoErro: CodigoErroFonte | null;
+  carregando: boolean;
+  atualizadoEm: Date | null;
+  recarregar: () => void;
+  /** Aplica um resultado já conhecido (ex.: o de uma ação) e vence respostas mais antigas. */
+  definir: (atualizar: (anterior: T | null) => T | null) => void;
+}
+
+/**
+ * Carrega e atualiza por polling. O próximo pedido só sai depois que o anterior
+ * volta, então não há pedidos sobrepostos. Respostas fora de ordem não
+ * desfazem o que já foi aplicado; falha mantém os últimos dados e mostra o erro.
+ */
+export function useRecurso<T>(
+  buscar: () => Promise<T>,
+  { intervaloMs, combinar }: OpcoesDoRecurso<T>,
+): Recurso<T> {
+  const [dados, setDados] = useState<T | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [codigoDoErro, setCodigo] = useState<CodigoErroFonte | null>(null);
+  const [carregando, setCarregando] = useState(true);
+  const [atualizadoEm, setAtualizadoEm] = useState<Date | null>(null);
+  const atual = useRef<T | null>(null);
+  const emitido = useRef(0);
+  const aplicado = useRef(0);
+  const emVoo = useRef(false);
+  const repetir = useRef(false);
+  const intervaloRef = useRef(intervaloMs);
+  const vivo = useRef(true);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const buscarRef = useRef(buscar);
+  buscarRef.current = buscar;
+  const combinarRef = useRef(combinar);
+  combinarRef.current = combinar;
+
+  const gravar = useCallback((novo: T | null) => {
+    atual.current = novo;
+    setDados(novo);
+  }, []);
+
+  const buscarUmaVez = useCallback(async () => {
+    const ticket = ++emitido.current;
+    try {
+      const resposta = await buscarRef.current();
+      if (!vivo.current) return;
+      const juntar = combinarRef.current;
+      if (juntar) gravar(juntar(atual.current, resposta));
+      else if (ticket > aplicado.current) {
+        aplicado.current = ticket;
+        gravar(resposta);
+      }
+      setErro(null);
+      setCodigo(null);
+      setAtualizadoEm(new Date());
+    } catch (e) {
+      if (!vivo.current) return;
+      setErro(mensagemDoErro(e));
+      setCodigo(e instanceof ErroFonte ? e.codigo : null);
+    }
+  }, [gravar]);
+
+  // Um pedido por vez. Um pedido novo durante outro vira uma repetição logo
+  // depois, para nunca perder o que mudou enquanto o anterior voltava. O
+  // próximo ciclo do polling só é agendado quando a fila esvazia.
+  const carregar = useCallback(async () => {
+    if (emVoo.current) {
+      repetir.current = true;
+      return;
+    }
+    emVoo.current = true;
+    clearTimeout(timer.current);
+    do {
+      repetir.current = false;
+      await buscarUmaVez();
+    } while (repetir.current && vivo.current);
+    emVoo.current = false;
+    if (!vivo.current) return;
+    setCarregando(false);
+    if (intervaloRef.current)
+      timer.current = setTimeout(() => void carregar(), intervaloRef.current);
+  }, [buscarUmaVez]);
+
+  useEffect(() => {
+    vivo.current = true;
+    return () => {
+      vivo.current = false;
+      clearTimeout(timer.current);
+    };
+  }, []);
+
+  // Muda o intervalo: reinicia o ciclo com a nova cadência.
+  useEffect(() => {
+    intervaloRef.current = intervaloMs;
+    void carregar();
+  }, [carregar, intervaloMs]);
+
+  const definir = useCallback(
+    (atualizar: (anterior: T | null) => T | null) => {
+      aplicado.current = ++emitido.current;
+      gravar(atualizar(atual.current));
+    },
+    [gravar],
+  );
+
+  const recarregar = useCallback(() => {
+    void carregar();
+  }, [carregar]);
+
+  return {
+    dados,
+    erro,
+    codigoDoErro,
+    carregando,
+    atualizadoEm,
+    recarregar,
+    definir,
+  };
+}
