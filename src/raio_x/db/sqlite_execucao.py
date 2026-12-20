@@ -13,10 +13,12 @@ Nenhuma mensagem de erro traz caminho nem valor gravado.
 """
 
 import json
+import math
 import sqlite3
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
 from raio_x.db.sqlite_base import (
     Conexoes,
@@ -32,6 +34,7 @@ from raio_x.erros import (
     ErroPersistencia,
     EstadoAnteriorDivergente,
     ExecucaoInvalida,
+    LeaseInvalido,
     ReferenciaInexistente,
     TransicaoInvalida,
 )
@@ -89,6 +92,23 @@ def _item(linha: Linha | None) -> Linha | None:
 def _evento(linha: Linha) -> Linha:
     linha["carga"] = json.loads(linha["carga"])
     return linha
+
+
+def _lease_lido(valor: object) -> datetime | None:
+    """O instante de um lease gravado, ou `None` se ele é ilegível ou não tem fuso.
+
+    Quem recebe `None` trata o lease como vencido: é a regra da recuperação após reinício (#147),
+    e a fila a repete para que as duas decidam igual sobre as mesmas linhas. Um valor não
+    canônico mas legível e com fuso (outro deslocamento, sem microssegundos) vale pelo instante
+    que representa, não pela ordem do texto.
+    """
+    if not isinstance(valor, str):
+        return None
+    try:
+        lido = datetime.fromisoformat(valor)
+    except ValueError:
+        return None
+    return lido if lido.tzinfo is not None else None
 
 
 class ExecucaoSqlite:
@@ -474,3 +494,410 @@ class ExecucaoSqlite:
             )
         )
         return [_evento(linha) for linha in linhas]
+
+    # ------------------------------------------------------------------ fila (#146)
+    # Operações da fila durável (`raio_x.execucao.fila`). Cada uma é uma transação curta em
+    # `BEGIN IMMEDIATE`: o dono e a validade do lease são conferidos na própria transação que
+    # grava, então um item nunca tem dois donos válidos. Uma recusa levanta antes de gravar.
+    # O relógio é de quem chama, mas é LIDO AQUI, já com a trava de escrita: `relogio` devolve o
+    # instante canônico (`AAAA-MM-DDTHH:MM:SS.ffffff+00:00`, UTC, o formato em que a ordem do texto
+    # é a do tempo). Ler antes da trava deixaria a espera por ela cruzar a validade do lease sem
+    # que a conferência percebesse. Um lease já gravado é interpretado como instante, não
+    # ordenado como texto: ilegível ou sem fuso conta como vencido (`_lease_lido`).
+    _LIMITE_JSON_DO_ITEM = 1_048_576  # caracteres do JSON; o banco confere o mesmo teto
+    _LIMITE_DO_DONO = 200
+    _LIMITE_DO_LEASE_S = (
+        3600  # repete a fila; `tests/execucao/test_fila.py` confere os dois
+    )
+    _ESTADOS_DE_EXECUCAO_DA_FILA = frozenset(
+        {"rodando"}
+    )  # execuções que entregam itens
+
+    @staticmethod
+    def _instante(valor: object, campo: str) -> str:
+        if not isinstance(valor, str) or len(valor) != 32:
+            raise ExecucaoInvalida(
+                f"O campo {campo} deve ser um instante UTC canônico."
+            )
+        try:
+            datetime.strptime(valor, "%Y-%m-%dT%H:%M:%S.%f+00:00")
+        except ValueError:
+            raise ExecucaoInvalida(
+                f"O campo {campo} deve ser um instante UTC canônico."
+            ) from None
+        return valor
+
+    @staticmethod
+    def _relogio(relogio: object) -> Callable[[], str]:
+        if not callable(relogio):
+            raise ExecucaoInvalida(
+                "O relógio deve ser uma função que devolve o instante."
+            )
+        return cast(
+            "Callable[[], str]", relogio
+        )  # o que ele devolve, `_ler_relogio` confere
+
+    @classmethod
+    def _ler_relogio(cls, relogio: Callable[[], str]) -> str:
+        """Só chame dentro da transação de escrita, já com a trava."""
+        return cls._instante(relogio(), "agora")
+
+    @classmethod
+    def _dono(cls, valor: object) -> str:
+        if not isinstance(valor, str) or not valor or len(valor) > cls._LIMITE_DO_DONO:
+            raise ExecucaoInvalida(
+                f"O dono deve ser um texto de 1 a {cls._LIMITE_DO_DONO} caracteres."
+            )
+        return valor
+
+    @staticmethod
+    def _tentativa(valor: object) -> int:
+        if not isinstance(valor, int) or isinstance(valor, bool) or valor < 1:
+            raise ExecucaoInvalida("A tentativa deve ser um inteiro de 1 em diante.")
+        return valor
+
+    @classmethod
+    def _duracao(cls, valor: object) -> timedelta:
+        """A duração do lease como `timedelta`, sempre de pelo menos 1 microssegundo.
+
+        O `timedelta` tem resolução de 1 microssegundo: `0.0000001` s é positivo, mas vira zero, e um
+        lease de duração zero já nasce vencido (o prazo é igual ao relógio). A conferência é feita
+        sobre o valor convertido, antes de qualquer leitura do relógio ou gravação.
+        """
+        if (
+            isinstance(valor, bool)
+            or not isinstance(valor, int | float)
+            or not math.isfinite(valor)
+            or not 0 < valor <= cls._LIMITE_DO_LEASE_S
+            or (duracao := timedelta(seconds=valor)) <= timedelta(0)
+        ):
+            raise ExecucaoInvalida(
+                "A duração do lease deve ser um número de segundos de pelo menos 1 microssegundo"
+                f" e até {cls._LIMITE_DO_LEASE_S}."
+            )
+        return duracao
+
+    @staticmethod
+    def _fim_do_lease(agora: str, duracao: timedelta) -> datetime:
+        return datetime.fromisoformat(agora) + duracao
+
+    @staticmethod
+    def _canonico(valor: datetime) -> str:
+        return valor.astimezone(UTC).isoformat(timespec="microseconds")
+
+    @staticmethod
+    def _item_por_id(
+        conexao: sqlite3.Connection, workspace_id: str, work_item_id: str
+    ) -> Linha | None:
+        return _item(
+            um(
+                conexao.execute(
+                    f"SELECT {_ITEM} FROM work_item WHERE workspace_id = ? AND work_item_id = ?",  # noqa: S608 — colunas fixas.
+                    (workspace_id, work_item_id),
+                )
+            )
+        )
+
+    def _conferir_posse(
+        self,
+        tx: sqlite3.Connection,
+        workspace_id: str,
+        work_item_id: str,
+        dono: str,
+        tentativa: int,
+        agora: str,
+    ) -> datetime:
+        """Dono vigente: item em execução, mesmo dono, mesma tentativa e lease ainda válido.
+
+        Devolve o fim do lease vigente. Lease ilegível ou sem fuso é lease vencido.
+        """
+        linha = self._item_por_id(tx, workspace_id, work_item_id)
+        if linha is None:
+            raise ReferenciaInexistente(
+                "O item não existe neste Workspace; nada foi gravado."
+            )
+        expira = _lease_lido(linha["lease_expira_em"])
+        if (
+            linha["estado"] != "em_execucao"
+            or linha["dono"] != dono
+            or linha["tentativas"] != tentativa
+            or expira is None
+            or expira <= datetime.fromisoformat(agora)
+        ):
+            raise LeaseInvalido(
+                "Quem pediu não é o dono vigente do item; nada foi gravado."
+            )
+        return expira
+
+    def _gravar_posse(
+        self,
+        tx: sqlite3.Connection,
+        workspace_id: str,
+        work_item_id: str,
+        dono: str,
+        tentativa: int,
+        agora: str,
+        mudanca: str,
+        parametros: tuple[Any, ...],
+    ) -> Linha:
+        """Confere a posse e grava `mudanca` (um trecho `SET`) na mesma transação; devolve a linha nova."""
+        self._conferir_posse(tx, workspace_id, work_item_id, dono, tentativa, agora)
+        gravado = tx.execute(
+            f"UPDATE work_item SET {mudanca}, atualizado_em = ?"  # noqa: S608 — `mudanca` é fixo e interno.
+            " WHERE workspace_id = ? AND work_item_id = ? AND estado = 'em_execucao'"
+            " AND dono = ? AND tentativas = ?",
+            (*parametros, agora, workspace_id, work_item_id, dono, tentativa),
+        )
+        if gravado.rowcount != 1:
+            raise LeaseInvalido(
+                "Quem pediu não é o dono vigente do item; nada foi gravado."
+            )
+        nova = self._item_por_id(tx, workspace_id, work_item_id)
+        if nova is None:
+            raise ErroPersistencia("Falha no banco de dados.")
+        return nova
+
+    def _liberar_vencidos(
+        self,
+        tx: sqlite3.Connection,
+        workspace_id: str,
+        agora: str,
+        investigation_run_id: str | None,
+    ) -> list[Linha]:
+        """Solta os itens `em_execucao` cujo lease venceu, ou não se lê, pelo instante e não pelo texto."""
+        filtro = " AND investigation_run_id = ?" if investigation_run_id else ""
+        parametros: tuple[Any, ...] = (workspace_id,)
+        if investigation_run_id:
+            parametros += (investigation_run_id,)
+        limite = datetime.fromisoformat(agora)
+        ids = [
+            linha[0]
+            for linha in tx.execute(
+                "SELECT work_item_id, lease_expira_em FROM work_item WHERE workspace_id = ?"  # noqa: S608 — `filtro` é fixo.
+                f" AND estado = 'em_execucao'{filtro} ORDER BY rowid",
+                parametros,
+            ).fetchall()
+            if (expira := _lease_lido(linha[1])) is None or expira <= limite
+        ]
+        for item in ids:
+            tx.execute(
+                "UPDATE work_item SET estado = CASE WHEN tentativas >= limite_tentativas"
+                " THEN 'falhou' ELSE 'pendente' END, dono = NULL, lease_expira_em = NULL,"
+                " atualizado_em = ? WHERE workspace_id = ? AND work_item_id = ?"
+                " AND estado = 'em_execucao'",
+                (agora, workspace_id, item),
+            )
+        linhas = [self._item_por_id(tx, workspace_id, item) for item in ids]
+        return [linha for linha in linhas if linha is not None]
+
+    @traduzindo
+    def tomar_work_item(
+        self,
+        workspace_id: str,
+        consumidor: str,
+        *,
+        relogio: Callable[[], str],
+        duracao_lease_s: float,
+        investigation_run_id: str | None = None,
+    ) -> Linha | None:
+        """Entrega ao `consumidor` o item pendente mais antigo, com lease de `duracao_lease_s`.
+
+        O relógio é lido já sob a trava, e tanto os leases vencidos quanto o prazo do novo lease
+        contam desse instante. Na mesma transação, primeiro devolve à fila (ou dá por `falhou`) os
+        leases vencidos, e só então escolhe: um item com lease vencido volta a ser tomado, e um item
+        com lease válido nunca. Só entram execuções que entregam itens (`rodando`). Cada tomada soma
+        uma tentativa e nunca passa de `limite_tentativas`. Sem item pronto devolve `None`.
+        """
+        self._dono(consumidor)
+        leitura = self._relogio(relogio)
+        duracao = self._duracao(duracao_lease_s)
+        if investigation_run_id is not None:
+            _exigir_texto(investigation_run_id, "investigation_run_id")
+        marcas = ", ".join("?" for _ in self._ESTADOS_DE_EXECUCAO_DA_FILA)
+        filtro = " AND w.investigation_run_id = ?" if investigation_run_id else ""
+        parametros: tuple[Any, ...] = (
+            workspace_id,
+            *sorted(self._ESTADOS_DE_EXECUCAO_DA_FILA),
+        )
+        if investigation_run_id:
+            parametros += (investigation_run_id,)
+        with escrita(self._c.tx) as tx:
+            agora = self._ler_relogio(leitura)
+            lease_expira_em = self._canonico(self._fim_do_lease(agora, duracao))
+            self._liberar_vencidos(tx, workspace_id, agora, investigation_run_id)
+            escolhido = tx.execute(
+                "SELECT w.work_item_id FROM work_item w JOIN investigation_run r"  # noqa: S608 — `marcas` e `filtro` são fixos.
+                " ON r.workspace_id = w.workspace_id AND r.investigation_run_id = w.investigation_run_id"
+                " WHERE w.workspace_id = ? AND w.estado = 'pendente'"
+                f" AND w.tentativas < w.limite_tentativas AND r.estado IN ({marcas}){filtro}"
+                " ORDER BY w.criado_em, w.rowid LIMIT 1",
+                parametros,
+            ).fetchone()
+            if escolhido is None:
+                return None
+            tx.execute(
+                "UPDATE work_item SET estado = 'em_execucao', dono = ?, lease_expira_em = ?,"
+                " tentativas = tentativas + 1, atualizado_em = ?"
+                " WHERE workspace_id = ? AND work_item_id = ? AND estado = 'pendente'",
+                (consumidor, lease_expira_em, agora, workspace_id, escolhido[0]),
+            )
+            tomado = self._item_por_id(tx, workspace_id, escolhido[0])
+            if tomado is None:
+                raise ErroPersistencia("Falha no banco de dados.")
+            return tomado
+
+    @traduzindo
+    def renovar_lease(
+        self,
+        workspace_id: str,
+        work_item_id: str,
+        *,
+        dono: str,
+        tentativa: int,
+        relogio: Callable[[], str],
+        duracao_lease_s: float,
+    ) -> Linha:
+        """Estende o lease do dono vigente; nunca o encurta. Recusa quem não é o dono vigente.
+
+        O relógio é lido sob a trava: o dono que esperou por ela até depois do vencimento é recusado.
+        """
+        _exigir_texto(work_item_id, "work_item_id")
+        self._dono(dono)
+        self._tentativa(tentativa)
+        leitura = self._relogio(relogio)
+        duracao = self._duracao(duracao_lease_s)
+        with escrita(self._c.tx) as tx:
+            agora = self._ler_relogio(leitura)
+            novo = self._fim_do_lease(agora, duracao)
+            atual = self._conferir_posse(
+                tx, workspace_id, work_item_id, dono, tentativa, agora
+            )
+            return self._gravar_posse(
+                tx,
+                workspace_id,
+                work_item_id,
+                dono,
+                tentativa,
+                agora,
+                "lease_expira_em = ?",
+                (self._canonico(max(atual, novo)),),
+            )
+
+    @traduzindo
+    def gravar_checkpoint(
+        self,
+        workspace_id: str,
+        work_item_id: str,
+        *,
+        dono: str,
+        tentativa: int,
+        relogio: Callable[[], str],
+        checkpoint: Any,
+        resultado_parcial: Any,
+    ) -> Linha:
+        """Substitui o checkpoint (obrigatório) e o resultado parcial (`None` o limpa) do dono vigente."""
+        _exigir_texto(work_item_id, "work_item_id")
+        self._dono(dono)
+        self._tentativa(tentativa)
+        leitura = self._relogio(relogio)
+        if checkpoint is None:
+            raise ExecucaoInvalida("O checkpoint é obrigatório.")
+        texto_checkpoint = _serializar(
+            checkpoint, "checkpoint", self._LIMITE_JSON_DO_ITEM
+        )
+        texto_resultado = (
+            None
+            if resultado_parcial is None
+            else _serializar(
+                resultado_parcial, "resultado_parcial", self._LIMITE_JSON_DO_ITEM
+            )
+        )
+        with escrita(self._c.tx) as tx:
+            return self._gravar_posse(
+                tx,
+                workspace_id,
+                work_item_id,
+                dono,
+                tentativa,
+                self._ler_relogio(leitura),
+                "checkpoint = ?, resultado_parcial = ?",
+                (texto_checkpoint, texto_resultado),
+            )
+
+    @traduzindo
+    def concluir_work_item(
+        self,
+        workspace_id: str,
+        work_item_id: str,
+        *,
+        dono: str,
+        tentativa: int,
+        relogio: Callable[[], str],
+        resultado: Any,
+    ) -> Linha:
+        """Conclui o item do dono vigente: o resultado substitui o parcial e o lease é liberado."""
+        _exigir_texto(work_item_id, "work_item_id")
+        self._dono(dono)
+        self._tentativa(tentativa)
+        leitura = self._relogio(relogio)
+        texto = (
+            None
+            if resultado is None
+            else _serializar(resultado, "resultado", self._LIMITE_JSON_DO_ITEM)
+        )
+        with escrita(self._c.tx) as tx:
+            return self._gravar_posse(
+                tx,
+                workspace_id,
+                work_item_id,
+                dono,
+                tentativa,
+                self._ler_relogio(leitura),
+                "estado = 'concluido', dono = NULL, lease_expira_em = NULL, resultado_parcial = ?",
+                (texto,),
+            )
+
+    @traduzindo
+    def falhar_work_item(
+        self,
+        workspace_id: str,
+        work_item_id: str,
+        *,
+        dono: str,
+        tentativa: int,
+        relogio: Callable[[], str],
+    ) -> Linha:
+        """Registra a falha do dono vigente: volta a `pendente` se sobra tentativa, senão `falhou`."""
+        _exigir_texto(work_item_id, "work_item_id")
+        self._dono(dono)
+        self._tentativa(tentativa)
+        leitura = self._relogio(relogio)
+        with escrita(self._c.tx) as tx:
+            return self._gravar_posse(
+                tx,
+                workspace_id,
+                work_item_id,
+                dono,
+                tentativa,
+                self._ler_relogio(leitura),
+                "estado = CASE WHEN tentativas >= limite_tentativas THEN 'falhou' ELSE 'pendente' END,"
+                " dono = NULL, lease_expira_em = NULL",
+                (),
+            )
+
+    @traduzindo
+    def liberar_leases_vencidos(
+        self,
+        workspace_id: str,
+        *,
+        relogio: Callable[[], str],
+        investigation_run_id: str | None = None,
+    ) -> list[Linha]:
+        """Devolve à fila os itens com lease vencido (ou `falhou`, se acabaram as tentativas)."""
+        leitura = self._relogio(relogio)
+        if investigation_run_id is not None:
+            _exigir_texto(investigation_run_id, "investigation_run_id")
+        with escrita(self._c.tx) as tx:
+            return self._liberar_vencidos(
+                tx, workspace_id, self._ler_relogio(leitura), investigation_run_id
+            )

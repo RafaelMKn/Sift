@@ -39,3 +39,7 @@ class TransicaoInvalida(ExecucaoInvalida):
 
 class EstadoAnteriorDivergente(ErroPersistencia):
     """O estado gravado já não é o esperado por quem pediu a transição; nada foi gravado."""
+
+
+class LeaseInvalido(ErroPersistencia):
+    """Quem pediu não é o dono vigente do item: lease vencido, outro dono ou tentativa antiga; nada foi gravado."""
