@@ -25,6 +25,10 @@ from raio_x.pistas import Action, Manifesto
 
 _VERSAO = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 _CASAS = 9
+# Teto de cada peso e de cada ponto por classe. Com ele, a soma ponderada dos quatro componentes
+# (cada um entre 0 e 1) e a soma dos pontos de todas as lacunas continuam finitas: sem estouro, sem
+# infinito dividido por infinito e sem NaN que quebre o desempate pela chave.
+MAXIMO_DE_PESO_OU_PONTO = 1_000_000.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,7 +42,7 @@ class Pesos:
 
     def __post_init__(self) -> None:
         for nome in ("custo", "novidade", "utilidade", "qualidade"):
-            numero(f"pesos.{nome}", getattr(self, nome))
+            numero(f"pesos.{nome}", getattr(self, nome), maximo=MAXIMO_DE_PESO_OU_PONTO)
         if not (self.custo or self.novidade or self.utilidade or self.qualidade):
             raise ConfiguracaoInvalida("pesos deve ter ao menos um peso maior que 0.")
 
@@ -53,7 +57,11 @@ class PontosPorClasse:
 
     def __post_init__(self) -> None:
         for nome in ("gate_impeditivo", "comercial", "opcional"):
-            numero(f"pontos_por_classe.{nome}", getattr(self, nome))
+            numero(
+                f"pontos_por_classe.{nome}",
+                getattr(self, nome),
+                maximo=MAXIMO_DE_PESO_OU_PONTO,
+            )
 
     def de(self, classe: ClasseDeCampo) -> float:
         return {
@@ -122,11 +130,19 @@ class Heuristica:
         return cls(
             versao=dados["versao"],
             pesos=Pesos(
-                **{k: numero(f"pesos.{k}", v) for k, v in pesos.items()},
+                **{
+                    k: numero(f"pesos.{k}", v, maximo=MAXIMO_DE_PESO_OU_PONTO)
+                    for k, v in pesos.items()
+                },
             ),
             custo_de_referencia=limites["custo_de_referencia"],
             pontos=PontosPorClasse(
-                **{k: numero(f"pontos_por_classe.{k}", v) for k, v in pontos.items()},
+                **{
+                    k: numero(
+                        f"pontos_por_classe.{k}", v, maximo=MAXIMO_DE_PESO_OU_PONTO
+                    )
+                    for k, v in pontos.items()
+                },
             ),
             qualidade_padrao=qualidade["padrao"],
             qualidade_por_adaptador=tuple(por_adaptador.items()),

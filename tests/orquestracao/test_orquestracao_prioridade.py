@@ -18,6 +18,7 @@ from orquestracao_sinteticas import (
 )
 
 from raio_x.orquestracao import (
+    Capacidades,
     ClasseDeCampo,
     ConfiguracaoInvalida,
     Heuristica,
@@ -316,3 +317,99 @@ def test_o_agendador_expoe_a_versao_e_a_heuristica() -> None:
     agendador = PriorityScheduler(h, CAPACIDADES)
     assert agendador.versao == "teste-1"
     assert agendador.heuristica is h
+
+
+# ---------------------------------------------------------------- aritmética finita (L-101)
+DOIS_CAMPOS = Capacidades.carregar(
+    {"ler_site": ["cnpj", "telefone"], "consultar_cnpj": ["cnpj", "telefone"]}
+)
+LACUNAS_COMERCIAIS = (
+    Lacuna("cnpj", ClasseDeCampo.COMERCIAL, ("ler_site", "consultar_cnpj")),
+    Lacuna("telefone", ClasseDeCampo.COMERCIAL, ("ler_site", "consultar_cnpj")),
+)
+LIMITE_DA_CALIBRACAO = 1_000_000.0
+
+
+def ordem_por_chave(h: Heuristica, acoes: list[Action]) -> tuple[list[Any], list[Any]]:
+    pontuadas = PriorityScheduler(h, DOIS_CAMPOS).ordenar(
+        acoes, manifestos=MANIFESTOS, lacunas=LACUNAS_COMERCIAIS, usos={}
+    )
+    return [p.acao.chave for p in pontuadas], [p.total for p in pontuadas]
+
+
+def duas_acoes_que_cobrem_os_dois_campos() -> list[Action]:
+    return [acao_site(SITE), acao_site(OUTRO_SITE)]
+
+
+@pytest.mark.parametrize(
+    "trocas",
+    [
+        {"pontos_por_classe__comercial": 1e308},
+        {"pontos_por_classe__gate_impeditivo": 1e308},
+        {"pontos_por_classe__opcional": 1e308},
+        {"pesos__utilidade": 1e308},
+        {"pesos__custo": 1e308, "pesos__novidade": 1e308, "pesos__qualidade": 1e308},
+        {"pesos__utilidade": 1e308, "pontos_por_classe__comercial": 1e308},
+        {"pontos_por_classe__comercial": LIMITE_DA_CALIBRACAO},
+        {
+            "pesos__utilidade": LIMITE_DA_CALIBRACAO,
+            "pesos__custo": LIMITE_DA_CALIBRACAO,
+        },
+    ],
+)
+def test_calibracao_aceita_nunca_gera_pontuacao_nao_finita_nem_ordem_instavel(
+    trocas: dict[str, Any],
+) -> None:
+    try:
+        h = Heuristica.carregar(dados(**trocas))
+    except ConfiguracaoInvalida:
+        return  # recusar na carga também vale: o valor não chega à aritmética.
+    acoes = duas_acoes_que_cobrem_os_dois_campos()
+    chaves_a, totais = ordem_por_chave(h, acoes)
+    chaves_b, _ = ordem_por_chave(h, list(reversed(acoes)))
+    assert all(math.isfinite(t) for t in totais)
+    assert chaves_a == chaves_b == sorted(chaves_a)  # empate: desempate pela chave
+
+
+@pytest.mark.parametrize(
+    ("trocas", "campo"),
+    [
+        ({"pontos_por_classe__comercial": 1e308}, "pontos_por_classe.comercial"),
+        ({"pontos_por_classe__opcional": 1e308}, "pontos_por_classe.opcional"),
+        ({"pesos__utilidade": 1e308}, "pesos.utilidade"),
+        ({"pesos__custo": 10**30}, "pesos.custo"),
+        (
+            {"pontos_por_classe__comercial": LIMITE_DA_CALIBRACAO * 2},
+            "pontos_por_classe.comercial",
+        ),
+    ],
+)
+def test_valor_acima_do_limite_e_recusado_pelo_campo_sem_repetir_o_valor(
+    trocas: dict[str, Any], campo: str
+) -> None:
+    valor = next(iter(trocas.values()))
+    with pytest.raises(ConfiguracaoInvalida) as erro:
+        Heuristica.carregar(dados(**trocas))
+    assert campo in str(erro.value)
+    assert str(valor) not in str(erro.value)
+
+
+def test_o_limite_exato_da_calibracao_vale_e_a_pontuacao_continua_finita() -> None:
+    h = Heuristica.carregar(
+        dados(
+            pontos_por_classe={
+                "gate_impeditivo": LIMITE_DA_CALIBRACAO,
+                "comercial": LIMITE_DA_CALIBRACAO,
+                "opcional": LIMITE_DA_CALIBRACAO,
+            },
+            pesos={
+                "custo": LIMITE_DA_CALIBRACAO,
+                "novidade": LIMITE_DA_CALIBRACAO,
+                "utilidade": LIMITE_DA_CALIBRACAO,
+                "qualidade": LIMITE_DA_CALIBRACAO,
+            },
+        )
+    )
+    chaves_a, totais = ordem_por_chave(h, duas_acoes_que_cobrem_os_dois_campos())
+    assert all(math.isfinite(t) and t > 0 for t in totais)
+    assert chaves_a == sorted(chaves_a)

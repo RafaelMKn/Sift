@@ -249,14 +249,15 @@ class Orquestrador:
         sabidos = self._conhecidos()
         for gate in sorted(self._objetivo.gates - self._aprovados - self._reprovados):
             veredito = self._gates.avaliar(gate, sabidos)
-            if veredito == VeredictoDeGate.APROVADO:
-                self._aprovados.add(gate)
-            elif veredito == VeredictoDeGate.REPROVADO:
-                self._reprovados.add(gate)
-            elif veredito != VeredictoDeGate.DESCONHECIDO:
+            # O tipo vem antes: um StrEnum compara igual ao texto, e texto não é veredito.
+            if not isinstance(veredito, VeredictoDeGate):
                 raise OrquestracaoInvalida(
                     "O avaliador de gates deve devolver um VeredictoDeGate."
                 )
+            if veredito is VeredictoDeGate.APROVADO:
+                self._aprovados.add(gate)
+            elif veredito is VeredictoDeGate.REPROVADO:
+                self._reprovados.add(gate)
 
     # ------------------------------------------------------------------ retrato
     def _retrato(self, motivo: MotivoDeParada) -> Retrato:

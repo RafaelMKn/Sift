@@ -190,6 +190,19 @@ def test_veredito_fora_do_contrato_e_recusado() -> None:
         )
 
 
+@pytest.mark.parametrize("texto", ["aprovado", "reprovado", "desconhecido", "talvez"])
+def test_texto_igual_a_um_veredito_nao_vale_como_veredito(texto: str) -> None:
+    # StrEnum compara igual ao texto: so o tipo VeredictoDeGate cumpre o contrato.
+    assert texto == "talvez" or VeredictoDeGate(texto) == texto
+    gates = GatesFalsos(lambda gate, conhecidos: texto)  # type: ignore[arg-type,return-value]
+    site = leitor_site()
+    objetivo = Objetivo(gates=frozenset({"gate_a"}), comerciais=frozenset({"cnpj"}))
+    orq = montar([site], objetivo=objetivo, avaliador_de_gates=gates)
+    with pytest.raises(OrquestracaoInvalida, match="VeredictoDeGate"):
+        orq.executar([SITE])
+    assert site.chamadas == []  # falha fechado: nada foi executado.
+
+
 def test_objetivo_com_gate_exige_o_avaliador_de_gates() -> None:
     objetivo = Objetivo(gates=frozenset({"gate_a"}), comerciais=frozenset())
     with pytest.raises(OrquestracaoInvalida, match="avaliador_de_gates"):

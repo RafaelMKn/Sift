@@ -61,7 +61,7 @@ Cada Action aprovada e ainda não executada recebe uma `Pontuacao`: a soma ponde
 | `utilidade` | Pontos das lacunas abertas que a capacidade da Action pode preencher, divididos pelos pontos de todas as lacunas abertas (0 se não há pontos). Cada lacuna vale `pontos_por_classe` da sua classe. |
 | `qualidade` | `qualidade.por_adaptador` do adaptador, ou `qualidade.padrao`. |
 
-`total = peso.custo·custo + peso.novidade·novidade + peso.utilidade·utilidade + peso.qualidade·qualidade`, arredondado a 9 casas. `ordenar` devolve da maior pontuação para a menor; o desempate é a `Action.chave` crescente. A mesma entrada dá a mesma ordem, em qualquer ordem de chegada das Actions. Toda `Pontuacao` leva a `versao` da heurística.
+`total = peso.custo·custo + peso.novidade·novidade + peso.utilidade·utilidade + peso.qualidade·qualidade`, arredondado a 9 casas. `ordenar` devolve da maior pontuação para a menor; o desempate é a `Action.chave` crescente. A mesma entrada dá a mesma ordem, em qualquer ordem de chegada das Actions. O teto de 1 000 000 em cada peso e em cada ponto mantém toda pontuação finita; sem ele, valores perto do máximo do `float` estourariam a soma e o NaN quebraria o desempate. Toda `Pontuacao` leva a `versao` da heurística.
 
 ## StopEvaluator
 
@@ -88,7 +88,7 @@ class AvaliadorDeGates(Protocol):
     def avaliar(self, gate: str, conhecidos: Collection[str]) -> VeredictoDeGate: ...
 ```
 
-`VeredictoDeGate` é `aprovado`, `reprovado` ou `desconhecido`. O orquestrador chama o avaliador no início e depois de cada Action, para cada gate ainda não decidido, com os campos conhecidos (sem os próprios gates que ainda não foram aprovados). `aprovado` conta o gate como campo conhecido e não é reavaliado; `reprovado` encerra com `gate_impeditivo`; `desconhecido` mantém a lacuna e é reavaliado no passo seguinte. Um veredito fora do enum levanta `OrquestracaoInvalida`. Um campo de gate presente no grafo não basta: o gate só conta quando o avaliador o aprova. O objetivo com gates exige um `avaliador_de_gates`. A implementação real fica no M4; os testes usam um falso.
+`VeredictoDeGate` é `aprovado`, `reprovado` ou `desconhecido`. O orquestrador chama o avaliador no início e depois de cada Action, para cada gate ainda não decidido, com os campos conhecidos (sem os próprios gates que ainda não foram aprovados). `aprovado` conta o gate como campo conhecido e não é reavaliado; `reprovado` encerra com `gate_impeditivo`; `desconhecido` mantém a lacuna e é reavaliado no passo seguinte. Um veredito fora do enum levanta `OrquestracaoInvalida`, e a checagem é pelo tipo: um texto igual a um membro (`"aprovado"`, `"reprovado"`, `"desconhecido"`) também é recusado, sem executar nada. Um campo de gate presente no grafo não basta: o gate só conta quando o avaliador o aprova. O objetivo com gates exige um `avaliador_de_gates`. A implementação real fica no M4; os testes usam um falso.
 
 ## Orquestrador
 
@@ -135,13 +135,13 @@ Os números ficam em [`calibracao.json`](../../src/raio_x/orquestracao/calibraca
 | Campo | Significado |
 | --- | --- |
 | `heuristica.versao` | Versão da heurística (`[a-z0-9._-]`, até 32 caracteres). Vai em todo retrato. |
-| `heuristica.pesos` | `custo`, `novidade`, `utilidade`, `qualidade`: números maiores ou iguais a 0, com ao menos um maior que 0. |
+| `heuristica.pesos` | `custo`, `novidade`, `utilidade`, `qualidade`: números de 0 a 1 000 000, com ao menos um maior que 0. |
 | `heuristica.limites.custo_de_referencia` | Inteiro maior ou igual a 1: o custo de manifesto que zera o componente de custo. |
-| `heuristica.pontos_por_classe` | `gate_impeditivo`, `comercial`, `opcional`: quanto vale preencher uma lacuna de cada classe. |
+| `heuristica.pontos_por_classe` | `gate_impeditivo`, `comercial`, `opcional`: quanto vale preencher uma lacuna de cada classe, de 0 a 1 000 000. |
 | `heuristica.qualidade` | `padrao` (0 a 1) e `por_adaptador` (nome do adaptador, de 0 a 1). |
 | `capacidades` | `capacidade → lista de campos` que ela pode preencher. |
 
-Configuração inválida levanta `ConfiguracaoInvalida` com o nome do campo (`pesos.custo`) e sem repetir o valor recebido: campo ausente (inclusive `versao`), campo desconhecido, peso negativo, não numérico, não finito ou booleano, faixa errada, JSON inválido e chave repetida. O nome de um campo desconhecido só aparece quando tem o formato seguro `[a-z][a-z0-9_]*`.
+Configuração inválida levanta `ConfiguracaoInvalida` com o nome do campo (`pesos.custo`) e sem repetir o valor recebido: campo ausente (inclusive `versao`), campo desconhecido, peso negativo, peso ou ponto acima de 1 000 000, não numérico, não finito ou booleano, faixa errada, JSON inválido e chave repetida. O nome de um campo desconhecido só aparece quando tem o formato seguro `[a-z][a-z0-9_]*`.
 
 **Como calibrar.** Troque os números em `calibracao.json` e a `heuristica.versao` no mesmo PR; o retrato passa a citar a versão nova. Os valores iniciais (`h1`) são um ponto de partida arbitrário, sem medição: não saem de dados reais. A calibração com dados medidos fica para quando houver execuções reais (parte 3).
 
