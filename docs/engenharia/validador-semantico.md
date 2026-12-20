@@ -1,0 +1,56 @@
+# Validador semântico com IA (#218)
+
+`raio_x.validador_ia.ValidadorIA` implementa o Protocol `ValidadorSemantico` de `raio_x.evidencias.relevancia` (contrato em [evidências](evidencias.md#validadorsemantico)). Ele segue o padrão do planejador semântico da orquestração ([orquestração](orquestracao.md#planejador-semântico-203)): usa `executar_estruturado`, de `raio_x.provedores_ia`, com saída estruturada e validada, prompt fixo em arquivo e dados delimitados.
+
+## Onde entra
+
+O `ServicoEvidencias` recebe o validador por injeção (`validador=ValidadorIA(...)`). A regra determinística decide primeiro, e o validador só é consultado quando ela fica `inconclusivo` e a Evidence tem trecho guardado. Por isso:
+
+- o que a regra determinística **nega** (FieldObservation do mesmo campo e alvo com outro valor, método `campo`) continua negado: o validador nem é chamado;
+- o que a regra **sustenta** não é revisto pelo validador;
+- uma Evidence de fonte restrita não tem trecho e não chega ao validador.
+
+`evidencias` não importa `provedores_ia` nem `validador_ia`. O módulo novo fica numa camada própria, logo acima de `evidencias`, porque precisa do tipo `Veredito` dela; os contratos estão no [`.importlinter`](../../.importlinter) e na [arquitetura de camadas](arquitetura-camadas.md).
+
+## Consulta
+
+- **Prompt:** `src/raio_x/prompts/validador_semantico.md`, carregado como mensagem de sistema.
+- **Mensagem do usuário:** um único bloco JSON entre `<trecho_da_evidencia>` e `</trecho_da_evidencia>`, só com `campo`, `valor` e `trecho`. O alvo não vai à IA. Dentro do JSON, os sinais de menor e maior (inclusive as variantes de largura total e pequenas) saem como escape `\uXXXX`. Um fechamento falso do delimitador dentro do trecho não fecha o bloco, e o trecho volta inteiro ao decodificar o JSON.
+- **Esquema da resposta:** `RespostaDoValidador`, com um único campo `veredito` (`sustenta`, `nao_sustenta` ou `inconclusivo`), `extra="forbid"` e validação estrita. Não há texto livre.
+- **Tetos:** os mesmos do `ServicoEvidencias` (trecho de 4000, valor de 2000 e campo de 200 caracteres). Entrada acima do teto não é cortada, porque um corte pode tirar uma negação: o validador responde `inconclusivo` sem consultar a IA.
+
+## Falha fechada
+
+O validador nunca levanta exceção para o serviço e sempre devolve um membro de `Veredito`. Sem decisão, devolve `inconclusivo`, que é o resultado da regra determinística quando ela o consulta.
+
+| Situação | Resultado | Código no log |
+| --- | --- | --- |
+| Alvo que não é `Alvo`, ou campo, valor ou trecho vazio ou de outro tipo | `inconclusivo`, sem consulta | `entrada_invalida` |
+| Campo, valor ou trecho acima do teto | `inconclusivo`, sem consulta | `fora_do_limite` |
+| Resposta fora do esquema nas duas tentativas, tempo esgotado, provedor sem chave ou qualquer exceção do executor | `inconclusivo` | `falha_do_provedor` |
+| Executor que devolve outro tipo que não `RespostaDoValidador`, ou um veredito que não é o texto exato do esquema | `inconclusivo` | `resposta_invalida` |
+| A IA responde `sustenta`, mas o valor não tem lastro no trecho | `inconclusivo` | `sem_lastro_no_trecho` |
+
+Resposta fora do esquema tem uma nova tentativa (`TENTATIVAS = 2`, feita por `executar_estruturado`). Uma exceção do SDK não tem nova tentativa. O log `validador_semantico_sem_decisao`, no logger `sift.validador_ia`, leva só o código fixo: nem o trecho, nem o valor, nem a mensagem da falha.
+
+## Lastro do valor no trecho
+
+`sustenta` só vale quando `valor_tem_lastro(valor, trecho)`: as palavras do valor (letras e dígitos, sem acento e sem caixa, depois de NFKD) aparecem no trecho em sequência e inteiras. Assim, `(11) 5555-0101` tem lastro em `11 5555 0101`, e `RJ` tem lastro em `no RJ`, mas não em `BRJ-9`. Sinônimo e abreviação (`24 horas` e `24h`) não têm lastro. Uma injeção obedecida pela IA não sustenta um valor que o trecho não mostra.
+
+`nao_sustenta` e `inconclusivo` não precisam de lastro. Um `nao_sustenta` do validador fica registrado no EvidenceRef e não entra na conta do conflito (ver [estados](evidencias.md#estados)).
+
+## Limites conhecidos
+
+- **Negação no que a regra lexical já sustenta.** Um trecho como `Não atendemos 24h` sai da regra determinística como `sustenta` e não chega ao validador. Mudar isso exige rever o serviço de evidências (o validador avaliar também os `sustenta` da regra lexical), o que fica fora desta parte.
+- **Injeção que escreve o próprio valor.** Se um trecho injetado traz o valor do Claim, a regra determinística já o sustenta pela presença do texto, antes do validador. O lastro do validador é a mesma regra de presença, um pouco mais tolerante com pontuação.
+- **IA real.** Só há IA simulada nos testes. O comportamento do esquema e do prompt com um provedor real, e o custo por chamada, ficam para a prova manual.
+
+## Como verificar
+
+```bash
+uv run pytest -q tests/validador_ia tests/evidencias
+uv run lint-imports
+uv run mypy --config-file mypy.ini src/raio_x/validador_ia.py
+```
+
+Os testes usam `executar_estruturado` real com um SDK falso, sem chave e sem rede. A bateria de prompt injection (`tests/validador_ia/test_validador_ia_injecao.py`) usa uma IA simulada que obedece às instruções do trecho e confere que a decisão não muda.
