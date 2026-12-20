@@ -37,6 +37,12 @@ MIN_VALOR_NO_TRECHO = 3
 MARCADORES_NEGACAO = ("nao", "nunca", "sem", "nenhum", "deixou de", "exceto")
 
 
+# Formas abreviadas que podem terminar em ponto seguido de espaço.
+_ABREVIACOES = frozenset(
+    {"aprox", "art", "av", "dr", "dra", "etc", "ex", "obs", "prof", "sra", "sr", "tel"}
+)
+
+
 class ValidadorSemantico(Protocol):
     """Decide se um trecho sustenta o valor de um campo, quando a regra determinística não decide.
 
@@ -98,13 +104,39 @@ def _tem_negacao(frase: str) -> bool:
     return any(any(_ocorrencias(m, sem_acentos)) for m in MARCADORES_NEGACAO)
 
 
+def _ponto_final(texto: str, pos: int) -> bool:
+    """Na dúvida, mantenha o marcador e o valor juntos (#222)."""
+    # Sem espaço, o ponto pode ser interno a um número (1.200) ou abreviação (p.ex.).
+    if pos + 1 < len(texto) and texto[pos + 1] != " ":
+        return False
+    inicio = pos
+    while inicio and texto[inicio - 1].isalnum():
+        inicio -= 1
+    palavra = texto[inicio:pos]
+    # "24h." pode encerrar a frase. O h final não é uma inicial.
+    if not palavra.isalpha():
+        return True
+    if len(palavra) == 1 or palavra in _ABREVIACOES:
+        return False
+    # O último ponto de uma abreviação composta também pode preceder um espaço.
+    return inicio == 0 or texto[inicio - 1] != "."
+
+
+def _limites_de_frase(texto: str) -> str:
+    """Marque os fins de frase sem mudar os índices do texto normalizado."""
+    return "".join(
+        "." if c in "!?" or (c == "." and _ponto_final(texto, i)) else " "
+        for i, c in enumerate(texto)
+    )
+
+
 def _sustenta_por_presenca(valor: str, trecho: str) -> bool:
     """Uma menção negada basta para deixar a decisão ao validador semântico."""
     v, t = normalizar(valor), normalizar(trecho)
     if len(v) < MIN_VALOR_NO_TRECHO:
         return False
     # Procure os limites fora do valor para preservar a pontuação dele (ex.: 1.200).
-    limites = t.replace("!", ".").replace("?", ".")
+    limites = _limites_de_frase(t)
     fim_frase = 0
     for inicio, fim in _ocorrencias(v, t):
         if fim <= fim_frase:

@@ -15,6 +15,19 @@ from raio_x.evidencias import EstadoClaim, Metodo, Veredito, VereditoInvalido
 from raio_x.evidencias.relevancia import Decisao, relevancia_deterministica
 
 
+NEGACOES_COM_PONTO = (
+    "Não há 1.200 vagas nem atendimento 24h.",
+    "Atendimento 24h e 1.200 vagas não estão disponíveis.",
+    "Não atendemos, p.ex., 24h.",
+    "Atendimento 24h, p.ex., não está disponível.",
+    "Não atendemos p.ex. 24h.",
+    "Atendimento 24h P. EX. não está disponível.",
+    "Não há aprox. 1.200 vagas nem atendimento 24h.",
+    "O plantão 24h da Dra. Silva não está disponível.",
+)
+FRASE_VIZINHA = "Não houve 1.200 inscrições. Atendimento 24h."
+
+
 def _decidir(
     trecho: str | None, valor: str = "24h", observacao: str | None = None
 ) -> Decisao:
@@ -52,6 +65,17 @@ def test_issue_222_negacao_na_frase_do_valor_e_inconclusiva(trecho: str) -> None
     assert _decidir(trecho) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
 
 
+@pytest.mark.parametrize("trecho", NEGACOES_COM_PONTO)
+def test_issue_222_ponto_interno_preserva_negacao(trecho: str) -> None:
+    assert _decidir(trecho) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
+
+
+def test_issue_222_negacao_com_numero_por_extenso() -> None:
+    assert _decidir("Não há mil vagas nem atendimento 24h.") == Decisao(
+        Veredito.INCONCLUSIVO, Metodo.NENHUM, None
+    )
+
+
 @pytest.mark.parametrize(
     ("trecho", "valor"),
     [
@@ -63,6 +87,11 @@ def test_issue_222_negacao_na_frase_do_valor_e_inconclusiva(trecho: str) -> None
         ("Não encontrou a loja? Nosso suporte funciona 24h.", "24h"),
         ("Nunca oferecemos 24horas. Plantão 24h.", "24h"),
         ("O prazo é 1.200 dias.", "1.200"),
+        (FRASE_VIZINHA, "24h"),
+        ("Atendimento 24h. Não houve 1.200 inscrições.", "24h"),
+        ("Não houve 1.200. Plantão 24h.", "24h"),
+        ("Há 1.200 vagas e atendimento 24h.", "24h"),
+        ("Atendemos, p.ex., 24h.", "24h"),
     ],
 )
 def test_afirmacao_ou_negacao_em_outra_frase_sustenta(trecho: str, valor: str) -> None:
@@ -82,18 +111,20 @@ def test_abaixo_do_minimo_nao_decide() -> None:
     )
 
 
+@pytest.mark.parametrize("trecho", ["Não atendemos 24h.", *NEGACOES_COM_PONTO])
 @pytest.mark.parametrize(
     ("observacao", "veredito"),
     [("24H", Veredito.SUSTENTA), ("12h", Veredito.NAO_SUSTENTA)],
 )
 def test_campo_tem_precedencia_sobre_negacao(
-    observacao: str, veredito: Veredito
+    trecho: str, observacao: str, veredito: Veredito
 ) -> None:
-    assert _decidir("Não atendemos 24h.", observacao=observacao) == Decisao(
+    assert _decidir(trecho, observacao=observacao) == Decisao(
         veredito, Metodo.CAMPO, observacao
     )
 
 
+@pytest.mark.parametrize("trecho", ["Não atendemos 24h.", *NEGACOES_COM_PONTO])
 @pytest.mark.parametrize(
     ("resposta", "esperado", "estado"),
     [
@@ -103,11 +134,10 @@ def test_campo_tem_precedencia_sobre_negacao(
     ],
 )
 def test_negacao_so_chega_ao_validador_injetado(
-    resposta: Veredito | None, esperado: Veredito, estado: EstadoClaim
+    trecho: str, resposta: Veredito | None, esperado: Veredito, estado: EstadoClaim
 ) -> None:
     falso = ValidadorFalso(resposta) if resposta is not None else None
     c = montar(validador=falso)
-    trecho = "Não atendemos 24h."
     c.observacoes.adicionar_snapshot(WS_A, "plantao", trecho.encode())
     claim = claim_telefone(c, campo="horario", valor="24h")
     ev = evidencia(c, snapshot_id="plantao", trecho=trecho)
@@ -124,9 +154,25 @@ def test_negacao_so_chega_ao_validador_injetado(
         ]
 
 
-def test_resposta_invalida_nao_grava_vinculo() -> None:
+def test_frase_vizinha_sustenta_sem_consultar_validador() -> None:
+    falso = ValidadorFalso(Veredito.NAO_SUSTENTA)
+    c = montar(validador=falso)
+    c.observacoes.adicionar_snapshot(WS_A, "plantao", FRASE_VIZINHA.encode())
+    claim = claim_telefone(c, campo="horario", valor="24h")
+    ev = evidencia(c, snapshot_id="plantao", trecho=FRASE_VIZINHA)
+    ref = c.servico.vincular(WS_A, claim.claim_id, ev.evidence_id).entidade
+    assert ref.relevancia is Veredito.SUSTENTA
+    assert ref.metodo is Metodo.VALOR_NO_TRECHO
+    assert falso.chamadas == []
+    assert (
+        c.servico.situacao(WS_A, claim.claim_id, prazo=PRAZO).estado
+        is EstadoClaim.OBSERVADO
+    )
+
+
+@pytest.mark.parametrize("trecho", ["Não atendemos 24h.", *NEGACOES_COM_PONTO])
+def test_resposta_invalida_nao_grava_vinculo(trecho: str) -> None:
     c = montar(validador=ValidadorFalso("sustenta"))
-    trecho = "Não atendemos 24h."
     c.observacoes.adicionar_snapshot(WS_A, "plantao", trecho.encode())
     claim = claim_telefone(c, campo="horario", valor="24h")
     ev = evidencia(c, snapshot_id="plantao", trecho=trecho)

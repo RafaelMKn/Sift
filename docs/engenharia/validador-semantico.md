@@ -16,8 +16,11 @@ O `ServicoEvidencias` recebe o validador por injeção (`validador=ValidadorIA(.
 
 Depois da comparação pelo método `campo`, se ela não decidiu, a regra procura o valor normalizado inteiro (mínimo de três caracteres). A função `valor_no_trecho` verifica a presença literal. Para decidir se essa presença sustenta o Claim, a regra também verifica a frase de cada ocorrência.
 
-A constante `MARCADORES_NEGACAO` reúne `não`, `nunca`, `sem`, `nenhum`, `deixou de` e `exceto`. A busca dos marcadores considera palavras inteiras, ignora caixa e acentos e reduz espaços consecutivos a um. Ponto, exclamação e interrogação delimitam a frase fora do valor. A regra não interpreta a gramática. Mesmo quando o marcador pode se referir a outro assunto na mesma frase, a decisão fica em aberto.
+A constante `MARCADORES_NEGACAO` reúne `não`, `nunca`, `sem`, `nenhum`, `deixou de` e `exceto`. A busca dos marcadores considera palavras inteiras, ignora caixa e acentos e reduz espaços consecutivos a um. A regra não interpreta a gramática. Mesmo quando o marcador pode se referir a outro assunto na mesma frase, a decisão fica em aberto.
 
+Fora do valor, exclamação e interrogação separam frases. Um ponto no meio do texto só separa frases se vier antes de um espaço e não parecer abreviação. A regra preserva iniciais, abreviações compostas como `p.ex.` e as formas de `_ABREVIACOES`, como `aprox.` e `Dra.`. É uma heurística lexical. Uma abreviação desconhecida pode passar por fim de frase, e uma abreviação no fim de uma frase pode unir duas frases.
+
+- Em `Não há 1.200 vagas nem atendimento 24h.` e `Não atendemos, p.ex., 24h.`, os pontos internos não separam a negação do valor. A decisão é `inconclusivo`. Em `Não houve 1.200 inscrições. Atendimento 24h.`, o ponto depois de `inscrições` separa as frases e o trecho sustenta `24h`.
 - Para o valor `24h`, tanto `Não atendemos 24h` quanto `Plantão 24h, exceto aos domingos` dão `inconclusivo`. Basta uma ocorrência com marcador, mesmo que haja outra afirmativa. O validador injetado decide. Sem ele e sem outro apoio, o Claim fica `desconhecido`.
 - Em `Atendemos 24h. Não entregamos.`, a negação está em outra frase. A decisão é `sustenta`, sem consultar o validador.
 
