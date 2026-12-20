@@ -140,6 +140,20 @@ FALAS_AUTONOMAS = (
 )
 
 
+def _falas_com_introducao(ponto: str) -> tuple[str, ...]:
+    """O valor ou a negação aparece antes da fala, fora das aspas."""
+    return tuple(
+        trecho
+        for abre, fecha in ASPAS
+        for trecho in (
+            f"A loja não confirmou: {abre}O horário das entregas mudou{ponto}{fecha} "
+            "Atendimento 24h por telefone.",
+            f"No atendimento 24h, a loja informou: {abre}Respondemos pelo telefone{ponto}{fecha} "
+            "Não fazemos entregas.",
+        )
+    )
+
+
 NEGACOES = (
     "Não atendemos 24h.",
     *NEGACOES_COM_PONTO,
@@ -147,11 +161,13 @@ NEGACOES = (
     *NEGACOES_COM_CITACAO,
     *SEM_FRONTEIRA_REAL,
     *EXPRESSOES_INSERIDAS,
+    *_falas_com_introducao(""),
 )
 FRASE_VIZINHA = "Não houve 1.200 inscrições. Atendimento 24h."
 FRASES_SEPARADAS = (
     *FALAS_COM_PONTO,
     *FALAS_AUTONOMAS,
+    *_falas_com_introducao("."),
     FRASE_VIZINHA,
     "A loja informou: “Não fazemos entregas.” Atendimento 24h por telefone.",
     'A loja informou: "Não fazemos entregas." Atendimento 24h por telefone.',
@@ -223,6 +239,19 @@ def test_issue_222_citacao_na_mesma_frase_preserva_negacao(trecho: str) -> None:
 @pytest.mark.parametrize("trecho", EXPRESSOES_INSERIDAS)
 def test_issue_222_expressao_inserida_nao_separa_negacao(trecho: str) -> None:
     assert _decidir(trecho) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
+
+
+@pytest.mark.parametrize(
+    ("com_ponto", "sem_ponto"),
+    tuple(zip(_falas_com_introducao("."), _falas_com_introducao(""), strict=True)),
+)
+def test_issue_222_ponto_final_independe_da_introducao(
+    com_ponto: str, sem_ponto: str
+) -> None:
+    assert _decidir(sem_ponto) == Decisao(Veredito.INCONCLUSIVO, Metodo.NENHUM, None)
+    assert _decidir(com_ponto) == Decisao(
+        Veredito.SUSTENTA, Metodo.VALOR_NO_TRECHO, "24h"
+    )
 
 
 @pytest.mark.parametrize("trecho", FALAS_AUTONOMAS)

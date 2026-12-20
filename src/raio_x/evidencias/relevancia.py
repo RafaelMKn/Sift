@@ -66,8 +66,8 @@ _UNIDADES = frozenset(
 _ABERTURA_DAS_ASPAS = {'"': '"', "'": "'", "”": "“", "’": "‘", "»": "«"}
 
 
-# Indícios de complemento e de predicado ligado ao sujeito anterior. Só pesam
-# na fronteira ambígua entre uma abreviação citada e o restante do trecho.
+# Indícios de complemento e de predicado ligado ao sujeito anterior
+# quando o texto continua depois de uma citação.
 _CONECTIVOS = frozenset(
     [
         "ao",
@@ -229,14 +229,19 @@ def _inicia_frase(seguinte: str) -> bool:
 def _fecha_fala(
     frase: str, fechamento: str, seguinte: str, valor: str, abreviacao: bool
 ) -> bool:
-    """A citação não pode interromper uma relação iniciada fora dela (#222)."""
+    """Distinga o ponto final da fala do ponto de uma abreviação citada (#222)."""
     antes, abre, fala = frase.rpartition(_ABERTURA_DAS_ASPAS[fechamento])
-    if not abre or _tem_valor_ou_negacao(antes, valor):
+    if not abre:
         return False
+    sinal_na_introducao = _tem_valor_ou_negacao(antes, valor)
     if not abreviacao:
-        return True
+        # Uma nova frase encerra o alcance da introdução. Um complemento
+        # como “PARA o atendimento” ainda pode fazer parte da mesma oração.
+        return not sinal_na_introducao or _inicia_frase(seguinte)
 
     # No ponto ambíguo, a própria fala deve conter o valor ou a negação.
+    if sinal_na_introducao:
+        return False
     antes = antes.rstrip()
     if antes and antes[-1] != ":" and unicodedata.category(antes[-1]) != "Pd":
         return False
