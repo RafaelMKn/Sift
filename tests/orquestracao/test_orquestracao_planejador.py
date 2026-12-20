@@ -17,11 +17,14 @@ from orquestracao_sinteticas import (
 from planejador_sinteticas import (
     EV_OUTRO,
     EV_SITE,
+    OBJETIVO_PERFIL,
     EstimadorPorRecurso,
     PlanejadorFalso,
     Regra,
     cenario,
+    consulta_rfb_com_evidencias,
     escolher,
+    leitor_que_acha_o_perfil,
     proposta_para,
     sem_planejamento,
 )
@@ -355,3 +358,78 @@ def test_action_pendente_sem_pista_registrada_falha_alto() -> None:
     )
     with pytest.raises(OrquestracaoInvalida, match="sem pista de origem"):
         orquestrador.executar([SITE])
+
+
+# ---------------------------------------------------------------- cancelamento na consulta (L-109)
+def cancelar_na_consulta(regra: Regra, sinal: dict[str, bool], numero: int) -> Regra:
+    """Aciona o sinal dentro da consulta `numero` (0 = semente) e devolve o que a regra devolve."""
+    consultas = {"n": 0}
+
+    def com_cancelamento(
+        candidatas: tuple[Candidata, ...],
+        lacunas: tuple[Lacuna, ...],
+        conhecidos: frozenset[str],
+    ) -> object:
+        if consultas["n"] == numero:
+            sinal["cancelada"] = True
+        consultas["n"] += 1
+        return regra(candidatas, lacunas, conhecidos)
+
+    return com_cancelamento
+
+
+@pytest.mark.parametrize("passo", [0, 1], ids=["na_semente", "no_2o_passo"])
+@pytest.mark.parametrize(
+    "regra",
+    [
+        escolher(0),
+        nunca,
+        levantar(TimeoutError(TEXTO_DA_IA)),
+        levantar(ErroComTextoDaIA(TEXTO_DA_IA)),
+        lambda c, lac, _: replace(proposta_para(c[0], lac), campos=()),
+    ],
+    ids=["proposta_valida", "sem_proposta", "tempo", "erro", "proposta_invalida"],
+)
+def test_issue_203_cancelamento_durante_a_consulta_nao_executa_nem_reserva(
+    regra: Regra, passo: int
+) -> None:
+    sinal = {"cancelada": False}
+    rfb, leitor = consulta_rfb_com_evidencias(), leitor_que_acha_o_perfil()
+    orcamento = BudgetLedger(LIMITE_FOLGADO)
+    planejador = PlanejadorFalso(cancelar_na_consulta(regra, sinal, passo))
+    retrato = montar(
+        [rfb, leitor],
+        objetivo=OBJETIVO_PERFIL,
+        orcamento=orcamento,
+        planejador=planejador,
+        cancelada=lambda: sinal["cancelada"],
+    ).executar([CNPJ])
+
+    assert retrato.motivo is MotivoDeParada.CANCELADA
+    assert not retrato.reprovado
+    # A consulta aconteceu, mas nenhuma Action começou depois dela.
+    assert len(planejador.chamadas) == passo + 1
+    assert len(retrato.passos) == passo
+    assert len(rfb.chamadas) == passo
+    assert leitor.chamadas == []
+    # Nada reservado nem gasto pela escolha cancelada.
+    assert orcamento.reservado == Dimensoes()
+    assert orcamento.confirmado == Dimensoes(acoes=passo)
+    assert retrato.gasto == Dimensoes(acoes=passo)
+    # A Action escolhida continua pendente e o passo que não aconteceu fica registrado.
+    pendentes = {CONSULTAR} if passo == 0 else {LER_PRIMEIRO, LER_OUTRO}
+    assert set(retrato.nao_executadas) == pendentes
+    assert retrato.planejamento[-1] == Planejamento(
+        passo, OrigemDaEscolha.FALLBACK, MotivoDoFallback.CANCELADA_NA_CONSULTA
+    )
+    assert TEXTO_DA_IA not in repr(retrato)
+
+
+def test_cancelamento_antes_da_consulta_nao_consulta_o_planejador() -> None:
+    planejador = PlanejadorFalso(escolher(0))
+    retrato = cenario(planejador=planejador, cancelada=lambda: True).executar([CNPJ])
+    assert retrato.motivo is MotivoDeParada.CANCELADA
+    assert planejador.chamadas == []
+    assert retrato.passos == ()
+    assert retrato.gasto == Dimensoes()
+    assert retrato.planejamento == ()

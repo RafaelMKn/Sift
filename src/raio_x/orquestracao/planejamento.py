@@ -84,6 +84,7 @@ class MotivoDoFallback(StrEnum):
     ACIMA_DO_ORCAMENTO = "acima_do_orcamento"
     TEMPO_ESGOTADO = "tempo_esgotado"
     ERRO_DO_PLANEJADOR = "erro_do_planejador"
+    CANCELADA_NA_CONSULTA = "cancelada_na_consulta"
 
 
 @dataclass(frozen=True, slots=True)

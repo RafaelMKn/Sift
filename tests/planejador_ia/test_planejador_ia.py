@@ -14,13 +14,16 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from orquestracao_sinteticas import CNPJ, LIMITE_FOLGADO, OUTRO_SITE
+from orquestracao_sinteticas import CNPJ, LIMITE_FOLGADO, OUTRO_SITE, SITE, montar
 from planejador_sinteticas import (
     EV_OUTRO,
     EV_SITE,
+    OBJETIVO_PERFIL,
     EstimadorPorRecurso,
     PlanejadorFalso,
     cenario,
+    consulta_rfb_com_evidencias,
+    leitor_que_acha_o_perfil,
     sem_planejamento,
 )
 from pydantic import BaseModel
@@ -29,7 +32,9 @@ from raio_x import planejador_ia
 from raio_x.orquestracao import (
     BudgetLedger,
     Candidata,
+    Dimensoes,
     Lacuna,
+    MotivoDeParada,
     MotivoDoFallback,
     OrigemDaEscolha,
     Planejamento,
@@ -244,6 +249,64 @@ def test_escolha_acima_do_orcamento_cai_no_fallback() -> None:
     com = cenario(planejador=ia, **extras()).executar([CNPJ])
     assert sem_planejamento(com) == sem
     assert com.planejamento[1].motivo is MotivoDoFallback.ACIMA_DO_ORCAMENTO
+
+
+# ---------------------------------------------------------------- cancelamento na consulta (L-109)
+class SdkQueCancela(SdkFalso):
+    """Aciona o sinal de cancelamento dentro do pedido `numero` (0 = semente) e depois responde."""
+
+    def __init__(
+        self, respostas: Iterable[object], sinal: dict[str, bool], numero: int
+    ) -> None:
+        super().__init__(respostas)
+        self._sinal = sinal
+        self._numero = numero
+
+    def create(self, **kwargs: Any) -> SimpleNamespace:
+        if len(self.pedidos) == self._numero:
+            self._sinal["cancelada"] = True
+        return super().create(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "resposta",
+    [
+        escolha("c2", "p2", ["e2"]),
+        NENHUMA,
+        "texto sem JSON",
+        RuntimeError(MARCADOR_DA_IA),
+        TimeoutError(MARCADOR_DA_IA),
+    ],
+    ids=["proposta_valida", "sem_proposta", "fora_do_esquema", "excecao", "tempo"],
+)
+def test_issue_203_cancelamento_dentro_da_resposta_da_ia_nao_executa_nada(
+    resposta: object,
+) -> None:
+    sinal = {"cancelada": False}
+    sdk = SdkQueCancela([NENHUMA, resposta, resposta], sinal, numero=1)
+    ia = PlanejadorIA(executar=partial(executar_estruturado, sdk_anthropic=sdk))
+    rfb, leitor = consulta_rfb_com_evidencias(), leitor_que_acha_o_perfil()
+    orcamento = BudgetLedger(LIMITE_FOLGADO)
+    retrato = montar(
+        [rfb, leitor],
+        objetivo=OBJETIVO_PERFIL,
+        orcamento=orcamento,
+        planejador=ia,
+        cancelada=lambda: sinal["cancelada"],
+    ).executar([CNPJ])
+
+    assert retrato.motivo is MotivoDeParada.CANCELADA
+    assert len(rfb.chamadas) == 1
+    assert leitor.chamadas == []
+    assert len(retrato.passos) == 1
+    assert orcamento.reservado == Dimensoes()
+    assert retrato.gasto == Dimensoes(acoes=1)
+    # As duas leituras de site, inclusive a proposta, continuam pendentes.
+    assert {a.recurso for a in retrato.nao_executadas} == {SITE, OUTRO_SITE}
+    assert retrato.planejamento[-1] == Planejamento(
+        1, OrigemDaEscolha.FALLBACK, MotivoDoFallback.CANCELADA_NA_CONSULTA
+    )
+    assert MARCADOR_DA_IA not in repr(retrato)
 
 
 # ---------------------------------------------------------------- falhas do provedor

@@ -10,7 +10,7 @@ gastos chegam pelo `Medidor` injetado, e o cancelamento chega por um sinal injet
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
-from typing import Protocol
+from typing import Literal, Protocol
 
 from raio_x.orquestracao.erros import OrcamentoRecusado, OrquestracaoInvalida
 from raio_x.orquestracao.gates import AvaliadorDeGates, VeredictoDeGate
@@ -23,6 +23,7 @@ from raio_x.orquestracao.planejamento import (
     OrigemDaEscolha,
     Planejamento,
     PlanejadorSemantico,
+    Proposta,
     RegistroDePistas,
     validar,
 )
@@ -197,6 +198,8 @@ class Orquestrador:
     def _admitir_uma(self, situacao: Situacao) -> MotivoDeParada | None:
         """Reserva e executa a melhor Action que cabe; sem nenhuma que caiba, para."""
         admitida = self._reservar_a_melhor()
+        if admitida is MotivoDeParada.CANCELADA:
+            return self._parada.avaliar(replace(situacao, cancelada=True))
         if admitida is None:
             return self._parada.avaliar(replace(situacao, orcamento_bloqueia=True))
         pontuacao, reserva = admitida
@@ -204,7 +207,9 @@ class Orquestrador:
         self._executar(pontuacao, reserva)
         return None
 
-    def _reservar_a_melhor(self) -> tuple[Pontuacao, Reserva] | None:
+    def _reservar_a_melhor(
+        self,
+    ) -> tuple[Pontuacao, Reserva] | Literal[MotivoDeParada.CANCELADA] | None:
         lacunas = self._lacunas()
         ordem = self._agendador.ordenar(
             self._pendentes,
@@ -213,7 +218,20 @@ class Orquestrador:
             usos=self._usos,
         )
         if self._planejador is not None:
-            escolha = self._reservar_a_proposta(*self._planejador, ordem, lacunas)
+            consulta = self._consultar(*self._planejador, ordem, lacunas)
+            if self._cancelada():
+                # L-109: o sinal pode mudar durante a consulta. Cancelado aqui, nenhuma Action
+                # nova é reservada nem começa, na proposta e no fallback.
+                motivo = MotivoDoFallback.CANCELADA_NA_CONSULTA
+                self._planejamento.append(
+                    Planejamento(len(self._passos), OrigemDaEscolha.FALLBACK, motivo)
+                )
+                return MotivoDeParada.CANCELADA
+            escolha = (
+                consulta
+                if isinstance(consulta, MotivoDoFallback)
+                else self._reservar_a_proposta(*consulta)
+            )
             if not isinstance(escolha, MotivoDoFallback):
                 return escolha
             self._planejamento.append(
@@ -229,17 +247,17 @@ class Orquestrador:
         return None
 
     # ------------------------------------------------------------------ planejador
-    def _reservar_a_proposta(
+    def _consultar(
         self,
         planejador: PlanejadorSemantico,
         origens: RegistroDePistas,
         ordem: tuple[Pontuacao, ...],
         lacunas: tuple[Lacuna, ...],
-    ) -> tuple[Pontuacao, Reserva] | MotivoDoFallback:
-        """Consulta o planejador e reserva a candidata proposta, ou devolve o motivo do fallback.
+    ) -> tuple[Candidata, Proposta] | MotivoDoFallback:
+        """Consulta o planejador e valida a proposta, ou devolve o motivo do fallback.
 
         Falha fechado: proposta inválida, exceção ou tempo esgotado não executam nada fora da lista
-        e deixam no Retrato só o código do motivo.
+        e deixam no Retrato só o código do motivo. Nada é reservado aqui.
         """
         candidatas = self._candidatas(origens, ordem)
         try:
@@ -249,12 +267,14 @@ class Orquestrador:
         except Exception:  # noqa: BLE001 — falha do planejador cai no fallback, sem repetir a mensagem.
             return MotivoDoFallback.ERRO_DO_PLANEJADOR
         try:
-            validada = validar(proposta, candidatas, lacunas)
+            return validar(proposta, candidatas, lacunas)
         except Exception:  # noqa: BLE001 — um objeto que quebra a comparação é proposta inválida.
             return MotivoDoFallback.PROPOSTA_INVALIDA
-        if isinstance(validada, MotivoDoFallback):
-            return validada
-        candidata, normalizada = validada
+
+    def _reservar_a_proposta(
+        self, candidata: Candidata, normalizada: Proposta
+    ) -> tuple[Pontuacao, Reserva] | MotivoDoFallback:
+        """Reserva a candidata da proposta validada; sem orçamento, devolve o motivo do fallback."""
         estimativa = self._estimador.estimar(
             candidata.acao, self._manifestos[candidata.acao.adaptador]
         )
