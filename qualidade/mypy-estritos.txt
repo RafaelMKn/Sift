@@ -34,6 +34,7 @@ raio_x.observacoes
 raio_x.pistas
 raio_x.pistas.erros
 raio_x.pistas.manifesto
+raio_x.pistas.politica
 raio_x.pistas.roteador
 raio_x.pistas.tipos
 raio_x.db.sqlite
