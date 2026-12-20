@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from raio_x.execucao.ciclo import Ciclo  # noqa: E402
 from raio_x.lotes import HistoricoLotes  # noqa: E402
 from raio_x.web.app import criar_app  # noqa: E402
+from raio_x.web.tarefas_duraveis import TarefasDuraveis  # noqa: E402
 
 
 def _lote_concluido(tmp_path, tarefas):
@@ -213,3 +214,75 @@ def test_dupla_conclusao_de_duas_instancias_mantem_lote_concluido_e_ativo(
     assert execucao_do_banco(tmp_path, tarefa["id"])["estado"] == "concluida"
     assert _estados_dos_lotes(tmp_path)[tarefa["lote_id"]][0] == "concluido"
     assert _ativo(tmp_path) == tarefa["lote_id"]
+
+
+@pytest.mark.parametrize(
+    ("parada", "ativacao_manual", "ativo_final"),
+    [
+        ("antes_da_escrita", False, "novo"),
+        ("antes_da_escrita", True, "antigo"),
+        ("antes_da_transicao", False, "novo"),
+        ("antes_da_transicao", True, "antigo"),
+    ],
+    ids=[
+        "outra_conclui_antes_e_ninguem_mexe",
+        "outra_conclui_antes_e_ha_ativacao_manual",
+        "esta_escreve_antes_da_outra_concluir",
+        "ativacao_manual_depois_da_escrita_desta",
+    ],
+)
+def test_dupla_conclusao_nao_toma_o_ponteiro_de_volta_nem_apaga_a_ativacao_manual(
+    tmp_path, monkeypatch, parada, ativacao_manual, ativo_final
+):
+    """Rodada 6 (QA em 3f25db4): quem perde a conclusão não sobrescreve o ponteiro que ficou.
+
+    A primeira instância para antes de gravar o histórico (`antes_da_escrita`) ou antes da
+    transição no banco (`antes_da_transicao`); a segunda adota a execução e a conclui. Com ativação
+    manual do lote de antes (depois da conclusão da segunda), a escolha manual fica; sem ela, o
+    ponteiro fica no lote novo. O lote termina `concluido` e a execução `concluida` nos quatro casos.
+    """
+    relogio = Relogio()
+    primeiro = montar(tmp_path, ligar(tmp_path, relogio), Buscador())
+    buscador_adotante = Buscador()
+    segundo = montar(tmp_path, ligar(tmp_path, relogio), buscador_adotante)
+    antigo = _lote_concluido(tmp_path, primeiro)
+    chegou, seguir = threading.Event(), threading.Event()
+    alvo, nome = (
+        (TarefasDuraveis, "ao_concluir")
+        if parada == "antes_da_escrita"
+        else (Ciclo, "concluir")
+    )
+    original = getattr(alvo, nome)
+
+    def parar(dono, *args, **kwargs):
+        if not chegou.is_set():  # só a primeira tentativa, a do dono original
+            chegou.set()
+            assert seguir.wait(10), "o teste não liberou o dono original"
+        return original(dono, *args, **kwargs)
+
+    monkeypatch.setattr(alvo, nome, parar)
+    cliente = _cliente(tmp_path, segundo)
+    try:
+        tarefa = primeiro.processar_planilha(csv_de(tmp_path, [URL_A]))
+        novo = tarefa["lote_id"]
+        assert chegou.wait(10)
+        assert execucao_do_banco(tmp_path, tarefa["id"])["estado"] == "rodando"
+        assert tarefa["id"] in segundo.na_subida().retomadas
+        segundo._exec.shutdown(wait=True)  # noqa: SLF001
+        assert execucao_do_banco(tmp_path, tarefa["id"])["estado"] == "concluida"
+        assert not buscador_adotante.urls  # a adotante não repetiu a coleta
+        assert _ativo(tmp_path) == novo
+        if ativacao_manual:
+            assert cliente.post(f"/api/lotes/{antigo}/ativar").status_code == 200
+            assert _ativo(tmp_path) == antigo
+    finally:
+        seguir.set()
+        primeiro._exec.shutdown(wait=True)  # noqa: SLF001
+        segundo._exec.shutdown(wait=True)  # noqa: SLF001
+        cliente.close()
+
+    assert execucao_do_banco(tmp_path, tarefa["id"])["estado"] == "concluida"
+    estados = _estados_dos_lotes(tmp_path)
+    assert estados[novo][0] == "concluido"
+    assert estados[antigo][0] == "concluido"
+    assert _ativo(tmp_path) == {"novo": novo, "antigo": antigo}[ativo_final]

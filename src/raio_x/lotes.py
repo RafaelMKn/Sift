@@ -199,6 +199,8 @@ class HistoricoLotes:
     def __init__(self, saida: Path):
         self._saida = saida.resolve()
         self._arquivo = self._saida / "lotes" / "historico.json"
+        # O ativo que o último `concluir` desta instância encontrou, lido na mesma escrita.
+        self.ativo_encontrado: str | None = None
 
     def _ler(self) -> dict:
         try:
@@ -266,12 +268,22 @@ class HistoricoLotes:
             return _com_ativo(lote, dados["ativo"])
 
     def concluir(self, lote_id: str) -> dict:
+        """Marca o lote `concluido` e o torna o ativo, numa escrita só.
+
+        Idempotente (#148): um lote que já consta `concluido` fica como está, com o `terminado_em` e o
+        ponteiro de quem o concluiu primeiro. Duas instâncias podem terminar a mesma execução (adoção
+        na subida depois do último item): a que chega depois não tem direito de tomar o ponteiro de
+        volta, nem sobre uma ativação manual feita no meio. O ativo que a chamada encontrou, lido na
+        mesma escrita, fica em `ativo_encontrado` para quem precisar desfazer a conclusão.
+        """
         with _HISTORICO_LOCK:
             dados = self._ler()
             lote = _exigir_lote(dados, lote_id)
-            lote.update(estado="concluido", terminado_em=_agora_iso())
-            dados["ativo"] = lote_id
-            self._gravar(dados)
+            self.ativo_encontrado = dados["ativo"]
+            if lote["estado"] != "concluido":
+                lote.update(estado="concluido", terminado_em=_agora_iso())
+                dados["ativo"] = lote_id
+                self._gravar(dados)
             return _com_ativo(lote, dados["ativo"])
 
     def desfazer_conclusao(self, lote_id: str, ativo_anterior: str | None) -> dict:
