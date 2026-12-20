@@ -3,6 +3,7 @@ import { criarFonteDeFixtures, DADOS_PADRAO } from "./fixtures";
 import { ErroFonte } from "./fonte";
 import {
   type AcaoDeTransicao,
+  ESTADO_DESCONHECIDO,
   type EstadoExecucao,
   type Execucao,
   TRANSICOES,
@@ -10,6 +11,8 @@ import {
 
 /** Invariantes de execucao.md que valem para qualquer execução devolvida pela fonte. */
 function invariantes(e: Execucao) {
+  if (e.estado === ESTADO_DESCONHECIDO)
+    throw new Error("fixture com estado desconhecido");
   const terminal = TRANSICOES[e.estado].length === 0;
   expect(e.terminada_em !== null).toBe(terminal);
   if (e.terminada_em !== null) expect(e.terminada_em >= e.criada_em).toBe(true);

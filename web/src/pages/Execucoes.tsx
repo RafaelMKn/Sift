@@ -5,8 +5,8 @@ import { useMonitor } from "../execucoes/contexto";
 import {
   EstadoTag,
   instante,
-  ROTULO_EXECUCAO,
-  ROTULO_ORIGEM,
+  rotuloDaOrigem,
+  rotuloDoEstado,
 } from "../execucoes/rotulos";
 import { type Execucao, ehTerminal } from "../execucoes/tipos";
 import { useRecurso } from "../execucoes/useRecurso";
@@ -38,12 +38,14 @@ function Tabela({ execucoes }: { execucoes: readonly Execucao[] }) {
                 </Link>
               </th>
               <td>
-                <EstadoTag rotulo={ROTULO_EXECUCAO[e.estado]} />
+                <EstadoTag rotulo={rotuloDoEstado(e.estado)} />
               </td>
-              <td>{ROTULO_ORIGEM[e.tipo_origem]}</td>
+              <td>{rotuloDaOrigem(e.tipo_origem)}</td>
               <td>{instante(e.criada_em, false)}</td>
               <td>{instante(e.terminada_em, false)}</td>
-              <td>{ehTerminal(e.estado) ? (e.motivo ?? "—") : "—"}</td>
+              <td>
+                {ehTerminal(e.estado) ? (e.motivo ?? e.erro ?? "—") : "—"}
+              </td>
             </tr>
           ))}
         </tbody>

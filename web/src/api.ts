@@ -202,6 +202,12 @@ export interface Tarefa {
   arquivo?: string;
   lote_id?: string;
   resultado_id?: string | null; // consulta: id da loja em /api/lojas/{id}
+  // Execução durável (docs/engenharia/execucao-tarefas.md). A união de `estado` acima não muda:
+  // o estado completo vem em `estado_execucao`, só nas rotas com a execução ligada.
+  estado_execucao?: string;
+  investigation_run_id?: string;
+  iniciada_em?: string | null;
+  motivo?: string | null;
 }
 export type ProvedorIA = "anthropic" | "openai" | "openrouter" | "claude_cli";
 export interface StatusIA {

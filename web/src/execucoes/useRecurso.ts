@@ -9,6 +9,11 @@ export interface OpcoesDoRecurso<T> {
    * aplicada (juntar é idempotente); sem ele vale só a mais nova já emitida.
    */
   combinar?: (anterior: T | null, resposta: T) => T;
+  /**
+   * Diz, a cada resposta aplicada, que o recurso não muda mais: o polling não
+   * agenda a próxima leitura. "Atualizar agora" e `recarregar` ainda leem.
+   */
+  parar?: (dados: T) => boolean;
 }
 
 export interface Recurso<T> {
@@ -29,8 +34,8 @@ export interface Recurso<T> {
  * desfazem o que já foi aplicado; falha mantém os últimos dados e mostra o erro.
  */
 export function useRecurso<T>(
-  buscar: () => Promise<T>,
-  { intervaloMs, combinar }: OpcoesDoRecurso<T>,
+  buscar: (() => Promise<T>) | null,
+  { intervaloMs, combinar, parar }: OpcoesDoRecurso<T>,
 ): Recurso<T> {
   const [dados, setDados] = useState<T | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -49,6 +54,8 @@ export function useRecurso<T>(
   buscarRef.current = buscar;
   const combinarRef = useRef(combinar);
   combinarRef.current = combinar;
+  const pararRef = useRef(parar);
+  pararRef.current = parar;
 
   const gravar = useCallback((novo: T | null) => {
     atual.current = novo;
@@ -56,9 +63,11 @@ export function useRecurso<T>(
   }, []);
 
   const buscarUmaVez = useCallback(async () => {
+    const buscarAgora = buscarRef.current;
+    if (!buscarAgora) return;
     const ticket = ++emitido.current;
     try {
-      const resposta = await buscarRef.current();
+      const resposta = await buscarAgora();
       if (!vivo.current) return;
       const juntar = combinarRef.current;
       if (juntar) gravar(juntar(atual.current, resposta));
@@ -93,7 +102,10 @@ export function useRecurso<T>(
     emVoo.current = false;
     if (!vivo.current) return;
     setCarregando(false);
-    if (intervaloRef.current)
+    const dadosAtuais = atual.current;
+    const parou =
+      dadosAtuais !== null && (pararRef.current?.(dadosAtuais) ?? false);
+    if (intervaloRef.current && !parou)
       timer.current = setTimeout(() => void carregar(), intervaloRef.current);
   }, [buscarUmaVez]);
 

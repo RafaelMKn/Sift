@@ -58,7 +58,9 @@ describe("funil, orçamento, motivo e parciais", () => {
     await abrir("ex-concluida");
     expect(
       screen.getByRole("region", { name: "Meta e orçamento" }),
-    ).toHaveTextContent("A fonte não informou meta nem orçamento.");
+    ).toHaveTextContent(
+      "Ainda não disponível: a fonte não informou meta nem orçamento.",
+    );
   });
 
   it("execução parada mostra o motivo; execução em curso diz que não parou", async () => {

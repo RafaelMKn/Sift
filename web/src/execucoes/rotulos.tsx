@@ -1,4 +1,10 @@
-import type { EstadoExecucao, EstadoItem, TipoOrigem } from "./tipos";
+import {
+  ESTADO_DESCONHECIDO,
+  type EstadoExecucao,
+  type EstadoItem,
+  type EstadoMonitorado,
+  type TipoOrigem,
+} from "./tipos";
 
 type Rotulo = { texto: string; classe: string };
 
@@ -14,6 +20,18 @@ export const ROTULO_EXECUCAO: Record<EstadoExecucao, Rotulo> = {
   falhou: { texto: "Falhou", classe: "err" },
 };
 
+const ROTULO_DESCONHECIDO: Rotulo = {
+  texto: "Estado desconhecido",
+  classe: "neutral",
+};
+
+/** Rótulo do estado; o que o monitor não conhece vira um rótulo neutro, nunca um erro. */
+export function rotuloDoEstado(estado: EstadoMonitorado): Rotulo {
+  return estado === ESTADO_DESCONHECIDO
+    ? ROTULO_DESCONHECIDO
+    : ROTULO_EXECUCAO[estado];
+}
+
 export const ROTULO_ITEM: Record<EstadoItem, Rotulo> = {
   pendente: { texto: "Pendente", classe: "neutral" },
   em_execucao: { texto: "Em execução", classe: "info" },
@@ -27,6 +45,10 @@ export const ROTULO_ORIGEM: Record<TipoOrigem, string> = {
   prospeccao: "Prospecção",
   migrada: "Migrada",
 };
+
+export function rotuloDaOrigem(origem: TipoOrigem | null): string {
+  return origem ? ROTULO_ORIGEM[origem] : "—";
+}
 
 export function EstadoTag({ rotulo }: { rotulo: Rotulo }) {
   return <span className={`tag dot ${rotulo.classe}`}>{rotulo.texto}</span>;

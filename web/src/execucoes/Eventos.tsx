@@ -6,14 +6,21 @@ export const LIMITE_POR_FONTE = 20;
 
 export function EventosPorFonte({
   eventos,
+  disponivel = true,
 }: {
   eventos: readonly EventoDeExecucao[];
+  /** Falso quando a fonte não tem eventos: o bloco diz isso e não conta nada. */
+  disponivel?: boolean;
 }) {
   const grupos = agruparPorFonte(eventos);
   return (
     <section className="card exec-bloco" aria-labelledby="exec-eventos">
       <h2 id="exec-eventos">Eventos por fonte</h2>
-      {grupos.length === 0 ? (
+      {!disponivel ? (
+        <p className="muted">
+          Ainda não disponível: a API de tarefas não registra eventos.
+        </p>
+      ) : grupos.length === 0 ? (
         <p className="muted">Nenhum evento registrado até agora.</p>
       ) : (
         grupos.map(({ fonte, eventos: lista }) => (

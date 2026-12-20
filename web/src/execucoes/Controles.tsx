@@ -1,7 +1,7 @@
 import { type MouseEvent, useEffect, useRef, useState } from "react";
 import {
   type AcaoDeControle,
-  type EstadoExecucao,
+  type EstadoMonitorado,
   podeExecutar,
 } from "./tipos";
 
@@ -27,9 +27,12 @@ const ORDEM: readonly AcaoDeControle[] = [
 export function Controles({
   estado,
   aoPedir,
+  acoes = ORDEM,
 }: {
-  estado: EstadoExecucao;
+  estado: EstadoMonitorado;
   aoPedir: (acao: AcaoDeControle) => Promise<void>;
+  /** Os controles que a fonte oferece; os outros nem aparecem. */
+  acoes?: readonly AcaoDeControle[];
 }) {
   const [pedindo, setPedindo] = useState<AcaoDeControle | null>(null);
   const [confirmando, setConfirmando] = useState(false);
@@ -116,7 +119,7 @@ export function Controles({
   return (
     <fieldset ref={grupo} tabIndex={-1} className="exec-controles">
       <legend className="sr-only">Controles da execução</legend>
-      {ORDEM.map((acao) => (
+      {ORDEM.filter((acao) => acoes.includes(acao)).map((acao) => (
         <button
           key={acao}
           type="button"
