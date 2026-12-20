@@ -126,6 +126,7 @@
 }
 .prospectar .pq-plano,
 .prospectar .pq-inicio,
+.prospectar .pq-duplicar,
 .prospectar .pq-iniciada {
   display: grid;
   gap: var(--ds-space-3);
