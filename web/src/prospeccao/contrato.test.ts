@@ -54,12 +54,19 @@ const tupla = (fonte: string, nome: string): string[] => {
   return [...achado[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 };
 
+/** O padrão como o cliente o escreve: `\d` do Python só vale como `[0-9]` com `re.ASCII` (#185). */
 const padrao = (nome: string): string => {
-  const achado = new RegExp(`^${nome} = re\\.compile\\(r"(.*)"\\)$`, "m").exec(
-    plano_py,
-  );
+  const achado = new RegExp(
+    `^${nome} = re\\.compile\\(r"(.*?)"(, re\\.ASCII)?\\)$`,
+    "m",
+  ).exec(plano_py);
   if (!achado) throw new Error(`padrão ${nome} não encontrado`);
-  return achado[1];
+  const [, fonte, ascii] = achado;
+  if (fonte.includes("\\d") && !ascii)
+    throw new Error(
+      `padrão ${nome} usa \\d sem re.ASCII: aceita dígito Unicode`,
+    );
+  return fonte.replaceAll("\\d", "[0-9]");
 };
 
 function tabelaDoPlano(): string[] {
@@ -123,14 +130,12 @@ describe("os tipos conferem com docs/engenharia/discovery.md", () => {
   });
 
   it("os formatos de UF, município, CNAE e exclusão são os do Python, com dígito só ASCII", () => {
-    // O `\d` do `re` em texto aceita dígito Unicode, e o servidor ainda aceita
-    // (#185, defeito do servidor): o cliente usa `[0-9]`, sem a flag `u`.
-    const doCliente = (nome: string) => padrao(nome).replaceAll("\\d", "[0-9]");
-    const ancorado = (nome: string) => `^${doCliente(nome)}$`;
+    // Sem `re.ASCII`, o `\d` do Python aceitaria dígito Unicode (#185): `padrao` falha.
+    const ancorado = (nome: string) => `^${padrao(nome)}$`;
     expect(PADROES.cnae.source).toBe(ancorado("_CNAE"));
     expect(PADROES.uf.source).toBe(ancorado("_UF"));
     expect(PADROES.municipio.source).toBe(ancorado("_MUNICIPIO"));
-    expect(PADROES.exclusao.source).toBe(`^(?:${doCliente("_EXCLUSAO")})$`);
+    expect(PADROES.exclusao.source).toBe(`^(?:${padrao("_EXCLUSAO")})$`);
     for (const p of Object.values(PADROES)) expect(p.flags).toBe("");
   });
 

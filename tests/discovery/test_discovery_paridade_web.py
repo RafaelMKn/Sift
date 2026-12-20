@@ -5,9 +5,8 @@ A tabela `web/src/prospeccao/paridade-plano.json` é lida por este teste, contra
 Cada caso traz a entrada, o veredito e, nos recusados, o campo que o QueryPlan aponta.
 Aceito aqui e recusado lá (ou o contrário) quebra um dos dois testes.
 
-Os casos com `servidor_aceita` são os de dígito Unicode não ASCII no CNAE e na exclusão:
-o cliente os recusa, e o `QueryPlan` de hoje os aceita (defeito do servidor, #185). Ficam
-como xfail estrito: quando a #185 entrar, o teste passa a falhar até a marca sair.
+Os casos de dígito Unicode não ASCII no CNAE e na exclusão são recusados nos dois lados:
+o `QueryPlan` os recusa desde a #185 (`re.ASCII`), e o cliente só aceita 0-9.
 """
 
 import json
@@ -40,21 +39,7 @@ TABELA = (
     / "paridade-plano.json"
 )
 CASOS: list[dict[str, Any]] = json.loads(TABELA.read_text(encoding="utf-8"))
-PARAMETROS = [
-    pytest.param(
-        caso,
-        id=f"{i:03d} {caso['nome']}",
-        marks=(
-            pytest.mark.xfail(
-                strict=True,
-                reason=f"{caso['servidor_aceita']}: o servidor ainda aceita dígito não ASCII",
-            )
-            if caso.get("servidor_aceita")
-            else ()
-        ),
-    )
-    for i, caso in enumerate(CASOS)
-]
+IDS = [f"{i:03d} {caso['nome']}" for i, caso in enumerate(CASOS)]
 
 
 def _criar(entrada: object) -> QueryPlan:
@@ -64,7 +49,7 @@ def _criar(entrada: object) -> QueryPlan:
     return QueryPlan.de_dict(entrada)
 
 
-@pytest.mark.parametrize("caso", PARAMETROS)
+@pytest.mark.parametrize("caso", CASOS, ids=IDS)
 def test_issue_182_queryplan_da_o_veredito_da_tabela(caso: dict[str, Any]) -> None:
     if caso["aceito"]:
         dados = _criar(caso["entrada"]).como_dict()
@@ -80,12 +65,10 @@ def test_issue_182_tabela_tem_os_casos_do_laudo() -> None:
     por_nome = {caso["nome"]: caso for caso in CASOS}
     assert len(por_nome) == len(CASOS)
     cnae = por_nome["cnae com digitos arabe-indicos"]
-    assert cnae["aceito"] is False
-    assert cnae["servidor_aceita"] == "#185"
+    assert cnae["aceito"] is False  # recusado desde a #185
     assert cnae["entrada"]["cnaes"] == ["\u0661\u0662\u0663\u0664\u0665\u0666\u0667"]
     eszett = por_nome["uf eszett (vira SS so em maiusculas)"]
     assert eszett["aceito"] is False
-    assert "servidor_aceita" not in eszett  # o servidor já recusa: tem de passar
     assert eszett["entrada"]["ufs"] == ["\u00df"]
     assert {c["campo"] for c in CASOS if not c["aceito"]} >= {
         "texto",

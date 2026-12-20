@@ -13,8 +13,6 @@ interface Caso {
   aceito: boolean;
   campo?: string;
   tambem?: string[];
-  /** Issue do servidor: o `QueryPlan` de hoje aceita o que o cliente recusa. */
-  servidor_aceita?: string;
   normalizado?: Record<string, unknown>;
 }
 
@@ -128,7 +126,7 @@ describe("o caminho do formulário não muda o veredito (sem conversão de caixa
       );
   });
 
-  it("CNAE com dígitos arabo-índicos digitado é recusado: o cliente só aceita 0-9 (#185)", () => {
+  it("CNAE com dígitos arabo-índicos digitado é recusado: só 0-9, como o QueryPlan desde a #185", () => {
     const valores = {
       ...VALORES_INICIAIS,
       texto: "loja",
@@ -158,9 +156,7 @@ describe("o caminho do formulário não muda o veredito (sem conversão de caixa
   );
 
   it("os casos do laudo estão na tabela", () => {
-    const cnae = doLaudo("cnae com digitos arabe-indicos");
-    expect([cnae.aceito, cnae.servidor_aceita]).toEqual([false, "#185"]);
-    const eszett = doLaudo("uf eszett (vira SS so em maiusculas)");
-    expect([eszett.aceito, eszett.servidor_aceita]).toEqual([false, undefined]);
+    expect(doLaudo("cnae com digitos arabe-indicos").aceito).toBe(false);
+    expect(doLaudo("uf eszett (vira SS so em maiusculas)").aceito).toBe(false);
   });
 });

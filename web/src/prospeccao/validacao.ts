@@ -28,9 +28,8 @@ class Recusa extends Error {}
 /**
  * Os formatos do contrato, com a âncora que o `fullmatch` do Python faz sozinho.
  * Dígito é só `0-9`. O `\d` do `re` do Python em texto aceita qualquer dígito
- * Unicode, e o `QueryPlan` ainda aceita o CNAE e a exclusão assim: isso é defeito
- * do servidor (#185), não regra a copiar; o cliente recusa o que o servidor deve
- * recusar. A UF é `[A-Z]{2}` sem converter a caixa (`ß` viraria `SS`).
+ * Unicode; o `QueryPlan` o restringe com `re.ASCII` desde a #185, e o cliente usa
+ * `[0-9]`. A UF é `[A-Z]{2}` sem converter a caixa (`ß` viraria `SS`).
  */
 export const PADROES = {
   cnae: /^[0-9]{7}$/,

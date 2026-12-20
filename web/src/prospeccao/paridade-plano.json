@@ -23,8 +23,7 @@
       "cnaes": ["\u0661\u0662\u0663\u0664\u0665\u0666\u0667"]
     },
     "aceito": false,
-    "campo": "cnaes",
-    "servidor_aceita": "#185"
+    "campo": "cnaes"
   },
   {
     "nome": "cnae com digitos devanagari",
@@ -35,8 +34,7 @@
       "cnaes": ["\u0967\u0968\u0969\u096a\u096b\u096c\u096d"]
     },
     "aceito": false,
-    "campo": "cnaes",
-    "servidor_aceita": "#185"
+    "campo": "cnaes"
   },
   {
     "nome": "cnae com digitos de largura total",
@@ -47,8 +45,7 @@
       "cnaes": ["\uff11\uff12\uff13\uff14\uff15\uff16\uff17"]
     },
     "aceito": false,
-    "campo": "cnaes",
-    "servidor_aceita": "#185"
+    "campo": "cnaes"
   },
   {
     "nome": "cnae misturando ASCII e outro sistema",
@@ -59,8 +56,7 @@
       "cnaes": ["1\u066234567"]
     },
     "aceito": false,
-    "campo": "cnaes",
-    "servidor_aceita": "#185"
+    "campo": "cnaes"
   },
   {
     "nome": "cnae com digitos matematicos fora do plano basico",
@@ -73,8 +69,7 @@
       ]
     },
     "aceito": false,
-    "campo": "cnaes",
-    "servidor_aceita": "#185"
+    "campo": "cnaes"
   },
   {
     "nome": "cnae ASCII",
@@ -431,8 +426,7 @@
       ]
     },
     "aceito": false,
-    "campo": "exclusoes",
-    "servidor_aceita": "#185"
+    "campo": "exclusoes"
   },
   {
     "nome": "exclusao cnpj ASCII",
@@ -463,8 +457,7 @@
       "exclusoes": ["osm:way:1\u0662\u0663"]
     },
     "aceito": false,
-    "campo": "exclusoes",
-    "servidor_aceita": "#185"
+    "campo": "exclusoes"
   },
   {
     "nome": "exclusao osm com 19 digitos",
