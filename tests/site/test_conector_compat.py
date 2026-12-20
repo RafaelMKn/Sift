@@ -1,6 +1,7 @@
-"""O conector entrega à análise o mesmo formato do Crawl4AI (#171): nada a jusante muda."""
+"""O conector entrega à análise o formato de resposta da coleta (#171): nada a jusante muda.
 
-from types import SimpleNamespace
+O formato é o do Crawl4AI, retirado na parte 5 da #38: a referência abaixo o fixa em cinco campos.
+"""
 
 import httpx
 import pytest
@@ -8,7 +9,7 @@ from site_conector import CNPJ, ambiente, html, site_completo
 from transporte_falso import pagina
 
 from raio_x.arquivos import ler_json_resultado
-from raio_x.coleta import coletar_linha, resposta_crawl4ai
+from raio_x.coleta import coletar_linha
 from raio_x.contatos import extrair_contatos
 from raio_x.pipeline import coletar_csv, verificar_pasta
 from raio_x.site.conector import BuscadorSite
@@ -29,16 +30,15 @@ def item(url: str = URL) -> dict[str, object]:
     }
 
 
-def do_crawl4ai(url: str, texto: str) -> dict[str, object]:
-    resultado = SimpleNamespace(
-        status_code=200,
-        redirected_url=None,
-        redirected_status_code=None,
-        markdown=SimpleNamespace(fit_markdown=texto, raw_markdown=texto),
-        success=True,
-        error_message="",
-    )
-    return resposta_crawl4ai(resultado, url)
+def resposta_de_referencia(url: str, texto: str) -> dict[str, object]:
+    """Resposta no formato fixado de hoje: os cinco campos, sem os extras do conector."""
+    return {
+        "status": 200,
+        "url_final": url,
+        "evidencia_loja": True,
+        "markdown": texto,
+        "erro": "",
+    }
 
 
 def formato(valor: object) -> object:
@@ -52,10 +52,12 @@ def formato(valor: object) -> object:
 
 def test_a_resposta_tem_as_chaves_e_os_tipos_que_a_coleta_le_hoje():
     resposta = ambiente(site_completo(BASE)).buscador()(URL)
-    crawl = do_crawl4ai(URL, resposta["markdown"])
+    referencia = resposta_de_referencia(URL, resposta["markdown"])
 
     assert set(resposta) >= CHAVES_DE_HOJE
-    assert {k: type(resposta[k]) for k in crawl} == {k: type(crawl[k]) for k in crawl}
+    assert {k: type(resposta[k]) for k in referencia} == {
+        k: type(v) for k, v in referencia.items()
+    }
     assert resposta["status"] == 200 and resposta["url_final"] == URL
     assert resposta["evidencia_loja"] is True and resposta["erro"] == ""
 
@@ -64,10 +66,12 @@ def test_o_registro_da_coleta_tem_os_mesmos_campos_de_hoje():
     amb = ambiente(site_completo(BASE))
     pelo_site = coletar_linha(item(), amb.buscador())
     texto = pelo_site["evidencia"]["markdown"]
-    pelo_crawl = coletar_linha(item(), lambda url: do_crawl4ai(url, texto))
+    pela_referencia = coletar_linha(
+        item(), lambda url: resposta_de_referencia(url, texto)
+    )
 
-    assert pelo_site["status_coleta"] == pelo_crawl["status_coleta"] == "ok"
-    assert formato(pelo_site) == formato(pelo_crawl)
+    assert pelo_site["status_coleta"] == pela_referencia["status_coleta"] == "ok"
+    assert formato(pelo_site) == formato(pela_referencia)
     assert pelo_site["evidencia"]["fonte"] == URL
 
 
@@ -164,7 +168,7 @@ def test_html_em_latin1_e_lido_pelo_charset_do_cabecalho():
 
 
 # ------------------------------------------------------------- pela pipeline inteira
-def test_a_pipeline_coleta_e_verifica_com_o_conector_no_lugar_do_crawl4ai(tmp_path):
+def test_a_pipeline_coleta_e_verifica_com_o_conector(tmp_path):
     entrada = tmp_path / "entrada.csv"
     entrada.write_text(f"id,url_bruta\n7,{URL}\n", encoding="utf-8")
     saida = tmp_path / "saida"

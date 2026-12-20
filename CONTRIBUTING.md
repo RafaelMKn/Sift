@@ -37,7 +37,7 @@ As etapas abaixo valem para quem tem acesso de colaborador ao repositório. O PR
 Requisitos: Python 3.12, [uv](https://docs.astral.sh/uv/) e o Node definido em [`.nvmrc`](.nvmrc). Na raiz do clone:
 
 ```bash
-uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra crawl
+uv sync --frozen --python 3.12 --extra web --extra db --extra dev
 (cd web && npm ci --no-audit --no-fund)
 .venv/bin/pytest -q
 ./verificar.sh tudo

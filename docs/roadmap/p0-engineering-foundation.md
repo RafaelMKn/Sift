@@ -57,7 +57,7 @@ As seções 0 e 1 registram o diagnóstico anterior à publicação do marco, de
 
 ### 1.5 DevSecOps
 - **Existe:** guardrails de URL contra SSRF/IP reservado (G1–G6), o modo `claude` CLI travado por loopback e `SIFT_ALLOW_LOCAL_CLI` (ADR 0004), `.env` fora do Git e mensagens de erro de IA sem segredo (`analise.py:259`).
-- **Lacunas:** não há SAST, auditoria de dependências no fluxo nem secret scanning. GitHub Secret Protection e CodeQL em repo privado são pagos (GHAS). O `db/docker-compose.yml` publica a 5432 em todas as interfaces, com senha literal `raio_x` e imagem `postgres:16` sem digest. O Chromium do Crawl4AI processa HTML hostil sem nenhuma política de isolamento registrada.
+- **Lacunas:** não há SAST, auditoria de dependências no fluxo nem secret scanning. GitHub Secret Protection e CodeQL em repo privado são pagos (GHAS). O `db/docker-compose.yml` publica a 5432 em todas as interfaces, com senha literal `raio_x` e imagem `postgres:16` sem digest. O Chromium do Crawl4AI processava HTML hostil sem nenhuma política de isolamento registrada. *[Histórico: o Crawl4AI e o Chromium dele saíram do código em 20/12/2026 (parte 5 da #38); a coleta é HTTP, sem navegador.]*
 
 ### 1.6 Testes
 - **Existe:** pytest com o marcador `llm` desligado por padrão, Postgres efêmero via `pgserver` e vitest com Testing Library.
@@ -103,7 +103,7 @@ Critérios: open-source, binário único quando possível, sem duplicar função
 | Segredos | **gitleaks** (binário, sem a action licenciada) | O secret scanning/push protection nativo em repo privado é pago |
 | Containers | Endurecer o compose (bind 127.0.0.1, credencial via env, imagem por digest). **Trivy só quando existir imagem própria** | Hoje não há Dockerfile do app. Scanner sem imagem para analisar não acrescenta nada |
 | Contrato da API | Snapshot do OpenAPI do FastAPI + **oasdiff** (breaking changes contra `main`) | Binário único, sem servidor |
-| E2E | **Playwright Python** (já vem como dependência do Crawl4AI) + pytest | Não acrescenta outro stack de browser |
+| E2E | **Playwright Python** (extra `e2e` do `pyproject.toml`; antes vinha como dependência do Crawl4AI, retirado em 20/12/2026) + pytest | Não acrescenta outro stack de browser |
 | Rede em teste | **pytest-socket** | Garante que teste unitário não chame site nem IA real |
 | Observabilidade | `logging` da stdlib com formatter JSON próprio + `contextvars` | Sem Prometheus, OTel collector nem Sentry no Beta local. Volta na Fase 2 |
 | Release | Tags SemVer + **notas de release automáticas do GitHub** (agrupadas pelo prefixo Conventional) | Descartados: release-please e git-cliff (mais uma ferramenta para 1 mantenedor) |
@@ -245,7 +245,7 @@ Convenção: cada ticket entrega a regra **e** o check que a aplica, além do tr
 - **Escopo:**
   - Compose com bind `127.0.0.1`, credenciais via `.env` e imagem por digest.
   - Revisão de `permissions` por job.
-  - Política de isolamento do Chromium do Crawl4AI: sem `--no-sandbox` fora do CI, perfil efêmero, sem credenciais no ambiente do browser.
+  - Política de isolamento do Chromium do Crawl4AI: sem `--no-sandbox` fora do CI, perfil efêmero, sem credenciais no ambiente do browser. *[Histórico: entregue no EF.09 e retirada com o Crawl4AI em 20/12/2026; não há navegador na coleta.]*
   - Regra para quando existir Dockerfile (usuário não root, Trivy no CI). **Não criar Dockerfile neste marco.**
 - **Aceite:**
   - [ ] `ss -ltn` com o compose de pé mostra 5432 só em loopback.

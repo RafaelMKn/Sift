@@ -1,9 +1,10 @@
 """
-coleta.py (antigo coleta_urls.py) — Coleta com Crawl4AI protegida pelos guardrails G1-G6 (guardrails_url.py).
+coleta.py (antigo coleta_urls.py) — Coleta de sites por HTTP protegida pelos guardrails G1-G6 (guardrails_url.py).
 
 Fluxo por linha da planilha:
     G1-G6 (guardrails_url.avaliar_lote) -> só APROVADA é acessada automaticamente
-    -> Crawl4AI -> verifica redirecionamento para outro domínio (G3/G4 no destino)
+    -> buscador do conector de site (`raio_x.site.conector.BuscadorSite`, HTTP, sem navegador)
+    -> verifica redirecionamento para outro domínio (G3/G4 no destino)
     -> se 404 em página interna, recuperar_404 (uma tentativa na raiz, mesmas verificações)
 
 Regras do spec (.scratch/coleta-de-urls/spec.md):
@@ -17,20 +18,13 @@ Uso:
 
 `resultado.json` é gravado no envelope de esquema vigente (`raio_x.arquivos`), de forma
 atômica. Se a pasta já tem um `resultado.json` de versão mais nova, a coleta recusa antes
-de abrir o navegador e não altera nada; o arquivo legado (sem envelope) é substituído.
+de abrir o buscador e não altera nada; o arquivo legado (sem envelope) é substituído.
 """
 
-import asyncio
 import csv
-import importlib
-import os
-import re
 import sys
-from collections.abc import Iterator, Mapping, MutableMapping
-from contextlib import contextmanager
 from datetime import datetime, UTC
 from pathlib import Path
-from threading import Lock
 from urllib.parse import urlsplit
 
 from raio_x.arquivos import (
@@ -60,14 +54,6 @@ MARKETPLACES = {
     "shein.com",
     "magazinevoce.com.br",
 }
-
-# Sinais de página bloqueada/vazia (WAF, captcha, exige JS).
-MARCAS_DE_BLOQUEIO = re.compile(
-    r"access denied|captcha|just a moment|attention required|403 forbidden|"
-    r"verify you are human|enable javascript|request blocked",
-    re.I,
-)
-MIN_CARACTERES_EVIDENCIA = 300
 
 
 # ------------------------------------------------------------------ 404
@@ -136,171 +122,6 @@ def recuperar_404(url: str, buscar) -> dict:
             "Raiz forneceu evidência da loja",
         )
         r["markdown"] = resp.get("markdown", "")
-    return r
-
-
-# ---------------------------------------------------- isolamento do Chromium
-# Política em docs/engenharia/seguranca-infra.md: fora do CI o Chromium roda com sandbox,
-# perfil efêmero e sem as credenciais do Sift no ambiente.
-SANDBOX_CRAWL4AI = "CRAWL4AI_CHROMIUM_SANDBOX"
-VARIAVEIS_SENSIVEIS = re.compile(
-    r"API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_KEY|ACCESS_KEY|"
-    r"^DATABASE_URL$|^SAFE_BROWSING_KEY$|^SSH_AUTH_SOCK$|^AWS_",
-    re.I,
-)
-
-
-def _em_ci(env: MutableMapping[str, str]) -> bool:
-    return any(env.get(v, "").lower() == "true" for v in ("CI", "GITHUB_ACTIONS"))
-
-
-def config_do_navegador() -> dict:
-    """Argumentos do BrowserConfig: sem perfil persistente, sem cookies, sem `--no-sandbox`."""
-    return {
-        "headless": True,
-        "enable_stealth": True,
-        "user_data_dir": None,  # o Playwright cria um perfil temporário e o apaga ao fechar.
-        "use_persistent_context": False,
-        "use_managed_browser": False,
-        "storage_state": None,
-        "cookies": [],
-        "extra_args": [],
-    }
-
-
-def ambiente_sem_credenciais(env: Mapping[str, str]) -> dict[str, str]:
-    """Cópia do ambiente sem as variáveis que guardam credenciais do Sift."""
-    return {k: v for k, v in env.items() if not VARIAVEIS_SENSIVEIS.search(k)}
-
-
-_LOCK_NAVEGADOR = Lock()
-_USUARIOS_NAVEGADOR = 0
-
-
-@contextmanager
-def _configuracao_navegador() -> Iterator[None]:
-    """Isola o Chromium que o Crawl4AI inicia dentro do bloco.
-
-    - Sandbox: fora do CI, CRAWL4AI_CHROMIUM_SANDBOX=true faz o Crawl4AI tirar o `--no-sandbox`.
-    - Credenciais: o Chromium herda o ambiente do driver do Playwright, que o Playwright monta em
-      `get_driver_env()`. Trocar essa função só durante o bloco tira as credenciais do driver sem
-      alterar `os.environ`, que outras threads do servidor web continuam lendo. Se a função não
-      existir mais (Playwright mudou), falha em vez de iniciar o navegador sem o isolamento.
-    """
-    transporte = importlib.import_module("playwright._impl.transport")
-    original = getattr(transporte, "get_driver_env", None)
-    if original is None:
-        raise RuntimeError(
-            "Playwright sem get_driver_env: revise o isolamento do navegador em coleta.py"
-        )
-    sandbox_anterior = os.environ.get(SANDBOX_CRAWL4AI)
-    if not _em_ci(os.environ):
-        os.environ[SANDBOX_CRAWL4AI] = "true"
-    transporte.get_driver_env = lambda: ambiente_sem_credenciais(original())
-    try:
-        yield
-    finally:
-        transporte.get_driver_env = original
-        if sandbox_anterior is None:
-            os.environ.pop(SANDBOX_CRAWL4AI, None)
-        else:
-            os.environ[SANDBOX_CRAWL4AI] = sandbox_anterior
-
-
-_ISOLAMENTO_NAVEGADOR = None
-
-
-@contextmanager
-def navegador_isolado() -> Iterator[None]:
-    """Mantém o ambiente isolado até a saída do último contexto ativo."""
-    global _ISOLAMENTO_NAVEGADOR, _USUARIOS_NAVEGADOR
-    with _LOCK_NAVEGADOR:
-        if _USUARIOS_NAVEGADOR == 0:
-            isolamento = _configuracao_navegador()
-            isolamento.__enter__()
-            _ISOLAMENTO_NAVEGADOR = isolamento
-        _USUARIOS_NAVEGADOR += 1
-    try:
-        yield
-    finally:
-        with _LOCK_NAVEGADOR:
-            _USUARIOS_NAVEGADOR -= 1
-            if _USUARIOS_NAVEGADOR == 0 and _ISOLAMENTO_NAVEGADOR is not None:
-                _ISOLAMENTO_NAVEGADOR.__exit__(None, None, None)
-                _ISOLAMENTO_NAVEGADOR = None
-
-
-# --------------------------------------------------------------- Crawl4AI
-class Crawl4AIBuscador:
-    """Wrapper síncrono: um único navegador Crawl4AI reaproveitado em todas as buscas."""
-
-    def __init__(self, timeout_ms: int = 45000):
-        self.timeout_ms = timeout_ms
-        self._loop = asyncio.new_event_loop()
-        self._crawler = None
-
-    def __enter__(self):
-        from crawl4ai import AsyncWebCrawler, BrowserConfig
-
-        self._crawler = AsyncWebCrawler(config=BrowserConfig(**config_do_navegador()))
-        # O driver do Playwright e o Chromium são iniciados aqui e herdam este ambiente.
-        with navegador_isolado():
-            self._loop.run_until_complete(self._crawler.start())
-        return self
-
-    def __exit__(self, *exc):
-        self._loop.run_until_complete(self._crawler.close())
-        self._loop.close()
-
-    def __call__(self, url: str) -> dict:
-        from crawl4ai import CacheMode, CrawlerRunConfig
-
-        cfg = CrawlerRunConfig(
-            cache_mode=CacheMode.BYPASS, page_timeout=self.timeout_ms
-        )
-        try:
-            res = self._loop.run_until_complete(self._crawler.arun(url=url, config=cfg))
-        except Exception as e:  # noqa: BLE001 — falha da coleta registra ausência de evidência sem abortar o lote.
-            return {
-                "status": 0,
-                "url_final": url,
-                "evidencia_loja": False,
-                "markdown": "",
-                "erro": str(e)[:300],
-            }
-        return resposta_crawl4ai(res, url)
-
-
-def resposta_crawl4ai(res, url: str) -> dict:
-    """Converte o resultado do Crawl4AI em {status, url_final, evidencia_loja, markdown, erro}.
-
-    Em redirecionamentos (301/302) o Crawl4AI devolve em `status_code` o status da primeira
-    resposta e em `redirected_status_code` o da página final. Vale o status final; o inicial
-    fica em `status_inicial` para rastreio.
-    """
-    md = res.markdown
-    texto = str(
-        getattr(md, "fit_markdown", None)
-        or getattr(md, "raw_markdown", None)
-        or md
-        or ""
-    )
-    inicial = res.status_code or 0
-    final = getattr(res, "redirected_status_code", None)
-    status = final if (final and 300 <= inicial < 400) else inicial
-    r = {
-        "status": status,
-        "url_final": res.redirected_url or url,
-        "evidencia_loja": (
-            status == 200
-            and len(texto) >= MIN_CARACTERES_EVIDENCIA
-            and not MARCAS_DE_BLOQUEIO.search(texto[:3000])
-        ),
-        "markdown": texto,
-        "erro": "" if res.success else (res.error_message or "")[:300],
-    }
-    if status != inicial:
-        r["status_inicial"] = inicial
     return r
 
 
@@ -419,7 +240,7 @@ def _ler_urls(entrada: Path) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Coleta direta: valida a entrada e a pasta antes do navegador e grava com envelope."""
+    """Coleta direta: valida a entrada e a pasta antes do buscador e grava com envelope."""
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 2:
         print(_USO, file=sys.stderr)
@@ -431,12 +252,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Entrada inválida: {exc}", file=sys.stderr)
         return 2
     try:
-        # Antes do navegador: falha do Chromium não esconde a recusa de versão.
+        # Antes do buscador: uma falha dele não esconde a recusa de versão.
         conferir_resultado_gravavel(saida / "resultado.json")
     except VersaoEsquemaNaoSuportada as exc:
         print(f"Execução recusada: {exc}", file=sys.stderr)
         return 1
-    with Crawl4AIBuscador() as buscador:
+    # Importado aqui: `site` fica acima de `coleta` nas camadas (ignore_imports no .importlinter).
+    from raio_x.site.conector import BuscadorSite
+
+    with BuscadorSite() as buscador:
         registros = coletar(brutas, buscador)
     _salvar(registros, saida)
     from collections import Counter

@@ -213,7 +213,7 @@ As fixtures e os testes usam domínios reservados (`.example`). Os hosts que o c
 
 ## Conector
 
-[`conector.py`](../../src/raio_x/site/conector.py) liga o transporte e a extração ao contrato de [pistas](pistas.md) e ao caminho padrão da coleta, no lugar do Crawl4AI. O manifesto está em [`manifesto.py`](../../src/raio_x/site/manifesto.py) e o texto da página em markdown, em [`texto.py`](../../src/raio_x/site/texto.py). Sem IA, sem navegador e sem rede própria: tudo passa pelo transporte.
+[`conector.py`](../../src/raio_x/site/conector.py) liga o transporte e a extração ao contrato de [pistas](pistas.md) e ao caminho padrão da coleta (`python -m raio_x.coleta`, o comando `coletar` e a web), que substituiu o Crawl4AI. O manifesto está em [`manifesto.py`](../../src/raio_x/site/manifesto.py) e o texto da página em markdown, em [`texto.py`](../../src/raio_x/site/texto.py). Sem IA, sem navegador e sem rede própria: tudo passa pelo transporte.
 
 ### Interface
 
@@ -254,7 +254,9 @@ O Gate é montado com `ResolvedorNoPrazo`: a resolução de DNS da autorização
 
 Página com pouco texto visível (menos de 200 caracteres) e script ativo, aviso de `noscript` sobre JavaScript ou raiz de aplicativo vazia (`root`, `app`, `__next`, `__nuxt`, `___gatsby`, `svelte`) é marcada, sem navegador: a entrada dela em `paginas` leva `renderizacao_necessaria: true`, `erro` começando por `renderizacao_necessaria` e `markdown` vazio. Na página inicial, a marca sobe para a resposta (`renderizacao_necessaria: true`, `evidencia_loja: false`, `erro` com a marca) e a coleta registra `inconclusiva` com essa pendência; as prioritárias não são buscadas. Uma prioritária marcada não muda a resposta da inicial, só a entrada dela. A página não é renderizada nem contornada e fica para uma etapa posterior.
 
-### Diferenças em relação ao Crawl4AI
+### Histórico: diferenças em relação ao Crawl4AI (retirado)
+
+O Crawl4AI saiu do código e das dependências na parte 5 da #38. A lista abaixo registra o que mudou na troca.
 
 - Redirect para outro domínio é negado pelo Gate: o registro fica `inconclusiva` com a pendência `negado_pelo_gate: redirect_para_fora`, e não mais `redirecionada_outro_dominio`.
 - O texto vem do HTML recebido, sem renderizar; menus e blocos montados por script não aparecem.
@@ -263,7 +265,7 @@ Página com pouco texto visível (menos de 200 caracteres) e script ativo, aviso
 
 ### O que o conector não faz
 
-- `python -m raio_x.coleta` (coleta direta, em `raio_x.coleta`) continua com o `Crawl4AIBuscador`: `coleta` fica abaixo de `site` nas camadas e não pode importá-lo. O comando `coletar` e a web usam o conector.
+- Não há outro buscador: `python -m raio_x.coleta`, o comando `coletar` e a web usam o `BuscadorSite`. `coleta` fica abaixo de `site` nas camadas; por isso `coleta.main` importa o conector dentro da função e o `.importlinter` lista essa importação em `ignore_imports`, e `MARCAS_DE_BLOQUEIO` e `MIN_CARACTERES_EVIDENCIA` moram em `conector.py`, para o conector não importar `coleta`.
 - Não lê os termos de uso do site: a lacuna é a mesma do transporte e está na [#189](https://github.com/RafaelMKn/Sift/issues/189), aguardando decisão do Rafael.
 - Não renderiza JavaScript e não grava o grafo de pistas: quem chama `executar` e decide o que guardar é o orquestrador.
 
@@ -276,4 +278,4 @@ bash verificar.d/py-mypy.sh
 bash verificar.d/py-importlinter.sh
 ```
 
-Os testes usam domínios reservados e CNPJs de `cnpj_sintetico`; o Policy Gate real é o mesmo, com um guardrail de URL sintético que aprova os domínios reservados. [`test_conector_caminho_padrao.py`](../../tests/site/test_conector_caminho_padrao.py) falha se o caminho padrão importar ou chamar o Crawl4AI, e [`test_extracao_sem_ia.py`](../../tests/site/test_extracao_sem_ia.py) mantém a extração estrita: ela não importa o transporte nem o conector.
+Os testes usam domínios reservados e CNPJs de `cnpj_sintetico`; o Policy Gate real é o mesmo, com um guardrail de URL sintético que aprova os domínios reservados. [`test_conector_caminho_padrao.py`](../../tests/site/test_conector_caminho_padrao.py) falha se o caminho padrão importar o Crawl4AI ou o Playwright, e [`test_coleta_envelope_versao.py`](../../tests/test_coleta_envelope_versao.py) roda `python -m raio_x.coleta` contra um servidor falso em memória e falha se um dos dois for importado, e [`test_extracao_sem_ia.py`](../../tests/site/test_extracao_sem_ia.py) mantém a extração estrita: ela não importa o transporte nem o conector.

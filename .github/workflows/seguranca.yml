@@ -90,6 +90,6 @@ jobs:
       - name: Provar bloqueio com canários isolados
         if: ${{ !cancelled() }}
         run: |
-          uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra crawl
+          uv sync --frozen --python 3.12 --extra web --extra db --extra dev
           .venv/bin/pytest -q tests/engenharia/test_ef_08_seguranca.py
           .venv/bin/pytest -q -m rede tests/engenharia/test_ef_08_seguranca.py

@@ -22,7 +22,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-crawl = ["crawl4ai>=0.9"]
 db = ["psycopg[binary]>=3.3.10"]
 experimentos = [
     "extruct==0.18.0",
@@ -43,6 +42,7 @@ dev = [
     "pyyaml>=6.0.5",
     "ruff>=0.17.7",
 ]
+e2e = ["playwright>=1.65"]
 web = ["fastapi>=0.168.1", "uvicorn>=0.58.0", "python-multipart>=0.0.22"]
 
 [project.scripts]

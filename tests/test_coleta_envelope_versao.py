@@ -1,8 +1,9 @@
 """Coleta direta (`python -m raio_x.coleta`) grava `resultado.json` com envelope v2.
 
 A escrita usa o helper de envelope e a escrita atômica de `raio_x.arquivos`. Os testes
-rodam o ponto de entrada real num subprocesso, com um pacote `crawl4ai` sintético no
-`PYTHONPATH` no lugar do navegador: sem rede, sem Chromium.
+rodam o ponto de entrada real num subprocesso (`runpy`, como o `-m`), com o buscador do
+conector de site sobre um servidor falso em memória (`httpx.MockTransport`): sem rede e
+sem navegador. O subprocesso falha se alguém importar `crawl4ai` ou `playwright`.
 """
 
 import json
@@ -19,60 +20,86 @@ from raio_x import arquivos
 VERSAO_FUTURA = 99
 URL = "https://www.example.com/"
 TEXTO_LOJA = "Camiseta básica R$ 59,90. Frete grátis acima de R$ 199. " * 20
+CAMPOS_DA_RESPOSTA = {"status", "url_final", "evidencia_loja", "markdown", "erro"}
+PASTAS_DOS_SITES_FALSOS = os.pathsep.join(
+    str(Path(__file__).resolve().parent / pasta) for pasta in (".", "site")
+)
 
-# Pacote sintético: mesmas classes que `Crawl4AIBuscador` importa, resposta fixa.
-CRAWL4AI_SINTETICO = textwrap.dedent(
-    f"""
-    from types import SimpleNamespace
-
-    TEXTO = {TEXTO_LOJA!r}
-
-
-    class BrowserConfig:
-        def __init__(self, **kwargs):
-            pass
-
-
-    class CrawlerRunConfig:
-        def __init__(self, **kwargs):
-            pass
+# Executor do subprocesso: o mesmo que `python -m raio_x.coleta`, com o transporte HTTP trocado
+# por um servidor falso em memória (o Policy Gate real bloqueia IP e domínio reservado) e com
+# a importação de `crawl4ai` e `playwright` proibida.
+EXECUTOR = textwrap.dedent(
+    """
+    import json
+    import os
+    import runpy
+    import sys
 
 
-    class CacheMode:
-        BYPASS = "bypass"
+    class ProibeNavegador:
+        def find_spec(self, nome, caminho=None, alvo=None):
+            if nome.split(".")[0] in ("crawl4ai", "playwright"):
+                raise ImportError(f"importado: {nome}")
+            return None
 
 
-    class AsyncWebCrawler:
-        def __init__(self, config=None):
-            pass
+    sys.meta_path.insert(0, ProibeNavegador())
+    if os.environ.get("SIFT_TESTE_CANARIO_IMPORTA"):
+        __import__(os.environ["SIFT_TESTE_CANARIO_IMPORTA"])
+    sys.path[:0] = os.environ["SIFT_TESTE_SITES"].split(os.pathsep)
+    import raio_x.site.conector as conector
 
-        async def start(self):
-            pass
+    if os.environ.get("SIFT_TESTE_BUSCADOR_EXPLOSIVO"):
 
-        async def close(self):
-            pass
+        class Explosivo:
+            def __init__(self, *args, **kwargs):
+                raise RuntimeError("BUSCADOR-ABERTO")
 
-        async def arun(self, url, config=None):
-            return SimpleNamespace(
-                status_code=200,
-                redirected_url=None,
-                redirected_status_code=None,
-                markdown=SimpleNamespace(fit_markdown=TEXTO, raw_markdown=TEXTO),
-                success=True,
-                error_message="",
-            )
+        conector.BuscadorSite = Explosivo
+    else:
+        from site_conector import ambiente, site_completo
+
+        servidor = ambiente(site_completo(os.environ["SIFT_TESTE_BASE"]))
+        conector.abrir_transporte = lambda limites=None, **_ignorado: (
+            servidor.transporte(limites)
+        )
+        original = conector.BuscadorSite.__call__
+
+        def espiado(self, url):
+            resposta = original(self, url)
+            with open(os.environ["SIFT_TESTE_RESPOSTAS"], "a", encoding="utf-8") as f:
+                f.write(json.dumps(resposta) + "\\n")
+            return resposta
+
+        conector.BuscadorSite.__call__ = espiado
+    runpy.run_module("raio_x.coleta", run_name="__main__", alter_sys=True)
     """
 )
 
 
 @pytest.fixture
 def ambiente(tmp_path_factory):
-    falso = tmp_path_factory.mktemp("crawl4ai_sintetico")
-    (falso / "crawl4ai.py").write_text(CRAWL4AI_SINTETICO, encoding="utf-8")
-    env = {**os.environ, "PYTHONPATH": str(falso)}
+    apoio = tmp_path_factory.mktemp("coleta_direta")
+    executor = apoio / "executor.py"
+    executor.write_text(EXECUTOR, encoding="utf-8")
+    env = dict(os.environ)
     env.pop("CI", None)
     env.pop("GITHUB_ACTIONS", None)
+    env.update(
+        SIFT_TESTE_EXECUTOR=str(executor),
+        SIFT_TESTE_RESPOSTAS=str(apoio / "respostas.jsonl"),
+        SIFT_TESTE_SITES=PASTAS_DOS_SITES_FALSOS,
+        SIFT_TESTE_BASE=URL.rstrip("/"),
+    )
     return env
+
+
+def _respostas_do_buscador(ambiente) -> list[dict]:
+    caminho = Path(ambiente["SIFT_TESTE_RESPOSTAS"])
+    linhas = (
+        caminho.read_text(encoding="utf-8").splitlines() if caminho.exists() else []
+    )
+    return [json.loads(linha) for linha in linhas]
 
 
 def _entrada(tmp_path):
@@ -82,8 +109,9 @@ def _entrada(tmp_path):
 
 
 def _coletar_direto(tmp_path, ambiente, *args):
+    """Roda `python -m raio_x.coleta` (via `runpy`) com o servidor falso, sem navegador."""
     return subprocess.run(  # noqa: S603 — interpretador do próprio teste, sem shell.
-        [sys.executable, "-m", "raio_x.coleta", *args],
+        [sys.executable, ambiente["SIFT_TESTE_EXECUTOR"], *args],
         capture_output=True,
         text=True,
         timeout=120,
@@ -130,7 +158,8 @@ def test_issue_28_coleta_direta_grava_envelope_v2_e_volta_pela_leitura(
     assert [r["status_coleta"] for r in registros] == ["ok"]
     assert registros[0]["url_bruta"] == URL
     assert registros[0]["evidencia"]["arquivo"] == "001.md"
-    assert (saida / "001.md").read_text(encoding="utf-8") == TEXTO_LOJA
+    (resposta,) = _respostas_do_buscador(ambiente)
+    assert (saida / "001.md").read_text(encoding="utf-8") == resposta["markdown"]
     assert "ok" in proc.stdout  # resumo por status segue no stdout
 
 
@@ -177,26 +206,70 @@ def test_issue_28_coleta_direta_recusa_resultado_de_versao_futura(tmp_path, ambi
     assert _arvore(tmp_path) == antes  # nem resultado.json nem 001.md foram tocados
 
 
-def test_issue_28_recusa_de_versao_futura_vem_antes_de_abrir_o_navegador(
-    tmp_path, ambiente, tmp_path_factory
+def test_issue_28_recusa_de_versao_futura_vem_antes_de_abrir_o_buscador(
+    tmp_path, ambiente
 ):
-    # Pacote que explode ao ser importado: o navegador só é importado em `__enter__`.
-    explosivo = tmp_path_factory.mktemp("crawl4ai_explosivo")
-    (explosivo / "crawl4ai.py").write_text(
-        "raise RuntimeError('NAVEGADOR-ABERTO')\n", encoding="utf-8"
-    )
+    # O buscador explode ao ser criado: a recusa de versão vem antes de abri-lo.
     saida = tmp_path / "saida"
     saida.mkdir()
     futuro = {"versao_esquema": VERSAO_FUTURA, "dados": []}
     (saida / "resultado.json").write_text(json.dumps(futuro), encoding="utf-8")
     entrada = _entrada(tmp_path)
-    env = {**ambiente, "PYTHONPATH": str(explosivo)}
+    env = {**ambiente, "SIFT_TESTE_BUSCADOR_EXPLOSIVO": "1"}
 
     proc = _coletar_direto(tmp_path, env, str(entrada), str(saida))
 
     assert proc.returncode == 1
     assert f"Execução recusada: {_mensagem_versao_futura()}\n" in proc.stderr
-    assert "NAVEGADOR-ABERTO" not in proc.stderr
+    assert "BUSCADOR-ABERTO" not in proc.stderr
+
+
+def test_issue_191_coleta_direta_com_buscador_aberto_chega_ao_buscador(
+    tmp_path, ambiente
+):
+    # Canário do canário acima: sem a recusa, o buscador explosivo é de fato criado.
+    saida = tmp_path / "saida"
+    env = {**ambiente, "SIFT_TESTE_BUSCADOR_EXPLOSIVO": "1"}
+
+    proc = _coletar_direto(tmp_path, env, str(_entrada(tmp_path)), str(saida))
+
+    assert proc.returncode != 0
+    assert "BUSCADOR-ABERTO" in proc.stderr
+
+
+def test_issue_191_coleta_direta_le_o_site_por_http_com_os_cinco_campos(
+    tmp_path, ambiente
+):
+    saida = tmp_path / "saida"
+
+    proc = _coletar_direto(tmp_path, ambiente, str(_entrada(tmp_path)), str(saida))
+
+    assert proc.returncode == 0, proc.stderr
+    (resposta,) = _respostas_do_buscador(ambiente)
+    assert set(resposta) >= CAMPOS_DA_RESPOSTA
+    assert resposta["status"] == 200
+    assert resposta["url_final"] == URL
+    assert resposta["evidencia_loja"] is True
+    assert resposta["erro"] == ""
+    assert resposta["markdown"].splitlines()[0] == "# Clínica Teste"
+    (registro,) = arquivos.ler_json_resultado(saida / "resultado.json")
+    assert registro["status_coleta"] == "ok"
+    assert registro["evidencia"]["fonte"] == URL
+
+
+@pytest.mark.parametrize("modulo", ["crawl4ai", "playwright"])
+def test_issue_191_coleta_direta_falha_se_o_navegador_for_importado(
+    tmp_path, ambiente, modulo
+):
+    # Prova que a trava do executor funciona: com a importação, o programa não chega a coletar.
+    saida = tmp_path / "saida"
+    env = {**ambiente, "SIFT_TESTE_CANARIO_IMPORTA": modulo}
+
+    proc = _coletar_direto(tmp_path, env, str(_entrada(tmp_path)), str(saida))
+
+    assert proc.returncode != 0
+    assert f"importado: {modulo}" in proc.stderr
+    assert not saida.exists()
 
 
 def test_issue_28_salvar_recusa_versao_futura_antes_de_gravar_md(tmp_path):
@@ -269,7 +342,7 @@ def test_issue_28_entrada_sem_coluna_url_bruta_recusa_sem_criar_a_saida(
 
 # ------------------------------------------------- `main` no próprio processo
 class _BuscadorFalso:
-    """Substitui `Crawl4AIBuscador`: contexto síncrono com resposta fixa, sem navegador."""
+    """Substitui `BuscadorSite`: contexto síncrono com resposta fixa, sem rede."""
 
     abertos = 0
 
@@ -292,11 +365,8 @@ class _BuscadorFalso:
 
 @pytest.fixture
 def buscador_falso(monkeypatch):
-    from raio_x import coleta
-
     _BuscadorFalso.abertos = 0
-    monkeypatch.setattr(coleta, "Crawl4AIBuscador", _BuscadorFalso)
-    # A CLI `coletar` abre o buscador do conector de site (#171); `coleta.main` segue no Crawl4AI.
+    # `coleta.main` e a CLI `coletar` abrem o buscador do conector de site (#171).
     monkeypatch.setattr("raio_x.site.conector.BuscadorSite", _BuscadorFalso)
     return _BuscadorFalso
 
@@ -336,7 +406,7 @@ def test_issue_28_main_substitui_resultado_legado_v1_por_envelope(
     assert _bruto(saida / "resultado.json")["versao_esquema"] == 2
 
 
-def test_issue_28_main_recusa_versao_futura_sem_abrir_o_navegador(
+def test_issue_28_main_recusa_versao_futura_sem_abrir_o_buscador(
     tmp_path, buscador_falso, capsys
 ):
     from raio_x import coleta

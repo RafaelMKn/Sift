@@ -19,7 +19,7 @@ O `uv` instala as dependências travadas em `uv.lock` na `.venv` do checkout; n�
 
 ## Executar localmente
 
-A coleta usa o navegador do Crawl4AI. Sem um provedor de IA disponível, a aplicação web ainda coleta e mantém a verificação pendente, com o motivo explícito. Não há aprovação por padrão.
+A coleta lê os sites por HTTP, sem navegador: o conector de site (`raio_x.site.conector`) respeita o `robots.txt` e marca a página que depende de JavaScript como `renderizacao_necessaria`, sem renderizá-la. Sem um provedor de IA disponível, a aplicação web ainda coleta e mantém a verificação pendente, com o motivo explícito. Não há aprovação por padrão.
 
 No Linux/macOS ou em um terminal Bash:
 
@@ -38,7 +38,7 @@ No Windows, use PowerShell:
 .\subir.ps1 -Rapido
 ```
 
-A aplicação completa abre em `http://127.0.0.1:8000`; em desenvolvimento, o front usa `http://localhost:5173`. A documentação da API está em `/api/docs`. Por padrão, os scripts sincronizam `.venv` com o extra `crawl`, instalam o navegador e, se necessário, copiam `.env.example` para `.env`. O bootstrap antigo via `pip` continua como fallback quando `uv` não está instalado; ele não usa o lockfile Python.
+A aplicação completa abre em `http://127.0.0.1:8000`; em desenvolvimento, o front usa `http://localhost:5173`. A documentação da API está em `/api/docs`. Por padrão, os scripts sincronizam `.venv` com os extras `web`, `db` e `dev` e, se necessário, copiam `.env.example` para `.env`. O bootstrap antigo via `pip` continua como fallback quando `uv` não está instalado; ele não usa o lockfile Python.
 
 ## Configurar o provedor de IA
 
@@ -60,12 +60,13 @@ A seleção fica em `<saida>/workspace/config_ia.json`, sem segredos, e é compa
 
 O pacote instalado se chama `sift`. Os comandos **`sift` e `raio-x` são equivalentes**, e o módulo Python continua sendo `raio_x`, inclusive para `python -m raio_x` e imports existentes.
 
-Para usar a coleta pela CLI sem passar pelo script de inicialização, sincronize também o extra `crawl` e instale o navegador:
+Para usar a coleta pela CLI sem passar pelo script de inicialização, basta sincronizar o ambiente; a coleta não instala navegador:
 
 ```bash
-uv sync --frozen --python 3.12 --extra web --extra db --extra dev --extra crawl
-uv run --frozen --no-sync crawl4ai-setup
+uv sync --frozen --python 3.12 --extra web --extra db --extra dev
 ```
+
+O extra `e2e` (Playwright, só para as jornadas de ponta a ponta) é opcional e está descrito em [`docs/engenharia/e2e.md`](docs/engenharia/e2e.md).
 
 Com o ambiente ativo (`source .venv/bin/activate` em Bash no Linux/macOS), exemplos do fluxo atual:
 

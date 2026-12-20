@@ -89,7 +89,7 @@ def app_url(tmp_path, porta_sites):
 
 @pytest.fixture
 def navegador(app_url, porta_sites):
-    # O CI padrão coleta estes testes sem instalar o extra crawl.
+    # O CI padrão coleta estes testes sem instalar o extra e2e.
     from playwright.sync_api import sync_playwright
 
     # Reserva uma porta sem listener: o proxy não tem como encaminhar tráfego.
