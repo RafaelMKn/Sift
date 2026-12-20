@@ -110,7 +110,7 @@ Regras gerais, para todo o mapeamento:
 | `analise` (tipo de negócio, potencial, segmento, porte) e `fit` | **Sem entidade na ADR 0010.** Ficam no registro legado | A ADR remete o Fit versionado às issues #44 e #48 e cita a #46 para o ICP e a QualificationPolicy |
 | `workspace/portfolio.json` | **Sem entidade nomeada na ADR 0010**, que só usa `oferta_id` como referência (Qualification, ListMembership, ExportMember) | Proposta: a oferta mantém o `id` atual como `oferta_id`, com `workspace_id`. Ver pergunta 3 da seção 8 |
 | `workspace/config_ia.json` | Fica em arquivo, com o envelope | É configuração do Workspace, sem entidade na ADR |
-| `metricas_rodada.json` | Fica em arquivo, ao lado do resultado, até a #34 definir os RunEvent | A rota `/api/status` o lê da pasta do lote ativo |
+| `metricas_rodada.json` | Fica em arquivo, ao lado do resultado: a migração não o lê nem o grava como RunEvent (`git grep -n "metricas_rodada\|RunEvent\|run_event" -- src/raio_x/migracao_beta` vazio), embora o tipo `RunEvent` já exista (`src/raio_x/execucao/modelo.py:146`) | A rota `/api/status` o lê da pasta do lote ativo |
 | `entrada.csv` do lote | Fica em arquivo | É o registro do que o usuário enviou; nenhuma rota o lê |
 | ListMembership, LeadList, ExportRun, ExportMember, ICP, QualificationPolicy, Qualification, GateResult, ProspectingRun, WorkItem, RunEvent, Alias, Establishment, catálogo | Sem dado atual para migrar | A `saida/` de hoje não tem nada equivalente. A exportação CSV de hoje (`exportar.py`) não grava `saida/`: gera o arquivo na resposta |
 
