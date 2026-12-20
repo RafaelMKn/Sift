@@ -15,6 +15,7 @@ import { PADROES } from "./validacao";
 const raiz = (...partes: string[]) => resolve("..", ...partes);
 const ler = (...partes: string[]) => readFileSync(raiz(...partes), "utf8");
 const doc = ler("docs", "engenharia", "discovery.md");
+const prospeccao_md = ler("docs", "engenharia", "prospeccao.md");
 const plano_py = ler("src", "raio_x", "discovery", "plano.py");
 const modelo_py = ler("src", "raio_x", "catalogo", "modelo.py");
 const descoberta_py = ler("src", "raio_x", "discovery", "descoberta.py");
@@ -152,20 +153,23 @@ describe("os tipos conferem com docs/engenharia/discovery.md", () => {
 describe("candidato, resolução, contagens e prévia conferem com o contrato", () => {
   async function previa() {
     const fonte = criarFonteDeFixtures();
-    const { plano_sha256 } = await fonte.criarPlano({
-      texto: "",
-      ufs: ["RJ"],
-      municipios: [],
-      cnaes: [],
-      tipos_negocio: [],
-      icp: null,
-      oferta: null,
-      meta: 20,
-      orcamento: 100,
-      escopo: "ambas",
-      exclusoes: [],
-    });
-    return fonte.lerPrevia(plano_sha256, { tamanho: 100 });
+    const { prospecting_run_id } = await fonte.criar(
+      {
+        texto: "",
+        ufs: ["RJ"],
+        municipios: [],
+        cnaes: [],
+        tipos_negocio: [],
+        icp: null,
+        oferta: null,
+        meta: 20,
+        orcamento: 100,
+        escopo: "ambas",
+        exclusoes: [],
+      },
+      { meta: 20, orcamento: 100 },
+    );
+    return fonte.lerPrevia(prospecting_run_id, { tamanho: 100 });
   }
 
   it("os campos do candidato e da origem são os do Python", async () => {
@@ -181,7 +185,8 @@ describe("candidato, resolução, contagens e prévia conferem com o contrato", 
 
   it("os campos da resolução e do candidato resolvido são os do Python", async () => {
     const { itens } = await previa();
-    expect(Object.keys(itens[0]).sort()).toEqual(
+    const { candidato, resolucao } = itens[0];
+    expect(Object.keys({ candidato, resolucao }).sort()).toEqual(
       camposDaClasse(resolucao_py, "CandidatoResolvido").sort(),
     );
     expect(Object.keys(itens[0].resolucao).sort()).toEqual(
@@ -200,13 +205,17 @@ describe("candidato, resolução, contagens e prévia conferem com o contrato", 
     );
   });
 
-  it("a prévia só tem campos da Descoberta e da PaginaDeCandidatos", async () => {
+  it("a prévia tem os campos da Descoberta e da PaginaDeCandidatos, mais os da prospecção que o documento da API define", async () => {
     const dePagina = camposDaClasse(descoberta_py, "PaginaDeCandidatos");
     const deDescoberta = camposDaClasse(descoberta_py, "Descoberta");
-    const sobra = Object.keys(await previa()).filter(
+    const campos = Object.keys(await previa());
+    const daApi = campos.filter(
       (c) => ![...dePagina, ...deDescoberta].includes(c),
     );
-    expect(sobra).toEqual([]);
+    for (const campo of daApi)
+      expect(prospeccao_md, campo).toContain(`\`${campo}\``);
+    for (const campo of ["itens", "proximo", "total", "contagens", "recusas"])
+      expect(campos).toContain(campo);
   });
 
   it("os códigos de aviso e de recusa usados nas fixtures estão no documento", () => {

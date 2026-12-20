@@ -15,22 +15,22 @@ export function fonteEspionada() {
   const base = criarFonteDeFixtures();
   return {
     base,
-    criarPlano: vi.fn(base.criarPlano),
+    criar: vi.fn(base.criar),
+    ler: vi.fn(base.ler),
     lerPrevia: vi.fn(base.lerPrevia),
     selecionar: vi.fn(base.selecionar),
-    confirmarOrcamento: vi.fn(base.confirmarOrcamento),
-    iniciar: vi.fn(base.iniciar),
+    duplicar: vi.fn(base.duplicar),
   } satisfies FonteDeProspeccao & { base: typeof base };
 }
 
 export type FonteEspionada = ReturnType<typeof fonteEspionada>;
 
-/** Segura `iniciar` até o teste liberar; ao liberar, aplica o pedido de verdade na fonte base. */
-export function segurarInicio(fonte: FonteEspionada) {
+/** Segura `selecionar` até o teste liberar; ao liberar, aplica o pedido de verdade na fonte base. */
+export function segurarSelecao(fonte: FonteEspionada) {
   const espera = adiavel<void>();
-  fonte.iniciar.mockImplementation(async (pedido) => {
+  fonte.selecionar.mockImplementation(async (id, pedido) => {
     await espera.promessa;
-    return fonte.base.iniciar(pedido);
+    return fonte.base.selecionar(id, pedido);
   });
   return espera;
 }
@@ -41,7 +41,6 @@ export function renderProspectar(fonte: FonteDeProspeccao) {
       <MemoryRouter initialEntries={["/prospectar"]}>
         <Routes>
           <Route path="/prospectar" element={<Prospectar />} />
-          <Route path="/execucoes" element={<h1>Execuções (rota)</h1>} />
         </Routes>
       </MemoryRouter>
     </ProspeccaoProvider>,
@@ -92,16 +91,35 @@ export async function preencher(
     await usuario.click(screen.getByRole("radio", { name: /^Manual/ }));
 }
 
-export async function revisar(
+/** Preenche e envia o formulário: chega ao passo de revisão do plano e do orçamento (nada vai à fonte). */
+export async function revisarPlano(
   usuario: ReturnType<typeof userEvent.setup>,
   dados: Preenchimento = PLANO_PADRAO,
 ) {
   await preencher(usuario, dados);
   await usuario.click(screen.getByRole("button", { name: "Revisar plano" }));
   await screen.findByRole("heading", { level: 2, name: "Revisão do plano" });
+}
+
+/** Confirma o orçamento e cria a prévia; espera a prévia aparecer. */
+export async function criarPrevia(usuario: ReturnType<typeof userEvent.setup>) {
+  await usuario.click(
+    screen.getByRole("button", { name: /^Confirmar orçamento de/ }),
+  );
+  await usuario.click(screen.getByRole("button", { name: "Criar prévia" }));
+  await screen.findByRole("heading", { level: 2, name: "Prospecção criada" });
   await screen
     .findByRole("table", { name: /Candidatos da prévia|ambíguos/ })
     .catch(() => undefined);
+}
+
+/** Do formulário até a prévia criada, com o orçamento confirmado. */
+export async function revisar(
+  usuario: ReturnType<typeof userEvent.setup>,
+  dados: Preenchimento = PLANO_PADRAO,
+) {
+  await revisarPlano(usuario, dados);
+  await criarPrevia(usuario);
 }
 
 export const tabelaDaPrevia = () =>

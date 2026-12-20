@@ -115,7 +115,7 @@ function Opcoes<T extends string>({
 const APROVACOES: readonly { valor: Aprovacao; rotulo: string }[] = [
   {
     valor: "automatica",
-    rotulo: "Automática: a execução toma os candidatos que chegarem à meta",
+    rotulo: "Automática: todos os candidatos da prévia são selecionados",
   },
   {
     valor: "manual",
@@ -127,14 +127,10 @@ export function ProspectarFormulario({
   valores,
   aoMudar,
   aoRevisar,
-  ocupado,
-  erroDaFonte,
 }: {
   valores: ValoresDoFormulario;
   aoMudar: (valores: ValoresDoFormulario) => void;
   aoRevisar: (plano: QueryPlan) => void;
-  ocupado: boolean;
-  erroDaFonte: string | null;
 }) {
   const [erros, setErros] = useState<ErrosDoPlano>({});
   const resumo = useRef<HTMLDivElement>(null);
@@ -148,7 +144,6 @@ export function ProspectarFormulario({
 
   function revisar(e: FormEvent) {
     e.preventDefault();
-    if (ocupado) return;
     const resultado = validarPlano(paraEntrada(valores));
     if (resultado.ok) {
       setErros({});
@@ -366,15 +361,9 @@ export function ProspectarFormulario({
         aoMudar={(aprovacao) => troca({ aprovacao })}
       />
 
-      {erroDaFonte && (
-        <div role="alert" className="pq-aviso erro">
-          <strong>Não foi possível criar o plano.</strong>
-          <p className="muted">{erroDaFonte}</p>
-        </div>
-      )}
       <div className="pq-acoes">
-        <button type="submit" className="btn" aria-busy={ocupado}>
-          {ocupado ? "Criando o plano…" : "Revisar plano"}
+        <button type="submit" className="btn">
+          Revisar plano
         </button>
       </div>
     </form>

@@ -1,68 +1,31 @@
 import { useEffect, useRef, useState } from "react";
-import type { PlanoCriado, ProspeccaoIniciada } from "../prospeccao/fonte";
 import type { Aprovacao } from "../prospeccao/formulario";
-import { ROTULO_ESCOPO, ROTULO_TIPO } from "../prospeccao/rotulos";
-import type { QueryPlan } from "../prospeccao/tipos";
-import { ProspectarInicio } from "./ProspectarInicio";
+import type { Prospeccao, ResultadoDaSelecao } from "../prospeccao/tiposApi";
+import { ProspectarDuplicar } from "./ProspectarDuplicar";
 import { ProspectarPrevia } from "./ProspectarPrevia";
+import { ResumoDoPlano } from "./ProspectarResumo";
+import { ProspectarSelecao } from "./ProspectarSelecao";
 
-const lista = (itens: readonly string[]) =>
-  itens.length ? itens.join(", ") : "—";
-
-function Resumo({
-  plano,
-  aprovacao,
-}: {
-  plano: QueryPlan;
-  aprovacao: Aprovacao;
-}) {
-  const linhas: [string, string][] = [
-    ["Objetivo", plano.texto || "—"],
-    ["UFs", lista(plano.ufs)],
-    ["Municípios", lista(plano.municipios)],
-    ["CNAEs", lista(plano.cnaes)],
-    ["Tipos de negócio", lista(plano.tipos_negocio.map((t) => ROTULO_TIPO[t]))],
-    ["ICP (referência)", plano.icp ?? "—"],
-    ["Oferta (referência)", plano.oferta ?? "—"],
-    ["Meta (alvo)", `até ${plano.meta.toLocaleString("pt-BR")} candidatos`],
-    [
-      "Orçamento",
-      `até ${plano.orcamento.toLocaleString("pt-BR")} registros lidos`,
-    ],
-    ["Escopo", ROTULO_ESCOPO[plano.escopo]],
-    ["Exclusões", String(plano.exclusoes.length)],
-    ["Aprovação", aprovacao === "manual" ? "Manual, na prévia" : "Automática"],
-  ];
-  return (
-    <dl className="pq-resumo-plano">
-      {linhas.map(([nome, valor]) => (
-        <div key={nome}>
-          <dt>{nome}</dt>
-          <dd>{valor}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-/** Revisão do plano criado: resumo, prévia paginada com seleção e o passo do orçamento. */
+/** A prospecção criada: o plano congelado, a prévia paginada com seleção e as ações. */
 export function ProspectarRevisao({
-  criado,
+  prospeccao,
   aprovacao,
   aoEditar,
-  aoIniciada,
+  aoDuplicada,
+  aoSelecionada,
 }: {
-  criado: PlanoCriado;
+  prospeccao: Prospeccao;
   aprovacao: Aprovacao;
   aoEditar: () => void;
-  aoIniciada: (iniciada: ProspeccaoIniciada) => void;
+  aoDuplicada: (copia: Prospeccao) => void;
+  aoSelecionada: (resultado: ResultadoDaSelecao) => void;
 }) {
   const [selecionados, setSelecionados] = useState<ReadonlySet<string>>(
     new Set(),
   );
   const titulo = useRef<HTMLHeadingElement>(null);
   const manual = aprovacao === "manual";
-  const { plano_sha256: sha, plano } = criado;
+  const { plano, plano_sha256: sha } = prospeccao;
 
   useEffect(() => titulo.current?.focus(), []);
 
@@ -77,35 +40,47 @@ export function ProspectarRevisao({
 
   return (
     <div className="pq-revisao">
-      <section aria-labelledby="pq-plano" className="card pq-plano">
-        <h2 id="pq-plano" ref={titulo} tabIndex={-1}>
-          Revisão do plano
+      <section aria-labelledby="pq-criada" className="card pq-plano">
+        <h2 id="pq-criada" ref={titulo} tabIndex={-1}>
+          Prospecção criada
         </h2>
-        <Resumo plano={plano} aprovacao={aprovacao} />
+        <ResumoDoPlano plano={plano} aprovacao={aprovacao} />
         <p className="muted">
-          Plano <span className="mono">{sha.slice(0, 12)}</span>. A validação
-          deste formulário não substitui a do servidor.
+          Prospecção{" "}
+          <span className="mono">{prospeccao.prospecting_run_id}</span>, plano{" "}
+          <span className="mono">{sha.slice(0, 12)}</span>
+          {prospeccao.duplicada_de && (
+            <>
+              , duplicada de{" "}
+              <span className="mono">{prospeccao.duplicada_de}</span>
+            </>
+          )}
+          . O plano e a prévia ficam congelados; editar o plano e criar de novo
+          gera outra prospecção.
         </p>
         <div className="pq-acoes">
           <button type="button" className="btn ghost sm" onClick={aoEditar}>
             Editar plano
           </button>
+          <ProspectarDuplicar
+            prospeccao={prospeccao}
+            aoDuplicada={aoDuplicada}
+          />
         </div>
       </section>
       <ProspectarPrevia
-        sha={sha}
+        id={prospeccao.prospecting_run_id}
         plano={plano}
         manual={manual}
         selecionados={selecionados}
         aoAlternar={alternar}
         aoEditar={aoEditar}
       />
-      <ProspectarInicio
-        sha={sha}
-        plano={plano}
+      <ProspectarSelecao
+        prospeccao={prospeccao}
         manual={manual}
         selecionados={selecionados}
-        aoIniciada={aoIniciada}
+        aoSelecionada={aoSelecionada}
       />
     </div>
   );
