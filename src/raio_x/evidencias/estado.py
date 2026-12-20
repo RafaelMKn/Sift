@@ -6,10 +6,11 @@ A política de frescor (qual prazo vale para cada campo) é da #42; aqui o prazo
 Ordem de decisão (a primeira que vale):
 
 1. `desconhecido`: nenhuma evidência sustenta o Claim.
-2. `conflitante`: duas ou mais evidências que sustentam mostram valores distintos para o mesmo
-   alvo e campo. O valor registrado no próprio Claim não conta: a afirmação não é evidência
-   (L-104). Uma só evidência, mesmo com valor diferente do Claim, não é conflito. Todas ficam
-   preservadas e consultáveis.
+2. `conflitante`: duas ou mais evidências **distintas** (`evidence_id` diferentes) que sustentam
+   mostram valores distintos para o mesmo alvo e campo. O valor registrado no próprio Claim
+   não conta: a afirmação não é evidência (L-104). Uma só evidência, mesmo com valor diferente
+   do Claim, não é conflito, e a mesma Evidence ligada a Claims irmãos com valores diferentes
+   também não: cada vínculo não é uma evidência nova. Todas ficam preservadas e consultáveis.
 3. `restrito`: toda evidência que sustenta é de fonte restrita (sem trecho guardado).
 4. `desatualizado`: a evidência mais recente que sustenta foi coletada há mais que o prazo.
 5. `observado`: há evidência do tipo `observado` que sustenta.
@@ -35,13 +36,20 @@ def sustentam(evidencias: Iterable[EvidenciaDoClaim]) -> tuple[EvidenciaDoClaim,
     return tuple(e for e in evidencias if e.ref.relevancia is Veredito.SUSTENTA)
 
 
-def em_conflito(valores: Iterable[str]) -> bool:
-    """Há mais de um valor distinto, comparados depois de normalizados.
+def em_conflito(pares: Iterable[tuple[str, str]]) -> bool:
+    """Há duas evidências diferentes que mostram valores distintos (normalizados).
 
-    O serviço passa os hashes dos valores normalizados (`EvidenceRef.valor_sha256`), para que
-    uma fonte restrita entre na conta sem guardar o valor.
+    Cada par é `(evidence_id, valor)`. O serviço passa os hashes dos valores normalizados
+    (`EvidenceRef.valor_sha256`), para que uma fonte restrita entre na conta sem guardar o valor.
+    A mesma Evidence com dois valores (ligada a Claims irmãos) não é conflito: só contam
+    pares com `evidence_id` diferentes (L-104).
     """
-    return len({normalizar(v) for v in valores}) > 1
+    unicos = {(evidencia, normalizar(valor)) for evidencia, valor in pares}
+    return any(
+        id_a != id_b and valor_a != valor_b
+        for id_a, valor_a in unicos
+        for id_b, valor_b in unicos
+    )
 
 
 def derivar_estado(

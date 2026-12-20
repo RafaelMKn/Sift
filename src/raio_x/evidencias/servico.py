@@ -521,20 +521,21 @@ class ServicoEvidencias:
         sustentam_o_claim = sustentam(todas)
         estado = derivar_estado(
             sustentam_o_claim,
-            conflito=em_conflito(self._valores_evidenciados(ws, claim)),
+            conflito=em_conflito(self._valores_por_evidencia(ws, claim)),
             agora=datetime.fromisoformat(self._instante()),
             prazo=prazo,
         )
         return SituacaoDoClaim(claim, estado, self.valor_vigente(ws, claim_id), todas)
 
-    def _valores_evidenciados(self, ws: str, claim: Claim) -> list[str]:
-        """Hashes dos valores que as evidências que sustentam mostram, para o alvo e campo do Claim.
+    def _valores_por_evidencia(self, ws: str, claim: Claim) -> list[tuple[str, str]]:
+        """Pares `(evidence_id, hash do valor)` das evidências que sustentam, para o alvo e campo.
 
         Entram as evidências válidas (`sustenta`) do Claim e as dos Claims irmãos (mesmo alvo e
         campo). O valor registrado no próprio Claim **não** entra: a afirmação não é evidência
-        (L-104). Há conflito quando duas ou mais evidências mostram valores distintos.
+        (L-104). Guardar o `evidence_id` junto do valor impede contar a mesma Evidence duas
+        vezes quando ela está ligada a Claims irmãos com valores diferentes.
         """
-        valores: list[str] = []
+        pares: list[tuple[str, str]] = []
         chave = normalizar(claim.campo)
         for linha in self._arm.listar_claims_do_alvo(
             ws, claim.alvo.tipo, claim.alvo.id
@@ -542,9 +543,9 @@ class ServicoEvidencias:
             irmao = _claim(linha)
             if normalizar(irmao.campo) != chave:
                 continue
-            valores.extend(
-                e.ref.valor_sha256
+            pares.extend(
+                (e.ref.evidence_id, e.ref.valor_sha256)
                 for e in sustentam(self.evidencias_do_claim(ws, irmao.claim_id))
                 if e.ref.valor_sha256 is not None
             )
-        return valores
+        return pares

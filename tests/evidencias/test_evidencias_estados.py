@@ -194,6 +194,59 @@ def test_conflito_entre_fonte_restrita_e_fonte_livre_compara_pelo_hash():
     assert _estado(c, claim) is EstadoClaim.CONFLITANTE
 
 
+TRECHO_DOIS_TELEFONES = f"Telefones: {TEL_1} e {TEL_2}"
+
+
+def _snapshot_com_dois_telefones(c):
+    pagina = f"<html><body><p>{TRECHO_DOIS_TELEFONES}</p></body></html>".encode()
+    c.observacoes.adicionar_snapshot(WS_A, "snap-dois", pagina)
+
+
+def test_uma_evidencia_com_dois_valores_ligada_a_claims_irmaos_nao_e_conflito():
+    """L-104: o mesmo evidence_id em dois vinculos nao vira duas evidencias."""
+    c = montar()
+    _snapshot_com_dois_telefones(c)
+    a = claim_telefone(c, valor=TEL_1)
+    b = claim_telefone(c, valor=TEL_2)
+    unica = evidencia(c, snapshot_id="snap-dois", trecho=TRECHO_DOIS_TELEFONES)
+    ref_a = c.servico.vincular(WS_A, a.claim_id, unica.evidence_id).entidade
+    ref_b = c.servico.vincular(WS_A, b.claim_id, unica.evidence_id).entidade
+    # Os dois vinculos levam valores diferentes (o do proprio Claim), sobre a mesma Evidence.
+    assert ref_a.valor_sha256 != ref_b.valor_sha256
+    assert ref_a.evidence_id == ref_b.evidence_id == unica.evidence_id
+    for claim in (a, b):
+        situacao = c.servico.situacao(WS_A, claim.claim_id, prazo=PRAZO)
+        assert situacao.estado is EstadoClaim.OBSERVADO
+        # A resposta traz uma Evidence so, nunca duas.
+        assert [e.evidencia.evidence_id for e in situacao.evidencias] == [
+            unica.evidence_id
+        ]
+
+
+def test_duas_evidencias_distintas_com_valores_distintos_continuam_conflitantes():
+    c = montar()
+    a = claim_telefone(c, valor=TEL_1)
+    b = claim_telefone(c, valor=TEL_2)
+    c.servico.vincular(WS_A, a.claim_id, evidencia(c, trecho=TRECHO_TEL_1).evidence_id)
+    c.servico.vincular(WS_A, b.claim_id, evidencia(c, trecho=TRECHO_TEL_2).evidence_id)
+    assert _estado(c, a) is EstadoClaim.CONFLITANTE
+    assert _estado(c, b) is EstadoClaim.CONFLITANTE
+
+
+def test_duas_evidencias_distintas_com_o_mesmo_valor_nao_sao_conflito():
+    c = montar()
+    a = claim_telefone(c, valor=TEL_1)
+    irmao = claim_telefone(c, valor=TEL_1)
+    c.servico.vincular(WS_A, a.claim_id, evidencia(c, trecho=TRECHO_TEL_1).evidence_id)
+    c.servico.vincular(
+        WS_A,
+        irmao.claim_id,
+        evidencia(c, trecho=TRECHO_TEL_1, observation_id="obs-tel-1").evidence_id,
+    )
+    assert _estado(c, a) is EstadoClaim.OBSERVADO
+    assert _estado(c, irmao) is EstadoClaim.OBSERVADO
+
+
 def test_restrito_quando_toda_evidencia_que_sustenta_e_de_fonte_restrita():
     c = montar()
     claim = claim_telefone(c)
@@ -276,10 +329,16 @@ def _evidencia_do_claim(c, claim, **extra):
     return c.servico.evidencias_do_claim(WS_A, claim.claim_id)[-1]
 
 
-def test_conflito_compara_valores_normalizados():
-    assert em_conflito(["Sim", "sim ", "SIM"]) is False
-    assert em_conflito(["sim", "não"]) is True
+def test_conflito_compara_valores_normalizados_de_evidencias_distintas():
+    assert em_conflito([("e1", "Sim"), ("e2", "sim "), ("e3", "SIM")]) is False
+    assert em_conflito([("e1", "sim"), ("e2", "não")]) is True
     assert em_conflito([]) is False
+
+
+def test_conflito_exige_evidencias_distintas():
+    # A mesma Evidence com dois valores (dois Claims irmãos) não é conflito.
+    assert em_conflito([("e1", "sim"), ("e1", "não")]) is False
+    assert em_conflito([("e1", "sim"), ("e1", "não"), ("e2", "sim")]) is True
 
 
 # --------------------------------------------------------------- naturezas e dimensões

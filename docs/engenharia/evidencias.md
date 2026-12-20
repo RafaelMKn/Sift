@@ -110,13 +110,15 @@ O EvidenceRef grava o veredito, o método, o `valor_evidenciado` e o `valor_sha2
 | Estado | Condição |
 | --- | --- |
 | `desconhecido` | Nenhuma evidência sustenta o Claim. |
-| `conflitante` | **Duas ou mais evidências válidas** (que sustentam) mostram valores distintos, depois de normalizados, para o mesmo alvo e campo (L-104). Contam as evidências do Claim e as dos Claims irmãos (mesmo Workspace, mesmo alvo, mesmo campo normalizado), comparadas pelo `valor_sha256`. O valor registrado no próprio Claim não conta: a afirmação não é evidência. Todas as evidências ficam preservadas e consultáveis. |
+| `conflitante` | **Duas ou mais evidências distintas e válidas** (`evidence_id` diferentes, que sustentam) mostram valores distintos, depois de normalizados, para o mesmo alvo e campo (L-104). Contam as evidências do Claim e as dos Claims irmãos (mesmo Workspace, mesmo alvo, mesmo campo normalizado), comparadas pelos pares `(evidence_id, valor_sha256)`. O valor registrado no próprio Claim não conta: a afirmação não é evidência. Todas as evidências ficam preservadas e consultáveis. |
 | `restrito` | Toda evidência que sustenta é de fonte restrita. Uma evidência livre junto da restrita tira o Claim desse estado. |
 | `desatualizado` | A evidência mais recente que sustenta foi coletada há mais que o `prazo` (exatamente no prazo ainda vale). |
 | `observado` | Há evidência do tipo `observado` que sustenta. |
 | `estimado` | Só há evidência do tipo `estimado`. |
 
-Uma só evidência com valor diferente do Claim **não** é conflito. Ela sustenta o Claim (é observação relevante para o alvo e o campo), e o estado segue a regra comum, em geral `observado`. A divergência fica visível em `EvidenciaDoClaim.ref.valor_evidenciado` contra `Claim.valor` (em fonte restrita, só pelo hash) e a correção é a revisão humana. Conflito aparece quando entra a segunda evidência com outro valor.
+Uma só evidência com valor diferente do Claim **não** é conflito. Ela sustenta o Claim (é observação relevante para o alvo e o campo), e o estado segue a regra comum, em geral `observado`. A divergência fica visível em `EvidenciaDoClaim.ref.valor_evidenciado` contra `Claim.valor` (em fonte restrita, só pelo hash) e a correção é a revisão humana. Conflito aparece quando entra a segunda evidência, com outro `evidence_id`, mostrando outro valor.
+
+A mesma Evidence ligada a Claims irmãos também **não** é conflito. Um trecho que traz dois valores pode sustentar o Claim A (valor X) e o irmão B (valor Y): os dois vínculos levam hashes diferentes, mas há uma Evidence só, e um vínculo não é uma evidência nova. Nesse caso cada Claim fica `observado`, sustentado pelo mesmo trecho, e `situacao(...).evidencias` de cada um traz essa Evidence uma vez. Se outra Evidence distinta mostrar um valor que difere de algum desses pares, aí há conflito.
 
 A natureza do Claim e as revisões humanas não mudam o estado nesta parte.
 
