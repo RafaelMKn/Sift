@@ -31,7 +31,7 @@ from raio_x.site.conector import (
     Situacao,
     decidir_dominio_oficial,
 )
-from raio_x.site.extracao import LIMITE_URL, DadosDoSite
+from raio_x.site.extracao import LIMITE_URL, Campo, DadosDoSite
 from raio_x.site.manifesto import FONTE_SITES, MANIFESTO
 
 _BUSCA = Manifesto(
@@ -57,6 +57,14 @@ class Confirmacao:
     dominio: str
     url: str
     origem: str = FONTE_SITES
+
+
+@dataclass(frozen=True, slots=True)
+class ConfirmacaoComPerfis:
+    """Declarações da inicial confirmada, sem afirmar titularidade dos perfis."""
+
+    confirmacao: Confirmacao
+    perfis_declarados: tuple[Campo, ...]
 
 
 def _recusa(gate: PolicyGate, manifesto: Manifesto, pista: Clue) -> Desconhecido | None:
@@ -102,7 +110,7 @@ def _dominios(
 
 def _decidir(
     paginas: dict[str, list[DadosDoSite]], cnpj: str
-) -> Confirmacao | Desconhecido:
+) -> tuple[Confirmacao, DadosDoSite] | Desconhecido:
     resultado = decidir_dominio_oficial(paginas, cnpj=cnpj)
     dominio = resultado.dominio
     if resultado.situacao != Situacao.OFICIAL or dominio is None:
@@ -119,7 +127,7 @@ def _decidir(
     for campo in campos:
         if campo.origem.url != pagina.url or normalizar_cnpj(campo.valor) != cnpj:
             return Desconhecido("cnpj_ambiguo")
-    return Confirmacao(dominio, pagina.url)
+    return Confirmacao(dominio, pagina.url), pagina
 
 
 def _ler(
@@ -127,7 +135,7 @@ def _ler(
     alvo: Node,
     dominios: list[Node],
     ler_site: Callable[[str], DadosDoSite | None],
-) -> Confirmacao | Desconhecido:
+) -> tuple[Confirmacao, DadosDoSite] | Desconhecido:
     paginas: dict[str, list[DadosDoSite]] = {}
     for dominio in dominios:
         if recusa := _recusa(gate, MANIFESTO, _pista(dominio, alvo)):
@@ -148,20 +156,15 @@ def _ler(
     return _decidir(paginas, alvo.valor)
 
 
-def buscar_dominio(
+def _buscar(
     alvo: Clue,
     *,
     consultar: Callable[[str], Iterable[str]],
     ler_site: Callable[[str], DadosDoSite | None],
     resolvedor: Resolvedor,
     guardrail_url: GuardrailUrl,
-    direitos: Mapping[str, Direitos] = DIREITOS_PADRAO,
-) -> Confirmacao | Desconhecido:
-    """Recebe o CNPJ como pista, preservando a origem quando não for semente.
-
-    Uma tentativa por operação. Qualquer falha invalida o conjunto, sem propagar
-    mensagens dos adaptadores, que podem conter a resposta da busca.
-    """
+    direitos: Mapping[str, Direitos],
+) -> tuple[Confirmacao, DadosDoSite] | Desconhecido:
     try:
         if alvo.recurso.tipo != "cnpj" or (
             alvo.aresta and alvo.aresta.para != alvo.recurso
@@ -186,3 +189,57 @@ def buscar_dominio(
         return Desconhecido("identidade_invalida")
     except Exception:  # noqa: BLE001 — falha do adaptador invalida a prova e pode expor a busca.
         return Desconhecido("falha_na_verificacao")
+
+
+def buscar_dominio(
+    alvo: Clue,
+    *,
+    consultar: Callable[[str], Iterable[str]],
+    ler_site: Callable[[str], DadosDoSite | None],
+    resolvedor: Resolvedor,
+    guardrail_url: GuardrailUrl,
+    direitos: Mapping[str, Direitos] = DIREITOS_PADRAO,
+) -> Confirmacao | Desconhecido:
+    """Recebe o CNPJ como pista, preservando a origem quando não for semente.
+
+    Uma tentativa por operação. Qualquer falha invalida o conjunto, sem propagar
+    mensagens dos adaptadores, que podem conter a resposta da busca.
+    """
+    resultado = _buscar(
+        alvo,
+        consultar=consultar,
+        ler_site=ler_site,
+        resolvedor=resolvedor,
+        guardrail_url=guardrail_url,
+        direitos=direitos,
+    )
+    return resultado if isinstance(resultado, Desconhecido) else resultado[0]
+
+
+def buscar_dominio_com_perfis(
+    alvo: Clue,
+    *,
+    consultar: Callable[[str], Iterable[str]],
+    ler_site: Callable[[str], DadosDoSite | None],
+    resolvedor: Resolvedor,
+    guardrail_url: GuardrailUrl,
+    direitos: Mapping[str, Direitos] = DIREITOS_PADRAO,
+) -> ConfirmacaoComPerfis | Desconhecido:
+    """Seleciona os perfis da mesma leitura, depois de decidir o domínio pelo CNPJ."""
+    resultado = _buscar(
+        alvo,
+        consultar=consultar,
+        ler_site=ler_site,
+        resolvedor=resolvedor,
+        guardrail_url=guardrail_url,
+        direitos=direitos,
+    )
+    if isinstance(resultado, Desconhecido):
+        return resultado
+    confirmacao, pagina = resultado
+    perfis = tuple(
+        campo
+        for campo in pagina.perfis_declarados
+        if campo.origem.url == confirmacao.url
+    )
+    return ConfirmacaoComPerfis(confirmacao, perfis)
