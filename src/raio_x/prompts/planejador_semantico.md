@@ -34,11 +34,22 @@ A mensagem do usuário traz um único bloco JSON entre `<dados_da_investigacao>`
 
 Responda só com o JSON do esquema, sem texto fora dele.
 
-- Sem proposta: `{"proposta": null}`.
-- Com proposta: `{"proposta": {"candidata": "c2", "pista": "p2", "campos": ["cnpj"], "evidencias": ["e1"]}}`.
-  - `candidata`: o `id` de uma candidata da lista.
-  - `pista`: o `id` da pista que originou essa candidata, exatamente como está na candidata.
-  - `campos`: um ou mais campos de `lacunas` que essa ação preencheria.
-  - `evidencias`: os `id` das evidências da candidata que sustentam a escolha. Pode ser vazio quando a candidata não tem evidência.
+Sem proposta, responda `{"proposta": null}`. Exemplo com proposta:
+
+```json
+{
+  "proposta": {
+    "candidata": "c2",
+    "pista": "p2",
+    "campos": ["cnpj"],
+    "evidencias": ["e1"]
+  }
+}
+```
+
+- `candidata`: o `id` de uma candidata da lista.
+- `pista`: o `id` da pista que originou essa candidata, exatamente como está na candidata.
+- `campos`: um ou mais campos de `lacunas` que essa ação preencheria.
+- `evidencias`: os `id` das evidências da candidata que sustentam a escolha. Pode ser vazio quando a candidata não tem evidência.
 
 Use só os `id` e os nomes de campo que aparecem nos dados. Não escreva justificativa, comentário ou texto livre.
