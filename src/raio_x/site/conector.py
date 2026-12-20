@@ -55,7 +55,7 @@ from raio_x.site.manifesto import (
 )
 from raio_x.site.rede import Resolvedor, resolver_no_prazo, resolver_sistema
 from raio_x.site.texto import Link, PaginaLida, TextoInvalido, ler_pagina
-from raio_x.site.transporte import Limites, Pagina, Transporte
+from raio_x.site.transporte import EstadoPorDominio, Limites, Pagina, Transporte
 
 PORTA_DO_GATE: Final = (
     443  # o Gate só quer os endereços do nome; a porta não muda a resposta.
@@ -134,8 +134,13 @@ def abrir_transporte(
     resolvedor_dns: Resolvedor | None = None,
     guardrail_url: Callable[[str], dict[str, Any]] = avaliar_url,
     rede: httpcore.NetworkBackend | None = None,
+    estado: EstadoPorDominio | None = None,
 ) -> Transporte:
-    """Transporte de uma execução, com o Policy Gate já montado sob o prazo dela."""
+    """Transporte de uma execução, com o Policy Gate já montado sob o prazo dela.
+
+    `estado` é o ritmo, o robots.txt e os domínios encerrados que o coletor guarda entre
+    transportes (veja `BuscadorSite`); sem ele, cada transporte começa do zero.
+    """
     criado: list[Transporte] = []
 
     def restante() -> float:
@@ -154,6 +159,7 @@ def abrir_transporte(
         dormir=dormir,
         resolvedor=dns,
         rede=rede,
+        estado=estado,
     )
     criado.append(transporte)
     return transporte
@@ -478,16 +484,14 @@ def _arestas(acao: Action, leitura: LeituraDoSite) -> tuple[Edge, ...]:
 
 # ------------------------------------------------------------- buscador da análise atual
 def _markdown(leitura: LeituraDoSite) -> str:
-    """Texto da inicial e, depois, o das prioritárias, cada uma com a linha `Fonte:`."""
-    partes: list[str] = []
-    for i, pagina in enumerate(leitura.paginas):
-        lida = pagina.lida
-        if lida is None or (i and lida.precisa_renderizar):
-            continue
-        partes.append(
-            lida.markdown if i == 0 else f"---\n\nFonte: {lida.url}\n\n{lida.markdown}"
-        )
-    return "\n\n".join(partes)
+    """Texto da página inicial, a única que a análise consome como evidência.
+
+    A `fonte` que a coleta guarda é a URL dela; texto de outra página não entra aqui, para não ser
+    atribuído a uma URL que não o mostra. As prioritárias seguem em `paginas`, cada uma com o
+    próprio texto, a própria URL e o próprio estado.
+    """
+    lida = leitura.inicial.lida
+    return "" if lida is None else lida.markdown
 
 
 def _motivo(pagina: Pagina) -> str:
@@ -495,39 +499,50 @@ def _motivo(pagina: Pagina) -> str:
     return f"{motivo}: {pagina.detalhe}" if pagina.detalhe else motivo
 
 
+def _erro_de_renderizacao() -> str:
+    return f"{RENDERIZACAO_NECESSARIA}: a página depende de JavaScript para mostrar o conteúdo"
+
+
+def _entrada(pagina: PaginaDoSite) -> dict[str, Any]:
+    """A página como `paginas` a entrega: URL, status, estado, e o texto dela, se foi lida."""
+    lida = pagina.lida
+    renderizar = lida is not None and lida.precisa_renderizar
+    return {
+        "url": pagina.pagina.url_final,
+        "status": pagina.pagina.status or 0,
+        "erro": _erro_de_renderizacao()
+        if renderizar
+        else _motivo(pagina.pagina) or pagina.erro,
+        "renderizacao_necessaria": renderizar,
+        "markdown": "" if lida is None or renderizar else lida.markdown,
+    }
+
+
 def resposta_do_site(leitura: LeituraDoSite) -> dict[str, Any]:
     """Converte a leitura no formato do `Crawl4AIBuscador` (`resposta_crawl4ai` em `coleta.py`).
 
     `status` e `url_final` são os da página inicial; `erro` leva o motivo de uma parada do
     transporte (`robots_proibe`, `bloqueio`, ...), `renderizacao_necessaria` ou o problema do
-    conteúdo, e `coletar_linha` o grava como `pendencia`. `paginas` e `renderizacao_necessaria`
-    são extras: a análise atual os ignora.
+    conteúdo, e `coletar_linha` o grava como `pendencia`. `markdown` é o texto da página inicial.
+    `paginas` e `renderizacao_necessaria` são extras que a análise atual ignora: `paginas` traz a
+    inicial e cada prioritária com a própria URL, status, erro, marca de renderização e texto.
     """
     inicial = leitura.inicial
     pagina = inicial.pagina
+    entradas = [_entrada(p) for p in leitura.paginas]
     resposta: dict[str, Any] = {
         "status": pagina.status or 0,
         "url_final": pagina.url_final,
         "evidencia_loja": False,
         "markdown": "",
         "erro": _motivo(pagina) or inicial.erro,
-        "renderizacao_necessaria": False,
-        "paginas": [
-            {
-                "url": p.pagina.url_final,
-                "status": p.pagina.status or 0,
-                "erro": _motivo(p.pagina) or p.erro,
-            }
-            for p in leitura.paginas
-        ],
+        "renderizacao_necessaria": entradas[0]["renderizacao_necessaria"],
+        "paginas": entradas,
     }
     if inicial.lida is None:
         return resposta
-    if inicial.lida.precisa_renderizar:
-        resposta["renderizacao_necessaria"] = True
-        resposta["erro"] = (
-            f"{RENDERIZACAO_NECESSARIA}: a página depende de JavaScript para mostrar o conteúdo"
-        )
+    if resposta["renderizacao_necessaria"]:
+        resposta["erro"] = entradas[0]["erro"]
         return resposta
     texto = _markdown(leitura)
     resposta["markdown"] = texto
@@ -543,9 +558,11 @@ class BuscadorSite:
     """Buscador do caminho padrão: no lugar do `Crawl4AIBuscador`, mesmo formato de resposta.
 
     Contexto síncrono e `Callable[[str], dict]`. Cada site (domínio registrável) tem o seu
-    `Transporte`, aberto no primeiro pedido e fechado quando outro site chega: robots.txt, ritmo e
-    limites valem por site, inclusive para a recuperação de 404 pela raiz, e um lote longo não
-    esgota o prazo nem o limite de páginas de uma execução única.
+    `Transporte`, aberto no primeiro pedido e fechado quando outro site chega: prazo e limites de
+    páginas valem por site, e um lote longo não esgota os de uma execução única. O ritmo (com o
+    Crawl-delay), o robots.txt e os domínios encerrados ficam num `EstadoPorDominio` que dura tanto
+    quanto o buscador: voltar a um site, ou recuperar um 404 pela raiz, não zera o intervalo nem
+    reabre o que o transporte encerrou.
     """
 
     def __init__(
@@ -559,6 +576,7 @@ class BuscadorSite:
         guardrail_url: Callable[[str], dict[str, Any]] = avaliar_url,
         rede: httpcore.NetworkBackend | None = None,
     ) -> None:
+        estado = EstadoPorDominio(relogio, dormir)
         self._abrir = partial(
             abrir_transporte,
             limites,
@@ -568,6 +586,7 @@ class BuscadorSite:
             resolvedor_dns=resolvedor_dns,
             guardrail_url=guardrail_url,
             rede=rede,
+            estado=estado,
         )
         self._atual: tuple[str, Transporte] | None = None
 

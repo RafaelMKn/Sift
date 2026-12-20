@@ -4,7 +4,7 @@ Logs JSON e métricas por rodada, só com a biblioteca padrão (sem OpenTelemetr
 
 ## Logs
 
-- Logger raiz do produto: `sift` (filhos: `sift.rodada`, `sift.web`, `sift.tarefas`). `configurar_logging()` instala um handler JSON em stderr e é chamado por `raio-x` (CLI). Sem configuração o logger fica mudo.
+- Logger raiz do produto: `sift` (filhos: `sift.rodada`, `sift.web`, `sift.tarefas`, `sift.execucao`). `configurar_logging()` instala um handler JSON em stderr e é chamado por `raio-x` (CLI). Sem configuração o logger fica mudo.
 - Uma linha JSON por registro: `ts` (UTC, `Z`), `nivel`, `logger`, `evento`, `request_id`, `lote_id`, `rodada_id` e os campos extras do evento. Exceções vão em `excecao.tipo` e `excecao.traceback`.
 - Nível: `SIFT_LOG_NIVEL` (`DEBUG`, `INFO`, `WARNING`, `ERROR`; padrão `INFO`; valor inválido cai em `INFO`). A exceção é `catalogo_metrica`, que sai em todos esses níveis (veja "Métrica da CLI do catálogo").
 - Identificadores via `contextvars`: `contexto_log(request_id=..., lote_id=..., rodada_id=...)`. O middleware da API define `request_id` (aproveita `X-Request-ID` se for `[A-Za-z0-9._-]{1,64}`, senão gera um) e o devolve no cabeçalho da resposta. `Tarefas` copia o contexto para a thread do executor, então os logs de uma tarefa carregam o `request_id` da requisição que a criou e o `lote_id`.
@@ -63,7 +63,13 @@ Não há preço embutido. `SIFT_PRECOS_IA_ARQUIVO` aponta para um JSON `{"<prove
 
 ## Alinhamento com `RunEvent` e métricas de benchmark
 
-- `RunEvent` ainda não define campos (a issue só lista os critérios de aceite). O alinhamento aqui é de convenção, a confirmar quando o esquema for fechado: cada linha de log é um evento com `ts`, `evento` (tipo), `rodada_id` (execução) e carga em campos próprios; `lote_id`/`request_id` correlacionam com a origem. Nenhum `RunEvent` persistido é criado no EF.16.
+- `RunEvent` persistido (#147, [ciclo da execução](execucao-ciclo.md)): cada transição de uma InvestigationRun e cada término de WorkItem grava uma linha em `run_event` e emite a mesma linha no logger `sift.execucao`, só depois do COMMIT real da transação que grava (a do `Eventos` ou a do chamador, via `ao_confirmar` do adaptador). Uma transição desfeita, por rollback ou por um bloco aninhado que falhou, não deixa linha de log.
+  - Campos persistidos: `event_id`, `tipo_execucao` (`investigation_run`), `execucao_id`, `sequencia` (1, 2, 3 por execução, sem buraco), `ts` (UTC, ISO 8601, milissegundos, do relógio injetado), `evento` e `carga`.
+  - Eventos: `execucao_criada`, `execucao_iniciada`, `execucao_pausa_pedida`, `execucao_pausada`, `execucao_cancelamento_pedido`, `execucao_cancelada`, `execucao_retomada`, `execucao_concluida`, `execucao_falhou`, `item_concluido`, `item_falhou` e `item_cancelado`.
+  - `carga` de transição: `estado_anterior`, `estado_novo`, `origem` (`pedido`, `executor` ou `recuperacao`) e `motivo` quando houver (sempre um código de `MOTIVOS_DE_FALHA`, nunca texto livre); a de criação leva `estado_novo` e, na duplicação, `duplicada_de`; a de item leva `work_item_id`, `acao`, `estado` e `tentativas`, sem `recurso`, `checkpoint` nem `resultado_parcial`. Nunca leva segredo nem conteúdo coletado.
+  - Correlação: `request_id` e `rodada_id` do contexto de log (`contexto_log`) entram na `carga` quando existem, e a linha de log os traz pelos campos de sempre, com os valores do contexto em que o evento foi registrado (o contexto é capturado no registro e restaurado ao emitir depois do COMMIT). Sem contexto, a `carga` não os leva (nada é inventado).
+  - Linha de log: `evento` é o nome do evento; os campos extras são `workspace_id`, `tipo_execucao`, `execucao_id`, `event_id`, `sequencia`, `ts_evento` (o `ts` gravado no banco) e `carga`. O `ts` da linha é o do formatador, como nas outras linhas, e pode diferir de `ts_evento` pelo tempo entre gravar e logar. A redação de segredos vale como em qualquer linha; o banco não guarda texto livre do chamador, porque o `motivo` é gravado como código (`motivo_seguro`, em [ciclo, eventos e recuperação](execucao-ciclo.md)).
+  - O que não existe ainda: evento de `prospecting_run` (a tabela é da #154) e o RunEvent órfão ao apagar uma execução, que pede migração.
 - Os marcos de benchmark pedem CPU-segundos, pico de memória (cgroup), p50/p95, tráfego, tokens, cache hit e custo/lead. O EF.16 cobre duração, pico de RSS, bytes de página, tokens e custo estimado por rodada e por modelo. Não cobre CPU-segundos, p50/p95, cache hit nem memória por cgroup: lacunas para esses marcos.
 
 ## Como testar
@@ -72,3 +78,4 @@ Não há preço embutido. `SIFT_PRECOS_IA_ARQUIVO` aponta para um JSON `{"<prove
 - `tests/test_pipeline_observabilidade.py`: rodada sobre fixture com Anthropic falsa, métricas, preço nulo e `/api/status`.
 - `tests/engenharia/test_ef_16_logs_sem_vazamento.py`: check de AST com canário.
 - `tests/test_catalogo_cli.py`: a métrica `catalogo_metrica` de cada comando do catálogo, ok e recusada.
+- `tests/execucao/test_eventos.py` e `tests/execucao/test_ciclo_atomicidade.py`: o RunEvent do ciclo, a sequência, a correlação, a linha de log do logger `sift.execucao` (só depois do commit real), a atomicidade com erro tratado e o motivo gravado como código.

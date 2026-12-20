@@ -408,6 +408,23 @@ def _retry_after(valor: str | None, agora: datetime) -> float | None:
 
 
 # ------------------------------------------------------------------------------- transporte
+class EstadoPorDominio:
+    """O que um coletor que troca de transporte precisa guardar por domínio (#171).
+
+    Ritmo (com o Crawl-delay), robots.txt já lidos e domínios encerrados. Cada `Transporte` cria o
+    seu, mas um coletor que reabre transportes (um por site, para renovar prazo e limites de
+    páginas) passa o mesmo `EstadoPorDominio` a todos, com o mesmo `relogio` e `dormir`: voltar a
+    um domínio não zera o intervalo nem reabre o que foi encerrado.
+    """
+
+    def __init__(
+        self, relogio: Callable[[], float], dormir: Callable[[float], None]
+    ) -> None:
+        self.ritmo = Ritmo(relogio, dormir)
+        self.robots: dict[str, Robots] = {}
+        self.encerrados: dict[str, Motivo] = {}
+
+
 class Transporte:
     """Uma execução de busca num só fluxo (não é seguro entre threads).
 
@@ -431,6 +448,7 @@ class Transporte:
         agora_utc: Callable[[], datetime] = _agora_utc,
         resolvedor: Resolvedor | None = None,
         rede: httpcore.NetworkBackend | None = None,
+        estado: EstadoPorDominio | None = None,
         agente: str = AGENTE,
         user_agent: str = USER_AGENT,
     ) -> None:
@@ -449,7 +467,8 @@ class Transporte:
         self._limites = limites
         self._relogio = relogio
         self._agora_utc = agora_utc
-        self._ritmo = Ritmo(relogio, dormir)
+        estado = EstadoPorDominio(relogio, dormir) if estado is None else estado
+        self._ritmo = estado.ritmo
         self._proprio = cliente is None
         self._prazo = Prazo(relogio)
         self._cliente = (
@@ -461,8 +480,8 @@ class Transporte:
         # Só gzip e deflate: são os que `raio_x.site.corpo` sabe expandir com saída limitada.
         self._cabecalhos = {"User-Agent": user_agent, "Accept-Encoding": ACEITAS}
         self._inicio = relogio()
-        self._robots: dict[str, Robots] = {}
-        self._encerrados: dict[str, Motivo] = {}
+        self._robots = estado.robots
+        self._encerrados = estado.encerrados
         self._por_host: Counter[tuple[str, Papel]] = Counter()
         self._motivos: Counter[str] = Counter()
         self._resultados: list[Pagina] = []

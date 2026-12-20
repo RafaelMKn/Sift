@@ -71,21 +71,24 @@ def test_o_registro_da_coleta_tem_os_mesmos_campos_de_hoje():
     assert pelo_site["evidencia"]["fonte"] == URL
 
 
-def test_o_markdown_comeca_pelo_titulo_e_junta_as_paginas_prioritarias():
+def test_o_markdown_e_o_da_inicial_e_as_prioritarias_ficam_em_paginas():
     resposta = ambiente(site_completo(BASE)).buscador()(URL)
-    texto = resposta["markdown"]
 
-    assert texto.splitlines()[0] == "# Clínica Teste"
-    for pagina_lida in ("sobre", "servicos", "contato", "agendamento"):
-        assert f"Fonte: {BASE}/{pagina_lida}" in texto
+    assert resposta["markdown"].splitlines()[0] == "# Clínica Teste"
+    assert "Fonte:" not in resposta["markdown"]
+    por_url = {p["url"]: p for p in resposta["paginas"]}
+    assert list(por_url) == [URL] + [
+        f"{BASE}/{p}" for p in ("sobre", "servicos", "contato", "agendamento")
+    ]
+    assert "- Fisioterapia" in por_url[f"{BASE}/servicos"]["markdown"]
     assert (
-        "- Fisioterapia" in texto
-        and "[contato@clinica.example](mailto:contato@clinica.example)" in texto
+        "[contato@clinica.example](mailto:contato@clinica.example)"
+        in por_url[f"{BASE}/contato"]["markdown"]
     )
 
 
 def test_os_contatos_validos_saem_do_markdown_sem_ia():
-    texto = ambiente(site_completo(BASE)).buscador()(URL)["markdown"]
+    texto = ambiente(site_completo(BASE)).buscador()(f"{BASE}/contato")["markdown"]
     contatos = extrair_contatos(texto)
 
     assert [t["e164"] for t in contatos["telefones"]] == ["552133334444"]
@@ -194,7 +197,10 @@ def test_a_pipeline_coleta_e_verifica_com_o_conector_no_lugar_do_crawl4ai(tmp_pa
     assert registro["coleta"]["status_coleta"] == "ok"
     assert registro["coleta"]["evidencia"]["arquivo"] == "md/007.md"
     (chamada,) = chamadas
-    assert "Fisioterapia" in chamada["markdown"]
+    assert (
+        "Fisioterapia" not in chamada["markdown"]
+    )  # só existe em /servicos, outra fonte.
+    assert chamada["fonte"] == URL
     assert chamada["guardrails_crawl"]["cnpjs_validos"] == [CNPJ]
 
 

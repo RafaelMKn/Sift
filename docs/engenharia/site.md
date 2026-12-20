@@ -20,6 +20,7 @@ with Transporte(gate, manifesto, limites=Limites()) as transporte:
 - `gate`: o `PolicyGate` de [`raio_x.pistas.politica`](../../src/raio_x/pistas/politica.py) ([contrato](pistas.md)) ou qualquer objeto com `avaliar`, `avaliar_redirect` e `avaliar_subrecurso`. O resolvedor de DNS e o guardrail de URL entram no Gate por injeção, como já descrito em [pistas](pistas.md).
 - `manifesto`: o `Manifesto` do adaptador que busca; a `politica` dele é a fonte que o Gate confere (`Sites das empresas (HTTPX + lxml, Extruct)` é a que o Gate libera por padrão).
 - `cliente`, `relogio`, `dormir` e `agora_utc` são injetáveis para os testes: um `httpx.Client` com `httpx.MockTransport`, um relógio monotônico falso, uma espera que só avança o relógio e a hora UTC. Sem `cliente`, o transporte cria o dele (ver "Rede"). Um cliente injetado que segue redirect sozinho é recusado, porque o redirect passaria por cima do Gate.
+- `estado`, opcional: um `EstadoPorDominio` com o ritmo, os robots.txt já lidos e os domínios encerrados. Sem ele, cada transporte começa do zero. Um coletor que abre um transporte por site passa o mesmo estado a todos (com o mesmo `relogio` e `dormir`) para que voltar a um domínio não zere o intervalo nem reabra o que foi encerrado (veja a seção Conector).
 - Uma instância serve a uma execução num só fluxo; ela não é segura entre threads.
 
 `buscar` e `buscar_subrecurso` não levantam exceção por causa do site: devolvem uma `Pagina` com o `Motivo`. Levantam `TransporteInvalido` (um `ValueError`) quando o argumento não é um texto não vazio, quando a dependência passada à construção não serve e quando um `Limites` tem valor inválido. A mensagem não repete o valor recebido. URL que não vira URL válida (esquema que não é `http` ou `https`, sem host, com usuário ou senha, porta inválida, espaço ou caractere de controle, host fora do formato de nome DNS ou IPv4, inclusive IPv6 literal) volta como `Motivo.URL_INVALIDA`, sem chamar o Gate nem a rede.
@@ -216,7 +217,7 @@ As fixtures e os testes usam domínios reservados (`.example`). Os hosts que o c
 
 ### Interface
 
-- `abrir_transporte(limites=None, *, cliente, relogio, dormir, resolvedor_dns, guardrail_url, rede)` monta o Policy Gate e o transporte de uma execução. `guardrail_url` é o `avaliar_url` real por padrão.
+- `abrir_transporte(limites=None, *, cliente, relogio, dormir, resolvedor_dns, guardrail_url, rede, estado)` monta o Policy Gate e o transporte de uma execução. `estado` é um `EstadoPorDominio` (ritmo, robots.txt lidos e domínios encerrados) que o coletor passa a vários transportes; sem ele, cada transporte começa do zero. `guardrail_url` é o `avaliar_url` real por padrão.
 - `ConectorSite(transporte)` é o adaptador de pistas: `manifesto` (`leitor_site`, aceita `dominio`, emite `cnpj`, capacidade `ler_site`, custo 2, limite 10, política "Sites das empresas (HTTPX + lxml, Extruct)") e `executar(acao) -> Result`. Uma ação de outro adaptador, outra capacidade ou outro tipo de nó levanta `PistaInvalida`. O resultado traz uma aresta `DECLARA` de domínio para cada CNPJ válido encontrado na página, com a origem e a Evidência (`site:` mais 24 caracteres do SHA-256 do texto), sem repetir o nó.
 - `ConectorSite.resolver_dominio_oficial(candidatos, *, cnpj, dominios_do_catalogo)` lê os candidatos (no máximo 5, `ValueError` acima) e devolve a decisão abaixo.
 - `BuscadorSite` é o buscador do caminho padrão: contexto síncrono e chamável `buscar(url) -> dict`, no formato de hoje da coleta.
@@ -243,31 +244,33 @@ Domínio ambíguo vai para revisão humana: a decisão não escolhe um deles.
 
 ### Policy Gate sob o prazo da execução
 
-O Gate é montado com `ResolvedorNoPrazo`: a resolução de DNS da autorização usa o saldo que resta à execução (`Transporte.restante_da_execucao()`), o mesmo fio `daemon` e o mesmo limite compartilhado de `MAX_RESOLUCOES_PENDENTES` do transporte (`rede.resolver_no_prazo`). Prazo esgotado ou limite cheio viram `OSError` (o Gate nega com `dns_nao_resolveu`) e o transporte termina a busca com `limite_tempo_execucao`, sem esperar a resolução.
+O Gate é montado com `ResolvedorNoPrazo`: a resolução de DNS da autorização usa o saldo que resta à execução (`Transporte.restante_da_execucao()`), o mesmo fio `daemon` e o mesmo limite compartilhado de `MAX_RESOLUCOES_PENDENTES` do transporte (`rede.resolver_no_prazo`). Prazo esgotado ou limite cheio viram `OSError` (o Gate nega com `dns_nao_resolveu`). Se o prazo da execução já acabou, o transporte termina a busca com `limite_tempo_execucao`, sem esperar a resolução; com o limite de resoluções cheio e prazo ainda sobrando, a página volta com `negado_pelo_gate: dns_nao_resolveu`.
 
 ### Formato da coleta
 
-`BuscadorSite` devolve as chaves de hoje (`status`, `url_final`, `evidencia_loja`, `markdown`, `erro`) mais `renderizacao_necessaria` e `paginas`. O markdown é o da página inicial seguido de `---` e `Fonte: <url>` mais o texto de cada página prioritária. `evidencia_loja` segue a regra de hoje (status 200, texto de pelo menos `MIN_CARACTERES_EVIDENCIA` e sem marca de bloqueio). A coleta (`coletar_linha`) e o resto do pipeline não mudam. Um transporte é aberto por site (domínio registrável) e fechado quando outro site chega, então robots.txt, ritmo e limites valem por site, inclusive na recuperação de 404 pela raiz.
+`BuscadorSite` devolve as chaves de hoje (`status`, `url_final`, `evidencia_loja`, `markdown`, `erro`) mais `renderizacao_necessaria` e `paginas`. `markdown` é o texto da página inicial, a mesma que `url_final` e a `fonte` da evidência indicam: o texto de uma página prioritária não entra nele, para a análise não atribuir à URL da inicial um trecho que só aparece em outra (as marcas `Fonte:` do desenho anterior saíram). `paginas` traz a inicial e cada prioritária lida, na ordem, cada uma com `url`, `status`, `erro`, `renderizacao_necessaria` e o próprio `markdown` (vazio se a página não foi lida ou depende de JavaScript); é o vínculo entre trecho e URL de origem para quem precisa das prioritárias, como a #172. `evidencia_loja` segue a regra de hoje (status 200, texto de pelo menos `MIN_CARACTERES_EVIDENCIA` e sem marca de bloqueio). A coleta (`coletar_linha`) e o resto do pipeline não mudam. Um transporte é aberto por site (domínio registrável) e fechado quando outro site chega, então prazo e limite de páginas valem por site. O ritmo (com o Crawl-delay), o robots.txt já lido e os domínios encerrados ficam num `EstadoPorDominio` que dura tanto quanto o `BuscadorSite`: voltar a um site, ou recuperar um 404 pela raiz, não zera o intervalo nem reabre o domínio que o transporte encerrou.
 
 ### Dependência de JavaScript
 
-Página com pouco texto visível (menos de 200 caracteres) e script ativo, aviso de `noscript` sobre JavaScript ou raiz de aplicativo vazia (`root`, `app`, `__next`, `__nuxt`, `___gatsby`, `svelte`) volta com `renderizacao_necessaria: true`, `evidencia_loja: false` e `erro` começando por `renderizacao_necessaria`. A coleta registra `inconclusiva` com essa pendência. Não há navegador: a página não é renderizada nem contornada, e fica para uma etapa posterior.
+Página com pouco texto visível (menos de 200 caracteres) e script ativo, aviso de `noscript` sobre JavaScript ou raiz de aplicativo vazia (`root`, `app`, `__next`, `__nuxt`, `___gatsby`, `svelte`) é marcada, sem navegador: a entrada dela em `paginas` leva `renderizacao_necessaria: true`, `erro` começando por `renderizacao_necessaria` e `markdown` vazio. Na página inicial, a marca sobe para a resposta (`renderizacao_necessaria: true`, `evidencia_loja: false`, `erro` com a marca) e a coleta registra `inconclusiva` com essa pendência; as prioritárias não são buscadas. Uma prioritária marcada não muda a resposta da inicial, só a entrada dela. A página não é renderizada nem contornada e fica para uma etapa posterior.
 
 ### Diferenças em relação ao Crawl4AI
 
 - Redirect para outro domínio é negado pelo Gate: o registro fica `inconclusiva` com a pendência `negado_pelo_gate: redirect_para_fora`, e não mais `redirecionada_outro_dominio`.
 - O texto vem do HTML recebido, sem renderizar; menus e blocos montados por script não aparecem.
+- Só a página inicial vai para a evidência da análise; as prioritárias ficam em `paginas`, cada uma com a própria URL.
 - robots.txt, ritmo e limites do transporte passam a valer: página que o robots.txt proíbe fica `inconclusiva` com a pendência `robots_proibe`.
 
 ### O que o conector não faz
 
 - `python -m raio_x.coleta` (coleta direta, em `raio_x.coleta`) continua com o `Crawl4AIBuscador`: `coleta` fica abaixo de `site` nas camadas e não pode importá-lo. O comando `coletar` e a web usam o conector.
-- Não renderiza JavaScript, não lê termos de uso e não grava o grafo de pistas: quem chama `executar` e decide o que guardar é o orquestrador.
+- Não lê os termos de uso do site: a lacuna é a mesma do transporte e está na [#189](https://github.com/RafaelMKn/Sift/issues/189), aguardando decisão do Rafael.
+- Não renderiza JavaScript e não grava o grafo de pistas: quem chama `executar` e decide o que guardar é o orquestrador.
 
 ### Verificação do conector
 
 ```bash
-.venv/bin/pytest -q tests/site/test_conector_pistas.py tests/site/test_conector_dominio.py tests/site/test_conector_compat.py tests/site/test_conector_js.py tests/site/test_conector_prazo.py tests/site/test_conector_caminho_padrao.py tests/site/test_conector_texto.py
+.venv/bin/pytest -q tests/site/test_conector_pistas.py tests/site/test_conector_dominio.py tests/site/test_conector_compat.py tests/site/test_conector_js.py tests/site/test_conector_prazo.py tests/site/test_conector_caminho_padrao.py tests/site/test_conector_texto.py tests/site/test_conector_estado.py tests/site/test_conector_paginas.py
 .venv/bin/pytest -q tests/site/test_extracao_sem_ia.py
 bash verificar.d/py-mypy.sh
 bash verificar.d/py-importlinter.sh
