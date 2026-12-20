@@ -244,7 +244,7 @@ def _executar(argumentos, tmp_path, **opcoes):
 
 # Pelos executáveis reais só a prova de ponta a ponta (saída 1, motivo, sem traceback):
 # um valor inválido e uma versão futura por comando. A matriz completa roda em processo.
-# Cada subprocesso custa cerca de 2,4 s e o job `python` tem 10 min (L-042).
+# Cada subprocesso custa cerca de 2,4 s e o job `python` tem 20 min (`timeout-minutes` do job `python` em `.github/workflows/ci.yml`; L-042).
 SUBPROCESSO = [caso for caso in RECUSADOS if caso[0] in {"texto", "futura"}]
 
 

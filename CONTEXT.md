@@ -48,9 +48,9 @@ _Avoid_: Planilha do kit
 Fila de exceções para casos com divergência de identidade/dados, conteúdo restrito ou hostil, falha de coleta ou falha de validação automática.
 _Avoid_: Aprovação manual direta de dimensão
 
-### Termos do domínio do Beta (Proposta, [ADR 0010](docs/adr/0010-glossario-e-fronteiras-de-dominio.md))
+### Termos do domínio do Beta ([ADR 0010](docs/adr/0010-glossario-e-fronteiras-de-dominio.md), Aceita)
 
-Os nomes técnicos em inglês são os das tabelas e dos módulos propostos. Enquanto a ADR 0010 for Proposta, estes termos podem mudar; só o **Catálogo público** (compartilhado, somente leitura, versionado, sem `workspace_id`) já é decisão. Neles, "alvo" quer dizer uma Empresa ou uma Unidade.
+Os nomes técnicos em inglês são os das entidades da ADR 0010, Aceita desde 19/12/2026: os nomes, as chaves de identidade (exceto as do catálogo) e as regras de identidade estão aceitos, e mudá-los é uma nova decisão. Seguem como proposta os detalhes de contrato do **Catálogo público** e os módulos que ainda não existem. O Catálogo público em si (compartilhado, somente leitura, versionado, sem `workspace_id`) é decisão. Neles, "alvo" quer dizer uma Empresa ou uma Unidade.
 
 **Empresa (`Company`)**:
 Empresa avaliada ou candidata dentro de um Workspace, com identificador próprio; o CNPJ raiz a relaciona a outras Empresas, mas não a identifica nem a funde.
@@ -77,7 +77,7 @@ Captura datada e imutável do conteúdo coletado numa fonte, com o hash do conte
 _Avoid_: Cópia da página, cache
 
 **Observação de campo (`FieldObservation`)**:
-Valor de um campo lido de um Snapshot, com origem, política da fonte, versão e datas. Sempre preserva os vínculos de origem (Snapshot, Ocorrência de fonte e Identidade de recurso). O alvo é opcional (Empresa, Unidade ou nenhum) e só se atribui quando a evidência resolve exatamente uma Empresa ou uma Unidade do Workspace: cabe à Unidade quando o trecho cita o CNPJ completo ou o endereço de uma só, à Empresa quando o trecho identifica uma só sem identificar a unidade, e fica sem alvo nos demais casos, como um CNPJ raiz que tem duas Empresas (condições em proposta). Uma nova leitura acrescenta; não sobrescreve.
+Valor de um campo lido de um Snapshot, com origem, política da fonte, versão e datas. Sempre preserva os vínculos de origem (Snapshot, Ocorrência de fonte e Identidade de recurso). O alvo é opcional (Empresa, Unidade ou nenhum) e só se atribui quando a evidência resolve exatamente uma Empresa ou uma Unidade do Workspace: cabe à Unidade quando o trecho cita o CNPJ completo ou o endereço de uma só, à Empresa quando o trecho identifica uma só sem identificar a unidade, e fica sem alvo nos demais casos, como um CNPJ raiz que tem duas Empresas (condições decididas na pergunta 3 da #105, opção A; regra de identidade 3 da ADR 0010). Uma nova leitura acrescenta; não sobrescreve.
 _Avoid_: Dado atual, atributo
 
 **Execução de prospecção (`ProspectingRun`)** e **Execução de investigação (`InvestigationRun`)**:

@@ -3,7 +3,7 @@
 Camada de Domínio: só regras e tipos, sem SQL. O armazenamento entra por injeção como
 `ArmazenamentoEmpresas` (uma porta); a ligação a um adaptador é feita pela `cli`.
 
-Regras de identidade (ADR 0010, proposta usada pela #32):
+Regras de identidade (ADR 0010, Aceita desde 19/12/2026):
 - o CNPJ raiz relaciona Companies (`companies_da_mesma_raiz`); não as funde;
 - o CNPJ completo identifica a unidade e é único por Workspace;
 - um domínio compartilhado é uma só ResourceIdentity e não funde unidades; a chave do tipo
