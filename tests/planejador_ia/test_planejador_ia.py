@@ -177,6 +177,9 @@ def test_a_consulta_usa_o_prompt_fixo_o_modelo_padrao_e_o_esquema_enumerado() ->
         {**escolha("c2", "p2", []), "justificativa": MARCADOR_DA_IA},
         {"acao": "ler_site", "recurso": "example.org"},
         "texto sem JSON",
+        "",
+        '{"proposta": {"candidata": "c2", "pista": "p2", "campos": ["perfil_pla',
+        {},
     ],
     ids=[
         "candidata_fora",
@@ -187,6 +190,9 @@ def test_a_consulta_usa_o_prompt_fixo_o_modelo_padrao_e_o_esquema_enumerado() ->
         "texto_livre",
         "acao_livre",
         "nao_json",
+        "vazia",
+        "truncada",
+        "objeto_vazio",
     ],
 )
 def test_resposta_fora_do_esquema_tem_uma_nova_tentativa_e_depois_cai_no_fallback(
@@ -290,10 +296,81 @@ def test_sem_candidatas_ou_sem_lacunas_nao_consulta_a_ia() -> None:
     assert sdk.pedidos == []
 
 
-def test_so_as_primeiras_candidatas_entram_na_consulta() -> None:
-    ia, sdk = planejador(NENHUMA, NENHUMA, NENHUMA, maximo_de_candidatas=1)
+@pytest.mark.parametrize(
+    ("maximo", "ids"),
+    [(1, ["c1"]), (2, ["c1", "c2"]), (3, ["c1", "c2"])],
+    ids=["abaixo", "no_limite", "acima"],
+)
+def test_so_as_primeiras_candidatas_entram_na_consulta(
+    maximo: int, ids: list[str]
+) -> None:
+    # No 2º passo há exatamente 2 candidatas.
+    ia, sdk = planejador(NENHUMA, NENHUMA, NENHUMA, maximo_de_candidatas=maximo)
     cenario(planejador=ia).executar([CNPJ])
-    assert [c["id"] for c in dados(sdk, 1)["candidatas"]] == ["c1"]
+    assert [c["id"] for c in dados(sdk, 1)["candidatas"]] == ids
+    esquema = json.dumps(sdk.pedidos[1]["output_config"]["format"]["schema"])
+    assert ('"c2"' in esquema) is ("c2" in ids)
+
+
+# ---------------------------------------------------------------- repetição e limites
+def test_ids_repetidos_na_resposta_entram_uma_vez_no_retrato() -> None:
+    repetida = {
+        "proposta": {
+            "candidata": "c2",
+            "pista": "p2",
+            "campos": ["perfil_plataforma", "perfil_plataforma"],
+            "evidencias": ["e2", "e2"],
+        }
+    }
+    ia, _ = planejador(NENHUMA, repetida)
+    retrato = cenario(planejador=ia).executar([CNPJ])
+    registro = retrato.planejamento[1]
+    assert registro.origem is OrigemDaEscolha.PLANEJADOR
+    assert registro.proposta is not None
+    assert registro.proposta.campos == ("perfil_plataforma",)
+    assert registro.proposta.evidencias == (EV_OUTRO,)
+
+
+def test_mesma_entrada_duas_vezes_da_a_mesma_consulta_e_o_mesmo_retrato() -> None:
+    respostas = (NENHUMA, escolha("c2", "p2", ["e2"]))
+    trechos = {EV_OUTRO: "Pagina sintetica com perfil de plataforma."}
+    ia_1, sdk_1 = planejador(*respostas, trechos=trechos)
+    ia_2, sdk_2 = planejador(*respostas, trechos=trechos)
+    primeiro = cenario(planejador=ia_1).executar([CNPJ])
+    segundo = cenario(planejador=ia_2).executar([CNPJ])
+    assert primeiro == segundo
+    assert sdk_1.pedidos == sdk_2.pedidos
+
+    # O mesmo planejador, chamado duas vezes seguidas com a mesma entrada.
+    ia, sdk = planejador(escolha("c2", "p2", ["e2"]), escolha("c2", "p2", ["e2"]))
+    entrada = capturar()
+    assert ia.propor(*entrada) == ia.propor(*entrada)
+    assert sdk.pedidos[0] == sdk.pedidos[1]
+
+
+def test_trecho_no_limite_entra_inteiro() -> None:
+    trechos = {EV_OUTRO: "y" * MAXIMO_DO_TRECHO}
+    ia, sdk = planejador(NENHUMA, trechos=trechos)
+    ia.propor(*capturar())
+    assert dados(sdk, 0)["evidencias"][1]["trecho"] == "y" * MAXIMO_DO_TRECHO
+
+
+@pytest.mark.parametrize(
+    ("custo", "origem"),
+    [(1_000, OrigemDaEscolha.PLANEJADOR), (1_001, OrigemDaEscolha.FALLBACK)],
+    ids=["no_limite", "um_acima"],
+)
+def test_escolha_exatamente_no_limite_do_orcamento_e_aceita(
+    custo: int, origem: OrigemDaEscolha
+) -> None:
+    limites = LIMITE_FOLGADO.__class__(acoes=100, ms=10**9, bytes=1_000, tokens=0)
+    ia, _ = planejador(NENHUMA, escolha("c2", "p2", ["e2"]), NENHUMA)
+    retrato = cenario(
+        planejador=ia,
+        estimador=EstimadorPorRecurso([OUTRO_SITE], custo),
+        orcamento=BudgetLedger(limites),
+    ).executar([CNPJ])
+    assert retrato.planejamento[1].origem is origem
 
 
 # ---------------------------------------------------------------- prompt injection
