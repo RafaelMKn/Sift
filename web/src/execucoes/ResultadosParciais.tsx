@@ -4,7 +4,7 @@ import type { ItemDeTrabalho } from "./tipos";
 export function ResultadosParciais({
   itens,
 }: {
-  /** Nulo quando a fonte não expõe os itens. */
+  /** Nulo quando a fonte não expõe o resultado parcial dos itens. */
   itens: readonly ItemDeTrabalho[] | null;
 }) {
   const comResultado = (itens ?? []).filter(
@@ -15,7 +15,8 @@ export function ResultadosParciais({
       <h2 id="exec-parciais">Resultados parciais</h2>
       {itens === null ? (
         <p className="muted">
-          Ainda não disponível: a API de tarefas não expõe os itens.
+          Ainda não disponível: a API de tarefas não expõe o resultado parcial
+          dos itens.
         </p>
       ) : comResultado.length === 0 ? (
         <p className="muted">Nenhum item guardou resultado parcial.</p>

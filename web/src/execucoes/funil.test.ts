@@ -5,6 +5,7 @@ import {
   calcularFunil,
   chaveDeIdempotencia,
   fonteDoEvento,
+  informaFonte,
   itensUnicos,
   maiorSequencia,
   mesclarEventos,
@@ -81,10 +82,18 @@ describe("funil", () => {
   });
 });
 
+describe("informaFonte", () => {
+  it("só diz que há fonte quando algum evento traz um texto", () => {
+    const semFonte = eventosDe("ex-pausada");
+    expect(informaFonte([])).toBe(false);
+    expect(informaFonte(semFonte)).toBe(false);
+    expect(informaFonte([...semFonte, ...eventosDe("ex-rodando")])).toBe(true);
+  });
+});
+
 describe("eventos", () => {
   const e = (sequencia: number, carga = {}): EventoDeExecucao => ({
     ...eventosDe("ex-rodando")[0],
-    event_id: `e${sequencia}`,
     sequencia,
     carga,
   });

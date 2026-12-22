@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ROTULO_EVENTO } from "./rotulos";
 import {
   ESTADOS_EXECUCAO,
   ESTADOS_ITEM,
@@ -97,5 +98,33 @@ describe("campos do RunEvent e do WorkItem", () => {
       "prospecting_run_id",
     ])
       expect(doc).toContain(`\`${campo}\``);
+  });
+});
+
+describe("rotas de eventos, itens e funil", () => {
+  it("os eventos com rótulo são os da tabela da carga em observabilidade.md", () => {
+    const tabela = lerDoc("observabilidade.md")
+      .split("## Carga que a API de tarefas expõe")[1]
+      .split("\n## ")[0];
+    const doDoc = tabela
+      .split("\n")
+      .filter((l) => l.startsWith("| `"))
+      .map((l) => codigos(l.split("|")[1])[0]);
+    expect(doDoc).toHaveLength(12);
+    expect(doDoc.sort()).toEqual(Object.keys(ROTULO_EVENTO).sort());
+  });
+
+  it("o filtro dos itens e o funil usam os cinco estados do documento", () => {
+    const secao = lerDoc("execucao-tarefas.md").split(
+      "## Eventos, itens e duplicar",
+    )[1];
+    const linhaDe = (inicio: string) =>
+      secao.split("\n").find((l) => l.startsWith(inicio)) ?? "";
+    const filtro = linhaDe("**Itens.**").split("`estado` aceita")[1];
+    expect(codigos(filtro.split(";")[0]).sort()).toEqual(
+      [...ESTADOS_ITEM].sort(),
+    );
+    for (const estado of ESTADOS_ITEM)
+      expect(linhaDe("**Funil.**")).toContain(`"${estado}"`);
   });
 });

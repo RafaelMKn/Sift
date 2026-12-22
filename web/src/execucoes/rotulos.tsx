@@ -5,6 +5,7 @@ import {
   type EstadoMonitorado,
   type TipoOrigem,
 } from "./tipos";
+import type { Recurso } from "./useRecurso";
 
 type Rotulo = { texto: string; classe: string };
 
@@ -40,6 +41,27 @@ export const ROTULO_ITEM: Record<EstadoItem, Rotulo> = {
   cancelado: { texto: "Cancelado", classe: "neutral" },
 };
 
+/** Os eventos que a API de tarefas devolve (observabilidade.md); `contrato.test.ts` compara as listas. */
+export const ROTULO_EVENTO: Readonly<Record<string, string>> = {
+  execucao_criada: "Execução criada",
+  execucao_iniciada: "Execução iniciada",
+  execucao_pausa_pedida: "Pausa pedida",
+  execucao_pausada: "Execução pausada",
+  execucao_cancelamento_pedido: "Cancelamento pedido",
+  execucao_cancelada: "Execução cancelada",
+  execucao_retomada: "Execução retomada",
+  execucao_concluida: "Execução concluída",
+  execucao_falhou: "Execução falhou",
+  item_concluido: "Item concluído",
+  item_falhou: "Item falhou",
+  item_cancelado: "Item cancelado",
+};
+
+/** O rótulo do evento, ou o nome como veio quando a tela não o conhece. */
+export function rotuloDoEvento(nome: string): string {
+  return Object.hasOwn(ROTULO_EVENTO, nome) ? ROTULO_EVENTO[nome] : nome;
+}
+
 export const ROTULO_ORIGEM: Record<TipoOrigem, string> = {
   avulsa: "Avulsa",
   prospeccao: "Prospecção",
@@ -52,6 +74,25 @@ export function rotuloDaOrigem(origem: TipoOrigem | null): string {
 
 export function EstadoTag({ rotulo }: { rotulo: Rotulo }) {
   return <span className={`tag dot ${rotulo.classe}`}>{rotulo.texto}</span>;
+}
+
+/**
+ * O que um bloco diz sobre a própria leitura. Um 409 numa leitura é o servidor
+ * dizendo que não oferece o dado (execução durável desligada): vira o texto do
+ * bloco, com o motivo, e não um alerta. As outras falhas voltam em `erro`.
+ */
+export function situacaoDaLeitura(
+  {
+    dados,
+    erro,
+    codigoDoErro,
+  }: Pick<Recurso<unknown>, "dados" | "erro" | "codigoDoErro">,
+  { carregando, pronto }: { carregando: string; pronto: string },
+): { texto: string; erro: string | null } {
+  if (erro && codigoDoErro === "transicao_invalida")
+    return { texto: `Indisponível: ${erro}`, erro: null };
+  if (dados !== null) return { texto: pronto, erro };
+  return { texto: erro ? "" : carregando, erro };
 }
 
 /** Data e hora em UTC, como o contrato grava, para a tela não mudar com o fuso de quem vê. */

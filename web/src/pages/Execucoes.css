@@ -127,6 +127,39 @@
 .execucoes .exec-bloco h2 {
   font-size: var(--ds-text-lg);
 }
+.execucoes .exec-largo {
+  grid-column: 1 / -1;
+}
+/* Sem isto a tabela larga estica a coluna em vez de rolar dentro do bloco. */
+.execucoes .exec-bloco > * {
+  min-width: 0;
+}
+.execucoes .exec-bloco > p:empty {
+  display: none;
+}
+.execucoes .exec-filtro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-3);
+  font-size: var(--ds-text-sm);
+}
+.execucoes .exec-filtro .input {
+  width: auto;
+  min-height: calc(36 * var(--u));
+}
+.execucoes .exec-tabela .exec-recurso {
+  min-width: calc(220 * var(--u));
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.execucoes .exec-mais {
+  justify-self: start;
+}
+.execucoes .exec-mais[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
 .execucoes .exec-funil {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(calc(120 * var(--u)), 1fr));

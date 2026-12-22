@@ -1,4 +1,9 @@
-import type { EstadoItem, EventoDeExecucao, ItemDeTrabalho } from "./tipos";
+import type {
+  EstadoItem,
+  EventoDeExecucao,
+  ItemDaExecucao,
+  ItemDeTrabalho,
+} from "./tipos";
 
 export interface Funil {
   /** Registros recebidos, com as repetições. */
@@ -20,7 +25,7 @@ const CAMPO_POR_ESTADO: Record<EstadoItem, keyof Funil> = {
   cancelado: "cancelados",
 };
 
-export function chaveDeIdempotencia(item: ItemDeTrabalho): string {
+export function chaveDeIdempotencia(item: ItemDaExecucao): string {
   return JSON.stringify([item.acao, item.recurso, item.escopo]);
 }
 
@@ -66,6 +71,11 @@ export const SEM_FONTE = "Sem fonte informada";
 export function fonteDoEvento(evento: EventoDeExecucao): string {
   const fonte = evento.carga.fonte;
   return typeof fonte === "string" && fonte.trim() ? fonte : SEM_FONTE;
+}
+
+/** Algum evento traz a fonte? Sem isso não há o que agrupar. */
+export function informaFonte(eventos: readonly EventoDeExecucao[]): boolean {
+  return eventos.some((e) => fonteDoEvento(e) !== SEM_FONTE);
 }
 
 export interface GrupoDeEventos {

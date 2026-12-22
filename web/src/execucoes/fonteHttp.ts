@@ -1,15 +1,25 @@
 // Fonte de dados do monitor sobre as rotas reais (docs/engenharia/execucao-tarefas.md):
 //   GET  /api/tarefas, GET /api/tarefas/{id}
-//   POST /api/tarefas/{id}/pausar | cancelar | retomar
-// A API de tarefas não tem eventos, itens, orçamento nem duplicar. Esta fonte
-// não os declara (`eventos` e `duplicar` ficam fora do objeto) e `detalhar`
-// devolve `itens: null` e `orcamento: null`: o monitor mostra "ainda não
-// disponível" no lugar, sem inventar número.
+//   GET  /api/tarefas/{id}/eventos, GET /api/tarefas/{id}/itens
+//   POST /api/tarefas/{id}/pausar | cancelar | retomar | duplicar
+// A API não informa resultado parcial, meta nem orçamento: `detalhar` devolve
+// `itens: null` e `orcamento: null`, e o monitor mostra "ainda não disponível"
+// no lugar, sem inventar número.
 import { ErroFonte, type FonteDeExecucoes } from "./fonte";
+import {
+  contagem,
+  ehObjeto,
+  invalida,
+  lerFunil,
+  lerPaginaDeEventos,
+  lerPaginaDeItens,
+  type Objeto,
+} from "./respostas";
 import {
   ESTADO_DESCONHECIDO,
   ESTADOS_EXECUCAO,
   type EstadoExecucao,
+  type EventoDeExecucao,
   type Execucao,
   ORIGENS,
   type Progresso,
@@ -25,32 +35,19 @@ export interface OpcoesDaFonteHttp {
 
 export const MSG_SEM_REDE =
   "Não foi possível falar com o servidor. Confira a conexão e tente de novo.";
-const MSG_RESPOSTA_INVALIDA = "O servidor respondeu em um formato inesperado.";
 const MSG_NAO_ENCONTRADA = "Execução não encontrada.";
 const MSG_TRANSICAO = "A execução não aceita esse pedido no estado atual.";
+const MSG_LEITURA_RECUSADA = "O servidor não oferece este dado agora.";
 const LIMITE_DA_MENSAGEM = 500;
-
-type Objeto = Record<string, unknown>;
-
-function ehObjeto(valor: unknown): valor is Objeto {
-  return typeof valor === "object" && valor !== null && !Array.isArray(valor);
-}
-
-function invalida(): never {
-  throw new ErroFonte("indisponivel", MSG_RESPOSTA_INVALIDA);
-}
+/** O maior `limite` que a rota aceita: a leitura dos eventos vai até o fim. */
+const EVENTOS_POR_PAGINA = 500;
+const ITENS_POR_PAGINA = 100;
 
 /** Texto ou nulo (ausente e `null` valem nulo). Qualquer outro tipo invalida a resposta. */
 function textoOuNulo(valor: unknown): string | null {
   if (valor === undefined || valor === null) return null;
   if (typeof valor !== "string") return invalida();
   return valor;
-}
-
-function contagem(valor: unknown): number | null {
-  return typeof valor === "number" && Number.isInteger(valor) && valor >= 0
-    ? valor
-    : null;
 }
 
 /** `feitos` e `total` inteiros, sem negativo, com `feitos` até `total`; fora disso a fonte não informa. */
@@ -127,6 +124,7 @@ async function detalheDaResposta(resposta: Response): Promise<string | null> {
 async function erroDaResposta(
   resposta: Response,
   quando404: string,
+  quando409: string,
 ): Promise<ErroFonte> {
   if (resposta.status === 404)
     return new ErroFonte(
@@ -136,7 +134,7 @@ async function erroDaResposta(
   if (resposta.status === 409)
     return new ErroFonte(
       "transicao_invalida",
-      (await detalheDaResposta(resposta)) ?? MSG_TRANSICAO,
+      (await detalheDaResposta(resposta)) ?? quando409,
     );
   return new ErroFonte(
     "indisponivel",
@@ -149,11 +147,12 @@ async function erroDaResposta(
 export function criarFonteHttp({
   fetchImpl,
   base = "/api",
-}: OpcoesDaFonteHttp = {}): FonteDeExecucoes {
+}: OpcoesDaFonteHttp = {}): Required<FonteDeExecucoes> {
   async function chamar(
     caminho: string,
     metodo: "GET" | "POST",
     quando404 = MSG_NAO_ENCONTRADA,
+    quando409 = metodo === "GET" ? MSG_LEITURA_RECUSADA : MSG_TRANSICAO,
   ): Promise<unknown> {
     let resposta: Response;
     try {
@@ -165,7 +164,8 @@ export function criarFonteHttp({
     } catch {
       throw new ErroFonte("indisponivel", MSG_SEM_REDE);
     }
-    if (!resposta.ok) throw await erroDaResposta(resposta, quando404);
+    if (!resposta.ok)
+      throw await erroDaResposta(resposta, quando404, quando409);
     try {
       return await resposta.json();
     } catch {
@@ -200,14 +200,43 @@ export function criarFonteHttp({
       return [...porId.values()];
     },
     async detalhar(id) {
-      const { execucao, progresso } = lerTarefa(
-        await chamar(rota(id), "GET"),
-        id,
+      const corpo = await chamar(rota(id), "GET");
+      const { execucao, progresso } = lerTarefa(corpo, id);
+      const funil = lerFunil(ehObjeto(corpo) ? corpo.funil : null);
+      return { execucao, itens: null, funil, orcamento: null, progresso };
+    },
+    async eventos(id, depoisDe = 0) {
+      const lidos: EventoDeExecucao[] = [];
+      let depois: number | null = depoisDe;
+      // Termina sempre: cada página aceita traz ao menos um evento novo.
+      while (depois !== null) {
+        const consulta = `depois=${depois}&limite=${EVENTOS_POR_PAGINA}`;
+        const pagina = lerPaginaDeEventos(
+          await chamar(`${rota(id)}/eventos?${consulta}`, "GET"),
+          depois,
+        );
+        lidos.push(...pagina.eventos);
+        depois = pagina.proximo;
+      }
+      return lidos;
+    },
+    async itens(id, { estado, depois = 0 } = {}) {
+      const consulta = `depois=${depois}&limite=${ITENS_POR_PAGINA}${estado ? `&estado=${estado}` : ""}`;
+      return lerPaginaDeItens(
+        await chamar(`${rota(id)}/itens?${consulta}`, "GET"),
+        depois,
+        estado,
       );
-      return { execucao, itens: null, orcamento: null, progresso };
     },
     pausar: (id) => pedir("pausar", id),
     cancelar: (id) => pedir("cancelar", id),
     retomar: (id) => pedir("retomar", id),
+    async duplicar(id) {
+      // Um POST por chamada, sem repetição: duplicar de novo cria outra execução.
+      const { execucao } = lerTarefa(
+        await chamar(`${rota(id)}/duplicar`, "POST"),
+      );
+      return execucao.investigation_run_id === id ? invalida() : execucao;
+    },
   };
 }

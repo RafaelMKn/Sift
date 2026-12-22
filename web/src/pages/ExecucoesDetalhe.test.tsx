@@ -404,8 +404,10 @@ describe("atualização concorrente", () => {
     volta.resolver();
     await screen.findByText("Pausando", { selector: ".tag" });
     expect(screen.getByText(/item_concluido_durante_a_acao/)).toBeVisible();
-    expect(screen.getAllByText(/item_(concluido|falhou)/)).toHaveLength(4);
-    expect(screen.getByText(/execucao_iniciada/)).toBeVisible();
+    expect(
+      screen.getAllByText(/item_concluido|Item (concluído|falhou)/),
+    ).toHaveLength(4);
+    expect(screen.getByText(/Execução iniciada/)).toBeVisible();
   });
 
   it("leitura emitida antes da ação e respondida depois não desfaz o estado novo", async () => {

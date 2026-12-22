@@ -13,10 +13,20 @@ import {
   type Orcamento,
 } from "./tipos";
 
+/** O RunEvent completo; a API de tarefas só devolve os campos de `EventoDeExecucao`. */
+export interface EventoRegistrado extends EventoDeExecucao {
+  event_id: string;
+  tipo_execucao: "investigation_run";
+  execucao_id: string;
+}
+
+/** Os itens das fixtures vêm no detalhe, completos; não há leitura por página. */
+export type FonteDeFixtures = Required<Omit<FonteDeExecucoes, "itens">>;
+
 export interface DadosDeFixture {
   execucoes: Execucao[];
   itens: ItemDeTrabalho[];
-  eventos: EventoDeExecucao[];
+  eventos: EventoRegistrado[];
   orcamentos: Record<string, Orcamento>;
 }
 
@@ -65,7 +75,7 @@ function evento(
   sequencia: number,
   nome: string,
   carga: Record<string, unknown> = {},
-): EventoDeExecucao {
+): EventoRegistrado {
   return {
     event_id: `${run}-e${sequencia}`,
     tipo_execucao: "investigation_run",
@@ -139,7 +149,7 @@ function copiar<T>(valor: T): T {
 /** Fonte em memória sobre dados sintéticos; cada chamada começa do zero. */
 export function criarFonteDeFixtures(
   dados: DadosDeFixture = DADOS_PADRAO,
-): Required<FonteDeExecucoes> {
+): FonteDeFixtures {
   const estado = copiar(dados);
   let duplicadas = 0;
 

@@ -56,7 +56,6 @@ export type EstadoMonitorado = EstadoExecucao | typeof ESTADO_DESCONHECIDO;
 
 export const ORIGENS = ["avulsa", "prospeccao", "migrada"] as const;
 export type TipoOrigem = (typeof ORIGENS)[number];
-export type TipoExecucao = "prospecting_run" | "investigation_run";
 
 /** InvestigationRun, sem o `workspace_id` (a fonte já é de um Workspace). */
 export interface Execucao {
@@ -76,32 +75,37 @@ export interface Execucao {
   erro?: string | null;
 }
 
-/** WorkItem. `dono`, `lease_expira_em` e `checkpoint` são da fila (#146) e a tela não os usa. */
-export interface ItemDeTrabalho {
-  work_item_id: string;
-  investigation_run_id: string;
+/** O que `GET /api/tarefas/{id}/itens` devolve de um WorkItem: sem id e sem resultado parcial. */
+export interface ItemDaExecucao {
+  /** `acao`, `recurso` e `escopo` juntos são únicos na execução. */
   acao: string;
   recurso: string;
   escopo: string;
   estado: EstadoItem;
   tentativas: number;
   limite_tentativas: number;
-  /** Objeto JSON de até 1 MiB, ou nulo. */
-  resultado_parcial: Record<string, unknown> | null;
   criado_em: string;
   atualizado_em: string;
 }
 
+/** WorkItem completo. `dono`, `lease_expira_em` e `checkpoint` são da fila (#146) e a tela não os usa. */
+export interface ItemDeTrabalho extends ItemDaExecucao {
+  work_item_id: string;
+  investigation_run_id: string;
+  /** Objeto JSON de até 1 MiB, ou nulo. */
+  resultado_parcial: Record<string, unknown> | null;
+}
+
 /** RunEvent. A sequência começa em 1 em cada execução e não tem buraco. */
 export interface EventoDeExecucao {
-  event_id: string;
-  tipo_execucao: TipoExecucao;
-  execucao_id: string;
   sequencia: number;
   ts: string;
   evento: string;
   carga: Record<string, unknown>;
 }
+
+/** Itens de trabalho por estado, como o campo `funil` da API: os cinco estados sempre presentes. */
+export type FunilPorEstado = Record<EstadoItem, number>;
 
 /**
  * Nomes do QueryPlan (docs/engenharia/discovery.md): `meta`, `orcamento` e
@@ -122,8 +126,10 @@ export interface Progresso {
 
 export interface DetalheDaExecucao {
   execucao: Execucao;
-  /** Nulo quando a fonte não expõe os itens: o funil detalhado e os parciais ficam "ainda não disponível". */
+  /** Os itens completos, com resultado parcial; nulo quando a fonte não os expõe assim. */
   itens: ItemDeTrabalho[] | null;
+  /** Contagem por estado feita pela fonte; nulo ou ausente quando ela não a informa. */
+  funil?: FunilPorEstado | null;
   orcamento: Orcamento | null;
   /** Só `feitos` e `total`; nulo quando a fonte não informa (ou informa um valor inválido). */
   progresso?: Progresso | null;

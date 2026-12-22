@@ -125,14 +125,14 @@ describe("os 8 estados no detalhe", () => {
     falhou: "Falhou",
   };
   const HABILITADOS: Record<string, string[]> = {
-    na_fila: ["Pausar", "Cancelar execução"],
-    rodando: ["Pausar", "Cancelar execução"],
-    pausando: ["Cancelar execução"],
-    pausada: ["Retomar", "Cancelar execução"],
-    cancelando: [],
-    cancelada: [],
-    concluida: [],
-    falhou: [],
+    na_fila: ["Pausar", "Cancelar execução", "Duplicar pesquisa"],
+    rodando: ["Pausar", "Cancelar execução", "Duplicar pesquisa"],
+    pausando: ["Cancelar execução", "Duplicar pesquisa"],
+    pausada: ["Retomar", "Cancelar execução", "Duplicar pesquisa"],
+    cancelando: ["Duplicar pesquisa"],
+    cancelada: ["Duplicar pesquisa"],
+    concluida: ["Duplicar pesquisa"],
+    falhou: ["Duplicar pesquisa"],
   };
 
   it.each(ESTADOS_EXECUCAO)(
@@ -142,11 +142,11 @@ describe("os 8 estados no detalhe", () => {
       await abrirDetalhe(servidor, idDe(estado));
       const cabecalho = screen.getByRole("banner");
       expect(within(cabecalho).getByText(ROTULOS[estado])).toBeVisible();
-      // Controles da API real: pausar, retomar e cancelar; duplicar não existe.
       expect(botoes().map((b) => b.textContent)).toEqual([
         "Pausar",
         "Retomar",
         "Cancelar execução",
+        "Duplicar pesquisa",
       ]);
       const habilitados = botoes()
         .filter((b) => !(b as HTMLButtonElement).disabled)
@@ -268,7 +268,12 @@ describe("controles idempotentes", () => {
         screen.getByText("Terminada", { selector: "dt" }).parentElement,
       ).toHaveTextContent("10/01/2026, 11:00:00 UTC"),
     );
-    expect(botoes().every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+    // Terminada, a execução só aceita ser duplicada.
+    expect(
+      botoes()
+        .filter((b) => !(b as HTMLButtonElement).disabled)
+        .map((b) => b.textContent),
+    ).toEqual(["Duplicar pesquisa"]);
   });
 
   it("a resposta de um pedido não muda outra execução aberta depois dele", async () => {
@@ -356,9 +361,7 @@ describe("confirmação de cancelamento aberta enquanto o estado muda", () => {
     });
     expect(screen.getByRole("banner")).toHaveTextContent("Concluída");
     expect(confirmacao()).toBeNull();
-    expect(
-      screen.getByRole("group", { name: "Controles da execução" }),
-    ).toHaveFocus();
+    expect(botao("Duplicar pesquisa")).toHaveFocus();
     expect(servidor.pedidos()).toBe(0);
   });
 
@@ -473,7 +476,7 @@ describe("polling", () => {
 });
 
 describe("nada inventado", () => {
-  it("sem eventos, duplicar, funil detalhado nem orçamento: só feitos e total", async () => {
+  it("sem o campo funil, só feitos e total; parciais e orçamento seguem indisponíveis", async () => {
     const servidor = criarServidorDeTarefas([
       tarefa("run-a", "rodando", { feitos: 3, total: 7 }),
     ]);
@@ -488,20 +491,13 @@ describe("nada inventado", () => {
         .getAllByRole("definition")
         .map((d) => d.textContent),
     ).toEqual(["3", "7"]);
-    expect(funil).toHaveTextContent("ainda não está disponível");
-    for (const nome of [
-      "Eventos por fonte",
-      "Resultados parciais",
-      "Meta e orçamento",
-    ])
+    expect(funil).toHaveTextContent("Funil por fonte: ainda não disponível.");
+    for (const nome of ["Resultados parciais", "Meta e orçamento"])
       expect(screen.getByRole("region", { name: nome })).toHaveTextContent(
         "Ainda não disponível",
       );
-    expect(
-      screen.queryByRole("button", { name: /Duplicar/ }),
-    ).not.toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(
-      /Encontrados|Únicos|Investigados|Pendentes|Falharam|estimativa|previs[ãa]o|restante|\beta\b/i,
+      /Encontrados|Únicos|Investigados|Pendentes|Falharam|Sem fonte|estimativa|previs[ãa]o|restante|\beta\b/i,
     );
   });
 

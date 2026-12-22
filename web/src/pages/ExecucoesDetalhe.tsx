@@ -3,10 +3,11 @@ import { Link, useParams } from "react-router-dom";
 import { AvisoDeErro, BarraDeAtualizacao } from "../execucoes/Avisos";
 import { Controles } from "../execucoes/Controles";
 import { useMonitor } from "../execucoes/contexto";
-import { EventosPorFonte } from "../execucoes/Eventos";
+import { Eventos } from "../execucoes/Eventos";
 import { Funil, OrcamentoDaExecucao } from "../execucoes/Funil";
 import type { FonteDeExecucoes } from "../execucoes/fonte";
 import { maiorSequencia, mesclarEventos } from "../execucoes/funil";
+import { Itens, type PropsDosItens } from "../execucoes/Itens";
 import { ResultadosParciais } from "../execucoes/ResultadosParciais";
 import {
   EstadoTag,
@@ -23,7 +24,8 @@ import {
   ehTerminal,
 } from "../execucoes/tipos";
 import { useAcoes } from "../execucoes/useAcoes";
-import { useRecurso } from "../execucoes/useRecurso";
+import type { Releitura } from "../execucoes/useItens";
+import { type Recurso, useRecurso } from "../execucoes/useRecurso";
 import "./Execucoes.css";
 
 function Voltar() {
@@ -108,56 +110,43 @@ function acoesDaFonte(fonte: FonteDeExecucoes): AcaoDeControle[] {
 function Painel({
   detalhe,
   eventos,
-  temEventos,
-  erroEventos,
-  aoRecarregarEventos,
+  itens,
 }: {
   detalhe: DetalheDaExecucao;
-  eventos: readonly EventoDeExecucao[];
-  temEventos: boolean;
-  erroEventos: string | null;
-  aoRecarregarEventos: () => void;
+  eventos: Recurso<EventoDeExecucao[]>;
+  itens: PropsDosItens;
 }) {
   return (
     <div className="exec-grade">
-      <Funil itens={detalhe.itens} progresso={detalhe.progresso} />
+      <Funil
+        itens={detalhe.itens}
+        funil={detalhe.funil}
+        progresso={detalhe.progresso}
+      />
       <OrcamentoDaExecucao orcamento={detalhe.orcamento} />
       <MotivoDeParada execucao={detalhe.execucao} />
-      {erroEventos && (
-        <AvisoDeErro
-          titulo="Não foi possível carregar os eventos."
-          detalhe={`${erroEventos} O resto da tela segue atualizado.`}
-          aoTentarDeNovo={aoRecarregarEventos}
-        />
-      )}
-      <EventosPorFonte eventos={eventos} disponivel={temEventos} />
+      <Eventos recurso={eventos} disponivel={Boolean(itens.fonte.eventos)} />
+      <Itens {...itens} />
       <ResultadosParciais itens={detalhe.itens} />
     </div>
   );
 }
 
-function Monitor({ id }: { id: string }) {
-  const { fonte, intervaloPadraoMs } = useMonitor();
-  const [intervalo, setIntervalo] = useState(intervaloPadraoMs);
-  const titulo = useRef<HTMLHeadingElement>(null);
-  const detalhe = useRecurso(() => fonte.detalhar(id), {
-    intervaloMs: intervalo,
-    // Terminada, a execução não muda mais: não sai nenhuma leitura de polling.
-    parar: (d) => ehTerminal(d.execucao.estado),
-  });
+/** Os eventos da execução: cada leitura pede só o que vem depois da última sequência. */
+function useEventos(
+  fonte: FonteDeExecucoes,
+  id: string,
+  intervaloMs: number,
+  terminou: boolean,
+): Recurso<EventoDeExecucao[]> {
   const ultima = useRef(0);
-  const temEventos = Boolean(fonte.eventos);
-  const terminou = useRef(false);
-  terminou.current = detalhe.dados
-    ? ehTerminal(detalhe.dados.execucao.estado)
-    : false;
-  const eventos = useRecurso<EventoDeExecucao[]>(
-    temEventos
+  const recurso = useRecurso<EventoDeExecucao[]>(
+    fonte.eventos
       ? () => fonte.eventos?.(id, ultima.current) ?? Promise.resolve([])
       : null,
     {
-      intervaloMs: intervalo,
-      parar: () => terminou.current,
+      intervaloMs,
+      parar: () => terminou,
       combinar: (antes, novos) => {
         const todos = mesclarEventos(antes ?? [], novos);
         ultima.current = maiorSequencia(todos);
@@ -165,12 +154,36 @@ function Monitor({ id }: { id: string }) {
       },
     },
   );
-  const { resultado, pedir } = useAcoes(
-    fonte,
-    id,
-    detalhe,
-    temEventos ? eventos : null,
-  );
+  // A última leitura do polling pode ter saído antes do fim da execução: sem
+  // mais uma, os eventos finais nunca apareceriam.
+  const { recarregar } = recurso;
+  useEffect(() => {
+    if (terminou) recarregar();
+  }, [terminou, recarregar]);
+  return recurso;
+}
+
+function Monitor({ id }: { id: string }) {
+  const { fonte, intervaloPadraoMs } = useMonitor();
+  const [intervalo, setIntervalo] = useState(intervaloPadraoMs);
+  const [releitura, setReleitura] = useState<Releitura>({ doInicio: false });
+  const titulo = useRef<HTMLHeadingElement>(null);
+  const detalhe = useRecurso(() => fonte.detalhar(id), {
+    intervaloMs: intervalo,
+    // Terminada, a execução não muda mais: não sai nenhuma leitura de polling.
+    parar: (d) => ehTerminal(d.execucao.estado),
+  });
+  const terminou =
+    detalhe.dados !== null && ehTerminal(detalhe.dados.execucao.estado);
+  const eventos = useEventos(fonte, id, intervalo, terminou);
+
+  function reler(doInicio: boolean) {
+    detalhe.recarregar();
+    eventos.recarregar();
+    setReleitura({ doInicio });
+  }
+
+  const { resultado, pedir } = useAcoes(fonte, id, detalhe, () => reler(false));
   const acoes = acoesDaFonte(fonte);
 
   useEffect(() => {
@@ -180,11 +193,6 @@ function Monitor({ id }: { id: string }) {
   const dados = detalhe.dados;
   const naoEncontrada = detalhe.codigoDoErro === "nao_encontrada";
 
-  function atualizar() {
-    detalhe.recarregar();
-    if (temEventos) eventos.recarregar();
-  }
-
   return (
     <div className="page execucoes">
       <Voltar />
@@ -193,9 +201,11 @@ function Monitor({ id }: { id: string }) {
           <h1 ref={titulo} tabIndex={-1}>
             Execução {id}
           </h1>
-          {dados && (
-            <EstadoTag rotulo={rotuloDoEstado(dados.execucao.estado)} />
-          )}
+          <div aria-live="polite">
+            {dados && (
+              <EstadoTag rotulo={rotuloDoEstado(dados.execucao.estado)} />
+            )}
+          </div>
         </div>
         {dados && dados.execucao.estado !== ESTADO_DESCONHECIDO && (
           <Controles
@@ -225,7 +235,7 @@ function Monitor({ id }: { id: string }) {
         intervaloMs={intervalo}
         aoMudarIntervalo={setIntervalo}
         atualizadoEm={detalhe.atualizadoEm}
-        aoAtualizar={atualizar}
+        aoAtualizar={() => reler(true)}
       />
       {naoEncontrada && (
         <div className="empty-state">
@@ -254,10 +264,8 @@ function Monitor({ id }: { id: string }) {
           <Resumo execucao={dados.execucao} />
           <Painel
             detalhe={dados}
-            eventos={eventos.dados ?? []}
-            temEventos={temEventos}
-            erroEventos={eventos.erro}
-            aoRecarregarEventos={eventos.recarregar}
+            eventos={eventos}
+            itens={{ id, fonte, intervaloMs: intervalo, terminou, releitura }}
           />
         </>
       )}
