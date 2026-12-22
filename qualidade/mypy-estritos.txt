@@ -73,6 +73,7 @@ raio_x.db.sqlite_execucao
 raio_x.db.sqlite_lotes
 raio_x.db.sqlite_prospeccao
 raio_x.db.sqlite_grafo
+raio_x.db.sqlite_evidencias
 raio_x.execucao
 raio_x.execucao.ciclo
 raio_x.execucao.eventos

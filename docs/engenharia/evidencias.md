@@ -1,6 +1,6 @@
-# Evidências: Claim, Evidence, revisão auditada e estados (#200)
+# Evidências: Claim, Evidence, revisão auditada e estados (#200, #217)
 
-Parte 1 da [#41](https://github.com/RafaelMKn/Sift/issues/41). O pacote `raio_x.evidencias` guarda, em memória, as afirmações sobre um alvo (Claim), os trechos literais que as sustentam (Evidence), a ligação entre os dois (EvidenceRef) e as correções humanas (Revisao). As chaves e os nomes são os da [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md). Este documento descreve o que o código faz hoje; o que fica para as outras partes está em "Fora desta parte".
+Partes 1 e 2 da [#41](https://github.com/RafaelMKn/Sift/issues/41). O pacote `raio_x.evidencias` guarda, em memória (parte 1, #200) ou no SQLite (parte 2, #217, seção "Persistência SQLite"), as afirmações sobre um alvo (Claim), os trechos literais que as sustentam (Evidence), a ligação entre os dois (EvidenceRef) e as correções humanas (Revisao). As chaves e os nomes são os da [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md). Este documento descreve o que o código faz hoje; o que fica para as outras partes está em "Fora desta parte".
 
 Camada: Domínio, numa camada acima de `verificacao_evidencia` e de `observacoes` ([arquitetura de camadas](arquitetura-camadas.md)). O pacote importa só `raio_x.erros`, `raio_x.empresas`, `raio_x.observacoes` e `raio_x.verificacao_evidencia` (`trecho_na_pagina` e `_textos_pagina`, a mesma dupla que `analise` e `guardrails_crawl` usam). Não importa `provedores_ia`, `db`, `web`, `coleta` nem rede, e o `.importlinter` prova os dois lados:
 
@@ -133,13 +133,52 @@ A natureza do Claim e as revisões humanas não mudam o estado nesta parte.
 
 ## Armazenamento
 
-`ArmazenamentoEvidencias` (Protocol) é a porta de persistência: `inserir_claim`, `obter_claim`, `listar_claims_do_alvo`, `inserir_evidencia`, `obter_evidencia`, `inserir_ref`, `listar_refs`, `inserir_revisao` e `listar_revisoes`. Usa linhas (`dict`), como a de `observacoes`, para que o adaptador SQLite não precise importar o Domínio. Os `inserir_*` não sobrescrevem e devolvem `False` se a chave já existia; **conferir a chave e gravar a linha é uma operação indivisível do adaptador**, de modo que, de duas gravações da mesma chave, uma devolve `True` e a outra `False`, sem perder nenhuma confirmação (L-105). `ArmazenamentoEmMemoria` a implementa para os testes, com um `RLock` por instância, e devolve cópias. O adaptador SQL da parte 2 cumpre isso com a chave primária (`INSERT` que falha ou `ON CONFLICT DO NOTHING`).
+`ArmazenamentoEvidencias` (Protocol) é a porta de persistência: `inserir_claim`, `obter_claim`, `listar_claims_do_alvo`, `inserir_evidencia`, `obter_evidencia`, `inserir_ref`, `listar_refs`, `inserir_revisao` e `listar_revisoes`. Usa linhas (`dict`), como a de `observacoes`, para que o adaptador SQLite não precise importar o Domínio. Os `inserir_*` não sobrescrevem e devolvem `False` se a chave já existia; **conferir a chave e gravar a linha é uma operação indivisível do adaptador**, de modo que, de duas gravações da mesma chave, uma devolve `True` e a outra `False`, sem perder nenhuma confirmação (L-105). `ArmazenamentoEmMemoria` a implementa para os testes, com um `RLock` por instância, e devolve cópias. O adaptador SQLite da parte 2 cumpre isso com `INSERT ... ON CONFLICT DO NOTHING` sob `BEGIN IMMEDIATE` (seção "Persistência SQLite").
 
-`LeituraDeObservacoes` é o recorte de `ArmazenamentoObservacoes` que o serviço lê: `obter_ocorrencia`, `obter_snapshot`, `ler_conteudo` e `obter_observacao`. Um teste liga o serviço ao `ArmazenamentoSqlite` real, só para leitura.
+`LeituraDeObservacoes` é o recorte de `ArmazenamentoObservacoes` que o serviço lê: `obter_ocorrencia`, `obter_snapshot`, `ler_conteudo` e `obter_observacao`. Um teste liga o serviço ao `ArmazenamentoSqlite` real, só para leitura; na parte 2, o SQLite também guarda os Claims, as Evidences, os vínculos e as revisões.
+
+## Persistência SQLite (#217)
+
+Parte 2 da #41: o adaptador [`raio_x.db.sqlite_evidencias`](../../src/raio_x/db/sqlite_evidencias.py) (`ArmazenamentoSqlite.evidencias`) cumpre o Protocol `ArmazenamentoEvidencias` sobre a migração [`0007_evidencias.sql`](../../src/raio_x/db/migrations/sqlite/transacional/0007_evidencias.sql). O pacote `raio_x.evidencias` não mudou. O mesmo conjunto de testes de contrato roda sobre `ArmazenamentoEmMemoria` e sobre o SQLite (`tests/evidencias/test_evidencias_contrato_armazenamento.py`).
+
+### Tabelas
+
+| Tabela | Chave | Observação |
+| --- | --- | --- |
+| `claim` | `(workspace_id, claim_id)` | `CHECK` de `dimensao` e `natureza`; índice por Workspace, alvo e campo. |
+| `claim_evidence` | `(workspace_id, evidence_id)` | Chaves estrangeiras para `snapshot` e `field_observation`; `CHECK` de `tipo`; `trecho` pode ser `NULL` só quando `restrita = 1`. |
+| `claim_evidence_ref` | `(workspace_id, claim_id, evidence_id)` | Chaves estrangeiras para `claim` e `claim_evidence`; `CHECK` de `relevancia` e `metodo`. |
+| `claim_revision` | `(workspace_id, claim_id, versao)` | `versao >= 2` (a 1 é o próprio Claim); chave estrangeira para `claim`. |
+
+A tabela `evidence` da `0002` é a da migração do Beta (trecho obrigatório, sem hash nem marca de fonte restrita) e continua como estava: a Evidence deste contrato, que pode não guardar o trecho, fica em `claim_evidence`. O **estado** do Claim (os seis estados) não é coluna: é derivado a cada leitura das evidências, do relógio e do prazo (`raio_x.evidencias.estado`); gravá-lo o deixaria velho. Os domínios fechados que o contrato grava (natureza, dimensão, tipo, relevância e método) têm `CHECK`, e `test_check_de_dominio_bate_com_o_enum_do_contrato` os compara com os enums.
+
+### Garantias
+
+- **Isolamento:** toda chave e toda consulta começam por `workspace_id`; ler com o Workspace de outro devolve `None` ou lista vazia, e as chaves estrangeiras são compostas com o Workspace.
+- **Não sobrescreve, indivisível:** `inserir_*` é `INSERT ... ON CONFLICT DO NOTHING` na transação de escrita (`BEGIN IMMEDIATE`) e devolve `False` se a chave já existia. De duas gravações da mesma chave, em threads ou em processos, uma devolve `True` e a outra `False` (L-105; `test_gravacao_concorrente_da_mesma_chave_confirma_uma_so_em_cada_tabela`, `test_dois_processos_gravando_a_mesma_versao_confirmam_um_so`).
+- **Só de acréscimo:** `UPDATE` e `DELETE` nas quatro tabelas são recusados por gatilho (`registro_imutavel`). A revisão é uma linha nova; o Claim, o Snapshot e a FieldObservation nunca são alterados por ela.
+- **Referência inexistente falha fechado:** Snapshot ou FieldObservation que não existe no Workspace, FieldObservation de outro Snapshot, Claim ou Evidence inexistente falham com `ReferenciaInexistente`, sem gravar. Dentro de `ArmazenamentoSqlite.transacao_unica()`, uma falha desfaz também o que a transação já tinha gravado.
+- **Fonte restrita sem payload (L-103):** a Evidence restrita guarda a referência e o hash (`trecho_sha256`); `trecho` é `NULL`, e o `CHECK` recusa `restrita = 1` com trecho. O vínculo de uma Evidence restrita guarda só `valor_sha256`; um gatilho recusa `valor_evidenciado` nele. O Claim guarda o `valor` que o chamador afirmou, que não é conteúdo da fonte.
+- **Linha do contrato, exata:** campo a mais ou a menos que o contrato é recusado antes de gravar (`ErroPersistencia`), nunca descartado em silêncio. `restrita` volta como `bool`, como na memória.
+- **Mais estrito que a memória:** o SQLite também recusa valores fora dos domínios, vínculo ou revisão de Claim ou Evidence inexistente, e `versao < 2`. O serviço nunca produz esses casos; o armazenamento em memória é só o dublê dos testes.
+
+### Leitura pela CLI
+
+```bash
+raio-x evidencias claim CLAIM_ID --saida saida/ --prazo-dias 30 [--workspace beta]
+```
+
+O comando lê `saida/banco/sift.sqlite3` com o esquema de evidências da migração `0007` já aplicado. Banco ausente, esquema pendente ou Claim inexistente no Workspace retornam código 1. A consulta preserva os arquivos do banco e dispensa o arquivo de snapshots.
+
+O JSON traz o Claim, a situação (estado, valor vigente e prazo usado), as evidências (com relevância e método de cada vínculo) e o histórico de revisões do Workspace pedido (padrão: o do Beta). Numa fonte restrita, `trecho` e `valor_evidenciado` saem `null`, com o hash. O `--prazo-dias` é obrigatório até a política de frescor por campo da #42. Aceita de 1 dia até o número de dias entre a data corrente em UTC e 31/12/9999. Inteiros fora desse intervalo são recusados com código 1 antes da abertura do banco.
+
+### Migração e caminho de volta
+
+A `0007` só cria tabelas, índices e gatilhos novos; não altera a `0001` a `0006`, não refaz tabela e não toca em dado existente (`tests/evidencias/test_evidencias_migracao.py`). Como as demais, é só para frente: não há `down`. O caminho de volta é restaurar o backup tirado antes de migrar (`raio-x backup`, [persistência local](persistencia.md)); as quatro tabelas nascem vazias. Aplicar de novo não faz nada, e editar a `0007` depois de aplicada aborta a abertura (checksum, ADR 0008).
 
 ## Fora desta parte
 
-- **Persistência SQLite** das quatro entidades, com migração transacional (caminho sensível), adaptador em `db` e ligação pela `cli`: parte 2 da #41. Não há migração aqui.
+- **Persistência SQLite**: entregue na parte 2 da #41 (#217), na seção "Persistência SQLite". Na parte 1 não havia migração.
 - **Validador semântico com IA simulada** e testes de prompt injection: parte 3 da #41.
 - **Política de frescor** por campo e por dimensão: #42. Aqui o prazo é parâmetro.
 - **Quais fontes são restritas**: a política de fontes (`pistas.politica`) ainda não dá esse veredito; o serviço recebe `fonte_restrita` por injeção.
@@ -151,6 +190,7 @@ A natureza do Claim e as revisões humanas não mudam o estado nesta parte.
 
 ```bash
 uv run pytest tests/evidencias -q
+uv run mypy src/raio_x/db/sqlite_evidencias.py
 uv run lint-imports
 uv run mypy src/raio_x/evidencias
 ```
