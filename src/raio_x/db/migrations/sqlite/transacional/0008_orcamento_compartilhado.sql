@@ -1,7 +1,7 @@
 -- Orçamento compartilhado da orquestração (#215, parte 3a da #39): o `BudgetLedger` persistido, que
 -- vários processos usam ao mesmo tempo sobre o mesmo arquivo (contrato em docs/engenharia/orquestracao.md).
 -- Forward-only: não há `down`; o caminho de volta é o backup tirado antes da migração (`sift backup`,
--- ADR 0008). Só ACRESCENTA: cria tabelas, índices e gatilhos novos. Não altera a 0001 a 0006
+-- ADR 0008). Só ACRESCENTA: cria tabelas, índices e gatilhos novos. Não altera a 0001 a 0007
 -- (arquivos intactos), não refaz nenhuma tabela e não toca em dado existente.
 -- `workspace_id` é a primeira coluna de toda tabela, de toda chave primária, única e estrangeira, e
 -- `orcamento_id` vem logo depois: uma linha só aponta para linhas do mesmo Workspace e do mesmo orçamento.

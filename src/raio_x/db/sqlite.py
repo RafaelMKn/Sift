@@ -32,6 +32,7 @@ from raio_x.db import migracoes
 from raio_x.db.backup_sqlite import PASTA_BANCO
 from raio_x.db.sqlite_base import traduzindo, traduzir_erro
 from raio_x.db.sqlite_empresas import EmpresasSqlite
+from raio_x.db.sqlite_evidencias import EvidenciasSqlite
 from raio_x.db.sqlite_execucao import ExecucaoSqlite
 from raio_x.db.sqlite_grafo import GrafoSqlite
 from raio_x.db.sqlite_lotes import LotesSqlite
@@ -130,6 +131,7 @@ def _leitura_sem_tocar(
             ) from erro
         try:
             try:
+                conexao.execute("PRAGMA query_only = ON")
                 nomes = {
                     linha[0]
                     for linha in conexao.execute(
@@ -165,6 +167,26 @@ def consultar_migracao_sem_tocar(pasta: Path | str) -> Iterator[MigracaoSqlite |
             yield None
         else:
             yield MigracaoSqlite(_SoLeitura(aberto[0]))
+
+
+@contextmanager
+def consultar_evidencias_sem_tocar(
+    pasta: Path | str,
+) -> Iterator[tuple[EvidenciasSqlite, ObservacoesSqlite]]:
+    """Abre as portas usadas pela consulta da 0007 apenas no banco transacional."""
+    with _leitura_sem_tocar(pasta) as aberto:
+        if aberto is None:
+            raise ErroPersistencia("A pasta de saída não tem banco SQLite.")
+        conexao, tabelas = aberto
+        if (
+            not {"claim", "claim_evidence", "claim_evidence_ref", "claim_revision"}
+            <= tabelas
+        ):
+            raise ErroPersistencia(
+                "O esquema de evidências está pendente. Aplique a migração 0007 antes da consulta."
+            )
+        leitura = _SoLeitura(conexao)
+        yield EvidenciasSqlite(leitura), ObservacoesSqlite(leitura)
 
 
 class _LeitorDeLotes(LotesSqlite):
@@ -332,7 +354,7 @@ def _aplicar_uma(
 
 
 class ArmazenamentoSqlite:
-    """Os dois arquivos abertos e os adaptadores das portas `empresas`, `observacoes`, `migracao`, `execucao` e `prospeccao`."""
+    """Os dois arquivos abertos e os adaptadores das portas `empresas`, `observacoes`, `migracao`, `execucao`, `prospeccao`, `grafo` e `evidencias`."""
 
     def __init__(
         self,
@@ -351,6 +373,7 @@ class ArmazenamentoSqlite:
         self.execucao = ExecucaoSqlite(self)
         self.prospeccao = ProspeccaoSqlite(self)
         self.grafo = GrafoSqlite(self)
+        self.evidencias = EvidenciasSqlite(self)
 
     @classmethod
     def abrir(

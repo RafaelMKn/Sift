@@ -8,6 +8,7 @@
     raio-x db migrar                        # aplica as migrações (DATABASE_URL)
     raio-x db seed [--dados data/]          # kit, produtos, revisores e HIL (idempotente)
     raio-x db importar saida/ [--lote planilha_kit:urls_exemplo.csv]
+    raio-x evidencias claim ID --saida saida/ --prazo-dias N [--workspace W]   # claim, situação, evidências e revisões (JSON)
     raio-x backup saida/ destino/           # saida/ -> .tar.gz verificável (feche o app antes)
     raio-x restaurar arquivo.tar.gz saida/ [--substituir]
     raio-x web [--saida saida/] [--host 127.0.0.1] [--porta 8000] [--catalogo RAIZ]   # API + front (extra [web])
@@ -41,7 +42,8 @@ from raio_x.arquivos import (
     motivo_versao_recusada,
 )
 from raio_x.empresas import ServicoEmpresas
-from raio_x.erros import ErroSift
+from raio_x.erros import ErroSift, ReferenciaInexistente
+from raio_x.migracao_beta import WORKSPACE_BETA
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.pipeline import analisar_pasta, coletar_csv, verificar_pasta
 from raio_x.observabilidade import configurar_logging
@@ -310,6 +312,110 @@ def _restaurar(a) -> int:
     return 0
 
 
+def _dias(texto: str) -> int:
+    """Inteiro de dias; a recusa não repete o valor recebido."""
+    try:
+        return int(texto)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            "precisa ser um número inteiro de dias"
+        ) from None
+
+
+def _sem_escrita(_politica: str) -> bool:
+    raise ErroSift("Este comando só lê: não registra Evidence.")
+
+
+def _evidencias_do_claim(servico, ws: str, claim_id: str, prazo_dias: int) -> dict:
+    """O Claim, a situação, as evidências e as revisões, só do Workspace (JSON-serializável)."""
+    from datetime import timedelta
+
+    situacao = servico.situacao(ws, claim_id, prazo=timedelta(days=prazo_dias))
+    claim = situacao.claim
+    return {
+        "workspace_id": ws,
+        "claim": {
+            "claim_id": claim.claim_id,
+            "alvo": {"tipo": claim.alvo.tipo, "id": claim.alvo.id},
+            "campo": claim.campo,
+            "valor": claim.valor,
+            "dimensao": claim.dimensao.value,
+            "natureza": claim.natureza.value,
+            "criado_em": claim.criado_em,
+        },
+        "situacao": {
+            "estado": situacao.estado.value,
+            "valor_vigente": situacao.valor_vigente,
+            "prazo_dias": prazo_dias,
+        },
+        # Fonte restrita: `trecho` e `valor_evidenciado` são `null`; ficam a referência e o hash.
+        "evidencias": [
+            {
+                "evidence_id": e.evidencia.evidence_id,
+                "snapshot_id": e.evidencia.snapshot_id,
+                "observation_id": e.evidencia.observation_id,
+                "url_origem": e.evidencia.url_origem,
+                "coletada_em": e.evidencia.coletada_em,
+                "tipo": e.evidencia.tipo.value,
+                "restrita": e.evidencia.restrita,
+                "trecho": e.evidencia.trecho,
+                "trecho_sha256": e.evidencia.trecho_sha256,
+                "relevancia": e.ref.relevancia.value,
+                "metodo": e.ref.metodo.value,
+                "valor_evidenciado": e.ref.valor_evidenciado,
+                "valor_sha256": e.ref.valor_sha256,
+            }
+            for e in situacao.evidencias
+        ],
+        "historico": [
+            {
+                "versao": v.versao,
+                "valor": v.valor,
+                "revisor": v.revisor,
+                "motivo": v.motivo,
+                "em": v.em,
+            }
+            for v in servico.historico(ws, claim_id)
+        ],
+    }
+
+
+def _evidencias(a) -> int:
+    """`raio-x evidencias claim ID`: consulta o banco transacional existente."""
+    from datetime import UTC, date, datetime
+
+    from raio_x.db.sqlite import (
+        consultar_evidencias_sem_tocar,
+        pasta_do_banco,
+    )
+    from raio_x.evidencias import ServicoEvidencias
+
+    try:
+        maximo = (date.max - datetime.now(UTC).date()).days
+        if not 1 <= a.prazo_dias <= maximo:
+            raise ValueError(
+                f"O prazo precisa estar no intervalo de 1 a {maximo} dias."
+            )
+        with consultar_evidencias_sem_tocar(pasta_do_banco(a.saida)) as (
+            evidencias,
+            observacoes,
+        ):
+            servico = ServicoEvidencias(
+                evidencias,
+                observacoes,
+                fonte_restrita=_sem_escrita,
+            )
+            saida = _evidencias_do_claim(servico, a.workspace, a.claim_id, a.prazo_dias)
+    except ReferenciaInexistente:
+        print("Leitura recusada: o Claim não existe neste Workspace.", file=sys.stderr)
+        return 1
+    except (ErroSift, ValueError) as exc:
+        print(f"Leitura recusada: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(saida, ensure_ascii=False, indent=2))
+    return 0
+
+
 def ligar_execucao_web(saida: Path | str) -> "ExecucaoDuravel":
     """Raiz de composição das tarefas da web (#148): o armazenamento SQLite da saída, por injeção.
 
@@ -401,7 +507,13 @@ def _resumo_analise(resultados):
 
 
 # Comandos que recebem o Namespace inteiro (os demais seguem em `main`).
-_COMANDOS_DIRETOS = {"db": _db, "web": _web, "backup": _backup, "restaurar": _restaurar}
+_COMANDOS_DIRETOS = {
+    "db": _db,
+    "web": _web,
+    "backup": _backup,
+    "restaurar": _restaurar,
+    "evidencias": _evidencias,
+}
 
 
 def _console_em_utf8() -> None:
@@ -475,6 +587,24 @@ def main(argv=None) -> int:
         "--substituir",
         action="store_true",
         help="se saida/ não estiver vazia, guarda a atual como saida.anterior-<data>",
+    )
+    ev = sub.add_parser(
+        "evidencias", help="claims e evidências persistidos (só leitura)"
+    )
+    evsub = ev.add_subparsers(dest="acao", required=True)
+    evc = evsub.add_parser(
+        "claim", help="o Claim, a situação, as evidências e o histórico de revisões"
+    )
+    evc.add_argument("claim_id")
+    evc.add_argument("--saida", required=True, help="pasta de saída com o banco")
+    evc.add_argument(
+        "--prazo-dias",
+        type=_dias,
+        required=True,
+        help="prazo de frescor, em dias (a política por campo é da #42)",
+    )
+    evc.add_argument(
+        "--workspace", default=WORKSPACE_BETA, help="Workspace (padrão: o do Beta)"
     )
     cg = sub.add_parser(
         "catalogo", help="catálogo regional: importar, reverter, situacao, consultar"

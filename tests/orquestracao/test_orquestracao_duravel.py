@@ -244,6 +244,7 @@ def test_cancelamento_entre_a_reserva_e_o_item_devolve_a_reserva(amb: Ambiente) 
     def cancelar_ao_tomar() -> bool:
         # o laço lê o sinal pelo `cancelada` da parte 1; aqui só chega a leitura de `_tomar`.
         if not leituras:
+            assert amb.arm.tx.in_transaction
             amb.ciclo.pedir_cancelamento(WS, RUN)
         leituras.append(True)
         return original()

@@ -37,7 +37,11 @@ def traduzir_erro(erro: sqlite3.Error) -> ErroPersistencia:
             return RegistroImutavel(
                 "Registro imutável: o banco recusou alterar ou apagar."
             )
-        if "FOREIGN KEY" in texto or "alvo_inexistente" in texto:
+        if (
+            "FOREIGN KEY" in texto
+            or "alvo_inexistente" in texto
+            or "referencia_inexistente" in texto
+        ):
             return ReferenciaInexistente(
                 "A referência não existe neste Workspace; nada foi gravado."
             )

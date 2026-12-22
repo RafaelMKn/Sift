@@ -1,4 +1,4 @@
-"""Adaptador SQLite do orçamento compartilhado da orquestração (#215, migração 0007).
+"""Adaptador SQLite do orçamento compartilhado da orquestração (#215, migração 0008).
 
 Satisfaz por tipagem estrutural a porta `raio_x.orquestracao.orcamento.ArmazenamentoOrcamento`; o
 pacote de orquestração não é importado aqui (a Infraestrutura não depende do Domínio), então as

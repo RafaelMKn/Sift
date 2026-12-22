@@ -28,7 +28,8 @@ TABELAS_0003 = {"work_item", "run_event"}
 TABELAS_0004 = {"prospecting_run", "prospecting_candidate"}
 TABELAS_0005 = {"grafo_no", "grafo_aresta", "grafo_acao", "grafo_descarte"}
 TABELAS_0006 = {"lote", "lote_ativo"}
-TABELAS_0007 = {
+TABELAS_0007 = {"claim", "claim_evidence", "claim_evidence_ref", "claim_revision"}
+TABELAS_0008 = {
     "orcamento",
     "orcamento_reserva",
     "orcamento_gasto",
@@ -69,6 +70,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             | TABELAS_0005
             | TABELAS_0006
             | TABELAS_0007
+            | TABELAS_0008
         )
         versoes = [
             r[0]
@@ -83,7 +85,8 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             "0004_prospecting_run",
             "0005_grafo_de_pistas",
             "0006_lotes",
-            "0007_orcamento_compartilhado",
+            "0007_evidencias",
+            "0008_orcamento_compartilhado",
         ]
         assert arm.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0002_migracao_beta'"

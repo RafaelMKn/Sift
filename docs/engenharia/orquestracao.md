@@ -250,7 +250,7 @@ Ao parar, por qualquer motivo, a execução sai do rodízio do orçamento (`Budg
 
 ### Orçamento compartilhado
 
-Com um `ArmazenamentoOrcamento` injetado, o `BudgetLedger` é a visão de um `dono` (a InvestigationRun) sobre um orçamento persistido; sem ele, nada muda em relação à seção "BudgetLedger". O adaptador SQLite é `raio_x.db.sqlite_orcamento.OrcamentoSqlite`, com a migração [`0007_orcamento_compartilhado.sql`](../../src/raio_x/db/migrations/sqlite/transacional/0007_orcamento_compartilhado.sql).
+Com um `ArmazenamentoOrcamento` injetado, o `BudgetLedger` é a visão de um `dono` (a InvestigationRun) sobre um orçamento persistido; sem ele, nada muda em relação à seção "BudgetLedger". O adaptador SQLite é `raio_x.db.sqlite_orcamento.OrcamentoSqlite`, com a migração [`0008_orcamento_compartilhado.sql`](../../src/raio_x/db/migrations/sqlite/transacional/0008_orcamento_compartilhado.sql).
 
 - **Reserva atômica entre processos.** Cada operação roda numa transação `BEGIN IMMEDIATE`: o relógio é lido já sob a trava, as reservas que deixaram de valer são apagadas e a decisão e a gravação acontecem juntas. Um gatilho no banco recusa ainda qualquer reserva que passe do limite. O teste usa duas conexões em threads e dois processos de verdade, 25 rodadas cada, e confere que o confirmado nunca passa do limite em nenhuma dimensão.
 - **Validade da reserva.** Sem vínculo, a reserva vale até `validade_da_reserva_s`. `vincular(reserva, work_item_id, dono_do_lease, tentativa)` a liga ao lease de um WorkItem da própria execução; daí em diante ela vale enquanto o lease vale (item `em_execucao`, mesmo dono do lease, mesma tentativa, prazo no futuro). Lease vencido ou item falhado liberam a reserva sozinhos, e ela não pode mais ser confirmada (`ReservaInvalida`). Um item já cobrado não é vinculado de novo: o reprocesso cobra uma vez só.
@@ -283,7 +283,7 @@ Configuração inválida levanta `ConfiguracaoInvalida` com o nome do campo (`pe
 
 ```bash
 uv run pytest tests/orquestracao tests/planejador_ia
-uv run pytest tests/persistencia_sqlite tests/execucao/test_grafo_migracao.py   # a migração 0007
+uv run pytest tests/persistencia_sqlite tests/execucao/test_grafo_migracao.py   # a migração 0008
 bash verificar.d/py-importlinter.sh
 python scripts/checar-mypy-estritos.py
 ```
