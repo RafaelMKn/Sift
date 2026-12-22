@@ -60,6 +60,8 @@ _LIMITE_MOTIVO = 500
 _LIMITE_EVENTO = 100
 _LIMITE_CARGA = 65536  # caracteres do JSON; o banco confere o mesmo teto
 _LIMITE_LISTAGEM = 10_000
+_MAIOR_INTEIRO = 2**63 - 1  # o maior INTEGER do SQLite
+_ESTADOS_DO_ITEM = ("pendente", "em_execucao", "concluido", "falhou", "cancelado")
 
 
 def _exigir_texto(valor: object, campo: str) -> None:
@@ -1122,3 +1124,49 @@ class ExecucaoSqlite(LotesSqlite):
             )
         )
         return [_item(linha) or linha for linha in linhas]
+
+    # ------------------------------------------------------------------ detalhe da tarefa (#211)
+    # Acréscimo da parte 3 da #40: só leitura (nada aqui grava). A página de itens não carrega o
+    # `checkpoint`, o `resultado_parcial`, o dono nem o lease: só o que a API de detalhe expõe.
+    @traduzindo
+    def listar_work_items_pagina(
+        self,
+        workspace_id: str,
+        investigation_run_id: str,
+        *,
+        estado: str | None = None,
+        depois: int = 0,
+        limite: int = 100,
+    ) -> list[Linha]:
+        """Uma página dos itens da execução, na ordem de criação (`rowid`), a partir de `depois`.
+
+        `posicao` é o cursor da página seguinte: o `rowid` do item, que só cresce e não muda com o
+        estado do item, então a ordem e o cursor não se mexem enquanto outros itens mudam de
+        estado ou entram. `estado` filtra (`pendente`, `em_execucao`, `concluido`, `falhou` ou
+        `cancelado`); outro valor é `ExecucaoInvalida`. `limite` vai de 1 a 10.000.
+        """
+        _exigir_texto(workspace_id, "workspace_id")
+        _exigir_texto(investigation_run_id, "investigation_run_id")
+        if estado is not None and estado not in _ESTADOS_DO_ITEM:
+            raise ExecucaoInvalida("Estado de item inválido.")
+        for nome, valor, minimo, maximo in (
+            ("depois", depois, 0, _MAIOR_INTEIRO),
+            ("limite", limite, 1, _LIMITE_LISTAGEM),
+        ):
+            if isinstance(valor, bool) or not isinstance(valor, int):
+                raise ExecucaoInvalida(f"O campo {nome} deve ser um inteiro.")
+            if not minimo <= valor <= maximo:
+                raise ExecucaoInvalida(f"O campo {nome} está fora da faixa permitida.")
+        filtro = "" if estado is None else " AND estado = ?"
+        parametros: tuple[Any, ...] = (workspace_id, investigation_run_id, depois)
+        if estado is not None:
+            parametros += (estado,)
+        return todos(
+            self._c.tx.execute(
+                "SELECT rowid AS posicao, acao, recurso, escopo, estado, tentativas,"  # noqa: S608 — colunas e filtro fixos.
+                " limite_tentativas, criado_em, atualizado_em FROM work_item"
+                f" WHERE workspace_id = ? AND investigation_run_id = ? AND rowid > ?{filtro}"
+                " ORDER BY rowid LIMIT ?",
+                (*parametros, limite),
+            )
+        )

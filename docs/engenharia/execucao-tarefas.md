@@ -91,7 +91,48 @@ A `web` não importa `raio_x.db` (contrato de camadas). A `cli` monta `ExecucaoD
 - O banco novo fica em `<saida>/banco`. A pasta entra no `sift backup` como o resto da saída; antes de subir esta versão em produção, faça o backup.
 - A parte 4 não trouxe migração (a `0003` já existia); a `0006` (#195) acrescenta as tabelas de lotes (seção "Lotes no banco"). Caminho de volta: a `0003` e a `0006` são forward-only, e o código anterior **não abre** um banco que as registra (`MigracaoDivergente`); o retorno é restaurar o backup tirado antes (`sift backup` antes de subir, `sift restaurar … --substituir` para voltar) e subir o código anterior. Detalhes na seção "Lotes no banco".
 - O monitor da web (`web/src/execucoes`, #207) chama `GET /api/tarefas`, `GET /api/tarefas/{id}` e as três rotas de controle por `fonteHttp.ts`: 404 vira `nao_encontrada`, 409 vira `transicao_invalida` com o `detail` do servidor, e rede ou 5xx viram `indisponivel`. Ele lê `estado_execucao`; um estado que não é dos 8, ou a ausência do campo (execução durável desligada), mostra um aviso neutro e nenhum botão. O polling do detalhe para em `cancelada`, `concluida` e `falhou`.
-- **O que o monitor ainda não tem fonte para mostrar** (a API de tarefas não expõe): eventos da execução (`RunEvent`, com a fonte de cada evento); os itens de trabalho (`WorkItem`), e com eles o funil detalhado (encontrados, únicos, investigados, em execução, pendentes, falharam, cancelados) e os resultados parciais; meta, orçamento e registros lidos; a ação de duplicar a pesquisa; e as execuções que não são avulsas (`GET /api/tarefas` só lista `tipo_origem` `avulsa`). Esses blocos dizem "Ainda não disponível" e mostram só `feitos` e `total`; nenhum número é estimado.
+- **O que o monitor ainda não tem fonte para mostrar** (a API de tarefas não expõe): os resultados parciais dos itens; meta, orçamento e registros lidos; o funil por fonte; e as execuções que não são avulsas (`GET /api/tarefas` só lista `tipo_origem` `avulsa`). Os eventos, os itens, o funil por estado e a ação de duplicar passaram a ter fonte na #211 (seção abaixo). Nenhum número é estimado.
+
+## Eventos, itens e duplicar (#211)
+
+Parte 3 da [#40](https://github.com/RafaelMKn/Sift/issues/40): expõe, só por acréscimo, o que a execução durável já grava. Sem migração, sem coluna nova e sem mudar a máquina de estados; as leituras novas do adaptador ficam no fim de `raio_x.db.sqlite_execucao` e as rotas, em `raio_x.web.tarefas_detalhe`. O que não existe no banco continua fora.
+
+| Rota | Efeito | Resposta |
+| --- | --- | --- |
+| `GET /api/tarefas/{id}/eventos?depois=<sequencia>&limite=<n>` | os RunEvents da execução, em ordem de `sequencia` | 200, `{"eventos": [...], "proximo": <sequencia> ou null}` |
+| `GET /api/tarefas/{id}/itens?estado=<estado>&limite=<n>&depois=<cursor>` | os WorkItems da execução, em ordem de criação | 200, `{"itens": [...], "proximo": <cursor> ou null}` |
+| `GET /api/tarefas/{id}` | o campo opcional `funil` | 200, a tarefa de sempre mais `funil` |
+| `POST /api/tarefas/{id}/duplicar` | cria outra tarefa com a mesma entrada | 201 e a tarefa nova |
+
+**Paginação (eventos e itens).** `limite` vai de 1 a 500 (padrão 100) e `depois` é um inteiro de 0 em diante (padrão 0: desde o início); fora disso é **422**. `proximo` é o valor que se passa em `depois` para pedir a página seguinte e é `null` na última: a API lê um item a mais que o `limite` para saber se há outra página, então uma página que termina exatamente no fim não anuncia uma vazia. Para os eventos o cursor é a `sequencia` do último evento da página (1, 2, 3, sem buraco). Para os itens é um número que só serve para voltar em `depois`: o `rowid` do item, que não muda quando o item muda de estado e só cresce, então a ordem e o cursor ficam estáveis enquanto outros itens entram ou terminam. `depois` além do fim devolve a lista vazia.
+
+**Eventos.** Cada evento traz `sequencia`, `evento`, `ts` e `carga`. A `carga` passa por uma **lista de permissão por tipo de evento**: só saem as chaves de [observabilidade.md](observabilidade.md#carga-que-a-api-de-tarefas-expõe), com valor escalar; um tipo de evento fora da tabela sai com a `carga` vazia. O `event_id` e o `tipo_execucao` não saem.
+
+**Itens.** Cada item traz `acao`, `recurso`, `escopo`, `estado`, `tentativas`, `limite_tentativas`, `criado_em` e `atualizado_em`. Não saem `resultado_parcial`, `checkpoint`, dono nem lease (nem o `work_item_id`). A lista traz todos os itens da execução, o `preparar` incluído, que é o primeiro (`recurso` é o tipo, `lote` ou `consulta`, e `escopo` a referência dele); quem só quer o trabalho do usuário filtra por `acao`. `estado` aceita `pendente`, `em_execucao`, `concluido`, `falhou` e `cancelado`; outro valor, inclusive vazio ou em maiúsculas, é **422**. Os itens de outra execução, ou de outro Workspace com o mesmo id, nunca aparecem.
+
+**Funil.** `funil` conta os itens `coletar` e `verificar` por estado do WorkItem, com os cinco estados sempre presentes (zero quando não há): `{"pendente", "em_execucao", "concluido", "falhou", "cancelado"}`. O `preparar` não conta, como em `feitos` e `total`: a soma do funil é igual a `total` e `concluido` é igual a `feitos`. Enquanto a execução não saiu da fila (`iniciada_em` vazio) o `total` é 0, e por isso o `funil` **não vem**: o campo é opcional, e é a ausência dele, não zeros, que diz que ainda não há contagem. Só `GET /api/tarefas/{id}` o traz: a listagem e as respostas de pausar, cancelar e retomar não mudam. Sem a execução durável não há itens, e o campo não existe.
+
+**Duplicar.** Cria uma execução nova, `na_fila`, com id novo e a entrada guardada nos itens `coletar` da origem. Os itens são criados na mesma transação da execução, com o evento `execucao_criada` e o campo `duplicada_de` (o id da origem). A duplicação preserva a execução, os itens e os eventos da origem. O corpo da requisição é ignorado.
+
+- **Lote.** Cria um lote novo no histórico com os mesmos metadados da planilha (`arquivo_original`, `total_urls`, `ignoradas` e `coluna_url`) e as mesmas URLs e linhas, com o mesmo `escopo`. Copia o `entrada.csv` byte a byte quando o arquivo existe. A tarefa nova nasce ligada ao novo lote. A transação de escrita do SQLite serializa, inclusive entre instâncias, a checagem de lote em aberto e o registro da cópia. Se houver lote em aberto, inclusive a própria origem, a requisição recebe **409** `Já existe um processamento da planilha em andamento` antes de criar pasta ou gravar lote, execução, item ou evento da cópia. Uma duplicação concorrente recebe 409 enquanto o lote criado pela outra estiver em aberto.
+- **Consulta.** Repete a URL com um id de resultado novo (`consultas/<id>`), para que o resultado da origem não seja sobrescrito. A regra do lote não vale para ela, como num envio novo de consulta.
+- **Falha antes do COMMIT.** O SQLite desfaz o registro do lote, da execução, dos itens, do evento e do vínculo. A duplicação remove a pasta nova e o CSV copiado se tiver chegado a criá-los. Se a remoção falhar, o erro é registrado no log. Depois do COMMIT, a pasta é preservada mesmo que uma ação posterior falhe.
+- A resposta é a tarefa nova no formato de sempre (`estado` `na_fila`, mais os campos de execução), como a de `POST /api/tarefas/lote`.
+
+**Recusas, no padrão da API (`{"detail": ...}`).**
+
+| Caso | Resposta |
+| --- | --- |
+| id inexistente, de outro Workspace, ou de uma execução que não é tarefa da web | **404** `Tarefa não encontrada`, nas quatro rotas, sem gravar nada |
+| execução durável desligada (`criar_app` sem `execucao`) | **409** `Eventos, itens e duplicar exigem a execução durável…` (id desconhecido segue 404) |
+| `limite` fora de 1 a 500, `depois` negativo ou que não é inteiro, `estado` fora da lista | **422** |
+| `duplicar` com outro lote em aberto | **409** `Já existe um processamento da planilha em andamento` |
+
+**Contrato.** `docs/api/openapi.json` só ganha as três rotas e os parâmetros delas (`Compatibilidade OpenAPI`); as respostas seguem sem `response_model`, como as das outras rotas de tarefas. `tests/tarefas_duraveis/test_contrato_legado.py` e a Consulta não mudam.
+
+**Fora desta parte:** `resultado_parcial`, meta, orçamento e registros lidos, as execuções que não são avulsas e o funil por fonte (o orçamento vem com a parte 3 da #39).
+
+**Provas.** `tests/tarefas_duraveis/test_detalhe_eventos.py` (ordem, páginas, limites, lista de permissão e a tabela da documentação), `test_detalhe_itens.py` (campos, filtro, cursor estável e o adaptador), `test_detalhe_funil.py`, `test_detalhe_duplicar.py` e `test_detalhe_isolamento.py` (404 e 409 por rota).
 
 ## Verificação
 

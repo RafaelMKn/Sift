@@ -21,6 +21,7 @@ A única thread extra é a do lease, que existe só enquanto um item roda e reno
 
 import copy
 import logging
+import shutil
 import threading
 import time
 import uuid
@@ -43,7 +44,9 @@ from raio_x.erros import (
 from raio_x.execucao.ciclo import ArmazenamentoCiclo, Ciclo
 from raio_x.execucao.eventos import agora_utc
 from raio_x.execucao.fila import ArmazenamentoFila, Fila
-from raio_x.observabilidade import rodada_medida
+from raio_x.execucao.modelo import ESTADOS_DO_ITEM
+from raio_x.lotes import LoteNaoEncontrado
+from raio_x.observabilidade import contexto_log, rodada_medida
 from raio_x.pipeline import _gravar, salvar_coleta
 from raio_x.web.lotes_duraveis import HistoricoDuravel, PortaLotes
 from raio_x.web.processamento import (
@@ -77,6 +80,7 @@ PASSO_DE_ESPERA_S = 1.0
 MENSAGEM_LOTE_EM_ANDAMENTO = "Já existe um processamento da planilha em andamento"
 MENSAGEM_NAO_ENCONTRADA = "Tarefa não encontrada"
 MENSAGEM_SEM_EXECUCAO = "Pausar, cancelar e retomar exigem a execução durável, que não está ligada neste servidor."
+MENSAGEM_SEM_DETALHE = "Eventos, itens e duplicar exigem a execução durável, que não está ligada neste servidor."
 _ETAPA_DO_ESTADO = {
     "na_fila": "Na fila",
     "rodando": "Em execução",
@@ -128,6 +132,16 @@ class PortaTarefas(ArmazenamentoCiclo, ArmazenamentoFila, PortaLotes, Protocol):
         self, workspace_id: str, investigation_run_id: str, acao: str
     ) -> list[dict[str, Any]]: ...
 
+    def listar_work_items_pagina(
+        self,
+        workspace_id: str,
+        investigation_run_id: str,
+        *,
+        estado: str | None = None,
+        depois: int = 0,
+        limite: int = 100,
+    ) -> list[dict[str, Any]]: ...
+
 
 @dataclass(frozen=True, slots=True)
 class ExecucaoDuravel:
@@ -157,6 +171,10 @@ class RelatorioSubida:
 
 def _novo_id() -> str:
     return uuid.uuid4().hex[:10]
+
+
+def _id_resultado_consulta(run_id: str) -> str:
+    return f"C{datetime.now():%Y%m%d%H%M%S}{run_id}"
 
 
 def _segundos(instante: str | None) -> str | None:
@@ -671,11 +689,13 @@ class TarefasDuraveis:
         arquivos: dict[str, str],
         *,
         legado: bool = False,
+        com_funil: bool = False,
     ) -> Registro | None:
         """A tarefa no formato de sempre (`/api/tarefas`), mais os campos novos da execução.
 
         `legado` (as rotas de sempre): `estado` traduzido para os quatro que o cliente conhece.
-        As rotas novas (pausar, cancelar, retomar) trazem o estado durável completo.
+        As rotas novas (pausar, cancelar, retomar) trazem o estado durável completo. `com_funil`
+        (só `GET /api/tarefas/{id}`, #211) acrescenta `funil`.
         """
         run_id = linha["investigation_run_id"]
         plano = self._plano_de(porta, run_id)
@@ -685,6 +705,10 @@ class TarefasDuraveis:
             porta.contar_work_items(self.ws, run_id), com_preparo=False
         )
         total = sum(contagens.values()) if linha["iniciada_em"] else 0
+        extra: Registro = {}
+        if com_funil and linha["iniciada_em"]:
+            # Só depois de a execução sair da fila: antes, `total` é 0 e a soma do funil tem de ser `total`.
+            extra["funil"] = {e: contagens.get(e, 0) for e in ESTADOS_DO_ITEM}
         return {
             "id": run_id,
             "tipo": plano.tipo,
@@ -702,6 +726,7 @@ class TarefasDuraveis:
             "prospecting_run_id": linha["prospecting_run_id"],
             "iniciada_em": _segundos(linha["iniciada_em"]),
             "motivo": linha["motivo"],
+            **extra,
         }
 
     def listar(self) -> list[Registro]:
@@ -725,17 +750,36 @@ class TarefasDuraveis:
                 cursor = (linhas[-1]["criada_em"], linhas[-1]["investigation_run_id"])
         return [v for v in visoes if v is not None]
 
-    def obter(self, id_: str) -> Registro | None:
+    def obter(self, id_: str, *, com_funil: bool = False) -> Registro | None:
         with self._abrir() as porta:
-            return self._obter(porta, id_, legado=True)
+            return self._obter(porta, id_, legado=True, com_funil=com_funil)
 
     def _obter(
-        self, porta: PortaTarefas, id_: str, *, legado: bool = False
+        self,
+        porta: PortaTarefas,
+        id_: str,
+        *,
+        legado: bool = False,
+        com_funil: bool = False,
     ) -> Registro | None:
         linha = porta.obter_execucao(self.ws, id_)
         if linha is None:
             return None
-        return self._visao(porta, linha, self._arquivos(), legado=legado)
+        return self._visao(
+            porta, linha, self._arquivos(), legado=legado, com_funil=com_funil
+        )
+
+    @contextmanager
+    def ler_tarefa(self, id_: str) -> Iterator[PortaTarefas]:
+        """A porta aberta para ler uma tarefa da web deste Workspace (as rotas de detalhe, #211).
+
+        Id que não existe aqui, inclusive o de outro Workspace, e execução que não é tarefa da web
+        são `TarefaNaoEncontrada`: nenhuma leitura chega a rodar.
+        """
+        with self._abrir() as porta:
+            if self._plano_de(porta, id_) is None:
+                raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA)
+            yield porta
 
     # ------------------------------------------------------------------ criação
     def _lote_em_aberto(self, porta: PortaTarefas) -> bool:
@@ -750,32 +794,51 @@ class TarefasDuraveis:
             if self._lote_em_aberto(porta):
                 raise LoteEmAndamento(MENSAGEM_LOTE_EM_ANDAMENTO)
 
-    def _criar_execucao(self, run_id: str, plano: _Plano, itens: list[Registro]) -> str:
-        """Cria a execução, o preparo e os itens de coleta e verificação numa só transação.
-
-        A conferência de que não há outro lote em aberto e a criação ficam sob a mesma trava de
-        escrita: ou a execução nasce inteira, ou nada é gravado.
-        """
-        linhas = [
-            (f"{n}:{i['id'] or n}", i["url_bruta"]) for n, i in enumerate(itens, 1)
-        ]
-        with self._abrir() as porta:
-            ciclo = self._ciclo(porta)
-            fila = Fila(porta, self.ws, relogio=self.execucao.relogio)
-            with ciclo.eventos.transacao():
-                if plano.tipo == TIPO_LOTE and self._lote_em_aberto(porta):
-                    raise LoteEmAndamento(MENSAGEM_LOTE_EM_ANDAMENTO)
-                if porta.obter_execucao(self.ws, run_id) is not None:
-                    raise ExecucaoInvalida("O identificador da tarefa já está em uso.")
-                ciclo.criar_avulsa(self.ws, investigation_run_id=run_id)
-                self._enfileirar(fila, run_id, ACAO_PREPARAR, plano.tipo, plano.ref)
-                for acao in (ACAO_COLETAR, ACAO_VERIFICAR):
-                    for escopo, url in linhas:
-                        self._enfileirar(fila, run_id, acao, url, escopo)
-                # A tarefa do lote nasce ligada a ele (#195).
-                if plano.tipo == TIPO_LOTE:
-                    self.historico.ao_vincular(porta, plano.ref, run_id)
+    def _criar_execucao(
+        self,
+        run_id: str,
+        plano: _Plano,
+        itens: list[Registro],
+        *,
+        duplicada_de: str | None = None,
+    ) -> str:
+        """Cria a execução, o preparo e os demais itens numa só transação."""
+        with self._abrir() as porta, porta.transacao_atomica():
+            if plano.tipo == TIPO_LOTE and self._lote_em_aberto(porta):
+                raise LoteEmAndamento(MENSAGEM_LOTE_EM_ANDAMENTO)
+            self._exigir_id_novo(porta, run_id)
+            self._gravar_execucao(
+                porta, run_id, plano, itens, duplicada_de=duplicada_de
+            )
         return run_id
+
+    def _exigir_id_novo(self, porta: PortaTarefas, run_id: str) -> None:
+        if porta.obter_execucao(self.ws, run_id) is not None:
+            raise ExecucaoInvalida("O identificador da tarefa já está em uso.")
+
+    def _gravar_execucao(
+        self,
+        porta: PortaTarefas,
+        run_id: str,
+        plano: _Plano,
+        itens: list[Registro],
+        *,
+        duplicada_de: str | None,
+    ) -> None:
+        """Grava a execução, seu evento de criação e seus itens na transação do chamador."""
+        ciclo = self._ciclo(porta)
+        fila = Fila(porta, self.ws, relogio=self.execucao.relogio)
+        if duplicada_de is None:
+            ciclo.criar_avulsa(self.ws, investigation_run_id=run_id)
+        else:
+            ciclo.duplicar(self.ws, duplicada_de, novo_id=run_id)
+        self._enfileirar(fila, run_id, ACAO_PREPARAR, plano.tipo, plano.ref)
+        for acao in (ACAO_COLETAR, ACAO_VERIFICAR):
+            for n, item in enumerate(itens, 1):
+                escopo = f"{n}:{item['id'] or n}"
+                self._enfileirar(fila, run_id, acao, item["url_bruta"], escopo)
+        if plano.tipo == TIPO_LOTE:
+            self.historico.ao_vincular(porta, plano.ref, run_id)
 
     @staticmethod
     def _enfileirar(
@@ -785,14 +848,21 @@ class TarefasDuraveis:
             run_id, acao, recurso, escopo, limite_tentativas=LIMITE_TENTATIVAS_ITEM
         )
 
-    def criar_lote(self, lote_id: str, itens: list[Registro]) -> Registro:
+    def criar_lote(
+        self, lote_id: str, itens: list[Registro], *, duplicada_de: str | None = None
+    ) -> Registro:
         """A tarefa do lote já registrado no histórico: cria a execução e a põe na fila do executor.
 
         A execução, os itens e a ligação do lote a ela nascem na mesma transação (#195): ou nasce
         tudo ou nada.
         """
         try:
-            run_id = self._criar_execucao(_novo_id(), _Plano(TIPO_LOTE, lote_id), itens)
+            run_id = self._criar_execucao(
+                _novo_id(),
+                _Plano(TIPO_LOTE, lote_id),
+                itens,
+                duplicada_de=duplicada_de,
+            )
         except BaseException as erro:
             # O lote já está no histórico: sem execução, ele não pode ficar `na_fila` para sempre.
             texto = f"{type(erro).__name__}: {erro}"
@@ -802,10 +872,96 @@ class TarefasDuraveis:
 
     def criar_consulta(self, url: str) -> Registro:
         run_id = _novo_id()
-        cid = f"C{datetime.now():%Y%m%d%H%M%S}{run_id[:4]}"
+        cid = _id_resultado_consulta(run_id)
         self._criar_execucao(
             run_id, _Plano(TIPO_CONSULTA, cid), [{"id": cid, "url_bruta": url}]
         )
+        return self._despachar(run_id)
+
+    def duplicar(self, id_: str) -> Registro:
+        """Cria outra tarefa com a mesma entrada da tarefa `id_` e a põe na fila (#211).
+
+        A entrada é a que a tarefa de origem guardou nos itens `coletar` (URL e linha): o lote
+        repete as linhas e a consulta repete a URL. A nova tarefa é uma execução nova, `na_fila`,
+        com id novo, os itens criados na mesma transação e o evento `execucao_criada` com
+        `duplicada_de`; a origem não muda. O lote vira um lote novo no histórico (um lote tem uma
+        tarefa só) com a mesma planilha, e a consulta ganha um id de resultado novo, para que o
+        resultado da origem não seja sobrescrito. A regra de um lote em aberto por vez vale: com
+        outro lote em aberto a recusa vem antes de qualquer gravação (`LoteEmAndamento`, 409).
+        O SQLite serializa a conferência e o registro mesmo entre instâncias distintas.
+        """
+        with self._abrir() as porta:
+            plano = self._plano_de(porta, id_)
+            if plano is None:
+                raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA)
+            coletas = porta.listar_work_items_por_acao(self.ws, id_, ACAO_COLETAR)
+        if plano.tipo == TIPO_LOTE:
+            itens = [
+                {"id": _escopo_da_linha(c["escopo"])[1], "url_bruta": c["recurso"]}
+                for c in coletas
+            ]
+            return self._duplicar_lote(id_, plano.ref, itens)
+        run_id = _novo_id()
+        cid = _id_resultado_consulta(run_id)
+        itens = [{"id": cid, "url_bruta": c["recurso"]} for c in coletas[:1]]
+        self._criar_execucao(
+            run_id,
+            _Plano(TIPO_CONSULTA, cid),
+            itens,
+            duplicada_de=id_,
+        )
+        return self._despachar(run_id)
+
+    def _duplicar_lote(
+        self, origem: str, lote_origem: str, itens: list[Registro]
+    ) -> Registro:
+        """Confirma o lote, a execução e seus itens juntos, com a entrada já copiada."""
+        run_id = _novo_id()
+        pasta_nova: Path | None = None
+        confirmado = False
+
+        def marcar_confirmado() -> None:
+            nonlocal confirmado
+            confirmado = True
+
+        try:
+            with self._abrir() as porta, porta.transacao_atomica():
+                if self._lote_em_aberto(porta):
+                    raise LoteEmAndamento(MENSAGEM_LOTE_EM_ANDAMENTO)
+                self._exigir_id_novo(porta, run_id)
+                lote = porta.obter_lote(self.ws, lote_origem)
+                if lote is None:
+                    raise LoteNaoEncontrado(f"Lote não encontrado: {lote_origem}.")
+                entrada = self.saida / lote["pasta"] / "entrada.csv"
+                novo = self.historico.ao_registrar(
+                    porta,
+                    lote["arquivo_original"],
+                    lote["total_urls"],
+                    lote["ignoradas"],
+                    lote["coluna_url"],
+                )
+                pasta_nova = self.saida / novo["pasta"]
+                if entrada.is_file():
+                    shutil.copyfile(entrada, pasta_nova / "entrada.csv")
+                # A limpeza só vale antes do COMMIT, mesmo se um callback posterior falhar.
+                porta.ao_confirmar(marcar_confirmado)
+                novo_id = novo["lote_id"]
+                with contexto_log(lote_id=novo_id):
+                    self._gravar_execucao(
+                        porta,
+                        run_id,
+                        _Plano(TIPO_LOTE, novo_id),
+                        itens,
+                        duplicada_de=origem,
+                    )
+        except BaseException:
+            if pasta_nova is not None and not confirmado:
+                try:
+                    (pasta_nova / "entrada.csv").unlink(missing_ok=True)
+                    pasta_nova.rmdir()
+                except OSError:
+                    _LOG.exception("pasta_da_duplicacao_nao_removida")
+            raise
         return self._despachar(run_id)
 
     def _despachar(self, run_id: str) -> Registro:

@@ -73,6 +73,29 @@ Não há preço embutido. `SIFT_PRECOS_IA_ARQUIVO` aponta para um JSON `{"<prove
   - Eventos do grafo de pistas (#152): `pista_aceita`, `pista_descartada`, `pista_negada` e `grafo_atualizado`, da `investigation_run`, com a `carga` só de ids, nomes de ação e adaptador, códigos fechados, contadores e o SHA-256 do recurso, nunca o recurso nem conteúdo de página ([grafo de pistas](grafo-de-pistas.md#runevent)).
 - Os marcos de benchmark pedem CPU-segundos, pico de memória (cgroup), p50/p95, tráfego, tokens, cache hit e custo/lead. O EF.16 cobre duração, pico de RSS, bytes de página, tokens e custo estimado por rodada e por modelo. Não cobre CPU-segundos, p50/p95, cache hit nem memória por cgroup: lacunas para esses marcos.
 
+## Carga que a API de tarefas expõe
+
+`GET /api/tarefas/{id}/eventos` ([execução das tarefas](execucao-tarefas.md#eventos-itens-e-duplicar-211)) devolve os `RunEvent` da execução em ordem de `sequencia`, com `sequencia`, `evento`, `ts` e `carga`. O banco já guarda só o que o contrato permite; a API aplica uma segunda trava, uma **lista de permissão por tipo de evento**: da `carga` só saem as chaves da tabela, e só com valor escalar (texto, número, booleano ou nulo). Chave fora da lista não sai, e um tipo de evento que não está na tabela sai com a `carga` vazia (`{}`). `request_id` e `rodada_id` são a correlação de cima e só existem quando o evento nasceu num contexto de log.
+
+| Evento | Chaves da `carga` |
+| --- | --- |
+| `execucao_criada` | `estado_novo`, `duplicada_de`, `request_id`, `rodada_id` |
+| `execucao_iniciada` | `estado_anterior`, `estado_novo`, `origem`, `motivo`, `request_id`, `rodada_id` |
+| `execucao_pausa_pedida` | `estado_anterior`, `estado_novo`, `origem`, `motivo`, `request_id`, `rodada_id` |
+| `execucao_pausada` | `estado_anterior`, `estado_novo`, `origem`, `motivo`, `request_id`, `rodada_id` |
+| `execucao_cancelamento_pedido` | `estado_anterior`, `estado_novo`, `origem`, `motivo`, `request_id`, `rodada_id` |
+| `execucao_cancelada` | `estado_anterior`, `estado_novo`, `origem`, `motivo`, `request_id`, `rodada_id` |
+| `execucao_retomada` | `estado_anterior`, `estado_novo`, `origem`, `motivo`, `request_id`, `rodada_id` |
+| `execucao_concluida` | `estado_anterior`, `estado_novo`, `origem`, `motivo`, `request_id`, `rodada_id` |
+| `execucao_falhou` | `estado_anterior`, `estado_novo`, `origem`, `motivo`, `request_id`, `rodada_id` |
+| `item_concluido` | `work_item_id`, `acao`, `estado`, `tentativas`, `request_id`, `rodada_id` |
+| `item_falhou` | `work_item_id`, `acao`, `estado`, `tentativas`, `request_id`, `rodada_id` |
+| `item_cancelado` | `work_item_id`, `acao`, `estado`, `tentativas`, `request_id`, `rodada_id` |
+
+- A tabela é `CARGA_PERMITIDA` em `src/raio_x/web/tarefas_detalhe.py`, e `tests/tarefas_duraveis/test_detalhe_eventos.py` confere as duas e que nenhuma chave que o ciclo grava para esses eventos é descartada. Evento novo, ou chave nova num evento existente, só aparece na API depois de entrar nas duas.
+- Ficam de fora, por não serem eventos de uma tarefa da web: os eventos do grafo de pistas (`pista_*`, `grafo_atualizado`) e os de `prospecting_run`. Quando uma tarefa os ganhar, saem com a `carga` vazia até a tabela os listar.
+- `recurso`, `checkpoint`, `resultado_parcial`, dono e lease do item nunca saem pela API de eventos.
+
 ## Como testar
 
 - `tests/test_observabilidade.py`: formato, contexto, nível e redação.

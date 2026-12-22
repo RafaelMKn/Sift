@@ -25,6 +25,9 @@ Rotas (CSV de importação do portfólio e markdown são texto):
     POST /api/tarefas/{id}/pausar     pausa a tarefa (cooperativo: termina o item em curso)
     POST /api/tarefas/{id}/cancelar   cancela a tarefa (cooperativo; nenhuma ação nova começa)
     POST /api/tarefas/{id}/retomar    devolve à fila a tarefa pausada
+    GET  /api/tarefas/{id}/eventos    RunEvents da execução, paginados por `sequencia`
+    GET  /api/tarefas/{id}/itens      WorkItems da execução, com filtro de estado e cursor
+    POST /api/tarefas/{id}/duplicar   cria outra tarefa com a mesma entrada
     POST /api/tarefas/lote            cria lote do kit; {"arquivo": "data/urls_exemplo.csv"} (opcional)
     POST /api/tarefas/lote/previa     valida e mostra prévia; multipart: arquivo, coluna_url (opcional)
     POST /api/tarefas/lote/upload     cria lote; multipart: arquivo, coluna_url (opcional)
@@ -71,6 +74,7 @@ from raio_x.web import dados
 from raio_x.web.erros import registrar_erros
 from raio_x.web.prospeccoes import FabricaDeProspeccao, registrar_prospeccoes
 from raio_x.web.tarefas import ExecucaoDuravel, Tarefas
+from raio_x.web.tarefas_detalhe import registrar_rotas_de_detalhe
 
 _LOG = logging.getLogger("sift.web")
 _CABECALHO_REQUEST_ID = "X-Request-ID"
@@ -398,12 +402,13 @@ def criar_app(
 
     @app.get("/api/tarefas/{id_}", response_model=None)
     def obter_tarefa(id_: str) -> dict[str, Any]:
-        t = tarefas.obter(id_)
+        t = tarefas.obter(id_, com_funil=True)
         if not t:
             raise HTTPException(404, "Tarefa não encontrada")
         return t
 
     _rotas_de_controle(app, tarefas)
+    registrar_rotas_de_detalhe(app, tarefas)  # eventos, itens e duplicar (#211)
 
     @app.post("/api/tarefas/consulta", status_code=202, response_model=None)
     def nova_consulta(p: PedidoConsulta) -> dict[str, Any]:

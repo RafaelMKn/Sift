@@ -142,22 +142,36 @@ class Ciclo:
         )
         return self._criar(workspace_id, run_id, None)
 
-    def duplicar(self, workspace_id: str, investigation_run_id: str) -> Execucao:
+    def duplicar(
+        self,
+        workspace_id: str,
+        investigation_run_id: str,
+        *,
+        novo_id: str | None = None,
+    ) -> Execucao:
         """Cria uma InvestigationRun avulsa NOVA, com id novo, a partir de uma pesquisa existente.
 
         A origem pode estar em qualquer estado e não é alterada: nem o estado, nem os itens, nem os
         eventos dela. A nova começa em `na_fila`, sem itens, e o evento de criação dela cita o id de
-        origem (`duplicada_de`). Duplicar nunca reaproveita o id.
+        origem (`duplicada_de`). Duplicar nunca reaproveita o id: `novo_id` (#211) deixa quem chama
+        escolher o id novo, no formato que ele já usa (as tarefas da web), e o id da origem é recusado.
         """
         _exigir_texto(workspace_id, "workspace_id")
         _exigir_texto(investigation_run_id, "investigation_run_id")
+        if (
+            novo_id is not None
+            and _exigir_texto(novo_id, "novo_id") == investigation_run_id
+        ):
+            raise ExecucaoInvalida("Duplicar não reaproveita o id da origem.")
         with self.eventos.transacao():
             if self._arm.obter_execucao(workspace_id, investigation_run_id) is None:
                 raise ReferenciaInexistente(
                     "A execução não existe neste Workspace; nada foi gravado."
                 )
             return self._criar(
-                workspace_id, self._gerar_id(), {"duplicada_de": investigation_run_id}
+                workspace_id,
+                self._gerar_id() if novo_id is None else novo_id,
+                {"duplicada_de": investigation_run_id},
             )
 
     def _criar(

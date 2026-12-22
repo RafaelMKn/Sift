@@ -42,11 +42,13 @@ from raio_x.web.lotes_duraveis import HistoricoDuravel
 from raio_x.web.tarefas_duraveis import (
     MENSAGEM_LOTE_EM_ANDAMENTO,
     MENSAGEM_NAO_ENCONTRADA,
+    MENSAGEM_SEM_DETALHE,
     MENSAGEM_SEM_EXECUCAO,
     ExecucaoDuravel,
     RelatorioSubida,
     TarefasDuraveis,
 )
+from raio_x.web.tarefas_detalhe import ler_eventos, ler_itens
 from raio_x.web.tarefas_erros import AcaoRecusada, LoteEmAndamento, TarefaNaoEncontrada
 
 if TYPE_CHECKING:
@@ -124,9 +126,10 @@ class Tarefas:
                 reverse=True,
             )
 
-    def obter(self, id_: str) -> _Registro | None:
+    def obter(self, id_: str, *, com_funil: bool = False) -> _Registro | None:
+        """A tarefa. `com_funil` (só na rota de detalhe, #211) acrescenta `funil` à execução durável."""
         if self._duravel is not None:
-            return self._duravel.obter(id_)
+            return self._duravel.obter(id_, com_funil=com_funil)
         with self._lock:
             t = self._tarefas.get(id_)
             return dict(t) if t else None
@@ -159,6 +162,29 @@ class Tarefas:
             raise AcaoRecusada(MENSAGEM_SEM_EXECUCAO)
         tarefa: _Registro = getattr(self._duravel, pedido)(id_)
         return tarefa
+
+    # ----------------------------------------------------------- detalhe (#211)
+    def _duravel_de(self, id_: str) -> TarefasDuraveis:
+        """A execução durável, para as rotas de detalhe: sem ela, 404 para id desconhecido, senão 409."""
+        if self._duravel is None:
+            if self.obter(id_) is None:
+                raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA)
+            raise AcaoRecusada(MENSAGEM_SEM_DETALHE)
+        return self._duravel
+
+    def eventos(self, id_: str, depois: int, limite: int) -> _Registro:
+        return ler_eventos(self._duravel_de(id_), id_, depois, limite)
+
+    def itens(
+        self, id_: str, estado: str | None, depois: int, limite: int
+    ) -> _Registro:
+        return ler_itens(self._duravel_de(id_), id_, estado, depois, limite)
+
+    def duplicar(self, id_: str) -> _Registro:
+        duravel = self._duravel_de(id_)
+        with self._lock:
+            # A checagem do lote em aberto e o registro do lote novo são indivisíveis entre dois POST.
+            return duravel.duplicar(id_)
 
     def _nova(self, tipo: str, **extra: object) -> _Registro:
         t: _Registro = {
