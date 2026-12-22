@@ -1,0 +1,239 @@
+{
+  "versao": "2026-12-22.1",
+  "grupos": [
+    {
+      "nome": "cadastro_canais",
+      "eixos": [
+        {
+          "nome": "identificacao_cadastral",
+          "campos": [
+            "razao_social",
+            "cnpj",
+            "situacao_cadastral"
+          ],
+          "tipos_negocio": [
+            "ecommerce",
+            "b2b_servicos",
+            "clinica",
+            "saas",
+            "outro"
+          ]
+        },
+        {
+          "nome": "canais_de_contato",
+          "campos": [
+            "telefone",
+            "email"
+          ],
+          "tipos_negocio": [
+            "ecommerce",
+            "b2b_servicos",
+            "clinica",
+            "saas",
+            "outro"
+          ]
+        },
+        {
+          "nome": "endereco_fisico",
+          "campos": [
+            "endereco"
+          ],
+          "tipos_negocio": [
+            "b2b_servicos",
+            "clinica",
+            "outro"
+          ]
+        }
+      ]
+    },
+    {
+      "nome": "presenca_institucional",
+      "eixos": [
+        {
+          "nome": "apresentacao",
+          "campos": [
+            "descricao_institucional"
+          ],
+          "tipos_negocio": [
+            "ecommerce",
+            "b2b_servicos",
+            "clinica",
+            "saas",
+            "outro"
+          ]
+        },
+        {
+          "nome": "perfis_publicos",
+          "campos": [
+            "perfil_social"
+          ],
+          "tipos_negocio": [
+            "ecommerce",
+            "b2b_servicos",
+            "clinica",
+            "saas",
+            "outro"
+          ]
+        },
+        {
+          "nome": "clientes_ou_casos",
+          "campos": [
+            "cliente_citado"
+          ],
+          "tipos_negocio": [
+            "b2b_servicos",
+            "saas"
+          ]
+        },
+        {
+          "nome": "responsavel_tecnico",
+          "campos": [
+            "responsavel_tecnico"
+          ],
+          "tipos_negocio": [
+            "clinica"
+          ]
+        }
+      ]
+    },
+    {
+      "nome": "maturidade_atendimento",
+      "eixos": [
+        {
+          "nome": "canais_de_atendimento",
+          "campos": [
+            "canal_de_atendimento",
+            "horario"
+          ],
+          "tipos_negocio": [
+            "ecommerce",
+            "b2b_servicos",
+            "clinica",
+            "saas",
+            "outro"
+          ]
+        },
+        {
+          "nome": "trocas_e_devolucoes",
+          "campos": [
+            "politica_de_trocas",
+            "politica_de_devolucao"
+          ],
+          "tipos_negocio": [
+            "ecommerce"
+          ]
+        },
+        {
+          "nome": "agendamento",
+          "campos": [
+            "agendamento_online"
+          ],
+          "tipos_negocio": [
+            "clinica"
+          ]
+        },
+        {
+          "nome": "central_de_ajuda",
+          "campos": [
+            "central_de_ajuda"
+          ],
+          "tipos_negocio": [
+            "ecommerce",
+            "saas"
+          ]
+        },
+        {
+          "nome": "prazo_de_resposta",
+          "campos": [
+            "prazo_de_resposta_declarado"
+          ],
+          "tipos_negocio": [
+            "b2b_servicos",
+            "saas"
+          ]
+        }
+      ]
+    },
+    {
+      "nome": "porte",
+      "eixos": [
+        {
+          "nome": "porte_cadastral",
+          "campos": [
+            "porte_rfb"
+          ],
+          "tipos_negocio": [
+            "ecommerce",
+            "b2b_servicos",
+            "clinica",
+            "saas",
+            "outro"
+          ]
+        },
+        {
+          "nome": "porte_estimado",
+          "campos": [
+            "faixa_de_funcionarios_declarada",
+            "quantidade_de_unidades_declarada"
+          ],
+          "tipos_negocio": [
+            "ecommerce",
+            "b2b_servicos",
+            "clinica",
+            "saas",
+            "outro"
+          ]
+        }
+      ]
+    },
+    {
+      "nome": "maturidade_digital",
+      "eixos": [
+        {
+          "nome": "site_proprio",
+          "campos": [
+            "site_oficial"
+          ],
+          "tipos_negocio": [
+            "ecommerce",
+            "b2b_servicos",
+            "clinica",
+            "saas",
+            "outro"
+          ]
+        },
+        {
+          "nome": "loja_virtual",
+          "campos": [
+            "plataforma_de_loja",
+            "meio_de_pagamento"
+          ],
+          "tipos_negocio": [
+            "ecommerce"
+          ]
+        },
+        {
+          "nome": "produto_digital",
+          "campos": [
+            "documentacao_do_produto",
+            "planos_publicados"
+          ],
+          "tipos_negocio": [
+            "saas"
+          ]
+        },
+        {
+          "nome": "contato_pelo_site",
+          "campos": [
+            "formulario_de_contato"
+          ],
+          "tipos_negocio": [
+            "b2b_servicos",
+            "clinica",
+            "outro"
+          ]
+        }
+      ]
+    }
+  ]
+}
