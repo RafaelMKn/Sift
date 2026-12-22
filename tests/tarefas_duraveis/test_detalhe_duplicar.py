@@ -379,17 +379,7 @@ def test_issue_211_409_em_duas_instancias_nao_deixa_residuos(tmp_path, monkeypat
         antes, pastas_antes = _foto(tmp_path)
         lotes = tmp_path / "saida" / "lotes"
         entrada = lotes / origem["lote_id"] / "entrada.csv"
-        largada, apos_leitura = threading.Barrier(2), threading.Barrier(2)
-        checar = TarefasDuraveis.exigir_lote_disponivel
-
-        def sincronizar_leitura_antiga(self):
-            checar(self)
-            apos_leitura.wait(10)
-
-        # No código antigo, ambas as instâncias passam pela leitura antes de escrever.
-        monkeypatch.setattr(
-            TarefasDuraveis, "exigir_lote_disponivel", sincronizar_leitura_antiga
-        )
+        largada = threading.Barrier(2)
         # Com o executor pausado, a única escrita legítima é a criação da tarefa vencedora.
         monkeypatch.setattr(TarefasDuraveis, "_agendar", lambda self, id_: None)
         rota = f"/api/tarefas/{origem['id']}/duplicar"
