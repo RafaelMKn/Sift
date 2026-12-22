@@ -1,15 +1,22 @@
 // Fonte de dados do monitor sobre as rotas reais (docs/engenharia/execucao-tarefas.md):
 //   GET  /api/tarefas, GET /api/tarefas/{id}
-//   POST /api/tarefas/{id}/pausar | cancelar | retomar
-// A API de tarefas não tem eventos, itens, orçamento nem duplicar. Esta fonte
-// não os declara (`eventos` e `duplicar` ficam fora do objeto) e `detalhar`
-// devolve `itens: null` e `orcamento: null`: o monitor mostra "ainda não
-// disponível" no lugar, sem inventar número.
-import { ErroFonte, type FonteDeExecucoes } from "./fonte";
+//   GET  /api/tarefas/{id}/eventos | itens
+//   POST /api/tarefas/{id}/pausar | cancelar | retomar | duplicar
+// A API de tarefas não tem resultado parcial, meta nem orçamento: `detalhar`
+// devolve `itens: null` e `orcamento: null`, e o monitor mostra "ainda não
+// disponível" no lugar, sem inventar número. Nenhum POST é repetido sozinho.
+import {
+  ErroDeEventosParcial,
+  ErroFonte,
+  type FonteDeExecucoes,
+} from "./fonte";
+import { lerFunil, lerPaginaDeEventos, lerPaginaDeItens } from "./leituras";
+import { contagem, ehObjeto, invalida, type Objeto } from "./resposta";
 import {
   ESTADO_DESCONHECIDO,
   ESTADOS_EXECUCAO,
   type EstadoExecucao,
+  type EventoListado,
   type Execucao,
   ORIGENS,
   type Progresso,
@@ -25,32 +32,18 @@ export interface OpcoesDaFonteHttp {
 
 export const MSG_SEM_REDE =
   "Não foi possível falar com o servidor. Confira a conexão e tente de novo.";
-const MSG_RESPOSTA_INVALIDA = "O servidor respondeu em um formato inesperado.";
 const MSG_NAO_ENCONTRADA = "Execução não encontrada.";
 const MSG_TRANSICAO = "A execução não aceita esse pedido no estado atual.";
 const LIMITE_DA_MENSAGEM = 500;
-
-type Objeto = Record<string, unknown>;
-
-function ehObjeto(valor: unknown): valor is Objeto {
-  return typeof valor === "object" && valor !== null && !Array.isArray(valor);
-}
-
-function invalida(): never {
-  throw new ErroFonte("indisponivel", MSG_RESPOSTA_INVALIDA);
-}
+/** O maior `limite` que as rotas de eventos e itens aceitam é 500. */
+const EVENTOS_POR_PEDIDO = 500;
+export const ITENS_POR_PAGINA = 50;
 
 /** Texto ou nulo (ausente e `null` valem nulo). Qualquer outro tipo invalida a resposta. */
 function textoOuNulo(valor: unknown): string | null {
   if (valor === undefined || valor === null) return null;
   if (typeof valor !== "string") return invalida();
   return valor;
-}
-
-function contagem(valor: unknown): number | null {
-  return typeof valor === "number" && Number.isInteger(valor) && valor >= 0
-    ? valor
-    : null;
 }
 
 /** `feitos` e `total` inteiros, sem negativo, com `feitos` até `total`; fora disso a fonte não informa. */
@@ -114,6 +107,12 @@ export function lerTarefa(
     },
     progresso: lerProgresso(bruto),
   };
+}
+
+function lerDetalheDoFunil(bruto: unknown) {
+  if (!ehObjeto(bruto) || bruto.funil === undefined) return {};
+  const funil = lerFunil(bruto.funil);
+  return funil ? { funil } : { funilInvalido: true };
 }
 
 /** A mensagem do servidor (`{"detail": "..."}`), limitada, ou nada se não houver texto. */
@@ -200,11 +199,51 @@ export function criarFonteHttp({
       return [...porId.values()];
     },
     async detalhar(id) {
-      const { execucao, progresso } = lerTarefa(
-        await chamar(rota(id), "GET"),
-        id,
+      const corpo = await chamar(rota(id), "GET");
+      const { execucao, progresso } = lerTarefa(corpo, id);
+      return {
+        execucao,
+        itens: null,
+        orcamento: null,
+        progresso,
+        ...lerDetalheDoFunil(corpo),
+      };
+    },
+    async eventos(id, depoisDe = 0) {
+      const lidos: EventoListado[] = [];
+      let depois: number | null = depoisDe;
+      try {
+        while (depois !== null) {
+          const caminho = `${rota(id)}/eventos?depois=${depois}&limite=${EVENTOS_POR_PEDIDO}`;
+          depois = lerPaginaDeEventos(
+            await chamar(caminho, "GET"),
+            depois,
+            lidos,
+          );
+        }
+      } catch (e) {
+        if (e instanceof ErroFonte && lidos.length > 0)
+          throw new ErroDeEventosParcial(e, lidos);
+        throw e;
+      }
+      return lidos;
+    },
+    async itens(id, { estado, depois = 0 } = {}) {
+      const query = new URLSearchParams({
+        depois: String(depois),
+        limite: String(ITENS_POR_PAGINA),
+      });
+      if (estado) query.set("estado", estado);
+      const corpo = await chamar(`${rota(id)}/itens?${query}`, "GET");
+      return lerPaginaDeItens(corpo, { estado, depois });
+    },
+    async duplicar(id) {
+      const { execucao } = lerTarefa(
+        await chamar(`${rota(id)}/duplicar`, "POST"),
       );
-      return { execucao, itens: null, orcamento: null, progresso };
+      // A cópia é outra execução; o mesmo id seria um link de volta para a origem.
+      if (execucao.investigation_run_id === id) return invalida();
+      return execucao;
     },
     pausar: (id) => pedir("pausar", id),
     cancelar: (id) => pedir("cancelar", id),
