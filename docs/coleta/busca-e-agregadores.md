@@ -101,6 +101,19 @@ classifica Linktree como proibido e os demais agregadores não avaliados como
 não testáveis. Os [termos do Linktree](https://linktr.ee/s/terms), consultados
 em 2026-12-20, vedam acesso e extração automatizados até para visitantes.
 
+O [conector de site](../engenharia/site.md#pista-opcional-de-agregador)
+emite CNPJs por padrão. Uma investigação pode também declarar o link que
+o site publicou para a página de agregador já vinculada ao alvo. A pista
+exige o domínio de origem, a página canônica exata e evidência permitida
+para esse par. A lista extraída inclui mapas e diretórios. Encontrar outra
+página nessa lista não amplia o vínculo nem confirma titularidade.
+
+Declarar o link não consulta o agregador. Só o roteador propõe a ação
+`ler_links`. O Policy Gate pode negar o repasse pelo site ou a leitura no
+destino antes de chamar o leitor. A pista mantém sua origem e não volta
+como semente. No [ciclo sintético](../../tests/site/test_site_agregador.py),
+com limite de uma ação a execução para após o site.
+
 Se uma fonte vier a ser autorizada, o conector de agregadores receberia do
 [roteador](../engenharia/pistas.md) apenas uma ação aprovada para um recurso
 vinculado ao alvo. Devolveria ao roteador apenas links institucionais declarados

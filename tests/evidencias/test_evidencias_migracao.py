@@ -5,6 +5,7 @@ Só dados sintéticos: ids e domínios reservados (RFC 2606).
 
 import re
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -127,6 +128,7 @@ def test_a_0007_so_tem_comandos_de_criacao_e_nenhum_que_mude_o_que_existe():
 
 def test_a_0007_aplica_sobre_a_0006_sem_alterar_nenhum_objeto_nem_dado_existente(
     tmp_path,
+    monkeypatch,
 ):
     dados = _banco_ate_0006(tmp_path)
     previo = sqlite3.connect(dados / "sift.sqlite3")
@@ -134,6 +136,16 @@ def test_a_0007_aplica_sobre_a_0006_sem_alterar_nenhum_objeto_nem_dado_existente
     objetos_antes = _objetos(previo)
     previo.close()
     assert len(antes["snapshot"]) == 2 and len(antes["evidence"]) == 2
+
+    somente_ate_0007 = tmp_path / "so-ate-0006"
+    (somente_ate_0007 / ARQUIVO.name).write_bytes(ARQUIVO.read_bytes())
+    migracoes_sqlite = tmp_path / "sqlite"
+    migracoes_sqlite.mkdir()
+    somente_ate_0007.rename(migracoes_sqlite / "transacional")
+    (migracoes_sqlite / "snapshots").symlink_to(
+        PASTA.parent / "snapshots", target_is_directory=True
+    )
+    monkeypatch.setattr(banco, "PASTA_MIGRACOES", migracoes_sqlite)
 
     arm = ArmazenamentoSqlite.abrir(dados)
     try:
@@ -261,3 +273,58 @@ def test_toda_chave_e_indice_unico_das_tabelas_novas_comeca_por_workspace(tmp_pa
             )
     finally:
         arm.fechar()
+
+
+@pytest.fixture
+def conexao_0007(tmp_path):
+    dados = _banco_ate_0006(tmp_path)
+    pasta_0007 = tmp_path / "so-ate-0006"
+    (pasta_0007 / ARQUIVO.name).write_bytes(ARQUIVO.read_bytes())
+    with closing(sqlite3.connect(dados / "sift.sqlite3", isolation_level=None)) as tx:
+        tx.execute("PRAGMA foreign_keys = ON")
+        assert banco.aplicar_migracoes(tx, pasta_0007) == ["0007_evidencias"]
+        tx.execute(
+            "INSERT INTO claim VALUES ('ws-a', 'claim-1', 'company', 'co-1',"
+            " 'horario', '9h às 18h', 'comercial', 'fato', ?)",
+            (AGORA,),
+        )
+        yield tx
+
+
+def test_0008_preserva_esquema_e_dados_da_0007_e_nao_reaplica(conexao_0007):
+    tx = conexao_0007
+    antes = set(tx.iterdump())
+    assert banco.aplicar_migracoes(tx, PASTA) == ["0008_orcamento_compartilhado"]
+    assert antes <= set(tx.iterdump())
+    assert tx.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert tx.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+    depois = tuple(tx.iterdump())
+    assert banco.aplicar_migracoes(tx, PASTA) == []
+    assert tuple(tx.iterdump()) == depois
+
+
+def test_falha_no_meio_da_0008_reverte_objetos_dados_e_registro(conexao_0007, tmp_path):
+    tx = conexao_0007
+    ruim = tmp_path / "ruim-0008"
+    ruim.mkdir()
+    for arquivo in PASTA.glob("000[1-7]_*.sql"):
+        (ruim / arquivo.name).write_bytes(arquivo.read_bytes())
+    arquivo = "0008_orcamento_compartilhado.sql"
+    texto = (PASTA / arquivo).read_text(encoding="utf-8")
+    trecho, restante = texto.split("CREATE TABLE orcamento_reserva", 1)
+    (ruim / arquivo).write_text(
+        trecho
+        + "CREATE TABLE orcamento (x TEXT);\nCREATE TABLE orcamento_reserva"
+        + restante,
+        encoding="utf-8",
+    )
+
+    antes = tuple(tx.iterdump())
+    with pytest.raises(
+        banco.ErroPersistencia, match="0008_orcamento_compartilhado falhou"
+    ) as falha:
+        banco.aplicar_migracoes(tx, ruim)
+    assert isinstance(falha.value.__cause__, sqlite3.OperationalError)
+    assert "already exists" in str(falha.value.__cause__)
+    assert tuple(tx.iterdump()) == antes
