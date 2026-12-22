@@ -222,6 +222,32 @@ As fixtures e os testes usam domínios reservados (`.example`). Os hosts que o c
 - `ConectorSite.resolver_dominio_oficial(candidatos, *, cnpj, dominios_do_catalogo)` lê os candidatos (no máximo 5, `ValueError` acima) e devolve a decisão abaixo.
 - `BuscadorSite` é o buscador do caminho padrão: contexto síncrono e chamável `buscar(url) -> dict`, no formato de hoje da coleta.
 
+### Pista opcional de agregador
+
+Para uma investigação, crie `VinculoAgregador(dominio, pagina, evidencia_permitida)`
+e passe-o a `ConectorSite(transporte, agregador=vinculo)`. Os dois nós são o
+`dominio` de origem e a `url_canonica` da página já delimitada para o alvo.
+Só o manifesto dessa instância acrescenta `url_canonica` a `emits`. A política,
+o custo, os limites e as arestas de CNPJ continuam os mesmos.
+
+No escopo padrão, o domínio da ação precisa coincidir com o do vínculo.
+O conector procura a página em `DadosDoSite.links_agregadores` da inicial
+e das prioritárias. Considera HTML lido com HTTP 200, sem necessidade de
+renderização e com o mesmo host após redirecionamentos (ignorando `www.`).
+Compara o destino como `Node`, sem fragmento e com o host normalizado.
+Caminho e consulta fazem parte da comparação.
+
+Mesmo com repetições, o conector chama `evidencia_permitida(origem, destino)`
+uma vez por execução que encontrou o par. A origem identifica o leitor, a
+fonte e o domínio consultado. Com uma `EvidenciaRef` permitida, acrescenta
+uma aresta `LINKS_TO` sem afirmar identidade. Com `None`, mantém apenas os
+CNPJs. Uma referência inválida ou exceção na leitura ou verificação gera
+`ResultadoInvalido` sem resposta bruta nem resultado parcial.
+
+O [teste do ciclo](../../tests/site/test_site_agregador.py) usa nomes
+reservados na lista do extrator e HTML em memória. A [política de acesso](../coleta/busca-e-agregadores.md#onde-parar-no-caminho-entre-site-e-agregador)
+continua a cargo do Policy Gate.
+
 ### Páginas lidas
 
 A página inicial (a URL pedida) e, a partir dos links dela, uma página de cada categoria: sobre, serviços, contato e agendamento, nessa ordem. A categoria vem do texto do link ou de um segmento do caminho (sem acento, sem maiúsculas); só vale o mesmo site (mesmo host, ignorando `www`). Cada página passa pelo transporte, com robots.txt, ritmo e os limites da seção Transporte. Uma página que falha não derruba as outras. Página inicial dependente de JavaScript não segue para as demais.
