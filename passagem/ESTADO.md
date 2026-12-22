@@ -20,6 +20,7 @@ O [PR #220](https://github.com/RafaelMKn/Sift/pull/220) (issue #217) grava evid�
 - **Por que foi bloqueado:** o comando `raio-x evidencias claim`, que deveria só ler, aplicava migrações e criava arquivo. O [laudo](https://github.com/RafaelMKn/Sift/pull/220#issuecomment-7888045403) está no PR. Um segundo revisor confirmou o problema.
 - **A correção está pronta** na branch `passagem/217-correcao` (`3801bc2`), dois commits à frente do PR. Ela já resolve o conflito do `mypy.ini`.
 - **O que foi testado:** no merge dela com a `main` atual, sem conflito, passaram 5.013 testes de evidências, SQLite, migrações, tipos, camadas e domínios reservados. A bateria completa e o CI ainda não rodaram.
+- **Autoria da correção:** gpt-6.2-sol, da equipe anterior. Declare no corpo.
 - **O que falta:**
   1. levar a correção ao PR: `git push origin origin/passagem/217-correcao:refs/heads/feat/217-evidencias-sqlite` (avanço simples, sem force);
   2. trazer a `main` por commit de merge;
@@ -49,7 +50,7 @@ O [PR #220](https://github.com/RafaelMKn/Sift/pull/220) (issue #217) grava evid�
 | `test/233-medicao-busca` (`db98f2c`) | #233 | Cálculo de precisão e custo da busca, com dados sintéticos | 152 testes na entrega. Sem conflito com a `main` |
 | `feat/237-site-agregador` (`a87bddf`) | #237 | Leva ao roteador o link de agregador que o site publica | 1.148 testes de site e domínios no merge com a `main` atual. Sem conflito |
 
-Nas duas, falta trazer a `main`, abrir o PR e revisar. Autoria: Automações & IA; confirme o modelo no histórico da issue ou escreva "modelo não registrado". Nenhuma ativa fonte real.
+Nas duas, falta trazer a `main`, abrir o PR e revisar. Autoria das duas: papel Automações & IA da equipe anterior, sem registro do modelo; escreva `Autor: Automações & IA (modelo não registrado)`. Nenhuma ativa fonte real.
 
 ## Decisões do mantenedor que ainda não estão nas issues
 
