@@ -32,3 +32,14 @@ class AdmissaoFechada(OrcamentoRecusado):
 
     def __init__(self) -> None:
         super().__init__("Admissão fechada: houve gasto acima do reservado.")
+
+
+class AguardandoVez(ErroSift):
+    """O rodízio do orçamento compartilhado deu a vez a outra execução (#215).
+
+    Não é recusa por falta de saldo: nada foi reservado, e quem pediu tenta de novo depois. Por isso
+    não herda de `OrcamentoRecusado`, que o laço trata como "esta Action não cabe".
+    """
+
+    def __init__(self) -> None:
+        super().__init__("Outra execução espera há mais passos; aguarde a sua vez.")

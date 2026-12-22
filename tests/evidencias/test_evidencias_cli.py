@@ -26,6 +26,7 @@ from evidencias_sinteticas import (
 from evidencias_sqlite_suporte import abrir_backend, servico_sobre
 
 from raio_x import cli
+from raio_x.db import sqlite as banco_sqlite
 from raio_x.db.sqlite import (
     ARQUIVO_SNAPSHOTS,
     ARQUIVO_TRANSACIONAL,
@@ -36,8 +37,23 @@ from raio_x.db.sqlite import (
 
 
 @pytest.fixture
-def saida(tmp_path):
+def saida(tmp_path, monkeypatch, request):
     """Uma pasta de saída com o banco SQLite em `banco/`, já com um Claim, duas evidências e uma revisão."""
+    with monkeypatch.context() as config:
+        if getattr(request, "param", None) == 7:
+            migracoes = tmp_path / "sqlite-0007"
+            transacional = migracoes / "transacional"
+            transacional.mkdir(parents=True)
+            for arquivo in (PASTA_MIGRACOES / "transacional").glob("000[1-7]_*.sql"):
+                (transacional / arquivo.name).write_bytes(arquivo.read_bytes())
+            (migracoes / "snapshots").symlink_to(
+                PASTA_MIGRACOES / "snapshots", target_is_directory=True
+            )
+            config.setattr(banco_sqlite, "PASTA_MIGRACOES", migracoes)
+        return _preparar_saida(tmp_path)
+
+
+def _preparar_saida(tmp_path):
     pasta = pasta_do_banco(tmp_path / "saida")
     b = abrir_backend("sqlite", tmp_path)  # cria `tmp_path/dados`
     b.fechar()
@@ -199,13 +215,17 @@ def test_issue_217_esquema_pendente_recusa_sem_migrar(capsys, saida_0006):
 
 
 @pytest.mark.parametrize("claim", ["claim-1", "inexistente"])
-def test_issue_217_leitura_0007_preserva_banco_sem_snapshots(
-    capsys, saida, tmp_path, claim
+@pytest.mark.parametrize("saida", [7, 8], indirect=True)
+def test_issue_217_leitura_preserva_banco_sem_snapshots(
+    capsys, saida, tmp_path, claim, request
 ):
     pasta = pasta_do_banco(saida)
     (pasta / ARQUIVO_SNAPSHOTS).rename(tmp_path / ARQUIVO_SNAPSHOTS)
     antes = _estado_do_banco(pasta)
     assert any("0007_evidencias" in linha for linha in antes[1])
+    assert any("0008_orcamento_compartilhado" in linha for linha in antes[1]) == (
+        request.node.callspec.params["saida"] == 8
+    )
 
     codigo, out, err = _rodar(capsys, saida, claim=claim)
 

@@ -301,6 +301,44 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
         },
         {"valor_corrigido": "11h"},
     ),
+    (
+        "orcamento",
+        {
+            "orcamento_id": "orc-1",
+            "limite_acoes": 1,
+            "limite_ms": 1,
+            "limite_bytes": 1,
+            "limite_tokens": 1,
+            "criado_em": AGORA,
+        },
+        None,
+    ),
+    (
+        "orcamento_gasto",
+        {
+            "orcamento_id": "orc-1",
+            "reserva_id": 1,
+            "dono": "run-1",
+            "gasto_acoes": 2,
+            "gasto_ms": 0,
+            "gasto_bytes": 0,
+            "gasto_tokens": 0,
+            "confirmado_em": AGORA,
+        },
+        {"gasto_ms": 1},
+    ),
+    (
+        "orcamento_violacao",
+        {
+            "orcamento_id": "orc-1",
+            "reserva_id": 1,
+            "dimensao": "acoes",
+            "reservado": 1,
+            "gasto": 2,
+            "registrada_em": AGORA,
+        },
+        {"gasto": 3},
+    ),
 ]
 
 
