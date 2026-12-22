@@ -4,6 +4,7 @@ Junta o transporte (`raio_x.site.transporte`, #169) e a extração (`raio_x.site
 
 - `ConectorSite` é o adaptador do grafo de pistas (`MANIFESTO`, `executar`): lê as páginas
   prioritárias de um domínio e devolve, como arestas `declara`, os CNPJs que o próprio site mostra.
+  Com vínculo explícito, também relata o link observado para a página de agregador do alvo.
   `resolver_dominio_oficial` escolhe o domínio oficial por evidência e, na dúvida, manda para a
   revisão humana, sem escolher sozinho.
 - `BuscadorSite` é o buscador do caminho padrão da análise: um `Callable[[str], dict]` com o formato
@@ -22,7 +23,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import partial
 from types import TracebackType
@@ -35,6 +36,7 @@ import httpx
 from raio_x.empresas import IdentidadeInvalida, normalizar_cnpj, normalizar_recurso
 from raio_x.guardrails_url import avaliar_url
 from raio_x.pistas import (
+    ESCOPO_PADRAO,
     Action,
     Edge,
     EvidenciaRef,
@@ -44,6 +46,7 @@ from raio_x.pistas import (
     PolicyGate,
     Relacao,
     Result,
+    ResultadoInvalido,
 )
 from raio_x.site.extracao import Campo, DadosDoSite, ExtracaoInvalida, extrair
 from raio_x.site.manifesto import (
@@ -426,6 +429,50 @@ def _id_da_evidencia(campo: Campo) -> str:
     return "site:" + hashlib.sha256(base.encode("utf-8")).hexdigest()[:24]
 
 
+@dataclass(frozen=True, slots=True)
+class VinculoAgregador:
+    """Par já delimitado para uma investigação. Não concede direito de acesso."""
+
+    dominio: Node
+    pagina: Node
+    evidencia_permitida: Callable[[Origem, Node], EvidenciaRef | None]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.dominio, Node) or self.dominio.tipo != "dominio":
+            raise PistaInvalida("Domínio de origem inválido.")
+        if not isinstance(self.pagina, Node) or self.pagina.tipo != "url_canonica":
+            raise PistaInvalida("Página de agregador inválida.")
+        if not callable(self.evidencia_permitida):
+            raise PistaInvalida("Verificador de evidência obrigatório.")
+
+    def _observado(self, pagina: PaginaDoSite) -> bool:
+        dados = pagina.dados
+        if (
+            dados is None
+            or pagina.lida is None
+            or pagina.lida.precisa_renderizar
+            or pagina.pagina.status != 200
+            or _host(dados.url) != self.dominio.valor
+        ):
+            return False
+        return any(
+            campo.origem.url == dados.url
+            and Node("url_canonica", campo.valor) == self.pagina
+            for campo in dados.links_agregadores
+        )
+
+    def pista(self, acao: Action, leitura: LeituraDoSite) -> tuple[Edge, ...]:
+        if acao.recurso != self.dominio or acao.escopo != ESCOPO_PADRAO:
+            return ()
+        if not any(self._observado(p) for p in leitura.paginas):
+            return ()
+        origem = Origem(ADAPTADOR, FONTE_SITES, self.dominio)
+        referencia = self.evidencia_permitida(origem, self.pagina)
+        if referencia is None:
+            return ()
+        return (Edge(Relacao.LINKS_TO, self.dominio, self.pagina, origem, referencia),)
+
+
 class ConectorSite:
     """Adaptador de site no contrato de pistas: `manifesto` e `executar(acao) -> Result`.
 
@@ -435,21 +482,42 @@ class ConectorSite:
 
     manifesto = MANIFESTO
 
-    def __init__(self, transporte: Transporte) -> None:
+    def __init__(
+        self, transporte: Transporte, *, agregador: VinculoAgregador | None = None
+    ) -> None:
         if not isinstance(transporte, Transporte):
             raise TypeError("transporte deve ser um Transporte.")
+        if agregador is not None:
+            if not isinstance(agregador, VinculoAgregador):
+                raise PistaInvalida("Vínculo de agregador inválido.")
+            self.manifesto = replace(
+                MANIFESTO, emits=(*MANIFESTO.emits, "url_canonica")
+            )
+        self._agregador = agregador
         self._transporte = transporte
 
     def executar(self, acao: Action) -> Result:
-        """Lê as páginas do domínio da Action e devolve os CNPJs que o site declara."""
+        """Devolve os CNPJs declarados e, se configurado e observado, o link do alvo."""
         if (
             acao.acao != ACAO_LER
             or acao.adaptador != ADAPTADOR
             or acao.recurso.tipo != "dominio"
         ):
             raise PistaInvalida("Ação fora do que o conector de site executa.")
-        leitura = ler_site(self._transporte, f"https://{acao.recurso.valor}/")
-        return Result(acao, _arestas(acao, leitura))
+        url = f"https://{acao.recurso.valor}/"
+        if self._agregador is None:
+            return Result(acao, _arestas(acao, ler_site(self._transporte, url)))
+        try:
+            leitura = ler_site(self._transporte, url)
+            pistas = _arestas(acao, leitura) + self._agregador.pista(acao, leitura)
+        except Exception:  # noqa: BLE001 — leitor e verificador podem expor a resposta.
+            pistas = None
+        if pistas is None:
+            # Fora do except para não reter o conteúdo da exceção original.
+            raise ResultadoInvalido(
+                "Leitura do site ou verificação de evidência inválida."
+            )
+        return Result(acao, pistas)
 
     def resolver_dominio_oficial(
         self,
