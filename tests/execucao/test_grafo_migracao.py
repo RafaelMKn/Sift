@@ -34,6 +34,22 @@ CONSULTA_DE_EVIDENCIA_ORFA = (
     " AND e.evidence_id = a.evidence_id)"
 )
 OBJETOS_0006 = {"lote", "lote_ativo", "lote_ordem"}  # objetos da #195, fora desta prova
+OBJETOS_0008 = {  # objetos da #215, fora desta prova
+    "orcamento",
+    "orcamento_reserva",
+    "orcamento_gasto",
+    "orcamento_violacao",
+    "orcamento_vez",
+    "orcamento_reserva_item",
+    "orcamento_gasto_item",
+    "orcamento_reserva_cabe",
+    "orcamento_reserva_item_do_dono",
+    "orcamento_limites_imutaveis",
+    "orcamento_gasto_imutavel_update",
+    "orcamento_gasto_imutavel_delete",
+    "orcamento_violacao_imutavel_update",
+    "orcamento_violacao_imutavel_delete",
+}
 TABELAS_NOVAS = ("grafo_no", "grafo_aresta", "grafo_acao", "grafo_descarte")
 TABELAS_0007 = {"claim", "claim_evidence", "claim_evidence_ref", "claim_revision"}
 TABELAS_ANTIGAS = (
@@ -162,6 +178,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
             "0005_grafo_de_pistas",
             "0006_lotes",  # a 0006 é da #195 e só acrescenta
             "0007_evidencias",
+            "0008_orcamento_compartilhado",  # a 0008 é da #215 e só acrescenta
         ]
         assert _fotografia(tx) == antes
         objetos_depois = _objetos(tx)
@@ -170,7 +187,8 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
         novos = {
             chave
             for chave in objetos_depois
-            if chave not in objetos_antes and chave[1] not in OBJETOS_0006
+            if chave not in objetos_antes
+            and chave[1] not in OBJETOS_0006 | OBJETOS_0008
         }
         # A pasta atual traz também a 0007 (evidências): só as tabelas dela vêm além das do grafo.
         assert {n for t, n in novos if t == "table"} == set(
@@ -188,7 +206,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
     try:
         assert (
             de_novo.tx.execute("SELECT count(*) FROM schema_migracao").fetchone()[0]
-            == 7
+            == 8
         )
         assert de_novo.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0005_grafo_de_pistas'"
