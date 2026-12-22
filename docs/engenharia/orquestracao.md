@@ -4,7 +4,7 @@ Parte 1 da [#39](https://github.com/RafaelMKn/Sift/issues/39). O pacote `raio_x.
 
 Camada: Domínio, numa linha própria acima de `observacoes : pistas : discovery` ([arquitetura de camadas](arquitetura-camadas.md)). O pacote importa `raio_x.erros` e `raio_x.pistas`; `pistas` traz `empresas` por baixo. O contrato `orquestracao-isolada` do [`.importlinter`](../../.importlinter) proíbe o pacote de depender de `provedores_ia`, `guardrails_*`, `db`, `coleta`, `catalogo`, `execucao`, `web`, `site`, `discovery` e `observacoes`, direta ou indiretamente. Um teste (`tests/orquestracao/test_orquestracao_fronteiras.py`) confere os imports, a ausência de módulos de rede, de relógio e de sorteio, e faz o contrato falhar de propósito num pacote descartável.
 
-O código de `raio_x.pistas` não muda. O orquestrador usa os passos do roteador que já existem: `iniciar`, `receber` e `instantaneo`.
+O orquestrador usa os passos do roteador: `iniciar`, `receber`, `instantaneo` e, com o disjuntor (#216), [`substituir`](pistas.md#troca-de-adaptador-216).
 
 ## Módulos
 
@@ -229,7 +229,7 @@ Todas as peças ficam sobre o mesmo armazenamento (a mesma conexão), para que a
 4. **Item.** Numa transação, o orquestrador confere que a execução ainda está `rodando` e grava pelo `ServicoGrafo` o retrato do roteador com só a Action escolhida, que vira um WorkItem pendente. Depois toma o lease dele pela fila (`duracao_do_lease_s`) e vincula a reserva a esse lease. Se a execução saiu de `rodando` nesse meio, a reserva é liberada e a Action volta às pendentes.
 5. **Ação.** Grava o checkpoint (`{"passo": n}`), roda o adaptador fora de qualquer transação, mede e renova o lease.
 6. **Conclusão, numa transação.** Confirma o gasto, grava o grafo com o resultado (se a execução ainda aceita conteúdo novo), conclui o item (o resultado gravado é só `{"arestas", "gasto"}`) e registra o RunEvent do término. Ou tudo confirma, ou nada.
-7. **Falha.** Erro no adaptador, no medidor ou em qualquer gravação devolve o item à fila (`falhar`), libera a reserva e para a execução com o código `erro`; o erro sobe. Um item que não está pendente na hora de ser tomado (já trabalhado por outro processo) também para com `erro`, sem rodar nada: retomar fica para a parte 3b.
+7. **Falha.** Erro no adaptador, no medidor ou em qualquer gravação devolve o item à fila (`falhar`), libera a reserva e para a execução com o código `erro`; o erro sobe. Um item que não está pendente na hora de ser tomado (já trabalhado por outro processo) também para com `erro`, sem rodar nada: retomar fica para a #257.
 
 ### Parada
 
@@ -258,6 +258,52 @@ Com um `ArmazenamentoOrcamento` injetado, o `BudgetLedger` é a visão de um `do
 - **Violação.** Gasto acima do reservado fecha a admissão do orçamento inteiro, para todos os donos.
 - **Imutável.** Os limites de um orçamento aberto, os gastos confirmados e as violações não mudam nem são apagados (gatilhos `registro_imutavel`). Abrir de novo com outros limites é `ConflitoDeIdentidade`.
 
+## Disjuntor por fonte e failover (#216)
+
+Parte 3b da [#39](https://github.com/RafaelMKn/Sift/issues/39). `Disjuntor` entra por injeção no `Orquestrador` e no `OrquestradorDuravel` (parâmetro `disjuntor`); sem ele, o laço não muda.
+
+```python
+disjuntor = Disjuntor(
+    DisjuntorSqlite(arm, workspace_id=ws),         # a mesma conexão da execução
+    calibracao.disjuntor,
+)
+orquestrador = OrquestradorDuravel(..., disjuntor=disjuntor)
+```
+
+A **fonte** é `Manifesto.politica`: aberta, ela vale para todos os adaptadores dela. O estado é por Workspace e fonte.
+
+| Estado | O que passa | Como sai |
+| --- | --- | --- |
+| `fechado` | tudo; conta as falhas seguidas | `limiar_de_falhas` falhas seguidas abrem; um sucesso zera a contagem |
+| `aberto` | nada | no instante exato do fim de `janela_de_espera_s` fica meio-aberto |
+| `meio_aberto` | uma tentativa por vez (a sonda), também entre processos | sucesso fecha; falha reabre por outra janela |
+
+- **O que conta como falha:** exceção do adaptador e `Result` que o roteador recusa (`ResultadoInvalido`). Falha do medidor, do lease ou da gravação não diz nada sobre a fonte: a sonda é devolvida.
+- **Falhas entre execuções:** como na parte 3a, a falha do adaptador encerra a execução com `erro`. Então as `limiar_de_falhas` falhas seguidas se acumulam entre execuções e processos.
+- **Sonda sem resposta:** sem orçamento, ou com a execução saindo de `rodando`, a sonda é devolvida. Se o processo morre, ela vence em `validade_da_sonda_s`.
+- **Resultado atrasado:** cada abertura, fechamento e sonda muda a geração do registro; o fim de uma tentativa admitida antes não mexe no estado.
+
+### Troca e adiamento
+
+Antes de reservar, cada Action pendente de fonte bloqueada (aberta, ou com a sonda de outro em andamento) passa por [`Roteador.substituir`](pistas.md#troca-de-adaptador-216). Só entram fontes com adaptador no roteador e aprovadas pela política; robots continua sendo conferido pelo conector. Há uma reserva só, já da Action nova. A Action que já virou WorkItem não troca.
+
+Sem substituto, a pista é **adiada**: sai das pendentes, entra em `Retrato.adiadas` (motivo `fonte_indisponivel`) e em `nao_executadas`. Não reprova, não falha a execução e não é reconsiderada nela; se nada mais resta, a parada é `pistas_esgotadas` (`sem_pistas`). Retomá-la fica para a #257.
+
+### RunEvents
+
+Na execução durável. A carga traz só o código fixo e nomes de adaptadores do manifesto, sem recurso, URL ou texto livre.
+
+| Evento | Carga |
+| --- | --- |
+| `disjuntor_aberto` | `codigo` (`limiar_de_falhas` ou `sonda_falhou`), `adaptador` |
+| `disjuntor_fechado` | `codigo` (`sonda_bem_sucedida`), `adaptador` |
+| `disjuntor_fonte_trocada` | `codigo` (`fonte_indisponivel`), `de`, `para` |
+| `disjuntor_pista_adiada` | `codigo` (`fonte_indisponivel`), `adaptador` |
+
+### Persistência
+
+`raio_x.db.sqlite_disjuntor.DisjuntorSqlite`, tabela `disjuntor_fonte` da migração [`0009_disjuntor_por_fonte.sql`](../../src/raio_x/db/migrations/sqlite/transacional/0009_disjuntor_por_fonte.sql). Cada alteração roda em `BEGIN IMMEDIATE`, com o relógio lido sob a trava, e junta-se à transação dos RunEvents. **Imutáveis:** a chave (`workspace_id`, `fonte`) e a existência da linha (gatilhos contra `UPDATE` da chave, `DELETE` e `INSERT OR REPLACE`). Falhas, geração e prazos mudam.
+
 ## Calibração
 
 Os números ficam em [`calibracao.json`](../../src/raio_x/orquestracao/calibracao.json), não no código. `Calibracao.ler()` lê o arquivo versionado (ou outro caminho); `Calibracao.carregar(dados)` e `Heuristica.carregar(dados)` aceitam o dicionário já lido de JSON.
@@ -274,16 +320,19 @@ Os números ficam em [`calibracao.json`](../../src/raio_x/orquestracao/calibraca
 | `execucao_duravel.compartilhamento.max_passos_sem_admissao` | O N do rodízio: inteiro maior ou igual a 1. |
 | `execucao_duravel.compartilhamento.validade_da_vez_s` | Quanto vale a demanda de uma execução no rodízio sem ser renovada (maior que 0 e até 3 600). |
 | `execucao_duravel.compartilhamento.validade_da_reserva_s` | Quanto vale uma reserva ainda sem vínculo com um lease (maior que 0 e até 3 600). |
+| `disjuntor.limiar_de_falhas` | Falhas seguidas que abrem o disjuntor: inteiro maior ou igual a 1. |
+| `disjuntor.janela_de_espera_s` | Quanto a fonte fica aberta (maior que 0 e até 3 600). |
+| `disjuntor.validade_da_sonda_s` | Quanto vale uma sonda sem resposta (maior que 0 e até 3 600). |
 
 Configuração inválida levanta `ConfiguracaoInvalida` com o nome do campo (`pesos.custo`) e sem repetir o valor recebido: campo ausente (inclusive `versao`), campo desconhecido, peso negativo, peso ou ponto acima de 1 000 000, não numérico, não finito ou booleano, faixa errada, JSON inválido e chave repetida. O nome de um campo desconhecido só aparece quando tem o formato seguro `[a-z][a-z0-9_]*`.
 
-**Como calibrar.** Troque os números em `calibracao.json` e a `heuristica.versao` no mesmo PR; o retrato passa a citar a versão nova. Os valores iniciais (`h1`) são um ponto de partida arbitrário, sem medição: não saem de dados reais. O mesmo vale para `execucao_duravel` (lease de 300 s, N = 4, validades de 60 s). A calibração com dados medidos fica para quando houver execuções reais (parte 3).
+**Como calibrar.** Troque os números em `calibracao.json` e a `heuristica.versao` no mesmo PR; o retrato passa a citar a versão nova. Os valores iniciais (`h1`) são um ponto de partida arbitrário, sem medição: não saem de dados reais. O mesmo vale para `execucao_duravel` (lease de 300 s, N = 4, validades de 60 s) e para `disjuntor` (3 falhas, janela e sonda de 300 s). A calibração com dados medidos fica para quando houver execuções reais (parte 3).
 
 ## Verificação
 
 ```bash
-uv run pytest tests/orquestracao tests/planejador_ia
-uv run pytest tests/persistencia_sqlite tests/execucao/test_grafo_migracao.py   # a migração 0008
+uv run pytest tests/orquestracao tests/planejador_ia tests/pistas/test_pistas_substituir.py
+uv run pytest tests/persistencia_sqlite tests/execucao/test_grafo_migracao.py   # as migrações 0008 e 0009
 bash verificar.d/py-importlinter.sh
 python scripts/checar-mypy-estritos.py
 ```
@@ -294,6 +343,7 @@ Os testes rodam com o `pytest-socket` bloqueando sockets (`--disable-socket` no 
 
 - **Parte 2 (#39):** feita na #203 (seção "Planejador semântico"). A rodada com IA real e a medição de custo por chamada ficam para a prova manual.
 - **Parte 3a (#39):** feita na #215 (seção "Execução durável"): reserva atômica entre processos, justiça entre execuções, cancelamento durável e o `RunEvent` da parada.
-- **Parte 3b (#39):** retomar uma execução que já tinha itens trabalhados (failover depois da queda de um processo), circuit breaker por fonte e failover para outra fonte elegível.
+- **Parte 3b (#39):** o disjuntor por fonte e o failover de fonte foram feitos na #216 (seção "Disjuntor por fonte e failover").
+- **#257:** retomar uma execução que já tinha itens trabalhados e um orquestrador por execução.
 - **M4:** a implementação real dos gates impeditivos baratos (`AvaliadorDeGates`).
 - **Concorrência de Actions:** o laço executa uma Action por vez; só o `BudgetLedger` é seguro para uso concorrente.
