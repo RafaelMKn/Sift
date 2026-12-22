@@ -22,7 +22,7 @@ Três contratos adicionais proíbem ciclos entre módulos irmãos e dependência
 
 ## Entidades de domínio do Beta
 
-A [ADR 0010](adr/0010-glossario-e-fronteiras-de-dominio.md), Aceita desde 19/12/2026, define as entidades, as chaves, o dono (`workspace_id` ou global) e o módulo de cada uma. Estão aceitos os nomes, as chaves de identidade (exceto as do catálogo) e as regras de identidade; seguem como proposta os detalhes de contrato do catálogo público e os módulos que ainda não existem. Dos módulos da ADR, `empresas`, `observacoes`, `catalogo` e `execucao` já existem em `src/raio_x` e constam do [`.importlinter`](../.importlinter); `evidencias`, `qualificacao` e `listas` não existem, e cada issue que criar um módulo o inclui no contrato. O diagrama mostra as relações, não imports.
+A [ADR 0010](adr/0010-glossario-e-fronteiras-de-dominio.md), Aceita desde 19/12/2026, define as entidades, as chaves, o dono (`workspace_id` ou global) e o módulo de cada uma. Estão aceitos os nomes, as chaves de identidade e as regras de identidade. A [#249](https://github.com/RafaelMKn/Sift/issues/249) registra a aceitação das três chaves do catálogo e da indexação por CNPJ raiz e completo. Seguem como proposta os demais detalhes de contrato do catálogo público e os módulos que ainda não existem. Dos módulos da ADR, `empresas`, `observacoes`, `catalogo` e `execucao` já existem em `src/raio_x` e constam do [`.importlinter`](../.importlinter); `evidencias`, `qualificacao` e `listas` não existem, e cada issue que criar um módulo o inclui no contrato. O diagrama mostra as relações, não imports.
 
 ```mermaid
 flowchart LR
