@@ -22,5 +22,13 @@
   },
   "capacidades": {
     "ler_site": ["cnpj"]
+  },
+  "execucao_duravel": {
+    "duracao_do_lease_s": 300,
+    "compartilhamento": {
+      "max_passos_sem_admissao": 4,
+      "validade_da_vez_s": 60,
+      "validade_da_reserva_s": 60
+    }
   }
 }
