@@ -50,7 +50,7 @@ _Avoid_: Aprovação manual direta de dimensão
 
 ### Termos do domínio do Beta ([ADR 0010](docs/adr/0010-glossario-e-fronteiras-de-dominio.md), Aceita)
 
-Os nomes técnicos em inglês são os das entidades da ADR 0010, Aceita desde 19/12/2026: os nomes, as chaves de identidade (exceto as do catálogo) e as regras de identidade estão aceitos, e mudá-los é uma nova decisão. Seguem como proposta os detalhes de contrato do **Catálogo público** e os módulos que ainda não existem. O Catálogo público em si (compartilhado, somente leitura, versionado, sem `workspace_id`) é decisão. Neles, "alvo" quer dizer uma Empresa ou uma Unidade.
+Os nomes técnicos em inglês são os das entidades da ADR 0010, Aceita desde 19/12/2026. Os nomes, as chaves de identidade e as regras de identidade estão aceitos, e mudá-los é uma nova decisão. As três chaves do **Catálogo público** e a indexação por CNPJ raiz e CNPJ completo foram aceitas pelo mantenedor em 21/12/2026, conforme [registro por agente na #249](https://github.com/RafaelMKn/Sift/issues/249). Seguem como proposta os demais detalhes de contrato do catálogo e os módulos que ainda não existem. O Catálogo público em si (compartilhado, somente leitura, versionado, sem `workspace_id`) é decisão. Neles, "alvo" quer dizer uma Empresa ou uma Unidade.
 
 **Empresa (`Company`)**:
 Empresa avaliada ou candidata dentro de um Workspace, com identificador próprio; o CNPJ raiz a relaciona a outras Empresas, mas não a identifica nem a funde.

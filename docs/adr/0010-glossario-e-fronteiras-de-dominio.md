@@ -4,7 +4,9 @@ Status: Aceita
 
 Data: 19/12/2026
 
-Esta ADR está Aceita desde 19/12/2026, por decisão do mantenedor registrada no [comentário da issue #105](https://github.com/RafaelMKn/Sift/issues/105#issuecomment-7871241221) e na [issue #128](https://github.com/RafaelMKn/Sift/issues/128). O registro foi escrito pelo Tech Lead (agente de IA), que relata a decisão do mantenedor no chat. A aceitação cobre os nomes das entidades, as chaves de identidade (exceto as das três entidades do catálogo, que seguem como proposta) e as regras de identidade, além das cinco respostas da seção "Decisões do mantenedor (#105)". O item "Catálogo público" segue a decisão do mantenedor registrada na [issue #25](https://github.com/RafaelMKn/Sift/issues/25#issuecomment-7858260106), também relatada pelo Tech Lead. O que a #105 não decide continua marcado como proposta ou pergunta aberta no texto: os detalhes de contrato do catálogo, incluindo as chaves das entidades do catálogo, os módulos e as camadas, a extração de uma entrada do catálogo, o armazenamento das entidades que a #10 não cita e a fronteira entre módulos.
+Esta ADR está Aceita desde 19/12/2026, por decisão do mantenedor registrada no [comentário da issue #105](https://github.com/RafaelMKn/Sift/issues/105#issuecomment-7871241221) e na [issue #128](https://github.com/RafaelMKn/Sift/issues/128). O registro foi escrito pelo Tech Lead (agente de IA), que relata a decisão do mantenedor no chat. A aceitação cobre os nomes das entidades, as chaves de identidade fora do catálogo e as regras de identidade, além das cinco respostas da seção "Decisões do mantenedor (#105)". Em 21/12/2026, o mantenedor aceitou as três chaves do catálogo e a indexação por CNPJ raiz e CNPJ completo, conforme o [registro por agente de IA na issue #249](https://github.com/RafaelMKn/Sift/issues/249).
+
+O item "Catálogo público" segue a decisão do mantenedor registrada na [issue #25](https://github.com/RafaelMKn/Sift/issues/25#issuecomment-7858260106), também relatada pelo Tech Lead. Continuam como proposta ou pergunta aberta os demais detalhes de contrato do catálogo, os módulos e as camadas, a extração de uma entrada do catálogo, o armazenamento das entidades que a #10 não cita e a fronteira entre módulos.
 
 ## Contexto
 
@@ -42,11 +44,14 @@ O catálogo público de empresas (RFB e OpenStreetMap) é **compartilhado entre 
 - Cada versão do catálogo é imutável: depois de publicada, não muda. O catálogo fica em Parquet particionado e é consultado com DuckDB como biblioteca. Fonte: a [decisão da #10](https://github.com/RafaelMKn/Sift/issues/10#issuecomment-7858260118). A #10 não diz quando uma versão nova é publicada; essa condição está em proposta, abaixo.
 - O catálogo é a única família de dados sem `workspace_id`. Isso decorre da decisão acima e abre a exceção à regra "toda entidade nova carrega `workspace_id`" da ADR 0008, que segue valendo para todo o resto (a própria #25 prevê a exceção, "salvo o que a pergunta abaixo decidir").
 
+### Catálogo público: chaves e indexação (decididas)
+
+A [issue #249](https://github.com/RafaelMKn/Sift/issues/249) registra a decisão do mantenedor de 21/12/2026. O catálogo da RFB é indexado por CNPJ raiz para empresas e por CNPJ completo para estabelecimentos. A chave de uma entrada do OpenStreetMap inclui o tipo e o identificador do elemento. Fonte e versão do catálogo compõem as três chaves de identidade da tabela abaixo.
+
 ### Catálogo público: detalhes de contrato (proposta)
 
-O registro da #25 e a decisão da #10 não fixam os itens abaixo. Eles são proposta e passam a decisão só com registro do mantenedor.
+Os itens abaixo seguem como proposta.
 
-- **Indexação:** o catálogo é indexado por CNPJ raiz (empresa) e por CNPJ completo (estabelecimento). A chave das entradas do OpenStreetMap (tipo e identificador do elemento) também é proposta.
 - **Referência:** Company e Establishment de um Workspace podem apontar para uma entrada do catálogo pela tripla `(fonte, versão do catálogo, chave natural)`.
 - **Sem cópia:** o Workspace não copia o registro do catálogo para dentro de si; guarda só a referência e o que extraiu (SourceOccurrence e FieldObservation).
 - **Criação de versão:** cada importação (#33) publica uma versão nova do catálogo. A #10 fixa a imutabilidade das versões, não a condição que cria uma versão.
@@ -54,7 +59,7 @@ O registro da #25 e a decisão da #10 não fixam os itens abaixo. Eles são prop
 
 ### Entidades
 
-Os nomes das entidades e as chaves de identidade da tabela estão aceitos (decisão 5 da #105). As chaves das três entidades do catálogo (`CatalogCompany`, `CatalogEstablishment` e `CatalogPlace`) ficam fora da aceitação: são proposta, junto com a indexação e a chave do OpenStreetMap de "Catálogo público: detalhes de contrato (proposta)". Os módulos marcados "(novo)" e as camadas da última coluna continuam como proposta de contrato, salvo os que já existem: `empresas`, `observacoes`, `catalogo` e `execucao` estão em `src/raio_x` e no `.importlinter` (`execucao` na linha 31, `observacoes` na 33, `empresas` na 34 e `catalogo` na 35), nas camadas da tabela. Esta ADR não cria módulo nem altera o `.importlinter`: a issue que criar cada módulo confirma o nome e inclui o módulo no contrato de camadas. Os módulos existentes estão em [arquitetura-camadas.md](../engenharia/arquitetura-camadas.md).
+A decisão 5 da #105 aceitou os nomes das entidades e as chaves de identidade fora do catálogo. A #249 registra a aceitação das chaves de `CatalogCompany`, `CatalogEstablishment` e `CatalogPlace`. Os módulos marcados "(novo)" e as camadas da última coluna continuam como proposta de contrato, salvo os que já existem: `empresas`, `observacoes`, `catalogo` e `execucao` estão em `src/raio_x` e no `.importlinter` (`execucao` na linha 31, `observacoes` na 33, `empresas` na 34 e `catalogo` na 35), nas camadas da tabela. Esta ADR não cria módulo nem altera o `.importlinter`: a issue que criar cada módulo confirma o nome e inclui o módulo no contrato de camadas. Os módulos existentes estão em [arquitetura-camadas.md](../engenharia/arquitetura-camadas.md).
 
 `workspace_id` aparece no início de toda chave de dono "Workspace", primária ou alternativa (de unicidade, de idempotência ou de ordenação). "Alvo" é o par de tipo e id de uma Company ou de uma Establishment: `company_id` e `establishment_id` são identificadores independentes, e só o tipo os distingue.
 
@@ -81,9 +86,9 @@ Os nomes das entidades e as chaves de identidade da tabela estão aceitos (decis
 | ListMembership | Participação de um alvo numa LeadList, para uma oferta e um escopo. | `(workspace_id, membership_id)`, com unicidade `(workspace_id, list_id, alvo, oferta_id, escopo)`, a chave que a #48 dá, com o escopo do Workspace na frente. | Workspace | `listas` (novo), Aplicação |
 | ExportRun | Uma geração de arquivo de exportação, com direitos e finalidade (#49). | `(workspace_id, export_run_id)`. | Workspace | `exportar` (existente), Aplicação |
 | ExportMember | Item exportado, com o retrato da seleção no momento da geração (#49). | `(workspace_id, export_member_id)`, com unicidade `(workspace_id, export_run_id, alvo, oferta_id)`. | Workspace | `exportar` (existente), Aplicação |
-| CatalogCompany | Empresa de uma versão do catálogo da RFB. | `(fonte, versao_do_catalogo, cnpj_raiz)` (proposta). | Global, somente leitura | `catalogo` (novo), Infraestrutura |
-| CatalogEstablishment | Estabelecimento de uma versão do catálogo da RFB. | `(fonte, versao_do_catalogo, cnpj_completo)` (proposta). | Global, somente leitura | `catalogo` (novo), Infraestrutura |
-| CatalogPlace | Elemento de uma versão do extrato do OpenStreetMap. | `(fonte, versao_do_catalogo, tipo_do_elemento, id_do_elemento)` (proposta). | Global, somente leitura | `catalogo` (novo), Infraestrutura |
+| CatalogCompany | Empresa de uma versão do catálogo da RFB. | `(fonte, versao_do_catalogo, cnpj_raiz)`. | Global, somente leitura | `catalogo` (novo), Infraestrutura |
+| CatalogEstablishment | Estabelecimento de uma versão do catálogo da RFB. | `(fonte, versao_do_catalogo, cnpj_completo)`. | Global, somente leitura | `catalogo` (novo), Infraestrutura |
+| CatalogPlace | Elemento de uma versão do extrato do OpenStreetMap. | `(fonte, versao_do_catalogo, tipo_do_elemento, id_do_elemento)`. | Global, somente leitura | `catalogo` (novo), Infraestrutura |
 
 Observações sobre a tabela:
 
@@ -140,7 +145,7 @@ Esta ADR não detalha esquema, índices nem formato de arquivo; isso pertence à
 
 ## Consequências
 
-- As issues #26 e #32 podem usar os nomes, as chaves e os donos desta tabela. Com a ADR Aceita, mudar um nome ou uma chave aceita (não as do catálogo, que seguem como proposta) é uma nova decisão, registrada conforme o [índice de ADRs](README.md) (status `Substituída` e link para o registro novo).
+- As issues #26 e #32 podem usar os nomes, as chaves e os donos desta tabela. Com a ADR Aceita, mudar um nome ou uma chave aceita é uma nova decisão, registrada conforme o [índice de ADRs](README.md) (status `Substituída` e link para o registro novo).
 - O catálogo único evita multiplicar disco e tempo de importação por Workspace. Em troca, o acesso a ele exige cuidado: um Workspace nunca pode gravar nele (somente leitura, decidido). Na proposta de referência acima, a referência carrega a versão do catálogo, para que uma versão nova não altere uma observação antiga.
 - A exceção ao `workspace_id` vale só para o catálogo. Se alguma tabela do catálogo vier a ser criada por migração SQL, o teste de engenharia da ADR 0008 exigirá `workspace_id` ou uma isenção nominal; essa mudança pertence à issue que a criar. Esta ADR não altera a ADR 0008.
 - Os módulos `evidencias`, `qualificacao` e `listas` só existem como proposta (nenhum está em `src/raio_x` nem no `.importlinter`); `empresas`, `observacoes`, `catalogo` e `execucao` já foram criados e constam do `.importlinter`. Cada issue que criar um módulo confirma o nome e inclui o módulo no `.importlinter`; só então a camada passa a valer.
