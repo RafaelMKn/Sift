@@ -4,12 +4,27 @@ Camada de Domínio, acima de `pistas`: orçamento com reserva que falha fechado,
 lacunas, prioridade por heurística versionada, avaliação de parada e o laço sobre os passos do
 roteador (`iniciar`, `receber`, `instantaneo`). O gancho `PlanejadorSemantico` (#203, parte 2)
 deixa um planejador injetado propor a próxima Action da lista; o pacote valida e falha fechado.
+`OrquestradorDuravel` (#215, parte 3a) roda o mesmo laço sobre uma InvestigationRun persistida, com
+a fila, o grafo e os eventos injetados por Protocol e o orçamento compartilhado entre processos.
 Contrato: `docs/engenharia/orquestracao.md`.
 """
 
 from raio_x.orquestracao.calibracao import CAMINHO_PADRAO, Calibracao
+from raio_x.orquestracao.duravel import (
+    EVENTO_DE_PARADA,
+    CalibracaoDuravel,
+    CicloDaExecucao,
+    CodigoDeParada,
+    FilaDuravel,
+    GrafoPersistido,
+    ItemDaFila,
+    LeitorDeExecucao,
+    OrquestradorDuravel,
+    RegistroDeEventos,
+)
 from raio_x.orquestracao.erros import (
     AdmissaoFechada,
+    AguardandoVez,
     ConfiguracaoInvalida,
     OrcamentoExcedido,
     OrcamentoRecusado,
@@ -25,7 +40,9 @@ from raio_x.orquestracao.lacunas import (
     Objetivo,
 )
 from raio_x.orquestracao.orcamento import (
+    ArmazenamentoOrcamento,
     BudgetLedger,
+    Compartilhamento,
     Dimensoes,
     Reserva,
     Violacao,
@@ -59,21 +76,32 @@ from raio_x.orquestracao.prioridade import (
 
 __all__ = [
     "CAMINHO_PADRAO",
+    "EVENTO_DE_PARADA",
     "AdmissaoFechada",
+    "AguardandoVez",
+    "ArmazenamentoOrcamento",
     "AvaliadorDeGates",
     "BudgetLedger",
     "Calibracao",
+    "CalibracaoDuravel",
     "CamposPorTipoDeNo",
     "Candidata",
     "Capacidades",
+    "CicloDaExecucao",
     "ClasseDeCampo",
+    "CodigoDeParada",
+    "Compartilhamento",
     "ConfiguracaoInvalida",
     "Dimensoes",
     "Estimador",
     "ExtratorDeCampos",
+    "FilaDuravel",
     "GapAnalyzer",
+    "GrafoPersistido",
     "Heuristica",
+    "ItemDaFila",
     "Lacuna",
+    "LeitorDeExecucao",
     "Medidor",
     "MotivoDeParada",
     "MotivoDoFallback",
@@ -82,6 +110,7 @@ __all__ = [
     "OrcamentoRecusado",
     "OrigemDaEscolha",
     "Orquestrador",
+    "OrquestradorDuravel",
     "OrquestracaoInvalida",
     "Passo",
     "Pesos",
@@ -91,6 +120,7 @@ __all__ = [
     "PontosPorClasse",
     "PriorityScheduler",
     "Proposta",
+    "RegistroDeEventos",
     "Reserva",
     "ReservaInvalida",
     "Retrato",
