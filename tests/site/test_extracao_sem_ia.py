@@ -1,9 +1,13 @@
 """Sem IA e sem rede: os contatos válidos continuam disponíveis (#170)."""
 
 import ast
+import collections.abc
 import subprocess
 import sys
+from importlib.util import resolve_name
 from pathlib import Path
+
+import pytest
 
 from raio_x.site.extracao import extrair
 
@@ -32,6 +36,9 @@ DA_EXTRACAO = {"extracao.py", "__init__.py"}
 # O conector (#171) junta transporte e extração (e o Policy Gate). Pode usar `httpx` para o cliente
 # injetado, mas não abre socket, não roda processo, não toca banco e não chama IA nem navegador.
 DO_CONECTOR = {"conector.py", "manifesto.py", "texto.py"}
+DE_AGREGADORES = {"agregadores.py"}
+DO_LEITOR = {"leitor_busca.py"}
+DA_BUSCA = {"busca_transitoria.py"}
 PROIBIDOS_DO_CONECTOR = (PROIBIDOS - {"httpx", "http"}) | {
     "crawl4ai",
     "playwright",
@@ -54,14 +61,28 @@ print(sorted(c.valor for c in dados.whatsapps))
 """
 
 
+def _importacoes(codigo: str) -> collections.abc.Iterator[tuple[str | None, str]]:
+    """Origem do from (None no import direto) e nome completo antes do alias."""
+    for no in ast.walk(ast.parse(codigo)):
+        if isinstance(no, ast.Import):
+            for item in no.names:
+                yield None, item.name
+        elif isinstance(no, ast.ImportFrom):
+            caminho = "." * no.level + (no.module or "")
+            try:
+                origem = resolve_name(caminho, "raio_x.site")
+            except ImportError as erro:
+                raise ValueError(f"importação relativa inválida: {caminho}") from erro
+            for item in no.names:
+                yield origem, f"{origem}.{item.name}"
+
+
 def _importados(arquivo: Path) -> set[str]:
     nomes: set[str] = set()
-    for no in ast.walk(ast.parse(arquivo.read_text(encoding="utf-8"))):
-        if isinstance(no, ast.Import):
-            nomes.update(a.name for a in no.names)
-        elif isinstance(no, ast.ImportFrom) and no.module:
-            nomes.add(no.module)
-            nomes.update(f"{no.module}.{a.name}" for a in no.names)
+    for origem, nome in _importacoes(arquivo.read_text(encoding="utf-8")):
+        if origem:
+            nomes.add(origem)
+        nomes.add(nome)
     return nomes
 
 
@@ -71,7 +92,162 @@ def _de_raio_x(importados: set[str]) -> set[str]:
 
 def test_todo_modulo_do_pacote_esta_classificado():
     nomes = {arquivo.name for arquivo in PACOTE.glob("*.py")}
-    assert nomes == DO_TRANSPORTE | DA_EXTRACAO | DO_CONECTOR
+    assert (
+        nomes
+        == DO_TRANSPORTE
+        | DA_EXTRACAO
+        | DO_CONECTOR
+        | DA_BUSCA
+        | DE_AGREGADORES
+        | DO_LEITOR
+    )
+
+
+def test_agregadores_so_importa_tipos_e_contrato_de_pistas():
+    permitidos = {collections.abc.__name__, "dataclasses", "typing", "raio_x.pistas"}
+    for nome in DE_AGREGADORES:
+        for modulo in _importados(PACOTE / nome):
+            assert modulo in permitidos or modulo.rpartition(".")[0] in permitidos
+
+
+def _verificar_busca(codigo: str) -> None:
+    proibidos = (
+        PROIBIDOS
+        | PROIBIDOS_DO_CONECTOR
+        | {
+            "raio_x.db",
+            "raio_x.arquivos",
+            "raio_x.execucao",
+            "raio_x.exportar",
+            *(f"raio_x.site.{m[:-3]}" for m in DO_TRANSPORTE),
+        }
+    )
+    conector = "raio_x.site.conector"
+    permitidos = {
+        "LIMITE_DE_CANDIDATOS",
+        "Indicio",
+        "Situacao",
+        "decidir_dominio_oficial",
+    }
+    prefixos = tuple(f"{p}." for p in proibidos)
+    for origem, nome in _importacoes(codigo):
+        if nome in proibidos or nome.startswith(prefixos):
+            raise AssertionError(f"dependência proibida na busca: {nome}")
+        if origem == conector and nome.removeprefix(f"{conector}.") in permitidos:
+            continue
+        if nome == conector or nome.startswith(f"{conector}."):
+            raise AssertionError(f"acesso proibido ao conector: {nome}")
+
+
+def test_busca_usa_decisao_do_conector_sem_importar_transporte_ia_ou_gravacao():
+    for nome in DA_BUSCA:
+        _verificar_busca((PACOTE / nome).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("arquivo", sorted(DO_TRANSPORTE))
+def test_varredura_dos_modulos_reais_de_transporte(arquivo):
+    assert _importados(PACOTE / arquivo)
+
+
+@pytest.mark.parametrize(
+    ("absoluta", "relativa"),
+    [
+        ("from raio_x.site import conector", "from . import conector"),
+        ("from raio_x import db", "from .. import db"),
+        ("from raio_x.site import conector as c", "from ..site import conector as c"),
+        ("from raio_x.contatos import LIMITE", "from ..contatos import LIMITE as teto"),
+        (
+            "from raio_x.site.conector import decidir_dominio_oficial",
+            "from .conector import decidir_dominio_oficial",
+        ),
+    ],
+)
+def test_issue_235_importacoes_equivalentes(absoluta, relativa):
+    esperado = list(_importacoes(absoluta))
+    assert esperado and list(_importacoes(relativa)) == esperado
+
+
+@pytest.mark.parametrize(
+    "codigo", ["from ... import db", "from ...site import conector"]
+)
+def test_issue_235_nivel_invalido(codigo):
+    with pytest.raises(ValueError, match="importação relativa inválida"):
+        _verificar_busca(codigo)
+
+
+@pytest.mark.parametrize(
+    "origem", ["raio_x.site.conector", ".conector", "..site.conector"]
+)
+@pytest.mark.parametrize(
+    "simbolo",
+    ["LIMITE_DE_CANDIDATOS", "Indicio", "Situacao", "decidir_dominio_oficial"],
+)
+@pytest.mark.parametrize("alias", ["", " as permitido"])
+def test_issue_235_busca_aceita_por_nome(origem, simbolo, alias):
+    _verificar_busca(f"from {origem} import {simbolo}{alias}")
+
+
+@pytest.mark.parametrize(
+    "codigo",
+    [
+        "import raio_x.site.conector",
+        "import raio_x.site.conector.Indicio",
+        "from raio_x.site import conector",
+        "from . import conector",
+        "from ..site import conector",
+    ],
+)
+@pytest.mark.parametrize("alias", ["", " as Indicio"])
+def test_issue_235_busca_recusa_namespace(codigo, alias):
+    with pytest.raises(
+        AssertionError, match="acesso proibido ao conector: raio_x[.]site[.]conector"
+    ):
+        _verificar_busca(codigo + alias)
+
+
+@pytest.mark.parametrize(
+    "origem", ["raio_x.site.conector", ".conector", "..site.conector"]
+)
+@pytest.mark.parametrize("simbolo", ["*", "outro", "Indicio, outro as Situacao"])
+def test_issue_235_busca_recusa_simbolo(origem, simbolo):
+    with pytest.raises(AssertionError, match="acesso proibido ao conector"):
+        _verificar_busca(f"from {origem} import {simbolo}")
+
+
+@pytest.mark.parametrize(
+    ("absoluta", "relativa", "proibido"),
+    [
+        (
+            "from raio_x.site import transporte",
+            "from . import transporte",
+            "raio_x.site.transporte",
+        ),
+        (
+            "from raio_x.site.rede import Prazo",
+            "from .rede import Prazo as P",
+            "raio_x.site.rede.Prazo",
+        ),
+        ("from raio_x import db", "from .. import db", "raio_x.db"),
+        (
+            "from raio_x import provedores_ia",
+            "from .. import provedores_ia as ia",
+            "raio_x.provedores_ia",
+        ),
+    ],
+)
+def test_issue_235_busca_recusa_dependencia(absoluta, relativa, proibido):
+    for codigo in (absoluta, relativa):
+        with pytest.raises(AssertionError) as erro:
+            _verificar_busca(codigo)
+        assert str(erro.value) == f"dependência proibida na busca: {proibido}"
+
+
+def test_issue_235_importacao_permitida_nao_oculta_namespace():
+    permitido = "from .conector import Indicio"
+    _verificar_busca(permitido)
+    with pytest.raises(AssertionError, match="acesso proibido ao conector"):
+        _verificar_busca(permitido + "\nfrom . import conector as c")
+    _verificar_busca(permitido)
 
 
 def test_a_extracao_nao_importa_ia_nem_rede_nem_banco_nem_o_transporte():
@@ -135,3 +311,59 @@ def test_a_extracao_nao_abre_conexao(monkeypatch):
         monkeypatch.setattr(socket, nome, _proibido)
     dados = extrair(URL_COMPLETA, ler("pagina_completa.html"))
     assert dados.emails and dados.telefones
+
+
+def _verificar_leitor(codigo: str) -> None:
+    permitidos = {
+        "collections.abc.Callable",
+        "urllib.parse.urlsplit",
+        "raio_x.empresas.normalizar_cnpj",
+        "raio_x.empresas.normalizar_recurso",
+        "raio_x.site.conector.TIPOS_HTML",
+        "raio_x.site.conector.LeituraDoSite",
+        "raio_x.site.conector.PaginaDoSite",
+        "raio_x.site.extracao.DadosDoSite",
+    }
+    for origem, nome in _importacoes(codigo):
+        assert origem and nome in permitidos, f"dependência proibida no leitor: {nome}"
+
+
+def test_leitor_so_importa_contratos_e_normalizadores():
+    for nome in DO_LEITOR:
+        _verificar_leitor((PACOTE / nome).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("prefixo", ["raio_x.site", "", "..site"])
+def test_leitor_recusa_juncao_de_transporte_e_extracao(prefixo):
+    base = prefixo + "."
+    contrato = f"from {base}conector import LeituraDoSite as Leitura"
+    _verificar_leitor(contrato)
+    for caminho in (
+        "conector import ler_site as ler",
+        "conector import abrir_transporte",
+        "conector import *",
+        "transporte import Transporte",
+        "extracao import extrair",
+        "busca_transitoria import buscar_dominio",
+    ):
+        with pytest.raises(AssertionError, match="dependência proibida no leitor"):
+            _verificar_leitor(f"{contrato}\nfrom {base}{caminho}")
+
+
+@pytest.mark.parametrize(
+    "codigo",
+    [
+        "import raio_x.site.conector as c",
+        "from . import conector",
+        "from raio_x.site import transporte",
+        "from .. import db",
+        "from raio_x import exportar",
+        "from .. import provedores_ia",
+        "import httpx",
+        "import socket",
+        "import sqlite3",
+    ],
+)
+def test_leitor_recusa_namespace_e_infraestrutura(codigo):
+    with pytest.raises(AssertionError, match="dependência proibida no leitor"):
+        _verificar_leitor(codigo)

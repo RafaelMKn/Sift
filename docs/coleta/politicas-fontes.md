@@ -141,7 +141,7 @@ Tavily (lido, fora da comparação): [termos](https://www.tavily.com/terms) sem 
 Decisão (etapa 2): usar o Brave **só de forma transitória**, para descobrir URLs. Os resultados não são armazenados nem exportados; o que o Sift guarda é o conteúdo coletado da própria fonte, pela regra de coleta de sites. Consequências a respeitar:
 
 - Os resultados do Brave não entram em fixture nem em eval set do benchmark (proibição de uso em IA e benchmark).
-- Se guardar a URL descoberta conta como "armazenar o resultado": `a confirmar` (P5) com o Brave antes de gravar a URL a partir da busca.
+- [P5 respondida](https://github.com/RafaelMKn/Sift/issues/52#issuecomment-7859113949). A busca só indica candidatos em memória. O Sift descarta a URL da busca e só registra a URL que o próprio site elegível confirma como pertencente à empresa, com origem no site, mesmo quando as URLs coincidem. Sem confirmação, o domínio fica desconhecido. A decisão de produto não concede permissão contratual.
 - Nenhuma conta ou chave foi criada. Se e quando contratar a conta: `a confirmar` (P6); as decisões registradas não tratam disso.
 
 ### Agregadores de links
@@ -270,7 +270,7 @@ Fontes: páginas PyPI `https://pypi.org/pypi/<pacote>/json` e API `https://api.g
 
 ## Perguntas a confirmar
 
-As dez perguntas da versão 1 foram respondidas pelo responsável pelo produto (ver "Decisões registradas"). Restam as 15 abaixo, uma por ponto `a confirmar` do manifesto, na ordem em que aparecem. Cada pergunta fica registrada como pendência de decisão. Até a resposta, o ponto não vale como permissão. As recomendações são do time, não decisões.
+As dez perguntas da versão 1 foram respondidas pelo responsável pelo produto (ver "Decisões registradas"). Das 15 perguntas abaixo, a quinta registra a decisão de produto. As demais continuam pendentes. Até a resposta, o ponto não vale como permissão. As recomendações são do time, não decisões.
 
 | P | Onde | Pergunta | Recomendação |
 |---|---|---|---|
@@ -278,7 +278,7 @@ As dez perguntas da versão 1 foram respondidas pelo responsável pelo produto (
 | P2 | OSM, Exportação | Qual é o texto de atribuição e como separar, na base entregue, os campos OSM (ODbL) dos de outras fontes (RFB, com atribuição própria)? | Um campo ou tabela de origem por coluna e um arquivo de licenças junto da entrega. |
 | P3 | RFB, OSM e Sites, Retenção | Qual é a política interna de retenção para os dados da RFB, os extratos OSM e os trechos literais dos sites? As licenças não definem prazo. | Definir um prazo por fonte antes do primeiro armazenamento; trecho de site com URL e data da coleta. |
 | P4 | Sites, Exportação | Quais trechos literais e quais dados pessoais que aparecem nas páginas (nome, e-mail, telefone de pessoa) podem ser exportados ao cliente? | Exportar só dados de contato institucional. |
-| P5 | Busca web, Brave | Guardar só a URL descoberta pela busca conta como "armazenar o resultado" nos termos do Brave? | Não gravar URL vinda da busca antes de ler o Order Form ou perguntar ao Brave. |
+| P5 | Busca web, Brave | Que URL o Sift pode registrar após a busca? | [Respondida](https://github.com/RafaelMKn/Sift/issues/52#issuecomment-7859113949). Descartar a pista transitória. Só registrar a URL confirmada pelo próprio site, com essa origem, mesmo se coincidir com a pista. Sem confirmação, domínio desconhecido. Nenhuma autorização contratual decorre dessa decisão. |
 | P6 | Busca web, Brave | A conta do Brave será contratada, e quem aprova? (As decisões registradas não tratam disso.) O crédito grátis mensal é US$ 5 ou "até US$ 20" (páginas divergem)? O Brave retém os dados do Sift (Enterprise e ZDR)? | Confirmar o crédito no painel e perguntar a retenção ao Brave antes de contratar. |
 | P7 | BrasilAPI CNPJ, Termos | Qual é o teto de consultas avulsas aceitável, já que os termos formais não existem (a página diz "ainda elaborando") e o serviço pede "volume de pessoa real"? | Só consulta por demanda de um CNPJ, com limite de taxa próprio e cache; volume sempre pelo dump da RFB. |
 | P8 | BrasilAPI CNPJ, Retenção e Exportação | Pode-se guardar e entregar ao cliente as respostas da BrasilAPI? Vale a política da RFB? | Tratar a resposta como dado da RFB, com atribuição, até a BrasilAPI publicar termos. |

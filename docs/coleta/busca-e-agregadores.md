@@ -2,10 +2,9 @@
 
 **Sem fonte autorizada ou sem confirmação, o domínio fica desconhecido.** A
 [decisão P5](https://github.com/RafaelMKn/Sift/issues/52#issuecomment-7859113949)
-separa a pista transitória da URL que o próprio site permite confirmar. A
-[implementação da #52](https://github.com/RafaelMKn/Sift/issues/52) ainda deve
-incorporar P5 ao [manifesto](politicas-fontes.md#busca-web), onde a pergunta
-continua aberta. Este estudo não muda direitos nem habilita conectores.
+já consta do [manifesto](politicas-fontes.md#busca-web). A busca indica
+candidatos em memória. Só o site confirmado pode dar origem à URL registrada.
+A decisão mantém os direitos vigentes e a busca real desativada.
 A [matriz de fontes condicionais](fontes-condicionais.md) cobre as demais opções já avaliadas.
 
 ## Opções de descoberta
@@ -49,11 +48,43 @@ repasse na consulta e conferir a identidade localmente.
 
 P5 também admite confirmação pela razão social publicada ou por vínculo a partir
 de fonte já elegível. A origem gravada continua sendo o site confirmado.
-Na proposta, a resposta da busca e a URL candidata ficam fora do grafo persistido,
+A resposta da busca e a URL candidata ficam fora do grafo persistido,
 das filas duráveis, dos registros de diagnóstico, das amostras de teste e da
 exportação, inclusive em caso de erro. Não encaminhar o resultado a outra
 fonte de busca. A confirmação não resolve a [pendência P4](politicas-fontes.md)
 sobre exportação de trechos e dados pessoais.
+
+A [integração transitória](../../src/raio_x/site/busca_transitoria.py)
+recebe uma pista de CNPJ e adaptadores injetados. O Policy Gate verifica a
+origem do alvo e a permissão de busca. Sem direito de repasse da busca,
+a consulta também para antes de começar. A integração aceita até cinco URLs
+por consulta, incluindo repetições. Acima disso, recusa o conjunto para
+evitar decidir com evidência parcial. Verifica cada URL com origem na busca
+e só entrega ao leitor o domínio registrável aprovado, uma vez por domínio.
+
+O leitor deve devolver uma página elegível completa ou indicar indisponibilidade.
+Para cada candidato, a busca exige que o leitor ateste a extração completa
+da identidade (`DadosDoSite.identidade_completa` igual a `True`). O valor
+padrão é falso. O leitor deve mantê-lo falso se o corpo recebido for parcial.
+O [extrator](../../src/raio_x/site/extracao.py) sinaliza perdas ao ler o HTML,
+os CNPJs e o JSON-LD, inclusive blocos ilegíveis e cortes por limites de blocos,
+campos, listas, nós ou profundidade. A quantidade de campos devolvidos não
+prova completude. Sem essa prova, o conjunto inteiro fica com domínio
+desconhecido e motivo `identidade_incompleta`.
+
+No texto visível, a extração reconhece o CNPJ compacto e a máscara com
+espaços comuns ou não separáveis junto à pontuação. Quando só há espaços
+entre os grupos, exige o rótulo CNPJ e os grupos de 2, 3, 3, 4 e 2 dígitos.
+Os dígitos verificadores são conferidos antes da deduplicação. Repetições
+da mesma identidade contam uma vez. Uma sequência de 14 dígitos separados
+que possa reunir números independentes deixa a leitura inconclusiva.
+
+A integração confere a URL da página e usa `decidir_dominio_oficial` sobre o
+conjunto. Exige um único domínio com o CNPJ completo do alvo e nenhum outro
+CNPJ na página que o confirma. Devolve o domínio, a URL dessa página e a origem
+no site. Em caso de recusa, ambiguidade ou falha, devolve somente o motivo
+do domínio desconhecido. Não grava nem repete operações. Os demais meios de
+confirmação e a integração de produção ficam na [#52](https://github.com/RafaelMKn/Sift/issues/52).
 
 Para verificar o site, exigir página pública sem login, permissão do
 `robots.txt` e ausência de proibição nos termos, sem contornar bloqueios.
@@ -94,6 +125,28 @@ ou domínio, a segurança de rede. Fonte sem política é recusada.
 Segundo as [regras do roteador](../engenharia/pistas.md#regras), uma recusa
 por origem não bloqueia outra origem para a mesma tríade. Outro escopo exige
 avaliação própria. Os limites global e por adaptador contêm cadeias de ações distintas.
+
+## Adaptador sintético de agregadores
+
+O [Agregador](../../src/raio_x/site/agregadores.py) não tem transporte padrão.
+Há uma instância por investigação, com uma página vinculada ao alvo. O
+[roteador de pistas](../engenharia/pistas.md) confere o vínculo das descobertas
+e submete cada ação ao Policy Gate. A política padrão nega a leitura.
+Só os [testes](../../tests/site/test_agregadores.py) simulam a permissão.
+
+A entrada de `ler_links` é a `url_canonica` exata da página no escopo padrão.
+O manifesto limita a leitura a uma ação, com custo sintético de uma unidade.
+O leitor injetado recebe esse nó e entrega os destinos declarados. Para cada
+domínio ou perfil, um verificador independente precisa fornecer uma
+`EvidenciaRef` permitida para aquela origem e aquele destino institucional.
+Uma referência ausente, um item inválido ou uma interrupção invalida a leitura
+inteira. Uma página sem links produz um `Result` vazio.
+
+O adaptador devolve arestas `links_to` sem afirmar identidade. Ele não visita
+os destinos nem grava a resposta. Um perfil é um nó `perfil_plataforma`,
+distinto da página de entrada. Qualquer nova ação depende dos direitos de
+repasse e de execução avaliados pelo roteador, inclusive na volta ao site.
+A integração real e a medição de custos permanecem na #52.
 
 ## Como medir na etapa seguinte
 
