@@ -21,6 +21,7 @@ from extruct.jsonld import JsonLdExtractor
 from lxml import etree
 from lxml.html.clean import Cleaner
 
+from raio_x import empresas
 from raio_x.contatos import LIMITE, extrair_contatos
 from raio_x.empresas import IdentidadeInvalida, normalizar_cnpj
 from raio_x.erros import ErroSift
@@ -146,6 +147,71 @@ _PAGINAS_INSTITUCIONAIS: Final = frozenset(
         "termos",
     }
 )
+# Gramática local conservadora. A consulta e o fragmento nunca compõem a origem.
+_PERFIL_INSTAGRAM = re.compile(
+    r"https://(?:www\.)?instagram\.com/(?P<nome>[a-z0-9_.]{1,30})/?"
+    r"(?:[?#][!-~]*)?",
+    re.ASCII | re.IGNORECASE,
+)
+_ROTAS_INSTAGRAM: Final = frozenset(
+    [
+        "_u",
+        "about",
+        "accounts",
+        "ads",
+        "api",
+        "auth",
+        "blog",
+        "business",
+        "challenge",
+        "channels",
+        "contact",
+        "create",
+        "developer",
+        "developers",
+        "direct",
+        "directory",
+        "download",
+        "emails",
+        "embed",
+        "explore",
+        "go",
+        "graphql",
+        "help",
+        "l",
+        "legal",
+        "link",
+        "links",
+        "live",
+        "login",
+        "logout",
+        "oauth",
+        "oembed",
+        "out",
+        "p",
+        "post",
+        "posts",
+        "press",
+        "privacy",
+        "push",
+        "qr",
+        "redirect",
+        "redirector",
+        "reel",
+        "reels",
+        "s",
+        "share",
+        "sharing",
+        "static",
+        "stories",
+        "story",
+        "tags",
+        "terms",
+        "tv",
+        "url",
+        "web",
+    ]
+)
 _AGREGADORES: Final = (
     "linktr.ee",
     "beacons.ai",
@@ -219,6 +285,7 @@ class DadosDoSite:
     whatsapps: tuple[Campo, ...] = ()
     # Um resumo construído por outro leitor não prova que a identidade foi lida por inteiro.
     identidade_completa: bool = False
+    perfis_declarados: tuple[Campo, ...] = ()
 
 
 @dataclass(slots=True)
@@ -735,6 +802,22 @@ def _institucional(link: str, texto: str) -> bool:
     return bool(nomes & _PAGINAS_INSTITUCIONAIS)
 
 
+def _perfis_declarados(arvore: Any, url: str) -> Iterator[Campo]:
+    """Leia o href da árvore limpa sem resolver caminhos ou decodificar escapes."""
+    for posicao, ancora in enumerate(arvore.iter("a"), start=1):
+        href = str(ancora.get("href") or "")
+        if len(href) > LIMITE_URL or "\\" in href:
+            continue
+        perfil = _PERFIL_INSTAGRAM.fullmatch(href)
+        if not perfil:
+            continue
+        nome = perfil["nome"]
+        if nome.lower() in _ROTAS_INSTAGRAM or nome.strip(".") != nome or ".." in nome:
+            continue
+        valor = empresas.normalizar_recurso("perfil_plataforma", f"instagram/{nome}")
+        yield Campo(valor, Origem(url, f"(//a)[{posicao}]/@href", nome))
+
+
 def _agregador(link: str) -> bool:
     partes = urlsplit(link)
     host = _host(link)
@@ -798,4 +881,5 @@ def extrair(url: str, html: str) -> DadosDoSite:
         emails=_emails(contatos, url),
         telefones=_telefones(contatos, url),
         whatsapps=_whatsapps(arvore, pedacos, url),
+        perfis_declarados=_unicos(_perfis_declarados(arvore, url), LIMITE_LISTA),
     )
