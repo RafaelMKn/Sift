@@ -278,6 +278,15 @@ describe("critério 3: itens paginados e filtrados", () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it("item que volta na página seguinte não entra duas vezes", async () => {
+    const lista = [...itens(50), ...itens(1), itemDaApi(51)];
+    await abrir(criar(undefined, { itens: { [ID]: lista } }));
+    await waitFor(() => expect(linhas()).toHaveLength(50));
+    await userEvent.click(botao("Carregar mais"));
+    await waitFor(() => expect(linhas().at(-1)).toBe(loja(51)));
+    expect(linhas()).toHaveLength(51);
+  });
+
   it("exatamente uma página não oferece carregar mais", async () => {
     await abrir(com(50));
     await waitFor(() => expect(linhas()).toHaveLength(50));
