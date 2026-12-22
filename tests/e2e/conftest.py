@@ -4,6 +4,7 @@ import os
 import socket
 import subprocess
 import sys
+from contextlib import contextmanager
 from functools import partial
 from http.client import HTTPConnection
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -55,8 +56,8 @@ def _aguardar_app(processo, workspace):
     )
 
 
-@pytest.fixture
-def app_url(tmp_path, porta_sites):
+@contextmanager
+def _app(tmp_path, porta_sites, *opcoes):
     # Não herda credenciais, configuração da aplicação ou proxies do desenvolvedor.
     env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ}
     env["PYTHONUNBUFFERED"] = "1"
@@ -68,6 +69,7 @@ def app_url(tmp_path, porta_sites):
                 str(PASTA / "servidor_app.py"),
                 str(tmp_path),
                 str(porta_sites),
+                *opcoes,
             ],
             cwd=tmp_path,
             stdout=log,
@@ -134,3 +136,10 @@ def pagina(navegador, app_url, porta_sites):
         yield contexto.new_page()
     finally:
         contexto.close()
+
+
+@pytest.fixture
+def app_url(request, tmp_path, porta_sites):
+    """A aplicação da jornada. Com `indirect`, o parâmetro são opções do servidor_app.py."""
+    with _app(tmp_path, porta_sites, *getattr(request, "param", ())) as url:
+        yield url

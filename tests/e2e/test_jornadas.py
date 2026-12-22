@@ -197,3 +197,43 @@ def test_prospeccao_manual_seleciona_entre_paginas(pagina: Page, app_url: str):
     ).to_be_visible()
     execucoes = pagina.get_by_role("table", name="Execuções criadas")
     expect(execucoes.get_by_role("row")).to_have_count(4)  # cabeçalho e 3 execuções
+
+
+@pytest.mark.parametrize("app_url", [("--execucao-duravel",)], indirect=True)
+def test_monitor_mostra_eventos_funil_itens_e_duplica(pagina: Page, app_url: str):
+    from playwright.sync_api import expect
+
+    pagina.goto(app_url)
+    pagina.get_by_label("URL do lead").fill("https://consulta-sift.example.com/")
+    pagina.get_by_role("button", name="Gerar Raio-X").click()
+    expect(pagina.get_by_text("Raio-X gerado.", exact=True)).to_be_visible()
+
+    pagina.goto(f"{app_url}/execucoes")
+    tabela = pagina.get_by_role("table", name="Execuções")
+    tabela.get_by_role("link").first.click()
+    titulo = pagina.get_by_role("heading", level=1, name=re.compile("^Execução "))
+    expect(titulo).to_be_focused()
+    origem = titulo.inner_text()
+
+    funil = pagina.get_by_role("region", name="Funil")
+    expect(funil.get_by_text("Concluído", exact=True)).to_be_visible()
+    expect(funil.get_by_role("term")).to_have_count(5)
+    eventos = pagina.get_by_role("region", name="Eventos")
+    expect(eventos.get_by_role("listitem").first).to_contain_text("execucao_criada")
+    expect(eventos.get_by_text("execucao_concluida")).to_be_visible()
+
+    itens = pagina.get_by_role("region", name="Itens")
+    linhas = itens.get_by_role("row")
+    expect(itens.get_by_role("rowheader", name="preparar")).to_be_visible()
+    expect(itens.get_by_role("rowheader", name="coletar")).to_be_visible()
+    total = linhas.count()
+    itens.get_by_label("Filtrar por estado").select_option("falhou")
+    expect(itens.get_by_text("Nenhum item no estado “Falhou”.")).to_be_visible()
+    itens.get_by_label("Filtrar por estado").select_option("concluido")
+    expect(linhas).to_have_count(total)
+
+    pagina.get_by_role("button", name="Duplicar pesquisa").click()
+    pagina.get_by_role("link", name="Abrir a execução nova").click()
+    expect(titulo).not_to_have_text(origem)
+    expect(titulo).to_be_focused()
+    expect(eventos.get_by_text("execucao_criada")).to_be_visible()
