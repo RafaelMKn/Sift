@@ -91,6 +91,7 @@ raio_x.site
 raio_x.site.agregadores
 raio_x.site.busca_transitoria
 raio_x.site.conector
+raio_x.site.consulta_brasilapi
 raio_x.site.corpo
 raio_x.site.extracao
 raio_x.site.leitor_busca

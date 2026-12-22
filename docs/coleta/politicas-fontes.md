@@ -54,6 +54,18 @@ Decisões sobre Instagram e Reclame Aqui (vêm da rodada extra pedida na etapa 2
 | Instagram | **Beta:** o Sift não consulta o Instagram. Guarda só o link ou @ que o site da empresa publica, como dado do site. **Depois do Beta:** o time inicia a verificação de empresa e o App Review na Meta. Antes de qualquer integração, a Meta precisa confirmar por escrito que a qualificação de leads B2B para o cliente é finalidade permitida. |
 | Reclame Aqui | **Fora do Beta, sem contato com o RA por enquanto.** O canal oficial (RA Data Hub) fica registrado para reavaliação futura. |
 
+### Respostas sobre as fontes condicionais
+
+Respostas do mantenedor a perguntas da seção [Perguntas a confirmar](#perguntas-a-confirmar), **registradas por agente** (Tech Lead, IA) na [#53](https://github.com/RafaelMKn/Sift/issues/53): o texto não é do mantenedor. Nenhuma resposta muda o status de uma fonte.
+
+| P | Resposta registrada | Data e fonte |
+|---|---|---|
+| P7 | BrasilAPI CNPJ: 1 requisição por segundo, sempre uma consulta por ação do usuário e sem lote. Sem cache. | Respondida em 22/12/2026 ([registro](https://github.com/RafaelMKn/Sift/issues/53#issuecomment-7970133180)). |
+| P8 | BrasilAPI CNPJ: só consulta avulsa. A resposta não é guardada nem exportada; sem cache. | Decisão de 21/12/2026, registrada em 22/12/2026 ([registro](https://github.com/RafaelMKn/Sift/issues/53#issuecomment-7968920104)), e confirmada em 22/12/2026 ([registro](https://github.com/RafaelMKn/Sift/issues/53#issuecomment-7970133180)). |
+| P12 | Google Maps: fora do Beta. | Decisão de 21/12/2026, registrada em 22/12/2026 ([registro](https://github.com/RafaelMKn/Sift/issues/53#issuecomment-7968920104)). |
+| P13 | Instagram: só o link que o site da empresa publica. A resposta não informa o limite numérico de Business Discovery. | Decisão de 21/12/2026, registrada em 22/12/2026 ([registro](https://github.com/RafaelMKn/Sift/issues/53#issuecomment-7968920104)). |
+| P14 | Instagram: só o link que o site da empresa publica. A resposta não traz confirmação da Meta. | Decisão de 21/12/2026, registrada em 22/12/2026 ([registro](https://github.com/RafaelMKn/Sift/issues/53#issuecomment-7968920104)). |
+
 ## Resumo
 
 | Fonte | Status | No Beta | Coleta automatizada | Exportação ao cliente | Fonte primária |
@@ -69,7 +81,7 @@ Decisões sobre Instagram e Reclame Aqui (vêm da rodada extra pedida na etapa 2
 | Instagram | `proibido` (coleta direta) | Não consulta; só link ou @ publicado no site da empresa (decisão) | Proibida sem permissão escrita da Meta | Proibida a transferência a terceiros | [Termos Instagram](https://help.instagram.com/581066165581870), [Meta ADC Terms](https://www.facebook.com/legal/automated_data_collection_terms) |
 | LinkedIn | `proibido` | Não | Proibida | Proibida | [Contrato do Usuário](https://www.linkedin.com/legal/user-agreement) |
 | Reclame Aqui | `proibido` (raspagem) | Não, sem contato (decisão) | Proibida | Proibida sem autorização escrita | [Termos de Uso](https://www.reclameaqui.com.br/termos-de-uso/) |
-| BrasilAPI: CNPJ | `permitido` só para consulta avulsa | Sim, só avulsa (etapa 2) | Consulta por CNPJ; varredura e lote proibidos pelo serviço | `a confirmar` (P8; termos formais não publicados) | [BrasilAPI](https://brasilapi.com.br/), [Minha Receita](https://minhareceita.org/) |
+| BrasilAPI: CNPJ | `permitido` só para consulta avulsa | Sim, só avulsa (etapa 2) | Consulta por CNPJ; varredura e lote proibidos pelo serviço | Não: a resposta não é guardada nem exportada ([P8](#respostas-sobre-as-fontes-condicionais)) | [BrasilAPI](https://brasilapi.com.br/), [Minha Receita](https://minhareceita.org/) |
 | BrasilAPI: CEP e geocodificação | Desligada (etapa 2) | Não; usa o centroide do município (etapa 2) | Não se aplica | Não se aplica | [BrasilAPI](https://brasilapi.com.br/) |
 | CNPJ.biz | Descartada | Não | Não se aplica | Não se aplica | [robots.txt](https://cnpj.biz/robots.txt) |
 
@@ -226,12 +238,12 @@ Substitui o CNPJ.biz (decisão 8).
 
 | Campo | Valor |
 |---|---|
-| Base legal/termos | A página inicial diz: "Estamos em beta e ainda elaborando os Termos de Uso". Pede para não abusar, proíbe formas automatizadas de crawling ou full scan, e diz que "o volume de consultas deve ter a natureza de uma pessoa real requisitando um determinado dado". Não há termos formais publicados: `a confirmar` (P7). O código do projeto é MIT, o que vale para o código e não para os dados. |
+| Base legal/termos | A página inicial diz: "Estamos em beta e ainda elaborando os Termos de Uso". Pede para não abusar, proíbe formas automatizadas de crawling ou full scan, e diz que "o volume de consultas deve ter a natureza de uma pessoa real requisitando um determinado dado". Não há termos formais publicados; o teto do Sift está em [P7](#respostas-sobre-as-fontes-condicionais). O código do projeto é MIT, o que vale para o código e não para os dados. |
 | Licença | Dados: sem licença própria publicada. O endpoint `GET /api/cnpj/v1/{cnpj}` consulta o [Minha Receita](https://minhareceita.org/), que declara usar a base aberta da RFB (licença e atribuição da RFB: ver "Dados abertos RFB/CNPJ"). Origem lida na página do Minha Receita e no código da BrasilAPI ([`services/cnpj.js`](https://github.com/BrasilAPI/BrasilAPI/blob/main/services/cnpj.js)). |
 | Coleta automatizada | Só consulta avulsa de um CNPJ por vez, por demanda (decisão da etapa 2). Varredura, lote e crawling vão contra o pedido do serviço. O volume vem do dump da RFB (mesma decisão). Hospedar uma instância própria do Minha Receita, software aberto que carrega e serve o mesmo dump da RFB por API, seria só outra forma de servir esse dump. **Não foi decidido**: fica como proposta futura, fora do manifesto vigente. |
-| Limites | Limite numérico: não publicado. Minha Receita: "nenhuma consulta por CNPJ é ou será recusada por limite de uso", sem cadastro, sem chave e sem SLA. O código da BrasilAPI usa timeout de 5 s e devolve 503 se o provedor falhar, sem cache. |
-| Retenção | Sem regra publicada. Como o dado vem da RFB, vale a política interna da RFB: `a confirmar` (P8). |
-| Exportação ao cliente | `a confirmar` (P8; termos formais não publicados). Atribuição à RFB, como na fonte original. |
+| Limites | Limite numérico: não publicado. Minha Receita: "nenhuma consulta por CNPJ é ou será recusada por limite de uso", sem cadastro, sem chave e sem SLA. O código da BrasilAPI usa timeout de 5 s e devolve 503 se o provedor falhar, sem cache. No Sift: 1 requisição por segundo, uma consulta por ação do usuário, sem lote ([P7](#respostas-sobre-as-fontes-condicionais)). |
+| Retenção | Sem regra publicada pelo serviço. O Sift não guarda a resposta e não usa cache ([P8](#respostas-sobre-as-fontes-condicionais)). |
+| Exportação ao cliente | Não: a resposta não é exportada ([P8](#respostas-sobre-as-fontes-condicionais)). |
 | Status | `permitido` só para consulta avulsa (etapa 2). Qualquer uso em volume: `proibido` pelo próprio serviço. |
 | Fonte primária | [BrasilAPI](https://brasilapi.com.br/), [repositório da BrasilAPI](https://github.com/BrasilAPI/BrasilAPI), [Minha Receita](https://minhareceita.org/), [código do Minha Receita](https://codeberg.org/cuducos/minha-receita), acesso em 2026-12-11. |
 
@@ -270,7 +282,7 @@ Fontes: páginas PyPI `https://pypi.org/pypi/<pacote>/json` e API `https://api.g
 
 ## Perguntas a confirmar
 
-As dez perguntas da versão 1 foram respondidas pelo responsável pelo produto (ver "Decisões registradas"). Das 15 perguntas abaixo, a quinta registra a decisão de produto. As demais continuam pendentes. Até a resposta, o ponto não vale como permissão. As recomendações são do time, não decisões.
+As dez perguntas da versão 1 foram respondidas pelo responsável pelo produto (ver "Decisões registradas"). Das 15 perguntas abaixo, P5, P7, P8, P12, P13 e P14 registram a decisão de produto (as cinco últimas em [Respostas sobre as fontes condicionais](#respostas-sobre-as-fontes-condicionais)). As demais continuam pendentes. Até a resposta, o ponto não vale como permissão. As recomendações são do time, não decisões.
 
 | P | Onde | Pergunta | Recomendação |
 |---|---|---|---|
@@ -280,14 +292,14 @@ As dez perguntas da versão 1 foram respondidas pelo responsável pelo produto (
 | P4 | Sites, Exportação | Quais trechos literais e quais dados pessoais que aparecem nas páginas (nome, e-mail, telefone de pessoa) podem ser exportados ao cliente? | Exportar só dados de contato institucional. |
 | P5 | Busca web, Brave | Que URL o Sift pode registrar após a busca? | [Respondida](https://github.com/RafaelMKn/Sift/issues/52#issuecomment-7859113949). Descartar a pista transitória. Só registrar a URL confirmada pelo próprio site, com essa origem, mesmo se coincidir com a pista. Sem confirmação, domínio desconhecido. Nenhuma autorização contratual decorre dessa decisão. |
 | P6 | Busca web, Brave | A conta do Brave será contratada, e quem aprova? (As decisões registradas não tratam disso.) O crédito grátis mensal é US$ 5 ou "até US$ 20" (páginas divergem)? O Brave retém os dados do Sift (Enterprise e ZDR)? | Confirmar o crédito no painel e perguntar a retenção ao Brave antes de contratar. |
-| P7 | BrasilAPI CNPJ, Termos | Qual é o teto de consultas avulsas aceitável, já que os termos formais não existem (a página diz "ainda elaborando") e o serviço pede "volume de pessoa real"? | Só consulta por demanda de um CNPJ, com limite de taxa próprio e cache; volume sempre pelo dump da RFB. |
-| P8 | BrasilAPI CNPJ, Retenção e Exportação | Pode-se guardar e entregar ao cliente as respostas da BrasilAPI? Vale a política da RFB? | Tratar a resposta como dado da RFB, com atribuição, até a BrasilAPI publicar termos. |
+| P7 | BrasilAPI CNPJ, Termos | Qual é o teto de consultas avulsas aceitável, já que os termos formais não existem (a página diz "ainda elaborando") e o serviço pede "volume de pessoa real"? | [Respondida](#respostas-sobre-as-fontes-condicionais). |
+| P8 | BrasilAPI CNPJ, Retenção e Exportação | Pode-se guardar e entregar ao cliente as respostas da BrasilAPI? Vale a política da RFB? | [Respondida](#respostas-sobre-as-fontes-condicionais). |
 | P9 | Geocodificação, Centroide | Qual é a origem e a licença das coordenadas da tabela de centroides (kelvins/municipios-brasileiros)? | Conferir se a origem é o IBGE e atribuir a ele. |
 | P10 | Geocodificação, Licença | Só se a geocodificação de endereço for reativada: qual é a licença das coordenadas da BrasilAPI? Geocodificar com OSM (Photon ou Nominatim próprios) é aceito? | Mantida desligada. A decisão 4 não cobre isso; tratar como proposta futura. |
 | P11 | Busca web, Exa e Tavily | Exa e Tavily não foram escolhidos. Só se forem reavaliados: o provedor permite guardar, exportar e usar o Output em IA? | Perguntar ao provedor só se o responsável pelo produto reabrir a escolha. |
-| P12 | Google Maps | Só se o Google Maps for reavaliado (decisão 6: não contratar): quais são as cotas e as regras de cache do Places para nome, endereço e telefone? | Nenhuma ação no Beta. |
-| P13 | Instagram, Limites | Qual é o limite numérico oficial de Business Discovery (Platform Rate Limit)? A Meta diz não divulgar o valor por usuário. | Medir no App Review, depois do Beta. |
-| P14 | Instagram, Exportação e Uso comercial | A Meta confirma por escrito que Business Discovery pode alimentar uma lista de leads B2B entregue ao cliente que a contratou, sem reuso entre clientes, e que entregar a lista não é "licenciar" Platform Data? | Fica para depois do Beta, com a verificação de empresa e o App Review (decisão). |
+| P12 | Google Maps | Só se o Google Maps for reavaliado (decisão 6: não contratar): quais são as cotas e as regras de cache do Places para nome, endereço e telefone? | [Respondida](#respostas-sobre-as-fontes-condicionais). A resposta não informa cotas nem regras de cache. |
+| P13 | Instagram, Limites | Qual é o limite numérico oficial de Business Discovery (Platform Rate Limit)? A Meta diz não divulgar o valor por usuário. | [Respondida](#respostas-sobre-as-fontes-condicionais). O valor numérico não foi informado. |
+| P14 | Instagram, Exportação e Uso comercial | A Meta confirma por escrito que Business Discovery pode alimentar uma lista de leads B2B entregue ao cliente que a contratou, sem reuso entre clientes, e que entregar a lista não é "licenciar" Platform Data? | [Respondida](#respostas-sobre-as-fontes-condicionais). A resposta não traz confirmação da Meta. |
 | P15 | Reclame Aqui, Retenção e Exportação | Só se o RA Data Hub for reavaliado: qual é o preço, a cota, o prazo, o direito de guardar e de entregar os indicadores ao cliente, e o uso para prospecção e SaaS multi-cliente? | Sem contato com o RA por enquanto; fora do Beta (decisão). |
 
 ## Manutenção
