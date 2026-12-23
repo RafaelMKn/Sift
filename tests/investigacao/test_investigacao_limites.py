@@ -1,6 +1,7 @@
 """Limites sugeridos da investigação (#350): o arquivo versionado e a recusa do que não confere."""
 
 import json
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,8 @@ from raio_x.orquestracao import ConfiguracaoInvalida
 from raio_x.site.manifesto import LIMITE_DE_PAGINAS
 
 MIB = 1024**2
+RAIZ = Path(__file__).resolve().parents[2]
+PACOTE = RAIZ / "src" / "raio_x"
 
 
 def _dados() -> dict[str, Any]:
@@ -124,3 +127,22 @@ def test_arquivo_ausente_e_recusado_sem_o_caminho(tmp_path: Path) -> None:
     with pytest.raises(ConfiguracaoInvalida) as erro:
         LimitesDaInvestigacao.ler(tmp_path / "nao-existe.json")
     assert "nao-existe" not in str(erro.value)
+
+
+def _cobertos(padroes: list[str]) -> set[Path]:
+    # O setuptools expande cada padrão com glob a partir da pasta do pacote.
+    return {a.resolve() for padrao in padroes for a in PACOTE.glob(padrao)}
+
+
+def test_issue_350_limites_json_entra_no_package_data() -> None:
+    pyproject = tomllib.loads((RAIZ / "pyproject.toml").read_text(encoding="utf-8"))
+    padroes = pyproject["tool"]["setuptools"]["package-data"]["raio_x"]
+    alvo = CAMINHO_PADRAO.resolve()
+    assert alvo.parent == (PACOTE / "execucao").resolve()
+    assert alvo in _cobertos(padroes)
+    # Par oposto: sem a entrada da pasta, nenhum outro padrão alcança o arquivo.
+    assert alvo not in _cobertos([p for p in padroes if p != "execucao/*.json"])
+
+
+def test_o_padrao_do_package_data_so_alcanca_o_json_dos_limites() -> None:
+    assert {a.name for a in _cobertos(["execucao/*.json"])} == {CAMINHO_PADRAO.name}
