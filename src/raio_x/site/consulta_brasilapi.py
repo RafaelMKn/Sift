@@ -1,11 +1,12 @@
 """Consulta avulsa de um CNPJ pela BrasilAPI, desligada por padrão (#253).
 
-Contrato em `docs/engenharia/site.md`. O resultado fica só em memória: não é gravado, não
-entra em cache, log ou exportação e não vira Evidência. Não há transporte padrão: quem chama
-injeta o transporte, o relógio e a espera.
+Contrato em `docs/engenharia/site.md`. O módulo não grava o resultado, não usa cache nem log e
+não o trata como Evidência. Não há transporte padrão: quem chama injeta o transporte, o relógio
+e a espera.
 """
 
 import json
+import re
 import threading
 from collections.abc import Callable, Iterable
 from contextlib import suppress
@@ -13,13 +14,15 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from raio_x.catalogo.rfb import mascarar_cpf_no_nome
 from raio_x.empresas import IdentidadeInvalida, normalizar_cnpj
+from raio_x.mascara_cpf import mascarar_cpf_no_nome
 from raio_x.site.ritmo import Ritmo
 
 URL_BASE = "https://brasilapi.com.br/api/cnpj/v1/"
 PRAZO_S = 10.0
 MAX_BYTES_DO_CORPO = 1024 * 1024
+SITUACOES = frozenset({"ATIVA", "BAIXADA", "INAPTA", "NULA", "SUSPENSA"})
+SITUACAO_NAO_RECONHECIDA = "NAO_RECONHECIDA"
 # Só estas chaves da resposta sobrevivem à leitura do JSON; o resto nem chega a um objeto.
 _CHAVES = frozenset(
     {
@@ -28,6 +31,7 @@ _CHAVES = frozenset(
         "nome_fantasia",
         "descricao_situacao_cadastral",
         "cnae_fiscal",
+        "data_inicio_atividade",
         "municipio",
         "uf",
     }
@@ -84,6 +88,22 @@ class ResultadoConsulta:
     dados: DadosCadastrais | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class SituacaoCadastral:
+    """O que o guardrail de CNPJ usa (#271). Só valores de formato fechado, sem texto livre."""
+
+    situacao: str | None = field(repr=False)
+    data_abertura: str | None = field(repr=False)
+    cnae_principal: str | None = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class ResultadoSituacao:
+    motivo: Motivo | None = None
+    codigo: Codigo | None = None
+    dados: SituacaoCadastral | None = None
+
+
 class _Falha(Exception):
     def __init__(self, codigo: Codigo) -> None:
         super().__init__(codigo.value)
@@ -125,14 +145,42 @@ def consultar_cnpj(
     """
     if ativada is not True:
         return ResultadoConsulta(Motivo.DESLIGADA)
-    consultado = normalizar_cnpj(cnpj)
-    _RITMO.aguardar(relogio, dormir)
     try:
-        corpo = _buscar(URL_BASE + consultado, transporte, relogio)
-        dados = _ler(corpo, consultado)
+        dados = _cadastrais(_pedir(cnpj, transporte, relogio, dormir))
     except _Falha as falha:
         return ResultadoConsulta(Motivo.INDISPONIVEL, falha.codigo)
     return ResultadoConsulta(dados=dados)
+
+
+def consultar_situacao(
+    cnpj: str,
+    *,
+    transporte: Transporte,
+    relogio: Callable[[], float],
+    dormir: Callable[[float], None],
+    ativada: bool = False,
+) -> ResultadoSituacao:
+    """Como `consultar_cnpj`, mas sem razão social nem outro campo que identifique pessoa."""
+    if ativada is not True:
+        return ResultadoSituacao(Motivo.DESLIGADA)
+    try:
+        dados = _situacao(_pedir(cnpj, transporte, relogio, dormir))
+    except _Falha as falha:
+        return ResultadoSituacao(Motivo.INDISPONIVEL, falha.codigo)
+    return ResultadoSituacao(dados=dados)
+
+
+def _pedir(
+    cnpj: str,
+    transporte: Transporte,
+    relogio: Callable[[], float],
+    dormir: Callable[[float], None],
+) -> dict[str, Any]:
+    """Valida o CNPJ, espera o ritmo e faz o único pedido."""
+    consultado = normalizar_cnpj(cnpj)
+    _RITMO.aguardar(relogio, dormir)
+    corpo = _buscar(URL_BASE + consultado, transporte, relogio)
+    return _ler(corpo, consultado)
 
 
 def _buscar(url: str, transporte: Transporte, relogio: Callable[[], float]) -> bytes:
@@ -175,9 +223,9 @@ def _so_campos_usados(pares: list[tuple[str, Any]]) -> dict[str, Any]:
     return {chave: valor for chave, valor in pares if chave in _CHAVES}
 
 
-def _ler(corpo: bytes, consultado: str) -> DadosCadastrais:
+def _ler(corpo: bytes, consultado: str) -> dict[str, Any]:
     try:
-        resposta = json.loads(
+        resposta: dict[str, Any] = json.loads(
             corpo.decode("utf-8"), object_pairs_hook=_so_campos_usados
         )
         recebido = normalizar_cnpj(resposta["cnpj"])
@@ -185,6 +233,10 @@ def _ler(corpo: bytes, consultado: str) -> DadosCadastrais:
         raise _Falha(Codigo.CORPO_INVALIDO) from None
     if recebido != consultado:
         raise _Falha(Codigo.CNPJ_DIVERGENTE)
+    return resposta
+
+
+def _cadastrais(resposta: dict[str, Any]) -> DadosCadastrais:
     razao = _texto(resposta.get("razao_social"))
     fantasia = _texto(resposta.get("nome_fantasia"))
     return DadosCadastrais(
@@ -195,6 +247,23 @@ def _ler(corpo: bytes, consultado: str) -> DadosCadastrais:
         municipio=_texto(resposta.get("municipio")),
         uf=_texto(resposta.get("uf")),
     )
+
+
+def _situacao(resposta: dict[str, Any]) -> SituacaoCadastral:
+    """A situação decide; data e CNAE fora do formato ficam vazios, sem mudar a decisão."""
+    situacao = _texto(resposta.get("descricao_situacao_cadastral"))
+    if situacao is not None and situacao not in SITUACOES:
+        situacao = SITUACAO_NAO_RECONHECIDA
+    data = resposta.get("data_inicio_atividade")
+    if not (
+        isinstance(data, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", data, re.ASCII)
+    ):
+        data = None
+    try:
+        cnae = _cnae(resposta.get("cnae_fiscal"))
+    except _Falha:
+        cnae = None
+    return SituacaoCadastral(situacao, data, cnae)
 
 
 def _texto(valor: Any) -> str | None:

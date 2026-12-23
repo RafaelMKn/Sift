@@ -7,6 +7,9 @@ linha sobre a fila. As duas chamam estas funções, então o resultado de uma li
 Com o provedor de IA indisponível, a verificação é pulada e a linha fica `aguardando_verificacao`,
 com o motivo explícito. Com um provedor, a verificação de evidência vem primeiro e, depois dela,
 a análise (potencial, segmento, porte e fit por produto) nas linhas com dimensão liberada.
+
+Aqui também moram as linhas que a tarefa durável monta quando um item gasta as tentativas (#302) e
+o texto que as duas formas mostram quando a tarefa falha.
 """
 
 from collections.abc import Callable
@@ -16,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from raio_x.arquivos import conferir_resultado_gravavel
+from raio_x.coleta import coletar_isolada
 from raio_x.observabilidade import etapa
 from raio_x.pipeline import analisar_registro, nova_rodada, verificar_registro
 from raio_x.portfolio import Portfolio
@@ -30,9 +34,22 @@ __all__ = [
     "Registro",
     "avaliar_itens",
     "configurar_verificacao",
+    "linha_sem_coleta",
+    "linha_sem_verificacao",
     "preparar_processamento",
+    "texto_da_falha",
     "verificar_linha",
 ]
+
+MOTIVO_FALHA_NA_VERIFICACAO = "A verificação desta linha falhou por erro inesperado."
+
+
+class TentativasEsgotadas(Exception):
+    """O item da coleta gastou as tentativas; o nome aparece como `tipo_erro` no log."""
+
+
+def _sem_tentativa(_url: str) -> Registro:
+    raise TentativasEsgotadas
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,3 +141,22 @@ def verificar_linha(
     if ao_analisar is not None:
         ao_analisar()
     return analisar_registro(resultado, pasta, cfg.analisar, produtos=produtos)
+
+
+def linha_sem_coleta(avaliado: Registro) -> Registro:
+    """A linha do site que gastou as tentativas: a mesma que a coleta isolada grava (#278)."""
+    return coletar_isolada(avaliado, _sem_tentativa)
+
+
+def linha_sem_verificacao(coleta: Registro) -> Registro:
+    """A linha cuja verificação gastou as tentativas: o coletado, sem verificação."""
+    return {**coleta, "motivo_sem_verificacao": MOTIVO_FALHA_NA_VERIFICACAO}
+
+
+def texto_da_falha(erro: BaseException) -> str:
+    """O erro de uma tarefa para quem usa. A coleta que não começou já traz a frase pronta."""
+    from raio_x.site.conector import ColetaNaoIniciada
+
+    if isinstance(erro, ColetaNaoIniciada):
+        return str(erro)
+    return f"{type(erro).__name__}: {erro}"

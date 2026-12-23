@@ -22,8 +22,15 @@ interface ErroDeLeitura {
   vez: number;
 }
 
-/** A releitura não troca o erro de "Carregar mais"; a que chega ao fim da lista o remove. */
-const erroFica = (erro: ErroDeLeitura | null, pedido: Pedido) =>
+/** A falha de uma releitura não troca o aviso de um pedido feito pelo usuário. */
+const avisoDoUsuarioFica = (erro: ErroDeLeitura | null, pedido: Pedido) =>
+  erro !== null && erro.pedido !== "reler" && pedido === "reler";
+
+/**
+ * Depois de uma leitura certa, só o erro de "Carregar mais" sobrevive, e só a uma
+ * releitura da primeira página: a página que falhou continua por pedir.
+ */
+const sobreviveAoSucesso = (erro: ErroDeLeitura | null, pedido: Pedido) =>
   erro?.pedido === "mais" && pedido === "reler";
 
 const chave = (i: ItemListado) => JSON.stringify([i.acao, i.recurso, i.escopo]);
@@ -65,6 +72,10 @@ function proximoDaFila(
   return fila === "inicio" ? fila : pedido;
 }
 
+/** A primeira página já vem vindo: clicado o botão, a leitura passa a ser dele. */
+const donoDaLeitura = (emVoo: Pedido, pedido: Pedido): Pedido =>
+  emVoo === "reler" && pedido === "inicio" ? pedido : emVoo;
+
 /**
  * A lista paginada de um filtro. Um pedido por vez, e itens, página e cursor
  * mudam juntos, só depois da resposta (falha mantém o que havia). O polling
@@ -92,6 +103,8 @@ export function useItens(
   const buscar = useCallback(async (pedido: Pedido) => {
     const depois = cursorDoPedido(pedido, atual.current);
     if (depois === null) return;
+    // "Atualizar itens" pode adotar a releitura em voo: vale quem pede no fim.
+    const feito = () => emVoo.current ?? pedido;
     try {
       const pagina = await lerRef.current(depois);
       if (!vivo.current) return;
@@ -102,12 +115,16 @@ export function useItens(
       setLista(atual.current);
       // Sem próxima página a lista está completa: não há o que tentar de novo.
       const temMais = atual.current.proximo !== null;
-      setErro((e) => (temMais && erroFica(e, pedido) ? e : null));
+      const final = feito();
+      setErro((e) => (temMais && sobreviveAoSucesso(e, final) ? e : null));
     } catch (e) {
       const vez = ++falhas.current;
-      const novo = { texto: mensagemDoErro(e), pedido, vez };
+      const final = feito();
+      const novo = { texto: mensagemDoErro(e), pedido: final, vez };
       if (vivo.current)
-        setErro((antigo) => (erroFica(antigo, pedido) ? antigo : novo));
+        setErro((antigo) =>
+          avisoDoUsuarioFica(antigo, final) ? antigo : novo,
+        );
     }
   }, []);
 
@@ -115,6 +132,7 @@ export function useItens(
     async (pedido: Pedido) => {
       if (pedido === "mais") setPedindoMais(true);
       if (emVoo.current) {
+        emVoo.current = donoDaLeitura(emVoo.current, pedido);
         fila.current = proximoDaFila(emVoo.current, fila.current, pedido);
         return;
       }
