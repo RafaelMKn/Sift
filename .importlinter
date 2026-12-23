@@ -38,6 +38,25 @@ type = forbidden
 source_modules = raio_x.evidencias
 forbidden_modules = raio_x.validador_ia
 
+[importlinter:contract:rubricas-sem-infraestrutura]
+name = Rubricas não dependem de db, web, coleta nem catálogo
+type = forbidden
+source_modules = raio_x.rubricas
+forbidden_modules =
+    raio_x.db
+    raio_x.web
+    raio_x.coleta
+    raio_x.catalogo
+
+[importlinter:contract:rubricas-sem-ia-direta]
+name = Rubricas não importam provedores_ia
+type = forbidden
+source_modules = raio_x.rubricas
+forbidden_modules = raio_x.provedores_ia
+# `raio_x.evidencias` já alcança `provedores_ia` pela função literal; o contrato proíbe o
+# import direto.
+allow_indirect_imports = True
+
 [importlinter:contract:sem-ciclos]
 name = Módulos irmãos não formam ciclos
 type = acyclic_siblings
@@ -84,6 +103,7 @@ layers =
     migracao_beta
     pipeline : lotes : exportar : execucao
     validador_ia
+    rubricas
     evidencias
     analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : planejador_ia : site
     orquestracao
