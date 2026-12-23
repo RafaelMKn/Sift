@@ -19,7 +19,7 @@ O que existe hoje no repositório, conferido no código desta data:
 - A `Evidência` do código (`verificacao_evidencia.Evidencia`) guarda só `trecho` e `tipo` (`observado` ou `estimado`). A URL de origem e a data da coleta fazem parte da definição do [glossário](../../CONTEXT.md), não desse tipo.
 - O esquema Postgres legado (`0001_schema.sql`, importador adiado pela [ADR 0003](0003-banco-de-dados-postgres.md)) tem tabelas como `evidencia`, `execucao` e `snapshot_fila`. Elas não têm `workspace_id` ([ADR 0008](0008-persistencia-e-isolamento.md), dívida conhecida), e esta ADR não as reaproveita nem as altera. O `snapshot_fila` é um retrato da fila e não é o Snapshot definido aqui.
 - A [ADR 0008](0008-persistencia-e-isolamento.md) manda que toda entidade nova carregue `workspace_id`, que entra no início de toda chave única e de toda consulta. Hoje há um só Workspace.
-- O contrato de camadas ([ADR 0007](0007-camadas-e-erros.md), [`.importlinter`](../../.importlinter), [guia de camadas](../engenharia/arquitetura-camadas.md)) é exaustivo: todo módulo de primeiro nível de `raio_x` precisa estar numa camada. Imports apontam para baixo; as únicas exceções ascendentes são `coleta → guardrails_url`, `db.importar → guardrails_url` e `db.importar → liberacao`. Nenhum caminho, direto ou transitivo, vai de `web` a `db`.
+- O contrato de camadas ([ADR 0007](0007-camadas-e-erros.md), [`.importlinter`](../../.importlinter), [guia de camadas](../engenharia/arquitetura-camadas.md)) é exaustivo: todo módulo de primeiro nível de `raio_x` precisa estar numa camada. Imports apontam para baixo; as exceções ascendentes são as listadas em `ignore_imports`, no contrato `camadas`. Nenhum caminho, direto ou transitivo, vai de `web` a `db`.
 
 Sobre o armazenamento: a [ADR 0011](0011-armazenamento-beta.md) registra o armazenamento do Beta (Aceita). Esta ADR não depende do texto dela. Ela cita só o que a decisão registrada na [issue #10](https://github.com/RafaelMKn/Sift/issues/10#issuecomment-7858260118) fixou: transacional em SQLite (WAL); catálogo em Parquet particionado, em versões imutáveis, consultado com DuckDB como biblioteca; snapshots em BLOB num arquivo SQLite separado do transacional (opção S1).
 
@@ -53,7 +53,7 @@ O que já existe no código (`main` 3a48103, 22/12/2026): o catálogo publicado 
 
 ### Catálogo público: detalhes de contrato (proposta)
 
-O registro da #25 e a decisão da #10 não fixam os itens abaixo. Eles são proposta e passam a decisão só com registro do mantenedor.
+O registro da #25 e a decisão da #10 não fixam os itens abaixo. Eles são proposta e passam a decisão só com registro do mantenedor. O [esclarecimento na #249](https://github.com/RafaelMKn/Sift/issues/249#issuecomment-7971399268), registrado por agente, menciona a referência pela tripla; esta ADR a mantém como proposta.
 
 - **Referência:** Company e Establishment de um Workspace podem apontar para uma entrada do catálogo pela tripla `(fonte, versão do catálogo, chave natural)`.
 - **Sem cópia:** o Workspace não copia o registro do catálogo para dentro de si; guarda só a referência e o que extraiu (SourceOccurrence e FieldObservation).
