@@ -833,8 +833,9 @@ class Transporte:
                 timeout=httpx.Timeout(fim - inicio),
             ) as bruta:
                 return self._ler(bruta, inicio, teto_pagina)
-        except httpx.InvalidURL:
-            # O httpx monta o pedido do redirect mesmo sem segui-lo: `Location` malformado.
+        except (httpx.InvalidURL, UnicodeError):
+            # O httpx monta o pedido do redirect mesmo sem segui-lo: `Location` malformado. O
+            # nome internacional inválido (`xn--`) sai como `UnicodeError`, não como `InvalidURL`.
             raise _Parar(Motivo.REDIRECT_INVALIDO) from None
         except httpx.HTTPError as erro:
             raise self._parar_por_rede(erro) from None
