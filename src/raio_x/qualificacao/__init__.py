@@ -4,6 +4,7 @@ Contrato e regras: `docs/engenharia/qualificacao.md`.
 """
 
 from raio_x.qualificacao.erros import CodigoDeRecusa, QualificacaoRecusada
+from raio_x.qualificacao.regras import conferir_validade, qualificar
 from raio_x.qualificacao.tipos import (
     ESCALA_DO_FIT,
     CodigoDoGate,
@@ -44,4 +45,6 @@ __all__ = [
     "Referencia",
     "Resultado",
     "TipoDeReferencia",
+    "conferir_validade",
+    "qualificar",
 ]
