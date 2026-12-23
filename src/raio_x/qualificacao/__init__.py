@@ -22,6 +22,7 @@ from raio_x.qualificacao.tipos import (
     QualificationPolicy,
     Referencia,
     Resultado,
+    StaleQualification,
     TipoDeReferencia,
 )
 
@@ -44,6 +45,7 @@ __all__ = [
     "QualificationPolicy",
     "Referencia",
     "Resultado",
+    "StaleQualification",
     "TipoDeReferencia",
     "conferir_validade",
     "qualificar",
