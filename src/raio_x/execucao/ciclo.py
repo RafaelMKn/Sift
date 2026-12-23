@@ -19,12 +19,18 @@ sem fuso conta como vencido. O contrato não tem `rodando -> na_fila`, então `r
 pelo caminho que ele permite, `rodando -> pausando -> pausada -> na_fila`, em três transições e três
 eventos numa só transação; `pausando` fecha em `pausada` e `cancelando` em `cancelada`. Itens
 `em_execucao` com lease vencido são da fila (#146) liberar; itens já terminados não se tocam, então
-nada que terminou é refeito. Uma transição direta `rodando -> na_fila` pediria migração nova e não
+nada que terminou é refeito.
+
+Com `posse_de` (#288), a execução cuja posse do orquestrador ainda está no prazo também é mantida,
+mesmo sem item em execução. Vencida a posse, a recuperação assume uma geração nova (o dono antigo não
+grava mais) e a solta na mesma transação. Sem `posse_de`, só o lease do item conta.
+
+Uma transição direta `rodando -> na_fila` pediria migração nova e não
 foi feita.
 """
 
 from collections.abc import Callable, Iterable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -47,6 +53,7 @@ __all__ = [
     "MOTIVO_NAO_CLASSIFICADO",
     "ArmazenamentoCiclo",
     "Ciclo",
+    "PosseDaExecucao",
     "Recuperacao",
     "RelatorioRecuperacao",
 ]
@@ -80,6 +87,29 @@ class ArmazenamentoCiclo(ArmazenamentoExecucao, Protocol):
     ) -> list[str]: ...
 
 
+class PosseDaExecucao(Protocol):
+    """O que a recuperação usa da posse do orquestrador (`raio_x.db.sqlite_posse.PosseSqlite`)."""
+
+    @property
+    def workspace_id(self) -> str: ...
+
+    def marcar(self) -> None: ...
+
+    def marca_desfeita(self) -> bool: ...
+
+    def assumir(self, investigation_run_id: str, validade_s: float) -> int | None: ...
+
+    def soltar(self, investigation_run_id: str, geracao: int) -> None: ...
+
+
+class _DesfazerSonda(Exception):
+    pass
+
+
+# A geração assumida na recuperação é solta na mesma transação: o prazo não chega a ser visto.
+_VALIDADE_NA_RECUPERACAO_S = 1.0
+
+
 @dataclass(frozen=True, slots=True)
 class Recuperacao:
     workspace_id: str
@@ -91,7 +121,7 @@ class Recuperacao:
 @dataclass(frozen=True, slots=True)
 class RelatorioRecuperacao:
     recuperadas: tuple[Recuperacao, ...]
-    # Em andamento por outro executor: lease válido, ou outro processo recuperou antes.
+    # Em andamento por outro executor: lease ou posse válidos, ou outro processo recuperou antes.
     mantidas: tuple[tuple[str, str], ...]
 
 
@@ -119,8 +149,10 @@ class Ciclo:
         agora: Callable[[], datetime] = agora_utc,
         gerar_id: Callable[[], str] = novo_id,
         eventos: Eventos | None = None,
+        posse_de: Callable[[str], PosseDaExecucao] | None = None,
     ) -> None:
         self._arm = armazenamento
+        self._posse_de = posse_de
         self._agora = agora
         self._gerar_id = gerar_id
         self.eventos = eventos or Eventos(armazenamento, agora=agora, gerar_id=gerar_id)
@@ -337,11 +369,12 @@ class Ciclo:
     def recuperar_apos_reinicio(
         self, workspace_ids: Iterable[str] | None = None
     ) -> RelatorioRecuperacao:
-        """Na subida: tira de `rodando`, `pausando` e `cancelando` as execuções sem lease válido.
+        """Na subida: tira de `rodando`, `pausando` e `cancelando` as execuções sem lease nem posse
+        válidos (a posse, só com `posse_de`).
 
         Sem `workspace_ids`, olha todos os Workspaces que têm execução nesses estados. Cada
         execução é recuperada numa transação própria, relendo o estado sob a trava: a que outro
-        processo já mudou, ou que tem lease válido, fica como está. Rodar de novo não faz nada
+        processo já mudou, ou que tem lease ou posse válidos, fica como está. Rodar de novo não faz nada
         (idempotente). Não toca em itens.
         """
         ids = (
@@ -375,9 +408,31 @@ class Ciclo:
                 for item in self._arm.listar_work_items(workspace_id, run_id)
             ):
                 return None
+            posse = geracao = None
+            if self._posse_de is not None:  # por último: assumir grava
+                posse = self._posse_conferida(self._posse_de, workspace_id)
+                geracao = posse.assumir(run_id, _VALIDADE_NA_RECUPERACAO_S)
+                if geracao is None:
+                    return None
             estado = atual
             for proximo in _CAMINHO_DA_RECUPERACAO[atual.estado]:
                 estado = self._gravar(
                     workspace_id, estado, proximo, origem="recuperacao", motivo=None
                 )
+            if posse is not None and geracao is not None:
+                posse.soltar(run_id, geracao)
             return Recuperacao(workspace_id, run_id, atual.estado, estado.estado)
+
+    def _posse_conferida(
+        self, posse_de: Callable[[str], PosseDaExecucao], workspace_id: str
+    ) -> PosseDaExecucao:
+        """A posse do Workspace, gravada na mesma conexão dos RunEvents; senão nada é recuperado."""
+        posse = posse_de(workspace_id)
+        if posse.workspace_id != workspace_id:
+            raise ExecucaoInvalida("A posse é de outro Workspace que o da execução.")
+        with suppress(_DesfazerSonda), self.eventos.transacao():
+            posse.marcar()
+            raise _DesfazerSonda
+        if not posse.marca_desfeita():
+            raise ExecucaoInvalida("A posse deve usar a mesma conexão dos RunEvents.")
+        return posse
