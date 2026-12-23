@@ -1,0 +1,693 @@
+"""Base de empresas (#322): filtro, ordem, página e estado de cada valor, a partir das linhas gravadas.
+
+Funções puras sobre o que a porta `LeitorDeEmpresas` devolve. A `web` não importa `db` nem lê relógio
+aqui: a leitura e o `agora` vêm de quem chama. Nenhum valor é deduzido: UF, município e situação só
+existem quando há uma leitura gravada com o alvo na empresa ou numa unidade dela.
+
+Estado de um valor (`Estado`), na ordem em que é decidido:
+
+1. sem leitura nem valor gravado: `ausente`;
+2. só leituras de fonte restrita: `restrito`, com a fonte e a data, sem o valor;
+3. fontes diferentes com valores diferentes: `conflitante`, com todos os valores. Uma leitura nova da
+   mesma fonte substitui a anterior dela, então mudança ao longo do tempo não é conflito;
+4. leitura mais recente além do prazo de `raio_x.frescor`: `desatualizado`;
+5. o resto: `presente`.
+
+O nome sai sempre por `mascarar_cpf_no_nome`, e a ordem e a busca usam o nome já mascarado: procurar um
+CPF não confirma que ele está num nome.
+"""
+
+import re
+from collections.abc import Callable, Iterable, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any, Protocol
+
+from pydantic import BaseModel, Field
+
+from raio_x.empresas import IdentidadeInvalida, normalizar_nome
+from raio_x.erros import ErroSift
+from raio_x.frescor import FrescorRecusado, PoliticaFrescor, Situacao
+from raio_x.mascara_cpf import mascarar_cpf_no_nome
+
+__all__ = [
+    "BaseDeEmpresas",
+    "CursorInvalido",
+    "DetalheDaEmpresa",
+    "Estado",
+    "FiltroDeEmpresasInvalido",
+    "Filtros",
+    "LeitorDeEmpresas",
+    "PaginaDeEmpresas",
+    "TAMANHO_DA_PAGINA",
+    "TAMANHO_MAXIMO_DA_PAGINA",
+    "detalhar",
+    "ler_base",
+    "ler_empresa",
+    "listar",
+]
+
+Linha = dict[str, Any]
+Linhas = dict[str, list[Linha]]
+
+TAMANHO_DA_PAGINA = 25
+TAMANHO_MAXIMO_DA_PAGINA = 100
+TAMANHO_MAXIMO_DO_FILTRO = 200
+
+UFS = frozenset((
+    "AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA",
+    "PB", "PE", "PI", "PR", "RJ", "RN", "RO", "RR", "RS", "SC", "SE", "SP", "TO",
+))  # fmt: skip
+CONTATOS = ("telefone", "email", "perfil_social", "canal_de_atendimento")
+_NOMES = ("nome", "razao_social", "nome_fantasia")
+UF, MUNICIPIO, SITUACAO = "uf", "municipio", "situacao_cadastral"
+_MUNICIPIO = ("municipio_nome", MUNICIPIO)
+_MUNICIPIO_CODIGO = "municipio_codigo"
+CAMPOS = (
+    *_NOMES,
+    "cnpj",
+    "endereco",
+    "cnae_principal",
+    UF,
+    *_MUNICIPIO,
+    _MUNICIPIO_CODIGO,
+    SITUACAO,
+    *CONTATOS,
+)
+
+ORIGEM_MIGRACAO = "migracao_beta"
+ORIGEM_SITE = "site"
+_CODIGO_DE_FONTE = re.compile(r"[a-z][a-z0-9_]*")
+_FONTE_SEM_CODIGO = "sem_codigo"
+_SO_CNPJ = re.compile(r"[0-9./\-\s]+")
+
+
+# ---------------------------------------------------------------------- porta e recusas
+class LeitorDeEmpresas(Protocol):
+    """O que a `web` precisa do armazenamento; toda leitura leva o Workspace."""
+
+    def ler_base(self, workspace_id: str, campos: Sequence[str]) -> Linhas: ...
+
+    def ler_empresa(
+        self, workspace_id: str, company_id: str, campos: Sequence[str]
+    ) -> Linhas | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class BaseDeEmpresas:
+    """O Workspace, que é do servidor, e uma função que abre um leitor por pedido."""
+
+    workspace_id: str
+    abrir: Callable[[], AbstractContextManager[LeitorDeEmpresas]]
+
+
+class FiltroDeEmpresasInvalido(ErroSift, ValueError):
+    """Filtro recusado; a mensagem não repete o valor recebido."""
+
+
+class CursorInvalido(ErroSift, ValueError):
+    """Tamanho ou cursor recusado; a mensagem não repete o valor recebido."""
+
+
+@dataclass(frozen=True, slots=True)
+class Filtros:
+    """Filtros já conferidos; vazio (ou só espaços) é o mesmo que ausente. Combinam com E."""
+
+    q: str = ""
+    uf: str = ""
+    municipio: str = ""
+    situacao: str = ""
+    origem: str = ""
+
+    def __post_init__(self) -> None:
+        for nome in ("q", "uf", "municipio", "situacao", "origem"):
+            valor = (getattr(self, nome) or "").strip()
+            if len(valor) > TAMANHO_MAXIMO_DO_FILTRO:
+                raise FiltroDeEmpresasInvalido(
+                    f"`{nome}` passa de {TAMANHO_MAXIMO_DO_FILTRO} caracteres."
+                )
+            object.__setattr__(self, nome, valor)
+        if self.uf and self.uf.upper() not in UFS:
+            raise FiltroDeEmpresasInvalido(
+                "`uf` precisa ser a sigla de um estado ou do DF."
+            )
+
+
+# ---------------------------------------------------------------------- respostas
+class Estado(StrEnum):
+    PRESENTE = "presente"
+    AUSENTE = "ausente"
+    RESTRITO = "restrito"
+    CONFLITANTE = "conflitante"
+    DESATUALIZADO = "desatualizado"
+
+
+class Leitura(BaseModel):
+    valor: str | None = Field(description="`null` só quando a fonte é restrita.")
+    fonte: str | None = Field(
+        description="Código ou endereço da fonte; `null`: o banco não guarda a fonte."
+    )
+    lido_em: str | None = Field(
+        description="Quando a fonte foi lida; `null` quando só há a data de gravação."
+    )
+    gravado_em: str
+    desatualizada: bool
+
+
+class Campo(BaseModel):
+    estado: Estado
+    leituras: list[Leitura] = Field(
+        description="Vazia só quando `ausente`; mais de uma quando há mais de um valor."
+    )
+
+
+class ResumoDaEmpresa(BaseModel):
+    company_id: str
+    nome: Leitura
+    cnpj_raiz: Campo
+    uf: Campo
+    municipio: Campo
+    situacao: Campo
+    origens: list[str]
+    total_de_unidades: int
+
+
+class OpcoesDeFiltro(BaseModel):
+    """Os valores que existem na base inteira do Workspace, em ordem alfabética."""
+
+    ufs: list[str]
+    municipios: list[str]
+    situacoes: list[str]
+    origens: list[str]
+
+
+class PaginaDeEmpresas(BaseModel):
+    itens: list[ResumoDaEmpresa]
+    proximo: str | None
+    total: int = Field(description="Empresas que atendem aos filtros.")
+    total_na_base: int = Field(description="Empresas do Workspace, sem filtro.")
+    opcoes: OpcoesDeFiltro
+
+
+class UnidadeDaEmpresa(BaseModel):
+    establishment_id: str
+    cnpj: Campo
+    endereco: Campo
+    uf: Campo
+    municipio: Campo
+    situacao: Campo
+
+
+class ApelidoDaEmpresa(BaseModel):
+    nome: str
+    origem: str
+    gravado_em: str
+    establishment_id: str | None
+
+
+class RecursoDaEmpresa(BaseModel):
+    tipo: str
+    valor: str
+    fonte: str
+    lido_em: str | None
+    gravado_em: str
+
+
+class ContatoDaEmpresa(BaseModel):
+    campo: str
+    estado: Estado
+    leitura: Leitura
+    establishment_id: str | None
+
+
+class DetalheDaEmpresa(ResumoDaEmpresa):
+    razao_social: Campo
+    nome_fantasia: Campo
+    cnae_principal: Campo
+    unidades: list[UnidadeDaEmpresa]
+    apelidos: list[ApelidoDaEmpresa]
+    recursos: list[RecursoDaEmpresa]
+    contatos: list[ContatoDaEmpresa]
+
+
+# ---------------------------------------------------------------------- valores
+def _so_digitos(valor: str) -> str:
+    return re.sub(r"[^0-9]", "", valor)
+
+
+def _texto(valor: str) -> str:
+    """Sem acento, sem caixa, espaços colapsados; um texto sem nenhum caractere base vira vazio."""
+    try:
+        return normalizar_nome(valor)
+    except IdentidadeInvalida:
+        return ""
+
+
+def _comparavel(campo: str, valor: str) -> str:
+    if campo in ("cnpj", "telefone"):
+        return _so_digitos(valor) or _texto(valor)
+    return _texto(valor)
+
+
+def _publicar(campo: str, valor: str) -> str:
+    if campo in _NOMES:
+        return mascarar_cpf_no_nome(valor)
+    if campo == UF:
+        return valor.strip().upper()
+    if campo == SITUACAO:
+        return valor.strip().lower()
+    return _so_digitos(valor) or valor if campo == "cnpj" else valor
+
+
+def _instante(texto: str) -> datetime:
+    lido = datetime.fromisoformat(texto)
+    return lido if lido.tzinfo is not None else lido.replace(tzinfo=UTC)
+
+
+def _origem(fonte: str) -> str:
+    """O código da fonte; uma fonte gravada como endereço é a página lida, `site`."""
+    return ORIGEM_SITE if fonte.startswith(("http://", "https://")) else fonte
+
+
+@dataclass(frozen=True, slots=True)
+class _Relogio:
+    """O `agora` do pedido e a política de frescor."""
+
+    agora: datetime
+    politica: PoliticaFrescor
+
+    def venceu(self, linha: Linha) -> bool:
+        fonte = _origem(linha["fonte"])
+        if not _CODIGO_DE_FONTE.fullmatch(fonte):
+            fonte = _FONTE_SEM_CODIGO  # vale o prazo do campo
+        try:
+            avaliacao = self.politica.avaliar(
+                linha["campo"],
+                fonte,
+                coletado_em=_instante(linha["lido_em"]),
+                agora=self.agora,
+            )
+        except FrescorRecusado:
+            return False  # leitura com data adiante do relógio não está vencida
+        return avaliacao.situacao is Situacao.VENCIDO
+
+    def leitura(self, linha: Linha) -> Leitura:
+        valor = linha["valor"]
+        return Leitura(
+            valor=None if valor is None else _publicar(linha["campo"], valor),
+            fonte=linha["fonte"],
+            lido_em=linha["lido_em"],
+            gravado_em=linha["registrado_em"],
+            desatualizada=self.venceu(linha),
+        )
+
+
+def _mais_recentes_por_fonte(linhas: Iterable[Linha]) -> list[Linha]:
+    """De cada fonte, só as leituras do instante mais recente (podem ser várias, se divergem)."""
+    por_fonte: dict[str, list[Linha]] = {}
+    for linha in linhas:
+        por_fonte.setdefault(linha["fonte"], []).append(linha)
+    atuais: list[Linha] = []
+    for grupo in por_fonte.values():
+        ultima = max(_instante(x["lido_em"]) for x in grupo)
+        atuais += [x for x in grupo if _instante(x["lido_em"]) == ultima]
+    return atuais
+
+
+def _um_por_valor(linhas: Iterable[Linha]) -> list[Linha]:
+    """Valores distintos, cada um com a leitura mais recente, da mais nova para a mais antiga."""
+    unicas: dict[str, Linha] = {}
+    ordenadas = sorted(linhas, key=lambda x: _instante(x["lido_em"]), reverse=True)
+    for linha in ordenadas:
+        unicas.setdefault(_comparavel(linha["campo"], linha["valor"]), linha)
+    return list(unicas.values())
+
+
+def _visiveis(linhas: Iterable[Linha]) -> list[Linha]:
+    """O que se mostra de **um** alvo: os valores atuais de cada fonte, sem os restritos."""
+    livres = [x for x in linhas if not x["restrita"]]
+    if len(livres) < 2:
+        return livres
+    return _um_por_valor(_mais_recentes_por_fonte(livres))
+
+
+def _estado_dos_visiveis(leituras: list[Leitura], *, conflito: bool) -> Estado:
+    if conflito:
+        return Estado.CONFLITANTE
+    if all(x.desatualizada for x in leituras):
+        return Estado.DESATUALIZADO
+    return Estado.PRESENTE
+
+
+def _campo(
+    linhas: Sequence[Linha],
+    relogio: _Relogio,
+    *,
+    coluna: tuple[str, str | None, str] | None = None,
+) -> Campo:
+    """O campo de **um** alvo. `coluna` é `(campo, valor, gravado_em)` do que está na própria entidade.
+
+    O valor da entidade não tem fonte gravada. Se uma leitura mostra o mesmo valor, vale a fonte e a
+    data dela.
+    """
+    visiveis = _visiveis(linhas)
+    leituras = [relogio.leitura(x) for x in visiveis]
+    nome, valor, gravado_em = coluna or ("", None, "")
+    if valor is not None:
+        igual = _comparavel(nome, valor)
+        if all(_comparavel(x["campo"], x["valor"]) != igual for x in visiveis):
+            leituras.append(_sem_fonte(nome, valor, gravado_em))
+    if leituras:
+        estado = _estado_dos_visiveis(leituras, conflito=len(leituras) > 1)
+        return Campo(estado=estado, leituras=leituras)
+    restritas = {x["fonte"]: x for x in _mais_recentes_por_fonte(linhas)}
+    if restritas:
+        return Campo(
+            estado=Estado.RESTRITO,
+            leituras=[relogio.leitura(x) for x in restritas.values()],
+        )
+    return Campo(estado=Estado.AUSENTE, leituras=[])
+
+
+def _sem_fonte(
+    campo: str, valor: str, gravado_em: str, fonte: str | None = None
+) -> Leitura:
+    return Leitura(
+        valor=_publicar(campo, valor),
+        fonte=fonte,
+        lido_em=None,
+        gravado_em=gravado_em,
+        desatualizada=False,
+    )
+
+
+def _reunir(campos: Sequence[Campo]) -> Campo:
+    """O campo da empresa a partir do dela e do de cada unidade.
+
+    Unidades com valores diferentes não são conflito: a empresa tem os dois. O conflito de uma delas
+    aparece no conjunto.
+    """
+    visiveis: dict[str, Leitura] = {}
+    for leitura in (x for c in campos for x in c.leituras if x.valor is not None):
+        chave = _texto(leitura.valor or "")
+        atual = visiveis.get(chave)
+        if atual is None or (leitura.lido_em or "") > (atual.lido_em or ""):
+            visiveis[chave] = leitura
+    if visiveis:
+        leituras = list(visiveis.values())
+        conflito = any(c.estado is Estado.CONFLITANTE for c in campos)
+        return Campo(
+            estado=_estado_dos_visiveis(leituras, conflito=conflito), leituras=leituras
+        )
+    restrito = next((c for c in campos if c.estado is Estado.RESTRITO), None)
+    return restrito or Campo(estado=Estado.AUSENTE, leituras=[])
+
+
+# ---------------------------------------------------------------------- empresa
+class _Empresa:
+    """As linhas de uma Company, separadas por alvo e por campo."""
+
+    def __init__(self, company: Linha, relogio: _Relogio) -> None:
+        self.company = company
+        self.unidades: list[Linha] = []
+        self.apelidos: list[Linha] = []
+        self.leituras: list[Linha] = []
+        self._relogio = relogio
+        self._por_alvo: dict[tuple[str | None, str], list[Linha]] | None = None
+        self.nome = mascarar_cpf_no_nome(company["nome"])
+        self.chave = (_texto(self.nome), str(company["company_id"]))
+
+    def linhas(self, unidade: str | None, *campos: str) -> list[Linha]:
+        if self._por_alvo is None:
+            self._por_alvo = {}
+            for x in self.leituras:
+                self._por_alvo.setdefault((_unidade_de(x), x["campo"]), []).append(x)
+        return [x for c in campos for x in self._por_alvo.get((unidade, c), ())]
+
+    def _do_campo(self, unidade: str | None, campo: str) -> list[Linha]:
+        """As leituras de um campo da tela; o município sem nenhum nome lido usa o código."""
+        if campo != MUNICIPIO:
+            return self.linhas(unidade, campo)
+        nomes = self.linhas(unidade, *_MUNICIPIO)
+        return nomes or self.linhas(unidade, _MUNICIPIO_CODIGO)
+
+    def _alvos(self) -> list[str | None]:
+        """A própria empresa (`None`) e cada unidade."""
+        return [None, *(x["establishment_id"] for x in self.unidades)]
+
+    def campo(self, unidade: str | None, campo: str) -> Campo:
+        return _campo(self._do_campo(unidade, campo), self._relogio)
+
+    def reunido(self, campo: str) -> Campo:
+        """O campo da empresa e das unidades juntas."""
+        return _reunir([self.campo(x, campo) for x in self._alvos()])
+
+    def valores(self, campo: str) -> dict[str, str]:
+        """Os valores que `reunido` mostra, pela forma comparável: é o que o filtro e as opções usam."""
+        return {
+            _texto(x["valor"]): _publicar(x["campo"], x["valor"])
+            for alvo in self._alvos()
+            for x in _visiveis(self._do_campo(alvo, campo))
+        }
+
+    def origens(self) -> list[str]:
+        fontes = {_origem(x["fonte"]) for x in self.leituras}
+        return sorted(
+            fontes | ({ORIGEM_MIGRACAO} if self.company["migrada"] else set())
+        )
+
+    def nome_com_fonte(self) -> Leitura:
+        """O nome gravado, com a fonte da leitura que mostra o mesmo nome, se houver."""
+        nome, igual = self.company["nome"], _texto(self.company["nome"])
+        iguais = [
+            x
+            for alvo in self._alvos()
+            for x in self.linhas(alvo, *_NOMES)
+            if not x["restrita"] and _texto(x["valor"]) == igual
+        ]
+        if iguais:
+            leitura = self._relogio.leitura(_um_por_valor(iguais)[0])
+            return leitura.model_copy(update={"valor": self.nome})
+        fonte = ORIGEM_MIGRACAO if self.company["migrada"] else None
+        return _sem_fonte("nome", nome, self.company["criado_em"], fonte)
+
+    def resumo(self) -> ResumoDaEmpresa:
+        coluna = ("cnpj_raiz", self.company["cnpj_raiz"], self.company["criado_em"])
+        return ResumoDaEmpresa(
+            company_id=self.company["company_id"],
+            nome=self.nome_com_fonte(),
+            cnpj_raiz=_campo((), self._relogio, coluna=coluna),
+            uf=self.reunido(UF),
+            municipio=self.reunido(MUNICIPIO),
+            situacao=self.reunido(SITUACAO),
+            origens=self.origens(),
+            total_de_unidades=len(self.unidades),
+        )
+
+    def unidade(self, linha: Linha) -> UnidadeDaEmpresa:
+        id_, gravada = linha["establishment_id"], linha["criado_em"]
+
+        def da_entidade(campo: str, valor: str | None) -> Campo:
+            coluna = (campo, valor, gravada)
+            return _campo(self.linhas(id_, campo), self._relogio, coluna=coluna)
+
+        return UnidadeDaEmpresa(
+            establishment_id=id_,
+            cnpj=da_entidade("cnpj", linha["cnpj_completo"]),
+            endereco=da_entidade("endereco", linha["endereco"]),
+            uf=self.campo(id_, UF),
+            municipio=self.campo(id_, MUNICIPIO),
+            situacao=self.campo(id_, SITUACAO),
+        )
+
+    def contatos(self) -> list[ContatoDaEmpresa]:
+        """Cada contato distinto do alvo, com a leitura mais recente; o restrito sai sem o valor."""
+        saida: list[ContatoDaEmpresa] = []
+        for campo in CONTATOS:
+            for unidade in self._alvos():
+                linhas = self.linhas(unidade, campo)
+                visiveis = _um_por_valor(x for x in linhas if not x["restrita"])
+                restritas = _mais_recentes_por_fonte(x for x in linhas if x["restrita"])
+                unicas = {x["fonte"]: x for x in restritas}
+                saida += [
+                    self._contato(unidade, x) for x in (*visiveis, *unicas.values())
+                ]
+        return saida
+
+    def _contato(self, unidade: str | None, linha: Linha) -> ContatoDaEmpresa:
+        leitura = self._relogio.leitura(linha)
+        estado = (
+            Estado.RESTRITO
+            if linha["restrita"]
+            else _estado_dos_visiveis([leitura], conflito=False)
+        )
+        return ContatoDaEmpresa(
+            campo=linha["campo"],
+            estado=estado,
+            leitura=leitura,
+            establishment_id=unidade,
+        )
+
+
+def _unidade_de(linha: Linha) -> str | None:
+    return linha["alvo_id"] if linha["alvo_tipo"] == "establishment" else None
+
+
+def _empresas(linhas: Linhas, relogio: _Relogio) -> dict[str, _Empresa]:
+    empresas = {x["company_id"]: _Empresa(x, relogio) for x in linhas["companies"]}
+    for x in linhas["unidades"]:
+        empresas[x["company_id"]].unidades.append(x)
+    for x in linhas["apelidos"]:
+        empresas[x["company_id"]].apelidos.append(x)
+    for x in linhas["leituras"]:
+        empresas[x["company_id"]].leituras.append(x)
+    return empresas
+
+
+# ---------------------------------------------------------------------- listagem
+def _tem_texto(empresa: _Empresa, q: str) -> bool:
+    """Todas as palavras no nome ou num mesmo apelido; só dígitos também procura o começo do CNPJ."""
+    palavras = _texto(q).split()
+    nomes = [empresa.chave[0]]
+    nomes += [_texto(mascarar_cpf_no_nome(x["nome"])) for x in empresa.apelidos]
+    if palavras and any(all(p in nome for p in palavras) for nome in nomes):
+        return True
+    digitos = _so_digitos(q) if _SO_CNPJ.fullmatch(q) else ""
+    cnpjs = [empresa.company["cnpj_raiz"]]
+    cnpjs += [x["cnpj_completo"] for x in empresa.unidades]
+    return bool(digitos) and any(c and c.startswith(digitos) for c in cnpjs)
+
+
+@dataclass(frozen=True, slots=True)
+class _Valores:
+    """Os valores filtráveis de uma empresa, pela forma comparável; não dependem do relógio."""
+
+    ufs: dict[str, str]
+    municipios: dict[str, str]
+    situacoes: dict[str, str]
+    origens: list[str]
+
+    @classmethod
+    def de(cls, empresa: _Empresa) -> "_Valores":
+        return cls(
+            empresa.valores(UF),
+            empresa.valores(MUNICIPIO),
+            empresa.valores(SITUACAO),
+            empresa.origens(),
+        )
+
+
+def _atende(empresa: _Empresa, valores: _Valores, filtros: Filtros) -> bool:
+    return (
+        (not filtros.uf or _texto(filtros.uf) in valores.ufs)
+        and (not filtros.municipio or _texto(filtros.municipio) in valores.municipios)
+        and (not filtros.situacao or _texto(filtros.situacao) in valores.situacoes)
+        and (not filtros.origem or filtros.origem in valores.origens)
+        and (not filtros.q or _tem_texto(empresa, filtros.q))
+    )
+
+
+def _opcoes(todos: Sequence[_Valores]) -> OpcoesDeFiltro:
+    def em_ordem(dicionarios: Iterable[dict[str, str]]) -> list[str]:
+        juntos: dict[str, str] = {}
+        for d in dicionarios:
+            juntos.update(d)
+        return [juntos[chave] for chave in sorted(juntos)]
+
+    return OpcoesDeFiltro(
+        ufs=em_ordem(x.ufs for x in todos),
+        municipios=em_ordem(x.municipios for x in todos),
+        situacoes=em_ordem(x.situacoes for x in todos),
+        origens=sorted({o for x in todos for o in x.origens}),
+    )
+
+
+def _conferir_tamanho(tamanho: int) -> None:
+    if not 1 <= tamanho <= TAMANHO_MAXIMO_DA_PAGINA:
+        raise CursorInvalido(
+            f"`tamanho` precisa ser um inteiro de 1 a {TAMANHO_MAXIMO_DA_PAGINA}."
+        )
+
+
+def listar(
+    linhas: Linhas,
+    filtros: Filtros,
+    *,
+    tamanho: int,
+    apos: str | None,
+    politica: PoliticaFrescor,
+    agora: datetime,
+) -> PaginaDeEmpresas:
+    """Uma página, por nome (sem acento nem caixa) e `company_id`.
+
+    `apos` é o `company_id` do último item já entregue: a página seguinte começa depois da posição dele
+    na ordem, não de uma contagem. Uma empresa incluída no meio não repete nem pula as que já existiam.
+    """
+    _conferir_tamanho(tamanho)
+    empresas = _empresas(linhas, _Relogio(agora, politica))
+    if apos is not None and apos not in empresas:
+        raise CursorInvalido(
+            "O cursor não é desta base: recomece pela primeira página."
+        )
+    valores = {id_: _Valores.de(e) for id_, e in empresas.items()}
+    atendem = sorted(
+        (e for id_, e in empresas.items() if _atende(e, valores[id_], filtros)),
+        key=lambda e: e.chave,
+    )
+    depois = (
+        atendem
+        if apos is None
+        else [e for e in atendem if e.chave > empresas[apos].chave]
+    )
+    pagina = [e.resumo() for e in depois[:tamanho]]
+    return PaginaDeEmpresas(
+        itens=pagina,
+        proximo=pagina[-1].company_id if len(depois) > tamanho else None,
+        total=len(atendem),
+        total_na_base=len(empresas),
+        opcoes=_opcoes(list(valores.values())),
+    )
+
+
+def _recursos(linhas: Iterable[Linha]) -> list[RecursoDaEmpresa]:
+    """Cada recurso uma vez, com a ocorrência gravada por último, na ordem em que apareceu."""
+    unicos: dict[tuple[str, str], Linha] = {}
+    for x in linhas:
+        unicos[(x["tipo"], x["valor"])] = x
+    return [RecursoDaEmpresa(**x, gravado_em=x["criado_em"]) for x in unicos.values()]
+
+
+def detalhar(
+    linhas: Linhas, *, politica: PoliticaFrescor, agora: datetime
+) -> DetalheDaEmpresa:
+    (empresa,) = _empresas(linhas, _Relogio(agora, politica)).values()
+    return DetalheDaEmpresa(
+        **{nome: valor for nome, valor in empresa.resumo()},
+        razao_social=empresa.reunido("razao_social"),
+        nome_fantasia=empresa.reunido("nome_fantasia"),
+        cnae_principal=empresa.reunido("cnae_principal"),
+        unidades=[empresa.unidade(x) for x in empresa.unidades],
+        apelidos=[
+            ApelidoDaEmpresa(
+                nome=mascarar_cpf_no_nome(x["nome"]),
+                origem=x["origem"],
+                gravado_em=x["criado_em"],
+                establishment_id=_unidade_de(x),
+            )
+            for x in empresa.apelidos
+        ],
+        recursos=_recursos(linhas["recursos"]),
+        contatos=empresa.contatos(),
+    )
+
+
+def ler_base(base: BaseDeEmpresas) -> Linhas:
+    with base.abrir() as leitor:
+        return leitor.ler_base(base.workspace_id, CAMPOS)
+
+
+def ler_empresa(base: BaseDeEmpresas, company_id: str) -> Linhas | None:
+    with base.abrir() as leitor:
+        return leitor.ler_empresa(base.workspace_id, company_id, CAMPOS)

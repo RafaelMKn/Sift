@@ -130,6 +130,17 @@ def ligar_prospeccao_sintetica(workspace: Path, saida: Path):
     return ligar_prospeccao(banco, catalogo)
 
 
+def ligar_empresas_sinteticas(saida: Path):
+    """A base de empresas (#322) sobre o mesmo banco: 4 empresas sintéticas e as 3 da prospecção."""
+    sys.path[:0] = [str(TESTES / "empresas_web")]
+    from demonstracao import semear
+
+    from raio_x.cli import ligar_empresas
+
+    semear(saida)
+    return ligar_empresas(saida)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
@@ -159,7 +170,14 @@ def main():
             execucao=ligar_execucao_web(saida) if args.execucao_duravel else None,
         )
         prospeccao = ligar_prospeccao_sintetica(args.workspace, saida)
-        app = criar_app(saida, dist=DIST, tarefas=tarefas, prospeccao=prospeccao)
+        empresas = ligar_empresas_sinteticas(saida)
+        app = criar_app(
+            saida,
+            dist=DIST,
+            tarefas=tarefas,
+            prospeccao=prospeccao,
+            empresas=empresas,
+        )
         servidor = uvicorn.Server(
             uvicorn.Config(app, ws="none", timeout_graceful_shutdown=3)
         )

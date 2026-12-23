@@ -1,6 +1,41 @@
 {
   "components": {
     "schemas": {
+      "ApelidoDaEmpresa": {
+        "properties": {
+          "establishment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Establishment Id"
+          },
+          "gravado_em": {
+            "title": "Gravado Em",
+            "type": "string"
+          },
+          "nome": {
+            "title": "Nome",
+            "type": "string"
+          },
+          "origem": {
+            "title": "Origem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nome",
+          "origem",
+          "gravado_em",
+          "establishment_id"
+        ],
+        "title": "ApelidoDaEmpresa",
+        "type": "object"
+      },
       "Body_previa_lote_api_tarefas_lote_previa_post": {
         "properties": {
           "arquivo": {
@@ -53,6 +88,150 @@
         "title": "Body_upload_lote_api_tarefas_lote_upload_post",
         "type": "object"
       },
+      "Campo": {
+        "properties": {
+          "estado": {
+            "$ref": "#/components/schemas/Estado"
+          },
+          "leituras": {
+            "description": "Vazia só quando `ausente`; mais de uma quando há mais de um valor.",
+            "items": {
+              "$ref": "#/components/schemas/Leitura"
+            },
+            "title": "Leituras",
+            "type": "array"
+          }
+        },
+        "required": [
+          "estado",
+          "leituras"
+        ],
+        "title": "Campo",
+        "type": "object"
+      },
+      "ContatoDaEmpresa": {
+        "properties": {
+          "campo": {
+            "title": "Campo",
+            "type": "string"
+          },
+          "establishment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Establishment Id"
+          },
+          "estado": {
+            "$ref": "#/components/schemas/Estado"
+          },
+          "leitura": {
+            "$ref": "#/components/schemas/Leitura"
+          }
+        },
+        "required": [
+          "campo",
+          "estado",
+          "leitura",
+          "establishment_id"
+        ],
+        "title": "ContatoDaEmpresa",
+        "type": "object"
+      },
+      "DetalheDaEmpresa": {
+        "properties": {
+          "apelidos": {
+            "items": {
+              "$ref": "#/components/schemas/ApelidoDaEmpresa"
+            },
+            "title": "Apelidos",
+            "type": "array"
+          },
+          "cnae_principal": {
+            "$ref": "#/components/schemas/Campo"
+          },
+          "cnpj_raiz": {
+            "$ref": "#/components/schemas/Campo"
+          },
+          "company_id": {
+            "title": "Company Id",
+            "type": "string"
+          },
+          "contatos": {
+            "items": {
+              "$ref": "#/components/schemas/ContatoDaEmpresa"
+            },
+            "title": "Contatos",
+            "type": "array"
+          },
+          "municipio": {
+            "$ref": "#/components/schemas/Campo"
+          },
+          "nome": {
+            "$ref": "#/components/schemas/Leitura"
+          },
+          "nome_fantasia": {
+            "$ref": "#/components/schemas/Campo"
+          },
+          "origens": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Origens",
+            "type": "array"
+          },
+          "razao_social": {
+            "$ref": "#/components/schemas/Campo"
+          },
+          "recursos": {
+            "items": {
+              "$ref": "#/components/schemas/RecursoDaEmpresa"
+            },
+            "title": "Recursos",
+            "type": "array"
+          },
+          "situacao": {
+            "$ref": "#/components/schemas/Campo"
+          },
+          "total_de_unidades": {
+            "title": "Total De Unidades",
+            "type": "integer"
+          },
+          "uf": {
+            "$ref": "#/components/schemas/Campo"
+          },
+          "unidades": {
+            "items": {
+              "$ref": "#/components/schemas/UnidadeDaEmpresa"
+            },
+            "title": "Unidades",
+            "type": "array"
+          }
+        },
+        "required": [
+          "company_id",
+          "nome",
+          "cnpj_raiz",
+          "uf",
+          "municipio",
+          "situacao",
+          "origens",
+          "total_de_unidades",
+          "razao_social",
+          "nome_fantasia",
+          "cnae_principal",
+          "unidades",
+          "apelidos",
+          "recursos",
+          "contatos"
+        ],
+        "title": "DetalheDaEmpresa",
+        "type": "object"
+      },
       "DetalheDoErro": {
         "properties": {
           "codigo": {
@@ -69,6 +248,24 @@
           "mensagem"
         ],
         "title": "DetalheDoErro",
+        "type": "object"
+      },
+      "DetalheDoErroDeEmpresas": {
+        "properties": {
+          "codigo": {
+            "title": "Codigo",
+            "type": "string"
+          },
+          "mensagem": {
+            "title": "Mensagem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "codigo",
+          "mensagem"
+        ],
+        "title": "DetalheDoErroDeEmpresas",
         "type": "object"
       },
       "EdicaoConfigIA": {
@@ -151,6 +348,17 @@
         ],
         "title": "ErroDeProspeccao",
         "type": "object"
+      },
+      "Estado": {
+        "enum": [
+          "presente",
+          "ausente",
+          "restrito",
+          "conflitante",
+          "desatualizado"
+        ],
+        "title": "Estado",
+        "type": "string"
       },
       "EstadoDoItem": {
         "enum": [
@@ -235,6 +443,63 @@
         "title": "ItemDaPreviaResposta",
         "type": "object"
       },
+      "Leitura": {
+        "properties": {
+          "desatualizada": {
+            "title": "Desatualizada",
+            "type": "boolean"
+          },
+          "fonte": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Código ou endereço da fonte; `null`: o banco não guarda a fonte.",
+            "title": "Fonte"
+          },
+          "gravado_em": {
+            "title": "Gravado Em",
+            "type": "string"
+          },
+          "lido_em": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Quando a fonte foi lida; `null` quando só há a data de gravação.",
+            "title": "Lido Em"
+          },
+          "valor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`null` só quando a fonte é restrita.",
+            "title": "Valor"
+          }
+        },
+        "required": [
+          "valor",
+          "fonte",
+          "lido_em",
+          "gravado_em",
+          "desatualizada"
+        ],
+        "title": "Leitura",
+        "type": "object"
+      },
       "NovaOferta": {
         "additionalProperties": false,
         "properties": {
@@ -270,6 +535,47 @@
           "criterio_7"
         ],
         "title": "NovaOferta",
+        "type": "object"
+      },
+      "OpcoesDeFiltro": {
+        "description": "Os valores que existem na base inteira do Workspace, em ordem alfabética.",
+        "properties": {
+          "municipios": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Municipios",
+            "type": "array"
+          },
+          "origens": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Origens",
+            "type": "array"
+          },
+          "situacoes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Situacoes",
+            "type": "array"
+          },
+          "ufs": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ufs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ufs",
+          "municipios",
+          "situacoes",
+          "origens"
+        ],
+        "title": "OpcoesDeFiltro",
         "type": "object"
       },
       "PaginaDaPreviaResposta": {
@@ -370,6 +676,50 @@
           "versoes"
         ],
         "title": "PaginaDaPreviaResposta",
+        "type": "object"
+      },
+      "PaginaDeEmpresas": {
+        "properties": {
+          "itens": {
+            "items": {
+              "$ref": "#/components/schemas/ResumoDaEmpresa"
+            },
+            "title": "Itens",
+            "type": "array"
+          },
+          "opcoes": {
+            "$ref": "#/components/schemas/OpcoesDeFiltro"
+          },
+          "proximo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proximo"
+          },
+          "total": {
+            "description": "Empresas que atendem aos filtros.",
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_na_base": {
+            "description": "Empresas do Workspace, sem filtro.",
+            "title": "Total Na Base",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "itens",
+          "proximo",
+          "total",
+          "total_na_base",
+          "opcoes"
+        ],
+        "title": "PaginaDeEmpresas",
         "type": "object"
       },
       "PedidoConsulta": {
@@ -616,6 +966,104 @@
         "title": "ProspeccaoResposta",
         "type": "object"
       },
+      "RecursoDaEmpresa": {
+        "properties": {
+          "fonte": {
+            "title": "Fonte",
+            "type": "string"
+          },
+          "gravado_em": {
+            "title": "Gravado Em",
+            "type": "string"
+          },
+          "lido_em": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lido Em"
+          },
+          "tipo": {
+            "title": "Tipo",
+            "type": "string"
+          },
+          "valor": {
+            "title": "Valor",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tipo",
+          "valor",
+          "fonte",
+          "lido_em",
+          "gravado_em"
+        ],
+        "title": "RecursoDaEmpresa",
+        "type": "object"
+      },
+      "RespostaDeErroDeEmpresas": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/DetalheDoErroDeEmpresas"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "RespostaDeErroDeEmpresas",
+        "type": "object"
+      },
+      "ResumoDaEmpresa": {
+        "properties": {
+          "cnpj_raiz": {
+            "$ref": "#/components/schemas/Campo"
+          },
+          "company_id": {
+            "title": "Company Id",
+            "type": "string"
+          },
+          "municipio": {
+            "$ref": "#/components/schemas/Campo"
+          },
+          "nome": {
+            "$ref": "#/components/schemas/Leitura"
+          },
+          "origens": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Origens",
+            "type": "array"
+          },
+          "situacao": {
+            "$ref": "#/components/schemas/Campo"
+          },
+          "total_de_unidades": {
+            "title": "Total De Unidades",
+            "type": "integer"
+          },
+          "uf": {
+            "$ref": "#/components/schemas/Campo"
+          }
+        },
+        "required": [
+          "company_id",
+          "nome",
+          "cnpj_raiz",
+          "uf",
+          "municipio",
+          "situacao",
+          "origens",
+          "total_de_unidades"
+        ],
+        "title": "ResumoDaEmpresa",
+        "type": "object"
+      },
       "SelecaoResposta": {
         "properties": {
           "criada": {
@@ -658,6 +1106,39 @@
           "criada"
         ],
         "title": "SelecaoResposta",
+        "type": "object"
+      },
+      "UnidadeDaEmpresa": {
+        "properties": {
+          "cnpj": {
+            "$ref": "#/components/schemas/Campo"
+          },
+          "endereco": {
+            "$ref": "#/components/schemas/Campo"
+          },
+          "establishment_id": {
+            "title": "Establishment Id",
+            "type": "string"
+          },
+          "municipio": {
+            "$ref": "#/components/schemas/Campo"
+          },
+          "situacao": {
+            "$ref": "#/components/schemas/Campo"
+          },
+          "uf": {
+            "$ref": "#/components/schemas/Campo"
+          }
+        },
+        "required": [
+          "establishment_id",
+          "cnpj",
+          "endereco",
+          "uf",
+          "municipio",
+          "situacao"
+        ],
+        "title": "UnidadeDaEmpresa",
         "type": "object"
       },
       "ValidationError": {
@@ -756,6 +1237,205 @@
           }
         },
         "summary": "Atualizar Config Ia"
+      }
+    },
+    "/api/empresas": {
+      "get": {
+        "operationId": "listar_empresas_api_empresas_get",
+        "parameters": [
+          {
+            "description": "Nome, apelido ou começo do CNPJ.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Nome, apelido ou começo do CNPJ.",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sigla, como `SP`.",
+            "in": "query",
+            "name": "uf",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Sigla, como `SP`.",
+              "title": "Uf",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Nome inteiro do município.",
+            "in": "query",
+            "name": "municipio",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Nome inteiro do município.",
+              "title": "Municipio",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Situação cadastral, como `ativa`.",
+            "in": "query",
+            "name": "situacao",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Situação cadastral, como `ativa`.",
+              "title": "Situacao",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Código de `opcoes.origens`.",
+            "in": "query",
+            "name": "origem",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Código de `opcoes.origens`.",
+              "title": "Origem",
+              "type": "string"
+            }
+          },
+          {
+            "description": "De 1 a 100.",
+            "in": "query",
+            "name": "tamanho",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "description": "De 1 a 100.",
+              "title": "Tamanho",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "O `proximo` da página anterior.",
+            "in": "query",
+            "name": "apos",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "O `proximo` da página anterior.",
+              "title": "Apos"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginaDeEmpresas"
+                }
+              }
+            },
+            "description": "Uma página da base, por nome."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "`filtro_invalido`, `cursor_invalido` ou `parametro_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido (`leitura_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`empresas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Listar Empresas"
+      }
+    },
+    "/api/empresas/{company_id}": {
+      "get": {
+        "operationId": "obter_empresa_api_empresas__company_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "title": "Company Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetalheDaEmpresa"
+                }
+              }
+            },
+            "description": "A identidade gravada da empresa."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Não há empresa com esse id neste Workspace (`empresa_inexistente`)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido (`leitura_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`empresas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Obter Empresa"
       }
     },
     "/api/fila": {
