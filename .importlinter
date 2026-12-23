@@ -97,15 +97,21 @@ forbidden_modules = raio_x.provedores_ia
 # proíbe o import direto.
 allow_indirect_imports = True
 
-[importlinter:contract:listas-sem-infraestrutura]
-name = Listas não dependem de db, web, coleta, catálogo nem IA
+[importlinter:contract:qualificacao-sem-infraestrutura]
+name = Qualificação não depende de db, web, coleta nem catálogo
 type = forbidden
-source_modules = raio_x.listas
+source_modules = raio_x.qualificacao
 forbidden_modules =
     raio_x.db
     raio_x.web
     raio_x.coleta
     raio_x.catalogo
+
+[importlinter:contract:qualificacao-sem-ia]
+name = Qualificação não importa IA
+type = forbidden
+source_modules = raio_x.qualificacao
+forbidden_modules =
     raio_x.provedores_ia
     raio_x.validador_ia
 
@@ -153,9 +159,10 @@ layers =
     cli : zona_abertura
     web
     migracao_beta
-    pipeline : lotes : exportar : execucao : listas
+    pipeline : lotes : exportar : execucao
     validador_ia
     rubricas : claims_site
+    qualificacao
     oportunidades
     evidencias
     analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : planejador_ia : site

@@ -1,11 +1,5 @@
 raio_x.erros
 raio_x.liberacao
-raio_x.listas
-raio_x.listas.base
-raio_x.listas.bloqueio
-raio_x.listas.erros
-raio_x.listas.lista
-raio_x.listas.normalizacao
 raio_x.provedores_ia
 raio_x.arquivos
 raio_x.observabilidade
@@ -85,6 +79,10 @@ raio_x.oportunidades.briefing
 raio_x.oportunidades.entrada
 raio_x.oportunidades.erros
 raio_x.oportunidades.regras
+raio_x.qualificacao
+raio_x.qualificacao.erros
+raio_x.qualificacao.regras
+raio_x.qualificacao.tipos
 raio_x.validador_ia
 raio_x.db.sqlite
 raio_x.db.sqlite_base
