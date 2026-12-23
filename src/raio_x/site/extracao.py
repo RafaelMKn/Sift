@@ -91,6 +91,19 @@ _PROFUNDIDADE_JSON_LD: Final = 8
 _NOS_JSON_LD: Final = 500
 _BLOCOS_JSON_LD: Final = 20
 _TIPO_SERVICO: Final = "Service"
+_LIMITE_DE_TEXTO: Final = 300
+# A ordem em que o endereço é montado.
+_PARTES_DO_ENDERECO: Final = (
+    "streetAddress",
+    "addressLocality",
+    "addressRegion",
+    "postalCode",
+    "addressCountry",
+)
+# Em minúsculas: o `@type` de pessoa é comparado sem diferenciar a caixa.
+_TIPOS_DE_PESSOA: Final = frozenset(
+    {"person", "patient", "physician", "individualphysician"}
+)
 
 # A captura inclui os separadores de normalizar_cnpj. A forma decide se é
 # seguro atribuir os dígitos a um único número, antes de publicar o campo.
@@ -271,6 +284,15 @@ class Campo:
 
 
 @dataclass(frozen=True, slots=True)
+class Declarado:
+    """Propriedade institucional de um nó do JSON-LD, com todos os `@type` dele."""
+
+    propriedade: str  # "legalName", "address" ou "description"
+    campo: Campo
+    tipos: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class DadosDoSite:
     """Campos extraídos de uma página. Campo não encontrado é uma tupla vazia."""
 
@@ -286,6 +308,9 @@ class DadosDoSite:
     # Um resumo construído por outro leitor não prova que a identidade foi lida por inteiro.
     identidade_completa: bool = False
     perfis_declarados: tuple[Campo, ...] = ()
+    declarados: tuple[Declarado, ...] = ()
+    # `name` e `legalName` de nó de pessoa da página, em `casefold`.
+    nomes_de_pessoa: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -502,8 +527,12 @@ def _blocos_json_ld(arvore: Any, leitura: _Leitura) -> Iterator[Any]:
         yield bloco
 
 
-def _nos_json_ld(arvore: Any, leitura: _Leitura) -> list[dict[str, Any]]:
-    """Objetos JSON-LD (Extruct), um bloco por vez: bloco ilegível é ignorado, os demais ficam."""
+def _nos_json_ld(
+    arvore: Any, leitura: _Leitura
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(todos os nós com `@type`, só os do topo de cada bloco).
+
+    Objetos JSON-LD (Extruct), um bloco por vez: bloco ilegível é ignorado, os demais ficam."""
     extrator = JsonLdExtractor()
     itens: list[Any] = []
     for bloco in _blocos_json_ld(arvore, leitura):
@@ -515,7 +544,20 @@ def _nos_json_ld(arvore: Any, leitura: _Leitura) -> list[dict[str, Any]]:
         if leitura.completa and not _bloco_integro(bloco, lidos):
             leitura.completa = False
         itens.extend(lidos)
-    return [no for item in itens for no in _percorrer(item, leitura) if "@type" in no]
+    todos = [no for item in itens for no in _percorrer(item, leitura) if "@type" in no]
+    return todos, list(_do_topo(itens))
+
+
+def _do_topo(itens: list[Any]) -> Iterator[dict[str, Any]]:
+    """O objeto do bloco e os membros do `@graph` dele; o que vem aninhado fica fora."""
+    for item in itens[:_NOS_JSON_LD]:
+        if not isinstance(item, dict):
+            continue
+        grafo = item.get("@graph")
+        membros = grafo if isinstance(grafo, list) else [grafo]
+        for no in (item, *membros[:_NOS_JSON_LD]):
+            if isinstance(no, dict) and "@type" in no:
+                yield no
 
 
 def _identidade_legivel(no: dict[str, Any]) -> bool:
@@ -605,6 +647,101 @@ def _servicos_json_ld(nos: list[dict[str, Any]], url: str) -> Iterator[Campo]:
     for tipo, campo in _campos_json_ld(nos, url):
         if tipo == _TIPO_SERVICO and campo.rotulo == f"{tipo}.name":
             yield Campo(campo.valor, campo.origem)
+
+
+# ------------------------------------------------------------------ institucional
+
+
+def nome_do_tipo(tipo: str) -> str:
+    """`schema:Person` e `#Person` valem `Person`; a forma de URL já chega sem o caminho."""
+    return tipo.rpartition(":")[2].rpartition("#")[2]
+
+
+def e_tipo_de_pessoa(tipos: Iterable[str]) -> bool:
+    return any(nome_do_tipo(t).casefold() in _TIPOS_DE_PESSOA for t in tipos)
+
+
+def _lista(valor: Any) -> list[Any]:
+    return valor[:LIMITE_LISTA] if isinstance(valor, list) else [valor]
+
+
+def _enderecos(no: dict[str, Any]) -> Iterator[tuple[str, str]]:
+    """(endereço montado, a parte mais longa dele, que serve de trecho)."""
+    for objeto in _lista(no.get("address")):
+        if not isinstance(objeto, dict):
+            continue
+        if "@type" in objeto and "PostalAddress" not in map(
+            nome_do_tipo, _tipos(objeto)
+        ):
+            continue
+        partes = [t for p in _PARTES_DO_ENDERECO if (t := _texto_seguro(objeto.get(p)))]
+        valor = ", ".join(partes)
+        if partes and len(valor) <= _LIMITE_DE_TEXTO:
+            yield valor, max(partes, key=len)
+
+
+def _declarado(
+    propriedade: str, valor: str, trecho: str, tipos: tuple[str, ...], url: str
+) -> Declarado:
+    origem = Origem(url, SELETOR_JSON_LD, trecho[:LIMITE_TRECHO])
+    return Declarado(propriedade, Campo(valor, origem), tipos)
+
+
+def _declarados(
+    nos: list[dict[str, Any]],
+    topo: list[dict[str, Any]],
+    url: str,
+    mantidos: frozenset[Campo],
+) -> tuple[Declarado, ...]:
+    """`legalName` de qualquer nó; endereço e descrição só de nó do topo desta página."""
+    saida: dict[str, dict[tuple[str, tuple[str, ...]], Declarado]] = {
+        "legalName": {},
+        "address": {},
+        "description": {},
+    }
+
+    def juntar(
+        propriedade: str, valor: str, trecho: str, tipos: tuple[str, ...]
+    ) -> None:
+        vistos = saida[propriedade]
+        limite = LIMITE_JSON_LD if propriedade == "legalName" else LIMITE_LISTA
+        if len(vistos) < limite:
+            vistos.setdefault(
+                (valor, tipos), _declarado(propriedade, valor, trecho, tipos, url)
+            )
+
+    for no in nos:
+        tipos = tuple(map(nome_do_tipo, _tipos(no)))
+        # Nó que o limite de campos cortou não propõe razão social.
+        if all(c in mantidos for _, c in _campos_json_ld([no], url)):
+            for nome in _valores(no, "legalName", url):
+                juntar("legalName", nome, nome, tipos)
+    for no in topo:
+        tipos = tuple(map(nome_do_tipo, _tipos(no)))
+        sites = _valores(no, "url", url)
+        # Nó que declara só outro host é de outra organização.
+        if e_tipo_de_pessoa(tipos) or (
+            sites and _host(url) not in {_host(s) for s in sites}
+        ):
+            continue
+        for endereco, trecho in _enderecos(no):
+            juntar("address", endereco, trecho, tipos)
+        for bruto in _lista(no.get("description")):
+            if texto := _texto_seguro(bruto, _LIMITE_DE_TEXTO):
+                juntar("description", texto, texto, tipos)
+    return tuple(d for vistos in saida.values() for d in vistos.values())
+
+
+def _nomes_de_pessoa(nos: list[dict[str, Any]], url: str) -> tuple[str, ...]:
+    return tuple(
+        dict.fromkeys(
+            valor.casefold()
+            for no in nos
+            if e_tipo_de_pessoa(_tipos(no))
+            for propriedade in ("name", "legalName")
+            for valor in _valores(no, propriedade, url)
+        )
+    )
 
 
 # ------------------------------------------------------------------ CNPJ
@@ -860,7 +997,7 @@ def extrair(url: str, html: str) -> DadosDoSite:
     url = _validar_url(url)
     leitura = _Leitura()
     arvore = _ler_arvore(_validar_html(html), leitura)
-    nos = _nos_json_ld(arvore, leitura)
+    nos, topo = _nos_json_ld(arvore, leitura)
     secoes = _secoes_de_servicos(arvore)
     _LIMPEZA(arvore)
     da_pagina, identidade = _pedacos_da_pagina(arvore)
@@ -882,4 +1019,6 @@ def extrair(url: str, html: str) -> DadosDoSite:
         telefones=_telefones(contatos, url),
         whatsapps=_whatsapps(arvore, pedacos, url),
         perfis_declarados=_unicos(_perfis_declarados(arvore, url), LIMITE_LISTA),
+        declarados=_declarados(nos, topo, url, frozenset(json_ld)),
+        nomes_de_pessoa=_nomes_de_pessoa(nos, url),
     )

@@ -83,19 +83,28 @@ O pacote [`raio_x.claims_site`](../../src/raio_x/claims_site/__init__.py) liga a
 | --- | --- | --- | --- |
 | `cnpj` | `cnpjs` | 14 dígitos | `risco` |
 | `razao_social` | só `legalName` de nó de organização no JSON-LD | texto declarado | `risco` |
+| `endereco` | `address` do nó de organização ([extração](site.md#campos)) | partes presentes, separadas por vírgula | `risco` |
+| `descricao_institucional` | `description` do nó de organização | texto declarado, até 300 caracteres | `comercial` |
 | `telefone` | `telefones` e `whatsapps` | dígitos com o código do país (`0800` sem ele) | `comercial` |
 | `email` | `emails` | minúsculas | `comercial` |
 | `perfil_social` | `perfis_declarados` | `instagram/nome` | `comercial` |
 
-As dimensões são uma escolha inicial, a calibrar. `endereco` e `descricao_institucional` **não são propostos**: `DadosDoSite` não os carrega, então os eixos `endereco_fisico` e `apresentacao` ficam `desconhecido`. E-mail e telefone são os que [`raio_x.contatos`](../../src/raio_x/contatos.py) aceita. Nome de pessoa não vira campo: `legalName` só é lido de nó `Organization`, `Corporation`, `LocalBusiness`, `MedicalBusiness`, `MedicalClinic`, `MedicalOrganization`, `Dentist`, `OnlineBusiness`, `OnlineStore`, `ProfessionalService` ou `Store`; nó `Person` e outros tipos não propõem, e um valor que um nó `Person` também declara fica de fora.
+As dimensões são uma escolha inicial, a calibrar. E-mail e telefone são os que [`raio_x.contatos`](../../src/raio_x/contatos.py) aceita.
 
-**Limite: dados de terceiro.** A proposta não distingue a empresa de outra citada na mesma página. O CNPJ da agência no rodapé e a razão social da editora no JSON-LD podem virar Claim `observado` do alvo, ou entrar em conflito com o dado verdadeiro.
+**Tipos de organização.** Razão social, endereço e descrição usam a mesma lista, `_TIPOS_DE_ORGANIZACAO` em [`proposta.py`](../../src/raio_x/claims_site/proposta.py): `Organization` e os subtipos do schema.org (baixados em 23/12/2026), sem `Physician`, `IndividualPhysician` e `PhysiciansOffice`. Basta um dos `@type` do nó estar na lista. Valor declarado só por nó de outro tipo sai em `descartadas` com `tipo_desconhecido`; isso inclui, por exemplo, a `description` de um `WebSite`.
+
+**Nome de pessoa.** Nó que também se declara `Person`, `Patient`, `Physician` ou `IndividualPhysician` (sem diferenciar maiúsculas, inclusive nas formas com URL e com `#`) não propõe nenhum dos três campos, e não gera descarte. O nome legal igual ao `name` ou `legalName` de um nó de pessoa da página também fica fora, e o de um nó cortado pelo limite de campos não é proposto.
+
+**Endereço e descrição.** Só vale o nó do topo do bloco ou do `@graph`: o que vem aninhado em pessoa, evento, vaga, resenha ou outra organização não é lido, nem o de um `department` ou `publisher` escrito por dentro. Nada é montado do texto solto da página. O trecho do endereço é a parte mais longa dele, então a Evidence sustenta essa parte, e o valor completo é o do Claim. Os dois campos são de [valor único](evidencias.md): duas unidades com endereços diferentes, ou duas descrições diferentes, para o mesmo alvo deixam os Claims `conflitante`.
+
+**Limite: dados de terceiro.** A proposta não distingue a empresa de outra citada na mesma página: um nó de topo de outra organização, sem `url` ou referenciado só por `@id`, passa pelo filtro de endereço e descrição. O CNPJ da agência no rodapé e a razão social da editora no JSON-LD podem virar Claim `observado` do alvo, ou entrar em conflito com o dado verdadeiro.
 
 `registrar(...)` grava, para um Snapshot já gravado, uma FieldObservation (`versao_extracao` `site-1`), o Claim, a Evidence e o vínculo. A FieldObservation fica sem alvo (ADR 0010, regra 3); o Claim leva o alvo recebido, que precisa existir no Workspace, senão nada é gravado (`ReferenciaInexistente`). A atribuição da observação a uma unidade foi adiada e será decidida na parte 4 da #43: até lá, a observação fica sempre sem alvo e o Claim mantém o dele. Como o valor é canônico e quase nunca aparece assim no texto, o vínculo sai pelo método `campo`. O trecho precisa estar literalmente no Snapshot, pela mesma regra do [serviço de evidências](evidencias.md); o que o trecho prova é que ele está na página, e não que mostra o valor (o trecho é o começo do bloco, e o de um link de WhatsApp é o texto da âncora).
 
 | `motivo` do descarte | Quando |
 | --- | --- |
 | `trecho_nao_literal` | o trecho não está no Snapshot ou é curto demais |
+| `tipo_desconhecido` | razão social, endereço ou descrição declarados só por nó de tipo fora da lista |
 | `fonte_restrita` | a política da ocorrência proíbe guardar o conteúdo; nada é registrado |
 
 O descarte traz só o campo e o código. O que o Snapshot guarda decide o que se perde: num Snapshot em texto, sem o JSON-LD, é descartado todo campo cujo trecho veio do JSON-LD e não aparece no texto, como `razao_social`.
