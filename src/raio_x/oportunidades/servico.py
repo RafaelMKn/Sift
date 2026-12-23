@@ -81,6 +81,7 @@ class CodigoDaGravacao(StrEnum):
     CLAIM_DIFERE_DO_GRAVADO = "claim_difere_do_gravado"
     CITACAO_FORA_DA_ENTRADA = "citacao_fora_da_entrada"
     CONTATO_NO_TEXTO = "contato_no_texto"
+    FIT_SEM_EVIDENCIA = "fit_sem_evidencia"
     PROPOSTA_SEM_IA = "proposta_sem_ia"
     CODIGO_DIFERE_DA_CHAVE = "codigo_difere_da_chave"
     MARCA_FORA_DO_HISTORICO = "marca_fora_do_historico"
@@ -93,6 +94,7 @@ _MENSAGENS: dict[CodigoDaGravacao, str] = {
     CodigoDaGravacao.CLAIM_DIFERE_DO_GRAVADO: "Um Claim recebido não é o que está gravado; leia de novo.",
     CodigoDaGravacao.CITACAO_FORA_DA_ENTRADA: "A proposição cita um Claim que não está na entrada.",
     CodigoDaGravacao.CONTATO_NO_TEXTO: "O texto da proposição repete um telefone ou e-mail de um Claim.",
+    CodigoDaGravacao.FIT_SEM_EVIDENCIA: "O Fit tem nota, mas nenhuma evidência a sustenta.",
     CodigoDaGravacao.PROPOSTA_SEM_IA: "A chave `sem_ia` só vale para a proposição vazia.",
     CodigoDaGravacao.CODIGO_DIFERE_DA_CHAVE: "A chave da IA só vale para `proposta` e `sem_proposta`; os demais códigos usam `sem_ia`.",
     CodigoDaGravacao.MARCA_FORA_DO_HISTORICO: "A marca de um Claim citado não está no histórico dele.",
@@ -242,16 +244,20 @@ def _ids(valores: object) -> tuple[str, ...]:
     return tuple(sorted({texto(v) for v in valores}))
 
 
-def _conferir_fit(fit: object) -> RegistroDoFit:
+def _conferir_fit(fit: object, nota: int | None) -> RegistroDoFit:
+    """Nota sem evidência é recusada, como na trava 4 de `raio_x.analise`."""
     if not isinstance(fit, RegistroDoFit):
         raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
-    return RegistroDoFit(
+    conferido = RegistroDoFit(
         _conferir_forma(
             _FORMA_DE_SHA256, fit.chave_do_fit, CodigoDaGravacao.CHAVE_INVALIDA
         ),
         _conferir_forma(_CODIGO, fit.codigo, CodigoDaGravacao.CODIGO_INVALIDO),
         _ids(fit.evidence_ids),
     )
+    if nota is not None and not conferido.evidence_ids:
+        raise GravacaoRecusada(CodigoDaGravacao.FIT_SEM_EVIDENCIA)
+    return conferido
 
 
 def _digitos(valor: str) -> str:
@@ -570,7 +576,7 @@ class ServicoOportunidades:
             _conferir_forma(
                 _FORMA_DE_SHA256, chave_da_ia, CodigoDaGravacao.CHAVE_INVALIDA
             )
-        do_fit = _conferir_fit(fit)
+        do_fit = _conferir_fit(fit, conferida.fit.nota)
         if not isinstance(proposicao, RegistroDaProposicao):
             raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
         em = self._agora()

@@ -68,6 +68,7 @@ Lacuna não afirma ausência: um Claim `desconhecido` não vira fato nem "não t
 - **Resposta que já existe.** `buscar_resposta` diz se a entrada já tem resposta daquela IA, para não chamá-la de novo. Para pôr a análise achada em vigor, registre a `proposicao` dela com a mesma chave.
 - **Vigente.** É a última gravada para o alvo e a oferta, pela ordem de gravação, não pela data. Se uma entrada antiga volta a valer (o Fit vai de 7 a 3 e volta a 7), a análise dela volta a ser a vigente, sem duplicar. Repetir uma análise da entrada que já está em vigor não troca a vigente, salvo se a vigente for a sem IA e a repetida tiver IA.
 - **Só de acréscimo.** O banco recusa alterar, apagar, substituir e acrescentar partes a uma análise fechada, também por SQL direto. Uma falha não deixa análise pela metade, nem dentro de uma transação maior. A versão 1 do briefing é montada da análise e não é gravada; a primeira edição é a 2.
+- **Nota do Fit exige evidência.** Quem grava informa os `evidence_ids` que sustentam a nota, inclusive a nota 0 (`proibido`). Fit sem nota pode vir sem evidência. É a mesma regra da trava 4 de `raio_x.analise`.
 - **Claims conferidos.** Cada Claim da entrada é relido do banco com o mesmo `prazo` de frescor. Se o valor, o estado ou as evidências não forem os gravados, a análise é recusada.
 - **Nenhum valor de Claim é copiado.** A tabela guarda o id e a marca (SHA-256 do campo e do valor). A proposição que repete o telefone ou o e-mail de um Claim da entrada é recusada. O texto que uma pessoa escreve ao editar o briefing é guardado como veio.
 - **Claim corrigido depois.** A leitura procura no histórico do Claim o valor que tem aquela marca. O fato sai com o valor da época e `corrigido_depois`, e o texto dele diz isso. Marca fora do histórico é recusada.
@@ -83,6 +84,7 @@ Recusas próprias da gravação (`GravacaoRecusada`), sempre com mensagem fixa, 
 | `chave_invalida` | chave do Fit ou da IA que não é SHA-256 |
 | `claim_difere_do_gravado` | Claim recebido diferente do banco |
 | `citacao_fora_da_entrada` | proposição cita Claim que não está na entrada |
+| `fit_sem_evidencia` | Fit com nota e nenhum `evidence_id` |
 | `contato_no_texto` | proposição repete telefone ou e-mail de um Claim |
 | `proposta_sem_ia` | proposição com texto ou citação gravada com a chave `sem_ia` |
 | `codigo_difere_da_chave` | chave da IA com código de falha, ou `sem_ia` com `proposta` ou `sem_proposta` |

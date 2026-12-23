@@ -25,7 +25,11 @@ from oportunidades_sqlite_suporte import (
 )
 
 from raio_x.empresas import Alvo
-from raio_x.erros import ConflitoDeIdentidade, ReferenciaInexistente
+from raio_x.erros import (
+    ConflitoDeIdentidade,
+    ReferenciaInexistente,
+    RegistroImutavel,
+)
 from raio_x.evidencias import EstadoClaim
 from raio_x.oportunidades import (
     SEM_IA,
@@ -105,6 +109,21 @@ def test_issue_315_mesma_entrada_duas_vezes_deixa_uma_linha(banco):
     assert (primeira.criada, segunda.criada) == (True, False)
     assert segunda.analise == primeira.analise
     assert banco.contar("oportunidade") == banco.contar("oportunidade_vigencia") == 1
+
+
+def test_issue_315_id_ja_usado_por_outra_analise_e_recusado(banco):
+    primeira = banco.gravar().analise
+    outra = Banco(banco.pasta)  # Recomeça os ids em `op-1`.
+    try:
+        with pytest.raises(RegistroImutavel):
+            outra.gravar(outra.entrada(nota=3))
+        assert (ids(banco), vigente(banco)) == (["op-1"], "op-1")
+        assert banco.servico.obter(WS_A, "op-1") == primeira
+        # Par oposto: com id livre, a mesma análise entra.
+        assert outra.gravar(outra.entrada(nota=3)).criada
+        assert ids(banco) == ["op-1", "op-2"]
+    finally:
+        outra.arm.fechar()
 
 
 def test_issue_315_duas_conexoes_com_a_mesma_entrada_deixam_uma_linha(banco):
@@ -398,6 +417,20 @@ def test_issue_315_codigo_e_conferido_so_pela_forma(banco, codigo, aceito):
                 CodigoDaGravacao.CODIGO_INVALIDO,
                 lambda i=entrada, e=extra: banco.gravar(i, **e),
             )
+
+
+@pytest.mark.parametrize("nota", [0, 3, 7, 10])
+def test_issue_315_nota_sem_evidencia_e_recusada(banco, nota):
+    entrada, sem_evidencia = banco.entrada(nota=nota), replace(FIT, evidence_ids=())
+    recusa(
+        CodigoDaGravacao.FIT_SEM_EVIDENCIA,
+        lambda: banco.gravar(entrada, fit=sem_evidencia),
+    )
+    assert banco.contar("oportunidade") == 0
+    # Pares opostos: a mesma nota com evidência, e o Fit sem nota e sem evidência.
+    assert banco.gravar(entrada).analise.fit.evidence_ids == FIT.evidence_ids
+    sem_nota = banco.gravar(banco.entrada(nota=None), fit=sem_evidencia).analise
+    assert (sem_nota.oportunidade.fit_nota, sem_nota.fit) == (None, sem_evidencia)
 
 
 @pytest.mark.parametrize("chave", ["", "sem ia", "A" * 64, "a" * 63, None])
