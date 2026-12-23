@@ -74,7 +74,7 @@ Estudo documental de quatro fontes condicionais (Google Maps/Places, Instagram/M
 
 ## Perguntas para decisão em lote
 
-As perguntas são as do [manifesto](politicas-fontes.md#perguntas-a-confirmar), ligadas à [#53](https://github.com/RafaelMKn/Sift/issues/53). Cada uma traz opções e a recomendação do time com o motivo. Nenhuma está decidida.
+As perguntas são as do [manifesto](politicas-fontes.md#perguntas-a-confirmar), ligadas à [#53](https://github.com/RafaelMKn/Sift/issues/53). Cada uma traz opções e a recomendação do time com o motivo, como estavam antes das respostas. O que foi respondido está em [Respostas registradas](#respostas-registradas); onde a recomendação diverge (o cache na P7), vale a resposta.
 
 | P | Pergunta | Opções | Recomendação e motivo |
 |---|---|---|---|
@@ -84,11 +84,23 @@ As perguntas são as do [manifesto](politicas-fontes.md#perguntas-a-confirmar), 
 | P13 | Instagram: qual é o limite numérico oficial de Business Discovery? | **A.** Registrar que Business Discovery usa token de usuário, cuja cota a Meta não divulga, e manter o valor numérico pendente até medi-lo no App Review, depois do Beta. **B.** Usar a fórmula de token de app (200 × usuários por hora) como estimativa. | **A.** A fórmula de 200 × usuários vale para token de app, e o endpoint exige token de usuário, então ela não responde à pergunta. É a mesma pendência e a mesma recomendação do manifesto (medir no App Review). |
 | P14 | Instagram: a Meta confirma por escrito que Business Discovery pode alimentar lista de Leads B2B entregue ao cliente, sem reuso entre clientes, e que isso não é "licenciar" Platform Data? | **A.** Manter a decisão vigente: depois do Beta, Business Verification, App Review e pedido de confirmação escrita; sem a confirmação, não integra. **B.** Encerrar a avaliação: o Sift fica só com o link ou @ publicado no site da empresa. **C.** Integrar só para exibir no app, sem exportar dado do Instagram; mera exibição exige "prior permission" da Meta (Developer Policies, 6.2). | **A.** É a decisão registrada, e os termos (3.a.iv, 5.b e 6.a.iv) não respondem à pergunta sozinhos. Se a Meta não confirmar, a recomendação passa a ser **B**. |
 
+## Respostas registradas
+
+Respostas do mantenedor **registradas por agente** (Tech Lead, IA) na [#53](https://github.com/RafaelMKn/Sift/issues/53): o texto não é do mantenedor. O registro vigente, sem mudança de status, está no [manifesto](politicas-fontes.md#respostas-sobre-as-fontes-condicionais).
+
+| P | Resposta registrada | Data e fonte |
+|---|---|---|
+| P7 | 1 requisição por segundo, sempre uma consulta por ação do usuário e sem lote. Sem cache. | 22/12/2026, [registro](https://github.com/RafaelMKn/Sift/issues/53#issuecomment-7970133180). |
+| P8 | Só consulta avulsa. A resposta não é guardada nem exportada; sem cache. | Decisão de 21/12/2026, [registro de 22/12/2026](https://github.com/RafaelMKn/Sift/issues/53#issuecomment-7968920104); confirmada em 22/12/2026, [registro](https://github.com/RafaelMKn/Sift/issues/53#issuecomment-7970133180). |
+| P12 | Google Maps fora do Beta. | Decisão de 21/12/2026, [registro de 22/12/2026](https://github.com/RafaelMKn/Sift/issues/53#issuecomment-7968920104). |
+| P13 | Só o link que o site da empresa publica. O limite numérico não foi informado. | Decisão de 21/12/2026, [registro de 22/12/2026](https://github.com/RafaelMKn/Sift/issues/53#issuecomment-7968920104). |
+| P14 | Só o link que o site da empresa publica. Não há confirmação da Meta. | Decisão de 21/12/2026, [registro de 22/12/2026](https://github.com/RafaelMKn/Sift/issues/53#issuecomment-7968920104). |
+
 ## Propostas (não valem até um PR no manifesto)
 
 - Google Maps: status de `só com API/contrato` para `proibido` no manifesto, pelo motivo da matriz. Na tabela de direitos, Executa e Repassa já são `não` e não mudam.
 - LinkedIn: no manifesto, registrar que a Organization API também não cobre o uso do Sift (retenção e exportação), além do Contrato do Usuário já citado.
-- P12: se o responsável pelo produto aceitar a opção A, marcar como respondida no manifesto, com a fonte desta matriz. P13 continua pendente quanto ao valor numérico.
+- O valor numérico da P13 continua sem informação.
 
 ## O que não foi lido
 
