@@ -78,6 +78,7 @@ raio_x.oportunidades.briefing
 raio_x.oportunidades.entrada
 raio_x.oportunidades.erros
 raio_x.oportunidades.regras
+raio_x.proposicao_ia
 raio_x.validador_ia
 raio_x.db.sqlite
 raio_x.db.sqlite_base
