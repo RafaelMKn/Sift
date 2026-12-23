@@ -165,12 +165,13 @@ def test_issue_262_replace_pela_chave_do_item_na_reserva(conexao, recursivos) ->
 
 @pytest.mark.parametrize("chaves", ["ON", "OFF"])
 @pytest.mark.parametrize("apelido", ["rowid", "_rowid_", "oid"])
+@pytest.mark.parametrize(("nome", "destino"), [("z", 1), ("o", 2)])
 def test_issue_262_troca_de_rowid_no_orcamento_e_recusada(
-    conexao, apelido, chaves
+    conexao, nome, destino, apelido, chaves
 ) -> None:
     conexao.execute("INSERT " + _outro_orcamento("ws-b", "z"))
     conexao.execute(f"PRAGMA foreign_keys = {chaves}")
-    sql = f"UPDATE OR REPLACE orcamento SET {apelido} = 1 WHERE orcamento_id = 'z'"  # noqa: S608
+    sql = f"UPDATE OR REPLACE orcamento SET {apelido} = {destino} WHERE orcamento_id = '{nome}'"  # noqa: S608
     _recusado(conexao, sql, "registro_imutavel")
 
 
@@ -209,6 +210,69 @@ def test_issue_262_linha_em_rowid_menos_um_nao_trava_as_novas(conexao) -> None:
     conexao.execute(
         "INSERT INTO orcamento_violacao VALUES ('ws-a','o',8,'acoes',0,1,'x')"
     )
+
+
+# O -1 é o único `rowid` que os gatilhos ignoram: os outros negativos contam.
+@pytest.mark.parametrize("recursivos", ["ON", "OFF"])
+@pytest.mark.parametrize(
+    ("sql", "gravada", "nova"),
+    [
+        (
+            "INTO orcamento (rowid, workspace_id, orcamento_id, limite_acoes, limite_ms,"
+            " limite_bytes, limite_tokens, criado_em)"
+            " VALUES ({rowid}, 'ws-b', '{chave}', 1, 1, 1, 1, 'x')",
+            "y",
+            "z",
+        ),
+        (
+            "INTO orcamento_reserva (rowid, workspace_id, orcamento_id, reserva_id, dono,"
+            " estimativa_acoes, estimativa_ms, estimativa_bytes, estimativa_tokens,"
+            " expira_em, criada_em)"
+            " VALUES ({rowid}, 'ws-a', 'o', {chave}, 'run-1', 1, 0, 0, 0, 'x', 'x')",
+            7,
+            8,
+        ),
+        (
+            "INTO orcamento_gasto (rowid, workspace_id, orcamento_id, reserva_id, dono,"
+            " gasto_acoes, gasto_ms, gasto_bytes, gasto_tokens, confirmado_em)"
+            " VALUES ({rowid}, 'ws-a', 'o', {chave}, 'run-1', 1, 0, 0, 0, 'x')",
+            7,
+            8,
+        ),
+        (
+            "INTO orcamento_violacao (rowid, workspace_id, orcamento_id, reserva_id,"
+            " dimensao, reservado, gasto, registrada_em)"
+            " VALUES ({rowid}, 'ws-a', 'o', 1, '{chave}', 0, 1, 'x')",
+            "ms",
+            "bytes",
+        ),
+    ],
+)
+def test_issue_262_replace_sobre_rowid_negativo_e_recusado(
+    conexao, sql, gravada, nova, recursivos
+) -> None:
+    conexao.execute("INSERT " + sql.format(rowid=-2, chave=gravada))
+    conexao.execute(f"PRAGMA recursive_triggers = {recursivos}")
+    ocupado = "INSERT OR REPLACE " + sql.format(rowid=-2, chave=nova)
+    _recusado(conexao, ocupado, "registro_imutavel")
+    conexao.execute("INSERT OR REPLACE " + sql.format(rowid=-3, chave=nova))
+
+
+@pytest.mark.parametrize("recursivos", ["ON", "OFF"])
+def test_issue_262_replace_de_conteudo_sobre_rowid_negativo_e_recusado(
+    arm, recursivos
+) -> None:
+    sql = (
+        "INTO conteudo (rowid, workspace_id, sha256, tamanho, dados, criado_em)"  # noqa: S608
+        f" VALUES ({{}}, '{{}}', '{SHA}', 1, x'00', 'x')"
+    )
+    arm.snap.execute("INSERT " + sql.format(-2, "ws-a"))
+    arm.snap.execute(f"PRAGMA recursive_triggers = {recursivos}")
+    antes = _conteudo(arm.snap)
+    with pytest.raises(sqlite3.IntegrityError, match="registro_imutavel"):
+        arm.snap.execute("INSERT OR REPLACE " + sql.format(-2, "ws-b"))
+    assert _conteudo(arm.snap) == antes
+    arm.snap.execute("INSERT OR REPLACE " + sql.format(-3, "ws-b"))
 
 
 def test_issue_262_conteudo_em_rowid_menos_um_nao_trava_os_novos(arm) -> None:
