@@ -102,7 +102,7 @@ _VEDADA = {
 # Status e condição de cada fonte em `docs/coleta/politicas-fontes.md`; um teste compara a linha
 # inteira de cada uma. `permitido` executa e repassa; `só com API/contrato` não vale sem contrato
 # (nenhum foi feito), `proibido` e `desligada` não valem nunca. A BrasilAPI de CNPJ é
-# `permitido` só para consulta avulsa e a exportação ao cliente está `a confirmar` (P8): executa
+# `permitido` só para consulta avulsa e a resposta não é guardada nem exportada (P8): executa
 # sob a condição, que o Gate não verifica, e não repassa o que devolveu.
 DIREITOS_PADRAO: Mapping[str, Direitos] = MappingProxyType(
     {

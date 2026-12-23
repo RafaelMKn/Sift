@@ -67,7 +67,7 @@ No POSIX, a restauração descarta os bits especiais setuid, setgid e sticky mes
 
 ### Bancos SQLite do Beta: local, backup e restore (#103)
 
-**Local.** Os dois arquivos ficam na subpasta `banco/` de `saida/`: `saida/banco/sift.sqlite3` (banco transacional) e `saida/banco/snapshots.sqlite3` (conteúdo dos Snapshots), os nomes de [`persistencia-sqlite.md`](persistencia-sqlite.md). `raio_x.db.sqlite.pasta_do_banco(saida)` devolve a pasta. A escolha de `saida/` é por reaproveitar o que já cobre essa pasta: `sift backup`, `sift restaurar`, `scripts/implantar.sh` (que chama `sift backup`) e `scripts/reverter.sh` (que chama `sift restaurar`). Nenhum código de produção abre esse banco ainda; a migração dos JSON (#104) é quem o liga, e ela usa esse local.
+**Local.** Os dois arquivos ficam na subpasta `banco/` de `saida/`: `saida/banco/sift.sqlite3` (banco transacional) e `saida/banco/snapshots.sqlite3` (conteúdo dos Snapshots), os nomes de [`persistencia-sqlite.md`](persistencia-sqlite.md). `raio_x.db.sqlite.pasta_do_banco(saida)` devolve a pasta. A escolha de `saida/` é por reaproveitar o que já cobre essa pasta: `sift backup`, `sift restaurar`, `scripts/implantar.sh` (que chama `sift backup`) e `scripts/reverter.sh` (que chama `sift restaurar`). Abrem o banco nesse local a migração dos JSON (`raio_x.migracao_beta.migrar`, #104), que faz o backup antes, e o `sift web` (tarefas, lotes e, com catálogo, prospecção), que abre e migra sem backup automático (ver [persistência SQLite](persistencia-sqlite.md)).
 
 **Backup.** `sift backup <saida> <destino>` não ganhou opção nova. Se `saida/banco/` tem os dois arquivos:
 
