@@ -32,6 +32,9 @@ Rotas (CSV de importação do portfólio e markdown são texto):
     POST /api/tarefas/lote/previa     valida e mostra prévia; multipart: arquivo, coluna_url (opcional)
     POST /api/tarefas/lote/upload     cria lote; multipart: arquivo, coluna_url (opcional)
     POST /api/tarefas/consulta        {"url": "https://..."}
+    GET  /api/empresas                base de empresas do Workspace, com filtros e cursor (#322)
+    GET  /api/empresas/{id}           identidade, unidades, apelidos, recursos e contatos gravados
+                                      (rotas em `web/empresas.py`; 503 sem `empresas=` ligada)
     POST /api/prospeccoes             cria a ProspectingRun: congela o QueryPlan e a prévia (#154)
     GET  /api/prospeccoes/{id}        a prospecção; /previa (?tamanho=&apos=) pagina; /selecao e /duplicar (POST)
                                       (rotas em `web/prospeccoes.py`; só existem com `prospeccao=` ligada)
@@ -71,6 +74,8 @@ from raio_x.portfolio import ErroImportacao, Portfolio
 from raio_x.provedores_ia import ConfigIA
 from raio_x.observabilidade import contexto_log, ler_metricas
 from raio_x.web import dados
+from raio_x.web.empresas import registrar_empresas
+from raio_x.web.empresas_leitura import BaseDeEmpresas
 from raio_x.web.erros import registrar_erros
 from raio_x.web.prospeccoes import FabricaDeProspeccao, registrar_prospeccoes
 from raio_x.web.tarefas import ExecucaoDuravel, Tarefas
@@ -198,6 +203,7 @@ def criar_app(
     host: str = "127.0.0.1",
     prospeccao: FabricaDeProspeccao | None = None,
     execucao: ExecucaoDuravel | None = None,
+    empresas: BaseDeEmpresas | None = None,
 ) -> FastAPI:
     saida = Path(saida).resolve()
     if tarefas is None:
@@ -281,6 +287,7 @@ def criar_app(
 
     registrar_erros(app, endpoint_config_ia=atualizar_config_ia)
     registrar_prospeccoes(app, prospeccao)
+    registrar_empresas(app, empresas)
 
     @app.get("/api/fila", response_model=None)
     def fila(lote_id: str | None = None) -> dict[str, Any]:

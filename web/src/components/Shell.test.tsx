@@ -39,6 +39,8 @@ it.each([
   ["/lojas/1", "Fila"],
   ["/consulta", "Consulta"],
   ["/prospectar", "Prospectar"],
+  ["/empresas", "Empresas"],
+  ["/empresas/1", "Empresas"],
   ["/fit", "Fit com portfólio"],
   ["/config", "Provedor de IA"],
 ])(
@@ -48,11 +50,12 @@ it.each([
     await screen.findByText("OpenAI API");
     const nav = within(screen.getByRole("navigation", { name: "Principal" }));
 
-    expect(nav.getAllByRole("link")).toHaveLength(5);
+    expect(nav.getAllByRole("link")).toHaveLength(6);
     for (const [nome, href] of [
       ["Fila", "/"],
       ["Consulta", "/consulta"],
       ["Prospectar", "/prospectar"],
+      ["Empresas", "/empresas"],
       ["Fit com portfólio", "/fit"],
       ["Provedor de IA", "/config"],
     ]) {
