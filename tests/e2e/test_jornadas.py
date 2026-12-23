@@ -326,3 +326,126 @@ def test_monitor_erro_de_carregar_mais_aparece_junto_do_botao(
         expect(mais).to_be_focused()
         expect(mais).to_be_in_viewport()
         expect(aviso).to_have_count(1)
+
+
+def _itens_sob_controle(pagina: Page, app_url: str) -> tuple[str, dict]:
+    """Abre o monitor com 50 itens sintéticos e devolve o que a jornada pode mudar.
+
+    `falha`: a primeira página responde 500. `completa`: ela deixa de ter próxima.
+    `rodando`: o detalhe diz que a execução não terminou, e o polling fica ligado.
+    A segunda página sempre falha.
+    """
+    from playwright.sync_api import expect
+
+    pagina.goto(app_url)
+    pagina.get_by_label("URL do lead").fill("https://consulta-sift.example.com/")
+    pagina.get_by_role("button", name="Gerar Raio-X").click()
+    expect(pagina.get_by_text("Raio-X gerado.", exact=True)).to_be_visible()
+    pagina.goto(f"{app_url}/execucoes")
+    itens = pagina.get_by_role("region", name="Itens", exact=True)
+    rota_do_detalhe = re.compile(r"/api/tarefas/[^/?]+$")
+    with (
+        pagina.expect_response(rota_do_detalhe) as lido,
+        pagina.expect_response(re.compile(r"/itens\?")) as primeira,
+    ):
+        pagina.get_by_role("table", name="Execuções").get_by_role("link").first.click()
+    expect(itens.get_by_role("rowheader", name="preparar")).to_be_visible()
+
+    execucao, modelo = lido.value.json(), primeira.value.json()
+    linhas = [
+        {
+            **modelo["itens"][0],
+            "recurso": f"https://loja-{n}.example.com/",
+            "escopo": f"{n}:L{n}",
+        }
+        for n in range(1, 51)
+    ]
+    estado = {"falha": False, "completa": False, "rodando": False}
+
+    def responder_itens(rota):
+        if "depois=0&" not in rota.request.url or estado["falha"]:
+            rota.fulfill(status=500, json={})
+        else:
+            proximo = None if estado["completa"] else 50
+            rota.fulfill(json={**modelo, "itens": linhas, "proximo": proximo})
+
+    def responder_detalhe(rota):
+        if estado["rodando"]:
+            rota.fulfill(json={**execucao, "estado_execucao": "rodando"})
+        else:
+            rota.continue_()
+
+    pagina.route(re.compile(r"/itens\?"), responder_itens)
+    pagina.route(rota_do_detalhe, responder_detalhe)
+    return pagina.url, estado
+
+
+def _abrir_com_cinquenta(pagina: Page, detalhe: str, estado: dict, **mudancas):
+    from playwright.sync_api import expect
+
+    estado.update({"falha": False, "completa": False, "rodando": False, **mudancas})
+    pagina.goto(detalhe)
+    itens = pagina.get_by_role("region", name="Itens", exact=True)
+    expect(itens.get_by_role("row")).to_have_count(51)  # cabeçalho e 50 itens
+    return itens
+
+
+@pytest.mark.parametrize("app_url", [("--execucao-duravel",)], indirect=True)
+def test_monitor_erro_de_atualizar_itens_aparece_junto_do_botao(
+    pagina: Page, app_url: str
+):
+    """Issue 303: o erro do botão fica junto dele; o da releitura não rola a página."""
+    from playwright.sync_api import expect
+
+    detalhe, estado = _itens_sob_controle(pagina, app_url)
+    for largura, altura in ((1280, 900), (390, 844)):
+        pagina.set_viewport_size({"width": largura, "height": altura})
+
+        itens = _abrir_com_cinquenta(pagina, detalhe, estado)
+        atualizar = itens.get_by_role("button", name="Atualizar itens")
+        aviso = itens.get_by_role("alert")
+        atualizar.evaluate("(botao) => botao.scrollIntoView({block: 'end'})")
+        estado["falha"] = True
+        atualizar.click()
+        expect(aviso).to_be_in_viewport(ratio=1)
+        expect(aviso.get_by_role("button", name="Tentar de novo")).to_be_in_viewport(
+            ratio=1
+        )
+        expect(atualizar).to_be_focused()
+        expect(atualizar).to_be_in_viewport()
+        expect(aviso).to_have_count(1)
+
+        # O par oposto: a mesma falha, vinda do polling.
+        itens = _abrir_com_cinquenta(pagina, detalhe, estado, rodando=True)
+        atualizar.evaluate("(botao) => botao.scrollIntoView({block: 'end'})")
+        estado["falha"] = True
+        expect(aviso).to_have_count(1, timeout=12_000)
+        expect(aviso).not_to_be_in_viewport()
+        expect(atualizar).to_be_in_viewport()
+        tabela = itens.get_by_role("table")
+        assert aviso.bounding_box()["y"] < tabela.bounding_box()["y"]
+
+
+@pytest.mark.parametrize("app_url", [("--execucao-duravel",)], indirect=True)
+def test_monitor_releitura_automatica_nao_puxa_a_pagina(pagina: Page, app_url: str):
+    """Issue 303: a lista se completa sozinha, o botão some e a página fica parada."""
+    from playwright.sync_api import expect
+
+    detalhe, estado = _itens_sob_controle(pagina, app_url)
+    for largura, altura in ((1280, 900), (390, 844)):
+        pagina.set_viewport_size({"width": largura, "height": altura})
+        for nome in ("Carregar mais", "Tentar de novo"):
+            itens = _abrir_com_cinquenta(pagina, detalhe, estado, rodando=True)
+            mais = itens.get_by_role("button", name="Carregar mais")
+            mais.click()
+            expect(itens.get_by_role("alert")).to_have_count(1)
+            itens.get_by_role("button", name=nome).focus()
+            titulo = pagina.get_by_role("heading", level=1)
+            titulo.evaluate("(no) => no.scrollIntoView({block: 'start'})")
+            antes = titulo.bounding_box()["y"]
+
+            estado["completa"] = True
+            expect(mais).to_have_count(0, timeout=12_000)
+            expect(itens.get_by_role("alert")).to_have_count(0)
+            expect(pagina.locator(".exec-lista-itens")).to_be_focused()
+            assert titulo.bounding_box()["y"] == antes, (largura, nome)
