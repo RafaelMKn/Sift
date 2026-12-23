@@ -2,7 +2,7 @@
 
 Parte 3 da [#37](https://github.com/RafaelMKn/Sift/issues/37). A [parte 1](pistas.md) (roteador, em memória) e a parte 2 (Policy Gate) decidem quais pistas viram Action. Esta parte grava o resultado: o grafo (nós e arestas, com evidência e origem por aresta), a ligação de cada Action aprovada ao WorkItem dela e um RunEvent para cada pista aceita, descartada e negada. A lógica do roteador não muda: o serviço só lê o `Roteamento` que ele devolve.
 
-O que entra: a migração `0005_grafo_de_pistas.sql`, `raio_x.db.sqlite_grafo` (adaptador, `ArmazenamentoSqlite.grafo`) e `raio_x.execucao.grafo` (serviço e porta, na camada de Aplicação ao lado de `fila` e `ciclo`). Não entra: adaptador de fonte, executor que toma os itens da fila (parte 4 da [#34](https://github.com/RafaelMKn/Sift/issues/34)), rota HTTP e tela, e a entidade Evidence (ver "Evidência").
+O que entra: a migração `0005_grafo_de_pistas.sql`, `raio_x.db.sqlite_grafo` (adaptador, `ArmazenamentoSqlite.grafo`) e `raio_x.execucao.grafo` (serviço e porta, na camada de Aplicação ao lado de `fila` e `ciclo`). Não entra: adaptador de fonte, executor que toma os itens da fila (parte 4 da [#34](https://github.com/RafaelMKn/Sift/issues/34)), rota HTTP e tela, e a gravação da Evidence (ver "Evidência").
 
 ## Uso
 
@@ -65,7 +65,7 @@ O alinhamento com o log está em [observabilidade](observabilidade.md).
 
 ## Evidência
 
-`grafo_aresta.evidence_id` é a referência opaca de `EvidenciaRef` a `evidence (workspace_id, evidence_id)` da ADR 0010, **sem chave estrangeira**: a entidade `Evidence` ainda não tem tipo de Domínio, e quem coleta a página (o conector) não a grava antes do grafo. Uma chave estrangeira recusaria todo grafo até lá. Cada aresta tem uma evidência obrigatória e não vazia (o banco recusa uma vazia), mas a gravação não prova que a Evidência existe. A consulta que uma chave estrangeira faria lista o que ficou sem Evidência gravada:
+`grafo_aresta.evidence_id` é a referência opaca de `EvidenciaRef` a `evidence (workspace_id, evidence_id)` da ADR 0010, **sem chave estrangeira**: quem coleta a página (o conector, `raio_x.site.conector`) só monta a `EvidenciaRef` e não grava a Evidence antes do grafo. Em `src/`, a tabela `evidence` (`0002`) só é gravada pela carga da migração do Beta (`raio_x.db.sqlite_migracao`). O tipo de Domínio `raio_x.evidencias.Evidence` (#200) existe, mas é persistido em outra tabela, `claim_evidence` (`0007`, ver [evidências](evidencias.md#persistência-sqlite-217)). Uma chave estrangeira recusaria todo grafo até lá. Cada aresta tem uma evidência obrigatória e não vazia (o banco recusa uma vazia), mas a gravação não prova que a Evidência existe. A consulta que uma chave estrangeira faria lista o que ficou sem Evidência gravada:
 
 ```sql
 SELECT DISTINCT a.workspace_id, a.investigation_run_id, a.evidence_id

@@ -45,6 +45,7 @@ from raio_x.empresas import ServicoEmpresas
 from raio_x.erros import ErroSift, ReferenciaInexistente
 from raio_x.migracao_beta import WORKSPACE_BETA
 from raio_x.observacoes import ServicoObservacoes
+from raio_x.coleta import contar_erros_inesperados, texto_erros_inesperados
 from raio_x.pipeline import analisar_pasta, coletar_csv, verificar_pasta
 from raio_x.observabilidade import configurar_logging
 from raio_x.portfolio import (
@@ -479,8 +480,13 @@ def _web(a) -> int:
     return 0
 
 
-def _resumo_coleta(registros):
+def _resumo_coleta(registros) -> bool:
+    """Resume a coleta; falso quando todos os sites acessados falharam por erro inesperado."""
     print("Coleta:", dict(Counter(r["status_coleta"] for r in registros)))
+    falhas, acessados = contar_erros_inesperados(registros)
+    if falhas:
+        print(texto_erros_inesperados(falhas, acessados))
+    return not falhas or falhas < acessados
 
 
 def _resumo_verificacao(resultados):
@@ -631,8 +637,10 @@ def main(argv=None) -> int:
         if a.comando == "rodar":
             # Antes da coleta: configuração recusada não pode vir depois da rede (#68).
             ConfigIA(Path(a.saida)).ler()
-        if a.comando in ("coletar", "rodar"):
-            _resumo_coleta(_coletar(a.entrada, a.saida))
+        if a.comando in ("coletar", "rodar") and not _resumo_coleta(
+            _coletar(a.entrada, a.saida)
+        ):
+            return 1  # sem verificação: os arquivos da coleta ficam gravados
         if a.comando in ("verificar", "rodar"):
             _resumo_verificacao(verificar_pasta(a.saida))
         if a.comando == "analisar":
