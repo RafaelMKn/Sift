@@ -189,6 +189,26 @@ def test_issue_319_cada_dado_da_entrada_entra_na_chave(banco, trocas):
     assert banco.contar("qualification") == 2
 
 
+def test_issue_319_cada_parte_do_dado_de_icp_entra_na_chave(banco):
+    base = banco.entrada().icp
+    assert base is not None
+    telefone, concorrente = base.criterios
+    email = (banco.claim(WS_A, banco.alvo(), "email"),)
+    banco.qualificar()
+    for total, novo in enumerate(
+        (
+            replace(base, bloqueado=True),
+            replace(base, criterios=(telefone, replace(concorrente, atendido=None))),
+            replace(
+                base, criterios=(replace(telefone, referencias=email), concorrente)
+            ),
+        ),
+        start=2,
+    ):
+        assert banco.qualificar(banco.entrada(icp=novo)).criada
+        assert banco.contar("qualification") == total
+
+
 def test_issue_319_evidencia_nova_com_a_mesma_politica_cria_outra_linha(banco):
     antiga = banco.qualificar().qualificacao
     corrigir(banco, "com agenda on-line")
@@ -694,6 +714,26 @@ def test_issue_319_linha_adulterada_e_recusada_na_leitura(banco, tabela, troca, 
         CodigoDeRecusa.LINHA_ADULTERADA, lambda: banco.servico.obter(WS_A, "q-1")
     )
     assert "segredo" not in mensagem
+
+
+def test_issue_319_estado_que_os_gates_nao_dao_e_recusado_com_a_impressao_refeita(
+    banco,
+):
+    banco.qualificar(banco.entrada(contato=None))
+    linhas = banco.arm.qualificacoes.obter_qualificacao(WS_A, "q-1")
+    assert linhas is not None
+    linhas["qualification"][0]["estado"] = "actionable"
+    refeita = servico._impressao(linhas, icp(), politica())
+    adulterar(
+        banco.pasta,
+        "qualification",
+        f"estado = 'actionable', conteudo_sha256 = '{refeita}'",
+    )
+    recusa(CodigoDeRecusa.LINHA_ADULTERADA, lambda: banco.servico.obter(WS_A, "q-1"))
+    recusa(
+        CodigoDeRecusa.LINHA_ADULTERADA,
+        lambda: banco.servico.contar_acionaveis(WS_A, "prosp-1"),
+    )
 
 
 def test_issue_319_linha_levada_para_outro_workspace_e_recusada(banco):
