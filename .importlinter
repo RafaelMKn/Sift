@@ -97,6 +97,18 @@ forbidden_modules = raio_x.provedores_ia
 # proíbe o import direto.
 allow_indirect_imports = True
 
+[importlinter:contract:listas-sem-infraestrutura]
+name = Listas não dependem de db, web, coleta, catálogo nem IA
+type = forbidden
+source_modules = raio_x.listas
+forbidden_modules =
+    raio_x.db
+    raio_x.web
+    raio_x.coleta
+    raio_x.catalogo
+    raio_x.provedores_ia
+    raio_x.validador_ia
+
 [importlinter:contract:sem-ciclos]
 name = Módulos irmãos não formam ciclos
 type = acyclic_siblings
@@ -141,7 +153,7 @@ layers =
     cli : zona_abertura
     web
     migracao_beta
-    pipeline : lotes : exportar : execucao
+    pipeline : lotes : exportar : execucao : listas
     validador_ia
     rubricas : claims_site
     oportunidades
