@@ -155,6 +155,38 @@ O conjunto é **fechado** para que um nome novo ou digitado errado não deixe de
 
 O estado é derivado a cada leitura, então a mudança vale para os dados já gravados, sem migração.
 
+## De que unidade o trecho fala (#356)
+
+Um site pode ser de várias unidades. Antes de ligar um contato a uma delas, é preciso saber se o trecho cita aquela unidade. A regra fica num lugar só, [`raio_x.evidencias.atribuicao`](../../src/raio_x/evidencias/atribuicao.py), em duas funções puras: sem banco, rede, relógio nem log. Nada no produto as chama ainda; quem vai usar são a #321, a #326 e a #327.
+
+**`situacao_do_site(cnpjs_no_site, cnpj_do_alvo)`** compara os CNPJs que o site mostra com o da unidade procurada e devolve um `SituacaoDoSite`:
+
+| Situação | Quando |
+| --- | --- |
+| `sem_cnpj` | O site não mostra CNPJ, com ou sem CNPJ do alvo. |
+| `confirmada` | O site mostra só o CNPJ do alvo. |
+| `varias_unidades` | O site mostra o CNPJ do alvo e outros, ou só CNPJs de outras unidades da mesma raiz. |
+| `divergente` | O site mostra CNPJ, não mostra o do alvo, e ao menos um é de outra raiz. Também quando o alvo não tem CNPJ (`None`) e o site mostra algum. |
+
+A comparação usa os 14 dígitos: máscara, ordem e repetição não mudam o resultado. `cnpjs_no_site` é uma lista, tupla ou conjunto com os CNPJs de **todas** as páginas lidas. Faltar um CNPJ na lista pode transformar `varias_unidades` em `confirmada`.
+
+**`cita_so_a_unidade(trecho, cnpj)`** é verdadeira quando o trecho traz o CNPJ completo da unidade e nenhum outro CNPJ válido. O rigor é diferente nos dois lados, porque o erro caro é entregar o contato a quem não é:
+
+- **Para confirmar**, o número tem de estar escrito como `raio_x.empresas.normalizar_cnpj` aceita (com ou sem ponto, barra, hífen e espaço) e não pode continuar em outro número, como em `.../0001-31/0002-12`.
+- **Para recusar**, basta outro CNPJ válido, mesmo com travessão no lugar do hífen ou dígitos de largura total.
+
+Separador fora dos lugares da máscara não forma CNPJ. Por isso, dois telefones seguidos não contam como outra empresa.
+
+O que **não** decide:
+
+- **Endereço.** A regra 3 da [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md) também o admite, mas o Beta não o lê: comparar endereço em texto livre erra, e o erro entrega o contato a quem não é. Trecho que só traz o endereço fica sem unidade.
+- **Raiz, CNPJ incompleto ou com dígito verificador errado.** Não citam a unidade e não contam como outra empresa.
+- **CNPJ alfanumérico.** Segue a regra do projeto: `normalizar_cnpj` só aceita dígitos. Como argumento, é recusado; dentro do trecho, não é reconhecido. Quando `normalizar_cnpj` passar a aceitá-lo, esta leitura precisa mudar junto.
+
+**Passe o trecho inteiro.** A função só vê o texto que recebe. A extração do site corta `origem.trecho` em 160 caracteres (`LIMITE_TRECHO`, em `raio_x.site.extracao`); se o segundo CNPJ ficar depois do corte, o trecho parece citar uma unidade só.
+
+Trecho vazio, CNPJ inválido ou argumento de outro tipo levanta `EvidenciaInvalida`, sem repetir o valor. Um CNPJ inválido em `cnpjs_no_site` recusa a lista inteira.
+
 ## Revisão humana auditada
 
 `registrar_revisao` acrescenta uma `Revisao` com revisor, motivo, valor corrigido e instante (relógio injetado). Ela nunca altera o Claim original, o Snapshot, a FieldObservation nem a Evidence: um teste compara o conteúdo de `observacoes` e as evidências antes e depois.

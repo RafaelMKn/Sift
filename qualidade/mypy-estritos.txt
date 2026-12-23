@@ -47,6 +47,7 @@ raio_x.pistas.roteador
 raio_x.pistas.tipos
 raio_x.evidencias
 raio_x.evidencias.armazenamento
+raio_x.evidencias.atribuicao
 raio_x.evidencias.erros
 raio_x.evidencias.estado
 raio_x.evidencias.relevancia
