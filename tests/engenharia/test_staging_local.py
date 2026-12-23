@@ -1,7 +1,8 @@
 """Staging local (#8). Scripts exercitados por subprocess, em raiz temporária e porta efêmera.
 
-Nada toca `~/.local/share/sift-staging`: toda execução usa SIFT_LOCAL_ROOT ou um HOME em tmp_path. O preparo
-pesado do implantar.sh (uv, npm, Chromium) entra por PREPARAR_CMD e SMOKE_CMD, como no EF.17.
+Nada toca `~/.local/share/sift-staging` nem a pasta que o terminal aponta: toda execução usa SIFT_LOCAL_ROOT
+ou um HOME em tmp_path, num ambiente que não herda o do terminal (`montar_ambiente`). O preparo pesado do
+implantar.sh (uv, npm, Chromium) entra por PREPARAR_CMD e SMOKE_CMD, como no EF.17.
 A "versão implantada" dos testes NÃO traz scripts/staging-servidor.py: como a main de hoje, ela é
 servida pelo servidor do diretório de scripts.
 """
@@ -18,7 +19,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 import pytest
-from ambiente_implantacao import Operador, copias_do_operador
+from ambiente_implantacao import Operador, copias_do_operador, montar_ambiente
 
 RAIZ = Path(__file__).resolve().parents[2]
 SCRIPTS = RAIZ / "scripts"
@@ -46,7 +47,7 @@ pytestmark = pytest.mark.allow_hosts(["127.0.0.1", "localhost"])
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(  # noqa: S603 — git local num repositório temporário.
         [GIT, "-C", str(repo), *args],
-        env={**os.environ, **GIT_ENV},
+        env=montar_ambiente(repo.parent, **GIT_ENV),
         capture_output=True,
         text=True,
         check=True,
@@ -111,15 +112,14 @@ def staging(tmp_path):
     )
     (raiz / "atual").symlink_to(versao.name)
     porta = _porta_livre()
-    env = {
-        **os.environ,
-        "SIFT_LOCAL_ROOT": str(raiz),
-        "PORTA": str(porta),
-        "STAGING_PY": sys.executable,
-        "STAGING_NICE": "0",
-        "STAGING_ESPERA_S": "300",
-        "HOME": str(tmp_path),
-    }
+    env = montar_ambiente(
+        tmp_path,
+        SIFT_LOCAL_ROOT=str(raiz),
+        PORTA=str(porta),
+        STAGING_PY=sys.executable,
+        STAGING_NICE="0",
+        STAGING_ESPERA_S="300",
+    )
     yield {"raiz": raiz, "porta": porta, "env": env}
     _rodar(STAGING, env, "parar")
 
@@ -187,9 +187,7 @@ def test_servidor_recusa_chave_real_e_cli_local(tmp_path):
     dist = tmp_path / "dist"
     dist.mkdir()
     (dist / "index.html").write_text("<!doctype html>", encoding="utf-8")
-    base = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")} | {
-        "PYTHONPATH": str(RAIZ / "src")
-    }
+    base = montar_ambiente(tmp_path, PYTHONPATH=str(RAIZ / "src"))
     casos = (
         ("OPENAI_API_KEY", "sk-real-marcador", "OPENAI_API_KEY não é fictícia"),
         ("SIFT_ALLOW_LOCAL_CLI", "1", "SIFT_ALLOW_LOCAL_CLI=1 é proibido"),
@@ -218,7 +216,7 @@ def test_servidor_recusa_chave_real_e_cli_local(tmp_path):
     assert not (tmp_path / "s").exists(), "a recusa vem antes de qualquer escrita"
 
 
-def test_servidor_bloqueia_saida_externa_e_coleta_fora_do_mapa():
+def test_servidor_bloqueia_saida_externa_e_coleta_fora_do_mapa(tmp_path):
     codigo = (
         "import importlib.util, socket, sys\n"
         f"sys.path.insert(0, {str(RAIZ / 'src')!r})\n"
@@ -239,6 +237,7 @@ def test_servidor_bloqueia_saida_externa_e_coleta_fora_do_mapa():
     )
     resultado = subprocess.run(  # noqa: S603 — interpretador atual, código fixo deste teste.
         [sys.executable, "-c", codigo],
+        env=montar_ambiente(tmp_path),
         capture_output=True,
         text=True,
         timeout=60,
@@ -248,7 +247,7 @@ def test_servidor_bloqueia_saida_externa_e_coleta_fora_do_mapa():
     assert resultado.stdout.strip() == "ok"
 
 
-def test_verificar_falha_quando_escuta_fora_de_loopback():
+def test_verificar_falha_quando_escuta_fora_de_loopback(tmp_path):
     with socket.socket() as sock:
         sock.bind(("0.0.0.0", 0))  # noqa: S104 — o teste precisa de um socket aberto de propósito.
         sock.listen()
@@ -263,6 +262,7 @@ def test_verificar_falha_quando_escuta_fora_de_loopback():
                 "--porta",
                 str(porta),
             ],
+            env=montar_ambiente(tmp_path),
             capture_output=True,
             text=True,
             timeout=30,
@@ -290,19 +290,18 @@ def test_atualizar_implanta_ref_e_reverter_volta_a_versao_anterior(
 ):
     raiz = tmp_path / "sift-staging"
     porta = _porta_livre()
-    env = {
-        **os.environ,
-        "SIFT_LOCAL_ROOT": str(raiz),
-        "SIFT_STAGING_FONTE": str(repo_origem),
-        "PORTA": str(porta),
-        "STAGING_PY": sys.executable,
-        "SIFT_PY": sys.executable,
-        "STAGING_NICE": "0",
-        "STAGING_ESPERA_S": "300",
-        "PREPARAR_CMD": "true",
-        "SMOKE_CMD": "test -f src/raio_x/web/app.py",
-        "HOME": str(tmp_path),
-    }
+    env = montar_ambiente(
+        tmp_path,
+        SIFT_LOCAL_ROOT=str(raiz),
+        SIFT_STAGING_FONTE=str(repo_origem),
+        PORTA=str(porta),
+        STAGING_PY=sys.executable,
+        SIFT_PY=sys.executable,
+        STAGING_NICE="0",
+        STAGING_ESPERA_S="300",
+        PREPARAR_CMD="true",
+        SMOKE_CMD="test -f src/raio_x/web/app.py",
+    )
     try:
         primeira = _rodar(ATUALIZAR, env, "main")
         assert primeira.returncode == 0, primeira.stdout + primeira.stderr
@@ -340,19 +339,18 @@ def test_atualizar_implanta_ref_e_reverter_volta_a_versao_anterior(
 def test_atualizar_com_smoke_que_falha_mantem_a_versao_no_ar(tmp_path, repo_origem):
     raiz = tmp_path / "sift-staging"
     porta = _porta_livre()
-    env = {
-        **os.environ,
-        "SIFT_LOCAL_ROOT": str(raiz),
-        "SIFT_STAGING_FONTE": str(repo_origem),
-        "PORTA": str(porta),
-        "STAGING_PY": sys.executable,
-        "SIFT_PY": sys.executable,
-        "STAGING_NICE": "0",
-        "STAGING_ESPERA_S": "300",
-        "PREPARAR_CMD": "true",
-        "SMOKE_CMD": "test -f src/raio_x/web/app.py",
-        "HOME": str(tmp_path),
-    }
+    env = montar_ambiente(
+        tmp_path,
+        SIFT_LOCAL_ROOT=str(raiz),
+        SIFT_STAGING_FONTE=str(repo_origem),
+        PORTA=str(porta),
+        STAGING_PY=sys.executable,
+        SIFT_PY=sys.executable,
+        STAGING_NICE="0",
+        STAGING_ESPERA_S="300",
+        PREPARAR_CMD="true",
+        SMOKE_CMD="test -f src/raio_x/web/app.py",
+    )
     try:
         inicial = _rodar(ATUALIZAR, env, "main")
         assert inicial.returncode == 0, inicial.stdout + inicial.stderr
@@ -372,7 +370,7 @@ def test_atualizar_com_smoke_que_falha_mantem_a_versao_no_ar(tmp_path, repo_orig
 
 @pytest.mark.parametrize("ref", ["-x", "main;id", "a b"])
 def test_atualizar_recusa_ref_invalido(tmp_path, ref):
-    env = {**os.environ, "SIFT_LOCAL_ROOT": str(tmp_path / "r"), "HOME": str(tmp_path)}
+    env = montar_ambiente(tmp_path, SIFT_LOCAL_ROOT=str(tmp_path / "r"))
 
     resultado = _rodar(ATUALIZAR, env, ref)
 
@@ -384,20 +382,17 @@ def test_atualizar_recusa_ref_invalido(tmp_path, ref):
 def fluxo(tmp_path, repo_origem):
     """Atualizar/reverter com fonte sintética e a raiz PADRÃO (sem SIFT_LOCAL_ROOT no ambiente)."""
     raiz = tmp_path / ".local" / "share" / "sift-staging"
-    env = {
-        **{
-            k: v for k, v in os.environ.items() if k not in {"SIFT_LOCAL_ROOT", "SAIDA"}
-        },
-        "SIFT_STAGING_FONTE": str(repo_origem),
-        "PORTA": str(_porta_livre()),
-        "STAGING_PY": sys.executable,
-        "SIFT_PY": sys.executable,
-        "STAGING_NICE": "0",
-        "STAGING_ESPERA_S": "300",
-        "PREPARAR_CMD": "true",
-        "SMOKE_CMD": "test -f src/raio_x/web/app.py",
-        "HOME": str(tmp_path),
-    }
+    env = montar_ambiente(
+        tmp_path,
+        SIFT_STAGING_FONTE=str(repo_origem),
+        PORTA=str(_porta_livre()),
+        STAGING_PY=sys.executable,
+        SIFT_PY=sys.executable,
+        STAGING_NICE="0",
+        STAGING_ESPERA_S="300",
+        PREPARAR_CMD="true",
+        SMOKE_CMD="test -f src/raio_x/web/app.py",
+    )
     yield {"raiz": raiz, "porta": int(env["PORTA"]), "env": env, "origem": repo_origem}
     _rodar(STAGING, env, "parar")
 
@@ -795,7 +790,7 @@ def test_issue_8_fonte_com_forma_perigosa_e_recusada_sem_eco(fluxo, tmp_path, fo
 
 
 def test_issue_8_ref_invalido_nao_e_repetido_na_mensagem(tmp_path):
-    env = {**os.environ, "SIFT_LOCAL_ROOT": str(tmp_path / "r"), "HOME": str(tmp_path)}
+    env = montar_ambiente(tmp_path, SIFT_LOCAL_ROOT=str(tmp_path / "r"))
 
     resultado = _rodar(ATUALIZAR, env, f"main;{SEGREDO}")
 
@@ -1028,16 +1023,6 @@ def test_issue_8_interrupcao_antes_da_troca_religa_a_versao_anterior_sem_reverte
 # --- Rodada 3 do QA: interrupção antes da promoção, FETCH_HEAD e porta com zero à esquerda ---
 
 
-def _git_real(*args: str) -> str:
-    return subprocess.run(  # noqa: S603 — git local num repositório temporário.
-        [GIT, *args],
-        env={**os.environ, **GIT_ENV},
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-
-
 def _estado(raiz: Path) -> dict[str, str]:
     pasta = raiz / "estado"
     return {
@@ -1139,7 +1124,7 @@ def test_issue_8_falha_intermediaria_depois_da_busca_nao_deixa_a_origem_no_espel
     _reescrever_origem(env, url, fluxo["origem"])
     espelho = raiz / "fonte.git"
     espelho.parent.mkdir(parents=True)
-    _git_real("init", "--quiet", "--bare", str(espelho))
+    _git(espelho.parent, "init", "--quiet", "--bare", str(espelho))
     commit = _git(fluxo["origem"], "rev-parse", "HEAD")
     # Trava de referência da tag local: a busca funciona e o 'git tag' seguinte falha (set -e).
     trava = espelho / "refs" / "tags" / f"v0.0.0-stg.{commit[:12]}.lock"
@@ -1171,10 +1156,10 @@ def test_issue_8_busca_bem_sucedida_nao_deixa_ref_temporaria_nem_origem_no_espel
     espelho = raiz / "fonte.git"
     assert _procurar_marcador(espelho, SEGREDO.encode()) == []
     assert _procurar_marcador(espelho, ORIGEM_FIXA.encode()) == []
-    refs = _git_real("-C", str(espelho), "for-each-ref", "--format=%(refname)")
-    assert refs.splitlines() == [
-        f"refs/tags/{_git_real('-C', str(espelho), 'tag', '--list')}"
-    ], "só a tag local; nenhuma ref temporária de busca"
+    refs = _git(espelho, "for-each-ref", "--format=%(refname)")
+    assert refs.splitlines() == [f"refs/tags/{_git(espelho, 'tag', '--list')}"], (
+        "só a tag local; nenhuma ref temporária de busca"
+    )
 
 
 @pytest.mark.parametrize("porta", ["00080", "0099999", "99999999999999999999", "00"])

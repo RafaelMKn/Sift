@@ -1,14 +1,14 @@
 """EF.17: implantar.sh e reverter.sh, por subprocess, sobre raiz temporária e tags locais.
 
-Nenhum teste toca `~/.local/share/sift-local`: toda execução usa SIFT_LOCAL_ROOT em tmp_path
-e um repositório sintético mínimo (src/raio_x), com as tags criadas aqui. Preparo e smoke pesados
+Nenhum teste toca `~/.local/share/sift-local` nem a pasta que o terminal aponta: toda execução usa
+SIFT_LOCAL_ROOT em tmp_path, um ambiente que não herda o do terminal (`montar_ambiente`) e um
+repositório sintético mínimo (src/raio_x), com as tags criadas aqui. Preparo e smoke pesados
 (uv sync, npm, Chromium) entram por PREPARAR_CMD e SMOKE_CMD.
 """
 
 import ast
 import hashlib
 import io
-import os
 import re
 import shutil
 import socket
@@ -41,7 +41,7 @@ GIT_ENV = {
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(  # noqa: S603 — git local num clone temporário.
         [GIT, "-C", str(repo), *args],
-        env={**os.environ, **GIT_ENV},
+        env=montar_ambiente(repo.parent, **GIT_ENV),
         capture_output=True,
         text=True,
         check=True,
@@ -68,6 +68,7 @@ def repo(tmp_path_factory) -> Path:
             "--",
             *CAMINHOS_SINTETICOS,
         ],
+        env=montar_ambiente(destino.parent),
         capture_output=True,
         check=True,
     ).stdout
@@ -97,14 +98,14 @@ def ambiente(tmp_path, repo):
         "raiz": raiz,
         "saida": saida,
         "repo": repo,
-        "env": {
-            **os.environ,
-            "SIFT_LOCAL_ROOT": str(raiz),
-            "SIFT_REPO": str(repo),
-            "SIFT_PY": sys.executable,
-            "PREPARAR_CMD": "true",
-            "SMOKE_CMD": "test -f VERSAO",
-        },
+        "env": montar_ambiente(
+            tmp_path,
+            SIFT_LOCAL_ROOT=str(raiz),
+            SIFT_REPO=str(repo),
+            SIFT_PY=sys.executable,
+            PREPARAR_CMD="true",
+            SMOKE_CMD="test -f VERSAO",
+        ),
     }
 
 
@@ -174,12 +175,7 @@ def _subir_app(raiz: Path, saida: Path) -> tuple[subprocess.Popen, int]:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         porta = s.getsockname()[1]
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if not k.startswith(("ANTHROPIC", "OPENAI", "OPENROUTER"))
-    }
-    env["PYTHONPATH"] = str(raiz / "atual" / "src")
+    env = montar_ambiente(raiz.parent, PYTHONPATH=str(raiz / "atual" / "src"))
     processo = subprocess.Popen(  # noqa: S603 — app local em loopback, sem credenciais.
         [
             sys.executable,
