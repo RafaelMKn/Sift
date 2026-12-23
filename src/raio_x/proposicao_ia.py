@@ -65,10 +65,14 @@ _PROMESSA = re.compile(
 # Marca HTML (`<` colado a letra, `/`, `!` ou `?`), entidade HTML e link do Markdown.
 _MARCACAO = re.compile(r"<[a-z/!?]|&(?:#\w+|[a-z]{2,}\d*);|\]\(", re.IGNORECASE)
 _LINK = re.compile(
-    r"\b[a-z][a-z0-9+.-]*://|\bwww\.|\b(?:javascript|mailto|tel|whatsapp):\S",
+    r"\b[a-z][a-z0-9+.-]*://|\bwww\.|\bdata:[a-z]+/"
+    r"|\b(?:javascript|vbscript|mailto|tel|sms|whatsapp):\S",
     re.IGNORECASE,
 )
-_NOME_COM_PONTO = re.compile(r"(?:[\w-]+\.)+[^\W\d_][\w-]*")
+# O rótulo que vem depois de um ponto colado a um nome, no texto de `_nomes`.
+_DEPOIS_DO_PONTO = re.compile(
+    r"(?<=[^\s.])\.(xn(?:-+[^\s.-]+)+|[^\s.-]+)", re.IGNORECASE
+)
 
 _LOG = logging.getLogger("sift.proposicao_ia")
 
@@ -171,9 +175,19 @@ def _invisivel(caractere: str) -> bool:
     return categoria.startswith("C") or categoria in ("Zl", "Zp")
 
 
-def _eh_dominio(nome: str) -> bool:
+def _nomes(texto: str) -> str:
+    """Só letra, marca, número, ponto e hífen; o resto vira espaço (`_example.com_`)."""
+    # O navegador lê o ponto ideográfico como ponto.
+    return "".join(
+        c if c in ".-" or unicodedata.category(c)[0] in "LMN" else " "
+        for c in texto.replace("\u3002", ".")
+    )
+
+
+def _eh_sufixo_publico(rotulo: str) -> bool:
+    # Dois rótulos na frente: a lista tem sufixos de dois níveis e regras com curinga.
     try:
-        normalizar_recurso("dominio", nome)
+        normalizar_recurso("dominio", f"x.y.{rotulo}")
     except IdentidadeInvalida:
         return False
     return True
@@ -187,7 +201,9 @@ def _texto_aceito(texto: str) -> bool:
     comum = unicodedata.normalize("NFKC", texto)
     if any(p.search(comum) for p in (_PROMESSA, _MARCACAO, _LINK)):
         return False
-    return not any(_eh_dominio(nome) for nome in _NOME_COM_PONTO.findall(comum))
+    # Basta um sufixo depois de um ponto: o começo do nome não desfaz o domínio.
+    rotulos = _DEPOIS_DO_PONTO.findall(_nomes(comum))
+    return not any(_eh_sufixo_publico(rotulo) for rotulo in rotulos)
 
 
 def _validada(resposta: object) -> RespostaDaProposicao | None:

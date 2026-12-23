@@ -98,16 +98,38 @@ def test_erro_do_provedor_deixa_pendente_e_nao_vaza(falha, caplog):
     assert [r.motivo for r in caplog.records] == ["falha_do_provedor"]
 
 
-@pytest.mark.parametrize(
-    "campo", ["hipotese", "pergunta", "condicoes", "contraindicacoes"]
-)
-def test_filtro_de_texto_vale_em_todos_os_campos(campo):
-    item = {"texto": "Pode\u202e ser manual.", "claims": ["c1"]}
+CAMPOS = ["hipotese", "pergunta", "condicoes", "contraindicacoes"]
+
+
+def pedir_com_texto(campo: str, texto: str):
+    item = {"texto": texto, "claims": ["c1"]}
     valor = item if campo in ("hipotese", "pergunta") else [item]
-    resposta = {**CASOS["completa"]["resposta"], campo: valor}
-    resultado = pedir(Simulado(resposta))
+    return pedir(Simulado({**CASOS["completa"]["resposta"], campo: valor}))
+
+
+@pytest.mark.parametrize("campo", CAMPOS)
+@pytest.mark.parametrize(
+    "texto",
+    ["Pode\u202e ser manual.", "Pode <b>ser</b> manual.", "Veja example.com.", "a\nb"],
+    ids=["direcao", "marca", "dominio", "quebra"],
+)
+def test_issue_366_texto_recusado_em_qualquer_campo(campo, texto):
+    resultado = pedir_com_texto(campo, texto)
     assert resultado.codigo is CodigoDaProposicao.TEXTO_RECUSADO
     assert resultado.proposicao == Proposicao()
+
+
+@pytest.mark.parametrize("campo", CAMPOS)
+def test_issue_366_texto_normal_sai_igual_em_qualquer_campo(campo):
+    texto = '“Horário” à mão — o plano "básico" custa R$ 1.500,00.'
+    resultado = pedir_com_texto(campo, texto)
+    assert resultado.codigo is CodigoDaProposicao.PROPOSTA
+    saida = getattr(resultado.proposicao, campo)
+    if campo == "condicoes":
+        (saida,) = saida
+    elif campo == "contraindicacoes":
+        saida = saida[0].descricao
+    assert saida == texto
 
 
 @pytest.mark.parametrize("resposta", [None, "texto", 42])
@@ -148,7 +170,7 @@ def nao_validada(**campos) -> RespostaDaProposicao:
         "sem_campos",
     ],
 )
-def test_instancia_nao_validada_vira_codigo(resposta):
+def test_issue_366_instancia_nao_validada_vira_codigo(resposta):
     resultado = pedir(Simulado(resposta), tentativas=2)
     assert resultado.codigo is CodigoDaProposicao.RESPOSTA_INVALIDA
     assert resultado.proposicao == Proposicao()
@@ -162,7 +184,7 @@ def test_instancia_montada_a_mao_e_valida_e_aceita():
 
 
 @pytest.mark.parametrize("tipo", [iter, list], ids=["gerador", "lista"])
-def test_claims_que_nao_e_tupla_e_recusado_sem_chamada(tipo):
+def test_issue_366_claims_que_nao_e_tupla_e_recusado_sem_chamada(tipo):
     simulado = Simulado(CASOS["completa"]["resposta"])
     with pytest.raises(OportunidadeRecusada) as erro:
         pedir(simulado, replace(DOIS, claims=tipo(DOIS.claims)))

@@ -89,10 +89,10 @@ O filtro vale para todo texto da resposta. Ele recusa:
 
 - caractere de controle, de formato (inclui direção de texto e largura zero) ou de uso privado, e quebra de linha;
 - marca ou entidade HTML e link do Markdown;
-- link com esquema, `www.`, `tel:` e semelhantes, e nome que termina num sufixo da lista pública de domínios, inclusive em e-mail;
+- link com esquema, `www.`, `tel:` e semelhantes, e nome seguido de ponto e de um sufixo da lista pública de domínios, inclusive em e-mail ou com `_` ou hífen em volta;
 - promessa de resultado.
 
-Acento, aspas, travessão e emoji simples passam. Emoji composto com caractere de largura zero e marca com nome de domínio são recusados. O filtro não substitui o escape na tela e na exportação.
+Acento, aspas, travessão, valor em reais e emoji simples passam. Emoji composto com caractere de largura zero e marca ou abreviação igual a um domínio (`ASP.NET`, `M.Sc.`) são recusados. Telefone, endereço IP sem esquema e fórmula de planilha escritos como texto passam. O filtro não substitui o escape na tela e na exportação.
 
 A recusa de promessa é uma lista curta (formas de "garantir", "com certeza" e "100%") e não cobre toda forma de prometer. O sistema exige citação, mas não confere se o Claim citado sustenta o sentido da frase: isso depende do prompt e da revisão da pessoa.
 
