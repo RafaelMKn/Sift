@@ -20,6 +20,7 @@ import {
   ROTA_DA_PREVIA,
   ROTA_DO_PEDIDO,
   type ServidorDaInvestigacao,
+  SITE_FORA_DO_AR,
 } from "../test/servidorDaInvestigacao";
 import { resposta } from "../test/servidorDeTarefas";
 
@@ -75,6 +76,30 @@ describe("situação, gasto e limite", () => {
     expect(quadro.getByText("Gasto: 0 de 600.000")).toBeVisible();
     expect(quadro.getByText("Não medido")).toBeVisible();
     expect(document.body).not.toHaveTextContent(/sem_pistas|inv-0|osm:/);
+  });
+
+  it("site fora do ar não aparece como fontes esgotadas, nem o contrário", async () => {
+    const lido = { codigo: "sem_pistas", natureza: "fim_normal" };
+    abrirInvestigacao(
+      confirmado([
+        empresa(1, SITE_FORA_DO_AR),
+        empresa(2, { ...SITE_FORA_DO_AR, parada: lido }),
+      ]),
+    );
+    await acharTitulo("Limite e gasto");
+    const fora = linhaDe("Empresa Exemplo 01");
+    expect(
+      fora.getByText(
+        "O site não respondeu. Isto não reprova a empresa. Você pode tentar de novo mais tarde.",
+      ),
+    ).toBeVisible();
+    expect(fora.queryByText(/fontes permitidas acabaram/)).toBeNull();
+    const lida = linhaDe("Empresa Exemplo 02");
+    expect(lida.getByText(/^As fontes permitidas acabaram/)).toBeVisible();
+    expect(lida.queryByText(/não respondeu/)).toBeNull();
+    expect(document.body).not.toHaveTextContent(
+      /retomar|site_nao_respondeu|sem_pistas/i,
+    );
   });
 
   it("limite encerrado diz o que fazer; aberto não mostra o aviso", async () => {

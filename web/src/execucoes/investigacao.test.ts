@@ -32,6 +32,7 @@ const DO_CONTRATO = [
   ["fonte_indisponivel", "precisa_de_acao", /O site não respondeu/, "warn"],
   ["nome_nao_resolvido", "precisa_de_acao", /O site não respondeu/, "warn"],
   ["reserva_expirada", "precisa_de_acao", /O site não respondeu/, "warn"],
+  ["site_nao_respondeu", "precisa_de_acao", /O site não respondeu/, "warn"],
   ["pausada", "pedido", /^Pausada por você/, "neutral"],
   ["cancelada", "pedido", /^Cancelada por você/, "neutral"],
   ["erro", "erro", /^Falha interna/, "err"],
@@ -63,6 +64,22 @@ describe("critério 3: cada motivo de parada tem a sua frase", () => {
     const situacao = situacaoDe("concluida", comParada(codigo, natureza));
     expect(situacao.frase).toMatch(frase);
     expect(situacao.rotulo.classe).toBe(classe);
+  });
+
+  it("o site fora do ar diz para tentar mais tarde; só quem está pausada pode retomar", () => {
+    const frase = (estado: EstadoMonitorado, codigo: string) =>
+      situacaoDe(estado, comParada(codigo, "precisa_de_acao")).frase;
+    expect(frase("concluida", "site_nao_respondeu")).toBe(
+      "O site não respondeu. Isto não reprova a empresa. Você pode tentar de novo mais tarde.",
+    );
+    for (const c of [
+      "fonte_indisponivel",
+      "nome_nao_resolvido",
+      "reserva_expirada",
+    ])
+      expect(frase("pausada", c)).toBe(
+        "O site não respondeu. Você pode retomar.",
+      );
   });
 
   it.each(["gate_impeditivo", "codigo_novo", "", "toString", 7, null])(

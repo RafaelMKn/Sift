@@ -17,6 +17,7 @@ import {
   type AcaoDeControle,
   type DetalheDaExecucao,
   ESTADO_DESCONHECIDO,
+  type EstadoMonitorado,
   ehTerminal,
 } from "../execucoes/tipos";
 import { useAcoes } from "../execucoes/useAcoes";
@@ -28,6 +29,13 @@ import "./Investigacao.css";
 
 /** Duplicar uma investigação não existe no contrato: duplica-se a prospecção. */
 const ACOES: readonly AcaoDeControle[] = ["pausar", "retomar", "cancelar"];
+
+/**
+ * Execução terminada não reabre, então "Retomar" nem aparece. Quem decide é o estado: uma parada
+ * que precisa de ação (`precisa_de_acao`) ocorre tanto na pausada quanto na concluída.
+ */
+const acoesNo = (estado: EstadoMonitorado): readonly AcaoDeControle[] =>
+  ehTerminal(estado) ? ACOES.filter((acao) => acao !== "retomar") : ACOES;
 
 function Datas({ execucao }: Pick<DetalheDaExecucao, "execucao">) {
   const parou = ehTerminal(execucao.estado);
@@ -110,7 +118,7 @@ function Cabecalho({
         <Controles
           estado={dados.execucao.estado}
           aoPedir={aoPedir}
-          acoes={ACOES}
+          acoes={acoesNo(dados.execucao.estado)}
           assunto="investigação"
         />
       )}

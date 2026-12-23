@@ -64,6 +64,13 @@ export function empresa(
   };
 }
 
+/** O site estava fora do ar: a execução termina e não reabre (#325, "Site que não respondeu"). */
+export const SITE_FORA_DO_AR = {
+  estado: "concluida",
+  atingida: false,
+  parada: { codigo: "site_nao_respondeu", natureza: "precisa_de_acao" },
+} satisfies Partial<EmpresaFalsa>;
+
 export const empresas = (n: number, extra: Partial<EmpresaFalsa> = {}) =>
   Array.from({ length: n }, (_, i) => empresa(i + 1, extra));
 

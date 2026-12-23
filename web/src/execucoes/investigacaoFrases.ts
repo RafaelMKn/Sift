@@ -43,6 +43,12 @@ export const PARADAS = {
     natureza: "precisa_de_acao",
     frase: "O site não respondeu. Você pode retomar.",
   },
+  // Só numa execução concluída, que não reabre: a frase não oferece retomar.
+  site_nao_respondeu: {
+    natureza: "precisa_de_acao",
+    frase:
+      "O site não respondeu. Isto não reprova a empresa. Você pode tentar de novo mais tarde.",
+  },
   pausada: { natureza: "pedido", frase: "Pausada por você." },
   cancelada: { natureza: "pedido", frase: "Cancelada por você." },
   erro: { natureza: "erro", frase: "Falha interna." },

@@ -18,6 +18,7 @@ import {
   empresa,
   LIMITES_DE_3,
   type ServidorDaInvestigacao,
+  SITE_FORA_DO_AR,
 } from "../test/servidorDaInvestigacao";
 import { resposta } from "../test/servidorDeTarefas";
 
@@ -51,8 +52,9 @@ const situacao = () =>
     .getAllByRole("status")
     .find((s) => s.classList.contains("iv-situacao")) as HTMLElement;
 const CONTROLES = ["Pausar", "Retomar", "Cancelar investigação"] as const;
-const ligados = () =>
-  CONTROLES.filter((c) => !(botao(c) as HTMLButtonElement).disabled);
+const naTela = (c: (typeof CONTROLES)[number]) =>
+  screen.queryByRole<HTMLButtonElement>("button", { name: c });
+const ligados = () => CONTROLES.filter((c) => naTela(c)?.disabled === false);
 
 afterEach(() => vi.useRealTimers());
 
@@ -170,7 +172,53 @@ describe("pausar, retomar e cancelar", () => {
   ])("%s liga só os controles que valem", async (estado, esperados) => {
     await abrir(com({ estado }));
     expect(ligados()).toEqual(esperados);
+    const terminou = ["cancelada", "concluida", "falhou"].includes(estado);
+    expect(CONTROLES.filter((c) => !naTela(c))).toEqual(
+      terminou ? ["Retomar"] : [],
+    );
     expect(screen.queryByRole("button", { name: /Duplicar/ })).toBeNull();
+  });
+
+  it("site que não respondeu: diz para tentar mais tarde, sem 'Retomar'", async () => {
+    await abrir(com(SITE_FORA_DO_AR));
+    expect(situacao()).toHaveTextContent(
+      "TerminadaO site não respondeu. Isto não reprova a empresa. Você pode tentar de novo mais tarde.",
+    );
+    expect(screen.getByText("Não atingida")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Retomar/ })).toBeNull();
+    expect(document.body).not.toHaveTextContent(
+      /retomar|site_nao_respondeu|precisa_de_acao|empresa-01\.example/i,
+    );
+  });
+
+  it.each(["fonte_indisponivel", "nome_nao_resolvido", "reserva_expirada"])(
+    "a mesma natureza numa pausada (%s) continua com 'Retomar', que funciona",
+    async (codigo) => {
+      const servidor = com({
+        estado: "pausada",
+        atingida: false,
+        parada: { codigo, natureza: SITE_FORA_DO_AR.parada.natureza },
+      });
+      await abrir(servidor);
+      expect(situacao()).toHaveTextContent(
+        "PausadaO site não respondeu. Você pode retomar.",
+      );
+      await userEvent.click(botao("Retomar"));
+      expect(await screen.findByText("Na fila")).toBeVisible();
+      expect(servidor.pedidos("retomar")).toBe(1);
+    },
+  );
+
+  it("terminou enquanto a pessoa retomava: 'Retomar' some e o foco não se perde", async () => {
+    const servidor = com({ estado: "pausada" });
+    await abrir(servidor);
+    servidor.mudar(1, SITE_FORA_DO_AR);
+    await userEvent.click(botao("Retomar"));
+    expect(await screen.findByText(/^O site não respondeu/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Retomar/ })).toBeNull();
+    expect(
+      screen.getByRole("group", { name: "Controles da investigação" }),
+    ).toHaveFocus();
   });
 
   it("pausar mostra a espera, sai uma vez e a pausa pode ser retomada", async () => {
