@@ -15,12 +15,12 @@ from raio_x.evidencias.erros import EvidenciaInvalida
 
 _TAMANHO = 14
 _RAIZ = 8
-_DIGITOS = re.compile(r"\d+")
+_DIGITOS = re.compile(r"[0-9]+")
 # Onde a máscara `00.000.000/0000-00` separa os dígitos. Separador em outro lugar (dois
 # telefones seguidos, por exemplo) não forma um CNPJ.
 _CORTES = frozenset((2, 5, 8, 12))
-_COLADO_ANTES = re.compile(r"\d[.\-/]")
-_COLADO_DEPOIS = re.compile(r"[.\-/]\d")
+_COLADO_ANTES = re.compile(r"[0-9][.\-/]")
+_COLADO_DEPOIS = re.compile(r"[.\-/][0-9]")
 
 
 class SituacaoDoSite(StrEnum):
@@ -98,18 +98,21 @@ def cita_so_a_unidade(trecho: str, cnpj: str) -> bool:
 
 
 def _citacoes(trecho: str) -> Iterator[_Citacao]:
-    grupos = list(_DIGITOS.finditer(trecho))
+    # Um CNPJ em dígitos de outro alfabeto não confirma nada, mas mostra outra empresa. A troca
+    # é de um caractere por um, então as posições valem nos dois textos.
+    em_ascii = "".join(str(int(c)) if c.isdecimal() else c for c in trecho)
+    grupos = list(_DIGITOS.finditer(em_ascii))
     for i, primeiro in enumerate(grupos):
         inicio = primeiro.start()
-        achado = _quatorze_digitos(trecho, grupos[i : i + len(_CORTES) + 1])
+        achado = _quatorze_digitos(em_ascii, grupos[i : i + len(_CORTES) + 1])
         if achado is None:
             continue
         digitos, fim = achado
         cnpj = _cnpj_ou_nada(digitos)
         if cnpj is not None:
             colado = _COLADO_ANTES.fullmatch(
-                trecho[max(0, inicio - 2) : inicio]
-            ) or _COLADO_DEPOIS.match(trecho, fim)
+                em_ascii[max(0, inicio - 2) : inicio]
+            ) or _COLADO_DEPOIS.match(em_ascii, fim)
             escrito = _cnpj_ou_nada(trecho[inicio:fim])
             yield _Citacao(cnpj, inequivoca=escrito is not None and not colado)
 
@@ -117,13 +120,13 @@ def _citacoes(trecho: str) -> Iterator[_Citacao]:
 def _quatorze_digitos(
     trecho: str, grupos: list[re.Match[str]]
 ) -> tuple[str, int] | None:
-    """Os 14 dígitos que começam no primeiro grupo, em ASCII, e onde terminam no trecho."""
+    """Os 14 dígitos que começam no primeiro grupo e onde terminam no trecho."""
     digitos, fim = "", grupos[0].start()
     for grupo in grupos:
         entre = trecho[fim : grupo.start()]
         if digitos and (len(digitos) not in _CORTES or any(c.isalnum() for c in entre)):
             return None
-        digitos += "".join(str(int(c)) for c in grupo.group())
+        digitos += grupo.group()
         fim = grupo.end()
         if len(digitos) >= _TAMANHO:
             break
