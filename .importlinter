@@ -107,6 +107,24 @@ forbidden_modules =
     raio_x.coleta
     raio_x.catalogo
 
+[importlinter:contract:qualificacao-sem-infraestrutura]
+name = Qualificação não depende de db, web, coleta nem catálogo
+type = forbidden
+source_modules = raio_x.qualificacao
+forbidden_modules =
+    raio_x.db
+    raio_x.web
+    raio_x.coleta
+    raio_x.catalogo
+
+[importlinter:contract:qualificacao-sem-ia]
+name = Qualificação não importa IA
+type = forbidden
+source_modules = raio_x.qualificacao
+forbidden_modules =
+    raio_x.provedores_ia
+    raio_x.validador_ia
+
 [importlinter:contract:sem-ciclos]
 name = Módulos irmãos não formam ciclos
 type = acyclic_siblings
@@ -154,6 +172,7 @@ layers =
     pipeline : lotes : exportar : execucao
     validador_ia
     rubricas : claims_site
+    qualificacao
     proposicao_ia
     oportunidades
     evidencias
