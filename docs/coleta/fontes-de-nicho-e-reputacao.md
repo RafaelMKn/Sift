@@ -1,21 +1,21 @@
 # Fontes de nicho e de reputação: CNES, diretórios e avaliações
 
-Estudo documental da [#266](https://github.com/RafaelMKn/Sift/issues/266), parte 1 da #54. Complementa o [manifesto de política por fonte](politicas-fontes.md) e não o substitui. As fontes já decididas lá (Google Maps, Instagram, LinkedIn, BrasilAPI e Reclame Aqui) não são reabertas.
+Estudo documental da [#266](https://github.com/RafaelMKn/Sift/issues/266), parte 1 da #54. A parte 2 ([#299](https://github.com/RafaelMKn/Sift/issues/299)) confirmou a licença e os campos do CNES e procurou o CNPJ no Consumidor.gov.br. Complementa o [manifesto de política por fonte](politicas-fontes.md) e não o substitui. As fontes já decididas lá (Google Maps, Instagram, LinkedIn, BrasilAPI e Reclame Aqui) não são reabertas.
 
 ## Regras de leitura
 
-- **Só páginas públicas** de termos, licença, robots e documentação, lidas em **2026-12-23**. Nenhuma conta, chave, contato, download de base ou página de empresa ou de pessoa. A leitura é do time e não é parecer jurídico.
-- **Veredito** usa os quatro valores do [manifesto](politicas-fontes.md#regras-de-leitura): `permitido`, `só com API/contrato`, `proibido` e `não testável`. É **recomendação do time**: nada aqui muda o manifesto nem a [tabela de direitos](../engenharia/pistas.md#direitos-por-fonte), e quem decide é o responsável pelo produto.
+- **Só páginas públicas** de termos, licença, robots e documentação, lidas em **2026-12-23**. Nenhuma conta, chave, contato, download de base ou página de empresa ou de pessoa. Do arquivo de dados do CNES, a parte 2 pediu só os primeiros 2.048 bytes, descompactou em memória, usou a linha de cabeçalho e descartou o resto. A leitura é do time e não é parecer jurídico.
+- **Veredito** usa os quatro valores do [manifesto](politicas-fontes.md#regras-de-leitura): `permitido`, `só com API/contrato`, `proibido` e `não testável`. É **recomendação do time**: este estudo não muda a [tabela de direitos](../engenharia/pistas.md#direitos-por-fonte), e quem decide é o responsável pelo produto. As escolhas dele sobre CNES, Consumidor.gov.br e diretórios estão [registradas na #54](https://github.com/RafaelMKn/Sift/issues/54#issuecomment-7978342640) por um agente.
 - **a confirmar** marca o que não foi lido ou ficou ambíguo. Não é permissão.
-- Os trechos são literais e ficam na língua da página. As páginas do planalto.gov.br foram lidas por ferramenta de leitura web, porque recusaram a conexão direta. As páginas de conjunto do dados.gov.br carregam por script e foram lidas em navegador. No PDA-MS, a extração de texto do apêndice perde os acentos; nos dois trechos citados eles foram restaurados.
+- Os trechos são literais e ficam na língua da página. As páginas do planalto.gov.br recusaram a conexão direta: foram lidas por ferramenta de leitura web na parte 1 e reabertas em navegador na parte 2. As páginas de conjunto do dados.gov.br carregam por script e foram lidas em navegador. No PDA-MS, a extração de texto do apêndice perde os acentos; nos dois trechos citados eles foram restaurados.
 - robots.txt não é autorização de acesso (ver o manifesto).
 
 ## Resumo
 
 | Fonte | Grupo | Veredito proposto | Conector no Beta |
 |---|---|---|---|
-| CNES (estabelecimentos) | dado aberto, `clinica` | `permitido` (conjunto aberto oficial), com pendências | 1º, depois de ler o dicionário |
-| Consumidor.gov.br | avaliações | `permitido` só para baixar o conjunto aberto, com pendências | 2º, só indicador agregado |
+| CNES (estabelecimentos) | dado aberto, `clinica` | `permitido` (conjunto aberto oficial), só pessoa jurídica; **condições atendidas**, com pendências | entra, conector ainda não feito |
+| Consumidor.gov.br | avaliações | `permitido` só para baixar o conjunto aberto; CNPJ **não confirmado** | depois do Beta, salvo confirmação do CNPJ |
 | Doctoralia | diretório, `clinica` | `proibido` | não |
 | B2B Stack | diretório, `saas` | `não testável` | não |
 | Clutch | diretório, `b2b_servicos` | `não testável` | não |
@@ -29,26 +29,31 @@ O CNES registra estabelecimentos e, em base separada, profissionais e equipes. *
 
 | Item | Achado | Trecho literal | Fonte (lida em 2026-12-23) |
 |---|---|---|---|
-| Licença do conjunto no portal | O dados.gov.br lista o conjunto como aberto, com atribuição. Versão da licença: **a confirmar**. | "Licença: Creative Commons Attribution" | [Conjunto do CNES no dados.gov.br](https://dados.gov.br/dados/conjuntos-dados/cnes-cadastro-nacional-de-estabelecimentos-de-saude) |
+| Licença do conjunto | Creative Commons Attribution (atribuição). **A fonte não informa a versão**: a página do conjunto não traz número nem link para o texto da licença. | "Licença: Creative Commons Attribution" | [Conjunto do CNES no dados.gov.br](https://dados.gov.br/dados/conjuntos-dados/cnes-cadastro-nacional-de-estabelecimentos-de-saude) |
 | Decreto de dados abertos | Libera o uso dos dados disponibilizados pelo Executivo federal. | "são de livre utilização pelos Poderes Públicos e pela sociedade" | [Decreto 8.777/2016, art. 4º](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2016/decreto/d8777.htm) |
-| Definição usada pelo Ministério da Saúde | Dado aberto é o que sai sob licença aberta, com crédito à fonte. | "limitando-se a creditar a autoria ou a fonte" | [Dados abertos, Ministério da Saúde](https://www.gov.br/saude/pt-br/acesso-a-informacao/dados-abertos) |
-| Forma oficial de obter e atualização | O Plano de Dados Abertos inventaria a "Relação de estabelecimentos cadastrados" como passível de abertura, mensal, sem conteúdo sigiloso e não disponível no dados.gov.br. A periodicidade mensal vem só do plano. Endereço do arquivo e da API: **a confirmar**. | "As bases de dados das informações são disponibilizadas por competência mensal." | [PDA-MS 2026-2028](https://www.gov.br/saude/pt-br/acesso-a-informacao/dados-abertos/pda/plano-de-dados-abertos-2026-2028.pdf/view) |
-| Divergência entre plano e portal | Ao contrário do plano, o portal lista o conjunto, catalogado em 31/03/2023, com arquivo alterado em 18/12/2026, nos formatos API, CSV, JSON e XML. Sobre a periodicidade, o portal não confirma o "mensal". | "Atualização não verificável" | [Conjunto do CNES no dados.gov.br](https://dados.gov.br/dados/conjuntos-dados/cnes-cadastro-nacional-de-estabelecimentos-de-saude) |
-| Campos por estabelecimento | O dicionário federal não foi lido. Uma republicação estadual (SES de Goiás) lista, entre outros, `cnes`, `razao_social`, `nome_fantasia`, endereço, `telefone`, `email`, `natureza_juridica` e `tipo_estabelecimento`. Ela não vale como layout federal. | "cnes NUMÉRICO CNES" | [Dicionário CNES, dados abertos de Goiás](https://dadosabertos.go.gov.br/dataset/cnes-cadastro-nacional-de-estabelecimentos-de-saude/resource/c1e645c3-76bb-4a6d-a5d6-f0be5a4ab829) |
-| CNPJ para ligar ao catálogo | **A confirmar.** A republicação estadual lida não tem coluna de CNPJ, e o dicionário federal não abriu. Sem CNPJ, ligar por razão social e município seria heurística, sem precisão medida. | (nenhum trecho oficial federal lido) | idem |
-| Licença da republicação estadual | Não serve de licença do conjunto. | "Nenhuma Licença Fornecida" | [recurso no portal de Goiás](https://dadosabertos.go.gov.br/dataset/cnes-cadastro-nacional-de-estabelecimentos-de-saude/resource/c1e645c3-76bb-4a6d-a5d6-f0be5a4ab829) |
-| Dado pessoal | O cadastro inclui estabelecimento de pessoa física. | "seja pessoa física ou jurídica" | [CNES, institucional](https://cnes.datasus.gov.br/pages/sobre/institucional.jsp) |
+| Definição do Ministério da Saúde | Dado aberto é o que sai sob licença aberta, com crédito à fonte. | "limitando-se a creditar a autoria ou a fonte" | [Dados abertos, Ministério da Saúde](https://www.gov.br/saude/pt-br/acesso-a-informacao/dados-abertos) |
+| Dicionário federal | Lido. É o do banco do SCNES (tabela `TB_ESTABELECIMENTO`), datado de 26/06/2026 na lista de downloads; não é um dicionário próprio do arquivo aberto. | "TABELA DE ESTABELECIMENTOS DE SAÚDE" | [Dicionário de Dados do SCNES (ZIP com DOCX)](https://cnes.datasus.gov.br/EstatisticasServlet?path=SCNES_DICIONARIO_DE_DADOS.ZIP), listado em [Documentação do CNES](https://cnes.datasus.gov.br/pages/downloads/documentacao.jsp) |
+| CNPJ do estabelecimento | **Há.** Campo `CNPJ` no banco local, `NU_CNPJ` no banco federal e no cabeçalho do CSV. | "CNPJ do Estabelecimento"; "Esse campo só é preenchido no caso do campo PFPJ_IND = 3" | [Dicionário de Dados do SCNES (ZIP com DOCX)](https://cnes.datasus.gov.br/EstatisticasServlet?path=SCNES_DICIONARIO_DE_DADOS.ZIP) e cabeçalho do [arquivo CSV (ZIP)](https://s3.sa-east-1.amazonaws.com/ckan.saude.gov.br/CNES/cnes_estabelecimentos_csv.zip) |
+| CNPJ da mantenedora | **Há.** Campo `CNPJ_MANT` no banco local, `NU_CNPJ_MANTENEDORA` no banco federal e no cabeçalho do CSV. | "CNPJ da Mantenedora" | idem |
+| Pessoa jurídica ou física | O campo que separa é `PFPJ_IND` (`TP_PFPJ` no banco federal). **Ele não está no cabeçalho do CSV aberto.** | "Indica se é Pessoa Física ou Jurídica"; "1 - Pessoa Física", "3 - Pessoa Jurídica" | [Dicionário de Dados do SCNES (ZIP com DOCX)](https://cnes.datasus.gov.br/EstatisticasServlet?path=SCNES_DICIONARIO_DE_DADOS.ZIP) |
+| Filtro possível no CSV | Proposta do time: aceitar só a linha com `NU_CNPJ` preenchido, que pelo dicionário só ocorre em pessoa jurídica. `NU_CNPJ_MANTENEDORA` sozinho não basta. Que o arquivo aberto siga a regra do dicionário **não foi conferido**: nenhuma linha de dados foi usada. `CO_NATUREZA_JUR` está no cabeçalho e serve de segunda conferência. | "Esse campo só é preenchido no caso do campo PFPJ_IND = 3" | [Dicionário de Dados do SCNES (ZIP com DOCX)](https://cnes.datasus.gov.br/EstatisticasServlet?path=SCNES_DICIONARIO_DE_DADOS.ZIP) |
+| Cabeçalho do CSV | Separador `;`. Colunas: `CO_CNES`, `CO_UNIDADE`, `CO_UF`, `CO_IBGE`, `NU_CNPJ_MANTENEDORA`, `NO_RAZAO_SOCIAL`, `NO_FANTASIA`, `CO_NATUREZA_ORGANIZACAO`, `DS_NATUREZA_ORGANIZACAO`, `TP_GESTAO`, `CO_NIVEL_HIERARQUIA`, `DS_NIVEL_HIERARQUIA`, `CO_ESFERA_ADMINISTRATIVA`, `DS_ESFERA_ADMINISTRATIVA`, `CO_ATIVIDADE`, `TP_UNIDADE`, `CO_CEP`, `NO_LOGRADOURO`, `NU_ENDERECO`, `NO_BAIRRO`, `NU_TELEFONE`, `NU_LATITUDE`, `NU_LONGITUDE`, `CO_TURNO_ATENDIMENTO`, `DS_TURNO_ATENDIMENTO`, `NU_CNPJ`, `NO_EMAIL`, `CO_NATUREZA_JUR`, `ST_CENTRO_CIRURGICO`, `ST_CENTRO_OBSTETRICO`, `ST_CENTRO_NEONATAL`, `ST_ATEND_HOSPITALAR`, `ST_SERVICO_APOIO`, `ST_ATEND_AMBULATORIAL`, `CO_MOTIVO_DESAB`, `CO_AMBULATORIAL_SUS`. | `CO_CNES;"CO_UNIDADE";CO_UF` | cabeçalho do [arquivo CSV (ZIP)](https://s3.sa-east-1.amazonaws.com/ckan.saude.gov.br/CNES/cnes_estabelecimentos_csv.zip) |
+| Endereço, formato e tamanho | CSV, JSON e XML em ZIP, mais uma API. O ZIP do CSV tem 57.349.804 bytes (cerca de 234,6 MB descompactado, pelo cabeçalho do ZIP); o do [JSON](https://s3.sa-east-1.amazonaws.com/ckan.saude.gov.br/CNES/cnes_estabelecimentos_json.zip) tem 69.155.513 bytes e o do [XML](https://s3.sa-east-1.amazonaws.com/ckan.saude.gov.br/CNES/cnes_estabelecimentos_xml.zip), 73.781.759. | "Formatos: API; CSV; JSON; XML" | [Conjunto do CNES no dados.gov.br](https://dados.gov.br/dados/conjuntos-dados/cnes-cadastro-nacional-de-estabelecimentos-de-saude); [arquivo CSV (ZIP)](https://s3.sa-east-1.amazonaws.com/ckan.saude.gov.br/CNES/cnes_estabelecimentos_csv.zip); [API](https://apidadosabertos.saude.gov.br/v1/) (sem resposta) |
+| Periodicidade | **As fontes divergem.** O plano fala em competência mensal. A página do portal mostra "Atualização não verificável"; o metadado que ela carrega traz "Frequência Atualização: diária", sem aparecer na tela. O ZIP do CSV respondeu com `Last-Modified` de 22/12/2026. | "As bases de dados das informações são disponibilizadas por competência mensal." | [PDA-MS 2026-2028](https://www.gov.br/saude/pt-br/acesso-a-informacao/dados-abertos/pda/plano-de-dados-abertos-2026-2028.pdf/view); [Conjunto do CNES no dados.gov.br](https://dados.gov.br/dados/conjuntos-dados/cnes-cadastro-nacional-de-estabelecimentos-de-saude); [arquivo CSV (ZIP)](https://s3.sa-east-1.amazonaws.com/ckan.saude.gov.br/CNES/cnes_estabelecimentos_csv.zip) |
+| Dado pessoal no cadastro | O cadastro inclui estabelecimento de pessoa física. | "seja pessoa física ou jurídica" | [CNES, institucional](https://cnes.datasus.gov.br/pages/sobre/institucional.jsp) |
 | Sigilo na publicação | O plano exige sigilo da informação pessoal. | "não sendo permitido o rastreio ou identificação de qualquer cidadão" | [PDA-MS 2026-2028](https://www.gov.br/saude/pt-br/acesso-a-informacao/dados-abertos/pda/plano-de-dados-abertos-2026-2028.pdf/view) |
 | Custo | Uso gratuito das bases do Executivo federal cujo direito autoral é da União. | "Fica autorizada a utilização gratuita das bases de dados" | [Decreto 8.777/2016, art. 4º, § 1º](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2016/decreto/d8777.htm) |
 | Retenção | **A confirmar** (nada lido sobre prazo). | — | — |
-| Atribuição | A licença do portal é de atribuição e a definição do Ministério pede crédito à fonte (linhas acima). Versão da licença e texto do crédito: **a confirmar**. | — | — |
-| Exportação ao cliente | Decorre do reúso irrestrito, só para pessoa jurídica e sem dado pessoal. É inferência do time sobre o decreto e a licença do portal, cuja versão não foi lida. | "permissão irrestrita de reuso das bases de dados publicadas em formato aberto" | [Decreto 8.777/2016, art. 3º, IV](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2016/decreto/d8777.htm) |
-| Dado agregado | Não é fonte de avaliação: não há nota. Contagem de estabelecimentos por município e competência mensal pode ser calculada a partir da base. | — | — |
-| robots | O host do CNES responde 404 para `robots.txt`. Os hosts `dadosabertos`, `opendatasus` e `apidadosabertos` não responderam. | sem trecho: resposta 404 | [cnes.datasus.gov.br/robots.txt](https://cnes.datasus.gov.br/robots.txt) |
+| Crédito | A licença é de atribuição. **A fonte não traz texto de crédito obrigatório**, e sem a versão não se sabe o que a licença exige junto do crédito (link, aviso de alteração). Proposta: "Fonte: CNES, Ministério da Saúde", com o link do conjunto e a data do arquivo. | "Licença: Creative Commons Attribution" | [Conjunto do CNES no dados.gov.br](https://dados.gov.br/dados/conjuntos-dados/cnes-cadastro-nacional-de-estabelecimentos-de-saude) |
+| Exportação ao cliente | Reúso com atribuição, só de pessoa jurídica e sem dado pessoal. É leitura do time sobre o decreto e a licença; as condições ligadas à versão ficam **a confirmar**. | "permissão irrestrita de reuso das bases de dados publicadas em formato aberto" | [Decreto 8.777/2016, art. 3º, IV](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2016/decreto/d8777.htm) |
+| Dado agregado | Não é fonte de avaliação: não há nota. Contagem de estabelecimentos por município pode ser calculada a partir da base. | — | — |
+| robots | O host do CNES responde 404 para `robots.txt`. | sem trecho: resposta 404 | [cnes.datasus.gov.br/robots.txt](https://cnes.datasus.gov.br/robots.txt) |
 
-O rodapé do gov.br diz "Todo o conteúdo deste site está publicado sob a licença Creative Commons Atribuição-SemDerivações 3.0 Não Adaptada" ([termos do gov.br](https://www.gov.br/pt-br/termos-de-uso)). O time **entende** que isso cobre o conteúdo do site, não as bases de dados abertas, porque o portal declara licença própria para o conjunto (linha acima).
+O rodapé do gov.br diz "Todo o conteúdo deste site está publicado sob a licença Creative Commons Atribuição-SemDerivações 3.0 Não Adaptada" ([termos do gov.br](https://www.gov.br/pt-br/termos-de-uso), lido em 2026-12-23). O time **entende** que isso cobre o conteúdo do site, não as bases de dados abertas, porque o portal declara licença própria para o conjunto. Na página do conjunto e na de documentação do CNES, não foi achado link de termos de uso próprios.
 
-**Fica fora:** a base de profissionais e equipes; nome, CPF ou registro de diretor, responsável técnico ou profissional; todo estabelecimento de pessoa física (o registro inteiro é dado pessoal); e-mail e telefone que identifiquem uma pessoa. Recomendação do time: usar só estabelecimento de pessoa jurídica.
+**Fica fora:** todo estabelecimento de pessoa física (o registro inteiro é dado pessoal); a base de profissionais e equipes; `NU_CPF` (CPF do estabelecimento), `CO_CPFDIRETORCLN` (CPF do diretor clínico, gerente ou administrador) e `REG_DIRETORCLN` (registro dele no conselho), que estão no dicionário e não no cabeçalho do CSV; e, do CSV, `NO_EMAIL` e `NU_TELEFONE`, que podem identificar uma pessoa. `NO_RAZAO_SOCIAL` de pessoa jurídica de um só titular pode conter nome de pessoa: o conector precisa tratar esse caso antes de exibir o campo.
+
+**Conclusão do CNES: condições atendidas.** O dicionário federal foi lido e a licença está declarada pelo portal oficial, sem versão. Seguem abertos a versão, o texto de crédito, a periodicidade e a conferência de que o CSV segue o dicionário; o conector precisa filtrar pessoa jurídica por `NU_CNPJ` preenchido. A pergunta Q1 falava em confirmar a versão da licença; o registro da escolha fala em confirmar a licença. Se a versão for exigida, a conclusão passa a `não confirmado`.
 
 ## Diretórios de nicho
 
@@ -101,7 +106,11 @@ Nenhum perfil, listagem de resultados ou nome de empresa foi coletado. Escala, c
 | Item | Achado | Trecho literal | Fonte (lida em 2026-12-23) |
 |---|---|---|---|
 | Canal oficial | A plataforma oferece os dados das reclamações em formato aberto, e o dados.gov.br lista o conjunto com arquivos CSV e PDF, alterado em 07/07/2026. | "é possível a qualquer interessado baixar os dados das reclamações registradas no Consumidor.gov.br, em formato aberto" | [Painel estatístico](https://www.consumidor.gov.br/pages/conteudo/publico/62); [conjunto no dados.gov.br](https://dados.gov.br/dados/conjuntos-dados/reclamacoes-do-consumidor-gov-br1) |
-| Licença do conjunto | Atribuição, sem versão indicada. Versão da licença, campos e CNPJ: **a confirmar**. | "Licença: Creative Commons Attribution" | [Conjunto no dados.gov.br](https://dados.gov.br/dados/conjuntos-dados/reclamacoes-do-consumidor-gov-br1) |
+| Licença do conjunto | Creative Commons Attribution. **A fonte não informa a versão**, o que impede fechar o texto do crédito e as demais condições da licença. | "Licença: Creative Commons Attribution" | [conjunto no dados.gov.br](https://dados.gov.br/dados/conjuntos-dados/reclamacoes-do-consumidor-gov-br1) |
+| Dicionário e arquivos | O portal lista o "Dicionário de Dados" (PDF) e arquivos CSV, todos hospedados em `dados.mj.gov.br`. Em 2026-12-23 o nome **não resolveu no DNS** a partir do ambiente do time: nem o dicionário nem cabeçalho algum foi lido. | sem trecho: falha de DNS | [dicionário](https://dados.mj.gov.br/dataset/0182f1bf-e73d-42b1-ae8c-fa94d9ce9451/resource/90aedbfe-3c91-4c18-86a5-f408d07e7210/download/dicionario-de-dados---consumidorgovbr-v3.pdf); [CSV de 08/2026](https://dados.mj.gov.br/dataset/0182f1bf-e73d-42b1-ae8c-fa94d9ce9451/resource/2a959505-976a-4350-bc00-79892ca4f8fc/download/basecompleta2026-08.csv) |
+| Aba "Dados Abertos" do site | A tabela da página ficou em carregamento, sem listar arquivo. | "Mostrando de 0 até 0 de 0 registros" | [Dados Abertos do Consumidor.gov.br](https://www.consumidor.gov.br/pages/dadosabertos/externo/) |
+| CNPJ | **Não confirmado**: sem dicionário nem cabeçalho oficial, não se afirma que há nem que não há. | — | — |
+| Número agregado por empresa e período | Os campos que o permitiriam **não foram confirmados**. O site informa que o período é o da finalização (linha abaixo). | — | — |
 | Termos de Uso, item 3 (versão de 08/06/2022) | A consulta a relatórios e estatísticas do site é aberta. | "a realização de consultas a relatórios e estatísticas divulgados pelo site é aberta a qualquer pessoa, independentemente da finalidade do uso da informação" | [Termos de Uso](https://www.consumidor.gov.br/pages/conteudo/publico/7) |
 | Termos de Uso, item 5 | O usuário do site não pode desviar o serviço da sua finalidade. O time **entende** que baixar o conjunto aberto sob a licença do portal não esbarra nisso; é leitura do time. | "utilizar os serviços do Consumidor.gov.br para fins diversos das finalidades do site" | [Termos de Uso](https://www.consumidor.gov.br/pages/conteudo/publico/7) |
 | Cobertura | Só empresas que aderiram. A ausência não significa boa reputação. | "a participação de empresas é voluntária" | [Conheça o Consumidor.gov.br](https://www.consumidor.gov.br/pages/conteudo/publico/1) |
@@ -112,7 +121,11 @@ Nenhum perfil, listagem de resultados ou nome de empresa foi coletado. Escala, c
 | Custo | Serviço público gratuito. | "O Consumidor.gov.br é um serviço público e gratuito" | [Conheça o Consumidor.gov.br](https://www.consumidor.gov.br/pages/conteudo/publico/1) |
 | Retenção, atribuição, exportação | A licença pede atribuição; as condições dependem da versão: **a confirmar**. Recomendação: citar a fonte e o período em todo número. | — | — |
 | Dado pessoal | O relato do consumidor é público, mas é texto de pessoa. Ficam fora relatos, respostas, comentários e recorte por consumidor. | "sendo públicas apenas as informações relacionadas ao relato de sua reclamação" | [Conheça o Consumidor.gov.br](https://www.consumidor.gov.br/pages/conteudo/publico/1) |
-| Veredito | `permitido` só para o download do conjunto aberto. Versão da licença, campos e CNPJ ficam **a confirmar**. O indicador por empresa depende disso. | — | — |
+| Veredito | `permitido` só para o download do conjunto aberto. O indicador por empresa depende do CNPJ. | — | — |
+
+**Fica fora, qualquer que seja o nome da coluna:** relato, resposta da empresa e comentário do consumidor; qualquer identificador do consumidor; e recorte por característica dele, como sexo, faixa etária, cidade ou protocolo. Os nomes das colunas ficam para quando o dicionário for lido; até lá, só entra o que o conector aceitar por lista explícita.
+
+**Conclusão do Consumidor.gov.br: não confirmado.** Falta ler o dicionário e um cabeçalho oficial para saber se há CNPJ. Pela [escolha registrada na #54](https://github.com/RafaelMKn/Sift/issues/54#issuecomment-7978342640), sem CNPJ confirmado a fonte fica para depois do Beta.
 
 ### Trustpilot
 
@@ -147,16 +160,16 @@ Nenhum perfil, listagem de resultados ou nome de empresa foi coletado. Escala, c
 
 ## Recomendação para o Beta
 
-Nenhum **diretório** nem fonte de avaliação privada merece conector. Se o responsável pelo produto quiser conector complementar, a ordem é:
+Nenhum **diretório** nem fonte de avaliação privada merece conector.
 
-1. **CNES, só estabelecimento de pessoa jurídica.** Fonte oficial, mensal segundo o plano, sem cobrança, e atende ao tipo `clinica`. Só começa depois de ler o dicionário federal. Sem CNPJ no layout, o ganho cai muito e o time recomenda não fazer.
-2. **Consumidor.gov.br, só indicador agregado por empresa.** Fonte oficial e gratuita, mas cobre apenas quem aderiu. Só começa depois de confirmar a versão da licença e de ler os campos do arquivo, inclusive a chave de ligação.
+1. **CNES, só estabelecimento de pessoa jurídica.** As condições da escolha estão atendidas, com as pendências acima. O conector filtra por `NU_CNPJ` preenchido, descarta os campos fora de uso e cita a fonte.
+2. **Consumidor.gov.br.** Nada a implementar no Beta enquanto o CNPJ não for confirmado.
 
 Custo de implementação e taxa de ligação com o catálogo: **não medidos**.
 
 ## Perguntas ao responsável pelo produto
 
-Nenhuma está decidida. A numeração é própria deste documento.
+Respondidas pelo responsável pelo produto e [registradas na #54](https://github.com/RafaelMKn/Sift/issues/54#issuecomment-7978342640) por um agente: **Q1** CNES entra no Beta, só pessoa jurídica; **Q2** Consumidor.gov.br só agregado e só se os arquivos tiverem CNPJ, senão depois do Beta; **Q3** diretórios fora do Beta, sem pedir autorização. A tabela conserva o que foi perguntado. A numeração é própria deste documento.
 
 | Q | Pergunta | Opções | Recomendação do time |
 |---|---|---|---|
@@ -166,9 +179,9 @@ Nenhuma está decidida. A numeração é própria deste documento.
 
 ## O que não foi lido
 
-- Páginas do conjunto do CNES em `dadosabertos.saude.gov.br` e `opendatasus.saude.gov.br`, a API em `apidadosabertos.saude.gov.br` e o wiki do CNES: sem resposta.
-- O dicionário do SCNES no site do CNES: o serviço que lista os arquivos respondeu 503.
-- Os arquivos e a aba de recursos dos conjuntos do CNES e do Consumidor.gov.br no dados.gov.br: campos e CNPJ.
+- Páginas do conjunto do CNES em `dadosabertos.saude.gov.br` (sem resposta em 30 s; `opendatasus.saude.gov.br` redireciona para lá), a API em `apidadosabertos.saude.gov.br` e o wiki do CNES: sem resposta em 2026-12-23.
+- Um dicionário próprio do arquivo aberto do CNES, se existir, e o conteúdo dos arquivos JSON e XML.
+- O dicionário e os cabeçalhos do Consumidor.gov.br: `dados.mj.gov.br` sem resolução de DNS em 2026-12-23; a aba "Dados Abertos" do site não listou arquivos.
 - Termos e robots do Clutch: 403.
 - Diretrizes de cache, termos do site e "Master Terms" da Foursquare, e contratos enterprise de Foursquare e Trustpilot.
 

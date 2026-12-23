@@ -15,6 +15,17 @@ export interface ListaDeItens {
  */
 type Pedido = "inicio" | "reler" | "mais";
 
+interface ErroDeLeitura {
+  texto: string;
+  pedido: Pedido;
+  /** Qual falha é esta: duas falhas iguais seguidas são dois erros. */
+  vez: number;
+}
+
+/** A releitura não troca o erro de "Carregar mais"; a que chega ao fim da lista o remove. */
+const erroFica = (erro: ErroDeLeitura | null, pedido: Pedido) =>
+  erro?.pedido === "mais" && pedido === "reler";
+
 const chave = (i: ItemListado) => JSON.stringify([i.acao, i.recurso, i.escopo]);
 
 /** Junta a página nova ao que já existe; o mesmo item não entra duas vezes. */
@@ -67,13 +78,12 @@ export function useItens(
   terminou: boolean,
 ) {
   const [lista, setLista] = useState<ListaDeItens | null>(null);
-  const [erro, setErro] = useState<{ texto: string; pedido: Pedido } | null>(
-    null,
-  );
+  const [erro, setErro] = useState<ErroDeLeitura | null>(null);
   const [pedindoMais, setPedindoMais] = useState(false);
   const [rodada, setRodada] = useState(0);
   const atual = useRef<ListaDeItens | null>(null);
   const vivo = useRef(true);
+  const falhas = useRef(0);
   const emVoo = useRef<Pedido | null>(null);
   const fila = useRef<Pedido | null>(null);
   const lerRef = useRef(ler);
@@ -90,9 +100,14 @@ export function useItens(
           ? juntar(atual.current, pagina)
           : { ...pagina, paginas: 1 };
       setLista(atual.current);
-      setErro(null);
+      // Sem próxima página a lista está completa: não há o que tentar de novo.
+      const temMais = atual.current.proximo !== null;
+      setErro((e) => (temMais && erroFica(e, pedido) ? e : null));
     } catch (e) {
-      if (vivo.current) setErro({ texto: mensagemDoErro(e), pedido });
+      const vez = ++falhas.current;
+      const novo = { texto: mensagemDoErro(e), pedido, vez };
+      if (vivo.current)
+        setErro((antigo) => (erroFica(antigo, pedido) ? antigo : novo));
     }
   }, []);
 

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Page
+    from playwright.sync_api import Locator, Page
 
 pytestmark = pytest.mark.e2e
 
@@ -199,6 +199,31 @@ def test_prospeccao_manual_seleciona_entre_paginas(pagina: Page, app_url: str):
     expect(execucoes.get_by_role("row")).to_have_count(4)  # cabeçalho e 3 execuções
 
 
+def _data_da_linha_nao_quebra(pagina: Page, tabela: Locator):
+    """A data da última coluna ocupa uma linha de texto, no desktop e no celular.
+
+    Conta linhas em vez de comparar pixels: não depende da fonte da máquina.
+    """
+    from playwright.sync_api import expect
+
+    original = pagina.viewport_size
+    celula = tabela.get_by_role("row").nth(1).get_by_role("cell").last
+    for largura, altura in ((1280, 900), (390, 844)):
+        pagina.set_viewport_size({"width": largura, "height": altura})
+        expect(celula).to_have_text(re.compile(r"^\d{2}/\d{2}/\d{4}"))
+        linhas_de_texto = celula.evaluate(
+            """(td) => {
+                const trecho = document.createRange();
+                trecho.selectNodeContents(td);
+                const caixas = [...trecho.getClientRects()];
+                const topos = caixas.map(({ top }) => Math.round(top));
+                return new Set(topos).size;
+            }"""
+        )
+        assert linhas_de_texto == 1, f"data em {linhas_de_texto} linhas a {largura} px"
+    pagina.set_viewport_size(original)
+
+
 @pytest.mark.parametrize("app_url", [("--execucao-duravel",)], indirect=True)
 def test_monitor_mostra_eventos_funil_itens_e_duplica(pagina: Page, app_url: str):
     from playwright.sync_api import expect
@@ -222,8 +247,7 @@ def test_monitor_mostra_eventos_funil_itens_e_duplica(pagina: Page, app_url: str
     expect(eventos.get_by_role("listitem").first).to_contain_text("execucao_criada")
     expect(eventos.get_by_text("execucao_concluida")).to_be_visible()
 
-    # A tabela rola numa região interna de mesmo nome: o bloco é a primeira.
-    itens = pagina.get_by_role("region", name="Itens").first
+    itens = pagina.get_by_role("region", name="Itens", exact=True)
     linhas = itens.get_by_role("row")
     expect(itens.get_by_role("rowheader", name="preparar")).to_be_visible()
     expect(itens.get_by_role("rowheader", name="coletar")).to_be_visible()
@@ -232,9 +256,73 @@ def test_monitor_mostra_eventos_funil_itens_e_duplica(pagina: Page, app_url: str
     expect(itens.get_by_text("Nenhum item no estado “Falhou”.")).to_be_visible()
     itens.get_by_label("Filtrar por estado").select_option("concluido")
     expect(linhas).to_have_count(total)
+    _data_da_linha_nao_quebra(
+        pagina, itens.get_by_role("region", name="Tabela de itens")
+    )
 
     pagina.get_by_role("button", name="Duplicar pesquisa").click()
     pagina.get_by_role("link", name="Abrir a execução nova").click()
     expect(titulo).not_to_have_text(origem)
     expect(titulo).to_be_focused()
     expect(eventos.get_by_text("execucao_criada")).to_be_visible()
+
+
+def _cinquenta_itens_e_falha_na_segunda_pagina(pagina: Page, primeira: dict):
+    """A primeira página vira 50 linhas, no formato de um item real; a segunda falha."""
+    modelo = primeira["itens"][0]
+    linhas = [
+        {
+            **modelo,
+            "recurso": f"https://loja-{n}.example.com/",
+            "escopo": f"{n}:L{n}",
+        }
+        for n in range(1, 51)
+    ]
+
+    def responder(rota):
+        if "depois=0&" in rota.request.url:
+            rota.fulfill(json={**primeira, "itens": linhas, "proximo": 50})
+        else:
+            rota.fulfill(status=500, json={})
+
+    pagina.route(re.compile(r"/itens\?"), responder)
+
+
+@pytest.mark.parametrize("app_url", [("--execucao-duravel",)], indirect=True)
+def test_monitor_erro_de_carregar_mais_aparece_junto_do_botao(
+    pagina: Page, app_url: str
+):
+    """Issue 294: com 50 linhas, quem clicou vê o aviso, no desktop e no celular.
+
+    Só a rota de itens é interceptada: a fila local não gera 50 itens nem falha a pedido.
+    """
+    from playwright.sync_api import expect
+
+    pagina.goto(app_url)
+    pagina.get_by_label("URL do lead").fill("https://consulta-sift.example.com/")
+    pagina.get_by_role("button", name="Gerar Raio-X").click()
+    expect(pagina.get_by_text("Raio-X gerado.", exact=True)).to_be_visible()
+    pagina.goto(f"{app_url}/execucoes")
+    itens = pagina.get_by_role("region", name="Itens", exact=True)
+    with pagina.expect_response(re.compile(r"/itens\?")) as primeira:
+        pagina.get_by_role("table", name="Execuções").get_by_role("link").first.click()
+    expect(itens.get_by_role("rowheader", name="preparar")).to_be_visible()
+    detalhe = pagina.url
+    _cinquenta_itens_e_falha_na_segunda_pagina(pagina, primeira.value.json())
+
+    mais = itens.get_by_role("button", name="Carregar mais")
+    aviso = itens.get_by_role("alert")
+    for largura, altura in ((1280, 900), (390, 844)):
+        pagina.set_viewport_size({"width": largura, "height": altura})
+        pagina.goto(detalhe)
+        expect(itens.get_by_role("row")).to_have_count(51)  # cabeçalho e 50 itens
+        # O pior caso: o botão encostado na borda de baixo da janela.
+        mais.evaluate("(botao) => botao.scrollIntoView({block: 'end'})")
+        mais.click()
+        expect(aviso).to_be_in_viewport(ratio=1)
+        expect(aviso.get_by_role("button", name="Tentar de novo")).to_be_in_viewport(
+            ratio=1
+        )
+        expect(mais).to_be_focused()
+        expect(mais).to_be_in_viewport()
+        expect(aviso).to_have_count(1)

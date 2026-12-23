@@ -126,13 +126,24 @@ A natureza do Claim e as revisões humanas não mudam o estado nesta parte.
 
 Uma empresa pode ter dois telefones válidos em páginas diferentes. Nos campos abaixo, valores distintos em evidências distintas coexistem: o Claim **não** fica `conflitante`, e as demais regras da tabela continuam valendo para cada Claim (sustentação, fonte restrita, frescor e tipo). Uma evidência que diverge do valor do Claim continua sem sustentá-lo: sozinha, deixa o Claim `desconhecido`; junto de uma que sustenta, não muda o estado pela regra de conflito e fica consultável.
 
-O conjunto é `CAMPOS_MULTIVALORADOS`, em `raio_x.evidencias`, na versão `VERSAO_CAMPOS_MULTIVALORADOS = "1"`:
+O conjunto é `CAMPOS_MULTIVALORADOS`, em `raio_x.evidencias`, na versão `VERSAO_CAMPOS_MULTIVALORADOS = "2"`:
 
 - `canal_de_atendimento`
 - `cliente_citado`
+- `email`
 - `meio_de_pagamento`
 - `perfil_social`
+- `planos_publicados`
 - `telefone`
+
+Os candidatos da #283 foram avaliados um a um:
+
+| Campo | Decisão | Motivo |
+| --- | --- | --- |
+| `email` | vários | a empresa publica um endereço por área |
+| `planos_publicados` | vários | um nome de plano por Claim, sem preço nem lista; planos diferentes não se contradizem |
+| `endereco` | único | dois endereços para o mesmo alvo podem ser divergência; filiais têm alvo próprio (Establishment) |
+| `responsavel_tecnico` | único | nenhum produtor grava o campo hoje; na dúvida, a regra aponta o conflito |
 
 O nome do campo do Claim passa pela mesma normalização da relevância (NFKC, `casefold` e espaços colapsados): `TELEFONE` entra; `telefones`, `teléfone` e `cliente citado` ficam fora. Campo fora do conjunto, inclusive desconhecido, é de valor único.
 
