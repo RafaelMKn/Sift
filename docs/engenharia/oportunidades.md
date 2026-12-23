@@ -62,9 +62,9 @@ A `Proposicao` não guarda as citações de hipótese, pergunta e condições; o
 
 ### Limites
 
-Quem chama informa `limite_de_tokens`, `tentativas` e `prazo` (segundos). O limite e o prazo valem para a soma das tentativas. Antes de cada uma, o adaptador reserva um token por byte enviado, mais 1000 de folga (não medida) e 16000 de saída, que é o `max_tokens` que `provedores_ia` envia à Anthropic. Sem saldo para a reserva, não há chamada.
+Quem chama informa `limite_de_tokens`, `tentativas` e `prazo` (segundos). O limite e o prazo valem para a soma das tentativas. Antes de cada uma, o adaptador reserva um token por byte do prompt, da mensagem e do esquema da resposta, mais 1000 de folga e 16000 de saída, que é o `max_tokens` que `provedores_ia` envia à Anthropic. O esquema que o provedor recebe é um pouco maior que o contado; a folga cobre a diferença. O consumo real não foi medido. Sem saldo para a reserva, não há chamada.
 
-Só a API da Anthropic recebe teto de saída. Com outro provedor não há chamada, e o código é `provedor_sem_teto`.
+Só a API da Anthropic recebe teto de saída. Com outro provedor não há chamada, e o código é `provedor_sem_teto` ([decisão na #314](https://github.com/RafaelMKn/Sift/issues/314#issuecomment-7995872032)). O teto para os outros provedores está na [#349](https://github.com/RafaelMKn/Sift/issues/349).
 
 O prazo vai como `timeout` do provedor. Resposta que chega depois do prazo é descartada; o adaptador não interrompe uma chamada em andamento.
 

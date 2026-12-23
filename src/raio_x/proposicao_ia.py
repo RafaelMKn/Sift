@@ -49,7 +49,8 @@ TAG_ABRE, TAG_FECHA = "<dados_da_oportunidade>", "</dados_da_oportunidade>"
 # limite de tokens não teria como ser cumprido, e o provedor não é consultado.
 PROVEDORES_COM_TETO = ("anthropic",)
 TETO_DE_SAIDA = 16_000
-# Folga para o que o provedor acrescenta ao pedido. Valor não medido.
+# Folga para o que o provedor acrescenta ao pedido, como o esquema que ele adapta. O que a API
+# soma depois do envio não foi medido.
 MARGEM_DO_PROVEDOR = 1_000
 MAXIMO_DA_FRASE = 600
 
@@ -158,7 +159,7 @@ def mensagem(entrada: EntradaDaAnalise, claim_ids: tuple[str, ...]) -> str:
 
 
 def reserva_por_tentativa(usuario: str) -> int:
-    """Máximo de tokens de uma tentativa: um token por byte enviado, mais folga e teto de saída."""
+    """Máximo de tokens de uma tentativa: um por byte do texto e do esquema, folga e teto de saída."""
     esquema = json.dumps(RespostaDaProposicao.model_json_schema(), ensure_ascii=False)
     enviado = len((PROMPT_SISTEMA + usuario + esquema).encode("utf-8"))
     return enviado + MARGEM_DO_PROVEDOR + TETO_DE_SAIDA
