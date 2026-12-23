@@ -12,7 +12,7 @@ A fonte de verdade é o [`.importlinter`](../.importlinter). O mapa abaixo lista
 | CLI e entrada de dados | `cli`, `zona_abertura` |
 | Interface HTTP | `web` |
 | Migração do Beta | `migracao_beta` |
-| Aplicação | `pipeline`, `lotes`, `exportar`, `execucao` |
+| Aplicação | `pipeline`, `lotes`, `exportar`, `execucao`: [investigação](engenharia/investigacao.md) |
 | Validador semântico com IA (Domínio) | `validador_ia` |
 | Rubricas (Domínio) | `rubricas` |
 | Qualificação (Domínio) | `qualificacao`: [oito gates](engenharia/qualificacao.md) |
@@ -91,5 +91,6 @@ flowchart LR
 - Coordenação de lotes e etapas do Raio-X fica na aplicação. Por compatibilidade, `web.tarefas` ainda coordena a execução a partir da borda.
 - A coleta e os provedores de IA são adaptadores de infraestrutura. O Beta persiste localmente; o uso de arquivos por lotes e portfólio não autoriza a web a importar `db`. Veja [persistência](engenharia/persistencia.md) e o status adiado do [ADR 0003](adr/0003-banco-de-dados-postgres.md). O que cada fonte de coleta permite está no [manifesto de política por fonte](coleta/politicas-fontes.md).
 - A migração dos JSON de `saida/` para a persistência transacional do Beta, com o rollback e os contratos de compatibilidade, está no [plano de migração do Beta](engenharia/migracao-beta.md).
+- A lista de empresas e a página de identidade, com o que ainda falta para as empresas chegarem ao banco no uso normal, estão em [base de empresas](engenharia/base-de-empresas.md).
 
 Execute `bash verificar.d/py-importlinter.sh` na raiz (também roda em `./verificar.sh py`). O [guia de camadas](engenharia/arquitetura-camadas.md) detalha as exceções, o tratamento de erros e os canários. A decisão está no [ADR 0007](adr/0007-camadas-e-erros.md). Para mudar uma fronteira HTTP ou JSON, siga o [guia de contratos](engenharia/contratos.md).

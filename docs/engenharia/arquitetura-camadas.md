@@ -6,7 +6,7 @@ A [ADR 0007](../adr/0007-camadas-e-erros.md) registra a decisão. A [configuraç
 | --- | --- |
 | Pontos de entrada | `__main__` → `cli`, `zona_abertura` |
 | Interface HTTP | `web` e seus submódulos |
-| Aplicação | `pipeline`, `lotes`, `exportar`, `execucao` (#145) |
+| Aplicação | `pipeline`, `lotes`, `exportar`, `execucao` (#145), com a [captura e os contratos da investigação](investigacao.md) (#350) |
 | Domínio, acima de `evidencias` | `validador_ia` (#218): o [validador semântico com IA](validador-semantico.md), injetado no serviço de evidências; `evidencias` não o importa |
 | Domínio, acima de `evidencias` | `rubricas` (#252): [cobertura por eixo](rubricas.md), sem IA, banco, rede nem relógio; não depende de `db`, `web`, `coleta` ou `catalogo`, nem importa `provedores_ia` diretamente |
 | Domínio, acima de `evidencias` | `claims_site` (#283), na mesma linha de `rubricas`: [Claims a partir do site](rubricas.md#claims-a-partir-do-site-283); não depende de `db`, `web`, `coleta` ou `catalogo`, nem importa `provedores_ia` ou `validador_ia` diretamente |
@@ -32,7 +32,9 @@ Uma camada pode alcançar diretamente uma camada inferior; o contrato não exige
 
 `evidencias` (#200) define a porta `ArmazenamentoEvidencias`, e o adaptador SQLite fica em `db` ([`raio_x.db.sqlite_evidencias`](../../src/raio_x/db/sqlite_evidencias.py), `ArmazenamentoSqlite.evidencias`, #217). Ele recebe e devolve linhas (`dict`) e não importa `evidencias`; o contrato `evidencias-sem-infraestrutura` continua valendo no sentido contrário (`evidencias` não importa `db`). A `cli` liga os dois, por injeção, no comando `raio-x evidencias claim`. Persistência, migração e caminho de volta: [evidências](evidencias.md#persistência-sqlite-217).
 
-`frescor` (#269) é função pura sobre a própria configuração. O contrato `frescor-sem-infraestrutura` proíbe `frescor` de importar `db`, `web`, `coleta`, `catalogo` e `provedores_ia`. Nenhum módulo o importa ainda: [política de frescor](frescor.md).
+A `web` lê as empresas pela porta `LeitorDeEmpresas`, definida em `web.empresas_leitura`, e a `cli` a liga ao adaptador SQLite em `ligar_empresas`, que abre uma conexão por pedido: [base de empresas](base-de-empresas.md).
+
+`frescor` (#269) é função pura sobre a própria configuração. O contrato `frescor-sem-infraestrutura` proíbe `frescor` de importar `db`, `web`, `coleta`, `catalogo` e `provedores_ia`. Quem o importa é a `web`, em `web.empresas` e `web.empresas_leitura` (#322): [política de frescor](frescor.md).
 
 ## Erros
 
