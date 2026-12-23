@@ -41,7 +41,15 @@ from raio_x.orquestracao import (
     RetomadaDivergente,
     chave_da_fonte,
 )
-from raio_x.pistas import Action, FalhaDaFonte, Manifesto, Node, Relacao, Result
+from raio_x.pistas import (
+    Action,
+    FalhaDaFonte,
+    Manifesto,
+    Node,
+    Relacao,
+    Result,
+    ResultadoInvalido,
+)
 
 A = Node("dominio", "example.com")
 B = Node("dominio", "example.org")
@@ -297,6 +305,15 @@ def do_disjuntor(amb: Ambiente, run: str) -> list[str]:
     return [n for n in nomes if n.startswith("disjuntor_")]
 
 
+def tentativas(amb: Ambiente, run: str) -> list[tuple[str, int]]:
+    return [(i["estado"], i["tentativas"]) for i in amb.itens(run)]
+
+
+def cobrancas(amb: Ambiente) -> list[str]:
+    gastos = amb.armazenamento_do_orcamento().listar_gastos()
+    return [g["work_item_id"] for g in gastos]
+
+
 def confirmado(amb: Ambiente) -> tuple[int, int]:
     estado = amb.armazenamento_do_orcamento().estado()
     return estado["confirmado"]["acoes"], estado["reservas"]
@@ -322,6 +339,52 @@ def test_issue_275_duravel_conclui_o_item_cobra_uma_vez_e_le_o_outro_site(
     assert orquestrador.codigo is CodigoDeParada.SEM_PISTAS
     assert contagens(arm) == {chave(A): 1}
     assert [a.para for a in amb.grafo.ler("run-1").arestas] == [CNPJ]
+
+
+class Quebrado(Sites):
+    """No site A, o adaptador levanta ou devolve um `Result` que o roteador recusa."""
+
+    def __init__(self, erro: type[Exception]) -> None:
+        super().__init__()
+        self._erro = erro
+
+    def executar(self, acao: Action) -> Result:
+        self.chamadas.append(acao)
+        if acao.recurso != A:
+            return Result(acao)
+        if self._erro is ResultadoInvalido:
+            nunca_emitida = Node("dominio", "example.com.br")
+            return Result(Action(acao.acao, nunca_emitida, acao.escopo, acao.adaptador))
+        raise self._erro("falha sintética do adaptador")
+
+
+def test_issue_275_com_o_primeiro_de_tres_sites_fora_os_outros_dois_sao_lidos(
+    arm: ArmazenamentoSqlite, relogio: Relogio
+) -> None:
+    amb = ambiente(arm, relogio)
+    amb.criar_run("run-1")
+    sites = Sites({A: FORA}, com_cnpj=(C,))
+    _, retrato = duravel(amb, "run-1", sites, sementes=(A, C, B))
+    assert [a.recurso for a in sites.chamadas] == [A, C, B]
+    assert [p.falha for p in retrato.passos] == [FORA, None, None]
+    assert amb.estado("run-1") == "concluida"
+    assert [p["codigo"] for p in amb.paradas("run-1")] == ["sem_pistas"]
+    assert confirmado(amb) == (3, 0)
+
+
+@pytest.mark.parametrize("erro", [RuntimeError, ResultadoInvalido])
+def test_issue_275_excecao_e_result_recusado_continuam_encerrando_com_erro(
+    arm: ArmazenamentoSqlite, relogio: Relogio, erro: type[Exception]
+) -> None:
+    amb = ambiente(arm, relogio)
+    amb.criar_run("run-1")
+    sites = Quebrado(erro)
+    with pytest.raises(erro):
+        duravel(amb, "run-1", sites, sementes=(A, C, B))
+    assert [a.recurso for a in sites.chamadas] == [A]
+    assert amb.estado("run-1") == "falhou"
+    assert [p["codigo"] for p in amb.paradas("run-1")] == ["erro"]
+    assert confirmado(amb) == (0, 0) and contagens(arm) == {chave(A): 1}
 
 
 def test_issue_275_duravel_eventos_sem_dominio_nem_resumo_dele(
@@ -401,14 +464,56 @@ def test_issue_275_retomada_nao_le_nem_cobra_de_novo_e_repoe_o_codigo(
         amb, "run-1", PausaEm(1, lambda: amb.ciclo.pedir_pausa(WS, "run-1"), {A: FORA})
     )
     assert amb.estado("run-1") == "pausada" and confirmado(amb) == (1, 0)
+    assert tentativas(amb, "run-1") == [("concluido", 1)]
     amb.ciclo.retomar(WS, "run-1")
     sites = Sites(com_cnpj=(A, B))
     _, retrato = duravel(amb, "run-1", sites)
     assert [a.recurso for a in sites.chamadas] == [B]
+    assert tentativas(amb, "run-1") == [("concluido", 1), ("concluido", 1)]
+    assert cobrancas(amb) == [i["work_item_id"] for i in amb.itens("run-1")]
     assert [(p.acao.recurso, p.falha) for p in retrato.passos] == [(A, FORA), (B, None)]
     assert confirmado(amb) == (2, 0) and retrato.gasto == Dimensoes(acoes=2)
     assert contagens(arm) == {chave(A): 1}
     assert amb.estado("run-1") == "concluida"
+
+
+class Queda(BaseException):
+    """A morte do processo: nada do laço a trata."""
+
+
+def cair(*_args: Any, **_kw: Any) -> None:
+    raise Queda
+
+
+@pytest.mark.parametrize("momento", ["antes", "dentro"])
+@pytest.mark.parametrize("ainda_fora", [True, False])
+def test_issue_275_queda_antes_de_confirmar_o_item_volta_e_e_cobrado_uma_vez(
+    arm: ArmazenamentoSqlite,
+    relogio: Relogio,
+    monkeypatch: pytest.MonkeyPatch,
+    momento: str,
+    ainda_fora: bool,
+) -> None:
+    """O processo morre com a `falha` na mão: antes da transação do fim, ou no último passo dela."""
+    amb = ambiente(arm, relogio)
+    amb.criar_run("run-1")
+    with monkeypatch.context() as m, pytest.raises(Queda):
+        if momento == "dentro":
+            m.setattr(Disjuntor, "falha", cair)
+        pedir = cair if momento == "antes" else lambda: None
+        duravel(amb, "run-1", PausaEm(1, pedir, {A: FORA}), sementes=(A,))
+    assert tentativas(amb, "run-1") == [("em_execucao", 1)]
+    assert resultados(amb, "run-1") == [None]
+    assert cobrancas(amb) == [] and contagens(arm) == {}
+    relogio.avancar(seconds=421)  # vencem o lease e a posse do processo morto
+    sites = Sites({A: FORA} if ainda_fora else {})
+    _, retrato = duravel(amb, "run-1", sites, sementes=(A,))
+    assert [a.recurso for a in sites.chamadas] == [A]
+    assert tentativas(amb, "run-1") == [("concluido", 2)]
+    assert cobrancas(amb) == [i["work_item_id"] for i in amb.itens("run-1")]
+    assert confirmado(amb) == (1, 0)
+    assert [p.falha for p in retrato.passos] == [FORA if ainda_fora else None]
+    assert contagens(arm) == ({chave(A): 1} if ainda_fora else {})
 
 
 def test_issue_275_retomada_com_aresta_de_outra_acao_no_mesmo_site(
