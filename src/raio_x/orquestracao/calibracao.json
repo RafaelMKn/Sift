@@ -25,6 +25,7 @@
   },
   "execucao_duravel": {
     "duracao_do_lease_s": 300,
+    "validade_da_posse_s": 300,
     "compartilhamento": {
       "max_passos_sem_admissao": 4,
       "validade_da_vez_s": 60,
