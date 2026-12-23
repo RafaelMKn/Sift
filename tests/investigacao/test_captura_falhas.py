@@ -109,6 +109,27 @@ def test_corpo_maior_que_o_teto_nao_gasta_mais_que_a_reserva(
     assert c.snapshots() == []
 
 
+@pytest.mark.parametrize(("sobra", "gravadas"), [(0, 1), (1, 0)])
+def test_pagina_no_limite_exato_e_gravada_e_um_byte_a_mais_nao(
+    arm: ArmazenamentoSqlite, sobra: int, gravadas: int
+) -> None:
+    robots = b"User-agent: *\nDisallow:\n"
+    corpo = html("<h1>Clínica Teste</h1>").ljust(1000 - len(robots) + sobra)
+    c = cenario(
+        arm,
+        {
+            f"{SITE}/robots.txt": resposta(robots, "text/plain"),
+            f"{SITE}/": resposta(corpo),
+        },
+    )
+    leitor = c.leitor(limites=Limites(max_bytes_por_execucao=1000))
+    resultado = leitor.executar(acao())
+    assert leitor.medir(acao(), resultado).bytes <= 1000
+    assert len(c.snapshots()) == gravadas
+    if gravadas:
+        assert leitor.medir(acao(), resultado).bytes == 1000
+
+
 def test_cada_site_tem_o_proprio_limite_e_o_ritmo_e_compartilhado(
     arm: ArmazenamentoSqlite,
 ) -> None:
