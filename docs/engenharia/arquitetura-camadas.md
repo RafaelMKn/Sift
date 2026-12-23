@@ -9,6 +9,7 @@ A [ADR 0007](../adr/0007-camadas-e-erros.md) registra a decisão. A [configuraç
 | Aplicação | `pipeline`, `lotes`, `exportar`, `execucao` (#145) |
 | Domínio, acima de `evidencias` | `validador_ia` (#218): o [validador semântico com IA](validador-semantico.md), injetado no serviço de evidências; `evidencias` não o importa |
 | Domínio, acima de `evidencias` | `rubricas` (#252): [cobertura por eixo](rubricas.md), sem IA, banco, rede nem relógio; não depende de `db`, `web`, `coleta` ou `catalogo`, nem importa `provedores_ia` diretamente |
+| Domínio, acima de `evidencias` | `claims_site` (#283), na mesma linha de `rubricas`: [Claims a partir do site](rubricas.md#claims-a-partir-do-site-283); não depende de `db`, `web`, `coleta` ou `catalogo`, nem importa `provedores_ia` ou `validador_ia` diretamente |
 | Domínio | `analise`, `contatos`, `guardrails_*`, `liberacao`, `portfolio`, `verificacao_evidencia`, `planejador_ia` (#203); `orquestracao` (#196), acima de `observacoes`, `pistas` (#150) e `discovery` (#153), e, abaixo deles, `empresas` (#102); `site` (#169, #170), na mesma linha de `contatos`, com o [conector de sites](site.md): transporte e extração; `evidencias` (#200), acima de `verificacao_evidencia` e `observacoes`, que usa a função literal e as portas de leitura (contrato em [evidências](evidencias.md)) |
 | Infraestrutura | `coleta`, `db`, `catalogo`, `provedores_ia` |
 | Núcleo compartilhado | `erros`, `sanitizacao`, `arquivos`, `observabilidade` |
