@@ -33,7 +33,7 @@ function Tabela({ itens }: { itens: readonly ItemListado[] }) {
     // A tabela rola na horizontal: o contêiner recebe foco para rolar pelo teclado.
     <section
       className="exec-tabela exec-tabela-itens"
-      aria-labelledby="exec-itens"
+      aria-label="Tabela de itens"
       // biome-ignore lint/a11y/noNoninteractiveTabindex: região rolável precisa de foco.
       tabIndex={0}
     >

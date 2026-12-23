@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Page
+    from playwright.sync_api import Locator, Page
 
 pytestmark = pytest.mark.e2e
 
@@ -199,6 +199,30 @@ def test_prospeccao_manual_seleciona_entre_paginas(pagina: Page, app_url: str):
     expect(execucoes.get_by_role("row")).to_have_count(4)  # cabeçalho e 3 execuções
 
 
+def _data_da_linha_nao_quebra(pagina: Page, tabela: Locator):
+    """A data da última coluna ocupa uma linha de texto, no desktop e no celular.
+
+    Conta linhas em vez de comparar pixels: não depende da fonte da máquina.
+    """
+    from playwright.sync_api import expect
+
+    original = pagina.viewport_size
+    celula = tabela.get_by_role("row").nth(1).get_by_role("cell").last
+    for largura, altura in ((1280, 900), (390, 844)):
+        pagina.set_viewport_size({"width": largura, "height": altura})
+        expect(celula).to_have_text(re.compile(r"^\d{2}/\d{2}/\d{4}"))
+        linhas_de_texto = celula.evaluate(
+            """(td) => {
+                const trecho = document.createRange();
+                trecho.selectNodeContents(td);
+                const topos = [...trecho.getClientRects()].map((r) => Math.round(r.top));
+                return new Set(topos).size;
+            }"""
+        )
+        assert linhas_de_texto == 1, f"data em {linhas_de_texto} linhas a {largura} px"
+    pagina.set_viewport_size(original)
+
+
 @pytest.mark.parametrize("app_url", [("--execucao-duravel",)], indirect=True)
 def test_monitor_mostra_eventos_funil_itens_e_duplica(pagina: Page, app_url: str):
     from playwright.sync_api import expect
@@ -222,8 +246,7 @@ def test_monitor_mostra_eventos_funil_itens_e_duplica(pagina: Page, app_url: str
     expect(eventos.get_by_role("listitem").first).to_contain_text("execucao_criada")
     expect(eventos.get_by_text("execucao_concluida")).to_be_visible()
 
-    # A tabela rola numa região interna de mesmo nome: o bloco é a primeira.
-    itens = pagina.get_by_role("region", name="Itens").first
+    itens = pagina.get_by_role("region", name="Itens", exact=True)
     linhas = itens.get_by_role("row")
     expect(itens.get_by_role("rowheader", name="preparar")).to_be_visible()
     expect(itens.get_by_role("rowheader", name="coletar")).to_be_visible()
@@ -232,6 +255,9 @@ def test_monitor_mostra_eventos_funil_itens_e_duplica(pagina: Page, app_url: str
     expect(itens.get_by_text("Nenhum item no estado “Falhou”.")).to_be_visible()
     itens.get_by_label("Filtrar por estado").select_option("concluido")
     expect(linhas).to_have_count(total)
+    _data_da_linha_nao_quebra(
+        pagina, itens.get_by_role("region", name="Tabela de itens")
+    )
 
     pagina.get_by_role("button", name="Duplicar pesquisa").click()
     pagina.get_by_role("link", name="Abrir a execução nova").click()
