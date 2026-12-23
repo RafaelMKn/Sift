@@ -156,7 +156,7 @@ A tabela `evidence` da `0002` é a da migração do Beta (trecho obrigatório, s
 
 - **Isolamento:** toda chave e toda consulta começam por `workspace_id`; ler com o Workspace de outro devolve `None` ou lista vazia, e as chaves estrangeiras são compostas com o Workspace.
 - **Não sobrescreve, indivisível:** `inserir_*` é `INSERT ... ON CONFLICT DO NOTHING` na transação de escrita (`BEGIN IMMEDIATE`) e devolve `False` se a chave já existia. De duas gravações da mesma chave, em threads ou em processos, uma devolve `True` e a outra `False` (L-105; `test_gravacao_concorrente_da_mesma_chave_confirma_uma_so_em_cada_tabela`, `test_dois_processos_gravando_a_mesma_versao_confirmam_um_so`).
-- **Só de acréscimo:** `UPDATE` e `DELETE` nas quatro tabelas são recusados por gatilho (`registro_imutavel`). A revisão é uma linha nova; o Claim, o Snapshot e a FieldObservation nunca são alterados por ela.
+- **Só de acréscimo:** `UPDATE` e `DELETE` nas quatro tabelas são recusados por gatilho (`registro_imutavel`). O `INSERT OR REPLACE` sobre linha existente também, nas conexões de escrita abertas por `abrir_conexao`, que ligam `PRAGMA recursive_triggers` ([banco transacional](persistencia-sqlite.md), #248). A revisão é uma linha nova; o Claim, o Snapshot e a FieldObservation nunca são alterados por ela.
 - **Referência inexistente falha fechado:** Snapshot ou FieldObservation que não existe no Workspace, FieldObservation de outro Snapshot, Claim ou Evidence inexistente falham com `ReferenciaInexistente`, sem gravar. Dentro de `ArmazenamentoSqlite.transacao_unica()`, uma falha desfaz também o que a transação já tinha gravado.
 - **Fonte restrita sem payload (L-103):** a Evidence restrita guarda a referência e o hash (`trecho_sha256`); `trecho` é `NULL`, e o `CHECK` recusa `restrita = 1` com trecho. O vínculo de uma Evidence restrita guarda só `valor_sha256`; um gatilho recusa `valor_evidenciado` nele. O Claim guarda o `valor` que o chamador afirmou, que não é conteúdo da fonte.
 - **Linha do contrato, exata:** campo a mais ou a menos que o contrato é recusado antes de gravar (`ErroPersistencia`), nunca descartado em silêncio. `restrita` volta como `bool`, como na memória.
@@ -174,7 +174,7 @@ O JSON traz o Claim, a situação (estado, valor vigente e prazo usado), as evid
 
 ### Migração e caminho de volta
 
-A `0007` só cria tabelas, índices e gatilhos novos; não altera a `0001` a `0006`, não refaz tabela e não toca em dado existente (`tests/evidencias/test_evidencias_migracao.py`). Como as demais, é só para frente: não há `down`. O caminho de volta é restaurar o backup tirado antes de migrar (`raio-x backup`, [persistência local](persistencia.md)); as quatro tabelas nascem vazias. Aplicar de novo não faz nada, e editar a `0007` depois de aplicada aborta a abertura (checksum, ADR 0008).
+A `0007` só cria tabelas, índices e gatilhos novos; não altera a `0001` a `0006`, não refaz tabela e não toca em dado existente (`tests/evidencias/test_evidencias_migracao.py`). Como as demais, é só para frente: não há `down`. Abrir o armazenamento (`ArmazenamentoSqlite.abrir`) aplica as migrações pendentes **sem fazer backup**: antes de subir uma versão com migração nova, faça o [backup dos bancos](persistencia.md#bancos-sqlite-do-beta-local-backup-e-restore-103). O caminho de volta é restaurar o backup tirado antes de migrar (`raio-x backup`, [persistência local](persistencia.md)); as quatro tabelas nascem vazias. Aplicar de novo não faz nada, e editar a `0007` depois de aplicada aborta a abertura (checksum, ADR 0008).
 
 ## Fora desta parte
 
