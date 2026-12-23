@@ -80,6 +80,9 @@ class ListMembership:
     chave: Chave
     presente: bool
 
+    def __post_init__(self) -> None:
+        _exigir_vinculo(self)
+
 
 @dataclass(frozen=True, slots=True)
 class EventoDaLista:
@@ -93,14 +96,53 @@ class EventoDaLista:
     motivo: MotivoDoHistorico
     em: datetime
 
+    def __post_init__(self) -> None:
+        _exigir_vinculo(self)
+        exigir(isinstance(self.motivo, MotivoDoHistorico))
+        exigir_data(self.em)
+
+
+def _exigir_vinculo(registro: ListMembership | EventoDaLista) -> None:
+    exigir_texto(registro.workspace_id, registro.list_id, registro.membership_id)
+    exigir(isinstance(registro.chave, Chave) and isinstance(registro.presente, bool))
+
+
+def _exigir_da_lista(
+    lista: LeadList,
+    registros: tuple[ListMembership | EventoDaLista, ...],
+    tipo: type[ListMembership | EventoDaLista],
+) -> None:
+    exigir(isinstance(registros, tuple))
+    exigir(all(isinstance(r, tipo) for r in registros))
+    exigir(
+        {r.workspace_id for r in registros} <= {lista.workspace_id},
+        CodigoDeRecusa.WORKSPACE_DIVERGENTE,
+    )
+    exigir(
+        {r.list_id for r in registros} <= {lista.list_id},
+        CodigoDeRecusa.LISTA_DIVERGENTE,
+    )
+    exigir(
+        {r.chave.oferta_id for r in registros} <= {lista.oferta_id},
+        CodigoDeRecusa.OFERTA_DIVERGENTE,
+    )
+
 
 @dataclass(frozen=True, slots=True)
 class ListaComHistorico:
-    """A lista, os vínculos e o histórico. Cada mudança devolve outra cópia."""
+    """A lista, os vínculos e o histórico. Cada mudança devolve outra cópia.
+
+    Vínculo ou evento de outro Workspace, lista ou oferta recusa o agregado inteiro.
+    """
 
     lista: LeadList
     membros: tuple[ListMembership, ...] = ()
     historico: tuple[EventoDaLista, ...] = ()
+
+    def __post_init__(self) -> None:
+        exigir(isinstance(self.lista, LeadList))
+        _exigir_da_lista(self.lista, self.membros, ListMembership)
+        _exigir_da_lista(self.lista, self.historico, EventoDaLista)
 
     def vinculo(self, chave: Chave) -> ListMembership | None:
         return next((m for m in self.membros if m.chave == chave), None)
@@ -191,17 +233,26 @@ class DeliveryHistory:
         exigir_data(self.entregue_em)
 
 
+def _conferir_entregas(
+    entregas: Iterable[DeliveryHistory], workspace_id: str
+) -> tuple[DeliveryHistory, ...]:
+    todas = tuple(entregas)
+    exigir(all(isinstance(e, DeliveryHistory) for e in todas))
+    exigir(
+        all(e.workspace_id == workspace_id for e in todas),
+        CodigoDeRecusa.WORKSPACE_DIVERGENTE,
+    )
+    return todas
+
+
 def registrar_entrega(
     entregas: tuple[DeliveryHistory, ...], nova: DeliveryHistory
 ) -> tuple[DeliveryHistory, ...]:
     """A primeira entrega fica; repetir a chave não acrescenta."""
     exigir(isinstance(nova, DeliveryHistory))
-    exigir(
-        all(e.workspace_id == nova.workspace_id for e in entregas),
-        CodigoDeRecusa.WORKSPACE_DIVERGENTE,
-    )
-    repetida = any(e.chave == nova.chave for e in entregas)
-    return entregas if repetida else (*entregas, nova)
+    feitas = _conferir_entregas(entregas, nova.workspace_id)
+    repetida = any(e.chave == nova.chave for e in feitas)
+    return feitas if repetida else (*feitas, nova)
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,12 +307,7 @@ def projetar_acionaveis(
     workspace_id = atual.lista.workspace_id
     conhecidas = _por_alvo(situacoes, workspace_id)
     ativos = conferir_bloqueios(bloqueios, workspace_id)
-    feitas = tuple(entregas)
-    exigir(
-        all(e.workspace_id == workspace_id for e in feitas),
-        CodigoDeRecusa.WORKSPACE_DIVERGENTE,
-    )
-    entregues = {e.chave for e in feitas}
+    entregues = {e.chave for e in _conferir_entregas(entregas, workspace_id)}
     saida = []
     for vinculo in sorted(
         atual.membros,

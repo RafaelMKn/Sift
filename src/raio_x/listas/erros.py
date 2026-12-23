@@ -12,6 +12,7 @@ class CodigoDeRecusa(StrEnum):
     EMAIL_INVALIDO = "email_invalido"
     DOMINIO_INVALIDO = "dominio_invalido"
     WORKSPACE_DIVERGENTE = "workspace_divergente"
+    LISTA_DIVERGENTE = "lista_divergente"
     OFERTA_DIVERGENTE = "oferta_divergente"
     ID_REPETIDO = "id_repetido"
     VINCULO_AUSENTE = "vinculo_ausente"
@@ -25,6 +26,7 @@ _MENSAGENS: dict[CodigoDeRecusa, str] = {
     CodigoDeRecusa.EMAIL_INVALIDO: "E-mail inválido.",
     CodigoDeRecusa.DOMINIO_INVALIDO: "Domínio inválido: informe só o nome de domínio.",
     CodigoDeRecusa.WORKSPACE_DIVERGENTE: "A entrada traz registros de mais de um Workspace.",
+    CodigoDeRecusa.LISTA_DIVERGENTE: "O registro é de outra lista.",
     CodigoDeRecusa.OFERTA_DIVERGENTE: "A oferta não é a da lista.",
     CodigoDeRecusa.ID_REPETIDO: "Este id já é de outro registro.",
     CodigoDeRecusa.VINCULO_AUSENTE: "O alvo não está na lista.",

@@ -1,6 +1,7 @@
 """Listas, histórico, entrega e projeção acionável (#317). Só dados sintéticos."""
 
 import ast
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -196,6 +197,83 @@ def test_issue_317_situacao_repetida_divergente_ou_de_outro_workspace():
         CodigoDeRecusa.WORKSPACE_DIVERGENTE,
         lambda: registrar_entrega((entrega,), DeliveryHistory(WS, CHAVE, EM)),
     )
+
+
+@pytest.mark.parametrize("parte", ["membros", "historico"])
+@pytest.mark.parametrize(
+    ("troca", "codigo"),
+    [
+        ({"workspace_id": "outro"}, CodigoDeRecusa.WORKSPACE_DIVERGENTE),
+        ({"list_id": "lista-2"}, CodigoDeRecusa.LISTA_DIVERGENTE),
+        (
+            {"chave": Chave(ALVO, "oferta-b", "escopo-1")},
+            CodigoDeRecusa.OFERTA_DIVERGENTE,
+        ),
+    ],
+)
+def test_issue_317_vinculo_ou_evento_de_fora_da_lista_e_recusado(parte, troca, codigo):
+    lista = remover(com(), CHAVE, motivo=SAIU, em=EM)
+    registros = getattr(lista, parte)
+    alheio = replace(registros[-1], **troca)
+    recusa(codigo, lambda: replace(lista, **{parte: (*registros, alheio)}))
+    # Par oposto: o agregado de `incluir` e `remover`, remontado peça por peça, passa.
+    assert ListaComHistorico(lista.lista, lista.membros, lista.historico) == lista
+
+
+@pytest.mark.parametrize(
+    "troca",
+    [
+        {"lista": None},
+        {"membros": None},
+        {"membros": [*com().membros]},
+        {"membros": (None,)},
+        {"membros": com().historico},
+        {"historico": None},
+        {"historico": [*com().historico]},
+        {"historico": ("evento",)},
+        {"historico": com().membros},
+    ],
+)
+def test_issue_317_agregado_com_peca_errada_e_recusado(troca):
+    recusa(CodigoDeRecusa.ENTRADA_INVALIDA, lambda: replace(com(), **troca))
+
+
+@pytest.mark.parametrize(
+    ("troca", "codigo"),
+    [
+        ({"workspace_id": " "}, CodigoDeRecusa.ENTRADA_INVALIDA),
+        ({"list_id": None}, CodigoDeRecusa.ENTRADA_INVALIDA),
+        ({"membership_id": ""}, CodigoDeRecusa.ENTRADA_INVALIDA),
+        ({"chave": None}, CodigoDeRecusa.ENTRADA_INVALIDA),
+        ({"presente": 1}, CodigoDeRecusa.ENTRADA_INVALIDA),
+    ],
+)
+def test_issue_317_campo_invalido_no_vinculo_e_no_evento_e_recusado(troca, codigo):
+    for registro in (com().membros[0], com().historico[0]):
+        recusa(codigo, lambda r=registro: replace(r, **troca))
+
+
+def test_issue_317_evento_sem_fuso_ou_com_motivo_de_fora_e_recusado():
+    evento = com().historico[0]
+    sem_fuso = datetime(2026, 1, 10)
+    recusa(CodigoDeRecusa.DATA_INVALIDA, lambda: replace(evento, em=sem_fuso))
+    for motivo in ("selecao", None):
+        recusa(
+            CodigoDeRecusa.ENTRADA_INVALIDA, lambda m=motivo: replace(evento, motivo=m)
+        )
+
+
+def test_issue_317_entrega_que_nao_e_entrega_e_recusada():
+    entrega = DeliveryHistory(WS, CHAVE, EM)
+    for ruim in (None, com().membros[0]):
+        recusa(
+            CodigoDeRecusa.ENTRADA_INVALIDA,
+            lambda r=ruim: ver(com(), entregas=(entrega, r)),
+        )
+        recusa(
+            CodigoDeRecusa.ENTRADA_INVALIDA,
+            lambda r=ruim: registrar_entrega((r,), entrega),
+        )
 
 
 def test_issue_317_projecao_sai_em_ordem_fixa():

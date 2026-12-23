@@ -57,27 +57,101 @@ def test_issue_317_telefone_bate_com_e_sem_mascara(bloqueado, contato):
     assert tipos(b, telefones=(contato,)) == (TipoDeBloqueio.TELEFONE,)
 
 
-@pytest.mark.parametrize(
-    "parecido",
-    ["11900000001", "21900000000", "1190000000", "+1 119 000 000 00", "0800 000 0000"],
-)
+# Cada linha é o mesmo número escrito de vários jeitos; linhas diferentes não batem.
+MESMO_NUMERO = [
+    [
+        TELEFONE,
+        "+55 11 90000-0000",
+        "0055 11 90000-0000",
+        "0 11 90000-0000",
+        "0 21 11 90000-0000",
+        "+55 0 21 11 90000-0000",
+        "55 0 11 90000-0000",
+    ],
+    [
+        "(11) 5550-0100",
+        "1155500100",
+        "+55 11 5550-0100",
+        "551155500100",
+        "02111 55500100",
+    ],
+    ["(55) 5550-0100", "5555500100", "+55 55 5550-0100", "555555500100"],
+    # O link de WhatsApp de um celular pode vir sem o nono dígito.
+    ["(31) 98000-0000", "+55 31 98000-0000", "(31) 8000-0000", "553180000000"],
+    ["0800 000 0000", "800 000 0000", "+55 0800 000 0000", "+55 800 000 0000"],
+    # Só o celular ganha o nono dígito: este não é o fixo da segunda linha.
+    ["(11) 95550-0100"],
+    ["0800 00 0000", "+55 800 00 0000"],
+    ["+1 202 555 0100", "+1 (202) 555-0100"],
+    ["+351 210 000 000", "+351210000000"],
+]
+
+
+@pytest.mark.parametrize("linha", range(len(MESMO_NUMERO)))
+def test_issue_317_o_mesmo_numero_bate_em_todas_as_formas_e_outro_nao(linha):
+    for bloqueado in MESMO_NUMERO[linha]:
+        b = bloqueio(TipoDeBloqueio.TELEFONE, bloqueado)
+        for outra, formas in enumerate(MESMO_NUMERO):
+            esperado = (TipoDeBloqueio.TELEFONE,) if outra == linha else ()
+            for contato in formas:
+                assert tipos(b, telefones=(contato,)) == esperado, (bloqueado, contato)
+        # A forma guardada volta igual quando o registro é relido.
+        assert replace(b).valor == b.valor
+
+
+@pytest.mark.parametrize("parecido", ["11900000001", "21900000000", "(11) 5000-0000"])
 def test_issue_317_telefone_parecido_nao_bate(parecido):
     b = bloqueio(TipoDeBloqueio.TELEFONE, TELEFONE)
     assert tipos(b, telefones=(parecido,)) == ()
 
 
 @pytest.mark.parametrize(
-    ("bloqueado", "contato"),
+    "valor",
     [
-        ("0800 000 0000", "08000000000"),
-        ("+55 0800 000 0000", "0800-000-0000"),
-        ("+1 202 555 0100", "12025550100"),
-        ("12025550100", "+1 (202) 555-0100"),
+        # Sem DDD.
+        "90000-0000",
+        "5550-0100",
+        "+55 90000-0000",
+        "+55 5550-0100",
+        # Dígitos a mais ou a menos.
+        "11 90000-00001",
+        "+55 11 90000-00001",
+        "11 90000-00",
+        # DDD ou começo que não existem no Brasil.
+        "10 90000-0000",
+        "01 90000-0000",
+        "11 80000-0000",
+        "11 1550-0100",
+        # Internacional sem o `+`, com `00`, com zero no começo e nos limites de tamanho.
+        "12025550100",
+        "00 1 202 555 0100",
+        "00 1 555 555 0100",
+        "00 11 90000-0000",
+        "351210000000",
+        "+0 202 555 0100",
+        "+1234567",
+        "+1234567890123456",
+        "0300 000 0000",
+        "4000-0000",
+        "0800 000",
+        "+",
     ],
 )
-def test_issue_317_0800_e_internacional_batem(bloqueado, contato):
-    b = bloqueio(TipoDeBloqueio.TELEFONE, bloqueado)
-    assert tipos(b, telefones=(contato,)) == (TipoDeBloqueio.TELEFONE,)
+def test_issue_317_telefone_que_nao_fecha_e_recusado_nos_dois_lados(valor):
+    chamadas = (
+        lambda: bloqueio(TipoDeBloqueio.TELEFONE, valor),
+        lambda: tipos(bloqueio(TipoDeBloqueio.COMPANY, "x"), telefones=(valor,)),
+    )
+    for chamada in chamadas:
+        with pytest.raises(ListaRecusada) as erro:
+            chamada()
+        assert erro.value.codigo is CodigoDeRecusa.TELEFONE_INVALIDO
+
+
+@pytest.mark.parametrize("valor", ["+12345678", "+123456789012345"])
+def test_issue_317_internacional_nos_limites_de_tamanho_e_aceito(valor):
+    b = bloqueio(TipoDeBloqueio.TELEFONE, valor)
+    assert tipos(b, telefones=(valor,)) == (TipoDeBloqueio.TELEFONE,)
 
 
 def test_issue_317_email_sem_diferenca_de_maiusculas():
@@ -98,6 +172,46 @@ def test_issue_317_email_sem_diferenca_de_maiusculas():
 def test_issue_317_email_parecido_nao_bate(parecido):
     b = bloqueio(TipoDeBloqueio.EMAIL, "contato@loja.example.com")
     assert tipos(b, emails=(parecido,)) == ()
+
+
+@pytest.mark.parametrize(
+    "invisivel",
+    ["\u200b", "\ufeff", "\u00ad", "\u200e", "\u202e", "\x00", "\x7f", "\x1b"],
+)
+def test_issue_317_email_com_caractere_invisivel_e_recusado(invisivel):
+    sujo = f"con{invisivel}tato@example.com"
+    chamadas = (
+        lambda: bloqueio(TipoDeBloqueio.EMAIL, sujo),
+        lambda: bloqueio(TipoDeBloqueio.EMAIL, f"{invisivel}.contato@example.com"),
+        lambda: tipos(bloqueio(TipoDeBloqueio.COMPANY, "x"), emails=(sujo,)),
+    )
+    for chamada in chamadas:
+        with pytest.raises(ListaRecusada) as erro:
+            chamada()
+        assert erro.value.codigo is CodigoDeRecusa.EMAIL_INVALIDO
+    limpo = bloqueio(TipoDeBloqueio.EMAIL, "contato@example.com")
+    assert tipos(limpo, emails=("contato@example.com",)) == (TipoDeBloqueio.EMAIL,)
+
+
+def test_issue_317_caractere_invisivel_no_dominio_do_email_some_e_o_endereco_bate():
+    b = bloqueio(TipoDeBloqueio.EMAIL, "contato@loja\u200b.example.com")
+    assert tipos(b, emails=("contato@loja.example.com",)) == (TipoDeBloqueio.EMAIL,)
+
+
+@pytest.mark.parametrize("dominio", ["com.br", "COM.BR.", "org.br"])
+def test_issue_317_email_em_dominio_que_e_so_sufixo_publico(dominio):
+    email = f"contato@{dominio}"
+    b = bloqueio(TipoDeBloqueio.EMAIL, email)
+    assert tipos(b, emails=(email.lower().rstrip("."),)) == (TipoDeBloqueio.EMAIL,)
+    assert tipos(b, emails=(f"outro@{dominio}",)) == ()
+    # O domínio que é só sufixo continua sem bloqueio de domínio, e não pega o vizinho.
+    with pytest.raises(ListaRecusada) as erro:
+        bloqueio(TipoDeBloqueio.DOMINIO, dominio)
+    assert erro.value.codigo is CodigoDeRecusa.DOMINIO_INVALIDO
+    vizinho = bloqueio(TipoDeBloqueio.DOMINIO, "example.com")
+    assert tipos(vizinho, emails=(email, "x@loja.example.com")) == (
+        TipoDeBloqueio.DOMINIO,
+    )
 
 
 @pytest.mark.parametrize(
@@ -183,6 +297,11 @@ def test_issue_317_repetir_nao_duplica_e_id_reaproveitado_e_recusado():
         ("email", "segredo@@example.com", CodigoDeRecusa.EMAIL_INVALIDO),
         ("email", "segredo alguem@example.com", CodigoDeRecusa.EMAIL_INVALIDO),
         ("email", "segredo@localhost", CodigoDeRecusa.EMAIL_INVALIDO),
+        ("email", "segredo@192.0.2.1", CodigoDeRecusa.EMAIL_INVALIDO),
+        ("email", "segredo@-loja.example.com", CodigoDeRecusa.EMAIL_INVALIDO),
+        ("email", "segredo@loja..example.com", CodigoDeRecusa.EMAIL_INVALIDO),
+        ("email", "segredo@lo_ja.example.com", CodigoDeRecusa.EMAIL_INVALIDO),
+        ("email", f"segredo@{'a.' * 126}com", CodigoDeRecusa.EMAIL_INVALIDO),
         ("dominio", "https://segredo.example.com/x", CodigoDeRecusa.DOMINIO_INVALIDO),
         ("dominio", "segredo", CodigoDeRecusa.DOMINIO_INVALIDO),
         ("company", " ", CodigoDeRecusa.ENTRADA_INVALIDA),
@@ -230,6 +349,19 @@ def test_issue_317_valor_nao_aparece_em_repr_resposta_nem_log(caplog):
     saida = repr(b) + repr(contatos) + repr(achados) + str(b) + caplog.text
     assert achados == (TipoDeBloqueio.EMAIL,)
     assert "segredo" not in saida and "11900000000" not in saida
+
+
+@pytest.mark.parametrize(
+    ("campo", "valor"),
+    [("tipo", "telefone"), ("tipo", "fax"), ("motivo", "reclamacao"), ("motivo", None)],
+)
+def test_issue_317_tipo_ou_motivo_fora_da_lista_fechada_e_recusado(campo, valor):
+    valido = bloqueio(TipoDeBloqueio.TELEFONE, TELEFONE)
+    with pytest.raises(ListaRecusada) as erro:
+        replace(valido, **{campo: valor})
+    assert erro.value.codigo is CodigoDeRecusa.ENTRADA_INVALIDA
+    for motivo in MotivoDoBloqueio:
+        assert replace(valido, motivo=motivo).motivo is motivo
 
 
 def test_issue_317_varios_tipos_saem_em_ordem_fixa():

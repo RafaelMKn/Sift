@@ -13,16 +13,18 @@ O pacote [`raio_x.listas`](../../src/raio_x/listas/) (#317, parte 1 da #48) guar
 | `company` | O id da Company. | A Company e as unidades dela. |
 | `establishment` | O id da unidade. | Aquela unidade. |
 | `dominio` | O domínio registrável (`www.example.com` vira `example.com`). | O domínio, os subdomínios e os e-mails nele. |
-| `telefone` | Os dígitos, com o `+` se veio. | O mesmo número, com ou sem máscara. |
-| `email` | O endereço em minúsculas, com o domínio em ASCII. | O mesmo endereço. |
+| `telefone` | `+55` com DDD e número, `0800` e o resto, ou `+` com o número internacional. | O mesmo número, escrito em qualquer forma aceita. |
+| `email` | O endereço em minúsculas, com o domínio em ASCII. O domínio pode ser só um sufixo público. | O mesmo endereço. |
 
 Regras que erram para o lado de bloquear:
 
 - Para uma unidade, `company_id` é obrigatório.
 - Contato que não dá para normalizar recusa a conferência inteira; não vale como livre.
 - Bloqueio de outro Workspace na lista recusa a conferência; não é ignorado.
-- Telefone sem `+`, com 10 ou 11 dígitos, é comparado como brasileiro (`+55`) e também como número já com o código do país, porque a extração do site entrega os dois jeitos sem o `+`. O zero de tronco e a máscara são descartados; `0800` é comparado sem código de país.
-- Um bloqueio de telefone sem `+` exige pelo menos 10 dígitos (com DDD).
+- Telefone e e-mail passam pela mesma normalização no bloqueio e no contato. O que não fecha é recusado nos dois lados, porque um bloqueio aceito que não pega o contato é pior do que uma recusa.
+- Telefone fecha de três jeitos: brasileiro com DDD, depois de tirar a máscara, o país (`+55`, `0055` ou `55`), o zero e a operadora; `0800`, com ou sem o zero e o país; ou internacional com `+`. Número sem DDD, estrangeiro sem `+` e dígito a mais são recusados.
+- Celular brasileiro de oito dígitos ganha o nono, porque links de WhatsApp ainda o omitem.
+- E-mail com caractere de controle ou de formato antes do `@` é recusado. No domínio, a conversão para ASCII retira os invisíveis ou recusa o endereço.
 
 Como o domínio é o registrável ([ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md)), bloquear `loja.example.com` bloqueia `example.com` inteiro. A normalização de domínio é a de `raio_x.empresas`; as de telefone e e-mail são deste pacote.
 
@@ -38,6 +40,8 @@ O `valor` e os contatos ficam fora do `repr`, e as recusas têm mensagem fixa. O
 
 `Chave(alvo, oferta_id, escopo)` junta a empresa ou unidade, a oferta e o escopo. A lista de pesquisa aceita qualquer alvo. `incluir` e `remover` devolvem uma cópia de `ListaComHistorico` com um `EventoDaLista` a mais, com motivo e data; repetir devolve o mesmo objeto, sem evento. `remover` marca a saída e não apaga o vínculo; uma nova inclusão reaproveita o `membership_id`. A data não pode ser anterior à do último evento da chave.
 
+`ListaComHistorico` confere as próprias peças, também quando é remontada fora de `incluir` e `remover`: vínculo ou evento de outro Workspace, de outra lista ou de outra oferta recusa o agregado inteiro.
+
 Motivos de entrada: `selecao`, `resultado_congelado` e `inclusao_manual`. Motivos de saída: `retirada_manual` e `correcao`.
 
 `registrar_entrega` guarda a primeira entrega de cada chave; repetir não acrescenta.
@@ -50,4 +54,4 @@ A situação da qualificação chega em `SituacaoDoLead`, com os códigos do con
 
 ## Recusas
 
-`ListaRecusada` (um `ErroSift`) leva um código fixo: `entrada_invalida`, `data_invalida`, `telefone_invalido`, `email_invalido`, `dominio_invalido`, `workspace_divergente`, `oferta_divergente`, `id_repetido`, `vinculo_ausente` e `situacao_divergente`.
+`ListaRecusada` (um `ErroSift`) leva um código fixo: `entrada_invalida`, `data_invalida`, `telefone_invalido`, `email_invalido`, `dominio_invalido`, `workspace_divergente`, `lista_divergente`, `oferta_divergente`, `id_repetido`, `vinculo_ausente` e `situacao_divergente`.

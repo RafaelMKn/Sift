@@ -9,10 +9,10 @@ from raio_x.empresas import Alvo
 from raio_x.listas.base import exigir, exigir_alvo, exigir_data, exigir_texto, recusar
 from raio_x.listas.erros import CodigoDeRecusa
 from raio_x.listas.normalizacao import (
-    chaves_de_telefone,
+    dominio_do_email,
     normalizar_dominio,
     normalizar_email,
-    telefone_sem_mascara,
+    normalizar_telefone,
 )
 
 
@@ -38,13 +38,7 @@ def _valor_guardado(tipo: TipoDeBloqueio, valor: str) -> str:
     if tipo is TipoDeBloqueio.EMAIL:
         return normalizar_email(valor)
     if tipo is TipoDeBloqueio.TELEFONE:
-        texto = telefone_sem_mascara(valor)
-        # Sem DDD o bloqueio não acharia o mesmo número com DDD.
-        exigir(
-            texto.startswith("+") or len(texto) >= 10,
-            CodigoDeRecusa.TELEFONE_INVALIDO,
-        )
-        return texto
+        return normalizar_telefone(valor)
     exigir_texto(valor)
     return valor
 
@@ -97,12 +91,6 @@ class ContatosDoAlvo:
         )
 
 
-def _chaves(bloqueio: Bloqueio) -> frozenset[str]:
-    if bloqueio.tipo is TipoDeBloqueio.TELEFONE:
-        return chaves_de_telefone(bloqueio.valor)
-    return frozenset({bloqueio.valor})
-
-
 def _do_alvo(
     alvo: Alvo, company_id: str | None, contatos: ContatosDoAlvo
 ) -> dict[TipoDeBloqueio, frozenset[str]]:
@@ -119,13 +107,13 @@ def _do_alvo(
     if not isinstance(company_id, str) or not company_id.strip():
         raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
     emails = frozenset(map(normalizar_email, contatos.emails))
-    dominios = [*contatos.dominios, *(e.split("@")[1] for e in emails)]
+    dominios = frozenset(map(normalizar_dominio, contatos.dominios))
     return {
         TipoDeBloqueio.COMPANY: frozenset({company_id}),
         TipoDeBloqueio.ESTABLISHMENT: unidade,
-        TipoDeBloqueio.DOMINIO: frozenset(map(normalizar_dominio, dominios)),
-        TipoDeBloqueio.TELEFONE: frozenset[str]().union(
-            *map(chaves_de_telefone, contatos.telefones)
+        TipoDeBloqueio.DOMINIO: dominios.union(*map(dominio_do_email, emails)),
+        TipoDeBloqueio.TELEFONE: frozenset(
+            map(normalizar_telefone, contatos.telefones)
         ),
         TipoDeBloqueio.EMAIL: emails,
     }
@@ -162,7 +150,7 @@ def tipos_bloqueados(
     achados = {
         b.tipo
         for b in conferir_bloqueios(bloqueios, workspace_id)
-        if b.ativo and not _chaves(b).isdisjoint(chaves[b.tipo])
+        if b.ativo and b.valor in chaves[b.tipo]
     }
     return tuple(t for t in TipoDeBloqueio if t in achados)
 
