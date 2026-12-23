@@ -7,6 +7,9 @@ Fluxo por linha da planilha:
     -> verifica redirecionamento para outro domínio (G3/G4 no destino)
     -> se 404 em página interna, recuperar_404 (uma tentativa na raiz, mesmas verificações)
 
+Em `coletar`, um erro inesperado num site vira falha daquele site (`ERRO_INESPERADO`) e o lote
+continua; cancelamento e interrupção se propagam.
+
 Regras do spec (.scratch/coleta-de-urls/spec.md):
   - BLOQUEADA nunca é acessada; REVISAR espera uma pessoa (HIL) antes de ser acessada.
   - 200 sozinho não é evidência: precisa de conteúdo de loja e de domínio final igual ao original.
@@ -22,6 +25,7 @@ de abrir o buscador e não altera nada; o arquivo legado (sem envelope) é subst
 """
 
 import csv
+import logging
 import sys
 from datetime import datetime, UTC
 from pathlib import Path
@@ -38,7 +42,11 @@ from raio_x.guardrails_url import (
     avaliar_lote,
     avaliar_url,
 )
-from raio_x.observabilidade import etapa_medida, registrar_pagina
+from raio_x.observabilidade import NOME_LOGGER, etapa_medida, registrar_pagina
+
+_LOG = logging.getLogger(f"{NOME_LOGGER}.coleta")
+# Código fixo da falha de um site: nada do que a página ou a exceção dizem entra no registro.
+ERRO_INESPERADO = "erro_inesperado_no_site"
 
 # Marketplaces: a raiz identifica a plataforma, não o vendedor.
 MARKETPLACES = {
@@ -137,10 +145,8 @@ def _buscar_medido(buscar):
     return medido
 
 
-@etapa_medida("coleta")
-def coletar_linha(item: dict, buscar) -> dict:
-    """Aplica a coleta a um resultado já avaliado por G1-G6."""
-    reg = {
+def _registro(item: dict) -> dict:
+    return {
         "id": item["id"],
         "url_bruta": item["url_bruta"],
         "url_limpa": item["url_limpa"],
@@ -152,6 +158,12 @@ def coletar_linha(item: dict, buscar) -> dict:
         "pendencia": "",
         "coletado_em": datetime.now(UTC).isoformat(timespec="seconds"),
     }
+
+
+@etapa_medida("coleta")
+def coletar_linha(item: dict, buscar) -> dict:
+    """Aplica a coleta a um resultado já avaliado por G1-G6."""
+    reg = _registro(item)
 
     if item["decisao"] == "BLOQUEADA" or item["tipo"] != "site":
         reg["status_coleta"] = "nao_acessada"
@@ -203,11 +215,28 @@ def coletar_linha(item: dict, buscar) -> dict:
     return reg
 
 
+def _coletar_isolada(item: dict, buscar) -> dict:
+    """Um erro inesperado vira falha só deste site; cancelamento e interrupção não são `Exception`."""
+    try:
+        return coletar_linha(item, buscar)
+    except Exception as erro:  # noqa: BLE001 — a mensagem pode trazer conteúdo da página.
+        _LOG.warning(
+            ERRO_INESPERADO,
+            extra={"item": item["id"], "tipo_erro": type(erro).__name__},
+        )
+        return {
+            **_registro(item),
+            "status_coleta": "inconclusiva",
+            "pendencia": ERRO_INESPERADO,
+        }
+
+
 def coletar(urls_brutas, buscar) -> list:
+    """Coleta o lote; a falha de um site não derruba os outros (`ERRO_INESPERADO`)."""
     itens = avaliar_lote(urls_brutas)
     for i, it in enumerate(itens, 1):
         it["id"] = i
-    return [coletar_linha(it, buscar) for it in itens]
+    return [_coletar_isolada(it, buscar) for it in itens]
 
 
 def _salvar(registros: list, pasta: Path) -> None:

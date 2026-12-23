@@ -88,20 +88,19 @@ def _compactar(texto: str | None) -> str:
 
 
 def _destino(href: str, base: str) -> str | None:
-    """Destino absoluto de um link; `None` quando não serve (âncora, `javascript:`, vazio)."""
+    """Destino absoluto de um link; `None` quando não serve (âncora, `javascript:`, vazio, malformado)."""
     bruto = href.strip()
     if not bruto or bruto.startswith("#") or len(bruto) > LIMITE_URL:
         return None
-    absoluto = urljoin(base, bruto)
-    esquema = urlsplit(absoluto).scheme
-    if esquema in ("mailto", "tel"):
-        return absoluto
-    if esquema not in ("http", "https"):
-        return None
     try:
+        absoluto = urljoin(base, bruto)
         partes = urlsplit(absoluto)
+        if partes.scheme in ("mailto", "tel"):
+            return absoluto
         partes.port  # noqa: B018 - porta inválida levanta ValueError
     except ValueError:
+        return None
+    if partes.scheme not in ("http", "https"):
         return None
     if not partes.hostname or partes.username is not None or partes.password:
         return None
