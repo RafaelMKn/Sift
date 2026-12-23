@@ -6,7 +6,7 @@ O que ainda depende de medição ou da jornada final está em [Pendências do Be
 
 ## Antes de começar
 
-Todos os blocos deste runbook usam estas variáveis. Defina-as no terminal, uma vez por sessão:
+Os blocos deste runbook usam estas variáveis. Defina-as no terminal, uma vez por sessão:
 
 ```bash
 export SIFT_LOCAL_ROOT=~/.local/share/sift-local
@@ -87,7 +87,7 @@ A reversão volta uma versão só e vale uma vez por implantação. Na primeira 
 
 ## Fazer backup
 
-A implantação faz um backup sozinha; fora dela, nenhum backup é automático. Pare a aplicação e rode:
+A implantação faz um backup sozinha; a aplicação em uso não faz. Pare a aplicação e rode:
 
 ```bash
 "$SIFT" backup "$SAIDA" ~/backups-sift/
@@ -135,7 +135,7 @@ Use a mesma versão do Sift que fez o backup, ou uma mais nova.
 | `usa a versão de esquema …, mais nova que a suportada` | O mesmo, num arquivo JSON | O mesmo |
 | `… já existe. Para voltar a ela use reverter.sh; para reinstalar, mova a pasta.` | A tag já foi implantada | Mova a pasta da versão e implante de novo |
 | `tag … não existe em …` | O clone não tem a tag | `git fetch --tags origin` |
-| `smoke falhou em …; o symlink 'atual' não foi trocado.` | O teste de fumaça da versão nova reprovou | A versão ativa segue valendo. Guarde a pasta `<tag>.falhou-<UTC>` e a saída e abra uma issue |
+| `smoke falhou em …; o symlink 'atual' não foi trocado.` | O teste de fumaça da versão nova reprovou | A versão ativa segue valendo. Guarde a saída e implante de novo uma vez; se repetir, abra uma issue com ela |
 | `… foi a primeira implantação: não há versão anterior para voltar.` | Não há para onde reverter | [Restaure um backup](#restaurar) |
 | `sem registro de implantação em …; nada para reverter.` | A última implantação já foi revertida | Para outra versão, implante a tag dela |
 | `Backup recusado: Banco incompleto: falta …` | Um dos dois bancos sumiu de `saida/banco/` | Não apague o outro. Restaure o último backup íntegro |

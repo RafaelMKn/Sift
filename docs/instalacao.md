@@ -52,7 +52,7 @@ git fetch --tags origin
 scripts/implantar.sh v1.2.3
 ```
 
-O script instala a versão em `~/.local/share/sift-local/v1.2.3`, faz backup dos dados, roda o teste de fumaça e só então aponta `atual` para ela. A última linha é `Implantada v1.2.3 (anterior: nenhuma)`. O passo a passo e as variáveis estão no [runbook de release](engenharia/runbooks/release.md#implantar-numa-máquina-local). Se o teste de fumaça falhar por biblioteca de sistema ausente no Chromium, veja [como rodar o E2E](engenharia/e2e.md#como-rodar).
+O script instala a versão em `~/.local/share/sift-local/v1.2.3`, faz backup dos dados, roda o teste de fumaça e só então aponta `atual` para ela. A última linha começa com `Implantada v1.2.3 (anterior: nenhuma)`. O passo a passo e as variáveis estão no [runbook de release](engenharia/runbooks/release.md#implantar-numa-máquina-local). Se o teste de fumaça falhar por biblioteca de sistema ausente no Chromium, veja [como rodar o E2E](engenharia/e2e.md#como-rodar).
 
 Crie o arquivo de configuração uma vez, na raiz da implantação, para que todas as versões o leiam:
 
