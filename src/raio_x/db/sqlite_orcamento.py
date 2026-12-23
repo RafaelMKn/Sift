@@ -32,6 +32,8 @@ from raio_x.erros import (
 DIMENSOES = ("acoes", "ms", "bytes", "tokens")
 LIMITE_DO_DONO = 200
 LIMITE_DA_VALIDADE_S = 3600
+# O teto do INTEGER do SQLite: acima dele o driver levanta `OverflowError` antes de gravar.
+MAIOR_INTEIRO = 2**63 - 1
 SITUACOES = ("reservada", "sem_saldo", "fechado", "aguardando_vez")
 
 _RESERVA = (
@@ -55,9 +57,13 @@ def _texto(valor: object, campo: str, limite: int = LIMITE_DO_DONO) -> str:
 
 
 def _inteiro(valor: object, campo: str, minimo: int = 0) -> int:
-    if isinstance(valor, bool) or not isinstance(valor, int) or valor < minimo:
+    if (
+        isinstance(valor, bool)
+        or not isinstance(valor, int)
+        or not minimo <= valor <= MAIOR_INTEIRO
+    ):
         raise ExecucaoInvalida(
-            f"O campo {campo} deve ser um inteiro maior ou igual a {minimo}."
+            f"O campo {campo} deve ser um inteiro de {minimo} a {MAIOR_INTEIRO}."
         )
     return valor
 

@@ -303,7 +303,9 @@ Com um `ArmazenamentoOrcamento` injetado, o `BudgetLedger` é a visão de um `do
 - **Validade da reserva.** Sem vínculo, a reserva vale até `validade_da_reserva_s`. `vincular(reserva, work_item_id, dono_do_lease, tentativa)` a liga ao lease de um WorkItem da própria execução; daí em diante ela vale enquanto o lease vale (item `em_execucao`, mesmo dono do lease, mesma tentativa, prazo no futuro). Lease vencido ou item falhado liberam a reserva sozinhos, e ela não pode mais ser confirmada (`ReservaInvalida`). Um item já cobrado não é vinculado de novo: o reprocesso cobra uma vez só.
 - **Rodízio (justiça).** A espera de uma execução é o número de admissões, de qualquer dono, desde a última admissão dela (ou desde que ela começou a pedir). Quem pede recebe `AguardandoVez`, sem reservar nada, se outra execução com demanda viva espera há `max_passos_sem_admissao` (N) admissões ou mais e há mais tempo que ela. O limite vale para até N+1 execuções pedindo ao mesmo tempo: com orçamento suficiente, nenhuma delas fica mais de N admissões sem a sua. Com mais que N+1 não há como servir todas dentro de N, porque cada admissão atende uma só. A demanda vale por `validade_da_vez_s` sem ser renovada (um processo que morreu deixa de segurar a vez). O rodízio conta a partir do primeiro pedido registrado: a trava do SQLite não tem fila, então um processo que ainda espera a trava ainda não está no rodízio.
 - **Violação.** Gasto acima do reservado fecha a admissão do orçamento inteiro, para todos os donos.
-- **Imutável.** Os limites de um orçamento aberto, os gastos confirmados e as violações não mudam nem são apagados (gatilhos `registro_imutavel`). Abrir de novo com outros limites é `ConflitoDeIdentidade`.
+- **O que o banco recusa, mesmo por SQL direto** (gatilhos das migrações 0008 e [`0011_gatilhos_do_orcamento.sql`](../../src/raio_x/db/migrations/sqlite/transacional/0011_gatilhos_do_orcamento.sql)): mudar os limites de um orçamento aberto, apagá-lo ou trocar o `rowid` dele; diminuir o confirmado; mudar o dono, a estimativa ou a data de criação de uma reserva; ligar uma reserva a um item de outra execução, no `INSERT` e no `UPDATE`; mudar ou apagar um gasto ou uma violação; e `INSERT OR REPLACE` sobre orçamento, reserva, gasto ou violação.
+- **O que ele não confere:** que o confirmado é a soma dos gastos (um `UPDATE` que o aumente é aceito, como um `INSERT` de gasto novo), o contador `admissoes`, o prazo `expira_em` e o vínculo da reserva ao lease (`work_item_id`, `dono_do_lease` e `tentativa`, salvo o item ser da execução dona), a tabela `orcamento_vez` e o `DELETE` de uma reserva, que é a liberação. Quem pode alterar o esquema pode remover os gatilhos.
+- **Recusas do adaptador.** Abrir de novo com outros limites é `ConflitoDeIdentidade`. Limite, estimativa ou gasto que não seja um inteiro de 0 a 2^63-1 é `ExecucaoInvalida`, sem gravar.
 
 ## Disjuntor por fonte e failover (#216)
 
@@ -385,7 +387,7 @@ Configuração inválida levanta `ConfiguracaoInvalida` com o nome do campo (`pe
 
 ```bash
 uv run pytest tests/orquestracao tests/planejador_ia tests/pistas/test_pistas_substituir.py
-uv run pytest tests/persistencia_sqlite tests/execucao/test_grafo_migracao.py   # as migrações 0008 a 0010
+uv run pytest tests/persistencia_sqlite tests/execucao/test_grafo_migracao.py   # as migrações 0008 a 0011
 bash verificar.d/py-importlinter.sh
 python scripts/checar-mypy-estritos.py
 ```
