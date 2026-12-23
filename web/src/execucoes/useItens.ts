@@ -18,9 +18,11 @@ type Pedido = "inicio" | "reler" | "mais";
 interface ErroDeLeitura {
   texto: string;
   pedido: Pedido;
+  /** Qual falha é esta: duas falhas iguais seguidas são dois erros. */
+  vez: number;
 }
 
-/** A releitura não toca no erro de "Carregar mais": só um ato da pessoa o tira. */
+/** A releitura não troca o erro de "Carregar mais"; a que chega ao fim da lista o remove. */
 const erroFica = (erro: ErroDeLeitura | null, pedido: Pedido) =>
   erro?.pedido === "mais" && pedido === "reler";
 
@@ -81,6 +83,7 @@ export function useItens(
   const [rodada, setRodada] = useState(0);
   const atual = useRef<ListaDeItens | null>(null);
   const vivo = useRef(true);
+  const falhas = useRef(0);
   const emVoo = useRef<Pedido | null>(null);
   const fila = useRef<Pedido | null>(null);
   const lerRef = useRef(ler);
@@ -88,11 +91,7 @@ export function useItens(
 
   const buscar = useCallback(async (pedido: Pedido) => {
     const depois = cursorDoPedido(pedido, atual.current);
-    if (depois === null) {
-      // A releitura já mostrou o fim: tentar de novo não tem mais o que pedir.
-      if (pedido === "mais") setErro((e) => (e?.pedido === "mais" ? null : e));
-      return;
-    }
+    if (depois === null) return;
     try {
       const pagina = await lerRef.current(depois);
       if (!vivo.current) return;
@@ -101,9 +100,12 @@ export function useItens(
           ? juntar(atual.current, pagina)
           : { ...pagina, paginas: 1 };
       setLista(atual.current);
-      setErro((e) => (erroFica(e, pedido) ? e : null));
+      // Sem próxima página a lista está completa: não há o que tentar de novo.
+      const temMais = atual.current.proximo !== null;
+      setErro((e) => (temMais && erroFica(e, pedido) ? e : null));
     } catch (e) {
-      const novo = { texto: mensagemDoErro(e), pedido };
+      const vez = ++falhas.current;
+      const novo = { texto: mensagemDoErro(e), pedido, vez };
       if (vivo.current)
         setErro((antigo) => (erroFica(antigo, pedido) ? antigo : novo));
     }

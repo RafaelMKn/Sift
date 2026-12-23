@@ -90,6 +90,46 @@ function Vazio({ filtro }: { filtro: string }) {
   );
 }
 
+const TITULO_DO_ERRO = "Não foi possível carregar os itens.";
+
+/**
+ * Traz o aviso para a janela de quem ainda está nos botões; quem já rolou para
+ * outro trecho não é puxado de volta. Roda uma vez por erro (nó novo).
+ */
+function trazerParaAJanela(texto: HTMLElement | null) {
+  const aviso = texto?.parentElement;
+  const botoes = aviso?.previousElementSibling?.getBoundingClientRect();
+  if (botoes && botoes.top < window.innerHeight && botoes.bottom > 0)
+    aviso?.scrollIntoView({ block: "nearest" });
+}
+
+/**
+ * O erro de "Carregar mais", logo abaixo do botão. O alerta continua o mesmo
+ * entre tentativas, para o foco não sair de "Tentar de novo"; o texto é
+ * recriado a cada falha, para o leitor de tela anunciar cada erro uma vez.
+ */
+function ErroAoCarregarMais({
+  vez,
+  detalhe,
+  aoTentarDeNovo,
+}: {
+  vez: number;
+  detalhe: string;
+  aoTentarDeNovo: () => void;
+}) {
+  return (
+    <div className="card exec-aviso erro" role="alert">
+      <div key={vez} ref={trazerParaAJanela}>
+        <strong>{TITULO_DO_ERRO}</strong>
+        <p className="muted">{detalhe}</p>
+      </div>
+      <button type="button" className="btn ghost sm" onClick={aoTentarDeNovo}>
+        Tentar de novo
+      </button>
+    </div>
+  );
+}
+
 /** Uma instância por filtro: trocar o filtro descarta a lista e o que estava em voo. */
 function ListaFiltrada({
   estado,
@@ -126,16 +166,22 @@ function ListaFiltrada({
     void pedir(pedido);
   }
 
+  const detalhe = `${erro?.texto}${lista ? " Mostrando os últimos itens carregados." : ""}`;
+  const erroDeMais = erro?.pedido === "mais" ? erro : null;
+
+  function tentarDeNovo() {
+    if (!erro) return;
+    devolverFoco.current = true;
+    void pedir(erro.pedido);
+  }
+
   return (
     <div ref={raiz} tabIndex={-1} className="exec-lista-itens">
-      {erro && (
+      {erro && !erroDeMais && (
         <AvisoDeErro
-          titulo="Não foi possível carregar os itens."
-          detalhe={`${erro.texto}${lista ? " Mostrando os últimos itens carregados." : ""}`}
-          aoTentarDeNovo={() => {
-            devolverFoco.current = true;
-            void pedir(erro.pedido);
-          }}
+          titulo={TITULO_DO_ERRO}
+          detalhe={detalhe}
+          aoTentarDeNovo={tentarDeNovo}
         />
       )}
       {!lista && !erro && (
@@ -174,6 +220,13 @@ function ListaFiltrada({
           </button>
         )}
       </div>
+      {erroDeMais && (
+        <ErroAoCarregarMais
+          vez={erroDeMais.vez}
+          detalhe={detalhe}
+          aoTentarDeNovo={tentarDeNovo}
+        />
+      )}
     </div>
   );
 }
