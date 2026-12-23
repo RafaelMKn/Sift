@@ -16,6 +16,9 @@ class CodigoDeRecusa(StrEnum):
     REFERENCIA_DIVERGENTE = "referencia_divergente"
     WORKSPACE_DIVERGENTE = "workspace_divergente"
     OFERTA_DIVERGENTE = "oferta_divergente"
+    MARCA_INVALIDA = "marca_invalida"
+    VERSAO_INATIVA = "versao_inativa"
+    LINHA_ADULTERADA = "linha_adulterada"
 
 
 _MENSAGENS: dict[CodigoDeRecusa, str] = {
@@ -29,6 +32,9 @@ _MENSAGENS: dict[CodigoDeRecusa, str] = {
     CodigoDeRecusa.REFERENCIA_DIVERGENTE: "A mesma referência veio com marcas diferentes.",
     CodigoDeRecusa.WORKSPACE_DIVERGENTE: "A entrada traz registros de mais de um Workspace.",
     CodigoDeRecusa.OFERTA_DIVERGENTE: "Há um dado de outra oferta.",
+    CodigoDeRecusa.MARCA_INVALIDA: "Para gravar, a marca de cada referência precisa ser um SHA-256.",
+    CodigoDeRecusa.VERSAO_INATIVA: "O ICP ou a política não é a versão ativa do Workspace.",
+    CodigoDeRecusa.LINHA_ADULTERADA: "O que está gravado não confere com as regras ou com o próprio conteúdo.",
 }
 
 
