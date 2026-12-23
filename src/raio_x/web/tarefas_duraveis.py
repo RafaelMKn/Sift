@@ -601,9 +601,10 @@ class _Passada:
         Lote em que todos os sites acessados falharam não conclui: falha, como na tarefa em memória,
         com o `resultado.json` só da coleta e o lote anterior ainda ativo.
         """
-        coletas = self._fechar_coleta()
+        coletas = self._coletas or self._linhas_coletadas()
         falhas, acessados = contar_erros_inesperados(list(coletas.values()))
         if self.plano.tipo == TIPO_LOTE and falhas and falhas == acessados:
+            self._fechar_coleta()  # o `resultado.json` do lote que falha é o da coleta
             texto = texto_erros_inesperados(falhas, acessados)
             self.dono.explicar_falha(self.run_id, f"{texto} O lote não foi ativado.")
             return self._falhar("limite_de_tentativas")
