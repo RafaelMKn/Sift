@@ -10,7 +10,12 @@ from typing import Final
 
 from raio_x.empresas import Alvo, IdentidadeInvalida, alvo_valido
 from raio_x.evidencias import Dimensao, EvidenciaInvalida, Natureza
-from raio_x.site.extracao import Campo, DadosDoSite, e_tipo_de_pessoa
+from raio_x.site.extracao import (
+    TIPOS_DE_ORGANIZACAO,
+    Campo,
+    DadosDoSite,
+    e_tipo_de_pessoa,
+)
 
 # Dimensão inicial de cada campo, a calibrar.
 _DIMENSOES: Final = {
@@ -23,42 +28,6 @@ _DIMENSOES: Final = {
     "descricao_institucional": Dimensao.COMERCIAL,
 }
 CAMPOS_PROPOSTOS: Final = tuple(_DIMENSOES)
-
-# `Organization` e os subtipos dele no vocabulário do schema.org (baixado em 23/12/2026), sem
-# `Physician` e os subtipos, que podem ser uma pessoa. Tipo fora da lista vira descarte.
-_TIPOS_DE_ORGANIZACAO: Final = frozenset(
-    """
-    AccountingService AdultEntertainment Airline AmusementPark AnimalShelter ArchiveOrganization
-    ArtGallery Attorney Audiology AutoBodyShop AutoDealer AutoPartsStore AutoRental AutoRepair
-    AutoWash AutomatedTeller AutomotiveBusiness Bakery BankOrCreditUnion BarOrPub BeautySalon
-    BedAndBreakfast BikeStore BookStore BowlingAlley Brewery CafeOrCoffeeShop Campground Casino
-    ChildCare ClothingStore CollegeOrUniversity ComedyClub CommunityHealth ComputerStore
-    Consortium ConvenienceStore Cooperative Corporation CovidTestingFacility DanceGroup DaySpa
-    Dentist DepartmentStore Dermatology DiagnosticLab DietNutrition Distillery
-    DryCleaningOrLaundry EducationalOrganization Electrician ElectronicsStore ElementarySchool
-    Emergency EmergencyService EmploymentAgency EntertainmentBusiness ExerciseGym
-    FastFoodRestaurant FinancialService FireStation Florist FoodEstablishment FundingAgency
-    FundingScheme FurnitureStore GardenStore GasStation GeneralContractor Geriatric GolfCourse
-    GovernmentOffice GovernmentOrganization GroceryStore Gynecologic HVACBusiness HairSalon
-    HardwareStore HealthAndBeautyBusiness HealthClub HighSchool HobbyShop
-    HomeAndConstructionBusiness HomeGoodsStore Hospital Hostel Hotel HousePainter IceCreamShop
-    InsuranceAgency InternetCafe JewelryStore LegalService Library LibrarySystem LiquorStore
-    LocalBusiness Locksmith LodgingBusiness MedicalBusiness MedicalClinic MedicalOrganization
-    MensClothingStore MiddleSchool Midwifery MobilePhoneStore Motel MotorcycleDealer
-    MotorcycleRepair MovieRentalStore MovieTheater MovingCompany MusicGroup MusicStore NGO
-    NailSalon NewsMediaOrganization NightClub Notary Nursing Obstetric OfficeEquipmentStore
-    Oncologic OnlineBusiness OnlineMarketplace OnlineStore Ophthalmology Optician Optometric
-    Organization Otolaryngologic OutletStore PawnShop Pediatric PerformingGroup PetStore
-    Pharmacy Physiotherapy PlasticSurgery Plumber Podiatric PoliceStation PoliticalParty
-    PostOffice Preschool PrimaryCare ProfessionalService Project Psychiatric PublicHealth
-    PublicSwimmingPool RadioStation RealEstateAgent RecyclingCenter ResearchOrganization
-    ResearchProject Resort Restaurant RoofingContractor School SearchRescueOrganization
-    SelfStorage ShoeStore ShoppingCenter SkiResort SportingGoodsStore SportsActivityLocation
-    SportsClub SportsOrganization SportsTeam StadiumOrArena Store TattooParlor TelevisionStation
-    TennisComplex TheaterGroup TireShop TouristInformationCenter ToyStore TravelAgency
-    VacationRental VeterinaryCare WholesaleStore Winery WorkersUnion
-    """.split()  # noqa: SIM905
-)
 
 # Propriedade declarada no JSON-LD -> campo do Claim.
 _DECLARADOS: Final = {
@@ -101,7 +70,7 @@ def _institucionais(dados: DadosDoSite) -> Iterator[tuple[str, Campo, bool]]:
             d.propriedade == "legalName" and d.campo.valor.casefold() in pessoas
         ):
             continue
-        aceito = not _TIPOS_DE_ORGANIZACAO.isdisjoint(d.tipos)
+        aceito = not TIPOS_DE_ORGANIZACAO.isdisjoint(d.tipos)
         yield _DECLARADOS[d.propriedade], d.campo, aceito
 
 

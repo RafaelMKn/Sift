@@ -13,6 +13,7 @@ import re
 import unicodedata
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Final, NamedTuple
 from urllib.parse import parse_qs, unquote, urljoin, urlsplit, urlunsplit
 
@@ -20,11 +21,13 @@ import lxml.html
 from extruct.jsonld import JsonLdExtractor
 from lxml import etree
 from lxml.html.clean import Cleaner
+from publicsuffixlist import PublicSuffixList
 
 from raio_x import empresas
 from raio_x.contatos import LIMITE, extrair_contatos
 from raio_x.empresas import IdentidadeInvalida, normalizar_cnpj
 from raio_x.erros import ErroSift
+from raio_x.mascara_cpf import CPF_MASCARA, mascarar_cpf_no_nome
 
 LIMITE_HTML: Final = 2_000_000
 LIMITE_URL: Final = 2048
@@ -32,6 +35,46 @@ LIMITE_TRECHO: Final = 160
 LIMITE_LISTA: Final = 20
 LIMITE_JSON_LD: Final = 60
 SELETOR_JSON_LD: Final = 'script[type="application/ld+json"]'
+
+# `Organization` e os subtipos dele no vocabulário do schema.org (baixado em 23/12/2026), sem
+# `Physician` e os subtipos, que podem ser uma pessoa. Tipo fora da lista vira descarte.
+TIPOS_DE_ORGANIZACAO: Final = frozenset(
+    """
+    AccountingService AdultEntertainment Airline AmusementPark AnimalShelter ArchiveOrganization
+    ArtGallery Attorney Audiology AutoBodyShop AutoDealer AutoPartsStore AutoRental AutoRepair
+    AutoWash AutomatedTeller AutomotiveBusiness Bakery BankOrCreditUnion BarOrPub BeautySalon
+    BedAndBreakfast BikeStore BookStore BowlingAlley Brewery CafeOrCoffeeShop Campground Casino
+    ChildCare ClothingStore CollegeOrUniversity ComedyClub CommunityHealth ComputerStore
+    Consortium ConvenienceStore Cooperative Corporation CovidTestingFacility DanceGroup DaySpa
+    Dentist DepartmentStore Dermatology DiagnosticLab DietNutrition Distillery
+    DryCleaningOrLaundry EducationalOrganization Electrician ElectronicsStore ElementarySchool
+    Emergency EmergencyService EmploymentAgency EntertainmentBusiness ExerciseGym
+    FastFoodRestaurant FinancialService FireStation Florist FoodEstablishment FundingAgency
+    FundingScheme FurnitureStore GardenStore GasStation GeneralContractor Geriatric GolfCourse
+    GovernmentOffice GovernmentOrganization GroceryStore Gynecologic HVACBusiness HairSalon
+    HardwareStore HealthAndBeautyBusiness HealthClub HighSchool HobbyShop
+    HomeAndConstructionBusiness HomeGoodsStore Hospital Hostel Hotel HousePainter IceCreamShop
+    InsuranceAgency InternetCafe JewelryStore LegalService Library LibrarySystem LiquorStore
+    LocalBusiness Locksmith LodgingBusiness MedicalBusiness MedicalClinic MedicalOrganization
+    MensClothingStore MiddleSchool Midwifery MobilePhoneStore Motel MotorcycleDealer
+    MotorcycleRepair MovieRentalStore MovieTheater MovingCompany MusicGroup MusicStore NGO
+    NailSalon NewsMediaOrganization NightClub Notary Nursing Obstetric OfficeEquipmentStore
+    Oncologic OnlineBusiness OnlineMarketplace OnlineStore Ophthalmology Optician Optometric
+    Organization Otolaryngologic OutletStore PawnShop Pediatric PerformingGroup PetStore
+    Pharmacy Physiotherapy PlasticSurgery Plumber Podiatric PoliceStation PoliticalParty
+    PostOffice Preschool PrimaryCare ProfessionalService Project Psychiatric PublicHealth
+    PublicSwimmingPool RadioStation RealEstateAgent RecyclingCenter ResearchOrganization
+    ResearchProject Resort Restaurant RoofingContractor School SearchRescueOrganization
+    SelfStorage ShoeStore ShoppingCenter SkiResort SportingGoodsStore SportsActivityLocation
+    SportsClub SportsOrganization SportsTeam StadiumOrArena Store TattooParlor TelevisionStation
+    TennisComplex TheaterGroup TireShop TouristInformationCenter ToyStore TravelAgency
+    VacationRental VeterinaryCare WholesaleStore Winery WorkersUnion
+    """.split()  # noqa: SIM905
+)
+
+# Endereço escrito sem esquema (`outra.example/sobre`); com essas terminações é arquivo do site.
+_HOST_SEM_ESQUEMA: Final = re.compile(r"(?:[\w-]+\.)+([\w-]{2,})(?::\d+)?")
+_EXTENSOES_DE_PAGINA: Final = frozenset({"html", "htm", "php", "asp", "aspx", "jsp"})
 
 _BLOCOS: Final = frozenset(
     [
@@ -683,6 +726,11 @@ def _enderecos(no: dict[str, Any]) -> Iterator[tuple[str, str]]:
 def _declarado(
     propriedade: str, valor: str, trecho: str, tipos: tuple[str, ...], url: str
 ) -> Declarado:
+    mascarado = mascarar_cpf_no_nome(valor)
+    if mascarado != valor:
+        # O trecho tem de ser literal e não pode levar o CPF: a parte mais longa entre máscaras.
+        valor = mascarado
+        trecho = max(mascarado.split(CPF_MASCARA), key=len).strip()
     origem = Origem(url, SELETOR_JSON_LD, trecho[:LIMITE_TRECHO])
     return Declarado(propriedade, Campo(valor, origem), tipos)
 
@@ -692,10 +740,93 @@ def _descricoes(no: dict[str, Any]) -> list[str]:
     return [t for b in brutos if (t := _texto_seguro(b, _LIMITE_DE_TEXTO))]
 
 
-def _de_outro_host(no: dict[str, Any], url: str) -> bool:
-    """Nó que declara só outro host é de outra organização."""
-    sites = _valores(no, "url", url)
-    return bool(sites) and _host(url) not in {_host(s) for s in sites}
+@lru_cache(maxsize=1)
+def _sufixos() -> PublicSuffixList:
+    return PublicSuffixList()
+
+
+def _dominio_registravel(endereco: str) -> str | None:
+    """Domínio registrável do endereço escrito; `None` quando é caminho deste site."""
+    texto = endereco.strip()
+    sem_esquema = _HOST_SEM_ESQUEMA.fullmatch(texto.split("/")[0])
+    if sem_esquema and sem_esquema[1].lower() not in _EXTENSOES_DE_PAGINA:
+        texto = "//" + texto
+    try:
+        partes = urlsplit(texto)
+        host = partes.hostname
+    except ValueError:
+        return ""  # Endereço ilegível não é prova de que o nó é deste site.
+    if partes.scheme not in ("", "http", "https") or not host:
+        return None
+    host = host.rstrip(".")
+    return _sufixos().privatesuffix(host) or host
+
+
+def _sites_do_no(no: dict[str, Any], url: str) -> set[str]:
+    """Os domínios das `url` que o nó declara; caminho relativo vale o desta página."""
+    daqui = _dominio_registravel(url) or ""
+    textos = (_texto_seguro(v) for v in _lista(no.get("url")))
+    sites = (_dominio_registravel(t) for t in textos if t)
+    return {daqui if s is None else s for s in sites}
+
+
+def _de_outro_site(no: dict[str, Any], url: str) -> bool:
+    """Pela `url`; sem ela, pelo `@id` com endereço de outro domínio."""
+    daqui = _dominio_registravel(url) or ""
+    sites = _sites_do_no(no, url)
+    if sites:
+        return daqui not in sites
+    identificador = _texto_seguro(no.get("@id"))
+    dominio = _dominio_registravel(identificador) if identificador else None
+    return dominio is not None and dominio != daqui
+
+
+def _referenciados(topo: list[dict[str, Any]]) -> frozenset[str]:
+    """Os `@id` que um nó do topo cita por dentro, fora o dele mesmo."""
+    citados: set[str] = set()
+    for no in topo:
+        proprio = no.get("@id")
+        pilha: list[Any] = [v for chave, v in no.items() if chave != "@graph"]
+        while pilha:
+            item = pilha.pop()
+            if isinstance(item, list):
+                pilha.extend(item)
+            elif isinstance(item, dict):
+                citado = item.get("@id")
+                if isinstance(citado, str) and citado != proprio:
+                    citados.add(citado)
+                pilha.extend(item.values())
+    return frozenset(citados)
+
+
+def _e_organizacao(no: dict[str, Any]) -> bool:
+    tipos = _tipos(no)
+    nomes = map(nome_do_tipo, tipos)
+    return not (e_tipo_de_pessoa(tipos) or TIPOS_DE_ORGANIZACAO.isdisjoint(nomes))
+
+
+def _identificadores(nos: list[dict[str, Any]]) -> set[str]:
+    return {i for no in nos if isinstance(i := no.get("@id"), str)}
+
+
+def _nos_da_empresa(topo: list[dict[str, Any]], url: str) -> list[dict[str, Any]]:
+    """Os nós do topo que podem dar endereço e descrição.
+
+    Se há organização que declara a `url` deste domínio, só ela (e o que tem o mesmo `@id`).
+    Senão, fica fora o nó de outro site e o que outro nó cita por `@id`."""
+    daqui = _dominio_registravel(url) or ""
+    proprios = [
+        no for no in topo if _e_organizacao(no) and daqui in _sites_do_no(no, url)
+    ]
+    if proprios:
+        mesmos = _identificadores(proprios)
+        return [no for no in topo if no in proprios or _identificadores([no]) & mesmos]
+    citados = _referenciados(topo)
+    return [
+        no
+        for no in topo
+        if not (_de_outro_site(no, url) or _identificadores([no]) & citados)
+    ]
 
 
 def _declarados(
@@ -727,9 +858,9 @@ def _declarados(
         if all(c in mantidos for _, c in _campos_json_ld([no], url)):
             for nome in _valores(no, "legalName", url):
                 juntar("legalName", nome, nome, tipos)
-    for no in topo:
+    for no in _nos_da_empresa(topo, url):
         tipos = tuple(map(nome_do_tipo, _tipos(no)))
-        if e_tipo_de_pessoa(tipos) or _de_outro_host(no, url):
+        if e_tipo_de_pessoa(tipos):
             continue
         for endereco, trecho in _enderecos(no):
             juntar("address", endereco, trecho, tipos)
@@ -741,7 +872,8 @@ def _declarados(
 def _nomes_de_pessoa(nos: list[dict[str, Any]], url: str) -> tuple[str, ...]:
     return tuple(
         dict.fromkeys(
-            valor.casefold()
+            # Mascarado como a razão social, para os dois continuarem comparáveis.
+            mascarar_cpf_no_nome(valor).casefold()
             for no in nos
             if e_tipo_de_pessoa(_tipos(no))
             for propriedade in ("name", "legalName")

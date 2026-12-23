@@ -148,3 +148,36 @@ def test_issue_293_nada_vai_para_o_log(banco, caplog):
     caplog.set_level(logging.DEBUG)
     banco.registrar(html(EMPRESA | {"@type": "Coisa", "address": ENDERECO}))
     assert "Sintetic" not in caplog.text
+
+
+def test_issue_293_physicians_office_fica_fora_da_lista(banco):
+    # Decisão registrada em `docs/engenharia/rubricas.md`: o consultório pode ser uma pessoa.
+    no = EMPRESA | {"@type": "PhysiciansOffice", "address": ENDERECO}
+    assert valores("razao_social", no) == []
+    assert valores("endereco", no) == []
+    resultado = banco.registrar(html(no))
+    assert ("endereco", MotivoDoDescarte.TIPO_DESCONHECIDO) in {
+        (d.campo, d.motivo) for d in resultado.descartadas
+    }
+
+
+def test_issue_293_cpf_nao_chega_ao_claim_nem_a_evidencia(banco):
+    cpf = "000.000.001-91"
+    no = EMPRESA | {
+        "legalName": f"{RAZAO} {cpf}",
+        "description": f"Atendimento sintetico pelo CPF {cpf} na cidade.",
+    }
+    propostas = propor(extrair(URL, html(no)), ALVO)
+    assert {p.campo for p in propostas} == {"razao_social", "descricao_institucional"}
+    assert not any(cpf in p.valor or cpf in p.trecho for p in propostas)
+    resultado = banco.registrar(html(no))
+    assert {r.campo for r in resultado.registradas} == {
+        "razao_social",
+        "descricao_institucional",
+    }
+
+
+def test_issue_293_nome_de_pessoa_com_cpf_continua_fora():
+    nome = "Fulano Sintetico 000.000.001-91"
+    no = EMPRESA | {"legalName": nome}
+    assert valores("razao_social", no, PESSOA | {"name": nome}) == []

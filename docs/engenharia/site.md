@@ -159,7 +159,7 @@ dados = extrair("https://www.empresa.example/", html)  # DadosDoSite
 | Campo | De onde sai | Regra |
 | --- | --- | --- |
 | `json_ld` | Blocos `script[type="application/ld+json"]`, lidos pelo Extruct um a um | Só `@type` e as propriedades `name`, `legalName`, `url`, `sameAs`, `telephone`, `email` e `taxID`, em objetos com `@type` (inclusive aninhados, até 8 níveis). Valor que não é texto, tem `<` ou `>` ou tem caractere de controle é descartado. `url` e `sameAs` só ficam se forem URL `http` ou `https`. Bloco ilegível é ignorado e os demais seguem. No máximo 60 campos. |
-| `declarados` | `legalName`, `address` e `description` de objetos JSON-LD | Cada item traz a `propriedade`, o `Campo` e todos os `@type` do objeto. `legalName` vem de qualquer objeto que o limite de 60 campos de `json_ld` não tenha cortado; endereço e descrição, só do objeto do topo do bloco ou membro do `@graph` dele, que não seja de pessoa (`Person`, `Patient`, `Physician`, `IndividualPhysician`, sem diferenciar maiúsculas) nem declare `url` só de outro host. O endereço sai de um objeto `PostalAddress` (ou sem `@type`), com as partes presentes em `streetAddress`, `addressLocality`, `addressRegion`, `postalCode` e `addressCountry`, nessa ordem, separadas por vírgula; o trecho é a parte mais longa. Texto, endereço montado e descrição com mais de 300 caracteres ou com marcação ficam fora. No máximo 20 endereços e 20 descrições. |
+| `declarados` | `legalName`, `address` e `description` de objetos JSON-LD | Cada item traz a `propriedade`, o `Campo` e todos os `@type` do objeto. `legalName` vem de qualquer objeto que o limite de 60 campos de `json_ld` não tenha cortado; endereço e descrição, só do objeto do topo do bloco ou membro do `@graph` dele, que não seja de pessoa (`Person`, `Patient`, `Physician`, `IndividualPhysician`, sem diferenciar maiúsculas) e que passe no filtro de [outra organização](#outra-organização-na-mesma-página). Em `legalName` e `description`, CPF sai mascarado. O endereço sai de um objeto `PostalAddress` (ou sem `@type`), com as partes presentes em `streetAddress`, `addressLocality`, `addressRegion`, `postalCode` e `addressCountry`, nessa ordem, separadas por vírgula; o trecho é a parte mais longa. Texto, endereço montado e descrição com mais de 300 caracteres ou com marcação ficam fora. No máximo 20 endereços e 20 descrições. |
 | `nomes_de_pessoa` | `name` e `legalName` de objetos JSON-LD de pessoa | Em `casefold`, para quem propõe razão social descartar o nome igual. |
 | `cnpjs` | Texto visível e `taxID` do JSON-LD | Candidato com 14 dígitos, com ou sem pontuação, que não faz parte de um número maior. Só fica o que passa por `raio_x.empresas.normalizar_cnpj` (dígitos verificadores conferidos); o valor sai com 14 dígitos. |
 | `servicos` | Itens de lista (`li`) sob um título como "Serviços", "Nossos serviços", "O que fazemos", "Soluções", "Áreas de atuação" ou "Especialidades", itens de uma seção com `id` `servicos`, `services` ou `solucoes`, e o `name` de objetos JSON-LD do tipo `Service` | Texto de até 120 caracteres, sem marcação. No máximo 20. |
@@ -168,6 +168,17 @@ dados = extrair("https://www.empresa.example/", html)  # DadosDoSite
 | `emails` | Texto visível, `mailto:` e `email` do JSON-LD | Validação de `raio_x.contatos.extrair_contatos` (descarta, por exemplo, nome de imagem e domínio de exemplo). Valor em minúsculas. |
 | `telefones` | Texto visível, `tel:` e `telephone` do JSON-LD | Validação de `extrair_contatos`. O valor sai em E.164 sem o `+` (`552133334444`); 0800 sai como veio. |
 | `whatsapps` | Link com número escrito pelo site e texto que declara o número | Veja abaixo. |
+
+### Outra organização na mesma página
+
+Vale para endereço e descrição. O domínio comparado é o registrável (lista de sufixos públicos), então `www` e outros subdomínios do site valem.
+
+1. Se algum nó de organização do topo (e não de pessoa) declara `url` deste domínio, só ele é lido, junto com os nós de mesmo `@id`. `url` relativa conta como deste site.
+2. Senão, fica fora o nó de outro site e o nó cujo `@id` outro nó cita por dentro (`organizer`, `hiringOrganization`, `itemReviewed`, `parentOrganization` e qualquer outra propriedade).
+
+Nó de outro site é o que declara `url` só de outros domínios, inclusive escrita sem `https://`, ou que, sem `url`, tem `@id` absoluto de outro domínio.
+
+**Limite aceito:** um nó de outra organização no topo, sem `url` nem `@id` e sem que a empresa declare a `url` do site, não se distingue da própria empresa e é lido. Duas organizações assim deixam os Claims `conflitante`. Na direção contrária, a regra 2 também deixa de fora a própria empresa quando ela não declara `url` e outro nó a cita por `@id` (por exemplo, `WebSite.publisher`).
 
 Cada campo guarda, no máximo, `raio_x.contatos.LIMITE` valores (5) quando vem de contatos ou de CNPJ, sem repetição. Vale a primeira ocorrência, com o JSON-LD antes do corpo da página.
 
