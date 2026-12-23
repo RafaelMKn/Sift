@@ -1,5 +1,7 @@
 """HTML hostil não vaza para os campos e entrada inválida é recusada sem eco (#170)."""
 
+from dataclasses import replace
+
 import pytest
 from raio_x.site.extracao import LIMITE_HTML, ExtracaoInvalida, extrair
 
@@ -48,7 +50,11 @@ def dados():
 
 
 def test_nada_do_que_o_html_hostil_esconde_chega_aos_campos(dados):
-    todos = " ".join(textos(dados))
+    # Desde a #293 a `description` do nó de organização é lida, e sai só em `declarados`.
+    assert [(d.propriedade, d.campo.valor) for d in dados.declarados] == [
+        ("description", "JSONLD-IGNORADO")
+    ]
+    todos = " ".join(textos(replace(dados, declarados=())))
     for marca in MARCAS:
         assert marca not in todos, marca
 

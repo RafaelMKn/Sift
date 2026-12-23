@@ -1,0 +1,71 @@
+# Base de empresas e página de identidade (#322)
+
+Parte 1 da [#45](https://github.com/RafaelMKn/Sift/issues/45). Mostra o que está gravado sobre cada Empresa do Workspace, com a fonte e a data de cada valor. Afirmações, oportunidades e gates ficam para o dossiê ([#328](https://github.com/RafaelMKn/Sift/issues/328)): a página reserva as três seções e diz que ainda não há análise.
+
+| Peça | Onde |
+| --- | --- |
+| Leitura do banco | `raio_x.db.sqlite_empresas` (`ler_base`, `ler_empresa`) |
+| Filtro, ordem, página e estado de cada valor | [`raio_x.web.empresas_leitura`](../../src/raio_x/web/empresas_leitura.py), funções puras |
+| Rotas | [`raio_x.web.empresas`](../../src/raio_x/web/empresas.py) |
+| Ligação | `raio_x.cli.ligar_empresas`: a `web` não importa `db` |
+| Telas | `/empresas` e `/empresas/:id`, em `web/src/empresas/`, `web/src/pages/Empresas.tsx` e `web/src/pages/Empresa.tsx` |
+
+As duas rotas fazem apenas `SELECT`. Abrir o banco cria os arquivos e aplica as migrações pendentes, como nas outras ligações do `raio-x web`. Não há índice nem migração nova.
+
+## O que chega à base hoje
+
+O `raio-x web` lê o banco da pasta de saída, e um Lead carregado por `raio_x.migracao_beta.migrar` aparece na lista e na página (`tests/empresas_web/test_empresas_ligacao.py`). Mas, em 23/12/2026, falta quem grave no uso normal:
+
+- em `src/`, a única chamada que cria Company é a da carga `raio_x.migracao_beta`, e nenhum comando nem rota chama `migrar`;
+- a consulta avulsa, o lote e a prospecção não criam Company: a base continua vazia depois deles.
+
+Até essa ligação existir, a tela de uma instalação nova abre com "Nenhuma empresa na base ainda". Uma Company migrada tem como nome o domínio (ou a origem e o id do Lead) e não tem CNPJ, unidade nem apelido. O contato migrado sem alvo não aparece, porque nada o liga à empresa.
+
+## Rotas
+
+`GET /api/empresas` devolve uma página: `itens`, `proximo`, `total` (atendem aos filtros), `total_na_base` e `opcoes` (os valores que existem na base inteira). `GET /api/empresas/{company_id}` devolve a identidade, as unidades, os apelidos, os recursos e os contatos. O formato completo está no [OpenAPI](../api/openapi.json).
+
+| Parâmetro | Regra |
+| --- | --- |
+| `q` | todas as palavras no nome ou num mesmo apelido, sem acento nem caixa; escrito só com dígitos e pontuação de CNPJ, também procura o começo do CNPJ |
+| `uf` | sigla de um estado ou do DF; outra sigla é `filtro_invalido` |
+| `municipio`, `situacao` | valor inteiro, sem acento nem caixa |
+| `origem` | código de `opcoes.origens`: a fonte da leitura, `site` quando a fonte é o endereço de uma página, ou `migracao_beta` |
+| `tamanho` | de 1 a 100; padrão 25 |
+| `apos` | o `proximo` da página anterior |
+
+- Os filtros combinam com E, e cada um vale até 200 caracteres. UF, município e situação olham a Empresa e as Unidades, cada filtro por si: `uf=SP` com `municipio=Niterói` encontra a empresa que tem uma unidade em SP e outra em Niterói.
+- A ordem é por nome (sem acento nem caixa) e `company_id`. A página seguinte começa depois da posição do último item entregue, então uma empresa incluída no meio não repete nem pula as que já existiam. A que entrar antes dessa posição só aparece ao recomeçar, e a tela avisa.
+- O Workspace é do servidor. A empresa de outro Workspace responde o mesmo 404 de uma que não existe.
+- Erro sai como `{"detail": {"codigo", "mensagem"}}`, sem repetir o pedido: 422 `filtro_invalido`, `cursor_invalido` ou `parametro_invalido`; 404 `empresa_inexistente`; 503 `empresas_indisponiveis` (app sem a ligação) ou `banco_ocupado`; 500 `leitura_falhou`.
+
+## Estado de cada valor
+
+| Estado | Quando | Na tela |
+| --- | --- | --- |
+| `ausente` | não há leitura nem valor gravado | "Não informado" |
+| `restrito` | só há leitura de fonte restrita | "Restrito", com a fonte e a data, sem o valor (a API também não o envia) |
+| `conflitante` | fontes diferentes com valores diferentes para a mesma Empresa ou Unidade, ou duas leituras do mesmo instante e fonte que divergem | "Conflitante", com todos os valores |
+| `desatualizado` | as leituras mostradas passaram do prazo da [política de frescor](frescor.md) | o valor, com "Desatualizado" |
+| `presente` | o resto | o valor |
+
+- A leitura nova de uma fonte substitui a anterior da mesma fonte: mudança ao longo do tempo não é conflito. Unidades com valores diferentes também não são.
+- A fonte é restrita quando o banco tem uma Evidence restrita sob a mesma política de fonte (`claim_evidence.restrita`).
+- UF, município e situação vêm de leituras com alvo; nada é deduzido do endereço. Sem o nome do município, sai o código da fonte.
+- O CNPJ e o endereço gravados na própria Empresa ou Unidade não têm fonte no banco. Se uma leitura mostra o mesmo valor, valem a fonte e a data dela; se não, a tela diz "Fonte não registrada" e a data de gravação. O mesmo vale para o nome.
+- As datas da tela são o dia em UTC.
+- Nome, razão social, nome fantasia e apelido saem com o CPF mascarado (`raio_x.mascara_cpf`), e a busca usa o nome já mascarado. Telefone e endereço não passam pela máscara.
+
+## Limites
+
+- Cada pedido lê a base inteira do Workspace e filtra em memória. Medido em 23/12/2026 no servidor do time (2 núcleos), com 10 leituras por empresa: a lista levou 81 ms com 1.000 empresas e 534 ms com 5.000; a página, 17 ms e 140 ms. O tempo cresce com a base; uma base muito maior pede filtro no SQL e índice.
+- A página da empresa mostra todas as unidades, sem paginação.
+- Voltar da empresa para a lista mantém os filtros, mas recomeça da primeira página.
+
+## Verificação
+
+```bash
+uv run pytest tests/empresas_web
+npm --prefix web test -- empresas Empresa
+./verificar.sh e2e
+```

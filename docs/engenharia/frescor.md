@@ -1,6 +1,6 @@
 # Política de frescor (#269)
 
-Parte 1 da [#42](https://github.com/RafaelMKn/Sift/issues/42). O pacote [`raio_x.frescor`](../../src/raio_x/frescor/politica.py) diz qual prazo vale para um campo vindo de uma fonte e se um dado coletado ainda está dentro dele. Nada no produto chama o pacote ainda: o estado `desatualizado` das [evidências](evidencias.md) continua recebendo o prazo como parâmetro. Cache, revalidação e ligação com o serviço de evidências não fazem parte desta entrega.
+Parte 1 da [#42](https://github.com/RafaelMKn/Sift/issues/42). O pacote [`raio_x.frescor`](../../src/raio_x/frescor/politica.py) diz qual prazo vale para um campo vindo de uma fonte e se um dado coletado ainda está dentro dele. A [base de empresas](base-de-empresas.md) (#322) a usa para dizer que um valor está desatualizado. O estado `desatualizado` das [evidências](evidencias.md) continua recebendo o prazo como parâmetro. Cache, revalidação e ligação com o serviço de evidências não fazem parte desta entrega.
 
 ## Configuração
 
