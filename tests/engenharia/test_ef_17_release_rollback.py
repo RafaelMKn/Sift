@@ -5,6 +5,7 @@ e um repositório sintético mínimo (src/raio_x), com as tags criadas aqui. Pre
 (uv sync, npm, Chromium) entram por PREPARAR_CMD e SMOKE_CMD.
 """
 
+import ast
 import hashlib
 import io
 import os
@@ -20,6 +21,7 @@ from time import monotonic, sleep
 
 import pytest
 import yaml
+from ambiente_implantacao import Operador, copias_do_operador, montar_ambiente
 
 RAIZ = Path(__file__).resolve().parents[2]
 IMPLANTAR = RAIZ / "scripts" / "implantar.sh"
@@ -254,6 +256,73 @@ def test_implanta_n_depois_n_mais_1_e_reverter_volta_versao_e_dados(ambiente):
     finally:
         processo.terminate()
         processo.wait(timeout=10)
+
+
+@pytest.fixture(params=["exportadas", "ausentes"])
+def operador(request, tmp_path_factory, monkeypatch) -> Operador:
+    """Terminal com e sem as variáveis do runbook. Peça antes de `ambiente`, que lê o terminal."""
+    pasta = tmp_path_factory.mktemp("operador")
+    return Operador(pasta, monkeypatch, exportar=request.param == "exportadas")
+
+
+def test_issue_363_implantar_e_reverter_nao_tocam_a_pasta_do_terminal(
+    operador, ambiente, tmp_path
+):
+    visto = tmp_path / "smoke.txt"
+    env = {
+        **ambiente["env"],
+        "SMOKE_CMD": f'printf "%s\\n" "$SIFT_LOCAL_ROOT" "$SAIDA" "$PORTA" > {visto}',
+    }
+
+    for script, *args in ((IMPLANTAR, "v1.0.0"), (IMPLANTAR, "v1.1.0"), (REVERTER,)):
+        resultado = _rodar(script, env, *args)
+        assert resultado.returncode == 0, resultado.stdout + resultado.stderr
+
+    assert operador.retrato() == operador.antes, "a pasta do operador mudou"
+    assert copias_do_operador(tmp_path) == [], "dados do operador na pasta do teste"
+    assert visto.read_text(encoding="utf-8").splitlines() == [
+        str(ambiente["raiz"]),
+        str(ambiente["saida"]),
+        "8000",
+    ]
+
+
+def test_issue_363_ambiente_dos_scripts_so_traz_o_path_do_terminal(
+    monkeypatch, tmp_path
+):
+    for nome in ("PATH", "SAIDA", "SIFT_REPO", "STAGING_PY", "PREPARAR_CMD", "LANG"):
+        monkeypatch.setenv(nome, "valor-do-terminal")
+
+    assert montar_ambiente(tmp_path, PORTA="18001") == {
+        "PATH": "valor-do-terminal",
+        "HOME": str(tmp_path),
+        "LANG": "C.UTF-8",
+        "PORTA": "18001",
+    }
+
+
+@pytest.mark.parametrize("arquivo", [Path(__file__).name, "test_staging_local.py"])
+def test_issue_363_todo_subprocesso_declara_o_ambiente(arquivo):
+    """Um `os.environ` ou um subprocesso sem `env` devolveria o ambiente do terminal aos scripts."""
+    fonte = Path(__file__).with_name(arquivo).read_text(encoding="utf-8")
+    nos = list(ast.walk(ast.parse(fonte)))
+    chamadas = [
+        no
+        for no in nos
+        if isinstance(no, ast.Call)
+        and ast.unparse(no.func) in {"subprocess.run", "subprocess.Popen"}
+    ]
+    sem_env = [
+        no.lineno for no in chamadas if "env" not in {k.arg for k in no.keywords}
+    ]
+    herdados = [
+        no.lineno
+        for no in nos
+        if isinstance(no, ast.Attribute) and ast.unparse(no) == "os.environ"
+    ]
+
+    assert chamadas
+    assert sorted(sem_env + herdados) == [], f"linhas de {arquivo}"
 
 
 def test_reverter_sem_versao_anterior_falha_sem_mexer_em_nada(ambiente):

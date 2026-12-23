@@ -18,6 +18,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 import pytest
+from ambiente_implantacao import Operador, copias_do_operador
 
 RAIZ = Path(__file__).resolve().parents[2]
 SCRIPTS = RAIZ / "scripts"
@@ -149,6 +150,23 @@ def test_subir_escuta_so_em_loopback_roda_lote_e_para(staging):
     assert _rodar(STAGING, env, "status").returncode == 3
     with pytest.raises(OSError):
         socket.create_connection(("127.0.0.1", porta), timeout=1)
+
+
+@pytest.fixture(params=["exportadas", "ausentes"])
+def operador(request, tmp_path_factory, monkeypatch) -> Operador:
+    """Terminal com e sem as variáveis do runbook. Peça antes de `staging`, que lê o terminal."""
+    pasta = tmp_path_factory.mktemp("operador")
+    return Operador(pasta, monkeypatch, exportar=request.param == "exportadas")
+
+
+def test_issue_363_staging_nao_toca_a_pasta_do_terminal(operador, staging, tmp_path):
+    for args in (("subir",), ("lote", "1"), ("parar",)):
+        resultado = _rodar(STAGING, staging["env"], *args)
+        assert resultado.returncode == 0, resultado.stdout + resultado.stderr
+
+    assert operador.retrato() == operador.antes, "a pasta do operador mudou"
+    assert copias_do_operador(tmp_path) == [], "dados do operador na pasta do teste"
+    assert list((staging["raiz"] / "saida" / "lotes").glob("*/entrada.csv"))
 
 
 def test_subir_recusa_porta_ocupada_e_porta_invalida(staging):
