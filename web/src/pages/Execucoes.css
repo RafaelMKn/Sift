@@ -85,6 +85,10 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* Na tabela de itens a última coluna é uma data: não quebra. */
+.execucoes .exec-tabela-itens td:last-child {
+  white-space: nowrap;
+}
 .execucoes .exec-tabela thead th {
   background: var(--ds-bg-canvas);
   color: var(--ds-text-secondary);
@@ -140,10 +144,6 @@
   width: 100%;
   accent-color: var(--ds-accent);
 }
-.execucoes .exec-fonte h3 {
-  font-size: var(--ds-text-base);
-  margin-bottom: var(--ds-space-2);
-}
 .execucoes .exec-eventos,
 .execucoes .exec-parciais {
   display: grid;
@@ -161,6 +161,37 @@
   border-radius: var(--ds-radius-sm);
   font-size: var(--ds-text-xs);
   overflow-x: auto;
+}
+.execucoes .exec-grade > .exec-largo {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.execucoes .exec-bloco .exec-aviso {
+  margin-bottom: 0;
+}
+.execucoes .exec-filtro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-3);
+  font-size: var(--ds-text-sm);
+}
+.execucoes .exec-filtro .input {
+  width: auto;
+}
+.execucoes .exec-lista-itens {
+  display: grid;
+  gap: var(--ds-space-3);
+  min-width: 0;
+}
+.execucoes .exec-acoes-itens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+}
+.execucoes .exec-acoes-itens .btn[aria-disabled="true"] {
+  cursor: progress;
+  opacity: 0.55;
 }
 .execucoes summary {
   cursor: pointer;

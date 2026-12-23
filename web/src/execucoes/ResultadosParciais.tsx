@@ -15,7 +15,8 @@ export function ResultadosParciais({
       <h2 id="exec-parciais">Resultados parciais</h2>
       {itens === null ? (
         <p className="muted">
-          Ainda não disponível: a API de tarefas não expõe os itens.
+          Ainda não disponível: a API de tarefas não expõe os resultados
+          parciais.
         </p>
       ) : comResultado.length === 0 ? (
         <p className="muted">Nenhum item guardou resultado parcial.</p>

@@ -92,6 +92,25 @@ export interface ItemDeTrabalho {
   atualizado_em: string;
 }
 
+/** O item como `GET /api/tarefas/{id}/itens` o devolve: sem id e sem resultado parcial. */
+export type ItemListado = Pick<
+  ItemDeTrabalho,
+  | "acao"
+  | "recurso"
+  | "escopo"
+  | "estado"
+  | "tentativas"
+  | "limite_tentativas"
+  | "criado_em"
+  | "atualizado_em"
+>;
+
+export interface PaginaDeItens {
+  itens: ItemListado[];
+  /** Cursor da página seguinte (`depois`); nulo na última. */
+  proximo: number | null;
+}
+
 /** RunEvent. A sequência começa em 1 em cada execução e não tem buraco. */
 export interface EventoDeExecucao {
   event_id: string;
@@ -102,6 +121,15 @@ export interface EventoDeExecucao {
   evento: string;
   carga: Record<string, unknown>;
 }
+
+/** O evento como `GET /api/tarefas/{id}/eventos` o devolve: sem id, tipo de execução nem fonte. */
+export type EventoListado = Pick<
+  EventoDeExecucao,
+  "sequencia" | "evento" | "ts" | "carga"
+>;
+
+/** O campo `funil` do detalhe da tarefa: itens `coletar` e `verificar` por estado. */
+export type FunilPorEstado = Record<EstadoItem, number>;
 
 /**
  * Nomes do QueryPlan (docs/engenharia/discovery.md): `meta`, `orcamento` e
@@ -127,6 +155,10 @@ export interface DetalheDaExecucao {
   orcamento: Orcamento | null;
   /** Só `feitos` e `total`; nulo quando a fonte não informa (ou informa um valor inválido). */
   progresso?: Progresso | null;
+  /** Ausente ou nulo quando a fonte não informa (execução que não saiu da fila, por exemplo). */
+  funil?: FunilPorEstado | null;
+  /** A fonte mandou um `funil` fora do contrato: a tela avisa e não troca o que já tinha. */
+  funilInvalido?: boolean;
 }
 
 export type AcaoDeControle = "pausar" | "cancelar" | "retomar" | "duplicar";
