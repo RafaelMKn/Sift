@@ -926,7 +926,180 @@ describe("issue 279: o erro de carregar mais não some com uma releitura", () =>
         .mockReturnValue({ top: base - 40, bottom: base } as DOMRect);
       try {
         await falharAoCarregarMais();
+        await atualizarAgora();
+        await waitFor(() => expect(linhas()).toHaveLength(50));
         expect(rolar).toHaveBeenCalledTimes(vezes);
+      } finally {
+        caixa.mockRestore();
+        Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+      }
+    },
+  );
+});
+
+describe("issue 303: o erro de atualizar itens aparece junto do botão", () => {
+  const alerta = () => noBloco("Itens").queryByRole("alert");
+  const falhaNosItens = (servidor: Servidor) =>
+    servidor.interceptar((_m, caminho) =>
+      caminho.includes("/itens?") ? resposta(500, {}) : undefined,
+    );
+  const depoisDosBotoes = () =>
+    botao("Atualizar itens").compareDocumentPosition(alerta() as Node) ===
+    Node.DOCUMENT_POSITION_FOLLOWING;
+  const antesDaTabela = () =>
+    noBloco("Itens")
+      .getByRole("table")
+      .compareDocumentPosition(alerta() as Node) ===
+    Node.DOCUMENT_POSITION_PRECEDING;
+
+  async function abrirComItens(n = 60) {
+    const servidor = criar(undefined, { itens: { [ID]: itens(n) } });
+    await abrir(servidor);
+    await waitFor(() => expect(linhas()).toHaveLength(Math.min(n, 50)));
+    return servidor;
+  }
+
+  async function falharAoAtualizar(n?: number) {
+    const servidor = await abrirComItens(n);
+    falhaNosItens(servidor);
+    await userEvent.click(botao("Atualizar itens"));
+    await noBloco("Itens").findByRole("alert");
+    return servidor;
+  }
+
+  it.each([60, 50, 1])(
+    "com %i itens, o aviso vem depois dos botões e o foco fica no botão",
+    async (n) => {
+      await falharAoAtualizar(n);
+      expect(noBloco("Itens").getAllByRole("alert")).toHaveLength(1);
+      expect(depoisDosBotoes()).toBe(true);
+      expect(botao("Atualizar itens")).toHaveFocus();
+      expect(linhas()).toHaveLength(Math.min(n, 50));
+    },
+  );
+
+  it("depois do erro de carregar mais, fica só o novo aviso, anunciado uma vez", async () => {
+    const servidor = await abrirComItens();
+    falhaNosItens(servidor);
+    await userEvent.click(botao("Carregar mais"));
+    const aviso = await noBloco("Itens").findByRole("alert");
+    const primeiro = aviso.firstElementChild;
+    const textos: Node[] = [];
+    const observador = new MutationObserver((mudancas) => {
+      for (const m of mudancas) textos.push(...m.addedNodes);
+    });
+    observador.observe(aviso, { childList: true });
+    await userEvent.click(botao("Atualizar itens"));
+    await waitFor(() => expect(aviso.firstElementChild).not.toBe(primeiro));
+    observador.disconnect();
+    expect(textos).toHaveLength(1);
+    expect(noBloco("Itens").getAllByRole("alert")).toEqual([aviso]);
+    // A nova tentativa repete o último pedido: a primeira página.
+    servidor.interceptar(undefined);
+    await userEvent.click(botao("Tentar de novo"));
+    await waitFor(() => expect(alerta()).toBeNull());
+    expect(servidor.pedidosDe(ID, "itens").at(-1)).toContain("depois=0&");
+  });
+
+  it("releitura que falha não troca nem muda o aviso de lugar", async () => {
+    const servidor = await falharAoAtualizar();
+    const aviso = alerta() as HTMLElement;
+    const texto = aviso.firstElementChild;
+    const antes = servidor.pedidosDe(ID, "itens").length;
+    await atualizarAgora();
+    await waitFor(() =>
+      expect(servidor.pedidosDe(ID, "itens")).toHaveLength(antes + 1),
+    );
+    expect(alerta()).toBe(aviso);
+    expect(aviso.firstElementChild).toBe(texto);
+    expect(depoisDosBotoes()).toBe(true);
+  });
+
+  it("releitura que dá certo remove o aviso", async () => {
+    const servidor = await falharAoAtualizar();
+    servidor.interceptar(undefined);
+    await atualizarAgora();
+    await waitFor(() => expect(alerta()).toBeNull());
+  });
+
+  it("erro de releitura continua acima da tabela até o pedido do botão", async () => {
+    const servidor = await abrirComItens();
+    falhaNosItens(servidor);
+    await atualizarAgora();
+    await noBloco("Itens").findByRole("alert");
+    expect(antesDaTabela()).toBe(true);
+    await userEvent.click(botao("Atualizar itens"));
+    await waitFor(() => expect(depoisDosBotoes()).toBe(true));
+    expect(noBloco("Itens").getAllByRole("alert")).toHaveLength(1);
+  });
+
+  it("botão clicado com a releitura em voo: a falha aparece junto dele", async () => {
+    const servidor = await abrirComItens();
+    const espera = adiavel<void>();
+    servidor.interceptar(async (_m, caminho) => {
+      if (!caminho.includes("/itens?")) return undefined;
+      await espera.promessa;
+      return resposta(500, {});
+    });
+    await atualizarAgora();
+    const antes = servidor.pedidosDe(ID, "itens").length;
+    await userEvent.click(botao("Atualizar itens"));
+    await act(async () => espera.resolver());
+    await noBloco("Itens").findByRole("alert");
+    expect(depoisDosBotoes()).toBe(true);
+    expect(servidor.pedidosDe(ID, "itens")).toHaveLength(antes);
+  });
+
+  it.each(["Carregar mais", "Tentar de novo"])(
+    "lista completada por releitura com o foco em %s: o foco volta sem rolar, uma vez",
+    async (nome) => {
+      const servidor = await abrirComItens();
+      falhaNosItens(servidor);
+      await userEvent.click(botao("Carregar mais"));
+      await noBloco("Itens").findByRole("alert");
+      botao(nome).focus();
+      servidor.interceptar(undefined);
+      servidor.registros.itens[ID].splice(50);
+      const focar = vi.spyOn(HTMLElement.prototype, "focus");
+      // Sem tirar o foco do botão, como no polling.
+      await act(async () => {
+        fireEvent.click(botao("Atualizar agora"));
+      });
+      await waitFor(() => expect(alerta()).toBeNull());
+      expect(focar.mock.calls).toEqual([[{ preventScroll: true }]]);
+      const lista = focar.mock.contexts[0] as HTMLElement;
+      expect(document.activeElement).toBe(lista);
+      // Uma vez por ação: quem sai da lista não é levado de volta.
+      lista.blur();
+      await atualizarAgora();
+      await waitFor(() => expect(linhas()).toHaveLength(50));
+      expect(focar.mock.contexts.filter((c) => c === lista)).toHaveLength(1);
+      focar.mockRestore();
+    },
+  );
+
+  it.each([
+    ["na janela", 700, 1],
+    ["fora da janela", -20, 0],
+  ])(
+    "com os botões %s, cada falha de atualizar rola o aviso o número certo de vezes",
+    async (_caso, base, vezes) => {
+      const rolar = vi.fn();
+      Element.prototype.scrollIntoView = rolar;
+      const caixa = vi
+        .spyOn(Element.prototype, "getBoundingClientRect")
+        .mockReturnValue({ top: base - 40, bottom: base } as DOMRect);
+      try {
+        await falharAoAtualizar();
+        await atualizarAgora();
+        await waitFor(() => expect(linhas()).toHaveLength(50));
+        expect(rolar).toHaveBeenCalledTimes(vezes);
+        const primeiro = alerta()?.firstElementChild;
+        await userEvent.click(botao("Atualizar itens"));
+        await waitFor(() =>
+          expect(alerta()?.firstElementChild).not.toBe(primeiro),
+        );
+        expect(rolar).toHaveBeenCalledTimes(2 * vezes);
       } finally {
         caixa.mockRestore();
         Reflect.deleteProperty(Element.prototype, "scrollIntoView");

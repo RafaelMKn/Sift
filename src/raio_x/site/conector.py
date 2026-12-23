@@ -648,8 +648,8 @@ class ColetaNaoIniciada(ErroSift):
 
     def __init__(self) -> None:
         super().__init__(
-            "Não foi possível abrir o cliente HTTP da coleta. Confira a configuração "
-            "de rede ou de proxy de onde o Sift roda."
+            "A coleta não começou: confira a configuração de rede do computador onde "
+            "o Sift roda e envie de novo."
         )
 
 

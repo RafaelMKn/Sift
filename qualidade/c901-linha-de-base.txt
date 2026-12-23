@@ -1,7 +1,6 @@
 src/raio_x/guardrails_crawl.py:montar_lead:15
 src/raio_x/guardrails_crawl.py:validar_saida_agente:18
 src/raio_x/guardrails_lead.py:etapa1_offline:24
-src/raio_x/guardrails_lead.py:etapa2_reputacao:12
 src/raio_x/guardrails_url.py:avaliar_url:26
 src/raio_x/lotes.py:_ler_csv:17
 src/raio_x/portfolio.py:importar_csv:11
