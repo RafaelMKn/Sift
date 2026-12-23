@@ -2,7 +2,7 @@
 
 import threading
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from qualificacao_gravada_suporte import (
@@ -121,21 +121,23 @@ def test_issue_319_alvo_que_e_estabelecimento_tambem_e_gravado(banco):
     assert (lida.alvo, lida.estado) == (unidade, Estado.ACTIONABLE)
 
 
-def test_issue_319_sem_relogio_injetado_valem_a_hora_e_o_id_do_sistema(banco):
-    s = HistoricoDeQualificacoes(banco.arm.qualificacoes, banco.atuais)
-    antes = datetime.now(UTC)
-    vence = antes + timedelta(days=1)
+def test_issue_319_o_id_e_gerado_e_o_relogio_vem_de_quem_chama(banco):
+    with pytest.raises(TypeError, match="agora"):
+        HistoricoDeQualificacoes(banco.arm.qualificacoes, banco.atuais)
+    s = HistoricoDeQualificacoes(
+        banco.arm.qualificacoes, banco.atuais, agora=lambda: INICIO
+    )
     lidas = [
         s.qualificar(
             entrada,
             icp(),
             politica(),
-            valida_ate=vence,
+            valida_ate=VENCE,
             investigation_run_id="avulsa",
         ).qualificacao
         for entrada in (banco.entrada(), banco.entrada(contato=None))
     ]
-    assert all(antes <= q.criada_em <= datetime.now(UTC) for q in lidas)
+    assert {q.criada_em for q in lidas} == {INICIO}
     assert len({q.qualification_id for q in lidas}) == 2
     assert s.vigente(WS_A, banco.alvo(), OFERTA) == lidas[-1]
 
@@ -234,6 +236,23 @@ def test_issue_319_validade_nova_e_entrada_nova(banco):
     renovada = banco.qualificar(valida_ate=VENCE + UM_MICROSSEGUNDO)
     assert renovada.criada
     assert vigente(banco).valida_ate == VENCE + UM_MICROSSEGUNDO
+
+
+def test_issue_319_mesmo_valor_relido_com_prazo_novo_volta_a_ser_acionavel(banco):
+    banco.qualificar()
+    banco.agora = VENCE + UM_MICROSSEGUNDO
+    assert vigente(banco).motivos_de_stale == (MotivoDeStale.VENCIDA,)
+    assert contagens(banco, "prosp-1") == [(0, 0)]
+    prazo = VENCE + timedelta(days=30)
+    renovada = banco.qualificar(valida_ate=prazo)
+    assert renovada.criada
+    assert vigente(banco) == renovada.qualificacao
+    assert vigente(banco).estado is Estado.ACTIONABLE
+    assert contagens(banco, "prosp-1") == [(1, 1)]
+    # Par oposto: o mesmo prazo, escrito em outro fuso, é a mesma entrada.
+    em_outro_fuso = prazo.astimezone(timezone(timedelta(hours=-3)))
+    assert not banco.qualificar(valida_ate=em_outro_fuso).criada
+    assert ids(banco) == ["q-1", "q-2"]
 
 
 def test_issue_319_entrada_antiga_que_volta_a_valer_fica_vigente_sem_duplicar(banco):
@@ -583,6 +602,7 @@ def test_issue_319_chaves_invalidas_sao_recusadas(banco):
         lambda: s.vigente(WS_A, alvo, " "),
         lambda: s.vigente(WS_A, None, OFERTA),
         lambda: s.historico(WS_A, Alvo("pessoa", "p"), OFERTA),
+        lambda: s.historico(WS_A, Alvo("company", "\ud800"), OFERTA),
         lambda: s.contar_acionaveis(WS_A, None),
         lambda: banco.qualificar(run=""),
     ):
@@ -595,7 +615,26 @@ def test_issue_319_chaves_invalidas_sao_recusadas(banco):
             gravar(versao("ws inválido"))
     recusa(CodigoDeRecusa.ICP_INVALIDO, lambda: s.gravar_icp(politica()))
     recusa(CodigoDeRecusa.POLITICA_INVALIDA, lambda: s.gravar_politica(icp()))
-    recusa(CodigoDeRecusa.ICP_INVALIDO, lambda: icp(versao=2**63))
+
+
+def test_issue_319_o_que_nao_cabe_no_banco_e_recusado_sem_gravar(banco):
+    s, antes = banco.servico, _contagem_das_tabelas(banco)
+    solto = "\ud800"
+    claim = Referencia(TipoDeReferencia.CLAIM, solto, sha("x"))
+    for chamada in (
+        lambda: s.gravar_icp(icp(versao=2**63)),
+        lambda: s.gravar_icp(replace(icp(versao=2), icp_id=solto)),
+        lambda: s.gravar_icp(replace(icp(versao=2), opcionais=(solto,))),
+        lambda: s.gravar_politica(politica(versao=2**63)),
+        lambda: s.gravar_politica(replace(politica(versao=2), policy_id=solto)),
+        lambda: banco.qualificar(banco.entrada(oferta=solto)),
+        lambda: banco.qualificar(replace(banco.entrada(), alvo=Alvo("company", solto))),
+        lambda: banco.qualificar(banco.entrada(contato=Dado(OFERTA, True, (claim,)))),
+    ):
+        recusa(CodigoDeRecusa.ENTRADA_INVALIDA, chamada)
+    assert _contagem_das_tabelas(banco) == antes
+    # Par oposto: a maior versão que cabe.
+    assert s.gravar_icp(icp(versao=2**63 - 1))
 
 
 # ------------------------------------------------------------------ concorrência e falha no meio

@@ -12,7 +12,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from uuid import uuid4
 
 from raio_x.empresas import Alvo, validar_workspace
@@ -41,16 +41,16 @@ from raio_x.qualificacao.tipos import (
     Resultado,
     TipoDeReferencia,
     conferir_alvo,
-    e_versao,
     exigir,
     instante,
     recusar,
-    texto,
 )
 
 # Muda quando a mesma entrada puder dar outro resultado.
 VERSAO_DAS_REGRAS = 1
 MAXIMO_DO_AUTOR = 200
+# O maior INTEGER do SQLite.
+MAIOR_INTEIRO = 2**63 - 1
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 # Tipo da referência -> tabela e coluna do id.
 _TABELA_DA_REFERENCIA = {
@@ -88,12 +88,28 @@ class Acionaveis:
     leads_acionaveis: int
 
 
-def _agora() -> datetime:
-    return datetime.now(UTC)
-
-
 def _novo_id() -> str:
     return uuid4().hex
+
+
+def _texto(valor: object) -> str:
+    """Texto não vazio que cabe em UTF-8; sem isso, o SQLite não o guarda nem o procura."""
+    if not isinstance(valor, str) or not valor.strip():
+        raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
+    try:
+        valor.encode("utf-8")
+    except UnicodeEncodeError:
+        raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA) from None
+    return valor
+
+
+def _conferir_linha(linha: Linha) -> None:
+    """Os objetos do Domínio aceitam texto e inteiro que não cabem no banco; a gravação, não."""
+    for valor in linha.values():
+        if isinstance(valor, int):
+            exigir(valor <= MAIOR_INTEIRO)
+        else:
+            _texto(valor)
 
 
 @contextmanager
@@ -253,7 +269,7 @@ class HistoricoDeQualificacoes:
     """ICP, política e qualificações de um banco.
 
     `referencias_atuais` diz como está agora cada Claim ou Evidence citada; quem monta a entrada e
-    escolhe as marcas a fornece. O relógio e os identificadores são injetados nos testes.
+    escolhe as marcas a fornece. O relógio também vem de quem chama.
     """
 
     def __init__(
@@ -261,7 +277,7 @@ class HistoricoDeQualificacoes:
         armazenamento: ArmazenamentoQualificacoes,
         referencias_atuais: ReferenciasAtuais,
         *,
-        agora: Callable[[], datetime] = _agora,
+        agora: Callable[[], datetime],
         novo_id: Callable[[], str] = _novo_id,
     ) -> None:
         self._arm = armazenamento
@@ -301,10 +317,9 @@ class HistoricoDeQualificacoes:
     ) -> bool:
         ws, id_, versao = chave
         validar_workspace(ws)
-        em = instante(self._agora()).isoformat()
-        criada = self._arm.inserir_versao(
-            ws, tipo, id_, versao, conteudo | {"criado_em": em}
-        )
+        dados = conteudo | {"criado_em": instante(self._agora()).isoformat()}
+        _conferir_linha({"id": id_, "versao": versao} | dados)
+        criada = self._arm.inserir_versao(ws, tipo, id_, versao, dados)
         gravado = (self._icp if tipo == "icp" else self._politica)(ws, id_, versao)
         if gravado != novo:
             raise RegistroImutavel(
@@ -328,9 +343,10 @@ class HistoricoDeQualificacoes:
         self, tipo: TipoDeVersao, workspace_id: str, id_: str, versao: int, autor: str
     ) -> Ativacao:
         ws = validar_workspace(workspace_id)
-        exigir(e_versao(versao) and len(texto(autor)) <= MAXIMO_DO_AUTOR)
+        exigir(type(versao) is int and 1 <= versao <= MAIOR_INTEIRO)
+        exigir(len(_texto(autor)) <= MAXIMO_DO_AUTOR)
         em = instante(self._agora()).isoformat()
-        self._arm.ativar(ws, tipo, texto(id_), versao, autor=autor, em=em)
+        self._arm.ativar(ws, tipo, _texto(id_), versao, autor=autor, em=em)
         return self._ativacoes(tipo, ws)[-1]
 
     def ativacoes_do_icp(self, workspace_id: str) -> tuple[Ativacao, ...]:
@@ -398,8 +414,9 @@ class HistoricoDeQualificacoes:
     ) -> Registro:
         """Avalia os gates e grava o resultado, ligado à execução.
 
-        O ICP e a política são os ativos. Com a mesma entrada, devolve a qualificação que já existe,
-        que volta a ser a vigente se não era.
+        O ICP e a política são os ativos. `valida_ate` vem das evidências, não do relógio: ele entra
+        na chave, e um prazo calculado na hora criaria uma linha a cada repetição. Com a mesma
+        entrada, devolve a qualificação que já existe, que volta a ser a vigente se não era.
         """
         nova = qualificar(
             entrada,
@@ -419,17 +436,20 @@ class HistoricoDeQualificacoes:
             CodigoDeRecusa.VERSAO_INATIVA,
         )
         linhas = _linhas(nova, _chave_da_entrada(entrada, nova))
+        for lista in linhas.values():
+            for linha in lista:
+                _conferir_linha(linha)
         qualification_id, criada = self._arm.gravar_qualificacao(
             ws,
             linhas,
-            investigation_run_id=texto(investigation_run_id),
+            investigation_run_id=_texto(investigation_run_id),
             em=nova.criada_em.isoformat(),
         )
         return Registro(self._existente(ws, qualification_id), criada)
 
     def obter(self, workspace_id: str, qualification_id: str) -> Qualification | None:
         """A qualificação como foi gravada. Se ela ainda vale, só `vigente` diz."""
-        return self._ler(validar_workspace(workspace_id), texto(qualification_id))
+        return self._ler(validar_workspace(workspace_id), _texto(qualification_id))
 
     def historico(
         self, workspace_id: str, alvo: Alvo, oferta_id: str
@@ -454,7 +474,7 @@ class HistoricoDeQualificacoes:
         A vigente pode ter vindo de outra prospecção.
         """
         ws = validar_workspace(workspace_id)
-        ids = self._arm.listar_vigentes(ws, texto(prospecting_run_id))
+        ids = self._arm.listar_vigentes(ws, _texto(prospecting_run_id))
         if ids is None:
             raise ReferenciaInexistente("A prospecção não existe neste Workspace.")
         return self._conferidas(ws, ids)
@@ -472,7 +492,9 @@ class HistoricoDeQualificacoes:
 
     def _ids_de(self, ws: str, alvo: Alvo, oferta_id: str) -> list[str]:
         conferir_alvo(alvo)
-        return self._arm.listar_qualificacoes(ws, alvo.tipo, alvo.id, texto(oferta_id))
+        return self._arm.listar_qualificacoes(
+            ws, alvo.tipo, _texto(alvo.id), _texto(oferta_id)
+        )
 
     def _existente(self, ws: str, qualification_id: str) -> Qualification:
         lida = self._ler(ws, qualification_id)

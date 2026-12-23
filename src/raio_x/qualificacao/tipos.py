@@ -105,25 +105,11 @@ def exigir(
 
 
 def _e_texto(valor: object) -> bool:
-    """Texto não vazio que cabe em UTF-8; sem isso, ele não pode ser gravado."""
-    if not isinstance(valor, str) or not valor.strip():
-        return False
-    try:
-        valor.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return True
+    return isinstance(valor, str) and bool(valor.strip())
 
 
-def texto(valor: object) -> str:
-    if not isinstance(valor, str) or not _e_texto(valor):
-        raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
-    return valor
-
-
-def e_versao(valor: object) -> bool:
-    """Inteiro a partir de 1 que cabe num INTEGER do SQLite."""
-    return type(valor) is int and 1 <= valor < 2**63
+def _e_versao(valor: object) -> bool:
+    return type(valor) is int and valor >= 1
 
 
 def instante(valor: object) -> datetime:
@@ -265,7 +251,7 @@ class Icp:
         exigir(
             _e_texto(self.workspace_id)
             and _e_texto(self.icp_id)
-            and e_versao(self.versao),
+            and _e_versao(self.versao),
             invalido,
         )
         listas = (self.obrigatorios, self.impeditivos, self.opcionais)
@@ -292,7 +278,7 @@ class QualificationPolicy:
         exigir(
             _e_texto(self.workspace_id)
             and _e_texto(self.policy_id)
-            and e_versao(self.versao)
+            and _e_versao(self.versao)
             and type(self.limiar_de_fit) is int
             and self.limiar_de_fit in ESCALA_DO_FIT[1:],
             CodigoDeRecusa.POLITICA_INVALIDA,
