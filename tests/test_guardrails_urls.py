@@ -206,3 +206,103 @@ def test_tld_informativo_com_phishing_ou_alerta_mantem_protecao():
     assert avaliar_url("https://example-login.online/")["decisao"] == "REVISAR"
     assert avaliar_url("https://123example.org/")["decisao"] == "REVISAR"
     assert avaliar_url("https://xn--example-9qa.info/")["decisao"] == "REVISAR"
+
+
+MOTIVO_ILEGIVEL = "URL malformada: não foi possível interpretar"
+
+
+@pytest.mark.parametrize("prefixo", ["https://", ""], ids=["com", "sem-protocolo"])
+@pytest.mark.parametrize(
+    "resto",
+    [
+        "[::1/x",
+        "loja.example.com]/x",
+        "[loja.example.com]/x",
+        "exemplo.invalid:abc",
+        "loja.example.com:65536",
+        "loja\u2100.example.com/",
+    ],
+    ids=[
+        "colchete-sem-fechar",
+        "colchete-sem-abrir",
+        "colchete-sem-ipv6",
+        "porta-nao-numerica",
+        "porta-acima-do-limite",
+        "normalizacao-unicode",
+    ],
+)
+def test_issue_280_url_que_nao_se_interpreta_sai_bloqueada(prefixo, resto):
+    bruta = prefixo + resto
+    assert avaliar_url(bruta) == {
+        "url_bruta": bruta,
+        "url_limpa": "",
+        "dominio": "",
+        "tipo": "",
+        "decisao": "BLOQUEADA",
+        "motivos": MOTIVO_ILEGIVEL,
+    }
+
+
+def test_issue_280_motivo_nao_repete_url_nem_credencial():
+    usuario, senha = "pessoa-ficticia", "valor-ficticio"
+    bruta = "https://" + usuario + ":" + senha + "@loja.example.com:abc/"
+    r = avaliar_url(bruta)
+    assert r["url_bruta"] == bruta
+    assert r["motivos"] == MOTIVO_ILEGIVEL
+
+
+@pytest.mark.parametrize(
+    ("bruta", "url_limpa", "decisao", "motivos"),
+    [
+        (
+            "https://loja.example.com:443/x",
+            "https://loja.example.com/x",
+            "APROVADA",
+            "",
+        ),
+        (
+            "https://loja.example.com:65535/",
+            "https://loja.example.com/",
+            "BLOQUEADA",
+            "Porta incomum: 65535",
+        ),
+        (
+            "https://[2001:db8::1]/",
+            "https://2001:db8::1/",
+            "BLOQUEADA",
+            "Domínio é um endereço IP; Domínio com formato inválido; "
+            "Domínio começa com números (padrão comum em lojas falsas)",
+        ),
+        (
+            "https://loja-ação.example.com/",
+            "https://loja-ação.example.com/",
+            "BLOQUEADA",
+            "Domínio com formato inválido",
+        ),
+    ],
+    ids=["porta-443", "porta-no-limite", "ipv6", "acentuado"],
+)
+def test_issue_280_url_bem_formada_mantem_o_resultado(
+    bruta, url_limpa, decisao, motivos
+):
+    r = avaliar_url(bruta)
+    assert (r["url_limpa"], r["decisao"], r["motivos"]) == (url_limpa, decisao, motivos)
+
+
+def test_issue_280_linha_malformada_nao_altera_as_outras_do_lote():
+    primeira = "https://www.example-gamerloja.com.br/"
+    terceira = "https://example-gamerloja.com.br/ofertas"
+    sem_ruim = avaliar_lote([primeira, terceira])
+
+    com_ruim = avaliar_lote([primeira, "https://[::1/x", terceira])
+
+    assert len(com_ruim) == 3
+    assert [com_ruim[0], com_ruim[2]] == sem_ruim
+    assert com_ruim[1]["decisao"] == "BLOQUEADA"
+    assert com_ruim[1]["duplicata_de"] == ""
+    assert com_ruim[2]["decisao"] == "DUPLICADA"
+
+
+def test_issue_280_linhas_malformadas_repetidas_nao_viram_duplicata():
+    res = avaliar_lote(["https://[::1/x", "https://[::1/x"])
+    assert [(r["decisao"], r["duplicata_de"]) for r in res] == [("BLOQUEADA", "")] * 2
