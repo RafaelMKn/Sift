@@ -1,0 +1,562 @@
+"""Gravação e leitura das análises de oportunidade (#315). Banco SQLite real, dados sintéticos."""
+
+import logging
+import threading
+from dataclasses import replace
+from datetime import timedelta
+
+import pytest
+from oportunidades_sqlite_suporte import (
+    COM_IA,
+    FIT,
+    INICIO,
+    OUTRA_IA,
+    PRAZO,
+    PROPOSTA,
+    TABELAS,
+    TELEFONE,
+    VAZIA,
+    WS_A,
+    WS_B,
+    Banco,
+    adulterar,
+    oferta,
+)
+
+from raio_x.empresas import Alvo
+from raio_x.erros import ConflitoDeIdentidade, ReferenciaInexistente
+from raio_x.evidencias import EstadoClaim
+from raio_x.oportunidades import (
+    CodigoDaGravacao,
+    CodigoDeRecusa,
+    Contraindicacao,
+    GravacaoRecusada,
+    OportunidadeRecusada,
+    Proposicao,
+    RegistroDaProposicao,
+    RegistroDoFit,
+    montar_oportunidade,
+    servico,
+)
+
+
+def ids(b: Banco, ws: str = WS_A) -> list[str]:
+    lidas = b.servico.historico(ws, b.alvo(ws), "oferta-1")
+    return [a.oportunidade.oportunidade_id for a in lidas]
+
+
+def vigente(b: Banco, ws: str = WS_A) -> str | None:
+    analise = b.servico.vigente(ws, b.alvo(ws), "oferta-1")
+    return None if analise is None else analise.oportunidade.oportunidade_id
+
+
+def corrigir(b: Banco, valor: str, claim_id: str = "claim-atendimento") -> None:
+    b.evidencias.registrar_revisao(
+        WS_A, claim_id, revisor="Pessoa", motivo="Ajuste", valor_corrigido=valor
+    )
+
+
+def recusa(codigo: CodigoDaGravacao | CodigoDeRecusa, chamada) -> str:
+    with pytest.raises((GravacaoRecusada, OportunidadeRecusada)) as erro:
+        chamada()
+    assert erro.value.codigo is codigo
+    return str(erro.value)
+
+
+# ------------------------------------------------------------------ gravar e reler
+@pytest.mark.parametrize("nota", [None, 0, 7])
+def test_issue_315_a_leitura_devolve_o_que_as_regras_montaram(banco, nota):
+    entrada = banco.entrada(nota=nota)
+    proposta = Proposicao(
+        "Hipótese inventada.",
+        None,
+        ("Condição um.", "Condição dois."),
+        (Contraindicacao("Já resolvido.", ("claim-telefone", "claim-agenda")),),
+    )
+    registro = RegistroDaProposicao("proposta", proposta, ("claim-atendimento",))
+    fit = RegistroDoFit("c" * 64, "calculado", ("ev-telefone", "ev-agenda"))
+    lida = banco.gravar(entrada, fit=fit, proposicao=registro).analise
+    assert lida.oportunidade == montar_oportunidade(
+        entrada, proposta, oportunidade_id="op-1", em=INICIO
+    )
+    assert lida.oportunidade.lacunas and lida.oportunidade.contraindicacoes
+    assert lida.fit == replace(fit, evidence_ids=("ev-agenda", "ev-telefone"))
+    assert lida.codigo_da_proposicao == "proposta"
+    assert lida.claims_da_proposicao == (
+        "claim-agenda",
+        "claim-atendimento",
+        "claim-telefone",
+    )
+    textos = {f.texto: f.contraindica for f in lida.briefing.fatos}
+    assert textos == {
+        "atendimento: somente por telefone": False,
+        f"telefone: {TELEFONE}": True,
+    }
+    assert banco.servico.obter(WS_A, "op-1") == lida
+
+
+def test_issue_315_mesma_entrada_duas_vezes_deixa_uma_linha(banco):
+    primeira = banco.gravar()
+    banco.agora += timedelta(hours=1)
+    segunda = banco.gravar()
+    assert (primeira.criada, segunda.criada) == (True, False)
+    assert segunda.analise == primeira.analise
+    assert banco.contar("oportunidade") == banco.contar("oportunidade_vigencia") == 1
+
+
+def test_issue_315_duas_conexoes_com_a_mesma_entrada_deixam_uma_linha(banco):
+    entrada = banco.entrada()
+    barreira = threading.Barrier(2)
+    saidas = []
+
+    def gravar(prefixo: str) -> None:
+        outro = Banco(banco.pasta, prefixo)
+        try:
+            barreira.wait(timeout=30)
+            registro = outro.gravar(entrada)
+            saidas.append(
+                (registro.criada, registro.analise.oportunidade.oportunidade_id)
+            )
+        finally:
+            outro.arm.fechar()
+
+    linhas = [threading.Thread(target=gravar, args=(p,)) for p in ("x", "y")]
+    for t in linhas:
+        t.start()
+    for t in linhas:
+        t.join(timeout=60)
+    assert sorted(c for c, _ in saidas) == [False, True]
+    assert len({i for _, i in saidas}) == 1
+    assert banco.contar("oportunidade") == banco.contar("oportunidade_vigencia") == 1
+
+
+def test_issue_315_sem_ia_e_depois_com_ia_sao_duas_linhas(banco):
+    banco.gravar()
+    com_ia = banco.gravar(proposicao=PROPOSTA, chave_da_ia=COM_IA)
+    assert com_ia.criada
+    assert ids(banco) == ["op-1", "op-2"]
+    assert vigente(banco) == "op-2"
+    primeira = banco.servico.obter(WS_A, "op-1")
+    assert primeira is not None
+    assert primeira.oportunidade.hipotese is None
+    # Par oposto: a mesma IA outra vez não duplica, e repetir sem IA não tira a vigente.
+    assert not banco.gravar(proposicao=VAZIA, chave_da_ia=COM_IA).criada
+    assert not banco.gravar().criada
+    assert ids(banco) == ["op-1", "op-2"]
+    assert banco.gravar(proposicao=PROPOSTA, chave_da_ia=OUTRA_IA).criada
+
+
+def test_issue_315_vigente_e_a_ultima_gravada_e_nao_a_de_data_mais_nova(banco):
+    banco.gravar()
+    banco.agora -= timedelta(days=1)
+    banco.gravar(banco.entrada(nota=3))
+    assert vigente(banco) == "op-2"
+
+
+def test_issue_315_entrada_antiga_que_volta_a_valer_fica_vigente_sem_duplicar(banco):
+    sete, tres = banco.entrada(nota=7), banco.entrada(nota=3)
+    banco.gravar(sete)
+    banco.gravar(tres)
+    assert vigente(banco) == "op-2"
+    assert not banco.gravar(sete).criada
+    assert vigente(banco) == "op-1"
+    assert ids(banco) == ["op-2", "op-1"]
+    assert banco.contar("oportunidade") == 2
+
+
+def test_issue_315_historico_e_por_alvo_e_oferta(banco):
+    banco.gravar()
+    banco.gravar(banco.entrada(da_oferta=oferta(oferta_id="oferta-2")))
+    assert ids(banco) == ["op-1"]
+    vizinha = Alvo("company", "empresa-vizinha")
+    assert banco.servico.historico(WS_A, vizinha, "oferta-1") == ()
+    assert banco.servico.vigente(WS_A, vizinha, "oferta-1") is None
+
+
+# ------------------------------------------------------------------ isolamento e referências
+def test_issue_315_um_workspace_nao_enxerga_o_outro(banco):
+    banco.gravar()
+    assert banco.servico.obter(WS_B, "op-1") is None
+    assert ids(banco, WS_B) == []
+    # O alvo do outro Workspace, pedido por nome, também não aparece.
+    assert banco.servico.historico(WS_B, banco.alvo(WS_A), "oferta-1") == ()
+    assert banco.servico.ofertas_mudadas(WS_B, [oferta(WS_B, descricao="Outra.")]) == ()
+    with pytest.raises(ReferenciaInexistente):
+        banco.servico.editar_briefing(
+            WS_B, "op-1", autor="P", motivo="m", texto_da_pessoa="t"
+        )
+    # Par oposto: cada Workspace lê o que gravou.
+    banco.gravar(banco.entrada(WS_B))
+    assert (ids(banco), ids(banco, WS_B)) == (["op-1"], ["op-2"])
+
+
+def test_issue_315_referencia_que_nao_existe_e_recusada_sem_gravar(banco):
+    entrada = banco.entrada()
+    claim = replace(entrada.claims[0].claim, claim_id="claim-inventado")
+    evidencias = tuple(
+        replace(e, ref=replace(e.ref, claim_id="claim-inventado"))
+        for e in entrada.claims[0].evidencias
+    )
+    inventado = replace(entrada.claims[0], claim=claim, evidencias=evidencias)
+    ausente = Alvo("company", "empresa-ausente")
+    for ruim, fit in (
+        (replace(entrada, claims=(inventado,)), FIT),
+        (entrada, replace(FIT, evidence_ids=("ev-inventada",))),
+        (
+            replace(
+                entrada, alvo=ausente, fit=replace(entrada.fit, alvo=ausente), claims=()
+            ),
+            FIT,
+        ),
+    ):
+        with pytest.raises(ReferenciaInexistente):
+            banco.gravar(ruim, fit=fit)
+    recusa(
+        CodigoDeRecusa.WORKSPACE_DIVERGENTE,
+        lambda: banco.gravar(
+            replace(entrada, claims=banco.entrada(WS_B, "agenda").claims)
+        ),
+    )
+    assert [banco.contar(t) for t in TABELAS] == [0] * len(TABELAS)
+
+
+def test_issue_315_claim_recebido_precisa_ser_o_que_esta_gravado(banco):
+    entrada = banco.entrada(WS_A, "atendimento")
+    (original,) = entrada.claims
+    for ruim in (
+        replace(original, valor_vigente="valor inventado"),
+        replace(original, estado=EstadoClaim.ESTIMADO),
+        replace(original, claim=replace(original.claim, valor="valor inventado")),
+    ):
+        mensagem = recusa(
+            CodigoDaGravacao.CLAIM_DIFERE_DO_GRAVADO,
+            lambda r=ruim: banco.gravar(replace(entrada, claims=(r,))),
+        )
+        assert "inventado" not in mensagem
+    corrigir(banco, "por mensagem")
+    recusa(CodigoDaGravacao.CLAIM_DIFERE_DO_GRAVADO, lambda: banco.gravar(entrada))
+    # Par oposto: lido de novo, é aceito.
+    assert banco.gravar(banco.entrada(WS_A, "atendimento")).criada
+
+
+# ------------------------------------------------------------------ códigos e chaves
+@pytest.mark.parametrize(
+    ("codigo", "aceito"),
+    [
+        ("codigo_que_ainda_nao_existe_2", True),
+        ("a" * 60, True),
+        ("a" * 61, False),
+        ("Texto livre com telefone", False),
+        ("2_comeca_por_numero", False),
+        ("codigo\n", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_issue_315_codigo_e_conferido_so_pela_forma(banco, codigo, aceito):
+    for extra in (
+        {"fit": replace(FIT, codigo=codigo)},
+        {"proposicao": replace(VAZIA, codigo=codigo), "chave_da_ia": COM_IA},
+    ):
+        if aceito:
+            assert banco.gravar(**extra).criada
+        else:
+            recusa(CodigoDaGravacao.CODIGO_INVALIDO, lambda e=extra: banco.gravar(**e))
+
+
+@pytest.mark.parametrize("chave", ["", "sem ia", "A" * 64, "a" * 63, None])
+def test_issue_315_chave_fora_da_forma_e_recusada(banco, chave):
+    recusa(CodigoDaGravacao.CHAVE_INVALIDA, lambda: banco.gravar(chave_da_ia=chave))
+    recusa(
+        CodigoDaGravacao.CHAVE_INVALIDA,
+        lambda: banco.gravar(fit=replace(FIT, chave_do_fit=chave)),
+    )
+    assert banco.contar("oportunidade") == 0
+
+
+def test_issue_315_registro_de_outro_tipo_e_citacao_de_fora_sao_recusados(banco):
+    recusa(CodigoDeRecusa.ENTRADA_INVALIDA, lambda: banco.gravar(fit={}))
+    recusa(CodigoDeRecusa.ENTRADA_INVALIDA, lambda: banco.gravar(proposicao={}))
+    recusa(
+        CodigoDaGravacao.CITACAO_FORA_DA_ENTRADA,
+        lambda: banco.gravar(proposicao=replace(VAZIA, claim_ids=("claim-x",))),
+    )
+
+
+# ------------------------------------------------------------------ dado pessoal
+def _todas_as_linhas(b: Banco) -> str:
+    return repr([b.arm.tx.execute(f"SELECT * FROM {t}").fetchall() for t in TABELAS])  # noqa: S608
+
+
+def test_issue_315_telefone_dos_claims_nao_aparece_em_nenhuma_tabela(banco):
+    entrada = banco.entrada()
+    assert any(s.valor_vigente == TELEFONE for s in entrada.claims)
+    banco.gravar(entrada, proposicao=PROPOSTA, chave_da_ia=COM_IA)
+    banco.servico.editar_briefing(
+        WS_A, "op-1", autor="Pessoa", motivo="m", texto_da_pessoa="Texto dela."
+    )
+    gravado = _todas_as_linhas(banco)
+    assert "Atendimento manual." in gravado and "Texto dela." in gravado
+    for pedaco in (TELEFONE, "55550101", "5555-0101", "somente por telefone"):
+        assert pedaco not in gravado
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [f"Ligar para {TELEFONE}.", "Ligar para +55 11 5555 0101.", "Falar: 1155550101"],
+)
+@pytest.mark.parametrize("onde", ["hipotese", "pergunta", "condicoes", "descricao"])
+def test_issue_315_proposta_que_repete_o_telefone_e_recusada(banco, onde, texto):
+    proposta = {
+        "hipotese": Proposicao(hipotese=texto),
+        "pergunta": Proposicao(pergunta=texto),
+        "condicoes": Proposicao(condicoes=("Outra.", texto)),
+        "descricao": Proposicao(
+            contraindicacoes=(Contraindicacao(texto, ("claim-atendimento",)),)
+        ),
+    }[onde]
+    mensagem = recusa(
+        CodigoDaGravacao.CONTATO_NO_TEXTO,
+        lambda: banco.gravar(proposicao=RegistroDaProposicao("proposta", proposta)),
+    )
+    assert "5555" not in mensagem
+    assert banco.contar("oportunidade") == 0
+
+
+def test_issue_315_proposta_com_outros_numeros_e_aceita(banco):
+    proposta = Proposicao(hipotese="Atende 24 horas, 7 dias, desde 1998.")
+    assert banco.gravar(proposicao=RegistroDaProposicao("proposta", proposta)).criada
+
+
+def test_issue_315_repr_e_log_nao_mostram_valor_nem_texto(banco, caplog):
+    with caplog.at_level(logging.DEBUG):
+        registro = banco.gravar(proposicao=PROPOSTA)
+        briefing = banco.servico.editar_briefing(
+            WS_A, "op-1", autor="Pessoa", motivo="Motivo", texto_da_pessoa="Texto dela."
+        )
+    exposto = repr((registro, briefing, PROPOSTA)) + caplog.text
+    for segredo in (TELEFONE, "somente por", "Atendimento manual", "Texto dela"):
+        assert segredo not in exposto
+
+
+# ------------------------------------------------------------------ Claim corrigido depois
+def test_issue_315_claim_corrigido_depois_traz_o_valor_da_epoca_e_o_aviso(banco):
+    banco.gravar()
+    corrigir(banco, "por mensagem")
+    lida = banco.servico.vigente(WS_A, banco.alvo(), "oferta-1")
+    assert lida is not None
+    fatos = {f.campo: f for f in lida.briefing.fatos}
+    corrigido = fatos["atendimento"]
+    assert corrigido.valor == "somente por telefone"
+    assert corrigido.corrigido_depois
+    assert corrigido.texto.endswith("(valor da época; corrigido depois)")
+    # Par oposto: sem correção, não há aviso.
+    assert not fatos["telefone"].corrigido_depois
+    assert fatos["telefone"].texto == f"telefone: {TELEFONE}"
+
+
+def test_issue_315_correcao_desfeita_nao_deixa_aviso(banco):
+    banco.gravar()
+    corrigir(banco, "por mensagem")
+    corrigir(banco, "somente por telefone")
+    lida = banco.servico.obter(WS_A, "op-1")
+    assert lida is not None
+    assert not any(f.corrigido_depois for f in lida.briefing.fatos)
+
+
+def test_issue_315_marca_fora_do_historico_e_recusada_sem_mostrar_o_valor(banco):
+    corrigir(banco, "por mensagem")
+    banco.gravar()
+    assert banco.servico.obter(WS_A, "op-1") is not None
+    adulterar(banco.pasta, "claim_revision", "DELETE FROM claim_revision")
+    mensagem = recusa(
+        CodigoDaGravacao.MARCA_FORA_DO_HISTORICO,
+        lambda: banco.servico.obter(WS_A, "op-1"),
+    )
+    assert "mensagem" not in mensagem and "telefone" not in mensagem
+
+
+# ------------------------------------------------------------------ briefing
+def test_issue_315_edicao_so_acrescenta_versao(banco):
+    antes = banco.gravar(proposicao=PROPOSTA).analise
+    assert (antes.briefing.versao, antes.briefing.edicoes) == (1, ())
+    for n in (2, 3):
+        banco.agora += timedelta(minutes=1)
+        briefing = banco.servico.editar_briefing(
+            WS_A, "op-1", autor=f"Pessoa {n}", motivo="Ajuste", texto_da_pessoa=f"T{n}"
+        )
+        assert briefing.versao == n
+    lida = banco.servico.obter(WS_A, "op-1")
+    assert lida is not None
+    assert lida.briefing == briefing
+    assert [(e.autor, e.motivo, e.texto_da_pessoa) for e in briefing.edicoes] == [
+        ("Pessoa 2", "Ajuste", "T2"),
+        ("Pessoa 3", "Ajuste", "T3"),
+    ]
+    assert briefing.edicoes[1].em == (INICIO + timedelta(minutes=2)).isoformat()
+    assert lida.oportunidade == antes.oportunidade
+    assert briefing.fatos == antes.briefing.fatos
+    assert briefing.hipoteses == antes.briefing.hipoteses
+
+
+@pytest.mark.parametrize("campo", ["autor", "motivo", "texto_da_pessoa"])
+def test_issue_315_edicao_invalida_nao_grava(banco, campo):
+    banco.gravar()
+    dados = {"autor": "P", "motivo": "m", "texto_da_pessoa": "t"} | {campo: " "}
+    recusa(
+        CodigoDeRecusa.TEXTO_INVALIDO,
+        lambda: banco.servico.editar_briefing(WS_A, "op-1", **dados),
+    )
+    banco.agora -= timedelta(seconds=1)
+    recusa(
+        CodigoDeRecusa.DATA_INVALIDA,
+        lambda: banco.servico.editar_briefing(
+            WS_A, "op-1", autor="P", motivo="m", texto_da_pessoa="t"
+        ),
+    )
+    assert banco.contar("briefing_versao") == 0
+
+
+def test_issue_315_edicoes_simultaneas_nao_se_sobrepoem(banco, monkeypatch):
+    banco.gravar()
+    outro = Banco(banco.pasta)
+    leitura = banco.arm.oportunidades.listar_versoes
+
+    def ler_e_perder_a_vez(ws, oportunidade_id):
+        lidas = leitura(ws, oportunidade_id)
+        if not lidas:
+            outro.servico.editar_briefing(
+                WS_A, "op-1", autor="Outra", motivo="m", texto_da_pessoa="primeiro"
+            )
+        return lidas
+
+    monkeypatch.setattr(banco.arm.oportunidades, "listar_versoes", ler_e_perder_a_vez)
+    with pytest.raises(ConflitoDeIdentidade):
+        banco.servico.editar_briefing(
+            WS_A, "op-1", autor="P", motivo="m", texto_da_pessoa="segundo"
+        )
+    lida = outro.servico.obter(WS_A, "op-1")
+    outro.arm.fechar()
+    assert lida is not None
+    assert [e.texto_da_pessoa for e in lida.briefing.edicoes] == ["primeiro"]
+
+
+# ------------------------------------------------------------------ Portfólio
+def test_issue_315_mudar_a_oferta_marca_so_ela(banco):
+    segunda = oferta(oferta_id="oferta-2")
+    banco.gravar()
+    banco.gravar(banco.entrada(da_oferta=segunda))
+    assert banco.servico.ofertas_mudadas(WS_A, [oferta(), segunda]) == ()
+    mudada = oferta(descricao="Descrição nova.")
+    (achada,) = banco.servico.ofertas_mudadas(WS_A, [mudada, segunda])
+    assert (achada.oportunidade_id, achada.oferta_id) == ("op-1", "oferta-1")
+    assert achada.alvo == banco.alvo()
+    # Reanalisada, deixa de ser listada; a análise anterior não volta à lista.
+    banco.gravar(banco.entrada(da_oferta=mudada))
+    assert banco.servico.ofertas_mudadas(WS_A, [mudada, segunda]) == ()
+
+
+def test_issue_315_claim_vencido_ou_corrigido_nao_marca_a_oferta(banco):
+    antes = banco.gravar().analise
+    banco.agora += PRAZO + timedelta(days=1)
+    corrigir(banco, "por mensagem")
+    assert banco.servico.ofertas_mudadas(WS_A, [oferta()]) == ()
+    # A entrada mudou de fato: a análise nova é outra linha, da mesma oferta.
+    depois = banco.gravar()
+    assert depois.criada
+    assert (
+        depois.analise.oportunidade.chave_de_entrada
+        != antes.oportunidade.chave_de_entrada
+    )
+    assert depois.analise.oferta_sha256 == antes.oferta_sha256
+
+
+def test_issue_315_ofertas_divergentes_sao_recusadas(banco):
+    recusa(
+        CodigoDeRecusa.WORKSPACE_DIVERGENTE,
+        lambda: banco.servico.ofertas_mudadas(WS_A, [oferta(WS_B)]),
+    )
+    recusa(
+        CodigoDeRecusa.OFERTA_DIVERGENTE,
+        lambda: banco.servico.ofertas_mudadas(WS_A, [oferta(), oferta(nome="Outra")]),
+    )
+    assert banco.servico.ofertas_mudadas(WS_A, [oferta(), oferta()]) == ()
+
+
+# ------------------------------------------------------------------ linha adulterada
+@pytest.mark.parametrize(
+    ("tabela", "sql"),
+    [
+        ("oportunidade", "UPDATE oportunidade SET estado = 'fundamentada'"),
+        ("oportunidade", "UPDATE oportunidade SET motivos = '[\"inventado\"]'"),
+        ("oportunidade", "UPDATE oportunidade SET alvo_id = 'empresa-vizinha'"),
+        ("oportunidade_fit", "UPDATE oportunidade_fit SET nota = 10"),
+        ("oportunidade_fit", "DELETE FROM oportunidade_fit"),
+        (
+            "oportunidade_proposicao",
+            "UPDATE oportunidade_proposicao SET hipotese = 'X'",
+        ),
+        (
+            "oportunidade_claim",
+            "UPDATE oportunidade_claim SET citado = 0 WHERE claim_id = 'claim-telefone'",
+        ),
+        (
+            "oportunidade_claim_evidencia",
+            "DELETE FROM oportunidade_claim_evidencia WHERE claim_id = 'claim-telefone'",
+        ),
+        (
+            "oportunidade_contraindicacao",
+            "UPDATE oportunidade_contraindicacao SET descricao = 'X'",
+        ),
+        (
+            "oportunidade_contraindicacao_claim",
+            "DELETE FROM oportunidade_contraindicacao_claim",
+        ),
+        ("oportunidade_fit_evidencia", "DELETE FROM oportunidade_fit_evidencia"),
+        ("briefing_versao", "UPDATE briefing_versao SET texto_da_pessoa = 'X'"),
+        ("briefing_versao", "UPDATE briefing_versao SET versao = 5"),
+        ("briefing_versao", "UPDATE briefing_versao SET em = 'ontem'"),
+    ],
+)
+def test_issue_315_linha_adulterada_e_recusada(banco, tabela, sql):
+    contra = (Contraindicacao("Já resolvido.", ("claim-telefone",)),)
+    banco.gravar(
+        fit=replace(FIT, evidence_ids=("ev-agenda",)),
+        proposicao=RegistroDaProposicao(
+            "proposta", Proposicao(contraindicacoes=contra)
+        ),
+    )
+    banco.servico.editar_briefing(
+        WS_A, "op-1", autor="P", motivo="m", texto_da_pessoa="t"
+    )
+    assert banco.servico.obter(WS_A, "op-1") is not None
+    adulterar(banco.pasta, tabela, sql)
+    recusa(CodigoDaGravacao.LINHA_ADULTERADA, lambda: banco.servico.obter(WS_A, "op-1"))
+
+
+def test_issue_315_estado_que_as_regras_nao_dao_e_recusado(banco):
+    """A impressão bate, porque foi refeita; o que não bate é a decisão."""
+    banco.gravar()
+    linhas = banco.arm.oportunidades.obter_analise(WS_A, "op-1")
+    assert linhas is not None
+    for lista in linhas.values():
+        for linha in lista:
+            linha["oportunidade_id"] = "op-forjada"
+    linhas["oportunidade"][0] |= {"estado": "fundamentada", "chave_da_ia": COM_IA}
+    linhas["oportunidade"][0]["conteudo_sha256"] = servico._impressao(linhas)
+    banco.arm.oportunidades.gravar_analise(WS_A, linhas, INICIO.isoformat())
+    recusa(
+        CodigoDaGravacao.LINHA_ADULTERADA,
+        lambda: banco.servico.obter(WS_A, "op-forjada"),
+    )
+
+
+def test_issue_315_analise_de_outra_versao_das_regras_continua_legivel(
+    banco, monkeypatch
+):
+    banco.gravar()
+    monkeypatch.setattr(servico, "VERSAO_REGRAS", "2")
+    monkeypatch.setattr(servico, "_decidir", lambda *_: None)
+    lida = banco.servico.obter(WS_A, "op-1")
+    assert lida is not None
+    assert lida.oportunidade.versao_regras == "1"
