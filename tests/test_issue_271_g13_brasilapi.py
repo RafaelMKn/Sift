@@ -20,7 +20,7 @@ from raio_x import guardrails_lead as pg
 from raio_x.site import consulta_brasilapi as consulta
 
 CNPJ = cnpj_sintetico(271)
-URL_CNPJ = "https://brasilapi.com.br/api/cnpj/v1/" + CNPJ
+URL_CNPJ = consulta.URL_BASE + CNPJ
 NOME = "Pessoa Sintetica"
 CPF = "00000000000"
 
