@@ -3,7 +3,7 @@
 Dois arquivos numa pasta: `sift.sqlite3` (transacional) e `snapshots.sqlite3` (conteúdo dos
 Snapshots em BLOB, opção S1). Configuração mínima da ADR 0011, em cada conexão:
 WAL, `busy_timeout`, `BEGIN IMMEDIATE` em toda escrita e `PRAGMA optimize` depois de migrar
-e de importar (`otimizar`). Chaves estrangeiras ligadas.
+e de importar (`otimizar`). Chaves estrangeiras e `recursive_triggers` ligados.
 
 Migrações: `migrations/sqlite/<arquivo>/NNNN_nome.sql`, uma pasta por arquivo SQLite. Mesma
 política da ADR 0008: o SHA-256 de cada uma fica em `schema_migracao` e qualquer edição ou
@@ -229,6 +229,8 @@ def abrir_conexao(caminho: Path, busy_timeout_ms: int) -> sqlite3.Connection:
                 "O SQLite não aceitou o modo WAL neste armazenamento."
             )
         conexao.execute("PRAGMA foreign_keys = ON")
+        # Sem isto, o `INSERT OR REPLACE` apaga a linha antiga sem disparar o gatilho de DELETE (#248).
+        conexao.execute("PRAGMA recursive_triggers = ON")
         if not existia:
             os.chmod(
                 caminho, 0o600
