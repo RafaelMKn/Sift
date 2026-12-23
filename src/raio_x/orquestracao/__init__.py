@@ -6,10 +6,25 @@ roteador (`iniciar`, `receber`, `instantaneo`). O gancho `PlanejadorSemantico` (
 deixa um planejador injetado propor a próxima Action da lista; o pacote valida e falha fechado.
 `OrquestradorDuravel` (#215, parte 3a) roda o mesmo laço sobre uma InvestigationRun persistida, com
 a fila, o grafo e os eventos injetados por Protocol e o orçamento compartilhado entre processos.
-Contrato: `docs/engenharia/orquestracao.md`.
+Com um `Disjuntor` injetado (#216, parte 3b), a fonte instável é deixada de lado: a Action vai para
+outra fonte elegível ou a pista fica adiada. Contrato: `docs/engenharia/orquestracao.md`.
 """
 
 from raio_x.orquestracao.calibracao import CAMINHO_PADRAO, Calibracao
+from raio_x.orquestracao.disjuntor import (
+    EVENTO_DE_ABERTURA,
+    EVENTO_DE_ADIAMENTO,
+    EVENTO_DE_FECHAMENTO,
+    EVENTO_DE_TROCA,
+    Adiamento,
+    ArmazenamentoDisjuntor,
+    CalibracaoDoDisjuntor,
+    CodigoDoDisjuntor,
+    Disjuntor,
+    EstadoDoDisjuntor,
+    MotivoDoAdiamento,
+    Passagem,
+)
 from raio_x.orquestracao.duravel import (
     EVENTO_DE_PARADA,
     CalibracaoDuravel,
@@ -76,13 +91,20 @@ from raio_x.orquestracao.prioridade import (
 
 __all__ = [
     "CAMINHO_PADRAO",
+    "EVENTO_DE_ABERTURA",
+    "EVENTO_DE_ADIAMENTO",
+    "EVENTO_DE_FECHAMENTO",
     "EVENTO_DE_PARADA",
+    "EVENTO_DE_TROCA",
+    "Adiamento",
+    "ArmazenamentoDisjuntor",
     "AdmissaoFechada",
     "AguardandoVez",
     "ArmazenamentoOrcamento",
     "AvaliadorDeGates",
     "BudgetLedger",
     "Calibracao",
+    "CalibracaoDoDisjuntor",
     "CalibracaoDuravel",
     "CamposPorTipoDeNo",
     "Candidata",
@@ -90,9 +112,12 @@ __all__ = [
     "CicloDaExecucao",
     "ClasseDeCampo",
     "CodigoDeParada",
+    "CodigoDoDisjuntor",
     "Compartilhamento",
     "ConfiguracaoInvalida",
     "Dimensoes",
+    "Disjuntor",
+    "EstadoDoDisjuntor",
     "Estimador",
     "ExtratorDeCampos",
     "FilaDuravel",
@@ -104,6 +129,7 @@ __all__ = [
     "LeitorDeExecucao",
     "Medidor",
     "MotivoDeParada",
+    "MotivoDoAdiamento",
     "MotivoDoFallback",
     "Objetivo",
     "OrcamentoExcedido",
@@ -112,6 +138,7 @@ __all__ = [
     "Orquestrador",
     "OrquestradorDuravel",
     "OrquestracaoInvalida",
+    "Passagem",
     "Passo",
     "Pesos",
     "PlanejadorSemantico",

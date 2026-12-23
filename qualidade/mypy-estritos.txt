@@ -59,6 +59,7 @@ raio_x.orquestracao.erros
 raio_x.orquestracao.gates
 raio_x.orquestracao.lacunas
 raio_x.orquestracao.orcamento
+raio_x.orquestracao.disjuntor
 raio_x.orquestracao.orquestrador
 raio_x.orquestracao.parada
 raio_x.orquestracao.planejamento
@@ -74,6 +75,7 @@ raio_x.db.sqlite_base
 raio_x.db.sqlite_empresas
 raio_x.db.sqlite_observacoes
 raio_x.db.sqlite_orcamento
+raio_x.db.sqlite_disjuntor
 raio_x.db.backup_sqlite
 raio_x.db.sqlite_migracao
 raio_x.db.sqlite_execucao
@@ -97,6 +99,7 @@ raio_x.site
 raio_x.site.agregadores
 raio_x.site.busca_transitoria
 raio_x.site.conector
+raio_x.site.consulta_brasilapi
 raio_x.site.corpo
 raio_x.site.extracao
 raio_x.site.leitor_busca

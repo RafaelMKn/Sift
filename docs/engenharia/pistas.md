@@ -79,6 +79,17 @@ roteamento = roteador.executar([Node("dominio", "example.com")])
 6. **Adaptadores não chamam adaptadores.** O adaptador recebe só a Action e devolve um `Result` com arestas. Quem escolhe a próxima Action é o roteador. Um `Result` de uma Action que o roteador não emitiu, ou que já foi respondida, levanta `ResultadoInvalido`.
 7. **Contrato do Result.** Toda aresta precisa ter `origem` igual a `(adaptador da Action, politica do manifesto, recurso da Action)` e `para.tipo` dentro de `emits`; senão, `ResultadoInvalido`. Nesse caso nada do `Result` é absorvido e a Action continua pendente.
 
+### Troca de adaptador (#216)
+
+`substituir(acao, *, indisponiveis) -> Action | None` troca o adaptador de uma Action pendente, para o [disjuntor por fonte](orquestracao.md#disjuntor-por-fonte-e-failover-216). `indisponiveis` é uma coleção de nomes de adaptadores; um texto solto ou outro valor levanta `PistaInvalida`. Action que não está pendente (não emitida, já respondida ou já trocada) levanta `ResultadoInvalido`. Nos dois casos nada muda.
+
+- **Candidatos:** adaptadores fora de `indisponiveis`, que aceitam o tipo do recurso, declaram a capacidade e estão abaixo do próprio `limite`, em ordem de custo e nome. O atual nunca é candidato. O que está no limite é pulado sem descarte, para não marcar o roteamento como incompleto.
+- **Política:** cada candidato passa pelo mesmo `AvaliadorPolitica`, com a `Clue` original. A negação vira um `politica_negada` por candidato; uma nova chamada para a mesma Action não o reavalia. Ela não conta para a deduplicação da regra 5.
+- **Efeito:** o primeiro aprovado ocupa o lugar da Action em `acoes` e nas pendentes; a contagem por adaptador e o `custo_total` passam do antigo para o novo, e `limite_de_acoes` não é consumido de novo. Sem aprovado, devolve `None` e a Action fica como estava.
+- **Quando pode:** só antes de a Action ser reservada no orçamento e gravada no grafo. O roteador não enxerga nenhum dos dois; quem chama garante.
+
+Quem não chama `substituir` não vê diferença no roteamento.
+
 ### Determinismo
 
 Mesma entrada, mesma saída e mesma ordem. As sementes e as arestas de cada `Result` são ordenadas antes do uso (ordem natural dos tipos), então a ordem em que o adaptador devolve as arestas não muda o `Roteamento` inteiro. Isso vale também para `resultados`: cada `Result` guardado traz as arestas em ordem natural, com todas as que o adaptador devolveu (repetidas e as descartadas depois, sem filtro). Dentro de uma pista, as Actions saem em ordem alfabética da capacidade. As Actions seguem a ordem de emissão; `nos` e `arestas` saem ordenados. O roteador não usa relógio, sorteio nem rede.

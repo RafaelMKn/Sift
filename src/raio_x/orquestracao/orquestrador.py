@@ -8,10 +8,22 @@ gastos chegam pelo `Medidor` injetado, e o cancelamento chega por um sinal injet
 """
 
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
+from raio_x.orquestracao.disjuntor import (
+    EVENTO_DE_ABERTURA,
+    EVENTO_DE_ADIAMENTO,
+    EVENTO_DE_FECHAMENTO,
+    EVENTO_DE_TROCA,
+    Adiamento,
+    CodigoDoDisjuntor,
+    Disjuntor,
+    MotivoDoAdiamento,
+    Passagem,
+)
 from raio_x.orquestracao.erros import OrcamentoRecusado, OrquestracaoInvalida
 from raio_x.orquestracao.gates import AvaliadorDeGates, VeredictoDeGate
 from raio_x.orquestracao.lacunas import Capacidades, GapAnalyzer, Lacuna, Objetivo
@@ -22,6 +34,7 @@ from raio_x.orquestracao.planejamento import (
     MotivoDoFallback,
     OrigemDaEscolha,
     Planejamento,
+    Chave,
     PlanejadorSemantico,
     Proposta,
     RegistroDePistas,
@@ -36,6 +49,7 @@ from raio_x.pistas import (
     Manifesto,
     Node,
     Result,
+    ResultadoInvalido,
     Roteador,
     Roteamento,
 )
@@ -108,10 +122,15 @@ class Retrato:
     versao_da_heuristica: str
     roteamento: Roteamento
     planejamento: tuple[Planejamento, ...] = ()
+    adiadas: tuple[Adiamento, ...] = ()
 
     @property
     def acoes_executadas(self) -> tuple[Action, ...]:
         return tuple(passo.acao for passo in self.passos)
+
+
+class _FonteBloqueada(Exception):
+    """A fonte fechou a passagem entre a escolha e a reserva: escolher de novo."""
 
 
 class Orquestrador:
@@ -136,6 +155,7 @@ class Orquestrador:
         extrator: ExtratorDeCampos | None = None,
         conhecidos_iniciais: Iterable[str] = (),
         planejador: PlanejadorSemantico | None = None,
+        disjuntor: Disjuntor | None = None,
     ) -> None:
         if isinstance(limite_de_passos, bool) or not (
             isinstance(limite_de_passos, int) and limite_de_passos >= 1
@@ -181,6 +201,10 @@ class Orquestrador:
         self._passos: list[Passo] = []
         self._usos: Counter[str] = Counter()
         self._planejamento: list[Planejamento] = []
+        self._disjuntor = disjuntor
+        self._passagem: Passagem | None = None  # a da Action reservada
+        self._adiadas: list[Adiamento] = []
+        self._vinculadas: set[Chave] = set()  # já são WorkItem: não trocam de fonte
 
     # ------------------------------------------------------------------ interface
     def executar(self, sementes: Iterable[Node]) -> Retrato:
@@ -201,6 +225,8 @@ class Orquestrador:
         if admitida is MotivoDeParada.CANCELADA:
             return self._parada.avaliar(replace(situacao, cancelada=True))
         if admitida is None:
+            if not self._pendentes:  # o que restava foi adiado pelo disjuntor
+                return self._parada.avaliar(self._situacao())
             return self._parada.avaliar(replace(situacao, orcamento_bloqueia=True))
         pontuacao, reserva = admitida
         self._pendentes.remove(pontuacao.acao)
@@ -208,6 +234,19 @@ class Orquestrador:
         return None
 
     def _reservar_a_melhor(
+        self,
+    ) -> tuple[Pontuacao, Reserva] | Literal[MotivoDeParada.CANCELADA] | None:
+        while True:
+            self._desviar_das_fontes_bloqueadas()
+            if not self._pendentes:
+                return None
+            consultas = len(self._planejamento)
+            try:
+                return self._escolher_e_reservar()
+            except _FonteBloqueada:
+                del self._planejamento[consultas:]  # a escolha recomeça
+
+    def _escolher_e_reservar(
         self,
     ) -> tuple[Pontuacao, Reserva] | Literal[MotivoDeParada.CANCELADA] | None:
         lacunas = self._lacunas()
@@ -239,9 +278,8 @@ class Orquestrador:
             )
         for pontuacao in ordem:
             acao = pontuacao.acao
-            estimativa = self._estimador.estimar(acao, self._manifestos[acao.adaptador])
             try:
-                return pontuacao, self._orcamento.reservar(estimativa)
+                return pontuacao, self._reservar(acao)
             except OrcamentoRecusado:
                 continue  # esta não cabe; uma Action mais barata ainda pode caber.
         return None
@@ -275,11 +313,8 @@ class Orquestrador:
         self, candidata: Candidata, normalizada: Proposta
     ) -> tuple[Pontuacao, Reserva] | MotivoDoFallback:
         """Reserva a candidata da proposta validada; sem orçamento, devolve o motivo do fallback."""
-        estimativa = self._estimador.estimar(
-            candidata.acao, self._manifestos[candidata.acao.adaptador]
-        )
         try:
-            reserva = self._orcamento.reservar(estimativa)
+            reserva = self._reservar(candidata.acao)
         except OrcamentoRecusado:
             return MotivoDoFallback.ACIMA_DO_ORCAMENTO
         self._planejamento.append(
@@ -309,21 +344,129 @@ class Orquestrador:
             candidatas.append(Candidata(pontuacao, pista, tuple(sorted(evidencias))))
         return tuple(candidatas)
 
+    def _reservar(self, acao: Action) -> Reserva:
+        """A passagem pelo disjuntor e a reserva do orçamento; sem a segunda, devolve a primeira."""
+        manifesto = self._manifestos[acao.adaptador]
+        estimativa = self._estimador.estimar(acao, manifesto)
+        passagem = None
+        if self._disjuntor is not None:
+            passagem = self._disjuntor.admitir(manifesto.politica)
+            if passagem is None:
+                raise _FonteBloqueada
+        try:
+            reserva = self._orcamento.reservar(estimativa)
+        except BaseException:
+            self._devolver_passagem(passagem)
+            raise
+        self._passagem = passagem
+        return reserva
+
     def _executar(self, pontuacao: Pontuacao, reserva: Reserva) -> None:
         acao = pontuacao.acao
+        passagem, self._passagem = self._passagem, None
         concluido = False
         try:
-            resultado = self._adaptadores[acao.adaptador].executar(acao)
+            try:
+                resultado = self._adaptadores[acao.adaptador].executar(acao)
+            except Exception:
+                self._fonte_falhou(passagem, acao)
+                raise
             gasto = self._medidor.medir(acao, resultado)
+            self._orcamento.confirmar(reserva, gasto)
             concluido = True
         finally:
             if not concluido:
                 # O adaptador ou o medidor falhou: nada foi gasto de forma medida.
                 self._orcamento.liberar(reserva)
-        self._orcamento.confirmar(reserva, gasto)
+                self._devolver_passagem(passagem)
         self._passos.append(Passo(acao, pontuacao, gasto))
         self._usos[acao.adaptador] += 1
-        self._pendentes.extend(self._roteador.receber(resultado))
+        try:
+            novas = self._roteador.receber(resultado)
+        except ResultadoInvalido:
+            self._fonte_falhou(passagem, acao)
+            raise
+        except Exception:
+            self._devolver_passagem(passagem)
+            raise
+        self._pendentes.extend(novas)
+        self._fonte_respondeu(passagem, acao)
+
+    # ------------------------------------------------------------------ disjuntor
+    def _atomico(self) -> AbstractContextManager[None]:
+        """A transação que junta o estado do disjuntor ao anúncio dele (na execução durável)."""
+        return nullcontext()
+
+    def _anunciar(self, evento: str, carga: Mapping[str, str]) -> None:
+        """Ponto de extensão dos RunEvents; em memória não há o que registrar."""
+
+    def _desviar_das_fontes_bloqueadas(self) -> None:
+        """Troca de fonte, ou adia, cada pendente cuja fonte o disjuntor fechou."""
+        if self._disjuntor is None:
+            return
+        bloqueadas = {
+            fonte
+            for fonte in sorted({m.politica for m in self._manifestos.values()})
+            if self._disjuntor.bloqueada(fonte)
+        }
+        indisponiveis = {
+            nome for nome, m in self._manifestos.items() if m.politica in bloqueadas
+        }
+        for acao in [a for a in self._pendentes if a.adaptador in indisponiveis]:
+            posicao = self._pendentes.index(acao)
+            nova = (
+                None
+                if acao.chave in self._vinculadas
+                else self._roteador.substituir(acao, indisponiveis=indisponiveis)
+            )
+            codigo = CodigoDoDisjuntor.FONTE_INDISPONIVEL.value
+            with self._atomico():
+                if nova is None:
+                    del self._pendentes[posicao]
+                    motivo = MotivoDoAdiamento.FONTE_INDISPONIVEL
+                    self._adiadas.append(Adiamento(acao, motivo))
+                    self._anunciar(
+                        EVENTO_DE_ADIAMENTO,
+                        {"codigo": codigo, "adaptador": acao.adaptador},
+                    )
+                else:
+                    self._pendentes[posicao] = nova
+                    self._anunciar(
+                        EVENTO_DE_TROCA,
+                        {
+                            "codigo": codigo,
+                            "de": acao.adaptador,
+                            "para": nova.adaptador,
+                        },
+                    )
+
+    def _fonte_falhou(self, passagem: Passagem | None, acao: Action) -> None:
+        if self._disjuntor is None or passagem is None:
+            return
+        with self._atomico():
+            codigo = self._disjuntor.falha(passagem)
+            if codigo is not None:
+                self._anunciar(
+                    EVENTO_DE_ABERTURA,
+                    {"codigo": codigo.value, "adaptador": acao.adaptador},
+                )
+
+    def _fonte_respondeu(self, passagem: Passagem | None, acao: Action) -> None:
+        if self._disjuntor is None or passagem is None:
+            return
+        with self._atomico():
+            if self._disjuntor.sucesso(passagem):
+                self._anunciar(
+                    EVENTO_DE_FECHAMENTO,
+                    {
+                        "codigo": CodigoDoDisjuntor.SONDA_BEM_SUCEDIDA.value,
+                        "adaptador": acao.adaptador,
+                    },
+                )
+
+    def _devolver_passagem(self, passagem: Passagem | None) -> None:
+        if self._disjuntor is not None and passagem is not None:
+            self._disjuntor.devolver(passagem)
 
     # ------------------------------------------------------------------ situação
     def _situacao(self) -> Situacao:
@@ -379,7 +522,12 @@ class Orquestrador:
             parou_sem_achar=motivo is MotivoDeParada.PISTAS_ESGOTADAS,
             gates_reprovados=tuple(sorted(self._reprovados)),
             passos=tuple(self._passos),
-            nao_executadas=tuple(sorted(self._pendentes, key=lambda a: a.chave)),
+            nao_executadas=tuple(
+                sorted(
+                    [*self._pendentes, *(a.acao for a in self._adiadas)],
+                    key=lambda a: a.chave,
+                )
+            ),
             gasto=gasto,
             limites=self._orcamento.limites,
             violacoes=self._orcamento.violacoes,
@@ -389,4 +537,5 @@ class Orquestrador:
             versao_da_heuristica=self._agendador.versao,
             roteamento=roteamento,
             planejamento=tuple(self._planejamento),
+            adiadas=tuple(self._adiadas),
         )

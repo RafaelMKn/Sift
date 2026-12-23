@@ -21,7 +21,7 @@ O que muda em cada passo, em relação à parte 1:
 4. Na parada, a última transição da execução e o RunEvent `orquestracao_parada`, com um
    `CodigoDeParada`, são gravados na mesma transação.
 
-Retomar uma execução que já tinha itens trabalhados (failover) é da parte 3b: um item que não está
+Retomar uma execução que já tinha itens trabalhados fica para a #257: um item que não está
 pendente na hora de ser tomado para a execução com `erro`, sem rodar nada.
 """
 
@@ -33,6 +33,7 @@ from typing import Any, Literal, Protocol
 
 from raio_x.erros import LeaseInvalido
 from raio_x.orquestracao.configuracao import conferir_campos, secao
+from raio_x.orquestracao.disjuntor import Disjuntor, Passagem
 from raio_x.orquestracao.erros import (
     AguardandoVez,
     OrquestracaoInvalida,
@@ -65,6 +66,7 @@ from raio_x.pistas import (
     AvaliadorPolitica,
     Node,
     Result,
+    ResultadoInvalido,
     Roteamento,
 )
 
@@ -230,6 +232,26 @@ def _texto(valor: object, campo: str) -> str:
     return valor
 
 
+def _conferir_disjuntor(
+    disjuntor: Disjuntor, workspace_id: str, eventos: RegistroDeEventos
+) -> None:
+    """O disjuntor é do mesmo Workspace e grava na mesma conexão dos RunEvents.
+
+    Em outra conexão, o estado não confirma junto do evento: sobre o mesmo arquivo a escrita dá
+    `BancoOcupado` e o disjuntor nunca abre; sobre outro arquivo, ele abre sem o evento.
+    """
+    if disjuntor.workspace_id != workspace_id:
+        raise OrquestracaoInvalida(
+            "O disjuntor é de outro Workspace que o da execução."
+        )
+    with eventos.transacao():
+        junto = disjuntor.em_transacao()
+    if not junto:
+        raise OrquestracaoInvalida(
+            "O disjuntor deve gravar na mesma conexão dos RunEvents."
+        )
+
+
 def _resumo(resultado: Result, gasto: Dimensoes) -> dict[str, Any]:
     """O resultado gravado no WorkItem: contadores, nunca o recurso nem o conteúdo."""
     return {
@@ -276,6 +298,7 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
         extrator: ExtratorDeCampos | None = None,
         conhecidos_iniciais: Iterable[str] = (),
         planejador: PlanejadorSemantico | None = None,
+        disjuntor: Disjuntor | None = None,
     ) -> None:
         self._ws = _texto(workspace_id, "workspace_id")
         self._run = _texto(investigation_run_id, "investigation_run_id")
@@ -288,6 +311,8 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
             raise OrquestracaoInvalida("calibracao deve ser uma CalibracaoDuravel.")
         if not callable(esperar):
             raise OrquestracaoInvalida("esperar deve ser uma função sem argumentos.")
+        if disjuntor is not None:
+            _conferir_disjuntor(disjuntor, self._ws, eventos)
         self._fila = fila
         self._grafo = grafo
         self._eventos = eventos
@@ -313,6 +338,7 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
             extrator=extrator,
             conhecidos_iniciais=conhecidos_iniciais,
             planejador=planejador,
+            disjuntor=disjuntor,
         )
 
     # ------------------------------------------------------------------ interface
@@ -351,6 +377,13 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
         """O sinal de cancelamento do laço: só a execução `rodando` admite Action nova."""
         return self._estado() != "rodando"
 
+    # ------------------------------------------------------------------ disjuntor
+    def _atomico(self) -> AbstractContextManager[None]:
+        return self._eventos.transacao()
+
+    def _anunciar(self, evento: str, carga: Mapping[str, str]) -> None:
+        self._eventos.registrar(self._ws, self._run, evento, carga)
+
     # ------------------------------------------------------------------ admissão
     def _reservar_a_melhor(
         self,
@@ -366,16 +399,19 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
 
     def _executar(self, pontuacao: Pontuacao, reserva: Reserva) -> None:
         acao = pontuacao.acao
+        passagem, self._passagem = self._passagem, None
         try:
             item = self._tomar(acao, reserva)
         except Exception:
             self._liberar(reserva)
+            self._devolver_passagem(passagem)
             raise
         if item is None:  # a execução saiu de `rodando`: a Action não começa
             self._liberar(reserva)
+            self._devolver_passagem(passagem)
             self._pendentes.append(acao)
             return
-        self._rodar(pontuacao, reserva, item)
+        self._rodar(pontuacao, reserva, item, passagem)
 
     def _tomar(self, acao: Action, reserva: Reserva) -> I | None:
         """Grava a Action como WorkItem, toma o lease dele e vincula a reserva a esse lease."""
@@ -385,9 +421,10 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
             gravacao = self._grafo.gravar(
                 self._run, replace(self._roteador.instantaneo(), acoes=(acao,))
             )
+            self._vinculadas.add(acao.chave)
         if len(gravacao.itens) != 1 or gravacao.itens[0].estado != "pendente":
             raise OrquestracaoInvalida(
-                "O item da Action escolhida já foi trabalhado; retomar fica para a parte 3b."
+                "O item da Action escolhida já foi trabalhado; retomar fica para a parte 3b (#257)."
             )
         item = self._fila.tomar(
             self._consumidor,
@@ -417,23 +454,44 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
             raise
         return item
 
-    def _rodar(self, pontuacao: Pontuacao, reserva: Reserva, item: I) -> None:
+    def _rodar(
+        self,
+        pontuacao: Pontuacao,
+        reserva: Reserva,
+        item: I,
+        passagem: Passagem | None,
+    ) -> None:
         """Roda o adaptador fora de transação e grava o fim do passo numa transação só."""
         acao = pontuacao.acao
+        fonte_falhou = False
         try:
             item = self._fila.gravar_checkpoint(
                 item,
                 checkpoint={"passo": len(self._passos) + 1},
                 resultado_parcial=None,
             )
-            resultado = self._adaptadores[acao.adaptador].executar(acao)
+            try:
+                resultado = self._adaptadores[acao.adaptador].executar(acao)
+            except Exception:
+                fonte_falhou = True
+                raise
             gasto = self._medidor.medir(acao, resultado)
             item = self._fila.renovar(item, duracao_lease_s=self._lease_s)
-            novas = self._roteador.receber(resultado)
-            self._concluir(item, reserva, gasto, resultado)
+            try:
+                novas = self._roteador.receber(resultado)
+            except ResultadoInvalido:
+                fonte_falhou = True
+                raise
+            with self._eventos.transacao():
+                self._concluir(item, reserva, gasto, resultado)
+                self._fonte_respondeu(passagem, acao)
         except Exception:
             self._falhar_item(item)
             self._liberar(reserva)
+            if fonte_falhou:
+                self._fonte_falhou(passagem, acao)
+            else:
+                self._devolver_passagem(passagem)
             raise
         self._passos.append(Passo(acao, pontuacao, gasto))
         self._usos[acao.adaptador] += 1
