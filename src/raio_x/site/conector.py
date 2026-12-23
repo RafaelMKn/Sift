@@ -456,10 +456,16 @@ class VinculoAgregador:
         ):
             return False
         return any(
-            campo.origem.url == dados.url
-            and Node("url_canonica", campo.valor) == self.pagina
+            campo.origem.url == dados.url and self._e_a_pagina(campo.valor)
             for campo in dados.links_agregadores
         )
+
+    def _e_a_pagina(self, link: str) -> bool:
+        # O extrator aceita hosts que o `Node` recusa: esse link não é o do alvo.
+        try:
+            return Node("url_canonica", link) == self.pagina
+        except IdentidadeInvalida:
+            return False
 
     def pista(self, acao: Action, leitura: LeituraDoSite) -> tuple[Edge, ...]:
         if acao.recurso != self.dominio or acao.escopo != ESCOPO_PADRAO:

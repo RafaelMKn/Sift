@@ -236,6 +236,9 @@ e das prioritárias. Considera HTML lido com HTTP 200, sem necessidade de
 renderização e com o mesmo host após redirecionamentos (ignorando `www.`).
 Compara o destino como `Node`, sem fragmento e com o host normalizado.
 Caminho e consulta fazem parte da comparação.
+Um link cujo endereço não pode ser normalizado (por exemplo, host com rótulo
+vazio ou com mais de 63 caracteres) é tratado como diferente do destino, e a
+comparação segue para o próximo.
 
 Mesmo com repetições, o conector chama `evidencia_permitida(origem, destino)`
 uma vez por execução que encontrou o par. A origem identifica o leitor, a
