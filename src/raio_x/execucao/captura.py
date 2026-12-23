@@ -29,7 +29,13 @@ from raio_x.pistas import (
     Result,
     ResultadoInvalido,
 )
-from raio_x.site.conector import LeituraDoSite, _arestas, _html_de, ler_site
+from raio_x.site.conector import (
+    LeituraDoSite,
+    _arestas,
+    _html_de,
+    falha_da_leitura,
+    ler_site,
+)
 from raio_x.site.manifesto import ACAO_LER, ADAPTADOR, FONTE_SITES, MANIFESTO
 from raio_x.site.transporte import Limites, Pagina, Transporte
 
@@ -125,7 +131,8 @@ class LeitorComCaptura:
             with self._abrir(self._limites) as transporte:
                 leitura = ler_site(transporte, f"https://{acao.recurso.valor}/")
                 self._lidos[acao.chave] = transporte.resumo().bytes_lidos
-            return leitura, Result(acao, _arestas(acao, leitura))
+            falha = falha_da_leitura(leitura)
+            return leitura, Result(acao, _arestas(acao, leitura), falha)
         except Exception as erro:  # noqa: BLE001 — a mensagem pode trazer endereço ou conteúdo.
             tipo = type(erro).__name__
         _LOG.warning("leitura_do_site_falhou", extra={"tipo_erro": tipo})

@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta
 
+import httpx
 import pytest
 from captura_sintetica import DOMINIO, LIMITES, RUN, WS, acao, cenario, resposta
 from site_conector import CNPJ, SITE, formatado, html, site_completo
@@ -9,7 +10,7 @@ from transporte_falso import pagina, redirect
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.execucao.captura import conteudo_para_snapshot
-from raio_x.pistas import EvidenciaRef, Node
+from raio_x.pistas import EvidenciaRef, FalhaDaFonte, Node
 from raio_x.site.conector import ConectorSite, _id_da_evidencia
 from raio_x.site.extracao import extrair
 from raio_x.site.manifesto import FONTE_SITES, MANIFESTO
@@ -211,6 +212,10 @@ def test_outra_execucao_e_outro_workspace_tem_os_proprios_registros(
 
 
 # --------------------------------------------------------------------------- resultado
+def _sem_conexao(_pedido: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("falha sintética")
+
+
 def _matriz() -> dict[str, dict[str, object]]:
     completo = site_completo()
     sem_sobre = {u: r for u, r in completo.items() if not u.endswith("/sobre")}
@@ -229,10 +234,20 @@ def _matriz() -> dict[str, dict[str, object]]:
         "inicial-404": {f"{SITE}/": resposta(b"nada", status=404)},
         "inicial-503": {f"{SITE}/": resposta(b"erro", status=503)},
         "inicial-429": {f"{SITE}/": resposta(b"espere", status=429)},
+        "inicial-sem-conexao": {f"{SITE}/": _sem_conexao},
         "nao-html": {f"{SITE}/": resposta(b"%PDF", "application/pdf")},
+        "sem-pista": {f"{SITE}/": pagina(html("<h1>Clínica Teste</h1>"))},
         "repetido": {f"{SITE}/": pagina(duas)},
         "vazio": {},
     }
+
+
+# Situações da matriz em que o site não respondeu (#275); em todas as outras, respondeu.
+FORA_DO_AR = {
+    "inicial-503": FalhaDaFonte.ERRO_DO_SERVIDOR,
+    "inicial-429": FalhaDaFonte.LIMITE_DE_REQUISICOES,
+    "inicial-sem-conexao": FalhaDaFonte.CONEXAO_RECUSADA,
+}
 
 
 @pytest.mark.parametrize("caso", list(_matriz()))
@@ -243,8 +258,15 @@ def test_resultado_e_pedidos_iguais_aos_do_conector(
     original = cenario(arm, _matriz()[caso])  # type: ignore[arg-type]
     esperado = ConectorSite(original.abrir(LIMITES)).executar(acao())
     # Igualdade do `Result` inteiro: um campo novo nele também passa a ser comparado aqui.
-    assert com_captura.leitor().executar(acao()) == esperado
+    resultado = com_captura.leitor().executar(acao())
+    assert resultado == esperado
     assert com_captura.site.servidor.urls() == original.site.servidor.urls()
+    # Site fora do ar traz a `falha` e não grava nada; o que respondeu, mesmo sem pista, não a traz.
+    assert resultado.falha is FORA_DO_AR.get(caso)
+    if caso in FORA_DO_AR:
+        assert (com_captura.ocorrencias(), com_captura.snapshots()) == ([], [])
+    if caso == "sem-pista":
+        assert resultado.arestas == () and len(com_captura.snapshots()) == 1
 
 
 def test_a_data_da_captura_e_a_do_comeco_da_leitura(arm: ArmazenamentoSqlite) -> None:
