@@ -24,6 +24,7 @@ from orquestracao_sinteticas import (
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.db.sqlite_orcamento import OrcamentoSqlite
+from raio_x.db.sqlite_posse import PosseSqlite
 from raio_x.execucao.ciclo import Ciclo
 from raio_x.execucao.eventos import Eventos
 from raio_x.execucao.fila import Fila
@@ -107,6 +108,9 @@ class Ambiente:
             self.arm, workspace_id=WS, orcamento_id=orcamento_id, relogio=self.relogio
         )
 
+    def posse(self) -> PosseSqlite:
+        return PosseSqlite(self.arm, workspace_id=WS, relogio=self.relogio)
+
     def livro(
         self,
         dono: str,
@@ -151,23 +155,25 @@ class Ambiente:
         orcamento: BudgetLedger | None = None,
         objetivo: Objetivo | None = None,
         esperar: Callable[[], None] = lambda: None,
+        consumidor: str = "",
         limite_de_passos: int = 50,
         **extras: Any,
     ) -> OrquestradorDuravel[Any]:
         return OrquestradorDuravel(
             workspace_id=WS,
             investigation_run_id=run_id,
-            consumidor=f"proc-{run_id}",
+            consumidor=consumidor or f"proc-{run_id}",
             fila=self.fila,
             grafo=self.grafo,
             eventos=self.eventos,
             ciclo=self.ciclo,
             execucoes=self.arm.execucao,
             calibracao=calibracao(),
+            posse=extras.pop("posse", None) or self.posse(),
             esperar=esperar,
             alvo=ALVO,
             adaptadores=adaptadores,  # type: ignore[arg-type]
-            avaliador_de_politica=PoliticaSintetica(),
+            avaliador_de_politica=extras.pop("politica", None) or PoliticaSintetica(),
             limite_de_acoes=50,
             objetivo=objetivo or objetivo_cnpj(),
             heuristica=heuristica(),

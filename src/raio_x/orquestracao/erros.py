@@ -43,3 +43,27 @@ class AguardandoVez(ErroSift):
 
     def __init__(self) -> None:
         super().__init__("Outra execução espera há mais passos; aguarde a sua vez.")
+
+
+class ExecucaoComOrquestrador(OrquestracaoInvalida):
+    """Outro orquestrador está ativo na execução (#257). Nada foi gravado."""
+
+    codigo = "execucao_com_orquestrador"
+
+    def __init__(self) -> None:
+        super().__init__("A execução já tem um orquestrador ativo; nada foi gravado.")
+
+
+class PosseDoOrquestradorPerdida(OrquestracaoInvalida):
+    """O prazo venceu e outro orquestrador assumiu a execução: este para sem gravar."""
+
+    codigo = "posse_perdida"
+
+    def __init__(self) -> None:
+        super().__init__("Outro orquestrador assumiu a execução.")
+
+
+class RetomadaDivergente(OrquestracaoInvalida):
+    """O grafo gravado não se reconstrói com os adaptadores e a política atuais."""
+
+    codigo = "retomada_divergente"

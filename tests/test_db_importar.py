@@ -8,7 +8,7 @@ import hashlib
 import json
 
 from raio_x.arquivos import VersaoEsquemaNaoSuportada, ler_json_resultado
-from raio_x.db.importar import importar_pasta
+from raio_x.db.importar import chave_parceiro, importar_pasta
 from raio_x.db.migracoes import migrar
 from raio_x.pipeline import verificar_pasta
 from test_pipeline import TEXTO_LOJA, VerificadorFalso, coletar_um, veredito
@@ -221,6 +221,51 @@ def test_linhas_do_mesmo_dominio_compartilham_parceiro_e_perfil_social_usa_handl
         ("1", "example.com.br", None, None),
         ("2", "example.com.br", None, None),
         ("3", None, "instagram.com", "lojinha_x"),
+    ]
+
+
+ILEGIVEIS = [
+    "https://[::1/x",
+    "loja\u2100.example.com/",
+    "exemplo.invalid:abc",
+    "loja.example.com:65536",
+    "[contato@example-a.com.br",
+]
+
+
+@pytest.mark.parametrize("url", ILEGIVEIS)
+def test_issue_280_url_ilegivel_nao_tem_parceiro(url):
+    assert chave_parceiro(url) is None
+
+
+def test_issue_280_url_bem_formada_mantem_o_parceiro():
+    assert chave_parceiro("https://loja.example.com:443/x") == (
+        "loja.example.com",
+        None,
+        None,
+    )
+
+
+def test_issue_280_importacao_com_linha_ilegivel_grava_todas(conn, tmp_path):
+    from raio_x.pipeline import coletar_csv
+    from test_pipeline import buscador, escrever_csv, ok
+
+    migrar(conn)
+    boas = ["https://example-a.com.br/", "https://example-b.com.br/"]
+    csv = escrever_csv(tmp_path, [(1, boas[0]), (2, "https://[::1/x"), (3, boas[1])])
+    saida = tmp_path / "saida"
+    coletar_csv(csv, saida, buscador({u: ok(u) for u in boas}))
+
+    assert importar_pasta(conn, saida, lote=("planilha_kit", "teste.csv")) == 3
+
+    linhas = conn.execute(
+        "SELECT e.id_origem, p.dominio_normalizado "
+        "FROM entrada e LEFT JOIN parceiro p ON p.id = e.parceiro_id ORDER BY e.id_origem"
+    ).fetchall()
+    assert linhas == [
+        ("1", "example-a.com.br"),
+        ("2", None),
+        ("3", "example-b.com.br"),
     ]
 
 

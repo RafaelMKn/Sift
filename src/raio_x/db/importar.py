@@ -49,7 +49,11 @@ def chave_parceiro(url: str | None):
     """(dominio, plataforma, handle). Perfil social: plataforma + handle; loja: domínio sem www."""
     if not url:
         return None
-    partes = urlsplit(url if "://" in url else f"https://{url}")
+    try:
+        partes = urlsplit(url if "://" in url else f"https://{url}")
+        _ = partes.port  # porta inválida também é URL que não se interpreta
+    except ValueError:
+        return None
     host = (partes.hostname or "").lower().removeprefix("www.")
     if not host:
         return None
