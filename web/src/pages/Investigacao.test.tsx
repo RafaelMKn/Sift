@@ -648,6 +648,49 @@ describe("carregamento, erro e vazio", () => {
 });
 
 describe("muitas empresas", () => {
+  it("recusado por uma empresa de outra página, relê a lista toda e a tira do pedido", async () => {
+    const dominio = (n: number) => `empresa-0${n}.example.com`;
+    const servidor = criarServidorDaInvestigacao(
+      [
+        empresa(1, { dominio: dominio(1) }),
+        empresa(2, { dominio: dominio(2) }),
+        empresa(3, { dominio: dominio(3), estado: "cancelada" }),
+      ],
+      { pagina: 1 },
+    );
+    const sites = () =>
+      servidor
+        .confirmacoes()
+        .map((c) =>
+          (c as { sites: { identidade: string }[] }).sites.map(
+            (s) => s.identidade,
+          ),
+        );
+    const paginasSeguintes = () =>
+      servidor
+        .leiturasDaLista()
+        .filter(({ caminho }) => caminho.includes("depois=")).length;
+    abrirInvestigacao(servidor);
+    await acharTitulo("Confirme o limite e os sites");
+    await userEvent.click(screen.getByRole("checkbox"));
+    const usuario = await revisarConfirmacao();
+    expect(paginasSeguintes()).toBe(0);
+    await usuario.click(botao(CONFIRMAR));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /já começou.*Nenhum site foi salvo/,
+    );
+    expect(
+      await screen.findByText(/^A situação de 1 empresa mudou/),
+    ).toBeVisible();
+    expect(paginasSeguintes()).toBe(2);
+    await usuario.click(botao(CONFIRMAR));
+    await screen.findByText(/^Limite confirmado/);
+    expect(sites()).toEqual([
+      ["osm:node-01", "osm:node-02", "osm:node-03"],
+      ["osm:node-01", "osm:node-02"],
+    ]);
+  });
+
   it("mostra 20 por página, guarda o digitado e leva ao erro de outra página", async () => {
     const servidor = criarServidorDaInvestigacao(empresas(25));
     abrirInvestigacao(servidor);

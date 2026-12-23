@@ -21,6 +21,8 @@ describe("critério 2: domínio", () => {
     ["loja-1.empresa.example", "loja-1.empresa.example"],
     ["123.example", "123.example"],
     ["pão.example", "xn--po-sia.example"],
+    ["１２３.example", "123.example"],
+    ["İstanbul.example", "xn--istanbul-o0e.example"],
     [`${"a".repeat(63)}.example`, `${"a".repeat(63)}.example`],
   ])("aceita %j como %s", (valor, dominio) => {
     expect(conferirDominio(valor)).toEqual({ ok: true, dominio });
@@ -50,6 +52,10 @@ describe("critério 2: domínio", () => {
     ["empresa_1.example", "invalido"],
     ["empresa,example", "invalido"],
     ["empresa%2e.example", "invalido"],
+    ["１９２.０.２.１０", "ip"],
+    ["empresa。example", "invalido"],
+    ["empresa\u0000.example", "invalido"],
+    ["empresa\u200b.example", "invalido"],
     [`${"a".repeat(64)}.example`, "invalido"],
     [`${"a.".repeat(125)}example`, "invalido"],
   ] as const)(
@@ -131,6 +137,7 @@ describe("limites: a pessoa confirma ou reduz", () => {
     [{ acoes: "80.00" }, "acoes", /número inteiro/],
     [{ acoes: "-1" }, "acoes", /número inteiro/],
     [{ acoes: "1e3" }, "acoes", /número inteiro/],
+    [{ acoes: "１２" }, "acoes", /número inteiro/],
     [{ dados: "11" }, "dados", /O máximo é 10/],
     [{ dados: "0" }, "dados", /de 1 a 10/],
     [{ tokens: "201" }, "tokens", /O máximo é 200/],

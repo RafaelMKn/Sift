@@ -47,6 +47,8 @@ async function lerPaginas(
 export interface ListaDeInvestigacoes extends Recurso<SituacaoLida> {
   carregarMais: () => void;
   carregandoMais: boolean;
+  /** Relê a lista até o fim, para achar a empresa que as páginas abertas não mostram. */
+  recarregarTudo: () => void;
 }
 
 /**
@@ -84,6 +86,10 @@ export function useInvestigacoes(
       if (dados === null || dados.proximo === null) return;
       pedidas.current = dados.paginas + 1;
       setAlvo(pedidas.current);
+      recarregar();
+    },
+    recarregarTudo() {
+      pedidas.current = Number.POSITIVE_INFINITY;
       recarregar();
     },
   };

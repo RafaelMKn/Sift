@@ -11,6 +11,7 @@ import {
   type EmpresaEscolhida,
   lerBase,
 } from "../prospeccao/investigacao/empresas";
+import { ErroDaInvestigacao } from "../prospeccao/investigacao/erros";
 import type { PropostaDeLimite } from "../prospeccao/investigacao/formulario";
 import type {
   InvestigacaoListada,
@@ -18,6 +19,7 @@ import type {
   PedidoDeInicio,
 } from "../prospeccao/investigacao/tipos";
 import {
+  type ListaDeInvestigacoes,
   type SituacaoLida,
   useInvestigacoes,
 } from "../prospeccao/investigacao/useInvestigacoes";
@@ -68,11 +70,15 @@ function avisoDeFora(limite: boolean, tentou: boolean): string {
     : `${oQueMudou}, e a confirmação foi fechada. Nada foi enviado desta tela.`;
 }
 
+/** O pedido trouxe o site de uma empresa que já saiu da fila. */
+const jaComecou = (erro: unknown) =>
+  erro instanceof ErroDaInvestigacao &&
+  erro.codigo === "investigacao_ja_iniciada";
+
 /** Confirmar ou acompanhar: a lista decide, e o pedido desta tela tem a última palavra. */
 function useConfirmacao(
   id: string,
-  lida: SituacaoLida | null,
-  recarregar: () => void,
+  { dados: lida, recarregar, recarregarTudo }: ListaDeInvestigacoes,
 ) {
   const { investigacao: fonte } = useProspeccao();
   const [confirmacao, setConfirmacao] = useState<ResultadoDaConfirmacao | null>(
@@ -99,13 +105,18 @@ function useConfirmacao(
     async confirmar(pedido: PedidoDeInicio) {
       tentou.current = true;
       setEnviando(true);
+      let reler = recarregar;
       try {
         const { criada, sites_gravados } = await fonte.iniciar(id, pedido);
         const repetida = sites_gravados ? "repetida_com_sites" : "repetida";
         setConfirmacao(criada ? "nova" : repetida);
+      } catch (erro) {
+        // A empresa pode estar numa página que a tela não leu; sem achá-la, a recusa se repete.
+        if (jaComecou(erro)) reler = recarregarTudo;
+        throw erro;
       } finally {
         setEnviando(false);
-        recarregar();
+        reler();
       }
     },
   };
@@ -162,11 +173,7 @@ function Empresas({
   const [intervalo, setIntervalo] = useState(intervaloPadraoMs);
   const lista = useInvestigacoes(fonte, id, intervalo);
   const lida = lista.dados;
-  const { aberta, aviso, confirmar } = useConfirmacao(
-    id,
-    lida,
-    lista.recarregar,
-  );
+  const { aberta, aviso, confirmar } = useConfirmacao(id, lista);
   const mensagem = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (aviso) mensagem.current?.focus();

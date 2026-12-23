@@ -38,7 +38,7 @@ O cliente fica em `web/src/prospeccao/investigacao/http.ts`; a leitura e os cont
 - **A situação pode mudar com um formulário aberto.** A confirmação e o formulário do site fecham com um aviso e nada é enviado. Se um pedido já saiu, a tela espera a resposta dele.
 - **Parar não é reprovar.** Cada estado e cada código de parada tem uma frase em `web/src/execucoes/investigacaoFrases.ts`. Código, estado ou espera que a tela não conhece tem uma frase própria, sem o código.
 - **Campo ausente é "Não informado".** Nenhum número é estimado, e o tempo aparece como "Não medido". Item da lista sem id não aparece, e a tela diz quantos são.
-- **Lista em páginas.** Cada atualização relê as páginas abertas e troca todas juntas. A atualização automática para quando a lista está inteira na tela e todas as empresas terminaram.
+- **Lista em páginas.** Cada atualização relê as páginas abertas e troca todas juntas. Se o servidor recusa a confirmação porque uma empresa já saiu da fila, a tela relê a lista até o fim e tira essa empresa do pedido. A atualização automática para quando a lista está inteira na tela e todas as empresas terminaram.
 - **Texto do servidor não aparece.** Cada código de erro tem uma frase em `web/src/prospeccao/investigacao/erros.ts`; um código novo tem a frase de resposta desconhecida.
 
 ## Contrato

@@ -70,6 +70,8 @@ describe("sem ponto de entrada visível", () => {
     "/",
     "/consulta",
     "/prospectar",
+    "/empresas",
+    "/empresas/1",
     "/fit",
     "/config",
     "/execucoes",
