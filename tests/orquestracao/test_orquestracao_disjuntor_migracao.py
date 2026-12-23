@@ -38,6 +38,7 @@ def test_issue_216_0009_preserva_esquema_e_dados_e_nao_reaplica(conexao) -> None
     assert banco.aplicar_migracoes(conexao, PASTA) == [
         "0009_disjuntor_por_fonte",
         "0010_posse_do_orquestrador",
+        "0013_qualificacao",
     ]
     assert antes <= set(conexao.iterdump())
     assert conexao.execute("PRAGMA foreign_key_check").fetchall() == []
