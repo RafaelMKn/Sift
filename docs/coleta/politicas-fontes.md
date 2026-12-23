@@ -6,6 +6,8 @@ Este manifesto diz, para cada fonte candidata do laboratório de scrapers e benc
 
 Matriz go/no-go das fontes condicionais, com evidência: [Fontes condicionais](fontes-condicionais.md).
 
+CNES, diretórios de nicho e avaliações (estudo, sem decisão): [Fontes de nicho e reputação](fontes-de-nicho-e-reputacao.md).
+
 ## Regras de leitura
 
 - **Status** usa só quatro valores:
