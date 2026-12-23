@@ -309,6 +309,44 @@ def test_issue_315_claim_de_outro_alvo_e_recusado(banco, pragmas):
 
 
 @pytest.mark.parametrize("pragmas", [True, False])
+@pytest.mark.parametrize(
+    "tabela",
+    [
+        "oportunidade_fit",
+        "oportunidade_proposicao",
+        "oportunidade_contraindicacao",
+        "briefing_versao",
+    ],
+)
+def test_issue_315_parte_sem_a_analise_e_recusada(cheio, tabela, pragmas):
+    with sql_direto(cheio.pasta, pragmas=pragmas) as conexao:
+        linha = _linhas(conexao, tabela)[0] | {"oportunidade_id": "op-ausente"}
+        with pytest.raises(sqlite3.IntegrityError, match="referencia_inexistente"):
+            _inserir(conexao, tabela, linha, "INSERT")
+
+
+@pytest.mark.parametrize("pragmas", [True, False])
+def test_issue_315_contraindicacao_so_cita_claim_que_a_sustenta(banco, pragmas):
+    base = {"workspace_id": WS_A, "oportunidade_id": "op-sql"}
+    with sql_direto(banco.pasta, pragmas=pragmas) as conexao:
+        _abrir_analise(conexao)
+        descricao = base | {"posicao": 0, "descricao": "Já resolvido."}
+        _inserir(conexao, "oportunidade_contraindicacao", descricao, "INSERT")
+        for claim_id, papel in (
+            ("claim-agenda", "sinal"),
+            ("claim-telefone", "contraindicacao"),
+        ):
+            claim = {"claim_id": claim_id, "papel": papel, "marca": SHA, "citado": 1}
+            _inserir(conexao, "oportunidade_claim", base | claim, "INSERT")
+        citacao = base | {"posicao": 0, "claim_id": "claim-agenda"}
+        with pytest.raises(sqlite3.IntegrityError, match="referencia_inexistente"):
+            _inserir(conexao, "oportunidade_contraindicacao_claim", citacao, "INSERT")
+        # Par oposto: o Claim que pesa contra a oferta entra.
+        citacao["claim_id"] = "claim-telefone"
+        _inserir(conexao, "oportunidade_contraindicacao_claim", citacao, "INSERT")
+
+
+@pytest.mark.parametrize("pragmas", [True, False])
 def test_issue_315_analise_incompleta_nao_entra_em_vigor(banco, pragmas):
     vigencia = {
         "workspace_id": WS_A,

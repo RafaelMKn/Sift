@@ -1,6 +1,6 @@
-# Oportunidade e briefing (#292)
+# Oportunidade e briefing (#292, #315)
 
-Parte 1 da #44. Domínio puro em [`raio_x.oportunidades`](../../src/raio_x/oportunidades/__init__.py): sem IA, banco, rede, relógio, rota ou tela. Datas e identificadores entram por parâmetro. Os termos estão no [glossário](../../CONTEXT.md). Não há função de envio de mensagem.
+Partes 1 e 3 da #44, em [`raio_x.oportunidades`](../../src/raio_x/oportunidades/__init__.py). As regras são domínio puro: sem IA, banco, rede, relógio, rota ou tela, com datas e identificadores por parâmetro. A gravação fica em `servico.py`, atrás de uma porta ([seção abaixo](#gravação-e-leitura-315)). Os termos estão no [glossário](../../CONTEXT.md). Não há função de envio de mensagem.
 
 ## Entrada
 
@@ -48,8 +48,47 @@ Lacuna não afirma ausência: um Claim `desconhecido` não vira fato nem "não t
 
 `chave_de_entrada` é o SHA-256 da oferta, do Fit, dos Claims (valor original e vigente, natureza, estado e evidências) e de `VERSAO_REGRAS`. A ordem dos Claims e das evidências não conta. `oportunidade_vencida` compara a chave guardada com a da entrada atual. A `SituacaoDoClaim` não traz o número da revisão, então a versão do Claim entra pelo valor vigente. A proposição não entra na chave, porque é resultado da análise.
 
+## Gravação e leitura (#315)
+
+`ServicoOportunidades` grava pela porta `ArmazenamentoOportunidades`. O adaptador é `raio_x.db.sqlite_oportunidades` (`ArmazenamentoSqlite.oportunidades`), com a migração `0012`. O adaptador só conhece linhas; o domínio não importa `db`.
+
+`registrar_analise` recebe a entrada, e não uma oportunidade pronta: monta pelas regras e grava tudo numa transação.
+
+| Parte | O que guarda |
+| --- | --- |
+| Análise | alvo, oferta, `oferta_sha256`, `chave_de_entrada`, `chave_da_ia`, estado, motivos, versão das regras |
+| Fit | estado, nota, `chave_do_fit`, código do resultado, ids das evidências |
+| Proposição | código do resultado, hipótese, pergunta, condições, contraindicações sustentadas, ids dos Claims citados |
+| Claim | id, papel (`sinal`, `contraindicacao` ou `lacuna`), marca ou motivo da lacuna, ids das evidências |
+| Edição do briefing | versão, autor, motivo, texto da pessoa, data |
+
+- **Uma linha por entrada e IA.** A chave é Workspace, alvo, oferta, `chave_de_entrada` e `chave_da_ia` (`sem_ia` ou um SHA-256). Repetir a mesma análise devolve a gravada, com `criada` falso. Sem IA e depois com IA são duas linhas.
+- **Vigente.** É a última gravada para o alvo e a oferta, pela ordem de gravação, não pela data. Se uma entrada antiga volta a valer (o Fit vai de 7 a 3 e volta a 7), a análise dela volta a ser a vigente, sem duplicar. Repetir uma análise da entrada que já está em vigor não troca a vigente.
+- **Só de acréscimo.** O banco recusa alterar, apagar, substituir e acrescentar partes a uma análise fechada, também por SQL direto. A versão 1 do briefing é montada da análise e não é gravada; a primeira edição é a 2.
+- **Claims conferidos.** Cada Claim da entrada é relido do banco com o mesmo `prazo` de frescor. Se o valor, o estado ou as evidências não forem os gravados, a análise é recusada.
+- **Nenhum valor de Claim é copiado.** A tabela guarda o id e a marca (SHA-256 do campo e do valor). A proposição que repete o telefone ou o e-mail de um Claim da entrada é recusada. O texto que uma pessoa escreve ao editar o briefing é guardado como veio.
+- **Claim corrigido depois.** A leitura procura no histórico do Claim o valor que tem aquela marca. O fato sai com o valor da época e `corrigido_depois`, e o texto dele diz isso. Marca fora do histórico é recusada.
+- **Leitura conferida.** `conteudo_sha256` cobre a análise inteira, e o estado e os motivos são refeitos pelas regras da mesma versão. Linha que não confere é recusada. A impressão acusa corrupção e edição manual; quem recalcula a impressão e respeita as regras não é detectado.
+
+`ofertas_mudadas` compara `oferta_sha256` das análises vigentes com as ofertas recebidas. Claim vencido ou corrigido não conta. Oferta que não veio na lista não é comparada.
+
+Recusas próprias da gravação (`GravacaoRecusada`), sempre com mensagem fixa, sem o valor:
+
+| `CodigoDaGravacao` | Quando |
+| --- | --- |
+| `codigo_invalido` | código do resultado fora da forma: minúsculas, números e sublinhado, até 60 caracteres |
+| `chave_invalida` | chave do Fit ou da IA que não é SHA-256 |
+| `claim_difere_do_gravado` | Claim recebido diferente do banco |
+| `citacao_fora_da_entrada` | proposição cita Claim que não está na entrada |
+| `contato_no_texto` | proposição repete telefone ou e-mail de um Claim |
+| `marca_fora_do_historico` | marca gravada que não está no histórico do Claim |
+| `linha_adulterada` | análise ou edição que não confere |
+
+O banco confere só a forma do código. Um código novo não pede migração.
+
+**Limites.** A oferta não tem chave estrangeira, porque o Portfólio fica em arquivo e não preenche a tabela `oferta`; o serviço confere a forma e o Workspace. Contraindicação sem Claim que a sustente não é gravada, e os Claims dela aparecem como lacuna ou citados. Alvo, Claim e Evidence de outro Workspace são recusados por chave estrangeira e por gatilho.
+
 ## Próximas partes da #44
 
 - Hipótese e pergunta por IA simulada, com saída por schema, orçamento e falha fechada.
-- Gravação com histórico.
 - Ligação ao pipeline e reanálise quando o Portfólio muda.
