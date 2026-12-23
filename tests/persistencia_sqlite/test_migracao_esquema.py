@@ -37,6 +37,7 @@ TABELAS_0008 = {
     "orcamento_vez",
 }
 TABELAS_0009 = {"disjuntor_fonte"}
+TABELAS_0010 = {"posse_orquestrador"}
 PASTA = Path(banco.__file__).parent / "migrations" / "sqlite" / "transacional"
 
 
@@ -73,6 +74,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             | TABELAS_0007
             | TABELAS_0008
             | TABELAS_0009
+            | TABELAS_0010
         )
         versoes = [
             r[0]
@@ -90,6 +92,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             "0007_evidencias",
             "0008_orcamento_compartilhado",
             "0009_disjuntor_por_fonte",
+            "0010_posse_do_orquestrador",
         ]
         assert arm.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0002_migracao_beta'"

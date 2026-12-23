@@ -7,7 +7,8 @@ deixa um planejador injetado propor a próxima Action da lista; o pacote valida 
 `OrquestradorDuravel` (#215, parte 3a) roda o mesmo laço sobre uma InvestigationRun persistida, com
 a fila, o grafo e os eventos injetados por Protocol e o orçamento compartilhado entre processos.
 Com um `Disjuntor` injetado (#216, parte 3b), a fonte instável é deixada de lado: a Action vai para
-outra fonte elegível ou a pista fica adiada. Contrato: `docs/engenharia/orquestracao.md`.
+outra fonte elegível ou a pista fica adiada. A posse (`ArmazenamentoPosse`, #257, parte 3c) deixa um
+orquestrador por execução, e a retomada refaz o laço a partir do grafo persistido. Contrato: `docs/engenharia/orquestracao.md`.
 """
 
 from raio_x.orquestracao.calibracao import CAMINHO_PADRAO, Calibracao
@@ -41,10 +42,13 @@ from raio_x.orquestracao.erros import (
     AdmissaoFechada,
     AguardandoVez,
     ConfiguracaoInvalida,
+    ExecucaoComOrquestrador,
     OrcamentoExcedido,
     OrcamentoRecusado,
     OrquestracaoInvalida,
+    PosseDoOrquestradorPerdida,
     ReservaInvalida,
+    RetomadaDivergente,
 )
 from raio_x.orquestracao.gates import AvaliadorDeGates, VeredictoDeGate
 from raio_x.orquestracao.lacunas import (
@@ -81,6 +85,7 @@ from raio_x.orquestracao.planejamento import (
     PlanejadorSemantico,
     Proposta,
 )
+from raio_x.orquestracao.posse import ArmazenamentoPosse
 from raio_x.orquestracao.prioridade import (
     Heuristica,
     Pesos,
@@ -101,6 +106,7 @@ __all__ = [
     "AdmissaoFechada",
     "AguardandoVez",
     "ArmazenamentoOrcamento",
+    "ArmazenamentoPosse",
     "AvaliadorDeGates",
     "BudgetLedger",
     "Calibracao",
@@ -119,6 +125,7 @@ __all__ = [
     "Disjuntor",
     "EstadoDoDisjuntor",
     "Estimador",
+    "ExecucaoComOrquestrador",
     "ExtratorDeCampos",
     "FilaDuravel",
     "GapAnalyzer",
@@ -145,11 +152,13 @@ __all__ = [
     "Planejamento",
     "Pontuacao",
     "PontosPorClasse",
+    "PosseDoOrquestradorPerdida",
     "PriorityScheduler",
     "Proposta",
     "RegistroDeEventos",
     "Reserva",
     "ReservaInvalida",
+    "RetomadaDivergente",
     "Retrato",
     "Situacao",
     "StopEvaluator",
