@@ -687,6 +687,17 @@ def _declarado(
     return Declarado(propriedade, Campo(valor, origem), tipos)
 
 
+def _descricoes(no: dict[str, Any]) -> list[str]:
+    brutos = _lista(no.get("description"))
+    return [t for b in brutos if (t := _texto_seguro(b, _LIMITE_DE_TEXTO))]
+
+
+def _de_outro_host(no: dict[str, Any], url: str) -> bool:
+    """Nó que declara só outro host é de outra organização."""
+    sites = _valores(no, "url", url)
+    return bool(sites) and _host(url) not in {_host(s) for s in sites}
+
+
 def _declarados(
     nos: list[dict[str, Any]],
     topo: list[dict[str, Any]],
@@ -718,17 +729,12 @@ def _declarados(
                 juntar("legalName", nome, nome, tipos)
     for no in topo:
         tipos = tuple(map(nome_do_tipo, _tipos(no)))
-        sites = _valores(no, "url", url)
-        # Nó que declara só outro host é de outra organização.
-        if e_tipo_de_pessoa(tipos) or (
-            sites and _host(url) not in {_host(s) for s in sites}
-        ):
+        if e_tipo_de_pessoa(tipos) or _de_outro_host(no, url):
             continue
         for endereco, trecho in _enderecos(no):
             juntar("address", endereco, trecho, tipos)
-        for bruto in _lista(no.get("description")):
-            if texto := _texto_seguro(bruto, _LIMITE_DE_TEXTO):
-                juntar("description", texto, texto, tipos)
+        for texto in _descricoes(no):
+            juntar("description", texto, texto, tipos)
     return tuple(d for vistos in saida.values() for d in vistos.values())
 
 
