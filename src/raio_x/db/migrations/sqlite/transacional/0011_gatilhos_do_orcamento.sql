@@ -4,12 +4,13 @@
 -- ADR 0008). Só ACRESCENTA gatilhos; não toca na 0001 a 0010 nem em dado existente.
 
 -- Recusam o INSERT OR REPLACE antes de ele apagar a linha: valem com recursive_triggers ligado ou
--- desligado. Cada um cobre todas as chaves da tabela, inclusive o rowid.
+-- desligado. Cada um cobre todas as chaves da tabela e o rowid informado. Sem rowid no comando, o
+-- valor de NEW.rowid é indefinido (-1 nas versões atuais): o -1 não conta como coincidência.
 CREATE TRIGGER orcamento_sem_substituir BEFORE INSERT ON orcamento
 WHEN EXISTS (
     SELECT 1 FROM orcamento
     WHERE (workspace_id = NEW.workspace_id AND orcamento_id = NEW.orcamento_id)
-       OR rowid = NEW.rowid
+       OR (NEW.rowid <> -1 AND rowid = NEW.rowid)
 )
 BEGIN
     SELECT RAISE(ABORT, 'registro_imutavel');
@@ -20,7 +21,7 @@ WHEN EXISTS (
     SELECT 1 FROM orcamento_reserva
     WHERE (workspace_id = NEW.workspace_id AND orcamento_id = NEW.orcamento_id
            AND (reserva_id = NEW.reserva_id OR work_item_id = NEW.work_item_id))
-       OR rowid = NEW.rowid
+       OR (NEW.rowid <> -1 AND rowid = NEW.rowid)
 )
 BEGIN
     SELECT RAISE(ABORT, 'registro_imutavel');
@@ -31,7 +32,7 @@ WHEN EXISTS (
     SELECT 1 FROM orcamento_gasto
     WHERE (workspace_id = NEW.workspace_id AND orcamento_id = NEW.orcamento_id
            AND (reserva_id = NEW.reserva_id OR work_item_id = NEW.work_item_id))
-       OR rowid = NEW.rowid
+       OR (NEW.rowid <> -1 AND rowid = NEW.rowid)
 )
 BEGIN
     SELECT RAISE(ABORT, 'registro_imutavel');
@@ -42,7 +43,7 @@ WHEN EXISTS (
     SELECT 1 FROM orcamento_violacao
     WHERE (workspace_id = NEW.workspace_id AND orcamento_id = NEW.orcamento_id
            AND reserva_id = NEW.reserva_id AND dimensao = NEW.dimensao)
-       OR rowid = NEW.rowid
+       OR (NEW.rowid <> -1 AND rowid = NEW.rowid)
 )
 BEGIN
     SELECT RAISE(ABORT, 'registro_imutavel');
@@ -50,6 +51,13 @@ END;
 
 -- O orçamento aberto não se apaga, mesmo sem reserva nem gasto.
 CREATE TRIGGER orcamento_sem_delete BEFORE DELETE ON orcamento
+BEGIN
+    SELECT RAISE(ABORT, 'registro_imutavel');
+END;
+
+-- O `UPDATE OR REPLACE` do rowid apagaria outro orçamento.
+CREATE TRIGGER orcamento_rowid_imutavel BEFORE UPDATE ON orcamento
+WHEN NEW.rowid <> OLD.rowid
 BEGIN
     SELECT RAISE(ABORT, 'registro_imutavel');
 END;

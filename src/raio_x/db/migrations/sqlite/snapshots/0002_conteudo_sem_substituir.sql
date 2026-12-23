@@ -8,7 +8,7 @@
 CREATE TRIGGER conteudo_sem_substituir BEFORE INSERT ON conteudo
 WHEN EXISTS (
     SELECT 1 FROM conteudo
-    WHERE (workspace_id = NEW.workspace_id AND sha256 = NEW.sha256) OR rowid = NEW.rowid
+    WHERE (workspace_id = NEW.workspace_id AND sha256 = NEW.sha256) OR (NEW.rowid <> -1 AND rowid = NEW.rowid)
 )
 BEGIN
     SELECT RAISE(ABORT, 'registro_imutavel');

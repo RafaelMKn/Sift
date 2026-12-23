@@ -131,11 +131,90 @@ def _recusado(tx: sqlite3.Connection, sql: str, motivo: str) -> None:
         f"INSERT OR REPLACE {_GASTO}",
         f"INSERT OR REPLACE {_VIOLACAO}",
         f"INSERT OR REPLACE {_reserva(2)}",
+        # Só o rowid coincide.
+        "INSERT OR REPLACE INTO orcamento_reserva (rowid, workspace_id, orcamento_id,"
+        " reserva_id, dono, estimativa_acoes, estimativa_ms, estimativa_bytes,"
+        " estimativa_tokens, expira_em, criada_em)"
+        " VALUES (1, 'ws-a', 'o', 9, 'run-1', 1, 0, 0, 0, 'x', 'x')",
+        "INSERT OR REPLACE INTO orcamento_gasto (rowid, workspace_id, orcamento_id,"
+        " reserva_id, dono, gasto_acoes, gasto_ms, gasto_bytes, gasto_tokens, confirmado_em)"
+        " VALUES (1, 'ws-a', 'o', 9, 'run-1', 1, 0, 0, 0, 'x')",
+        "INSERT OR REPLACE INTO orcamento_violacao (rowid, workspace_id, orcamento_id,"
+        " reserva_id, dimensao, reservado, gasto, registrada_em)"
+        " VALUES (1, 'ws-a', 'o', 1, 'ms', 0, 1, 'x')",
+        # Só o item coincide.
+        "INSERT OR REPLACE INTO orcamento_gasto VALUES"
+        " ('ws-a', 'o', 9, 'run-1', 'i-1', 1, 0, 0, 0, 'x')",
+        "UPDATE orcamento_reserva SET criada_em = 'z'",
     ],
 )
 def test_issue_262_sql_direto_no_orcamento_e_recusado(conexao, sql, recursivos) -> None:
     conexao.execute(f"PRAGMA recursive_triggers = {recursivos}")
     _recusado(conexao, sql, "registro_imutavel")
+
+
+@pytest.mark.parametrize("recursivos", ["ON", "OFF"])
+def test_issue_262_replace_pela_chave_do_item_na_reserva(conexao, recursivos) -> None:
+    conexao.execute("INSERT " + _reserva(4, "i-1"))
+    conexao.execute(f"PRAGMA recursive_triggers = {recursivos}")
+    _recusado(conexao, "INSERT OR REPLACE " + _reserva(5, "i-1"), "registro_imutavel")
+
+
+@pytest.mark.parametrize("chaves", ["ON", "OFF"])
+@pytest.mark.parametrize("apelido", ["rowid", "_rowid_", "oid"])
+def test_issue_262_troca_de_rowid_no_orcamento_e_recusada(
+    conexao, apelido, chaves
+) -> None:
+    conexao.execute("INSERT " + _outro_orcamento("ws-b", "z"))
+    conexao.execute(f"PRAGMA foreign_keys = {chaves}")
+    sql = f"UPDATE OR REPLACE orcamento SET {apelido} = 1 WHERE orcamento_id = 'z'"  # noqa: S608
+    _recusado(conexao, sql, "registro_imutavel")
+
+
+def _outro_orcamento(workspace: str, nome: str, rowid: int | None = None) -> str:
+    coluna, valor = ("", "") if rowid is None else ("rowid, ", f"{rowid}, ")
+    return (
+        f"INTO orcamento ({coluna}workspace_id, orcamento_id, limite_acoes, limite_ms,"
+        f" limite_bytes, limite_tokens, criado_em) VALUES ({valor}'{workspace}', '{nome}',"
+        " 1, 1, 1, 1, 'x')"
+    )
+
+
+def test_issue_262_linha_em_rowid_menos_um_nao_trava_as_novas(conexao) -> None:
+    conexao.execute("INSERT " + _outro_orcamento("ws-b", "menos-um", -1))
+    for workspace in ("ws-a", "ws-b", "ws-c"):
+        conexao.execute("INSERT " + _outro_orcamento(workspace, "novo"))
+    conexao.execute(
+        "INSERT INTO orcamento_reserva (rowid, workspace_id, orcamento_id, reserva_id, dono,"
+        " estimativa_acoes, estimativa_ms, estimativa_bytes, estimativa_tokens, expira_em,"
+        " criada_em) VALUES (-1, 'ws-a', 'o', 7, 'run-1', 1, 0, 0, 0, 'x', 'x')"
+    )
+    conexao.execute("INSERT " + _reserva(8))
+    conexao.execute(
+        "INSERT INTO orcamento_gasto (rowid, workspace_id, orcamento_id, reserva_id, dono,"
+        " gasto_acoes, gasto_ms, gasto_bytes, gasto_tokens, confirmado_em)"
+        " VALUES (-1, 'ws-a', 'o', 7, 'run-1', 1, 0, 0, 0, 'x')"
+    )
+    conexao.execute(
+        "INSERT INTO orcamento_gasto VALUES ('ws-a','o',8,'run-1',NULL,1,0,0,0,'x')"
+    )
+    conexao.execute(
+        "INSERT INTO orcamento_violacao (rowid, workspace_id, orcamento_id, reserva_id,"
+        " dimensao, reservado, gasto, registrada_em)"
+        " VALUES (-1, 'ws-a', 'o', 7, 'acoes', 0, 1, 'x')"
+    )
+    conexao.execute(
+        "INSERT INTO orcamento_violacao VALUES ('ws-a','o',8,'acoes',0,1,'x')"
+    )
+
+
+def test_issue_262_conteudo_em_rowid_menos_um_nao_trava_os_novos(arm) -> None:
+    arm.snap.execute(
+        "INSERT INTO conteudo (rowid, workspace_id, sha256, tamanho, dados, criado_em)"  # noqa: S608
+        f" VALUES (-1, 'ws-b', '{SHA}', 1, x'00', 'x')"
+    )
+    assert arm.observacoes.gravar_conteudo("ws-a", SHA, b"pagina", "um") is True
+    assert arm.observacoes.gravar_conteudo("ws-a", SHA, b"pagina", "um") is False
 
 
 def test_issue_262_insert_com_item_de_outra_execucao_e_recusado(conexao) -> None:
