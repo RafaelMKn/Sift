@@ -57,7 +57,7 @@ def ler_pagina(url, timeout=10):
     return re.sub(r"\s+", " ", texto).strip()
 
 
-def validar_site(entrada, cnpj=None, online=True):
+def validar_site(entrada, cnpj=None, online=True, exibir=None):
     """Roda todos os guardrails em modo estrito para um site novo."""
     r = pg.etapa1_offline(entrada)
 
@@ -73,7 +73,7 @@ def validar_site(entrada, cnpj=None, online=True):
                 )
             )
         try:
-            pg.etapa2_reputacao(r, cnpj)
+            pg.etapa2_reputacao(r, cnpj, exibir)
         except Exception as e:  # noqa: BLE001 — não abre o site com a reputação inconclusiva.
             r["achados"].append(
                 (
@@ -157,11 +157,11 @@ def validar_site(entrada, cnpj=None, online=True):
     return sai
 
 
-def rodar(entradas, cnpj=None, online=True):
+def rodar(entradas, cnpj=None, online=True, exibir=None):
     entradas = [e.strip() for e in entradas if e and e.strip()][:MAX_SITES]
     vistos, res = set(), []
     for e in entradas:
-        s = validar_site(e, cnpj if len(entradas) == 1 else None, online)
+        s = validar_site(e, cnpj if len(entradas) == 1 else None, online, exibir)
         if s["dominio"] and s["dominio"] in vistos:
             s["decisao_final"] = "DUPLICADA"
             s["zona_abertura"].update(
@@ -263,7 +263,7 @@ if __name__ == "__main__":
     if not args:
         print(__doc__)
         sys.exit(1)
-    doc = rodar(args, cnpj, online)
+    doc = rodar(args, cnpj, online, exibir=print)
     for s in doc["sites"]:
         z = s["zona_abertura"]
         print(

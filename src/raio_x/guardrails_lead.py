@@ -32,8 +32,13 @@ import re
 import socket
 import ssl
 import sys
+import time
+import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
+
+from raio_x.empresas import IdentidadeInvalida
+from raio_x.site.consulta_brasilapi import SITUACOES, consultar_situacao
 
 # =========================================================== CONFIGURAÇÃO
 # Lista "Evite esses Sites" do Procon-SP (atualizar pela fonte oficial:
@@ -435,7 +440,84 @@ def _get_json(url, timeout=10, metodo="GET", corpo=None):
         return json.loads(resp.read())
 
 
-def etapa2_reputacao(r, cnpj=None):
+class _SemRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class _Corpo:
+    def __init__(self, resposta):
+        self._resposta = resposta
+
+    def __iter__(self):
+        return iter(lambda: self._resposta.read1(65536), b"")
+
+    def close(self):
+        self._resposta.close()
+
+
+def transporte_brasilapi(url, prazo_s):
+    """Transporte da consulta de CNPJ: um GET, sem seguir redirect e sem cache."""
+    req = urllib.request.Request(  # noqa: S310 — host HTTPS fixo, montado pela consulta.
+        url, headers={"User-Agent": "Sift-Guardrail"}
+    )
+    try:
+        resposta = urllib.request.build_opener(_SemRedirect).open(req, timeout=prazo_s)
+    except urllib.error.HTTPError as e:
+        e.close()
+        return e.code, ()
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, TimeoutError):
+            raise TimeoutError from None
+        raise
+    return resposta.status, _Corpo(resposta)
+
+
+def _g13_cnpj(r, cnpj, exibir):
+    """G13 — CNPJ, pela consulta avulsa da BrasilAPI (#271).
+
+    A resposta não é guardada (P8): `provas` leva só o resultado da checagem. Situação, data
+    de abertura e CNAE vão apenas para `exibir`, a tela de quem pediu a consulta.
+    """
+    a, prova = r["achados"], r["provas"]
+    prova["cnpj"] = "não verificado"
+    try:
+        resultado = consultar_situacao(
+            cnpj,
+            transporte=transporte_brasilapi,
+            relogio=time.monotonic,
+            dormir=time.sleep,
+            ativada=True,
+        )
+    except IdentidadeInvalida:
+        a.append(("HITL", "G13", "CNPJ não consultado (CNPJ inválido)"))
+        return
+    c = resultado.dados
+    if c is None:
+        a.append(("HITL", "G13", f"CNPJ não consultado ({resultado.codigo})"))
+        return
+    if exibir is not None:
+        if c.situacao is None:
+            situacao = "não informada"
+        else:
+            situacao = c.situacao if c.situacao in SITUACOES else "não reconhecida"
+        exibir(
+            f"CNPJ: situação {situacao}"
+            f" · aberto em {c.data_abertura or 'não informado'}"
+            f" · CNAE {c.cnae_principal or 'não informado'}"
+        )
+    if c.situacao is None:
+        # A fonte não disse que a empresa está inativa: não vira "não ativo".
+        a.append(("HITL", "G13", "CNPJ não verificado (situação não informada)"))
+        return
+    if c.situacao == "ATIVA":
+        prova["cnpj"] = "ativo"
+        return
+    prova["cnpj"] = "não ativo"
+    a.append(("BLOQUEIO", "G13", "CNPJ não ativo"))
+
+
+def etapa2_reputacao(r, cnpj=None, exibir=None):
     """Due diligence. Cada fonte que falhar vira HITL; nunca aprova sozinha."""
     a, dom = r["achados"], r["dominio"]
     prova = r.setdefault("provas", {})
@@ -482,21 +564,8 @@ def etapa2_reputacao(r, cnpj=None):
             )
         )
 
-    # G13 — CNPJ (BrasilAPI / Receita Federal)
     if cnpj:
-        try:
-            c = _get_json(
-                "https://brasilapi.com.br/api/cnpj/v1/" + re.sub(r"\D", "", cnpj)
-            )
-            prova["cnpj"] = (
-                f"{c.get('razao_social')} · {c.get('descricao_situacao_cadastral')} · aberto em {c.get('data_inicio_atividade')} · CNAE {c.get('cnae_fiscal_descricao')}"
-            )
-            if c.get("descricao_situacao_cadastral") != "ATIVA":
-                a.append(
-                    ("BLOQUEIO", "G13", f"CNPJ {c.get('descricao_situacao_cadastral')}")
-                )
-        except Exception as e:  # noqa: BLE001 — CNPJ não confirmado exige revisão humana.
-            a.append(("HITL", "G13", f"CNPJ não consultado ({e.__class__.__name__})"))
+        _g13_cnpj(r, cnpj, exibir)
     else:
         a.append(("HITL", "G13", "Lead sem CNPJ informado"))
 

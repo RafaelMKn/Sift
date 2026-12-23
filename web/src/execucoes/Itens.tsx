@@ -104,11 +104,12 @@ function trazerParaAJanela(texto: HTMLElement | null) {
 }
 
 /**
- * O erro de "Carregar mais", logo abaixo do botão. O alerta continua o mesmo
- * entre tentativas, para o foco não sair de "Tentar de novo"; o texto é
- * recriado a cada falha, para o leitor de tela anunciar cada erro uma vez.
+ * O erro do último pedido feito nos botões ("Carregar mais" ou "Atualizar
+ * itens"), logo abaixo deles. O alerta continua o mesmo entre tentativas, para
+ * o foco não sair de "Tentar de novo"; o texto é recriado a cada falha, para o
+ * leitor de tela anunciar cada erro uma vez.
  */
-function ErroAoCarregarMais({
+function ErroJuntoDosBotoes({
   vez,
   detalhe,
   aoTentarDeNovo,
@@ -154,9 +155,12 @@ function ListaFiltrada({
   }));
 
   // O botão que some (última página, erro resolvido) levaria o foco para o corpo.
+  // Devolve uma vez por ação, sem rolar: a lista é maior que a janela.
   useEffect(() => {
     if (!devolverFoco.current || pedindoMais) return;
-    if (document.activeElement === document.body) raiz.current?.focus();
+    if (document.activeElement !== document.body) return;
+    devolverFoco.current = false;
+    raiz.current?.focus({ preventScroll: true });
   });
 
   function acionar(pedido: "inicio" | "mais", e: MouseEvent) {
@@ -167,7 +171,8 @@ function ListaFiltrada({
   }
 
   const detalhe = `${erro?.texto}${lista ? " Mostrando os últimos itens carregados." : ""}`;
-  const erroDeMais = erro?.pedido === "mais" ? erro : null;
+  // Releitura (a primeira, o polling, "Atualizar agora") avisa acima da tabela.
+  const erroDoBotao = erro && erro.pedido !== "reler" ? erro : null;
 
   function tentarDeNovo() {
     if (!erro) return;
@@ -177,7 +182,7 @@ function ListaFiltrada({
 
   return (
     <div ref={raiz} tabIndex={-1} className="exec-lista-itens">
-      {erro && !erroDeMais && (
+      {erro && !erroDoBotao && (
         <AvisoDeErro
           titulo={TITULO_DO_ERRO}
           detalhe={detalhe}
@@ -220,9 +225,9 @@ function ListaFiltrada({
           </button>
         )}
       </div>
-      {erroDeMais && (
-        <ErroAoCarregarMais
-          vez={erroDeMais.vez}
+      {erroDoBotao && (
+        <ErroJuntoDosBotoes
+          vez={erroDoBotao.vez}
           detalhe={detalhe}
           aoTentarDeNovo={tentarDeNovo}
         />

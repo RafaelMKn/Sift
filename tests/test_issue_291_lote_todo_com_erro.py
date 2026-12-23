@@ -237,8 +237,8 @@ def test_issue_291_consulta_em_erro_conclui_com_o_aviso(tmp_path):
 
 # ------------------------------------------------------- cliente HTTP do BuscadorSite
 SEM_CLIENTE = (
-    "Não foi possível abrir o cliente HTTP da coleta. Confira a configuração "
-    "de rede ou de proxy de onde o Sift roda."
+    "A coleta não começou: confira a configuração de rede do computador onde "
+    "o Sift roda e envie de novo."
 )
 
 
@@ -284,7 +284,7 @@ def test_issue_291_tarefa_web_falha_quando_o_cliente_http_nao_abre(
         tarefa = _enviar(cliente, tmp_path)
         lotes = cliente.get("/api/lotes")
 
-    esperado = f"ColetaNaoIniciada: {SEM_CLIENTE}"
+    esperado = SEM_CLIENTE
     assert (tarefa["estado"], tarefa["erro"]) == ("falhou", esperado)
     [lote] = lotes.json()["lotes"]
     assert (lote["estado"], lote["erro"], lote["ativo"]) == ("falhou", esperado, False)

@@ -184,7 +184,7 @@
   gap: var(--ds-space-3);
   min-width: 0;
 }
-/* O aviso de "Carregar mais" rola até a janela com um respiro da borda. */
+/* O aviso junto dos botões de itens rola até a janela com um respiro da borda. */
 .execucoes .exec-acoes-itens + .exec-aviso {
   scroll-margin-block: var(--ds-space-3);
 }
