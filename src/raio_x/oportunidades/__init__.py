@@ -37,6 +37,7 @@ from raio_x.oportunidades.regras import (
     oportunidade_vencida,
 )
 from raio_x.oportunidades.servico import (
+    CODIGOS_COM_RESPOSTA,
     SEM_IA,
     AnaliseGravada,
     BriefingLido,
@@ -51,6 +52,7 @@ from raio_x.oportunidades.servico import (
 )
 
 __all__ = [
+    "CODIGOS_COM_RESPOSTA",
     "SEM_IA",
     "VERSAO_REGRAS",
     "AnaliseGravada",

@@ -44,6 +44,7 @@ from raio_x.oportunidades.entrada import (
     OfertaAnalisada,
     _conferir_oferta,
     _sha256,
+    chave_de_entrada,
     conferir_alvo,
     conferir_claims,
     conferir_entrada,
@@ -53,6 +54,7 @@ from raio_x.oportunidades.entrada import (
 )
 from raio_x.oportunidades.erros import CodigoDeRecusa
 from raio_x.oportunidades.regras import (
+    Contraindicacao,
     ContraindicacaoSustentada,
     EstadoDaOportunidade,
     Lacuna,
@@ -66,6 +68,8 @@ from raio_x.oportunidades.regras import (
 )
 
 SEM_IA = "sem_ia"
+# Os códigos de quem recebeu resposta da IA: só eles usam a chave dela.
+CODIGOS_COM_RESPOSTA = frozenset({"proposta", "sem_proposta"})
 _FORMA_DE_SHA256 = re.compile(r"[0-9a-f]{64}")
 _CODIGO = re.compile(r"[a-z][a-z0-9_]{0,59}")
 _DIGITOS_DE_TELEFONE = 8
@@ -78,6 +82,7 @@ class CodigoDaGravacao(StrEnum):
     CITACAO_FORA_DA_ENTRADA = "citacao_fora_da_entrada"
     CONTATO_NO_TEXTO = "contato_no_texto"
     PROPOSTA_SEM_IA = "proposta_sem_ia"
+    CODIGO_DIFERE_DA_CHAVE = "codigo_difere_da_chave"
     MARCA_FORA_DO_HISTORICO = "marca_fora_do_historico"
     LINHA_ADULTERADA = "linha_adulterada"
 
@@ -89,6 +94,7 @@ _MENSAGENS: dict[CodigoDaGravacao, str] = {
     CodigoDaGravacao.CITACAO_FORA_DA_ENTRADA: "A proposição cita um Claim que não está na entrada.",
     CodigoDaGravacao.CONTATO_NO_TEXTO: "O texto da proposição repete um telefone ou e-mail de um Claim.",
     CodigoDaGravacao.PROPOSTA_SEM_IA: "A chave `sem_ia` só vale para a proposição vazia.",
+    CodigoDaGravacao.CODIGO_DIFERE_DA_CHAVE: "A chave da IA só vale para `proposta` e `sem_proposta`; os demais códigos usam `sem_ia`.",
     CodigoDaGravacao.MARCA_FORA_DO_HISTORICO: "A marca de um Claim citado não está no histórico dele.",
     CodigoDaGravacao.LINHA_ADULTERADA: "A análise gravada não confere com o próprio conteúdo ou com as regras.",
 }
@@ -160,6 +166,20 @@ class AnaliseGravada:
     chave_da_ia: str
     oferta_sha256: str
     briefing: BriefingLido
+
+    @property
+    def proposicao(self) -> RegistroDaProposicao:
+        """O que foi gravado da resposta, para registrá-la de novo sem chamar a IA."""
+        lida = self.oportunidade
+        contraindicacoes = tuple(
+            Contraindicacao(c.descricao, tuple(s.claim_id for s in c.citacoes))
+            for c in lida.contraindicacoes
+        )
+        return RegistroDaProposicao(
+            self.codigo_da_proposicao,
+            Proposicao(lida.hipotese, lida.pergunta, lida.condicoes, contraindicacoes),
+            self.claims_da_proposicao,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,6 +281,8 @@ def _conferir_proposicao(
     codigo = _conferir_forma(_CODIGO, registro.codigo, CodigoDaGravacao.CODIGO_INVALIDO)
     proposta = registro.proposicao
     citados = {*_ids(registro.claim_ids)}
+    if (codigo in CODIGOS_COM_RESPOSTA) != (chave_da_ia != SEM_IA):
+        raise GravacaoRecusada(CodigoDaGravacao.CODIGO_DIFERE_DA_CHAVE)
     if chave_da_ia == SEM_IA and (citados or proposta != Proposicao()):
         raise GravacaoRecusada(CodigoDaGravacao.PROPOSTA_SEM_IA)
     citados.update(i for c in proposta.contraindicacoes for i in c.claim_ids)
@@ -538,6 +560,9 @@ class ServicoOportunidades:
     ) -> Registro:
         """Monta e grava a análise. `prazo` é o de frescor com que os Claims foram lidos.
 
+        Uma gravação só, depois da resposta ou da falha da IA. Sem IA, se a entrada já tem análise
+        com IA, nada novo é gravado e é ela que volta.
+
         A oferta é conferida só pela forma e pelo Workspace: o Portfólio não está no banco.
         """
         conferida = conferir_entrada(entrada)
@@ -618,6 +643,27 @@ class ServicoOportunidades:
         return self._existente(ws, oportunidade_id)[0].briefing
 
     # ------------------------------------------------------------------ leitura
+    def buscar_resposta(
+        self, entrada: EntradaDaAnalise, chave_da_ia: str
+    ) -> AnaliseGravada | None:
+        """A análise desta entrada que esta IA já respondeu; se há uma, não é preciso chamá-la."""
+        conferida = conferir_entrada(entrada)
+        _conferir_forma(_FORMA_DE_SHA256, chave_da_ia, CodigoDaGravacao.CHAVE_INVALIDA)
+        ws = conferida.workspace_id
+        oportunidade_id = self._arm.buscar_analise(
+            ws,
+            {
+                "alvo_tipo": conferida.alvo.tipo,
+                "alvo_id": conferida.alvo.id,
+                "oferta_id": conferida.oferta.oferta_id,
+                "chave_de_entrada": chave_de_entrada(conferida),
+                "chave_da_ia": chave_da_ia,
+            },
+        )
+        return (
+            None if oportunidade_id is None else self._existente(ws, oportunidade_id)[0]
+        )
+
     def obter(self, workspace_id: str, oportunidade_id: str) -> AnaliseGravada | None:
         lida = self._ler(validar_workspace(workspace_id), texto(oportunidade_id))
         return None if lida is None else lida[0]

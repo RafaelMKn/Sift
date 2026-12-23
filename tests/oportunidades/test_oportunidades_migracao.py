@@ -10,6 +10,7 @@ import pytest
 from oportunidades_sqlite_suporte import (
     FIT,
     OUTRA_IA,
+    SEM_PROPOSTA,
     TABELAS,
     WS_A,
     WS_B,
@@ -429,7 +430,7 @@ def test_issue_315_adaptador_recusa_linhas_fora_do_contrato(cheio):
 
 # ------------------------------------------------------------------ backup
 def test_issue_315_backup_e_restauracao_preservam_as_analises(cheio, tmp_path):
-    cheio.gravar(chave_da_ia=OUTRA_IA)
+    cheio.gravar(proposicao=SEM_PROPOSTA, chave_da_ia=OUTRA_IA)
     antes, analises = (
         _tudo(cheio.arm.tx),
         cheio.servico.historico(WS_A, cheio.alvo(), "oferta-1"),

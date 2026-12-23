@@ -13,6 +13,7 @@ from oportunidades_sqlite_suporte import (
     OUTRA_IA,
     PRAZO,
     PROPOSTA,
+    SEM_PROPOSTA,
     TABELAS,
     TELEFONE,
     VAZIA,
@@ -142,7 +143,7 @@ def test_issue_315_sem_ia_e_depois_com_ia_sao_duas_linhas(banco):
     assert primeira is not None
     assert primeira.oportunidade.hipotese is None
     # Par oposto: a mesma IA outra vez não duplica, e repetir sem IA não tira a vigente.
-    assert not banco.gravar(proposicao=VAZIA, chave_da_ia=COM_IA).criada
+    assert not banco.gravar(proposicao=SEM_PROPOSTA, chave_da_ia=COM_IA).criada
     assert not banco.gravar().criada
     assert ids(banco) == ["op-1", "op-2"]
     assert banco.gravar(proposicao=PROPOSTA, chave_da_ia=OUTRA_IA).criada
@@ -173,6 +174,103 @@ def test_issue_315_historico_e_por_alvo_e_oferta(banco):
     vizinha = Alvo("company", "empresa-vizinha")
     assert banco.servico.historico(WS_A, vizinha, "oferta-1") == ()
     assert banco.servico.vigente(WS_A, vizinha, "oferta-1") is None
+
+
+# ------------------------------------------------------------------ IA que falha e que responde
+def test_issue_315_falha_e_depois_proposta_deixa_duas_linhas(banco):
+    primeira = banco.gravar(proposicao=VAZIA).analise
+    assert primeira.codigo_da_proposicao == "falha_do_provedor"
+    assert banco.gravar(proposicao=PROPOSTA, chave_da_ia=COM_IA).criada
+    assert (ids(banco), vigente(banco)) == (["op-1", "op-2"], "op-2")
+
+
+def test_issue_315_falha_depois_da_proposta_nao_grava_nem_a_esconde(banco):
+    proposta = banco.gravar(proposicao=PROPOSTA, chave_da_ia=COM_IA).analise
+    falha = banco.gravar(proposicao=VAZIA)
+    assert (falha.criada, falha.analise) == (False, proposta)
+    assert vigente(banco) == "op-1"
+    assert banco.contar("oportunidade") == banco.contar("oportunidade_vigencia") == 1
+
+
+def test_issue_315_duas_falhas_deixam_uma_linha_com_o_primeiro_motivo(banco):
+    banco.gravar(proposicao=VAZIA)
+    segunda = banco.gravar(proposicao=RegistroDaProposicao("prazo_esgotado"))
+    assert not segunda.criada
+    assert segunda.analise.codigo_da_proposicao == "falha_do_provedor"
+    assert banco.contar("oportunidade") == 1
+
+
+@pytest.mark.parametrize("volta", [(PROPOSTA, OUTRA_IA), (VAZIA, SEM_IA)])
+def test_issue_315_entrada_que_volta_recupera_a_ultima_analise_com_ia(banco, volta):
+    a, b = banco.entrada(nota=7), banco.entrada(nota=3)
+    banco.gravar(a, proposicao=VAZIA)
+    banco.gravar(a, proposicao=PROPOSTA, chave_da_ia=COM_IA)
+    banco.gravar(a, proposicao=PROPOSTA, chave_da_ia=OUTRA_IA)
+    banco.gravar(b, proposicao=VAZIA)
+    # Entrada nova com falha: ela vale, e a proposta antiga continua legível.
+    assert vigente(banco) == "op-4"
+    antiga = banco.servico.obter(WS_A, "op-3")
+    assert antiga is not None and antiga.oportunidade.hipotese == "Atendimento manual."
+    proposicao, chave = volta
+    assert not banco.gravar(a, proposicao=proposicao, chave_da_ia=chave).criada
+    assert vigente(banco) == "op-3"
+    assert banco.contar("oportunidade") == 4
+
+
+def test_issue_315_repetir_uma_ia_nao_tira_a_outra_de_vigor(banco):
+    for chave in (COM_IA, OUTRA_IA):
+        assert banco.gravar(proposicao=PROPOSTA, chave_da_ia=chave).criada
+    assert not banco.gravar(proposicao=PROPOSTA, chave_da_ia=COM_IA).criada
+    assert vigente(banco) == "op-2"
+
+
+def test_issue_315_entrada_sem_ia_que_volta_vale_mais_que_a_ia_da_outra(banco):
+    a, b = banco.entrada(nota=7), banco.entrada(nota=3)
+    banco.gravar(a, proposicao=VAZIA)
+    banco.gravar(b, proposicao=PROPOSTA, chave_da_ia=COM_IA)
+    assert vigente(banco) == "op-2"
+    assert not banco.gravar(a, proposicao=VAZIA).criada
+    assert vigente(banco) == "op-1"
+
+
+def test_issue_315_ia_repetida_assume_o_lugar_da_analise_sem_ia(banco):
+    """O serviço não deixa `sem_ia` à frente; aqui a vigência foi posta por SQL direto."""
+    banco.gravar(proposicao=VAZIA)
+    for proposicao, chave in ((PROPOSTA, COM_IA), (VAZIA, SEM_IA)):
+        banco.gravar(proposicao=PROPOSTA, chave_da_ia=COM_IA)
+        banco.arm.tx.execute(
+            "INSERT INTO oportunidade_vigencia SELECT workspace_id, MAX(sequencia) + 1,"
+            " 'op-1', 'x' FROM oportunidade_vigencia"
+        )
+        assert vigente(banco) == "op-1"
+        assert not banco.gravar(proposicao=proposicao, chave_da_ia=chave).criada
+        assert vigente(banco) == "op-2"
+
+
+def test_issue_315_resposta_gravada_e_achada_pela_entrada_e_pela_chave(banco):
+    a, b = banco.entrada(nota=7), banco.entrada(nota=3)
+    banco.gravar(a, proposicao=VAZIA)
+    assert banco.servico.buscar_resposta(a, COM_IA) is None
+    contra = Contraindicacao("Já resolvido.", ("claim-telefone",))
+    sem_claim_que_sustente = Contraindicacao("Não gravada.", ("claim-agenda",))
+    proposta = replace(PROPOSTA.proposicao, contraindicacoes=(contra,))
+    da_ia = replace(proposta, contraindicacoes=(contra, sem_claim_que_sustente))
+    resposta = replace(PROPOSTA, proposicao=da_ia)
+    gravada = banco.gravar(a, proposicao=resposta, chave_da_ia=COM_IA).analise
+    achada = banco.servico.buscar_resposta(a, COM_IA)
+    assert achada == gravada
+    citados = ("claim-agenda", "claim-atendimento", "claim-telefone")
+    assert achada.proposicao == RegistroDaProposicao("proposta", proposta, citados)
+    for outra, chave in ((a, OUTRA_IA), (b, COM_IA), (banco.entrada(WS_B), COM_IA)):
+        assert banco.servico.buscar_resposta(outra, chave) is None
+    recusa(
+        CodigoDaGravacao.CHAVE_INVALIDA,
+        lambda: banco.servico.buscar_resposta(a, SEM_IA),
+    )
+    # A resposta achada serve para pôr a análise em vigor sem chamar a IA.
+    banco.gravar(b, proposicao=VAZIA)
+    assert not banco.gravar(a, proposicao=achada.proposicao, chave_da_ia=COM_IA).criada
+    assert vigente(banco) == gravada.oportunidade.oportunidade_id
 
 
 # ------------------------------------------------------------------ isolamento e referências
@@ -289,12 +387,17 @@ def test_issue_315_falha_numa_transacao_maior_nao_deixa_metade(banco):
 def test_issue_315_codigo_e_conferido_so_pela_forma(banco, codigo, aceito):
     for extra in (
         {"fit": replace(FIT, codigo=codigo)},
-        {"proposicao": replace(VAZIA, codigo=codigo), "chave_da_ia": COM_IA},
+        {"proposicao": replace(VAZIA, codigo=codigo), "da_oferta": "oferta-2"},
     ):
+        da_oferta = oferta(oferta_id=extra.pop("da_oferta", "oferta-1"))
+        entrada = banco.entrada(da_oferta=da_oferta)
         if aceito:
-            assert banco.gravar(**extra).criada
+            assert banco.gravar(entrada, **extra).criada
         else:
-            recusa(CodigoDaGravacao.CODIGO_INVALIDO, lambda e=extra: banco.gravar(**e))
+            recusa(
+                CodigoDaGravacao.CODIGO_INVALIDO,
+                lambda i=entrada, e=extra: banco.gravar(i, **e),
+            )
 
 
 @pytest.mark.parametrize("chave", ["", "sem ia", "A" * 64, "a" * 63, None])
@@ -310,7 +413,7 @@ def test_issue_315_chave_fora_da_forma_e_recusada(banco, chave):
 def test_issue_315_proposta_nao_entra_como_analise_sem_ia(banco):
     """Se entrasse, a análise sem IA da mesma entrada devolveria o texto da IA."""
     so_citacao = replace(VAZIA, claim_ids=("claim-agenda",))
-    for registro in (PROPOSTA, so_citacao):
+    for registro in (replace(PROPOSTA, codigo=VAZIA.codigo), so_citacao):
         recusa(
             CodigoDaGravacao.PROPOSTA_SEM_IA,
             lambda r=registro: banco.gravar(proposicao=r, chave_da_ia=SEM_IA),
@@ -319,13 +422,30 @@ def test_issue_315_proposta_nao_entra_como_analise_sem_ia(banco):
     assert banco.gravar(proposicao=PROPOSTA, chave_da_ia=COM_IA).criada
 
 
-def test_issue_315_falha_da_ia_nao_ocupa_a_chave_dela(banco):
-    falha = RegistroDaProposicao("falha_do_provedor")
-    primeira = banco.gravar(proposicao=falha, chave_da_ia=SEM_IA).analise
-    assert primeira.codigo_da_proposicao == "falha_do_provedor"
-    segunda = banco.gravar(proposicao=PROPOSTA, chave_da_ia=COM_IA)
-    assert segunda.criada
-    assert vigente(banco) == segunda.analise.oportunidade.oportunidade_id
+@pytest.mark.parametrize(
+    ("codigo", "chave", "aceito"),
+    [
+        ("proposta", COM_IA, True),
+        ("sem_proposta", COM_IA, True),
+        ("falha_do_provedor", COM_IA, False),
+        ("proposta_recusada", COM_IA, False),
+        ("falha_do_provedor", SEM_IA, True),
+        ("proposta", SEM_IA, False),
+        ("sem_proposta", SEM_IA, False),
+    ],
+)
+def test_issue_315_so_a_ia_que_respondeu_usa_a_chave_dela(banco, codigo, chave, aceito):
+    def gravar():
+        registro = RegistroDaProposicao(codigo)
+        return banco.gravar(proposicao=registro, chave_da_ia=chave)
+
+    if aceito:
+        primeira = gravar()
+        assert primeira.criada
+        assert gravar() == replace(primeira, criada=False)
+    else:
+        recusa(CodigoDaGravacao.CODIGO_DIFERE_DA_CHAVE, gravar)
+    assert banco.contar("oportunidade") == int(aceito)
 
 
 def test_issue_315_registro_de_outro_tipo_e_citacao_de_fora_sao_recusados(banco):
@@ -338,7 +458,8 @@ def test_issue_315_registro_de_outro_tipo_e_citacao_de_fora_sao_recusados(banco)
     recusa(
         CodigoDaGravacao.CITACAO_FORA_DA_ENTRADA,
         lambda: banco.gravar(
-            proposicao=replace(VAZIA, claim_ids=("claim-x",)), chave_da_ia=COM_IA
+            proposicao=replace(SEM_PROPOSTA, claim_ids=("claim-x",)),
+            chave_da_ia=COM_IA,
         ),
     )
 

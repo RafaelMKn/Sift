@@ -31,7 +31,8 @@ COM_IA = "a" * 64
 OUTRA_IA = "b" * 64
 PADRAO = "padrao"
 FIT = RegistroDoFit("c" * 64, "calculado")
-VAZIA = RegistroDaProposicao("sem_proposta")
+VAZIA = RegistroDaProposicao("falha_do_provedor")
+SEM_PROPOSTA = RegistroDaProposicao("sem_proposta")
 PROPOSTA = RegistroDaProposicao(
     "proposta",
     Proposicao(hipotese="Atendimento manual.", pergunta="Como atendem hoje?"),

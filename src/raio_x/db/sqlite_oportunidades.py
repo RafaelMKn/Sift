@@ -39,6 +39,7 @@ _TABELAS: dict[str, tuple[str, ...]] = {
     "oportunidade_contraindicacao_claim": ("posicao", "claim_id"),
 }
 _VERSAO = ("autor", "motivo", "texto_da_pessoa", "em", "conteudo_sha256")
+_SEM_IA = "sem_ia"
 _UNICA = ("alvo_tipo", "alvo_id", "oferta_id", "chave_de_entrada", "chave_da_ia")
 
 # A última vigência de cada análise; a maior de um alvo e oferta é a da vigente.
@@ -105,32 +106,43 @@ class OportunidadesSqlite:
         with escrita(self._c.tx) as tx, _tudo_ou_nada(tx):
             existente = self.buscar_analise(workspace_id, nova)
             oportunidade_id = existente or self._inserir_partes(workspace_id, linhas)
-            if existente is None or self._entrada_vigente(
-                workspace_id, nova
-            ) != nova.get("chave_de_entrada"):
+            if existente is None or self._passa_a_frente(existente, nova):
                 self._por_em_vigor(workspace_id, oportunidade_id, em)
         return oportunidade_id, existente is None
 
     @traduzindo
     def buscar_analise(self, workspace_id: str, cabeca: Linha) -> str | None:
-        condicao = " AND ".join(f"{c} = ?" for c in _UNICA)
+        # Com `sem_ia`, servem todas as análises da entrada: primeiro a última com IA.
         linha = um(
             self._c.tx.execute(
-                f"SELECT oportunidade_id FROM oportunidade WHERE workspace_id = ? AND {condicao}",  # noqa: S608
+                f"SELECT oportunidade_id FROM oportunidade JOIN ({_ORDEM}) USING (workspace_id, oportunidade_id)"  # noqa: S608
+                " WHERE alvo_tipo = ? AND alvo_id = ? AND oferta_id = ? AND chave_de_entrada = ?"
+                f" AND ? IN (chave_da_ia, '{_SEM_IA}')"
+                f" ORDER BY chave_da_ia = '{_SEM_IA}', sequencia DESC LIMIT 1",
                 (workspace_id, *(cabeca.get(c) for c in _UNICA)),
             )
         )
         return None if linha is None else str(linha["oportunidade_id"])
 
-    def _entrada_vigente(self, workspace_id: str, nova: Linha) -> str | None:
-        linha = um(
+    def _passa_a_frente(self, oportunidade_id: str, nova: Linha) -> bool:
+        """A análise repetida volta a valer se a vigente é de outra entrada ou é a sem IA desta."""
+        vigente = um(
             self._c.tx.execute(
-                f"SELECT chave_de_entrada FROM oportunidade JOIN ({_ORDEM}) USING (workspace_id, oportunidade_id)"  # noqa: S608
-                " WHERE alvo_tipo = ? AND alvo_id = ? AND oferta_id = ? ORDER BY sequencia DESC LIMIT 1",
-                (workspace_id, nova["alvo_tipo"], nova["alvo_id"], nova["oferta_id"]),
+                f"SELECT oportunidade_id, chave_de_entrada, chave_da_ia FROM oportunidade JOIN ({_ORDEM})"  # noqa: S608
+                " USING (workspace_id, oportunidade_id) WHERE alvo_tipo = ? AND alvo_id = ? AND oferta_id = ?"
+                " ORDER BY sequencia DESC LIMIT 1",
+                [
+                    nova[c]
+                    for c in ("workspace_id", "alvo_tipo", "alvo_id", "oferta_id")
+                ],
             )
         )
-        return None if linha is None else str(linha["chave_de_entrada"])
+        if vigente is None or vigente["chave_de_entrada"] != nova["chave_de_entrada"]:
+            return True
+        return bool(
+            vigente["chave_da_ia"] == _SEM_IA
+            and vigente["oportunidade_id"] != oportunidade_id
+        )
 
     def _por_em_vigor(self, workspace_id: str, oportunidade_id: str, em: str) -> None:
         self._c.tx.execute(

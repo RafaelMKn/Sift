@@ -62,9 +62,11 @@ Lacuna não afirma ausência: um Claim `desconhecido` não vira fato nem "não t
 | Claim | id, papel (`sinal`, `contraindicacao` ou `lacuna`), marca ou motivo da lacuna, ids das evidências |
 | Edição do briefing | versão, autor, motivo, texto da pessoa, data |
 
-- **Uma linha por entrada e IA.** A chave é Workspace, alvo, oferta, `chave_de_entrada` e `chave_da_ia` (`sem_ia` ou um SHA-256). Repetir a mesma análise devolve a gravada, com `criada` falso. Sem IA e depois com IA são duas linhas. `sem_ia` só aceita a proposição vazia.
-- **IA que falhou.** Grave com `sem_ia` e o código da falha. Com a chave da IA, a falha ocuparia o lugar da tentativa seguinte, que voltaria como repetida.
-- **Vigente.** É a última gravada para o alvo e a oferta, pela ordem de gravação, não pela data. Se uma entrada antiga volta a valer (o Fit vai de 7 a 3 e volta a 7), a análise dela volta a ser a vigente, sem duplicar. Repetir uma análise da entrada que já está em vigor não troca a vigente.
+- **Uma linha por entrada e IA.** A chave é Workspace, alvo, oferta, `chave_de_entrada` e `chave_da_ia` (`sem_ia` ou um SHA-256). Repetir a mesma análise devolve a gravada, com `criada` falso. Sem IA e depois com IA são duas linhas.
+- **A chave da IA é só de quem recebeu resposta.** Os códigos `proposta` e `sem_proposta` usam o SHA-256. Todos os outros (falha, prazo, resposta recusada, IA não configurada) usam `sem_ia`, com a proposição vazia. A gravação é uma só, depois da chamada. O código em `sem_ia` é o primeiro motivo, não o atual.
+- **`sem_ia` não passa à frente da IA.** Se a entrada já tem análise com IA, nada novo é gravado, e a última com IA dessa entrada fica vigente.
+- **Resposta que já existe.** `buscar_resposta` diz se a entrada já tem resposta daquela IA, para não chamá-la de novo. Para pôr a análise achada em vigor, registre a `proposicao` dela com a mesma chave.
+- **Vigente.** É a última gravada para o alvo e a oferta, pela ordem de gravação, não pela data. Se uma entrada antiga volta a valer (o Fit vai de 7 a 3 e volta a 7), a análise dela volta a ser a vigente, sem duplicar. Repetir uma análise da entrada que já está em vigor não troca a vigente, salvo se a vigente for a sem IA e a repetida tiver IA.
 - **Só de acréscimo.** O banco recusa alterar, apagar, substituir e acrescentar partes a uma análise fechada, também por SQL direto. Uma falha não deixa análise pela metade, nem dentro de uma transação maior. A versão 1 do briefing é montada da análise e não é gravada; a primeira edição é a 2.
 - **Claims conferidos.** Cada Claim da entrada é relido do banco com o mesmo `prazo` de frescor. Se o valor, o estado ou as evidências não forem os gravados, a análise é recusada.
 - **Nenhum valor de Claim é copiado.** A tabela guarda o id e a marca (SHA-256 do campo e do valor). A proposição que repete o telefone ou o e-mail de um Claim da entrada é recusada. O texto que uma pessoa escreve ao editar o briefing é guardado como veio.
@@ -83,6 +85,7 @@ Recusas próprias da gravação (`GravacaoRecusada`), sempre com mensagem fixa, 
 | `citacao_fora_da_entrada` | proposição cita Claim que não está na entrada |
 | `contato_no_texto` | proposição repete telefone ou e-mail de um Claim |
 | `proposta_sem_ia` | proposição com texto ou citação gravada com a chave `sem_ia` |
+| `codigo_difere_da_chave` | chave da IA com código de falha, ou `sem_ia` com `proposta` ou `sem_proposta` |
 | `marca_fora_do_historico` | marca gravada que não está no histórico do Claim |
 | `linha_adulterada` | análise ou edição que não confere |
 

@@ -21,14 +21,17 @@ class ArmazenamentoOportunidades(Protocol):
 
         "Nada" vale também dentro de uma transação maior que quem chama confirme depois.
 
-        Se já existe análise do alvo e da oferta com a mesma `chave_de_entrada` e `chave_da_ia`,
-        nada é duplicado e o id devolvido é o dela. A análise nova passa a ser a vigente; a
-        repetida só volta a ser se a entrada da vigente for outra.
+        Se `buscar_analise` acha uma, nada é duplicado e o id devolvido é o dela. A análise nova
+        passa a ser a vigente. A repetida só volta a ser se a vigente for de outra entrada, ou se
+        for a sem IA e a repetida tiver IA.
         """
         ...
 
     def buscar_analise(self, workspace_id: str, cabeca: Linha) -> str | None:
-        """Id da análise com o alvo, a oferta e as duas chaves da linha `oportunidade` dada."""
+        """Id da análise com o alvo, a oferta e as duas chaves da linha `oportunidade` dada.
+
+        Com `sem_ia`, a última análise com IA da mesma entrada tem preferência.
+        """
         ...
 
     def obter_analise(
