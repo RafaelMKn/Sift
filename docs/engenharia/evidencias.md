@@ -165,8 +165,10 @@ Um site pode ser de várias unidades. Antes de ligar um contato a uma delas, é 
 | --- | --- |
 | `sem_cnpj` | O site não mostra CNPJ, com ou sem CNPJ do alvo. |
 | `confirmada` | O site mostra só o CNPJ do alvo. |
-| `varias_unidades` | O site mostra o CNPJ do alvo e outros, ou só CNPJs de outras unidades da mesma raiz. |
-| `divergente` | O site mostra CNPJ, não mostra o do alvo, e ao menos um é de outra raiz. Também quando o alvo não tem CNPJ (`None`) e o site mostra algum. |
+| `varias_unidades` | O site mostra o CNPJ do alvo e outros. Também quando não mostra o do alvo, mas mostra ao menos um da mesma raiz, com ou sem CNPJ de outra raiz. |
+| `divergente` | O site só mostra CNPJ de outra raiz. Também quando o alvo não tem CNPJ (`None`) e o site mostra algum. |
+
+A mesma raiz conta aqui como a mesma empresa, como no conector do site; isso não funde Companies (regra 1 da [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md)). O caso do alvo sem CNPJ tem um limite aceito: um candidato cujo site mostra a matriz e uma filial fica sem os dados do site.
 
 A comparação usa os 14 dígitos: máscara, ordem e repetição não mudam o resultado. `cnpjs_no_site` é uma lista, tupla ou conjunto com os CNPJs de **todas** as páginas lidas. Faltar um CNPJ na lista pode transformar `varias_unidades` em `confirmada`.
 
@@ -183,7 +185,7 @@ O que **não** decide:
 - **Raiz, CNPJ incompleto ou com dígito verificador errado.** Não citam a unidade e não contam como outra empresa.
 - **CNPJ alfanumérico.** Segue a regra do projeto: `normalizar_cnpj` só aceita dígitos. Como argumento, é recusado; dentro do trecho, não é reconhecido. Quando `normalizar_cnpj` passar a aceitá-lo, esta leitura precisa mudar junto.
 
-**Passe o trecho inteiro.** A função só vê o texto que recebe. A extração do site corta `origem.trecho` em 160 caracteres (`LIMITE_TRECHO`, em `raio_x.site.extracao`); se o segundo CNPJ ficar depois do corte, o trecho parece citar uma unidade só.
+**Passe a frase inteira.** A função só vê o texto que recebe. A extração do site corta `origem.trecho` em 160 caracteres (`LIMITE_TRECHO`, em `raio_x.site.extracao`); se o segundo CNPJ ficar depois do corte, o trecho parece citar uma unidade só. O que fazer com o trecho cortado é regra de quem chama, na #326.
 
 Trecho vazio, CNPJ inválido ou argumento de outro tipo levanta `EvidenciaInvalida`, sem repetir o valor. Um CNPJ inválido em `cnpjs_no_site` recusa a lista inteira.
 

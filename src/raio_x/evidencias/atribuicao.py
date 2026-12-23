@@ -59,8 +59,9 @@ def situacao_do_site(
 ) -> SituacaoDoSite:
     """Compara os CNPJs que o site mostra com o da unidade; `None` é alvo sem CNPJ.
 
-    `varias_unidades` vale quando o site mostra o alvo e outros, ou só outras unidades da mesma
-    raiz. Sem CNPJ do alvo, um site que mostra CNPJ é `divergente`: nada o liga ao alvo.
+    A mesma raiz é a mesma empresa: basta uma unidade dela, junto ou não de outra empresa, para
+    `varias_unidades`. Sem CNPJ do alvo, um site que mostra CNPJ é `divergente`: nada o liga
+    ao alvo.
     """
     if not isinstance(cnpjs_no_site, list | tuple | AbstractSet):
         raise EvidenciaInvalida(
@@ -74,9 +75,7 @@ def situacao_do_site(
         return SituacaoDoSite.SEM_CNPJ
     if no_site == {alvo}:
         return SituacaoDoSite.CONFIRMADA
-    if alvo is None:
-        return SituacaoDoSite.DIVERGENTE
-    if alvo in no_site or {c[:_RAIZ] for c in no_site} == {alvo[:_RAIZ]}:
+    if alvo is not None and any(c[:_RAIZ] == alvo[:_RAIZ] for c in no_site):
         return SituacaoDoSite.VARIAS_UNIDADES
     return SituacaoDoSite.DIVERGENTE
 

@@ -69,12 +69,13 @@ LARGURA_TOTAL = str.maketrans("0123456789", "０１２３４５６７８９")
         ([MATRIZ, FILIAL], FILIAL, "varias_unidades"),
         ([MATRIZ, OUTRA_EMPRESA], MATRIZ, "varias_unidades"),
         ([FILIAL], FILIAL, "confirmada"),
-        # Só outras unidades da mesma raiz. Oposto: uma raiz diferente entre elas.
+        # Sem o do alvo, com outra unidade da mesma raiz. Oposto: só outra raiz.
         ([MATRIZ], FILIAL, "varias_unidades"),
         ([MATRIZ, OUTRA_FILIAL], FILIAL, "varias_unidades"),
-        ([MATRIZ, OUTRA_EMPRESA], FILIAL, "divergente"),
-        # Vários CNPJs, nenhum da empresa do alvo.
-        ([OUTRA_EMPRESA, TERCEIRA_EMPRESA], MATRIZ, "divergente"),
+        ([OUTRA_EMPRESA], FILIAL, "divergente"),
+        # A mesma raiz junto de outra empresa. Oposto: duas empresas, nenhuma a do alvo.
+        ([MATRIZ, OUTRA_EMPRESA], FILIAL, "varias_unidades"),
+        ([TERCEIRA_EMPRESA, OUTRA_EMPRESA], FILIAL, "divergente"),
         # Alvo sem CNPJ: nunca `confirmada`. Oposto: o mesmo site, com o CNPJ do alvo.
         ([], None, "sem_cnpj"),
         ([MATRIZ], None, "divergente"),
