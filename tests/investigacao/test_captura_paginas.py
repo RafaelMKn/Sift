@@ -237,6 +237,10 @@ def _matriz() -> dict[str, dict[str, object]]:
         "inicial-sem-conexao": {f"{SITE}/": _sem_conexao},
         "nao-html": {f"{SITE}/": resposta(b"%PDF", "application/pdf")},
         "sem-pista": {f"{SITE}/": pagina(html("<h1>Clínica Teste</h1>"))},
+        "charset-hex": {f"{SITE}/": resposta(duas, "text/html; charset=hex")},
+        "charset-undefined": {
+            f"{SITE}/": resposta(duas, "text/html; charset=undefined")
+        },
         "repetido": {f"{SITE}/": pagina(duas)},
         "vazio": {},
     }

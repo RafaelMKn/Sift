@@ -18,6 +18,7 @@ from site_conector import (
     ambiente,
     aprova_tudo,
     dns_publico,
+    formatado,
     html,
     menu,
     site_completo,
@@ -333,6 +334,39 @@ def test_issue_275_a_falha_nao_leva_endereco_nem_conteudo() -> None:
     assert repr(resultado.falha) == (
         "<FalhaDaFonte.ERRO_DO_SERVIDOR: 'erro_do_servidor'>"
     )
+
+
+# ------------------------------------------------------------------ charset do cabeçalho
+COM_ACENTO = html(f"<p>Clínica São João - CNPJ {formatado(CNPJ)}</p>")
+NAO_SAO_DE_TEXTO = ("hex", "base64", "rot13", "zlib", "undefined", "idna", "punycode")
+
+
+def com_charset(charset: str, corpo: bytes = COM_ACENTO) -> httpx.Response:
+    return status(200, corpo, **{"content-type": f"text/html; charset={charset}"})
+
+
+@pytest.mark.parametrize("charset", [*NAO_SAO_DE_TEXTO, "PunyCode", '"hex"', "nada"])
+def test_issue_275_charset_que_nao_e_de_texto_e_lido_em_utf_8(charset: str) -> None:
+    em_utf_8 = ler({INICIAL: com_charset("utf-8")})
+    assert [a.para for a in em_utf_8.arestas] == [Node("cnpj", CNPJ)]
+    assert ler({INICIAL: com_charset(charset)}) == em_utf_8  # mesmo trecho, sem falha
+
+
+def test_issue_275_charset_de_texto_continua_valendo() -> None:
+    """Par oposto: o acento só sai certo com a codificação que o cabeçalho diz."""
+    corpo = COM_ACENTO.decode("utf-8").encode("iso-8859-1")
+    em_utf_8 = ler({INICIAL: com_charset("utf-8")})
+    assert ler({INICIAL: com_charset("iso-8859-1", corpo)}) == em_utf_8
+    assert ler({INICIAL: com_charset("hex", corpo)}) != em_utf_8
+
+
+@pytest.mark.parametrize("charset", [*NAO_SAO_DE_TEXTO, "a\0b", "", "../x", "x" * 5000])
+def test_issue_275_nenhum_nome_de_charset_derruba_a_pagina(charset: str) -> None:
+    tipo = f"text/html; charset={charset}"
+    recebida = Pagina(INICIAL, 200, tipo, len(COM_ACENTO), None, corpo=COM_ACENTO)
+    lida = pagina_do_site(recebida)
+    assert lida.dados is not None and [c.valor for c in lida.dados.cnpjs] == [CNPJ]
+    assert "Clínica São João" in repr(lida.lida)
 
 
 # ------------------------------------------------------------------ página recebida

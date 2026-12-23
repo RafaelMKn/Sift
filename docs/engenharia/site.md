@@ -235,6 +235,7 @@ As fixtures e os testes usam domínios reservados (`.example`). Os hosts que o c
 - `ConectorSite.resolver_dominio_oficial(candidatos, *, cnpj, dominios_do_catalogo)` lê os candidatos (no máximo 5, `ValueError` acima) e devolve a decisão abaixo.
 - `BuscadorSite` é o buscador do caminho padrão: contexto síncrono e chamável `buscar(url) -> dict`, no formato de hoje da coleta.
 - `ler_site(transporte, url) -> LeituraDoSite` busca as páginas; `pagina_do_site(pagina) -> PaginaDoSite` só transforma uma `Pagina` já recebida em texto e campos, sem buscar; `falha_da_leitura(leitura)` diz se o site respondeu. Quem lê com `ler_site` e monta o próprio `Result` passa a ele essa falha.
+- **Charset.** A página é lida no `charset` do cabeçalho, com byte inválido trocado por `�`. Sem charset, com um desconhecido ou com um que não é de texto (`hex`, `zlib`, `undefined`, `punycode`), vale UTF-8: um valor errado nele não derruba a leitura nem conta como falha.
 
 ### Falha da fonte (#275)
 

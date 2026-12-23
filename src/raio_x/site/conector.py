@@ -249,18 +249,28 @@ def _prioritarias(inicial: PaginaDoSite) -> list[str]:
     return [escolhidas[c] for c in PAGINAS_PRIORITARIAS if c in escolhidas]
 
 
+# Codecs de texto do Python que não são codificação de página. `punycode` às vezes decodifica sem
+# erro e corta o texto no último hífen; os outros dois sempre falham.
+_CODECS_SEM_PAGINA: Final = frozenset({"idna", "punycode", "undefined"})
+
+
 def _html_de(pagina: Pagina) -> str:
-    """Texto do corpo, no `charset` do cabeçalho (ou UTF-8); byte inválido vira `�`."""
+    """Texto do corpo, no `charset` do cabeçalho; byte inválido vira `�`.
+
+    Sem charset, ou com um desconhecido ou que não é de texto (`hex`, `zlib`), vale UTF-8: quem
+    escolhe o cabeçalho é o site, e um valor errado nele não derruba a leitura.
+    """
     charset = "utf-8"
     for parte in (pagina.tipo_conteudo or "").split(";")[1:]:
         chave, _, valor = parte.partition("=")
         if chave.strip().lower() == "charset":
             charset = valor.strip().strip("\"'") or charset
     try:
-        codecs.lookup(charset)
-    except LookupError:
-        charset = "utf-8"
-    return pagina.corpo.decode(charset, errors="replace")
+        if codecs.lookup(charset).name in _CODECS_SEM_PAGINA:
+            charset = "utf-8"
+        return pagina.corpo.decode(charset, errors="replace")
+    except (LookupError, ValueError):
+        return pagina.corpo.decode("utf-8", errors="replace")
 
 
 def pagina_do_site(pagina: Pagina) -> PaginaDoSite:
