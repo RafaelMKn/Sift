@@ -77,14 +77,12 @@ describe("funil, orçamento, motivo e parciais", () => {
     ).toHaveTextContent("A execução ainda não parou.");
   });
 
-  it("agrupa os eventos por fonte e guarda os sem fonte à parte", async () => {
+  it("lista os eventos em uma lista só, sem atribuir fonte", async () => {
     await abrir("ex-rodando");
-    const eventos = await screen.findByRole("region", {
-      name: "Eventos por fonte",
-    });
-    await within(eventos).findByRole("heading", { name: /fonte-sintetica-a/ });
-    expect(within(eventos).getByText(/Sem fonte informada/)).toBeVisible();
+    const eventos = await screen.findByRole("region", { name: "Eventos" });
+    await within(eventos).findByRole("list");
     expect(within(eventos).getAllByRole("listitem")).toHaveLength(4);
+    expect(eventos).not.toHaveTextContent(/fonte/i);
   });
 
   it("lista os resultados parciais dos itens que os guardaram", async () => {

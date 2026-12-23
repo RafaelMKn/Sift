@@ -1,5 +1,14 @@
+import { useState } from "react";
+import { AvisoDeErro } from "./Avisos";
 import { calcularFunil, type Funil as DadosDoFunil } from "./funil";
-import type { ItemDeTrabalho, Orcamento, Progresso } from "./tipos";
+import { ROTULO_ITEM } from "./rotulos";
+import {
+  ESTADOS_ITEM,
+  type FunilPorEstado,
+  type ItemDeTrabalho,
+  type Orcamento,
+  type Progresso,
+} from "./tipos";
 
 const CAMPOS: ReadonlyArray<readonly [keyof DadosDoFunil, string]> = [
   ["encontrados", "Encontrados (com repetições)"],
@@ -25,6 +34,26 @@ function Detalhado({ funil }: { funil: DadosDoFunil }) {
       <p className="muted">
         Os números contam registros únicos pela chave acao, recurso e escopo; a
         repetição só entra em “Encontrados”.
+      </p>
+    </>
+  );
+}
+
+/** O campo `funil` como veio: nada é calculado nem derivado a partir dele. */
+function PorEstado({ funil }: { funil: FunilPorEstado }) {
+  return (
+    <>
+      <dl className="exec-funil">
+        {ESTADOS_ITEM.map((estado) => (
+          <div key={estado}>
+            <dt>{ROTULO_ITEM[estado].texto}</dt>
+            <dd className="num">{funil[estado]}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="muted">
+        Itens de coleta e verificação por estado. O funil por fonte ainda não
+        está disponível.
       </p>
     </>
   );
@@ -59,29 +88,49 @@ function SoProgresso({ progresso }: { progresso: Progresso }) {
   );
 }
 
-/**
- * Com itens, o funil completo. Sem itens, só `feitos` e `total` (se a fonte os
- * informa) ou o aviso de que ainda não há dado: nenhum outro contador aparece.
- */
-export function Funil({
-  itens,
-  progresso = null,
-}: {
+interface DadosDoBloco {
   itens: readonly ItemDeTrabalho[] | null;
   progresso?: Progresso | null;
+  funil?: FunilPorEstado | null;
+}
+
+function ConteudoDoFunil({ itens, progresso, funil }: DadosDoBloco) {
+  if (funil) return <PorEstado funil={funil} />;
+  if (itens) return <Detalhado funil={calcularFunil(itens)} />;
+  if (progresso) return <SoProgresso progresso={progresso} />;
+  return (
+    <p className="muted">Ainda não disponível: a fonte não informou itens.</p>
+  );
+}
+
+/**
+ * Com o `funil` da API, os cinco estados. Sem ele, só `feitos` e `total` (se a
+ * fonte os informa) ou o aviso de que ainda não há dado: nenhum contador vira
+ * zero. `funil` fora do contrato avisa e mantém o último que valeu.
+ */
+export function Funil({
+  funil = null,
+  funilInvalido = false,
+  aoTentarDeNovo,
+  ...dados
+}: DadosDoBloco & {
+  funilInvalido?: boolean;
+  aoTentarDeNovo: () => void;
 }) {
+  const [ultimo, setUltimo] = useState(funil);
+  // Guarda o último que valeu; uma resposta sem o campo (e sem erro) o esquece.
+  if (!funilInvalido && funil !== ultimo) setUltimo(funil);
   return (
     <section className="card exec-bloco" aria-labelledby="exec-funil">
       <h2 id="exec-funil">Funil</h2>
-      {itens ? (
-        <Detalhado funil={calcularFunil(itens)} />
-      ) : progresso ? (
-        <SoProgresso progresso={progresso} />
-      ) : (
-        <p className="muted">
-          Ainda não disponível: a fonte não informou itens.
-        </p>
+      {funilInvalido && (
+        <AvisoDeErro
+          titulo="Não foi possível ler o funil."
+          detalhe={`O servidor respondeu em um formato inesperado.${ultimo ? " Mostrando o último funil válido." : ""}`}
+          aoTentarDeNovo={aoTentarDeNovo}
+        />
       )}
+      <ConteudoDoFunil {...dados} funil={funilInvalido ? ultimo : funil} />
     </section>
   );
 }

@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { type ComponentProps, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { AvisoDeErro, BarraDeAtualizacao } from "../execucoes/Avisos";
 import { Controles } from "../execucoes/Controles";
 import { useMonitor } from "../execucoes/contexto";
-import { EventosPorFonte } from "../execucoes/Eventos";
+import { Eventos } from "../execucoes/Eventos";
 import { Funil, OrcamentoDaExecucao } from "../execucoes/Funil";
-import type { FonteDeExecucoes } from "../execucoes/fonte";
-import { maiorSequencia, mesclarEventos } from "../execucoes/funil";
+import type { ConsultaDeItens, FonteDeExecucoes } from "../execucoes/fonte";
+import { type ControleDosItens, Itens } from "../execucoes/Itens";
 import { ResultadosParciais } from "../execucoes/ResultadosParciais";
 import {
   EstadoTag,
@@ -18,11 +18,11 @@ import {
   type AcaoDeControle,
   type DetalheDaExecucao,
   ESTADO_DESCONHECIDO,
-  type EventoDeExecucao,
   type Execucao,
   ehTerminal,
 } from "../execucoes/tipos";
-import { useAcoes } from "../execucoes/useAcoes";
+import { type Resultado, useAcoes } from "../execucoes/useAcoes";
+import { useEventos } from "../execucoes/useEventos";
 import { useRecurso } from "../execucoes/useRecurso";
 import "./Execucoes.css";
 
@@ -99,6 +99,42 @@ function AvisoDeEstadoDesconhecido({ execucao }: { execucao: Execucao }) {
   );
 }
 
+/**
+ * O que o pedido devolveu. Depois de duplicar, o foco vem para a mensagem (e não
+ * para outro controle), a menos que a pessoa já tenha ido para outro lugar.
+ */
+function ResultadoDoPedido({ resultado }: { resultado: Resultado }) {
+  const mensagem = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (!resultado.duplicar) return;
+    const atual = document.activeElement;
+    if (atual === document.body || atual?.closest(".exec-controles"))
+      mensagem.current?.focus();
+  }, [resultado]);
+  return (
+    <div aria-live="polite">
+      {resultado.erro && (
+        <p
+          ref={mensagem}
+          tabIndex={-1}
+          className="exec-aviso erro"
+          role="alert"
+        >
+          {resultado.erro}
+        </p>
+      )}
+      {resultado.duplicada && (
+        <p ref={mensagem} tabIndex={-1} className="exec-aviso" role="status">
+          Pesquisa duplicada.{" "}
+          <Link to={`/execucoes/${encodeURIComponent(resultado.duplicada)}`}>
+            Abrir a execução nova
+          </Link>
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Os controles que a fonte oferece: duplicar só existe se ela o implementa. */
 function acoesDaFonte(fonte: FonteDeExecucoes): AcaoDeControle[] {
   const acoes: AcaoDeControle[] = ["pausar", "retomar", "cancelar"];
@@ -108,32 +144,39 @@ function acoesDaFonte(fonte: FonteDeExecucoes): AcaoDeControle[] {
 function Painel({
   detalhe,
   eventos,
-  temEventos,
-  erroEventos,
-  aoRecarregarEventos,
+  itens,
+  aoRecarregarDetalhe,
 }: {
   detalhe: DetalheDaExecucao;
-  eventos: readonly EventoDeExecucao[];
-  temEventos: boolean;
-  erroEventos: string | null;
-  aoRecarregarEventos: () => void;
+  eventos: ComponentProps<typeof Eventos>;
+  itens: ComponentProps<typeof Itens>;
+  aoRecarregarDetalhe: () => void;
 }) {
   return (
     <div className="exec-grade">
-      <Funil itens={detalhe.itens} progresso={detalhe.progresso} />
+      <Funil
+        itens={detalhe.itens}
+        progresso={detalhe.progresso}
+        funil={detalhe.funil}
+        funilInvalido={detalhe.funilInvalido}
+        aoTentarDeNovo={aoRecarregarDetalhe}
+      />
       <OrcamentoDaExecucao orcamento={detalhe.orcamento} />
       <MotivoDeParada execucao={detalhe.execucao} />
-      {erroEventos && (
-        <AvisoDeErro
-          titulo="Não foi possível carregar os eventos."
-          detalhe={`${erroEventos} O resto da tela segue atualizado.`}
-          aoTentarDeNovo={aoRecarregarEventos}
-        />
-      )}
-      <EventosPorFonte eventos={eventos} disponivel={temEventos} />
+      <Eventos {...eventos} />
       <ResultadosParciais itens={detalhe.itens} />
+      <Itens {...itens} />
     </div>
   );
+}
+
+/** `itens` é opcional na fonte; o bloco só recebe o leitor quando ela o tem. */
+function lerItens(
+  fonte: FonteDeExecucoes,
+  id: string,
+  consulta: ConsultaDeItens,
+) {
+  return fonte.itens?.(id, consulta) ?? Promise.reject(new Error("sem itens"));
 }
 
 function Monitor({ id }: { id: string }) {
@@ -145,26 +188,12 @@ function Monitor({ id }: { id: string }) {
     // Terminada, a execução não muda mais: não sai nenhuma leitura de polling.
     parar: (d) => ehTerminal(d.execucao.estado),
   });
-  const ultima = useRef(0);
-  const temEventos = Boolean(fonte.eventos);
-  const terminou = useRef(false);
-  terminou.current = detalhe.dados
+  const terminou = detalhe.dados
     ? ehTerminal(detalhe.dados.execucao.estado)
     : false;
-  const eventos = useRecurso<EventoDeExecucao[]>(
-    temEventos
-      ? () => fonte.eventos?.(id, ultima.current) ?? Promise.resolve([])
-      : null,
-    {
-      intervaloMs: intervalo,
-      parar: () => terminou.current,
-      combinar: (antes, novos) => {
-        const todos = mesclarEventos(antes ?? [], novos);
-        ultima.current = maiorSequencia(todos);
-        return todos;
-      },
-    },
-  );
+  const eventos = useEventos(fonte, id, intervalo, terminou);
+  const temEventos = Boolean(fonte.eventos);
+  const itens = useRef<ControleDosItens>(null);
   const { resultado, pedir } = useAcoes(
     fonte,
     id,
@@ -183,6 +212,7 @@ function Monitor({ id }: { id: string }) {
   function atualizar() {
     detalhe.recarregar();
     if (temEventos) eventos.recarregar();
+    itens.current?.atualizar();
   }
 
   return (
@@ -205,21 +235,7 @@ function Monitor({ id }: { id: string }) {
           />
         )}
       </header>
-      <div aria-live="polite">
-        {resultado.erro && (
-          <p className="exec-aviso erro" role="alert">
-            {resultado.erro}
-          </p>
-        )}
-        {resultado.duplicada && (
-          <p className="exec-aviso" role="status">
-            Pesquisa duplicada.{" "}
-            <Link to={`/execucoes/${encodeURIComponent(resultado.duplicada)}`}>
-              Abrir a execução nova
-            </Link>
-          </p>
-        )}
-      </div>
+      <ResultadoDoPedido resultado={resultado} />
       {dados && <AvisoDeEstadoDesconhecido execucao={dados.execucao} />}
       <BarraDeAtualizacao
         intervaloMs={intervalo}
@@ -254,10 +270,21 @@ function Monitor({ id }: { id: string }) {
           <Resumo execucao={dados.execucao} />
           <Painel
             detalhe={dados}
-            eventos={eventos.dados ?? []}
-            temEventos={temEventos}
-            erroEventos={eventos.erro}
-            aoRecarregarEventos={eventos.recarregar}
+            eventos={{
+              eventos: eventos.dados,
+              disponivel: temEventos,
+              erro: eventos.erro,
+              aoTentarDeNovo: eventos.recarregar,
+            }}
+            itens={{
+              ler: fonte.itens
+                ? (consulta) => lerItens(fonte, id, consulta)
+                : null,
+              intervaloMs: intervalo,
+              terminou,
+              controle: itens,
+            }}
+            aoRecarregarDetalhe={detalhe.recarregar}
           />
         </>
       )}

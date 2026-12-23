@@ -317,3 +317,47 @@ def test_interrupcao_apos_ida_preserva_resultado_do_site(caplog, capsys):
     assert MARCA not in repr((erro.value, r, caplog.text, capsys.readouterr()))
     leitor.assert_called_once_with(PAGINA)
     perfil.executar.assert_not_called()
+
+
+MALFORMADOS = {
+    "rotulo_vazio": "https://a..links.example.org/outro",
+    "rotulo_longo": f"https://{'a' * 64}.links.example.org/outro",
+}
+
+
+@pytest.mark.parametrize("malformado", MALFORMADOS.values(), ids=MALFORMADOS)
+@pytest.mark.parametrize("antes", [True, False], ids=["antes", "depois"])
+def test_issue_254_link_malformado_nao_impede_cnpj_nem_pista(antes, malformado):
+    links = (malformado, URL) if antes else (URL, malformado)
+    verificar = Mock(side_effect=referencia)
+    cnpj, pista = (
+        conector(site(links, cnpj=True), verificar).executar(SITE_ACAO).arestas
+    )
+    assert cnpj.para == Node("cnpj", CNPJ)
+    assert pista == Edge(Relacao.LINKS_TO, DOMINIO, PAGINA, ORIGEM, REF)
+    verificar.assert_called_once_with(ORIGEM, PAGINA)
+
+
+@pytest.mark.parametrize("malformado", MALFORMADOS.values(), ids=MALFORMADOS)
+def test_issue_254_so_link_malformado_mantem_cnpj_sem_pista(malformado):
+    verificar = Mock(return_value=REF)
+    (cnpj,) = (
+        conector(site((malformado,), cnpj=True), verificar).executar(SITE_ACAO).arestas
+    )
+    assert cnpj.para == Node("cnpj", CNPJ)
+    verificar.assert_not_called()
+
+
+@pytest.mark.parametrize("falha", [MARCA, ValueError(MARCA)])
+def test_issue_254_link_malformado_nao_esconde_verificador_invalido(
+    falha, caplog, capsys
+):
+    caplog.set_level(logging.DEBUG)
+    links = (*MALFORMADOS.values(), URL)
+    leitor = conector(site(links, cnpj=True), Mock(side_effect=[falha]))
+    with pytest.raises(
+        ResultadoInvalido, match="verificação de evidência inválida"
+    ) as erro:
+        leitor.executar(SITE_ACAO)
+    assert erro.value.__context__ is erro.value.__cause__ is None
+    assert MARCA not in repr((erro.value, caplog.text, capsys.readouterr()))

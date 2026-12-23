@@ -176,6 +176,16 @@ export function criarFonteDeFixtures(
   }
 
   return {
+    async itens(id, { estado: filtro } = {}) {
+      achar(id);
+      return copiar({
+        itens: estado.itens.filter(
+          (i) =>
+            i.investigation_run_id === id && (!filtro || i.estado === filtro),
+        ),
+        proximo: null,
+      });
+    },
     async listar() {
       return copiar(estado.execucoes);
     },
