@@ -27,7 +27,8 @@ A mensagem do usuário traz um único bloco JSON entre `<dados_da_oportunidade>`
 4. Não prometa resultado, prazo, economia, aumento de vendas nem percentual.
 5. A pergunta é aberta e curta, sem pressupor a resposta.
 6. `condicoes` são o que precisa ser verdade para a oferta servir. `contraindicacoes` são fatos que pesam contra a oferta.
-7. Se os claims não bastam, devolva `null` em `hipotese` e `pergunta` e listas vazias.
+7. Escreva texto simples, em uma linha, sem HTML, Markdown, link, e-mail nem endereço de site.
+8. Se os claims não bastam, devolva `null` em `hipotese` e `pergunta` e listas vazias.
 
 ## Formato da resposta
 

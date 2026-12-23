@@ -19,6 +19,7 @@ import logging
 import math
 import re
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -28,6 +29,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from raio_x.empresas import IdentidadeInvalida, normalizar_recurso
 from raio_x.oportunidades import (
     Contraindicacao,
     EntradaDaAnalise,
@@ -57,6 +59,13 @@ _PROMESSA = re.compile(
     r"\bgarant(?:o|e|imos|em|ido|ida|idos|idas|ir[áa]|iremos)\b|\bcom certeza\b|\b100\s*%",
     re.IGNORECASE,
 )
+# Marca HTML (`<` colado a letra, `/`, `!` ou `?`), entidade HTML e link do Markdown.
+_MARCACAO = re.compile(r"<[a-z/!?]|&(?:#\w+|[a-z]{2,}\d*);|\]\(", re.IGNORECASE)
+_LINK = re.compile(
+    r"\b[a-z][a-z0-9+.-]*://|\bwww\.|\b(?:javascript|mailto|tel|whatsapp):\S",
+    re.IGNORECASE,
+)
+_NOME_COM_PONTO = re.compile(r"(?:[\w-]+\.)+[^\W\d_][\w-]*")
 
 _LOG = logging.getLogger("sift.proposicao_ia")
 
@@ -152,12 +161,29 @@ def reserva_por_tentativa(usuario: str) -> int:
     return enviado + MARGEM_DO_PROVEDOR + TETO_DE_SAIDA
 
 
-def _texto_aceito(texto: str) -> bool:
+def _invisivel(caractere: str) -> bool:
+    """Controle, formato (inclui direção de texto), substituto, uso privado e quebra de linha."""
+    categoria = unicodedata.category(caractere)
+    return categoria.startswith("C") or categoria in ("Zl", "Zp")
+
+
+def _eh_dominio(nome: str) -> bool:
     try:
-        texto.encode("utf-8")
-    except UnicodeEncodeError:
+        normalizar_recurso("dominio", nome)
+    except IdentidadeInvalida:
         return False
-    return bool(texto.strip()) and _PROMESSA.search(texto) is None
+    return True
+
+
+def _texto_aceito(texto: str) -> bool:
+    """Texto simples de uma linha, sem marcação, link nem promessa da lista."""
+    if not texto.strip() or any(_invisivel(c) for c in texto):
+        return False
+    # NFKC: a forma de largura total de `<`, `:` e `.` vale como a comum.
+    comum = unicodedata.normalize("NFKC", texto)
+    if any(p.search(comum) for p in (_PROMESSA, _MARCACAO, _LINK)):
+        return False
+    return not any(_eh_dominio(nome) for nome in _NOME_COM_PONTO.findall(comum))
 
 
 def _interpretar(resposta: object, ids: dict[str, str]) -> ResultadoDaProposicao:

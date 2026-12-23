@@ -94,6 +94,18 @@ def test_erro_do_provedor_deixa_pendente_e_nao_vaza(falha, caplog):
     assert [r.motivo for r in caplog.records] == ["falha_do_provedor"]
 
 
+@pytest.mark.parametrize(
+    "campo", ["hipotese", "pergunta", "condicoes", "contraindicacoes"]
+)
+def test_filtro_de_texto_vale_em_todos_os_campos(campo):
+    item = {"texto": "Pode\u202e ser manual.", "claims": ["c1"]}
+    valor = item if campo in ("hipotese", "pergunta") else [item]
+    resposta = {**CASOS["completa"]["resposta"], campo: valor}
+    resultado = pedir(Simulado(resposta))
+    assert resultado.codigo is CodigoDaProposicao.TEXTO_RECUSADO
+    assert resultado.proposicao == Proposicao()
+
+
 @pytest.mark.parametrize("resposta", [None, "texto", 42])
 def test_executor_que_devolve_outro_tipo(resposta):
     assert pedir(Simulado(resposta)).codigo is CodigoDaProposicao.RESPOSTA_INVALIDA

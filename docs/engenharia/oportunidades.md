@@ -83,7 +83,16 @@ Fora do código `proposta`, a `Proposicao` sai vazia, e a oportunidade não fica
 | `falha_do_provedor` | exceção do provedor, inclusive recusa e saída fora do esquema | sim |
 | `resposta_invalida` | o executor devolveu outro tipo | sim |
 | `citacao_fora_da_entrada` | citou id que não está na consulta; recusa a proposta inteira | sim |
-| `texto_recusado` | texto em branco, fora de UTF-8 ou com promessa de resultado | sim |
+| `texto_recusado` | texto em branco ou recusado pelo filtro abaixo | sim |
+
+O filtro vale para todo texto da resposta. Ele recusa:
+
+- caractere de controle, de formato (inclui direção de texto e largura zero) ou de uso privado, e quebra de linha;
+- marca ou entidade HTML e link do Markdown;
+- link com esquema, `www.`, `tel:` e semelhantes, e nome que termina num sufixo da lista pública de domínios, inclusive em e-mail;
+- promessa de resultado.
+
+Acento, aspas, travessão e emoji simples passam. Emoji composto com caractere de largura zero e marca com nome de domínio são recusados. O filtro não substitui o escape na tela e na exportação.
 
 A recusa de promessa é uma lista curta (formas de "garantir", "com certeza" e "100%") e não cobre toda forma de prometer. O sistema exige citação, mas não confere se o Claim citado sustenta o sentido da frase: isso depende do prompt e da revisão da pessoa.
 
