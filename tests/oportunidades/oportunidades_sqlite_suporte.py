@@ -29,6 +29,7 @@ PRAZO = timedelta(days=30)
 TELEFONE = "(11) 5555-0101"
 COM_IA = "a" * 64
 OUTRA_IA = "b" * 64
+PADRAO = "padrao"
 FIT = RegistroDoFit("c" * 64, "calculado")
 VAZIA = RegistroDaProposicao("sem_proposta")
 PROPOSTA = RegistroDaProposicao(
@@ -158,8 +159,12 @@ class Banco:
         *,
         fit: RegistroDoFit = FIT,
         proposicao: RegistroDaProposicao = VAZIA,
-        chave_da_ia: str = SEM_IA,
+        chave_da_ia: str = PADRAO,
     ) -> Registro:
+        """Sem chave dada, a proposta com texto usa a da IA e a vazia, `sem_ia`."""
+        if chave_da_ia == PADRAO:
+            proposta = getattr(proposicao, "proposicao", Proposicao())
+            chave_da_ia = SEM_IA if proposta == Proposicao() else COM_IA
         return self.servico.registrar_analise(
             entrada or self.entrada(),
             fit=fit,

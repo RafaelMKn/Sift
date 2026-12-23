@@ -241,6 +241,37 @@ def test_issue_315_claim_recebido_precisa_ser_o_que_esta_gravado(banco):
     assert banco.gravar(banco.entrada(WS_A, "atendimento")).criada
 
 
+def test_issue_315_evidencia_vinculada_depois_da_leitura_recusa_a_gravacao(banco):
+    entrada = banco.entrada()
+    original = banco.arm.evidencias.obter_evidencia(WS_A, "ev-atendimento")
+    banco.evidencias.registrar_evidencia(
+        WS_A,
+        snapshot_id=original["snapshot_id"],
+        trecho=original["trecho"],
+        url_origem="https://example.com/",
+        tipo="observado",
+        evidence_id="ev-nova",
+    )
+    banco.evidencias.vincular(WS_A, "claim-atendimento", "ev-nova")
+    recusa(CodigoDaGravacao.CLAIM_DIFERE_DO_GRAVADO, lambda: banco.gravar(entrada))
+    assert banco.gravar().criada
+
+
+def test_issue_315_falha_numa_transacao_maior_nao_deixa_metade(banco):
+    """Quem chama registra a falha e confirma o resto: nada da análise recusada fica."""
+    segunda = banco.entrada(da_oferta=oferta(oferta_id="oferta-2"))
+    with banco.arm.transacao_unica():
+        banco.gravar(segunda)
+        antes = [banco.contar(t) for t in TABELAS]
+        with pytest.raises(ReferenciaInexistente):
+            banco.gravar(fit=replace(FIT, evidence_ids=("ev-inventada",)))
+        assert [banco.contar(t) for t in TABELAS] == antes
+    assert ids(banco) == []
+    assert banco.servico.vigente(WS_A, banco.alvo(), "oferta-2") is not None
+    # A mesma entrada continua livre: a tentativa seguinte é gravada.
+    assert banco.gravar().criada
+
+
 # ------------------------------------------------------------------ códigos e chaves
 @pytest.mark.parametrize(
     ("codigo", "aceito"),
@@ -276,6 +307,27 @@ def test_issue_315_chave_fora_da_forma_e_recusada(banco, chave):
     assert banco.contar("oportunidade") == 0
 
 
+def test_issue_315_proposta_nao_entra_como_analise_sem_ia(banco):
+    """Se entrasse, a análise sem IA da mesma entrada devolveria o texto da IA."""
+    so_citacao = replace(VAZIA, claim_ids=("claim-agenda",))
+    for registro in (PROPOSTA, so_citacao):
+        recusa(
+            CodigoDaGravacao.PROPOSTA_SEM_IA,
+            lambda r=registro: banco.gravar(proposicao=r, chave_da_ia=SEM_IA),
+        )
+    assert banco.contar("oportunidade") == 0
+    assert banco.gravar(proposicao=PROPOSTA, chave_da_ia=COM_IA).criada
+
+
+def test_issue_315_falha_da_ia_nao_ocupa_a_chave_dela(banco):
+    falha = RegistroDaProposicao("falha_do_provedor")
+    primeira = banco.gravar(proposicao=falha, chave_da_ia=SEM_IA).analise
+    assert primeira.codigo_da_proposicao == "falha_do_provedor"
+    segunda = banco.gravar(proposicao=PROPOSTA, chave_da_ia=COM_IA)
+    assert segunda.criada
+    assert vigente(banco) == segunda.analise.oportunidade.oportunidade_id
+
+
 def test_issue_315_registro_de_outro_tipo_e_citacao_de_fora_sao_recusados(banco):
     recusa(CodigoDeRecusa.ENTRADA_INVALIDA, lambda: banco.gravar(fit={}))
     recusa(CodigoDeRecusa.ENTRADA_INVALIDA, lambda: banco.gravar(proposicao={}))
@@ -285,7 +337,9 @@ def test_issue_315_registro_de_outro_tipo_e_citacao_de_fora_sao_recusados(banco)
     )
     recusa(
         CodigoDaGravacao.CITACAO_FORA_DA_ENTRADA,
-        lambda: banco.gravar(proposicao=replace(VAZIA, claim_ids=("claim-x",))),
+        lambda: banco.gravar(
+            proposicao=replace(VAZIA, claim_ids=("claim-x",)), chave_da_ia=COM_IA
+        ),
     )
 
 
@@ -563,6 +617,20 @@ def test_issue_315_linha_adulterada_e_recusada(banco, tabela, sql):
     assert banco.servico.obter(WS_A, "op-1") is not None
     adulterar(banco.pasta, tabela, sql)
     recusa(CodigoDaGravacao.LINHA_ADULTERADA, lambda: banco.servico.obter(WS_A, "op-1"))
+
+
+def test_issue_315_analise_adulterada_nao_volta_a_ser_vigente(banco):
+    sete, tres = banco.entrada(nota=7), banco.entrada(nota=3)
+    banco.gravar(sete)
+    banco.gravar(tres)
+    adulterar(
+        banco.pasta,
+        "oportunidade",
+        "UPDATE oportunidade SET motivos = '[]' WHERE oportunidade_id = 'op-1'",
+    )
+    recusa(CodigoDaGravacao.LINHA_ADULTERADA, lambda: banco.gravar(sete))
+    assert vigente(banco) == "op-2"
+    assert banco.contar("oportunidade_vigencia") == 2
 
 
 def test_issue_315_claim_apagado_por_fora_recusa_a_leitura(banco):

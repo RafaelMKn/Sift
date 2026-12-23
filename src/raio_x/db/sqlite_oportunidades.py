@@ -7,6 +7,10 @@ INSERT porque os gatilhos recusam a linha repetida, e o `ON CONFLICT DO NOTHING`
 O adaptador não importa o Domínio: recebe e devolve linhas. Nenhuma mensagem de erro traz valor gravado.
 """
 
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 from raio_x.db.sqlite_base import Conexoes, Linha, escrita, todos, traduzindo, um
 from raio_x.erros import ErroPersistencia
 
@@ -51,6 +55,20 @@ def _conferir_campos(dados: Linha, campos: tuple[str, ...]) -> None:
         )
 
 
+@contextmanager
+def _tudo_ou_nada(tx: sqlite3.Connection) -> Iterator[None]:
+    """Desfaz só esta gravação se ela falhar dentro de uma transação maior, que pode ser confirmada."""
+    tx.execute("SAVEPOINT sift_oportunidade")
+    try:
+        yield
+    except BaseException:
+        if tx.in_transaction:
+            tx.execute("ROLLBACK TO sift_oportunidade")
+            tx.execute("RELEASE sift_oportunidade")
+        raise
+    tx.execute("RELEASE sift_oportunidade")
+
+
 class OportunidadesSqlite:
     def __init__(self, conexoes: Conexoes) -> None:
         self._c = conexoes
@@ -84,23 +102,25 @@ class OportunidadesSqlite:
                 "As linhas não formam uma análise; nada foi gravado."
             )
         nova = linhas["oportunidade"][0]
-        with escrita(self._c.tx) as tx:
-            condicao = " AND ".join(f"{c} = ?" for c in _UNICA)
-            existente = um(
-                tx.execute(
-                    f"SELECT oportunidade_id FROM oportunidade WHERE workspace_id = ? AND {condicao}",  # noqa: S608
-                    (workspace_id, *(nova.get(c) for c in _UNICA)),
-                )
-            )
-            if existente is None:
-                oportunidade_id = self._inserir_partes(workspace_id, linhas)
-            else:
-                oportunidade_id = str(existente["oportunidade_id"])
+        with escrita(self._c.tx) as tx, _tudo_ou_nada(tx):
+            existente = self.buscar_analise(workspace_id, nova)
+            oportunidade_id = existente or self._inserir_partes(workspace_id, linhas)
             if existente is None or self._entrada_vigente(
                 workspace_id, nova
             ) != nova.get("chave_de_entrada"):
                 self._por_em_vigor(workspace_id, oportunidade_id, em)
         return oportunidade_id, existente is None
+
+    @traduzindo
+    def buscar_analise(self, workspace_id: str, cabeca: Linha) -> str | None:
+        condicao = " AND ".join(f"{c} = ?" for c in _UNICA)
+        linha = um(
+            self._c.tx.execute(
+                f"SELECT oportunidade_id FROM oportunidade WHERE workspace_id = ? AND {condicao}",  # noqa: S608
+                (workspace_id, *(cabeca.get(c) for c in _UNICA)),
+            )
+        )
+        return None if linha is None else str(linha["oportunidade_id"])
 
     def _entrada_vigente(self, workspace_id: str, nova: Linha) -> str | None:
         linha = um(

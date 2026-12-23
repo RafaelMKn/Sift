@@ -34,13 +34,14 @@ CREATE TABLE oportunidade (
 ) WITHOUT ROWID;
 
 -- O Fit que a análise usou. `codigo` é o resultado do cálculo: o banco confere só a forma dele.
+-- O `instr` existe porque `GLOB` e `length` param no caractere nulo.
 CREATE TABLE oportunidade_fit (
     workspace_id TEXT NOT NULL CHECK (workspace_id <> ''),
     oportunidade_id TEXT NOT NULL CHECK (oportunidade_id <> ''),
     estado TEXT NOT NULL,
     nota INTEGER,
     chave_do_fit TEXT NOT NULL CHECK (length(chave_do_fit) = 64 AND chave_do_fit NOT GLOB '*[^0-9a-f]*'),
-    codigo TEXT NOT NULL CHECK (length(codigo) <= 60 AND codigo GLOB '[a-z]*' AND codigo NOT GLOB '*[^a-z0-9_]*'),
+    codigo TEXT NOT NULL CHECK (length(codigo) <= 60 AND codigo GLOB '[a-z]*' AND codigo NOT GLOB '*[^a-z0-9_]*' AND instr(codigo, char(0)) = 0),
     PRIMARY KEY (workspace_id, oportunidade_id),
     CHECK (
         (estado = 'pontuado' AND nota IS NOT NULL AND nota IN (1, 3, 7, 10))
@@ -63,7 +64,7 @@ CREATE TABLE oportunidade_fit_evidencia (
 CREATE TABLE oportunidade_proposicao (
     workspace_id TEXT NOT NULL CHECK (workspace_id <> ''),
     oportunidade_id TEXT NOT NULL CHECK (oportunidade_id <> ''),
-    codigo TEXT NOT NULL CHECK (length(codigo) <= 60 AND codigo GLOB '[a-z]*' AND codigo NOT GLOB '*[^a-z0-9_]*'),
+    codigo TEXT NOT NULL CHECK (length(codigo) <= 60 AND codigo GLOB '[a-z]*' AND codigo NOT GLOB '*[^a-z0-9_]*' AND instr(codigo, char(0)) = 0),
     hipotese TEXT CHECK (hipotese IS NULL OR (hipotese <> '' AND length(hipotese) <= 20000)),
     pergunta TEXT CHECK (pergunta IS NULL OR (pergunta <> '' AND length(pergunta) <= 20000)),
     condicoes TEXT NOT NULL CHECK (json_valid(condicoes) AND json_type(condicoes) = 'array'),

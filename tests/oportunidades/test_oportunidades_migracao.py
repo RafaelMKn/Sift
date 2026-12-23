@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 from oportunidades_sqlite_suporte import (
-    COM_IA,
     FIT,
     OUTRA_IA,
     TABELAS,
@@ -385,7 +384,12 @@ def test_issue_315_fit_fora_da_escala_e_recusado_pelo_banco(banco, estado, nota)
 
 @pytest.mark.parametrize(
     ("codigo", "aceito"),
-    [("codigo_novo_9", True), ("Texto livre", False), ("é", False)],
+    [
+        ("codigo_novo_9", True),
+        ("Texto livre", False),
+        ("é", False),
+        ("codigo\0Texto livre", False),
+    ],
 )
 def test_issue_315_banco_confere_a_forma_do_codigo(banco, codigo, aceito):
     linha = {
@@ -410,7 +414,7 @@ def test_issue_315_adaptador_recusa_linhas_fora_do_contrato(cheio):
         t: [linha | {"oportunidade_id": "op-2"} for linha in lista]
         for t, lista in linhas.items()
     }
-    nova["oportunidade"][0]["chave_da_ia"] = COM_IA
+    nova["oportunidade"][0]["chave_da_ia"] = OUTRA_IA
     a_mais = {**nova, "oportunidade_fit": [nova["oportunidade_fit"][0] | {"x": 1}]}
     misturada = {**nova, "oportunidade_fit": linhas["oportunidade_fit"]}
     sem_tabela = {t: v for t, v in nova.items() if t != "oportunidade_claim"}

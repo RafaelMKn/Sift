@@ -77,6 +77,7 @@ class CodigoDaGravacao(StrEnum):
     CLAIM_DIFERE_DO_GRAVADO = "claim_difere_do_gravado"
     CITACAO_FORA_DA_ENTRADA = "citacao_fora_da_entrada"
     CONTATO_NO_TEXTO = "contato_no_texto"
+    PROPOSTA_SEM_IA = "proposta_sem_ia"
     MARCA_FORA_DO_HISTORICO = "marca_fora_do_historico"
     LINHA_ADULTERADA = "linha_adulterada"
 
@@ -87,6 +88,7 @@ _MENSAGENS: dict[CodigoDaGravacao, str] = {
     CodigoDaGravacao.CLAIM_DIFERE_DO_GRAVADO: "Um Claim recebido não é o que está gravado; leia de novo.",
     CodigoDaGravacao.CITACAO_FORA_DA_ENTRADA: "A proposição cita um Claim que não está na entrada.",
     CodigoDaGravacao.CONTATO_NO_TEXTO: "O texto da proposição repete um telefone ou e-mail de um Claim.",
+    CodigoDaGravacao.PROPOSTA_SEM_IA: "A chave `sem_ia` só vale para a proposição vazia.",
     CodigoDaGravacao.MARCA_FORA_DO_HISTORICO: "A marca de um Claim citado não está no histórico dele.",
     CodigoDaGravacao.LINHA_ADULTERADA: "A análise gravada não confere com o próprio conteúdo ou com as regras.",
 }
@@ -253,12 +255,14 @@ def _repete_contato(textos: Iterable[str], claims: Iterable[SituacaoDoClaim]) ->
 
 
 def _conferir_proposicao(
-    registro: RegistroDaProposicao, entrada: EntradaDaAnalise
+    registro: RegistroDaProposicao, entrada: EntradaDaAnalise, chave_da_ia: str
 ) -> RegistroDaProposicao:
     """O conteúdo da `Proposicao` é conferido por `montar_oportunidade`, antes desta função."""
     codigo = _conferir_forma(_CODIGO, registro.codigo, CodigoDaGravacao.CODIGO_INVALIDO)
     proposta = registro.proposicao
     citados = {*_ids(registro.claim_ids)}
+    if chave_da_ia == SEM_IA and (citados or proposta != Proposicao()):
+        raise GravacaoRecusada(CodigoDaGravacao.PROPOSTA_SEM_IA)
     citados.update(i for c in proposta.contraindicacoes for i in c.claim_ids)
     if citados - {s.claim.claim_id for s in entrada.claims}:
         raise GravacaoRecusada(CodigoDaGravacao.CITACAO_FORA_DA_ENTRADA)
@@ -548,7 +552,7 @@ class ServicoOportunidades:
         oportunidade = montar_oportunidade(
             conferida, proposicao.proposicao, oportunidade_id=self._novo_id(), em=em
         )
-        da_proposicao = _conferir_proposicao(proposicao, conferida)
+        da_proposicao = _conferir_proposicao(proposicao, conferida, chave_da_ia)
         self._conferir_com_o_gravado(conferida, prazo)
         linhas = _linhas(
             oportunidade,
@@ -558,6 +562,10 @@ class ServicoOportunidades:
             da_proposicao,
         )
         ws = conferida.workspace_id
+        repetida = self._arm.buscar_analise(ws, linhas["oportunidade"][0])
+        if repetida is not None:
+            # Lida antes de gravar: a análise adulterada não volta a ser a vigente.
+            self._existente(ws, repetida)
         oportunidade_id, criada = self._arm.gravar_analise(
             ws, linhas, oportunidade.criada_em
         )
