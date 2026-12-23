@@ -57,6 +57,25 @@ forbidden_modules = raio_x.provedores_ia
 # import direto.
 allow_indirect_imports = True
 
+[importlinter:contract:oportunidades-sem-infraestrutura]
+name = Oportunidades não dependem de db, web, coleta nem catálogo
+type = forbidden
+source_modules = raio_x.oportunidades
+forbidden_modules =
+    raio_x.db
+    raio_x.web
+    raio_x.coleta
+    raio_x.catalogo
+
+[importlinter:contract:oportunidades-sem-ia-direta]
+name = Oportunidades não importam provedores_ia
+type = forbidden
+source_modules = raio_x.oportunidades
+forbidden_modules = raio_x.provedores_ia
+# `raio_x.analise` (escala do Fit) e `raio_x.evidencias` já alcançam `provedores_ia`; o contrato
+# proíbe o import direto.
+allow_indirect_imports = True
+
 [importlinter:contract:sem-ciclos]
 name = Módulos irmãos não formam ciclos
 type = acyclic_siblings
@@ -104,6 +123,7 @@ layers =
     pipeline : lotes : exportar : execucao
     validador_ia
     rubricas
+    oportunidades
     evidencias
     analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : planejador_ia : site
     orquestracao
