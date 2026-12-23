@@ -29,7 +29,7 @@ class ArmazenamentoPosse(Protocol):
     def renovar(
         self, investigation_run_id: str, geracao: int, validade_s: float
     ) -> bool:
-        """Estende o prazo; `False`, sem gravar, se outra geração assumiu."""
+        """Estende (nunca encurta) o prazo; `False`, sem gravar, se outra geração assumiu."""
         ...
 
     def soltar(self, investigation_run_id: str, geracao: int) -> None:

@@ -580,7 +580,7 @@ def test_parametros_invalidos_sao_recusados(
 def test_a_calibracao_duravel_vem_do_arquivo() -> None:
     lida = Calibracao.ler().duravel
     assert isinstance(lida, CalibracaoDuravel)
-    assert lida.duracao_do_lease_s == 300
+    assert lida.duracao_do_lease_s == 420
     assert lida.compartilhamento.max_passos_sem_admissao == 4
 
 

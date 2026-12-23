@@ -249,7 +249,7 @@ A última transição da execução e o RunEvent `orquestracao_parada` são grav
 | Erro no laço | `erro` | `falhou`, com o motivo `erro_interno` (ou o fechamento do pedido, se havia um) |
 | Execução retomada em que, sem Action que possa rodar, resta pista adiada por fonte aberta | `fonte_indisponivel` | `pausada` |
 
-Nenhum estado final é gravado enquanto a execução tem item sob lease válido que não é o que este orquestrador acabou de largar. Com um item assim (de outro consumidor da fila), a parada levanta `OrquestracaoInvalida` e a execução continua como estava; na parada por erro, sobe o erro original.
+Nenhum estado final é gravado enquanto a execução tem item sob lease válido. A única exceção é o item que este orquestrador acabou de largar e cujo lease ainda é do próprio consumidor; se o lease venceu e outro consumidor tomou o item, ele volta a impedir. Com um item assim (de outro consumidor da fila), a parada levanta `OrquestracaoInvalida` e a execução continua como estava; na parada por erro, sobe o erro original.
 
 Ao parar, a execução sai do rodízio do orçamento (`BudgetLedger.encerrar`), a menos que a posse já seja de outro orquestrador.
 
@@ -257,7 +257,9 @@ Ao parar, a execução sai do rodízio do orçamento (`BudgetLedger.encerrar`), 
 
 `executar` toma a posse da execução antes de gravar qualquer outra coisa. Numa transação só, ele confere o estado, assume a posse, devolve à fila os itens de lease vencido e recusa se ainda há item em execução. A recusa é `ExecucaoComOrquestrador` (`codigo` `execucao_com_orquestrador`) e desfaz a transação: nada fica gravado.
 
-- **Prazo.** A posse vale `execucao_duravel.validade_da_posse_s` e é renovada em cada gravação do laço e em cada volta da espera no rodízio. Ao sair de `executar`, por parada ou erro, ela é solta. Se o processo morre, outro assume depois do prazo dela **e** do lease do item em curso.
+- **Prazo.** A posse vale `execucao_duravel.validade_da_posse_s` e é renovada em cada gravação do laço e em cada volta da espera no rodízio. A renovação fica com o maior entre o prazo gravado e o novo, como a fila faz com o lease: um relógio que volta não encurta o prazo. Ao sair de `executar`, por parada ou erro, ela é solta. Se o processo morre, outro assume depois do prazo dela **e** do lease do item em curso.
+- **Por que 420 s.** O lease e a posse não são renovados enquanto o adaptador roda, e uma ação de site pode levar até `tempo_por_execucao_s` (300 s por padrão, em `raio_x.site.transporte.Limites`). Com os dois iguais ao teto, uma ação lenta perderia o lease antes de terminar. Os 120 s acima do teto são folga, sem medição, para a última requisição em voo, a medição e a gravação. Quem aumentar o teto da ação precisa aumentar os dois; um teste falha se um deles for menor ou igual ao teto padrão.
+- **Limite do prazo.** Um dono que morre com o relógio adiantado deixa um prazo no futuro: os outros só assumem quando o relógio deles passar desse instante, ou seja, depois do prazo mais o adiantamento.
 - **Quem perdeu o prazo.** Cada posse nova soma 1 à geração. O orquestrador antigo não renova mais: ele levanta `PosseDoOrquestradorPerdida` (`codigo` `posse_perdida`) antes de gravar o resultado, o grafo ou a parada.
 - **Persistência.** `raio_x.db.sqlite_posse.PosseSqlite`, tabela `posse_orquestrador` da migração [`0010_posse_do_orquestrador.sql`](../../src/raio_x/db/migrations/sqlite/transacional/0010_posse_do_orquestrador.sql). A chave e a existência da linha são imutáveis; a geração e o prazo mudam.
 - **Mesma conexão.** Na construção, o `OrquestradorDuravel` recusa uma posse ou um disjuntor de outro Workspace ou em outra conexão, inclusive quando essa outra conexão já está numa transação própria. A conferência deixa um `SAVEPOINT` na conexão da peça dentro de uma transação dos eventos que é desfeita: ele só some se as duas são a mesma conexão.
@@ -314,7 +316,10 @@ A **fonte** é `Manifesto.politica`: aberta, ela vale para todos os adaptadores 
 
 Antes de reservar, cada Action pendente de fonte bloqueada (aberta, ou com a sonda de outro em andamento) passa por [`Roteador.substituir`](pistas.md#troca-de-adaptador-216). Só entram fontes com adaptador no roteador e aprovadas pela política; robots continua sendo conferido pelo conector. Há uma reserva só, já da Action nova. A Action que já virou WorkItem não troca, nem depois de retomada.
 
-Sem substituto, a pista é **adiada**: sai das pendentes, entra em `Retrato.adiadas` (motivo `fonte_indisponivel`) e em `nao_executadas`. Não reprova, não falha a execução e não é reconsiderada na mesma chamada de `executar`; se nada mais resta, a parada é `pistas_esgotadas`. Na execução durável, a primeira chamada conclui a execução (`sem_pistas`). Numa execução retomada, ela fica `pausada` (`fonte_indisponivel`), para a pista voltar a ser tentada na próxima retomada: depois da janela, a fonte recebe a sonda; antes dela, a pista continua adiada.
+Sem substituto, a pista é **adiada**: sai das pendentes, entra em `Retrato.adiadas` (motivo `fonte_indisponivel`) e em `nao_executadas`. Não reprova, não falha a execução e não é reconsiderada na mesma chamada de `executar`; se nada mais resta, a parada é `pistas_esgotadas`. Na execução durável, o resultado depende de a execução ser nova ou retomada:
+
+- **Primeira chamada:** `concluida`, com o código `sem_pistas`. Para quem lê: a investigação terminou, e a pista adiada ficou sem ser consultada (aparece em `adiadas` e `nao_executadas`); ela não será tentada de novo nesta execução.
+- **Execução retomada:** `pausada`, com o código `fonte_indisponivel`. Para quem lê: ainda há o que consultar, mas a fonte está fora; retome depois. Ninguém pediu essa pausa: quem a pede e a fecha é o próprio orquestrador. Depois da janela, a retomada manda a sonda à fonte; antes dela, a pista continua adiada e a execução volta a `pausada`.
 
 ### RunEvents
 
@@ -354,7 +359,7 @@ Os números ficam em [`calibracao.json`](../../src/raio_x/orquestracao/calibraca
 
 Configuração inválida levanta `ConfiguracaoInvalida` com o nome do campo (`pesos.custo`) e sem repetir o valor recebido: campo ausente (inclusive `versao`), campo desconhecido, peso negativo, peso ou ponto acima de 1 000 000, não numérico, não finito ou booleano, faixa errada, JSON inválido e chave repetida. O nome de um campo desconhecido só aparece quando tem o formato seguro `[a-z][a-z0-9_]*`.
 
-**Como calibrar.** Troque os números em `calibracao.json` e a `heuristica.versao` no mesmo PR; o retrato passa a citar a versão nova. Os valores iniciais (`h1`) são um ponto de partida arbitrário, sem medição: não saem de dados reais. O mesmo vale para `execucao_duravel` (lease e posse de 300 s, N = 4, validades de 60 s) e para `disjuntor` (3 falhas, janela e sonda de 300 s). A calibração com dados medidos fica para quando houver execuções reais (parte 3).
+**Como calibrar.** Troque os números em `calibracao.json` e a `heuristica.versao` no mesmo PR; o retrato passa a citar a versão nova. Os valores iniciais (`h1`) são um ponto de partida arbitrário, sem medição: não saem de dados reais. O mesmo vale para `execucao_duravel` (lease e posse de 420 s, N = 4, validades de 60 s) e para `disjuntor` (3 falhas, janela e sonda de 300 s). A calibração com dados medidos fica para quando houver execuções reais (parte 3).
 
 ## Verificação
 

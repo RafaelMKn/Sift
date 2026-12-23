@@ -1,5 +1,5 @@
--- Posse do orquestrador (#257, parte 3c da #39): qual orquestrador conduz cada InvestigationRun, até
--- quando (contrato em docs/engenharia/orquestracao.md).
+-- Posse do orquestrador (#257, parte 3c da #39): por InvestigationRun, a geração vigente e o prazo
+-- dela. Nenhuma coluna identifica o orquestrador (contrato em docs/engenharia/orquestracao.md).
 -- Forward-only: não há `down`; o caminho de volta é o backup tirado antes da migração (`sift backup`,
 -- ADR 0008). Só ACRESCENTA uma tabela e três gatilhos; não toca na 0001 a 0009 nem em dado existente.
 -- A geração cresce a cada posse assumida. `expira_us` em microssegundos desde 1970 (UTC); 0 é posse

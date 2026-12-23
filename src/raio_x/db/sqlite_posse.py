@@ -103,11 +103,11 @@ class PosseSqlite:
     def renovar(
         self, investigation_run_id: str, geracao: int, validade_s: float
     ) -> bool:
-        """Estende o prazo se ninguém assumiu depois; senão `False`, sem gravar."""
+        """Estende (nunca encurta) o prazo se ninguém assumiu depois; senão `False`, sem gravar."""
         with escrita(self._c.tx) as tx:
             expira = self._agora_us() + round(validade_s * 1_000_000)
             cursor = tx.execute(
-                "UPDATE posse_orquestrador SET expira_us = ?"
+                "UPDATE posse_orquestrador SET expira_us = MAX(expira_us, ?)"
                 " WHERE workspace_id = ? AND investigation_run_id = ? AND geracao = ?",
                 (expira, self._ws, investigation_run_id, geracao),
             )

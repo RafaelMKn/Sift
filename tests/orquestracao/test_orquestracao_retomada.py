@@ -3,12 +3,20 @@
 import hashlib
 import multiprocessing
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
-from duravel_sintetico import WS, Ambiente, Relogio, abrir, ambiente
+from duravel_sintetico import (
+    WS,
+    Ambiente,
+    Relogio,
+    abrir,
+    ambiente,
+    calibracao,
+)
 from orquestracao_sinteticas import (
     ALVO,
     FONTE_RFB,
@@ -24,9 +32,10 @@ from orquestracao_sinteticas import (
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.db.sqlite_disjuntor import DisjuntorSqlite
 from raio_x.db.sqlite_posse import PosseSqlite
-from raio_x.erros import ErroPersistencia, ExecucaoInvalida
+from raio_x.erros import ErroPersistencia, ExecucaoInvalida, LeaseInvalido
 from raio_x.orquestracao import (
     EVENTO_DE_ADIAMENTO,
+    AguardandoVez,
     CalibracaoDoDisjuntor,
     CalibracaoDuravel,
     CodigoDeParada,
@@ -36,13 +45,15 @@ from raio_x.orquestracao import (
     MotivoDeParada,
     OrquestracaoInvalida,
     PosseDoOrquestradorPerdida,
+    ReservaInvalida,
     RetomadaDivergente,
 )
 from raio_x.pistas import Action, Manifesto, Node, Result
+from raio_x.site.transporte import Limites
 
 CADEIA = Node("perfil_plataforma", "cadeia/n0")
 RUN = "run-1"
-PRAZO_S = 300
+PRAZO_S = 420
 JANELA_S = 100
 REGRAS = CalibracaoDoDisjuntor(3, float(JANELA_S), 30.0)
 
@@ -217,6 +228,13 @@ def test_issue_257_item_sem_tentativas_nao_roda_de_novo(
     assert ultimo.chamadas == [] and itens(amb) == [("falhou", 3)]
     assert [a.recurso for a in retrato.nao_executadas] == [CADEIA]
     assert amb.estado(RUN) == "concluida" and cobrancas(amb) == []
+    # o item que a fila deu por `falhou` ao vencer o lease deixa o RunEvent do término.
+    (item,) = amb.itens(RUN)
+    assert [
+        e["carga"].get("estado")
+        for e in amb.eventos_da_run(RUN)
+        if e["carga"].get("work_item_id") == item["work_item_id"]
+    ].count("falhou") == 1
 
 
 def test_issue_257_politica_que_passou_a_negar_para_sem_rodar(amb: Ambiente) -> None:
@@ -595,3 +613,153 @@ def test_issue_257_alvo_nao_aparece_na_recusa(amb: Ambiente) -> None:
     with pytest.raises(ExecucaoComOrquestrador) as recusa:
         orquestrar(amb, [gerador()]).executar([CADEIA])
     assert ALVO not in str(recusa.value) and RUN not in str(recusa.value)
+
+
+# ---------------------------------------------------------------- laudo do PR #284
+def alheio_toma_o_item(
+    amb: Ambiente, relogio: Relogio, pedido: str | None
+) -> Callable[[], None]:
+    """Com a ação em curso, o lease vence e outro consumidor da fila toma o item."""
+
+    def agir() -> None:
+        relogio.avancar(seconds=PRAZO_S + 1)
+        assert amb.fila.tomar("alheio", investigation_run_id=RUN) is not None
+        if pedido is not None:
+            getattr(amb.ciclo, pedido)(WS, RUN)
+
+    return agir
+
+
+@pytest.mark.parametrize(
+    ("pedido", "estado"),
+    [
+        ("pedir_cancelamento", "cancelando"),
+        ("pedir_pausa", "pausando"),
+        (None, "rodando"),
+    ],
+)
+def test_issue_257_item_largado_e_tomado_por_outro_impede_o_estado_final(
+    amb: Ambiente, relogio: Relogio, pedido: str | None, estado: str
+) -> None:
+    adaptador = ComEfeito(gerador(), 1, alheio_toma_o_item(amb, relogio, pedido))
+    with pytest.raises(LeaseInvalido):
+        orquestrar(amb, [adaptador], consumidor="p1").executar([CADEIA])
+    (item,) = amb.itens(RUN)
+    assert item["estado"] == "em_execucao" and item["dono"] == "alheio"
+    assert amb.estado(RUN) == estado and amb.paradas(RUN) == []
+
+
+def test_issue_257_item_largado_com_lease_proprio_nao_impede_o_estado_final(
+    amb: Ambiente,
+) -> None:
+    tomar = amb.fila.tomar
+
+    def outra_tentativa(*args: Any, **kwargs: Any) -> Any:
+        item = tomar(*args, **kwargs)
+        assert item is not None
+        return replace(item, tentativas=9)
+
+    amb.fila.tomar = outra_tentativa  # type: ignore[method-assign]
+    with pytest.raises((OrquestracaoInvalida, ReservaInvalida)):
+        orquestrar(amb, [gerador()], consumidor="p1").executar([CADEIA])
+    (item,) = amb.itens(RUN)
+    assert item["estado"] == "em_execucao" and item["dono"] == "p1"
+    assert amb.estado(RUN) == "falhou"
+
+
+@pytest.mark.parametrize("campo", ["duracao_do_lease_s", "validade_da_posse_s"])
+def test_issue_257_lease_e_posse_passam_do_teto_da_acao_de_site(campo: str) -> None:
+    assert getattr(calibracao(), campo) > Limites().tempo_por_execucao_s
+
+
+def test_issue_257_relogio_que_volta_nao_encurta_a_posse(amb: Ambiente) -> None:
+    relogio = Relogio(passo=timedelta(0))
+    posse = PosseSqlite(amb.arm, workspace_id=WS, relogio=relogio)
+    assert posse.assumir(RUN, 10) == 1
+    relogio.avancar(seconds=-5)
+    assert posse.renovar(RUN, 1, 10)
+    relogio.avancar(seconds=14.999999)  # o prazo gravado segue o da posse assumida
+    assert posse.assumir(RUN, 10) is None
+    relogio.avancar(microseconds=1)
+    assert posse.assumir(RUN, 10) == 2
+
+
+def test_issue_257_espera_no_rodizio_renova_a_posse(
+    amb: Ambiente, relogio: Relogio
+) -> None:
+    voltas: list[None] = []
+    outro = amb.posse()
+
+    def esperar() -> None:
+        # cada volta dura quase o prazo inteiro: sem renovar, a posse venceria na segunda.
+        assert outro.assumir(RUN, PRAZO_S) is None
+        relogio.avancar(seconds=PRAZO_S - 1)
+        voltas.append(None)
+
+    livro = amb.livro(RUN)
+    reservar = livro.reservar
+
+    def esperar_duas_vezes(*args: Any, **kwargs: Any) -> Any:
+        if len(voltas) < 3:
+            raise AguardandoVez
+        return reservar(*args, **kwargs)
+
+    livro.reservar = esperar_duas_vezes  # type: ignore[method-assign]
+    orquestrar(
+        amb, [gerador()], orcamento=livro, esperar=esperar, limite_de_passos=1
+    ).executar([CADEIA])
+    assert len(voltas) == 3 and amb.estado(RUN) == "concluida"
+
+
+@pytest.mark.parametrize("perder", [True, False])
+def test_issue_257_quem_perdeu_a_posse_nao_sai_do_rodizio_por_outro(
+    amb: Ambiente, relogio: Relogio, perder: bool
+) -> None:
+    saidas: list[None] = []
+    livro = amb.livro(RUN)
+    encerrar = livro.encerrar
+
+    def contar() -> None:
+        saidas.append(None)
+        encerrar()
+
+    livro.encerrar = contar  # type: ignore[method-assign]
+
+    def outro_assume() -> None:
+        if perder:
+            relogio.avancar(seconds=PRAZO_S + 1)
+            assert amb.posse().assumir(RUN, PRAZO_S) == 2
+
+    orq = orquestrar(
+        amb,
+        [ComEfeito(gerador(), 1, outro_assume)],
+        orcamento=livro,
+        limite_de_passos=1,
+    )
+    if perder:
+        with pytest.raises(PosseDoOrquestradorPerdida):
+            orq.executar([CADEIA])
+    else:
+        orq.executar([CADEIA])
+    assert len(saidas) == (0 if perder else 1)
+
+
+def test_issue_257_retomada_pontua_e_segue_como_sem_pausa(
+    amb: Ambiente,
+) -> None:
+    amb.criar_run("run-direta")
+    direta = amb.orquestrador(
+        "run-direta",
+        [gerador()],
+        objetivo=objetivo_inalcancavel(),
+        limite_de_passos=4,
+    ).executar([CADEIA])
+    pausa = ComEfeito(gerador(), 2, lambda: amb.ciclo.pedir_pausa(WS, RUN))
+    orquestrar(amb, [pausa], limite_de_passos=4).executar([CADEIA])
+    amb.ciclo.retomar(WS, RUN)
+    depois = gerador()
+    retomada = orquestrar(amb, [depois], limite_de_passos=4).executar([CADEIA])
+    assert indices(depois) == ["cadeia/n2", "cadeia/n3"]
+    assert [p.pontuacao for p in retomada.passos] == [
+        p.pontuacao for p in direta.passos
+    ]

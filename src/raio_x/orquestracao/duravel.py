@@ -493,7 +493,11 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
                 )
         itens = self._execucoes.listar_work_items(self._ws, self._run)
         return any(
-            i["estado"] == "em_execucao" and i["work_item_id"] not in self._devolvidos
+            i["estado"] == "em_execucao"
+            # Só o que este largou e ainda é dele: vencido o lease, outro pode tê-lo tomado.
+            and not (
+                i["work_item_id"] in self._devolvidos and i["dono"] == self._consumidor
+            )
             for i in itens
         )
 
