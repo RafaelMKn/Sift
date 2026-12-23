@@ -24,7 +24,7 @@ import re
 import sys
 from collections.abc import Iterable
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
+from urllib.parse import SplitResult, urlsplit, urlunsplit, parse_qsl, urlencode
 
 # ---------------------------------------------------------------- configuração
 # Lista negra local. Fonte: lista "Evite esses Sites" do Procon-SP
@@ -112,6 +112,24 @@ def _dominio_registravel(host: str) -> str:
     return ".".join(partes[-2:])
 
 
+MOTIVO_URL_ILEGIVEL = "URL malformada: não foi possível interpretar"
+
+
+def _interpretar_url(
+    original: str, info: list[str]
+) -> tuple[SplitResult, int | None] | None:
+    """G2 — partes e porta da URL, ou None quando o texto não pode ser interpretado."""
+    texto = original
+    if not re.match(r"^[a-z][a-z0-9+.-]*://", texto, re.I):
+        texto = "https://" + texto
+        info.append("Sem protocolo: assumido https")
+    try:
+        partes = urlsplit(texto)
+        return partes, partes.port
+    except ValueError:
+        return None
+
+
 def avaliar_url(bruta: str) -> dict:
     alertas: list[str] = []
     bloqueios: list[str] = []
@@ -141,11 +159,11 @@ def avaliar_url(bruta: str) -> dict:
         return r
 
     # G2 — normalização de esquema
-    texto = original
-    if not re.match(r"^[a-z][a-z0-9+.-]*://", texto, re.I):
-        texto = "https://" + texto
-        info.append("Sem protocolo: assumido https")
-    partes = urlsplit(texto)
+    interpretada = _interpretar_url(original, info)
+    if interpretada is None:
+        r["decisao"], r["motivos"] = "BLOQUEADA", MOTIVO_URL_ILEGIVEL
+        return r
+    partes, porta = interpretada
     esquema = partes.scheme.lower()
     if esquema not in ("http", "https"):
         bloqueios.append(f"Protocolo não permitido: {esquema}")
@@ -158,8 +176,8 @@ def avaliar_url(bruta: str) -> dict:
         bloqueios.append(
             "URL contém usuário/senha antes do domínio (técnica de phishing)"
         )
-    if partes.port and partes.port not in (443,):
-        bloqueios.append(f"Porta incomum: {partes.port}")
+    if porta and porta not in (443,):
+        bloqueios.append(f"Porta incomum: {porta}")
     host = (partes.hostname or "").rstrip(".").lower()
     try:
         ipaddress.ip_address(host)

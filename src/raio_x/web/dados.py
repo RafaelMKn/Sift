@@ -79,7 +79,12 @@ def _dominio(url: str | None) -> str | None:
     if not url:
         return None
     u = url if "://" in url else f"https://{url}"
-    host = (urlparse(u).hostname or "").lower()
+    try:
+        partes = urlparse(u)
+        _ = partes.port  # porta inválida também é URL que não se interpreta
+    except ValueError:
+        return None
+    host = (partes.hostname or "").lower()
     return host.removeprefix("www.") or None
 
 
