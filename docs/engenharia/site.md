@@ -311,7 +311,7 @@ Os testes usam domínios reservados e CNPJs de `cnpj_sintetico`; o Policy Gate r
 
 ## Consulta avulsa de CNPJ (BrasilAPI)
 
-[`consulta_brasilapi.py`](../../src/raio_x/site/consulta_brasilapi.py) consulta um CNPJ por ação do usuário e devolve o resultado em memória ([#253](https://github.com/RafaelMKn/Sift/issues/253), decisões P7 e P8 no [manifesto](../coleta/politicas-fontes.md#respostas-sobre-as-fontes-condicionais)). Está desligada: não há transporte padrão, rota, comando de CLI nem ligação a tela.
+[`consulta_brasilapi.py`](../../src/raio_x/site/consulta_brasilapi.py) consulta um CNPJ por ação do usuário e devolve o resultado em memória ([#253](https://github.com/RafaelMKn/Sift/issues/253), decisões P7 e P8 no [manifesto](../coleta/politicas-fontes.md#respostas-sobre-as-fontes-condicionais)). `consultar_cnpj` está desligada: não há transporte padrão, rota, comando de CLI nem ligação a tela.
 
 ```python
 from raio_x.site.consulta_brasilapi import consultar_cnpj
@@ -339,5 +339,7 @@ Sem dados, `motivo` é `indisponivel` e `codigo` diz por quê. A ausência não 
 | `corpo_invalido` | JSON ilegível, `cnpj` ausente ou inválido, ou campo usado com tipo errado. |
 | `corpo_acima_do_limite` | Corpo acima de 1 MiB (`MAX_BYTES_DO_CORPO`). |
 | `cnpj_divergente` | A resposta é de outro CNPJ. |
+
+**G13 da zona de abertura** ([#271](https://github.com/RafaelMKn/Sift/issues/271)). `guardrails_lead.etapa2_reputacao` chama `consultar_situacao`, no mesmo módulo, quando recebe um CNPJ (`raio_x.zona_abertura` com `--cnpj`); sem CNPJ não há consulta. Valem as regras acima de um CNPJ, host fixo, ritmo, prazo e limite de corpo, com o transporte `guardrails_lead.transporte_brasilapi`, que não segue redirect. O resultado tem só situação cadastral, data de início de atividade e CNAE principal: razão social e nome fantasia não são lidos para o resultado, a saída, os arquivos nem o log. CNPJ não ativo ou de situação não reconhecida bloqueia; CNPJ inválido ou consulta sem dados fica sem verificação e exige revisão humana, com o código da falha e sem o corpo nem o CNPJ.
 
 O [Policy Gate](pistas.md#direitos-por-fonte) não mudou: a investigação continua sem acesso à BrasilAPI (`fonte_condicional_sem_contexto`). Verificação: `uv run pytest tests/site/test_consulta_brasilapi.py`.
