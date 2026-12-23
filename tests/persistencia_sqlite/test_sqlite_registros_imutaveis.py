@@ -73,6 +73,7 @@ def _gatilhos_de_delete(conexoes: list[sqlite3.Connection]) -> dict[str, str]:
 def _conferir_gatilhos(conexoes: list[sqlite3.Connection]) -> None:
     assert _gatilhos_de_delete(conexoes) == GATILHOS_DE_DELETE
 
+
 _RECURSO = {"recurso_tipo": "dominio", "recurso_valor": "example.com"}
 _EXECUCAO = {"investigation_run_id": "run-1"}
 _NO = {"tipo": "dominio", "valor": "example.com", "criado_em": AGORA}
@@ -431,7 +432,9 @@ def test_issue_267_banco_integro_tem_os_gatilhos_esperados(esquema):
 
 @pytest.mark.parametrize("renomear", [False, True], ids=["removido", "renomeado"])
 @pytest.mark.parametrize("gatilho", sorted(GATILHOS_DE_DELETE))
-def test_issue_267_gatilho_removido_ou_renomeado_e_percebido(esquema, gatilho, renomear):
+def test_issue_267_gatilho_removido_ou_renomeado_e_percebido(
+    esquema, gatilho, renomear
+):
     tx = esquema[0]
     (sql,) = tx.execute(
         "SELECT sql FROM sqlite_master WHERE name = ?", (gatilho,)
