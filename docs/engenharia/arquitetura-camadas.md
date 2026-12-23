@@ -9,8 +9,7 @@ A [ADR 0007](../adr/0007-camadas-e-erros.md) registra a decisão. A [configuraç
 | Aplicação | `pipeline`, `lotes`, `exportar`, `execucao` (#145) |
 | Domínio, acima de `evidencias` | `validador_ia` (#218): o [validador semântico com IA](validador-semantico.md), injetado no serviço de evidências; `evidencias` não o importa |
 | Domínio, acima de `evidencias` | `rubricas` (#252): [cobertura por eixo](rubricas.md), sem IA, banco, rede nem relógio; não depende de `db`, `web`, `coleta` ou `catalogo`, nem importa `provedores_ia` diretamente |
-| Domínio, acima de `evidencias` | `claims_site` (#283), na mesma linha de `rubricas`: [Claims a partir do site](rubricas.md#claims-a-partir-do-site-283); não depende de `db`, `web`, `coleta` ou `catalogo`, nem importa `provedores_ia` ou `validador_ia` diretamente |
-| Domínio | `analise`, `contatos`, `guardrails_*`, `liberacao`, `portfolio`, `verificacao_evidencia`, `planejador_ia` (#203); `orquestracao` (#196), acima de `observacoes`, `pistas` (#150) e `discovery` (#153), e, abaixo deles, `empresas` (#102); `site` (#169, #170), na mesma linha de `contatos`, com o [conector de sites](site.md): transporte e extração; `evidencias` (#200), acima de `verificacao_evidencia` e `observacoes`, que usa a função literal e as portas de leitura (contrato em [evidências](evidencias.md)) |
+| Domínio | `analise`, `contatos`, `guardrails_*`, `liberacao`, `portfolio`, `verificacao_evidencia`, `planejador_ia` (#203); `orquestracao` (#196), acima de `observacoes`, `pistas` (#150), `discovery` (#153) e [`frescor`](frescor.md) (#269), e, abaixo deles, `empresas` (#102); `site` (#169, #170), na mesma linha de `contatos`, com o [conector de sites](site.md): transporte e extração; `evidencias` (#200), acima de `verificacao_evidencia` e `observacoes`, que usa a função literal e as portas de leitura (contrato em [evidências](evidencias.md)) |
 | Infraestrutura | `coleta`, `db`, `catalogo`, `provedores_ia` |
 | Núcleo compartilhado | `erros`, `sanitizacao`, `arquivos`, `observabilidade` |
 
@@ -27,6 +26,8 @@ Uma camada pode alcançar diretamente uma camada inferior; o contrato não exige
 `empresas` e `observacoes` definem as portas de persistência; o adaptador SQLite fica em `db` (`db.sqlite*`) e não importa o Domínio. Quem liga os dois é a `cli`, por injeção (`raio_x.cli.ligar_persistencia`). `observacoes` fica numa camada acima de `empresas` porque usa `ResourceIdentity` e `Alvo`; os dois ficam abaixo de `analise` e dos demais módulos de Domínio, sem importá-los. O contrato do `.importlinter` só ganhou essas duas linhas de camada; nenhuma exceção nova. Detalhes do armazenamento: [banco transacional SQLite](persistencia-sqlite.md).
 
 `evidencias` (#200) define a porta `ArmazenamentoEvidencias`, e o adaptador SQLite fica em `db` ([`raio_x.db.sqlite_evidencias`](../../src/raio_x/db/sqlite_evidencias.py), `ArmazenamentoSqlite.evidencias`, #217). Ele recebe e devolve linhas (`dict`) e não importa `evidencias`; o contrato `evidencias-sem-infraestrutura` continua valendo no sentido contrário (`evidencias` não importa `db`). A `cli` liga os dois, por injeção, no comando `raio-x evidencias claim`. Persistência, migração e caminho de volta: [evidências](evidencias.md#persistência-sqlite-217).
+
+`frescor` (#269) é função pura sobre a própria configuração. O contrato `frescor-sem-infraestrutura` proíbe `frescor` de importar `db`, `web`, `coleta`, `catalogo` e `provedores_ia`. Nenhum módulo o importa ainda: [política de frescor](frescor.md).
 
 ## Erros
 
