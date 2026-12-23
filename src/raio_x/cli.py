@@ -62,6 +62,7 @@ from raio_x.provedores_ia import (
 
 if TYPE_CHECKING:
     from raio_x.db.sqlite import ArmazenamentoSqlite
+    from raio_x.web.empresas_leitura import BaseDeEmpresas
     from raio_x.web.prospeccoes import FabricaDeProspeccao
     from raio_x.web.tarefas import ExecucaoDuravel
 
@@ -441,6 +442,27 @@ def ligar_execucao_web(saida: Path | str) -> "ExecucaoDuravel":
     return ExecucaoDuravel(WORKSPACE_BETA, abrir)
 
 
+def ligar_empresas(
+    saida: Path | str, workspace_id: str = WORKSPACE_BETA
+) -> "BaseDeEmpresas":
+    """Raiz de composição da base de empresas (#322): um leitor novo por pedido, no Workspace do servidor.
+
+    Mesma razão de `ligar_execucao_web`: a `web` não importa o `db`, e a conexão do SQLite não passa de
+    uma thread para outra.
+    """
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.web.empresas_leitura import BaseDeEmpresas
+
+    pasta = pasta_do_banco(Path(saida).resolve())
+
+    @contextmanager
+    def abrir() -> Iterator[Any]:
+        with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
+            yield armazenamento.empresas
+
+    return BaseDeEmpresas(workspace_id, abrir)
+
+
 def _raiz_do_catalogo(a) -> str | None:
     """A raiz do catálogo que liga a prospecção: `--catalogo` vence `SIFT_CATALOGO_RAIZ`."""
     return a.catalogo or os.environ.get("SIFT_CATALOGO_RAIZ") or None
@@ -451,8 +473,9 @@ def _app_da_web(a, execucao):
     from raio_x.web.app import criar_app
 
     raiz = _raiz_do_catalogo(a)
+    empresas = ligar_empresas(a.saida)
     if raiz is None:
-        return criar_app(a.saida, host=a.host, execucao=execucao)
+        return criar_app(a.saida, host=a.host, execucao=execucao, empresas=empresas)
     from raio_x.db.sqlite import pasta_do_banco
 
     return criar_app(
@@ -460,6 +483,7 @@ def _app_da_web(a, execucao):
         host=a.host,
         prospeccao=ligar_prospeccao(pasta_do_banco(a.saida), raiz),
         execucao=execucao,
+        empresas=empresas,
     )
 
 

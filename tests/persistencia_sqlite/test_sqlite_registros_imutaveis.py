@@ -34,6 +34,7 @@ GATILHOS_DE_DELETE = {
     "grafo_aresta_imutavel_delete": "grafo_aresta",
     "grafo_descarte_imutavel_delete": "grafo_descarte",
     "grafo_no_imutavel_delete": "grafo_no",
+    "investigation_run_sem_delete": "investigation_run",
     "migracao_lead_imutavel_delete": "migracao_lead",
     "oportunidade_claim_evidencia_imutavel_delete": "oportunidade_claim_evidencia",
     "oportunidade_claim_imutavel_delete": "oportunidade_claim",
@@ -45,6 +46,7 @@ GATILHOS_DE_DELETE = {
     "oportunidade_proposicao_imutavel_delete": "oportunidade_proposicao",
     "oportunidade_vigencia_imutavel_delete": "oportunidade_vigencia",
     "orcamento_gasto_imutavel_delete": "orcamento_gasto",
+    "orcamento_sem_delete": "orcamento",
     "orcamento_violacao_imutavel_delete": "orcamento_violacao",
     "posse_orquestrador_sem_delete": "posse_orquestrador",
     "prospecting_candidate_nao_apaga": "prospecting_candidate",
@@ -52,6 +54,7 @@ GATILHOS_DE_DELETE = {
     "registro_legado_imutavel_delete": "registro_legado",
     "run_event_imutavel_delete": "run_event",
     "snapshot_imutavel_delete": "snapshot",
+    "work_item_sem_delete": "work_item",
 }
 
 TABELAS_IMUTAVEIS = sorted(set(GATILHOS_DE_DELETE.values()))
@@ -187,7 +190,7 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
             "tipo_origem": "avulsa",
             "criada_em": AGORA,
         },
-        None,
+        {"criada_em": "2026-01-16T12:00:00+00:00"},
     ),
     (
         "work_item",
@@ -203,7 +206,7 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
             "criado_em": AGORA,
             "atualizado_em": AGORA,
         },
-        None,
+        {"limite_tentativas": 9},
     ),
     (
         "run_event",
@@ -359,7 +362,7 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
             "limite_tokens": 1,
             "criado_em": AGORA,
         },
-        None,
+        {"limite_acoes": 9},
     ),
     (
         "orcamento_gasto",

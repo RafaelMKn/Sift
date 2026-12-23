@@ -121,20 +121,24 @@ class ObservacoesSqlite:
         self, workspace_id: str, sha256: str, conteudo: bytes, criado_em: str
     ) -> bool:
         with escrita(self._c.snap) as snap:
-            return (
-                snap.execute(
-                    "INSERT INTO conteudo (workspace_id, sha256, tamanho, dados, criado_em) VALUES (?, ?, ?, ?, ?)"
-                    " ON CONFLICT DO NOTHING",
-                    (
-                        workspace_id,
-                        sha256,
-                        len(conteudo),
-                        zlib.compress(conteudo),
-                        criado_em,
-                    ),
-                ).rowcount
-                == 1
+            # O gatilho da 0002 recusa o INSERT sobre linha existente antes de qualquer ON CONFLICT;
+            # a consulta e o INSERT ficam sob a mesma trava de escrita.
+            if snap.execute(
+                "SELECT 1 FROM conteudo WHERE workspace_id = ? AND sha256 = ?",
+                (workspace_id, sha256),
+            ).fetchone():
+                return False
+            snap.execute(
+                "INSERT INTO conteudo (workspace_id, sha256, tamanho, dados, criado_em) VALUES (?, ?, ?, ?, ?)",
+                (
+                    workspace_id,
+                    sha256,
+                    len(conteudo),
+                    zlib.compress(conteudo),
+                    criado_em,
+                ),
             )
+            return True
 
     @traduzindo
     def gravar_snapshot(

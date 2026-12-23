@@ -28,6 +28,14 @@ export function FilaIcon() {
   );
 }
 
+export function EmpresasIcon() {
+  return (
+    <Icon>
+      <path d="M4 20V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v15M14 9h5a1 1 0 0 1 1 1v10M2.5 20h19M8 8h2m-2 4h2m-2 4h2m7-3v.01M17 16v.01" />
+    </Icon>
+  );
+}
+
 export function FitIcon() {
   return (
     <Icon>

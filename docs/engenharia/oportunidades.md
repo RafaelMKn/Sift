@@ -48,6 +48,45 @@ Lacuna não afirma ausência: um Claim `desconhecido` não vira fato nem "não t
 
 `chave_de_entrada` é o SHA-256 da oferta, do Fit, dos Claims (valor original e vigente, natureza, estado e evidências) e de `VERSAO_REGRAS`. A ordem dos Claims e das evidências não conta. `oportunidade_vencida` compara a chave guardada com a da entrada atual. A `SituacaoDoClaim` não traz o número da revisão, então a versão do Claim entra pelo valor vigente. A proposição não entra na chave, porque é resultado da análise.
 
+## Hipótese e pergunta por IA (#314)
+
+[`raio_x.proposicao_ia`](../../src/raio_x/proposicao_ia.py) fica fora do domínio `oportunidades` e devolve a `Proposicao` que `montar_oportunidade` recebe. O provedor é injetado (`executar`, com a assinatura de `executar_estruturado`). Nos testes a IA é simulada; a rodada com IA real é prova manual, e o custo não foi medido.
+
+### Consulta
+
+- Vão ao contexto a oferta (nome, categoria, descrição e critérios) e os Claims que são sinal, com ids curtos (`c1`, `c2`). Workspace, alvo, ids reais, evidências e Fit não vão.
+- Os dados entram num bloco delimitado, com os sinais de menor e maior escapados. O [prompt](../../src/raio_x/prompts/proposicao_oportunidade.md) manda tratá-los como dado.
+- O esquema é fixo (`RespostaDaProposicao`): hipótese e pergunta (ou nulas), até 5 condições e até 3 contraindicações, cada uma com texto de até 600 caracteres e ao menos um id citado.
+
+A `Proposicao` não guarda as citações de hipótese, pergunta e condições; o resultado traz os Claims citados em `claim_ids`.
+
+### Limites
+
+Quem chama informa `limite_de_tokens`, `tentativas` e `prazo` (segundos). O limite e o prazo valem para a soma das tentativas. Antes de cada uma, o adaptador reserva um token por byte enviado, mais 1000 de folga (não medida) e 16000 de saída, que é o `max_tokens` que `provedores_ia` envia à Anthropic. Sem saldo para a reserva, não há chamada.
+
+Só a API da Anthropic recebe teto de saída. Com outro provedor não há chamada, e o código é `provedor_sem_teto`.
+
+O prazo vai como `timeout` do provedor. Resposta que chega depois do prazo é descartada; o adaptador não interrompe uma chamada em andamento.
+
+### Resultado
+
+Fora do código `proposta`, a `Proposicao` sai vazia, e a oportunidade não fica `fundamentada`.
+
+| Código | Quando | Nova tentativa |
+| --- | --- | --- |
+| `proposta` | resposta aceita | não |
+| `sem_sinal` | nenhum Claim é sinal; sem chamada | não |
+| `sem_proposta` | resposta válida e vazia | não |
+| `provedor_sem_teto` | provedor sem teto de saída; sem chamada | não |
+| `limite_de_tokens` | o limite não cobre uma tentativa; sem chamada | não |
+| `prazo_esgotado` | o prazo acabou | não |
+| `falha_do_provedor` | exceção do provedor, inclusive recusa e saída fora do esquema | sim |
+| `resposta_invalida` | o executor devolveu outro tipo | sim |
+| `citacao_fora_da_entrada` | citou id que não está na consulta; recusa a proposta inteira | sim |
+| `texto_recusado` | texto em branco, fora de UTF-8 ou com promessa de resultado | sim |
+
+A recusa de promessa é uma lista curta (formas de "garantir", "com certeza" e "100%") e não cobre toda forma de prometer. O sistema exige citação, mas não confere se o Claim citado sustenta o sentido da frase: isso depende do prompt e da revisão da pessoa.
+
 ## Gravação e leitura (#315)
 
 `ServicoOportunidades` grava pela porta `ArmazenamentoOportunidades`. O adaptador é `raio_x.db.sqlite_oportunidades` (`ArmazenamentoSqlite.oportunidades`), com a migração `0012`. O adaptador só conhece linhas; o domínio não importa `db`.
@@ -97,5 +136,4 @@ O banco confere só a forma do código. Um código novo não pede migração.
 
 ## Próximas partes da #44
 
-- Hipótese e pergunta por IA simulada, com saída por schema, orçamento e falha fechada.
 - Ligação ao pipeline e reanálise quando o Portfólio muda.

@@ -131,6 +131,7 @@ Recorte do catálogo do Beta por atividade: [Tipo de negócio e CNAE](cnae-tipos
 | Coleta automatizada | Regra aprovada (decisão 1): só páginas públicas sem login, com caminho permitido no robots.txt do site, sem termo do site que proíba coleta automatizada, sem quebra de captcha ou de bloqueio. Extração com HTTPX + lxml/Extruct (decisão 9: sem Crawl4AI). Site que não cumpre a regra fica fora da coleta. |
 | Limites | 1 requisição por segundo por domínio, ou o `Crawl-delay` do robots.txt do site, se for maior (decisão 1). |
 | Retenção | `a confirmar` (P3; o Sift guarda trecho literal como evidência, com URL e data da coleta, conforme o [glossário](../../CONTEXT.md)). |
+| Endereço, descrição e razão social lidos do site | CPF em razão social e descrição é mascarado antes de virar afirmação. Endereço e descrição ficam só no banco local e não entram na exportação do Beta (#331): o endereço de profissional autônomo pode ser o de casa. O Snapshot guarda a página como veio. |
 | Exportação ao cliente | `a confirmar` (P4; trechos literais de conteúdo de terceiros e eventuais dados pessoais). Link ou @ de redes sociais que o site publica: pode ser guardado como dado do site (ver Instagram). |
 | Status | `permitido` somente dentro da regra aprovada (decisão 1), verificada por site no momento da coleta. |
 | Fonte primária | [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309.html), [LGPD](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm), acesso em 2026-12-11. |
