@@ -7,6 +7,7 @@ parada. Roda em memória, uma Action por vez, sem IA, sem rede e sem relógio: o
 gastos chegam pelo `Medidor` injetado, e o cancelamento chega por um sinal injetado.
 """
 
+import hashlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager, nullcontext
@@ -129,6 +130,19 @@ class Retrato:
         return tuple(passo.acao for passo in self.passos)
 
 
+def _carga_da_adiada(codigo: str, acao: Action) -> dict[str, str]:
+    """Identifica a pista adiada sem gravar o recurso: só o SHA-256 dele (o mesmo dos eventos do grafo)."""
+    recurso = f"{acao.recurso.tipo}:{acao.recurso.valor}".encode()
+    return {
+        "codigo": codigo,
+        "adaptador": acao.adaptador,
+        "acao": acao.acao,
+        "escopo": acao.escopo,
+        "recurso_tipo": acao.recurso.tipo,
+        "recurso_sha256": hashlib.sha256(recurso).hexdigest(),
+    }
+
+
 class _FonteBloqueada(Exception):
     """A fonte fechou a passagem entre a escolha e a reserva: escolher de novo."""
 
@@ -205,11 +219,12 @@ class Orquestrador:
         self._passagem: Passagem | None = None  # a da Action reservada
         self._adiadas: list[Adiamento] = []
         self._vinculadas: set[Chave] = set()  # já são WorkItem: não trocam de fonte
+        self._abandonadas: list[Action] = []  # sem tentativas na execução retomada
 
     # ------------------------------------------------------------------ interface
     def executar(self, sementes: Iterable[Node]) -> Retrato:
         """Roda até uma parada. Uma Action por vez; o que roda termina e é absorvido."""
-        self._pendentes = list(self._roteador.iniciar(sementes))
+        self._pendentes = list(self._iniciar(sementes))
         while True:
             situacao = self._situacao()
             motivo = self._parada.avaliar(situacao)
@@ -217,6 +232,10 @@ class Orquestrador:
                 motivo = self._admitir_uma(situacao)
             if motivo is not None:
                 return self._retrato(motivo)
+
+    def _iniciar(self, sementes: Iterable[Node]) -> Iterable[Action]:
+        """Ponto de extensão da retomada: as primeiras pendentes."""
+        return self._roteador.iniciar(sementes)
 
     # ------------------------------------------------------------------ passo
     def _admitir_uma(self, situacao: Situacao) -> MotivoDeParada | None:
@@ -425,10 +444,7 @@ class Orquestrador:
                     del self._pendentes[posicao]
                     motivo = MotivoDoAdiamento.FONTE_INDISPONIVEL
                     self._adiadas.append(Adiamento(acao, motivo))
-                    self._anunciar(
-                        EVENTO_DE_ADIAMENTO,
-                        {"codigo": codigo, "adaptador": acao.adaptador},
-                    )
+                    self._anunciar(EVENTO_DE_ADIAMENTO, _carga_da_adiada(codigo, acao))
                 else:
                     self._pendentes[posicao] = nova
                     self._anunciar(
@@ -524,7 +540,11 @@ class Orquestrador:
             passos=tuple(self._passos),
             nao_executadas=tuple(
                 sorted(
-                    [*self._pendentes, *(a.acao for a in self._adiadas)],
+                    [
+                        *self._pendentes,
+                        *(a.acao for a in self._adiadas),
+                        *self._abandonadas,
+                    ],
                     key=lambda a: a.chave,
                 )
             ),

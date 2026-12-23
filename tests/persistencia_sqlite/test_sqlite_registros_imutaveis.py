@@ -340,6 +340,11 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
         {"gasto": 3},
     ),
     ("disjuntor_fonte", {"fonte": "site", "falhas": 1, "geracao": 0}, {"falhas": 0}),
+    (
+        "posse_orquestrador",
+        {"investigation_run_id": "run-1", "geracao": 2, "expira_us": 0},
+        {"geracao": 1},
+    ),
 ]
 
 

@@ -423,7 +423,7 @@ def test_item_antigo_da_execucao_na_fila_e_devolvido_e_nada_roda(amb: Ambiente) 
     assert amb.estado(RUN) == "falhou" and orcamento(amb)["reservas"] == 0
 
 
-def test_item_ja_trabalhado_fica_para_a_parte_3b(amb: Ambiente) -> None:
+def test_item_ja_trabalhado_nao_roda(amb: Ambiente) -> None:
     class GravacaoAntiga:
         def __init__(self, grafo: Any) -> None:
             self._grafo = grafo
@@ -438,7 +438,7 @@ def test_item_ja_trabalhado_fica_para_a_parte_3b(amb: Ambiente) -> None:
     amb.grafo = GravacaoAntiga(amb.grafo)  # type: ignore[assignment]
     adaptador = gerador()
     orq = amb.orquestrador(RUN, [adaptador], objetivo=objetivo_inalcancavel())
-    with pytest.raises(OrquestracaoInvalida, match="3b"):
+    with pytest.raises(OrquestracaoInvalida, match="já foi trabalhado"):
         orq.executar([CADEIA])
     assert adaptador.chamadas == [] and orcamento(amb)["reservas"] == 0
 
@@ -560,6 +560,7 @@ def test_parametros_invalidos_sao_recusados(
         "ciclo": amb.ciclo,
         "execucoes": amb.arm.execucao,
         "calibracao": calibracao(),
+        "posse": amb.posse(),
         "esperar": lambda: None,
         "alvo": "alvo",
         "adaptadores": [AdaptadorFalso(MANIFESTO_SITE)],
@@ -579,7 +580,7 @@ def test_parametros_invalidos_sao_recusados(
 def test_a_calibracao_duravel_vem_do_arquivo() -> None:
     lida = Calibracao.ler().duravel
     assert isinstance(lida, CalibracaoDuravel)
-    assert lida.duracao_do_lease_s == 300
+    assert lida.duracao_do_lease_s == 420
     assert lida.compartilhamento.max_passos_sem_admissao == 4
 
 
