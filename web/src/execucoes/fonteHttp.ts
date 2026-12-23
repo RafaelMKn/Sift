@@ -10,6 +10,7 @@ import {
   ErroFonte,
   type FonteDeExecucoes,
 } from "./fonte";
+import { investigacaoDaTarefa } from "./investigacao";
 import { lerFunil, lerPaginaDeEventos, lerPaginaDeItens } from "./leituras";
 import { contagem, ehObjeto, invalida, type Objeto } from "./resposta";
 import {
@@ -54,7 +55,8 @@ function lerProgresso(bruto: Objeto): Progresso | null {
   return { feitos, total };
 }
 
-function lerEstado(
+/** O estado durável da tarefa; o que não é dos oito vira desconhecido, sem falhar a leitura. */
+export function lerEstado(
   bruto: Objeto,
 ): Pick<Execucao, "estado" | "estado_recebido"> {
   const recebido = bruto.estado_execucao;
@@ -212,12 +214,14 @@ export function criarFonteHttp({
     async detalhar(id) {
       const corpo = await chamar(rota(id), "GET");
       const { execucao, progresso } = lerTarefa(corpo, id);
+      const investigacao = investigacaoDaTarefa(corpo);
       return {
         execucao,
         itens: null,
         orcamento: null,
         progresso,
         ...lerDetalheDoFunil(corpo),
+        ...(investigacao && { investigacao }),
       };
     },
     async eventos(id, depoisDe = 0) {
