@@ -13,9 +13,13 @@ A fonte de verdade é o [`.importlinter`](../.importlinter). O mapa abaixo lista
 | Interface HTTP | `web` |
 | Migração do Beta | `migracao_beta` |
 | Aplicação | `pipeline`, `lotes`, `exportar`, `execucao` |
+| Validador semântico com IA (Domínio) | `validador_ia` |
+| Rubricas (Domínio) | `rubricas` |
 | Evidências (Domínio) | `evidencias` |
-| Domínio | `analise`, `contatos`, `guardrails_crawl`, `guardrails_lead`, `guardrails_url`, `liberacao`, `portfolio`, `verificacao_evidencia` |
-| Entidades do Workspace, pistas e descoberta (Domínio) | `observacoes`, `pistas` e `discovery` e, abaixo deles, `empresas` |
+| Domínio | `analise`, `contatos`, `guardrails_crawl`, `guardrails_lead`, `guardrails_url`, `liberacao`, `portfolio`, `verificacao_evidencia`, `planejador_ia`, `site` |
+| Orquestração (Domínio) | `orquestracao` |
+| Observações, pistas, descoberta e frescor (Domínio) | `observacoes`, `pistas`, `discovery`, `frescor` |
+| Empresas (Domínio) | `empresas` |
 | Infraestrutura | `coleta`, `db`, `catalogo`, `provedores_ia` |
 | Núcleo compartilhado | `erros`, `sanitizacao`, `arquivos`, `observabilidade` |
 
