@@ -73,6 +73,11 @@ raio_x.rubricas.erros
 raio_x.claims_site
 raio_x.claims_site.proposta
 raio_x.claims_site.registro
+raio_x.oportunidades
+raio_x.oportunidades.briefing
+raio_x.oportunidades.entrada
+raio_x.oportunidades.erros
+raio_x.oportunidades.regras
 raio_x.validador_ia
 raio_x.db.sqlite
 raio_x.db.sqlite_base
