@@ -15,6 +15,15 @@ export interface ListaDeItens {
  */
 type Pedido = "inicio" | "reler" | "mais";
 
+interface ErroDeLeitura {
+  texto: string;
+  pedido: Pedido;
+}
+
+/** A releitura não toca no erro de "Carregar mais": só um ato da pessoa o tira. */
+const erroFica = (erro: ErroDeLeitura | null, pedido: Pedido) =>
+  erro?.pedido === "mais" && pedido === "reler";
+
 const chave = (i: ItemListado) => JSON.stringify([i.acao, i.recurso, i.escopo]);
 
 /** Junta a página nova ao que já existe; o mesmo item não entra duas vezes. */
@@ -67,9 +76,7 @@ export function useItens(
   terminou: boolean,
 ) {
   const [lista, setLista] = useState<ListaDeItens | null>(null);
-  const [erro, setErro] = useState<{ texto: string; pedido: Pedido } | null>(
-    null,
-  );
+  const [erro, setErro] = useState<ErroDeLeitura | null>(null);
   const [pedindoMais, setPedindoMais] = useState(false);
   const [rodada, setRodada] = useState(0);
   const atual = useRef<ListaDeItens | null>(null);
@@ -81,7 +88,11 @@ export function useItens(
 
   const buscar = useCallback(async (pedido: Pedido) => {
     const depois = cursorDoPedido(pedido, atual.current);
-    if (depois === null) return;
+    if (depois === null) {
+      // A releitura já mostrou o fim: tentar de novo não tem mais o que pedir.
+      if (pedido === "mais") setErro((e) => (e?.pedido === "mais" ? null : e));
+      return;
+    }
     try {
       const pagina = await lerRef.current(depois);
       if (!vivo.current) return;
@@ -90,9 +101,11 @@ export function useItens(
           ? juntar(atual.current, pagina)
           : { ...pagina, paginas: 1 };
       setLista(atual.current);
-      setErro(null);
+      setErro((e) => (erroFica(e, pedido) ? e : null));
     } catch (e) {
-      if (vivo.current) setErro({ texto: mensagemDoErro(e), pedido });
+      const novo = { texto: mensagemDoErro(e), pedido };
+      if (vivo.current)
+        setErro((antigo) => (erroFica(antigo, pedido) ? antigo : novo));
     }
   }, []);
 
