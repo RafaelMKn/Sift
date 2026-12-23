@@ -19,6 +19,7 @@ from raio_x.empresas import Alvo
 from raio_x.evidencias import EstadoClaim, Natureza
 from raio_x.oportunidades import OportunidadeRecusada, Proposicao
 from raio_x.proposicao_ia import (
+    MARGEM_DO_PROVEDOR,
     PROMPT_SISTEMA,
     TAG_ABRE,
     TAG_FECHA,
@@ -174,8 +175,11 @@ def test_limite_de_tokens_nao_e_ultrapassado(vezes, sobra, chamadas):
     assert resultado.codigo == esperado
 
 
-def test_reserva_cobre_o_teto_de_saida_do_provedor_real(monkeypatch):
-    """Se `provedores_ia` mudar o `max_tokens`, a reserva deixa de valer e o teste falha."""
+@pytest.mark.parametrize(
+    "valor", ["valor sintético", "\U0001f642" * 2000], ids=["curto", "4_bytes_cada"]
+)
+def test_reserva_cobre_o_pedido_enviado_e_o_teto_de_saida(valor):
+    """Mede o pedido que o provedor real monta; a reserva não pode ficar abaixo dele."""
     pedidos = []
 
     def criar(**pedido):
@@ -192,8 +196,14 @@ def test_reserva_cobre_o_teto_de_saida_do_provedor_real(monkeypatch):
     def executar(*args, **kwargs):
         return executar_estruturado(*args, sdk_anthropic=sdk, **kwargs)
 
-    assert pedir(executar).codigo is CodigoDaProposicao.PROPOSTA
-    assert pedidos[0]["max_tokens"] == TETO_DE_SAIDA
+    resultado = pedir(executar, entrada(situacao(valor=valor)))
+    assert resultado.codigo is CodigoDaProposicao.PROPOSTA
+    (pedido,) = pedidos
+    assert pedido["max_tokens"] == TETO_DE_SAIDA
+    saida = json.dumps(pedido["output_config"], ensure_ascii=False)
+    enviado = pedido["system"] + pedido["messages"][0]["content"] + saida
+    minimo = len(enviado.encode("utf-8")) + TETO_DE_SAIDA
+    assert 0 <= resultado.tokens_reservados - minimo < MARGEM_DO_PROVEDOR
 
 
 @pytest.mark.parametrize("provedor", ["openai", "openrouter", "claude_cli", "outro"])
