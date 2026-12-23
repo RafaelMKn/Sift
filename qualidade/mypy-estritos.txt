@@ -99,10 +99,14 @@ raio_x.db.sqlite_prospeccao
 raio_x.db.sqlite_grafo
 raio_x.db.sqlite_evidencias
 raio_x.execucao
+raio_x.execucao.captura
 raio_x.execucao.ciclo
 raio_x.execucao.eventos
 raio_x.execucao.fila
 raio_x.execucao.grafo
+raio_x.execucao.investigacao_limites
+raio_x.execucao.investigacao_modelo
+raio_x.execucao.investigacao_objetivo
 raio_x.execucao.modelo
 raio_x.execucao.prospeccao
 raio_x.execucao.prospeccao_modelo
