@@ -10,7 +10,14 @@ Instantes em microssegundos desde 1970 (UTC). Nenhuma mensagem traz caminho nem 
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 
-from raio_x.db.sqlite_base import Conexoes, escrita, traduzindo, um
+from raio_x.db.sqlite_base import (
+    Conexoes,
+    escrita,
+    marca_desfeita,
+    marcar,
+    traduzindo,
+    um,
+)
 from raio_x.erros import ExecucaoInvalida
 
 _CAMPOS = ("falhas", "geracao", "aberto_ate_us", "sonda_ate_us")
@@ -47,8 +54,13 @@ class DisjuntorSqlite:
     def workspace_id(self) -> str:
         return self._ws
 
-    def em_transacao(self) -> bool:
-        return self._c.tx.in_transaction
+    @traduzindo
+    def marcar(self) -> None:
+        marcar(self._c.tx)
+
+    @traduzindo
+    def marca_desfeita(self) -> bool:
+        return marca_desfeita(self._c.tx)
 
     def _agora_us(self) -> int:
         agora = self._relogio()

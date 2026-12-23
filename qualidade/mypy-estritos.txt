@@ -63,6 +63,7 @@ raio_x.orquestracao.disjuntor
 raio_x.orquestracao.orquestrador
 raio_x.orquestracao.parada
 raio_x.orquestracao.planejamento
+raio_x.orquestracao.posse
 raio_x.orquestracao.prioridade
 raio_x.planejador_ia
 raio_x.rubricas
@@ -79,6 +80,7 @@ raio_x.db.sqlite_empresas
 raio_x.db.sqlite_observacoes
 raio_x.db.sqlite_orcamento
 raio_x.db.sqlite_disjuntor
+raio_x.db.sqlite_posse
 raio_x.db.backup_sqlite
 raio_x.db.sqlite_migracao
 raio_x.db.sqlite_execucao

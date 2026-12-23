@@ -88,6 +88,25 @@ def escrita(conexao: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         raise
 
 
+_MARCA = "sift_marca_de_conexao"
+
+
+def marcar(conexao: sqlite3.Connection) -> None:
+    """SAVEPOINT que serve para saber se duas peças usam a mesma conexão (#257)."""
+    conexao.execute(f"SAVEPOINT {_MARCA}")
+
+
+def marca_desfeita(conexao: sqlite3.Connection) -> bool:
+    """`True` se um rollback já levou a marca; senão a solta, sem gravar nada, e devolve `False`."""
+    try:
+        conexao.execute(f"RELEASE {_MARCA}")
+    except sqlite3.OperationalError as erro:
+        if "no such savepoint" in str(erro):
+            return True
+        raise
+    return False
+
+
 def um(cursor: sqlite3.Cursor) -> Linha | None:
     linha = cursor.fetchone()
     if linha is None:
