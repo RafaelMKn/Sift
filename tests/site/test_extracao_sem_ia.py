@@ -39,6 +39,8 @@ DO_CONECTOR = {"conector.py", "manifesto.py", "texto.py"}
 DE_AGREGADORES = {"agregadores.py"}
 DO_LEITOR = {"leitor_busca.py"}
 DA_BUSCA = {"busca_transitoria.py"}
+# A consulta avulsa (#253) tem os imports conferidos em `test_consulta_brasilapi.py`.
+DA_CONSULTA = {"consulta_brasilapi.py"}
 PROIBIDOS_DO_CONECTOR = (PROIBIDOS - {"httpx", "http"}) | {
     "crawl4ai",
     "playwright",
@@ -100,6 +102,7 @@ def test_todo_modulo_do_pacote_esta_classificado():
         | DA_BUSCA
         | DE_AGREGADORES
         | DO_LEITOR
+        | DA_CONSULTA
     )
 
 

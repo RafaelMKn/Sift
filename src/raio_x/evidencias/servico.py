@@ -33,7 +33,12 @@ from raio_x.evidencias.erros import (
     TrechoNaoEncontrado,
     VereditoInvalido,
 )
-from raio_x.evidencias.estado import derivar_estado, em_conflito, sustentam
+from raio_x.evidencias.estado import (
+    aceita_varios_valores,
+    derivar_estado,
+    em_conflito,
+    sustentam,
+)
 from raio_x.evidencias.relevancia import (
     Decisao,
     ValidadorSemantico,
@@ -528,7 +533,8 @@ class ServicoEvidencias:
         sustentam_o_claim = sustentam(todas)
         estado = derivar_estado(
             sustentam_o_claim,
-            conflito=em_conflito(self._valores_por_evidencia(ws, claim)),
+            conflito=not aceita_varios_valores(claim.campo)
+            and em_conflito(self._valores_por_evidencia(ws, claim)),
             agora=datetime.fromisoformat(self._instante()),
             prazo=prazo,
         )

@@ -1,6 +1,6 @@
 # Conector de sites
 
-Parte da [#38](https://github.com/RafaelMKn/Sift/issues/38): coleta e leitura dos sites das empresas, pela regra de coleta da [decisão 1](../coleta/politicas-fontes.md#decisões-registradas) (HTTPX e lxml/Extruct, sem Crawl4AI). O pacote é [`src/raio_x/site/`](../../src/raio_x/site/). Este documento descreve só o que existe no código. A seção Transporte é a parte 1 da #38 ([#169](https://github.com/RafaelMKn/Sift/issues/169)): busca da página, robots.txt, ritmo, limites e Policy Gate. A seção Extração é a parte 2 ([#170](https://github.com/RafaelMKn/Sift/issues/170)): os campos da página já buscada. A seção Conector é a parte 3 ([#171](https://github.com/RafaelMKn/Sift/issues/171)): junta as duas no contrato de pistas e no caminho padrão da coleta.
+Parte da [#38](https://github.com/RafaelMKn/Sift/issues/38): coleta e leitura dos sites das empresas, pela regra de coleta da [decisão 1](../coleta/politicas-fontes.md#decisões-registradas) (HTTPX e lxml/Extruct, sem Crawl4AI). O pacote é [`src/raio_x/site/`](../../src/raio_x/site/). Este documento descreve só o que existe no código. A seção Transporte é a parte 1 da #38 ([#169](https://github.com/RafaelMKn/Sift/issues/169)): busca da página, robots.txt, ritmo, limites e Policy Gate. A seção [Consulta avulsa de CNPJ](#consulta-avulsa-de-cnpj-brasilapi) ([#253](https://github.com/RafaelMKn/Sift/issues/253)) está no mesmo pacote e não faz parte da coleta de sites. A seção Extração é a parte 2 ([#170](https://github.com/RafaelMKn/Sift/issues/170)): os campos da página já buscada. A seção Conector é a parte 3 ([#171](https://github.com/RafaelMKn/Sift/issues/171)): junta as duas no contrato de pistas e no caminho padrão da coleta.
 
 ## Transporte
 
@@ -305,3 +305,36 @@ bash verificar.d/py-importlinter.sh
 ```
 
 Os testes usam domínios reservados e CNPJs de `cnpj_sintetico`; o Policy Gate real é o mesmo, com um guardrail de URL sintético que aprova os domínios reservados. [`test_conector_caminho_padrao.py`](../../tests/site/test_conector_caminho_padrao.py) falha se o caminho padrão importar o Crawl4AI ou o Playwright, e [`test_coleta_envelope_versao.py`](../../tests/test_coleta_envelope_versao.py) roda `python -m raio_x.coleta` contra um servidor falso em memória e falha se um dos dois for importado, e [`test_extracao_sem_ia.py`](../../tests/site/test_extracao_sem_ia.py) mantém a extração estrita: ela não importa o transporte nem o conector.
+
+## Consulta avulsa de CNPJ (BrasilAPI)
+
+[`consulta_brasilapi.py`](../../src/raio_x/site/consulta_brasilapi.py) consulta um CNPJ por ação do usuário e devolve o resultado em memória ([#253](https://github.com/RafaelMKn/Sift/issues/253), decisões P7 e P8 no [manifesto](../coleta/politicas-fontes.md#respostas-sobre-as-fontes-condicionais)). Está desligada: não há transporte padrão, rota, comando de CLI nem ligação a tela.
+
+```python
+from raio_x.site.consulta_brasilapi import consultar_cnpj
+
+resultado = consultar_cnpj(
+    cnpj, transporte=transporte, relogio=relogio, dormir=dormir, ativada=True
+)
+```
+
+- **Ativação.** Só `ativada=True` consulta. Com o padrão ou qualquer outro valor, o `motivo` é `desligada`, sem chamada ao transporte, ao relógio ou à espera, e o CNPJ nem é validado.
+- **Um CNPJ.** `raio_x.empresas.normalizar_cnpj` confere os dígitos antes de qualquer efeito. Lista, lote e CNPJ inválido levantam `IdentidadeInvalida`, sem eco do valor.
+- **Transporte injetado.** Recebe a URL e o prazo em segundos (`PRAZO_S`, 10) e devolve o status e o corpo em partes de `bytes`. Ele responde por aplicar o prazo às esperas de rede, levantar `TimeoutError` quando o prazo acaba, não seguir redirect, não repetir o pedido e não guardar cache.
+- **Ritmo.** No máximo 1 pedido por segundo no processo, entre os inícios, com `raio_x.site.ritmo.Ritmo`. O limite **não** coordena processos diferentes. Uma falha não gera outro pedido.
+- **Campos.** Saem só razão social, nome fantasia, situação cadastral, CNAE principal (7 dígitos), município e UF, lidos das chaves `razao_social`, `nome_fantasia`, `descricao_situacao_cadastral`, `cnae_fiscal`, `municipio` e `uf` do [dicionário do Minha Receita](https://docs.minhareceita.org/dicionario/) (`descricao_situacao_cadastral` e `municipio` são campos que o provedor enriquece). As outras chaves são descartadas na leitura do JSON. Razão social e nome fantasia passam por `mascarar_cpf_no_nome`. Campo ausente, nulo ou em branco é `None`.
+- **Sem destino.** O resultado não é gravado, não entra em cache, log ou exportação e não é Evidência nem pista. O `repr` não mostra os dados.
+
+Sem dados, `motivo` é `indisponivel` e `codigo` diz por quê. A ausência não é nota: não reprova o Lead nem interrompe outra fonte.
+
+| `codigo` | Quando |
+| --- | --- |
+| `falha_no_transporte` | O transporte levantou outra exceção. |
+| `tempo_esgotado` | `TimeoutError`, ou resposta que passou de `PRAZO_S` pelo relógio injetado. |
+| `nao_encontrado`, `limite_excedido`, `servico_indisponivel` | Status 404, 429 e 503. |
+| `status_inesperado` | Qualquer outro status que não é 200. |
+| `corpo_invalido` | JSON ilegível, `cnpj` ausente ou inválido, ou campo usado com tipo errado. |
+| `corpo_acima_do_limite` | Corpo acima de 1 MiB (`MAX_BYTES_DO_CORPO`). |
+| `cnpj_divergente` | A resposta é de outro CNPJ. |
+
+O [Policy Gate](pistas.md#direitos-por-fonte) não mudou: a investigação continua sem acesso à BrasilAPI (`fonte_condicional_sem_contexto`). Verificação: `uv run pytest tests/site/test_consulta_brasilapi.py`.

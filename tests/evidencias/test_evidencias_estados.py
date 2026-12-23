@@ -2,9 +2,11 @@
 
 from datetime import timedelta
 
+import evidencias_sinteticas as sinteticas
 import pytest
 from evidencias_sinteticas import (
     ALVO,
+    CAMPO_UNICO,
     INICIO,
     OUTRO_ALVO,
     PRAZO,
@@ -14,9 +16,7 @@ from evidencias_sinteticas import (
     TRECHO_TEL_1,
     TRECHO_TEL_2,
     WS_A,
-    claim_telefone,
     evidencia,
-    montar,
 )
 
 from raio_x.empresas import Alvo
@@ -30,6 +30,20 @@ from raio_x.evidencias import (
 )
 from raio_x.evidencias.estado import derivar_estado, em_conflito
 from raio_x.verificacao_evidencia import DIMENSOES
+
+
+# `telefone` aceita vários valores (#264). Aqui os cenários usam um campo de valor único, para que
+# os casos de conflito continuem valendo e os de "não conflita" exercitem a regra.
+def montar():
+    c = sinteticas.montar()
+    for observacao in c.observacoes.observacoes.values():
+        if observacao["campo"] == "telefone":
+            observacao["campo"] = CAMPO_UNICO
+    return c
+
+
+def claim_telefone(c, ws=WS_A, valor=TEL_1, **extra):
+    return sinteticas.claim_telefone(c, ws, valor, **({"campo": CAMPO_UNICO} | extra))
 
 
 def _estado(c, claim, prazo=PRAZO):

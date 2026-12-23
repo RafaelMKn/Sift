@@ -14,7 +14,8 @@ Ordem de decisão (a primeira que vale):
    Claim não conta: a afirmação não é evidência (L-104). Uma só evidência, mesmo com valor
    diferente do Claim, não é conflito, e a mesma Evidence ligada a Claims irmãos com valores
    diferentes também não: cada vínculo não é uma evidência nova. Todas ficam preservadas e
-   consultáveis.
+   consultáveis. Os campos de `CAMPOS_MULTIVALORADOS` aceitam vários valores e nunca ficam
+   `conflitante` (#264).
 3. `restrito`: toda evidência que sustenta é de fonte restrita (sem trecho guardado).
 4. `desatualizado`: a evidência mais recente que sustenta foi coletada há mais que o prazo.
 5. `observado`: há evidência do tipo `observado` que sustenta.
@@ -33,6 +34,25 @@ from raio_x.evidencias.tipos import (
     TipoEvidencia,
     Veredito,
 )
+
+
+# Campos em que valores distintos coexistem (#264). Conjunto fechado, com os nomes usados pelas
+# rubricas; campo fora dele, inclusive desconhecido, é de valor único. Mudou a lista, suba a versão.
+VERSAO_CAMPOS_MULTIVALORADOS = "1"
+CAMPOS_MULTIVALORADOS = frozenset(
+    {
+        "canal_de_atendimento",
+        "cliente_citado",
+        "meio_de_pagamento",
+        "perfil_social",
+        "telefone",
+    }
+)
+
+
+def aceita_varios_valores(campo: str) -> bool:
+    """O nome do campo, normalizado como na relevância, está no conjunto de vários valores."""
+    return normalizar(campo) in CAMPOS_MULTIVALORADOS
 
 
 def sustentam(evidencias: Iterable[EvidenciaDoClaim]) -> tuple[EvidenciaDoClaim, ...]:

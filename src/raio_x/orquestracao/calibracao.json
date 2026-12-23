@@ -30,5 +30,10 @@
       "validade_da_vez_s": 60,
       "validade_da_reserva_s": 60
     }
+  },
+  "disjuntor": {
+    "limiar_de_falhas": 3,
+    "janela_de_espera_s": 300,
+    "validade_da_sonda_s": 300
   }
 }

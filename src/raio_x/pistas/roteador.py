@@ -7,7 +7,7 @@ relógio, e a mesma entrada dá o mesmo grafo e a mesma ordem.
 """
 
 from collections import Counter, deque
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
@@ -128,6 +128,8 @@ class Roteador:
         self._vistas: set[tuple[str, Node, str]] = set()  # tríades com Action aprovada
         self._negadas: set[tuple[tuple[str, Node, str], Origem | None]] = set()
         self._pendentes: dict[tuple[str, Node, str], Action] = {}
+        self._pistas: dict[tuple[str, Node, str], Clue] = {}  # a que originou a Action
+        self._negadas_na_troca: set[tuple[tuple[str, Node, str], str]] = set()
         self._contagem: Counter[str] = Counter()
         self._custo = 0
 
@@ -165,6 +167,64 @@ class Roteador:
         del self._pendentes[acao.chave]
         self._resultados.append(Result(acao, tuple(sorted(resultado.arestas))))
         return tuple(self._absorver(resultado.arestas))
+
+    def substituir(
+        self, acao: Action, *, indisponiveis: Collection[str]
+    ) -> Action | None:
+        """Troca o adaptador de uma Action pendente por outro que a política também aprove.
+
+        Candidatos: adaptadores fora de `indisponiveis` (nomes), que aceitam o tipo do recurso,
+        declaram a capacidade e estão abaixo do próprio limite, em ordem de custo e nome; o atual
+        nunca é candidato. Cada um passa pelo `AvaliadorPolitica` com a pista original. Devolve a
+        Action nova, que ocupa o lugar da antiga, ou `None`, e então ela fica como estava.
+
+        Só troque a Action que ainda não foi reservada no orçamento nem gravada no grafo: o
+        roteador não enxerga nenhum dos dois.
+        """
+        if not isinstance(acao, Action) or self._pendentes.get(acao.chave) != acao:
+            raise ResultadoInvalido(
+                "Só uma Action pendente pode ter o adaptador trocado."
+            )
+        if isinstance(indisponiveis, str | bytes) or not (
+            isinstance(indisponiveis, Collection)
+            and all(isinstance(nome, str) for nome in indisponiveis)
+        ):
+            raise PistaInvalida("indisponiveis deve ser uma coleção de nomes.")
+        chave = acao.chave
+        pista = self._pistas[chave]
+        atual = self._adaptadores[acao.adaptador].manifesto
+        for manifesto in sorted(
+            (a.manifesto for a in self._adaptadores.values()),
+            key=lambda m: (m.custo, m.nome),
+        ):
+            nome = manifesto.nome
+            if (
+                nome == atual.nome
+                or nome in indisponiveis
+                or pista.recurso.tipo not in manifesto.accepts
+                or acao.acao not in manifesto.capabilities
+                # pulado sem `LIMITE_DO_ADAPTADOR`, que marcaria o roteamento como incompleto
+                or self._contagem[nome] >= manifesto.limite
+                or (chave, nome) in self._negadas_na_troca
+            ):
+                continue
+            nova = Action(acao.acao, acao.recurso, acao.escopo, nome)
+            decisao = self._avaliador.avaliar(nova, manifesto, pista)
+            if not isinstance(decisao, Decisao):
+                raise PistaInvalida(
+                    "O avaliador de política deve devolver uma Decisao."
+                )
+            if not decisao.aprovada:
+                self._negadas_na_troca.add((chave, nome))
+                self._descartar(Motivo.POLITICA_NEGADA, pista.recurso, decisao.motivo)
+                continue
+            self._acoes[self._acoes.index(acao)] = nova
+            self._pendentes[chave] = nova
+            self._contagem[atual.nome] -= 1
+            self._contagem[nome] += 1
+            self._custo += manifesto.custo - atual.custo
+            return nova
+        return None
 
     def executar(self, sementes: Iterable[Node]) -> Roteamento:
         """Roda a investigação até a fila de Actions acabar ou um limite parar o roteamento."""
@@ -265,6 +325,7 @@ class Roteador:
         self._vistas.add(chave)
         self._acoes.append(acao)
         self._pendentes[chave] = acao
+        self._pistas[chave] = pista
         self._contagem[manifesto.nome] += 1
         self._custo += manifesto.custo
         return acao
