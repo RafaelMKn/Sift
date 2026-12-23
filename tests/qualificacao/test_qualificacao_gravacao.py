@@ -38,6 +38,7 @@ from raio_x.qualificacao import (
     StaleQualification,
     TipoDeReferencia,
     qualificar,
+    servico,
 )
 
 UM_MICROSSEGUNDO = timedelta(microseconds=1)
@@ -200,6 +201,12 @@ def test_issue_319_evidencia_nova_com_a_mesma_politica_cria_outra_linha(banco):
     # Par oposto: sem mudança, a mesma linha.
     assert not banco.qualificar().criada
     assert banco.contar("qualification") == 2
+
+
+def test_issue_319_regra_nova_com_a_mesma_entrada_cria_outra_linha(banco, monkeypatch):
+    banco.qualificar()
+    monkeypatch.setattr(servico, "VERSAO_DAS_REGRAS", servico.VERSAO_DAS_REGRAS + 1)
+    assert banco.qualificar().criada
 
 
 def test_issue_319_validade_nova_e_entrada_nova(banco):
@@ -372,6 +379,21 @@ def test_issue_319_mudanca_deixa_a_vigente_stale(banco, mudar, motivo):
     # O que foi gravado não muda.
     assert banco.servico.obter(WS_A, "q-1") == gravada
     assert banco.contar("qualification") == 1
+
+
+@pytest.mark.parametrize("mudar", [_ativar_icp_novo, _ativar_politica_nova])
+def test_issue_319_requalificar_com_a_versao_nova_cria_outra_linha(banco, mudar):
+    entrada = banco.entrada()
+    antiga = banco.qualificar(entrada).qualificacao
+    mudar(banco)
+    nova = banco.qualificar(entrada)
+    assert nova.criada
+    assert vigente(banco) == nova.qualificacao
+    assert nova.qualificacao.estado is Estado.ACTIONABLE
+    assert banco.servico.historico(WS_A, banco.alvo(), OFERTA) == (
+        antiga,
+        nova.qualificacao,
+    )
 
 
 def test_issue_319_gravar_uma_versao_sem_ativar_nao_deixa_stale(banco):
@@ -548,6 +570,9 @@ def test_issue_319_chaves_invalidas_sao_recusadas(banco):
     for chamada in (s.obter, s.contar_acionaveis):
         with pytest.raises(IdentidadeInvalida):
             chamada("ws inválido", "q-1")
+    for gravar, versao in ((s.gravar_icp, icp), (s.gravar_politica, politica)):
+        with pytest.raises(IdentidadeInvalida):
+            gravar(versao("ws inválido"))
     recusa(CodigoDeRecusa.ICP_INVALIDO, lambda: s.gravar_icp(politica()))
     recusa(CodigoDeRecusa.POLITICA_INVALIDA, lambda: s.gravar_politica(icp()))
     recusa(CodigoDeRecusa.ICP_INVALIDO, lambda: icp(versao=2**63))
