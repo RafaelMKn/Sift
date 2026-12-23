@@ -11,6 +11,9 @@ Um erro inesperado num site vira falha daquele site (`ERRO_INESPERADO`) e o lote
 cancelamento e interrupção se propagam. `coletar_isolada` é o único ponto dessa regra, usado por
 `coletar`, pelo comando `coletar` (`pipeline.coletar_csv`) e pela tarefa da web em memória.
 
+O resumo do comando e a tarefa da web em memória dizem quantos sites acessados falharam por esse
+erro (`contar_erros_inesperados`); se todos falharam, o lote é falha, com os arquivos gravados.
+
 Regras do spec (.scratch/coleta-de-urls/spec.md):
   - BLOQUEADA nunca é acessada; REVISAR espera uma pessoa (HIL) antes de ser acessada.
   - 200 sozinho não é evidência: precisa de conteúdo de loja e de domínio final igual ao original.
@@ -55,6 +58,9 @@ from raio_x.observabilidade import (
 _LOG = logging.getLogger(f"{NOME_LOGGER}.coleta")
 # Código fixo da falha de um site: nada do que a página ou a exceção dizem entra no registro.
 ERRO_INESPERADO = "erro_inesperado_no_site"
+
+# Situações de linha que nunca chegam ao buscador: não contam como site acessado.
+STATUS_SEM_ACESSO = frozenset({"nao_acessada", "duplicada", "aguardando_revisao"})
 
 # Marketplaces: a raiz identifica a plataforma, não o vendedor.
 MARKETPLACES = {
@@ -241,6 +247,20 @@ def coletar_isolada(
         }
 
 
+def contar_erros_inesperados(registros: list[dict[str, Any]]) -> tuple[int, int]:
+    """`(falhas, acessados)`: sites acessados e, deles, os que caíram em `ERRO_INESPERADO`."""
+    acessados = [r for r in registros if r["status_coleta"] not in STATUS_SEM_ACESSO]
+    falhas = sum(r["pendencia"] == ERRO_INESPERADO for r in acessados)
+    return falhas, len(acessados)
+
+
+def texto_erros_inesperados(falhas: int, acessados: int) -> str:
+    """A contagem em texto para quem usa, sem o código interno."""
+    sites = "site acessado" if acessados == 1 else "sites acessados"
+    verbo = "falhou" if falhas == 1 else "falharam"
+    return f"{falhas} de {acessados} {sites} {verbo} por erro inesperado."
+
+
 def coletar(urls_brutas, buscar) -> list:
     """Coleta o lote; a falha de um site não derruba os outros (`ERRO_INESPERADO`)."""
     itens = avaliar_lote(urls_brutas)
@@ -306,7 +326,10 @@ def main(argv: list[str] | None = None) -> int:
     from collections import Counter
 
     print(Counter(r["status_coleta"] for r in registros))
-    return 0
+    falhas, acessados = contar_erros_inesperados(registros)
+    if falhas:
+        print(texto_erros_inesperados(falhas, acessados))
+    return 1 if falhas and falhas == acessados else 0
 
 
 if __name__ == "__main__":

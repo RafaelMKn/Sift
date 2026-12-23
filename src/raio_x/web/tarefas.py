@@ -29,6 +29,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
+from raio_x.coleta import contar_erros_inesperados, texto_erros_inesperados
 from raio_x.lotes import LIMITE_BYTES, HistoricoLotes, PlanilhaLida, ler_csv_leads
 from raio_x.pipeline import _gravar, salvar_coleta
 from raio_x.observabilidade import contexto_log, rodada_medida
@@ -73,6 +74,16 @@ type _EtapaIA = Callable[[_Registro], _Registro]
 
 def _agora() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+class _LoteSemSiteLido(Exception):
+    """Todos os sites acessados do lote caíram em erro inesperado; a mensagem é para quem usa."""
+
+
+def _motivo_da_falha(erro: Exception) -> str:
+    if isinstance(erro, _LoteSemSiteLido):
+        return str(erro)
+    return f"{type(erro).__name__}: {erro}"
 
 
 def buscador_padrao() -> "BuscadorSite":
@@ -284,7 +295,7 @@ class Tarefas:
             self._atualizar(
                 id_,
                 estado="falhou",
-                erro=f"{type(e).__name__}: {e}",
+                erro=_motivo_da_falha(e),
                 terminada_em=_agora(),
             )
 
@@ -332,12 +343,20 @@ class Tarefas:
             saida.append(verificar_linha(cfg, r, pasta, produtos, analisando))
         return saida
 
-    def _processar(self, id_: str, itens: list[_Registro], pasta: Path) -> None:
+    def _processar(
+        self, id_: str, itens: list[_Registro], pasta: Path, *, lote: bool = False
+    ) -> None:
         # Antes de qualquer escrita (portfólio seed, métricas, md/) e da rede (#5).
         produtos, rodada = preparar_processamento(self.saida, pasta, self.verificar_fn)
         with rodada_medida(pasta, rodada["rodada_id"]):
             registros = self._coletar(id_, itens, rodada)
             salvar_coleta(registros, pasta)
+            falhas, acessados = contar_erros_inesperados(registros)
+            if falhas:
+                texto = texto_erros_inesperados(falhas, acessados)
+                if lote and falhas == acessados:
+                    raise _LoteSemSiteLido(f"{texto} O lote não foi ativado.")
+                self._atualizar(id_, aviso=texto)
             resultados = self._verificar(id_, registros, pasta, produtos)
             _gravar(pasta / "resultado.json", resultados)
 
@@ -347,12 +366,12 @@ class Tarefas:
         historico = HistoricoLotes(self.saida)
         try:
             historico.atualizar(lote_id, estado="rodando")
-            self._processar(id_, itens, pasta)
+            self._processar(id_, itens, pasta, lote=True)
             self._atualizar(id_, feitos=len(itens) * 2)
             historico.concluir(lote_id)
         except Exception as e:
             try:
-                historico.falhar(lote_id, f"{type(e).__name__}: {e}")
+                historico.falhar(lote_id, _motivo_da_falha(e))
             except Exception:  # noqa: BLE001 — falha ao gravar histórico não pode substituir a falha original.
                 _LOG.exception("historico_do_lote_nao_gravado")
             raise

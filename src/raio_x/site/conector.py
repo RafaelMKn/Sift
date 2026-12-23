@@ -18,6 +18,7 @@ Contrato completo: `docs/engenharia/site.md`, seção Conector.
 
 import codecs
 import hashlib
+import logging
 import math
 import re
 import time
@@ -34,7 +35,9 @@ import httpcore
 import httpx
 
 from raio_x.empresas import IdentidadeInvalida, normalizar_cnpj, normalizar_recurso
+from raio_x.erros import ErroSift
 from raio_x.guardrails_url import avaliar_url
+from raio_x.observabilidade import NOME_LOGGER
 from raio_x.pistas import (
     ESCOPO_PADRAO,
     Action,
@@ -59,6 +62,8 @@ from raio_x.site.manifesto import (
 from raio_x.site.rede import Resolvedor, resolver_no_prazo, resolver_sistema
 from raio_x.site.texto import Link, PaginaLida, TextoInvalido, ler_pagina
 from raio_x.site.transporte import EstadoPorDominio, Limites, Pagina, Transporte
+
+_LOG = logging.getLogger(f"{NOME_LOGGER}.coleta")
 
 # Sinais de página bloqueada ou vazia (WAF, captcha, exige JS) e tamanho mínimo do texto para
 # `evidencia_loja`. Moram aqui (antes em `coleta.py`) porque `coleta` chama o conector, e não o
@@ -638,15 +643,26 @@ def resposta_do_site(leitura: LeituraDoSite) -> dict[str, Any]:
     return resposta
 
 
+class ColetaNaoIniciada(ErroSift):
+    """O cliente HTTP não abriu. A mensagem é fixa: nunca repete o texto da causa."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Não foi possível abrir o cliente HTTP da coleta. Confira a configuração "
+            "de rede ou de proxy de onde o Sift roda."
+        )
+
+
 class BuscadorSite:
     """Buscador do caminho padrão da coleta (CLI `coletar`, `python -m raio_x.coleta` e web).
 
     Contexto síncrono e `Callable[[str], dict]`. Cada site (domínio registrável) tem o seu
-    `Transporte`, aberto no primeiro pedido e fechado quando outro site chega: prazo e limites de
-    páginas valem por site, e um lote longo não esgota os de uma execução única. O ritmo (com o
-    Crawl-delay), o robots.txt e os domínios encerrados ficam num `EstadoPorDominio` que dura tanto
-    quanto o buscador: voltar a um site, ou recuperar um 404 pela raiz, não zera o intervalo nem
-    reabre o que o transporte encerrou.
+    `Transporte`, fechado quando outro site chega: prazo e limites de páginas valem por site, e um
+    lote longo não esgota os de uma execução única. O do primeiro site é aberto na entrada do
+    contexto, para uma falha ao criar o cliente HTTP parar a execução antes de qualquer site. O
+    ritmo (com o Crawl-delay), o robots.txt e os domínios encerrados ficam num `EstadoPorDominio`
+    que dura tanto quanto o buscador: voltar a um site, ou recuperar um 404 pela raiz, não zera o
+    intervalo nem reabre o que o transporte encerrou.
     """
 
     def __init__(
@@ -673,8 +689,16 @@ class BuscadorSite:
             estado=estado,
         )
         self._atual: tuple[str, Transporte] | None = None
+        self._reserva: Transporte | None = None
 
     def __enter__(self) -> Self:
+        try:
+            self._reserva = self._abrir()
+        except Exception as erro:  # noqa: BLE001 — a mensagem pode trazer valor da configuração.
+            _LOG.warning(
+                "cliente_http_nao_abriu", extra={"tipo_erro": type(erro).__name__}
+            )
+            raise ColetaNaoIniciada from None
         return self
 
     def __exit__(
@@ -686,6 +710,12 @@ class BuscadorSite:
         self.fechar()
 
     def fechar(self) -> None:
+        self._fechar_atual()
+        if self._reserva is not None:
+            self._reserva.fechar()
+            self._reserva = None
+
+    def _fechar_atual(self) -> None:
         if self._atual is not None:
             self._atual[1].fechar()
             self._atual = None
@@ -696,6 +726,7 @@ class BuscadorSite:
     def _transporte_de(self, url: str) -> Transporte:
         chave = _dominio_de(url)
         if self._atual is None or self._atual[0] != chave:
-            self.fechar()
-            self._atual = (chave, self._abrir())
+            self._fechar_atual()
+            reserva, self._reserva = self._reserva, None
+            self._atual = (chave, self._abrir() if reserva is None else reserva)
         return self._atual[1]
