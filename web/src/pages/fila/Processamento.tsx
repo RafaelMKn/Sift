@@ -41,7 +41,7 @@ export function ProgressoLote({
       <div className="fila-prog-barra" aria-hidden="true">
         <i style={{ width: `${pct}%` }} />
       </div>
-      <p className="fila-prog-etapa">
+      <p className={`fila-prog-etapa${falhou || t?.aviso ? " inteira" : ""}`}>
         {falhou
           ? t?.erro || "Erro sem detalhe"
           : t?.aviso || t?.etapa || "Iniciando…"}

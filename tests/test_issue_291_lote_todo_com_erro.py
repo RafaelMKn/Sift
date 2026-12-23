@@ -1,6 +1,7 @@
 """Lote em que todos os sites falham por erro inesperado não parece sucesso (#291). Só dados sintéticos."""
 
 import logging
+import traceback
 
 import pytest
 
@@ -24,6 +25,7 @@ from test_pipeline import VerificadorFalso, escrever_csv, ok  # noqa: E402
 from test_web import _esperar  # noqa: E402
 
 BLOQUEADA = "http://127.0.0.1/"
+REVISAR = "https://example-login.com.br/"
 TODOS = "3 de 3 sites acessados falharam por erro inesperado."
 UM = "1 de 3 sites acessados falhou por erro inesperado."
 
@@ -132,6 +134,8 @@ def test_issue_291_comando_com_sites_fora_do_ar_nao_muda(
         # Linha bloqueada e duplicada não são sites acessados.
         ([BLOQUEADA, *URLS[:2], URLS[0]], URLS[:2], 1, "2 de 2 sites acessados"),
         ([BLOQUEADA], [], 0, ""),
+        # Linha que espera revisão também não é site acessado.
+        ([REVISAR, URLS[0]], URLS[:1], 1, "1 de 1 site acessado falhou"),
     ],
 )
 def test_issue_291_conta_so_os_sites_acessados(
@@ -232,40 +236,62 @@ def test_issue_291_consulta_em_erro_conclui_com_o_aviso(tmp_path):
 
 
 # ------------------------------------------------------- cliente HTTP do BuscadorSite
+SEM_CLIENTE = (
+    "Não foi possível abrir o cliente HTTP da coleta. Confira a configuração "
+    "de rede ou de proxy de onde o Sift roda."
+)
+
+
 def _cliente_que_nao_abre(*_args, **_kwargs):
-    raise RuntimeError("cliente http não abriu")
+    raise RuntimeError(MARCADOR)
 
 
 @pytest.mark.parametrize("comando", ["coletar", "direto"])
 def test_issue_291_cliente_http_que_nao_abre_para_antes_do_primeiro_site(
-    comando, tmp_path, monkeypatch
+    comando, tmp_path, monkeypatch, capsys, caplog
 ):
     lidos: list[str] = []
     monkeypatch.setattr(transporte, "cliente_publico", _cliente_que_nao_abre)
     monkeypatch.setattr(conector, "ler_site", lambda _t, url: lidos.append(url))
 
-    with pytest.raises(RuntimeError, match="cliente http não abriu"):
+    with (
+        caplog.at_level(logging.INFO, logger=NOME_LOGGER),
+        pytest.raises(conector.ColetaNaoIniciada) as falha,
+    ):
         _comando(comando, tmp_path, monkeypatch, conector.BuscadorSite)
 
+    # O traceback é o que o terminal mostra quando ninguém trata a exceção.
+    terminal = "".join(traceback.format_exception(falha.value))
+    escrito = capsys.readouterr()
+    assert str(falha.value) == SEM_CLIENTE
+    assert MARCADOR not in terminal + escrito.out + escrito.err + caplog.text
     assert lidos == []
     assert not (tmp_path / "saida" / "resultado.json").exists()
 
 
 def test_issue_291_tarefa_web_falha_quando_o_cliente_http_nao_abre(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, caplog
 ):
     monkeypatch.setattr(transporte, "cliente_publico", _cliente_que_nao_abre)
     saida = tmp_path / "saida"
     tarefas = Tarefas(saida, verificar_fn=VerificadorFalso())
-    monkeypatch.setattr(tarefas, "_submeter", lambda trabalho: trabalho())
+    with (
+        caplog.at_level(logging.INFO, logger=NOME_LOGGER),
+        TestClient(
+            criar_app(saida, dist=tmp_path / "sem-dist", tarefas=tarefas)
+        ) as cliente,
+    ):
+        tarefa = _enviar(cliente, tmp_path)
+        lotes = cliente.get("/api/lotes")
 
-    tarefa = tarefas.obter(tarefas.processar_planilha(_planilha(tmp_path))["id"])
-
-    assert tarefa["estado"] == "falhou"
-    assert tarefa["erro"] == "RuntimeError: cliente http não abriu"
+    esperado = f"ColetaNaoIniciada: {SEM_CLIENTE}"
+    assert (tarefa["estado"], tarefa["erro"]) == ("falhou", esperado)
+    [lote] = lotes.json()["lotes"]
+    assert (lote["estado"], lote["erro"], lote["ativo"]) == ("falhou", esperado, False)
     assert not list(saida.glob("lotes/*/resultado.json"))
-    [lote] = tarefas.historico.listar()
-    assert (lote["estado"], lote["ativo"]) == ("falhou", False)
+    assert MARCADOR not in str(tarefa) + lotes.text + caplog.text
+    assert MARCADOR not in _textos_da_pasta(saida)
+    assert "cliente_http_nao_abriu" in caplog.messages
 
 
 def test_issue_291_cliente_criado_e_um_site_em_erro_o_lote_continua(

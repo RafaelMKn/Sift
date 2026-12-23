@@ -657,6 +657,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Falha e aviso são frases para ler até o fim; só a etapa em andamento é cortada. */
+.fila-prog-etapa.inteira {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
 .fila-prog .btn {
   margin-top: calc(8 * var(--u));

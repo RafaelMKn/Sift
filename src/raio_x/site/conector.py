@@ -18,6 +18,7 @@ Contrato completo: `docs/engenharia/site.md`, seção Conector.
 
 import codecs
 import hashlib
+import logging
 import math
 import re
 import time
@@ -34,7 +35,9 @@ import httpcore
 import httpx
 
 from raio_x.empresas import IdentidadeInvalida, normalizar_cnpj, normalizar_recurso
+from raio_x.erros import ErroSift
 from raio_x.guardrails_url import avaliar_url
+from raio_x.observabilidade import NOME_LOGGER
 from raio_x.pistas import (
     ESCOPO_PADRAO,
     Action,
@@ -59,6 +62,8 @@ from raio_x.site.manifesto import (
 from raio_x.site.rede import Resolvedor, resolver_no_prazo, resolver_sistema
 from raio_x.site.texto import Link, PaginaLida, TextoInvalido, ler_pagina
 from raio_x.site.transporte import EstadoPorDominio, Limites, Pagina, Transporte
+
+_LOG = logging.getLogger(f"{NOME_LOGGER}.coleta")
 
 # Sinais de página bloqueada ou vazia (WAF, captcha, exige JS) e tamanho mínimo do texto para
 # `evidencia_loja`. Moram aqui (antes em `coleta.py`) porque `coleta` chama o conector, e não o
@@ -638,6 +643,16 @@ def resposta_do_site(leitura: LeituraDoSite) -> dict[str, Any]:
     return resposta
 
 
+class ColetaNaoIniciada(ErroSift):
+    """O cliente HTTP não abriu. A mensagem é fixa: nunca repete o texto da causa."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Não foi possível abrir o cliente HTTP da coleta. Confira a configuração "
+            "de rede ou de proxy de onde o Sift roda."
+        )
+
+
 class BuscadorSite:
     """Buscador do caminho padrão da coleta (CLI `coletar`, `python -m raio_x.coleta` e web).
 
@@ -677,7 +692,13 @@ class BuscadorSite:
         self._reserva: Transporte | None = None
 
     def __enter__(self) -> Self:
-        self._reserva = self._abrir()
+        try:
+            self._reserva = self._abrir()
+        except Exception as erro:  # noqa: BLE001 — a mensagem pode trazer valor da configuração.
+            _LOG.warning(
+                "cliente_http_nao_abriu", extra={"tipo_erro": type(erro).__name__}
+            )
+            raise ColetaNaoIniciada from None
         return self
 
     def __exit__(
