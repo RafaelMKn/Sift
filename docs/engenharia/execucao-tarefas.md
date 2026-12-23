@@ -31,9 +31,21 @@ A execução tem 8 estados; o cliente de hoje (`web/src/api.ts`, `interface Tare
 
 Cada item tem no máximo 2 tentativas (`LIMITE_TENTATIVAS_ITEM`): um lease que vence também gasta uma. Os itens nascem na mesma transação que a execução (ou nasce tudo ou nada), e a conferência de que não há outro lote em aberto entra nessa mesma transação (L-041, L-047). Um item guarda até 1 MiB; uma linha com mais que isso falha o item.
 
+### O que uma falha derruba
+
+| Onde o item gasta as tentativas | A linha | A execução |
+| --- | --- | --- |
+| `coletar`, com erro inesperado na leitura do site | `inconclusiva`, com a pendência `erro_inesperado_no_site`, como na tarefa em memória | segue |
+| `verificar`, com erro na verificação ou na análise da linha | o que foi coletado, sem verificação, com `motivo_sem_verificacao` | segue |
+| `preparar`, gravação do resultado (arquivo ou banco), abertura do cliente HTTP ou outro erro fora da leitura e da verificação da linha | — | `falhou`, com o motivo `limite_de_tentativas` |
+
+O item continua `falhou` no funil e em `GET /api/tarefas/{id}/itens`, e não conta em `feitos`. Um lease vencido gasta tentativa como um erro: o item de linha que se esgota assim também vira linha com falha, sem rodar de novo na retomada. O item e a execução que caem juntos confirmam na mesma transação; por isso um item `coletar` ou `verificar` `falhou` numa execução que segue é sempre uma linha com falha.
+
+Depois da coleta, a tarefa leva em `aviso` a contagem de sites acessados que falharam (o mesmo texto da tarefa em memória). Se todos os sites acessados de um lote falharam, ele termina `falhou`, sem ser ativado, com a contagem em `erro` e o `resultado.json` só da coleta; a consulta de uma URL conclui com o aviso. Site fora do ar não é erro inesperado. A diferença para a memória: a tarefa durável só decide isso depois de passar pelos itens `verificar`, que para essas linhas não chamam a IA. Testes: `tests/tarefas_duraveis/test_issue_302_site_falho.py`.
+
 - `feitos` é o número de itens `coletar` e `verificar` concluídos e `total` é o de itens `coletar` e `verificar`; o `preparar` não conta. Enquanto a execução não saiu da fila (`iniciada_em` vazio), `total` é 0, como na tarefa em memória.
 - `etapa` mostra o texto de sempre enquanto o processo vive e o nome do estado nos outros casos (`Na fila`, `Pausada`, `Cancelada`, `Concluída`).
-- `erro` é o texto da exceção enquanto o processo que a viu está vivo (igual ao de antes). Depois de um reinício só resta o código do banco em `motivo`, e `erro` o repete: o banco guarda só os códigos de `MOTIVOS_DE_FALHA` (`execucao-ciclo.md`), nunca texto livre (L-067).
+- `erro` é o texto da falha enquanto o processo que a viu está vivo: o tipo e a mensagem da exceção; a coleta que não começou e o lote sem nenhum site lido trazem só a frase para quem usa. Depois de um reinício só resta o código do banco em `motivo`, e `erro` o repete: o banco guarda só os códigos de `MOTIVOS_DE_FALHA` (`execucao-ciclo.md`), nunca texto livre (L-067).
 - A listagem traz todas as execuções avulsas do Workspace, da mais nova para a mais antiga, sem teto, como a lista em memória. O adaptador lê em páginas de 500 pelo cursor (`criada_em`, id) e a resposta não muda (`tests/tarefas_duraveis/test_contrato_legado.py`, de 1 a 1001 tarefas).
 
 ## Rotas novas
