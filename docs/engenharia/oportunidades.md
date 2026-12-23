@@ -70,7 +70,7 @@ O prazo vai como `timeout` do provedor. Resposta que chega depois do prazo é de
 
 ### Resultado
 
-Fora do código `proposta`, a `Proposicao` sai vazia, e a oportunidade não fica `fundamentada`.
+Entrada fora do contrato levanta `OportunidadeRecusada`, sem chamada; aqui `claims` precisa ser tupla. Fora do código `proposta`, a `Proposicao` sai vazia, e a oportunidade não fica `fundamentada`.
 
 | Código | Quando | Nova tentativa |
 | --- | --- | --- |
@@ -81,7 +81,7 @@ Fora do código `proposta`, a `Proposicao` sai vazia, e a oportunidade não fica
 | `limite_de_tokens` | o limite não cobre uma tentativa; sem chamada | não |
 | `prazo_esgotado` | o prazo acabou | não |
 | `falha_do_provedor` | exceção do provedor, inclusive recusa e saída fora do esquema | sim |
-| `resposta_invalida` | o executor devolveu outro tipo | sim |
+| `resposta_invalida` | o executor devolveu outro tipo ou uma instância que não passa no esquema | sim |
 | `citacao_fora_da_entrada` | citou id que não está na consulta; recusa a proposta inteira | sim |
 | `texto_recusado` | texto em branco ou recusado pelo filtro abaixo | sim |
 

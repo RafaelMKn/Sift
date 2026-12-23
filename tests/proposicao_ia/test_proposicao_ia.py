@@ -3,6 +3,7 @@
 import json
 import logging
 import math
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,13 +18,14 @@ from oportunidades_sinteticas import (
 
 from raio_x.empresas import Alvo
 from raio_x.evidencias import EstadoClaim, Natureza
-from raio_x.oportunidades import OportunidadeRecusada, Proposicao
+from raio_x.oportunidades import CodigoDeRecusa, OportunidadeRecusada, Proposicao
 from raio_x.proposicao_ia import (
     MARGEM_DO_PROVEDOR,
     PROMPT_SISTEMA,
     TAG_ABRE,
     TAG_FECHA,
     TETO_DE_SAIDA,
+    Afirmacao,
     CodigoDaProposicao,
     RespostaDaProposicao,
     mensagem,
@@ -111,14 +113,59 @@ def test_executor_que_devolve_outro_tipo(resposta):
     assert pedir(Simulado(resposta)).codigo is CodigoDaProposicao.RESPOSTA_INVALIDA
 
 
-def test_texto_fora_de_utf8_e_recusado():
-    resposta = RespostaDaProposicao.model_construct(
-        hipotese=SimpleNamespace(texto="x\ud800", claims=["c1"]),
-        pergunta=None,
-        condicoes=[],
-        contraindicacoes=[],
-    )
-    assert pedir(Simulado(resposta)).codigo is CodigoDaProposicao.TEXTO_RECUSADO
+def nao_validada(**campos) -> RespostaDaProposicao:
+    """Instância montada sem validação, como um executor defeituoso pode devolver."""
+    base = {"hipotese": None, "pergunta": None, "condicoes": [], "contraindicacoes": []}
+    return RespostaDaProposicao.model_construct(**{**base, **campos})
+
+
+@pytest.mark.parametrize(
+    "resposta",
+    [
+        nao_validada(hipotese="texto"),
+        nao_validada(hipotese={"texto": "Frase.", "claims": ["c1"], "nota": 1}),
+        nao_validada(hipotese=Afirmacao.model_construct(texto=1, claims=["c1"])),
+        nao_validada(hipotese=Afirmacao.model_construct(texto="Frase.", claims=None)),
+        nao_validada(
+            hipotese=Afirmacao.model_construct(texto="Frase.", claims=[["c1"]])
+        ),
+        nao_validada(
+            hipotese=Afirmacao.model_construct(texto="x\ud800", claims=["c1"])
+        ),
+        nao_validada(condicoes=None),
+        RespostaDaProposicao.model_construct(),
+    ],
+    ids=[
+        "texto_no_lugar_da_afirmacao",
+        "campo_extra_na_afirmacao",
+        "texto_numerico",
+        "claims_nulo",
+        "claims_aninhado",
+        "fora_de_utf8",
+        "lista_nula",
+        "sem_campos",
+    ],
+)
+def test_instancia_nao_validada_vira_codigo(resposta):
+    resultado = pedir(Simulado(resposta), tentativas=2)
+    assert resultado.codigo is CodigoDaProposicao.RESPOSTA_INVALIDA
+    assert resultado.proposicao == Proposicao()
+    assert resultado.tentativas == 2
+
+
+def test_instancia_montada_a_mao_e_valida_e_aceita():
+    afirmacao = Afirmacao(texto="Pode ser manual.", claims=["c1"])
+    resposta = nao_validada(hipotese=afirmacao, pergunta=afirmacao)
+    assert pedir(Simulado(resposta)).codigo is CodigoDaProposicao.PROPOSTA
+
+
+@pytest.mark.parametrize("tipo", [iter, list], ids=["gerador", "lista"])
+def test_claims_que_nao_e_tupla_e_recusado_sem_chamada(tipo):
+    simulado = Simulado(CASOS["completa"]["resposta"])
+    with pytest.raises(OportunidadeRecusada) as erro:
+        pedir(simulado, replace(DOIS, claims=tipo(DOIS.claims)))
+    assert erro.value.codigo is CodigoDeRecusa.ENTRADA_INVALIDA
+    assert simulado.chamadas == []
 
 
 class Relogio:

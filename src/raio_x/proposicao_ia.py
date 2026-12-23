@@ -27,12 +27,14 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from raio_x.empresas import IdentidadeInvalida, normalizar_recurso
 from raio_x.oportunidades import (
+    CodigoDeRecusa,
     Contraindicacao,
     EntradaDaAnalise,
+    OportunidadeRecusada,
     Proposicao,
     montar_oportunidade,
 )
@@ -71,7 +73,8 @@ _LOG = logging.getLogger("sift.proposicao_ia")
 
 type Executor = Callable[..., object]
 
-_FECHADO = ConfigDict(extra="forbid", strict=True)
+# `revalidate_instances`: a instância que o executor devolve pode não ter sido validada.
+_FECHADO = ConfigDict(extra="forbid", strict=True, revalidate_instances="always")
 _Frase = Annotated[str, Field(min_length=1, max_length=MAXIMO_DA_FRASE)]
 _Citacoes = Annotated[list[str], Field(min_length=1)]
 
@@ -186,9 +189,19 @@ def _texto_aceito(texto: str) -> bool:
     return not any(_eh_dominio(nome) for nome in _NOME_COM_PONTO.findall(comum))
 
 
-def _interpretar(resposta: object, ids: dict[str, str]) -> ResultadoDaProposicao:
-    """Traduz a resposta para `Proposicao`; uma falha em qualquer parte recusa tudo."""
+def _validada(resposta: object) -> RespostaDaProposicao | None:
     if not isinstance(resposta, RespostaDaProposicao):
+        return None
+    try:
+        return RespostaDaProposicao.model_validate(resposta)
+    except ValidationError:
+        return None
+
+
+def _interpretar(bruta: object, ids: dict[str, str]) -> ResultadoDaProposicao:
+    """Traduz a resposta para `Proposicao`; uma falha em qualquer parte recusa tudo."""
+    resposta = _validada(bruta)
+    if resposta is None:
         return ResultadoDaProposicao(CodigoDaProposicao.RESPOSTA_INVALIDA)
     principais = [a for a in (resposta.hipotese, resposta.pergunta) if a is not None]
     todas = [*principais, *resposta.condicoes, *resposta.contraindicacoes]
@@ -250,6 +263,20 @@ def _encerrar(
     )
 
 
+def _sinais(entrada: EntradaDaAnalise) -> tuple[str, ...]:
+    """Ids dos Claims que são sinal. O domínio valida a entrada e decide, sem proposta."""
+    base = montar_oportunidade(
+        entrada,
+        None,
+        oportunidade_id="contexto-da-proposicao",
+        em=datetime(1970, 1, 1, tzinfo=UTC),
+    )
+    # O domínio aceita qualquer iterável; aqui `claims` é lido de novo, e um gerador já acabou.
+    if not isinstance(entrada.claims, tuple):
+        raise OportunidadeRecusada(CodigoDeRecusa.ENTRADA_INVALIDA)
+    return tuple(s.claim_id for s in base.sinais)
+
+
 def propor(
     entrada: EntradaDaAnalise,
     *,
@@ -269,19 +296,13 @@ def propor(
     - `prazo`, em segundos, vale para o conjunto; resposta que chega depois é descartada.
     - `executar` tem a assinatura de `executar_estruturado`.
 
-    Entrada fora do contrato levanta `OportunidadeRecusada`; limite inválido, `ValueError`.
+    Entrada fora do contrato levanta `OportunidadeRecusada`, inclusive com `claims` que não seja
+    tupla; limite inválido, `ValueError`. Falha do executor ou resposta inválida vira código.
     """
     limite = _inteiro_positivo(limite_de_tokens, "limite_de_tokens")
     maximo = _inteiro_positivo(tentativas, "tentativas")
     prazo_total = _prazo_valido(prazo)
-    # Sem proposta, o domínio valida a entrada e diz quais Claims são sinal.
-    base = montar_oportunidade(
-        entrada,
-        None,
-        oportunidade_id="contexto-da-proposicao",
-        em=datetime(1970, 1, 1, tzinfo=UTC),
-    )
-    sinais = tuple(s.claim_id for s in base.sinais)
+    sinais = _sinais(entrada)
     if not sinais:
         return _encerrar(ResultadoDaProposicao(CodigoDaProposicao.SEM_SINAL), 0, 0)
     if provedor not in PROVEDORES_COM_TETO:
