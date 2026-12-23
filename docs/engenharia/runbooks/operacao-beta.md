@@ -16,7 +16,7 @@ SIFT="$SIFT_LOCAL_ROOT/atual/.venv/bin/sift"
 
 Os comandos `scripts/...` rodam na pasta do clone.
 
-**Só nesta máquina.** O Beta não tem login. O `subir.sh` escuta em `127.0.0.1` e não tem opção para mudar isso. Não use `sift web --host` com outro endereço, proxy reverso, túnel aberto nem redirecionamento de porta.
+**Não abra o Sift à rede no Beta.** Ele é para uso nesta máquina, no endereço padrão `127.0.0.1`, e não tem login. O `subir.sh` escuta nesse endereço e não tem opção para mudar isso. O comando `sift web --host` aceita outro endereço: não o use assim, nem com proxy reverso, túnel aberto ou redirecionamento de porta.
 
 ## Subir
 
@@ -168,5 +168,6 @@ Não há número aqui porque ainda não há medição. Não use estimativa no lu
 | Quantas empresas e quantas execuções simultâneas a operação aguenta | [#51](https://github.com/RafaelMKn/Sift/issues/51) |
 | Tempo e custo de IA por Lead | [#51](https://github.com/RafaelMKn/Sift/issues/51) |
 | Limites definitivos de saltos, páginas e ações por investigação | [#51](https://github.com/RafaelMKn/Sift/issues/51) |
+| Hipótese de oportunidade por IA, só com a Anthropic ([aviso](../../instalacao.md#configurar-a-ia)) | [#314](https://github.com/RafaelMKn/Sift/issues/314) e [#326](https://github.com/RafaelMKn/Sift/issues/326) |
 | Passo a passo da jornada completa, do objetivo ao CSV | [#56](https://github.com/RafaelMKn/Sift/issues/56) |
 | Carga real do catálogo do RJ | [#116](https://github.com/RafaelMKn/Sift/issues/116), com decisão do Rafael |

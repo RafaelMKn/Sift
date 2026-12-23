@@ -2,7 +2,7 @@
 
 Para quem vai instalar o Beta numa máquina local. Depois de instalado, use o [runbook de operação](engenharia/runbooks/operacao-beta.md) para subir, parar, atualizar, fazer backup e resolver erros.
 
-O Beta roda na própria máquina, em `127.0.0.1`. Ele não tem login (fica para a Fase 2, conforme o [registro de decisões](decisoes.md)): não abra a porta para a rede.
+**Não abra o Sift à rede no Beta.** Ele é para uso na própria máquina, no endereço padrão `127.0.0.1`, e não tem login (fica para a Fase 2, conforme o [registro de decisões](decisoes.md)). Quem alcançar a porta usa a aplicação e vê os dados.
 
 ## Escolher o modo
 
@@ -74,6 +74,10 @@ No modo B, use sempre `--rapido` e sempre `SAIDA`:
 ## Configurar a IA
 
 Preencha no `.env` a chave de um provedor (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` ou `OPENROUTER_API_KEY`) e reinicie a aplicação. No modo A, o arquivo é `Sift/.env`; no modo B, `~/.local/share/sift-local/.env`. A escolha do provedor e do modelo está no [README](../README.md#configurar-o-provedor-de-ia). Não ponha chave em linha de comando, issue ou chat.
+
+**Hipótese de oportunidade: só com a Anthropic.** Ela exige limite de tokens de saída, e só a chamada à Anthropic, que é o provedor padrão, leva esse limite. Pela [decisão da #314](https://github.com/RafaelMKn/Sift/issues/314#issuecomment-7995872032), o Beta não chama outro provedor para isso: com OpenAI, OpenRouter ou o `claude` CLI, a oportunidade fica `pendente`. OpenAI e OpenRouter ficam para depois do Beta ([#349](https://github.com/RafaelMKn/Sift/issues/349)). A verificação e a análise não têm essa restrição.
+
+Em 23/12/2026 a aplicação ainda não gera hipótese com nenhum provedor: faltam a [#314](https://github.com/RafaelMKn/Sift/issues/314) e a [#326](https://github.com/RafaelMKn/Sift/issues/326).
 
 ## Conferir a instalação
 
