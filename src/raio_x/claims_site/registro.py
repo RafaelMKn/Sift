@@ -14,9 +14,14 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from enum import StrEnum
 
-from raio_x.claims_site.proposta import Proposta, de_tipo_desconhecido, propor
+from raio_x.claims_site.proposta import (
+    Descarte,
+    MotivoDoDescarte,
+    Proposta,
+    descartes,
+    propor,
+)
 from raio_x.empresas import Alvo, ResourceIdentity, ServicoEmpresas, validar_workspace
 from raio_x.erros import ReferenciaInexistente
 from raio_x.evidencias import (
@@ -32,20 +37,6 @@ from raio_x.site.extracao import DadosDoSite
 from raio_x.verificacao_evidencia import _textos_pagina, trecho_na_pagina
 
 VERSAO_EXTRACAO = "site-1"
-
-
-class MotivoDoDescarte(StrEnum):
-    TRECHO_NAO_LITERAL = "trecho_nao_literal"
-    FONTE_RESTRITA = "fonte_restrita"
-    TIPO_DESCONHECIDO = "tipo_desconhecido"
-
-
-@dataclass(frozen=True, slots=True)
-class Descarte:
-    """Proposta que não foi registrada. Só o campo e o código: nunca o valor."""
-
-    campo: str
-    motivo: MotivoDoDescarte
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,10 +185,7 @@ def registrar(
             "A origem informada não pertence a este Workspace; nada foi gravado."
         )
     _conferir_alvo(empresas, ws, alvo)
-    fora_da_lista = tuple(
-        Descarte(campo, MotivoDoDescarte.TIPO_DESCONHECIDO)
-        for campo in de_tipo_desconhecido(dados)
-    )
+    recusados = descartes(dados)
     textos = _texto_do_snapshot(observacoes, ws, snapshot)
     if _restrita(fonte_restrita, ocorrencia.politica_fonte):
         return ResultadoDoRegistro(
@@ -206,12 +194,12 @@ def registrar(
                     Descarte(p.campo, MotivoDoDescarte.FONTE_RESTRITA)
                     for p in propostas
                 ),
-                *fora_da_lista,
+                *recusados,
             )
         )
     origem = _Origem(ws, snapshot, ocorrencia, recurso)
     registradas: list[Registrada] = []
-    descartadas = list(fora_da_lista)
+    descartadas = list(recusados)
     for proposta in propostas:
         if _literal(proposta.trecho, textos):
             registradas.append(_gravar(proposta, origem, evidencias, observacoes))

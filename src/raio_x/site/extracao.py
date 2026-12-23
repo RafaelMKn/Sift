@@ -73,8 +73,10 @@ TIPOS_DE_ORGANIZACAO: Final = frozenset(
 )
 
 # Endereço escrito sem esquema (`outra.example/sobre`); com essas terminações é arquivo do site.
-_HOST_SEM_ESQUEMA: Final = re.compile(r"(?:[\w-]+\.)+([\w-]{2,})(?::\d+)?")
+_HOST_SEM_ESQUEMA: Final = re.compile(r"(?:[\w-]+\.)+([\w-]{2,})(?::[0-9]+)?")
 _EXTENSOES_DE_PAGINA: Final = frozenset({"html", "htm", "php", "asp", "aspx", "jsp"})
+_FIM_DO_HOST: Final = re.compile(r"[/?#]")
+_PONTOS: Final = frozenset(".\u3002\uff0e\uff61")
 
 _BLOCOS: Final = frozenset(
     [
@@ -352,6 +354,8 @@ class DadosDoSite:
     identidade_completa: bool = False
     perfis_declarados: tuple[Campo, ...] = ()
     declarados: tuple[Declarado, ...] = ()
+    # O mesmo, da organização sem `url` que outro nó cita por `@id`: pode não ser a do site.
+    citados: tuple[Declarado, ...] = ()
     # `name` e `legalName` de nó de pessoa da página, em `casefold`.
     nomes_de_pessoa: tuple[str, ...] = ()
 
@@ -724,7 +728,11 @@ def _enderecos(no: dict[str, Any]) -> Iterator[tuple[str, str]]:
 
 
 def _declarado(
-    propriedade: str, valor: str, trecho: str, tipos: tuple[str, ...], url: str
+    propriedade: str,
+    valor: str,
+    trecho: str,
+    tipos: tuple[str, ...],
+    url: str,
 ) -> Declarado:
     mascarado = mascarar_cpf_no_nome(valor)
     if mascarado != valor:
@@ -745,29 +753,73 @@ def _sufixos() -> PublicSuffixList:
     return PublicSuffixList()
 
 
+def _host_sem_esquema(texto: str) -> str:
+    """O host de `outra.example/sobre`; vazio quando o começo não é um host."""
+    inicio = _FIM_DO_HOST.split(texto, maxsplit=1)[0]
+    achado = _HOST_SEM_ESQUEMA.fullmatch(inicio)
+    return inicio if achado and not _arquivo_do_site(inicio) else ""
+
+
+def _arquivo_do_site(inicio: str) -> bool:
+    return inicio.rpartition(".")[2].lower() in _EXTENSOES_DE_PAGINA
+
+
 def _dominio_registravel(endereco: str) -> str | None:
-    """Domínio registrável do endereço escrito; `None` quando é caminho deste site."""
+    """Domínio registrável do endereço escrito.
+
+    `None` quando não é endereço de site nenhum (caminho desta página, URN); `""` quando é
+    endereço, mas não se lê."""
     texto = endereco.strip()
-    sem_esquema = _HOST_SEM_ESQUEMA.fullmatch(texto.split("/")[0])
-    if sem_esquema and sem_esquema[1].lower() not in _EXTENSOES_DE_PAGINA:
+    if _host_sem_esquema(texto):
         texto = "//" + texto
     try:
         partes = urlsplit(texto)
-        host = partes.hostname
+        host = (partes.hostname or "").rstrip(".")
     except ValueError:
         return ""  # Endereço ilegível não é prova de que o nó é deste site.
-    if partes.scheme not in ("", "http", "https") or not host:
+    if partes.scheme not in ("", "http", "https"):
         return None
-    host = host.rstrip(".")
+    if not host:
+        return "" if partes.scheme or texto.startswith("//") else None
+    if ":" in host or re.fullmatch(r"[0-9.]+", host):
+        return host  # IP não tem domínio registrável.
     return _sufixos().privatesuffix(host) or host
 
 
+def _site_da_url(texto: str) -> str | None:
+    """O domínio da `url` de um nó, `None` para caminho deste site e `""` na forma incomum.
+
+    Só conta como deste site o que é claramente dele. Forma incomum não prova de quem é o nó:
+    esquema que não é `http` nem `https`, barra invertida, esquema sem as duas barras, host sem
+    esquema seguido direto de consulta ou âncora, e começo com ponto que não é host."""
+    inicio = _FIM_DO_HOST.split(texto, maxsplit=1)[0]
+    if host := _host_sem_esquema(texto):
+        comum = texto[len(host) :][:1] in ("", "/")
+    elif ":" in inicio:
+        comum = inicio.lower() in ("http:", "https:")
+    else:
+        comum = (
+            inicio in (".", "..")
+            or _PONTOS.isdisjoint(inicio)
+            or _arquivo_do_site(inicio)
+        )
+    return _dominio_registravel(texto) if comum and "\\" not in texto else ""
+
+
 def _sites_do_no(no: dict[str, Any], url: str) -> set[str]:
-    """Os domínios das `url` que o nó declara; caminho relativo vale o desta página."""
+    """Os domínios das `url` que o nó declara; caminho relativo vale o desta página.
+
+    `url` que não é texto, como um objeto com `@id`, ou que não se lê entra como `""`: o nó
+    declara um site, e não se sabe qual."""
     daqui = _dominio_registravel(url) or ""
-    textos = (_texto_seguro(v) for v in _lista(no.get("url")))
-    sites = (_dominio_registravel(t) for t in textos if t)
-    return {daqui if s is None else s for s in sites}
+    sites: set[str] = set()
+    for valor in _lista(no.get("url")):
+        if valor is None or (isinstance(valor, str) and not valor.strip()):
+            continue
+        texto = _texto_seguro(valor, LIMITE_URL)
+        site = _site_da_url(texto) if texto else ""
+        sites.add(daqui if site is None else site)
+    return sites
 
 
 def _de_outro_site(no: dict[str, Any], url: str) -> bool:
@@ -809,63 +861,73 @@ def _identificadores(nos: list[dict[str, Any]]) -> set[str]:
     return {i for no in nos if isinstance(i := no.get("@id"), str)}
 
 
-def _nos_da_empresa(topo: list[dict[str, Any]], url: str) -> list[dict[str, Any]]:
-    """Os nós do topo que podem dar endereço e descrição.
+class _Escolha(NamedTuple):
+    """Os nós do topo que valem como a empresa do site e os que ficaram fora só pela citação."""
+
+    empresa: list[dict[str, Any]]
+    citados: list[dict[str, Any]]
+
+
+def _nos_da_empresa(topo: list[dict[str, Any]], url: str) -> _Escolha:
+    """Os nós do topo que podem falar pela empresa do site.
 
     Se há organização que declara a `url` deste domínio, só ela (e o que tem o mesmo `@id`).
-    Senão, fica fora o nó de outro site e o que outro nó cita por `@id`."""
+    Senão, fica fora o nó de outro site e o que outro nó cita por `@id`; a organização citada
+    sai à parte, porque pode ser a própria empresa e a perda precisa aparecer."""
     daqui = _dominio_registravel(url) or ""
     proprios = [
         no for no in topo if _e_organizacao(no) and daqui in _sites_do_no(no, url)
     ]
     if proprios:
         mesmos = _identificadores(proprios)
-        return [no for no in topo if no in proprios or _identificadores([no]) & mesmos]
-    citados = _referenciados(topo)
-    return [
-        no
-        for no in topo
-        if not (_de_outro_site(no, url) or _identificadores([no]) & citados)
-    ]
+        vistos = set(map(id, proprios))
+        return _Escolha(
+            [no for no in topo if id(no) in vistos or _identificadores([no]) & mesmos],
+            [],
+        )
+    referenciados = _referenciados(topo)
+    escolha = _Escolha([], [])
+    for no in topo:
+        if _de_outro_site(no, url):
+            continue
+        if not _identificadores([no]) & referenciados:
+            escolha.empresa.append(no)
+        elif _e_organizacao(no):
+            escolha.citados.append(no)
+    return escolha
+
+
+def _institucionais_do_no(
+    no: dict[str, Any], url: str, mantidos: frozenset[Campo]
+) -> Iterator[tuple[str, str, str]]:
+    """(propriedade, valor, trecho) do que um nó declara."""
+    # Nó que o limite de campos cortou não propõe razão social.
+    if all(c in mantidos for _, c in _campos_json_ld([no], url)):
+        yield from (("legalName", n, n) for n in _valores(no, "legalName", url))
+    yield from (("address", valor, trecho) for valor, trecho in _enderecos(no))
+    yield from (("description", t, t) for t in _descricoes(no))
 
 
 def _declarados(
-    nos: list[dict[str, Any]],
-    topo: list[dict[str, Any]],
-    url: str,
-    mantidos: frozenset[Campo],
+    nos: list[dict[str, Any]], url: str, mantidos: frozenset[Campo]
 ) -> tuple[Declarado, ...]:
-    """`legalName` de qualquer nó; endereço e descrição só de nó do topo desta página."""
+    """Razão social, endereço e descrição dos nós recebidos. Nó de pessoa fica fora."""
     saida: dict[str, dict[tuple[str, tuple[str, ...]], Declarado]] = {
         "legalName": {},
         "address": {},
         "description": {},
     }
-
-    def juntar(
-        propriedade: str, valor: str, trecho: str, tipos: tuple[str, ...]
-    ) -> None:
-        vistos = saida[propriedade]
-        limite = LIMITE_JSON_LD if propriedade == "legalName" else LIMITE_LISTA
-        if len(vistos) < limite:
-            vistos.setdefault(
-                (valor, tipos), _declarado(propriedade, valor, trecho, tipos, url)
-            )
-
     for no in nos:
-        tipos = tuple(map(nome_do_tipo, _tipos(no)))
-        # Nó que o limite de campos cortou não propõe razão social.
-        if all(c in mantidos for _, c in _campos_json_ld([no], url)):
-            for nome in _valores(no, "legalName", url):
-                juntar("legalName", nome, nome, tipos)
-    for no in _nos_da_empresa(topo, url):
         tipos = tuple(map(nome_do_tipo, _tipos(no)))
         if e_tipo_de_pessoa(tipos):
             continue
-        for endereco, trecho in _enderecos(no):
-            juntar("address", endereco, trecho, tipos)
-        for texto in _descricoes(no):
-            juntar("description", texto, texto, tipos)
+        for propriedade, valor, trecho in _institucionais_do_no(no, url, mantidos):
+            vistos = saida[propriedade]
+            limite = LIMITE_JSON_LD if propriedade == "legalName" else LIMITE_LISTA
+            if len(vistos) < limite:
+                vistos.setdefault(
+                    (valor, tipos), _declarado(propriedade, valor, trecho, tipos, url)
+                )
     return tuple(d for vistos in saida.values() for d in vistos.values())
 
 
@@ -1145,6 +1207,7 @@ def extrair(url: str, html: str) -> DadosDoSite:
     institucionais, agregadores = _links(arvore, url)
     json_ld = _json_ld(nos, url, leitura)
     cnpjs = _cnpjs(do_json + identidade, url, leitura)
+    escolha = _nos_da_empresa(topo, url)
     return DadosDoSite(
         url=url,
         json_ld=json_ld,
@@ -1157,6 +1220,7 @@ def extrair(url: str, html: str) -> DadosDoSite:
         telefones=_telefones(contatos, url),
         whatsapps=_whatsapps(arvore, pedacos, url),
         perfis_declarados=_unicos(_perfis_declarados(arvore, url), LIMITE_LISTA),
-        declarados=_declarados(nos, topo, url, frozenset(json_ld)),
+        declarados=_declarados(escolha.empresa, url, frozenset(json_ld)),
+        citados=_declarados(escolha.citados, url, frozenset(json_ld)),
         nomes_de_pessoa=_nomes_de_pessoa(nos, url),
     )

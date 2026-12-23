@@ -82,7 +82,7 @@ O pacote [`raio_x.claims_site`](../../src/raio_x/claims_site/__init__.py) liga a
 | Campo | De onde sai | Valor | Dimensão |
 | --- | --- | --- | --- |
 | `cnpj` | `cnpjs` | 14 dígitos | `risco` |
-| `razao_social` | só `legalName` de nó de organização no JSON-LD | texto declarado | `risco` |
+| `razao_social` | só `legalName` do nó de organização no JSON-LD | texto declarado | `risco` |
 | `endereco` | `address` do nó de organização ([extração](site.md#campos)) | partes presentes, separadas por vírgula | `risco` |
 | `descricao_institucional` | `description` do nó de organização | texto declarado, até 300 caracteres | `comercial` |
 | `telefone` | `telefones` e `whatsapps` | dígitos com o código do país (`0800` sem ele) | `comercial` |
@@ -95,9 +95,9 @@ As dimensões são uma escolha inicial, a calibrar. E-mail e telefone são os qu
 
 **Nome de pessoa.** Nó que também se declara `Person`, `Patient`, `Physician` ou `IndividualPhysician` (sem diferenciar maiúsculas, inclusive nas formas com URL e com `#`) não propõe nenhum dos três campos, e não gera descarte. O nome legal igual ao `name` ou `legalName` de um nó de pessoa da página também fica fora, e o de um nó cortado pelo limite de campos não é proposto.
 
-**Endereço e descrição.** Só vale o nó do topo do bloco ou do `@graph`: o que vem aninhado em pessoa, evento, vaga, resenha ou outra organização não é lido, nem o de um `department` ou `publisher` escrito por dentro. Nada é montado do texto solto da página. O trecho do endereço é a parte mais longa dele, então a Evidence sustenta essa parte, e o valor completo é o do Claim. Os dois campos são de [valor único](evidencias.md): duas unidades com endereços diferentes, ou duas descrições diferentes, para o mesmo alvo deixam os Claims `conflitante`.
+**Razão social, endereço e descrição.** Só vale o nó do topo do bloco ou do `@graph`: o que vem aninhado em pessoa, evento, vaga, resenha ou outra organização não é lido, nem o de um `department` ou `publisher` escrito por dentro. Nada é montado do texto solto da página. O trecho do endereço é a parte mais longa dele, então a Evidence sustenta essa parte, e o valor completo é o do Claim. Endereço e descrição são de [valor único](evidencias.md): duas unidades com endereços diferentes, ou duas descrições diferentes, para o mesmo alvo deixam os Claims `conflitante`.
 
-**Dados de terceiro.** O filtro de [outra organização](site.md#outra-organização-na-mesma-página) vale para endereço e descrição, com o limite aceito descrito lá. CNPJ e razão social não passam por ele: o CNPJ da agência no rodapé e a razão social da editora no JSON-LD podem virar Claim `observado` do alvo, ou entrar em conflito com o dado verdadeiro.
+**Dados de terceiro.** O filtro de [outra organização](site.md#outra-organização-na-mesma-página) vale para razão social, endereço e descrição, com o limite aceito descrito lá. O CNPJ não passa por ele: o da agência no rodapé pode virar Claim `observado` do alvo, ou entrar em conflito com o dado verdadeiro.
 
 **CPF.** Razão social e descrição passam pela [máscara](../coleta/politicas-fontes.md#sites-das-empresas-httpx--lxml-extruct) antes da proposta. Quando há CPF, o trecho é a parte mais longa do texto fora dele; se ela for curta demais, a proposta é descartada como `trecho_nao_literal`.
 
@@ -107,6 +107,7 @@ As dimensões são uma escolha inicial, a calibrar. E-mail e telefone são os qu
 | --- | --- |
 | `trecho_nao_literal` | o trecho não está no Snapshot ou é curto demais |
 | `tipo_desconhecido` | razão social, endereço ou descrição declarados só por nó de tipo fora da lista |
+| `organizacao_citada` | razão social, endereço ou descrição declarados só por organização sem `url` que outro nó cita por `@id`: pode ser a empresa do site ou outra |
 | `fonte_restrita` | a política da ocorrência proíbe guardar o conteúdo; nada é registrado |
 
 O descarte traz só o campo e o código. O que o Snapshot guarda decide o que se perde: num Snapshot em texto, sem o JSON-LD, é descartado todo campo cujo trecho veio do JSON-LD e não aparece no texto, como `razao_social`.

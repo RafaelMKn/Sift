@@ -75,7 +75,8 @@ EMPRESA = {"@type": "Organization", "legalName": RAZAO}
         (EMPRESA, [RAZAO]),
         (PESSOA, []),
         (EMPRESA | {"founder": PESSOA}, [RAZAO]),
-        (PESSOA | {"worksFor": EMPRESA}, [RAZAO]),
+        # Desde a #297, só a organização que a página escolhe; a aninhada fica fora.
+        (PESSOA | {"worksFor": EMPRESA}, []),
         (PESSOA | {"@type": "schema:Person"}, []),
         (PESSOA | {"@type": ["Person", "Organization"]}, []),
         (PESSOA | {"@type": ["Person", "LocalBusiness"]}, []),

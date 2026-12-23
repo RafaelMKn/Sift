@@ -181,3 +181,62 @@ def test_issue_293_nome_de_pessoa_com_cpf_continua_fora():
     nome = "Fulano Sintetico 000.000.001-91"
     no = EMPRESA | {"legalName": nome}
     assert valores("razao_social", no, PESSOA | {"name": nome}) == []
+
+
+# ------------------------------------------------ outra organização e empresa citada (#297)
+
+OUTRA = {"@type": "Organization", "legalName": "Outra Alheia Sintetica Ltda"}
+
+
+@pytest.mark.parametrize(
+    "nos",
+    [
+        [EMPRESA, OUTRA | {"url": "https://outra.example/"}],
+        [EMPRESA | {"url": URL}, OUTRA],
+        [
+            EMPRESA,
+            {"@type": "Event", "organizer": {"@id": "#outra"}},
+            OUTRA | {"@id": "#outra"},
+        ],
+        [EMPRESA | {"parentOrganization": OUTRA}],
+    ],
+    ids=["outro-site", "url-propria", "citada", "aninhada"],
+)
+def test_issue_297_so_a_razao_social_da_empresa_do_site_e_registrada(banco, nos):
+    resultado = banco.registrar(html(*nos))
+    assert [r.campo for r in resultado.registradas] == ["razao_social"]
+    assert {s.estado for s in banco.situacoes(resultado)} == {"observado"}
+    assert valores("razao_social", *nos) == [RAZAO]
+    assert "Alheia" not in repr(resultado)
+
+
+CITADA = EMPRESA | {"@id": "#org", "address": ENDERECO, "description": DESCRICAO}
+QUEM_CITA = {"@type": "WebSite", "publisher": {"@id": "#org"}}
+
+
+def test_issue_297_empresa_citada_por_id_deixa_descarte_sem_o_valor(banco):
+    resultado = banco.registrar(html(QUEM_CITA, CITADA))
+    assert resultado.registradas == ()
+    assert [(d.campo, d.motivo) for d in resultado.descartadas] == [
+        (c, MotivoDoDescarte.ORGANIZACAO_CITADA)
+        for c in ("razao_social", "endereco", "descricao_institucional")
+    ]
+    assert "Sintetic" not in repr(resultado)
+
+
+def test_issue_297_citada_que_declara_o_site_e_registrada_sem_descarte(banco):
+    resultado = banco.registrar(html(QUEM_CITA, CITADA | {"url": URL}))
+    assert {r.campo for r in resultado.registradas} == {
+        "razao_social",
+        "endereco",
+        "descricao_institucional",
+    }
+    assert resultado.descartadas == ()
+
+
+def test_issue_297_valor_da_citada_que_outra_aceita_declara_nao_e_descartado(banco):
+    resultado = banco.registrar(html(QUEM_CITA, CITADA, EMPRESA))
+    assert {d.campo for d in resultado.descartadas} == {
+        "endereco",
+        "descricao_institucional",
+    }

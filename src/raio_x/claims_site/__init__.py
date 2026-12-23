@@ -3,11 +3,15 @@
 Contrato e uso: `docs/engenharia/rubricas.md`, seção "Claims a partir do site".
 """
 
-from raio_x.claims_site.proposta import CAMPOS_PROPOSTOS, Proposta, propor
-from raio_x.claims_site.registro import (
-    VERSAO_EXTRACAO,
+from raio_x.claims_site.proposta import (
+    CAMPOS_PROPOSTOS,
     Descarte,
     MotivoDoDescarte,
+    Proposta,
+    propor,
+)
+from raio_x.claims_site.registro import (
+    VERSAO_EXTRACAO,
     Registrada,
     ResultadoDoRegistro,
     registrar,
