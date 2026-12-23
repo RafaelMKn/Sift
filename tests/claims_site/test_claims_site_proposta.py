@@ -1,5 +1,7 @@
 """Proposta pura de Claims a partir de `DadosDoSite` (#283)."""
 
+import json
+
 import pytest
 from claims_site_sinteticos import (
     ALVO,
@@ -54,6 +56,35 @@ def test_issue_283_nada_e_inferido_da_aparencia_do_site():
 def test_issue_283_nome_de_exibicao_nao_vira_razao_social():
     propostas = propor(extrair(URL, pagina(razao=None)), ALVO)
     assert "razao_social" not in {p.campo for p in propostas}
+
+
+def _razoes(no):
+    script = f'<script type="application/ld+json">{json.dumps(no)}</script>'
+    html = f"<html><head>{script}</head><body></body></html>"
+    propostas = propor(extrair(URL, html), ALVO)
+    return [p.valor for p in propostas if p.campo == "razao_social"]
+
+
+PESSOA = {"@type": "Person", "legalName": "Pessoa Sintetica"}
+EMPRESA = {"@type": "Organization", "legalName": RAZAO}
+
+
+@pytest.mark.parametrize(
+    ("no", "esperado"),
+    [
+        (EMPRESA, [RAZAO]),
+        (PESSOA, []),
+        (EMPRESA | {"founder": PESSOA}, [RAZAO]),
+        (PESSOA | {"worksFor": EMPRESA}, [RAZAO]),
+        (PESSOA | {"@type": "schema:Person"}, []),
+        (PESSOA | {"@type": ["Person", "Organization"]}, []),
+        (PESSOA | {"@type": ["Person", "LocalBusiness"]}, []),
+        (EMPRESA | {"@type": "Patient"}, []),
+        (EMPRESA | {"@type": "schema:MedicalClinic"}, [RAZAO]),
+    ],
+)
+def test_issue_283_nome_legal_so_vale_em_no_de_organizacao(no, esperado):
+    assert _razoes(no) == esperado
 
 
 def test_issue_283_o_mesmo_telefone_como_telefone_e_whatsapp_sai_uma_vez():

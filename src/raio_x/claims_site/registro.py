@@ -2,7 +2,8 @@
 
 O valor proposto é canônico (CNPJ com 14 dígitos, telefone em E.164, `instagram/nome`) e quase
 nunca aparece assim no trecho. Por isso cada proposta vira também uma FieldObservation, e a
-Evidence aponta para ela: a relevância sai pelo método `campo`.
+Evidence aponta para ela: a relevância sai pelo método `campo`. A FieldObservation fica sem alvo
+(ADR 0010, regra 3); o alvo recebido é só o do Claim.
 
 Os ids são derivados do conteúdo, então repetir o mesmo Snapshot não cria registro novo, e uma
 execução interrompida se completa na seguinte.
@@ -16,7 +17,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from raio_x.claims_site.proposta import Proposta, propor
-from raio_x.empresas import Alvo, ResourceIdentity, validar_workspace
+from raio_x.empresas import Alvo, ResourceIdentity, ServicoEmpresas, validar_workspace
 from raio_x.erros import ReferenciaInexistente
 from raio_x.evidencias import (
     ConteudoDivergente,
@@ -103,6 +104,18 @@ def _restrita(fonte_restrita: Callable[[str], bool], politica: str) -> bool:
     return restrita
 
 
+def _conferir_alvo(empresas: ServicoEmpresas, ws: str, alvo: Alvo) -> None:
+    obter = (
+        empresas.obter_company
+        if alvo.tipo == "company"
+        else empresas.obter_estabelecimento
+    )
+    if obter(ws, alvo.id) is None:
+        raise ReferenciaInexistente(
+            "O alvo não existe neste Workspace; nada foi gravado."
+        )
+
+
 def _gravar(
     proposta: Proposta,
     origem: _Origem,
@@ -111,7 +124,7 @@ def _gravar(
 ) -> Registrada:
     ws, alvo, snapshot = origem.workspace_id, proposta.alvo, origem.snapshot
     chave = (alvo.tipo, alvo.id, proposta.campo, proposta.valor)
-    oid = _id("observacao", snapshot.snapshot_id, *chave)
+    oid = _id("observacao", snapshot.snapshot_id, proposta.campo, proposta.valor)
     # Primeiro a observação: ela confere a coerência da origem antes de qualquer outro registro.
     observacoes.registrar_observacao(
         ws,
@@ -122,7 +135,7 @@ def _gravar(
         valor=proposta.valor,
         versao_extracao=VERSAO_EXTRACAO,
         lido_em=datetime.fromisoformat(snapshot.capturado_em),
-        alvo=alvo,
+        alvo=None,
         observation_id=oid,
     )
     claim = evidencias.registrar_claim(
@@ -159,6 +172,7 @@ def registrar(
     recurso: ResourceIdentity,
     evidencias: ServicoEvidencias,
     observacoes: ServicoObservacoes,
+    empresas: ServicoEmpresas,
     fonte_restrita: Callable[[str], bool],
 ) -> ResultadoDoRegistro:
     """Registra o que tem trecho literal no Snapshot; o resto sai em `descartadas`.
@@ -178,6 +192,7 @@ def registrar(
         raise ReferenciaInexistente(
             "A origem informada não pertence a este Workspace; nada foi gravado."
         )
+    _conferir_alvo(empresas, ws, alvo)
     textos = _texto_do_snapshot(observacoes, ws, snapshot)
     if _restrita(fonte_restrita, ocorrencia.politica_fonte):
         return ResultadoDoRegistro(

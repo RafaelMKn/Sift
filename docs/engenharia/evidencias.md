@@ -141,7 +141,7 @@ Os candidatos da #283 foram avaliados um a um:
 | Campo | Decisão | Motivo |
 | --- | --- | --- |
 | `email` | vários | a empresa publica um endereço por área |
-| `planos_publicados` | vários | cada plano é um valor, e planos diferentes não se contradizem |
+| `planos_publicados` | vários | um nome de plano por Claim, sem preço nem lista; planos diferentes não se contradizem |
 | `endereco` | único | dois endereços para o mesmo alvo podem ser divergência; filiais têm alvo próprio (Establishment) |
 | `responsavel_tecnico` | único | nenhum produtor grava o campo hoje; na dúvida, a regra aponta o conflito |
 

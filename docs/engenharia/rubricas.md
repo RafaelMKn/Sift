@@ -82,14 +82,16 @@ O pacote [`raio_x.claims_site`](../../src/raio_x/claims_site/__init__.py) liga a
 | Campo | De onde sai | Valor | Dimensão |
 | --- | --- | --- | --- |
 | `cnpj` | `cnpjs` | 14 dígitos | `risco` |
-| `razao_social` | só `legalName` do JSON-LD | texto declarado | `risco` |
+| `razao_social` | só `legalName` de nó de organização no JSON-LD | texto declarado | `risco` |
 | `telefone` | `telefones` e `whatsapps` | dígitos com o código do país (`0800` sem ele) | `comercial` |
 | `email` | `emails` | minúsculas | `comercial` |
 | `perfil_social` | `perfis_declarados` | `instagram/nome` | `comercial` |
 
-As dimensões são uma escolha inicial, a calibrar. `endereco` e `descricao_institucional` **não são propostos**: `DadosDoSite` não os carrega, então os eixos `endereco_fisico` e `apresentacao` ficam `desconhecido`. E-mail e telefone são os que [`raio_x.contatos`](../../src/raio_x/contatos.py) aceita. Nome de pessoa não vira campo.
+As dimensões são uma escolha inicial, a calibrar. `endereco` e `descricao_institucional` **não são propostos**: `DadosDoSite` não os carrega, então os eixos `endereco_fisico` e `apresentacao` ficam `desconhecido`. E-mail e telefone são os que [`raio_x.contatos`](../../src/raio_x/contatos.py) aceita. Nome de pessoa não vira campo: `legalName` só é lido de nó `Organization`, `Corporation`, `LocalBusiness`, `MedicalBusiness`, `MedicalClinic`, `MedicalOrganization`, `Dentist`, `OnlineBusiness`, `OnlineStore`, `ProfessionalService` ou `Store`; nó `Person` e outros tipos não propõem, e um valor que um nó `Person` também declara fica de fora.
 
-`registrar(...)` grava, para um Snapshot já gravado, uma FieldObservation (`versao_extracao` `site-1`), o Claim, a Evidence e o vínculo. Como o valor é canônico e quase nunca aparece assim no texto, o vínculo sai pelo método `campo`. O trecho precisa estar literalmente no Snapshot, pela mesma regra do [serviço de evidências](evidencias.md); o que o trecho prova é que ele está na página, e não que mostra o valor (o trecho é o começo do bloco, e o de um link de WhatsApp é o texto da âncora).
+**Limite: dados de terceiro.** A proposta não distingue a empresa de outra citada na mesma página. O CNPJ da agência no rodapé e a razão social da editora no JSON-LD podem virar Claim `observado` do alvo, ou entrar em conflito com o dado verdadeiro.
+
+`registrar(...)` grava, para um Snapshot já gravado, uma FieldObservation (`versao_extracao` `site-1`), o Claim, a Evidence e o vínculo. A FieldObservation fica sem alvo (ADR 0010, regra 3); o Claim leva o alvo recebido, que precisa existir no Workspace, senão nada é gravado (`ReferenciaInexistente`). Como o valor é canônico e quase nunca aparece assim no texto, o vínculo sai pelo método `campo`. O trecho precisa estar literalmente no Snapshot, pela mesma regra do [serviço de evidências](evidencias.md); o que o trecho prova é que ele está na página, e não que mostra o valor (o trecho é o começo do bloco, e o de um link de WhatsApp é o texto da âncora).
 
 | `motivo` do descarte | Quando |
 | --- | --- |

@@ -23,6 +23,23 @@ _DIMENSOES: Final = {
 }
 CAMPOS_PROPOSTOS: Final = tuple(_DIMENSOES)
 
+# `@type` de organização aceitos para o nome legal. Tipo fora da lista não vira razão social.
+_TIPOS_DE_ORGANIZACAO: Final = frozenset(
+    {
+        "Organization",
+        "Corporation",
+        "LocalBusiness",
+        "MedicalBusiness",
+        "MedicalClinic",
+        "MedicalOrganization",
+        "Dentist",
+        "OnlineBusiness",
+        "OnlineStore",
+        "ProfessionalService",
+        "Store",
+    }
+)
+
 
 @dataclass(frozen=True, slots=True)
 class Proposta:
@@ -49,12 +66,28 @@ def conferir_entrada(dados: object, alvo: object) -> None:
         raise EvidenciaInvalida("Alvo fora do contrato.") from None
 
 
+def _nomes_legais(dados: DadosDoSite) -> Iterator[Campo]:
+    """`legalName` de organização. O que um nó `Person` também declara fica de fora.
+
+    Um nó com os dois tipos sai da extração uma vez por tipo, então a recusa é pelo valor.
+    """
+    legais = []
+    for achado in dados.json_ld:
+        tipo, _, propriedade = achado.rotulo.rpartition(".")
+        if propriedade == "legalName":
+            legais.append((tipo.rpartition(":")[2], achado))
+    de_pessoa = {c.valor.casefold() for tipo, c in legais if tipo == "Person"}
+    yield from (
+        c
+        for tipo, c in legais
+        if tipo in _TIPOS_DE_ORGANIZACAO and c.valor.casefold() not in de_pessoa
+    )
+
+
 def _fontes(dados: DadosDoSite) -> Iterator[tuple[str, Campo]]:
     yield from (("cnpj", c) for c in dados.cnpjs)
     # Só o nome legal declarado; `name` é nome de exibição, não razão social.
-    yield from (
-        ("razao_social", c) for c in dados.json_ld if c.rotulo.endswith(".legalName")
-    )
+    yield from (("razao_social", c) for c in _nomes_legais(dados))
     yield from (("telefone", c) for c in (*dados.telefones, *dados.whatsapps))
     yield from (("email", c) for c in dados.emails)
     yield from (("perfil_social", c) for c in dados.perfis_declarados)

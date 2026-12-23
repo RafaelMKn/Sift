@@ -5,6 +5,7 @@ from dataclasses import replace
 
 import pytest
 from claims_site_sinteticos import (
+    ALVO,
     CNPJ_1,
     CNPJ_2,
     EMAIL_1,
@@ -14,6 +15,7 @@ from claims_site_sinteticos import (
     TEL_1,
     TEL_2,
     URL,
+    WS,
     abrir,
     pagina,
 )
@@ -240,10 +242,32 @@ def test_issue_283_dependencia_invalida_nao_grava(banco, trocas, erro):
     assert set(banco.contagens().values()) == {0}
 
 
-def test_issue_283_alvo_inexistente_nao_grava(banco):
+@pytest.mark.parametrize("tipo", ["company", "establishment"])
+def test_issue_283_alvo_inexistente_nao_grava(banco, tipo):
     with pytest.raises(ReferenciaInexistente):
-        banco.registrar(pagina(), alvo=Alvo("company", "nao-existe"))
+        banco.registrar(pagina(), alvo=Alvo(tipo, "nao-existe"))
     assert set(banco.contagens().values()) == {0}
+    arm = banco.evidencias._arm  # noqa: SLF001 - só leitura no teste
+    assert arm.listar_claims_do_alvo(WS, tipo, "nao-existe") == []
+
+
+def test_issue_283_observacao_fica_sem_alvo_e_o_claim_leva_o_alvo(banco):
+    resultado = banco.registrar(pagina())
+    observacoes = banco.observacoes.listar_observacoes(WS)
+    assert len(observacoes) == len(resultado.registradas) > 0
+    assert all(o.alvo is None for o in observacoes)
+    assert {s.claim.alvo for s in banco.situacoes(resultado)} == {ALVO}
+    assert {s.estado for s in banco.situacoes(resultado)} == {EstadoClaim.OBSERVADO}
+
+
+def test_issue_283_unidade_existente_grava_tudo(banco):
+    banco.empresas.registrar_estabelecimento(
+        WS, ALVO.id, establishment_id="unidade-sintetica"
+    )
+    alvo = Alvo("establishment", "unidade-sintetica")
+    resultado = banco.registrar(pagina(), alvo=alvo)
+    assert len(resultado.registradas) == 5
+    assert {s.claim.alvo for s in banco.situacoes(resultado)} == {alvo}
 
 
 @pytest.mark.parametrize("caso", ["workspace", "snapshot", "sha", "recurso"])

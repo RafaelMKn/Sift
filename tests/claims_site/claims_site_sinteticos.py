@@ -65,6 +65,7 @@ class Banco:
     ocorrencia: SourceOccurrence
     recurso: ResourceIdentity
     sqlite: ArmazenamentoSqlite
+    empresas: ServicoEmpresas
 
     def snapshot(self, conteudo: str) -> Snapshot:
         return self.observacoes.registrar_snapshot(
@@ -86,6 +87,7 @@ class Banco:
             "recurso": self.recurso,
             "evidencias": self.evidencias,
             "observacoes": self.observacoes,
+            "empresas": self.empresas,
             "fonte_restrita": lambda politica: politica == RESTRITA,
         }
         argumentos.update(trocas)
@@ -144,4 +146,4 @@ def abrir(nome: str, pasta: Path, politica: str = "politica-livre") -> Banco:
         agora=agora,
         novo_id=novo_id,
     )
-    return Banco(observacoes, evidencias, ocorrencia, recurso, sqlite)
+    return Banco(observacoes, evidencias, ocorrencia, recurso, sqlite, empresas)
