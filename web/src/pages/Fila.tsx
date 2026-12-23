@@ -68,8 +68,8 @@ export default function Fila() {
   }
   function aoTerminarLote(t: Tarefa) {
     setLoteTerminado(t.id);
-    // Em caso de falha, mantém o progresso visível até fechar ou iniciar um novo lote.
-    setLoteLocal(t.estado === "falhou" ? t.id : null);
+    // Em falha ou com aviso, mantém o progresso visível até fechar ou iniciar um novo lote.
+    setLoteLocal(t.estado === "falhou" || t.aviso ? t.id : null);
     tarefas.recarregar();
     recarregarFila();
   }

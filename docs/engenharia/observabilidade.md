@@ -4,7 +4,7 @@ Logs JSON e métricas por rodada, só com a biblioteca padrão (sem OpenTelemetr
 
 ## Logs
 
-- Logger raiz do produto: `sift` (filhos: `sift.rodada`, `sift.web`, `sift.tarefas`, `sift.execucao`). `configurar_logging()` instala um handler JSON em stderr e é chamado por `raio-x` (CLI). Sem configuração o logger fica mudo.
+- Logger raiz do produto: `sift` (filhos: `sift.rodada`, `sift.web`, `sift.tarefas`, `sift.execucao`). `configurar_logging()` instala um handler JSON em stderr e é chamado por `raio-x` (CLI) e por `python -m raio_x.coleta` (`coleta.main`). Sem configuração o logger fica mudo.
 - Uma linha JSON por registro: `ts` (UTC, `Z`), `nivel`, `logger`, `evento`, `request_id`, `lote_id`, `rodada_id` e os campos extras do evento. Exceções vão em `excecao.tipo` e `excecao.traceback`.
 - Nível: `SIFT_LOG_NIVEL` (`DEBUG`, `INFO`, `WARNING`, `ERROR`; padrão `INFO`; valor inválido cai em `INFO`). A exceção é `catalogo_metrica`, que sai em todos esses níveis (veja "Métrica da CLI do catálogo").
 - Identificadores via `contextvars`: `contexto_log(request_id=..., lote_id=..., rodada_id=...)`. O middleware da API define `request_id` (aproveita `X-Request-ID` se for `[A-Za-z0-9._-]{1,64}`, senão gera um) e o devolve no cabeçalho da resposta. `Tarefas` copia o contexto para a thread do executor, então os logs de uma tarefa carregam o `request_id` da requisição que a criou e o `lote_id`.

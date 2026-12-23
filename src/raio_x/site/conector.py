@@ -642,11 +642,12 @@ class BuscadorSite:
     """Buscador do caminho padrão da coleta (CLI `coletar`, `python -m raio_x.coleta` e web).
 
     Contexto síncrono e `Callable[[str], dict]`. Cada site (domínio registrável) tem o seu
-    `Transporte`, aberto no primeiro pedido e fechado quando outro site chega: prazo e limites de
-    páginas valem por site, e um lote longo não esgota os de uma execução única. O ritmo (com o
-    Crawl-delay), o robots.txt e os domínios encerrados ficam num `EstadoPorDominio` que dura tanto
-    quanto o buscador: voltar a um site, ou recuperar um 404 pela raiz, não zera o intervalo nem
-    reabre o que o transporte encerrou.
+    `Transporte`, fechado quando outro site chega: prazo e limites de páginas valem por site, e um
+    lote longo não esgota os de uma execução única. O do primeiro site é aberto na entrada do
+    contexto, para uma falha ao criar o cliente HTTP parar a execução antes de qualquer site. O
+    ritmo (com o Crawl-delay), o robots.txt e os domínios encerrados ficam num `EstadoPorDominio`
+    que dura tanto quanto o buscador: voltar a um site, ou recuperar um 404 pela raiz, não zera o
+    intervalo nem reabre o que o transporte encerrou.
     """
 
     def __init__(
@@ -673,8 +674,10 @@ class BuscadorSite:
             estado=estado,
         )
         self._atual: tuple[str, Transporte] | None = None
+        self._reserva: Transporte | None = None
 
     def __enter__(self) -> Self:
+        self._reserva = self._abrir()
         return self
 
     def __exit__(
@@ -686,6 +689,12 @@ class BuscadorSite:
         self.fechar()
 
     def fechar(self) -> None:
+        self._fechar_atual()
+        if self._reserva is not None:
+            self._reserva.fechar()
+            self._reserva = None
+
+    def _fechar_atual(self) -> None:
         if self._atual is not None:
             self._atual[1].fechar()
             self._atual = None
@@ -696,6 +705,7 @@ class BuscadorSite:
     def _transporte_de(self, url: str) -> Transporte:
         chave = _dominio_de(url)
         if self._atual is None or self._atual[0] != chave:
-            self.fechar()
-            self._atual = (chave, self._abrir())
+            self._fechar_atual()
+            reserva, self._reserva = self._reserva, None
+            self._atual = (chave, self._abrir() if reserva is None else reserva)
         return self._atual[1]

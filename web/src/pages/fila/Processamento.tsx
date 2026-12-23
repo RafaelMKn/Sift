@@ -42,9 +42,11 @@ export function ProgressoLote({
         <i style={{ width: `${pct}%` }} />
       </div>
       <p className="fila-prog-etapa">
-        {falhou ? t?.erro || "Erro sem detalhe" : t?.etapa || "Iniciando…"}
+        {falhou
+          ? t?.erro || "Erro sem detalhe"
+          : t?.aviso || t?.etapa || "Iniciando…"}
       </p>
-      {falhou && (
+      {(falhou || (t?.estado === "concluida" && t.aviso)) && (
         <button type="button" className="btn sm ghost" onClick={aoFechar}>
           Fechar
         </button>

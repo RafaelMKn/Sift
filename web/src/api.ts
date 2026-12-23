@@ -198,6 +198,7 @@ export interface Tarefa {
   criada_em: string;
   terminada_em: string | null;
   erro: string | null;
+  aviso?: string; // lote ou consulta que terminou com sites em erro inesperado
   url?: string;
   arquivo?: string;
   lote_id?: string;
@@ -298,6 +299,14 @@ function mensagemDaResposta(status: number, detail: unknown): string {
   return `Erro ${status}`;
 }
 
+// Códigos internos que o servidor grava como motivo; a tela mostra só o texto.
+const TEXTO_DO_MOTIVO = new Map<unknown, string>([
+  [
+    "erro_inesperado_no_site",
+    "A coleta deste site parou por um erro inesperado.",
+  ],
+]);
+
 async function req<T>(caminho: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (!(init?.body instanceof FormData) && !headers.has("Content-Type")) {
@@ -310,9 +319,12 @@ async function req<T>(caminho: string, init?: RequestInit): Promise<T> {
     throw new ErroApi(mensagemDaResposta(r.status, detail), r.status, detail);
   }
   const tipo = r.headers.get("content-type") || "";
+  const texto = await r.text();
   return (
-    tipo.includes("application/json") ? r.json() : r.text()
-  ) as Promise<T>;
+    tipo.includes("application/json")
+      ? JSON.parse(texto, (_, valor) => TEXTO_DO_MOTIVO.get(valor) ?? valor)
+      : texto
+  ) as T;
 }
 
 async function enviarArquivoLote<T>(
