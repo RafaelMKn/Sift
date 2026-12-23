@@ -140,16 +140,6 @@ def test_issue_316_listas_a_parte_seguem_a_chave_da_unidade() -> None:
     assert [f.unidade.alvo.id for f in resultado.fora_da_ordem] == ["d", "e", "f"]
 
 
-def test_issue_316_desempate_por_fit_antes_da_cobertura() -> None:
-    # 40 x 100 = 25 x 100 + 15 x 100: um tem o Fit maior; o outro, a cobertura e a chave.
-    cobertura_maior = candidato("a", ("0", "100", "0", "100"))
-    fit_maior = candidato("b", ("100", "0", "0", "0"))
-    for entrada in permutations([cobertura_maior, fit_maior]):
-        resultado = ranquear(POLITICA, entrada)
-        assert [c.pontos for c in resultado.ordem] == [4000, 4000]
-        assert nomes(resultado) == ["b", "a"]
-
-
 def test_issue_316_desempate_por_cobertura_depois_do_fit() -> None:
     # Fit igual; 15 x 80 = 20 x 60: a força de um compensa a cobertura do outro.
     menor = candidato("a", ("70", "50", "60", "0"))

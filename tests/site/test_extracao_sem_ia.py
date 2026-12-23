@@ -263,6 +263,12 @@ def test_a_extracao_nao_importa_ia_nem_rede_nem_banco_nem_o_transporte():
             | {"raio_x.contatos.LIMITE", "raio_x.contatos.extrair_contatos"}
             | {"raio_x.empresas.IdentidadeInvalida", "raio_x.empresas.normalizar_cnpj"}
             | {"raio_x.erros.ErroSift"}
+            # Máscara pura, sem E/S, para CPF em razão social e descrição (#293).
+            | {
+                "raio_x.mascara_cpf",
+                "raio_x.mascara_cpf.CPF_MASCARA",
+                "raio_x.mascara_cpf.mascarar_cpf_no_nome",
+            }
         ), nome
 
 
