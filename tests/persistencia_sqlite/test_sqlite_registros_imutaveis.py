@@ -339,6 +339,7 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
         },
         {"gasto": 3},
     ),
+    ("disjuntor_fonte", {"fonte": "site", "falhas": 1, "geracao": 0}, {"falhas": 0}),
 ]
 
 
@@ -357,7 +358,7 @@ def _inserir(
 
 
 def _todas(conexao: sqlite3.Connection, tabela: str) -> list[tuple[object, ...]]:
-    return conexao.execute(f"SELECT * FROM {tabela} ORDER BY rowid").fetchall()  # noqa: S608
+    return conexao.execute(f"SELECT * FROM {tabela} ORDER BY 1, 2").fetchall()  # noqa: S608
 
 
 @pytest.fixture

@@ -113,11 +113,12 @@ def test_a_0006_aplica_sobre_a_0005_sem_alterar_nenhum_objeto_nem_dado_existente
         objetos_depois = _objetos(tx)
         # Todo objeto que já existia continua idêntico, byte a byte; só há os três novos.
         assert all(objetos_depois[chave] == sql for chave, sql in objetos_antes.items())
-        # As migrações 0007 (claim) e 0008 (orcamento) ficam fora desta prova.
+        # As migrações 0007 (claim) e 0008 (orcamento) e 0009 (disjuntor) ficam fora desta prova.
         assert {
             c
             for c in objetos_depois
-            if c not in objetos_antes and not c[1].startswith(("claim", "orcamento"))
+            if c not in objetos_antes
+            and not c[1].startswith(("claim", "orcamento", "disjuntor"))
         } == OBJETOS_NOVOS
         for tabela in TABELAS_0006:
             assert tx.execute(f"SELECT count(*) FROM {tabela}").fetchone()[0] == 0  # noqa: S608
@@ -130,7 +131,7 @@ def test_a_0006_aplica_sobre_a_0005_sem_alterar_nenhum_objeto_nem_dado_existente
     try:
         assert (
             de_novo.tx.execute("SELECT count(*) FROM schema_migracao").fetchone()[0]
-            == 8
+            == 9
         )
         assert de_novo.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0006_lotes'"
