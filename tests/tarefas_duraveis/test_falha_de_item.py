@@ -67,9 +67,11 @@ def test_issue_278_tarefa_duravel_repete_so_o_item_que_falhou(tmp_path):
 def test_issue_278_tarefa_duravel_esgota_as_tentativas_pela_fila(tmp_path, falhas):
     fim, coletas, pedidas = _rodar(tmp_path, falhas)
 
-    assert fim["estado_execucao"] == "falhou", fim
+    # Até a #302 a execução terminava `falhou` aqui; agora o site esgotado vira linha com falha.
+    assert fim["estado_execucao"] == "concluida", fim
+    assert coletas[URL_C] == ("concluido", 1)
     assert coletas[URL_A] == ("concluido", 1)
     assert coletas[URL_B][1] == LIMITE_TENTATIVAS_ITEM
-    assert coletas[URL_B][0] != "concluido"
+    assert coletas[URL_B][0] == "falhou"
     assert pedidas.count(URL_B) == LIMITE_TENTATIVAS_ITEM
     assert ERRO_INESPERADO not in str(fim)

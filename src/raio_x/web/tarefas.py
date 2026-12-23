@@ -37,6 +37,7 @@ from raio_x.web.processamento import (
     avaliar_itens,
     configurar_verificacao,
     preparar_processamento,
+    texto_da_falha,
     verificar_linha,
 )
 from raio_x.web.lotes_duraveis import HistoricoDuravel
@@ -83,7 +84,7 @@ class _LoteSemSiteLido(Exception):
 def _motivo_da_falha(erro: Exception) -> str:
     if isinstance(erro, _LoteSemSiteLido):
         return str(erro)
-    return f"{type(erro).__name__}: {erro}"
+    return texto_da_falha(erro)
 
 
 def buscador_padrao() -> "BuscadorSite":
