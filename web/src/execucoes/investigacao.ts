@@ -3,11 +3,11 @@
 // "não informado", e valor novo vira "desconhecida". Nenhum número é estimado.
 import { contagem, ehObjeto, type Objeto } from "./resposta";
 
-export const ESPERAS = ["site", "confirmacao"] as const;
+const ESPERAS = ["site", "confirmacao"] as const;
 /** O que falta a pessoa informar; `desconhecida` é um valor que a tela não conhece. */
 export type Espera = (typeof ESPERAS)[number] | "desconhecida";
 
-export const NATUREZAS = [
+const NATUREZAS = [
   "fim_normal",
   "limite",
   "precisa_de_acao",
@@ -18,10 +18,10 @@ export const NATUREZAS = [
 export type Natureza = (typeof NATUREZAS)[number];
 
 /** As dimensões medidas. O tempo não é cobrado: `ms` vem nulo e aparece como não medido. */
-export const DIMENSOES = ["acoes", "bytes", "tokens"] as const;
+const DIMENSOES = ["acoes", "bytes", "tokens"] as const;
 export type Dimensao = (typeof DIMENSOES)[number];
 
-export const CAMPOS_DO_USO = [
+const CAMPOS_DO_USO = [
   "limite",
   "gasto",
   "gasto_desta",
@@ -40,6 +40,8 @@ export type UsoDoOrcamento = Record<Dimensao, UsoDaDimensao> & {
 
 export interface Investigacao {
   candidato: {
+    /** A da prévia; nula enquanto o servidor não a informa. */
+    identidade: string | null;
     nome: string | null;
     uf: string | null;
     municipio: string | null;
@@ -115,6 +117,7 @@ export function lerInvestigacao(valor: unknown): Investigacao {
   const candidato = objetoOuVazio(bloco.candidato);
   return {
     candidato: {
+      identidade: texto(candidato.identidade),
       nome: texto(candidato.nome),
       uf: texto(candidato.uf),
       municipio: texto(candidato.municipio),
@@ -125,6 +128,10 @@ export function lerInvestigacao(valor: unknown): Investigacao {
     parada: lerParada(bloco.parada),
   };
 }
+
+/** A tela de uma empresa: a investigação dela dentro da prospecção. */
+export const rotaDaEmpresa = (prospeccao: string, execucao: string): string =>
+  `/prospectar/${encodeURIComponent(prospeccao)}/investigacao/${encodeURIComponent(execucao)}`;
 
 /**
  * O bloco de uma tarefa, ou nulo se a tarefa não é uma investigação. O `tipo` sem o bloco ainda

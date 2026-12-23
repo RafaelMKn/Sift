@@ -2,7 +2,7 @@
 
 Parte 2 da [#35](https://github.com/RafaelMKn/Sift/issues/35). A parte 1 ([descoberta](discovery.md)) calcula a `Descoberta` de um `QueryPlan` sem gravar nada; esta parte a grava. Os nomes e as chaves vêm da [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md): a ProspectingRun tem a chave `(workspace_id, prospecting_run_id)` e liga ao esquema de execução da [#145](execucao.md) por `investigation_run.prospecting_run_id` e pelo RunEvent.
 
-O que entra: a migração `0004_prospecting_run.sql`, `raio_x.db.sqlite_prospeccao` (adaptador), `raio_x.execucao.prospeccao` (serviço), `raio_x.execucao.prospeccao_modelo` (tipos, erros e porta, o único módulo que a `web` importa) e `raio_x.web.prospeccoes` (rotas). Não entra: tela (`web/`) e execução dos itens (o executor é a parte 4 da [#34](https://github.com/RafaelMKn/Sift/issues/34)). O `raio-x web` liga a API quando recebe a raiz do catálogo (seção "Ligação ao app").
+O que entra: a migração `0004_prospecting_run.sql`, `raio_x.db.sqlite_prospeccao` (adaptador), `raio_x.execucao.prospeccao` (serviço), `raio_x.execucao.prospeccao_modelo` (tipos, erros e porta, o único módulo que a `web` importa) e `raio_x.web.prospeccoes` (rotas). Não entra: tela (`web/`) e execução dos itens (o executor é a parte 4 da [#34](https://github.com/RafaelMKn/Sift/issues/34)). O `raio-x web` liga a API quando recebe a raiz do catálogo (seção "Ligação ao app"). A tela que vem depois da seleção está em [tela da investigação](tela-da-investigacao.md).
 
 ## Estados
 

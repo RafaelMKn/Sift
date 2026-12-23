@@ -1,0 +1,88 @@
+/* Tela da investigação. Só tokens de global.css; escopo em .investigacao. */
+.investigacao .iv-titulo,
+.investigacao .iv-sites,
+.investigacao .iv-lista,
+.investigacao .iv-empresas {
+  display: grid;
+  gap: var(--ds-space-3);
+  min-width: 0;
+}
+.investigacao .iv-lista {
+  margin-top: var(--ds-space-5);
+}
+.investigacao .iv-lista > .btn {
+  justify-self: start;
+}
+.investigacao .iv-lista > .exec-aviso {
+  margin-bottom: 0;
+}
+.investigacao .iv-voltar,
+.investigacao > .iv-situacao {
+  margin-bottom: var(--ds-space-4);
+}
+
+/* sites de uma empresa */
+.investigacao .iv-empresa {
+  padding: var(--ds-space-4);
+  border: 1px solid var(--ds-line-default);
+  border-radius: var(--ds-radius-sm);
+}
+.investigacao .iv-empresa legend {
+  overflow-wrap: anywhere;
+}
+.investigacao .iv-lugar {
+  font-weight: 400;
+}
+.investigacao .iv-mais-site {
+  justify-self: start;
+}
+.investigacao .iv-informar {
+  display: grid;
+  gap: var(--ds-space-3);
+}
+
+/* limite e gasto */
+.investigacao .iv-dimensoes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(220 * var(--u)), 1fr));
+  gap: var(--ds-space-4);
+  margin: 0;
+}
+.investigacao .iv-dimensao dd {
+  display: grid;
+  gap: var(--ds-space-1);
+  font-size: var(--ds-text-sm);
+}
+.investigacao .iv-blocos {
+  display: grid;
+  gap: var(--ds-space-4);
+}
+
+/* lista de empresas */
+.investigacao .iv-linhas {
+  display: grid;
+  gap: var(--ds-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.investigacao .iv-linha {
+  display: grid;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-4);
+}
+.investigacao .iv-linha > .btn {
+  justify-self: start;
+}
+.investigacao .iv-quem,
+.investigacao .iv-situacao {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.investigacao .iv-quem a {
+  font-weight: 500;
+}

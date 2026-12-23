@@ -47,7 +47,7 @@ export const PARADAS = {
   cancelada: { natureza: "pedido", frase: "Cancelada por você." },
   erro: { natureza: "erro", frase: "Falha interna." },
 } as const satisfies Record<string, { natureza: Natureza; frase: string }>;
-export type CodigoDeParada = keyof typeof PARADAS;
+type CodigoDeParada = keyof typeof PARADAS;
 
 export const FRASE_DESCONHECIDA = "Motivo não reconhecido.";
 
@@ -55,7 +55,7 @@ const ehCodigoDeParada = (codigo: string | null): codigo is CodigoDeParada =>
   codigo !== null && Object.hasOwn(PARADAS, codigo);
 
 /** A frase do motivo. `gate_impeditivo` não ocorre aqui e cai na frase de motivo desconhecido. */
-export function fraseDaParada(parada: Investigacao["parada"]): string | null {
+function fraseDaParada(parada: Investigacao["parada"]): string | null {
   if (parada === null) return null;
   return ehCodigoDeParada(parada.codigo)
     ? PARADAS[parada.codigo].frase
@@ -144,10 +144,6 @@ const PARADAS_SEM_MOTIVO: Record<
     frase: "Falha interna.",
   },
 };
-
-/** Diz se a execução parou, e portanto se `parada` descreve a situação de agora. */
-export const parou = (estado: EstadoMonitorado): boolean =>
-  estado === "pausada" || ehTerminal(estado);
 
 /**
  * Cancelar uma pausada pode deixar o código da pausa no lugar: "você pode retomar" não vale
