@@ -506,6 +506,10 @@ def _g13_cnpj(r, cnpj, exibir):
             f" · aberto em {c.data_abertura or 'não informado'}"
             f" · CNAE {c.cnae_principal or 'não informado'}"
         )
+    if c.situacao is None:
+        # A fonte não disse que a empresa está inativa: não vira "não ativo".
+        a.append(("HITL", "G13", "CNPJ não verificado (situação não informada)"))
+        return
     if c.situacao == "ATIVA":
         prova["cnpj"] = "ativo"
         return

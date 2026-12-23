@@ -340,6 +340,21 @@ Sem dados, `motivo` é `indisponivel` e `codigo` diz por quê. A ausência não 
 | `corpo_acima_do_limite` | Corpo acima de 1 MiB (`MAX_BYTES_DO_CORPO`). |
 | `cnpj_divergente` | A resposta é de outro CNPJ. |
 
-**G13 da zona de abertura** ([#271](https://github.com/RafaelMKn/Sift/issues/271)). `guardrails_lead.etapa2_reputacao` chama `consultar_situacao`, no mesmo módulo, quando recebe um CNPJ (`raio_x.zona_abertura` com `--cnpj`); sem CNPJ não há consulta. Valem as regras acima de um CNPJ, host fixo, ritmo, prazo e limite de corpo, com o transporte `guardrails_lead.transporte_brasilapi`, que não segue redirect. A resposta não é guardada nem exportada ([P8](../coleta/politicas-fontes.md#respostas-sobre-as-fontes-condicionais)): arquivos, achados e motivos levam só o resultado da checagem, `ativo`, `não ativo` ou `não verificado`, mais o código da falha quando não há dados. Situação, data de início de atividade e CNAE principal aparecem só na tela do comando com `--cnpj`, durante a consulta, pelo argumento `exibir` de `etapa2_reputacao`. Razão social e nome fantasia não aparecem. CNPJ não ativo ou de situação não reconhecida bloqueia; CNPJ inválido ou consulta sem dados fica `não verificado` e exige revisão humana, sem o corpo nem o CNPJ no motivo.
+**G13 da zona de abertura** ([#271](https://github.com/RafaelMKn/Sift/issues/271)). `guardrails_lead.etapa2_reputacao` chama `consultar_situacao`, no mesmo módulo, quando recebe um CNPJ (`raio_x.zona_abertura` com `--cnpj`); sem CNPJ não há consulta. Valem as regras acima de um CNPJ, host fixo, ritmo, prazo e limite de corpo, com o transporte `guardrails_lead.transporte_brasilapi`, que não segue redirect. A resposta não é guardada nem exportada ([P8](../coleta/politicas-fontes.md#respostas-sobre-as-fontes-condicionais)): arquivos, achados e motivos levam só o resultado da checagem, `ativo`, `não ativo` ou `não verificado`, mais o código da falha quando não há dados. Situação, data de início de atividade e CNAE principal aparecem só na tela do comando com `--cnpj`, durante a consulta, pelo argumento `exibir` de `etapa2_reputacao`. Razão social e nome fantasia não aparecem. CNPJ não ativo ou de situação não reconhecida bloqueia. CNPJ inválido, consulta sem dados e resposta sem situação (campo ausente, nulo ou em branco) ficam `não verificado` e exigem revisão humana, sem o corpo nem o CNPJ no motivo; situação de tipo errado é `corpo_invalido`.
+
+**Apague os resultados antigos.** Versões anteriores à #271 gravavam em `zona_abertura_resultado.json`, na pasta de onde o comando com `--cnpj` rodou, a razão social (que em MEI pode trazer o nome e o CPF do titular), a situação, a data de abertura e o CNAE. O Sift não apaga esses arquivos. Para achar o arquivo e as cópias dele sob a sua pasta pessoal, mesmo renomeadas, desde que terminem em `.json`:
+
+```bash
+# Linux e macOS
+find "$HOME" -type f -name '*.json' -exec grep -lE '"cnpj": ".*aberto em ' {} + 2>/dev/null
+```
+
+```powershell
+# Windows (PowerShell)
+Get-ChildItem $HOME -Recurse -File -Filter *.json -ErrorAction SilentlyContinue |
+  Select-String -Pattern '"cnpj": ".*aberto em ' -List | Select-Object -ExpandProperty Path
+```
+
+Confira a lista e apague cada arquivo (`rm` ou `Remove-Item`); não há volta. A busca não olha fora da pasta pessoal: repita-a nas outras pastas ou unidades onde o comando rodou e confira também lixeira, backups, anexos e outros destinos para onde o arquivo tenha sido copiado.
 
 O [Policy Gate](pistas.md#direitos-por-fonte) não mudou: a investigação continua sem acesso à BrasilAPI (`fonte_condicional_sem_contexto`). Verificação: `uv run pytest tests/site/test_consulta_brasilapi.py`.

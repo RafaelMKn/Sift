@@ -199,10 +199,6 @@ def test_issue_271_duas_consultas_respeitam_o_intervalo(rede, monkeypatch):
             [("BLOQUEIO", "CNPJ não ativo")],
         ),
         (
-            resposta(descricao_situacao_cadastral=None),
-            [("BLOQUEIO", "CNPJ não ativo")],
-        ),
-        (
             resposta(descricao_situacao_cadastral=NOME),
             [("BLOQUEIO", "CNPJ não ativo")],
         ),
@@ -220,6 +216,45 @@ def test_issue_271_situacao_decide_e_so_grava_valor_conhecido(rede, corpo, achad
     assert g13(lead) == achado
     assert lead["provas"]["cnpj"] == ("não ativo" if achado else "ativo")
     assert NOME not in json.dumps(lead, ensure_ascii=False)
+
+
+def sem_campo(chave):
+    corpo = json.loads(resposta())
+    del corpo[chave]
+    return json.dumps(corpo).encode()
+
+
+@pytest.mark.parametrize(
+    ("corpo", "motivo"),
+    [
+        (sem_campo("descricao_situacao_cadastral"), "situação não informada"),
+        (resposta(descricao_situacao_cadastral=None), "situação não informada"),
+        (resposta(descricao_situacao_cadastral=""), "situação não informada"),
+        (resposta(descricao_situacao_cadastral="   "), "situação não informada"),
+        (resposta(descricao_situacao_cadastral=2), "corpo_invalido"),
+        (resposta(descricao_situacao_cadastral=["ATIVA"]), "corpo_invalido"),
+        (resposta(descricao_situacao_cadastral={}), "corpo_invalido"),
+        (resposta(descricao_situacao_cadastral=False), "corpo_invalido"),
+    ],
+)
+def test_issue_271_sem_situacao_nao_vira_nao_ativo(rede, corpo, motivo):
+    rede.corpo = corpo
+    lead = avaliar(rede)
+    assert lead["provas"]["cnpj"] == "não verificado"
+    [(severidade, mensagem)] = g13(lead)
+    assert severidade == "HITL" and motivo in mensagem
+
+
+@pytest.mark.parametrize(
+    "data", [f"texto livre de {NOME}", "02/01/2020", "2020-01-02 extra", 20200102]
+)
+def test_issue_271_data_fora_do_formato_nao_chega_a_tela(rede, data):
+    rede.corpo = resposta(data_inicio_atividade=data)
+    tela = []
+    lead = pg.etapa1_offline("https://example.com.br/")
+    pg.etapa2_reputacao(lead, CNPJ, tela.append)
+    assert tela == ["CNPJ: situação ATIVA · aberto em não informado · CNAE 4711302"]
+    assert lead["provas"]["cnpj"] == "ativo"
 
 
 @pytest.mark.parametrize(
