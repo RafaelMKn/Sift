@@ -9,16 +9,19 @@ Parte A da [#326](https://github.com/RafaelMKn/Sift/issues/326). Dois módulos d
 
 ## Alvo
 
+As escolhas do alvo e do cadastro estão na [decisão registrada na #355](https://github.com/RafaelMKn/Sift/issues/355#issuecomment-8004558718).
+
 | Candidato | O que o site mostra | Alvo | Identidade |
 | --- | --- | --- | --- |
-| Com CNPJ | Não importa | A unidade desse CNPJ | `conhecida` |
-| Sem CNPJ | Um CNPJ válido, e o cadastro dele é do mesmo município | A unidade desse CNPJ | `conhecida` |
+| Com CNPJ | Não importa | A unidade desse CNPJ | `conhecida`, origem `candidato` |
+| Sem CNPJ | Um CNPJ válido, e o cadastro dele é do mesmo município | A unidade desse CNPJ | `conhecida`, origem `site` |
 | Sem CNPJ | Qualquer outra coisa | Uma empresa sem raiz | `desconhecida` |
 | Com CNPJ, dele ou confirmado | Há mais de uma empresa com a raiz e a unidade ainda não existe | Nenhum: `ambiguo` | `desconhecida` |
 
 - **Empresa.** É a que o `ResolvedorDeEmpresas` da [descoberta](discovery.md) encontrar. Se não houver, é criada com o id `emp-` mais o SHA-256 de `[workspace_id, raiz do CNPJ]`. A existência é conferida antes de registrar, porque filiais têm nomes diferentes e o mesmo id com outro nome é conflito.
 - **Empresa sem raiz.** O id vem de `[workspace_id, fonte, chave do candidato]`. O CNPJ que o site mostra pode ser de quem fez o site, então sem a confirmação ele não é usado.
 - **`ambiguo`.** Ninguém escolhe e nada é gravado.
+- **Um CNPJ válido.** É a regra de `CnpjConfirmadoNoSite` ([investigação](investigacao.md#objetivo)): CNPJ com dígito verificador errado não conta. A marca `identidade_completa` da extração não é exigida, porque qualquer erro de HTML a apaga.
 - **Nome.** O nome do candidato passa pela máscara de CPF e vira o nome da empresa nova e um apelido do alvo, com a fonte como origem. A empresa que já existe não muda de nome. Sem nome, a empresa nova usa a razão social confirmada, o domínio ou `fonte:chave`, nesta ordem, e não ganha apelido.
 - **Fontes.** Candidato com uma fonte que o manifesto não autoriza para descoberta, como a BrasilAPI, é recusado antes de gravar.
 - **Transação.** A conferência e o registro acontecem na mesma transação de escrita. Dois processos com o mesmo CNPJ, ou com duas filiais, chegam à mesma empresa. O cadastro é lido antes dela, para não segurar a trava do banco.
@@ -47,7 +50,7 @@ A UF diferente já reprova. Se o candidato traz o código do município, só o c
 - **Razão social.** Passa pela máscara de CPF de novo, embora o importador da RFB já a aplique.
 - **Data.** A coleta é o primeiro dia do mês da fonte, em UTC, nunca o dia da leitura. Ler hoje o arquivo de dois meses atrás dá um Claim `desatualizado`. `versao_fonte` que não é um `AAAA-MM`, ou de um mês que ainda não começou, não grava nada.
 - **Origem.** O recurso e a URL da evidência são a página do CNPJ no portal de dados abertos do governo (dados.gov.br), a mesma em todos os meses. O CNPJ entra na referência da ocorrência só como SHA-256. O tipo de recurso `entrada_de_catalogo`, que a ADR 0010 propõe, continua sem uso.
-- **Alvo da observação.** É a unidade. A linha é lida pelo CNPJ completo dela, então a evidência resolve um só alvo, a condição da regra 3 da ADR 0010. A [base de empresas](base-de-empresas.md) lê UF, município e situação de leituras com alvo.
+- **Alvo da observação.** É a unidade. O Snapshot é a linha de um único CNPJ, então a evidência resolve um só alvo, a condição da regra 3 da ADR 0010. Linha com CNPJ diferente do da unidade é recusada antes de gravar. A [base de empresas](base-de-empresas.md) lê UF, município e situação de leituras com alvo.
 - **Repetição.** Na mesma execução, nada se duplica. Em outra execução, o mesmo Claim ganha mais uma evidência.
 - **Só a RFB do catálogo.** `LinhaDoCadastro` recusa qualquer outra fonte. O que vem da consulta avulsa à BrasilAPI não é gravado.
 
@@ -66,6 +69,7 @@ Nenhum log, erro ou `repr` destes módulos traz CNPJ, nome ou trecho. Se a leitu
 
 - O importador do OSM deixa o município vazio ([catálogo](catalogo.md#importador-do-osm-parte-3)). Por isso, hoje nenhum ponto do OSM chega a ser uma unidade: todos ficam com a identidade desconhecida.
 - Um ponto do OSM que primeiro virou empresa sem raiz e depois foi confirmado por CNPJ ganha uma segunda empresa. Não há regra de fusão (ADR 0010).
+- O único CNPJ do site pode ser de quem fez o site, na mesma cidade. Por isso o resultado traz a origem da identidade, para a tela poder mostrá-la.
 - O Claim de `cnpj` diz que a empresa existe na RFB, não que o site é dela.
 - Um campo que muda de um mês para o outro fica `conflitante` enquanto a evidência antiga contar, até a regra da [#321](https://github.com/RafaelMKn/Sift/issues/321).
 

@@ -33,6 +33,7 @@ __all__ = [
     "AlvoResolvido",
     "IdentidadeDoAlvo",
     "MotivoDaIdentidade",
+    "OrigemDaIdentidade",
     "SituacaoDoAlvo",
     "resolver",
 ]
@@ -48,6 +49,13 @@ class IdentidadeDoAlvo(StrEnum):
     DESCONHECIDA = "desconhecida"
 
 
+class OrigemDaIdentidade(StrEnum):
+    """De onde veio o CNPJ que identifica o alvo."""
+
+    CANDIDATO = "candidato"
+    SITE = "site"
+
+
 class MotivoDaIdentidade(StrEnum):
     """Por que a identidade ficou desconhecida."""
 
@@ -61,12 +69,16 @@ class MotivoDaIdentidade(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class AlvoResolvido:
-    """`alvo` e `company_id` só faltam em `ambiguo`. `motivo` só falta com identidade conhecida."""
+    """`alvo` e `company_id` só faltam em `ambiguo`.
+
+    Com identidade conhecida, `origem` diz de onde ela veio; sem ela, `motivo` diz por quê.
+    """
 
     situacao: SituacaoDoAlvo
     identidade: IdentidadeDoAlvo
     alvo: Alvo | None = None
     company_id: str | None = None
+    origem: OrigemDaIdentidade | None = None
     motivo: MotivoDaIdentidade | None = None
     cnpj: str | None = field(default=None, repr=False)
 
@@ -182,6 +194,8 @@ def _unidade(
         IdentidadeDoAlvo.CONHECIDA,
         Alvo("establishment", unidade.establishment_id),
         company_id,
+        # Um CNPJ que só o site mostrou pode ser de quem o fez, na mesma cidade.
+        OrigemDaIdentidade.CANDIDATO if candidato.cnpj else OrigemDaIdentidade.SITE,
         cnpj=cnpj,
     )
 
@@ -201,7 +215,7 @@ def _sem_raiz(
         IdentidadeDoAlvo.DESCONHECIDA,
         Alvo("company", company_id),
         company_id,
-        motivo,
+        motivo=motivo,
     )
 
 

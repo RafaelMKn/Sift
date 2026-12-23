@@ -352,6 +352,29 @@ def test_cnpj_fora_do_catalogo_nao_grava_nada(arm, alvo) -> None:
     assert set(_total(arm).values()) == {0}
 
 
+@pytest.mark.parametrize("n", [1, 2], ids=["o_da_unidade", "outro"])
+def test_so_a_linha_do_cnpj_da_unidade_e_gravada(arm, alvo, n) -> None:
+    devolvida = leitura(linha(n))(cnpj_de(n))
+    if n == 1:
+        resultado = _registrar(arm, alvo, lambda _cnpj: devolvida)
+        assert resultado.situacao is SituacaoDoCadastro.REGISTRADO
+        assert json.loads(_snapshot(arm)[0])["cnpj"] == cnpj_de(1)
+        observacoes = ServicoObservacoes(arm.observacoes).listar_observacoes(WS_A)
+        assert {o.alvo for o in observacoes} == {alvo}
+        return
+    with pytest.raises(ExecucaoInvalida) as erro:
+        _registrar(arm, alvo, lambda _cnpj: devolvida)
+    assert cnpj_de(1) not in str(erro.value) and cnpj_de(2) not in str(erro.value)
+    assert set(_total(arm).values()) == {0}
+
+
+def test_a_pagina_da_fonte_nao_vira_pista_de_investigacao(arm, alvo) -> None:
+    _registrar(arm, alvo, leitura(linha(1)))
+    for tabela in ("grafo_no", "grafo_aresta", "grafo_acao", "work_item"):
+        consulta = f"SELECT count(*) FROM {tabela}"  # noqa: S608
+        assert arm.tx.execute(consulta).fetchone()[0] == 0
+
+
 @pytest.mark.parametrize("resposta", [True, None, 0], ids=["sim", "nada", "zero"])
 def test_so_um_nao_explicito_da_politica_libera_a_gravacao(arm, alvo, resposta) -> None:
     resultado = _registrar(

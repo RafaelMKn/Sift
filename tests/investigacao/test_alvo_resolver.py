@@ -36,10 +36,12 @@ from raio_x.erros import ErroSift, ExecucaoInvalida, ReferenciaInexistente
 from raio_x.execucao.alvo import (
     IdentidadeDoAlvo,
     MotivoDaIdentidade,
+    OrigemDaIdentidade,
     SituacaoDoAlvo,
 )
 from raio_x.execucao.cadastro import CadastroIndisponivel
 from raio_x.mascara_cpf import CPF_MASCARA
+from raio_x.site.extracao import extrair
 
 NADA = Contagem(0, 0, 0)
 
@@ -65,6 +67,7 @@ def test_com_cnpj_o_alvo_e_a_unidade_e_a_empresa_tem_id_derivado(arm) -> None:
     assert achado.situacao is SituacaoDoAlvo.RESOLVIDO
     assert achado.identidade is IdentidadeDoAlvo.CONHECIDA
     assert achado.motivo is None
+    assert achado.origem is OrigemDaIdentidade.CANDIDATO
     assert achado.cnpj == cnpj_de(1)
     assert achado.company_id == _id(WS_A, cnpj_de(1)[:8])
     assert achado.alvo is not None and achado.alvo.tipo == "establishment"
@@ -123,6 +126,7 @@ def test_duas_empresas_possiveis_e_ambiguo_e_nada_e_gravado(arm) -> None:
     assert (achado.alvo, achado.company_id) == (None, None)
     assert achado.identidade is IdentidadeDoAlvo.DESCONHECIDA
     assert achado.motivo is MotivoDaIdentidade.VARIAS_EMPRESAS
+    assert achado.origem is None
     assert contar(arm) == antes == Contagem(2, 0, 0)
 
 
@@ -158,8 +162,10 @@ def test_a_mesma_empresa_vinda_de_duas_fontes_e_um_alvo_so(arm, primeiro) -> Non
     ordem = (da_rfb, do_osm) if primeiro == "rfb" else (do_osm, da_rfb)
     um, outro = (f() for f in ordem)
 
-    assert um == outro
-    assert um.identidade is IdentidadeDoAlvo.CONHECIDA
+    assert (um.alvo, um.company_id) == (outro.alvo, outro.company_id)
+    assert um.identidade is outro.identidade is IdentidadeDoAlvo.CONHECIDA
+    # O alvo é o mesmo, mas cada resultado diz de onde veio a identidade.
+    assert {um.origem, outro.origem} == set(OrigemDaIdentidade)
     assert contar(arm) == Contagem(1, 1, 2)
     assert sorted(_nomes(arm, um.alvo)) == [
         "Loja Sintética 0001-1",
@@ -247,11 +253,38 @@ def test_sem_um_cnpj_confirmado_o_alvo_e_uma_empresa_sem_raiz(
     achado = resolver_em(arm, candidato_osm(1), cnpjs_do_site=cnpjs, ler_cadastro=ler)
     assert achado.situacao is SituacaoDoAlvo.RESOLVIDO
     assert achado.identidade is IdentidadeDoAlvo.DESCONHECIDA
-    assert achado.motivo is motivo
+    assert (achado.motivo, achado.origem) == (motivo, None)
     assert achado.company_id == _id(WS_A, "osm", "node:5001")
     assert achado.alvo == Alvo("company", str(achado.company_id))
     assert _company(arm, achado.company_id).cnpj_raiz is None
     assert contar(arm) == Contagem(1, 0, 1)
+
+
+@pytest.mark.parametrize("mesma_cidade", [True, False], ids=["mesma", "outra"])
+def test_site_com_erro_de_html_e_um_cnpj_valido_resolve_pelo_municipio(
+    arm, mesma_cidade
+) -> None:
+    c = cnpj_de(1)
+    pontuado = f"{c[:2]}.{c[2:5]}.{c[5:8]}/{c[8:12]}-{c[12:]}"
+    html = f"<html><body><p><b>Loja<i></b></i> CNPJ {pontuado}</div></body></html>"
+    dados = extrair("https://example.com/", html)
+    # O erro de HTML apaga esta marca; por isso ela não é exigida.
+    assert dados.identidade_completa is False
+    achado = resolver_em(
+        arm,
+        candidato_osm(1, municipio_nome=MUNICIPIO if mesma_cidade else OUTRO_MUNICIPIO),
+        cnpjs_do_site=[campo.valor for campo in dados.cnpjs],
+        ler_cadastro=leitura(linha(1)),
+    )
+    if mesma_cidade:
+        assert achado.identidade is IdentidadeDoAlvo.CONHECIDA
+        assert achado.origem is OrigemDaIdentidade.SITE
+        assert achado.origem == "site"
+        assert achado.cnpj == c
+    else:
+        assert achado.identidade is IdentidadeDoAlvo.DESCONHECIDA
+        assert achado.motivo is MotivoDaIdentidade.MUNICIPIO_DIFERENTE
+        assert achado.origem is None
 
 
 def test_o_mesmo_cnpj_repetido_ou_ao_lado_de_um_invalido_e_um_so(arm) -> None:
