@@ -292,7 +292,7 @@ class Tarefas:
     def _coletar(
         self, id_: str, itens: list[_Registro], rodada: _Registro
     ) -> list[_Registro]:
-        from raio_x.coleta import coletar_linha
+        from raio_x.coleta import coletar_isolada
 
         self._atualizar(id_, etapa="Guardrails de URL (G1–G6)", total=len(itens) * 2)
         avaliados = avaliar_itens(itens)
@@ -300,7 +300,7 @@ class Tarefas:
         with self.fabrica_buscador() as buscar:
             for n, a in enumerate(avaliados, 1):
                 self._atualizar(id_, etapa=f"Coletando {a['url_bruta']}", feitos=n - 1)
-                registros.append({**coletar_linha(a, buscar), "rodada": rodada})
+                registros.append({**coletar_isolada(a, buscar), "rodada": rodada})
         self._atualizar(id_, feitos=len(itens))
         return registros
 
