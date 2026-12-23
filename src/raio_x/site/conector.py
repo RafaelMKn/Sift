@@ -43,6 +43,8 @@ from raio_x.pistas import (
     Action,
     Edge,
     EvidenciaRef,
+    FalhaDaFonte,
+    MotivoNegacao,
     Node,
     Origem,
     PistaInvalida,
@@ -61,7 +63,13 @@ from raio_x.site.manifesto import (
 )
 from raio_x.site.rede import Resolvedor, resolver_no_prazo, resolver_sistema
 from raio_x.site.texto import Link, PaginaLida, TextoInvalido, ler_pagina
-from raio_x.site.transporte import EstadoPorDominio, Limites, Pagina, Transporte
+from raio_x.site.transporte import (
+    EstadoPorDominio,
+    Limites,
+    Motivo,
+    Pagina,
+    Transporte,
+)
 
 _LOG = logging.getLogger(f"{NOME_LOGGER}.coleta")
 
@@ -255,8 +263,8 @@ def _html_de(pagina: Pagina) -> str:
     return pagina.corpo.decode(charset, errors="replace")
 
 
-def _buscar_e_ler(transporte: Transporte, url: str) -> PaginaDoSite:
-    pagina = transporte.buscar(url)
+def pagina_do_site(pagina: Pagina) -> PaginaDoSite:
+    """O texto e os campos de uma página já recebida. Não busca nada."""
     if pagina.motivo is not None or not pagina.corpo:
         return PaginaDoSite(pagina)
     if pagina.tipo_midia not in TIPOS_HTML:
@@ -270,6 +278,10 @@ def _buscar_e_ler(transporte: Transporte, url: str) -> PaginaDoSite:
     return PaginaDoSite(pagina, lida, dados)
 
 
+def _buscar_e_ler(transporte: Transporte, url: str) -> PaginaDoSite:
+    return pagina_do_site(transporte.buscar(url))
+
+
 def ler_site(transporte: Transporte, url: str) -> LeituraDoSite:
     """Busca a página inicial e, se ela veio, as prioritárias que ela mesma linka.
 
@@ -281,6 +293,45 @@ def ler_site(transporte: Transporte, url: str) -> LeituraDoSite:
     if inicial.lida is not None and not inicial.lida.precisa_renderizar:
         paginas += [_buscar_e_ler(transporte, alvo) for alvo in _prioritarias(inicial)]
     return LeituraDoSite(tuple(paginas))
+
+
+# ---------------------------------------------------------------------- falha da fonte (#275)
+_FALHA_DO_MOTIVO: Final = {
+    Motivo.LIMITE_TEMPO_PAGINA: FalhaDaFonte.TEMPO_ESGOTADO,
+    Motivo.ERRO_DE_REDE: FalhaDaFonte.CONEXAO_RECUSADA,
+    Motivo.LIMITE_429: FalhaDaFonte.LIMITE_DE_REQUISICOES,
+    Motivo.RETRY_AFTER_INVALIDO: FalhaDaFonte.LIMITE_DE_REQUISICOES,
+    Motivo.RETRY_AFTER_ACIMA_DO_TETO: FalhaDaFonte.LIMITE_DE_REQUISICOES,
+}
+# Motivo que encerrou o domínio, quando a falha dele vale para o pedido que nem saiu. O transporte
+# não guarda o status do robots.txt inacessível, que quase sempre é 5xx.
+_FALHA_DO_ENCERRADO: Final = {
+    **{motivo.value: falha for motivo, falha in _FALHA_DO_MOTIVO.items()},
+    Motivo.ROBOTS_INACESSIVEL.value: FalhaDaFonte.ERRO_DO_SERVIDOR,
+}
+
+
+def _falha_da_pagina(pagina: Pagina) -> FalhaDaFonte | None:
+    if pagina.motivo is Motivo.DESAFIO:  # o site respondeu: recusou o robô.
+        return None
+    if pagina.status is not None and 500 <= pagina.status <= 599:
+        return FalhaDaFonte.ERRO_DO_SERVIDOR
+    if pagina.motivo is Motivo.NEGADO_PELO_GATE:
+        sem_nome = pagina.detalhe == MotivoNegacao.DNS_NAO_RESOLVEU.value
+        return FalhaDaFonte.NOME_NAO_RESOLVIDO if sem_nome else None
+    if pagina.motivo is Motivo.DOMINIO_ENCERRADO:
+        return _FALHA_DO_ENCERRADO.get(pagina.detalhe or "")
+    return None if pagina.motivo is None else _FALHA_DO_MOTIVO.get(pagina.motivo)
+
+
+def falha_da_leitura(leitura: LeituraDoSite) -> FalhaDaFonte | None:
+    """Por que o site não respondeu, para o `Result`; `None` se ao menos uma página respondeu.
+
+    Tabela completa em `docs/engenharia/site.md`, "Falha da fonte". 404, robots.txt que proíbe,
+    recusa por política e limite do próprio Sift não são falha do site.
+    """
+    falhas = [_falha_da_pagina(p.pagina) for p in leitura.paginas]
+    return None if None in falhas else falhas[0]
 
 
 # ------------------------------------------------------------------------ domínio oficial
@@ -508,7 +559,10 @@ class ConectorSite:
         self._transporte = transporte
 
     def executar(self, acao: Action) -> Result:
-        """Devolve os CNPJs declarados e, se configurado e observado, o link do alvo."""
+        """Devolve os CNPJs declarados e, se configurado e observado, o link do alvo.
+
+        Site que não respondeu volta sem arestas e com `falha` (`falha_da_leitura`).
+        """
         if (
             acao.acao != ACAO_LER
             or acao.adaptador != ADAPTADOR
@@ -517,7 +571,8 @@ class ConectorSite:
             raise PistaInvalida("Ação fora do que o conector de site executa.")
         url = f"https://{acao.recurso.valor}/"
         if self._agregador is None:
-            return Result(acao, _arestas(acao, ler_site(self._transporte, url)))
+            leitura = ler_site(self._transporte, url)
+            return Result(acao, _arestas(acao, leitura), falha_da_leitura(leitura))
         try:
             leitura = ler_site(self._transporte, url)
             pistas = _arestas(acao, leitura) + self._agregador.pista(acao, leitura)
@@ -528,7 +583,7 @@ class ConectorSite:
             raise ResultadoInvalido(
                 "Leitura do site ou verificação de evidência inválida."
             )
-        return Result(acao, pistas)
+        return Result(acao, pistas, falha_da_leitura(leitura))
 
     def resolver_dominio_oficial(
         self,

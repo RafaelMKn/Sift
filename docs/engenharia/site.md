@@ -218,9 +218,31 @@ As fixtures e os testes usam domínios reservados (`.example`). Os hosts que o c
 ### Interface
 
 - `abrir_transporte(limites=None, *, cliente, relogio, dormir, resolvedor_dns, guardrail_url, rede, estado)` monta o Policy Gate e o transporte de uma execução. `estado` é um `EstadoPorDominio` (ritmo, robots.txt lidos e domínios encerrados) que o coletor passa a vários transportes; sem ele, cada transporte começa do zero. `guardrail_url` é o `avaliar_url` real por padrão.
-- `ConectorSite(transporte)` é o adaptador de pistas: `manifesto` (`leitor_site`, aceita `dominio`, emite `cnpj`, capacidade `ler_site`, custo 2, limite 10, política "Sites das empresas (HTTPX + lxml, Extruct)") e `executar(acao) -> Result`. Uma ação de outro adaptador, outra capacidade ou outro tipo de nó levanta `PistaInvalida`. O resultado traz uma aresta `DECLARA` de domínio para cada CNPJ válido encontrado na página, com a origem e a Evidência (`site:` mais 24 caracteres do SHA-256 do texto), sem repetir o nó.
+- `ConectorSite(transporte)` é o adaptador de pistas: `manifesto` (`leitor_site`, aceita `dominio`, emite `cnpj`, capacidade `ler_site`, custo 2, limite 10, política "Sites das empresas (HTTPX + lxml, Extruct)") e `executar(acao) -> Result`. Uma ação de outro adaptador, outra capacidade ou outro tipo de nó levanta `PistaInvalida`. O resultado traz uma aresta `DECLARA` de domínio para cada CNPJ válido encontrado na página, com a origem e a Evidência (`site:` mais 24 caracteres do SHA-256 do texto), sem repetir o nó. Se o site não respondeu, volta sem arestas e com `falha` (seção "Falha da fonte"). O manifesto declara `servidor_por_recurso`: cada domínio é um servidor.
 - `ConectorSite.resolver_dominio_oficial(candidatos, *, cnpj, dominios_do_catalogo)` lê os candidatos (no máximo 5, `ValueError` acima) e devolve a decisão abaixo.
 - `BuscadorSite` é o buscador do caminho padrão: contexto síncrono e chamável `buscar(url) -> dict`, no formato de hoje da coleta.
+- `ler_site(transporte, url) -> LeituraDoSite` busca as páginas; `pagina_do_site(pagina) -> PaginaDoSite` só transforma uma `Pagina` já recebida em texto e campos, sem buscar; `falha_da_leitura(leitura)` diz se o site respondeu. Quem lê com `ler_site` e monta o próprio `Result` passa a ele essa falha.
+
+### Falha da fonte (#275)
+
+`falha_da_leitura` devolve um código de [`FalhaDaFonte`](pistas.md#falha-da-fonte-275) quando nenhuma página respondeu. As prioritárias só são buscadas depois de a inicial ser lida, então na prática quem decide é a inicial. A primeira linha que vale decide:
+
+| O que o transporte devolveu | `falha` |
+| --- | --- |
+| `desafio`, mesmo com status 5xx | nenhuma: o site respondeu e recusou o robô |
+| Status 500 a 599, na página ou no robots.txt | `erro_do_servidor` |
+| `negado_pelo_gate` com `dns_nao_resolveu` | `nome_nao_resolvido` |
+| `dominio_encerrado` | a do motivo que encerrou o domínio: `limite_de_requisicoes` para 429, `erro_do_servidor` para `robots_inacessivel`, nenhuma para os outros |
+| `limite_tempo_pagina` | `tempo_esgotado` |
+| `erro_de_rede` | `conexao_recusada` |
+| `limite_429`, `retry_after_invalido`, `retry_after_acima_do_teto` | `limite_de_requisicoes` |
+| Qualquer outro: página entregue com outro status (200 sem pista, 404), `robots_proibe`, outra recusa do Gate, `bloqueio`, `exige_login`, redirect inválido, corpo ilegível, limites de páginas, de bytes ou de tempo da execução | nenhuma |
+
+- **`conexao_recusada` é o código de toda queda de conexão**: recusada, cortada no meio, TLS inválido e nome que resolveu no Gate e deixou de resolver na conexão. O transporte junta tudo em `erro_de_rede`.
+- **`nome_nao_resolvido` cobre também o destino de um redirect**, porque o transporte não diz qual dos nomes falhou.
+- **`limite_tempo_execucao` não conta** porque o prazo é da execução inteira, e outros sites podem tê-lo gasto.
+- **`robots_inacessivel` sem status 5xx** (redirect em laço ou sem destino) não conta na primeira leitura. Numa segunda ação sobre o domínio já encerrado, o transporte não guarda o status e o caso conta como `erro_do_servidor`.
+- `BuscadorSite` e `resolver_dominio_oficial` não usam a falha e não mudaram.
 
 ### Pista opcional de agregador
 
@@ -301,7 +323,7 @@ O Crawl4AI saiu do código e das dependências na parte 5 da #38. A lista abaixo
 ### Verificação do conector
 
 ```bash
-.venv/bin/pytest -q tests/site/test_conector_pistas.py tests/site/test_conector_dominio.py tests/site/test_conector_compat.py tests/site/test_conector_js.py tests/site/test_conector_prazo.py tests/site/test_conector_caminho_padrao.py tests/site/test_conector_texto.py tests/site/test_conector_estado.py tests/site/test_conector_paginas.py
+.venv/bin/pytest -q tests/site/test_conector_falha.py tests/site/test_conector_pistas.py tests/site/test_conector_dominio.py tests/site/test_conector_compat.py tests/site/test_conector_js.py tests/site/test_conector_prazo.py tests/site/test_conector_caminho_padrao.py tests/site/test_conector_texto.py tests/site/test_conector_estado.py tests/site/test_conector_paginas.py
 .venv/bin/pytest -q tests/site/test_extracao_sem_ia.py
 bash verificar.d/py-mypy.sh
 bash verificar.d/py-importlinter.sh
