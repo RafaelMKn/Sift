@@ -294,3 +294,18 @@ def test_duas_chamadas_iguais_dao_o_mesmo_pedido_e_resultado():
     simulado = Simulado(CASOS["completa"]["resposta"])
     assert pedir(simulado) == pedir(simulado)
     assert simulado.chamadas[0][1] == simulado.chamadas[1][1]
+
+
+@pytest.mark.parametrize(
+    ("lista", "vezes", "codigo"),
+    [
+        ("condicoes", 5, "proposta"),
+        ("condicoes", 6, "falha_do_provedor"),
+        ("contraindicacoes", 3, "proposta"),
+        ("contraindicacoes", 4, "falha_do_provedor"),
+    ],
+)
+def test_tamanho_das_listas_no_limite(lista, vezes, codigo):
+    item = {"texto": "Frase.", "claims": ["c2", "c2"]}
+    resposta = {**CASOS["completa"]["resposta"], lista: [item] * vezes}
+    assert pedir(Simulado(resposta)).codigo == codigo
