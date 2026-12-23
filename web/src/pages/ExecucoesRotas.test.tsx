@@ -824,18 +824,113 @@ describe("issue 279: o erro de carregar mais não some com uma releitura", () =>
     expect(alerta()).toBeNull();
   });
 
-  it("sem próxima página depois da releitura, tentar de novo limpa a mensagem", async () => {
-    const servidor = await falharAoCarregarMais();
-    servidor.registros.itens[ID].splice(50);
-    await atualizarAgora();
-    await waitFor(() =>
+  it.each(["polling", "atualizar agora", "término"])(
+    "releitura (%s) com sucesso e sem próxima página remove o aviso",
+    async (gatilho) => {
+      const servidor = criar(undefined, { itens: { [ID]: itens(60) } });
+      await comRelogio(servidor);
+      cairNaPagina2(servidor);
+      await act(async () => {
+        fireEvent.click(botao("Carregar mais"));
+      });
+      expect(alerta()).not.toBeNull();
+      servidor.registros.itens[ID].splice(50);
+      if (gatilho === "término")
+        servidor.mudar(ID, { estado_execucao: "concluida" });
+      if (gatilho === "atualizar agora")
+        await act(async () => {
+          fireEvent.click(botao("Atualizar agora"));
+        });
+      else await passar(1000);
+      await passar(0);
+      expect(alerta()).toBeNull();
+      expect(linhas()).toHaveLength(50);
       expect(
         screen.queryByRole("button", { name: "Carregar mais" }),
-      ).toBeNull(),
-    );
-    expect(alerta()).not.toBeNull();
-    await userEvent.click(botao("Tentar de novo"));
+      ).toBeNull();
+    },
+  );
+
+  it("com a lista completa, o foco que estava no botão fica no bloco", async () => {
+    const servidor = await falharAoCarregarMais();
+    expect(botao("Carregar mais")).toHaveFocus();
+    servidor.registros.itens[ID].splice(50);
+    // Sem clique em outro lugar: a releitura é a do "Atualizar agora".
+    await act(async () => {
+      fireEvent.click(botao("Atualizar agora"));
+    });
     await waitFor(() => expect(alerta()).toBeNull());
-    expect(linhas()).toHaveLength(50);
+    expect(document.activeElement).not.toBe(document.body);
   });
+
+  it("o aviso vem depois dos botões, um só, e o foco continua no botão", async () => {
+    await falharAoCarregarMais();
+    expect(noBloco("Itens").getAllByRole("alert")).toHaveLength(1);
+    expect(
+      botao("Atualizar itens").compareDocumentPosition(alerta() as Node),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(botao("Carregar mais")).toHaveFocus();
+  });
+
+  it("o erro de uma releitura continua acima da tabela", async () => {
+    const servidor = criar(undefined, { itens: { [ID]: itens(60) } });
+    await abrir(servidor);
+    await waitFor(() => expect(linhas()).toHaveLength(50));
+    servidor.interceptar((_m, caminho) =>
+      caminho.includes("/itens?") ? resposta(500, {}) : undefined,
+    );
+    await atualizarAgora();
+    const aviso = await noBloco("Itens").findByRole("alert");
+    expect(
+      noBloco("Itens").getByRole("table").compareDocumentPosition(aviso),
+    ).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+  });
+
+  it("o erro da primeira leitura continua antes dos itens", async () => {
+    const servidor = criar(undefined, { itens: { [ID]: itens(1) } });
+    servidor.interceptar((_m, caminho) =>
+      caminho.includes("/itens?") ? resposta(500, {}) : undefined,
+    );
+    await abrir(servidor);
+    const aviso = await noBloco("Itens").findByRole("alert");
+    expect(aviso.parentElement?.firstElementChild).toBe(aviso);
+  });
+
+  it("cada falha recria o texto do alerta uma vez, sem tirar o foco", async () => {
+    const servidor = await falharAoCarregarMais();
+    const aviso = alerta() as HTMLElement;
+    const primeiro = aviso.firstElementChild;
+    await atualizarAgora();
+    await waitFor(() => expect(pedidosDeItens(servidor)).toHaveLength(3));
+    // A releitura não mexe no aviso: nada a anunciar.
+    expect(alerta()).toBe(aviso);
+    expect(aviso.firstElementChild).toBe(primeiro);
+    cairNaPagina2(servidor);
+    const tentar = botao("Tentar de novo");
+    await userEvent.click(tentar);
+    await waitFor(() => expect(aviso.firstElementChild).not.toBe(primeiro));
+    expect(alerta()).toBe(aviso);
+    expect(tentar).toHaveFocus();
+  });
+
+  it.each([
+    ["na janela", 700, 1],
+    ["fora da janela", -20, 0],
+  ])(
+    "com os botões %s, o aviso é rolado o número certo de vezes",
+    async (_caso, base, vezes) => {
+      const rolar = vi.fn();
+      Element.prototype.scrollIntoView = rolar;
+      const caixa = vi
+        .spyOn(Element.prototype, "getBoundingClientRect")
+        .mockReturnValue({ top: base - 40, bottom: base } as DOMRect);
+      try {
+        await falharAoCarregarMais();
+        expect(rolar).toHaveBeenCalledTimes(vezes);
+      } finally {
+        caixa.mockRestore();
+        Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+      }
+    },
+  );
 });
