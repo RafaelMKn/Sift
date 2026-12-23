@@ -6,7 +6,9 @@ Este manifesto diz, para cada fonte candidata do laboratório de scrapers e benc
 
 Matriz go/no-go das fontes condicionais, com evidência: [Fontes condicionais](fontes-condicionais.md).
 
-CNES, diretórios de nicho e avaliações (estudo, sem decisão): [Fontes de nicho e reputação](fontes-de-nicho-e-reputacao.md).
+CNES (estabelecimentos): `permitido` só para pessoa jurídica, com atribuição (licença sem versão informada); condições atendidas na [verificação documental](fontes-de-nicho-e-reputacao.md#cnes-cadastro-nacional-de-estabelecimentos-de-saúde) de 2026-12-23, e entrada no Beta [registrada na #54](https://github.com/RafaelMKn/Sift/issues/54#issuecomment-7978342640). Ainda não há conector nem linha no [Resumo](#resumo): ela entra junto com o código que o espelha.
+
+Diretórios de nicho e avaliações (estudo): [Fontes de nicho e reputação](fontes-de-nicho-e-reputacao.md).
 
 ## Regras de leitura
 
