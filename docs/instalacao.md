@@ -35,7 +35,10 @@ nvm install && nvm use
 
 ## Modo A: subir pelo clone
 
+A pasta do clone vai guardar a chave de IA e os dados. Feche-a para os outros usuários da máquina e suba:
+
 ```bash
+chmod 700 .
 ./subir.sh
 ```
 
@@ -54,9 +57,10 @@ scripts/implantar.sh v1.2.3
 
 O script instala a versão em `~/.local/share/sift-local/v1.2.3`, faz backup dos dados, roda o teste de fumaça e só então aponta `atual` para ela. A última linha começa com `Implantada v1.2.3 (anterior: nenhuma)`. O passo a passo e as variáveis estão no [runbook de release](engenharia/runbooks/release.md#implantar-numa-máquina-local). Se o teste de fumaça falhar por biblioteca de sistema ausente no Chromium, veja [como rodar o E2E](engenharia/e2e.md#como-rodar).
 
-Crie o arquivo de configuração uma vez, na raiz da implantação, para que todas as versões o leiam:
+Uma vez só, feche a raiz da implantação para os outros usuários da máquina, porque dados e log podem ficar legíveis para eles, e crie nela o arquivo de configuração, que todas as versões leem:
 
 ```bash
+chmod 700 ~/.local/share/sift-local
 [ -e ~/.local/share/sift-local/.env ] || install -m 600 .env.example ~/.local/share/sift-local/.env
 ```
 
@@ -73,11 +77,11 @@ No modo B, use sempre `--rapido` e sempre `SAIDA`:
 
 ## Configurar a IA
 
-Preencha no `.env` a chave de um provedor (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` ou `OPENROUTER_API_KEY`) e reinicie a aplicação. No modo A, o arquivo é `Sift/.env`; no modo B, `~/.local/share/sift-local/.env`. A escolha do provedor e do modelo está no [README](../README.md#configurar-o-provedor-de-ia). Não ponha chave em linha de comando, issue ou chat.
+Preencha no `.env` a chave de um provedor (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` ou `OPENROUTER_API_KEY`) e reinicie a aplicação. No modo A, o arquivo é `Sift/.env`; no modo B, `~/.local/share/sift-local/.env`. No modo A, rode `chmod 600 .env` antes de pôr a chave; no modo B, o arquivo já nasce com essa permissão. A escolha do provedor e do modelo está no [README](../README.md#configurar-o-provedor-de-ia). Não ponha chave em linha de comando, issue ou chat.
 
 **Hipótese de oportunidade: só com a Anthropic.** Ela exige limite de tokens de saída, e só a chamada à Anthropic, que é o provedor padrão, leva esse limite. Pela [decisão da #314](https://github.com/RafaelMKn/Sift/issues/314#issuecomment-7995872032), o Beta não chama outro provedor para isso: com OpenAI, OpenRouter ou o `claude` CLI, a oportunidade fica `pendente`. OpenAI e OpenRouter ficam para depois do Beta ([#349](https://github.com/RafaelMKn/Sift/issues/349)). A verificação e a análise não têm essa restrição.
 
-Em 23/12/2026 a aplicação ainda não gera hipótese com nenhum provedor: faltam a [#314](https://github.com/RafaelMKn/Sift/issues/314) e a [#326](https://github.com/RafaelMKn/Sift/issues/326).
+Em 23/12/2026 a aplicação ainda não gera hipótese com nenhum provedor: falta ligar essa etapa à investigação ([#326](https://github.com/RafaelMKn/Sift/issues/326)).
 
 ## Conferir a instalação
 
@@ -110,4 +114,4 @@ A `saida/` do clone continua onde estava. Se o destino já tiver dados, a restau
 
 ## Desinstalar
 
-Pare a aplicação e faça um [backup](engenharia/runbooks/operacao-beta.md#fazer-backup) se quiser guardar os dados. Depois apague à mão a pasta do clone e, no modo B, `~/.local/share/sift-local`, que contém também os dados, o `.env` e os backups automáticos.
+Pare a aplicação e faça um [backup](engenharia/runbooks/operacao-beta.md#fazer-backup) se quiser guardar os dados. Depois apague à mão a pasta do clone e, no modo B, `~/.local/share/sift-local`, que contém também os dados, o `.env` e os backups automáticos. Os backups que você fez à mão ficam em `~/backups-sift`; apague-os também, se não for guardá-los.

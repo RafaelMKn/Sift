@@ -16,6 +16,8 @@ SIFT="$SIFT_LOCAL_ROOT/atual/.venv/bin/sift"
 
 Os comandos `scripts/...` rodam na pasta do clone.
 
+**Não rode testes, `./verificar.sh` nem `scripts/staging.sh` neste terminal.** Eles podem usar as mesmas variáveis e agir nos seus dados. Abra outro terminal, sem elas.
+
 **Não abra o Sift à rede no Beta.** Ele é para uso nesta máquina, no endereço padrão `127.0.0.1`, e não tem login. O `subir.sh` escuta nesse endereço e não tem opção para mudar isso. O comando `sift web --host` aceita outro endereço: não o use assim, nem com proxy reverso, túnel aberto ou redirecionamento de porta.
 
 ## Subir
@@ -42,10 +44,10 @@ O JSON traz `saida`, a pasta de dados em uso, e `ia.configurado`. O `readlink` m
 
 ## Parar
 
-Use `Ctrl+C` no terminal da aplicação. Se o terminal foi fechado e ela continuou no ar, encerre pelo processo:
+Use `Ctrl+C` no terminal da aplicação. Se o terminal foi fechado e ela continuou no ar, encerre pelo processo, com as [variáveis](#antes-de-começar) definidas. Sem `PORTA`, o comando recusa, para não encerrar outras instâncias:
 
 ```bash
-pkill -TERM -f "raio_x web .*--porta $PORTA"
+pkill -TERM -f "raio_x web .*--porta ${PORTA:?}"
 ```
 
 Uma tarefa que estava rodando volta à fila na próxima subida, e os itens já concluídos não são refeitos ([executor e subida](../execucao-tarefas.md#executor-e-subida)). Tarefa pausada continua pausada.
@@ -63,7 +65,7 @@ Uma tarefa que estava rodando volta à fila na próxima subida, e os itens já c
 
 4. [Suba](#subir) e confira a versão, a fila e o histórico de lotes.
 
-Se a implantação falhar, a versão ativa e os dados ficam como estavam: suba de novo a versão atual e veja o motivo na saída do script. As versões antigas continuam no disco; apague à mão as que não vai reverter. Detalhes no [runbook de release](release.md#implantar-numa-máquina-local).
+Se a implantação falhar, a versão ativa e os dados ficam como estavam: suba de novo a versão atual e veja o motivo na saída do script. A pasta `<tag>.falhou-<UTC>`, se aparecer, serve só para diagnóstico; apague-a depois. As versões antigas continuam no disco; apague à mão as que não vai reverter. Detalhes no [runbook de release](release.md#implantar-numa-máquina-local).
 
 A versão nova pode mudar o formato dos dados ao subir, e a anterior não abre um banco mais novo. Por isso, nunca volte só o código: use a reversão abaixo, que devolve os dois juntos.
 
@@ -110,7 +112,7 @@ BACKUP=~/backups-sift/sift-backup-20261231T120000Z.tar.gz
 "$SIFT" restaurar "$BACKUP" ~/ensaio-restauracao
 ```
 
-Se terminar com `Restaurado em:`, o arquivo está íntegro. Apague a pasta do ensaio, pare a aplicação e restaure de verdade:
+Se terminar com `Restaurado em:`, o arquivo está íntegro. Apague a pasta do ensaio (`rm -r ~/ensaio-restauracao`), pare a aplicação e restaure de verdade:
 
 ```bash
 "$SIFT" restaurar "$BACKUP" "$SAIDA" --substituir
@@ -119,6 +121,10 @@ Se terminar com `Restaurado em:`, o arquivo está íntegro. Apague a pasta do en
 A pasta que estava em uso não é apagada: vira `saida.anterior-<UTC>-<id>`. Antes de subir, confira os arquivos com o bloco de conferência do [runbook de restore](restore.md#restaurar-saida), com `BACKUP` e `SAIDA` exportadas (`export BACKUP SAIDA`). O resultado esperado é `igual`.
 
 Use a mesma versão do Sift que fez o backup, ou uma mais nova.
+
+## Descartar cópias antigas
+
+Cada `saida.anterior-<UTC>-<id>`, cada arquivo de `$SIFT_LOCAL_ROOT/backups` e cada arquivo de `~/backups-sift` é uma cópia dos dados, sem criptografia, e nenhuma é apagada sozinha. Depois de conferir a versão e os dados, apague à mão as que não vai usar. Mantenha o backup da última implantação: a [reversão](#voltar-de-versão) depende dele.
 
 ## Erros comuns
 
@@ -135,7 +141,7 @@ Use a mesma versão do Sift que fez o backup, ou uma mais nova.
 | `usa a versão de esquema …, mais nova que a suportada` | O mesmo, num arquivo JSON | O mesmo |
 | `… já existe. Para voltar a ela use reverter.sh; para reinstalar, mova a pasta.` | A tag já foi implantada | Mova a pasta da versão e implante de novo |
 | `tag … não existe em …` | O clone não tem a tag | `git fetch --tags origin` |
-| `smoke falhou em …; o symlink 'atual' não foi trocado.` | O teste de fumaça da versão nova reprovou | A versão ativa segue valendo. Guarde a saída e implante de novo uma vez; se repetir, abra uma issue com ela |
+| `smoke falhou em …; o symlink 'atual' não foi trocado.` | O teste de fumaça da versão nova reprovou. Se a saída tem `FastAPI de teste não ficou pronto`, o servidor de teste demorou demais para subir, o que acontece com a máquina ocupada | A versão ativa segue valendo. No caso da máquina ocupada, feche o que estiver pesando e implante de novo. Com outra mensagem, ou se repetir com a máquina livre, guarde a saída e abra uma issue |
 | `… foi a primeira implantação: não há versão anterior para voltar.` | Não há para onde reverter | [Restaure um backup](#restaurar) |
 | `sem registro de implantação em …; nada para reverter.` | A última implantação já foi revertida | Para outra versão, implante a tag dela |
 | `Backup recusado: Banco incompleto: falta …` | Um dos dois bancos sumiu de `saida/banco/` | Não apague o outro. Restaure o último backup íntegro |
@@ -168,6 +174,6 @@ Não há número aqui porque ainda não há medição. Não use estimativa no lu
 | Quantas empresas e quantas execuções simultâneas a operação aguenta | [#51](https://github.com/RafaelMKn/Sift/issues/51) |
 | Tempo e custo de IA por Lead | [#51](https://github.com/RafaelMKn/Sift/issues/51) |
 | Limites definitivos de saltos, páginas e ações por investigação | [#51](https://github.com/RafaelMKn/Sift/issues/51) |
-| Hipótese de oportunidade por IA, só com a Anthropic ([aviso](../../instalacao.md#configurar-a-ia)) | [#314](https://github.com/RafaelMKn/Sift/issues/314) e [#326](https://github.com/RafaelMKn/Sift/issues/326) |
+| Hipótese de oportunidade por IA, só com a Anthropic ([aviso](../../instalacao.md#configurar-a-ia)) | [#326](https://github.com/RafaelMKn/Sift/issues/326) |
 | Passo a passo da jornada completa, do objetivo ao CSV | [#56](https://github.com/RafaelMKn/Sift/issues/56) |
 | Carga real do catálogo do RJ | [#116](https://github.com/RafaelMKn/Sift/issues/116), com decisão do Rafael |
