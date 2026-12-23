@@ -1,0 +1,14 @@
+{
+  "versao": "f1",
+  "campos": {
+    "cnpj": 30,
+    "cnae_principal": 30,
+    "municipio_codigo": 30,
+    "municipio_nome": 30,
+    "uf": 30,
+    "email": 14,
+    "telefone": 14
+  },
+  "fontes": {},
+  "padrao": 7
+}
