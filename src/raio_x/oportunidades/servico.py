@@ -253,11 +253,9 @@ def _repete_contato(textos: Iterable[str], claims: Iterable[SituacaoDoClaim]) ->
 
 
 def _conferir_proposicao(
-    registro: object, entrada: EntradaDaAnalise
+    registro: RegistroDaProposicao, entrada: EntradaDaAnalise
 ) -> RegistroDaProposicao:
     """O conteúdo da `Proposicao` é conferido por `montar_oportunidade`, antes desta função."""
-    if not isinstance(registro, RegistroDaProposicao):
-        raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
     codigo = _conferir_forma(_CODIGO, registro.codigo, CodigoDaGravacao.CODIGO_INVALIDO)
     proposta = registro.proposicao
     citados = {*_ids(registro.claim_ids)}

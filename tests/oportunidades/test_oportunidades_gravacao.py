@@ -3,7 +3,7 @@
 import logging
 import threading
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from oportunidades_sqlite_suporte import (
@@ -27,6 +27,7 @@ from raio_x.empresas import Alvo
 from raio_x.erros import ConflitoDeIdentidade, ReferenciaInexistente
 from raio_x.evidencias import EstadoClaim
 from raio_x.oportunidades import (
+    SEM_IA,
     CodigoDaGravacao,
     CodigoDeRecusa,
     Contraindicacao,
@@ -35,6 +36,7 @@ from raio_x.oportunidades import (
     Proposicao,
     RegistroDaProposicao,
     RegistroDoFit,
+    ServicoOportunidades,
     montar_oportunidade,
     servico,
 )
@@ -278,6 +280,10 @@ def test_issue_315_registro_de_outro_tipo_e_citacao_de_fora_sao_recusados(banco)
     recusa(CodigoDeRecusa.ENTRADA_INVALIDA, lambda: banco.gravar(fit={}))
     recusa(CodigoDeRecusa.ENTRADA_INVALIDA, lambda: banco.gravar(proposicao={}))
     recusa(
+        CodigoDeRecusa.ENTRADA_INVALIDA,
+        lambda: banco.gravar(fit=replace(FIT, evidence_ids=["ev-agenda"])),
+    )
+    recusa(
         CodigoDaGravacao.CITACAO_FORA_DA_ENTRADA,
         lambda: banco.gravar(proposicao=replace(VAZIA, claim_ids=("claim-x",))),
     )
@@ -321,6 +327,31 @@ def test_issue_315_proposta_que_repete_o_telefone_e_recusada(banco, onde, texto)
     )
     assert "5555" not in mensagem
     assert banco.contar("oportunidade") == 0
+
+
+def test_issue_315_proposta_que_repete_o_email_e_recusada(banco):
+    banco.evidencias.registrar_claim(
+        WS_A,
+        alvo=banco.alvo(),
+        campo="email",
+        valor="contato@empresa.example",
+        dimensao="comercial",
+        natureza="fato",
+        claim_id="claim-email",
+    )
+    for texto, aceito in (
+        ("Escrever para Contato@Empresa.example.", False),
+        ("Escrever pelo formulário do site.", True),
+    ):
+        proposta = RegistroDaProposicao("proposta", Proposicao(hipotese=texto))
+        entrada = banco.entrada(WS_A, "email", "agenda")
+        if aceito:
+            assert banco.gravar(entrada, proposicao=proposta).criada
+        else:
+            recusa(
+                CodigoDaGravacao.CONTATO_NO_TEXTO,
+                lambda e=entrada, p=proposta: banco.gravar(e, proposicao=p),
+            )
 
 
 def test_issue_315_proposta_com_outros_numeros_e_aceita(banco):
@@ -532,6 +563,26 @@ def test_issue_315_linha_adulterada_e_recusada(banco, tabela, sql):
     assert banco.servico.obter(WS_A, "op-1") is not None
     adulterar(banco.pasta, tabela, sql)
     recusa(CodigoDaGravacao.LINHA_ADULTERADA, lambda: banco.servico.obter(WS_A, "op-1"))
+
+
+def test_issue_315_claim_apagado_por_fora_recusa_a_leitura(banco):
+    banco.gravar()
+    adulterar(
+        banco.pasta,
+        "claim",
+        "DELETE FROM claim WHERE claim_id = 'claim-agenda' AND workspace_id = 'ws-a'",
+    )
+    recusa(CodigoDaGravacao.LINHA_ADULTERADA, lambda: banco.servico.obter(WS_A, "op-1"))
+
+
+def test_issue_315_relogio_e_identificador_padrao(banco):
+    padrao = ServicoOportunidades(banco.arm.oportunidades, banco.evidencias)
+    registro = padrao.registrar_analise(
+        banco.entrada(), fit=FIT, proposicao=VAZIA, chave_da_ia=SEM_IA, prazo=PRAZO
+    )
+    oportunidade = registro.analise.oportunidade
+    assert len(oportunidade.oportunidade_id) == 32
+    assert datetime.fromisoformat(oportunidade.criada_em).tzinfo is UTC
 
 
 def test_issue_315_estado_que_as_regras_nao_dao_e_recusado(banco):
