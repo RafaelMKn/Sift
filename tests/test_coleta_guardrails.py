@@ -1,5 +1,7 @@
 """Integração coleta + guardrails G1-G6 com buscador falso (sem rede)."""
 
+from raio_x import cli
+from raio_x.arquivos import ler_json_resultado
 from raio_x.coleta import coletar
 
 
@@ -107,3 +109,31 @@ def test_404_na_raiz_e_no_caminho_fica_inconclusiva():
     res = coletar(["https://www.example.com.br/x"], Busca({}))
     assert res[0]["status_coleta"] == "inconclusiva"
     assert len(res[0]["tentativas"]) == 2
+
+
+def test_issue_280_comando_coletar_nao_para_na_linha_malformada(tmp_path, monkeypatch):
+    primeira = "https://www.example-gamerloja.com.br/"
+    terceira = "https://www.example-sapatos.com/"
+    pagina = {"status": 200, "evidencia_loja": True, "markdown": "loja"}
+    busca = Busca({primeira: pagina, terceira: pagina})
+
+    class BuscadorFalso:
+        def __enter__(self):
+            return busca
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("raio_x.site.conector.BuscadorSite", BuscadorFalso)
+    entrada = tmp_path / "entrada.csv"
+    entrada.write_text(
+        f"id,url_bruta\n1,{primeira}\n2,https://[::1/x\n3,{terceira}\n",
+        encoding="utf-8",
+    )
+
+    assert cli.main(["coletar", str(entrada), str(tmp_path / "saida")]) == 0
+
+    registros = ler_json_resultado(tmp_path / "saida" / "resultado.json")
+    assert [r["status_coleta"] for r in registros] == ["ok", "nao_acessada", "ok"]
+    assert registros[1]["url_bruta"] == "https://[::1/x"
+    assert busca.chamadas == [primeira, terceira]

@@ -77,3 +77,28 @@ def test_issue_274_location_malformado_no_robots_nao_libera_a_pagina(location):
 
     assert buscada.motivo is not None
     assert m.servidor.urls() == [f"{BASE}robots.txt"]
+
+
+@pytest.mark.parametrize(
+    "href",
+    [
+        "ftp://arquivos.example/x",
+        "ws://canal.example/x",
+        "file://servidor.example/etc/x",
+        "gopher://antigo.example/x",
+    ],
+)
+def test_issue_278_link_de_outro_esquema_nao_vira_link(href):
+    lida = ler_pagina(BASE, f'<p><a href="{href}">Rotulo</a></p>')
+
+    assert not lida.links and href not in lida.markdown
+    assert "Rotulo" in lida.markdown
+
+
+@pytest.mark.parametrize("esquema", ["http", "https"])
+def test_issue_278_link_http_e_https_continua_valendo(esquema):
+    href = f"{esquema}://outra.example/x"
+
+    lida = ler_pagina(BASE, f'<p><a href="{href}">Rotulo</a></p>')
+
+    assert [link.url for link in lida.links] == [href]

@@ -7,8 +7,9 @@ Fluxo por linha da planilha:
     -> verifica redirecionamento para outro domínio (G3/G4 no destino)
     -> se 404 em página interna, recuperar_404 (uma tentativa na raiz, mesmas verificações)
 
-Em `coletar`, um erro inesperado num site vira falha daquele site (`ERRO_INESPERADO`) e o lote
-continua; cancelamento e interrupção se propagam.
+Um erro inesperado num site vira falha daquele site (`ERRO_INESPERADO`) e o lote continua;
+cancelamento e interrupção se propagam. `coletar_isolada` é o único ponto dessa regra, usado por
+`coletar`, pelo comando `coletar` (`pipeline.coletar_csv`) e pela tarefa da web em memória.
 
 Regras do spec (.scratch/coleta-de-urls/spec.md):
   - BLOQUEADA nunca é acessada; REVISAR espera uma pessoa (HIL) antes de ser acessada.
@@ -27,8 +28,10 @@ de abrir o buscador e não altera nada; o arquivo legado (sem envelope) é subst
 import csv
 import logging
 import sys
+from collections.abc import Callable
 from datetime import datetime, UTC
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from raio_x.arquivos import (
@@ -42,7 +45,12 @@ from raio_x.guardrails_url import (
     avaliar_lote,
     avaliar_url,
 )
-from raio_x.observabilidade import NOME_LOGGER, etapa_medida, registrar_pagina
+from raio_x.observabilidade import (
+    NOME_LOGGER,
+    configurar_logging,
+    etapa_medida,
+    registrar_pagina,
+)
 
 _LOG = logging.getLogger(f"{NOME_LOGGER}.coleta")
 # Código fixo da falha de um site: nada do que a página ou a exceção dizem entra no registro.
@@ -215,7 +223,9 @@ def coletar_linha(item: dict, buscar) -> dict:
     return reg
 
 
-def _coletar_isolada(item: dict, buscar) -> dict:
+def coletar_isolada(
+    item: dict[str, Any], buscar: Callable[[str], dict[str, Any]]
+) -> dict[str, Any]:
     """Um erro inesperado vira falha só deste site; cancelamento e interrupção não são `Exception`."""
     try:
         return coletar_linha(item, buscar)
@@ -236,7 +246,7 @@ def coletar(urls_brutas, buscar) -> list:
     itens = avaliar_lote(urls_brutas)
     for i, it in enumerate(itens, 1):
         it["id"] = i
-    return [_coletar_isolada(it, buscar) for it in itens]
+    return [coletar_isolada(it, buscar) for it in itens]
 
 
 def _salvar(registros: list, pasta: Path) -> None:
@@ -270,6 +280,7 @@ def _ler_urls(entrada: Path) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     """Coleta direta: valida a entrada e a pasta antes do buscador e grava com envelope."""
+    configurar_logging()  # sem isso o aviso de `ERRO_INESPERADO` não chega ao terminal
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 2:
         print(_USO, file=sys.stderr)
