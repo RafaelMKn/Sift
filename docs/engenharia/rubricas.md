@@ -43,13 +43,15 @@ Situação do eixo: `coberto` (todos os campos), `parcial` (parte), `desconhecid
 
 O resultado não tem nota, nível nem percentual, e os grupos não se somam. `desconhecido` quer dizer que falta Claim utilizável; não é prova de que a empresa não tem o item.
 
-`porte_cadastral` e `porte_estimado` não dividem campos, então um não preenche o outro. A rubrica padrão não tem campo de faturamento, equipe ou SLA, e o motor não infere nada a partir do site: só lê os Claims recebidos. O catálogo atual não guarda o porte da RFB, então `porte_cadastral` fica `desconhecido` enquanto ninguém registrar um Claim `porte_rfb`.
+`porte_cadastral` e `porte_estimado` não dividem campos, então um não preenche o outro. A rubrica padrão não tem campo de faturamento, e o motor não infere nada a partir do site: só lê os Claims recebidos. O catálogo atual não guarda o porte da RFB, então `porte_cadastral` fica `desconhecido` enquanto ninguém registrar um Claim `porte_rfb`.
+
+Os campos `faixa_de_funcionarios_declarada` (eixo `porte_estimado`) e `prazo_de_resposta_declarado` (eixo `prazo_de_resposta`) só podem receber valor declarado pela própria empresa. O motor não confere isso: a cobertura segue a tabela acima, sem olhar o valor nem quem o declarou, e um Claim `estimado` ou de `relato_de_terceiro` nesses campos cobre e sai marcado como tal. A garantia cabe a quem gera o Claim.
 
 ## Saída
 
 `ResultadoDeCobertura` traz `versao_rubrica`, `tipo_negocio`, `grupos` e `evidencias`. Cada eixo lista os Claims dos seus campos (`claim_id`, `campo`, `estado`, `natureza`, `motivo` e os ids das evidências que sustentam cada um) e, em `evidencias`, só os ids das evidências dos Claims que cobrem. Uma Evidence usada em vários eixos aparece uma vez na lista do resultado. O resultado não carrega trecho nem valor.
 
-Grupos e eixos seguem a ordem da rubrica; Claims e evidências, a ordem dos ids. Trocar a ordem das entradas ou repetir um Claim idêntico não muda a saída.
+Grupos e eixos seguem a ordem da rubrica; Claims e evidências, a ordem dos ids. Trocar a ordem das entradas, repetir um Claim idêntico ou repetir um mesmo vínculo de evidência dentro dele não muda a saída.
 
 ## Recusas da entrada
 
@@ -59,9 +61,9 @@ A entrada é conferida inteira antes da avaliação; não há resultado parcial,
 | --- | --- |
 | `MisturaDeWorkspace` | Claims, EvidenceRefs ou Evidence de Workspaces diferentes |
 | `MisturaDeAlvo` | Claims de mais de um alvo |
-| `EntradaInvalida` | Tipo de negócio desconhecido; item fora do contrato; evidência ligada a outro Claim ou Evidence; o mesmo `claim_id` com conteúdos diferentes; Claim `observado` ou `estimado` sem evidência que sustente |
+| `EntradaInvalida` | Tipo de negócio desconhecido; item fora do contrato, inclusive alvo com tipo desconhecido ou id que não seja um texto preenchido; evidência ligada a outro Claim ou Evidence; o mesmo `claim_id` com conteúdos diferentes; Claim `observado` ou `estimado` sem evidência que sustente |
 
-As duas de mistura derivam de `EntradaInvalida`.
+As duas de mistura derivam de `EntradaInvalida`. Com mais de um defeito na entrada, o erro não depende da ordem dos itens: primeiro os itens fora do contrato (`EntradaInvalida`), depois a mistura de Workspace, a de alvo e, por último, o `claim_id` com conteúdos diferentes.
 
 ## Verificação
 
