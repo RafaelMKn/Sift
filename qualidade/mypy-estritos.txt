@@ -80,8 +80,10 @@ raio_x.oportunidades.entrada
 raio_x.oportunidades.erros
 raio_x.oportunidades.regras
 raio_x.qualificacao
+raio_x.qualificacao.armazenamento
 raio_x.qualificacao.erros
 raio_x.qualificacao.regras
+raio_x.qualificacao.servico
 raio_x.qualificacao.tipos
 raio_x.validador_ia
 raio_x.db.sqlite
@@ -98,6 +100,7 @@ raio_x.db.sqlite_lotes
 raio_x.db.sqlite_prospeccao
 raio_x.db.sqlite_grafo
 raio_x.db.sqlite_evidencias
+raio_x.db.sqlite_qualificacao
 raio_x.execucao
 raio_x.execucao.ciclo
 raio_x.execucao.eventos

@@ -4,8 +4,8 @@ Contrato e regras: `docs/engenharia/qualificacao.md`.
 """
 
 from collections.abc import Iterable
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from enum import StrEnum
 
 from raio_x.empresas import Alvo, IdentidadeInvalida, alvo_valido
@@ -58,6 +58,29 @@ class CodigoDoGate(StrEnum):
     CRITERIO_SEM_AVALIACAO = "criterio_sem_avaliacao"
 
 
+# O único resultado que cada código explica.
+_RESULTADO_DO_CODIGO = {
+    CodigoDoGate.ATENDIDO: Resultado.PASSOU,
+    CodigoDoGate.NAO_ATENDIDO: Resultado.FALHOU,
+    CodigoDoGate.SEM_DADO: Resultado.DESCONHECIDO,
+    CodigoDoGate.SEM_REFERENCIA: Resultado.DESCONHECIDO,
+    CodigoDoGate.BLOQUEADO: Resultado.BLOQUEADO,
+    CodigoDoGate.FIT_NULO: Resultado.DESCONHECIDO,
+    CodigoDoGate.FIT_ABAIXO_DO_LIMIAR: Resultado.FALHOU,
+    CodigoDoGate.CRITERIO_IMPEDITIVO: Resultado.FALHOU,
+    CodigoDoGate.CRITERIO_NAO_ATENDIDO: Resultado.FALHOU,
+    CodigoDoGate.CRITERIO_SEM_AVALIACAO: Resultado.DESCONHECIDO,
+}
+# Os códigos que só um gate usa; os outros valem para todos.
+_GATE_DO_CODIGO = {
+    CodigoDoGate.FIT_NULO: Gate.FIT,
+    CodigoDoGate.FIT_ABAIXO_DO_LIMIAR: Gate.FIT,
+    CodigoDoGate.CRITERIO_IMPEDITIVO: Gate.ICP,
+    CodigoDoGate.CRITERIO_NAO_ATENDIDO: Gate.ICP,
+    CodigoDoGate.CRITERIO_SEM_AVALIACAO: Gate.ICP,
+}
+
+
 class MotivoDeStale(StrEnum):
     ICP_MUDOU = "icp_mudou"
     POLITICA_MUDOU = "politica_mudou"
@@ -90,10 +113,23 @@ def _e_versao(valor: object) -> bool:
 
 
 def instante(valor: object) -> datetime:
-    """Data com fuso."""
+    """Data com fuso, em UTC. No fuso de origem, a hora repetida do fim do horário de verão engana."""
     if not isinstance(valor, datetime) or valor.utcoffset() is None:
         raise recusar(CodigoDeRecusa.DATA_INVALIDA)
-    return valor
+    try:
+        return valor.astimezone(UTC)
+    except OverflowError:
+        raise recusar(CodigoDeRecusa.DATA_INVALIDA) from None
+
+
+def conferir_alvo(valor: object) -> None:
+    if not isinstance(valor, Alvo):
+        raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
+    try:
+        exigir(_e_texto(valor.id))
+        alvo_valido(valor)
+    except IdentidadeInvalida:
+        raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA) from None
 
 
 def _tupla_de[T](valor: object, tipo: type[T]) -> tuple[T, ...]:
@@ -273,11 +309,7 @@ class EntradaDaQualificacao:
 
     def __post_init__(self) -> None:
         exigir(_e_texto(self.workspace_id) and _e_texto(self.oferta_id))
-        exigir(isinstance(self.alvo, Alvo) and _e_texto(self.alvo.id))
-        try:
-            alvo_valido(self.alvo)
-        except IdentidadeInvalida:
-            raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA) from None
+        conferir_alvo(self.alvo)
         dados = {gate: getattr(self, gate.value) for gate in Gate}
         exigir(
             all(
@@ -291,8 +323,25 @@ class EntradaDaQualificacao:
         )
 
 
+def mesmo_workspace(workspace_id: str, icp: object, politica: object) -> None:
+    if not isinstance(icp, Icp):
+        raise recusar(CodigoDeRecusa.ICP_INVALIDO)
+    if not isinstance(politica, QualificationPolicy):
+        raise recusar(CodigoDeRecusa.POLITICA_INVALIDA)
+    exigir(
+        {icp.workspace_id, politica.workspace_id} == {workspace_id},
+        CodigoDeRecusa.WORKSPACE_DIVERGENTE,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class GateResult:
+    """O código explica o resultado, e o par é conferido.
+
+    Gate que passou cita ao menos uma referência; sem ela, uma mudança não deixaria a
+    qualificação `stale`. A exceção é `bloqueios`: não achar bloqueio não tem o que citar.
+    """
+
     gate: Gate
     resultado: Resultado
     codigo: CodigoDoGate
@@ -304,14 +353,24 @@ class GateResult:
             and isinstance(self.resultado, Resultado)
             and isinstance(self.codigo, CodigoDoGate)
         )
-        _tupla_de(self.referencias, Referencia)
+        exigir(
+            _RESULTADO_DO_CODIGO[self.codigo] is self.resultado
+            and _GATE_DO_CODIGO.get(self.codigo, self.gate) is self.gate
+        )
+        citadas = _tupla_de(self.referencias, Referencia)
+        exigir(
+            bool(citadas)
+            or self.resultado is not Resultado.PASSOU
+            or self.gate is Gate.BLOQUEIOS
+        )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Qualification:
     """Veredito de um alvo para uma oferta sob um ICP e uma política.
 
-    Não há campo de estado: ele sai dos oito resultados e dos motivos de `stale`.
+    Não há campo de estado: ele sai dos oito resultados. A que deixou de valer é uma
+    `StaleQualification`, e só ela tem motivos. As datas ficam em UTC.
     """
 
     workspace_id: str
@@ -323,18 +382,26 @@ class Qualification:
     gates: tuple[GateResult, ...]
     criada_em: datetime
     valida_ate: datetime | None
-    motivos_de_stale: tuple[MotivoDeStale, ...] = ()
 
     def __post_init__(self) -> None:
-        exigir(_e_texto(self.qualification_id))
+        exigir(
+            _e_texto(self.workspace_id)
+            and _e_texto(self.qualification_id)
+            and _e_texto(self.oferta_id)
+        )
+        conferir_alvo(self.alvo)
+        mesmo_workspace(self.workspace_id, self.icp, self.politica)
         exigir(tuple(g.gate for g in _tupla_de(self.gates, GateResult)) == tuple(Gate))
-        _tupla_de(self.motivos_de_stale, MotivoDeStale)
-        instante(self.criada_em)
+        # A mesma referência com duas marcas, em gates diferentes, é recusada.
+        juntar_referencias(r for g in self.gates for r in g.referencias)
+        object.__setattr__(self, "criada_em", instante(self.criada_em))
         if self.valida_ate is not None:
-            exigir(
-                instante(self.valida_ate) >= self.criada_em,
-                CodigoDeRecusa.DATA_INVALIDA,
-            )
+            object.__setattr__(self, "valida_ate", instante(self.valida_ate))
+            exigir(self.valida_ate >= self.criada_em, CodigoDeRecusa.DATA_INVALIDA)
+
+    @property
+    def motivos_de_stale(self) -> tuple[MotivoDeStale, ...]:
+        return ()
 
     @property
     def estado(self) -> Estado:
@@ -360,3 +427,18 @@ class Qualification:
     @property
     def referencias(self) -> tuple[Referencia, ...]:
         return juntar_referencias(r for g in self.gates for r in g.referencias)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StaleQualification(Qualification):
+    """Qualificação que deixou de valer, com os resultados antigos e ao menos um motivo.
+
+    É um tipo à parte para `dataclasses.replace` não a devolver a um estado válido.
+    """
+
+    motivos_de_stale: tuple[MotivoDeStale, ...] = field()
+
+    def __post_init__(self) -> None:
+        # Com `slots=True`, `super()` sem argumentos aponta para a classe errada.
+        Qualification.__post_init__(self)
+        exigir(bool(_tupla_de(self.motivos_de_stale, MotivoDeStale)))

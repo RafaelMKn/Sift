@@ -1,7 +1,7 @@
 """Regras puras dos oito gates e de `stale`. Sem IA, banco, rede nem relógio."""
 
 from collections.abc import Iterable
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import datetime
 
 from raio_x.qualificacao.erros import CodigoDeRecusa
@@ -20,9 +20,11 @@ from raio_x.qualificacao.tipos import (
     QualificationPolicy,
     Referencia,
     Resultado,
+    StaleQualification,
     exigir,
     instante,
     juntar_referencias,
+    mesmo_workspace,
 )
 
 # A primeira condição que vale decide; nenhuma valendo, o gate passa.
@@ -132,17 +134,6 @@ def _avaliar_icp(dado: DadoDeIcp | None, icp: Icp) -> GateResult:
     )
 
 
-def _mesmo_workspace(
-    workspace_id: str, icp: Icp, politica: QualificationPolicy
-) -> None:
-    exigir(isinstance(icp, Icp), CodigoDeRecusa.ICP_INVALIDO)
-    exigir(isinstance(politica, QualificationPolicy), CodigoDeRecusa.POLITICA_INVALIDA)
-    exigir(
-        {icp.workspace_id, politica.workspace_id} == {workspace_id},
-        CodigoDeRecusa.WORKSPACE_DIVERGENTE,
-    )
-
-
 def qualificar(
     entrada: EntradaDaQualificacao,
     icp: Icp,
@@ -154,7 +145,7 @@ def qualificar(
 ) -> Qualification:
     """Avalia os oito gates. Não há parâmetro que escolha o resultado ou o estado."""
     exigir(isinstance(entrada, EntradaDaQualificacao))
-    _mesmo_workspace(entrada.workspace_id, icp, politica)
+    mesmo_workspace(entrada.workspace_id, icp, politica)
     especiais = {
         Gate.ICP: _avaliar_icp(entrada.icp, icp),
         Gate.FIT: _avaliar_fit(entrada.fit, politica.limiar_de_fit),
@@ -163,7 +154,7 @@ def qualificar(
         especiais.get(gate) or _avaliar_dado(gate, getattr(entrada, gate.value))
         for gate in Gate
     )
-    qualificacao = Qualification(
+    return Qualification(
         workspace_id=entrada.workspace_id,
         qualification_id=qualification_id,
         alvo=entrada.alvo,
@@ -171,12 +162,9 @@ def qualificar(
         icp=icp,
         politica=politica,
         gates=gates,
-        criada_em=instante(em),
+        criada_em=em,
         valida_ate=valida_ate,
     )
-    # A mesma referência com duas marcas, em gates diferentes, também é recusada.
-    juntar_referencias(r for g in gates for r in g.referencias)
-    return qualificacao
 
 
 def conferir_validade(
@@ -193,9 +181,13 @@ def conferir_validade(
     resultados antigos. Uma qualificação `stale` não volta a ser o que era.
     """
     exigir(isinstance(qualificacao, Qualification))
-    _mesmo_workspace(qualificacao.workspace_id, icp, politica)
+    mesmo_workspace(qualificacao.workspace_id, icp, politica)
     agora = instante(em)
     exigir(agora >= qualificacao.criada_em, CodigoDeRecusa.DATA_INVALIDA)
+    # Texto também é iterável; vazio, passaria por "nenhuma referência atual".
+    exigir(
+        isinstance(referencias, Iterable) and not isinstance(referencias, str | bytes)
+    )
     atuais = tuple(referencias)
     exigir(all(isinstance(r, Referencia) for r in atuais))
     conhecidas = set(juntar_referencias(atuais))
@@ -213,4 +205,5 @@ def conferir_validade(
     ordenados = tuple(m for m in MotivoDeStale if m in motivos)
     if ordenados == qualificacao.motivos_de_stale:
         return qualificacao
-    return replace(qualificacao, motivos_de_stale=ordenados)
+    dados = {f.name: getattr(qualificacao, f.name) for f in fields(Qualification)}
+    return StaleQualification(**dados, motivos_de_stale=ordenados)

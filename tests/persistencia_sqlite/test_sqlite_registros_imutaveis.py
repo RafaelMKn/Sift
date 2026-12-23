@@ -18,6 +18,16 @@ from raio_x.erros import ErroPersistencia
 WS = "ws-sintetico"
 AGORA = "2026-01-15T12:00:00+00:00"
 SHA = "a" * 64
+GATES = (
+    "identidade",
+    "cadastro_ativo",
+    "icp",
+    "fit",
+    "oportunidade",
+    "contato",
+    "abordagem",
+    "bloqueios",
+)
 
 
 # Gatilho `BEFORE DELETE` -> tabela, nos dois arquivos.
@@ -29,16 +39,26 @@ GATILHOS_DE_DELETE = {
     "disjuntor_fonte_sem_delete": "disjuntor_fonte",
     "evidence_imutavel_delete": "evidence",
     "field_observation_imutavel_delete": "field_observation",
+    "gate_result_claim_imutavel_delete": "gate_result_claim",
+    "gate_result_evidencia_imutavel_delete": "gate_result_evidencia",
+    "gate_result_imutavel_delete": "gate_result",
     "grafo_acao_imutavel_delete": "grafo_acao",
     "grafo_aresta_imutavel_delete": "grafo_aresta",
     "grafo_descarte_imutavel_delete": "grafo_descarte",
     "grafo_no_imutavel_delete": "grafo_no",
+    "icp_ativacao_imutavel_delete": "icp_ativacao",
+    "icp_imutavel_delete": "icp",
     "migracao_lead_imutavel_delete": "migracao_lead",
     "orcamento_gasto_imutavel_delete": "orcamento_gasto",
     "orcamento_violacao_imutavel_delete": "orcamento_violacao",
     "posse_orquestrador_sem_delete": "posse_orquestrador",
     "prospecting_candidate_nao_apaga": "prospecting_candidate",
     "prospecting_run_nao_apaga": "prospecting_run",
+    "qualification_execucao_imutavel_delete": "qualification_execucao",
+    "qualification_imutavel_delete": "qualification",
+    "qualification_policy_ativacao_imutavel_delete": "qualification_policy_ativacao",
+    "qualification_policy_imutavel_delete": "qualification_policy",
+    "qualification_vigencia_imutavel_delete": "qualification_vigencia",
     "registro_legado_imutavel_delete": "registro_legado",
     "run_event_imutavel_delete": "run_event",
     "snapshot_imutavel_delete": "snapshot",
@@ -77,6 +97,9 @@ def _conferir_gatilhos(conexoes: list[sqlite3.Connection]) -> None:
 
 _RECURSO = {"recurso_tipo": "dominio", "recurso_valor": "example.com"}
 _EXECUCAO = {"investigation_run_id": "run-1"}
+_ICP = {"icp_id": "icp-1", "versao": 1}
+_POLITICA = {"policy_id": "pol-1", "versao": 1}
+_QUALIFICACAO = {"qualification_id": "q-1"}
 _NO = {"tipo": "dominio", "valor": "example.com", "criado_em": AGORA}
 
 # Na ordem das chaves estrangeiras. `None` no lugar da troca: tabela que só serve de apoio.
@@ -382,6 +405,85 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
         {"investigation_run_id": "run-1", "geracao": 2, "expira_us": 0},
         {"geracao": 1},
     ),
+    (
+        "icp",
+        {
+            **_ICP,
+            "obrigatorios": '["a"]',
+            "impeditivos": "[]",
+            "opcionais": "[]",
+            "criado_em": AGORA,
+        },
+        {"obrigatorios": '["b"]'},
+    ),
+    (
+        "qualification_policy",
+        {**_POLITICA, "limiar_de_fit": 7, "criado_em": AGORA},
+        {"limiar_de_fit": 1},
+    ),
+    (
+        "icp_ativacao",
+        {**_ICP, "sequencia": 1, "autor": "revisora-1", "em": AGORA},
+        {"autor": "outra"},
+    ),
+    (
+        "qualification_policy_ativacao",
+        {**_POLITICA, "sequencia": 1, "autor": "revisora-1", "em": AGORA},
+        {"autor": "outra"},
+    ),
+    *(
+        (
+            "gate_result",
+            {
+                **_QUALIFICACAO,
+                "gate_result_id": f"g-{gate}",
+                "gate": gate,
+                "resultado": "desconhecido",
+                "codigo": "sem_dado",
+            },
+            {"resultado": "passou", "codigo": "atendido"},
+        )
+        for gate in GATES
+    ),
+    (
+        "gate_result_claim",
+        {"gate_result_id": "g-contato", "claim_id": "cl-1", "marca": SHA},
+        {"marca": "b" * 64},
+    ),
+    (
+        "gate_result_evidencia",
+        {"gate_result_id": "g-fit", "evidence_id": "ce-1", "marca": SHA},
+        {"marca": "b" * 64},
+    ),
+    (
+        "qualification",
+        {
+            **_QUALIFICACAO,
+            "alvo_tipo": "company",
+            "alvo_id": "c-1",
+            "oferta_id": "o-1",
+            "icp_id": "icp-1",
+            "icp_versao": 1,
+            "policy_id": "pol-1",
+            "policy_versao": 1,
+            "chave_da_entrada": SHA,
+            "estado": "pending",
+            "criada_em": AGORA,
+            "valida_ate": AGORA,
+            "conteudo_sha256": SHA,
+        },
+        {"estado": "actionable"},
+    ),
+    (
+        "qualification_vigencia",
+        {**_QUALIFICACAO, "sequencia": 1, "em": AGORA},
+        {"em": "2026-01-02T00:00:00+00:00"},
+    ),
+    (
+        "qualification_execucao",
+        {**_QUALIFICACAO, "investigation_run_id": "run-1", "em": AGORA},
+        {"em": "2026-01-02T00:00:00+00:00"},
+    ),
 ]
 
 
@@ -405,7 +507,8 @@ def _todas(conexao: sqlite3.Connection, tabela: str) -> list[tuple[object, ...]]
 
 @pytest.fixture
 def pasta(tmp_path):
-    with ArmazenamentoSqlite.abrir(tmp_path) as arm:
+    # Uma transação só: os gates entram antes da qualificação que os fecha (0013).
+    with ArmazenamentoSqlite.abrir(tmp_path) as arm, arm.transacao_unica():
         for tabela, linha, _ in LINHAS:
             _inserir(arm.tx, tabela, {"workspace_id": WS, **linha})
     return tmp_path
