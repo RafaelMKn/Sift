@@ -112,3 +112,6 @@ raio_x.site.ritmo
 raio_x.site.robots
 raio_x.site.texto
 raio_x.site.transporte
+raio_x.frescor
+raio_x.frescor.erros
+raio_x.frescor.politica

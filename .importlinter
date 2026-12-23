@@ -101,6 +101,17 @@ forbidden_modules =
     raio_x.discovery
     raio_x.observacoes
 
+[importlinter:contract:frescor-sem-infraestrutura]
+name = Frescor não depende de db, web, coleta, catálogo nem provedores_ia
+type = forbidden
+source_modules = raio_x.frescor
+forbidden_modules =
+    raio_x.db
+    raio_x.web
+    raio_x.coleta
+    raio_x.catalogo
+    raio_x.provedores_ia
+
 [importlinter:contract:camadas]
 name = Dependências seguem das interfaces ao núcleo compartilhado
 type = layers
@@ -117,7 +128,7 @@ layers =
     evidencias
     analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : planejador_ia : site
     orquestracao
-    observacoes : pistas : discovery
+    observacoes : pistas : discovery : frescor
     empresas
     coleta : db : catalogo : provedores_ia
     erros : sanitizacao : arquivos : observabilidade
