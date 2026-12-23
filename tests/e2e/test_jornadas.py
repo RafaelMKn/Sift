@@ -215,7 +215,8 @@ def _data_da_linha_nao_quebra(pagina: Page, tabela: Locator):
             """(td) => {
                 const trecho = document.createRange();
                 trecho.selectNodeContents(td);
-                const topos = [...trecho.getClientRects()].map((r) => Math.round(r.top));
+                const caixas = [...trecho.getClientRects()];
+                const topos = caixas.map(({ top }) => Math.round(top));
                 return new Set(topos).size;
             }"""
         )
