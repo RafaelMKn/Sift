@@ -88,8 +88,12 @@ class ArmazenamentoDisjuntor(Protocol):
     @property
     def workspace_id(self) -> str: ...
 
-    def em_transacao(self) -> bool:
-        """`True` se a conexão em que o estado é gravado já está numa transação."""
+    def marcar(self) -> None:
+        """Deixa uma marca (um SAVEPOINT) na conexão em que o estado é gravado."""
+        ...
+
+    def marca_desfeita(self) -> bool:
+        """`True` se a marca sumiu com um rollback; senão a solta e devolve `False`."""
         ...
 
     def alterar(self, fonte: str, mudanca: Mudanca) -> None:
@@ -140,8 +144,11 @@ class Disjuntor:
     def workspace_id(self) -> str:
         return self._arm.workspace_id
 
-    def em_transacao(self) -> bool:
-        return self._arm.em_transacao()
+    def marcar(self) -> None:
+        self._arm.marcar()
+
+    def marca_desfeita(self) -> bool:
+        return self._arm.marca_desfeita()
 
     def _consultar[T](
         self, fonte: str, decidir: Callable[[Registro, int], tuple[Registro | None, T]]

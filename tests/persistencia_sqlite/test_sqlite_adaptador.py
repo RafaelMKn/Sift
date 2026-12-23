@@ -145,6 +145,7 @@ def test_migracoes_ficam_numa_pasta_propria_e_a_do_postgres_nao_as_enxerga():
         "transacional/0007_evidencias.sql",
         "transacional/0008_orcamento_compartilhado.sql",
         "transacional/0009_disjuntor_por_fonte.sql",
+        "transacional/0010_posse_do_orquestrador.sql",
     ]
     assert all(re.fullmatch(r"\d{4}_[a-z0-9_]+\.sql", Path(a).name) for a in arquivos)
     # `db migrar` (Postgres) só lê `migrations/*.sql`, sem descer nas subpastas.
@@ -175,13 +176,14 @@ def test_migracoes_registram_o_checksum_e_reabrir_nao_reaplica(tmp_path):
             "0007_evidencias",
             "0008_orcamento_compartilhado",
             "0009_disjuntor_por_fonte",
+            "0010_posse_do_orquestrador",
         )
     ]
     de_novo = ArmazenamentoSqlite.abrir(tmp_path / "d")
     try:
         assert (
             de_novo.tx.execute("SELECT count(*) FROM schema_migracao").fetchone()[0]
-            == 9
+            == 10
         )
     finally:
         de_novo.fechar()
