@@ -22,7 +22,7 @@ from pathlib import Path
 
 import raio_x
 
-from raio_x.coleta import coletar_linha
+from raio_x.coleta import coletar_isolada
 from raio_x.contatos import extrair_contatos
 from raio_x.guardrails_crawl import analisar_conteudo
 from raio_x.guardrails_url import avaliar_lote
@@ -73,7 +73,7 @@ def coletar_csv(caminho_csv, pasta, buscar) -> list[dict]:
             item["id"] = linha["id"] or str(i)
             item["url_bruta"] = linha["url_bruta"]
         registros = [
-            {**coletar_linha(item, buscar), "rodada": rodada} for item in itens
+            {**coletar_isolada(item, buscar), "rodada": rodada} for item in itens
         ]
         salvar_coleta(registros, Path(pasta))
     return registros
