@@ -473,9 +473,14 @@ def transporte_brasilapi(url, prazo_s):
     return resposta.status, _Corpo(resposta)
 
 
-def _g13_cnpj(r, cnpj):
-    """G13 — CNPJ, pela consulta avulsa da BrasilAPI (#271): 1/s e sem guardar a resposta."""
-    a = r["achados"]
+def _g13_cnpj(r, cnpj, exibir):
+    """G13 — CNPJ, pela consulta avulsa da BrasilAPI (#271).
+
+    A resposta não é guardada (P8): `provas` leva só o resultado da checagem. Situação, data
+    de abertura e CNAE vão apenas para `exibir`, a tela de quem pediu a consulta.
+    """
+    a, prova = r["achados"], r["provas"]
+    prova["cnpj"] = "não verificado"
     try:
         resultado = consultar_situacao(
             cnpj,
@@ -491,23 +496,24 @@ def _g13_cnpj(r, cnpj):
     if c is None:
         a.append(("HITL", "G13", f"CNPJ não consultado ({resultado.codigo})"))
         return
-    r["provas"]["cnpj"] = (
-        f"situação {c.situacao or 'não informada'}"
-        f" · aberto em {c.data_abertura or 'não informado'}"
-        f" · CNAE {c.cnae_principal or 'não informado'}"
-    )
+    if exibir is not None:
+        if c.situacao is None:
+            situacao = "não informada"
+        else:
+            situacao = c.situacao if c.situacao in SITUACOES else "não reconhecida"
+        exibir(
+            f"CNPJ: situação {situacao}"
+            f" · aberto em {c.data_abertura or 'não informado'}"
+            f" · CNAE {c.cnae_principal or 'não informado'}"
+        )
     if c.situacao == "ATIVA":
+        prova["cnpj"] = "ativo"
         return
-    if c.situacao is None:
-        motivo = "CNPJ sem situação cadastral"
-    elif c.situacao in SITUACOES:
-        motivo = f"CNPJ {c.situacao}"
-    else:
-        motivo = "CNPJ com situação não reconhecida"
-    a.append(("BLOQUEIO", "G13", motivo))
+    prova["cnpj"] = "não ativo"
+    a.append(("BLOQUEIO", "G13", "CNPJ não ativo"))
 
 
-def etapa2_reputacao(r, cnpj=None):
+def etapa2_reputacao(r, cnpj=None, exibir=None):
     """Due diligence. Cada fonte que falhar vira HITL; nunca aprova sozinha."""
     a, dom = r["achados"], r["dominio"]
     prova = r.setdefault("provas", {})
@@ -555,7 +561,7 @@ def etapa2_reputacao(r, cnpj=None):
         )
 
     if cnpj:
-        _g13_cnpj(r, cnpj)
+        _g13_cnpj(r, cnpj, exibir)
     else:
         a.append(("HITL", "G13", "Lead sem CNPJ informado"))
 

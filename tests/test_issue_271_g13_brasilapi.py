@@ -104,11 +104,9 @@ def g13(lead):
     return [(s, m) for s, g, m in lead["achados"] if g == "G13"]
 
 
-def test_issue_271_razao_social_de_mei_nao_sai_na_zona(
-    rede, monkeypatch, tmp_path, capsys, caplog
-):
-    caplog.set_level(logging.DEBUG)
-    monkeypatch.chdir(tmp_path)
+def rodar_zona(monkeypatch, pasta):
+    """A zona pela entrada real do comando, com `--cnpj`."""
+    monkeypatch.chdir(pasta)
     monkeypatch.setattr(pg, "etapa1_online", lambda r: r)
     monkeypatch.setattr(
         sys, "argv", ["zona", "--cnpj", CNPJ, "https://example.com.br/"]
@@ -116,14 +114,59 @@ def test_issue_271_razao_social_de_mei_nao_sai_na_zona(
     monkeypatch.delitem(sys.modules, "raio_x.zona_abertura", raising=False)
     runpy.run_module("raio_x.zona_abertura", run_name="__main__")
 
+
+def test_issue_271_razao_social_de_mei_nao_sai_na_zona(
+    rede, monkeypatch, tmp_path, capsys, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    rodar_zona(monkeypatch, tmp_path)
+
     saida = capsys.readouterr()
     gravado = (tmp_path / "zona_abertura_resultado.json").read_text(encoding="utf-8")
     for onde in (gravado, saida.out, saida.err, caplog.text):
         assert NOME not in onde
         assert CPF not in onde
     assert rede.cnpj() == [URL_CNPJ]
-    provas = json.loads(gravado)["sites"][0]["provas"]
-    assert provas["cnpj"] == "situação ATIVA · aberto em 2020-01-02 · CNAE 4711302"
+    assert json.loads(gravado)["sites"][0]["provas"]["cnpj"] == "ativo"
+
+
+DATA_MARCADORA = "1987-06-05"
+CNAE_MARCADOR = "9876501"
+FANTASIA = "Fantasia Marcadora"
+
+
+@pytest.mark.parametrize(
+    ("situacao", "na_tela", "resultado"),
+    [
+        ("ATIVA", "situação ATIVA", "ativo"),
+        ("BAIXADA", "situação BAIXADA", "não ativo"),
+        ("SITUACAO_MARCADORA", "situação não reconhecida", "não ativo"),
+    ],
+)
+def test_issue_271_dados_da_resposta_so_aparecem_na_tela(
+    rede, monkeypatch, tmp_path, capsys, caplog, situacao, na_tela, resultado
+):
+    caplog.set_level(logging.DEBUG)
+    rede.corpo = resposta(
+        descricao_situacao_cadastral=situacao,
+        data_inicio_atividade=DATA_MARCADORA,
+        cnae_fiscal=int(CNAE_MARCADOR),
+        nome_fantasia=FANTASIA,
+    )
+    rodar_zona(monkeypatch, tmp_path)
+
+    saida = capsys.readouterr()
+    arquivos = [p for p in tmp_path.rglob("*") if p.is_file()]
+    assert [p.name for p in arquivos] == ["zona_abertura_resultado.json"]
+    gravado = arquivos[0].read_text(encoding="utf-8")
+    for onde in (gravado, caplog.text):
+        for marcador in (situacao, DATA_MARCADORA, CNAE_MARCADOR, NOME, FANTASIA):
+            assert marcador not in onde
+    tela = f"CNPJ: {na_tela} · aberto em {DATA_MARCADORA} · CNAE {CNAE_MARCADOR}"
+    assert tela in saida.out
+    assert NOME not in saida.out
+    assert FANTASIA not in saida.out
+    assert json.loads(gravado)["sites"][0]["provas"]["cnpj"] == resultado
 
 
 def test_issue_271_duas_consultas_respeitam_o_intervalo(rede, monkeypatch):
@@ -141,30 +184,33 @@ def test_issue_271_duas_consultas_respeitam_o_intervalo(rede, monkeypatch):
         (resposta(), []),
         (
             resposta(descricao_situacao_cadastral="BAIXADA"),
-            [("BLOQUEIO", "CNPJ BAIXADA")],
+            [("BLOQUEIO", "CNPJ não ativo")],
         ),
         (
             resposta(descricao_situacao_cadastral="SUSPENSA"),
-            [("BLOQUEIO", "CNPJ SUSPENSA")],
+            [("BLOQUEIO", "CNPJ não ativo")],
         ),
         (
             resposta(descricao_situacao_cadastral="INAPTA"),
-            [("BLOQUEIO", "CNPJ INAPTA")],
+            [("BLOQUEIO", "CNPJ não ativo")],
         ),
-        (resposta(descricao_situacao_cadastral="NULA"), [("BLOQUEIO", "CNPJ NULA")]),
+        (
+            resposta(descricao_situacao_cadastral="NULA"),
+            [("BLOQUEIO", "CNPJ não ativo")],
+        ),
         (
             resposta(descricao_situacao_cadastral=None),
-            [("BLOQUEIO", "CNPJ sem situação cadastral")],
+            [("BLOQUEIO", "CNPJ não ativo")],
         ),
         (
             resposta(descricao_situacao_cadastral=NOME),
-            [("BLOQUEIO", "CNPJ com situação não reconhecida")],
+            [("BLOQUEIO", "CNPJ não ativo")],
         ),
         # Campo que não decide, fora do formato: a decisão não muda.
         (resposta(data_inicio_atividade=NOME, cnae_fiscal=NOME), []),
         (
             resposta(descricao_situacao_cadastral="BAIXADA", cnae_fiscal=[NOME]),
-            [("BLOQUEIO", "CNPJ BAIXADA")],
+            [("BLOQUEIO", "CNPJ não ativo")],
         ),
     ],
 )
@@ -172,6 +218,7 @@ def test_issue_271_situacao_decide_e_so_grava_valor_conhecido(rede, corpo, achad
     rede.corpo = corpo
     lead = avaliar(rede)
     assert g13(lead) == achado
+    assert lead["provas"]["cnpj"] == ("não ativo" if achado else "ativo")
     assert NOME not in json.dumps(lead, ensure_ascii=False)
 
 
@@ -200,7 +247,7 @@ def test_issue_271_falha_exige_revisao_sem_eco(rede, status, erro, corpo, codigo
     rede.corpo = corpo or rede.corpo
     lead = avaliar(rede)
     assert g13(lead) == [("HITL", f"CNPJ não consultado ({codigo})")]
-    assert "cnpj" not in lead["provas"]
+    assert lead["provas"]["cnpj"] == "não verificado"
     assert rede.cnpj() == [URL_CNPJ]
 
 
@@ -210,12 +257,15 @@ def test_issue_271_falha_exige_revisao_sem_eco(rede, status, erro, corpo, codigo
 def test_issue_271_cnpj_invalido_nao_gera_requisicao(rede, invalido):
     lead = avaliar(rede, invalido)
     assert g13(lead) == [("HITL", "CNPJ não consultado (CNPJ inválido)")]
+    assert lead["provas"]["cnpj"] == "não verificado"
     assert rede.cnpj() == []
 
 
 @pytest.mark.parametrize("ausente", [None, ""])
 def test_issue_271_sem_cnpj_nenhuma_consulta_sai(rede, ausente):
-    assert g13(avaliar(rede, ausente)) == [("HITL", "Lead sem CNPJ informado")]
+    lead = avaliar(rede, ausente)
+    assert g13(lead) == [("HITL", "Lead sem CNPJ informado")]
+    assert "cnpj" not in lead["provas"]
     assert rede.cnpj() == []
 
 
