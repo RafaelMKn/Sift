@@ -36,6 +36,7 @@ GATILHOS_DE_DELETE = {
     "migracao_lead_imutavel_delete": "migracao_lead",
     "orcamento_gasto_imutavel_delete": "orcamento_gasto",
     "orcamento_violacao_imutavel_delete": "orcamento_violacao",
+    "posse_orquestrador_sem_delete": "posse_orquestrador",
     "prospecting_candidate_nao_apaga": "prospecting_candidate",
     "prospecting_run_nao_apaga": "prospecting_run",
     "registro_legado_imutavel_delete": "registro_legado",
