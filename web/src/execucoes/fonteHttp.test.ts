@@ -65,12 +65,13 @@ describe("rotas chamadas", () => {
     expect(fetchFalso.mock.calls[0][0]).toBe("/api/tarefas/a%2Fb%3Fc");
   });
 
-  it("não declara o que a API não tem: eventos e duplicar", () => {
+  it("declara eventos, itens e duplicar", () => {
     const fonte = criarFonteHttp({
       fetchImpl: criarServidorDeTarefas([]).fetch,
     });
-    expect(fonte.eventos).toBeUndefined();
-    expect(fonte.duplicar).toBeUndefined();
+    expect(fonte.eventos).toBeDefined();
+    expect(fonte.itens).toBeDefined();
+    expect(fonte.duplicar).toBeDefined();
   });
 
   it("o detalhe não traz itens, orçamento nem nada além de feitos e total", async () => {

@@ -1,4 +1,10 @@
-import { type MouseEvent, useEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   type AcaoDeControle,
   type EstadoMonitorado,
@@ -21,7 +27,9 @@ const ORDEM: readonly AcaoDeControle[] = [
 /**
  * Os quatro controles. Enquanto um pedido não volta, todos ficam desabilitados
  * e um segundo clique é ignorado mesmo antes de a tela redesenhar; os cliques
- * seguintes de um duplo clique também, mesmo que o pedido volte na hora. Cancelar
+ * seguintes de um duplo clique também, mesmo que o pedido volte na hora, e a
+ * repetição de uma tecla segurada não é ação nova. Depois de duplicar, o foco é
+ * da tela (vai ao resultado), e nunca de outro controle. Cancelar
  * não tem volta e pede uma confirmação, que vale para o estado em que foi aberta:
  * se uma releitura trouxer um estado em que cancelar não vale mais, a confirmação
  * fecha com um aviso e nenhum pedido sai.
@@ -84,7 +92,7 @@ export function Controles({
   async function pedir(acao: AcaoDeControle) {
     if (trava.current || !podeExecutar(acao, estado)) return;
     trava.current = true;
-    devolverFoco.current = true;
+    devolverFoco.current = acao !== "duplicar";
     setConfirmando(false);
     setPedindo(acao);
     try {
@@ -98,6 +106,11 @@ export function Controles({
   // O segundo clique de um duplo clique (detail > 1) é do mesmo gesto: sem isto,
   // uma fonte que responde na hora solta a trava entre os dois cliques.
   const repeticao = (e: MouseEvent) => e.detail > 1;
+
+  // Enter segurado repete o keydown, e cada um viraria um clique.
+  function semRepeticao(e: KeyboardEvent) {
+    if (e.repeat && e.key === "Enter") e.preventDefault();
+  }
 
   function clicar(acao: AcaoDeControle, e: MouseEvent) {
     if (repeticao(e)) return;
@@ -114,6 +127,7 @@ export function Controles({
           ref={confirmar}
           type="button"
           className="btn danger sm"
+          onKeyDown={semRepeticao}
           onClick={(e) => {
             if (!repeticao(e)) void pedir("cancelar");
           }}
@@ -123,6 +137,7 @@ export function Controles({
         <button
           type="button"
           className="btn ghost sm"
+          onKeyDown={semRepeticao}
           onClick={() => {
             voltarAoCancelar.current = true;
             setConfirmando(false);
@@ -145,6 +160,7 @@ export function Controles({
           className={`btn sm ${acao === "cancelar" ? "danger" : "ghost"}`}
           disabled={pedindo !== null || !podeExecutar(acao, estado)}
           aria-busy={pedindo === acao}
+          onKeyDown={semRepeticao}
           onClick={(e) => clicar(acao, e)}
         >
           {pedindo === acao ? `${ROTULO[acao]}…` : ROTULO[acao]}

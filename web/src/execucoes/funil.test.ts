@@ -1,14 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { DADOS_PADRAO } from "./fixtures";
 import {
-  agruparPorFonte,
   calcularFunil,
   chaveDeIdempotencia,
-  fonteDoEvento,
   itensUnicos,
   maiorSequencia,
   mesclarEventos,
-  SEM_FONTE,
 } from "./funil";
 import type { EventoDeExecucao, ItemDeTrabalho } from "./tipos";
 
@@ -94,17 +91,5 @@ describe("eventos", () => {
     expect(junto.map((x) => x.sequencia)).toEqual([1, 2, 3, 4]);
     expect(maiorSequencia(junto)).toBe(4);
     expect(maiorSequencia([])).toBe(0);
-  });
-
-  it("agrupa pela fonte da carga e cai em 'sem fonte' quando não há texto", () => {
-    expect(fonteDoEvento(e(1))).toBe(SEM_FONTE);
-    expect(fonteDoEvento(e(1, { fonte: 3 }))).toBe(SEM_FONTE);
-    expect(fonteDoEvento(e(1, { fonte: "  " }))).toBe(SEM_FONTE);
-    const grupos = agruparPorFonte(eventosDe("ex-rodando"));
-    expect(grupos.map((g) => [g.fonte, g.eventos.length])).toEqual([
-      ["fonte-sintetica-a", 2],
-      ["fonte-sintetica-b", 1],
-      [SEM_FONTE, 1],
-    ]);
   });
 });

@@ -1,4 +1,4 @@
-import type { EstadoItem, EventoDeExecucao, ItemDeTrabalho } from "./tipos";
+import type { EstadoItem, EventoListado, ItemDeTrabalho } from "./tipos";
 
 export interface Funil {
   /** Registros recebidos, com as repetições. */
@@ -51,41 +51,15 @@ export function calcularFunil(itens: readonly ItemDeTrabalho[]): Funil {
 }
 
 /** Junta lotes de eventos sem perder nem repetir: a sequência é a identidade. */
-export function mesclarEventos(
-  anteriores: readonly EventoDeExecucao[],
-  novos: readonly EventoDeExecucao[],
-): EventoDeExecucao[] {
-  const porSequencia = new Map<number, EventoDeExecucao>();
+export function mesclarEventos<E extends EventoListado>(
+  anteriores: readonly E[],
+  novos: readonly E[],
+): E[] {
+  const porSequencia = new Map<number, E>();
   for (const e of [...anteriores, ...novos]) porSequencia.set(e.sequencia, e);
   return [...porSequencia.values()].sort((a, b) => a.sequencia - b.sequencia);
 }
 
-export const SEM_FONTE = "Sem fonte informada";
-
-/** O contrato não define a fonte do evento: lê `carga.fonte` quando for texto. */
-export function fonteDoEvento(evento: EventoDeExecucao): string {
-  const fonte = evento.carga.fonte;
-  return typeof fonte === "string" && fonte.trim() ? fonte : SEM_FONTE;
-}
-
-export interface GrupoDeEventos {
-  fonte: string;
-  eventos: EventoDeExecucao[];
-}
-
-export function agruparPorFonte(
-  eventos: readonly EventoDeExecucao[],
-): GrupoDeEventos[] {
-  const grupos = new Map<string, EventoDeExecucao[]>();
-  for (const e of eventos) {
-    const nome = fonteDoEvento(e);
-    grupos.set(nome, [...(grupos.get(nome) ?? []), e]);
-  }
-  return [...grupos.entries()]
-    .map(([fonte, lista]) => ({ fonte, eventos: lista }))
-    .sort((a, b) => a.fonte.localeCompare(b.fonte, "pt-BR"));
-}
-
-export function maiorSequencia(eventos: readonly EventoDeExecucao[]): number {
+export function maiorSequencia(eventos: readonly EventoListado[]): number {
   return eventos.reduce((m, e) => Math.max(m, e.sequencia), 0);
 }

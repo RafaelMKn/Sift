@@ -13,6 +13,7 @@ from bs4 import BeautifulSoup
 from pytest_socket import socket_allow_hosts
 
 from raio_x import analise, verificacao_evidencia
+from raio_x.cli import ligar_execucao_web
 from raio_x.provedores_ia import ConfigIA
 from raio_x.web.app import criar_app
 from raio_x.web.tarefas import Tarefas
@@ -133,6 +134,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
     parser.add_argument("porta_sites", type=int)
+    parser.add_argument(
+        "--execucao-duravel",
+        action="store_true",
+        help="tarefas sobre o banco, como no `sift web` (o monitor precisa dele)",
+    )
     args = parser.parse_args()
     if not (DIST / "index.html").is_file():
         parser.error("web/dist ausente: rode npm run build em web/")
@@ -147,7 +153,11 @@ def main():
         patch.setattr(analise, "executar_estruturado", analisar_falso)
         ConfigIA(saida).atualizar(provedor_ativo="openai")
         buscar = buscador_fixture(args.porta_sites)
-        tarefas = Tarefas(saida, fabrica_buscador=lambda: nullcontext(buscar))
+        tarefas = Tarefas(
+            saida,
+            fabrica_buscador=lambda: nullcontext(buscar),
+            execucao=ligar_execucao_web(saida) if args.execucao_duravel else None,
+        )
         prospeccao = ligar_prospeccao_sintetica(args.workspace, saida)
         app = criar_app(saida, dist=DIST, tarefas=tarefas, prospeccao=prospeccao)
         servidor = uvicorn.Server(

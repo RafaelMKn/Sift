@@ -69,7 +69,7 @@ with Transporte(gate, manifesto, limites=Limites()) as transporte:
 4. Policy Gate: `avaliar` para a página, com uma `Action` (`buscar_pagina`) e uma `Clue` semente sobre a URL; `avaliar_subrecurso(pagina, url)` para o sub-recurso. Negado não busca, nem o robots.txt.
 5. robots.txt da origem (esquema, host e porta), lido uma vez por origem; o pedido dele também passa por `avaliar_subrecurso` e pelo ritmo.
 6. Ritmo do domínio, pedido `GET` e leitura do corpo com os limites de bytes e tempo.
-7. Em redirect (301, 302, 303, 307, 308 com `Location`): destino canônico, `avaliar_redirect(atual, destino)` a cada salto e, aprovado, os passos 5 e 6 de novo para o destino. O destino negado não é buscado.
+7. Em redirect (301, 302, 303, 307, 308 com `Location`): destino canônico, `avaliar_redirect(atual, destino)` a cada salto e, aprovado, os passos 5 e 6 de novo para o destino. O destino negado não é buscado. `Location` que não se interpreta também não é pedido: a busca volta como `redirect_invalido` ou, quando o próprio `httpx` recusa a resposta, `erro_de_rede`.
 8. Depois de um 429, o pedido espera o `Retry-After` (ritmo do domínio), consulta o Gate de novo e só então é reenviado (`avaliar`, `avaliar_redirect` ou `avaliar_subrecurso`, o que valeu para ele; também no robots.txt). A decisão vale para o instante do envio, não para o da primeira tentativa, e o intervalo do pedido seguinte do domínio conta desse envio, não do fim da espera (o Gate pode demorar). Negado, não é reenviado.
 9. Em toda consulta ao Gate (passos 4, 5, 7 e 8), o prazo da execução é conferido assim que ela responde e antes de a decisão ser lida: se venceu enquanto o Gate trabalhava, o motivo é `limite_tempo_execucao`, aprovada ou negada a decisão, e nada é enviado.
 
@@ -236,6 +236,9 @@ e das prioritárias. Considera HTML lido com HTTP 200, sem necessidade de
 renderização e com o mesmo host após redirecionamentos (ignorando `www.`).
 Compara o destino como `Node`, sem fragmento e com o host normalizado.
 Caminho e consulta fazem parte da comparação.
+Um link cujo endereço não pode ser normalizado (por exemplo, host com rótulo
+vazio ou com mais de 63 caracteres) é tratado como diferente do destino, e a
+comparação segue para o próximo.
 
 Mesmo com repetições, o conector chama `evidencia_permitida(origem, destino)`
 uma vez por execução que encontrou o par. A origem identifica o leitor, a
@@ -250,7 +253,7 @@ continua a cargo do Policy Gate.
 
 ### Páginas lidas
 
-A página inicial (a URL pedida) e, a partir dos links dela, uma página de cada categoria: sobre, serviços, contato e agendamento, nessa ordem. A categoria vem do texto do link ou de um segmento do caminho (sem acento, sem maiúsculas); só vale o mesmo site (mesmo host, ignorando `www`). Cada página passa pelo transporte, com robots.txt, ritmo e os limites da seção Transporte. Uma página que falha não derruba as outras. Página inicial dependente de JavaScript não segue para as demais.
+A página inicial (a URL pedida) e, a partir dos links dela, uma página de cada categoria: sobre, serviços, contato e agendamento, nessa ordem. A categoria vem do texto do link ou de um segmento do caminho (sem acento, sem maiúsculas); só vale o mesmo site (mesmo host, ignorando `www`). Cada página passa pelo transporte, com robots.txt, ritmo e os limites da seção Transporte. Uma página que falha não derruba as outras. Página inicial dependente de JavaScript não segue para as demais. Um link que não se interpreta (por exemplo, colchete sem fechamento) é ignorado como link: o texto da âncora fica na página e o resto é lido normalmente ([#274](https://github.com/RafaelMKn/Sift/issues/274)).
 
 ### Domínio oficial
 
@@ -274,7 +277,7 @@ O Gate é montado com `ResolvedorNoPrazo`: a resolução de DNS da autorização
 
 ### Formato da coleta
 
-`BuscadorSite` devolve as chaves de hoje (`status`, `url_final`, `evidencia_loja`, `markdown`, `erro`) mais `renderizacao_necessaria` e `paginas`. `markdown` é o texto da página inicial, a mesma que `url_final` e a `fonte` da evidência indicam: o texto de uma página prioritária não entra nele, para a análise não atribuir à URL da inicial um trecho que só aparece em outra (as marcas `Fonte:` do desenho anterior saíram). `paginas` traz a inicial e cada prioritária lida, na ordem, cada uma com `url`, `status`, `erro`, `renderizacao_necessaria` e o próprio `markdown` (vazio se a página não foi lida ou depende de JavaScript); é o vínculo entre trecho e URL de origem para quem precisa das prioritárias, como a #172. `evidencia_loja` segue a regra de hoje (status 200, texto de pelo menos `MIN_CARACTERES_EVIDENCIA` e sem marca de bloqueio). A coleta (`coletar_linha`) e o resto do pipeline não mudam. Um transporte é aberto por site (domínio registrável) e fechado quando outro site chega, então prazo e limite de páginas valem por site. O ritmo (com o Crawl-delay), o robots.txt já lido e os domínios encerrados ficam num `EstadoPorDominio` que dura tanto quanto o `BuscadorSite`: voltar a um site, ou recuperar um 404 pela raiz, não zera o intervalo nem reabre o domínio que o transporte encerrou.
+`BuscadorSite` devolve as chaves de hoje (`status`, `url_final`, `evidencia_loja`, `markdown`, `erro`) mais `renderizacao_necessaria` e `paginas`. `markdown` é o texto da página inicial, a mesma que `url_final` e a `fonte` da evidência indicam: o texto de uma página prioritária não entra nele, para a análise não atribuir à URL da inicial um trecho que só aparece em outra (as marcas `Fonte:` do desenho anterior saíram). `paginas` traz a inicial e cada prioritária lida, na ordem, cada uma com `url`, `status`, `erro`, `renderizacao_necessaria` e o próprio `markdown` (vazio se a página não foi lida ou depende de JavaScript); é o vínculo entre trecho e URL de origem para quem precisa das prioritárias, como a #172. `evidencia_loja` segue a regra de hoje (status 200, texto de pelo menos `MIN_CARACTERES_EVIDENCIA` e sem marca de bloqueio). A coleta (`coletar_linha`) e o resto do pipeline não mudam. Em `coleta.coletar` (usada por `python -m raio_x.coleta`), um erro inesperado num site vira `inconclusiva` com a pendência `erro_inesperado_no_site` e os outros sites seguem; o comando `coletar` e a web chamam `coletar_linha` direto e não têm esse isolamento. Um transporte é aberto por site (domínio registrável) e fechado quando outro site chega, então prazo e limite de páginas valem por site. O ritmo (com o Crawl-delay), o robots.txt já lido e os domínios encerrados ficam num `EstadoPorDominio` que dura tanto quanto o `BuscadorSite`: voltar a um site, ou recuperar um 404 pela raiz, não zera o intervalo nem reabre o domínio que o transporte encerrou.
 
 ### Dependência de JavaScript
 
