@@ -23,6 +23,8 @@ POLITICA_LIVRE = "politica-livre"
 POLITICA_RESTRITA = "politica-restrita"
 URL = "https://www.example.com/contato"
 
+# Campo de valor único para os testes de conflito: `telefone` aceita vários valores (#264).
+CAMPO_UNICO = "telefone_principal"
 TEL_1 = "(11) 5555-0101"
 TEL_2 = "(11) 5555-0102"
 TEL_RESTRITO = "(11) 5555-0777"  # valor da FieldObservation de fonte restrita
