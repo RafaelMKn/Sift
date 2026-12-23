@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
-from raio_x.empresas import Alvo
+from raio_x.empresas import Alvo, IdentidadeInvalida, alvo_valido
 from raio_x.evidencias import (
     Claim,
     EstadoClaim,
@@ -124,26 +124,29 @@ def _conferir_claim(situacao: object) -> SituacaoDoClaim:
         and isinstance(situacao.evidencias, tuple)
     ):
         raise EntradaInvalida("Há um item que não é uma SituacaoDoClaim válida.")
+    try:
+        alvo_valido(situacao.claim.alvo)
+    except IdentidadeInvalida:
+        raise EntradaInvalida("Há um Claim com alvo fora do contrato.") from None
     return situacao
 
 
-def _conferir_vinculo(claim: Claim, vinculo: object) -> None:
+def _conferir_vinculo(claim: Claim, vinculo: object) -> tuple[str, str]:
+    """Devolve os Workspaces do EvidenceRef e da Evidence; a mistura é decidida depois."""
     if not (
         isinstance(vinculo, EvidenciaDoClaim)
         and isinstance(vinculo.ref, EvidenceRef)
         and isinstance(vinculo.evidencia, Evidence)
         and isinstance(vinculo.ref.relevancia, Veredito)
         and isinstance(vinculo.ref.evidence_id, str)
+        and isinstance(vinculo.ref.workspace_id, str)
+        and isinstance(vinculo.evidencia.workspace_id, str)
     ):
         raise EntradaInvalida("Há uma evidência fora do contrato.")
     ref, evidencia = vinculo.ref, vinculo.evidencia
-    if (
-        ref.workspace_id != claim.workspace_id
-        or evidencia.workspace_id != claim.workspace_id
-    ):
-        raise MisturaDeWorkspace("A entrada traz registros de mais de um Workspace.")
     if ref.claim_id != claim.claim_id or ref.evidence_id != evidencia.evidence_id:
         raise EntradaInvalida("Há uma evidência ligada a outro Claim ou Evidence.")
+    return ref.workspace_id, evidencia.workspace_id
 
 
 def _sustentacao(situacao: SituacaoDoClaim) -> tuple[str, ...]:
@@ -158,15 +161,23 @@ def _sustentacao(situacao: SituacaoDoClaim) -> tuple[str, ...]:
     )
 
 
-def _canonica(situacao: object) -> SituacaoDoClaim:
-    """Confere a situação e ordena as evidências, para comparar repetições."""
+def _sem_repeticao(
+    vinculos: tuple[EvidenciaDoClaim, ...],
+) -> tuple[EvidenciaDoClaim, ...]:
+    """Vínculos em ordem estável e sem repetidos; não exige campos com hash."""
+    ordenados = sorted(vinculos, key=lambda e: (e.ref.evidence_id, repr(e)))
+    return tuple(e for i, e in enumerate(ordenados) if i == 0 or e != ordenados[i - 1])
+
+
+def _canonica(situacao: object, workspaces: set[str]) -> SituacaoDoClaim:
+    """Confere a situação, anota os Workspaces vistos e normaliza as evidências."""
     conferida = _conferir_claim(situacao)
+    workspaces.add(conferida.claim.workspace_id)
     for vinculo in conferida.evidencias:
-        _conferir_vinculo(conferida.claim, vinculo)
+        workspaces.update(_conferir_vinculo(conferida.claim, vinculo))
     if conferida.estado in _UTILIZAVEIS and not _sustentacao(conferida):
         raise EntradaInvalida("Há um Claim utilizável sem evidência que o sustente.")
-    ordenadas = sorted(conferida.evidencias, key=lambda e: e.ref.evidence_id)
-    return replace(conferida, evidencias=tuple(ordenadas))
+    return replace(conferida, evidencias=_sem_repeticao(conferida.evidencias))
 
 
 def _conferir_entrada(situacoes: Iterable[object]) -> list[SituacaoDoClaim]:
@@ -178,14 +189,13 @@ def _conferir_entrada(situacoes: Iterable[object]) -> list[SituacaoDoClaim]:
     if not isinstance(situacoes, Iterable):
         raise EntradaInvalida("situacoes deve ser uma sequência de SituacaoDoClaim.")
     for bruta in situacoes:
-        situacao = _canonica(bruta)
-        workspaces.add(situacao.claim.workspace_id)
+        situacao = _canonica(bruta, workspaces)
         alvos.add(situacao.claim.alvo)
         claim_id = situacao.claim.claim_id
         divergente |= unicas.setdefault(claim_id, situacao) != situacao
     # A mistura é decidida depois de ler tudo, para o erro não depender da ordem.
     if len(workspaces) > 1:
-        raise MisturaDeWorkspace("A entrada traz Claims de mais de um Workspace.")
+        raise MisturaDeWorkspace("A entrada traz registros de mais de um Workspace.")
     if len(alvos) > 1:
         raise MisturaDeAlvo("A entrada traz Claims de mais de um alvo.")
     if divergente:
