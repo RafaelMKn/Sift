@@ -97,6 +97,18 @@ forbidden_modules = raio_x.provedores_ia
 # proíbe o import direto.
 allow_indirect_imports = True
 
+[importlinter:contract:ranking-sem-infraestrutura]
+name = Ranking não depende de db, web, coleta, catálogo nem IA
+type = forbidden
+source_modules = raio_x.ranking
+forbidden_modules =
+    raio_x.db
+    raio_x.web
+    raio_x.coleta
+    raio_x.catalogo
+    raio_x.provedores_ia
+    raio_x.validador_ia
+
 [importlinter:contract:sem-ciclos]
 name = Módulos irmãos não formam ciclos
 type = acyclic_siblings
@@ -144,6 +156,7 @@ layers =
     pipeline : lotes : exportar : execucao
     validador_ia
     rubricas : claims_site
+    ranking
     oportunidades
     evidencias
     analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : planejador_ia : site

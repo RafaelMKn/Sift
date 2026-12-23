@@ -15,6 +15,7 @@ A fonte de verdade é o [`.importlinter`](../.importlinter). O mapa abaixo lista
 | Aplicação | `pipeline`, `lotes`, `exportar`, `execucao` |
 | Validador semântico com IA (Domínio) | `validador_ia` |
 | Rubricas (Domínio) | `rubricas` |
+| Ranking (Domínio) | `ranking`: [ranking explicável](engenharia/ranking.md) |
 | Evidências (Domínio) | `evidencias` |
 | Domínio | `analise`, `contatos`, `guardrails_crawl`, `guardrails_lead`, `guardrails_url`, `liberacao`, `portfolio`, `verificacao_evidencia`, `planejador_ia`, `site` |
 | Orquestração (Domínio) | `orquestracao` |
