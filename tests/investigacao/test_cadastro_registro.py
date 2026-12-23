@@ -47,6 +47,7 @@ from raio_x.observacoes import ServicoObservacoes
 from raio_x.pistas.politica import DIREITOS_PADRAO
 
 PRAZO = timedelta(days=45)
+INICIO_DO_MES = datetime(2026, 12, 1, tzinfo=UTC)
 TABELAS = (
     "resource_identity",
     "source_occurrence",
@@ -285,6 +286,24 @@ def test_versao_que_nao_e_um_mes_ja_comecado_nao_grava_nada(arm, alvo, versao) -
     resultado = _registrar(arm, alvo, leitura(linha(1), versao=versao))
     assert resultado == ResultadoDoCadastro(SituacaoDoCadastro.VERSAO_DA_FONTE_INVALIDA)
     assert set(_total(arm).values()) == {0}
+
+
+@pytest.mark.parametrize(
+    ("agora", "situacao"),
+    [
+        (INICIO_DO_MES, SituacaoDoCadastro.REGISTRADO),
+        (
+            INICIO_DO_MES - timedelta(microseconds=1),
+            SituacaoDoCadastro.VERSAO_DA_FONTE_INVALIDA,
+        ),
+    ],
+    ids=["no_primeiro_instante", "um_instante_antes"],
+)
+def test_o_mes_da_fonte_vale_a_partir_do_primeiro_instante(
+    arm, alvo, agora, situacao
+) -> None:
+    ler = leitura(linha(1), versao="2026-12")
+    assert _registrar(arm, alvo, ler, agora=lambda: agora).situacao is situacao
 
 
 # ------------------------------------------------------------------ repetição
