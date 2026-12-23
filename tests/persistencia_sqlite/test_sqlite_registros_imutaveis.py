@@ -1,0 +1,432 @@
+"""`INSERT OR REPLACE` não troca registro imutável (#248). Só dados sintéticos (L-001).
+
+A lista de tabelas sai do esquema: toda tabela com gatilho `BEFORE DELETE`. Uma tabela nova com
+esse gatilho entra sozinha na matriz e falha até ganhar a linha em `LINHAS`.
+"""
+
+import sqlite3
+from contextlib import closing
+
+import pytest
+
+from raio_x.db.sqlite import (
+    PASTA_MIGRACOES,
+    ArmazenamentoSqlite,
+    aplicar_migracoes,
+)
+from raio_x.erros import ErroPersistencia
+
+WS = "ws-sintetico"
+AGORA = "2026-01-15T12:00:00+00:00"
+SHA = "a" * 64
+
+
+def _tabelas_imutaveis() -> list[str]:
+    tabelas: set[str] = set()
+    for pasta in ("transacional", "snapshots"):
+        with closing(sqlite3.connect(":memory:", isolation_level=None)) as conexao:
+            aplicar_migracoes(conexao, PASTA_MIGRACOES / pasta)
+            tabelas |= {
+                tabela
+                for tabela, sql in conexao.execute(
+                    "SELECT tbl_name, sql FROM sqlite_master WHERE type = 'trigger'"
+                )
+                if "BEFORE DELETE ON" in " ".join(sql.upper().split())
+            }
+    return sorted(tabelas)
+
+
+TABELAS_IMUTAVEIS = _tabelas_imutaveis()
+
+_RECURSO = {"recurso_tipo": "dominio", "recurso_valor": "example.com"}
+_EXECUCAO = {"investigation_run_id": "run-1"}
+_NO = {"tipo": "dominio", "valor": "example.com", "criado_em": AGORA}
+
+# Na ordem das chaves estrangeiras. `None` no lugar da troca: tabela que só serve de apoio.
+LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
+    (
+        "resource_identity",
+        {"tipo": "dominio", "valor_canonico": "example.com", "criado_em": AGORA},
+        None,
+    ),
+    (
+        "source_occurrence",
+        {
+            "occurrence_id": "oc-1",
+            **_RECURSO,
+            "fonte": "site",
+            "referencia_de_origem": "https://example.com/",
+            "execucao": "exec-1",
+            "politica_fonte": "livre",
+            "criado_em": AGORA,
+        },
+        None,
+    ),
+    (
+        "snapshot",
+        {
+            "snapshot_id": "snap-1",
+            "occurrence_id": "oc-1",
+            "sha256": SHA,
+            "tamanho": 10,
+            "capturado_em": AGORA,
+            "criado_em": AGORA,
+        },
+        {"tamanho": 11},
+    ),
+    (
+        "field_observation",
+        {
+            "observation_id": "obs-1",
+            "snapshot_id": "snap-1",
+            "occurrence_id": "oc-1",
+            **_RECURSO,
+            "campo": "horario",
+            "valor": "9h",
+            "politica_fonte": "livre",
+            "versao_extracao": "1",
+            "lido_em": AGORA,
+            "registrado_em": AGORA,
+        },
+        {"valor": "10h"},
+    ),
+    (
+        "company",
+        {"company_id": "c-1", "nome": "Empresa Sintética", "criado_em": AGORA},
+        None,
+    ),
+    (
+        "migracao_lead",
+        {
+            "origem": "raiz",
+            "id_legado": "1",
+            "tipo_origem": "raiz",
+            "company_id": "c-1",
+            "migrado_em": AGORA,
+        },
+        {"dominio_legado": "example.org"},
+    ),
+    (
+        "registro_legado",
+        {
+            "origem": "raiz",
+            "id_legado": "1",
+            "rodada_id": "r-1",
+            "registro": "{}",
+            "sha256": SHA,
+            "migrado_em": AGORA,
+        },
+        {"registro": "[]"},
+    ),
+    (
+        "evidence",
+        {
+            "evidence_id": "ev-1",
+            "snapshot_id": "snap-1",
+            "trecho": "trecho sintético",
+            "tipo": "observado",
+            "url_origem": "https://example.com/",
+            "coletado_em": AGORA,
+            "registrado_em": AGORA,
+        },
+        {"url_origem": "https://example.org/"},
+    ),
+    (
+        "investigation_run",
+        {
+            **_EXECUCAO,
+            "estado": "na_fila",
+            "tipo_origem": "avulsa",
+            "criada_em": AGORA,
+        },
+        None,
+    ),
+    (
+        "work_item",
+        {
+            "work_item_id": "wi-1",
+            **_EXECUCAO,
+            "acao": "coletar",
+            "recurso": "dominio:example.com",
+            "escopo": "site",
+            "estado": "pendente",
+            "tentativas": 0,
+            "limite_tentativas": 3,
+            "criado_em": AGORA,
+            "atualizado_em": AGORA,
+        },
+        None,
+    ),
+    (
+        "run_event",
+        {
+            "event_id": "evt-1",
+            "tipo_execucao": "investigation_run",
+            "execucao_id": "run-1",
+            "sequencia": 1,
+            "ts": AGORA,
+            "evento": "criada",
+            "carga": "{}",
+        },
+        # A sequência seguinte passa no gatilho de inserção; o conflito fica no `event_id`.
+        {"sequencia": 2},
+    ),
+    (
+        "prospecting_run",
+        {
+            "prospecting_run_id": "p-1",
+            "estado": "previa_pronta",
+            "plano_sha256": SHA,
+            "plano": "{}",
+            "impressao": "a" * 16,
+            "versoes": "[]",
+            "contagens": "{}",
+            "recusas": "[]",
+            "avisos": "[]",
+            "orcamento_esgotado": 0,
+            "total_candidatos": 1,
+            "total_ambiguos": 0,
+            "criada_em": AGORA,
+        },
+        {"impressao": "b" * 16},
+    ),
+    (
+        "prospecting_candidate",
+        {
+            "prospecting_run_id": "p-1",
+            "grupo": "candidato",
+            "posicao": 0,
+            "identidade": "dominio:example.com",
+            "dados": "{}",
+            "selecionado": 0,
+        },
+        {"dados": '{"nome": "outro"}'},
+    ),
+    ("grafo_no", {**_EXECUCAO, **_NO}, {"criado_em": "2026-01-16T12:00:00+00:00"}),
+    ("grafo_no", {**_EXECUCAO, **_NO, "valor": "example.org"}, None),
+    (
+        "grafo_aresta",
+        {
+            **_EXECUCAO,
+            "relacao": "links_to",
+            "de_tipo": "dominio",
+            "de_valor": "example.com",
+            "para_tipo": "dominio",
+            "para_valor": "example.org",
+            "origem_adaptador": "sintetico",
+            "origem_fonte": "site",
+            "origem_recurso_tipo": "dominio",
+            "origem_recurso_valor": "example.com",
+            "evidence_id": "ev-1",
+            "escopo": "site",
+            "identidades": "[]",
+            "criada_em": AGORA,
+        },
+        {"criada_em": "2026-01-16T12:00:00+00:00"},
+    ),
+    (
+        "grafo_acao",
+        {
+            **_EXECUCAO,
+            "acao": "coletar",
+            **_RECURSO,
+            "escopo": "site",
+            "adaptador": "sintetico",
+            "work_item_id": "wi-1",
+            "criada_em": AGORA,
+        },
+        {"adaptador": "outro"},
+    ),
+    (
+        "grafo_descarte",
+        {
+            **_EXECUCAO,
+            "decisao": "negada",
+            "codigo": "fora_do_escopo",
+            "recurso_tipo": "dominio",
+            "recurso_sha256": SHA,
+            "criado_em": AGORA,
+        },
+        {"criado_em": "2026-01-16T12:00:00+00:00"},
+    ),
+    (
+        "claim",
+        {
+            "claim_id": "cl-1",
+            "alvo_tipo": "company",
+            "alvo_id": "c-1",
+            "campo": "horario",
+            "valor": "9h",
+            "dimensao": "comercial",
+            "natureza": "fato",
+            "criado_em": AGORA,
+        },
+        {"valor": "10h"},
+    ),
+    (
+        "claim_evidence",
+        {
+            "evidence_id": "ce-1",
+            "snapshot_id": "snap-1",
+            "url_origem": "https://example.com/",
+            "coletada_em": AGORA,
+            "tipo": "observado",
+            "trecho": "trecho sintético",
+            "trecho_sha256": SHA,
+            "restrita": 0,
+            "criado_em": AGORA,
+        },
+        {"trecho": "outro trecho"},
+    ),
+    (
+        "claim_evidence_ref",
+        {
+            "claim_id": "cl-1",
+            "evidence_id": "ce-1",
+            "relevancia": "sustenta",
+            "metodo": "nenhum",
+            "criado_em": AGORA,
+        },
+        {"relevancia": "nao_sustenta"},
+    ),
+    (
+        "claim_revision",
+        {
+            "claim_id": "cl-1",
+            "versao": 2,
+            "revisor": "revisora-1",
+            "motivo": "ajuste",
+            "valor_corrigido": "10h",
+            "revisado_em": AGORA,
+        },
+        {"valor_corrigido": "11h"},
+    ),
+    (
+        "orcamento",
+        {
+            "orcamento_id": "orc-1",
+            "limite_acoes": 1,
+            "limite_ms": 1,
+            "limite_bytes": 1,
+            "limite_tokens": 1,
+            "criado_em": AGORA,
+        },
+        None,
+    ),
+    (
+        "orcamento_gasto",
+        {
+            "orcamento_id": "orc-1",
+            "reserva_id": 1,
+            "dono": "run-1",
+            "gasto_acoes": 2,
+            "gasto_ms": 0,
+            "gasto_bytes": 0,
+            "gasto_tokens": 0,
+            "confirmado_em": AGORA,
+        },
+        {"gasto_ms": 1},
+    ),
+    (
+        "orcamento_violacao",
+        {
+            "orcamento_id": "orc-1",
+            "reserva_id": 1,
+            "dimensao": "acoes",
+            "reservado": 1,
+            "gasto": 2,
+            "registrada_em": AGORA,
+        },
+        {"gasto": 3},
+    ),
+    ("disjuntor_fonte", {"fonte": "site", "falhas": 1, "geracao": 0}, {"falhas": 0}),
+]
+
+
+def _inserir(
+    conexao: sqlite3.Connection,
+    tabela: str,
+    linha: dict[str, object],
+    verbo: str = "INSERT",
+) -> None:
+    colunas = ", ".join(linha)
+    marcas = ", ".join("?" * len(linha))
+    conexao.execute(
+        f"{verbo} INTO {tabela} ({colunas}) VALUES ({marcas})",  # noqa: S608 — nomes fixos do teste.
+        tuple(linha.values()),
+    )
+
+
+def _todas(conexao: sqlite3.Connection, tabela: str) -> list[tuple[object, ...]]:
+    return conexao.execute(f"SELECT * FROM {tabela} ORDER BY 1, 2").fetchall()  # noqa: S608
+
+
+@pytest.fixture
+def pasta(tmp_path):
+    with ArmazenamentoSqlite.abrir(tmp_path) as arm:
+        for tabela, linha, _ in LINHAS:
+            _inserir(arm.tx, tabela, {"workspace_id": WS, **linha})
+    return tmp_path
+
+
+@pytest.mark.parametrize("tabela", TABELAS_IMUTAVEIS)
+def test_issue_248_insert_or_replace_recusado_em_tabela_imutavel(pasta, tabela):
+    linha, troca = next(
+        (linha, troca)
+        for nome, linha, troca in LINHAS
+        if nome == tabela and troca is not None
+    )
+    # Reabre um banco que já existe: o PRAGMA é da conexão, não do arquivo.
+    with ArmazenamentoSqlite.abrir(pasta) as arm:
+        antes = _todas(arm.tx, tabela)
+        for _ in range(2):
+            with pytest.raises(sqlite3.IntegrityError, match="registro_imutavel"):
+                _inserir(
+                    arm.tx,
+                    tabela,
+                    {"workspace_id": WS, **linha, **troca},
+                    "INSERT OR REPLACE",
+                )
+            assert _todas(arm.tx, tabela) == antes
+
+
+def test_issue_248_replace_por_chave_unica_secundaria_recusado(pasta):
+    """Chave primária nova e a mesma `UNIQUE`: o REPLACE apagaria a linha antiga."""
+    linha = next(linha for nome, linha, _ in LINHAS if nome == "evidence")
+    with ArmazenamentoSqlite.abrir(pasta) as arm:
+        antes = _todas(arm.tx, "evidence")
+        with pytest.raises(sqlite3.IntegrityError, match="registro_imutavel"):
+            _inserir(
+                arm.tx,
+                "evidence",
+                {"workspace_id": WS, **linha, "evidence_id": "ev-2"},
+                "INSERT OR REPLACE",
+            )
+        assert _todas(arm.tx, "evidence") == antes
+
+
+def test_issue_248_recusa_desfaz_a_transacao_unica(pasta):
+    linha = next(linha for nome, linha, _ in LINHAS if nome == "claim")
+    with ArmazenamentoSqlite.abrir(pasta) as arm:
+        antes = _todas(arm.tx, "claim")
+        with pytest.raises(ErroPersistencia), arm.transacao_unica():
+            _inserir(arm.tx, "claim", {"workspace_id": WS, **linha, "claim_id": "cl-2"})
+            _inserir(
+                arm.tx, "claim", {"workspace_id": WS, **linha}, "INSERT OR REPLACE"
+            )
+        assert _todas(arm.tx, "claim") == antes
+
+
+def test_issue_248_replace_em_tabela_mutavel_segue_funcionando(pasta):
+    oferta = {"workspace_id": WS, "oferta_id": "o-1", "migrado_em": AGORA}
+    with ArmazenamentoSqlite.abrir(pasta) as arm:
+        _inserir(arm.tx, "oferta", {**oferta, "registro": "{}"})
+        _inserir(arm.tx, "oferta", {**oferta, "registro": "[]"}, "INSERT OR REPLACE")
+        assert arm.tx.execute("SELECT registro FROM oferta").fetchall() == [("[]",)]
+
+
+def test_issue_248_recursive_triggers_ligado_nas_duas_conexoes(tmp_path):
+    for _ in range(2):  # banco novo e banco existente
+        with ArmazenamentoSqlite.abrir(tmp_path) as arm:
+            for conexao in (arm.tx, arm.snap):
+                assert conexao.execute("PRAGMA recursive_triggers").fetchone() == (1,)

@@ -85,6 +85,13 @@ class Passagem:
 class ArmazenamentoDisjuntor(Protocol):
     """Estado por fonte de um Workspace (`raio_x.db.sqlite_disjuntor.DisjuntorSqlite`)."""
 
+    @property
+    def workspace_id(self) -> str: ...
+
+    def em_transacao(self) -> bool:
+        """`True` se a conexão em que o estado é gravado já está numa transação."""
+        ...
+
     def alterar(self, fonte: str, mudanca: Mudanca) -> None:
         """Chama `mudanca(registro, agora_us)` sob a trava e grava o que ela devolver.
 
@@ -128,6 +135,13 @@ class Disjuntor:
         self._limiar = calibracao.limiar_de_falhas
         self._janela_us = round(calibracao.janela_de_espera_s * 1_000_000)
         self._sonda_us = round(calibracao.validade_da_sonda_s * 1_000_000)
+
+    @property
+    def workspace_id(self) -> str:
+        return self._arm.workspace_id
+
+    def em_transacao(self) -> bool:
+        return self._arm.em_transacao()
 
     def _consultar[T](
         self, fonte: str, decidir: Callable[[Registro, int], tuple[Registro | None, T]]

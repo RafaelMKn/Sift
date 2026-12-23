@@ -43,6 +43,13 @@ class DisjuntorSqlite:
         self._ws = _texto(workspace_id, "workspace_id")
         self._relogio = relogio or _relogio_utc
 
+    @property
+    def workspace_id(self) -> str:
+        return self._ws
+
+    def em_transacao(self) -> bool:
+        return self._c.tx.in_transaction
+
     def _agora_us(self) -> int:
         agora = self._relogio()
         if not isinstance(agora, datetime) or agora.utcoffset() is None:

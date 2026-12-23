@@ -270,6 +270,8 @@ disjuntor = Disjuntor(
 orquestrador = OrquestradorDuravel(..., disjuntor=disjuntor)
 ```
 
+Na construção, o `OrquestradorDuravel` recusa (`OrquestracaoInvalida`) um disjuntor de outro Workspace ou que grave em outra conexão que a dos RunEvents: em outra conexão sobre o mesmo arquivo a escrita daria `BancoOcupado` e o disjuntor nunca abriria; sobre outro arquivo, ele abriria sem o evento.
+
 A **fonte** é `Manifesto.politica`: aberta, ela vale para todos os adaptadores dela. O estado é por Workspace e fonte.
 
 | Estado | O que passa | Como sai |
@@ -280,14 +282,14 @@ A **fonte** é `Manifesto.politica`: aberta, ela vale para todos os adaptadores 
 
 - **O que conta como falha:** exceção do adaptador e `Result` que o roteador recusa (`ResultadoInvalido`). Falha do medidor, do lease ou da gravação não diz nada sobre a fonte: a sonda é devolvida.
 - **Falhas entre execuções:** como na parte 3a, a falha do adaptador encerra a execução com `erro`. Então as `limiar_de_falhas` falhas seguidas se acumulam entre execuções e processos.
-- **Sonda sem resposta:** sem orçamento, ou com a execução saindo de `rodando`, a sonda é devolvida. Se o processo morre, ela vence em `validade_da_sonda_s`.
+- **Sonda sem resposta:** sem orçamento, ou com a execução saindo de `rodando`, a sonda é devolvida. Se o processo morre, ela vence em `validade_da_sonda_s`. Quem espera a vez no rodízio do orçamento segura a sonda só durante cada pedido de reserva; outra execução que olhe a fonte nesse instante adia a pista e pode concluir sem que ninguém tenha sondado.
 - **Resultado atrasado:** cada abertura, fechamento e sonda muda a geração do registro; o fim de uma tentativa admitida antes não mexe no estado.
 
 ### Troca e adiamento
 
 Antes de reservar, cada Action pendente de fonte bloqueada (aberta, ou com a sonda de outro em andamento) passa por [`Roteador.substituir`](pistas.md#troca-de-adaptador-216). Só entram fontes com adaptador no roteador e aprovadas pela política; robots continua sendo conferido pelo conector. Há uma reserva só, já da Action nova. A Action que já virou WorkItem não troca.
 
-Sem substituto, a pista é **adiada**: sai das pendentes, entra em `Retrato.adiadas` (motivo `fonte_indisponivel`) e em `nao_executadas`. Não reprova, não falha a execução e não é reconsiderada nela; se nada mais resta, a parada é `pistas_esgotadas` (`sem_pistas`). Retomá-la fica para a #257.
+Sem substituto, a pista é **adiada**: sai das pendentes, entra em `Retrato.adiadas` (motivo `fonte_indisponivel`) e em `nao_executadas`. Não reprova, não falha a execução e não é reconsiderada nela; se nada mais resta, a parada é `pistas_esgotadas` (`sem_pistas`). Hoje a pista adiada não é retomada; a retomada fica para a #257.
 
 ### RunEvents
 

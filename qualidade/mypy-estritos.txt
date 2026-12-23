@@ -65,6 +65,10 @@ raio_x.orquestracao.parada
 raio_x.orquestracao.planejamento
 raio_x.orquestracao.prioridade
 raio_x.planejador_ia
+raio_x.rubricas
+raio_x.rubricas.cobertura
+raio_x.rubricas.configuracao
+raio_x.rubricas.erros
 raio_x.validador_ia
 raio_x.db.sqlite
 raio_x.db.sqlite_base

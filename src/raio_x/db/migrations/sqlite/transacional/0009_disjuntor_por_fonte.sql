@@ -5,8 +5,10 @@
 -- A fonte é `Manifesto.politica`. Instantes em microssegundos desde 1970 (UTC). Nenhuma coluna guarda
 -- recurso, URL ou conteúdo coletado.
 CREATE TABLE disjuntor_fonte (
-    workspace_id TEXT NOT NULL CHECK (workspace_id <> '' AND length(workspace_id) <= 200),
-    fonte TEXT NOT NULL CHECK (fonte <> '' AND length(fonte) <= 200),
+    workspace_id TEXT NOT NULL CHECK (
+        typeof(workspace_id) = 'text' AND workspace_id <> '' AND length(workspace_id) <= 200
+    ),
+    fonte TEXT NOT NULL CHECK (typeof(fonte) = 'text' AND fonte <> '' AND length(fonte) <= 200),
     falhas INTEGER NOT NULL CHECK (typeof(falhas) = 'integer' AND falhas >= 0),
     geracao INTEGER NOT NULL CHECK (typeof(geracao) = 'integer' AND geracao >= 0),
     -- NULL: fechado. No futuro: aberto. No passado: meio-aberto.
@@ -27,7 +29,8 @@ BEGIN
     SELECT RAISE(ABORT, 'registro_imutavel');
 END;
 
--- INSERT OR REPLACE apaga sem disparar o gatilho de DELETE (recursive_triggers desligado).
+-- Recusa o INSERT OR REPLACE antes de ele apagar a linha: vale com recursive_triggers ligado ou
+-- desligado.
 CREATE TRIGGER disjuntor_fonte_sem_substituir BEFORE INSERT ON disjuntor_fonte
 WHEN EXISTS (
     SELECT 1 FROM disjuntor_fonte WHERE workspace_id = NEW.workspace_id AND fonte = NEW.fonte

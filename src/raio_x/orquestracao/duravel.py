@@ -232,6 +232,26 @@ def _texto(valor: object, campo: str) -> str:
     return valor
 
 
+def _conferir_disjuntor(
+    disjuntor: Disjuntor, workspace_id: str, eventos: RegistroDeEventos
+) -> None:
+    """O disjuntor é do mesmo Workspace e grava na mesma conexão dos RunEvents.
+
+    Em outra conexão, o estado não confirma junto do evento: sobre o mesmo arquivo a escrita dá
+    `BancoOcupado` e o disjuntor nunca abre; sobre outro arquivo, ele abre sem o evento.
+    """
+    if disjuntor.workspace_id != workspace_id:
+        raise OrquestracaoInvalida(
+            "O disjuntor é de outro Workspace que o da execução."
+        )
+    with eventos.transacao():
+        junto = disjuntor.em_transacao()
+    if not junto:
+        raise OrquestracaoInvalida(
+            "O disjuntor deve gravar na mesma conexão dos RunEvents."
+        )
+
+
 def _resumo(resultado: Result, gasto: Dimensoes) -> dict[str, Any]:
     """O resultado gravado no WorkItem: contadores, nunca o recurso nem o conteúdo."""
     return {
@@ -291,6 +311,8 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
             raise OrquestracaoInvalida("calibracao deve ser uma CalibracaoDuravel.")
         if not callable(esperar):
             raise OrquestracaoInvalida("esperar deve ser uma função sem argumentos.")
+        if disjuntor is not None:
+            _conferir_disjuntor(disjuntor, self._ws, eventos)
         self._fila = fila
         self._grafo = grafo
         self._eventos = eventos

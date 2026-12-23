@@ -99,6 +99,8 @@ def test_issue_216_chave_e_linha_resistem_a_sql_direto(
         "('ws-a', 'f', 'x', 0, NULL, NULL)",
         "('ws-a', 'f', 0, 0, 'amanha', NULL)",
         "('ws-a', 'f', 0, 0, NULL, 5)",
+        "(x'77', 'f', 0, 0, NULL, NULL)",
+        "('ws-a', x'66', 0, 0, NULL, NULL)",
     ],
 )
 def test_issue_216_esquema_recusa_estado_invalido(tmp_path: Path, valores: str) -> None:

@@ -52,6 +52,7 @@ from raio_x.orquestracao import (
     EstadoDoDisjuntor,
     MotivoDeParada,
     MotivoDoAdiamento,
+    OrquestracaoInvalida,
     Orquestrador,
 )
 from raio_x.pistas import (
@@ -604,6 +605,109 @@ def test_issue_216_duravel_action_ja_vinculada_a_work_item_nao_troca(
     assert pendente.chave in orquestrador._vinculadas
     orquestrador._desviar_das_fontes_bloqueadas()
     assert reserva.chamadas == [] and orquestrador._adiadas[0].acao == pendente
+
+
+def sonda_presa(arm: ArmazenamentoSqlite) -> list[tuple[Any, ...]]:
+    return arm.tx.execute(
+        "SELECT sonda_ate_us FROM disjuntor_fonte WHERE sonda_ate_us IS NOT NULL"
+    ).fetchall()
+
+
+def quebrar_evento(amb: Ambiente, evento: str) -> None:
+    registrar = amb.eventos.registrar
+
+    def falha_no_evento(ws: str, run: str, nome: str, *args: Any, **kw: Any) -> Any:
+        if nome == evento:
+            raise RuntimeError("falha sintética ao registrar o evento")
+        return registrar(ws, run, nome, *args, **kw)
+
+    amb.eventos.registrar = falha_no_evento  # type: ignore[method-assign]
+
+
+def test_issue_216_duravel_sucesso_confirma_junto_da_conclusao(arm, relogio) -> None:
+    meio_aberto(arm, relogio)
+    amb = amb_de(arm, relogio)
+    quebrar_evento(amb, EVENTO_DE_FECHAMENTO)
+    _, executar = rodar(amb, "run-1", [adaptador("primaria", 1)])
+    with pytest.raises(RuntimeError):
+        executar()
+    estado = amb.armazenamento_do_orcamento().estado()
+    assert estado["confirmado"]["acoes"] == 0 and estado["reservas"] == 0
+    assert [i["estado"] for i in amb.itens("run-1")] != ["concluido"]
+    assert disjuntor(arm, relogio).estado(FONTE_SITES) is EstadoDoDisjuntor.MEIO_ABERTO
+
+
+def test_issue_216_duravel_abertura_confirma_junto_do_evento(arm, relogio) -> None:
+    d = disjuntor(arm, relogio)
+    falhar(d, vezes=2)
+    amb = amb_de(arm, relogio)
+    quebrar_evento(amb, EVENTO_DE_ABERTURA)
+    _, executar = rodar(amb, "run-1", [instavel()])
+    with pytest.raises(RuntimeError):
+        executar()
+    assert d.estado(FONTE_SITES) is EstadoDoDisjuntor.FECHADO
+    assert linha(arm) == [(WS, FONTE_SITES, 2, None, None)]
+
+
+def test_issue_216_duravel_cancelamento_devolve_a_sonda(arm, relogio) -> None:
+    meio_aberto(arm, relogio)
+    amb = amb_de(arm, relogio)
+    a = adaptador("primaria", 1)
+    _, executar = rodar(amb, "run-1", [a])
+
+    def cancelar(*args: Any, **kwargs: Any) -> None:
+        amb.ciclo.pedir_cancelamento(WS, "run-1")
+
+    amb.fila.tomar = cancelar  # type: ignore[method-assign]
+    executar()
+    assert a.chamadas == [] and amb.estado("run-1") == "cancelada"
+    assert sonda_presa(arm) == []
+
+
+def test_issue_216_duravel_erro_ao_tomar_o_item_devolve_a_sonda(arm, relogio) -> None:
+    meio_aberto(arm, relogio)
+    amb = amb_de(arm, relogio)
+    a = adaptador("primaria", 1)
+    _, executar = rodar(amb, "run-1", [a])
+
+    def quebrar(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("falha sintética ao tomar o item")
+
+    amb.fila.tomar = quebrar  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="ao tomar o item"):
+        executar()
+    assert a.chamadas == [] and sonda_presa(arm) == []
+
+
+def test_issue_216_duravel_recusa_disjuntor_de_outro_workspace(arm, relogio) -> None:
+    amb = amb_de(arm, relogio)
+    amb.criar_run("run-1")
+    with pytest.raises(OrquestracaoInvalida, match="outro Workspace"):
+        amb.orquestrador(
+            "run-1",
+            [adaptador("primaria", 1)],
+            disjuntor=disjuntor(arm, relogio, ws="ws-outro"),
+        )
+    assert amb.estado("run-1") == "na_fila" and linha(arm) == []
+
+
+@pytest.mark.parametrize("mesmo_arquivo", [True, False])
+def test_issue_216_duravel_recusa_disjuntor_em_outra_conexao(
+    arm, relogio, tmp_path, mesmo_arquivo
+) -> None:
+    amb = amb_de(arm, relogio)
+    amb.criar_run("run-1")
+    outra = abrir(tmp_path / ("dados" if mesmo_arquivo else "outros-dados"))
+    try:
+        with pytest.raises(OrquestracaoInvalida, match="mesma conexão"):
+            amb.orquestrador(
+                "run-1",
+                [adaptador("primaria", 1)],
+                disjuntor=disjuntor(outra, relogio),
+            )
+    finally:
+        outra.fechar()
+    assert amb.estado("run-1") == "na_fila" and linha(arm) == []
 
 
 # ------------------------------------------------------------------ calibração
