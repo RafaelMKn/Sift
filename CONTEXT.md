@@ -104,6 +104,14 @@ _Avoid_: Planilha do kit
 Conjunto de dados abertos da RFB e do OpenStreetMap, compartilhado entre Workspaces, somente leitura, versionado e sem `workspace_id`. Um Workspace extrai valores dele como Ocorrência de fonte e Observação de campo. Em proposta, ainda sem decisão: apontar para uma entrada pela tripla `(fonte, versão do catálogo, chave natural)` e nunca copiar o registro.
 _Avoid_: Base de leads, cadastro do Workspace
 
+**Oportunidade**:
+Ligação entre um alvo e uma oferta do Portfólio: os sinais observados, a hipótese, as condições, as contraindicações e a pergunta de validação, com o Fit e um estado (`fundamentada`, `pendente` ou `contraindicada`).
+_Avoid_: Score de venda, lead quente
+
+**Briefing**:
+Resumo comercial de uma só Oportunidade, com fatos, hipóteses e perguntas separados; o fato vem do Claim, e o texto escrito por uma pessoa fica marcado como dela.
+_Avoid_: Script de vendas, mensagem pronta
+
 ## Termos aposentados
 
 Termos do protótipo de origem que não devem mais aparecer em novas especificações, código ou interface:

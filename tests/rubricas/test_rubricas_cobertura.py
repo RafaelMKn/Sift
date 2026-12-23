@@ -422,3 +422,88 @@ def test_issue_265_alvo_fora_do_contrato_e_recusado_sem_eco(alvo: Alvo) -> None:
         avaliar_cobertura("outro", [situacao("telefone", alvo=alvo)])
     assert "segredo" not in str(recusa.value)
     assert recusa.value.__suppress_context__
+
+
+# ---------------------------------------------------------- ressalvas do laudo do PR #277
+
+
+@pytest.mark.parametrize("troca", ["trecho_depois", "relevancia"])
+def test_issue_283_retirada_de_repetidos_nao_compara_so_o_evidence_id(
+    troca: str,
+) -> None:
+    unica = situacao("telefone", evidencias=("ev-a",))
+    (a,) = unica.evidencias
+    outra = (
+        replace(a, evidencia=replace(a.evidencia, trecho="zzz"))
+        if troca == "trecho_depois"
+        else vinculo("claim-telefone", "ev-a", relevancia=Veredito.NAO_SUSTENTA)
+    )
+    diferente = replace(unica, evidencias=(a, outra))
+    with pytest.raises(EntradaInvalida, match="conteúdos diferentes"):
+        avaliar_cobertura("outro", [unica, diferente])
+
+
+def test_issue_283_um_claim_com_os_dois_lados_em_outro_workspace() -> None:
+    base = situacao("telefone", claim_id="c1")
+    errado = replace(base, evidencias=(vinculo("c1", "ev-1", "ws-segredo"),))
+    with pytest.raises(MisturaDeWorkspace):
+        avaliar_cobertura("outro", [errado])
+
+
+@pytest.mark.parametrize("ws", [None, 1, ["segredo"]])
+def test_issue_283_workspace_do_claim_fora_do_contrato(ws: Any) -> None:
+    base = situacao("telefone")
+    invalida = replace(base, claim=replace(base.claim, workspace_id=ws))
+    with pytest.raises(EntradaInvalida, match="fora do contrato|não é uma"):
+        avaliar_cobertura("outro", [invalida])
+
+
+def _divergentes() -> list[Any]:
+    base = situacao("telefone", claim_id="c1")
+    return [base, replace(base, estado=EstadoClaim.ESTIMADO)]
+
+
+@pytest.mark.parametrize(
+    ("itens", "erro"),
+    [
+        (
+            [
+                situacao("email", claim_id="c2", ws="ws-outro"),
+                situacao("email", claim_id="c3", alvo=Alvo("company", "outra")),
+                *_divergentes(),
+            ],
+            MisturaDeWorkspace,
+        ),
+        (
+            [
+                situacao("email", claim_id="c3", alvo=Alvo("company", "outra")),
+                *_divergentes(),
+            ],
+            MisturaDeAlvo,
+        ),
+        (_divergentes(), EntradaInvalida),
+    ],
+    ids=["workspace", "alvo", "conteudo"],
+)
+def test_issue_283_precedencia_dos_erros(
+    itens: list[Any], erro: type[Exception]
+) -> None:
+    for entrada in permutations(itens):
+        with pytest.raises(EntradaInvalida) as recusa:
+            avaliar_cobertura("outro", entrada)
+        assert type(recusa.value) is erro
+
+
+def test_issue_283_tipo_de_negocio_vem_antes_da_entrada() -> None:
+    with pytest.raises(EntradaInvalida, match="Tipo de negócio"):
+        avaliar_cobertura("segredo", ["segredo"])
+
+
+def test_issue_283_metodo_como_texto_e_como_enum_no_mesmo_claim() -> None:
+    unica = situacao("telefone", evidencias=("ev-a",))
+    (a,) = unica.evidencias
+    texto = replace(a, ref=replace(a.ref, metodo="campo"))  # type: ignore[arg-type]
+    misturada = replace(unica, evidencias=(a, texto))
+    assert avaliar_cobertura("outro", [misturada, unica]) == avaliar_cobertura(
+        "outro", [unica]
+    )

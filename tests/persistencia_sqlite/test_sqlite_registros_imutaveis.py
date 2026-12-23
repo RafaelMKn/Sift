@@ -1,11 +1,10 @@
 """`INSERT OR REPLACE` não troca registro imutável (#248). Só dados sintéticos (L-001).
 
-A lista de tabelas sai do esquema: toda tabela com gatilho `BEFORE DELETE`. Uma tabela nova com
-esse gatilho entra sozinha na matriz e falha até ganhar a linha em `LINHAS`.
+A lista de gatilhos `BEFORE DELETE` é fixa (#267): gatilho removido, renomeado, movido ou novo faz
+o teste falhar. Uma tabela nova entra em `GATILHOS_DE_DELETE` e ganha a linha em `LINHAS`.
 """
 
 import sqlite3
-from contextlib import closing
 
 import pytest
 
@@ -21,22 +20,60 @@ AGORA = "2026-01-15T12:00:00+00:00"
 SHA = "a" * 64
 
 
-def _tabelas_imutaveis() -> list[str]:
-    tabelas: set[str] = set()
+# Gatilho `BEFORE DELETE` -> tabela, nos dois arquivos.
+GATILHOS_DE_DELETE = {
+    "claim_evidence_imutavel_delete": "claim_evidence",
+    "claim_evidence_ref_imutavel_delete": "claim_evidence_ref",
+    "claim_imutavel_delete": "claim",
+    "claim_revision_imutavel_delete": "claim_revision",
+    "disjuntor_fonte_sem_delete": "disjuntor_fonte",
+    "evidence_imutavel_delete": "evidence",
+    "field_observation_imutavel_delete": "field_observation",
+    "grafo_acao_imutavel_delete": "grafo_acao",
+    "grafo_aresta_imutavel_delete": "grafo_aresta",
+    "grafo_descarte_imutavel_delete": "grafo_descarte",
+    "grafo_no_imutavel_delete": "grafo_no",
+    "migracao_lead_imutavel_delete": "migracao_lead",
+    "orcamento_gasto_imutavel_delete": "orcamento_gasto",
+    "orcamento_violacao_imutavel_delete": "orcamento_violacao",
+    "posse_orquestrador_sem_delete": "posse_orquestrador",
+    "prospecting_candidate_nao_apaga": "prospecting_candidate",
+    "prospecting_run_nao_apaga": "prospecting_run",
+    "registro_legado_imutavel_delete": "registro_legado",
+    "run_event_imutavel_delete": "run_event",
+    "snapshot_imutavel_delete": "snapshot",
+}
+
+TABELAS_IMUTAVEIS = sorted(set(GATILHOS_DE_DELETE.values()))
+
+
+@pytest.fixture
+def esquema():
+    """Os dois arquivos, em memória e já migrados."""
+    conexoes = []
     for pasta in ("transacional", "snapshots"):
-        with closing(sqlite3.connect(":memory:", isolation_level=None)) as conexao:
-            aplicar_migracoes(conexao, PASTA_MIGRACOES / pasta)
-            tabelas |= {
-                tabela
-                for tabela, sql in conexao.execute(
-                    "SELECT tbl_name, sql FROM sqlite_master WHERE type = 'trigger'"
-                )
-                if "BEFORE DELETE ON" in " ".join(sql.upper().split())
-            }
-    return sorted(tabelas)
+        conexao = sqlite3.connect(":memory:", isolation_level=None)
+        aplicar_migracoes(conexao, PASTA_MIGRACOES / pasta)
+        conexoes.append(conexao)
+    yield conexoes
+    for conexao in conexoes:
+        conexao.close()
 
 
-TABELAS_IMUTAVEIS = _tabelas_imutaveis()
+def _gatilhos_de_delete(conexoes: list[sqlite3.Connection]) -> dict[str, str]:
+    return {
+        nome: tabela
+        for conexao in conexoes
+        for nome, tabela, sql in conexao.execute(
+            "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger'"
+        )
+        if "BEFORE DELETE ON" in " ".join(sql.upper().split())
+    }
+
+
+def _conferir_gatilhos(conexoes: list[sqlite3.Connection]) -> None:
+    assert _gatilhos_de_delete(conexoes) == GATILHOS_DE_DELETE
+
 
 _RECURSO = {"recurso_tipo": "dominio", "recurso_valor": "example.com"}
 _EXECUCAO = {"investigation_run_id": "run-1"}
@@ -393,6 +430,26 @@ def test_issue_248_insert_or_replace_recusado_em_tabela_imutavel(pasta, tabela):
                     "INSERT OR REPLACE",
                 )
             assert _todas(arm.tx, tabela) == antes
+
+
+def test_issue_267_banco_integro_tem_os_gatilhos_esperados(esquema):
+    _conferir_gatilhos(esquema)
+
+
+@pytest.mark.parametrize("renomear", [False, True], ids=["removido", "renomeado"])
+@pytest.mark.parametrize("gatilho", sorted(GATILHOS_DE_DELETE))
+def test_issue_267_gatilho_removido_ou_renomeado_e_percebido(
+    esquema, gatilho, renomear
+):
+    tx = esquema[0]
+    (sql,) = tx.execute(
+        "SELECT sql FROM sqlite_master WHERE name = ?", (gatilho,)
+    ).fetchone()
+    tx.execute(f"DROP TRIGGER {gatilho}")
+    if renomear:
+        tx.execute(sql.replace(gatilho, f"{gatilho}_outro", 1))
+    with pytest.raises(AssertionError):
+        _conferir_gatilhos(esquema)
 
 
 def test_issue_248_replace_por_chave_unica_secundaria_recusado(pasta):

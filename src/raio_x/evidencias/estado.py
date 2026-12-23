@@ -38,13 +38,15 @@ from raio_x.evidencias.tipos import (
 
 # Campos em que valores distintos coexistem (#264). Conjunto fechado, com os nomes usados pelas
 # rubricas; campo fora dele, inclusive desconhecido, é de valor único. Mudou a lista, suba a versão.
-VERSAO_CAMPOS_MULTIVALORADOS = "1"
+VERSAO_CAMPOS_MULTIVALORADOS = "2"
 CAMPOS_MULTIVALORADOS = frozenset(
     {
         "canal_de_atendimento",
         "cliente_citado",
+        "email",
         "meio_de_pagamento",
         "perfil_social",
+        "planos_publicados",
         "telefone",
     }
 )

@@ -26,13 +26,17 @@ from raio_x.evidencias import (
     Veredito,
 )
 
+from raio_x.rubricas import rubrica_padrao
+
 pytestmark = pytest.mark.contrato
 
 MULTIVALORADOS = (
     "canal_de_atendimento",
     "cliente_citado",
+    "email",
     "meio_de_pagamento",
     "perfil_social",
+    "planos_publicados",
     "telefone",
 )
 VALOR_UNICO = "razao_social"
@@ -110,7 +114,7 @@ def _estados(servico, claims):
 
 
 def test_issue_264_conjunto_fechado_e_versionado():
-    assert VERSAO_CAMPOS_MULTIVALORADOS == "1"
+    assert VERSAO_CAMPOS_MULTIVALORADOS == "2"
     assert frozenset(MULTIVALORADOS) == CAMPOS_MULTIVALORADOS
     assert VALOR_UNICO not in CAMPOS_MULTIVALORADOS
 
@@ -214,3 +218,33 @@ def test_issue_264_resultado_nao_depende_da_ordem_de_gravacao(
             evidencias[evidence] = _evidencia(servico, evidence)
         servico.vincular(WS_A, claims[claim], evidencias[evidence])
     assert _estados(servico, claims.values()) == [esperado] * 2
+
+
+# Decisão escrita em docs/engenharia/evidencias.md; campo novo na rubrica precisa de uma.
+VALOR_UNICO_NA_RUBRICA = (
+    "agendamento_online",
+    "central_de_ajuda",
+    "cnpj",
+    "descricao_institucional",
+    "documentacao_do_produto",
+    "endereco",
+    "faixa_de_funcionarios_declarada",
+    "formulario_de_contato",
+    "horario",
+    "plataforma_de_loja",
+    "politica_de_devolucao",
+    "politica_de_trocas",
+    "porte_rfb",
+    "prazo_de_resposta_declarado",
+    "quantidade_de_unidades_declarada",
+    "razao_social",
+    "responsavel_tecnico",
+    "site_oficial",
+    "situacao_cadastral",
+)
+
+
+def test_issue_283_todo_campo_da_rubrica_tem_decisao_sobre_varios_valores():
+    da_rubrica = {c for g in rubrica_padrao().grupos for e in g.eixos for c in e.campos}
+    assert da_rubrica >= CAMPOS_MULTIVALORADOS
+    assert da_rubrica - CAMPOS_MULTIVALORADOS == set(VALOR_UNICO_NA_RUBRICA)
