@@ -1,0 +1,595 @@
+"""Um banco do Beta que cresceu versão a versão, com ao menos uma linha em cada tabela (#323).
+
+`LINHAS` diz o que gravar logo depois de cada migração, no formato que a tabela tinha naquela versão.
+Assim as migrações seguintes rodam sobre dados, como num banco que passou por todas as versões.
+Migração nova que cria tabela: acrescente aqui uma linha sintética, na versão dela.
+
+Só dados sintéticos (domínios reservados e CNPJs de `sinteticos`).
+"""
+
+import hashlib
+import json
+import shutil
+import sqlite3
+import zlib
+from pathlib import Path
+
+from sinteticos import CNPJ_MATRIZ, CNPJ_RAIZ_NORTE_SUL, INICIO
+
+from raio_x.db import sqlite as banco
+from raio_x.db.sqlite import ArmazenamentoSqlite
+
+PASTA_REAL = banco.PASTA_MIGRACOES
+PASTAS = ("transacional", "snapshots")
+WS = "ws-bateria"
+EM = INICIO.isoformat()
+DEPOIS = "2026-12-01T12:05:00+00:00"
+PAGINA = "<html><body>Contato sintético: açaí, 日本 e 🙂</body></html>".encode()
+SHA_PAGINA = hashlib.sha256(PAGINA).hexdigest()
+SITE = "example.com"
+URL = f"https://{SITE}/contato"
+# Texto que uma cópia por texto (e não por página) estragaria: aspas, quebras de linha e acentos.
+TEXTO = "linha 1\nlinha 2\r\n\t'aspas' \"duplas\"; ação 🙂"
+
+
+def _sha(texto: str) -> str:
+    return hashlib.sha256(texto.encode()).hexdigest()
+
+
+Linha = tuple[str, dict[str, object]]
+
+_RECURSO = {"recurso_tipo": "dominio", "recurso_valor": SITE}
+_NO_SITE = {"investigation_run_id": "exec-avulsa", "tipo": "dominio", "valor": SITE}
+_NO_CNPJ = {
+    "investigation_run_id": "exec-avulsa",
+    "tipo": "cnpj",
+    "valor": CNPJ_MATRIZ,
+}
+
+_FUNDACAO: list[Linha] = [
+    (
+        "company",
+        {
+            "company_id": "emp-1",
+            "nome": f"Empresa Exemplo {TEXTO}",
+            "cnpj_raiz": CNPJ_RAIZ_NORTE_SUL,
+            "criado_em": EM,
+        },
+    ),
+    (
+        "company",
+        {"company_id": "emp-2", "nome": "Sem CNPJ", "cnpj_raiz": None, "criado_em": EM},
+    ),
+    (
+        "establishment",
+        {
+            "establishment_id": "est-1",
+            "company_id": "emp-1",
+            "cnpj_completo": CNPJ_MATRIZ,
+            "endereco": "Rua Exemplo, 1",
+            "criado_em": EM,
+        },
+    ),
+    (
+        "alias",
+        {
+            "alias_id": "alias-1",
+            "alvo_tipo": "company",
+            "alvo_id": "emp-1",
+            "nome": "Exemplo",
+            "nome_normalizado": "exemplo",
+            "origem": "site",
+            "criado_em": EM,
+        },
+    ),
+    (
+        "resource_identity",
+        {"tipo": "dominio", "valor_canonico": SITE, "criado_em": EM},
+    ),
+    (
+        "source_occurrence",
+        {
+            "occurrence_id": "oco-1",
+            **_RECURSO,
+            "fonte": "site",
+            "referencia_de_origem": URL,
+            "execucao": "exec-1",
+            "politica_fonte": "politica-v1",
+            "criado_em": EM,
+        },
+    ),
+    (
+        "snapshot",
+        {
+            "snapshot_id": "snap-1",
+            "occurrence_id": "oco-1",
+            "sha256": SHA_PAGINA,
+            "tamanho": len(PAGINA),
+            "capturado_em": EM,
+            "criado_em": EM,
+        },
+    ),
+    (
+        "field_observation",
+        {
+            "observation_id": "obs-1",
+            "snapshot_id": "snap-1",
+            "occurrence_id": "oco-1",
+            **_RECURSO,
+            "alvo_tipo": "company",
+            "alvo_id": "emp-1",
+            "campo": "telefone",
+            "valor": "(11) 5555-0101",
+            "politica_fonte": "politica-v1",
+            "versao_extracao": "1",
+            "lido_em": EM,
+            "registrado_em": EM,
+        },
+    ),
+]
+
+_MIGRACAO_BETA: list[Linha] = [
+    (
+        "lote_legado",
+        {"lote_id": "l-1", "registro": '{"lote": 1}', "ativo": 1, "migrado_em": EM},
+    ),
+    ("oferta", {"oferta_id": "of-1", "registro": '{"nome": "x"}', "migrado_em": EM}),
+    (
+        "migracao_lead",
+        {
+            "origem": "lotes/l-1",
+            "id_legado": "1",
+            "tipo_origem": "lote",
+            "lote_id": "l-1",
+            "company_id": "emp-1",
+            "dominio_legado": SITE,
+            "arquivo_markdown": None,
+            "migrado_em": EM,
+        },
+    ),
+    # Sem `estado` nem `tipo_origem`: é a forma da 0002, que a 0003 refaz como 'migrada'.
+    (
+        "investigation_run",
+        {
+            "investigation_run_id": "exec-migrada",
+            "origem": "lotes/l-1",
+            "id_legado": "1",
+            "rodada_id": "rodada-1",
+            "iniciada_em": EM,
+            "versao_codigo": "0.1.0",
+            "migrado_em": EM,
+        },
+    ),
+    (
+        "registro_legado",
+        {
+            "origem": "lotes/l-1",
+            "id_legado": "1",
+            "rodada_id": "rodada-1",
+            "registro": TEXTO,
+            "sha256": _sha(TEXTO),
+            "migrado_em": EM,
+        },
+    ),
+    (
+        "evidence",
+        {
+            "evidence_id": "ev-1",
+            "snapshot_id": "snap-1",
+            "trecho": TEXTO,
+            "tipo": "observado",
+            "url_origem": URL,
+            "coletado_em": EM,
+            "registrado_em": EM,
+        },
+    ),
+]
+
+_EXECUCAO: list[Linha] = [
+    (
+        "investigation_run",
+        {
+            "investigation_run_id": "exec-avulsa",
+            "estado": "rodando",
+            "tipo_origem": "avulsa",
+            "iniciada_em": EM,
+            "criada_em": EM,
+        },
+    ),
+    (
+        "work_item",
+        {
+            "work_item_id": "item-1",
+            "investigation_run_id": "exec-avulsa",
+            "acao": "abrir_site",
+            "recurso": f"dominio:{SITE}",
+            "escopo": "pagina",
+            "estado": "em_execucao",
+            "tentativas": 1,
+            "limite_tentativas": 3,
+            "dono": "processo-1",
+            "lease_expira_em": DEPOIS,
+            "checkpoint": '{"pagina": 2}',
+            "resultado_parcial": json.dumps({"texto": TEXTO}),
+            "criado_em": EM,
+            "atualizado_em": EM,
+        },
+    ),
+    *(
+        (
+            "run_event",
+            {
+                "event_id": f"evento-{n}",
+                "tipo_execucao": "investigation_run",
+                "execucao_id": "exec-avulsa",
+                "sequencia": n,
+                "ts": EM,
+                "evento": "item_iniciado",
+                "carga": json.dumps({"n": n}),
+            },
+        )
+        for n in (1, 2)
+    ),
+]
+
+_PROSPECCAO: list[Linha] = [
+    (
+        "prospecting_run",
+        {
+            "prospecting_run_id": "prosp-1",
+            "estado": "previa_pronta",
+            "plano_sha256": _sha("{}"),
+            "plano": "{}",
+            "impressao": "0123456789abcdef",
+            "versoes": "[]",
+            "contagens": "{}",
+            "recusas": "[]",
+            "avisos": "[]",
+            "orcamento_esgotado": 0,
+            "total_candidatos": 1,
+            "total_ambiguos": 0,
+            "criada_em": EM,
+        },
+    ),
+    (
+        "prospecting_candidate",
+        {
+            "prospecting_run_id": "prosp-1",
+            "grupo": "candidato",
+            "posicao": 0,
+            "identidade": f"cnpj:{CNPJ_MATRIZ}",
+            "dados": json.dumps({"nome": "Empresa Exemplo"}),
+        },
+    ),
+    (
+        "investigation_run",
+        {
+            "investigation_run_id": "exec-prospeccao",
+            "estado": "na_fila",
+            "tipo_origem": "prospeccao",
+            "prospecting_run_id": "prosp-1",
+            "criada_em": EM,
+        },
+    ),
+]
+
+_GRAFO: list[Linha] = [
+    ("grafo_no", {**_NO_SITE, "criado_em": EM}),
+    ("grafo_no", {**_NO_CNPJ, "criado_em": EM}),
+    (
+        "grafo_aresta",
+        {
+            "investigation_run_id": "exec-avulsa",
+            "relacao": "declara",
+            "de_tipo": "dominio",
+            "de_valor": SITE,
+            "para_tipo": "cnpj",
+            "para_valor": CNPJ_MATRIZ,
+            "origem_adaptador": "site",
+            "origem_fonte": "site",
+            "origem_recurso_tipo": "dominio",
+            "origem_recurso_valor": SITE,
+            "evidence_id": "ev-1",
+            "escopo": "pagina",
+            "identidades": "[]",
+            "criada_em": EM,
+        },
+    ),
+    (
+        "grafo_acao",
+        {
+            "investigation_run_id": "exec-avulsa",
+            "acao": "abrir_site",
+            **_RECURSO,
+            "escopo": "pagina",
+            "adaptador": "site",
+            "work_item_id": "item-1",
+            "criada_em": EM,
+        },
+    ),
+    (
+        "grafo_descarte",
+        {
+            "investigation_run_id": "exec-avulsa",
+            "decisao": "negada",
+            "codigo": "host_privado",
+            "recurso_tipo": "url_canonica",
+            "recurso_sha256": _sha("recurso negado"),
+            "criado_em": EM,
+        },
+    ),
+]
+
+_LOTES: list[Linha] = [
+    (
+        "lote",
+        {
+            "lote_id": "lote-1",
+            "arquivo_original": "leads.csv",
+            "criado_em": EM,
+            "terminado_em": DEPOIS,
+            "total_urls": 2,
+            "ignoradas": 0,
+            "coluna_url": "url",
+            "estado": "concluido",
+            "tarefa_id": "exec-avulsa",
+            "pasta": "lotes/lote-1",
+        },
+    ),
+    ("lote_ativo", {"lote_id": "lote-1", "importado_em": EM}),
+]
+
+_EVIDENCIAS: list[Linha] = [
+    (
+        "claim",
+        {
+            "claim_id": "claim-1",
+            "alvo_tipo": "company",
+            "alvo_id": "emp-1",
+            "campo": "telefone",
+            "valor": "(11) 5555-0101",
+            "dimensao": "comercial",
+            "natureza": "fato",
+            "criado_em": EM,
+        },
+    ),
+    (
+        "claim_evidence",
+        {
+            "evidence_id": "cev-1",
+            "snapshot_id": "snap-1",
+            "observation_id": "obs-1",
+            "url_origem": URL,
+            "coletada_em": EM,
+            "tipo": "observado",
+            "trecho": TEXTO,
+            "trecho_sha256": _sha(TEXTO),
+            "restrita": 0,
+            "criado_em": EM,
+        },
+    ),
+    (
+        "claim_evidence_ref",
+        {
+            "claim_id": "claim-1",
+            "evidence_id": "cev-1",
+            "relevancia": "sustenta",
+            "metodo": "campo",
+            "valor_evidenciado": "(11) 5555-0101",
+            "valor_sha256": _sha("(11) 5555-0101"),
+            "criado_em": EM,
+        },
+    ),
+    (
+        "claim_revision",
+        {
+            "claim_id": "claim-1",
+            "versao": 2,
+            "revisor": "pessoa-revisora",
+            "motivo": "correção sintética",
+            "valor_corrigido": "(11) 5555-0102",
+            "revisado_em": DEPOIS,
+        },
+    ),
+]
+
+_ORCAMENTO: list[Linha] = [
+    (
+        "orcamento",
+        {
+            "orcamento_id": "orc-1",
+            "limite_acoes": 10,
+            "limite_ms": 1000,
+            "limite_bytes": 1000,
+            "limite_tokens": 0,
+            "confirmado_acoes": 1,
+            "confirmado_ms": 20,
+            "criado_em": EM,
+        },
+    ),
+    (
+        "orcamento_reserva",
+        {
+            "orcamento_id": "orc-1",
+            "reserva_id": 2,
+            "dono": "exec-avulsa",
+            "estimativa_acoes": 1,
+            "estimativa_ms": 10,
+            "estimativa_bytes": 10,
+            "estimativa_tokens": 0,
+            "expira_em": DEPOIS,
+            "work_item_id": "item-1",
+            "dono_do_lease": "processo-1",
+            "tentativa": 1,
+            "criada_em": EM,
+        },
+    ),
+    (
+        "orcamento_gasto",
+        {
+            "orcamento_id": "orc-1",
+            "reserva_id": 1,
+            "dono": "exec-avulsa",
+            "work_item_id": "item-1",
+            "gasto_acoes": 1,
+            "gasto_ms": 20,
+            "gasto_bytes": 0,
+            "gasto_tokens": 0,
+            "confirmado_em": EM,
+        },
+    ),
+    (
+        "orcamento_violacao",
+        {
+            "orcamento_id": "orc-1",
+            "reserva_id": 1,
+            "dimensao": "ms",
+            "reservado": 10,
+            "gasto": 20,
+            "registrada_em": EM,
+        },
+    ),
+    (
+        "orcamento_vez",
+        {"orcamento_id": "orc-1", "dono": "exec-avulsa", "base": 1, "ate": DEPOIS},
+    ),
+]
+
+LINHAS: dict[str, list[Linha]] = {
+    "0001_fundacao": _FUNDACAO,
+    "0002_migracao_beta": _MIGRACAO_BETA,
+    "0003_execucao_duravel": _EXECUCAO,
+    "0004_prospecting_run": _PROSPECCAO,
+    "0005_grafo_de_pistas": _GRAFO,
+    "0006_lotes": _LOTES,
+    "0007_evidencias": _EVIDENCIAS,
+    "0008_orcamento_compartilhado": _ORCAMENTO,
+    "0009_disjuntor_por_fonte": [
+        (
+            "disjuntor_fonte",
+            {
+                "fonte": "brasilapi",
+                "falhas": 3,
+                "geracao": 1,
+                "aberto_ate_us": 1_797_000_000_000_000,
+            },
+        )
+    ],
+    "0010_posse_do_orquestrador": [
+        (
+            "posse_orquestrador",
+            {
+                "investigation_run_id": "exec-avulsa",
+                "geracao": 1,
+                "expira_us": 1_797_000_000_000_000,
+            },
+        )
+    ],
+}
+LINHAS_DE_SNAPSHOTS: dict[str, list[Linha]] = {
+    "0001_conteudo": [
+        (
+            "conteudo",
+            {
+                "sha256": SHA_PAGINA,
+                "tamanho": len(PAGINA),
+                "dados": zlib.compress(PAGINA),
+                "criado_em": EM,
+            },
+        )
+    ]
+}
+
+
+def versoes(pasta: str) -> list[str]:
+    """As migrações da `main` de agora para um dos dois bancos, em ordem."""
+    return sorted(p.stem for p in (PASTA_REAL / pasta).glob("*.sql"))
+
+
+def migracoes_ate(destino: Path, **ate: str) -> Path:
+    """Copia as migrações até a versão pedida (`transacional=`, `snapshots=`); sem pedido, todas."""
+    for pasta in PASTAS:
+        (destino / pasta).mkdir(parents=True, exist_ok=True)
+        for versao in versoes(pasta):
+            if versao <= ate.get(pasta, versao):
+                shutil.copy(PASTA_REAL / pasta / f"{versao}.sql", destino / pasta)
+    return destino
+
+
+def gravar(conexao: sqlite3.Connection, linhas: list[Linha]) -> None:
+    for tabela, valores in linhas:
+        colunas = {"workspace_id": WS, **valores}
+        nomes = ", ".join(colunas)
+        marcas = ", ".join("?" * len(colunas))
+        conexao.execute(
+            f"INSERT INTO {tabela} ({nomes}) VALUES ({marcas})",  # noqa: S608 — nomes deste arquivo.
+            tuple(colunas.values()),
+        )
+
+
+def crescer(monkeypatch, pasta: Path, onde: Path, **ate: str) -> None:
+    """Cria o banco em `pasta` como quem usou cada versão: migra uma, grava as linhas dela, segue."""
+    snapshots = [
+        v
+        for v in versoes("snapshots")
+        if v <= ate.get("snapshots", versoes("snapshots")[-1])
+    ]
+    fim = ate.get("transacional", versoes("transacional")[-1])
+    passos = [("snapshots", v) for v in snapshots]
+    passos += [("transacional", v) for v in versoes("transacional") if v <= fim]
+    atual = {"transacional": versoes("transacional")[0], "snapshots": snapshots[0]}
+    for arquivo, versao in passos:
+        atual[arquivo] = versao
+        with monkeypatch.context() as codigo:
+            codigo.setattr(
+                banco,
+                "PASTA_MIGRACOES",
+                migracoes_ate(onde / "-".join(atual.values()), **atual),
+            )
+            with ArmazenamentoSqlite.abrir(pasta) as arm:
+                if arquivo == "snapshots":
+                    gravar(arm.snap, LINHAS_DE_SNAPSHOTS.get(versao, []))
+                else:
+                    gravar(arm.tx, LINHAS.get(versao, []))
+
+
+def tabelas(conexao: sqlite3.Connection) -> list[str]:
+    return [
+        nome
+        for (nome,) in conexao.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+            " AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name"
+        )
+    ]
+
+
+def fotografia(arquivo: Path) -> dict[str, list[str]]:
+    """Todas as linhas de todas as tabelas e todos os objetos do esquema, lidos sem o código do Sift.
+
+    `repr` separa `1` de `'1'` e texto de bytes: uma cópia que troca o tipo de um valor aparece.
+    """
+    conexao = sqlite3.connect(arquivo)
+    try:
+        foto = {
+            tabela: sorted(
+                repr(linha)
+                for linha in conexao.execute(f'SELECT * FROM "{tabela}"')  # noqa: S608
+            )
+            for tabela in tabelas(conexao)
+        }
+        foto["(esquema)"] = sorted(
+            repr(linha)
+            for linha in conexao.execute("SELECT type, name, sql FROM sqlite_master")
+        )
+        return foto
+    finally:
+        conexao.close()
+
+
+def conferir_integridade(arquivo: Path) -> None:
+    conexao = sqlite3.connect(arquivo)
+    try:
+        assert conexao.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert conexao.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        conexao.close()
