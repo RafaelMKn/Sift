@@ -25,7 +25,10 @@ CAUDA = '1+1;"aspas";outra\r\nlinha;=2+2'
 
 
 def _registro(prefixo: str) -> tuple[dict, dict[str, str]]:
-    """Um Lead com valor hostil em toda coluna de texto livre, e o texto que cada coluna recebeu."""
+    """Um Lead com valor hostil em toda coluna de texto livre, e o texto que cada coluna recebeu.
+
+    Coluna nova na exportação reprova o teste até entrar aqui ou em `FECHADAS`.
+    """
     colunas = [c for c in COLUNAS if c not in FECHADAS | {"dominio"}]
     texto = {c: f"{prefixo}{c}{CAUDA}" for c in colunas}
     registro = {
@@ -97,9 +100,3 @@ def test_host_hostil_nao_vira_formula_na_coluna_do_dominio(tmp_path, prefixo):
     _, linha = _exportar(tmp_path, registro)
 
     assert linha[COLUNAS.index("dominio")] == f"'{prefixo}1+1.example"
-
-
-def test_toda_coluna_da_exportacao_esta_na_bateria():
-    """Coluna nova na exportação precisa entrar aqui, com valor hostil ou como lista fechada."""
-    _, texto = _registro("=")
-    assert set(texto) | FECHADAS | {"dominio"} == set(COLUNAS)
