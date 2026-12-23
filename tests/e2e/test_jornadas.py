@@ -106,6 +106,96 @@ def test_portfolio_cria_le_edita_e_arquiva_oferta(pagina: Page, app_url: str):
     expect(oferta.get_by_text("Arquivada", exact=True)).to_be_visible()
 
 
+def _nada_passa_da_largura(pagina: Page):
+    """Nem a página nem o cartão da tabela têm conteúdo mais largo que o espaço deles."""
+    sobras = pagina.evaluate(
+        """() => [document.documentElement, ...document.querySelectorAll(".emp-tabela")]
+            .map((no) => no.scrollWidth - no.clientWidth)"""
+    )
+    assert max(sobras) <= 0, f"sobra de {max(sobras)} px"
+
+
+def test_base_de_empresas_filtra_e_abre_a_identidade(pagina: Page, app_url: str):
+    from playwright.sync_api import expect
+
+    pagina.goto(app_url)
+    menu = pagina.get_by_role("navigation", name="Principal")
+    menu.get_by_role("link", name="Empresas").click()
+    expect(pagina.get_by_role("heading", level=1, name="Empresas")).to_be_visible()
+    tabela = pagina.get_by_role("table", name="Empresas da base")
+    expect(tabela.get_by_role("row")).to_have_count(8)  # cabeçalho e 7 empresas
+    expect(pagina.get_by_text("7 empresas na base.")).to_be_visible()
+    for largura in (1280, 1181, 1000):  # tabela, e cartões quando as colunas não cabem
+        pagina.set_viewport_size({"width": largura, "height": 900})
+        _nada_passa_da_largura(pagina)
+    pessoa = tabela.get_by_role("row", name=re.compile("Fulana Exemplo"))
+    expect(pessoa.get_by_role("link")).to_have_text("Fulana Exemplo ***.***.***-**")
+    expect(pessoa.get_by_text("Restrito", exact=True)).to_be_visible()
+    assert "123.456.789-01" not in pagina.content()
+
+    filtros = pagina.get_by_role("form", name="Filtrar empresas")
+    filtros.get_by_label("UF").select_option("SP")
+    filtros.get_by_role("button", name="Filtrar").click()
+    expect(pagina.get_by_text("2 empresas de 7 com esses filtros.")).to_be_visible()
+    expect(tabela.get_by_role("row")).to_have_count(3)
+    mercado = tabela.get_by_role("row", name=re.compile("Mercado Sintético"))
+    expect(mercado.get_by_text("Conflitante", exact=True)).to_be_visible()
+    filtros.get_by_label("Nome, apelido ou CNPJ").fill("padaria sintetica")
+    filtros.get_by_label("Nome, apelido ou CNPJ").press("Enter")
+    expect(pagina.get_by_text("1 empresa de 7 com esses filtros.")).to_be_visible()
+
+    tabela.get_by_role("link", name="Padaria Sintética Aurora").click()
+    expect(
+        pagina.get_by_role("heading", level=1, name="Padaria Sintética Aurora")
+    ).to_be_visible()
+    unidades = pagina.get_by_role("region", name="Unidades (2)")
+    expect(unidades.get_by_text("15.740.317/0001-31")).to_be_visible()
+    contatos = pagina.get_by_role("region", name="Contatos (2)")
+    expect(contatos.get_by_text("(11) 5555-0101")).to_be_visible()
+    for secao in ("Afirmações", "Oportunidades", "Gates"):
+        expect(pagina.get_by_role("region", name=secao)).to_contain_text(
+            "Ainda não há análise."
+        )
+
+    pagina.get_by_role("navigation", name="Localização").get_by_role(
+        "link", name="Empresas"
+    ).click()
+    expect(pagina.get_by_text("1 empresa de 7 com esses filtros.")).to_be_visible()
+    expect(filtros.get_by_label("UF")).to_have_value("SP")
+
+
+def test_base_de_empresas_em_375_px_pelo_teclado(pagina: Page, app_url: str):
+    from playwright.sync_api import expect
+
+    pagina.set_viewport_size({"width": 375, "height": 812})
+    pagina.goto(f"{app_url}/empresas")
+    tabela = pagina.get_by_role("table", name="Empresas da base")
+    expect(tabela.get_by_role("row")).to_have_count(8)  # os cartões seguem uma tabela
+    _nada_passa_da_largura(pagina)
+
+    busca = pagina.get_by_label("Nome, apelido ou CNPJ")
+    busca.focus()
+    pagina.keyboard.type("oficina")
+    pagina.keyboard.press("Enter")
+    expect(pagina.get_by_text("1 empresa de 7 com esses filtros.")).to_be_visible()
+    expect(busca).to_be_focused()
+    oficina = tabela.get_by_role("link", name="Oficina Sintética")
+    # Do texto até a empresa: quatro listas, dois botões e o link.
+    for _ in range(7):
+        pagina.keyboard.press("Tab")
+    expect(oficina).to_be_focused()
+    pagina.keyboard.press("Enter")
+    expect(
+        pagina.get_by_role("heading", level=1, name="Oficina Sintética")
+    ).to_be_visible()
+    identidade = pagina.get_by_role("region", name="Identidade")
+    expect(identidade.get_by_text("Desatualizado", exact=True)).to_have_count(3)
+    _nada_passa_da_largura(pagina)
+
+    pagina.goto(f"{app_url}/empresas/nao-existe")
+    expect(pagina.get_by_role("heading", name="Empresa não encontrada")).to_be_visible()
+
+
 def _revisar_plano_de_prospeccao(pagina: Page, app_url: str, manual: bool = False):
     """Do menu até a revisão do plano: UF RJ, meta 10 e orçamento 100 (nada vai ao servidor ainda)."""
     from playwright.sync_api import expect

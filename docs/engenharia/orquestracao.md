@@ -228,10 +228,20 @@ Todas as peças ficam sobre o mesmo armazenamento (a mesma conexão), para que a
 1. **Partida.** A execução precisa estar `na_fila` (o orquestrador a inicia), `rodando`, `pausando` ou `cancelando`. Em outro estado (`concluida`, `falhou`, `cancelada`, `pausada`), `executar` levanta `OrquestracaoInvalida` e nada é gravado. Depois vêm a posse e, se a execução já tem itens, a retomada.
 2. **Cancelamento.** O sinal `cancelada` da parte 1 é "a execução não está `rodando`", lido do banco. Pedir cancelamento ou pausa pelo `Ciclo` faz o laço parar antes de admitir a próxima Action.
 3. **Reserva.** Como na parte 1, mas no orçamento compartilhado. `AguardandoVez` (o rodízio deu a vez a outra execução) faz o laço chamar `esperar` e pedir de novo; o cancelamento é conferido a cada volta.
-4. **Item.** Numa transação só, o orquestrador confere a posse e que a execução ainda está `rodando`, grava pelo `ServicoGrafo` o retrato do roteador com só a Action escolhida (que vira um WorkItem pendente), toma o lease dele pela fila (`duracao_do_lease_s`) e vincula a reserva a esse lease. Se a execução não está `rodando`, a reserva é liberada e a Action volta às pendentes. Outro processo não grava no meio desse passo: a trava de escrita é uma só. Parada ou erro inesperado no meio desfaz o passo inteiro; se a fila recusa o vínculo, o item é devolvido antes de o erro subir.
+4. **Item.** Numa transação só, o orquestrador confere a posse e que a execução ainda está `rodando`, grava pelo `ServicoGrafo` o retrato do roteador com só a Action escolhida (que vira um WorkItem pendente), toma o lease dele pela fila (`duracao_do_lease_s`) e vincula a reserva a esse lease. Se a execução não está `rodando`, a reserva é liberada e a Action volta às pendentes. Outro processo não grava no meio desse passo: a trava de escrita é uma só. Queda do processo ou erro inesperado no meio desfaz o passo inteiro. Se o vínculo é recusado, vale a seção "Vínculo recusado".
 5. **Ação.** Grava o checkpoint (`{"passo": n}`), roda o adaptador fora de qualquer transação, mede e renova o lease.
 6. **Conclusão, numa transação.** Confirma o gasto, grava o grafo com o resultado (se a execução ainda aceita conteúdo novo), conclui o item (o resultado gravado é só `{"arestas", "gasto"}`) e registra o RunEvent do término. Ou tudo confirma, ou nada.
 7. **Falha.** Erro no adaptador, no medidor ou em qualquer gravação devolve o item à fila (`falhar`), libera a reserva e para a execução com o código `erro`; o erro sobe. Um item que não está pendente na hora de ser tomado (já trabalhado) também para com `erro`, sem rodar nada.
+
+### Vínculo recusado (#309)
+
+Se o processo para entre a reserva e o vínculo por mais que o prazo dela, o vínculo é recusado. O orquestrador confere a causa dentro da mesma transação:
+
+- **Prazo vencido** (o lease do item ou a reserva): o passo inteiro é desfeito (nada de WorkItem, lease ou vínculo novo; o item que já estava gravado continua `pendente`, com as mesmas tentativas), a Action volta às pendentes e o laço a admite de novo, com reserva nova. Antes de tentar, a posse é renovada: se outro orquestrador assumiu, este levanta `PosseDoOrquestradorPerdida` sem mudar o estado da execução.
+- **Limite.** Depois de `TENTATIVAS_DO_VINCULO` (3) recusas seguidas por prazo, a execução para `pausada` com o código `reserva_expirada` e pode ser retomada. Um vínculo aceito zera a contagem.
+- **Outro motivo:** o item é devolvido à fila, o erro sobe e a execução para com `erro`.
+
+Isso cobre a parada **antes** do vínculo. Uma parada depois dele, maior que o lease, ainda é recusada no checkpoint e termina em `erro`.
 
 ### Parada
 
@@ -249,6 +259,7 @@ A última transição da execução e o RunEvent `orquestracao_parada` são grav
 | Erro no laço | `erro` | `falhou`, com o motivo `erro_interno` (ou o fechamento do pedido, se havia um) |
 | Execução retomada em que, sem Action que possa rodar, resta pista adiada por fonte aberta | `fonte_indisponivel` | `pausada` |
 | Na retomada, um nome que antes resolvia não resolve (seção "Retomada") | `nome_nao_resolvido` | `pausada` (ou o fechamento do pedido, se havia um) |
+| `TENTATIVAS_DO_VINCULO` recusas seguidas do vínculo por prazo vencido (seção "Vínculo recusado") | `reserva_expirada` | `pausada` (ou o fechamento do pedido, se havia um) |
 
 Nenhum estado final é gravado enquanto a execução tem item sob lease válido. A única exceção é o item que este orquestrador acabou de largar e cujo lease ainda é do próprio consumidor; se o lease venceu e outro consumidor tomou o item, ele volta a impedir. Com um item assim (de outro consumidor da fila), a parada levanta `OrquestracaoInvalida` e a execução continua como estava; na parada por erro, sobe o erro original.
 
@@ -276,7 +287,11 @@ Vale para a execução pausada e retomada pelo `Ciclo` e para a interrompida pel
 5. **Adaptador.** A Action já gravada mantém o adaptador do grafo, mesmo que a fonte dele esteja aberta: ela é adiada, não trocada.
 6. Se o grafo não se reconstrói (a política passou a negar uma Action gravada, o adaptador gravado sumiu ou um item concluído não tem o gasto), salvo o caso do nome abaixo, a execução para com `erro` (`RetomadaDivergente`), sem rodar nada.
 
-**Nome que deixou de resolver (#288).** A reconstrução avalia de novo a política, e ela consulta o DNS. Se o roteador nega por `dns_nao_resolveu` o recurso de uma Action gravada, ou um recurso que o grafo não registrou como negado por esse motivo, a execução para `pausada` com o código `nome_nao_resolvido`, sem rodar nem gravar item, e pode ser retomada. Um nome que já não resolvia quando foi descartado continua descartado. Os outros motivos de negação seguem a regra de antes: se uma Action gravada deixa de ser emitida, é `RetomadaDivergente` e a execução termina `falhou`. O orquestrador não distingue falha passageira de domínio que deixou de existir: nesse caso cada retomada volta a `pausada`, até alguém cancelar.
+**Nome que deixou de resolver (#288, #309).** A retomada avalia de novo a política, e ela consulta o DNS. Se o roteador nega por `dns_nao_resolveu` o recurso de uma Action gravada, ou um recurso que o grafo não registrou como negado por esse motivo, a execução para `pausada` com o código `nome_nao_resolvido`, sem rodar nem gravar item, e pode ser retomada. Um nome que já não resolvia quando foi descartado continua descartado enquanto não resolve; se voltar a resolver, a Action dele roda. O orquestrador não distingue falha passageira de domínio que deixou de existir: nesse caso cada retomada volta a `pausada`, até alguém cancelar.
+
+- **Sem item gravado**, a falha de nome numa semente também pausa, quando outro orquestrador já a conduziu ou o `Ciclo` a retomou de uma pausa (evento `execucao_retomada`). Numa primeira rodada, o nome que não resolve é descartado e a execução segue.
+- **A negativa vence a falha de nome.** Antes de pausar, a política é consultada para cada Action gravada cujo adaptador ainda está na lista, inclusive as que a reconstrução não alcançou. Se ela nega uma delas por outro motivo, é `RetomadaDivergente` e a execução termina `falhou`. A recusa de um recurso que ainda não virou item é descartada, com ou sem falha de nome.
+- Fora da falha de nome, se uma Action gravada deixa de ser emitida, é `RetomadaDivergente` e a execução termina `falhou`.
 
 **Recuperação após reinício.** `Ciclo(..., posse_de=lambda ws: PosseSqlite(arm, workspace_id=ws))` faz `recuperar_apos_reinicio` manter a execução cuja posse ainda está no prazo, mesmo sem item em execução. Vencida a posse, a recuperação assume uma geração nova, para o dono antigo não gravar mais, e a solta na mesma transação; o próximo orquestrador conta a execução como retomada. A posse tem de usar a mesma conexão dos RunEvents. Sem `posse_de`, só o lease do item conta: é o caso da web hoje, que não usa o orquestrador. Quem o ligar à web passa `posse_de` no `Ciclo` da subida.
 
@@ -288,7 +303,9 @@ Com um `ArmazenamentoOrcamento` injetado, o `BudgetLedger` é a visão de um `do
 - **Validade da reserva.** Sem vínculo, a reserva vale até `validade_da_reserva_s`. `vincular(reserva, work_item_id, dono_do_lease, tentativa)` a liga ao lease de um WorkItem da própria execução; daí em diante ela vale enquanto o lease vale (item `em_execucao`, mesmo dono do lease, mesma tentativa, prazo no futuro). Lease vencido ou item falhado liberam a reserva sozinhos, e ela não pode mais ser confirmada (`ReservaInvalida`). Um item já cobrado não é vinculado de novo: o reprocesso cobra uma vez só.
 - **Rodízio (justiça).** A espera de uma execução é o número de admissões, de qualquer dono, desde a última admissão dela (ou desde que ela começou a pedir). Quem pede recebe `AguardandoVez`, sem reservar nada, se outra execução com demanda viva espera há `max_passos_sem_admissao` (N) admissões ou mais e há mais tempo que ela. O limite vale para até N+1 execuções pedindo ao mesmo tempo: com orçamento suficiente, nenhuma delas fica mais de N admissões sem a sua. Com mais que N+1 não há como servir todas dentro de N, porque cada admissão atende uma só. A demanda vale por `validade_da_vez_s` sem ser renovada (um processo que morreu deixa de segurar a vez). O rodízio conta a partir do primeiro pedido registrado: a trava do SQLite não tem fila, então um processo que ainda espera a trava ainda não está no rodízio.
 - **Violação.** Gasto acima do reservado fecha a admissão do orçamento inteiro, para todos os donos.
-- **Imutável.** Os limites de um orçamento aberto, os gastos confirmados e as violações não mudam nem são apagados (gatilhos `registro_imutavel`). Abrir de novo com outros limites é `ConflitoDeIdentidade`.
+- **O que o banco recusa, mesmo por SQL direto** (gatilhos das migrações 0008 e [`0011_gatilhos_do_orcamento.sql`](../../src/raio_x/db/migrations/sqlite/transacional/0011_gatilhos_do_orcamento.sql)): mudar os limites de um orçamento aberto, apagá-lo ou trocar o `rowid` dele; diminuir o confirmado; mudar o dono, a estimativa ou a data de criação de uma reserva; ligar uma reserva a um item de outra execução, no `INSERT` e no `UPDATE`; mudar ou apagar um gasto ou uma violação; e `INSERT OR REPLACE` sobre orçamento, reserva, gasto ou violação.
+- **O que ele não confere:** que o confirmado é a soma dos gastos (um `UPDATE` que o aumente é aceito, como um `INSERT` de gasto novo), o contador `admissoes`, o prazo `expira_em` e o vínculo da reserva ao lease (`work_item_id`, `dono_do_lease` e `tentativa`, salvo o item ser da execução dona), a tabela `orcamento_vez` e o `DELETE` de uma reserva, que é a liberação. Quem pode alterar o esquema pode remover os gatilhos.
+- **Recusas do adaptador.** Abrir de novo com outros limites é `ConflitoDeIdentidade`. Limite, estimativa ou gasto que não seja um inteiro de 0 a 2^63-1 é `ExecucaoInvalida`, sem gravar.
 
 ## Disjuntor por fonte e failover (#216)
 
@@ -370,7 +387,7 @@ Configuração inválida levanta `ConfiguracaoInvalida` com o nome do campo (`pe
 
 ```bash
 uv run pytest tests/orquestracao tests/planejador_ia tests/pistas/test_pistas_substituir.py
-uv run pytest tests/persistencia_sqlite tests/execucao/test_grafo_migracao.py   # as migrações 0008 a 0010
+uv run pytest tests/persistencia_sqlite tests/execucao/test_grafo_migracao.py   # as migrações 0008 a 0011
 bash verificar.d/py-importlinter.sh
 python scripts/checar-mypy-estritos.py
 ```

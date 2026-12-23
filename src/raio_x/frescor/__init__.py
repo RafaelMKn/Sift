@@ -1,6 +1,6 @@
 """Política de validade dos dados por campo e por fonte (#269, parte 1 da #42).
 
-Contrato e configuração: `docs/engenharia/frescor.md`. Nada no produto chama o pacote ainda.
+Contrato e configuração: `docs/engenharia/frescor.md`. Quem usa: `raio_x.web.empresas_leitura` (#322).
 """
 
 from raio_x.frescor.erros import ConfiguracaoDeFrescorInvalida, FrescorRecusado
