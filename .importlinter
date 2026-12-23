@@ -163,7 +163,7 @@ layers =
     observacoes : pistas : discovery : frescor
     empresas
     coleta : db : catalogo : provedores_ia
-    erros : sanitizacao : arquivos : observabilidade
+    erros : sanitizacao : arquivos : observabilidade : mascara_cpf
 # Adaptadores de infraestrutura reaproveitam regras existentes do domínio.
 # Exceções não se aplicam aos contratos de ciclos nem de acesso ao db.
 ignore_imports =

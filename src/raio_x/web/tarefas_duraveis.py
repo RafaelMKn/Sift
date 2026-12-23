@@ -9,6 +9,11 @@ Uma tarefa da web é uma InvestigationRun avulsa com WorkItems (ADR 0010; contra
 - `verificar`: um item por linha, depois de todas as coletas.
 
 O progresso legado (`feitos`, `total`) sai da contagem desses itens: `total` é duas vezes as linhas.
+
+Um site (ou a verificação de uma linha) que gasta as tentativas não derruba a execução (#302): o
+item fica `falhou`, a linha sai como falha dele e os outros seguem. Falha do preparo, da gravação
+ou da própria fila derruba, e um lote sem nenhum site lido também.
+
 O banco guarda só o que o contrato permite: nenhum texto de falha, só um código do vocabulário
 fechado (`MOTIVOS_DE_FALHA`). O texto da exceção fica na memória do processo, como era.
 
@@ -41,6 +46,12 @@ from raio_x.erros import (
     ReferenciaInexistente,
     TransicaoInvalida,
 )
+from raio_x.coleta import (
+    ERRO_INESPERADO,
+    STATUS_SEM_ACESSO,
+    contar_erros_inesperados,
+    texto_erros_inesperados,
+)
 from raio_x.execucao.ciclo import ArmazenamentoCiclo, Ciclo
 from raio_x.execucao.eventos import agora_utc
 from raio_x.execucao.fila import ArmazenamentoFila, Fila
@@ -55,7 +66,10 @@ from raio_x.web.processamento import (
     Registro,
     avaliar_itens,
     configurar_verificacao,
+    linha_sem_coleta,
+    linha_sem_verificacao,
     preparar_processamento,
+    texto_da_falha,
     verificar_linha,
 )
 from raio_x.web.tarefas_erros import AcaoRecusada, LoteEmAndamento, TarefaNaoEncontrada
@@ -167,6 +181,10 @@ class RelatorioSubida:
     recuperadas: tuple[str, ...] = ()
     retomadas: tuple[str, ...] = ()
     lotes_reconciliados: tuple[str, ...] = ()
+
+
+class _FalhaDaLinha(Exception):
+    """O erro é do site ou da verificação de uma linha, não da tarefa. A causa fica em `__cause__`."""
 
 
 def _novo_id() -> str:
@@ -384,16 +402,26 @@ class _Passada:
             )
 
     def _sem_itens(self) -> bool:
-        """Sem item para tomar: conclui, falha, ou espera. Verdadeiro quando a passada acabou."""
-        contagens = self._contagens()
-        if contagens.get("falhou"):
+        """Sem item para tomar: conclui, falha, ou espera. Verdadeiro quando a passada acabou.
+
+        Só o preparo derruba a execução aqui. Item de linha `falhou` é linha com falha: o erro que
+        derruba a tarefa já a falhou na mesma transação do item (`_item_falhou`).
+        """
+        if self._preparo_falhou():
             return self._falhar("limite_de_tentativas")
+        contagens = self._contagens()
         if contagens.get("pendente") or contagens.get("em_execucao"):
             self.dono.execucao.esperar(
                 PASSO_DE_ESPERA_S
             )  # lease de outro dono, ou um pedido a fechar
             return False
         return self._concluir()
+
+    def _preparo_falhou(self) -> bool:
+        return any(
+            c["acao"] == ACAO_PREPARAR and c["estado"] == "falhou"
+            for c in self.porta.contar_work_items(self.dono.ws, self.run_id)
+        )
 
     # ------------------------------------------------------------------ itens
     def _processar(self, item: Any) -> bool:
@@ -423,20 +451,41 @@ class _Passada:
             )
 
     def _item_falhou(self, item: Any, erro: Exception) -> bool:
-        self.dono.registrar_erro(self.run_id, erro)
-        _LOG.exception("tarefa_falhou", extra={"tarefa_id": self.run_id})
+        """Gasta a tentativa. Falso quando o erro derrubou a execução.
+
+        A falha da linha não passa pela mensagem nem pelo traceback da exceção, que podem trazer
+        conteúdo da página. A que não é da linha falha o item e a execução na mesma transação:
+        um item de linha `falhou` numa execução que segue é sempre linha com falha (#302).
+        """
+        da_linha = isinstance(erro, _FalhaDaLinha)
+        if isinstance(erro, _FalhaDaLinha):
+            self._avisar_falha_da_linha(item, erro.__cause__)
+        else:
+            self.dono.registrar_erro(self.run_id, erro)
+            _LOG.exception("tarefa_falhou", extra={"tarefa_id": self.run_id})
+        derrubou = False
         try:
             with self.ciclo.eventos.transacao():
-                novo = self.fila.falhar(item)
-                if novo.estado == "falhou":
+                if self.fila.falhar(item).estado == "falhou":
                     self.ciclo.eventos.registrar_termino_item(
                         self.dono.ws, self.run_id, item.work_item_id
                     )
+                    if not da_linha:
+                        derrubou = self._falhar("limite_de_tentativas")
         except LeaseInvalido:
             return True
-        if novo.estado != "falhou":
-            return True  # sobra tentativa: o laço toma o item de novo
-        return not self._falhar("limite_de_tentativas")
+        return not derrubou
+
+    def _avisar_falha_da_linha(self, item: Any, causa: BaseException | None) -> None:
+        coleta = item.acao == ACAO_COLETAR
+        _LOG.warning(
+            ERRO_INESPERADO if coleta else "erro_na_verificacao_da_linha",
+            extra={
+                "tarefa_id": self.run_id,
+                "item": _escopo_da_linha(item.escopo)[1],
+                "tipo_erro": type(causa).__name__,
+            },
+        )
 
     def _preparar(self, item: Any) -> Registro:
         self.produtos, self.rodada = preparar_processamento(
@@ -479,7 +528,11 @@ class _Passada:
         if self._buscar is None:
             self._buscar = self._navegador.enter_context(self.dono.fabrica_buscador())
         self.dono.etapa(self.run_id, f"Coletando {aval['url_bruta']}")
-        registro = {**coletar_linha(aval, self._buscar), "rodada": rodada}
+        try:
+            coletado = coletar_linha(aval, self._buscar)
+        except Exception as erro:  # noqa: BLE001 — erro do site: a fila decide a nova tentativa.
+            raise _FalhaDaLinha from erro
+        registro = {**coletado, "rodada": rodada}
         salvar_coleta(
             [registro], self.pasta
         )  # o markdown vai para md/, o item guarda o resto
@@ -489,11 +542,21 @@ class _Passada:
         itens = self.porta.listar_work_items_por_acao(self.dono.ws, self.run_id, acao)
         return {i["escopo"]: i["resultado_parcial"] for i in itens}
 
+    def _linhas_coletadas(self) -> dict[str, Registro]:
+        """A coleta de cada linha; o item sem resultado gastou as tentativas e vira falha do site."""
+        linhas = self._resultados(ACAO_COLETAR)
+        for escopo, linha in linhas.items():
+            if linha is None:
+                rodada = self._entrar_na_rodada()
+                falha = linha_sem_coleta(self._avaliar()[escopo])
+                linhas[escopo] = {**falha, "rodada": rodada}
+        return linhas
+
     def _fechar_coleta(self) -> dict[str, Registro]:
         """Fim da coleta: fecha o navegador e grava, como antes, o `resultado.json` só com a coleta."""
         self._navegador.close()
         if self._coletas is None:
-            self._coletas = self._resultados(ACAO_COLETAR)
+            self._coletas = self._linhas_coletadas()
         if not self._coleta_salva:
             _gravar(self.pasta / "resultado.json", list(self._coletas.values()))
             self._coleta_salva = True
@@ -515,9 +578,16 @@ class _Passada:
             self.run_id,
             f"Analisando potencial, segmento, porte e fit {item.recurso}",
         )
-        return verificar_linha(
-            self._config, copy.deepcopy(coleta), self.pasta, self.produtos, analisando
-        )
+        try:
+            return verificar_linha(
+                self._config,
+                copy.deepcopy(coleta),
+                self.pasta,
+                self.produtos,
+                analisando,
+            )
+        except Exception as erro:  # noqa: BLE001 — erro desta linha: a fila decide a nova tentativa.
+            raise _FalhaDaLinha from erro
 
     # ------------------------------------------------------------------ fim da execução
     def _concluir(self) -> bool:
@@ -527,8 +597,22 @@ class _Passada:
         quem perde a corrida (um pedido de outro app, ou outra instância que concluiu a mesma
         execução) não grava nada, e não há estado provisório que a rota de ativação ou outro processo
         possa ler.
+
+        Lote em que todos os sites acessados falharam não conclui: falha, como na tarefa em memória,
+        com o `resultado.json` só da coleta e o lote anterior ainda ativo.
         """
-        resultados = list(self._resultados(ACAO_VERIFICAR).values())
+        coletas = self._coletas or self._linhas_coletadas()
+        falhas, acessados = contar_erros_inesperados(list(coletas.values()))
+        if self.plano.tipo == TIPO_LOTE and falhas and falhas == acessados:
+            self._fechar_coleta()  # o `resultado.json` do lote que falha é o da coleta
+            texto = texto_erros_inesperados(falhas, acessados)
+            self.dono.explicar_falha(self.run_id, f"{texto} O lote não foi ativado.")
+            return self._falhar("limite_de_tentativas")
+        verificadas = self._resultados(ACAO_VERIFICAR)
+        resultados = [
+            linha_sem_verificacao(coletas[escopo]) if linha is None else linha
+            for escopo, linha in verificadas.items()
+        ]
         _gravar(self.pasta / "resultado.json", resultados)
         try:
             with self.ciclo.eventos.transacao():
@@ -612,8 +696,11 @@ class TarefasDuraveis:
             self._etapas[run_id] = texto
 
     def registrar_erro(self, run_id: str, erro: BaseException) -> None:
+        self.explicar_falha(run_id, texto_da_falha(erro))
+
+    def explicar_falha(self, run_id: str, texto: str) -> None:
         with self._trava:
-            self._erros[run_id] = f"{type(erro).__name__}: {erro}"
+            self._erros[run_id] = texto
 
     def renovar(self, item: Any) -> None:
         """Estende o lease do item (a thread do lease; uma conexão própria)."""
@@ -701,11 +788,13 @@ class TarefasDuraveis:
         plano = self._plano_de(porta, run_id)
         if plano is None:
             return None  # execução que não é tarefa da web
-        contagens = _por_estado(
-            porta.contar_work_items(self.ws, run_id), com_preparo=False
-        )
+        brutas = porta.contar_work_items(self.ws, run_id)
+        contagens = _por_estado(brutas, com_preparo=False)
         total = sum(contagens.values()) if linha["iniciada_em"] else 0
         extra: Registro = {}
+        aviso = self._aviso_de(porta, linha, plano, brutas)
+        if aviso is not None:
+            extra["aviso"] = aviso
         if com_funil and linha["iniciada_em"]:
             # Só depois de a execução sair da fila: antes, `total` é 0 e a soma do funil tem de ser `total`.
             extra["funil"] = {e: contagens.get(e, 0) for e in ESTADOS_DO_ITEM}
@@ -728,6 +817,32 @@ class TarefasDuraveis:
             "motivo": linha["motivo"],
             **extra,
         }
+
+    def _aviso_de(
+        self,
+        porta: PortaTarefas,
+        linha: dict[str, Any],
+        plano: _Plano,
+        contagens: list[dict[str, Any]],
+    ) -> str | None:
+        """A contagem de sites que falharam (#291), quando a coleta acabou e a tarefa não falhou."""
+        if linha["estado"] == "falhou":
+            return None
+        estados = {c["estado"] for c in contagens if c["acao"] == ACAO_COLETAR}
+        if "falhou" not in estados or estados & {"pendente", "em_execucao"}:
+            return None
+        itens = porta.listar_work_items_por_acao(
+            self.ws, linha["investigation_run_id"], ACAO_COLETAR
+        )
+        falhas = sum(i["estado"] == "falhou" for i in itens)
+        acessados = falhas + sum(
+            i["estado"] == "concluido"
+            and i["resultado_parcial"]["status_coleta"] not in STATUS_SEM_ACESSO
+            for i in itens
+        )
+        if plano.tipo == TIPO_LOTE and falhas == acessados:
+            return None  # o lote vai falhar, com a mesma contagem no `erro`
+        return texto_erros_inesperados(falhas, acessados)
 
     def listar(self) -> list[Registro]:
         """Todas as tarefas da web, da mais nova para a mais antiga, sem teto (como a memória)."""

@@ -13,7 +13,7 @@ A [ADR 0007](../adr/0007-camadas-e-erros.md) registra a decisão. A [configuraç
 | Domínio, acima de `evidencias` | `oportunidades` (#292): [oportunidade por oferta e briefing](oportunidades.md), sem IA, banco, rede nem relógio; não depende de `db`, `web`, `coleta` ou `catalogo`, nem importa `provedores_ia` diretamente |
 | Domínio | `analise`, `contatos`, `guardrails_*`, `liberacao`, `portfolio`, `verificacao_evidencia`, `planejador_ia` (#203); `orquestracao` (#196), acima de `observacoes`, `pistas` (#150), `discovery` (#153) e [`frescor`](frescor.md) (#269), e, abaixo deles, `empresas` (#102); `site` (#169, #170), na mesma linha de `contatos`, com o [conector de sites](site.md): transporte e extração; `evidencias` (#200), acima de `verificacao_evidencia` e `observacoes`, que usa a função literal e as portas de leitura (contrato em [evidências](evidencias.md)) |
 | Infraestrutura | `coleta`, `db`, `catalogo`, `provedores_ia` |
-| Núcleo compartilhado | `erros`, `sanitizacao`, `arquivos`, `observabilidade` |
+| Núcleo compartilhado | `erros`, `sanitizacao`, `arquivos`, `observabilidade`, `mascara_cpf` |
 
 Uma camada pode alcançar diretamente uma camada inferior; o contrato não exige que todos os imports passem pela camada imediatamente abaixo. Módulos de uma mesma camada podem depender uns dos outros sem ciclos. Nenhum caminho estático de `web` para `db` ou para `catalogo` é permitido, nem via aplicação.
 

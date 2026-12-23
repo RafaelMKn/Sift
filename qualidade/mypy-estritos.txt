@@ -9,6 +9,7 @@ raio_x.listas.normalizacao
 raio_x.provedores_ia
 raio_x.arquivos
 raio_x.observabilidade
+raio_x.mascara_cpf
 raio_x.sanitizacao
 raio_x.web
 raio_x.web.app

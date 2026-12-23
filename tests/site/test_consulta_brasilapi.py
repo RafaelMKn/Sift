@@ -403,11 +403,11 @@ def test_o_modulo_nao_importa_banco_exportacao_nem_log():
             nomes.add(no.module)
             nomes.update(f"{no.module}.{item.name}" for item in no.names)
     assert {n for n in nomes if n.startswith("raio_x.")} == {
-        "raio_x.catalogo.rfb",
-        "raio_x.catalogo.rfb.mascarar_cpf_no_nome",
         "raio_x.empresas",
         "raio_x.empresas.IdentidadeInvalida",
         "raio_x.empresas.normalizar_cnpj",
+        "raio_x.mascara_cpf",
+        "raio_x.mascara_cpf.mascarar_cpf_no_nome",
         "raio_x.site.ritmo",
         "raio_x.site.ritmo.Ritmo",
     }
