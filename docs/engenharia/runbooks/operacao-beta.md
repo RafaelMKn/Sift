@@ -47,7 +47,7 @@ O JSON traz `saida`, a pasta de dados em uso, e `ia.configurado`. O `readlink` m
 Use `Ctrl+C` no terminal da aplicação. Se o terminal foi fechado e ela continuou no ar, encerre pelo processo, com as [variáveis](#antes-de-começar) definidas. Sem `PORTA`, o comando recusa, para não encerrar outras instâncias:
 
 ```bash
-pkill -TERM -f "raio_x web .*--porta ${PORTA:?}"
+pkill -TERM -f "raio_x web .*--porta ${PORTA:?}( |\$)"
 ```
 
 Uma tarefa que estava rodando volta à fila na próxima subida, e os itens já concluídos não são refeitos ([executor e subida](../execucao-tarefas.md#executor-e-subida)). Tarefa pausada continua pausada.
@@ -105,11 +105,12 @@ O backup cobre `saida/`, com os dois bancos SQLite. Ficam de fora:
 
 ## Restaurar
 
-Primeiro ensaie numa pasta vazia, sem tocar nos dados atuais. Troque o nome do arquivo pelo seu:
+Primeiro ensaie numa pasta vazia, sem tocar nos dados atuais. Ela é criada fechada para os outros usuários da máquina, e os dados vão para dentro dela. Troque o nome do arquivo pelo seu:
 
 ```bash
 BACKUP=~/backups-sift/sift-backup-20261231T120000Z.tar.gz
-"$SIFT" restaurar "$BACKUP" ~/ensaio-restauracao
+install -d -m 700 ~/ensaio-restauracao
+"$SIFT" restaurar "$BACKUP" ~/ensaio-restauracao/saida
 ```
 
 Se terminar com `Restaurado em:`, o arquivo está íntegro. Apague a pasta do ensaio (`rm -r ~/ensaio-restauracao`), pare a aplicação e restaure de verdade:
