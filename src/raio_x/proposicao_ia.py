@@ -63,7 +63,7 @@ _PROMESSA = re.compile(
     re.IGNORECASE,
 )
 # Marca HTML (`<` colado a letra, `/`, `!` ou `?`), entidade HTML e link do Markdown.
-_MARCACAO = re.compile(r"<[a-z/!?]|&(?:#\w+|[a-z]{2,}\d*);|\]\(", re.IGNORECASE)
+_MARCACAO = re.compile(r"<[a-z/!?]|&(?:#\w+|[a-z]{2,}[0-9]*);|\]\(", re.IGNORECASE)
 _LINK = re.compile(
     r"\b[a-z][a-z0-9+.-]*://|\bwww\.|\bdata:[a-z]+/"
     r"|\b(?:javascript|vbscript|mailto|tel|sms|whatsapp):\S",
