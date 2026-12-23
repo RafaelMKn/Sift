@@ -110,7 +110,7 @@ O EvidenceRef grava o veredito, o método, o `valor_evidenciado` e o `valor_sha2
 | Estado | Condição |
 | --- | --- |
 | `desconhecido` | Nenhuma evidência sustenta o Claim. Evidência que diverge do valor do Claim (`nao_sustenta` pelo método `campo`) não sustenta: fica consultável, mas sozinha deixa o Claim `desconhecido`. |
-| `conflitante` | **Duas ou mais evidências distintas** (`evidence_id` diferentes), que sustentam ou que divergem pelo método `campo`, mostram valores distintos, depois de normalizados, para o mesmo alvo e campo, e o Claim tem ao menos uma evidência que sustenta (L-104, L-107). Contam as evidências do Claim e as dos Claims irmãos (mesmo Workspace, mesmo alvo, mesmo campo normalizado), comparadas pelos pares `(evidence_id, valor_sha256)`. O valor registrado no próprio Claim não conta: a afirmação não é evidência. Todas as evidências ficam preservadas e consultáveis. |
+| `conflitante` | **Duas ou mais evidências distintas** (`evidence_id` diferentes), que sustentam ou que divergem pelo método `campo`, mostram valores distintos, depois de normalizados, para o mesmo alvo e campo, e o Claim tem ao menos uma evidência que sustenta (L-104, L-107). Contam as evidências do Claim e as dos Claims irmãos (mesmo Workspace, mesmo alvo, mesmo campo normalizado), comparadas pelos pares `(evidence_id, valor_sha256)`. O valor registrado no próprio Claim não conta: a afirmação não é evidência. Todas as evidências ficam preservadas e consultáveis. Não se aplica aos [campos com vários valores](#campos-com-vários-valores-264). |
 | `restrito` | Toda evidência que sustenta é de fonte restrita. Uma evidência livre junto da restrita tira o Claim desse estado. |
 | `desatualizado` | A evidência mais recente que sustenta foi coletada há mais que o `prazo` (exatamente no prazo ainda vale). |
 | `observado` | Há evidência do tipo `observado` que sustenta. |
@@ -121,6 +121,28 @@ Uma só evidência com valor diferente do Claim **não** é conflito e **não** 
 A mesma Evidence ligada a Claims irmãos também **não** é conflito. Um trecho que traz dois valores pode sustentar o Claim A (valor X) e o irmão B (valor Y): os dois vínculos levam hashes diferentes, mas há uma Evidence só, e um vínculo não é uma evidência nova. Nesse caso cada Claim fica `observado`, sustentado pelo mesmo trecho, e `situacao(...).evidencias` de cada um traz essa Evidence uma vez. Se outra Evidence distinta mostrar um valor que difere de algum desses pares, aí há conflito. O mesmo vale para uma Evidence que diverge de um Claim e sustenta o irmão: ela é uma só, e não há conflito.
 
 A natureza do Claim e as revisões humanas não mudam o estado nesta parte.
+
+### Campos com vários valores (#264)
+
+Uma empresa pode ter dois telefones válidos em páginas diferentes. Nos campos abaixo, valores distintos em evidências distintas coexistem: o Claim **não** fica `conflitante`, e as demais regras da tabela continuam valendo para cada Claim (sustentação, fonte restrita, frescor e tipo). Uma evidência que diverge do valor do Claim continua sem sustentá-lo: sozinha, deixa o Claim `desconhecido`; junto de uma que sustenta, não muda o estado pela regra de conflito e fica consultável.
+
+O conjunto é `CAMPOS_MULTIVALORADOS`, em `raio_x.evidencias`, na versão `VERSAO_CAMPOS_MULTIVALORADOS = "1"`:
+
+- `canal_de_atendimento`
+- `cliente_citado`
+- `meio_de_pagamento`
+- `perfil_social`
+- `telefone`
+
+O nome do campo do Claim passa pela mesma normalização da relevância (NFKC, `casefold` e espaços colapsados): `TELEFONE` entra; `telefones`, `teléfone` e `cliente citado` ficam fora. Campo fora do conjunto, inclusive desconhecido, é de valor único.
+
+O conjunto é **fechado** para que um nome novo ou digitado errado não deixe de acusar divergência sem que alguém decida: na dúvida, a regra aponta o conflito. Para acrescentar um campo, numa issue e num PR:
+
+1. inclua o nome já normalizado em `CAMPOS_MULTIVALORADOS` (`src/raio_x/evidencias/estado.py`) e suba `VERSAO_CAMPOS_MULTIVALORADOS`;
+2. atualize a lista deste documento;
+3. atualize a lista esperada e a versão em `tests/evidencias/test_evidencias_multivalorados.py`.
+
+O estado é derivado a cada leitura, então a mudança vale para os dados já gravados, sem migração.
 
 ## Revisão humana auditada
 
