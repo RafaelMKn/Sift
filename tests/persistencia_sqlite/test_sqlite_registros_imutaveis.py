@@ -22,6 +22,7 @@ SHA = "a" * 64
 
 # Gatilho `BEFORE DELETE` -> tabela, nos dois arquivos.
 GATILHOS_DE_DELETE = {
+    "briefing_versao_imutavel_delete": "briefing_versao",
     "claim_evidence_imutavel_delete": "claim_evidence",
     "claim_evidence_ref_imutavel_delete": "claim_evidence_ref",
     "claim_imutavel_delete": "claim",
@@ -34,6 +35,15 @@ GATILHOS_DE_DELETE = {
     "grafo_descarte_imutavel_delete": "grafo_descarte",
     "grafo_no_imutavel_delete": "grafo_no",
     "migracao_lead_imutavel_delete": "migracao_lead",
+    "oportunidade_claim_evidencia_imutavel_delete": "oportunidade_claim_evidencia",
+    "oportunidade_claim_imutavel_delete": "oportunidade_claim",
+    "oportunidade_contraindicacao_claim_imutavel_delete": "oportunidade_contraindicacao_claim",
+    "oportunidade_contraindicacao_imutavel_delete": "oportunidade_contraindicacao",
+    "oportunidade_fit_evidencia_imutavel_delete": "oportunidade_fit_evidencia",
+    "oportunidade_fit_imutavel_delete": "oportunidade_fit",
+    "oportunidade_imutavel_delete": "oportunidade",
+    "oportunidade_proposicao_imutavel_delete": "oportunidade_proposicao",
+    "oportunidade_vigencia_imutavel_delete": "oportunidade_vigencia",
     "orcamento_gasto_imutavel_delete": "orcamento_gasto",
     "orcamento_violacao_imutavel_delete": "orcamento_violacao",
     "posse_orquestrador_sem_delete": "posse_orquestrador",
@@ -77,6 +87,7 @@ def _conferir_gatilhos(conexoes: list[sqlite3.Connection]) -> None:
 
 _RECURSO = {"recurso_tipo": "dominio", "recurso_valor": "example.com"}
 _EXECUCAO = {"investigation_run_id": "run-1"}
+_ANALISE = {"oportunidade_id": "op-1"}
 _NO = {"tipo": "dominio", "valor": "example.com", "criado_em": AGORA}
 
 # Na ordem das chaves estrangeiras. `None` no lugar da troca: tabela que só serve de apoio.
@@ -381,6 +392,85 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
         "posse_orquestrador",
         {"investigation_run_id": "run-1", "geracao": 2, "expira_us": 0},
         {"geracao": 1},
+    ),
+    (
+        "oportunidade",
+        {
+            **_ANALISE,
+            "alvo_tipo": "company",
+            "alvo_id": "c-1",
+            "oferta_id": "o-1",
+            "oferta_sha256": SHA,
+            "chave_de_entrada": SHA,
+            "chave_da_ia": "sem_ia",
+            "versao_regras": "1",
+            "estado": "contraindicada",
+            "motivos": "[]",
+            "criada_em": AGORA,
+            "conteudo_sha256": SHA,
+        },
+        {"estado": "pendente"},
+    ),
+    (
+        "oportunidade_fit",
+        {
+            **_ANALISE,
+            "estado": "pontuado",
+            "nota": 7,
+            "chave_do_fit": SHA,
+            "codigo": "calculado",
+        },
+        {"nota": 10},
+    ),
+    ("oportunidade_fit_evidencia", {**_ANALISE, "evidence_id": "ce-1"}, {}),
+    (
+        "oportunidade_proposicao",
+        {**_ANALISE, "codigo": "proposta", "condicoes": "[]"},
+        {"hipotese": "Outra."},
+    ),
+    (
+        "oportunidade_claim",
+        {
+            **_ANALISE,
+            "claim_id": "cl-1",
+            "papel": "contraindicacao",
+            "marca": SHA,
+            "citado": 1,
+        },
+        {"citado": 0},
+    ),
+    (
+        "oportunidade_claim_evidencia",
+        {**_ANALISE, "claim_id": "cl-1", "evidence_id": "ce-1"},
+        {},
+    ),
+    (
+        "oportunidade_contraindicacao",
+        {**_ANALISE, "posicao": 0, "descricao": "Já resolvido."},
+        {"descricao": "Outra."},
+    ),
+    (
+        "oportunidade_contraindicacao_claim",
+        {**_ANALISE, "posicao": 0, "claim_id": "cl-1"},
+        {},
+    ),
+    (
+        "oportunidade_vigencia",
+        {**_ANALISE, "sequencia": 1, "em": AGORA},
+        {"em": "outra"},
+    ),
+    (
+        "briefing_versao",
+        {
+            **_ANALISE,
+            "versao": 2,
+            "autor": "revisora-1",
+            "motivo": "ajuste",
+            "texto_da_pessoa": "Texto sintético.",
+            "em": AGORA,
+            "conteudo_sha256": SHA,
+        },
+        {"texto_da_pessoa": "Outro."},
     ),
 ]
 

@@ -35,7 +35,10 @@ def conexao(tmp_path: Path):
 
 def test_issue_257_0010_preserva_esquema_e_dados_e_nao_reaplica(conexao) -> None:
     antes = set(conexao.iterdump())
-    assert banco.aplicar_migracoes(conexao, PASTA) == ["0010_posse_do_orquestrador"]
+    assert banco.aplicar_migracoes(conexao, PASTA) == [
+        "0010_posse_do_orquestrador",
+        "0012_oportunidades",
+    ]
     assert antes <= set(conexao.iterdump())
     assert conexao.execute("PRAGMA foreign_key_check").fetchall() == []
     assert conexao.execute("PRAGMA integrity_check").fetchone() == ("ok",)
