@@ -13,6 +13,7 @@ from datetime import timedelta
 import pytest
 from evidencias_sinteticas import (
     ALVO,
+    CAMPO_UNICO,
     OUTRO_ALVO,
     PRAZO,
     TEL_1,
@@ -335,12 +336,12 @@ def test_revisao_concorrente_pelo_servico_confirma_uma_e_recusa_a_outra(backend)
 
 
 # ---------------------------------------------------------------------- pelo serviço
-def _cenario(backend):
+def _cenario(backend, campo="telefone"):
     servico, relogio = servico_sobre(backend.armazenamento, backend.observacoes)
     claim = servico.registrar_claim(
         WS_A,
         alvo=ALVO,
-        campo="telefone",
+        campo=campo,
         valor=TEL_1,
         dimensao="comercial",
         natureza="fato",
@@ -349,14 +350,15 @@ def _cenario(backend):
 
 
 def test_estados_pelo_servico_observado_conflitante_e_desatualizado(backend):
-    servico, relogio, claim = _cenario(backend)
+    # Campo de valor único: `telefone` aceita vários valores e não conflita (#264).
+    servico, relogio, claim = _cenario(backend, CAMPO_UNICO)
     ev1 = servico.registrar_evidencia(
         WS_A,
         snapshot_id="snap-1",
         trecho=TRECHO_TEL_1,
         url_origem=URL,
         tipo="observado",
-        observation_id="obs-tel-1",
+        observation_id="obs-unico-1",
     ).entidade
     assert servico.situacao(WS_A, claim.claim_id, prazo=PRAZO).estado is (
         EstadoClaim.DESCONHECIDO
@@ -371,7 +373,7 @@ def test_estados_pelo_servico_observado_conflitante_e_desatualizado(backend):
         trecho=TRECHO_TEL_2,
         url_origem=URL,
         tipo="observado",
-        observation_id="obs-tel-2",
+        observation_id="obs-unico-2",
     ).entidade
     servico.vincular(WS_A, claim.claim_id, ev2.evidence_id)
     situacao = servico.situacao(WS_A, claim.claim_id, prazo=PRAZO)

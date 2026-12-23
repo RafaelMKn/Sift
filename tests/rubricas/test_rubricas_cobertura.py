@@ -318,3 +318,107 @@ def test_evidencia_comum_a_varios_eixos_conta_uma_vez() -> None:
     assert eixo(resultado, "canais_de_contato").evidencias == ("ev-comum",)
     assert eixo(resultado, "site_proprio").evidencias == ("ev-comum",)
     assert resultado.evidencias == ("ev-comum",)
+
+
+def _em_outro_workspace(lado: str, ws: Any = "ws-segredo") -> Any:
+    """Claim no Workspace certo, com o outro só no EvidenceRef ou só na Evidence."""
+    base = situacao("email", claim_id="c2")
+    (vinc,) = base.evidencias
+    trocado = replace(getattr(vinc, lado), workspace_id=ws)
+    return replace(base, evidencias=(replace(vinc, **{lado: trocado}),))
+
+
+@pytest.mark.parametrize("lado", ["ref", "evidencia"])
+def test_issue_265_workspace_trocado_so_de_um_lado_e_recusado(lado: str) -> None:
+    for entrada in permutations([situacao("telefone"), _em_outro_workspace(lado)]):
+        with pytest.raises(MisturaDeWorkspace) as recusa:
+            avaliar_cobertura("outro", entrada)
+        assert "segredo" not in str(recusa.value)
+
+
+@pytest.mark.parametrize("lado", ["ref", "evidencia"])
+@pytest.mark.parametrize("ws", [None, 1, ["segredo"]])
+def test_issue_265_workspace_que_nao_e_texto_e_item_invalido(
+    lado: str, ws: Any
+) -> None:
+    with pytest.raises(EntradaInvalida, match="fora do contrato") as recusa:
+        avaliar_cobertura("outro", [_em_outro_workspace(lado, ws)])
+    assert not isinstance(recusa.value, MisturaDeWorkspace)
+
+
+def test_issue_265_evidencia_repetida_ou_unica_e_o_mesmo_claim() -> None:
+    unica = situacao("telefone", evidencias=("ev-a", "ev-b"))
+    a, b = unica.evidencias
+    repetida = replace(unica, evidencias=(b, a, b, a))
+    esperado = avaliar_cobertura("outro", [unica])
+    for entrada in permutations([unica, repetida]):
+        assert avaliar_cobertura("outro", entrada) == esperado
+    assert avaliar_cobertura("outro", [repetida]) == esperado
+
+
+def _com_outro_trecho(vinc: Any) -> Any:
+    return replace(vinc, evidencia=replace(vinc.evidencia, trecho="outro trecho"))
+
+
+def test_issue_265_mesmo_evidence_id_em_outra_ordem_e_o_mesmo_claim() -> None:
+    base = situacao("telefone", evidencias=("ev-a",))
+    (a,) = base.evidencias
+    outro = _com_outro_trecho(a)
+    entrada = [
+        replace(base, evidencias=(a, outro)),
+        replace(base, evidencias=(outro, a, outro)),
+    ]
+    assert avaliar_cobertura("outro", entrada) == avaliar_cobertura("outro", [base])
+
+
+@pytest.mark.parametrize("caso", ["evidencia_a_mais", "outro_trecho"])
+def test_issue_265_conteudo_diferente_continua_recusado(caso: str) -> None:
+    unica = situacao("telefone", evidencias=("ev-a",))
+    (a,) = unica.evidencias
+    extra = (
+        vinculo("claim-telefone", "ev-b")
+        if caso == "evidencia_a_mais"
+        else _com_outro_trecho(a)
+    )
+    diferente = replace(unica, evidencias=(a, a, extra))
+    for entrada in permutations([unica, diferente]):
+        with pytest.raises(EntradaInvalida, match="conteúdos diferentes"):
+            avaliar_cobertura("outro", entrada)
+
+
+@pytest.mark.parametrize("mistura", ["ref", "evidencia", "claim"])
+@pytest.mark.parametrize("invalido", sorted(set(_invalidas()) - {"claim_divergente"}))
+def test_issue_265_item_invalido_com_mistura_da_o_mesmo_erro(
+    invalido: str, mistura: str
+) -> None:
+    intruso = (
+        situacao("email", claim_id="c2", ws="ws-segredo")
+        if mistura == "claim"
+        else _em_outro_workspace(mistura)
+    )
+    itens = [situacao("site_oficial"), intruso, *_invalidas()[invalido]]
+    for entrada in permutations(itens):
+        with pytest.raises(EntradaInvalida) as recusa:
+            avaliar_cobertura("outro", entrada)
+        assert type(recusa.value) is EntradaInvalida
+        assert "segredo" not in str(recusa.value)
+
+
+@pytest.mark.parametrize(
+    "alvo",
+    [
+        Alvo("company", ["segredo"]),  # type: ignore[arg-type]
+        Alvo("company", {"segredo": 1}),  # type: ignore[arg-type]
+        Alvo("company", None),  # type: ignore[arg-type]
+        Alvo("company", 7),  # type: ignore[arg-type]
+        Alvo("company", ""),
+        Alvo("company", "   "),
+        Alvo("segredo", "empresa-sintetica"),
+        Alvo(["segredo"], "empresa-sintetica"),  # type: ignore[arg-type]
+    ],
+)
+def test_issue_265_alvo_fora_do_contrato_e_recusado_sem_eco(alvo: Alvo) -> None:
+    with pytest.raises(EntradaInvalida, match="alvo fora do contrato") as recusa:
+        avaliar_cobertura("outro", [situacao("telefone", alvo=alvo)])
+    assert "segredo" not in str(recusa.value)
+    assert recusa.value.__suppress_context__

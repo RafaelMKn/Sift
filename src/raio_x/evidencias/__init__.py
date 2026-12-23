@@ -14,6 +14,10 @@ from raio_x.evidencias.erros import (
     TrechoNaoEncontrado,
     VereditoInvalido,
 )
+from raio_x.evidencias.estado import (
+    CAMPOS_MULTIVALORADOS,
+    VERSAO_CAMPOS_MULTIVALORADOS,
+)
 from raio_x.evidencias.relevancia import ValidadorSemantico
 from raio_x.evidencias.servico import ServicoEvidencias
 from raio_x.evidencias.tipos import (
@@ -33,6 +37,8 @@ from raio_x.evidencias.tipos import (
 )
 
 __all__ = [
+    "CAMPOS_MULTIVALORADOS",
+    "VERSAO_CAMPOS_MULTIVALORADOS",
     "ArmazenamentoEmMemoria",
     "ArmazenamentoEvidencias",
     "Claim",

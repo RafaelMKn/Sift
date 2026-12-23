@@ -3,6 +3,7 @@
 import pytest
 from evidencias_sinteticas import (
     ALVO,
+    CAMPO_UNICO,
     PRAZO,
     TEL_1,
     TRECHO_TEL_1,
@@ -85,8 +86,9 @@ def test_ids_iguais_em_workspaces_diferentes_nao_se_misturam():
 
 def test_conflito_nao_atravessa_workspaces():
     c = montar()
-    a = claim_telefone(c, WS_A, valor=TEL_1)
-    b = claim_telefone(c, WS_B, valor="(11) 5555-0102")
+    # Campo de valor único: em `telefone` (#264) não haveria conflito nem dentro do Workspace.
+    a = claim_telefone(c, WS_A, valor=TEL_1, campo=CAMPO_UNICO)
+    b = claim_telefone(c, WS_B, valor="(11) 5555-0102", campo=CAMPO_UNICO)
     c.servico.vincular(WS_A, a.claim_id, evidencia(c, WS_A).evidence_id)
     c.servico.vincular(
         WS_B,

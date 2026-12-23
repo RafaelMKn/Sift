@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from evidencias_sinteticas import (
+    CAMPO_UNICO,
     INICIO,
     PAGINA,
     POLITICA_LIVRE,
@@ -41,6 +42,8 @@ AGORA = "2026-01-15T12:00:00+00:00"
 OBSERVACOES = (
     ("obs-tel-1", "snap-1", "telefone", TEL_1),
     ("obs-tel-2", "snap-1", "telefone", TEL_2),
+    ("obs-unico-1", "snap-1", CAMPO_UNICO, TEL_1),
+    ("obs-unico-2", "snap-1", CAMPO_UNICO, TEL_2),
     ("obs-horario", "snap-1", "horario", "9h às 18h"),
     ("obs-tel-restrito", "snap-restrito", "telefone", TEL_1),
 )
