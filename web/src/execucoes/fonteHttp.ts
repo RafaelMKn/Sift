@@ -126,6 +126,7 @@ async function detalheDaResposta(resposta: Response): Promise<string | null> {
 async function erroDaResposta(
   resposta: Response,
   quando404: string,
+  recusaComDetalhe: boolean,
 ): Promise<ErroFonte> {
   if (resposta.status === 404)
     return new ErroFonte(
@@ -137,6 +138,14 @@ async function erroDaResposta(
       "transicao_invalida",
       (await detalheDaResposta(resposta)) ?? MSG_TRANSICAO,
     );
+  if (recusaComDetalhe && resposta.status < 500) {
+    const detalhe = await detalheDaResposta(resposta);
+    const recusa = `O servidor recusou o pedido (${resposta.status})`;
+    return new ErroFonte(
+      "recusada",
+      detalhe ? `${recusa}: ${detalhe}` : `${recusa}.`,
+    );
+  }
   return new ErroFonte(
     "indisponivel",
     resposta.status >= 500
@@ -153,6 +162,7 @@ export function criarFonteHttp({
     caminho: string,
     metodo: "GET" | "POST",
     quando404 = MSG_NAO_ENCONTRADA,
+    recusaComDetalhe = false,
   ): Promise<unknown> {
     let resposta: Response;
     try {
@@ -164,7 +174,8 @@ export function criarFonteHttp({
     } catch {
       throw new ErroFonte("indisponivel", MSG_SEM_REDE);
     }
-    if (!resposta.ok) throw await erroDaResposta(resposta, quando404);
+    if (!resposta.ok)
+      throw await erroDaResposta(resposta, quando404, recusaComDetalhe);
     try {
       return await resposta.json();
     } catch {
@@ -239,7 +250,7 @@ export function criarFonteHttp({
     },
     async duplicar(id) {
       const { execucao } = lerTarefa(
-        await chamar(`${rota(id)}/duplicar`, "POST"),
+        await chamar(`${rota(id)}/duplicar`, "POST", undefined, true),
       );
       // A cópia é outra execução; o mesmo id seria um link de volta para a origem.
       if (execucao.investigation_run_id === id) return invalida();

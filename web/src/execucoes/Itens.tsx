@@ -30,14 +30,20 @@ interface PropsDaLista {
 
 function Tabela({ itens }: { itens: readonly ItemListado[] }) {
   return (
-    <div className="exec-tabela">
+    // A tabela rola na horizontal: o contêiner recebe foco para rolar pelo teclado.
+    <section
+      className="exec-tabela exec-tabela-itens"
+      aria-labelledby="exec-itens"
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: região rolável precisa de foco.
+      tabIndex={0}
+    >
       <table aria-labelledby="exec-itens">
         <thead>
           <tr>
             <th scope="col">Ação</th>
+            <th scope="col">Estado</th>
             <th scope="col">Recurso</th>
             <th scope="col">Escopo</th>
-            <th scope="col">Estado</th>
             <th scope="col">Tentativas</th>
             <th scope="col">Criado</th>
             <th scope="col">Atualizado</th>
@@ -47,11 +53,11 @@ function Tabela({ itens }: { itens: readonly ItemListado[] }) {
           {itens.map((i) => (
             <tr key={JSON.stringify([i.acao, i.recurso, i.escopo])}>
               <th scope="row">{i.acao}</th>
-              <td className="mono">{i.recurso}</td>
-              <td className="mono">{i.escopo}</td>
               <td>
                 <EstadoTag rotulo={ROTULO_ITEM[i.estado]} />
               </td>
+              <td className="mono">{i.recurso}</td>
+              <td className="mono">{i.escopo}</td>
               <td className="num">
                 {i.tentativas} de {i.limite_tentativas}
               </td>
@@ -61,7 +67,7 @@ function Tabela({ itens }: { itens: readonly ItemListado[] }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </section>
   );
 }
 
@@ -102,11 +108,9 @@ function ListaFiltrada({
   const devolverFoco = useRef(false);
   const temMais = Boolean(lista) && lista?.proximo !== null;
 
-  // "Atualizar agora" relê só quando há uma página: não descarta as carregadas.
+  // "Atualizar agora" é uma releitura: não descarta páginas carregadas.
   useImperativeHandle(controle, () => ({
-    atualizar: () => {
-      if ((lista?.paginas ?? 1) <= 1) void pedir("inicio");
-    },
+    atualizar: () => void pedir("reler"),
   }));
 
   // O botão que some (última página, erro resolvido) levaria o foco para o corpo.

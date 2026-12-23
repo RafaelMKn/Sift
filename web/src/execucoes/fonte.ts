@@ -9,6 +9,8 @@ import type {
 export type CodigoErroFonte =
   | "nao_encontrada"
   | "transicao_invalida"
+  /** O servidor respondeu 4xx a um `duplicar`: nada foi criado. */
+  | "recusada"
   | "indisponivel";
 
 export class ErroFonte extends Error {

@@ -21,7 +21,7 @@ import {
   type Execucao,
   ehTerminal,
 } from "../execucoes/tipos";
-import { useAcoes } from "../execucoes/useAcoes";
+import { type Resultado, useAcoes } from "../execucoes/useAcoes";
 import { useEventos } from "../execucoes/useEventos";
 import { useRecurso } from "../execucoes/useRecurso";
 import "./Execucoes.css";
@@ -96,6 +96,42 @@ function AvisoDeEstadoDesconhecido({ execucao }: { execucao: Execucao }) {
       Estado desconhecido{recebido ? ` (“${recebido}”)` : ""}. Os controles
       ficam indisponíveis até o servidor informar um estado conhecido.
     </p>
+  );
+}
+
+/**
+ * O que o pedido devolveu. Depois de duplicar, o foco vem para a mensagem (e não
+ * para outro controle), a menos que a pessoa já tenha ido para outro lugar.
+ */
+function ResultadoDoPedido({ resultado }: { resultado: Resultado }) {
+  const mensagem = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (!resultado.duplicar) return;
+    const atual = document.activeElement;
+    if (atual === document.body || atual?.closest(".exec-controles"))
+      mensagem.current?.focus();
+  }, [resultado]);
+  return (
+    <div aria-live="polite">
+      {resultado.erro && (
+        <p
+          ref={mensagem}
+          tabIndex={-1}
+          className="exec-aviso erro"
+          role="alert"
+        >
+          {resultado.erro}
+        </p>
+      )}
+      {resultado.duplicada && (
+        <p ref={mensagem} tabIndex={-1} className="exec-aviso" role="status">
+          Pesquisa duplicada.{" "}
+          <Link to={`/execucoes/${encodeURIComponent(resultado.duplicada)}`}>
+            Abrir a execução nova
+          </Link>
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -199,21 +235,7 @@ function Monitor({ id }: { id: string }) {
           />
         )}
       </header>
-      <div aria-live="polite">
-        {resultado.erro && (
-          <p className="exec-aviso erro" role="alert">
-            {resultado.erro}
-          </p>
-        )}
-        {resultado.duplicada && (
-          <p className="exec-aviso" role="status">
-            Pesquisa duplicada.{" "}
-            <Link to={`/execucoes/${encodeURIComponent(resultado.duplicada)}`}>
-              Abrir a execução nova
-            </Link>
-          </p>
-        )}
-      </div>
+      <ResultadoDoPedido resultado={resultado} />
       {dados && <AvisoDeEstadoDesconhecido execucao={dados.execucao} />}
       <BarraDeAtualizacao
         intervaloMs={intervalo}

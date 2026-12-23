@@ -47,7 +47,9 @@ async function abrir(servidor: Servidor, intervaloPadraoMs = 0) {
   await screen.findByRole("heading", { level: 2, name: "Funil" });
 }
 
-const bloco = (nome: string) => screen.getByRole("region", { name: nome });
+// A tabela de itens rola numa região interna com o mesmo nome: o bloco é a primeira.
+const bloco = (nome: string) =>
+  screen.getAllByRole("region", { name: nome })[0];
 const noBloco = (nome: string) => within(bloco(nome));
 const sequencias = () =>
   noBloco("Eventos")
@@ -57,7 +59,7 @@ const linhas = () =>
   noBloco("Itens")
     .queryAllByRole("row")
     .slice(1)
-    .map((tr) => tr.querySelectorAll("td")[0].textContent);
+    .map((tr) => tr.querySelectorAll("td")[1].textContent);
 const loja = (n: number) => `https://loja-${n}.example.com/`;
 const atualizarAgora = () =>
   userEvent.click(screen.getByRole("button", { name: "Atualizar agora" }));
@@ -463,6 +465,81 @@ describe("critério 4: duplicar", () => {
     expect(posts(servidor)).toBe(1);
   });
 
+  it("por teclado o foco vai à mensagem, e um segundo Enter não pausa a origem", async () => {
+    const servidor = criar();
+    servidor.interceptar((metodo) =>
+      metodo === "POST"
+        ? resposta(201, tarefa("copia-9", "na_fila"))
+        : undefined,
+    );
+    await abrir(servidor);
+    const usuario = userEvent.setup();
+    duplicar().focus();
+    await usuario.keyboard("{Enter}");
+    const aviso = await screen.findByRole("status");
+    expect(aviso).toHaveFocus();
+    await usuario.keyboard("{Enter}");
+    expect(servidor.pedidos("pausar")).toBe(0);
+    expect(posts(servidor)).toBe(1);
+    await usuario.tab();
+    expect(
+      screen.getByRole("link", { name: "Abrir a execução nova" }),
+    ).toHaveFocus();
+  });
+
+  it("Enter segurado cria uma cópia só", async () => {
+    const servidor = criar(consulta("concluida"));
+    await abrir(servidor);
+    duplicar().focus();
+    await userEvent.setup().keyboard("{Enter>5/}");
+    await screen.findByRole("status");
+    expect(posts(servidor)).toBe(1);
+  });
+
+  it("a repetição de tecla é ignorada nos controles e na confirmação", async () => {
+    await abrir(criar());
+    const enter = { key: "Enter" };
+    const repetido = { key: "Enter", repeat: true };
+    expect(fireEvent.keyDown(duplicar(), enter)).toBe(true);
+    expect(fireEvent.keyDown(duplicar(), repetido)).toBe(false);
+    await userEvent.click(botao("Cancelar execução"));
+    const confirmar = botao("Confirmar cancelamento");
+    expect(fireEvent.keyDown(confirmar, repetido)).toBe(false);
+  });
+
+  it("duas ações separadas criam duas cópias", async () => {
+    const servidor = criar(consulta("concluida"));
+    await abrir(servidor);
+    const usuario = userEvent.setup();
+    duplicar().focus();
+    await usuario.keyboard("{Enter}");
+    await screen.findByRole("link", { name: "Abrir a execução nova" });
+    duplicar().focus();
+    await usuario.keyboard("{Enter}");
+    await waitFor(() => expect(posts(servidor)).toBe(2));
+  });
+
+  it.each([
+    [403, "Origem não permitida"],
+    [422, "Pedido inválido"],
+  ])(
+    "%i diz que o servidor recusou, sem mandar conferir a lista",
+    async (status, detail) => {
+      const servidor = criar(consulta("concluida"));
+      await abrir(servidor);
+      servidor.interceptar((metodo) =>
+        metodo === "POST" ? resposta(status, { detail }) : undefined,
+      );
+      await userEvent.click(duplicar());
+      const alerta = await screen.findByRole("alert");
+      expect(alerta).toHaveTextContent(
+        `O servidor recusou o pedido (${status}): ${detail}`,
+      );
+      expect(alerta).not.toHaveTextContent("Confira a lista");
+      expect(alerta).toHaveFocus();
+    },
+  );
+
   it("com o pedido em voo o botão fica desabilitado", async () => {
     const servidor = criar(consulta("concluida"));
     await abrir(servidor);
@@ -516,11 +593,13 @@ describe("critério 7: teclado, foco, erro, concorrência e anúncios", () => {
     const usuario = userEvent.setup();
     const mais = botao("Carregar mais");
     screen.getByLabelText("Filtrar por estado").focus();
+    await usuario.tab(); // a tabela rolável
     await usuario.tab();
     expect(mais).toHaveFocus();
     await usuario.keyboard("{Enter}");
     await waitFor(() => expect(linhas()).toHaveLength(60));
     expect(document.activeElement).not.toBe(document.body);
+    await usuario.tab(); // o botão sumiu: o foco está no bloco, antes da tabela
     await usuario.tab();
     expect(botao("Atualizar itens")).toHaveFocus();
   });
@@ -551,6 +630,88 @@ describe("critério 7: teclado, foco, erro, concorrência e anúncios", () => {
         "aria-live",
         "polite",
       );
+  });
+
+  it.each(["polling", "atualizar agora", "término"])(
+    "releitura (%s) com carregar mais em voo não descarta a página que chega",
+    async (gatilho) => {
+      const servidor = criar(undefined, { itens: { [ID]: itens(60) } });
+      await comRelogio(servidor);
+      const espera = adiavel<void>();
+      servidor.interceptar(async (_m, caminho) => {
+        if (caminho.includes("depois=50&")) await espera.promessa;
+        return undefined;
+      });
+      await act(async () => {
+        fireEvent.click(botao("Carregar mais"));
+      });
+      if (gatilho === "término")
+        servidor.mudar(ID, { estado_execucao: "concluida" });
+      if (gatilho === "atualizar agora")
+        await act(async () => {
+          fireEvent.click(botao("Atualizar agora"));
+        });
+      else await passar(1000);
+      await act(async () => espera.resolver());
+      await passar(5000);
+      expect(linhas()).toHaveLength(60);
+      expect(
+        servidor.pedidosDe(ID, "itens").at(-1),
+        "nada relido depois da página 2",
+      ).toContain("depois=50&");
+    },
+  );
+
+  it.each(["polling", "atualizar agora", "término"])(
+    "sem carregar mais em voo, a releitura (%s) do início continua",
+    async (gatilho) => {
+      const servidor = criar(undefined, { itens: { [ID]: itens(60) } });
+      await comRelogio(servidor);
+      const antes = servidor.pedidosDe(ID, "itens").length;
+      if (gatilho === "término")
+        servidor.mudar(ID, { estado_execucao: "concluida" });
+      if (gatilho === "atualizar agora")
+        await act(async () => {
+          fireEvent.click(botao("Atualizar agora"));
+        });
+      else await passar(1000);
+      await passar(0);
+      const depois = servidor.pedidosDe(ID, "itens").slice(antes);
+      expect(depois.length).toBeGreaterThan(0);
+      expect(depois.every((c) => c.includes("depois=0&"))).toBe(true);
+    },
+  );
+
+  it("se carregar mais falha, a releitura pedida no meio ainda acontece", async () => {
+    const servidor = criar(undefined, { itens: { [ID]: itens(60) } });
+    await abrir(servidor);
+    await waitFor(() => expect(linhas()).toHaveLength(50));
+    const espera = adiavel<void>();
+    servidor.interceptar(async (_m, caminho) => {
+      if (!caminho.includes("depois=50&")) return undefined;
+      await espera.promessa;
+      return resposta(500, {});
+    });
+    await userEvent.click(botao("Carregar mais"));
+    await atualizarAgora();
+    const antes = servidor.pedidosDe(ID, "itens").length;
+    await act(async () => espera.resolver());
+    await waitFor(() =>
+      expect(servidor.pedidosDe(ID, "itens")).toHaveLength(antes + 1),
+    );
+  });
+
+  it("a tabela de itens é uma região rolável com foco e o estado na segunda coluna", async () => {
+    await abrir(criar(undefined, { itens: { [ID]: itens(1) } }));
+    const tabela = await noBloco("Itens").findByRole("table");
+    const regiao = within(bloco("Itens")).getByRole("region", {
+      name: "Itens",
+    });
+    expect(regiao).toContainElement(tabela);
+    expect(regiao).toHaveAttribute("tabindex", "0");
+    expect(within(tabela).getAllByRole("columnheader")[1]).toHaveTextContent(
+      "Estado",
+    );
   });
 
   it("carregar mais durante a releitura do polling não se perde", async () => {

@@ -9,7 +9,11 @@ export interface ListaDeItens {
   paginas: number;
 }
 
-type Pedido = "inicio" | "mais";
+/**
+ * "inicio" é o pedido do botão; "reler" é a releitura que ninguém pediu à lista
+ * (polling, "Atualizar agora", término) e que nunca descarta páginas carregadas.
+ */
+type Pedido = "inicio" | "reler" | "mais";
 
 const chave = (i: ItemListado) => JSON.stringify([i.acao, i.recurso, i.escopo]);
 
@@ -24,13 +28,30 @@ function juntar(lista: ListaDeItens, pagina: PaginaDeItens): ListaDeItens {
   };
 }
 
-/** O que fica para depois do pedido em voo: repetir o mesmo não soma, e "mais" não se perde. */
+/**
+ * O cursor do pedido, ou nulo quando não há o que pedir. É decidido na hora de
+ * sair: quando a releitura entrou na fila, podia haver uma página só.
+ */
+function cursorDoPedido(
+  pedido: Pedido,
+  lista: ListaDeItens | null,
+): number | null {
+  if (pedido === "mais") return lista?.proximo ?? null;
+  return pedido === "reler" && (lista?.paginas ?? 1) > 1 ? null : 0;
+}
+
+/**
+ * O que fica para depois do pedido em voo. Com a primeira página em voo, outra
+ * leitura dela não soma; "mais" não se perde, e o botão vence a releitura.
+ */
 function proximoDaFila(
   emVoo: Pedido,
   fila: Pedido | null,
   pedido: Pedido,
 ): Pedido | null {
-  return emVoo === pedido || fila === "mais" ? fila : pedido;
+  if (pedido === "mais") return emVoo === "mais" ? fila : "mais";
+  if (emVoo !== "mais") return fila;
+  return fila === "inicio" ? fila : pedido;
 }
 
 /**
@@ -59,7 +80,7 @@ export function useItens(
   lerRef.current = ler;
 
   const buscar = useCallback(async (pedido: Pedido) => {
-    const depois = pedido === "mais" ? (atual.current?.proximo ?? null) : 0;
+    const depois = cursorDoPedido(pedido, atual.current);
     if (depois === null) return;
     try {
       const pagina = await lerRef.current(depois);
@@ -98,7 +119,7 @@ export function useItens(
 
   useEffect(() => {
     vivo.current = true;
-    void pedir("inicio");
+    void pedir("reler");
     return () => {
       vivo.current = false;
     };
@@ -109,14 +130,14 @@ export function useItens(
   // `rodada` reagenda o ciclo depois de cada leitura, com ou sem erro.
   useEffect(() => {
     if (!rodada || !intervaloMs || !releSozinha || terminou) return;
-    const timer = setTimeout(() => void pedir("inicio"), intervaloMs);
+    const timer = setTimeout(() => void pedir("reler"), intervaloMs);
     return () => clearTimeout(timer);
   }, [rodada, intervaloMs, releSozinha, terminou, pedir]);
 
   // Ao terminar, uma leitura final: o polling para logo em seguida.
   const jaTerminou = useRef(terminou);
   useEffect(() => {
-    if (terminou && !jaTerminou.current && releSozinha) void pedir("inicio");
+    if (terminou && !jaTerminou.current && releSozinha) void pedir("reler");
     jaTerminou.current = terminou;
   }, [terminou, releSozinha, pedir]);
 

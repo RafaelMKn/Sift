@@ -15,6 +15,8 @@ export interface Resultado {
   erro: string | null;
   /** Id da execução criada por `duplicar`. */
   duplicada: string | null;
+  /** Verdadeiro no resultado de um `duplicar`: a tela leva o foco até ele. */
+  duplicar?: boolean;
 }
 
 /**
@@ -55,13 +57,21 @@ export function useAcoes(
         if (!fonte.duplicar)
           throw new ErroFonte("indisponivel", "Ainda não disponível.");
         const nova = await fonte.duplicar(id);
-        setResultado({ erro: null, duplicada: nova.investigation_run_id });
+        setResultado({
+          erro: null,
+          duplicada: nova.investigation_run_id,
+          duplicar: true,
+        });
       } else {
         const nova = await fonte[acao](id);
         detalhe.definir((antes) => antes && { ...antes, execucao: nova });
       }
     } catch (e) {
-      setResultado({ erro: mensagemDaRecusa(acao, e), duplicada: null });
+      setResultado({
+        erro: mensagemDaRecusa(acao, e),
+        duplicada: null,
+        duplicar: acao === "duplicar",
+      });
     }
     detalhe.recarregar();
     eventos?.recarregar();

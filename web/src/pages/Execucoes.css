@@ -85,6 +85,10 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* Na tabela de itens a última coluna é uma data: não quebra. */
+.execucoes .exec-tabela-itens td:last-child {
+  white-space: nowrap;
+}
 .execucoes .exec-tabela thead th {
   background: var(--ds-bg-canvas);
   color: var(--ds-text-secondary);

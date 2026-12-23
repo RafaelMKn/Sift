@@ -222,7 +222,8 @@ def test_monitor_mostra_eventos_funil_itens_e_duplica(pagina: Page, app_url: str
     expect(eventos.get_by_role("listitem").first).to_contain_text("execucao_criada")
     expect(eventos.get_by_text("execucao_concluida")).to_be_visible()
 
-    itens = pagina.get_by_role("region", name="Itens")
+    # A tabela rola numa região interna de mesmo nome: o bloco é a primeira.
+    itens = pagina.get_by_role("region", name="Itens").first
     linhas = itens.get_by_role("row")
     expect(itens.get_by_role("rowheader", name="preparar")).to_be_visible()
     expect(itens.get_by_role("rowheader", name="coletar")).to_be_visible()
