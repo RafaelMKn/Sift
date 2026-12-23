@@ -185,6 +185,9 @@ def test_ultima_pagina_exata_nao_oferece_outra(base, cliente):
         ({"apos": ""}, "cursor_invalido"),
         ({"uf": "ZZ"}, "filtro_invalido"),
         ({"q": "marcador" * 26}, "filtro_invalido"),
+        ({"municipio": "marcador" * 26}, "filtro_invalido"),
+        ({"situacao": "marcador" * 26}, "filtro_invalido"),
+        ({"origem": "marcador" * 26}, "filtro_invalido"),
     ],
 )
 def test_parametro_invalido_e_recusado_com_o_motivo_e_sem_repetir_o_valor(

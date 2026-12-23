@@ -1,6 +1,7 @@
 """A base de empresas pelo ponto de entrada de verdade (#322): `raio-x web`, OpenAPI e falhas do banco."""
 
 import json
+import re
 from argparse import Namespace
 
 import jsonschema
@@ -81,6 +82,8 @@ def test_lead_migrado_do_beta_chega_a_base_com_o_dominio_e_a_origem(tmp_path, se
         (item,) = c.get(LISTA).json()["itens"]
         corpo = c.get(f"{LISTA}/{item['company_id']}").json()
         assert c.get(LISTA, params={"origem": "migracao_beta"}).json()["total"] == 1
+    # O id vai no caminho da rota: é um hash, sem domínio nem contato do Lead.
+    assert re.fullmatch(r"[0-9a-f]{32}", item["company_id"])
     assert "migracao_beta" in item["origens"]
     assert item["nome"]["fonte"] == "migracao_beta"
     assert [(x["tipo"], x["valor"]) for x in corpo["recursos"]] == [

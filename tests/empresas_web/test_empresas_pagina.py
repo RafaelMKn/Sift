@@ -1,6 +1,7 @@
 """GET /api/empresas/{id} (#322): identidade, unidades, apelidos, recursos, contatos e o estado de cada valor."""
 
 import json
+from urllib.parse import quote
 
 import pytest
 from base_sintetica import (
@@ -138,6 +139,35 @@ def test_outro_workspace_recebe_o_mesmo_404_de_uma_empresa_que_nao_existe(
     assert "Alheia" not in r.text
     assert "id-alheio" not in r.text
     assert obter(cliente, minha)["company_id"] == minha  # par oposto
+
+
+@pytest.mark.parametrize(
+    "contato", ["contato@example.com", "(11) 5555-0101", "+551155550101"]
+)
+def test_contato_no_lugar_do_id_recebe_o_404_fixo_que_nao_o_repete(
+    base, cliente, contato
+):
+    id_ = base.empresa("Contato Exemplo")
+    base.ler(company(id_), email="contato@example.com", telefone="(11) 5555-0101")
+    r = cliente.get(f"/api/empresas/{quote(contato, safe='')}")
+    assert r.status_code == 404
+    assert r.json() == {
+        "detail": {
+            "codigo": "empresa_inexistente",
+            "mensagem": "Empresa não encontrada.",
+        }
+    }
+    # Par oposto: pelo id a página abre, e os contatos vêm no corpo.
+    assert len(obter(cliente, id_)["contatos"]) == 2
+
+
+def test_o_caminho_das_rotas_so_leva_o_id_da_empresa(cliente):
+    rotas = {
+        caminho: [p["name"] for p in rota["get"]["parameters"] if p["in"] == "path"]
+        for caminho, rota in cliente.app.openapi()["paths"].items()
+        if caminho.startswith("/api/empresas")
+    }
+    assert rotas == {"/api/empresas": [], "/api/empresas/{company_id}": ["company_id"]}
 
 
 def test_o_workspace_do_pedido_e_ignorado(base, cliente, tmp_path):
