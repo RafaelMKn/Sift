@@ -19,6 +19,7 @@ recorte não pesa na memória, qualquer que seja o espaço de ids que ele ocupe.
 from __future__ import annotations
 
 import sqlite3
+import unicodedata
 from array import array
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
@@ -29,7 +30,7 @@ import osmium
 
 from raio_x.catalogo import disco
 from raio_x.catalogo.erros import ErroCatalogo
-from raio_x.catalogo.modelo import fonte_osm
+from raio_x.catalogo.modelo import dominio_osm, fonte_osm
 from raio_x.catalogo.publicacao import ResultadoPublicacao, publicar
 
 # Proposta: etiqueta `chave=valor` → Tipo de negócio esperado. O documento
@@ -107,6 +108,9 @@ CHAVES_GUARDADAS = frozenset(
 UF_FRONTEIRA = "RJ"
 ISO_FRONTEIRA = "BR-RJ"
 NIVEL_ADMINISTRATIVO_UF = "4"
+# Equivalências explícitas por UF. A grafia exibida continua sendo a da Receita.
+GRAFIAS_MUNICIPAIS = {("RJ", "parati"): "paraty"}
+Municipios = dict[str, set[tuple[str, str]]]
 TIPOS_DE_RELACAO_COM_AREA = frozenset({"multipolygon", "boundary"})
 # As chaves que selecionam o objeto (sem `name`, que só é guardado): filtrá-las já na
 # leitura poupa o Python de olhar cada objeto com nome.
@@ -212,6 +216,10 @@ class RelatorioOsm:
 
     relacoes_ignoradas_fora_do_recorte: int
     relacoes_descartadas_incompletas: int
+    pontos_sem_municipio: int = 0
+    pontos_com_site: int = 0
+    sites_descartados: int = 0
+    pontos_com_sites_divergentes: int = 0
 
 
 @dataclass(frozen=True)
@@ -355,7 +363,84 @@ def _da_lista(relacao: Any) -> bool:
     )
 
 
-def _relacoes_da_lista(extrato: Path) -> dict[int, frozenset[int]]:
+def _municipal(tags: Any) -> bool:
+    return bool(
+        tags.get("boundary") == "administrative" and tags.get("admin_level") == "8"
+    )
+
+
+def _grafia(nome: str) -> str:
+    texto = unicodedata.normalize("NFD", " ".join(nome.casefold().split()))
+    simples = "".join(c for c in texto if not unicodedata.combining(c))
+    return GRAFIAS_MUNICIPAIS.get((UF_FRONTEIRA, simples), simples)
+
+
+def _municipios_rfb(estabelecimentos: Iterable[Mapping[str, Any]]) -> Municipios:
+    municipios: Municipios = {}
+    for registro in estabelecimentos:
+        if registro["uf"] == UF_FRONTEIRA:
+            nome = registro["municipio_nome"]
+            municipios.setdefault(_grafia(nome), set()).add(
+                (registro["municipio_codigo"], nome)
+            )
+    return municipios
+
+
+@dataclass(frozen=True)
+class _LimiteMunicipal:
+    caixa: Caixa
+    forma: Fronteira
+    nome: str
+
+    def contem(self, x: float, y: float) -> bool:
+        if not self.caixa.contem(x, y):
+            return False
+        # Em divisas, ambos os municípios contam. O teste do raio isolado
+        # incluiria só um lado, segundo a orientação da aresta.
+        return self.forma.contem(x, y) or any(
+            _na_borda(x, y, anel)
+            for poligono in self.forma.poligonos
+            for anel in (poligono.externo, *poligono.internos)
+        )
+
+
+def _na_borda(x: float, y: float, anel: Anel) -> bool:
+    x1, y1 = anel[-1]
+    for x2, y2 in anel:
+        if (
+            (x1 <= x <= x2 or x2 <= x <= x1)
+            and (y1 <= y <= y2 or y2 <= y <= y1)
+            and (x - x1) * (y2 - y1) == (y - y1) * (x2 - x1)
+        ):
+            return True
+        x1, y1 = x2, y2
+    return False
+
+
+def _atribuir_municipios(
+    pontos: list[dict[str, Any]],
+    limites: list[_LimiteMunicipal],
+    municipios: Municipios,
+) -> int:
+    """Conte polígonos antes de consultar nomes: até um limite sem par gera ambiguidade."""
+    sem_par = 0
+    for ponto in pontos:
+        nomes = [
+            limite.nome
+            for limite in limites
+            if limite.contem(ponto["longitude"], ponto["latitude"])
+        ]
+        pares = municipios.get(nomes[0]) if len(nomes) == 1 and nomes[0] else None
+        if pares and len(pares) == 1:
+            ponto["municipio_codigo"], ponto["municipio_nome"] = next(iter(pares))
+        else:
+            sem_par += 1
+    return sem_par
+
+
+def _relacoes_do_recorte(
+    extrato: Path,
+) -> tuple[dict[int, frozenset[int]], dict[int, frozenset[int]]]:
     """Relações da lista do extrato: o id e as vias-membro de cada uma.
 
     Lê o extrato já reduzido ao recorte, então só traz relações que tocam a caixa. Quais
@@ -364,11 +449,15 @@ def _relacoes_da_lista(extrato: Path) -> dict[int, frozenset[int]]:
     e fica incompleta é contada, e acima do teto o extrato é recusado.
     """
     objetos: Any = osmium.FileProcessor(str(extrato), osmium.osm.RELATION)
-    return {
-        rel.id: frozenset(m.ref for m in rel.members if m.type == "w")
-        for rel in objetos
-        if _da_lista(rel)
-    }
+    esperadas = {}
+    municipais = {}
+    for rel in objetos:
+        vias = frozenset(m.ref for m in rel.members if m.type == "w")
+        if _municipal(rel.tags):
+            municipais[rel.id] = vias
+        if _da_lista(rel):
+            esperadas[rel.id] = vias
+    return esperadas, municipais
 
 
 def _completa(
@@ -419,6 +508,9 @@ def _registro(objeto: Any, posicao: tuple[str, int, float, float]) -> dict[str, 
         "osm_id": osm_id,
         "tipo_objeto": tipo_objeto,
         "nome": etiquetas.get("name"),
+        "dominio": objeto.tags.get("sift:dominio"),
+        "_descartes": int(objeto.tags.get("sift:descartes", "0")),
+        "_divergencia": "sift:divergencia" in objeto.tags,
         "etiquetas": etiquetas,
         "latitude": latitude,
         "longitude": longitude,
@@ -428,8 +520,42 @@ def _registro(objeto: Any, posicao: tuple[str, int, float, float]) -> dict[str, 
     }
 
 
+def _area_do_recorte(
+    objeto: Any,
+    municipais: dict[int, frozenset[int]],
+    nos_das_vias: dict[int, set[int]],
+    limites: list[_LimiteMunicipal],
+    aneis_das_relacoes: dict[int, AneisDaArea],
+) -> AneisDaArea | None:
+    if not objeto.is_area():
+        return None
+    identidade = objeto.orig_id()
+    municipal = _municipal(objeto.tags)
+    if objeto.from_way() and not municipal:
+        return None
+    aneis = _aneis_da_area(objeto)
+    if not objeto.from_way() and (not municipal or tipos_esperados(dict(objeto.tags))):
+        aneis_das_relacoes[identidade] = aneis
+    if municipal and (
+        objeto.from_way()
+        or (
+            identidade in municipais
+            and _completa(municipais[identidade], aneis, nos_das_vias)
+        )
+    ):
+        forma = Fronteira(tuple(_poligonos_da_area(aneis)))
+        limites.append(
+            _LimiteMunicipal(forma.caixa, forma, _grafia(objeto.tags.get("name", "")))
+        )
+    return None if objeto.from_way() else aneis
+
+
 def _selecionar(
-    extrato: Path, fronteira: Fronteira, ignoradas_na_classificacao: int, pasta: Path
+    extrato: Path,
+    fronteira: Fronteira,
+    ignoradas_na_classificacao: int,
+    pasta: Path,
+    municipios: Municipios,
 ) -> LeituraOsm:
     """Pontos da lista dentro da fronteira, lidos do extrato reduzido ao recorte.
 
@@ -441,31 +567,29 @@ def _selecionar(
     ponto; acima de 1% das que tocam, o extrato é recusado (`geometria_incompleta`).
     """
     caixa = fronteira.caixa
-    esperadas = _relacoes_da_lista(extrato)
-    vias_das_relacoes = frozenset().union(*esperadas.values())
+    limites: list[_LimiteMunicipal] = []
+    esperadas, municipais = _relacoes_do_recorte(extrato)
+    vias_das_relacoes = frozenset().union(*esperadas.values(), *municipais.values())
     nos_das_vias: dict[int, set[int]] = {}
     vias_no_recorte: set[int] = set()
     aneis_das_relacoes: dict[int, AneisDaArea] = {}
     candidatos: list[tuple[int | None, dict[str, Any]]] = []
     indice = _indice_de_localizacoes(pasta, "indice-recorte.bin")
     for objeto in _abrir(
-        extrato, indice, osmium.filter.KeyFilter(*sorted(CHAVES_GUARDADAS))
+        extrato, indice, osmium.filter.KeyFilter("boundary", *sorted(CHAVES_GUARDADAS))
     ):
         if objeto.is_way() and objeto.id in vias_das_relacoes:
             nos_das_vias[objeto.id] = {n.ref for n in objeto.nodes}
             if _toca(objeto.nodes, caixa):
                 vias_no_recorte.add(objeto.id)
-        aneis = None
-        if objeto.is_area() and not objeto.from_way():
-            aneis = _aneis_da_area(objeto)
-            aneis_das_relacoes[objeto.orig_id()] = aneis
-        if not tipos_esperados({t.k: t.v for t in objeto.tags}):
-            continue
-        posicao = _posicao(objeto, aneis)
-        if posicao is None or not fronteira.contem(posicao[2], posicao[3]):
-            continue
-        da_relacao = posicao[1] if posicao[0] == "relation" else None
-        candidatos.append((da_relacao, _registro(objeto, posicao)))
+        aneis = _area_do_recorte(
+            objeto, municipais, nos_das_vias, limites, aneis_das_relacoes
+        )
+        if tipos_esperados({t.k: t.v for t in objeto.tags}):
+            posicao = _posicao(objeto, aneis)
+            if posicao is not None and fronteira.contem(posicao[2], posicao[3]):
+                da_relacao = posicao[1] if posicao[0] == "relation" else None
+                candidatos.append((da_relacao, _registro(objeto, posicao)))
     tocam = {r for r, vias in esperadas.items() if vias & vias_no_recorte}
     descartadas = {
         r
@@ -485,8 +609,47 @@ def _selecionar(
         RelatorioOsm(
             relacoes_ignoradas_fora_do_recorte=ignoradas_na_classificacao,
             relacoes_descartadas_incompletas=len(descartadas),
+            pontos_sem_municipio=_atribuir_municipios(pontos, limites, municipios),
+            pontos_com_site=sum(p["dominio"] is not None for p in pontos),
+            sites_descartados=sum(p.pop("_descartes") for p in pontos),
+            pontos_com_sites_divergentes=sum(p.pop("_divergencia") for p in pontos),
         ),
     )
+
+
+# Metadados necessários à montagem das áreas e das referências. Não copie
+# etiquetas livres de contato nem aceite as marcas internas da origem.
+_CHAVES_DO_RECORTE = CHAVES_GUARDADAS | {
+    "type",
+    "boundary",
+    "admin_level",
+    "ISO3166-2",
+    "area",
+    "building",
+}
+
+
+def _minimizar(objeto: Any) -> Any:
+    """Antes do primeiro PBF temporário, substitua os sites por domínio e contagens."""
+    tags = {t.k: t.v for t in objeto.tags if t.k in _CHAVES_DO_RECORTE}
+    dominios = set()
+    recusados = 0
+    for chave in ("website", "contact:website"):
+        valor = objeto.tags.get(chave)
+        if valor is None:
+            continue
+        dominio = dominio_osm(valor)
+        if dominio is None:
+            recusados += 1
+        else:
+            dominios.add(dominio)
+    if recusados:
+        tags["sift:descartes"] = str(recusados)
+    if len(dominios) > 1:
+        tags["sift:divergencia"] = "1"
+    elif dominios:
+        tags["sift:dominio"] = dominios.pop()
+    return objeto.replace(tags=tags)
 
 
 class _EscritorReduzido:
@@ -525,12 +688,12 @@ class _EscritorReduzido:
             self._escritor.close()
 
     def add_node(self, no: Any) -> None:
-        self._escritor.add_node(no)
+        self._escritor.add_node(_minimizar(no))
 
     def add_way(self, via: Any) -> None:
         self._nos.extend(n.ref for n in via.nodes)
         self._vias_escritas.add(via.id)
-        self._escritor.add_way(via)
+        self._escritor.add_way(_minimizar(via))
 
     def add_relation(self, relacao: Any) -> None:
         for membro in relacao.members:
@@ -541,7 +704,7 @@ class _EscritorReduzido:
             else:
                 self._relacoes.add(membro.ref)
         self._relacoes_escritas.add(relacao.id)
-        self._escritor.add_relation(relacao)
+        self._escritor.add_relation(_minimizar(relacao))
 
     def close(self) -> None:
         """Fecha o que foi gravado, busca as referências e escreve o extrato final."""
@@ -564,7 +727,7 @@ class _EscritorReduzido:
                 )
                 for via in processador.with_filter(osmium.filter.IdFilter(vias)):
                     self._nos.extend(n.ref for n in via.nodes)
-                    saida.add_way(via)
+                    saida.add_way(_minimizar(via))
             if relacoes:
                 processador = osmium.FileProcessor(
                     str(self._extrato), osmium.osm.RELATION
@@ -572,7 +735,7 @@ class _EscritorReduzido:
                 for relacao in processador.with_filter(
                     osmium.filter.IdFilter(relacoes)
                 ):
-                    saida.add_relation(relacao)
+                    saida.add_relation(_minimizar(relacao))
 
     def _ids_dos_nos(self) -> Iterator[int]:
         anterior = None
@@ -697,7 +860,7 @@ class _ViasCandidatas:
 def _marcar_vias_membro(alvo: Any, extrato: Path, chaves: Any) -> None:
     """Põe em `alvo` os ids das vias-membro das relações da lista."""
     for relacao in _entidades(extrato, osmium.osm.RELATION).with_filter(chaves):
-        if _da_lista(relacao):
+        if _da_lista(relacao) or _municipal(relacao.tags):
             for membro in relacao.members:
                 if membro.type == "w":
                     alvo.add_way(membro.ref)
@@ -706,7 +869,7 @@ def _marcar_vias_membro(alvo: Any, extrato: Path, chaves: Any) -> None:
 def _marcar_vias_da_lista(alvo: Any, extrato: Path, chaves: Any) -> None:
     """Põe em `alvo` os ids das vias com etiqueta da lista."""
     for via in _entidades(extrato, osmium.osm.WAY).with_filter(chaves):
-        if tipos_esperados({t.k: t.v for t in via.tags}):
+        if _municipal(via.tags) or tipos_esperados({t.k: t.v for t in via.tags}):
             alvo.add_way(via.id)
 
 
@@ -768,7 +931,9 @@ def _gravar_vias_da_lista(
     escritor: Any, extrato: Path, vias_que_tocam: frozenset[int], chaves: Any
 ) -> None:
     for via in _entidades(extrato, osmium.osm.WAY).with_filter(chaves):
-        if via.id in vias_que_tocam and tipos_esperados({t.k: t.v for t in via.tags}):
+        if via.id in vias_que_tocam and (
+            _municipal(via.tags) or tipos_esperados({t.k: t.v for t in via.tags})
+        ):
             escritor.add_way(via)
 
 
@@ -778,11 +943,12 @@ def _gravar_relacoes_que_tocam(
     """Grava as relações da lista que tocam a caixa e devolve quantas ignorou."""
     ignoradas = 0
     for relacao in _entidades(extrato, osmium.osm.RELATION).with_filter(chaves):
-        if not _da_lista(relacao):
+        da_lista = _da_lista(relacao)
+        if not da_lista and not _municipal(relacao.tags):
             continue
         if any(m.type == "w" and m.ref in vias_que_tocam for m in relacao.members):
             escritor.add_relation(relacao)
-        else:
+        elif da_lista:
             ignoradas += 1
     return ignoradas
 
@@ -811,7 +977,7 @@ def reduzir_para_o_recorte(
 
     Limite conhecido: a via que cruza a caixa sem nenhum nó dentro dela não toca o recorte.
     """
-    chaves = osmium.filter.KeyFilter(*sorted(CHAVES_DE_SELECAO))
+    chaves = osmium.filter.KeyFilter("boundary", *sorted(CHAVES_DE_SELECAO))
     alvo = _ViasCandidatas(pasta / "vias-candidatas.db")
     try:
         _marcar_vias_membro(alvo, extrato, chaves)
@@ -829,7 +995,9 @@ def reduzir_para_o_recorte(
         return _gravar_relacoes_que_tocam(escritor, extrato, vias_que_tocam, chaves)
 
 
-def ler_extrato(extrato: Path | str) -> LeituraOsm:
+def ler_extrato(
+    extrato: Path | str, *, estabelecimentos: Iterable[Mapping[str, Any]] = ()
+) -> LeituraOsm:
     """Lote da tabela `ponto_osm` e o relatório de contagens; levanta `ExtratoInvalido`.
 
     Só entram objetos com etiqueta de `ETIQUETAS` dentro da fronteira do RJ do próprio
@@ -853,20 +1021,28 @@ def ler_extrato(extrato: Path | str) -> LeituraOsm:
             ignoradas = reduzir_para_o_recorte(
                 caminho, reduzido, fronteira.caixa, pasta, indice
             )
-            return _selecionar(reduzido, fronteira, ignoradas, pasta)
+            return _selecionar(
+                reduzido, fronteira, ignoradas, pasta, _municipios_rfb(estabelecimentos)
+            )
     except ExtratoInvalido:
         raise
     except (RuntimeError, OSError, ValueError, osmium.InvalidLocationError) as erro:
         raise ExtratoInvalido("extrato_ilegivel") from erro
 
 
-def ler_pontos(extrato: Path | str) -> list[dict[str, Any]]:
+def ler_pontos(
+    extrato: Path | str, *, estabelecimentos: Iterable[Mapping[str, Any]] = ()
+) -> list[dict[str, Any]]:
     """Só o lote de `ler_extrato`; levanta `ExtratoInvalido`. Não grava nada."""
-    return ler_extrato(extrato).pontos
+    return ler_extrato(extrato, estabelecimentos=estabelecimentos).pontos
 
 
 def importar_pontos_osm(
-    raiz: Path | str, extrato: Path | str, *, versao_fonte: str
+    raiz: Path | str,
+    extrato: Path | str,
+    *,
+    versao_fonte: str,
+    estabelecimentos: Iterable[Mapping[str, Any]] = (),
 ) -> ResultadoPublicacao:
     """Lê o extrato e publica só a tabela `ponto_osm` (a da RFB é herdada).
 
@@ -875,7 +1051,7 @@ def importar_pontos_osm(
     qualquer gravação; lote vazio ou inválido levanta `LoteRecusado`; em ambos o
     catálogo publicado fica como estava.
     """
-    pontos = ler_pontos(extrato)
+    pontos = ler_pontos(extrato, estabelecimentos=estabelecimentos)
     return publicar(raiz, pontos_osm=pontos, fonte_pontos_osm=fonte_osm(versao_fonte))
 
 

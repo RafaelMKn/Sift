@@ -13,6 +13,7 @@ import copy
 import json
 import re
 from collections.abc import Callable
+from functools import cached_property
 from pathlib import Path
 from types import TracebackType
 from typing import IO, Any
@@ -227,6 +228,27 @@ class VersaoCatalogo:
         )
         return pagina.itens[0] if pagina.itens else None
 
+    @cached_property
+    def osm_com_municipio(self) -> bool:
+        """Há código de município em algum ponto desta versão imutável?"""
+        return bool(
+            self._executar(
+                "SELECT 1 FROM read_parquet(?) WHERE municipio_codigo IS NOT NULL LIMIT 1",
+                TABELA_PONTO_OSM,
+                [],
+            )
+        )
+
+    @cached_property
+    def _colunas_osm(self) -> tuple[tuple[str, str], ...]:
+        # O manifesto é o mesmo. A coluna opcional só existe nas cargas novas.
+        esquema = self._executar(
+            "DESCRIBE SELECT * FROM read_parquet(?)", TABELA_PONTO_OSM, []
+        )
+        if any(linha[0] == "dominio" for linha in esquema):
+            return COLUNAS_PONTO_OSM
+        return tuple(c for c in COLUNAS_PONTO_OSM if c[0] != "dominio")
+
     def pontos_osm(
         self,
         *,
@@ -255,7 +277,7 @@ class VersaoCatalogo:
             )
         pagina: Pagina[PontoOsm] = self._pagina(
             TABELA_PONTO_OSM,
-            COLUNAS_PONTO_OSM,
+            self._colunas_osm,
             condicoes,
             "tipo_objeto, osm_id",
             limite,
