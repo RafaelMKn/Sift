@@ -409,6 +409,38 @@ def test_alvo_que_nao_e_unidade_com_cnpj_e_recusado_sem_ler(arm) -> None:
 
 
 # ------------------------------------------------------------------ privacidade
+@pytest.mark.parametrize("publicado", [False, True], ids=["injetado", "catalogo"])
+@pytest.mark.parametrize("valida", [False, True], ids=["texto_livre", "mes"])
+def test_issue_355_versao_da_fonte_fica_fora_do_diagnostico(
+    arm, alvo, tmp_path, caplog, publicado, valida
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    cnpj = cnpj_de(1)
+    versao = "2026-11" if valida else f"Marcador Sintético {cnpj}"
+    if publicado:
+        raiz = tmp_path / "catalogo"
+        publicar(
+            raiz,
+            estabelecimentos=[estabelecimento(1, cnpj=cnpj)],
+            fonte_estabelecimentos=fonte_rfb(versao),
+        )
+        with abrir(raiz) as catalogo:
+            lida = leitura_do_catalogo(catalogo)(cnpj)
+    else:
+        lida = leitura(linha(1), versao=versao)(cnpj)
+    assert lida is not None and lida.versao_fonte == versao
+    resultado = _registrar(arm, alvo, lambda _: lida)
+    if valida:
+        assert resultado.situacao is SituacaoDoCadastro.REGISTRADO
+        assert json.loads(_snapshot(arm)[0])["versao_fonte"] == versao
+    else:
+        assert resultado.situacao is SituacaoDoCadastro.VERSAO_DA_FONTE_INVALIDA
+        assert set(_total(arm).values()) == {0}
+    saida = repr(lida) + repr(resultado) + caplog.text
+    for proibido in ("Marcador", cnpj):
+        assert proibido not in saida
+
+
 def test_nenhum_repr_ou_log_tem_cnpj_nome_ou_trecho(arm, alvo, caplog) -> None:
     caplog.set_level(logging.DEBUG)
     ler = leitura(linha(1))

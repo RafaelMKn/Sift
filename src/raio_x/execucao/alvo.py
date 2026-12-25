@@ -157,8 +157,7 @@ def _garantir_company(
     nomes diferentes."""
     if empresas.obter_company(ws, company_id) is None:
         empresas.registrar_company(ws, nome, cnpj_raiz=raiz, company_id=company_id)
-    # Só chega aqui a raiz que o resolvedor disse ser nova. Outra empresa com ela mostra que ele é de
-    # outro Workspace.
+    # Uma raiz considerada nova pelo resolvedor não deve ter outra empresa na base.
     if raiz is not None and empresas.companies_da_mesma_raiz(ws, company_id):
         raise ConflitoDeIdentidade(
             "Já existe outra empresa com esta raiz neste Workspace; nada foi alterado."
@@ -236,6 +235,9 @@ def resolver(
     serviços: a conferência e o registro acontecem sob a mesma trava. O cadastro é lido antes dela.
     """
     ws = validar_workspace(workspace_id)
+    # Os IDs de empresa são locais. Confira o vínculo antes de consultar o catálogo ou resolver.
+    if resolvedor._workspace != ws:
+        raise ExecucaoInvalida("O resolvedor não pertence a este Workspace.")
     if not isinstance(candidato, Candidato):
         raise ExecucaoInvalida("candidato deve ser um Candidato da descoberta.")
     exigir_autorizadas((candidato.fonte, *(o.fonte for o in candidato.origens)))

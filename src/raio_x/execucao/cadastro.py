@@ -90,7 +90,7 @@ class LinhaDoCadastro:
 
     estabelecimento: Estabelecimento = field(repr=False)
     fonte: str
-    versao_fonte: str
+    versao_fonte: str = field(repr=False)
 
     def __post_init__(self) -> None:
         if (

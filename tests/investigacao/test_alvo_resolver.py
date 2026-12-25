@@ -32,7 +32,7 @@ from raio_x.discovery import (
     ResolvedorDeEmpresas,
 )
 from raio_x.empresas import Alvo, ServicoEmpresas
-from raio_x.erros import ErroSift, ExecucaoInvalida, ReferenciaInexistente
+from raio_x.erros import ConflitoDeIdentidade, ExecucaoInvalida, ReferenciaInexistente
 from raio_x.execucao.alvo import (
     IdentidadeDoAlvo,
     MotivoDaIdentidade,
@@ -380,9 +380,37 @@ def test_resolvedor_de_outro_workspace_e_recusado_sem_gravar(arm, estado_em_a) -
         # Este conhece a empresa, e o resolvedor trocado diz que ela é nova.
         servico.registrar_company(WS_A, "Desta", cnpj_raiz=cnpj_de(1)[:8])
     antes = contar(arm)
-    with pytest.raises(ErroSift):
+    with pytest.raises(ExecucaoInvalida, match="Workspace"):
         resolver_em(arm, candidato_rfb(1), resolvedor=resolvedor)
     assert contar(arm) == antes
+
+
+def test_issue_355_ids_locais_iguais_preservam_a_ambiguidade(arm) -> None:
+    servico = _duas_empresas_na_raiz(arm)
+    servico.registrar_company(
+        WS_B, "Outra", cnpj_raiz=cnpj_de(1)[:8], company_id="empresa-1"
+    )
+    candidato = candidato_rfb(1)
+    assert resolver_em(arm, candidato).situacao is SituacaoDoAlvo.AMBIGUO
+    outro = ResolvedorDeEmpresas(arm.empresas, WS_B)
+    with pytest.raises(ExecucaoInvalida, match="Workspace"):
+        resolver_em(arm, candidato, resolvedor=outro)
+    assert contar(arm, WS_A) == Contagem(2, 0, 0)
+    assert contar(arm, WS_B) == Contagem(1, 0, 0)
+
+
+def test_raiz_ja_cadastrada_recusa_decisao_de_empresa_nova(arm, tmp_path) -> None:
+    ServicoEmpresas(arm.empresas).registrar_company(
+        WS_A, "Desta", cnpj_raiz=cnpj_de(1)[:8], company_id="manual"
+    )
+    desatualizado = ArmazenamentoSqlite.abrir(tmp_path / "anterior")
+    try:
+        resolvedor = ResolvedorDeEmpresas(desatualizado.empresas, WS_A)
+        with pytest.raises(ConflitoDeIdentidade, match="raiz"):
+            resolver_em(arm, candidato_rfb(1), resolvedor=resolvedor)
+    finally:
+        desatualizado.fechar()
+    assert contar(arm) == Contagem(1, 0, 0)
 
 
 @pytest.mark.parametrize("onde", ["fonte", "origens"])

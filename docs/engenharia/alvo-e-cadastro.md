@@ -24,6 +24,7 @@ As escolhas do alvo e do cadastro estão na [decisão registrada na #355](https:
 - **Um CNPJ válido.** É a regra de `CnpjConfirmadoNoSite` ([investigação](investigacao.md#objetivo)): CNPJ com dígito verificador errado não conta. A marca `identidade_completa` da extração não é exigida, porque qualquer erro de HTML a apaga.
 - **Nome.** O nome do candidato passa pela máscara de CPF e vira o nome da empresa nova e um apelido do alvo, com a fonte como origem. A empresa que já existe não muda de nome. Sem nome, a empresa nova usa a razão social confirmada, o domínio ou `fonte:chave`, nesta ordem, e não ganha apelido.
 - **Fontes.** Candidato com uma fonte que o manifesto não autoriza para descoberta, como a BrasilAPI, é recusado antes de gravar.
+- **Workspace.** `resolver` exige que o `ResolvedorDeEmpresas` pertença ao Workspace da execução. Se o vínculo divergir, lança `ExecucaoInvalida` antes de ler o cadastro ou consultar empresas.
 - **Transação.** A conferência e o registro acontecem na mesma transação de escrita. Dois processos com o mesmo CNPJ, ou com duas filiais, chegam à mesma empresa. O cadastro é lido antes dela, para não segurar a trava do banco.
 
 ### Mesmo município
@@ -63,7 +64,7 @@ A UF diferente já reprova. Se o candidato traz o código do município, só o c
 
 ## Privacidade
 
-Nenhum log, erro ou `repr` destes módulos traz CNPJ, nome ou trecho. Se a leitura do cadastro falha, sai `CadastroIndisponivel`, com mensagem fixa e sem a exceção original, e o log `leitura_do_cadastro_falhou` leva só o tipo dela.
+Nenhum log, erro ou `repr` destes módulos traz CNPJ, nome ou trecho. A representação de `LinhaDoCadastro` omite o estabelecimento e a versão da fonte, que pode conter texto livre. Se a leitura do cadastro falha, sai `CadastroIndisponivel`, com mensagem fixa e sem a exceção original, e o log `leitura_do_cadastro_falhou` leva só o tipo dela.
 
 ## Limitações
 
