@@ -870,6 +870,9 @@ def _dominio_registravel(endereco: str) -> str | None:
         texto = "//" + texto
     try:
         partes = urlsplit(texto)
+        # urlsplit só valida a porta ao ler .port e trata a porta vazia como ausente.
+        if partes.port is None and partes.netloc.endswith(":"):
+            return ""
         host = (partes.hostname or "").rstrip(".")
     except ValueError:
         return ""  # Endereço ilegível não é prova de que o nó é deste site.
@@ -958,7 +961,7 @@ def _identificadores(nos: list[dict[str, Any]]) -> set[str]:
 
 
 class _Escolha(NamedTuple):
-    """Os nós do topo que valem como a empresa do site e os que ficaram fora só pela citação."""
+    """Os nós da empresa do site e as organizações citadas que ficaram de fora."""
 
     empresa: list[dict[str, Any]]
     citados: list[dict[str, Any]]
@@ -968,28 +971,27 @@ def _nos_da_empresa(topo: list[dict[str, Any]], url: str) -> _Escolha:
     """Os nós do topo que podem falar pela empresa do site.
 
     Se há organização que declara a `url` deste domínio, só ela (e o que tem o mesmo `@id`).
-    Senão, fica fora o nó de outro site e o que outro nó cita por `@id`; a organização citada
-    sai à parte, porque pode ser a própria empresa e a perda precisa aparecer."""
+    Senão, fica fora o nó de outro site e o que outro nó cita por `@id`.
+    Nos dois casos, separamos as organizações citadas sem site para explicar a perda."""
     daqui = _dominio_registravel(url) or ""
     proprios = [
         no for no in topo if _e_organizacao(no) and daqui in _sites_do_no(no, url)
     ]
-    if proprios:
-        mesmos = _identificadores(proprios)
-        vistos = set(map(id, proprios))
-        return _Escolha(
-            [no for no in topo if id(no) in vistos or _identificadores([no]) & mesmos],
-            [],
-        )
+    mesmos = _identificadores(proprios)
+    vistos = set(map(id, proprios))
     referenciados = _referenciados(topo)
     escolha = _Escolha([], [])
     for no in topo:
-        if _de_outro_site(no, url):
-            continue
-        if not _identificadores([no]) & referenciados:
+        ids = _identificadores([no])
+        if id(no) in vistos or ids & mesmos:
             escolha.empresa.append(no)
-        elif _e_organizacao(no):
-            escolha.citados.append(no)
+        elif _de_outro_site(no, url):
+            continue
+        elif ids & referenciados:
+            if _e_organizacao(no):
+                escolha.citados.append(no)
+        elif not proprios:
+            escolha.empresa.append(no)
     return escolha
 
 

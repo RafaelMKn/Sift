@@ -185,12 +185,14 @@ Nó de outro site é o que declara `url` só de outros domínios, inclusive escr
 - barra invertida em qualquer ponto;
 - `http:` ou `https:` sem as duas barras, ou sem host depois delas;
 - endereço sem esquema seguido direto de consulta ou âncora (`empresa.example?x`, `empresa.example#x`);
-- começo com ponto que não é host nem arquivo, porta que não é número e URL ilegível ou acima de 2.048 caracteres;
+- começo com ponto que não é host nem arquivo, porta vazia, não numérica ou acima de 65535 e URL ilegível ou acima de 2.048 caracteres;
 - valor que não é texto, como um objeto com `@id`.
 
 `url` nula, vazia ou só com espaços vale como ausente. Continuam deste site `https://`, `//host`, host sem esquema (com caminho ou não), subdomínio e caminho relativo (`/`, `sobre`, `sobre.html`, `?x`, `#org`).
 
-**Limite aceito:** um nó de outra organização no topo, sem `url` nem `@id` e sem que a empresa declare a `url` do site, não se distingue da própria empresa e é lido. Duas organizações assim deixam os Claims `conflitante`. Na direção contrária, a regra 2 também deixa de fora a própria empresa quando ela não declara `url` e outro nó a cita por `@id` (por exemplo, `WebSite.publisher`); os dados dela saem em `citados`, para a perda aparecer.
+Uma organização sem `url` que outro nó cita por `@id` (por exemplo, `WebSite.publisher`) pode ser a própria empresa. Se ficou de fora e o identificador não aponta para outro site, os dados dela saem em `citados` e o descarte usa `organizacao_citada`, mesmo quando outra organização declara a URL do site.
+
+**Limite aceito:** um nó de outra organização no topo, sem `url` nem `@id` e sem que a empresa declare a `url` do site, não se distingue da própria empresa e é lido. Duas organizações assim deixam os Claims `conflitante`.
 
 Cada campo guarda, no máximo, `raio_x.contatos.LIMITE` valores (5) quando vem de contatos ou de CNPJ, sem repetição. Vale a primeira ocorrência, com o JSON-LD antes do corpo da página.
 
