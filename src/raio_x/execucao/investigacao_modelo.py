@@ -213,6 +213,7 @@ NATUREZA_POR_CODIGO: Final[Mapping[str, NaturezaDaParada]] = MappingProxyType(
         "fonte_indisponivel": NaturezaDaParada.PRECISA_DE_ACAO,
         "nome_nao_resolvido": NaturezaDaParada.PRECISA_DE_ACAO,
         "reserva_expirada": NaturezaDaParada.PRECISA_DE_ACAO,
+        "lease_expirado": NaturezaDaParada.PRECISA_DE_ACAO,
         "pausada": NaturezaDaParada.PEDIDO,
         "cancelada": NaturezaDaParada.PEDIDO,
         "erro": NaturezaDaParada.ERRO,

@@ -20,6 +20,7 @@ from orquestracao_sinteticas import (
     objetivo_inalcancavel,
 )
 
+from raio_x.execucao.investigacao_modelo import ParadaDaInvestigacao
 from raio_x.orquestracao import (
     ExecucaoComOrquestrador,
     PosseDoOrquestradorPerdida,
@@ -94,6 +95,10 @@ def test_issue_358_so_refaz_o_item_interrompido(
     assert amb.paradas(RUN) == [
         {"codigo": "lease_expirado", "estado_final": "pausada", "passos": 1}
     ]
+    assert ParadaDaInvestigacao(amb.paradas(RUN)[0]["codigo"]).como_dict() == {
+        "codigo": "lease_expirado",
+        "natureza": "precisa_de_acao",
+    }
     primeiro, segundo = amb.itens(RUN)
     assert (primeiro["estado"], segundo["estado"]) == ("concluido", "pendente")
     assert len(retrato.passos) == len(retrato.nao_executadas) == 1
