@@ -300,3 +300,81 @@ def test_a_saida_em_terminal_ascii_sai_em_utf8_com_acentos(saida):
     assert resultado.returncode == 0, resultado.stderr.decode("utf-8", "replace")
     dados = json.loads(resultado.stdout.decode("utf-8"))
     assert dados["historico"][1]["motivo"] == "Número trocado"
+
+
+def _consulta_pela_politica(saida, claim="claim-1", workspace=WS_A):
+    return [
+        "evidencias",
+        "claim",
+        claim,
+        "--saida",
+        str(saida),
+        "--workspace",
+        workspace,
+    ]
+
+
+def test_cli_pela_politica_ou_prazo_explicito(capsys, saida):
+    from raio_x.frescor import PoliticaFrescor
+    from raio_x.site.manifesto import FONTE_SITES
+
+    pasta = pasta_do_banco(saida)
+    with closing(sqlite3.connect(pasta / ARQUIVO_TRANSACIONAL)) as banco:
+        banco.execute("UPDATE source_occurrence SET politica_fonte = ?", (FONTE_SITES,))
+        banco.commit()
+    antes = _estado_do_banco(pasta)
+    assert cli.main(_consulta_pela_politica(saida)) == 0
+    padrao = json.loads(capsys.readouterr().out)
+    assert padrao["situacao"] == {
+        "estado": "desatualizado",
+        "valor_vigente": TEL_2,
+        "prazo_dias": 14,
+        "regra": "campo",
+        "versao": "f2",
+        "politica": PoliticaFrescor.ler().hash,
+        "vence_em": "2026-01-29T12:00:00+00:00",
+    }
+    assert padrao["evidencias"][1]["trecho"] is None
+    codigo, out, err = _rodar(capsys, saida)
+    assert (codigo, err) == (0, "")
+    fixo = json.loads(out)
+    assert fixo.pop("situacao") == {
+        "estado": "observado",
+        "valor_vigente": TEL_2,
+        "prazo_dias": 3650,
+    }
+    padrao.pop("situacao")
+    assert fixo == padrao
+    assert _estado_do_banco(pasta) == antes
+
+
+def test_cli_sem_apoio_nao_inventa_prazo(capsys, saida):
+    assert cli.main(_consulta_pela_politica(saida, "claim-b", WS_B)) == 0
+    situacao = json.loads(capsys.readouterr().out)["situacao"]
+    assert situacao["estado"] == "desconhecido"
+    assert situacao["prazo_dias"] is situacao["regra"] is situacao["vence_em"] is None
+    assert situacao["versao"] == "f2"
+
+
+def test_cli_recusa_fonte_nao_listada_sem_eco_nem_escrita(capsys, saida):
+    from evidencias_sinteticas import POLITICA_LIVRE
+
+    pasta = pasta_do_banco(saida)
+    antes = _estado_do_banco(pasta)
+    argv = _consulta_pela_politica(saida)
+    assert cli.main(argv) == 1
+    capturado = capsys.readouterr()
+    resultado = subprocess.run(  # noqa: S603 — comando do projeto e base sintética.
+        [sys.executable, "-m", "raio_x", *argv],
+        capture_output=True,
+        check=False,
+        encoding="utf-8",
+        timeout=120,
+    )
+    assert resultado.returncode == 1
+    assert capturado.out == resultado.stdout == ""
+    assert capturado.err == resultado.stderr
+    assert "fonte_desconhecida" in capturado.err
+    assert POLITICA_LIVRE not in capturado.err
+    assert "Traceback" not in capturado.err
+    assert _estado_do_banco(pasta) == antes
