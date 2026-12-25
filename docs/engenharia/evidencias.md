@@ -48,7 +48,8 @@ servico = ServicoEvidencias(
 | `registrar_evidencia(ws, *, snapshot_id, trecho, url_origem, tipo, observation_id=None, evidence_id=None)` | Cria a Evidence depois da validação literal (abaixo). |
 | `vincular(ws, claim_id, evidence_id)` | Grava o EvidenceRef com a decisão de relevância. |
 | `evidencias_do_claim(ws, claim_id)` | Todas as Evidences ligadas, inclusive as que não sustentam, na ordem do vínculo. |
-| `situacao(ws, claim_id, *, prazo)` | O estado, o valor vigente e as evidências. |
+| `situacao(ws, claim_id, *, prazo)` | O estado, o valor vigente e as evidências com prazo único. |
+| `situacao_por_politica(ws, claim_id, *, politica)` | Os mesmos dados com a validade por campo e origem de cada evidência. |
 | `registrar_revisao(ws, claim_id, *, revisor, motivo, valor_corrigido)` | Acrescenta uma correção humana. |
 | `historico(ws, claim_id)` / `valor_vigente(ws, claim_id)` | Versões do Claim e o valor da última. |
 | `obter_claim`, `obter_evidencia` | Leitura por chave; `None` se não existe neste Workspace. |
@@ -145,14 +146,14 @@ O EvidenceRef grava o veredito, o método, o `valor_evidenciado` e o `valor_sha2
 
 ## Estados
 
-`situacao(ws, claim_id, *, prazo)` deriva o estado das evidências que sustentam o Claim. O relógio é o `agora` injetado; o `prazo` é obrigatório, positivo e do tipo `timedelta` (a política de frescor por campo é da #42). A ordem é esta, e a primeira condição que vale decide (`raio_x.evidencias.estado`):
+O serviço lê os vínculos já gravados no Workspace e usa o relógio injetado. `situacao(ws, claim_id, *, prazo)` aplica um único `timedelta` positivo a todos os apoios. `situacao_por_politica(ws, claim_id, *, politica)` recebe uma [`PoliticaFrescor`](frescor.md) e calcula o prazo de cada apoio. Nos dois métodos, a primeira condição satisfeita decide o estado.
 
 | Estado | Condição |
 | --- | --- |
 | `desconhecido` | Nenhuma evidência sustenta o Claim. Evidência que diverge do valor do Claim (`nao_sustenta` pelo método `campo`) não sustenta: fica consultável, mas sozinha deixa o Claim `desconhecido`. |
 | `conflitante` | **Duas ou mais evidências distintas** (`evidence_id` diferentes), que sustentam ou que divergem pelo método `campo`, mostram valores distintos, depois de normalizados, para o mesmo alvo e campo, e o Claim tem ao menos uma evidência que sustenta (L-104, L-107). Contam as evidências do Claim e as dos Claims irmãos (mesmo Workspace, mesmo alvo, mesmo campo normalizado), comparadas pelos pares `(evidence_id, valor_sha256)`. O valor registrado no próprio Claim não conta: a afirmação não é evidência. Todas as evidências ficam preservadas e consultáveis. Não se aplica aos [campos com vários valores](#campos-com-vários-valores-264). |
 | `restrito` | Toda evidência que sustenta é de fonte restrita. Uma evidência livre junto da restrita tira o Claim desse estado. |
-| `desatualizado` | A evidência mais recente que sustenta foi coletada há mais que o `prazo` (exatamente no prazo ainda vale). |
+| `desatualizado` | Todos os apoios passaram de seus prazos. Com prazo único, basta conferir a coleta mais recente. |
 | `observado` | Há evidência do tipo `observado` que sustenta. |
 | `estimado` | Só há evidência do tipo `estimado`. |
 
@@ -161,6 +162,16 @@ Uma só evidência com valor diferente do Claim **não** é conflito e **não** 
 A mesma Evidence ligada a Claims irmãos também **não** é conflito. Um trecho que traz dois valores pode sustentar o Claim A (valor X) e o irmão B (valor Y): os dois vínculos levam hashes diferentes, mas há uma Evidence só, e um vínculo não é uma evidência nova. Nesse caso cada Claim fica `observado`, sustentado pelo mesmo trecho, e `situacao(...).evidencias` de cada um traz essa Evidence uma vez. Se outra Evidence distinta mostrar um valor que difere de algum desses pares, aí há conflito. O mesmo vale para uma Evidence que diverge de um Claim e sustenta o irmão: ela é uma só, e não há conflito.
 
 A natureza do Claim e as revisões humanas não mudam o estado nesta parte.
+
+### Validade por evidência (#282)
+
+Em `evidencias`, apenas `servico.py` e `tipos.py` importam a interface pública `raio_x.frescor`. O chamador carrega a configuração e entrega a política ao serviço.
+
+`SituacaoPorPolitica` estende `SituacaoDoClaim` com o hash `politica`, o `prazo` aplicado (`dias`, `regra`, `versao`) e `vence_em` em UTC. Para `desconhecido`, `conflitante` e `restrito`, o estado já está decidido antes da avaliação de validade. Nesses casos `prazo` e `vence_em` são `None`.
+
+Para os demais estados, o serviço normaliza o campo do Claim como na relevância (`Telefone` vira `telefone`). Cada vínculo `sustenta` usa a data de coleta da Evidence e a `politica_fonte` da ocorrência de origem do Snapshot no mesmo Workspace. A tabela fechada `FONTES_DE_FRESCOR` em [servico.py](../../src/raio_x/evidencias/servico.py) cobre os títulos de `FONTES_DE_POLITICA` e a migração `legado-beta` (`legado_beta`). A Receita usa `rfb` e os sites usam `site`. O campo livre `fonte` pode conter uma URL e não decide a validade. Uma política de origem fora da tabela causa `FrescorRecusado` com código `fonte_desconhecida`, sem repetir a entrada.
+
+O prazo informado é o do apoio que vence por último, mesmo quando já venceu. Em empate vale o primeiro vínculo na ordem de leitura. O instante `vence_em` ainda é válido. Um microssegundo depois o Claim fica `desatualizado`. Trocar a política e consultar de novo usa os metadados locais, sem ler o conteúdo do Snapshot, consultar a rede ou alterar o histórico.
 
 ### Campos com vários valores (#264)
 
@@ -272,12 +283,16 @@ A tabela `evidence` da `0002` é a da migração do Beta (trecho obrigatório, s
 ### Leitura pela CLI
 
 ```bash
-raio-x evidencias claim CLAIM_ID --saida saida/ --prazo-dias 30 [--workspace beta]
+raio-x evidencias claim CLAIM_ID --saida saida/ [--prazo-dias 30] [--workspace beta]
 ```
 
 O comando lê `saida/banco/sift.sqlite3` com o esquema de evidências da migração `0007` já aplicado. Banco ausente, esquema pendente ou Claim inexistente no Workspace retornam código 1. A consulta preserva os arquivos do banco e dispensa o arquivo de snapshots.
 
-O JSON traz o Claim, a situação (estado, valor vigente e prazo usado), as evidências (com relevância e método de cada vínculo) e o histórico de revisões do Workspace pedido (padrão: o do Beta). Numa fonte restrita, `trecho` e `valor_evidenciado` saem `null`, com o hash. O `--prazo-dias` é obrigatório até a política de frescor por campo da #42. Aceita de 1 dia até o número de dias entre a data corrente em UTC e 31/12/9999. Inteiros fora desse intervalo são recusados com código 1 antes da abertura do banco.
+O JSON traz o Claim, a situação (estado, valor vigente e prazo usado), as evidências (com relevância e método de cada vínculo) e o histórico de revisões do Workspace pedido (padrão: o do Beta). Numa fonte restrita, `trecho` e `valor_evidenciado` saem `null`, com o hash.
+
+Sem `--prazo-dias`, o comando lê a política versionada. O objeto `situacao` contém `estado`, `valor_vigente`, `prazo_dias`, `regra`, `versao`, `politica` (hash) e `vence_em` (ISO 8601 em UTC). Sem avaliação de validade, prazo, regra e vencimento saem `null`. Uma recusa de frescor retorna código 1 com o motivo em stderr.
+
+Com `--prazo-dias`, o comando mantém o formato anterior de `situacao` com `estado`, `valor_vigente` e `prazo_dias`. Aceita de 1 dia até o número de dias entre a data corrente em UTC e 31/12/9999. Inteiros fora desse intervalo são recusados com código 1 antes da abertura do banco.
 
 ### Migração e caminho de volta
 
@@ -287,7 +302,6 @@ A `0007` só cria tabelas, índices e gatilhos novos; não altera a `0001` a `00
 
 - **Persistência SQLite**: entregue na parte 2 da #41 (#217), na seção "Persistência SQLite". Na parte 1 não havia migração.
 - **Validador semântico com IA simulada** e testes de prompt injection: parte 3 da #41.
-- **Política de frescor** por campo e por dimensão: #42. Aqui o prazo é parâmetro.
 - **Quais fontes são restritas**: a política de fontes (`pistas.politica`) ainda não dá esse veredito; o serviço recebe `fonte_restrita` por injeção.
 - **Existência do alvo**: o serviço valida o formato do `Alvo`, não que a Company ou a Establishment exista no Workspace; essa checagem é de quem liga `empresas` a `evidencias`.
 - **Reavaliar a relevância** de um EvidenceRef já gravado (por exemplo, depois de um validador novo) não existe: a decisão é de acréscimo.
