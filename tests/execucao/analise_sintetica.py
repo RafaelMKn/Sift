@@ -4,7 +4,7 @@ import hashlib
 import json
 from contextlib import contextmanager
 from dataclasses import asdict
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from catalogo_sintetico import _digito, cnpj_sintetico, estabelecimento
 
@@ -14,9 +14,11 @@ from raio_x.empresas import Company, Establishment, ResourceIdentity, ServicoEmp
 from raio_x.evidencias import ArmazenamentoEmMemoria, ServicoEvidencias
 from raio_x.execucao.analise_passos import IA, Origem, Passos
 from raio_x.execucao.cadastro import LinhaDoCadastro
+from raio_x.frescor import PoliticaFrescor
 from raio_x.observacoes import ServicoObservacoes, Snapshot, SourceOccurrence
 from raio_x.oportunidades import OfertaAnalisada
 from raio_x.rubricas import TipoDeNegocio
+from raio_x.site.manifesto import FONTE_SITES
 
 WS = "ws-374"
 RUN = "pesquisa-sintetica"
@@ -286,7 +288,7 @@ def criar(*paginas, cnpj=CNPJ, tipo=TipoDeNegocio.SAAS, com_cadastro=False):
             fonte="site",
             referencia_de_origem=f"https://empresa.example/{i}",
             execucao=RUN,
-            politica_fonte="livre",
+            politica_fonte=FONTE_SITES,
         ).entidade
         ids.append(
             obs.registrar_snapshot(
@@ -306,7 +308,7 @@ def criar(*paginas, cnpj=CNPJ, tipo=TipoDeNegocio.SAAS, com_cadastro=False):
         ResolvedorDeEmpresas(arm, WS),
         ler,
         restrita,
-        timedelta(days=30),
+        PoliticaFrescor.ler(),
         agora,
         sim,
         IA("anthropic", "simulado", sim.fit, sim.propor),

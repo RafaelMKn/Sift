@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Protocol
 
 from raio_x import analise, claims_site, oportunidades, proposicao_ia
@@ -34,6 +34,7 @@ from raio_x.execucao.analise_modelo import (
     ResultadoDoPasso,
     id_da_analise,
 )
+from raio_x.frescor import PoliticaFrescor, Situacao
 from raio_x.guardrails_crawl import analisar_conteudo
 from raio_x.mascara_cpf import mascarar_cpf_no_nome
 from raio_x.observacoes import ServicoObservacoes, Snapshot, SourceOccurrence
@@ -210,7 +211,7 @@ class Passos:
     resolvedor: ResolvedorDeEmpresas
     ler_cadastro: cadastro.LerCadastro
     fonte_restrita: Callable[[str], bool]
-    prazo: timedelta
+    politica: PoliticaFrescor
     agora: Callable[[], datetime]
     tokens: Tokens
     ia: IA | None
@@ -225,8 +226,10 @@ class Passos:
     def _reler(self, item: Item) -> Item:
         if isinstance(item.conteudo, tuple):
             plano = self._plano()
+            em = self.agora()
             return replace(
-                item, conteudo=tuple(_vigente(self, plano, c) for c in item.conteudo)
+                item,
+                conteudo=tuple(_vigente(self, plano, c, em) for c in item.conteudo),
             )
         return item
 
@@ -400,7 +403,9 @@ class Passos:
             if item and isinstance(item.conteudo, ClaimsDaPagina):
                 ids.update(r.claim_id for r in item.conteudo.registro.registradas)
         return tuple(
-            self.evidencias.situacao(self.workspace_id, cid, prazo=self.prazo)
+            self.evidencias.situacao_por_politica(
+                self.workspace_id, cid, politica=self.politica
+            )
             for cid in sorted(ids)
         )
 
@@ -429,9 +434,10 @@ class Passos:
         plano = self._plano()
         oferta = next(o for o in plano.ofertas if o.oferta_id == oferta_id)
         item = self.arm.obter(self._chave(Passo.FIT, _escopo_fit(plano)))
+        em = self.agora()
         if item and isinstance(item.conteudo, tuple):
             salvo = next(c for c in item.conteudo if c.fit.oferta_id == oferta_id)
-            calculo = _vigente(self, plano, salvo)
+            calculo = _vigente(self, plano, salvo, em)
         else:
             calculo = _nulo(
                 self, plano, oferta, _sha(self.id, oferta_id), "avaliar_fit_falhou"
@@ -443,7 +449,6 @@ class Passos:
             calculo.fit,
             _sem_contatos(self, plano),
         )
-        em = self.agora()
         oid = _sha(self.id, oferta_id, calculo.registro_do_fit.chave_do_fit)
         base = oportunidades.montar_oportunidade(entrada, oportunidade_id=oid, em=em)
         codigo, proposta = _propor(self, calculo, entrada, base)
@@ -570,7 +575,7 @@ def _registrar_fit(
     fit: analise.Fit,
     texto: str,
 ) -> FitAvaliado:
-    if _venceu(p, pagina.snapshot.capturado_em):
+    if _venceu(p, pagina.snapshot.capturado_em, p.agora()):
         return _nulo(p, plano, oferta, chave, CodigoDaAnalise.SEM_TRECHO)
     ids = _referencias(p, pagina, fit, texto) if fit.nota is not None else ()
     if fit.nota is not None and not ids:
@@ -632,17 +637,25 @@ def _acertar(p: Passos, gasto: int) -> None:
         p.tokens.liberar(p.id)
 
 
-def _venceu(p: Passos, instante: str) -> bool:
-    return p.agora() - datetime.fromisoformat(instante) > p.prazo
+def _venceu(p: Passos, instante: str, em: datetime) -> bool:
+    avaliacao = p.politica.avaliar(
+        "evidencia_de_fit",
+        "site",
+        coletado_em=datetime.fromisoformat(instante),
+        agora=em,
+    )
+    return avaliacao.situacao is Situacao.VENCIDO
 
 
-def _vigente(p: Passos, plano: Plano, calculo: FitAvaliado) -> FitAvaliado:
+def _vigente(
+    p: Passos, plano: Plano, calculo: FitAvaliado, em: datetime
+) -> FitAvaliado:
     registro = calculo.registro_do_fit
     for eid in registro.evidence_ids:
         ev = p.evidencias.obter_evidencia(p.workspace_id, eid)
         if not ev or ev.snapshot_id not in plano.snapshot_ids[:1] or ev.restrita:
             raise ValueError("Evidência indisponível.")
-        if _venceu(p, ev.coletada_em):
+        if _venceu(p, ev.coletada_em, em):
             return FitAvaliado(
                 replace(calculo.fit, estado="sem_dados", nota=None),
                 RegistroDoFit(
@@ -676,7 +689,7 @@ def _avaliar(p: Passos, plano: Plano) -> tuple[FitAvaliado, ...]:
             faltam.append(o)
         else:
             _conferir_fit(p, plano, o, chaves[o.oferta_id], anterior)
-            prontos[o.oferta_id] = _vigente(p, plano, anterior)
+            prontos[o.oferta_id] = _vigente(p, plano, anterior, p.agora())
     if faltam:
         prontos.update(_calcular(p, plano, faltam, chaves))
     return tuple(prontos[o.oferta_id] for o in plano.ofertas)
@@ -697,7 +710,7 @@ def _calcular(
     if not plano.snapshot_ids:
         return nulos(CodigoDaAnalise.SEM_PAGINA)
     pagina = p._pagina(plano.snapshot_ids[0])
-    if _venceu(p, pagina.snapshot.capturado_em):
+    if _venceu(p, pagina.snapshot.capturado_em, p.agora()):
         return nulos(CodigoDaAnalise.SEM_TRECHO)
     texto = _texto_inicial(p, pagina)
     if isinstance(texto, CodigoDaAnalise):

@@ -605,7 +605,9 @@ def test_documentos_e_contato_com_digitos_unicode(zero):
         ("Plano básico", "Plano avançado"),
     ],
 )
-def test_issue_374_notas_por_oferta(tmp_path, nomes):
+@pytest.mark.parametrize("inverter", [False, True])
+@pytest.mark.parametrize("inverter_resposta", [False, True])
+def test_issue_374_notas_por_oferta(tmp_path, nomes, inverter, inverter_resposta):
     portfolio = Portfolio(tmp_path)
     ofertas = []
     for nome in nomes:
@@ -615,7 +617,9 @@ def test_issue_374_notas_por_oferta(tmp_path, nomes):
         ofertas.append(replace(OFERTA, nome=o["nome"], oferta_id=o["id"]))
 
     p = criar(pagina())
-    p.arm.dados = replace(p.arm.dados, ofertas=tuple(ofertas))
+    lote = ofertas[::-1] if inverter else ofertas
+    notas = {ofertas[0].oferta_id: 3, ofertas[1].oferta_id: 7}
+    p.arm.dados = replace(p.arm.dados, ofertas=tuple(lote))
 
     def avaliar(sistema, usuario):
         resposta = json.loads(p.tokens.fit(sistema, usuario))
@@ -623,10 +627,14 @@ def test_issue_374_notas_por_oferta(tmp_path, nomes):
             "produtos"
         ]
         resposta["fit"] = [
-            dict(resposta["fit"][0], produto=produto["nome"], nota=nota)
-            for produto, nota in zip(produtos, (3, 7), strict=True)
+            dict(
+                resposta["fit"][0],
+                produto=produto["nome"],
+                nota=notas[oferta.oferta_id],
+            )
+            for produto, oferta in zip(produtos, lote, strict=True)
         ]
-        if nomes[0] == "Plano básico":
+        if inverter_resposta:
             resposta["fit"].reverse()
         return json.dumps(resposta)
 
@@ -634,10 +642,8 @@ def test_issue_374_notas_por_oferta(tmp_path, nomes):
     for acao in acoes(p)[:-1]:
         item = acao()
         assert item.resultado.estado == "concluido"
-    assert [(c.fit.oferta_id, c.fit.nota) for c in item.conteudo] == [
-        (ofertas[0].oferta_id, 3),
-        (ofertas[1].oferta_id, 7),
-    ]
+    assert len(item.conteudo) == 2
+    assert {c.fit.oferta_id: c.fit.nota for c in item.conteudo} == notas
     resultados = [p.montar_oportunidade(o.oferta_id).conteudo for o in ofertas]
     assert [m.leitura.codigo_da_ia for m in resultados] == [
         "fit_abaixo_do_minimo",
@@ -652,10 +658,17 @@ def test_issue_374_notas_por_oferta(tmp_path, nomes):
 @pytest.mark.parametrize(
     "atraso", [timedelta(0), timedelta(microseconds=1), timedelta(days=1)]
 )
-def test_issue_374_prazo_do_fit(caminho, atraso):
+@pytest.mark.parametrize("dias", [14, 30])
+def test_issue_374_prazo_do_fit(caminho, atraso, dias):
     p = criar(pagina(), pagina("Outra página com informação institucional"))
     sid = p.arm.dados.snapshot_ids[0]
-    p.arm.snapshots[WS, sid]["capturado_em"] = (AGORA - p.prazo).isoformat()
+    if dias == 30:  # Reproduz o prazo injetado na primeira revisão.
+        campos = dict(p.politica.campos, evidencia_de_fit=30)
+        p = replace(p, politica=replace(p.politica, versao="sintetica", campos=campos))
+    assert p.politica.prazo("evidencia_de_fit", "site").dias == dias
+    p.arm.snapshots[WS, sid]["capturado_em"] = (
+        AGORA - timedelta(days=dias)
+    ).isoformat()
     if caminho != "novo":
         for acao in acoes(p)[:-1]:
             item = acao()
@@ -685,7 +698,7 @@ def test_issue_374_prazo_do_fit(caminho, atraso):
 def test_issue_374_vencimento_durante_consulta():
     p = criar(pagina(), pagina("Sinal recente"))
     sid = p.arm.dados.snapshot_ids[0]
-    p.arm.snapshots[WS, sid]["capturado_em"] = (AGORA - p.prazo).isoformat()
+    p.arm.snapshots[WS, sid]["capturado_em"] = (AGORA - timedelta(days=14)).isoformat()
     instante = AGORA
 
     def avaliar(sistema, usuario):
@@ -699,3 +712,23 @@ def test_issue_374_vencimento_durante_consulta():
     assert montagem.leitura.estado != "fundamentada"
     assert [a for a, _ in p.tokens.pedidos] == ["fit"]
     assert [e for e, _ in p.tokens.eventos] == ["reservar", "confirmar"]
+
+
+def test_issue_374_politica_nova_na_releitura():
+    p = criar(pagina(), pagina("Sinal recente"))
+    sid = p.arm.dados.snapshot_ids[0]
+    p.arm.snapshots[WS, sid]["capturado_em"] = (AGORA - timedelta(days=8)).isoformat()
+    for acao in acoes(p)[:-1]:
+        item = acao()
+    (fit,) = item.conteudo
+    assert fit.fit.nota == 7
+    p.tokens.pedidos.clear()
+    p.tokens.eventos.clear()
+    politica = replace(p.politica, versao="sintetica", fontes={"site": 7})
+    p = replace(p, politica=politica)
+    montagem = p.montar_oportunidade(OFERTA.oferta_id).conteudo
+    assert (
+        montagem.entrada.fit.nota is None and not montagem.registro_do_fit.evidence_ids
+    )
+    assert not p.tokens.pedidos and not p.tokens.eventos
+    assert fit.fit.nota == 7 and fit.registro_do_fit.evidence_ids

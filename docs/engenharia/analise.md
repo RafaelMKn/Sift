@@ -31,7 +31,7 @@ O Fit usa a página inicial após a verificação de conteúdo. Página de erro 
 
 Em lotes com mais de uma oferta, o nome enviado começa pela posição no pedido. O serviço associa a resposta pelo nome normalizado e devolve os resultados na ordem das ofertas. A posição mantém separados nomes que ficam iguais depois da máscara.
 
-O prazo do Fit parte da captura da página inicial. No limite a página ainda vale. Depois dele, a análise devolve nota nula sem referências, mesmo com sinais recentes em outra página. A releitura e a montagem conferem a data de coleta da evidência sem alterar o cálculo histórico.
+A [política de frescor](frescor.md) rege os Claims por campo e fonte. Para o Fit, a análise aplica a regra de `evidencia_de_fit` da fonte `site` à captura da página inicial. No limite a página ainda vale. Depois dele, a análise devolve nota nula sem referências, mesmo com sinais recentes em outra página. A releitura e a montagem conferem a data de coleta da evidência sem alterar o cálculo histórico.
 
 O cálculo distingue oferta, Claims e evidências, Snapshot inicial, tipo de negócio, provedor, modelo e prompt. A nota depende de trecho verificado no texto enviado e no Snapshot. `RegistroDoFit` acompanha a montagem com `chave_do_fit`, `codigo` e `evidence_ids` para a parte C. Sem trecho válido a nota fica nula e a lista de referências fica vazia.
 
