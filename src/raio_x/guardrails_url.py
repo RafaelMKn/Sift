@@ -112,13 +112,25 @@ def _dominio_registravel(host: str) -> str:
     return ".".join(partes[-2:])
 
 
+URL_OMITIDA = "[URL omitida]"
 MOTIVO_URL_ILEGIVEL = "URL malformada: não foi possível interpretar"
 
 
-def _interpretar_url(
+def url_para_registro(texto: str) -> str:
+    """Omite toda a entrada se ela não puder ser gravada em UTF-8."""
+    try:
+        texto.encode("utf-8")
+    except UnicodeEncodeError:
+        return URL_OMITIDA
+    return texto
+
+
+def interpretar_url(
     original: str, info: list[str]
 ) -> tuple[SplitResult, int | None] | None:
     """G2 — partes e porta da URL, ou None quando o texto não pode ser interpretado."""
+    if original == URL_OMITIDA:
+        return None
     texto = original
     if not re.match(r"^[a-z][a-z0-9+.-]*://", texto, re.I):
         texto = "https://" + texto
@@ -134,7 +146,7 @@ def avaliar_url(bruta: str) -> dict:
     alertas: list[str] = []
     bloqueios: list[str] = []
     info: list[str] = []
-    original = (bruta or "").strip()
+    original = url_para_registro((bruta or "").strip())
     r = {
         "url_bruta": original,
         "url_limpa": "",
@@ -159,7 +171,7 @@ def avaliar_url(bruta: str) -> dict:
         return r
 
     # G2 — normalização de esquema
-    interpretada = _interpretar_url(original, info)
+    interpretada = interpretar_url(original, info)
     if interpretada is None:
         r["decisao"], r["motivos"] = "BLOQUEADA", MOTIVO_URL_ILEGIVEL
         return r

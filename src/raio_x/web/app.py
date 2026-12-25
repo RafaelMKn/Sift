@@ -64,6 +64,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, with_config
 
 from raio_x.exportar import filtrar_lojas, gerar_csv
+from raio_x.guardrails_url import url_para_registro
 from raio_x.lotes import (
     LIMITE_BYTES,
     LoteNaoEncontrado,
@@ -422,7 +423,7 @@ def criar_app(
         url = p.url.strip()
         if not url or len(url) > 2000:
             raise HTTPException(422, "Informe uma URL")
-        return tarefas.consultar_url(url)
+        return tarefas.consultar_url(url_para_registro(url))
 
     @app.post("/api/tarefas/lote/previa", response_model=None)
     def previa_lote(

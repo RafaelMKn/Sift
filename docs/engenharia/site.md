@@ -2,6 +2,14 @@
 
 Parte da [#38](https://github.com/RafaelMKn/Sift/issues/38): coleta e leitura dos sites das empresas, pela regra de coleta da [decisão 1](../coleta/politicas-fontes.md#decisões-registradas) (HTTPX e lxml/Extruct, sem Crawl4AI). O pacote é [`src/raio_x/site/`](../../src/raio_x/site/). Este documento descreve só o que existe no código. A seção Transporte é a parte 1 da #38 ([#169](https://github.com/RafaelMKn/Sift/issues/169)): busca da página, robots.txt, ritmo, limites e Policy Gate. A seção [Consulta avulsa de CNPJ](#consulta-avulsa-de-cnpj-brasilapi) ([#253](https://github.com/RafaelMKn/Sift/issues/253)) está no mesmo pacote e não faz parte da coleta de sites. A seção Extração é a parte 2 ([#170](https://github.com/RafaelMKn/Sift/issues/170)): os campos da página já buscada. A seção Conector é a parte 3 ([#171](https://github.com/RafaelMKn/Sift/issues/171)): junta as duas no contrato de pistas e no caminho padrão da coleta.
 
+## Guardrails de entrada
+
+Antes da coleta, [`avaliar_url`](../../src/raio_x/guardrails_url.py) e a [etapa offline do Lead](../../src/raio_x/guardrails_lead.py) verificam se o texto inteiro pode ser gravado em UTF-8. Um substituto Unicode isolado, mesmo em um parâmetro de rastreio ou fragmento que seria descartado, bloqueia a linha. Para esse caso, `url_bruta` recebe o marcador fixo `[URL omitida]` e os campos `url_limpa` e `dominio` ficam vazios. O marcador também é recusado se entrar de novo. Acentos e emojis válidos seguem a limpeza habitual.
+
+Quando a codificação em UTF-8 falha ou o endereço tem formato ou porta ilegível, a decisão é `BLOQUEADA` com o motivo `URL malformada: não foi possível interpretar`. A etapa offline identifica esse motivo com `[G2]` e continua o lote. Uma URL legível em UTF-8 com porta inválida mantém o texto bruto. A migração do Beta deixa o domínio ausente nesse caso, como a web.
+
+Na consulta avulsa, `POST /api/tarefas/consulta` remove espaços nas pontas e responde 422 se a entrada ficar vazia ou ultrapassar 2.000 caracteres. Dentro desse limite, a rota substitui o texto impossível de gravar pelo marcador antes de criar a tarefa em memória ou no SQLite. O POST responde 202 e, ao concluir, o detalhe em `GET /api/lojas/{id}` mostra a decisão `BLOQUEADA` sem acesso ao site.
+
 ## Transporte
 
 [`transporte.py`](../../src/raio_x/site/transporte.py) busca páginas públicas de um site por HTTPX, sem login e sem navegador. Ele não extrai nada: devolve o corpo da resposta e o motivo, quando parou. Os módulos de apoio são [`robots.py`](../../src/raio_x/site/robots.py) (robots.txt, RFC 9309), [`ritmo.py`](../../src/raio_x/site/ritmo.py) (intervalo por domínio) e [`rede.py`](../../src/raio_x/site/rede.py) (conexão só com endereço público e prazo por etapa de rede) e [`corpo.py`](../../src/raio_x/site/corpo.py) (leitura do corpo com a descompressão limitada). `robots.py` e `rede.py` são cópias adaptadas de `experiments/scrapers/`: `src` não importa de `experiments`.
