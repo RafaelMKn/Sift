@@ -958,10 +958,9 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
                 self._contar_resposta(passagem, acao, resultado)
         except PosseDoOrquestradorPerdida:
             raise  # o sucessor já recuperou o item
-        except Exception as erro:
-            if isinstance(
-                erro, (LeaseInvalido, ReservaInvalida)
-            ) and self._venceu_apos_vinculo(item):
+        except Exception:
+            # O adaptador pode falhar antes de a fila detectar o vencimento na renovação.
+            if self._venceu_apos_vinculo(item):
                 self._liberar(reserva)
                 self._devolver_passagem(passagem)
                 self._pendentes.append(acao)

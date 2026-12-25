@@ -357,9 +357,9 @@ As duas chaves não se misturam: a da política aberta não bloqueia um adaptado
 | --- | --- | --- | --- |
 | `Result` com [`falha`](pistas.md#falha-da-fonte-275): a fonte não respondeu | conta uma falha | o gasto medido é cobrado uma vez | o item é concluído com o código, o grafo não recebe aresta e a execução segue para a próxima Action |
 | `Result` sem `falha`, com ou sem aresta | zera a contagem; na sonda, fecha | o gasto medido é cobrado uma vez | o item é concluído e a execução segue |
-| Exceção do adaptador, ou `Result` que o roteador recusa (`ResultadoInvalido`) | conta uma falha | a reserva é liberada na execução durável | o item volta à fila e a execução para com `erro` |
-| Lease vencido após o vínculo, sem sucessor nem pedido em curso | não conta como falha da fonte | sem cobrança | a execução pausa com `lease_expirado` |
-| Outras falhas do medidor ou da gravação | não conta: a sonda é devolvida | a reserva é liberada | o item volta à fila e a execução para com `erro` |
+| Exceção do adaptador ou `Result` que o roteador recusa (`ResultadoInvalido`), com lease válido na execução durável | conta uma falha | a reserva é liberada na execução durável | o item volta à fila e a execução para com `erro` |
+| Lease vencido após o vínculo, sem sucessor nem pedido em curso, mesmo se a ação lançar uma exceção como `TimeoutError` | não conta como falha da fonte | sem cobrança | a execução pausa com `lease_expirado` |
+| Outras falhas do medidor ou da gravação com lease válido | não conta: a sonda é devolvida | a reserva é liberada | o item volta à fila e a execução para com `erro` |
 
 - **Uma Action concluída não é repetida na execução**, nem na retomada. O site volta a ser tentado em outra execução.
 - **Para quem lê o `Retrato`:** `Passo.falha` separa "site fora do ar" de "nada encontrado". Uma execução em que nenhum site respondeu ainda termina `pistas_esgotadas` (`sem_pistas`), com o código em cada passo.

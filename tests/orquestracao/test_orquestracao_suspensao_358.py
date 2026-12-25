@@ -118,6 +118,38 @@ def test_issue_358_so_refaz_o_item_interrompido(
     verificar(amb, [1, 2])
 
 
+@pytest.mark.parametrize("segundos", [61, 420, 421])
+def test_issue_358_timeout_so_pausa_com_lease_vencido(
+    amb: Ambiente, segundos: int
+) -> None:
+    def expirar() -> None:
+        amb.relogio.avancar(seconds=segundos)
+        raise TimeoutError
+
+    sites = leitor_site([])
+    antes(sites, "executar", expirar)
+    orq = amb.orquestrador(RUN, [sites])
+    if segundos < 420:
+        with pytest.raises(TimeoutError):
+            orq.executar([SITE])
+        estado, codigo = "falhou", "erro"
+    else:
+        orq.executar([SITE])
+        estado, codigo = "pausada", "lease_expirado"
+    assert amb.estado(RUN) == estado
+    assert amb.paradas(RUN) == [{"codigo": codigo, "estado_final": estado, "passos": 0}]
+    (item,) = amb.itens(RUN)
+    assert item["estado"] == "pendente" and item["dono"] is None
+    assert not amb.armazenamento_do_orcamento().listar_gastos()
+    assert amb.armazenamento_do_orcamento().estado()["reservas"] == 0
+    if estado == "pausada":
+        amb.ciclo.retomar(WS, RUN)
+        volta = leitor_site([])
+        amb.orquestrador(RUN, [volta]).executar([SITE])
+        assert len(volta.chamadas) == 1
+        verificar(amb, [2])
+
+
 def disputar(pasta: Path, instante: datetime, venceu: bool) -> None:
     arm = abrir(pasta)
     try:
@@ -136,8 +168,16 @@ def disputar(pasta: Path, instante: datetime, venceu: bool) -> None:
         arm.fechar()
 
 
-@pytest.mark.parametrize("segundos", [61, 421])
-@pytest.mark.parametrize("ponto", ["checkpoint", "acao"])
+@pytest.mark.parametrize(
+    ("segundos", "ponto"),
+    [
+        (61, "checkpoint"),
+        (421, "checkpoint"),
+        (61, "acao"),
+        (421, "acao"),
+        (421, "timeout"),
+    ],
+)
 def test_issue_358_dois_processos_uma_cobranca(
     amb: Ambiente, tmp_path: Path, segundos: int, ponto: str
 ) -> None:
@@ -159,6 +199,8 @@ def test_issue_358_dois_processos_uma_cobranca(
                 processo.kill()
                 processo.join()
             processo.close()
+        if ponto == "timeout":
+            raise TimeoutError
 
     if ponto == "checkpoint":
         antes(orq, "_rodar", suspender)
