@@ -1060,7 +1060,14 @@ def _importar_com_lote_defeituoso(
 
     monkeypatch.setattr(comandos, "recorte_rfb_em_disco", recorte)
     leitura = SimpleNamespace(pontos=pontos, relatorio=RelatorioOsm(0, 0))
-    monkeypatch.setattr(comandos, "ler_extrato", lambda _extrato: leitura)
+
+    def ler_defeituoso(
+        _extrato: Path, *, estabelecimentos: Iterator[dict[str, Any]]
+    ) -> SimpleNamespace:
+        assert list(estabelecimentos) == list(lido.registros())
+        return leitura
+
+    monkeypatch.setattr(comandos, "ler_extrato", ler_defeituoso)
     assert cli.main(argumentos_importar(tmp_path / "catalogo", rfb, osm)) == 1
 
 
