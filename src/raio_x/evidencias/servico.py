@@ -37,6 +37,8 @@ from raio_x.evidencias.estado import (
     aceita_varios_valores,
     derivar_estado,
     em_conflito,
+    estado_antes_do_frescor,
+    estado_com_frescor,
     sustentam,
 )
 from raio_x.evidencias.relevancia import (
@@ -55,10 +57,12 @@ from raio_x.evidencias.tipos import (
     Natureza,
     Revisao,
     SituacaoDoClaim,
+    SituacaoPorPolitica,
     TipoEvidencia,
     Veredito,
     VersaoDoClaim,
 )
+from raio_x.frescor import FrescorRecusado, PoliticaFrescor, Situacao
 from raio_x.mascara_cpf import mascarar_cpf_no_nome
 from raio_x.observacoes import Linha
 from raio_x.site.extracao import (
@@ -81,6 +85,23 @@ MAX_MOTIVO = 2000
 VERSAO_SITE = "site-2"
 # Mesmo nome do manifesto (conferido no teste), sem importar o conector no domínio.
 FONTES_SITE = frozenset({"site", "Sites das empresas (HTTPX + lxml, Extruct)"})
+
+
+# Títulos do manifesto de políticas e origem da migração. Não derivar da URL.
+FONTES_DE_FRESCOR = {
+    "Dados abertos RFB/CNPJ": "rfb",
+    "OpenStreetMap (Geofabrik + Pyosmium)": "osm",
+    "Sites das empresas (HTTPX + lxml, Extruct)": "site",
+    "Busca web": "busca_web",
+    "Agregadores de links": "agregadores_de_links",
+    "Google Maps": "google_maps",
+    "Instagram": "instagram",
+    "LinkedIn": "linkedin",
+    "Reclame Aqui": "reclame_aqui",
+    "BrasilAPI: CNPJ": "brasilapi_cnpj",
+    "BrasilAPI: CEP e geocodificação": "brasilapi_cep",
+    "legado-beta": "legado_beta",
+}
 
 
 def recortes_do_site(url: str, pagina: str) -> dict[tuple[str, str, str, str], str]:
@@ -208,6 +229,13 @@ def _revisao(linha: Linha) -> Revisao:
 
 def _igual(existente: Linha, dados: Linha) -> bool:
     return all(existente.get(k) == v for k, v in dados.items())
+
+
+def _coleta_da_evidencia(valor: str) -> datetime:
+    try:
+        return datetime.fromisoformat(valor)
+    except (TypeError, ValueError):
+        raise FrescorRecusado("instante_invalido") from None
 
 
 def _hash_do_valor(valor: str) -> str:
@@ -605,12 +633,67 @@ class ServicoEvidencias:
         sustentam_o_claim = sustentam(todas)
         estado = derivar_estado(
             sustentam_o_claim,
-            conflito=not aceita_varios_valores(claim.campo)
-            and em_conflito(self._valores_por_evidencia(ws, claim)),
+            conflito=self._em_conflito(ws, claim),
             agora=datetime.fromisoformat(self._instante()),
             prazo=prazo,
         )
         return SituacaoDoClaim(claim, estado, self.valor_vigente(ws, claim_id), todas)
+
+    def situacao_por_politica(
+        self, workspace_id: str, claim_id: str, *, politica: PoliticaFrescor
+    ) -> SituacaoPorPolitica:
+        """O Claim vence quando vence o último apoio, mesmo que coletado antes."""
+        ws = validar_workspace(workspace_id)
+        claim = self._claim_de(ws, claim_id)
+        todas = self.evidencias_do_claim(ws, claim.claim_id)
+        apoios = sustentam(todas)
+        estado = estado_antes_do_frescor(apoios, conflito=self._em_conflito(ws, claim))
+        prazo = vence_em = None
+        if estado is None:
+            agora = self._agora()
+            campo = normalizar(claim.campo)
+            avaliacoes = (
+                politica.avaliar(
+                    campo,
+                    self._fonte_de_frescor(ws, e.evidencia.snapshot_id),
+                    coletado_em=_coleta_da_evidencia(e.evidencia.coletada_em),
+                    agora=agora,
+                )
+                for e in apoios
+            )
+            ultima = max(avaliacoes, key=lambda a: a.vence_em)
+            prazo, vence_em = ultima.prazo, ultima.vence_em
+            estado = estado_com_frescor(
+                apoios, vencido=ultima.situacao is Situacao.VENCIDO
+            )
+        return SituacaoPorPolitica(
+            claim,
+            estado,
+            self.valor_vigente(ws, claim_id),
+            todas,
+            prazo,
+            vence_em,
+            politica.hash,
+        )
+
+    def _fonte_de_frescor(self, ws: str, snapshot_id: str) -> str:
+        snapshot = _do_workspace(
+            self._obs.obter_snapshot(ws, snapshot_id), ws, "O Snapshot"
+        )
+        origem = _do_workspace(
+            self._obs.obter_ocorrencia(ws, snapshot["occurrence_id"]),
+            ws,
+            "A ocorrência de origem",
+        )
+        politica = origem.get("politica_fonte")
+        if not isinstance(politica, str) or politica not in FONTES_DE_FRESCOR:
+            raise FrescorRecusado("fonte_desconhecida")
+        return FONTES_DE_FRESCOR[politica]
+
+    def _em_conflito(self, ws: str, claim: Claim) -> bool:
+        return not aceita_varios_valores(claim.campo) and em_conflito(
+            self._valores_por_evidencia(ws, claim)
+        )
 
     def _valores_por_evidencia(self, ws: str, claim: Claim) -> list[tuple[str, str]]:
         """Pares `(evidence_id, hash do valor)` das evidências que se pronunciam, para o alvo e campo.

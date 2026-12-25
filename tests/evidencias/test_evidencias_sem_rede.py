@@ -54,6 +54,10 @@ def test_o_pacote_so_importa_o_que_o_contrato_permite():
             assert (
                 nome in PERMITIDOS_DE_RAIO_X
                 or (
+                    arquivo.name in {"servico.py", "tipos.py"}
+                    and nome == "raio_x.frescor"
+                )
+                or (
                     arquivo.name == "servico.py"
                     and nome in {"raio_x.site.extracao", "raio_x.mascara_cpf"}
                 )
