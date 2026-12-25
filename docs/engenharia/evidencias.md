@@ -175,9 +175,9 @@ A comparação usa os 14 dígitos: máscara, ordem e repetição não mudam o re
 **`cita_so_a_unidade(trecho, cnpj)`** é verdadeira quando o trecho traz o CNPJ completo da unidade e nenhum outro CNPJ válido. O rigor é diferente nos dois lados, porque o erro caro é entregar o contato a quem não é:
 
 - **Para confirmar**, o número tem de estar escrito como `raio_x.empresas.normalizar_cnpj` aceita (com ou sem ponto, barra, hífen e espaço) e não pode continuar em outro número, como em `.../0001-31/0002-12`.
-- **Para recusar**, basta outro CNPJ válido, mesmo com travessão no lugar do hífen ou dígitos de largura total.
+- **Para recusar**, nos cortes da máscara, basta outro CNPJ válido, mesmo com travessão no lugar do hífen ou dígitos de largura total.
 
-Separador fora dos lugares da máscara não forma CNPJ. Por isso, dois telefones seguidos não contam como outra empresa.
+Fora dos cortes da máscara, o número precisa vir logo depois de um rótulo como `CNPJ`, `CNPJ:` ou `CNPJ nº` e passar por `normalizar_cnpj` na grafia original. Por exemplo, com o rótulo, um espaço depois do sétimo dígito não esconde uma segunda unidade. Sem o rótulo, dois números avulsos de sete dígitos continuam separados.
 
 O que **não** decide:
 

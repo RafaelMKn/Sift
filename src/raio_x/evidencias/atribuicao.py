@@ -16,8 +16,8 @@ from raio_x.evidencias.erros import EvidenciaInvalida
 _TAMANHO = 14
 _RAIZ = 8
 _DIGITOS = re.compile(r"[0-9]+")
-# Onde a máscara `00.000.000/0000-00` separa os dígitos. Separador em outro lugar (dois
-# telefones seguidos, por exemplo) não forma um CNPJ.
+_ROTULO = re.compile(r"\bCNPJ(?:\s+n[º°o]\.?)?[\s:./-]*(?=[0-9])", re.IGNORECASE)
+# Sem rótulo, respeite os cortes da máscara para não juntar números avulsos.
 _CORTES = frozenset((2, 5, 8, 12))
 _COLADO_ANTES = re.compile(r"[0-9][.\-/]")
 _COLADO_DEPOIS = re.compile(r"[.\-/][0-9]")
@@ -85,7 +85,8 @@ def cita_so_a_unidade(trecho: str, cnpj: str) -> bool:
 
     As duas metades têm rigor diferente, porque o erro caro é entregar o contato a quem não é.
     Para confirmar, o número tem de estar escrito como `normalizar_cnpj` aceita e não pode
-    continuar em outro número. Para recusar, basta outro CNPJ válido, com qualquer pontuação.
+    continuar em outro número. Nos cortes da máscara, até pontuação atípica pode impedir
+    a atribuição. Fora desses cortes, exigimos rótulo e grafia aceita pelo normalizador.
     """
     unidade = _exigir_cnpj("O CNPJ da unidade", cnpj)
     if not isinstance(trecho, str) or not trecho.strip():
@@ -101,13 +102,14 @@ def _citacoes(trecho: str) -> Iterator[_Citacao]:
     # é de um caractere por um, então as posições valem nos dois textos.
     em_ascii = "".join(str(int(c)) if c.isdecimal() else c for c in trecho)
     grupos = list(_DIGITOS.finditer(em_ascii))
+    rotulados = {m.end() for m in _ROTULO.finditer(trecho)}
     for i, primeiro in enumerate(grupos):
         inicio = primeiro.start()
-        achado = _quatorze_digitos(em_ascii, grupos[i : i + len(_CORTES) + 1])
+        achado = _candidato(trecho, grupos[i : i + _TAMANHO], inicio in rotulados)
         if achado is None:
             continue
-        digitos, fim = achado
-        cnpj = _cnpj_ou_nada(digitos)
+        candidato, fim = achado
+        cnpj = _cnpj_ou_nada(candidato)
         if cnpj is not None:
             colado = _COLADO_ANTES.fullmatch(
                 em_ascii[max(0, inicio - 2) : inicio]
@@ -116,17 +118,25 @@ def _citacoes(trecho: str) -> Iterator[_Citacao]:
             yield _Citacao(cnpj, inequivoca=escrito is not None and not colado)
 
 
-def _quatorze_digitos(
-    trecho: str, grupos: list[re.Match[str]]
+def _candidato(
+    trecho: str, grupos: list[re.Match[str]], rotulado: bool
 ) -> tuple[str, int] | None:
-    """Os 14 dígitos que começam no primeiro grupo e onde terminam no trecho."""
+    """Devolve o candidato para o normalizador e a posição final no trecho."""
     digitos, fim = "", grupos[0].start()
+    fora_da_mascara = False
     for grupo in grupos:
         entre = trecho[fim : grupo.start()]
-        if digitos and (len(digitos) not in _CORTES or any(c.isalnum() for c in entre)):
+        if any(c.isalnum() for c in entre):
             return None
+        if digitos and len(digitos) not in _CORTES:
+            if not rotulado:
+                return None
+            fora_da_mascara = True
         digitos += grupo.group()
         fim = grupo.end()
         if len(digitos) >= _TAMANHO:
             break
-    return (digitos, fim) if len(digitos) == _TAMANHO else None
+    if len(digitos) != _TAMANHO:
+        return None
+    # Fora da máscara, preserve a grafia para validar também os separadores.
+    return (trecho[grupos[0].start() : fim] if fora_da_mascara else digitos), fim

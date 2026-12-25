@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from catalogo_sintetico import _digito, cnpj_sintetico
 
+from raio_x.empresas import normalizar_cnpj
 from raio_x.erros import ErroSift
 from raio_x.evidencias import (
     EvidenciaInvalida,
@@ -175,6 +176,42 @@ def test_outro_cnpj_valido_no_trecho_nao_atribui_a_nenhuma(outro):
         assert cita_so_a_unidade(trecho, cnpj_do_outro) is False
     # Par oposto: sem o outro, o trecho é da unidade.
     assert cita_so_a_unidade(f"CNPJ {_mascara(FILIAL)} Tel {TEL}", FILIAL) is True
+
+
+@pytest.mark.parametrize("antes", [True, False], ids=["antes", "depois"])
+@pytest.mark.parametrize(
+    "grafia",
+    [OUTRA_EMPRESA, f"{OUTRA_EMPRESA[:7]} {OUTRA_EMPRESA[7:]}"],
+    ids=["continuo", "espaco_fora_da_mascara"],
+)
+def test_issue_356_segundo_cnpj_rotulado_impede_atribuicao(grafia, antes):
+    assert normalizar_cnpj(grafia) == OUTRA_EMPRESA
+    alvo = f"CNPJ: {_mascara(FILIAL)}"
+    outro = f"CNPJ: {grafia}"
+    trecho = f"{outro} e {alvo}" if antes else f"{alvo} e {outro}"
+    assert cita_so_a_unidade(alvo, FILIAL) is True
+    assert cita_so_a_unidade(trecho, FILIAL) is False
+    assert cita_so_a_unidade(trecho, OUTRA_EMPRESA) is False
+
+
+@pytest.mark.parametrize(
+    "grafia",
+    [
+        f"{OUTRA_EMPRESA[:7]} {OUTRA_EMPRESA[7:]}",
+        " ".join(OUTRA_EMPRESA),
+        f"{OUTRA_EMPRESA[:3]}. /-\u00a0{OUTRA_EMPRESA[3:]}",
+    ],
+    ids=["dois_grupos", "digitos_separados", "pontuacao_e_espaco"],
+)
+def test_issue_356_so_o_rotulo_permite_separadores_fora_da_mascara(grafia):
+    assert normalizar_cnpj(grafia) == OUTRA_EMPRESA
+    assert cita_so_a_unidade(f"cnpj {grafia}", OUTRA_EMPRESA) is True
+    assert cita_so_a_unidade(f"CNPJ nº {grafia}", OUTRA_EMPRESA) is True
+    assert cita_so_a_unidade(f"CNPJ {_digito_errado(grafia)}", OUTRA_EMPRESA) is False
+    assert cita_so_a_unidade(grafia, OUTRA_EMPRESA) is False
+    # Os mesmos números avulsos perto de um alvo rotulado não impedem a atribuição.
+    assert cita_so_a_unidade(f"CNPJ {FILIAL} e {grafia}", FILIAL) is True
+    assert cita_so_a_unidade(f"{grafia} e CNPJ {FILIAL}", FILIAL) is True
 
 
 @pytest.mark.parametrize(
