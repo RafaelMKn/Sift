@@ -58,6 +58,15 @@ class FitDaOferta:
 
 
 @dataclass(frozen=True, slots=True)
+class RegistroDoFit:
+    """De onde veio o Fit da entrada: chave do cálculo, evidências e código do resultado."""
+
+    chave_do_fit: str
+    codigo: str
+    evidence_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class EntradaDaAnalise:
     """Uma oferta, o Fit dela e os Claims de um só alvo de um só Workspace."""
 
@@ -66,6 +75,7 @@ class EntradaDaAnalise:
     oferta: OfertaAnalisada
     fit: FitDaOferta
     claims: tuple[SituacaoDoClaim, ...]
+    registro_do_fit: RegistroDoFit | None = None
 
 
 def recusar(codigo: CodigoDeRecusa) -> OportunidadeRecusada:
@@ -282,6 +292,20 @@ def _dados_do_claim(situacao: SituacaoDoClaim) -> dict[str, object]:
     }
 
 
+def _identidade_do_fit(entrada: EntradaDaAnalise) -> list[object]:
+    """A avaliação pura pode vir sem histórico. O serviço sempre informa a origem."""
+    dados: list[object] = [entrada.fit.estado, entrada.fit.nota]
+    registro = entrada.registro_do_fit
+    if registro is None:
+        return dados
+    if not isinstance(registro, RegistroDoFit) or not isinstance(
+        registro.evidence_ids, tuple
+    ):
+        raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
+    ids = sorted({texto(v) for v in registro.evidence_ids})
+    return [*dados, texto(registro.chave_do_fit), texto(registro.codigo), ids]
+
+
 def chave_conferida(entrada: EntradaDaAnalise) -> str:
     """Chave de uma entrada que já passou por `conferir_entrada`."""
     return _sha256(
@@ -290,7 +314,7 @@ def chave_conferida(entrada: EntradaDaAnalise) -> str:
             "workspace_id": entrada.workspace_id,
             "alvo": [entrada.alvo.tipo, entrada.alvo.id],
             "oferta": asdict(entrada.oferta),
-            "fit": [entrada.fit.estado, entrada.fit.nota],
+            "fit": _identidade_do_fit(entrada),
             "claims": [_dados_do_claim(s) for s in entrada.claims],
         }
     )

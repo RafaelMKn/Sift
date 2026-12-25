@@ -104,12 +104,16 @@ A recusa de promessa é uma lista curta (formas de "garantir", "com certeza" e "
 - **Uma linha por entrada e IA.** A chave é Workspace, alvo, oferta, `chave_de_entrada` e `chave_da_ia` (`sem_ia` ou um SHA-256). Repetir a mesma análise devolve a gravada, com `criada` falso. Sem IA e depois com IA são duas linhas.
 - **A chave da IA é só de quem recebeu resposta.** Os códigos `proposta` e `sem_proposta` usam o SHA-256. Todos os outros (falha, prazo, resposta recusada, IA não configurada) usam `sem_ia`, com a proposição vazia. A gravação é uma só, depois da chamada. O código em `sem_ia` é o primeiro motivo, não o atual.
 - **`sem_ia` não passa à frente da IA.** Se a entrada já tem análise com IA, nada novo é gravado, e a última com IA dessa entrada fica vigente.
-- **Resposta que já existe.** `buscar_resposta` diz se a entrada já tem resposta daquela IA, para não chamá-la de novo. Para pôr a análise achada em vigor, registre a `proposicao` dela com a mesma chave.
+- **Origem do Fit.** Tanto `registrar_analise` quanto `buscar_resposta(entrada, chave_da_ia, fit=registro)` exigem o mesmo tipo de registro, `RegistroDoFit`. A chave da entrada inclui estado, nota, chave do cálculo, código do Fit e o conjunto de `evidence_ids`. Reordenar ou repetir ids conserva a análise. Um cálculo diferente gera outra análise mesmo com nota igual.
+- **Resposta que já existe.** A busca devolve uma `AnaliseGravada` da mesma entrada e IA ou `None`. Para pôr a resposta de volta em vigor, informe a mesma origem do Fit, a mesma chave da IA e a `proposicao` lida. A busca não muda a vigência.
+- **Comparação fora do serviço.** Para usar `oportunidade_vencida` com uma análise gravada, inclua o registro do cálculo atual em `EntradaDaAnalise.registro_do_fit`. Sem esse campo, as regras puras continuam usando só estado e nota para o Fit. Se a entrada já traz o registro e ele diverge de `fit`, o serviço recusa com `fit_invalido`.
 - **Vigente.** É a última gravada para o alvo e a oferta, pela ordem de gravação, não pela data. Se uma entrada antiga volta a valer (o Fit vai de 7 a 3 e volta a 7), a análise dela volta a ser a vigente, sem duplicar. Repetir uma análise da entrada que já está em vigor não troca a vigente, salvo se a vigente for a sem IA e a repetida tiver IA.
 - **Só de acréscimo.** O banco recusa alterar, apagar, substituir e acrescentar partes a uma análise fechada, também por SQL direto. Uma falha não deixa análise pela metade, nem dentro de uma transação maior. A versão 1 do briefing é montada da análise e não é gravada; a primeira edição é a 2.
 - **Nota do Fit exige evidência.** Quem grava informa os `evidence_ids` que sustentam a nota, inclusive a nota 0 (`proibido`). Fit sem nota pode vir sem evidência. É a mesma regra da trava 4 de `raio_x.analise`.
 - **Claims conferidos.** Cada Claim da entrada é relido do banco com o mesmo `prazo` de frescor. Se o valor, o estado ou as evidências não forem os gravados, a análise é recusada.
-- **Nenhum valor de Claim é copiado.** A tabela guarda o id e a marca (SHA-256 do campo e do valor). A proposição que repete o telefone ou o e-mail de um Claim da entrada é recusada. O texto que uma pessoa escreve ao editar o briefing é guardado como veio.
+- **Valores dos Claims.** Os fatos usam o id e a marca (SHA-256 do campo e do valor). Antes de gravar, o serviço compara hipótese, pergunta, condições e descrições de contraindicações com o valor original e todas as correções de cada Claim da entrada, mesmo sem citação. A comparação uniformiza caixa, acentos, espaços e pontuação. Para uma palavra isolada, exige limites de palavra. Também confere os oito últimos dígitos de sequências numéricas longas e a grafia do e-mail sem distinguir maiúsculas. Essa comparação não identifica paráfrases.
+- **Proposta recusada.** A cópia faz a gravação inteira falhar com `contato_no_texto`. Quem chama registra a recusa com a proposição vazia, código `texto_recusado` e chave `sem_ia`. Uma resposta válida pode vir depois.
+- **Edição humana.** O texto da pessoa é guardado como veio. Antes de aceitar texto real no dossiê, a integração precisa demonstrar a eliminação por registro e impedir que a restauração de um backup reintroduza o conteúdo.
 - **Claim corrigido depois.** A leitura procura no histórico do Claim o valor que tem aquela marca. O fato sai com o valor da época e `corrigido_depois`, e o texto dele diz isso. Marca fora do histórico é recusada.
 - **Leitura conferida.** `conteudo_sha256` cobre a análise inteira, e o estado e os motivos são refeitos pelas regras da mesma versão. Linha que não confere é recusada. A impressão acusa corrupção e edição manual; quem recalcula a impressão e respeita as regras não é detectado.
 
@@ -124,7 +128,7 @@ Recusas próprias da gravação (`GravacaoRecusada`), sempre com mensagem fixa, 
 | `claim_difere_do_gravado` | Claim recebido diferente do banco |
 | `citacao_fora_da_entrada` | proposição cita Claim que não está na entrada |
 | `fit_sem_evidencia` | Fit com nota e nenhum `evidence_id` |
-| `contato_no_texto` | proposição repete telefone ou e-mail de um Claim |
+| `contato_no_texto` | proposição repete um valor do histórico de um Claim da entrada |
 | `proposta_sem_ia` | proposição com texto ou citação gravada com a chave `sem_ia` |
 | `codigo_difere_da_chave` | chave da IA com código de falha, ou `sem_ia` com `proposta` ou `sem_proposta` |
 | `marca_fora_do_historico` | marca gravada que não está no histórico do Claim |

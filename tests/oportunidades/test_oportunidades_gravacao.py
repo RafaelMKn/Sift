@@ -43,8 +43,10 @@ from raio_x.oportunidades import (
     RegistroDoFit,
     ServicoOportunidades,
     montar_oportunidade,
+    oportunidade_vencida,
     servico,
 )
+from raio_x.proposicao_ia import propor
 
 
 def ids(b: Banco, ws: str = WS_A) -> list[str]:
@@ -84,7 +86,10 @@ def test_issue_315_a_leitura_devolve_o_que_as_regras_montaram(banco, nota):
     fit = RegistroDoFit("c" * 64, "calculado", ("ev-telefone", "ev-agenda"))
     lida = banco.gravar(entrada, fit=fit, proposicao=registro).analise
     assert lida.oportunidade == montar_oportunidade(
-        entrada, proposta, oportunidade_id="op-1", em=INICIO
+        replace(entrada, registro_do_fit=fit),
+        proposta,
+        oportunidade_id="op-1",
+        em=INICIO,
     )
     assert lida.oportunidade.lacunas and lida.oportunidade.contraindicacoes
     assert lida.fit == replace(fit, evidence_ids=("ev-agenda", "ev-telefone"))
@@ -269,27 +274,96 @@ def test_issue_315_ia_repetida_assume_o_lugar_da_analise_sem_ia(banco):
 def test_issue_315_resposta_gravada_e_achada_pela_entrada_e_pela_chave(banco):
     a, b = banco.entrada(nota=7), banco.entrada(nota=3)
     banco.gravar(a, proposicao=VAZIA)
-    assert banco.servico.buscar_resposta(a, COM_IA) is None
+    assert banco.servico.buscar_resposta(a, COM_IA, fit=FIT) is None
     contra = Contraindicacao("Já resolvido.", ("claim-telefone",))
     sem_claim_que_sustente = Contraindicacao("Não gravada.", ("claim-agenda",))
     proposta = replace(PROPOSTA.proposicao, contraindicacoes=(contra,))
     da_ia = replace(proposta, contraindicacoes=(contra, sem_claim_que_sustente))
     resposta = replace(PROPOSTA, proposicao=da_ia)
     gravada = banco.gravar(a, proposicao=resposta, chave_da_ia=COM_IA).analise
-    achada = banco.servico.buscar_resposta(a, COM_IA)
+    achada = banco.servico.buscar_resposta(a, COM_IA, fit=FIT)
     assert achada == gravada
     citados = ("claim-agenda", "claim-atendimento", "claim-telefone")
     assert achada.proposicao == RegistroDaProposicao("proposta", proposta, citados)
     for outra, chave in ((a, OUTRA_IA), (b, COM_IA), (banco.entrada(WS_B), COM_IA)):
-        assert banco.servico.buscar_resposta(outra, chave) is None
+        assert banco.servico.buscar_resposta(outra, chave, fit=FIT) is None
     recusa(
         CodigoDaGravacao.CHAVE_INVALIDA,
-        lambda: banco.servico.buscar_resposta(a, SEM_IA),
+        lambda: banco.servico.buscar_resposta(a, SEM_IA, fit=FIT),
     )
     # A resposta achada serve para pôr a análise em vigor sem chamar a IA.
     banco.gravar(b, proposicao=VAZIA)
     assert not banco.gravar(a, proposicao=achada.proposicao, chave_da_ia=COM_IA).criada
     assert vigente(banco) == gravada.oportunidade.oportunidade_id
+
+
+@pytest.mark.parametrize(
+    "novo",
+    [
+        replace(FIT, chave_do_fit="d" * 64),
+        replace(FIT, codigo="recalculado"),
+        replace(FIT, evidence_ids=("ev-agenda",)),
+        replace(FIT, chave_do_fit="d" * 64, evidence_ids=("ev-agenda",)),
+    ],
+)
+def test_issue_315_proveniencia_do_fit_muda_a_analise_com_nota_igual(banco, novo):
+    entrada = banco.entrada()
+    primeira = banco.gravar(entrada, proposicao=PROPOSTA).analise
+    assert banco.servico.buscar_resposta(entrada, COM_IA, fit=novo) is None
+    segunda = banco.gravar(entrada, fit=novo, proposicao=PROPOSTA)
+    assert segunda.criada
+    assert segunda.analise.fit == novo
+    atual = replace(entrada, registro_do_fit=novo)
+    assert oportunidade_vencida(primeira.oportunidade, atual)
+    assert not oportunidade_vencida(segunda.analise.oportunidade, atual)
+    assert banco.servico.obter(WS_A, "op-1") == primeira
+    assert banco.servico.obter(WS_A, "op-2") == segunda.analise
+    assert not banco.gravar(entrada, fit=novo, proposicao=PROPOSTA).criada
+    assert banco.contar("oportunidade") == 2
+
+
+def test_issue_315_proveniencia_divergente_ou_invalida_e_recusada(banco):
+    primeira = banco.gravar(proposicao=PROPOSTA).analise
+    entrada = replace(banco.entrada(), registro_do_fit=replace(FIT, codigo="outro"))
+    recusa(CodigoDeRecusa.FIT_INVALIDO, lambda: banco.gravar(entrada))
+    recusa(
+        CodigoDeRecusa.FIT_INVALIDO,
+        lambda: banco.servico.buscar_resposta(entrada, COM_IA, fit=FIT),
+    )
+    recusa(
+        CodigoDeRecusa.ENTRADA_INVALIDA,
+        lambda: oportunidade_vencida(
+            primeira.oportunidade, replace(entrada, registro_do_fit={})
+        ),
+    )
+    assert banco.contar("oportunidade") == 1
+
+
+@pytest.mark.parametrize("resposta", [PROPOSTA, SEM_PROPOSTA])
+def test_issue_315_proveniencia_na_busca_e_na_volta_da_entrada(banco, resposta):
+    entrada = banco.entrada()
+    novo = replace(FIT, evidence_ids=("ev-agenda", "ev-atendimento"))
+    invertido = replace(
+        novo, evidence_ids=(*FIT.evidence_ids, "ev-agenda", "ev-agenda")
+    )
+    anterior = banco.gravar(entrada, proposicao=resposta, chave_da_ia=COM_IA).analise
+    buscar = banco.servico.buscar_resposta
+    assert buscar(entrada, COM_IA, fit=novo) is None
+    assert banco.gravar(entrada, fit=novo, proposicao=VAZIA).criada
+    assert vigente(banco) == "op-2"
+    assert buscar(entrada, COM_IA, fit=novo) is None
+    atual = banco.gravar(entrada, fit=novo, proposicao=resposta, chave_da_ia=COM_IA)
+    assert atual.criada and vigente(banco) == "op-3"
+    assert buscar(entrada, COM_IA, fit=invertido) == atual.analise
+    assert buscar(entrada, COM_IA, fit=FIT) == anterior
+    assert not banco.gravar(
+        entrada, fit=invertido, proposicao=resposta, chave_da_ia=COM_IA
+    ).criada
+    assert banco.gravar(entrada, fit=FIT).analise == anterior
+    assert vigente(banco) == "op-1"
+    assert banco.gravar(entrada, fit=invertido).analise == atual.analise
+    assert vigente(banco) == "op-3"
+    assert banco.contar("oportunidade") == 3
 
 
 # ------------------------------------------------------------------ isolamento e referências
@@ -419,7 +493,7 @@ def test_issue_315_codigo_e_conferido_so_pela_forma(banco, codigo, aceito):
             )
 
 
-@pytest.mark.parametrize("nota", [0, 3, 7, 10])
+@pytest.mark.parametrize("nota", [0, 1, 3, 7, 10])
 def test_issue_315_nota_sem_evidencia_e_recusada(banco, nota):
     entrada, sem_evidencia = banco.entrada(nota=nota), replace(FIT, evidence_ids=())
     recusa(
@@ -500,6 +574,82 @@ def test_issue_315_registro_de_outro_tipo_e_citacao_de_fora_sao_recusados(banco)
 # ------------------------------------------------------------------ dado pessoal
 def _todas_as_linhas(b: Banco) -> str:
     return repr([b.arm.tx.execute(f"SELECT * FROM {t}").fetchall() for t in TABELAS])  # noqa: S608
+
+
+def _proposta_simulada(entrada, onde, texto):
+    def executar(system, user, schema, modelo, **opcoes):
+        dados = {
+            "hipotese": None,
+            "pergunta": None,
+            "condicoes": [],
+            "contraindicacoes": [],
+        }
+        frase = {"texto": texto, "claims": ["c1"]}
+        dados[onde] = [frase] if onde in ("condicoes", "contraindicacoes") else frase
+        return schema.model_validate(dados)
+
+    resultado = propor(
+        entrada, executar=executar, limite_de_tokens=100_000, tentativas=1, prazo=30.0
+    )
+    assert resultado.codigo == "proposta"
+    return RegistroDaProposicao(
+        resultado.codigo.value, resultado.proposicao, resultado.claim_ids
+    )
+
+
+@pytest.mark.parametrize(
+    ("valor", "copia"),
+    [
+        ("Lívia Sintética", "Lívia Sintética"),
+        ("Lívia Sintética", "nomeLívia Sintética"),
+        ("Lívia Sintética", "Lívia Sin\u200btética"),
+        ("***", "***"),
+        ("Rua Fictícia, 742", "Rua Fictícia, 742"),
+        ("nome@example.org", "NOME@example.org"),
+        (TELEFONE, "11 5555 0101"),
+        ("000.000.000-00", "00000000000"),
+        ("Lívia Sintética", "LIVIA   SINTÉTICA"),
+        ("Rua Fictícia, 742", "RUA FICTÍCIA 742"),
+    ],
+)
+@pytest.mark.parametrize(
+    "onde", ["hipotese", "pergunta", "condicoes", "contraindicacoes"]
+)
+def test_issue_315_simulado_recusa_copia_antes_da_escrita(
+    banco, caplog, valor, copia, onde
+):
+    corrigir(banco, valor)
+    entrada = banco.entrada(WS_A, "atendimento", "telefone")
+    registro = _proposta_simulada(entrada, onde, f"Consultar {copia}.")
+    antes = _todas_as_linhas(banco)
+    with pytest.raises(GravacaoRecusada) as erro:
+        banco.gravar(entrada, proposicao=registro)
+    assert erro.value.codigo is CodigoDaGravacao.CONTATO_NO_TEXTO
+    assert _todas_as_linhas(banco) == antes
+    recusada = RegistroDaProposicao("texto_recusado")
+    assert banco.gravar(entrada, proposicao=recusada).analise.chave_da_ia == SEM_IA
+    valida = _proposta_simulada(entrada, onde, "Confirmar disponibilidade.")
+    salva = banco.gravar(entrada, proposicao=valida).analise
+    assert banco.servico.obter(WS_A, salva.oportunidade.oportunidade_id) == salva
+    linhas = _todas_as_linhas(banco)
+    assert "Confirmar disponibilidade." in linhas
+    for marcador in (valor, copia):
+        assert marcador not in linhas + repr(erro.value) + str(erro.value) + caplog.text
+
+
+def test_issue_315_valor_inteiro_inclui_original_e_correcoes_intermediarias(banco):
+    corrigir(banco, "Ana")
+    corrigir(banco, "Atende no local")
+    entrada = banco.entrada()
+    for valor in ("somente por telefone", "Ana", "Atende no local"):
+        proposta = _proposta_simulada(entrada, "pergunta", f"Confirmar {valor}?")
+        recusa(
+            CodigoDaGravacao.CONTATO_NO_TEXTO,
+            lambda p=proposta: banco.gravar(entrada, proposicao=p),
+        )
+    assert all(banco.contar(tabela) == 0 for tabela in TABELAS)
+    valida = _proposta_simulada(entrada, "pergunta", "Qual o canal de atendimento?")
+    assert banco.gravar(entrada, proposicao=valida).criada
 
 
 def test_issue_315_telefone_dos_claims_nao_aparece_em_nenhuma_tabela(banco):

@@ -8,8 +8,9 @@ Contrato: `docs/engenharia/oportunidades.md`.
 
 import json
 import re
+import unicodedata
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from uuid import uuid4
@@ -42,9 +43,10 @@ from raio_x.oportunidades.entrada import (
     EntradaDaAnalise,
     FitDaOferta,
     OfertaAnalisada,
+    RegistroDoFit as RegistroDoFit,
     _conferir_oferta,
     _sha256,
-    chave_de_entrada,
+    chave_conferida,
     conferir_alvo,
     conferir_claims,
     conferir_entrada,
@@ -93,7 +95,7 @@ _MENSAGENS: dict[CodigoDaGravacao, str] = {
     CodigoDaGravacao.CHAVE_INVALIDA: "A chave precisa ser um SHA-256; a da IA também aceita `sem_ia`.",
     CodigoDaGravacao.CLAIM_DIFERE_DO_GRAVADO: "Um Claim recebido não é o que está gravado; leia de novo.",
     CodigoDaGravacao.CITACAO_FORA_DA_ENTRADA: "A proposição cita um Claim que não está na entrada.",
-    CodigoDaGravacao.CONTATO_NO_TEXTO: "O texto da proposição repete um telefone ou e-mail de um Claim.",
+    CodigoDaGravacao.CONTATO_NO_TEXTO: "O texto da proposição repete um valor de Claim.",
     CodigoDaGravacao.FIT_SEM_EVIDENCIA: "O Fit tem nota, mas nenhuma evidência a sustenta.",
     CodigoDaGravacao.PROPOSTA_SEM_IA: "A chave `sem_ia` só vale para a proposição vazia.",
     CodigoDaGravacao.CODIGO_DIFERE_DA_CHAVE: "A chave da IA só vale para `proposta` e `sem_proposta`; os demais códigos usam `sem_ia`.",
@@ -108,15 +110,6 @@ class GravacaoRecusada(ErroSift, ValueError):
     def __init__(self, codigo: CodigoDaGravacao) -> None:
         self.codigo = codigo
         super().__init__(_MENSAGENS[codigo])
-
-
-@dataclass(frozen=True, slots=True)
-class RegistroDoFit:
-    """De onde veio o Fit da entrada: chave do cálculo, evidências e código do resultado."""
-
-    chave_do_fit: str
-    codigo: str
-    evidence_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,18 +253,43 @@ def _conferir_fit(fit: object, nota: int | None) -> RegistroDoFit:
     return conferido
 
 
-def _digitos(valor: str) -> str:
-    return re.sub(r"[^0-9]", "", valor)
+def _entrada_com_fit(
+    entrada: EntradaDaAnalise, fit: RegistroDoFit
+) -> tuple[EntradaDaAnalise, RegistroDoFit]:
+    conferida = conferir_entrada(entrada)
+    registro = _conferir_fit(fit, conferida.fit.nota)
+    origem = conferida.registro_do_fit
+    if origem is not None and _conferir_fit(origem, conferida.fit.nota) != registro:
+        raise recusar(CodigoDeRecusa.FIT_INVALIDO)
+    return replace(conferida, registro_do_fit=registro), registro
 
 
-def _repete_contato(textos: Iterable[str], claims: Iterable[SituacaoDoClaim]) -> bool:
-    """Um texto traz o telefone ou o e-mail de um Claim, com qualquer pontuação."""
+def _palavras(valor: str) -> str:
+    """Uniformiza caixa, acentos, espaços e pontuação sem juntar palavras vizinhas."""
+    decomposto = unicodedata.normalize("NFKD", valor.casefold())
+    limpo = "".join(
+        c for c in decomposto if unicodedata.category(c) not in {"Mn", "Cf"}
+    )
+    return " ".join(re.findall(r"[^\W_]+", limpo))
+
+
+def _repete_valor(textos: list[str], valores: Iterable[str]) -> bool:
+    if not textos:
+        return False
     juntos = " ".join(textos)
-    minusculas, digitos = juntos.casefold(), _digitos(juntos)
-    for valor in (v for s in claims for v in (s.claim.valor, s.valor_vigente)):
-        numero = _digitos(valor)
-        if "@" in valor and valor.strip().casefold() in minusculas:
+    palavras = f" {_palavras(juntos)} "
+    digitos = re.sub(r"\D", "", palavras)
+    literal = juntos.casefold()
+    for valor in valores:
+        termo = _palavras(valor)
+        # Expressões completas continuam identificáveis mesmo coladas a um prefixo.
+        # Uma palavra isolada exige limites para não confundir "Ana" com "canal".
+        busca = termo if " " in termo else f" {termo} "
+        if termo and busca in palavras:
             return True
+        if (not termo or "@" in valor) and valor.strip().casefold() in literal:
+            return True
+        numero = re.sub(r"\D", "", termo)
         if (
             len(numero) >= _DIGITOS_DE_TELEFONE
             and numero[-_DIGITOS_DE_TELEFONE:] in digitos
@@ -281,7 +299,10 @@ def _repete_contato(textos: Iterable[str], claims: Iterable[SituacaoDoClaim]) ->
 
 
 def _conferir_proposicao(
-    registro: RegistroDaProposicao, entrada: EntradaDaAnalise, chave_da_ia: str
+    registro: RegistroDaProposicao,
+    entrada: EntradaDaAnalise,
+    chave_da_ia: str,
+    evidencias: ServicoEvidencias,
 ) -> RegistroDaProposicao:
     """O conteúdo da `Proposicao` é conferido por `montar_oportunidade`, antes desta função."""
     codigo = _conferir_forma(_CODIGO, registro.codigo, CodigoDaGravacao.CODIGO_INVALIDO)
@@ -296,7 +317,14 @@ def _conferir_proposicao(
         raise GravacaoRecusada(CodigoDaGravacao.CITACAO_FORA_DA_ENTRADA)
     textos = [t for t in (proposta.hipotese, proposta.pergunta) if t is not None]
     textos += [*proposta.condicoes, *(c.descricao for c in proposta.contraindicacoes)]
-    if _repete_contato(textos, entrada.claims):
+    valores = (
+        versao.valor
+        for situacao in entrada.claims
+        for versao in evidencias.historico(
+            entrada.workspace_id, situacao.claim.claim_id
+        )
+    )
+    if _repete_valor(textos, valores):
         raise GravacaoRecusada(CodigoDaGravacao.CONTATO_NO_TEXTO)
     return RegistroDaProposicao(codigo, proposta, tuple(sorted(citados)))
 
@@ -571,19 +599,20 @@ class ServicoOportunidades:
 
         A oferta é conferida só pela forma e pelo Workspace: o Portfólio não está no banco.
         """
-        conferida = conferir_entrada(entrada)
+        conferida, do_fit = _entrada_com_fit(entrada, fit)
         if chave_da_ia != SEM_IA:
             _conferir_forma(
                 _FORMA_DE_SHA256, chave_da_ia, CodigoDaGravacao.CHAVE_INVALIDA
             )
-        do_fit = _conferir_fit(fit, conferida.fit.nota)
         if not isinstance(proposicao, RegistroDaProposicao):
             raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
         em = self._agora()
         oportunidade = montar_oportunidade(
             conferida, proposicao.proposicao, oportunidade_id=self._novo_id(), em=em
         )
-        da_proposicao = _conferir_proposicao(proposicao, conferida, chave_da_ia)
+        da_proposicao = _conferir_proposicao(
+            proposicao, conferida, chave_da_ia, self._evidencias
+        )
         self._conferir_com_o_gravado(conferida, prazo)
         linhas = _linhas(
             oportunidade,
@@ -650,10 +679,10 @@ class ServicoOportunidades:
 
     # ------------------------------------------------------------------ leitura
     def buscar_resposta(
-        self, entrada: EntradaDaAnalise, chave_da_ia: str
+        self, entrada: EntradaDaAnalise, chave_da_ia: str, *, fit: RegistroDoFit
     ) -> AnaliseGravada | None:
         """A análise desta entrada que esta IA já respondeu; se há uma, não é preciso chamá-la."""
-        conferida = conferir_entrada(entrada)
+        conferida, _ = _entrada_com_fit(entrada, fit)
         _conferir_forma(_FORMA_DE_SHA256, chave_da_ia, CodigoDaGravacao.CHAVE_INVALIDA)
         ws = conferida.workspace_id
         oportunidade_id = self._arm.buscar_analise(
@@ -662,7 +691,7 @@ class ServicoOportunidades:
                 "alvo_tipo": conferida.alvo.tipo,
                 "alvo_id": conferida.alvo.id,
                 "oferta_id": conferida.oferta.oferta_id,
-                "chave_de_entrada": chave_de_entrada(conferida),
+                "chave_de_entrada": chave_conferida(conferida),
                 "chave_da_ia": chave_da_ia,
             },
         )
