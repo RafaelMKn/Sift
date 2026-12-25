@@ -75,6 +75,18 @@ function Campos({ linhas }: { linhas: Linha[] }) {
 }
 
 export function Identidade({ empresa }: { empresa: DetalheDaEmpresa }) {
+  const mascara = "***.***.***-**";
+  const avisarSobreEndereco =
+    (empresa.nome.valor.includes(mascara) ||
+      empresa.razao_social.leituras.some(({ valor }) =>
+        valor?.includes(mascara),
+      )) &&
+    empresa.unidades.length > 0 &&
+    empresa.unidades.every(
+      ({ endereco }) =>
+        endereco.estado === "ausente" && endereco.leituras.length === 0,
+    );
+
   return (
     <Secao id="emp-identidade" titulo="Identidade">
       <Campos
@@ -88,6 +100,9 @@ export function Identidade({ empresa }: { empresa: DetalheDaEmpresa }) {
           ["UF", empresa.uf],
         ]}
       />
+      {avisarSobreEndereco && (
+        <p>Não mostramos o endereço porque pode ser residencial.</p>
+      )}
       <p className="muted">
         {empresa.origens.length > 0
           ? `Origem das leituras: ${empresa.origens.map(rotuloDaFonte).join(", ")}.`
