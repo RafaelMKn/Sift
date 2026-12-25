@@ -55,11 +55,46 @@ def pedido(limites, *sites):
     }
 
 
+def corromper_config_ia(tmp_path):
+    arquivo = tmp_path / "workspace" / "config_ia.json"
+    arquivo.parent.mkdir(parents=True, exist_ok=True)
+    arquivo.write_bytes(b'{"provedor_ativo":')
+
+
+def test_detalhe_da_avulsa_com_config_ia_corrompida(cliente, tmp_path):
+    corromper_config_ia(tmp_path)
+    resposta = cliente.post(
+        "/api/tarefas/consulta", json={"url": "https://example.org/"}
+    )
+    assert resposta.status_code == 202
+    detalhe = aguardar(cliente, "/api/tarefas/" + resposta.json()["id"], "falhou")
+    assert detalhe["estado"] == "falhou"
+    assert detalhe["erro"].startswith("ConfigIACorrompida:")
+
+
+def test_orcamento_confirmado_e_controles_sem_reler_config_ia(cliente, tmp_path):
+    base, ids = selecionar(cliente)
+    rota = base + "/investigacao"
+    limites = cliente.get(rota).json()["sugestao"]
+    assert cliente.post(rota, json=pedido(limites)).status_code == 201
+    corromper_config_ia(tmp_path)
+    candidato, run = next(iter(ids.items()))
+    tarefa = "/api/tarefas/" + run
+    r = cliente.post(rota, json=pedido(limites, (candidato, "example.org")))
+    assert r.status_code == 200 and r.json()["sites_gravados"] == 1
+    assert cliente.post(rota, json=pedido(dict(limites, acoes=1))).status_code == 409
+    assert cliente.get(base + "/investigacoes").status_code == 200
+    assert cliente.get(tarefa).status_code == 200
+    for acao in ("pausar", "retomar", "cancelar"):
+        assert cliente.post(tarefa + "/" + acao).status_code == 200
+
+
 def test_sugestao_so_le_selecionados_e_revalida_teto(cliente, tmp_path):
     base, _ = selecionar(cliente)
     rota = base + "/investigacao"
     with ArmazenamentoSqlite.abrir(pasta_do_banco(tmp_path)) as arm:
-        assert cliente.get(rota).json() == {
+        inicial = cliente.get(rota).json()
+        assert inicial == {
             "candidatos": 2,
             "sugestao": {"acoes": 16, "bytes": 20971520, "tokens": 400000},
             "ia_com_limite": True,
@@ -67,6 +102,7 @@ def test_sugestao_so_le_selecionados_e_revalida_teto(cliente, tmp_path):
         }
         assert arm.tx.execute("SELECT count(*) FROM orcamento").fetchone() == (0,)
     ConfigIA(tmp_path).atualizar(provedor_ativo="openai")
+    assert cliente.post(rota, json=pedido(inicial["sugestao"])).status_code == 422
     leitura = cliente.get(rota).json()
     assert not leitura["ia_com_limite"] and leitura["sugestao"]["tokens"] == 0
     assert (
@@ -251,11 +287,13 @@ def test_jornada_357_da_previa_a_conclusao_com_avulsa_livre(tmp_path):
         )
 
 
-def aguardar(c, tarefa):
+def aguardar(c, tarefa, estado="concluida"):
     fim = time.monotonic() + 6
     while time.monotonic() < fim:
-        dados = c.get(tarefa).json()
-        if dados["estado_execucao"] == "concluida":
+        resposta = c.get(tarefa)
+        assert resposta.status_code == 200
+        dados = resposta.json()
+        if dados["estado_execucao"] == estado:
             return dados
         time.sleep(0.02)
     raise AssertionError(dados)

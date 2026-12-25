@@ -146,7 +146,7 @@ class ServicoInvestigacao:
         workspace_id: str,
         *,
         transporte: TransporteDeTeste | None = None,
-        ia_com_limite: bool = False,
+        ia_com_limite: bool | Callable[[], bool] = False,
         agora: Callable[[], datetime] = agora_utc,
     ) -> None:
         if transporte is not None and type(transporte) is not TransporteDeTeste:
@@ -194,11 +194,16 @@ class ServicoInvestigacao:
         ).fetchone()
         return OrcamentoDaInvestigacao(*linha) if linha else None
 
+    def _sugestao(self, n: int) -> tuple[OrcamentoDaInvestigacao, bool]:
+        provedor = self.ia_com_limite
+        com_teto = provedor() if callable(provedor) else provedor
+        return self.limites.sugestao(n, ia_com_teto_de_saida=com_teto), com_teto
+
     def consultar(self, prospecting_run_id: str) -> ConsultaDaInvestigacao:
         n = self._total(prospecting_run_id)
-        sugestao = self.limites.sugestao(n, ia_com_teto_de_saida=self.ia_com_limite)
+        sugestao, com_teto = self._sugestao(n)
         return ConsultaDaInvestigacao(
-            n, sugestao, self.ia_com_limite, self._confirmado(prospecting_run_id)
+            n, sugestao, com_teto, self._confirmado(prospecting_run_id)
         )
 
     def iniciar(
@@ -210,14 +215,16 @@ class ServicoInvestigacao:
     ) -> InicioDaInvestigacao:
         p = prospecting_run_id
         with self.eventos.transacao():
-            consulta = self.consultar(p)
-            criada = consulta.confirmado is None
+            candidatos = self._total(p)
+            confirmado = self._confirmado(p)
+            criada = confirmado is None
             if criada:
-                teto = consulta.sugestao.como_dict()
+                sugestao, _ = self._sugestao(candidatos)
+                teto = sugestao.como_dict()
                 if any(v > teto[k] for k, v in orcamento.como_dict().items()):
                     raise OrcamentoInvalido
                 self._livro(p).abrir({**orcamento.como_dict(), "ms": 1})
-            elif consulta.confirmado != orcamento:
+            elif confirmado != orcamento:
                 raise OrcamentoJaConfirmado
             novos = self._gravar(p, sites)
             if criada:
@@ -228,7 +235,7 @@ class ServicoInvestigacao:
                     {
                         **orcamento.como_dict(),
                         "sites_gravados": novos,
-                        "candidatos": consulta.candidatos,
+                        "candidatos": candidatos,
                     },
                     tipo_execucao="prospecting_run",
                 )
@@ -238,7 +245,8 @@ class ServicoInvestigacao:
         self, prospecting_run_id: str, sites: Sequence[SiteInformado]
     ) -> int:
         with self.eventos.transacao():
-            if not self.consultar(prospecting_run_id).confirmado:
+            self._total(prospecting_run_id)
+            if self._confirmado(prospecting_run_id) is None:
                 raise OrcamentoInvalido
             return self._gravar(prospecting_run_id, sites)
 

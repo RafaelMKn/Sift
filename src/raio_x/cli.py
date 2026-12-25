@@ -502,9 +502,11 @@ def ligar_investigacao(
         raise ValueError("Transporte de investigação não permitido.")
     pasta = pasta_do_banco(Path(saida).resolve())
 
+    def com_teto():
+        return ConfigIA(Path(saida)).ler()["provedor_ativo"] == "anthropic"
+
     @contextmanager
     def abrir():
-        com_teto = ConfigIA(Path(saida)).ler()["provedor_ativo"] == "anthropic"
         with ArmazenamentoSqlite.abrir(pasta) as arm:
             yield ServicoInvestigacao(
                 arm, workspace_id, transporte=transporte, ia_com_limite=com_teto
