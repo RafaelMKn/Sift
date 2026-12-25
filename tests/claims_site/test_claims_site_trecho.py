@@ -296,3 +296,25 @@ def test_issue_297_mascara_no_servico_quando_recebe_contexto(banco):
     )
     assert resultado.entidade.trecho == TEL_1
     assert resultado.entidade.trecho_sha256 == ev.trecho_sha256
+
+
+@pytest.mark.parametrize(
+    "corpo",
+    [
+        "CPF. 11955550101",
+        "11955550101 (CPF)",
+        '<a href="tel:+5511955550101">CPF 11955550101</a>',
+        '<a href="https://wa.me/5511955550101">11955550101 (CPF)</a>',
+    ],
+)
+def test_issue_297_rotulo_de_cpf_nao_libera_numero(banco, corpo):
+    assert banco.registrar(html(f"<p>{corpo}</p>")).registradas == ()
+    assert set(banco.contagens().values()) == {0}
+
+
+def test_issue_297_link_recusado_nao_apaga_fonte_independente(banco):
+    pagina = html(f'<a href="tel:+551155550101">{TEL_2}</a><p>{TEL_1}</p>')
+    resultado = banco.registrar(pagina)
+    assert [d.motivo for d in resultado.descartadas] == ["numero_divergente"]
+    assert [r.origem for r in resultado.registradas] == ["texto"]
+    assert [ev.trecho for ev in provas(banco, resultado)] == [TEL_1]

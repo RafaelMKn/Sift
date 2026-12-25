@@ -487,6 +487,8 @@ def _diverge(ancora: Any) -> bool:
     if not destino:
         return False
     texto = ancora.text_content()
+    if re.search(r"\bcpf\b", texto, re.I):
+        return True
     if not re.search(r"\d", texto):
         return False
     rotulo = extrair_contatos(texto)["telefones"]
@@ -563,6 +565,27 @@ _ROTULO_CPF = re.compile(r"\bcpf\b[^0-9]*$", re.I)
 _FORMATO_CPF = re.compile(r"\d{3}[. ]\d{3}[. ]\d{3}[-. ]\d{2}")
 
 
+_ROTULO_TELEFONE = re.compile(
+    r"\b(?:telefone|tel|fone|celular|cel|contato|whats\s?app|zap|wpp)\b[^0-9]*$", re.I
+)
+
+
+def _pode_ser_cpf(p: _Pedaco, m: re.Match[str]) -> bool:
+    antes = p.texto[max(0, m.start() - LIMITE_TRECHO) : m.start()]
+    depois = p.texto[m.end() : m.end() + LIMITE_TRECHO]
+    if _ROTULO_CPF.search(antes) or re.match(r"\s*[(\[]\s*cpf\b", depois, re.I):
+        return True
+    if _FORMATO_CPF.fullmatch(m.group()):
+        return True
+    # Onze dígitos soltos também podem ser um CPF. Exija indicação de telefone.
+    return (
+        p.tipo == "texto"
+        and re.fullmatch(r"\d{11}", m.group()) is not None
+        and not m.group().startswith("0800")
+        and not _ROTULO_TELEFONE.search(antes)
+    )
+
+
 def _telefone(url: str, p: _Pedaco, valor: str) -> Iterator[Campo]:
     # O extrator de contatos devolve E.164 e uma apresentação formatada, sem a posição.
     # Localize a grafia original e exija que ela sozinha reproduza o mesmo número.
@@ -572,9 +595,7 @@ def _telefone(url: str, p: _Pedaco, valor: str) -> Iterator[Campo]:
     for m in re.finditer(
         r"(?<![\w/.,=@+\-])" + padrao + r"(?![\w/]|[.,\-]\d)", p.texto
     ):
-        if _ROTULO_CPF.search(
-            p.texto[max(0, m.start() - 32) : m.start()]
-        ) or _FORMATO_CPF.fullmatch(m.group()):
+        if _pode_ser_cpf(p, m):
             continue
         encontrados = extrair_contatos(m.group())["telefones"]
         if encontrados and encontrados[0]["e164"] == valor:

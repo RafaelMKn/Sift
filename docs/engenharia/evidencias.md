@@ -2,7 +2,7 @@
 
 Partes 1 e 2 da [#41](https://github.com/RafaelMKn/Sift/issues/41). O pacote `raio_x.evidencias` guarda, em memória (parte 1, #200) ou no SQLite (parte 2, #217, seção "Persistência SQLite"), as afirmações sobre um alvo (Claim), os trechos literais que as sustentam (Evidence), a ligação entre os dois (EvidenceRef) e as correções humanas (Revisao). As chaves e os nomes são os da [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md). Este documento descreve o que o código faz hoje; o que fica para as outras partes está em "Fora desta parte".
 
-Camada: Domínio, numa camada acima de `verificacao_evidencia` e de `observacoes` ([arquitetura de camadas](arquitetura-camadas.md)). O pacote importa só `raio_x.erros`, `raio_x.empresas`, `raio_x.observacoes` e `raio_x.verificacao_evidencia` (`trecho_na_pagina` e `_textos_pagina`, a mesma dupla que `analise` e `guardrails_crawl` usam). Não importa `provedores_ia`, `db`, `web`, `coleta` nem rede, e o `.importlinter` prova os dois lados:
+Camada: Domínio, numa camada acima de `verificacao_evidencia` e de `observacoes` ([arquitetura de camadas](arquitetura-camadas.md)). O serviço usa a extração pura de `raio_x.site.extracao` e a máscara de `raio_x.mascara_cpf`. O pacote também importa `raio_x.erros`, `raio_x.empresas`, `raio_x.observacoes` e `raio_x.verificacao_evidencia` (`trecho_na_pagina` e `_textos_pagina`, a mesma dupla que `analise` e `guardrails_crawl` usam). Não importa `provedores_ia`, `db`, `web`, `coleta` nem rede, e o `.importlinter` prova os dois lados:
 
 - `evidencias-sem-infraestrutura` proíbe `db`, `web`, `coleta` e `catalogo`, inclusive por caminho indireto.
 - `evidencias-sem-ia-direta` proíbe o import direto de `provedores_ia`. O caminho indireto é permitido (`allow_indirect_imports = True`) porque `verificacao_evidencia`, dona do validador literal, já importa `provedores_ia`.
@@ -63,10 +63,50 @@ servico = ServicoEvidencias(
 | --- | --- |
 | Snapshot, FieldObservation ou ocorrência de origem inexistente, ou de outro Workspace; FieldObservation que não é do Snapshot informado | `ReferenciaInexistente` (de `raio_x.erros`) |
 | O conteúdo lido do Snapshot não confere com o SHA-256 registrado | `ConteudoDivergente` |
-| Trecho com menos de 8 caracteres (depois de normalizado) ou que não está literalmente no conteúdo, pela `trecho_na_pagina` | `TrechoNaoEncontrado` |
+| Trecho final com menos de 8 caracteres normalizados ou sem prova literal pelo método da origem | `TrechoNaoEncontrado` |
 | Tipo, URL ou trecho fora do contrato | `EvidenciaInvalida` |
 
 `coletada_em` vem do Snapshot (`capturado_em`), nunca do chamador. O mesmo vale para `vincular`, `evidencias_do_claim`, `situacao` e `registrar_revisao`: Claim ou Evidence inexistente, ou de outro Workspace, é `ReferenciaInexistente`. O armazenamento recebe sempre o `workspace_id`; uma linha devolvida com outro `workspace_id` também é recusada.
+
+### Snapshot para os Claims do site (#297)
+
+Para a integração, use o HTML em UTF-8 da [captura](../../src/raio_x/execucao/captura.py).
+Ele preserva os blocos, atributos e nós JSON-LD usados por `extrair`. Nem o HTML prova a
+titularidade de um CNPJ solto ou que um telefone ainda funciona. O texto convertido
+por `ler_pagina` serve à leitura, mas perde informações necessárias para a atribuição.
+
+Comparação com páginas sintéticas, passando cada formato pela extração e pelo registro
+do próprio conteúdo. Os números nas duas últimas colunas contam Claims.
+
+| Caso sintético | HTML | Texto convertido |
+| --- | --- | --- |
+| WhatsApp com outro telefone escrito na âncora | 0, descarte por divergência | 1, o telefone visível |
+| Dois telefones em bloco longo | 2, cada um com seu recorte | 2 |
+| WhatsApp com “Fale conosco” | 1, número do destino | 0 |
+| CNPJ de agência no rodapé, sozinho ou com o próprio | 1 ou 2 | 1 ou 2 |
+| Editora com site externo no JSON-LD | 0 | página vazia |
+| Mesmo número em dois blocos, primeiro “Fax desativado” | 1 | 1 |
+| `mailto:` com outro e-mail no texto | 2, um de link e um de texto | 2 de texto |
+| Cadastro, telefone, e-mail, razão social e perfil da [fixture](../../tests/claims_site/claims_site_sinteticos.py) | 5 | 3, sem razão social e perfil |
+| Só endereço e descrição da organização em JSON-LD | 2 | página vazia |
+
+O [teste de comparação](../../tests/claims_site/test_claims_site_registro.py) também
+combina os dados da página de cadastro com o Snapshot convertido. Nenhuma das cinco
+origens se reproduz por inteiro nesse exemplo.
+
+Para observações `site-2/`, o serviço verifica a URL da ocorrência e extrai novamente
+dos bytes conferidos. Cada recorte corresponde ao campo, valor e origem da observação.
+Vale o texto de um bloco visível (inclusive rótulo e número separados por etiqueta),
+um destino de link ou uma propriedade decodificada do nó selecionado. O endereço
+usa as partes de um único objeto na [ordem da extração](site.md#campos).
+Acentos escapados, aspas e quebras de linha do JSON passam pelo mesmo leitor.
+Não se juntam endereços, outras páginas ou propriedades independentes.
+
+Depois dessa conferência, o serviço restringe o trecho à grafia encontrada e aplica
+`mascarar_cpf_no_nome`. O telefone preservado é a correspondência do extrator,
+sem caracteres vizinhos. O chamador não escolhe posições a liberar. O SHA-256 é
+calculado sobre o recorte protegido em UTF-8. Para as outras origens continua valendo
+`trecho_na_pagina` com `_textos_pagina`.
 
 ### Fonte restrita
 

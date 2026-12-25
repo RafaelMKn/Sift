@@ -75,9 +75,9 @@ Com dois itens fora do contrato, a mensagem é a do primeiro da entrada.
 
 ## Claims a partir do site (#283)
 
-O pacote [`raio_x.claims_site`](../../src/raio_x/claims_site/__init__.py) liga a extração do [site](site.md) às evidências. Ainda não há quem o chame na CLI, na API ou na web, e a coleta atual não grava Snapshot.
+O pacote [`raio_x.claims_site`](../../src/raio_x/claims_site/__init__.py) liga a extração do [site](site.md) às evidências. Ainda não há quem o chame na CLI, na API ou na web, e a integração com a captura ainda está pendente.
 
-`propor(dados, alvo)` é pura: recebe `DadosDoSite` e o `Alvo` e devolve uma `Proposta` por par (campo, valor), com `trecho` e `url` de origem e natureza `fato`.
+`propor(dados, alvo)` é pura: recebe `DadosDoSite` e o `Alvo` e devolve uma `Proposta` por par (campo, valor), com `trecho`, `url` e `origem` e natureza `fato`.
 
 | Campo | De onde sai | Valor | Dimensão |
 | --- | --- | --- | --- |
@@ -87,7 +87,7 @@ O pacote [`raio_x.claims_site`](../../src/raio_x/claims_site/__init__.py) liga a
 | `descricao_institucional` | `description` do nó de organização | texto declarado, até 300 caracteres | `comercial` |
 | `telefone` | `telefones` e `whatsapps` | dígitos com o código do país (`0800` sem ele) | `comercial` |
 | `email` | `emails` | minúsculas | `comercial` |
-| `perfil_social` | `perfis_declarados` | `instagram/nome` | `comercial` |
+| `perfil_social` | `perfis_declarados` e `perfis_json` | `instagram/nome` | `comercial` |
 
 As dimensões são uma escolha inicial, a calibrar. E-mail e telefone são os que [`raio_x.contatos`](../../src/raio_x/contatos.py) aceita.
 
@@ -95,24 +95,29 @@ As dimensões são uma escolha inicial, a calibrar. E-mail e telefone são os qu
 
 **Nome de pessoa.** Nó que também se declara `Person`, `Patient`, `Physician` ou `IndividualPhysician` (sem diferenciar maiúsculas, inclusive nas formas com URL e com `#`) não propõe nenhum dos três campos, e não gera descarte. O nome legal igual ao `name` ou `legalName` de um nó de pessoa da página também fica fora, e o de um nó cortado pelo limite de campos não é proposto.
 
-**Razão social, endereço e descrição.** Só vale o nó do topo do bloco ou do `@graph`: o que vem aninhado em pessoa, evento, vaga, resenha ou outra organização não é lido, nem o de um `department` ou `publisher` escrito por dentro. Nada é montado do texto solto da página. O trecho do endereço é a parte mais longa dele, então a Evidence sustenta essa parte, e o valor completo é o do Claim. Endereço e descrição são de [valor único](evidencias.md): duas unidades com endereços diferentes, ou duas descrições diferentes, para o mesmo alvo deixam os Claims `conflitante`.
+**Razão social, endereço e descrição.** Só vale o nó do topo do bloco ou do `@graph`: o que vem aninhado em pessoa, evento, vaga, resenha ou outra organização não é lido, nem o de um `department` ou `publisher` escrito por dentro. Nada é montado do texto solto da página. A Evidence traz o endereço montado a partir das partes do mesmo objeto. Se exceder o limite de 160 caracteres, o registro é recusado. Endereço e descrição são de [valor único](evidencias.md): duas unidades com endereços diferentes, ou duas descrições diferentes, para o mesmo alvo deixam os Claims `conflitante`.
 
-**Dados de terceiro.** O filtro de [outra organização](site.md#outra-organização-na-mesma-página) vale para razão social, endereço e descrição, com o limite aceito descrito lá. O CNPJ não passa por ele: o da agência no rodapé pode virar Claim `observado` do alvo, ou entrar em conflito com o dado verdadeiro.
+**Dados de terceiro.** O filtro de [outra organização](site.md#outra-organização-na-mesma-página) também vale para telefone, e-mail, perfil e CNPJ no JSON-LD. No texto solto, o CNPJ da agência no rodapé ainda pode virar Claim do alvo ou entrar em conflito com outro CNPJ.
 
-**CPF.** Razão social e descrição passam pela [máscara](../coleta/politicas-fontes.md#sites-das-empresas-httpx--lxml-extruct) antes da proposta. Quando há CPF, o trecho é a parte mais longa do texto fora dele; se ela for curta demais, a proposta é descartada como `trecho_nao_literal`.
+**Proteção.** A [máscara de CPF](../coleta/politicas-fontes.md#sites-das-empresas-httpx--lxml-extruct) protege razão social, endereço e descrição. O contexto de `origem.trecho` fica em memória para atribuição à unidade. Ao atingir 160 caracteres, considere que pode ter havido corte. A Evidence guarda o [recorte conferido](evidencias.md#snapshot-para-os-claims-do-site-297).
 
-`registrar(...)` grava, para um Snapshot já gravado, uma FieldObservation (`versao_extracao` `site-1`), o Claim, a Evidence e o vínculo. A FieldObservation fica sem alvo (ADR 0010, regra 3); o Claim leva o alvo recebido, que precisa existir no Workspace, senão nada é gravado (`ReferenciaInexistente`). A atribuição da observação a uma unidade foi adiada e será decidida na parte 4 da #43: até lá, a observação fica sempre sem alvo e o Claim mantém o dele. Como o valor é canônico e quase nunca aparece assim no texto, o vínculo sai pelo método `campo`. O trecho precisa estar literalmente no Snapshot, pela mesma regra do [serviço de evidências](evidencias.md); o que o trecho prova é que ele está na página, e não que mostra o valor (o trecho é o começo do bloco, e o de um link de WhatsApp é o texto da âncora).
+`registrar(...)` lê o Snapshot e a ocorrência gravados no Workspace, confere o vínculo, a URL e o recurso, e usa a política persistida. Origem incoerente ou alvo inexistente gera `ReferenciaInexistente` antes da gravação. O Claim leva o alvo. A FieldObservation fica sem alvo (ADR 0010, regra 3). O vínculo usa o método `campo`.
+
+`Registrada.origem` indica a procedência. A função pública `claims_site.ler_origem(versao_extracao)` devolve `organizacao`, `texto` ou `link` para `site-2/organizacao`, `site-2/texto` ou `site-2/link`, respectivamente. Para `site-1` e versões desconhecidas devolve `None`. Essas versões não comprovam origem na organização.
 
 | `motivo` do descarte | Quando |
 | --- | --- |
-| `trecho_nao_literal` | o trecho não está no Snapshot ou é curto demais |
+| `trecho_nao_literal` | o achado não se reproduz no Snapshot com um recorte protegido de até 160 caracteres |
+| `valor_curto` | o recorte disponível não chega a 8 caracteres normalizados |
+| `numero_divergente` | o rótulo do link diverge do telefone de destino ou indica CPF |
+| `contato_de_terceiro` | contato ou identificador de pessoa ou de outro nó não selecionado |
 | `tipo_desconhecido` | razão social, endereço ou descrição declarados só por nó de tipo fora da lista |
-| `organizacao_citada` | razão social, endereço ou descrição declarados só por organização sem `url` que outro nó cita por `@id`: pode ser a empresa do site ou outra |
+| `organizacao_citada` | dado de organização sem `url` que outro nó cita por `@id`: pode ser a empresa do site ou outra |
 | `fonte_restrita` | a política da ocorrência proíbe guardar o conteúdo; nada é registrado |
 
 O descarte traz só o campo e o código. O que o Snapshot guarda decide o que se perde: num Snapshot em texto, sem o JSON-LD, é descartado todo campo cujo trecho veio do JSON-LD e não aparece no texto, como `razao_social`.
 
-Os ids saem do conteúdo. Repetir o mesmo Snapshot não cria registro novo, e uma execução interrompida se completa na seguinte. O mesmo valor em outro Snapshot acrescenta Evidence ao mesmo Claim.
+O identificador da observação inclui a versão com a origem. O identificador do Claim inclui a dimensão. Reclassificar um campo cria outro Claim e preserva o anterior e suas evidências. Repetir o mesmo Snapshot não cria registro novo, e uma execução interrompida se completa na seguinte. O mesmo valor em outro Snapshot acrescenta Evidence ao mesmo Claim.
 
 ## Verificação
 
