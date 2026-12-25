@@ -8,6 +8,8 @@ import Execucoes from "./pages/Execucoes";
 import ExecucoesDetalhe from "./pages/ExecucoesDetalhe";
 import Fila from "./pages/Fila";
 import Fit from "./pages/Fit";
+import Investigacao from "./pages/Investigacao";
+import InvestigacaoDaEmpresa from "./pages/InvestigacaoDaEmpresa";
 import Loja from "./pages/Loja";
 import Prospectar from "./pages/Prospectar";
 
@@ -23,6 +25,11 @@ export default function App() {
         <Route path="/execucoes" element={<Execucoes />} />
         <Route path="/execucoes/:id" element={<ExecucoesDetalhe />} />
         <Route path="/prospectar" element={<Prospectar />} />
+        <Route path="/prospectar/:id/investigacao" element={<Investigacao />} />
+        <Route
+          path="/prospectar/:id/investigacao/:execucao"
+          element={<InvestigacaoDaEmpresa />}
+        />
         <Route path="/fit" element={<Fit />} />
         <Route path="/config" element={<ConfigIA />} />
         <Route
