@@ -306,31 +306,33 @@ def ler_site(transporte: Transporte, url: str) -> LeituraDoSite:
 
 
 # ---------------------------------------------------------------------- falha da fonte (#275)
-_FALHA_DO_MOTIVO: Final = {
+_FALHA_DO_MOTIVO: Final[dict[str, FalhaDaFonte]] = {
     Motivo.LIMITE_TEMPO_PAGINA: FalhaDaFonte.TEMPO_ESGOTADO,
     Motivo.ERRO_DE_REDE: FalhaDaFonte.CONEXAO_RECUSADA,
     Motivo.LIMITE_429: FalhaDaFonte.LIMITE_DE_REQUISICOES,
     Motivo.RETRY_AFTER_INVALIDO: FalhaDaFonte.LIMITE_DE_REQUISICOES,
     Motivo.RETRY_AFTER_ACIMA_DO_TETO: FalhaDaFonte.LIMITE_DE_REQUISICOES,
 }
-# Motivo que encerrou o domínio, quando a falha dele vale para o pedido que nem saiu. O transporte
-# não guarda o status do robots.txt inacessível, que quase sempre é 5xx.
-_FALHA_DO_ENCERRADO: Final = {
-    **{motivo.value: falha for motivo, falha in _FALHA_DO_MOTIVO.items()},
-    Motivo.ROBOTS_INACESSIVEL.value: FalhaDaFonte.ERRO_DO_SERVIDOR,
-}
+
+
+def _erro_do_servidor(status: int | None) -> bool:
+    return status is not None and 500 <= status <= 599
 
 
 def _falha_da_pagina(pagina: Pagina) -> FalhaDaFonte | None:
     if pagina.motivo is Motivo.DESAFIO:  # o site respondeu: recusou o robô.
         return None
-    if pagina.status is not None and 500 <= pagina.status <= 599:
+    if _erro_do_servidor(pagina.status):
         return FalhaDaFonte.ERRO_DO_SERVIDOR
     if pagina.motivo is Motivo.NEGADO_PELO_GATE:
         sem_nome = pagina.detalhe == MotivoNegacao.DNS_NAO_RESOLVEU.value
         return FalhaDaFonte.NOME_NAO_RESOLVIDO if sem_nome else None
     if pagina.motivo is Motivo.DOMINIO_ENCERRADO:
-        return _FALHA_DO_ENCERRADO.get(pagina.detalhe or "")
+        if pagina.detalhe == Motivo.ROBOTS_INACESSIVEL.value and _erro_do_servidor(
+            pagina.status_do_encerramento
+        ):
+            return FalhaDaFonte.ERRO_DO_SERVIDOR
+        return _FALHA_DO_MOTIVO.get(pagina.detalhe or "")
     return None if pagina.motivo is None else _FALHA_DO_MOTIVO.get(pagina.motivo)
 
 

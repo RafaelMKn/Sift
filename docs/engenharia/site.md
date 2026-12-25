@@ -31,6 +31,7 @@ with Transporte(gate, manifesto, limites=Limites()) as transporte:
 | --- | --- |
 | `url_final` | URL canônica em que a busca terminou (depois dos redirects aprovados). Fora do `repr`. |
 | `status` | Status HTTP da resposta final; `None` quando nenhuma resposta chegou. |
+| `status_do_encerramento` | Em `dominio_encerrado`, status HTTP que encerrou o domínio, se houve. Nos demais casos, `None`. |
 | `tipo_conteudo`, `tipo_midia` | Cabeçalho `Content-Type` (até 200 caracteres) e só o tipo de mídia, em minúsculas. |
 | `bytes_lidos` | Bytes do corpo da resposta final lidos até o fim ou até o limite. |
 | `motivo` | `None` quando uma resposta foi entregue (qualquer status que não encerra o domínio); senão o `Motivo` de parada. |
@@ -246,7 +247,7 @@ As fixtures e os testes usam domínios reservados (`.example`). Os hosts que o c
 | `desafio`, mesmo com status 5xx | nenhuma: o site respondeu e recusou o robô |
 | Status 500 a 599, na página ou no robots.txt | `erro_do_servidor` |
 | `negado_pelo_gate` com `dns_nao_resolveu` | `nome_nao_resolvido` |
-| `dominio_encerrado` | a do motivo que encerrou o domínio: `limite_de_requisicoes` para 429, `erro_do_servidor` para `robots_inacessivel`, nenhuma para os outros |
+| `dominio_encerrado` | `limite_de_requisicoes` para 429, `erro_do_servidor` para `robots_inacessivel` com status anterior de 500 a 599, nenhuma para os outros |
 | `limite_tempo_pagina` | `tempo_esgotado` |
 | `erro_de_rede` | `conexao_recusada` |
 | `limite_429`, `retry_after_invalido`, `retry_after_acima_do_teto` | `limite_de_requisicoes` |
@@ -255,7 +256,7 @@ As fixtures e os testes usam domínios reservados (`.example`). Os hosts que o c
 - **`conexao_recusada` é o código de toda queda de conexão**: recusada, cortada no meio, TLS inválido e nome que resolveu no Gate e deixou de resolver na conexão. O transporte junta tudo em `erro_de_rede`.
 - **`nome_nao_resolvido` cobre também o destino de um redirect**, porque o transporte não diz qual dos nomes falhou.
 - **`limite_tempo_execucao` não conta** porque o prazo é da execução inteira, e outros sites podem tê-lo gasto.
-- **`robots_inacessivel` sem status 5xx** (redirect em laço ou sem destino) não conta na primeira leitura. Numa segunda ação sobre o domínio já encerrado, o transporte não guarda o status e o caso conta como `erro_do_servidor`.
+- **Duas ações no mesmo domínio.** Se o robots.txt redireciona em laço ou sem destino, nenhuma das ações conta como falha. Se devolve 503, as duas contam. A segunda ação usa o estado guardado por domínio e não faz novo pedido. Por isso, `status` fica vazio e o código anterior vem em `status_do_encerramento`.
 - `BuscadorSite` e `resolver_dominio_oficial` não usam a falha e não mudaram.
 
 ### Pista opcional de agregador

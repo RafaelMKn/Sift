@@ -227,6 +227,12 @@ def test_issue_275_uma_pagina_que_respondeu_basta(queda: Any) -> None:
     ("rotas", "falha"),
     [
         ({ROBOTS: status(503)}, FalhaDaFonte.ERRO_DO_SERVIDOR),
+        ({ROBOTS: status(500)}, FalhaDaFonte.ERRO_DO_SERVIDOR),
+        ({ROBOTS: status(599)}, FalhaDaFonte.ERRO_DO_SERVIDOR),
+        ({ROBOTS: status(600)}, None),
+        ({ROBOTS: redirect(ROBOTS)}, None),
+        ({ROBOTS: status(302)}, None),
+        ({ROBOTS: status(503, b"<html>captcha</html>")}, None),
         ({INICIAL: status(429)}, FalhaDaFonte.LIMITE_DE_REQUISICOES),
         ({INICIAL: status(403)}, None),
     ],
@@ -241,6 +247,24 @@ def test_issue_275_segunda_acao_no_dominio_encerrado_repete_a_falha(
     outra = Action(ACAO_LER, DOMINIO, "rodape", ADAPTADOR)
     assert conector.executar(outra) == Result(outra, (), falha)
     assert len(amb.servidor.pedidos) == pedidos
+
+
+def test_issue_275_encerramento_do_robots_e_isolado_por_dominio() -> None:
+    outro = "https://example.org/robots.txt"
+    amb = ambiente({ROBOTS: redirect(ROBOTS), outro: status(503)})
+    transporte = amb.transporte()
+    conector = ConectorSite(transporte)
+    outra = Action(ACAO_LER, Node("dominio", "example.org"), "completo", ADAPTADOR)
+    for _ in range(2):
+        assert conector.executar(ACAO).falha is None
+        assert conector.executar(outra).falha is FalhaDaFonte.ERRO_DO_SERVIDOR
+    assert amb.servidor.urls() == [ROBOTS] * (Limites().max_redirects + 1) + [outro]
+    repetidas = transporte.resumo().resultados[-2:]
+    assert [p.status_do_encerramento for p in repetidas] == [None, 503]
+    for repetida in repetidas:
+        assert repetida.motivo is Motivo.DOMINIO_ENCERRADO
+        assert repetida.status is None
+        assert repetida.detalhe == Motivo.ROBOTS_INACESSIVEL.value
 
 
 # ------------------------------------------------------------------ tabela inteira
@@ -283,9 +307,9 @@ def test_issue_275_das_recusas_do_gate_so_o_nome_que_nao_resolve_conta(
 def test_issue_275_dominio_encerrado_segue_o_motivo_que_o_encerrou(
     motivo: Motivo,
 ) -> None:
-    esperada = {**CONTAM, Motivo.ROBOTS_INACESSIVEL: FalhaDaFonte.ERRO_DO_SERVIDOR}
+    # Sem status anterior, robots inacessível por si só não comprova um erro 5xx.
     encerrada = leitura(Motivo.DOMINIO_ENCERRADO, None, motivo.value)
-    assert falha_da_leitura(encerrada) is esperada.get(motivo)
+    assert falha_da_leitura(encerrada) is CONTAM.get(motivo)
 
 
 # ------------------------------------------------------------------ quem usa o conector
