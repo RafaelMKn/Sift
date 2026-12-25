@@ -16,6 +16,7 @@ from raio_x.site.extracao import (
     Campo,
     DadosDoSite,
     e_tipo_de_pessoa,
+    campos_da_empresa,
 )
 
 # Dimensão inicial de cada campo, a calibrar.
@@ -39,6 +40,9 @@ _DECLARADOS: Final = {
 
 
 class MotivoDoDescarte(StrEnum):
+    NUMERO_DIVERGENTE = "numero_divergente"
+    CONTATO_DE_TERCEIRO = "contato_de_terceiro"
+    VALOR_CURTO = "valor_curto"
     TRECHO_NAO_LITERAL = "trecho_nao_literal"
     FONTE_RESTRITA = "fonte_restrita"
     TIPO_DESCONHECIDO = "tipo_desconhecido"
@@ -64,6 +68,7 @@ class Proposta:
     url: str = field(repr=False)
     dimensao: Dimensao
     natureza: Natureza = Natureza.FATO
+    origem: str = "texto"
 
 
 def conferir_entrada(dados: object, alvo: object) -> None:
@@ -108,23 +113,19 @@ def descartes(dados: DadosDoSite) -> tuple[Descarte, ...]:
             fora.setdefault((campo, achado.valor), motivo)
         else:
             aceitos.add((campo, achado.valor))
-    return tuple(Descarte(k[0], m) for k, m in fora.items() if k not in aceitos)
-
-
-def _fontes(dados: DadosDoSite) -> Iterator[tuple[str, Campo]]:
-    yield from (("cnpj", c) for c in dados.cnpjs)
-    # Só o nome legal declarado; `name` é nome de exibição, não razão social.
-    yield from ((campo, c) for campo, c, motivo in _institucionais(dados) if not motivo)
-    yield from (("telefone", c) for c in (*dados.telefones, *dados.whatsapps))
-    yield from (("email", c) for c in dados.emails)
-    yield from (("perfil_social", c) for c in dados.perfis_declarados)
+    return tuple(
+        Descarte(k[0], m) for k, m in fora.items() if k not in aceitos
+    ) + tuple(
+        Descarte(campo, MotivoDoDescarte(codigo))
+        for campo, codigo in dados.descartes_contato
+    )
 
 
 def propor(dados: DadosDoSite, alvo: Alvo) -> tuple[Proposta, ...]:
     """Uma proposta por par (campo, valor), na ordem de `CAMPOS_PROPOSTOS`."""
     conferir_entrada(dados, alvo)
     propostas: dict[tuple[str, str], Proposta] = {}
-    for campo, achado in _fontes(dados):
+    for campo, achado in campos_da_empresa(dados):
         propostas.setdefault(
             (campo, achado.valor),
             Proposta(
@@ -134,6 +135,7 @@ def propor(dados: DadosDoSite, alvo: Alvo) -> tuple[Proposta, ...]:
                 achado.origem.trecho,
                 achado.origem.url,
                 _DIMENSOES[campo],
+                origem=achado.origem.via,
             ),
         )
     return tuple(propostas.values())

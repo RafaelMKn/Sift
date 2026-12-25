@@ -12,7 +12,7 @@ import json
 import re
 import unicodedata
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Final, NamedTuple
 from urllib.parse import parse_qs, unquote, urljoin, urlsplit, urlunsplit
@@ -312,18 +312,25 @@ class ExtracaoInvalida(ErroSift, ValueError):
 
 @dataclass(frozen=True, slots=True)
 class Origem:
-    """De onde o valor saiu: a URL da página, o seletor do ponto e o início do trecho."""
+    """De onde o valor saiu: a URL da página, o seletor do ponto e o contexto em memória e o recorte exato."""
 
-    url: str
+    url: str = field(repr=False)
     seletor: str
-    trecho: str
+    trecho: str = field(repr=False)
+    recorte: str = field(default="", repr=False, compare=False)
+
+    @property
+    def via(self) -> str:
+        if self.seletor == SELETOR_JSON_LD:
+            return "organizacao"
+        return "link" if "href" in self.seletor else "texto"
 
 
 @dataclass(frozen=True, slots=True)
 class Campo:
     """Um valor extraído e a sua origem. `rotulo` só é usado no JSON-LD (`Tipo.propriedade`)."""
 
-    valor: str
+    valor: str = field(repr=False)
     origem: Origem
     rotulo: str = ""
 
@@ -357,7 +364,11 @@ class DadosDoSite:
     # O mesmo, da organização sem `url` que outro nó cita por `@id`: pode não ser a do site.
     citados: tuple[Declarado, ...] = ()
     # `name` e `legalName` de nó de pessoa da página, em `casefold`.
-    nomes_de_pessoa: tuple[str, ...] = ()
+    nomes_de_pessoa: tuple[str, ...] = field(default=(), repr=False)
+    perfis_json: tuple[Campo, ...] = ()
+    descartes_contato: tuple[tuple[str, str], ...] = ()
+    # O conector ainda precisa enxergar todos os CNPJs ao avaliar a identidade.
+    cnpjs_alheios: frozenset[str] = field(default=frozenset(), repr=False)
 
 
 @dataclass(slots=True)
@@ -371,6 +382,7 @@ class _Pedaco(NamedTuple):
     texto: str
     seletor: str
     tipo: str  # "texto", "href" ou "json"
+    propriedade: str = ""
 
 
 # ------------------------------------------------------------------ entrada
@@ -464,7 +476,26 @@ def _href_de_contato(elemento: Any) -> _Pedaco | None:
     return None
 
 
-def _pedacos_da_pagina(arvore: Any) -> tuple[list[_Pedaco], list[_Pedaco]]:
+def _diverge(ancora: Any) -> bool:
+    href = str(ancora.get("href") or "").strip()
+    if href.lower().startswith("tel:"):
+        numeros = extrair_contatos(unquote(href).split("?", 1)[0])["telefones"]
+        destino = numeros[0]["e164"] if len(numeros) == 1 else None
+    else:
+        digitos = _digitos_do_link(href)
+        destino = _e164_de_whatsapp(digitos) if digitos else None
+    if not destino:
+        return False
+    texto = ancora.text_content()
+    if not re.search(r"\d", texto):
+        return False
+    rotulo = extrair_contatos(texto)["telefones"]
+    return [n["e164"] for n in rotulo] != [destino]
+
+
+def _pedacos_da_pagina(
+    arvore: Any, divergentes: set[Any]
+) -> tuple[list[_Pedaco], list[_Pedaco]]:
     """Texto visível por bloco (inline junta, bloco separa) e os `mailto:` e `tel:` do HTML."""
     saida: list[_Pedaco] = []
     identidade: list[_Pedaco] = []
@@ -483,7 +514,8 @@ def _pedacos_da_pagina(arvore: Any) -> tuple[list[_Pedaco], list[_Pedaco]]:
             identidade.extend(frases)
         buffer.clear()
 
-    for evento, no in etree.iterwalk(arvore, events=("start", "end")):
+    eventos = etree.iterwalk(arvore, events=("start", "end"))
+    for evento, no in eventos:
         if not isinstance(no.tag, str):
             continue
         bloco = no.tag in _BLOCOS
@@ -491,6 +523,10 @@ def _pedacos_da_pagina(arvore: Any) -> tuple[list[_Pedaco], list[_Pedaco]]:
             if bloco:
                 esvaziar()
                 pilha.append(_seletor(no))
+            if no in divergentes:
+                esvaziar()
+                eventos.skip_subtree()
+                continue
             if no.tag == "a" and (href := _href_de_contato(no)):
                 saida.append(href)
                 identidade.append(href)
@@ -504,8 +540,46 @@ def _pedacos_da_pagina(arvore: Any) -> tuple[list[_Pedaco], list[_Pedaco]]:
     return saida, identidade
 
 
-def _origem(url: str, pedaco: _Pedaco) -> Origem:
-    return Origem(url, pedaco.seletor, pedaco.texto[:LIMITE_TRECHO])
+def _origem(url: str, pedaco: _Pedaco, inicio: int, fim: int) -> Origem:
+    """Até 160 caracteres do mesmo bloco, com o valor inteiro se couber."""
+    texto = pedaco.texto
+    margem = max(0, (LIMITE_TRECHO - (fim - inicio)) // 2)
+    esquerda = max(0, min(inicio - margem, len(texto) - LIMITE_TRECHO))
+    return Origem(
+        url,
+        pedaco.seletor,
+        texto[esquerda : esquerda + LIMITE_TRECHO],
+        texto[inicio:fim],
+    )
+
+
+def _email(url: str, p: _Pedaco, valor: str) -> Iterator[Campo]:
+    achado = re.search(re.escape(valor), p.texto, re.I | re.ASCII)
+    if achado:
+        yield Campo(valor, _origem(url, p, *achado.span()))
+
+
+_ROTULO_CPF = re.compile(r"\bcpf\b[^0-9]*$", re.I)
+_FORMATO_CPF = re.compile(r"\d{3}[. ]\d{3}[. ]\d{3}[-. ]\d{2}")
+
+
+def _telefone(url: str, p: _Pedaco, valor: str) -> Iterator[Campo]:
+    # O extrator de contatos devolve E.164 e uma apresentação formatada, sem a posição.
+    # Localize a grafia original e exija que ela sozinha reproduza o mesmo número.
+    local = valor[2:] if valor.startswith("55") and len(valor) in (12, 13) else valor
+    prefixo = r"(?:\+?55[ .-]?)?\(?0?" if local != valor else r"\+?"
+    padrao = prefixo + r"[ .()-]{0,2}".join(local)
+    for m in re.finditer(
+        r"(?<![\w/.,=@+\-])" + padrao + r"(?![\w/]|[.,\-]\d)", p.texto
+    ):
+        if _ROTULO_CPF.search(
+            p.texto[max(0, m.start() - 32) : m.start()]
+        ) or _FORMATO_CPF.fullmatch(m.group()):
+            continue
+        encontrados = extrair_contatos(m.group())["telefones"]
+        if encontrados and encontrados[0]["e164"] == valor:
+            yield Campo(valor, _origem(url, p, *m.span()))
+            return
 
 
 def _unicos(
@@ -686,7 +760,7 @@ def _pedacos_json_ld(nos: list[dict[str, Any]], url: str) -> list[_Pedaco]:
     for no in nos:
         for propriedade in _PROPRIEDADES_DE_CONTATO:
             for valor in _valores(no, propriedade, url):
-                saida.append(_Pedaco(valor, SELETOR_JSON_LD, "json"))
+                saida.append(_Pedaco(valor, SELETOR_JSON_LD, "json", propriedade))
     return saida
 
 
@@ -734,12 +808,13 @@ def _declarado(
     tipos: tuple[str, ...],
     url: str,
 ) -> Declarado:
+    original = valor
     mascarado = mascarar_cpf_no_nome(valor)
     if mascarado != valor:
         # O trecho tem de ser literal e não pode levar o CPF: a parte mais longa entre máscaras.
         valor = mascarado
         trecho = max(mascarado.split(CPF_MASCARA), key=len).strip()
-    origem = Origem(url, SELETOR_JSON_LD, trecho[:LIMITE_TRECHO])
+    origem = Origem(url, SELETOR_JSON_LD, trecho[:LIMITE_TRECHO], original)
     return Declarado(propriedade, Campo(valor, origem), tipos)
 
 
@@ -974,7 +1049,7 @@ def _cnpjs(pedacos: list[_Pedaco], url: str, leitura: _Leitura) -> tuple[Campo, 
                 except IdentidadeInvalida:
                     leitura.completa = False
                     continue
-                yield Campo(cnpj, _origem(url, pedaco))
+                yield Campo(cnpj, _origem(url, pedaco, *achado.span()))
 
     return _unicos(achados(), leitura=leitura)
 
@@ -983,16 +1058,29 @@ def _cnpjs(pedacos: list[_Pedaco], url: str, leitura: _Leitura) -> tuple[Campo, 
 
 
 def _contatos(pedacos: list[_Pedaco]) -> list[tuple[_Pedaco, dict[str, Any]]]:
-    return [(p, extrair_contatos(p.texto)) for p in pedacos]
+    return [
+        (
+            p,
+            extrair_contatos(
+                re.split(r"[?#]", p.texto, maxsplit=1)[0]
+                if p.tipo == "href"
+                else p.texto
+            ),
+        )
+        for p in pedacos
+    ]
 
 
 def _emails(
     contatos: list[tuple[_Pedaco, dict[str, Any]]], url: str
 ) -> tuple[Campo, ...]:
     return _unicos(
-        Campo(str(e["email"]), _origem(url, p))
+        campo
         for p, achados in contatos
+        if p.propriedade in ("", "email")
+        and not (p.tipo == "href" and p.texto.lower().startswith("tel:"))
         for e in achados["emails"]
+        for campo in _email(url, p, str(e["email"]))
     )
 
 
@@ -1000,9 +1088,12 @@ def _telefones(
     contatos: list[tuple[_Pedaco, dict[str, Any]]], url: str
 ) -> tuple[Campo, ...]:
     return _unicos(
-        Campo(str(t["e164"]), _origem(url, p))
+        campo
         for p, achados in contatos
+        if p.propriedade in ("", "telephone")
+        and not (p.tipo == "href" and p.texto.lower().startswith("mailto:"))
         for t in achados["telefones"]
+        for campo in _telefone(url, p, str(t["e164"]))
     )
 
 
@@ -1031,17 +1122,18 @@ def _digitos_do_link(href: str) -> str | None:
     return None
 
 
-def _whatsapp_de_links(arvore: Any, url: str) -> Iterator[Campo]:
+def _whatsapp_de_links(arvore: Any, url: str, divergentes: set[Any]) -> Iterator[Campo]:
     for ancora in arvore.iter("a"):
         href = str(ancora.get("href") or "")
         digitos = _digitos_do_link(href)
         e164 = _e164_de_whatsapp(digitos) if digitos else None
-        if e164:
+        if e164 and ancora not in divergentes:
             host = "wa.me" if "wa.me" in href else "whatsapp.com"
             origem = Origem(
                 url,
                 f'a[href*="{host}"]',
                 _compactar(ancora.text_content())[:LIMITE_TRECHO],
+                digitos or "",
             )
             yield Campo(e164, origem)
 
@@ -1055,7 +1147,7 @@ def _whatsapp_de_texto(pedacos: list[_Pedaco], url: str) -> Iterator[Campo]:
             telefones = extrair_contatos(declarado.group("resto"))["telefones"]
             elegiveis = [t for t in telefones if t["whatsapp"]]
             if elegiveis:
-                yield Campo(str(elegiveis[0]["e164"]), _origem(url, pedaco))
+                yield from _telefone(url, pedaco, str(elegiveis[0]["e164"]))
 
 
 # ------------------------------------------------------------------ serviços e links
@@ -1139,20 +1231,53 @@ def _institucional(link: str, texto: str) -> bool:
     return bool(nomes & _PAGINAS_INSTITUCIONAIS)
 
 
+def _perfil(href: str, url: str, seletor: str) -> Campo | None:
+    if len(href) > LIMITE_URL or "\\" in href:
+        return None
+    perfil = _PERFIL_INSTAGRAM.fullmatch(href)
+    if not perfil:
+        return None
+    nome = perfil["nome"]
+    if nome.lower() in _ROTAS_INSTAGRAM or nome.strip(".") != nome or ".." in nome:
+        return None
+    valor = empresas.normalizar_recurso("perfil_plataforma", f"instagram/{nome}")
+    return Campo(valor, Origem(url, seletor, nome, href[: perfil.end("nome")]))
+
+
 def _perfis_declarados(arvore: Any, url: str) -> Iterator[Campo]:
     """Leia o href da árvore limpa sem resolver caminhos ou decodificar escapes."""
     for posicao, ancora in enumerate(arvore.iter("a"), start=1):
         href = str(ancora.get("href") or "")
-        if len(href) > LIMITE_URL or "\\" in href:
+        if campo := _perfil(href, url, f"(//a)[{posicao}]/@href"):
+            yield campo
+
+
+def _perfis_json(nos: list[dict[str, Any]], url: str) -> Iterator[Campo]:
+    for no in nos:
+        for href in _lista(no.get("sameAs"))[:LIMITE_LISTA]:
+            if isinstance(href, str) and (campo := _perfil(href, url, SELETOR_JSON_LD)):
+                yield campo
+
+
+def _recusas(
+    nos: list[dict[str, Any]], escolha: _Escolha, url: str
+) -> Iterator[tuple[str, str]]:
+    validos = {id(no) for no in escolha.empresa if _e_organizacao(no)}
+    citados = set(map(id, escolha.citados))
+    for no in nos:
+        if id(no) in validos:
             continue
-        perfil = _PERFIL_INSTAGRAM.fullmatch(href)
-        if not perfil:
-            continue
-        nome = perfil["nome"]
-        if nome.lower() in _ROTAS_INSTAGRAM or nome.strip(".") != nome or ".." in nome:
-            continue
-        valor = empresas.normalizar_recurso("perfil_plataforma", f"instagram/{nome}")
-        yield Campo(valor, Origem(url, f"(//a)[{posicao}]/@href", nome))
+        motivo = "organizacao_citada" if id(no) in citados else "contato_de_terceiro"
+        partes = _pedacos_json_ld([no], url)
+        contatos = _contatos(partes)
+        for campo, valores in (
+            ("cnpj", _cnpjs(partes, url, _Leitura())),
+            ("telefone", _telefones(contatos, url)),
+            ("email", _emails(contatos, url)),
+            ("perfil_social", tuple(_perfis_json([no], url))),
+        ):
+            for _ in valores:
+                yield campo, motivo
 
 
 def _agregador(link: str) -> bool:
@@ -1186,9 +1311,14 @@ def _links(arvore: Any, url: str) -> tuple[tuple[Campo, ...], tuple[Campo, ...]]
 # ------------------------------------------------------------------ entrada principal
 
 
-def _whatsapps(arvore: Any, pedacos: list[_Pedaco], url: str) -> tuple[Campo, ...]:
+def _whatsapps(
+    arvore: Any, pedacos: list[_Pedaco], url: str, divergentes: set[Any]
+) -> tuple[Campo, ...]:
     return _unicos(
-        (*_whatsapp_de_links(arvore, url), *_whatsapp_de_texto(pedacos, url))
+        (
+            *_whatsapp_de_links(arvore, url, divergentes),
+            *_whatsapp_de_texto(pedacos, url),
+        )
     )
 
 
@@ -1200,27 +1330,68 @@ def extrair(url: str, html: str) -> DadosDoSite:
     nos, topo = _nos_json_ld(arvore, leitura)
     secoes = _secoes_de_servicos(arvore)
     _LIMPEZA(arvore)
-    da_pagina, identidade = _pedacos_da_pagina(arvore)
+    divergentes = {a for a in arvore.iter("a") if _diverge(a)}
+    da_pagina, identidade = _pedacos_da_pagina(arvore, divergentes)
     do_json = _pedacos_json_ld(nos, url)
-    pedacos = do_json + da_pagina
+    escolha = _nos_da_empresa(topo, url)
+    proprios = [no for no in escolha.empresa if _e_organizacao(no)]
+    da_empresa = _pedacos_json_ld(proprios, url)
+    pedacos = da_empresa + da_pagina
     contatos = _contatos(pedacos)
     institucionais, agregadores = _links(arvore, url)
     json_ld = _json_ld(nos, url, leitura)
     cnpjs = _cnpjs(do_json + identidade, url, leitura)
-    escolha = _nos_da_empresa(topo, url)
+    identificadores = [p for p in da_empresa if p.propriedade == "taxID"]
+    identificadores.extend(p for p in identidade if p.tipo == "texto")
+    aceitos = {c.valor: c for c in _cnpjs(identificadores, url, _Leitura())}
+    recusas = tuple(_recusas(nos, escolha, url))
     return DadosDoSite(
         url=url,
         json_ld=json_ld,
-        cnpjs=cnpjs,
+        cnpjs=tuple(aceitos.get(c.valor, c) for c in cnpjs),
+        cnpjs_alheios=frozenset(c.valor for c in cnpjs if c.valor not in aceitos),
+        perfis_json=_unicos(_perfis_json(proprios, url), LIMITE_LISTA),
+        descartes_contato=recusas
+        + (("telefone", "numero_divergente"),) * len(divergentes),
         identidade_completa=leitura.completa,
         servicos=_servicos(arvore, secoes, nos, url),
         links_institucionais=institucionais,
         links_agregadores=agregadores,
         emails=_emails(contatos, url),
         telefones=_telefones(contatos, url),
-        whatsapps=_whatsapps(arvore, pedacos, url),
+        whatsapps=_whatsapps(arvore, pedacos, url, divergentes),
         perfis_declarados=_unicos(_perfis_declarados(arvore, url), LIMITE_LISTA),
         declarados=_declarados(escolha.empresa, url, frozenset(json_ld)),
         citados=_declarados(escolha.citados, url, frozenset(json_ld)),
         nomes_de_pessoa=_nomes_de_pessoa(nos, url),
+    )
+
+
+def campos_da_empresa(dados: DadosDoSite) -> Iterator[tuple[str, Campo]]:
+    """Campos elegíveis e sua grafia na fonte, na mesma ordem para proposta e conferência."""
+    yield from (("cnpj", c) for c in dados.cnpjs if c.valor not in dados.cnpjs_alheios)
+    pessoas = frozenset(dados.nomes_de_pessoa)
+    nomes = {
+        "legalName": "razao_social",
+        "address": "endereco",
+        "description": "descricao_institucional",
+    }
+    for d in dados.declarados:
+        if TIPOS_DE_ORGANIZACAO.isdisjoint(d.tipos) or e_tipo_de_pessoa(d.tipos):
+            continue
+        if d.propriedade == "legalName" and d.campo.valor.casefold() in pessoas:
+            continue
+        yield nomes[d.propriedade], d.campo
+    numeros = (*dados.telefones, *dados.whatsapps)
+    # Uma âncora pode repetir o número como texto. O destino é a prova mais específica.
+    prioridade = {"organizacao": 0, "link": 1, "texto": 2}
+    por_numero: dict[str, Campo] = {}
+    for t in numeros:
+        anterior = por_numero.setdefault(t.valor, t)
+        if prioridade[t.origem.via] < prioridade[anterior.origem.via]:
+            por_numero[t.valor] = t
+    yield from (("telefone", t) for t in por_numero.values())
+    yield from (("email", e) for e in dados.emails)
+    yield from (
+        ("perfil_social", p) for p in (*dados.perfis_json, *dados.perfis_declarados)
     )

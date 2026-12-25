@@ -14,6 +14,7 @@ from raio_x.claims_site.registro import (
     VERSAO_EXTRACAO,
     Registrada,
     ResultadoDoRegistro,
+    ler_origem,
     registrar,
 )
 
@@ -25,6 +26,7 @@ __all__ = [
     "Proposta",
     "Registrada",
     "ResultadoDoRegistro",
+    "ler_origem",
     "propor",
     "registrar",
 ]
