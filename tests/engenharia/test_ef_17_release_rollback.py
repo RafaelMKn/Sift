@@ -306,7 +306,10 @@ def test_issue_363_todo_subprocesso_declara_o_ambiente(arquivo):
         no
         for no in nos
         if isinstance(no, ast.Call)
-        and ast.unparse(no.func) in {"subprocess.run", "subprocess.Popen"}
+        and isinstance(no.func, ast.Attribute)
+        and isinstance(no.func.value, ast.Name)
+        and no.func.value.id == "subprocess"
+        and no.func.attr in {"run", "Popen"}
     ]
     sem_env = [
         no.lineno for no in chamadas if "env" not in {k.arg for k in no.keywords}
