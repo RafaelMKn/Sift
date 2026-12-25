@@ -31,7 +31,6 @@ from orquestracao_sinteticas import (
 )
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
-from raio_x.erros import LeaseInvalido
 from raio_x.orquestracao import (
     EVENTO_DE_PARADA,
     Calibracao,
@@ -443,16 +442,18 @@ def test_item_ja_trabalhado_nao_roda(amb: Ambiente) -> None:
     assert adaptador.chamadas == [] and orcamento(amb)["reservas"] == 0
 
 
-def test_lease_perdido_durante_a_acao_nao_cobra_e_falha(amb: Ambiente) -> None:
+def test_issue_358_lease_perdido_durante_a_acao_nao_cobra_e_pausa(
+    amb: Ambiente,
+) -> None:
     avancar = lambda: amb.relogio.avancar(seconds=calibracao().duracao_do_lease_s)  # noqa: E731
     orq = amb.orquestrador(
         RUN, [AdaptadorQueFaz(gerador(), 1, avancar)], objetivo=objetivo_inalcancavel()
     )
-    with pytest.raises(LeaseInvalido):
-        orq.executar([CADEIA])
+    orq.executar([CADEIA])
     estado = orcamento(amb)
     assert estado["confirmado"]["acoes"] == 0 and estado["reservas"] == 0
-    assert amb.paradas(RUN)[0]["codigo"] == "erro"
+    assert amb.estado(RUN) == "pausada"
+    assert amb.paradas(RUN)[0]["codigo"] == "lease_expirado"
 
 
 # ---------------------------------------------------------------- critério 3: justiça

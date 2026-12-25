@@ -45,6 +45,8 @@ Chamada na subida, antes de aceitar trabalho: `Ciclo.recuperar_apos_reinicio()` 
 
 **Posse do orquestrador.** `Ciclo(..., posse_de=...)` recebe, por Workspace, a posse de quem conduz a execução. Quem ligar o orquestrador precisa passá-lo no `Ciclo` da subida: sem ele, só o lease do item conta, e a recuperação pode devolver à fila uma execução que um orquestrador vivo ainda conduz entre dois itens. Ver [orquestração, "Retomada"](orquestracao.md#retomada-257).
 
+**Suspensão durante a investigação.** Se o lease vence após o vínculo e ninguém assumiu, o orquestrador usa `pedir_pausa` e `fechar_pedido` e registra `lease_expirado` em `orquestracao_parada`. Um pedido de pausa ou cancelamento em curso prevalece. Depois de `retomar`, o item pendente volta a rodar sem repetir cobranças dos concluídos. Se outro orquestrador assumiu, ele conduz a execução. Veja [a perda do lease após o vínculo](orquestracao.md#vínculo-recusado-309).
+
 ## RunEvent e log
 
 `Eventos` grava um RunEvent por transição e por término de WorkItem, com a próxima sequência da execução (contínua, sem buraco, por execução e por Workspace) e o `ts` do relógio injetado, em UTC com milissegundos. A mudança e o evento confirmam juntos ou são desfeitos juntos: o chamador abre `with eventos.transacao():` e faz as duas coisas dentro dele. Quem termina o item (o executor, pela `Fila` da #146, que não emite RunEvent) chama `registrar_termino_item(ws, execucao_id, work_item_id)` na mesma transação em que o conclui, uma vez por término; ele lê o item do banco e recusa, sem gravar, o que não existe, é de outra execução ou ainda não terminou. O formato da carga e o da linha de log estão em [observabilidade](observabilidade.md#alinhamento-com-runevent-e-métricas-de-benchmark).
