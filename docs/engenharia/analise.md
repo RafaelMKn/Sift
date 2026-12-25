@@ -29,6 +29,10 @@ Uma leitura incompleta em qualquer página retém os contatos do site, inclusive
 
 O Fit usa a página inicial após a verificação de conteúdo. Página de erro não gera consulta. A máscara de CPF e a remoção de contatos e documentos numéricos também se aplicam ao texto livre. Telefone, e-mail, perfil e CNPJ ficam fora da entrada da oportunidade. A proposta recebe apenas os sinais citáveis, com referências locais. A atividade principal e o município podem ser sinais.
 
+Em lotes com mais de uma oferta, o nome enviado começa pela posição no pedido. O serviço associa a resposta pelo nome normalizado e devolve os resultados na ordem das ofertas. A posição mantém separados nomes que ficam iguais depois da máscara.
+
+O prazo do Fit parte da captura da página inicial. No limite a página ainda vale. Depois dele, a análise devolve nota nula sem referências, mesmo com sinais recentes em outra página. A releitura e a montagem conferem a data de coleta da evidência sem alterar o cálculo histórico.
+
 O cálculo distingue oferta, Claims e evidências, Snapshot inicial, tipo de negócio, provedor, modelo e prompt. A nota depende de trecho verificado no texto enviado e no Snapshot. `RegistroDoFit` acompanha a montagem com `chave_do_fit`, `codigo` e `evidence_ids` para a parte C. Sem trecho válido a nota fica nula e a lista de referências fica vazia.
 
 A porta `Tokens` reserva antes da consulta. Para o Fit, cada uma das duas tentativas prevê os bytes do pedido com o esquema, margem de 1.000 e teto de 16.000. Para a proposição vale `reserva_por_tentativa`, com até duas tentativas em 120 segundos. Confirma-se o máximo das tentativas feitas e libera-se a reserva se nenhuma começou. A ligação do orçamento da prospecção, a cobrança por interrupção e o controle de concorrência são da parte C.

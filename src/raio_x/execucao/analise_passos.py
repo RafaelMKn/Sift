@@ -222,6 +222,14 @@ class Passos:
     def _chave(self, passo: Passo, escopo: str) -> Chave:
         return Chave(self.workspace_id, self.id, passo, escopo)
 
+    def _reler(self, item: Item) -> Item:
+        if isinstance(item.conteudo, tuple):
+            plano = self._plano()
+            return replace(
+                item, conteudo=tuple(_vigente(self, plano, c) for c in item.conteudo)
+            )
+        return item
+
     def _executar(
         self,
         passo: Passo,
@@ -231,10 +239,10 @@ class Passos:
         try:
             chave = self._chave(passo, escopo() if callable(escopo) else escopo)
             if anterior := self.arm.obter(chave):
-                return anterior
+                return self._reler(anterior)
             with self.arm.transacao():
                 if anterior := self.arm.obter(chave):
-                    return anterior
+                    return self._reler(anterior)
                 valor = fazer()
                 codigo = valor.codigo if isinstance(valor, ClaimsDaPagina) else None
                 item = Item(ResultadoDoPasso(passo, codigo=codigo), valor)
@@ -422,7 +430,8 @@ class Passos:
         oferta = next(o for o in plano.ofertas if o.oferta_id == oferta_id)
         item = self.arm.obter(self._chave(Passo.FIT, _escopo_fit(plano)))
         if item and isinstance(item.conteudo, tuple):
-            calculo = next(c for c in item.conteudo if c.fit.oferta_id == oferta_id)
+            salvo = next(c for c in item.conteudo if c.fit.oferta_id == oferta_id)
+            calculo = _vigente(self, plano, salvo)
         else:
             calculo = _nulo(
                 self, plano, oferta, _sha(self.id, oferta_id), "avaliar_fit_falhou"
@@ -501,6 +510,7 @@ def _chave_fit(
         plano.tipo_negocio,
         (ia.provedor, ia.modelo) if ia else None,
         analise.PROMPT_SISTEMA,
+        "fit-por-oferta-v2",
     )
 
 
@@ -560,6 +570,8 @@ def _registrar_fit(
     fit: analise.Fit,
     texto: str,
 ) -> FitAvaliado:
+    if _venceu(p, pagina.snapshot.capturado_em):
+        return _nulo(p, plano, oferta, chave, CodigoDaAnalise.SEM_TRECHO)
     ids = _referencias(p, pagina, fit, texto) if fit.nota is not None else ()
     if fit.nota is not None and not ids:
         return _nulo(p, plano, oferta, chave, CodigoDaAnalise.SEM_TRECHO)
@@ -573,13 +585,15 @@ def _registrar_fit(
 def _consultar(
     p: Passos, ia: IA, plano: Plano, texto: str, ofertas: list[OfertaAnalisada]
 ) -> list[analise.Fit] | CodigoIA:
+    # O domínio associa a resposta pelo nome normalizado. A posição local
+    # distingue até nomes que a máscara ou a normalização tornam iguais.
     produtos = [
         {
-            "nome": _limpar(o.nome),
+            "nome": (f"Oferta {i}: " if len(ofertas) > 1 else "") + _limpar(o.nome),
             "criterio_3": _limpar(o.criterio_3),
             "criterio_7": _limpar(o.criterio_7),
         }
-        for o in ofertas
+        for i, o in enumerate(ofertas, 1)
     ]
     entrada = {
         "markdown": texto,
@@ -618,6 +632,26 @@ def _acertar(p: Passos, gasto: int) -> None:
         p.tokens.liberar(p.id)
 
 
+def _venceu(p: Passos, instante: str) -> bool:
+    return p.agora() - datetime.fromisoformat(instante) > p.prazo
+
+
+def _vigente(p: Passos, plano: Plano, calculo: FitAvaliado) -> FitAvaliado:
+    registro = calculo.registro_do_fit
+    for eid in registro.evidence_ids:
+        ev = p.evidencias.obter_evidencia(p.workspace_id, eid)
+        if not ev or ev.snapshot_id not in plano.snapshot_ids[:1] or ev.restrita:
+            raise ValueError("Evidência indisponível.")
+        if _venceu(p, ev.coletada_em):
+            return FitAvaliado(
+                replace(calculo.fit, estado="sem_dados", nota=None),
+                RegistroDoFit(
+                    _sha(registro.chave_do_fit, "vencido"), CodigoDaAnalise.SEM_TRECHO
+                ),
+            )
+    return calculo
+
+
 def _conferir_fit(
     p: Passos, plano: Plano, oferta: OfertaAnalisada, chave: str, calculo: FitAvaliado
 ) -> None:
@@ -629,10 +663,6 @@ def _conferir_fit(
         chave,
     ) or (fit.nota is not None) != bool(registro.evidence_ids):
         raise ValueError("Fit incompatível.")
-    for eid in registro.evidence_ids:
-        ev = p.evidencias.obter_evidencia(p.workspace_id, eid)
-        if not ev or ev.snapshot_id not in plano.snapshot_ids[:1] or ev.restrita:
-            raise ValueError("Evidência indisponível.")
 
 
 def _avaliar(p: Passos, plano: Plano) -> tuple[FitAvaliado, ...]:
@@ -646,7 +676,7 @@ def _avaliar(p: Passos, plano: Plano) -> tuple[FitAvaliado, ...]:
             faltam.append(o)
         else:
             _conferir_fit(p, plano, o, chaves[o.oferta_id], anterior)
-            prontos[o.oferta_id] = anterior
+            prontos[o.oferta_id] = _vigente(p, plano, anterior)
     if faltam:
         prontos.update(_calcular(p, plano, faltam, chaves))
     return tuple(prontos[o.oferta_id] for o in plano.ofertas)
@@ -667,6 +697,8 @@ def _calcular(
     if not plano.snapshot_ids:
         return nulos(CodigoDaAnalise.SEM_PAGINA)
     pagina = p._pagina(plano.snapshot_ids[0])
+    if _venceu(p, pagina.snapshot.capturado_em):
+        return nulos(CodigoDaAnalise.SEM_TRECHO)
     texto = _texto_inicial(p, pagina)
     if isinstance(texto, CodigoDaAnalise):
         return nulos(texto)

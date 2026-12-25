@@ -2,9 +2,11 @@
 
 import json
 from dataclasses import replace
+from datetime import timedelta
 
 import pytest
 from analise_sintetica import (
+    AGORA,
     CIDADE,
     CNPJ,
     CPF,
@@ -26,6 +28,7 @@ from raio_x.evidencias import SituacaoDoSite
 from raio_x.execucao import analise_passos
 from raio_x.execucao.analise_modelo import Passo
 from raio_x.oportunidades import EstadoDaOportunidade, MotivoDoEstado, Proposicao
+from raio_x.portfolio import Portfolio
 from raio_x.rubricas import TipoDeNegocio
 from raio_x.site.extracao import extrair
 
@@ -593,3 +596,106 @@ def test_documentos_e_contato_com_digitos_unicode(zero):
     for _, pedido in p.tokens.pedidos:
         for marca in marcas:
             assert marca not in pedido and converter(marca) not in pedido
+
+
+@pytest.mark.parametrize(
+    "nomes",
+    [
+        ("Plano 12345678", "Plano 87654321"),
+        ("Plano básico", "Plano avançado"),
+    ],
+)
+def test_issue_374_notas_por_oferta(tmp_path, nomes):
+    portfolio = Portfolio(tmp_path)
+    ofertas = []
+    for nome in nomes:
+        o = portfolio.criar(
+            nome, OFERTA.descricao, OFERTA.criterio_3, OFERTA.criterio_7
+        )
+        ofertas.append(replace(OFERTA, nome=o["nome"], oferta_id=o["id"]))
+
+    p = criar(pagina())
+    p.arm.dados = replace(p.arm.dados, ofertas=tuple(ofertas))
+
+    def avaliar(sistema, usuario):
+        resposta = json.loads(p.tokens.fit(sistema, usuario))
+        produtos = json.JSONDecoder().raw_decode(usuario[usuario.index("{") :])[0][
+            "produtos"
+        ]
+        resposta["fit"] = [
+            dict(resposta["fit"][0], produto=produto["nome"], nota=nota)
+            for produto, nota in zip(produtos, (3, 7), strict=True)
+        ]
+        if nomes[0] == "Plano básico":
+            resposta["fit"].reverse()
+        return json.dumps(resposta)
+
+    p = replace(p, ia=replace(p.ia, cliente_fit=avaliar))
+    for acao in acoes(p)[:-1]:
+        item = acao()
+        assert item.resultado.estado == "concluido"
+    assert [(c.fit.oferta_id, c.fit.nota) for c in item.conteudo] == [
+        (ofertas[0].oferta_id, 3),
+        (ofertas[1].oferta_id, 7),
+    ]
+    resultados = [p.montar_oportunidade(o.oferta_id).conteudo for o in ofertas]
+    assert [m.leitura.codigo_da_ia for m in resultados] == [
+        "fit_abaixo_do_minimo",
+        "proposta",
+    ]
+    assert [a for a, _ in p.tokens.pedidos] == ["fit", "proposta"]
+    for _, pedido in p.tokens.pedidos:
+        assert "12345678" not in pedido and "87654321" not in pedido
+
+
+@pytest.mark.parametrize("caminho", ["novo", "salvo", "retomada"])
+@pytest.mark.parametrize(
+    "atraso", [timedelta(0), timedelta(microseconds=1), timedelta(days=1)]
+)
+def test_issue_374_prazo_do_fit(caminho, atraso):
+    p = criar(pagina(), pagina("Outra página com informação institucional"))
+    sid = p.arm.dados.snapshot_ids[0]
+    p.arm.snapshots[WS, sid]["capturado_em"] = (AGORA - p.prazo).isoformat()
+    if caminho != "novo":
+        for acao in acoes(p)[:-1]:
+            item = acao()
+        (fit,) = item.conteudo
+        assert fit.fit.nota == 7
+        if caminho == "salvo":
+            p.arm.cache[WS, fit.registro_do_fit.chave_do_fit] = fit
+            p.arm.itens.clear()
+        p.tokens.pedidos.clear()
+        p.tokens.eventos.clear()
+    p = replace(p, agora=lambda: AGORA + atraso)
+    *_, (atual,), montagem = rodar(p)
+    nota = None if atraso else 7
+    assert atual.fit.nota == montagem.entrada.fit.nota == nota
+    assert bool(atual.registro_do_fit.evidence_ids) == (nota == 7)
+    assert montagem.registro_do_fit == atual.registro_do_fit
+    if atraso:
+        assert montagem.leitura.estado != "fundamentada"
+        assert not p.tokens.pedidos and not p.tokens.eventos
+    else:
+        assert montagem.leitura.estado == "fundamentada"
+        assert [a for a, _ in p.tokens.pedidos] == (
+            ["fit", "proposta"] if caminho == "novo" else ["proposta"]
+        )
+
+
+def test_issue_374_vencimento_durante_consulta():
+    p = criar(pagina(), pagina("Sinal recente"))
+    sid = p.arm.dados.snapshot_ids[0]
+    p.arm.snapshots[WS, sid]["capturado_em"] = (AGORA - p.prazo).isoformat()
+    instante = AGORA
+
+    def avaliar(sistema, usuario):
+        nonlocal instante
+        instante += timedelta(microseconds=1)
+        return p.tokens.fit(sistema, usuario)
+
+    p = replace(p, agora=lambda: instante, ia=replace(p.ia, cliente_fit=avaliar))
+    *_, (atual,), montagem = rodar(p)
+    assert atual.fit.nota is None and not atual.registro_do_fit.evidence_ids
+    assert montagem.leitura.estado != "fundamentada"
+    assert [a for a, _ in p.tokens.pedidos] == ["fit"]
+    assert [e for e, _ in p.tokens.eventos] == ["reservar", "confirmar"]
