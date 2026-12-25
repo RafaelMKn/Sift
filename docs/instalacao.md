@@ -48,7 +48,14 @@ Siga para [Conferir a instalação](#conferir-a-instalação).
 
 ## Modo B: implantar uma tag
 
-Rode na pasta do clone, trocando `v1.2.3` pela tag do [release](https://github.com/RafaelMKn/Sift/releases) escolhido:
+Rode na pasta do clone. Antes da primeira implantação, crie a raiz e a pasta de dados fechadas para os outros usuários da máquina, porque dados e log podem ficar legíveis para eles, e o arquivo de configuração, que todas as versões leem:
+
+```bash
+install -d -m 700 ~/.local/share/sift-local ~/.local/share/sift-local/saida &&
+  { [ -e ~/.local/share/sift-local/.env ] || install -m 600 .env.example ~/.local/share/sift-local/.env; }
+```
+
+Se o preparo falhar, pare e corrija o erro antes de continuar. Implante, trocando `v1.2.3` pela tag do [release](https://github.com/RafaelMKn/Sift/releases) escolhido:
 
 ```bash
 git fetch --tags origin
@@ -56,13 +63,6 @@ scripts/implantar.sh v1.2.3
 ```
 
 O script instala a versão em `~/.local/share/sift-local/v1.2.3`, faz backup dos dados, roda o teste de fumaça e só então aponta `atual` para ela. A última linha começa com `Implantada v1.2.3 (anterior: nenhuma)`. O passo a passo e as variáveis estão no [runbook de release](engenharia/runbooks/release.md#implantar-numa-máquina-local). Se o teste de fumaça falhar por biblioteca de sistema ausente no Chromium, veja [como rodar o E2E](engenharia/e2e.md#como-rodar).
-
-Uma vez só, feche a raiz da implantação para os outros usuários da máquina, porque dados e log podem ficar legíveis para eles, e crie nela o arquivo de configuração, que todas as versões leem:
-
-```bash
-chmod 700 ~/.local/share/sift-local
-[ -e ~/.local/share/sift-local/.env ] || install -m 600 .env.example ~/.local/share/sift-local/.env
-```
 
 Suba:
 
@@ -103,14 +103,16 @@ Abra `http://127.0.0.1:8000` no navegador. A página pede a fonte Outfit ao Goog
 
 ## Levar os dados do clone
 
-Para passar do modo A para o B sem perder dados, feche a aplicação e rode, na pasta do clone, **antes** da primeira implantação:
+Para passar do modo A para o B sem perder dados, feche a aplicação e rode, na pasta do clone, **antes** da primeira implantação. As duas primeiras linhas fecham a raiz e a pasta de dados para os outros usuários da máquina; a restauração repete no destino a permissão que a pasta tinha no backup:
 
 ```bash
-.venv/bin/sift backup saida/ ~/backups-sift/do-clone.tar.gz
+install -d -m 700 ~/.local/share/sift-local &&
+chmod 700 saida &&
+.venv/bin/sift backup saida/ ~/backups-sift/do-clone.tar.gz &&
 .venv/bin/sift restaurar ~/backups-sift/do-clone.tar.gz ~/.local/share/sift-local/saida
 ```
 
-A `saida/` do clone continua onde estava. Se o destino já tiver dados, a restauração recusa e nada muda.
+A `saida/` do clone continua onde estava. Se o destino já tiver dados, a restauração recusa e preserva os arquivos de destino.
 
 ## Desinstalar
 
