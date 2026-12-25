@@ -169,7 +169,9 @@ def test_issue_165_relacao_incompleta_fora_do_recorte_nao_recusa_e_e_contada(
     assert chaves(leitura.pontos) == set(ESPERADOS)
     # A 401 do extrato base (completa, fora) e a nova: nenhuma toca a caixa da UF.
     assert leitura.relatorio == RelatorioOsm(
-        relacoes_ignoradas_fora_do_recorte=2, relacoes_descartadas_incompletas=0
+        relacoes_ignoradas_fora_do_recorte=2,
+        relacoes_descartadas_incompletas=0,
+        pontos_sem_municipio=len(ESPERADOS),
     )
 
 
@@ -178,7 +180,7 @@ def test_relacao_completa_fora_do_recorte_e_ignorada_sem_publicar_ponto(
 ) -> None:
     leitura = ler_extrato(escrever_com(tmp_path))
     assert ("relation", 401) not in chaves(leitura.pontos)
-    assert leitura.relatorio == RelatorioOsm(1, 0)
+    assert leitura.relatorio == RelatorioOsm(1, 0, pontos_sem_municipio=len(ESPERADOS))
 
 
 def test_relacao_cortada_pela_borda_do_extrato_fora_do_recorte_e_ignorada(
@@ -195,7 +197,7 @@ def test_relacao_cortada_pela_borda_do_extrato_fora_do_recorte_e_ignorada(
     extrato = escrever_com(tmp_path, (nos, [via], [relacao]))
     leitura = ler_extrato(extrato)
     assert chaves(leitura.pontos) == set(ESPERADOS)
-    assert leitura.relatorio == RelatorioOsm(2, 0)
+    assert leitura.relatorio == RelatorioOsm(2, 0, pontos_sem_municipio=len(ESPERADOS))
 
 
 # ------------------------------------- critério 2: dentro do recorte, descarta e teto
@@ -218,7 +220,9 @@ def test_relacao_incompleta_que_toca_o_recorte_e_descartada_e_contada(
     } <= achados
     assert len(achados) == len(ESPERADOS) + 98
     assert leitura.relatorio == RelatorioOsm(
-        relacoes_ignoradas_fora_do_recorte=1, relacoes_descartadas_incompletas=1
+        relacoes_ignoradas_fora_do_recorte=1,
+        relacoes_descartadas_incompletas=1,
+        pontos_sem_municipio=len(ESPERADOS) + 98,
     )
 
 
@@ -250,7 +254,9 @@ def test_o_limite_de_1_por_cento_conta_so_as_que_tocam_o_recorte(
     )
     relatorio = ler_extrato(extrato).relatorio
     assert relatorio == RelatorioOsm(
-        relacoes_ignoradas_fora_do_recorte=51, relacoes_descartadas_incompletas=1
+        relacoes_ignoradas_fora_do_recorte=51,
+        relacoes_descartadas_incompletas=1,
+        pontos_sem_municipio=len(ESPERADOS) + 98,
     )
 
 
@@ -282,7 +288,9 @@ def test_relacao_que_toca_a_caixa_mas_fica_fora_do_poligono_conta_como_tocando(
         varias_dentro(2000, 98),
         quebrada(1000, "anel_aberto", NA_CAIXA_FORA_DO_L),
     )
-    assert ler_extrato(extrato).relatorio == RelatorioOsm(1, 1)
+    assert ler_extrato(extrato).relatorio == RelatorioOsm(
+        1, 1, pontos_sem_municipio=len(ESPERADOS) + 98
+    )
 
 
 def test_relacao_completa_na_caixa_e_fora_do_poligono_nao_vira_ponto(
@@ -291,7 +299,7 @@ def test_relacao_completa_na_caixa_e_fora_do_poligono_nao_vira_ponto(
     extrato = escrever_com(tmp_path, relacao_quadrada(1000, NA_CAIXA_FORA_DO_L))
     leitura = ler_extrato(extrato)
     assert chaves(leitura.pontos) == set(ESPERADOS)
-    assert leitura.relatorio == RelatorioOsm(1, 0)
+    assert leitura.relatorio == RelatorioOsm(1, 0, pontos_sem_municipio=len(ESPERADOS))
 
 
 def test_relacao_com_membro_desconhecido_e_no_conhecido_na_caixa_e_descartada(
@@ -308,7 +316,9 @@ def test_relacao_com_membro_desconhecido_e_no_conhecido_na_caixa_e_descartada(
     extrato = escrever_com(tmp_path, (nos, [via], [relacao]), varias_dentro(2000, 98))
     leitura = ler_extrato(extrato)
     assert ("relation", 1020) not in chaves(leitura.pontos)
-    assert leitura.relatorio == RelatorioOsm(1, 1)
+    assert leitura.relatorio == RelatorioOsm(
+        1, 1, pontos_sem_municipio=len(ESPERADOS) + 98
+    )
 
 
 @pytest.mark.parametrize("defeito", ["sem_a_via_externa", "sem_membros"])
@@ -320,7 +330,7 @@ def test_relacao_sem_nenhum_no_conhecido_nao_toca_o_recorte_e_e_ignorada(
     extrato = escrever_com(tmp_path, quebrada(1000, defeito, DENTRO))
     leitura = ler_extrato(extrato)
     assert chaves(leitura.pontos) == set(ESPERADOS)
-    assert leitura.relatorio == RelatorioOsm(2, 0)
+    assert leitura.relatorio == RelatorioOsm(2, 0, pontos_sem_municipio=len(ESPERADOS))
 
 
 def test_extrato_recusado_pela_relacao_nao_toca_o_catalogo_publicado(
@@ -490,7 +500,9 @@ def test_relacoes_de_fora_sao_contadas_sem_mudar_os_pontos(
     extrato = escrever_com(tmp_path, varias_fora(100000, quantas))
     leitura = ler_extrato(extrato)
     assert chaves(leitura.pontos) == set(ESPERADOS)
-    assert leitura.relatorio == RelatorioOsm(1 + quantas, 0)
+    assert leitura.relatorio == RelatorioOsm(
+        1 + quantas, 0, pontos_sem_municipio=len(ESPERADOS)
+    )
 
 
 def test_relacao_que_toca_a_caixa_guarda_tambem_os_nos_de_fora_dela(
@@ -515,7 +527,9 @@ def test_relacao_que_toca_a_caixa_guarda_tambem_os_nos_de_fora_dela(
     assert ids["way"] >= {7010}
     leitura = ler_extrato(extrato)
     assert ("relation", 7020) in chaves(leitura.pontos)
-    assert leitura.relatorio == RelatorioOsm(1, 0)
+    assert leitura.relatorio == RelatorioOsm(
+        1, 0, pontos_sem_municipio=len(ESPERADOS) + 1
+    )
 
 
 def test_relacao_que_toca_por_uma_via_guarda_a_outra_via_e_o_membro_que_e_no(
@@ -540,7 +554,9 @@ def test_relacao_que_toca_por_uma_via_guarda_a_outra_via_e_o_membro_que_e_no(
     )
     leitura = ler_extrato(extrato)
     assert chaves(leitura.pontos) == set(ESPERADOS) | {("relation", 7620)}
-    assert leitura.relatorio == RelatorioOsm(1, 0)
+    assert leitura.relatorio == RelatorioOsm(
+        1, 0, pontos_sem_municipio=len(ESPERADOS) + 1
+    )
     reduzido = tmp_path / "dois-aneis.osm.pbf"
     caixa = modulo_osm._ler_fronteira(extrato, pasta_do(extrato)).caixa  # noqa: SLF001
     reduzir_para_o_recorte(extrato, reduzido, caixa, reduzido.parent)
@@ -565,7 +581,9 @@ def test_issue_165_subarea_externa_referenciada_por_relacao_aceita_conta_uma_vez
 
     assert chaves(leitura.pontos) == set(ESPERADOS) | {("relation", mae[0])}
     # 1 da base do extrato de teste + a subárea externa, cada uma contada uma vez.
-    assert leitura.relatorio == RelatorioOsm(2, 0)
+    assert leitura.relatorio == RelatorioOsm(
+        2, 0, pontos_sem_municipio=len(ESPERADOS) + 1
+    )
     reduzido = tmp_path / "subarea.osm.pbf"
     caixa = modulo_osm._ler_fronteira(extrato, pasta_do(extrato)).caixa  # noqa: SLF001
     assert reduzir_para_o_recorte(extrato, reduzido, caixa, reduzido.parent) == 2
@@ -587,7 +605,9 @@ def test_relacao_da_lista_que_nao_e_de_area_nao_conta_nem_e_guardada(
     extrato = escrever_com(tmp_path, (nos, [via], [rota]))
     leitura = ler_extrato(extrato)
     assert chaves(leitura.pontos) == set(ESPERADOS)
-    assert leitura.relatorio == RelatorioOsm(1, 0)  # só a 401 do extrato base
+    assert leitura.relatorio == RelatorioOsm(
+        1, 0, pontos_sem_municipio=len(ESPERADOS)
+    )  # só a 401 do extrato base
 
 
 def test_via_que_cruza_a_caixa_sem_nenhum_no_dentro_e_ignorada_limite_conhecido(
@@ -604,7 +624,7 @@ def test_via_que_cruza_a_caixa_sem_nenhum_no_dentro_e_ignorada_limite_conhecido(
     relacao: Relacao = (7120, [("way", 7110, "outer")], dict(DENTISTA))
     leitura = ler_extrato(escrever_com(tmp_path, (nos, [via], [relacao])))
     assert chaves(leitura.pontos) == set(ESPERADOS)
-    assert leitura.relatorio == RelatorioOsm(2, 0)
+    assert leitura.relatorio == RelatorioOsm(2, 0, pontos_sem_municipio=len(ESPERADOS))
 
 
 def test_via_da_lista_solta_que_toca_a_caixa_entra_e_a_de_fora_nao(
@@ -785,7 +805,11 @@ def test_extrato_em_pbf_da_o_mesmo_resultado_que_o_xml(tmp_path: Path) -> None:
     do_xml, do_pbf = ler_extrato(xml), ler_extrato(pbf)
     assert chaves(do_pbf.pontos) == chaves(do_xml.pontos)
     assert len(do_pbf.pontos) == len(ESPERADOS) + 98
-    assert do_pbf.relatorio == do_xml.relatorio == RelatorioOsm(2, 1)
+    assert (
+        do_pbf.relatorio
+        == do_xml.relatorio
+        == RelatorioOsm(2, 1, pontos_sem_municipio=len(ESPERADOS) + 98)
+    )
 
 
 def test_no_da_lista_sem_localizacao_recusa_o_extrato_antes_de_qualquer_filtro(
