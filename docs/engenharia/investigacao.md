@@ -73,7 +73,7 @@ Cada parada tem um código do orquestrador e uma natureza, que a tela usa para e
 | --- | --- |
 | `fim_normal` | `meta_atingida`, `sem_pistas` |
 | `limite` | `orcamento`, `limite_de_passos` |
-| `precisa_de_acao` | `fonte_indisponivel`, `nome_nao_resolvido`, `reserva_expirada` |
+| `precisa_de_acao` | `fonte_indisponivel`, `nome_nao_resolvido`, `reserva_expirada`, `lease_expirado` |
 | `pedido` | `pausada`, `cancelada` |
 | `erro` | `erro` |
 | `desconhecida` | Qualquer outro |
