@@ -184,3 +184,10 @@ def test_issue_313_espacos_nao_deixam_escapar_numero(separador):
     assert mascarar_cpf_no_nome("7" + blocos + "8") == CPF_MASCARA
     quebrado = CPF[:5] + separador + CPF[5:]
     assert mascarar_cpf_no_nome(f"24 {quebrado} {CNPJ}") == f"24 {CPF_MASCARA} {CNPJ}"
+
+
+def test_issue_313_decimais_fora_da_mascara_preservam_grafia():
+    prefixo = "Oficina ２４ Horas ² "
+    sufixo = " / Loja १२३४"
+    nome = prefixo + CASOS["misto"] + sufixo
+    assert mascarar_cpf_no_nome(nome) == prefixo + CPF_MASCARA + sufixo

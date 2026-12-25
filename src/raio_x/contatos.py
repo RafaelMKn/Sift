@@ -166,7 +166,7 @@ def _cpf_rotulado(m: re.Match[str]) -> bool:
     # _limpar põe o texto do link antes do destino. Não recrie o contato
     # quando o destino apenas repete o documento rotulado no próprio texto.
     antes = m.string[max(0, m.start() - 120) : m.start()]
-    copia = re.search(r"(?<!\d)\d{11}(?=\s*(?:https?://)?(?:api\.)?$)", antes)
+    copia = re.search(r"(?<![0-9])[0-9]{11}(?=\s*(?:https?://)?(?:api\.)?$)", antes)
     return bool(copia and copia.group() == numero and rotulo_cpf(copia))
 
 

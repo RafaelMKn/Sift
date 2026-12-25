@@ -19,20 +19,20 @@ _COLA = r"[./-]"
 _FIM_DA_CADEIA = rf"(?![0-9])(?!{_SEPARADOR}[0-9])"
 # Palavras podem separar blocos inteiros. Dentro dos blocos, admita
 # separadores não alfanuméricos sem somar números de frases distintas.
-_BLOCO = r"(?:\d{3}[^\d*]*){3}\d{2}"
-_CNPJ = r"\d{2}[. ]?\d{3}[. ]?\d{3}[/ ]?\d{4}[- ]?\d{2}"
+_BLOCO = r"(?:[0-9]{3}[^0-9*]*){3}[0-9]{2}"
+_CNPJ = r"[0-9]{2}[. ]?[0-9]{3}[. ]?[0-9]{3}[/ ]?[0-9]{4}[- ]?[0-9]{2}"
 _SINAL = r"(?:[^\w\s*]|_)"
-_BLOCOS_VISIVEIS = re.compile(r"(?:\d{3}\D+){3}\d{2}")
+_BLOCOS_VISIVEIS = re.compile(r"(?:[0-9]{3}[^0-9]+){3}[0-9]{2}")
 _NUMERO_NO_NOME = re.compile(
-    rf"(?P<cnpj>(?<!\d)(?<!\d{_COLA}){_CNPJ}(?!\d)(?!{_COLA}\d))"
-    rf"|(?P<cpf>(?<!\d)(?<!\d{_COLA}){_BLOCO}"
-    rf"(?!\d)(?:(?!{_COLA}\d)|(?=-\d(?!\d)(?!{_COLA}\d))))"
-    rf"|(?P<serie>(?<!\d)\d(?:{_SINAL}*\d){{11,}})"
+    rf"(?P<cnpj>(?<![0-9])(?<![0-9]{_COLA}){_CNPJ}(?![0-9])(?!{_COLA}[0-9]))"
+    rf"|(?P<cpf>(?<![0-9])(?<![0-9]{_COLA}){_BLOCO}"
+    rf"(?![0-9])(?:(?!{_COLA}[0-9])|(?=-[0-9](?![0-9])(?!{_COLA}[0-9]))))"
+    rf"|(?P<serie>(?<![0-9])[0-9](?:{_SINAL}*[0-9]){{11,}})"
     # Um espaço isolado pode separar o rótulo numérico de uma série de oito
     # dígitos. Em blocos por espaço, exija o espaço nas três divisões.
-    r"|(?P<espacados>(?<!\d)\d{3,} \d{3} \d{3} \d{2,}(?![\W_]*\d))"
-    r"|(?P<blocos>(?<!\d)\d{3,}(?! \d)[^\d*]+(?:\d{3}[^\d*]+){2}\d{2,}(?![\W_]*\d))"
-    rf"|(?P<intercalado>(?<!\d)(?<!\d{_COLA})\d(?:[\W_]*\d){{10}}(?!{_SINAL}*\d))"
+    r"|(?P<espacados>(?<![0-9])[0-9]{3,} [0-9]{3} [0-9]{3} [0-9]{2,}(?![\W_]*[0-9]))"
+    r"|(?P<blocos>(?<![0-9])[0-9]{3,}(?! [0-9])[^0-9*]+(?:[0-9]{3}[^0-9*]+){2}[0-9]{2,}(?![\W_]*[0-9]))"
+    rf"|(?P<intercalado>(?<![0-9])(?<![0-9]{_COLA})[0-9](?:[\W_]*[0-9]){{10}}(?!{_SINAL}*[0-9]))"
 )
 # Só depois dos documentos completos: uma quebra no meio de um CPF misto
 # pode deixar um prefixo ASCII que completa nove dígitos com o número anterior.
@@ -41,21 +41,32 @@ _NUMERO_CURTO = re.compile(
 )
 
 
+def _mascarar_documentos(nome: str) -> str:
+    # Um decimal vira um dígito ASCII na cópia de busca (#188). Cada posição
+    # continua correspondendo à original, inclusive em nomes com grafias mistas.
+    busca = nome
+    if not nome.isascii():
+        busca = "".join(str(int(c)) if c.isdecimal() else c for c in nome)
+    partes: list[str] = []
+    inicio = 0
+    for achado in _NUMERO_NO_NOME.finditer(busca):
+        if achado.lastgroup == "cnpj":
+            continue
+        if achado.lastgroup == "serie" and not _serie_sensivel(achado):
+            continue
+        partes.extend((nome[inicio : achado.start()], CPF_MASCARA))
+        inicio = achado.end()
+    partes.append(nome[inicio:])
+    return "".join(partes)
+
+
 def mascarar_cpf_no_nome(nome: str) -> str:
     """Protege CPF antes de gravar, exibir, buscar ou contar (#129, #213, #313)."""
-
-    def trocar(achado: re.Match[str]) -> str:
-        if achado.lastgroup == "cnpj":
-            return achado.group()
-        if achado.lastgroup == "serie" and not _serie_sensivel(achado):
-            return achado.group()
-        return CPF_MASCARA
-
     # Repete até estabilizar: trocar uma sequência pode deixar a vizinha como cadeia própria
     # (`<CPF> <9 dígitos>`), e a segunda aplicação da máscara não pode mudar o resultado.
     # Cada volta troca dígitos por `*`, então o laço termina.
     while True:
-        completo = _NUMERO_NO_NOME.sub(trocar, nome)
+        completo = _mascarar_documentos(nome)
         mascarado = _NUMERO_CURTO.sub(CPF_MASCARA, completo)
         if mascarado == nome:
             return nome
