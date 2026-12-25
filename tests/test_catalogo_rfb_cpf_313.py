@@ -191,3 +191,16 @@ def test_issue_313_decimais_fora_da_mascara_preservam_grafia():
     sufixo = " / Loja १२३४"
     nome = prefixo + CASOS["misto"] + sufixo
     assert mascarar_cpf_no_nome(nome) == prefixo + CPF_MASCARA + sufixo
+
+
+@pytest.mark.parametrize("sinal", [".", "/", "-", "...", ",", ":", "_", "\u200b", "–"])
+@pytest.mark.parametrize("pontuar", [False, True])
+def test_issue_313_fronteira_simetrica_nas_duas_pontas(sinal, pontuar):
+    documento = cnpj_sintetico(3)
+    if pontuar:
+        documento = _cnpj_pontuado(documento)
+    assert mascarar_cpf_no_nome(documento) == documento
+    for texto in (documento + sinal + "55", "55" + sinal + documento):
+        assert mascara_cpf.tem_sequencia_sensivel(texto)
+        assert mascarar_cpf_no_nome(texto) == CPF_MASCARA
+        assert not mascara_cpf.tem_sequencia_sensivel(mascarar_cpf_no_nome(texto))

@@ -128,3 +128,26 @@ def test_issue_313_destino_repete_cpf_do_link(modelo):
     numero = corpo + _dv(corpo) + _dv(corpo + _dv(corpo))
     assert extrair_contatos(modelo.format(numero))["telefones"] == []
     assert _e164(modelo.replace("CPF", "Contato").format(numero)) == ["55" + numero]
+
+
+@pytest.mark.parametrize("corpo", ["119000313", "011300313"])
+@pytest.mark.parametrize(
+    "contexto",
+    [
+        "Não informe CPF. Telefone: ",
+        "Cadastro por CPF. Atendimento: ",
+        "CPF opcional. ",
+        "CPF opcional | Celular: ",
+        "Solicitamos CPF para emissão da nota\nFone: ",
+        "Dados de CPF ou CNPJ, telefone comercial: ",
+    ],
+)
+def test_issue_313_rotulo_pertence_ao_mesmo_contexto(corpo, contexto):
+    numero = corpo + _dv(corpo) + _dv(corpo + _dv(corpo))
+    referencia = extrair_contatos(f"Telefone: {numero}")
+    assert [t["e164"] for t in referencia["telefones"]] == ["55" + numero.lstrip("0")]
+    assert extrair_contatos(contexto + numero) == referencia
+    assert (
+        extrair_contatos(f"Telefone da loja. CPF do titular: {numero}")["telefones"]
+        == []
+    )

@@ -208,7 +208,8 @@ Na extração de contatos, onze dígitos seguidos com verificadores de CPF váli
 rótulo de CPF associado não geram telefone nem link de WhatsApp. A conferência
 ocorre antes de retirar o zero inicial de um possível fixo. Sem o rótulo, a
 coincidência dos verificadores não elimina um celular. Um CPF pontuado entre o
-rótulo e outro número separa os dois.
+rótulo e outro número separa os dois. Uma menção ao CPF em outra frase
+ou antes de um novo rótulo de telefone não descarta o contato comercial.
 
 ### WhatsApp declarado
 

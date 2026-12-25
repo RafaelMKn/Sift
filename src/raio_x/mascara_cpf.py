@@ -22,17 +22,18 @@ _FIM_DA_CADEIA = rf"(?![0-9])(?!{_SEPARADOR}[0-9])"
 _BLOCO = r"(?:[0-9]{3}[^0-9*]*){3}[0-9]{2}"
 _CNPJ = r"[0-9]{2}[. ]?[0-9]{3}[. ]?[0-9]{3}[/ ]?[0-9]{4}[- ]?[0-9]{2}"
 _SINAL = r"(?:[^\w\s*]|_)"
+_FIM_DO_NUMERO = rf"(?!{_SINAL}*[0-9])"
 _BLOCOS_VISIVEIS = re.compile(r"(?:[0-9]{3}[^0-9]+){3}[0-9]{2}")
 _NUMERO_NO_NOME = re.compile(
-    rf"(?P<cnpj>(?<![0-9])(?<![0-9]{_COLA}){_CNPJ}(?![0-9])(?!{_COLA}[0-9]))"
+    rf"(?P<cnpj>(?<![0-9])(?<![0-9]{_COLA}){_CNPJ}{_FIM_DO_NUMERO})"
     rf"|(?P<cpf>(?<![0-9])(?<![0-9]{_COLA}){_BLOCO}"
-    rf"(?![0-9])(?:(?!{_COLA}[0-9])|(?=-[0-9](?![0-9])(?!{_COLA}[0-9]))))"
+    rf"(?:(?=-[0-9]{_FIM_DO_NUMERO})|{_FIM_DO_NUMERO}))"
     rf"|(?P<serie>(?<![0-9])[0-9](?:{_SINAL}*[0-9]){{11,}})"
     # Um espaço isolado pode separar o rótulo numérico de uma série de oito
     # dígitos. Em blocos por espaço, exija o espaço nas três divisões.
     r"|(?P<espacados>(?<![0-9])[0-9]{3,} [0-9]{3} [0-9]{3} [0-9]{2,}(?![\W_]*[0-9]))"
     r"|(?P<blocos>(?<![0-9])[0-9]{3,}(?! [0-9])[^0-9*]+(?:[0-9]{3}[^0-9*]+){2}[0-9]{2,}(?![\W_]*[0-9]))"
-    rf"|(?P<intercalado>(?<![0-9])(?<![0-9]{_COLA})[0-9](?:[\W_]*[0-9]){{10}}(?!{_SINAL}*[0-9]))"
+    rf"|(?P<intercalado>(?<![0-9])(?<![0-9]{_COLA})[0-9](?:[\W_]*[0-9]){{10}}{_FIM_DO_NUMERO})"
 )
 # Só depois dos documentos completos: uma quebra no meio de um CPF misto
 # pode deixar um prefixo ASCII que completa nove dígitos com o número anterior.
@@ -89,12 +90,19 @@ def tem_sequencia_sensivel(nome: str) -> bool:
     return mascarar_cpf_no_nome(nome) != nome
 
 
+_OUTRO_CONTEXTO = re.compile(
+    r"[.!?;|]\s|\b(?:tel|fone|telefone|cel|celular|whats\s?app|zap|wpp)\b",
+    re.I,
+)
+
+
 def rotulo_cpf(achado: re.Match[str]) -> bool:
-    """O rótulo anterior não atravessa outro número para atingir este."""
+    """O rótulo vale até outro número, frase ou indicação de telefone."""
     antes = achado.string[max(0, achado.start() - 80) : achado.start()]
     depois = achado.string[achado.end() : achado.end() + 80]
+    rotulo = re.search(r"\bcpf\b(\D*)\Z", antes, re.I)
     return bool(
-        re.search(r"\bcpf\b\D*$", antes, re.I)
+        (rotulo and not _OUTRO_CONTEXTO.search(rotulo[1]))
         or re.match(r"\s*[(\[]\s*cpf\s*[)\]]", depois, re.I)
         or re.fullmatch(r"\s*[-:–]?\s*cpf[.\s]*", depois, re.I)
     )
