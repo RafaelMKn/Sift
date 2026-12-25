@@ -79,6 +79,7 @@ from raio_x.pistas import (
     AvaliadorPolitica,
     Clue,
     Edge,
+    FalhaDaFonte,
     Motivo,
     MotivoNegacao,
     Node,
@@ -383,17 +384,31 @@ def _gasto_gravado(item: Mapping[str, Any]) -> Dimensoes:
         raise RetomadaDivergente("Um item concluído não tem o gasto gravado.") from None
 
 
+def _falha_gravada(item: Mapping[str, Any]) -> FalhaDaFonte | None:
+    """A falha da fonte que o item concluído guardou no resultado (`_resumo`), se houve (#275)."""
+    codigo = item["resultado_parcial"].get("falha")
+    try:
+        return None if codigo is None else FalhaDaFonte(codigo)
+    except ValueError:
+        raise RetomadaDivergente(
+            "Um item concluído tem um código de falha desconhecido."
+        ) from None
+
+
 def _sha256_do_no(no: Node) -> str:
     """O mesmo hash de `raio_x.execucao.grafo.sha256_do_recurso`, que o pacote não importa."""
     return hashlib.sha256(f"{no.tipo}:{no.valor}".encode()).hexdigest()
 
 
 def _resumo(resultado: Result, gasto: Dimensoes) -> dict[str, Any]:
-    """O resultado gravado no WorkItem: contadores, nunca o recurso nem o conteúdo."""
-    return {
+    """O resultado gravado no WorkItem: contadores e código, nunca o recurso nem o conteúdo."""
+    resumo: dict[str, Any] = {
         "arestas": len(resultado.arestas),
         "gasto": {n: getattr(gasto, n) for n in DIMENSOES},
     }
+    if resultado.falha is not None:
+        resumo["falha"] = resultado.falha.value
+    return resumo
 
 
 # ---------------------------------------------------------------------- orquestrador
@@ -725,7 +740,7 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
         self, acao: Action, item: Mapping[str, Any], arestas: tuple[Edge, ...]
     ) -> tuple[Action, ...]:
         """Recoloca um item concluído no roteador e no retrato, sem rodar nem cobrar."""
-        gasto = _gasto_gravado(item)
+        gasto, falha = _gasto_gravado(item), _falha_gravada(item)
         (pontuacao,) = self._agendador.ordenar(
             [acao],
             manifestos=self._manifestos,
@@ -739,8 +754,10 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
             if (a.origem.adaptador, a.origem.fonte, a.origem.recurso)
             == (acao.adaptador, fonte, acao.recurso)
         )
-        novas = self._roteador.receber(Result(acao, proprias))
-        self._passos.append(Passo(acao, pontuacao, gasto))
+        if falha is not None:  # o que há no grafo veio de outra Action sobre o recurso.
+            proprias = ()
+        novas = self._roteador.receber(Result(acao, proprias, falha))
+        self._passos.append(Passo(acao, pontuacao, gasto, falha))
         self._usos[acao.adaptador] += 1
         return novas
 
@@ -930,7 +947,7 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
                 raise
             with self._atomico():
                 self._concluir(item, reserva, gasto, resultado)
-                self._fonte_respondeu(passagem, acao)
+                self._contar_resposta(passagem, acao, resultado)
         except Exception:
             self._falhar_item(item)
             self._liberar(reserva)
@@ -939,7 +956,7 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
             else:
                 self._devolver_passagem(passagem)
             raise
-        self._passos.append(Passo(acao, pontuacao, gasto))
+        self._passos.append(Passo(acao, pontuacao, gasto, resultado.falha))
         self._usos[acao.adaptador] += 1
         self._pendentes.extend(novas)
 

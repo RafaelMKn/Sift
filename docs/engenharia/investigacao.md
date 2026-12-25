@@ -11,11 +11,11 @@ Parte A da [#325](https://github.com/RafaelMKn/Sift/issues/325). Esta parte entr
 
 ## Captura
 
-`LeitorComCaptura` ocupa o lugar de `ConectorSite` no [grafo de pistas](pistas.md). Ele usa o mesmo manifesto e o mesmo `ler_site` do [conector de site](site.md), e devolve o mesmo `Result`, com as mesmas arestas. A diferença é que cada página lida fica guardada:
+`LeitorComCaptura` ocupa o lugar de `ConectorSite` no [grafo de pistas](pistas.md). Ele usa o mesmo manifesto e o mesmo `ler_site` do [conector de site](site.md), e devolve o mesmo `Result`, com as mesmas arestas ou, se o site não respondeu, a mesma [`falha`](site.md#falha-da-fonte-275). A diferença é que cada página lida fica guardada:
 
 - **O que é gravado.** Uma SourceOccurrence e um Snapshot para cada página 2xx, de tipo HTML, que a extração conseguiu ler. A inicial vem primeiro e as outras seguem a ordem da leitura. Resposta 404, página negada pelo robots.txt, conteúdo que não é HTML e corpo vazio não gravam nada.
 - **Recurso.** É o domínio da ação, mesmo quando a página redireciona para `www`. A URL final fica em `referencia_de_origem`.
-- **Conteúdo.** `conteudo_para_snapshot` decodifica o HTML como a extração o decodificou (charset do cabeçalho, ou UTF-8) e o regrava em UTF-8. Quem lê o Snapshot o lê como UTF-8, então o trecho citado por uma aresta aparece nele também quando a página veio em ISO-8859-1. É a única função que produz esse conteúdo.
+- **Conteúdo.** `conteudo_para_snapshot` decodifica o HTML como a extração o decodificou (charset do cabeçalho; UTF-8 se ele falta, é desconhecido ou não é de texto) e o regrava em UTF-8. Quem lê o Snapshot o lê como UTF-8, então o trecho citado por uma aresta aparece nele também quando a página veio em ISO-8859-1. É a única função que produz esse conteúdo.
 - **Data.** `capturado_em` é o instante em que a leitura do site começou.
 - **Transação.** Cada página é uma transação: a ocorrência e o Snapshot entram juntos ou nenhum entra. Se a gravação de uma página falha, as anteriores ficam e o erro sobe.
 - **Repetição.** Ler de novo na mesma execução não duplica. Se a página mudou, a mesma ocorrência ganha um segundo Snapshot.
