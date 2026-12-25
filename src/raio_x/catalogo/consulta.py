@@ -212,6 +212,21 @@ class VersaoCatalogo:
         )
         return pagina
 
+    def por_cnpj(self, cnpj: str) -> Estabelecimento | None:
+        """O estabelecimento da RFB com este CNPJ (14 dígitos), ou `None` se a versão não o tem."""
+        if not isinstance(cnpj, str) or not CNPJ.fullmatch(cnpj):
+            raise ParametroInvalido("`cnpj` deve ter 14 dígitos.")
+        pagina: Pagina[Estabelecimento] = self._pagina(
+            TABELA_ESTABELECIMENTO,
+            COLUNAS_ESTABELECIMENTO,
+            [("cnpj = ?", [cnpj])],
+            "cnpj",
+            1,
+            _estabelecimento,
+            lambda e: e.cnpj,
+        )
+        return pagina.itens[0] if pagina.itens else None
+
     def pontos_osm(
         self,
         *,

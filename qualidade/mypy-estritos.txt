@@ -102,6 +102,8 @@ raio_x.db.sqlite_prospeccao
 raio_x.db.sqlite_grafo
 raio_x.db.sqlite_evidencias
 raio_x.execucao
+raio_x.execucao.alvo
+raio_x.execucao.cadastro
 raio_x.execucao.captura
 raio_x.execucao.ciclo
 raio_x.execucao.eventos
