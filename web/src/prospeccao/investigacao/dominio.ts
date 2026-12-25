@@ -1,7 +1,17 @@
-// A conferência do site na tela, com as recusas de `raio_x.empresas` (`_dominio`): endereço IP,
-// esquema, caminho, porta, credencial e rótulo malformado. A lista de finais de endereço
-// (sufixos públicos) fica no servidor, que recusa o resto com `site_invalido`. A frase nunca
-// repete o que a pessoa digitou.
+import sufixos from "./sufixos.txt?raw";
+
+// Mesma lista pública do servidor, com nomes em ASCII, curingas e exceções.
+// A validação definitiva (inclusive de finais desconhecidos) continua no servidor.
+const regras = new Set(sufixos.split(/\r?\n/));
+
+function somenteSufixo(host: string): boolean {
+  if (regras.has(`!${host}`)) return false;
+  return (
+    regras.has(host) ||
+    regras.has(`*.${host}`) ||
+    regras.has(`*${host.slice(host.indexOf("."))}`)
+  );
+}
 
 export type DominioConferido =
   | { ok: true; dominio: string }
@@ -13,6 +23,7 @@ export const FRASES_DO_SITE = {
   endereco:
     "Escreva só o endereço do site, sem https:// e sem nada depois da barra.",
   ip: "Um número de IP não serve. Escreva o nome do site.",
+  sufixo: "Falta o nome do site antes do final do endereço.",
   final: "Falta o final do endereço, como .com ou .com.br.",
   invalido:
     "Este endereço não é válido. Confira se não falta nem sobra nenhum caractere.",
@@ -50,6 +61,7 @@ export function conferirDominio(valor: string): DominioConferido {
   if (host !== null && IPV4.test(host)) return recusa("ip");
   if (!texto.includes(".")) return recusa("final");
   if (host === null || host.length > 253) return recusa("invalido");
+  if (somenteSufixo(host)) return recusa("sufixo");
   return host.split(".").every((r) => ROTULO.test(r))
     ? { ok: true, dominio: host }
     : recusa("invalido");

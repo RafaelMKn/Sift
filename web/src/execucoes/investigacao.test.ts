@@ -25,17 +25,53 @@ import {
 
 /** A tabela de paradas do contrato: código, natureza e a frase para quem vende. */
 const DO_CONTRATO = [
-  ["meta_atingida", "fim_normal", /^Meta atingida/, "ok"],
-  ["sem_pistas", "fim_normal", /As fontes permitidas acabaram/, "ok"],
-  ["orcamento", "limite", /O limite confirmado acabou/, "warn"],
-  ["limite_de_passos", "limite", /O limite confirmado acabou/, "warn"],
-  ["fonte_indisponivel", "precisa_de_acao", /O site não respondeu/, "warn"],
-  ["nome_nao_resolvido", "precisa_de_acao", /O site não respondeu/, "warn"],
-  ["reserva_expirada", "precisa_de_acao", /O site não respondeu/, "warn"],
-  ["site_nao_respondeu", "precisa_de_acao", /O site não respondeu/, "warn"],
-  ["pausada", "pedido", /^Pausada por você/, "neutral"],
-  ["cancelada", "pedido", /^Cancelada por você/, "neutral"],
-  ["erro", "erro", /^Falha interna/, "err"],
+  ["meta_atingida", "fim_normal", /^Meta atingida/, "ok", "concluida"],
+  [
+    "sem_pistas",
+    "fim_normal",
+    /As fontes permitidas acabaram/,
+    "ok",
+    "concluida",
+  ],
+  ["orcamento", "limite", /O limite confirmado acabou/, "warn", "concluida"],
+  [
+    "limite_de_passos",
+    "limite",
+    /O limite confirmado acabou/,
+    "warn",
+    "concluida",
+  ],
+  [
+    "fonte_indisponivel",
+    "precisa_de_acao",
+    /O site não respondeu/,
+    "warn",
+    "pausada",
+  ],
+  [
+    "nome_nao_resolvido",
+    "precisa_de_acao",
+    /O site não respondeu/,
+    "warn",
+    "pausada",
+  ],
+  [
+    "reserva_expirada",
+    "precisa_de_acao",
+    /O site não respondeu/,
+    "warn",
+    "pausada",
+  ],
+  [
+    "site_nao_respondeu",
+    "precisa_de_acao",
+    /O site não respondeu/,
+    "warn",
+    "concluida",
+  ],
+  ["pausada", "pedido", /^Pausada por você/, "warn", "pausada"],
+  ["cancelada", "pedido", /^Cancelada por você/, "neutral", "cancelada"],
+  ["erro", "erro", /^Falha interna/, "err", "falhou"],
 ] as const;
 
 const TODOS: readonly EstadoMonitorado[] = [
@@ -59,11 +95,22 @@ describe("critério 3: cada motivo de parada tem a sua frase", () => {
     );
   });
 
-  it.each(DO_CONTRATO)("%s", (codigo, natureza, frase, classe) => {
+  it.each(DO_CONTRATO)("%s", (codigo, natureza, frase, classe, estado) => {
     expect(PARADAS[codigo].natureza).toBe(natureza);
-    const situacao = situacaoDe("concluida", comParada(codigo, natureza));
+    const situacao = situacaoDe(estado, comParada(codigo, natureza));
     expect(situacao.frase).toMatch(frase);
     expect(situacao.rotulo.classe).toBe(classe);
+  });
+
+  it.each([
+    ["falhou", "site_nao_respondeu", "Falha interna."],
+    ["falhou", "meta_atingida", "Falha interna."],
+    ["concluida", "fonte_indisponivel", "Terminou sem motivo informado."],
+    ["concluida", "pausada", "Terminou sem motivo informado."],
+    ["concluida", "erro", "Terminou sem motivo informado."],
+    ["pausada", "site_nao_respondeu", "Pausada. Você pode retomar."],
+  ] as const)("o estado %s prevalece sobre %s", (estado, codigo, frase) => {
+    expect(situacaoDe(estado, comParada(codigo)).frase).toBe(frase);
   });
 
   it("o site fora do ar diz para tentar mais tarde; só quem está pausada pode retomar", () => {

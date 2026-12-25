@@ -13,6 +13,14 @@ import {
 } from "./formulario";
 
 describe("critério 2: domínio", () => {
+  it("a regra com curinga inclui a base, mas respeita a exceção", () => {
+    const base = "kobe.jp";
+    expect(conferirDominio(base).ok).toBe(false);
+    expect(conferirDominio(`example.${base}`).ok).toBe(false);
+    expect(conferirDominio(`example.loja.${base}`).ok).toBe(true);
+    expect(conferirDominio(`city.${base}`).ok).toBe(true);
+  });
+
   it.each([
     ["empresa.example", "empresa.example"],
     ["www.empresa.example", "www.empresa.example"],

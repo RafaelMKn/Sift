@@ -25,6 +25,7 @@ async function lerPaginas(
   quantas: () => number,
 ): Promise<PaginasLidas> {
   const porId = new Map<string, InvestigacaoListada>();
+  const vistos = new Set<string>();
   let depois: string | null = null;
   let ilegiveis = 0;
   let total: number | null = null;
@@ -39,6 +40,11 @@ async function lerPaginas(
     total = pagina.total ?? total;
     depois = pagina.proximo;
     if (depois === null) break;
+    if (vistos.has(depois))
+      throw new Error(
+        "O servidor devolveu uma página repetida. Tente atualizar a lista mais tarde.",
+      );
+    vistos.add(depois);
   }
   const itens = [...porId.values()];
   return { itens, proximo: depois, total, ilegiveis, paginas };

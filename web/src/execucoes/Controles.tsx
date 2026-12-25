@@ -27,6 +27,14 @@ const ORDEM: readonly AcaoDeControle[] = [
   "duplicar",
 ];
 
+/** A releitura pode remover o botão depois que o pedido já devolveu o foco a ele. */
+function preservarFoco(botao: HTMLButtonElement | null) {
+  if (!botao) return;
+  return () => {
+    if (document.activeElement === botao) botao.closest("fieldset")?.focus();
+  };
+}
+
 /**
  * Os quatro controles. Enquanto um pedido não volta, todos ficam desabilitados
  * e um segundo clique é ignorado mesmo antes de a tela redesenhar; os cliques
@@ -155,6 +163,7 @@ export function Controles({
       {ORDEM.filter((acao) => acoes.includes(acao)).map((acao) => (
         <button
           key={acao}
+          ref={preservarFoco}
           type="button"
           data-acao={acao}
           className={`btn sm ${acao === "cancelar" ? "danger" : "ghost"}`}

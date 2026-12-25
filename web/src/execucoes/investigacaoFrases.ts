@@ -60,14 +60,6 @@ export const FRASE_DESCONHECIDA = "Motivo não reconhecido.";
 const ehCodigoDeParada = (codigo: string | null): codigo is CodigoDeParada =>
   codigo !== null && Object.hasOwn(PARADAS, codigo);
 
-/** A frase do motivo. `gate_impeditivo` não ocorre aqui e cai na frase de motivo desconhecido. */
-function fraseDaParada(parada: Investigacao["parada"]): string | null {
-  if (parada === null) return null;
-  return ehCodigoDeParada(parada.codigo)
-    ? PARADAS[parada.codigo].frase
-    : FRASE_DESCONHECIDA;
-}
-
 const CLASSE_DA_NATUREZA: Record<Natureza, string> = {
   fim_normal: "ok",
   limite: "warn",
@@ -151,18 +143,20 @@ const PARADAS_SEM_MOTIVO: Record<
   },
 };
 
-/**
- * Cancelar uma pausada pode deixar o código da pausa no lugar: "você pode retomar" não vale
- * mais, então a frase de quem cancelou vence a de qualquer código conhecido.
- */
-function fraseNoEstado(
-  estado: EstadoMonitorado,
-  parada: Investigacao["parada"],
-): string | null {
-  return estado === "cancelada" && ehCodigoDeParada(parada?.codigo ?? null)
-    ? PARADAS.cancelada.frase
-    : fraseDaParada(parada);
-}
+/** O estado prevalece sobre um motivo antigo, inclusive depois de retomar ou cancelar. */
+const ESTADO_DA_PARADA = {
+  meta_atingida: "concluida",
+  sem_pistas: "concluida",
+  orcamento: "concluida",
+  limite_de_passos: "concluida",
+  site_nao_respondeu: "concluida",
+  fonte_indisponivel: "pausada",
+  nome_nao_resolvido: "pausada",
+  reserva_expirada: "pausada",
+  pausada: "pausada",
+  cancelada: "cancelada",
+  erro: "falhou",
+} satisfies Record<CodigoDeParada, keyof typeof PARADAS_SEM_MOTIVO>;
 
 /** O rótulo e a frase da situação: o que está acontecendo e, se parou, por quê. */
 export function situacaoDe(
@@ -178,15 +172,20 @@ export function situacaoDe(
   )
     return EM_CURSO[estado];
   const padrao = PARADAS_SEM_MOTIVO[estado];
-  const frase = fraseNoEstado(estado, parada);
-  if (frase === null) return padrao;
+  if (!parada) return padrao;
+  const { codigo } = parada;
+  if (!ehCodigoDeParada(codigo))
+    return { ...padrao, frase: FRASE_DESCONHECIDA };
+  if (estado === "cancelada")
+    return { ...padrao, frase: PARADAS.cancelada.frase };
+  if (ESTADO_DA_PARADA[codigo] !== estado) return padrao;
   return {
     rotulo: {
       texto: padrao.rotulo.texto,
       classe:
         estado === "concluida" ? classeDaParada(parada) : padrao.rotulo.classe,
     },
-    frase,
+    frase: PARADAS[codigo].frase,
   };
 }
 

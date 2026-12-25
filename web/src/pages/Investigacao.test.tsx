@@ -318,6 +318,28 @@ describe("falha ao confirmar", () => {
 });
 
 describe("critério 2: domínio inválido é recusado na tela, ao lado do campo", () => {
+  it.each(["com.br", "COM.BR.", "co.uk", "med.br"])(
+    "sufixo isolado %s fica no campo até ser corrigido",
+    async (sufixo) => {
+      const servidor = criarServidorDaInvestigacao();
+      abrirInvestigacao(servidor);
+      await acharTitulo("Confirme o limite e os sites");
+      const campo = campoDoSite(1);
+      const usuario = userEvent.setup();
+      await usuario.type(campo, sufixo);
+      await usuario.keyboard("{Enter}");
+      expect(campo).toBeInvalid();
+      expect(campo).toHaveAccessibleDescription(/Falta o nome do site/);
+      expect(screen.queryByRole("button", { name: CONFIRMAR })).toBeNull();
+      expect(servidor.confirmacoes()).toEqual([]);
+      await usuario.clear(campo);
+      await usuario.type(campo, `example.${sufixo}`);
+      await revisarConfirmacao(usuario);
+      await usuario.click(botao(CONFIRMAR));
+      expect(servidor.confirmacoes()).toHaveLength(1);
+    },
+  );
+
   it("não avança, liga a frase ao campo e leva o foco pelo resumo", async () => {
     const servidor = criarServidorDaInvestigacao();
     abrirInvestigacao(servidor);

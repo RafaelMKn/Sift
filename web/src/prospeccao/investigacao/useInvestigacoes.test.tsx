@@ -40,3 +40,37 @@ it.each([
   act(() => result.current.carregarMais());
   await waitFor(() => expect(ids()).toEqual(["inv-01", "inv-02", "inv-03"]));
 });
+
+it.each([
+  [["a", "a"], [null, "a"], true],
+  [["a", "b", "a"], [null, "a", "b"], true],
+  [["a", "b", null], [null, "a", "b"], false],
+] as const)(
+  "percorre %j sem consultar a mesma página duas vezes",
+  async (cursores, esperados, ciclo) => {
+    const servidor = criarServidorDaInvestigacao(empresas(3));
+    const fonte = criarFonteDaInvestigacao(servidor.fetch);
+    const pagina = await fonte.listar(PROSPECCAO, null);
+    const pedidos: (string | null)[] = [];
+    fonte.listar = async (_, depois) => {
+      const n = pedidos.length;
+      pedidos.push(depois);
+      if (n >= cursores.length) throw new Error("Página repetida");
+      return {
+        ...pagina,
+        itens: pagina.itens.slice(0, n + 1),
+        proximo: cursores[n],
+      };
+    };
+    const { result } = renderHook(() => useInvestigacoes(fonte, PROSPECCAO, 0));
+    await waitFor(() => expect(result.current.dados?.paginas).toBe(1));
+    pedidos.length = 0;
+    await act(async () => result.current.recarregarTudo());
+    expect(pedidos).toEqual(esperados);
+    if (ciclo) expect(result.current.erro).toMatch(/página repetida/i);
+    else expect(result.current.erro).toBeNull();
+    expect(
+      result.current.dados?.itens.map((i) => i.investigation_run_id),
+    ).toEqual(ciclo ? ["inv-01"] : ["inv-01", "inv-02", "inv-03"]);
+  },
+);

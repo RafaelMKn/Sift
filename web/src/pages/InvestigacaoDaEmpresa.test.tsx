@@ -107,6 +107,19 @@ describe("o que a tela mostra", () => {
     expect(document.body).not.toHaveTextContent(/undefined|null|NaN|\[object/);
   });
 
+  it("contador ausente num gasto parcial não vira zero", async () => {
+    await abrir(
+      com({
+        estado: "rodando",
+        bloco: { orcamento: { acoes: { limite: 10, gasto: 0 } } },
+      }),
+    );
+    expect(screen.getByText("Gasto: 0 de 10")).toBeVisible();
+    expect(
+      screen.getByText("Em uso agora: não informado. Restante: não informado."),
+    ).toBeVisible();
+  });
+
   it("estado novo não oferece controle e não mostra o código", async () => {
     await abrir(com({ estado: "hibernando" }));
     expect(situacao()).toHaveTextContent(/^Situação não reconhecida/);
@@ -206,6 +219,39 @@ describe("pausar, retomar e cancelar", () => {
       await userEvent.click(botao("Retomar"));
       expect(await screen.findByText("Na fila")).toBeVisible();
       expect(servidor.pedidos("retomar")).toBe(1);
+    },
+  );
+
+  it.each([true, false])(
+    "409 com GET separado, terminou = %s: mantém o foco no teclado",
+    async (terminou) => {
+      const servidor = com({ estado: "pausada" });
+      const leitura = adiavel<undefined>();
+      await abrir(servidor);
+      servidor.interceptar((metodo) =>
+        metodo === "POST" ? resposta(409, {}) : leitura.promessa,
+      );
+      const usuario = userEvent.setup();
+      botao("Retomar").focus();
+      await usuario.keyboard("{Enter}");
+      expect(await screen.findByText(/A situação mudou antes/)).toBeVisible();
+      expect(botao("Retomar")).toHaveFocus();
+      if (terminou) servidor.mudar(1, SITE_FORA_DO_AR);
+      else
+        servidor.mudar(1, {
+          parada: { codigo: "pausada", natureza: "pedido" },
+        });
+      leitura.resolver(undefined);
+      await screen.findByText(
+        terminou ? /^O site não respondeu/ : "Pausada por você.",
+      );
+      expect(situacao()).toHaveTextContent(terminou ? "Terminada" : "Pausada");
+      expect(servidor.pedidos("retomar")).toBe(1);
+      if (!terminou) return expect(botao("Retomar")).toHaveFocus();
+      expect(naTela("Retomar")).toBeNull();
+      expect(
+        screen.getByRole("group", { name: "Controles da investigação" }),
+      ).toHaveFocus();
     },
   );
 
