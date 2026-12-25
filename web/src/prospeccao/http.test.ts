@@ -220,6 +220,24 @@ describe("os tipos conferem com docs/api/openapi.json", () => {
         [],
       ],
       ["/api/prospeccoes/{prospecting_run_id}/duplicar", "post", ["201"], []],
+      [
+        "/api/prospeccoes/{prospecting_run_id}/investigacao",
+        "get",
+        ["200"],
+        [],
+      ],
+      [
+        "/api/prospeccoes/{prospecting_run_id}/investigacao",
+        "post",
+        ["200", "201"],
+        [],
+      ],
+      [
+        "/api/prospeccoes/{prospecting_run_id}/investigacoes",
+        "get",
+        ["200"],
+        ["depois", "limite"],
+      ],
     ];
     for (const [caminho, metodo, sucessos, consulta] of rotas) {
       const operacao = openapi.paths[caminho]?.[metodo];
@@ -233,7 +251,7 @@ describe("os tipos conferem com docs/api/openapi.json", () => {
     }
     expect(
       Object.keys(openapi.paths).filter((c) => c.includes("prospec")),
-    ).toHaveLength(5);
+    ).toHaveLength(new Set(rotas.map(([caminho]) => caminho)).size);
   });
 
   /** Os status de erro (4xx e 5xx) declarados nas rotas de prospecção, com o que cada um devolve. */

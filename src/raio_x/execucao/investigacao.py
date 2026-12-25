@@ -94,7 +94,9 @@ class TransporteDeTeste:
         )
 
     def cliente(self) -> httpx.Client:
-        return httpx.Client(transport=self._rede, trust_env=False)
+        return httpx.Client(
+            transport=self._rede, trust_env=False, timeout=Limites().tempo_por_pagina_s
+        )
 
 
 def _codigo(estado: str, eventos: list[Linha], itens: list[Linha]) -> str | None:

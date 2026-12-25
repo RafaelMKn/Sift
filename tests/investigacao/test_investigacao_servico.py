@@ -264,3 +264,11 @@ def test_queda_apos_snapshot_lease_vivo_e_vencido(arm, monkeypatch):
     assert outro.ler(run).orcamento.acoes.gasto == 1
     assert outro.ler(run).orcamento.acoes.reservado == 0
     assert arm.tx.execute("SELECT COUNT(*) FROM snapshot").fetchone() == (1,)
+
+
+def test_transporte_simulado_explicita_o_prazo_por_pagina():
+    from raio_x.execucao.investigacao import TransporteDeTeste
+    from raio_x.site.transporte import Limites
+
+    with TransporteDeTeste(Servidor()).cliente() as cliente:
+        assert cliente.timeout == httpx.Timeout(Limites().tempo_por_pagina_s)
