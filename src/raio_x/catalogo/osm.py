@@ -404,15 +404,22 @@ class _LimiteMunicipal:
         )
 
 
+# A posição do OSM é dada em unidades de 0,0000001 grau.
+CASAS_COORDENADA_OSM = 7
+
+
 def _na_borda(x: float, y: float, anel: Anel) -> bool:
+    escala = 10**CASAS_COORDENADA_OSM
     x1, y1 = anel[-1]
     for x2, y2 in anel:
-        if (
-            (x1 <= x <= x2 or x2 <= x <= x1)
-            and (y1 <= y <= y2 or y2 <= y <= y1)
-            and (x - x1) * (y2 - y1) == (y - y1) * (x2 - x1)
-        ):
-            return True
+        if (x1 <= x <= x2 or x2 <= x <= x1) and (y1 <= y <= y2 or y2 <= y <= y1):
+            # Converta antes das subtrações. O produto cruzado em inteiros
+            # distingue a divisa de um ponto a uma unidade dela, sem tolerância.
+            ax, ay = round(x1 * escala), round(y1 * escala)
+            bx, by = round(x2 * escala), round(y2 * escala)
+            px, py = round(x * escala), round(y * escala)
+            if (px - ax) * (by - ay) == (py - ay) * (bx - ax):
+                return True
         x1, y1 = x2, y2
     return False
 
@@ -425,11 +432,10 @@ def _atribuir_municipios(
     """Conte polígonos antes de consultar nomes: até um limite sem par gera ambiguidade."""
     sem_par = 0
     for ponto in pontos:
-        nomes = [
-            limite.nome
-            for limite in limites
-            if limite.contem(ponto["longitude"], ponto["latitude"])
-        ]
+        # A média dos vértices de vias e relações pode ter casas extras.
+        x = round(ponto["longitude"], CASAS_COORDENADA_OSM)
+        y = round(ponto["latitude"], CASAS_COORDENADA_OSM)
+        nomes = [limite.nome for limite in limites if limite.contem(x, y)]
         pares = municipios.get(nomes[0]) if len(nomes) == 1 and nomes[0] else None
         if pares and len(pares) == 1:
             ponto["municipio_codigo"], ponto["municipio_nome"] = next(iter(pares))

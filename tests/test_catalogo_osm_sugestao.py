@@ -444,3 +444,47 @@ def test_issue_354_divisa_nao_escolhe_lado(tmp_path: Path) -> None:
     )
     assert leitura.pontos[0]["municipio_codigo"] is None
     assert leitura.relatorio.pontos_sem_municipio == 1
+
+
+@pytest.mark.parametrize("ordem", [(0, 1), (1, 0)])
+@pytest.mark.parametrize(
+    ("sul", "norte"),
+    [(-22.7415, -22.7400), (-22.7407001, -22.7406999)],
+    ids=["controles-internos", "uma-unidade-da-fonte"],
+)
+def test_issue_354_divisa_inclinada(
+    tmp_path: Path, ordem: tuple[int, int], sul: float, norte: float
+) -> None:
+    nos, vias, uf = _fronteira()
+    # A diagonal 100–101 tem ponto médio (-43.8107, -22.7407).
+    nos.extend(
+        [
+            (100, -43.8804, -22.7434, {}),
+            (101, -43.7410, -22.7380, {}),
+            (102, -43.7410, -22.7434, {}),
+            (103, -43.8804, -22.7380, {}),
+        ]
+    )
+    for indice, y in enumerate((-22.7407, sul, norte), 1):
+        nos.append((indice, -43.8107, y, {"shop": "books"}))
+    triangulos = ([100, 102, 101, 100], [100, 101, 103, 100])
+    relacoes = [uf]
+    for codigo, lado in enumerate(ordem, 140):
+        vias.append((codigo, triangulos[lado], {}))
+        tags = {
+            "type": "boundary",
+            "boundary": "administrative",
+            "admin_level": "8",
+            "name": MUNICIPIOS[lado][1],
+        }
+        relacoes.append((codigo, [("way", codigo, "outer")], tags))
+    arquivo = tmp_path / "inclinada.osm"
+    arquivo.write_text(extrato_xml(nos, vias, relacoes), encoding="utf-8")
+    leitura = osm.ler_extrato(
+        arquivo, estabelecimentos=[estabelecimento(2), estabelecimento(3)]
+    )
+    assert {
+        p["osm_id"]: (p["municipio_codigo"], p["municipio_nome"])
+        for p in leitura.pontos
+    } == {1: (None, None), 2: MUNICIPIOS[0], 3: MUNICIPIOS[1]}
+    assert leitura.relatorio.pontos_sem_municipio == 1
