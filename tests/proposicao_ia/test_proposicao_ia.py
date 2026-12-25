@@ -101,10 +101,19 @@ def test_erro_do_provedor_deixa_pendente_e_nao_vaza(falha, caplog):
 CAMPOS = ["hipotese", "pergunta", "condicoes", "contraindicacoes"]
 
 
-def pedir_com_texto(campo: str, texto: str):
+def resposta_com_texto(campo: str, texto: str):
     item = {"texto": texto, "claims": ["c1"]}
     valor = item if campo in ("hipotese", "pergunta") else [item]
-    return pedir(Simulado({**CASOS["completa"]["resposta"], campo: valor}))
+    return {**CASOS["completa"]["resposta"], campo: valor}
+
+
+def pedir_com_texto(campo: str, texto: str, tentativas: int = 1):
+    simulado = Simulado(resposta_com_texto(campo, texto))
+    resultado = pedir(simulado, tentativas=tentativas)
+    assert resultado.tentativas == len(simulado.chamadas)
+    reserva = reserva_por_tentativa(simulado.chamadas[0][1])
+    assert resultado.tokens_reservados == resultado.tentativas * reserva
+    return resultado
 
 
 @pytest.mark.parametrize("campo", CAMPOS)
@@ -117,12 +126,43 @@ def test_issue_366_texto_recusado_em_qualquer_campo(campo, texto):
     resultado = pedir_com_texto(campo, texto)
     assert resultado.codigo is CodigoDaProposicao.TEXTO_RECUSADO
     assert resultado.proposicao == Proposicao()
+    assert resultado.claim_ids == ()
+    assert resultado.tentativas == 1
 
 
-@pytest.mark.parametrize("campo", CAMPOS)
-def test_issue_366_texto_normal_sai_igual_em_qualquer_campo(campo):
-    texto = '“Horário” à mão — o plano "básico" custa R$ 1.500,00.'
-    resultado = pedir_com_texto(campo, texto)
+# Um par por grafia. A parte comum precisa sair intacta, mesmo com acento decomposto.
+REFERENCIAS = [
+    ("Até &#60 10 dias.", "Até < 10 dias."),
+    ("Prazo &#00062 5 dias.", "Prazo > 5 dias."),
+    ("Use &#x26 no título.", "Use & no título."),
+    ("Equipe A&#X00026 B.", "Equipe A & B."),
+    ("Vendas &amp suporte.", "Vendas & suporte."),
+    ("P&ampD atende.", "P&D atende."),
+    ("Falta &frac12 dia.", "Falta meio dia."),
+    ("Marca &COPY.", "Marca ©."),
+    ("Tempo &lt\u0301 5.", "Tempo < 5."),
+    ("Veja &CounterClockwiseContourIntegral;.", "Veja o símbolo ∳."),
+    ("Use ＆＃６０ agora.", "Use < agora."),
+]
+LINKS = [
+    ("Consulte urn:example:1.", "Consulte o item 1."),
+    ("Canal SIP:atendimento.", "Canal SIP: atendimento."),
+    ("Local geo:0,0.", "Local: 0,0."),
+    ("Abra file:/manual.", "Abra o arquivo /manual."),
+    ("Abra HTTPS:manual.", "Abra o manual."),
+    ("Veja data:,oi.", "Veja a data: 10/12."),
+    ("Veja data:10/12,oi.", "Veja a data:10/12."),
+    ("Use x+v2.0-teste:rota.", "Use a versa\u0303o 2.0."),
+    ("Use _X:rota_.", "Use X: rota."),
+    ("Abra ｘ：rota.", "Abra a rota."),
+    ("Veja //example.invalid/a.", "Veja /a."),
+    ("Veja WWW。example.", "Veja a sigla WWW agora."),
+    ("Abra [guia][ref].", "Abra [guia] (impresso)."),
+    ("[guia]: /manual", "[guia] em papel"),
+]
+
+
+def conferir_texto_original(resultado, campo, texto):
     assert resultado.codigo is CodigoDaProposicao.PROPOSTA
     saida = getattr(resultado.proposicao, campo)
     if campo == "condicoes":
@@ -130,6 +170,82 @@ def test_issue_366_texto_normal_sai_igual_em_qualquer_campo(campo):
     elif campo == "contraindicacoes":
         saida = saida[0].descricao
     assert saida == texto
+
+
+@pytest.mark.parametrize("campo", CAMPOS)
+@pytest.mark.parametrize("recusado,normal", REFERENCIAS + LINKS)
+def test_issue_366_referencia_ou_link_e_par_normal(campo, recusado, normal):
+    resultado = pedir_com_texto(campo, recusado)
+    assert resultado.codigo is CodigoDaProposicao.TEXTO_RECUSADO
+    assert resultado.proposicao == Proposicao()
+    assert resultado.claim_ids == ()
+    assert resultado.tentativas == 1
+
+    controle = pedir_com_texto(campo, normal)
+    assert controle.tentativas == 1
+    conferir_texto_original(controle, campo, normal)
+
+
+@pytest.mark.parametrize("campo", CAMPOS)
+def test_issue_366_texto_normal_sai_igual_em_qualquer_campo(campo):
+    texto = '“Horário” à mão — o plano "básico" custa R$ 1.500,00.'
+    conferir_texto_original(pedir_com_texto(campo, texto), campo, texto)
+
+
+# Amostra dirigida, inclusive colisões conhecidas com domínio ou esquema de URI.
+# Cada linha traz a classe, as frases aceitas e as recusas conservadoras.
+FRASES = [
+    ("abreviacoes", ["A S.A. abre às 9h.", "Dr. e Dra. atendem.", "Ver art. 5.º."], []),
+    (
+        "pontuacao",
+        ["Abriu. Com fila?", "Canal: loja.", "Atende às 09:30?"],
+        [
+            "O nome é Example.Com fila hoje?",
+            "Canal:loja.",
+        ],
+    ),
+    (
+        "tecnicos",
+        ["Integra CRM/ERP.", "Usa Node.js e SQL.", "P&D testa a API."],
+        [
+            "Executa relatorio.py.",
+            "Aceita JSON:sim.",
+        ],
+    ),
+    ("valores", ["Custa R$ 1.500,00.", "Até R$ 3,50/mês.", "R$ 10 a R$ 20."], []),
+]
+
+
+@pytest.mark.parametrize("classe,aceitas,recusadas", FRASES, ids=[f[0] for f in FRASES])
+def test_issue_366_frases_comuns_e_custo_da_repeticao(classe, aceitas, recusadas):
+    for texto in aceitas:
+        resultado = pedir_com_texto("hipotese", texto, tentativas=3)
+        assert resultado.tentativas == 1, (classe, texto)
+        conferir_texto_original(resultado, "hipotese", texto)
+    for texto in recusadas:
+        resultado = pedir_com_texto("hipotese", texto, tentativas=3)
+        assert resultado.codigo is CodigoDaProposicao.TEXTO_RECUSADO, (classe, texto)
+        assert resultado.proposicao == Proposicao()
+        assert resultado.claim_ids == ()
+        assert resultado.tentativas == 3
+
+
+@pytest.mark.parametrize("texto", ["Prazo &#60 5.", "Veja urn:example:1."])
+def test_issue_366_repete_apos_recusa_ate_o_orcamento(texto):
+    ruim = resposta_com_texto("pergunta", texto)
+    boa = CASOS["completa"]["resposta"]
+    reserva = reserva_por_tentativa(mensagem(DOIS, ("claim-a", "claim-b")))
+    for limite in (2 * reserva - 1, 2 * reserva):
+        simulado = Simulado(ruim, boa)
+        resultado = pedir(simulado, tentativas=3, limite_de_tokens=limite)
+        assert len(simulado.chamadas) == resultado.tentativas == limite // reserva
+        assert resultado.tokens_reservados == resultado.tentativas * reserva
+        if resultado.tentativas == 1:
+            assert resultado.codigo is CodigoDaProposicao.TEXTO_RECUSADO
+            assert resultado.proposicao == Proposicao()
+            assert resultado.claim_ids == ()
+        else:
+            conferir_texto_original(resultado, "pergunta", boa["pergunta"]["texto"])
 
 
 @pytest.mark.parametrize("resposta", [None, "texto", 42])

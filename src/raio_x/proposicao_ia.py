@@ -14,6 +14,7 @@ Devolve a `Proposicao` que `raio_x.oportunidades.montar_oportunidade` recebe, pe
 Contrato: `docs/engenharia/oportunidades.md`. No servidor, a IA é só simulada nos testes.
 """
 
+import html
 import json
 import logging
 import math
@@ -62,11 +63,16 @@ _PROMESSA = re.compile(
     r"\bgarant(?:o|e|imos|em|ido|ida|idos|idas|ir[áa]|iremos)\b|\bcom certeza\b|\b100\s*%",
     re.IGNORECASE,
 )
-# Marca HTML (`<` colado a letra, `/`, `!` ou `?`), entidade HTML e link do Markdown.
-_MARCACAO = re.compile(r"<[a-z/!?]|&(?:#\w+|[a-z]{2,}[0-9]*);|\]\(", re.IGNORECASE)
+# Além das referências que html.unescape reconhece, mantenha a recusa conservadora
+# de entidades com terminador. Inclui links Markdown diretos e por referência.
+_MARCACAO = re.compile(
+    r"<[a-z/!?]|&(?:#\w+|[a-z]{2,}[0-9]*);|\]\(|\]\[|\[[^][]+\]:", re.IGNORECASE
+)
+# O esquema de uma URI não exige // nem pertence a uma lista fechada.
+# Preserve o rótulo de data curta da matriz, sem aceitar a vírgula de uma URI data:.
 _LINK = re.compile(
-    r"\b[a-z][a-z0-9+.-]*://|\bwww\.|\bdata:[a-z]+/"
-    r"|\b(?:javascript|vbscript|mailto|tel|sms|whatsapp):\S",
+    r"//|(?<![a-z0-9])www[.\u3002]"
+    r"|(?<![a-z0-9])(?!data:[0-9]{1,2}/[0-9]{1,2}[.!?]?(?:\s|$))[a-z][a-z0-9+.-]*:\S",
     re.IGNORECASE,
 )
 # O rótulo que vem depois de um ponto colado a um nome, no texto de `_nomes`.
@@ -199,6 +205,10 @@ def _texto_aceito(texto: str) -> bool:
         return False
     # NFKC: a forma de largura total de `<`, `:` e `.` vale como a comum.
     comum = unicodedata.normalize("NFKC", texto)
+    # Uma marca combinante pode mudar o fim da referência na normalização.
+    # O decodificador só detecta referências, inclusive sem ponto e vírgula.
+    if html.unescape(texto) != texto or html.unescape(comum) != comum:
+        return False
     if any(p.search(comum) for p in (_PROMESSA, _MARCACAO, _LINK)):
         return False
     # Basta um sufixo depois de um ponto: o começo do nome não desfaz o domínio.

@@ -88,9 +88,12 @@ Entrada fora do contrato levanta `OportunidadeRecusada`, sem chamada; aqui `clai
 O filtro vale para todo texto da resposta. Ele recusa:
 
 - caractere de controle, de formato (inclui direção de texto e largura zero) ou de uso privado, e quebra de linha;
-- marca ou entidade HTML e link do Markdown;
-- link com esquema, `www.`, `tel:` e semelhantes, e nome seguido de ponto e de um sufixo da lista pública de domínios, inclusive em e-mail ou com `_` ou hífen em volta;
+- marca HTML, referência de caractere reconhecida por `html.unescape` (inclusive sem terminador) e sequências com formato de entidade terminada em ponto e vírgula;
+- link do Markdown direto ou por referência, definição de referência e barra dupla;
+- esquema de URI seguido de dois-pontos e conteúdo sem espaço (mesmo sem barras), `www.` e nome seguido de ponto e de um sufixo da lista pública de domínios, inclusive em e-mail ou com `_` ou hífen em volta;
 - promessa de resultado.
+
+A checagem usa também a forma normalizada (NFKC) e conserva o texto original na aprovação. O filtro pode recusar até um rótulo colado ao valor, como `canal:loja`. A data curta `data:10/12` passa quando termina a frase ou vem antes de espaço, inclusive com ponto, exclamação ou interrogação. Cada nova tentativa depois de uma recusa exige outra reserva inteira.
 
 Acento, aspas, travessão, valor em reais e emoji simples passam. Emoji composto com caractere de largura zero e marca ou abreviação igual a um domínio (`ASP.NET`, `M.Sc.`) são recusados. Telefone, endereço IP sem esquema e fórmula de planilha escritos como texto passam. O filtro não substitui o escape na tela e na exportação.
 
