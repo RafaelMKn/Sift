@@ -51,11 +51,11 @@ Siga para [Conferir a instalação](#conferir-a-instalação).
 Rode na pasta do clone. Antes da primeira implantação, crie a raiz e a pasta de dados fechadas para os outros usuários da máquina, porque dados e log podem ficar legíveis para eles, e o arquivo de configuração, que todas as versões leem:
 
 ```bash
-install -d -m 700 ~/.local/share/sift-local ~/.local/share/sift-local/saida
-[ -e ~/.local/share/sift-local/.env ] || install -m 600 .env.example ~/.local/share/sift-local/.env
+install -d -m 700 ~/.local/share/sift-local ~/.local/share/sift-local/saida &&
+  { [ -e ~/.local/share/sift-local/.env ] || install -m 600 .env.example ~/.local/share/sift-local/.env; }
 ```
 
-Implante, trocando `v1.2.3` pela tag do [release](https://github.com/RafaelMKn/Sift/releases) escolhido:
+Se o preparo falhar, pare e corrija o erro antes de continuar. Implante, trocando `v1.2.3` pela tag do [release](https://github.com/RafaelMKn/Sift/releases) escolhido:
 
 ```bash
 git fetch --tags origin
@@ -106,13 +106,13 @@ Abra `http://127.0.0.1:8000` no navegador. A página pede a fonte Outfit ao Goog
 Para passar do modo A para o B sem perder dados, feche a aplicação e rode, na pasta do clone, **antes** da primeira implantação. As duas primeiras linhas fecham a raiz e a pasta de dados para os outros usuários da máquina; a restauração repete no destino a permissão que a pasta tinha no backup:
 
 ```bash
-install -d -m 700 ~/.local/share/sift-local
-chmod 700 saida
-.venv/bin/sift backup saida/ ~/backups-sift/do-clone.tar.gz
+install -d -m 700 ~/.local/share/sift-local &&
+chmod 700 saida &&
+.venv/bin/sift backup saida/ ~/backups-sift/do-clone.tar.gz &&
 .venv/bin/sift restaurar ~/backups-sift/do-clone.tar.gz ~/.local/share/sift-local/saida
 ```
 
-A `saida/` do clone continua onde estava. Se o destino já tiver dados, a restauração recusa e nada muda.
+A `saida/` do clone continua onde estava. Se o destino já tiver dados, a restauração recusa e preserva os arquivos de destino.
 
 ## Desinstalar
 
