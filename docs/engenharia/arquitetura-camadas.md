@@ -6,7 +6,7 @@ A [ADR 0007](../adr/0007-camadas-e-erros.md) registra a decisão. A [configuraç
 | --- | --- |
 | Pontos de entrada | `__main__` → `cli`, `zona_abertura` |
 | Interface HTTP | `web` e seus submódulos |
-| Aplicação | `pipeline`, `lotes`, `exportar`, `execucao` (#145), com a [captura e os contratos da investigação](investigacao.md) (#350) e o [alvo e o cadastro da análise](alvo-e-cadastro.md) (#355) |
+| Aplicação | `pipeline`, `lotes`, `exportar`, `execucao` (#145), com a [captura e os contratos da investigação](investigacao.md) (#350) e o [alvo e o cadastro da análise](alvo-e-cadastro.md) (#355), [passos da análise](analise.md) (#374) |
 | Domínio, acima de `evidencias` | `validador_ia` (#218): o [validador semântico com IA](validador-semantico.md), injetado no serviço de evidências; `evidencias` não o importa |
 | Domínio, acima de `evidencias` | `rubricas` (#252): [cobertura por eixo](rubricas.md), sem IA, banco, rede nem relógio; não depende de `db`, `web`, `coleta` ou `catalogo`, nem importa `provedores_ia` diretamente |
 | Domínio, acima de `evidencias` | `claims_site` (#283), na mesma linha de `rubricas`: [Claims a partir do site](rubricas.md#claims-a-partir-do-site-283); não depende de `db`, `web`, `coleta` ou `catalogo`, nem importa `provedores_ia` ou `validador_ia` diretamente |
