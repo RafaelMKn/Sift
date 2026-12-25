@@ -155,7 +155,19 @@ def _email_valido(email: str) -> bool:
 def _cpf_rotulado(m: re.Match[str]) -> bool:
     """Use a posição original, antes de remover o zero de um suposto fixo."""
     numero = m.group("wa_num") or m.group()
-    return cpf_valido(numero) and rotulo_cpf(m)
+    if m.group("wa") and len(numero) == 13:
+        numero = numero.removeprefix("55")
+    if not cpf_valido(numero):
+        return False
+    if rotulo_cpf(m):
+        return True
+    if not m.group("wa"):
+        return False
+    # _limpar põe o texto do link antes do destino. Não recrie o contato
+    # quando o destino apenas repete o documento rotulado no próprio texto.
+    antes = m.string[max(0, m.start() - 120) : m.start()]
+    copia = re.search(r"(?<!\d)\d{11}(?=\s*(?:https?://)?(?:api\.)?$)", antes)
+    return bool(copia and copia.group() == numero and rotulo_cpf(copia))
 
 
 def telefone_comercial(valor: str) -> bool:

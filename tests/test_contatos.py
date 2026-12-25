@@ -112,3 +112,19 @@ def test_issue_313_sem_rotulo_ou_junto_a_outro_cpf_preserva_telefone(corpo):
     assert _e164(numero) == esperado
     assert _e164(f"CPF {_pontuado(numero)} Celular {numero}") == esperado
     assert _e164(f"{numero} CPF {_pontuado(numero)}") == esperado
+    assert _e164(f"{numero} (CPF: {_pontuado(numero)})") == esperado
+
+
+@pytest.mark.parametrize(
+    "modelo",
+    [
+        "[CPF {0}](https://wa.me/{0})",
+        "CPF: [{0}](https://wa.me/55{0})",
+        "[CPF {0}](https://api.whatsapp.com/send?phone=55{0})",
+    ],
+)
+def test_issue_313_destino_repete_cpf_do_link(modelo):
+    corpo = "119000313"
+    numero = corpo + _dv(corpo) + _dv(corpo + _dv(corpo))
+    assert extrair_contatos(modelo.format(numero))["telefones"] == []
+    assert _e164(modelo.replace("CPF", "Contato").format(numero)) == ["55" + numero]

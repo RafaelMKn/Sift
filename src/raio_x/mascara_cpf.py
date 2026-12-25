@@ -84,7 +84,7 @@ def rotulo_cpf(achado: re.Match[str]) -> bool:
     depois = achado.string[achado.end() : achado.end() + 80]
     return bool(
         re.search(r"\bcpf\b\D*$", antes, re.I)
-        or re.match(r"\s*[(\[]\s*cpf\b", depois, re.I)
+        or re.match(r"\s*[(\[]\s*cpf\s*[)\]]", depois, re.I)
         or re.fullmatch(r"\s*[-:–]?\s*cpf[.\s]*", depois, re.I)
     )
 
