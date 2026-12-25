@@ -23,6 +23,7 @@ PERMITIDOS_DA_BIBLIOTECA_PADRAO = {
     "datetime",
     "enum",
     "hashlib",
+    "re",
     "threading",
     "typing",
     "unicodedata",

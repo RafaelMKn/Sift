@@ -79,6 +79,9 @@ CAMPOS = (
 
 ORIGEM_MIGRACAO = "migracao_beta"
 ORIGEM_SITE = "site"
+# A página do CNPJ no dados.gov.br, de onde vem o cadastro. É a mesma para todas as empresas, então não
+# é um recurso delas. Cópia de `execucao.cadastro.PAGINA_DA_FONTE`: a `web` não pode depender do catálogo.
+_PAGINA_DO_CADASTRO = "https://dados.gov.br/dados/conjuntos-dados/cadastro-nacional-da-pessoa-juridica---cnpj"
 _CODIGO_DE_FONTE = re.compile(r"[a-z][a-z0-9_]*")
 _FONTE_SEM_CODIGO = "sem_codigo"
 _SO_CNPJ = re.compile(r"[0-9./\-\s]+")
@@ -652,10 +655,14 @@ def listar(
 
 
 def _recursos(linhas: Iterable[Linha]) -> list[RecursoDaEmpresa]:
-    """Cada recurso uma vez, com a ocorrência gravada por último, na ordem em que apareceu."""
+    """Cada recurso uma vez, com a ocorrência gravada por último, na ordem em que apareceu.
+
+    A página do cadastro fica fora: é a origem do dado, não um site da empresa.
+    """
     unicos: dict[tuple[str, str], Linha] = {}
     for x in linhas:
-        unicos[(x["tipo"], x["valor"])] = x
+        if x["valor"] != _PAGINA_DO_CADASTRO:
+            unicos[(x["tipo"], x["valor"])] = x
     return [RecursoDaEmpresa(**x, gravado_em=x["criado_em"]) for x in unicos.values()]
 
 

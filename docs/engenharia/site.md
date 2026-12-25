@@ -31,6 +31,7 @@ with Transporte(gate, manifesto, limites=Limites()) as transporte:
 | --- | --- |
 | `url_final` | URL canônica em que a busca terminou (depois dos redirects aprovados). Fora do `repr`. |
 | `status` | Status HTTP da resposta final; `None` quando nenhuma resposta chegou. |
+| `status_do_encerramento` | Em `dominio_encerrado`, status HTTP que encerrou o domínio, se houve. Nos demais casos, `None`. |
 | `tipo_conteudo`, `tipo_midia` | Cabeçalho `Content-Type` (até 200 caracteres) e só o tipo de mídia, em minúsculas. |
 | `bytes_lidos` | Bytes do corpo da resposta final lidos até o fim ou até o limite. |
 | `motivo` | `None` quando uma resposta foi entregue (qualquer status que não encerra o domínio); senão o `Motivo` de parada. |
@@ -231,9 +232,32 @@ As fixtures e os testes usam domínios reservados (`.example`). Os hosts que o c
 ### Interface
 
 - `abrir_transporte(limites=None, *, cliente, relogio, dormir, resolvedor_dns, guardrail_url, rede, estado)` monta o Policy Gate e o transporte de uma execução. `estado` é um `EstadoPorDominio` (ritmo, robots.txt lidos e domínios encerrados) que o coletor passa a vários transportes; sem ele, cada transporte começa do zero. `guardrail_url` é o `avaliar_url` real por padrão.
-- `ConectorSite(transporte)` é o adaptador de pistas: `manifesto` (`leitor_site`, aceita `dominio`, emite `cnpj`, capacidade `ler_site`, custo 2, limite 10, política "Sites das empresas (HTTPX + lxml, Extruct)") e `executar(acao) -> Result`. Uma ação de outro adaptador, outra capacidade ou outro tipo de nó levanta `PistaInvalida`. O resultado traz uma aresta `DECLARA` de domínio para cada CNPJ válido encontrado na página, com a origem e a Evidência (`site:` mais 24 caracteres do SHA-256 do texto), sem repetir o nó.
+- `ConectorSite(transporte)` é o adaptador de pistas: `manifesto` (`leitor_site`, aceita `dominio`, emite `cnpj`, capacidade `ler_site`, custo 2, limite 10, política "Sites das empresas (HTTPX + lxml, Extruct)") e `executar(acao) -> Result`. Uma ação de outro adaptador, outra capacidade ou outro tipo de nó levanta `PistaInvalida`. O resultado traz uma aresta `DECLARA` de domínio para cada CNPJ válido encontrado na página, com a origem e a Evidência (`site:` mais 24 caracteres do SHA-256 do texto), sem repetir o nó. Se o site não respondeu, volta sem arestas e com `falha` (seção "Falha da fonte"). O manifesto declara `servidor_por_recurso`: cada domínio é um servidor.
 - `ConectorSite.resolver_dominio_oficial(candidatos, *, cnpj, dominios_do_catalogo)` lê os candidatos (no máximo 5, `ValueError` acima) e devolve a decisão abaixo.
 - `BuscadorSite` é o buscador do caminho padrão: contexto síncrono e chamável `buscar(url) -> dict`, no formato de hoje da coleta.
+- `ler_site(transporte, url) -> LeituraDoSite` busca as páginas; `pagina_do_site(pagina) -> PaginaDoSite` só transforma uma `Pagina` já recebida em texto e campos, sem buscar; `falha_da_leitura(leitura)` diz se o site respondeu. Quem lê com `ler_site` e monta o próprio `Result` passa a ele essa falha.
+- **Charset.** A página é lida no `charset` do cabeçalho, com byte inválido trocado por `�`. Sem charset, com um desconhecido ou com um que não é de texto (`hex`, `zlib`, `undefined`, `punycode`), vale UTF-8: um valor errado nele não derruba a leitura nem conta como falha.
+
+### Falha da fonte (#275)
+
+`falha_da_leitura` devolve um código de [`FalhaDaFonte`](pistas.md#falha-da-fonte-275) quando nenhuma página respondeu. As prioritárias só são buscadas depois de a inicial ser lida, então na prática quem decide é a inicial. A primeira linha que vale decide:
+
+| O que o transporte devolveu | `falha` |
+| --- | --- |
+| `desafio`, mesmo com status 5xx | nenhuma: o site respondeu e recusou o robô |
+| Status 500 a 599, na página ou no robots.txt | `erro_do_servidor` |
+| `negado_pelo_gate` com `dns_nao_resolveu` | `nome_nao_resolvido` |
+| `dominio_encerrado` | `limite_de_requisicoes` para 429, `erro_do_servidor` para `robots_inacessivel` com status anterior de 500 a 599, nenhuma para os outros |
+| `limite_tempo_pagina` | `tempo_esgotado` |
+| `erro_de_rede` | `conexao_recusada` |
+| `limite_429`, `retry_after_invalido`, `retry_after_acima_do_teto` | `limite_de_requisicoes` |
+| Qualquer outro: página entregue com outro status (200 sem pista, 404), `robots_proibe`, outra recusa do Gate, `bloqueio`, `exige_login`, redirect inválido, corpo ilegível, limites de páginas, de bytes ou de tempo da execução | nenhuma |
+
+- **`conexao_recusada` é o código de toda queda de conexão**: recusada, cortada no meio, TLS inválido e nome que resolveu no Gate e deixou de resolver na conexão. O transporte junta tudo em `erro_de_rede`.
+- **`nome_nao_resolvido` cobre também o destino de um redirect**, porque o transporte não diz qual dos nomes falhou.
+- **`limite_tempo_execucao` não conta** porque o prazo é da execução inteira, e outros sites podem tê-lo gasto.
+- **Duas ações no mesmo domínio.** Se o robots.txt redireciona em laço ou sem destino, nenhuma das ações conta como falha. Se devolve 503, as duas contam. A segunda ação usa o estado guardado por domínio e não faz novo pedido. Por isso, `status` fica vazio e o código anterior vem em `status_do_encerramento`.
+- `BuscadorSite` e `resolver_dominio_oficial` não usam a falha e não mudaram.
 
 ### Pista opcional de agregador
 
@@ -314,7 +338,7 @@ O Crawl4AI saiu do código e das dependências na parte 5 da #38. A lista abaixo
 ### Verificação do conector
 
 ```bash
-.venv/bin/pytest -q tests/site/test_conector_pistas.py tests/site/test_conector_dominio.py tests/site/test_conector_compat.py tests/site/test_conector_js.py tests/site/test_conector_prazo.py tests/site/test_conector_caminho_padrao.py tests/site/test_conector_texto.py tests/site/test_conector_estado.py tests/site/test_conector_paginas.py
+.venv/bin/pytest -q tests/site/test_conector_falha.py tests/site/test_conector_pistas.py tests/site/test_conector_dominio.py tests/site/test_conector_compat.py tests/site/test_conector_js.py tests/site/test_conector_prazo.py tests/site/test_conector_caminho_padrao.py tests/site/test_conector_texto.py tests/site/test_conector_estado.py tests/site/test_conector_paginas.py
 .venv/bin/pytest -q tests/site/test_extracao_sem_ia.py
 bash verificar.d/py-mypy.sh
 bash verificar.d/py-importlinter.sh

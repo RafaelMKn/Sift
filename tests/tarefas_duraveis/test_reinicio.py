@@ -177,8 +177,18 @@ def test_pausada_e_cancelada_continuam_como_estavam_e_nada_roda(tmp_path):
     antes.pausar(pausada["id"])
     parar.liberar.set()
     esperar_estado(antes, pausada["id"], ("pausada",))
+
+    # A consulta usa o mesmo buscador. A próxima coleta precisa de sinais novos.
+    parar.chegou.clear()
+    parar.liberar.clear()
+    parar.parar_na = len(parar.urls) + 1
     cancelada = antes.consultar_url(URL_C)
-    antes.cancelar(cancelada["id"])
+    try:
+        if not parar.chegou.wait(10):
+            pytest.fail("A consulta não chegou à coleta")
+        antes.cancelar(cancelada["id"])
+    finally:
+        parar.liberar.set()
     esperar_estado(antes, cancelada["id"], ("cancelada",))
     antes._exec.shutdown(wait=True)  # noqa: SLF001
     relogio.avancar(LEASE_S * 5)

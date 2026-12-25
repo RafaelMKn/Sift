@@ -150,6 +150,7 @@ with abrir(raiz) as catalogo:                  # versão vigente; abrir(raiz, ve
 - `abrir` confere o nome, o manifesto, o esquema e o SHA-256 de todos os arquivos, e depois as contagens de linhas. Versão sem manifesto, com arquivo faltando, sobrando, alterado ou com contagem diferente levanta `VersaoIncompleta`; não devolve resultado parcial. Sem `ATUAL`, levanta `SemVersaoAtual`.
 - O objeto aberto fixa a versão. Todas as páginas de uma consulta devem sair dele, para não misturar versões se o `ATUAL` mudar no meio. Enquanto aberto, ele segura a trava de uso da versão.
 - `estabelecimentos(uf, municipio_codigo, cnae, tipo_negocio, situacao_cadastral, limite, apos)`: filtros combinados com E, ordem por CNPJ. `cnae` segue a coluna "vale como" do mapa (principal, secundário ou ambos) e recusa código fora do mapa.
+- `por_cnpj(cnpj)`: a linha da RFB com esses 14 dígitos, ou `None` se a versão não a tem. Lê uma linha só; é a leitura do [cadastro da análise](alvo-e-cadastro.md).
 - `pontos_osm(uf, municipio_codigo, limite, apos)`: ordem por `(tipo_objeto, osm_id)`; o cursor tem a forma `tipo:id`.
 - `limite` vai de 1 a 10.000 (padrão 100). O cursor `apos` é o `proximo` da página anterior; `proximo` é `None` na última. Argumento inválido levanta `ParametroInvalido`, sem repetir o valor.
 - Se o arquivo de uma versão aberta sumir ou ficar ilegível durante a leitura, a consulta levanta `VersaoIncompleta`.

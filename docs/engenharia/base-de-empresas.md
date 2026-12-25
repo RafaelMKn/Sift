@@ -23,7 +23,7 @@ Até essa ligação existir, a tela de uma instalação nova abre com "Nenhuma e
 
 ## Rotas
 
-`GET /api/empresas` devolve uma página: `itens`, `proximo`, `total` (atendem aos filtros), `total_na_base` e `opcoes` (os valores que existem na base inteira). `GET /api/empresas/{company_id}` devolve a identidade, as unidades, os apelidos, os recursos e os contatos. O formato completo está no [OpenAPI](../api/openapi.json).
+`GET /api/empresas` devolve uma página: `itens`, `proximo`, `total` (atendem aos filtros), `total_na_base` e `opcoes` (os valores que existem na base inteira). `GET /api/empresas/{company_id}` devolve a identidade, as unidades, os apelidos, os recursos e os contatos. O formato completo está no [OpenAPI](../api/openapi.json). A página do dados.gov.br de onde vem o [cadastro](alvo-e-cadastro.md) não entra nos recursos, porque é a origem do dado e não um site da empresa; o valor do cadastro continua com a fonte e a data.
 
 | Parâmetro | Regra |
 | --- | --- |

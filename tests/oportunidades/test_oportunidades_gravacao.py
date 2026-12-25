@@ -576,7 +576,7 @@ def _todas_as_linhas(b: Banco) -> str:
     return repr([b.arm.tx.execute(f"SELECT * FROM {t}").fetchall() for t in TABELAS])  # noqa: S608
 
 
-def _proposta_simulada(entrada, onde, texto):
+def _simular(entrada, onde, texto):
     def executar(system, user, schema, modelo, **opcoes):
         dados = {
             "hipotese": None,
@@ -588,13 +588,62 @@ def _proposta_simulada(entrada, onde, texto):
         dados[onde] = [frase] if onde in ("condicoes", "contraindicacoes") else frase
         return schema.model_validate(dados)
 
-    resultado = propor(
+    return propor(
         entrada, executar=executar, limite_de_tokens=100_000, tentativas=1, prazo=30.0
     )
+
+
+def _proposta_simulada(entrada, onde, texto):
+    resultado = _simular(entrada, onde, texto)
     assert resultado.codigo == "proposta"
     return RegistroDaProposicao(
         resultado.codigo.value, resultado.proposicao, resultado.claim_ids
     )
+
+
+CAMPOS_DA_PROPOSTA = ("hipotese", "pergunta", "condicoes", "contraindicacoes")
+COPIAS_BARRADAS_NO_FILTRO = (
+    ("Lívia Sintética", "Lívia Sin\u200btética"),
+    ("nome@example.org", "NOME@example.org"),
+)
+
+
+@pytest.mark.parametrize(("valor", "copia"), COPIAS_BARRADAS_NO_FILTRO)
+@pytest.mark.parametrize("onde", CAMPOS_DA_PROPOSTA)
+def test_issue_315_filtro_recusa_copia_sem_gravar(banco, caplog, valor, copia, onde):
+    corrigir(banco, valor)
+    entrada = banco.entrada(WS_A, "atendimento", "telefone")
+    antes = banco.arm.tx.total_changes
+    resultado = _simular(entrada, onde, f"Consultar {copia}.")
+    assert resultado.codigo == "texto_recusado"
+    assert resultado.proposicao == Proposicao()
+    assert resultado.claim_ids == ()
+    assert resultado.tentativas == 1
+    assert banco.arm.tx.total_changes == antes
+    assert all(banco.contar(tabela) == 0 for tabela in TABELAS)
+    for marcador in (valor, copia):
+        assert marcador not in repr(resultado) + caplog.text
+
+
+@pytest.mark.parametrize(("valor", "copia"), COPIAS_BARRADAS_NO_FILTRO)
+@pytest.mark.parametrize("onde", CAMPOS_DA_PROPOSTA)
+def test_issue_315_gravador_recusa_copia_sem_depender_do_filtro(
+    banco, caplog, valor, copia, onde
+):
+    corrigir(banco, valor)
+    entrada = banco.entrada(WS_A, "atendimento", "telefone")
+    texto = f"Consultar {copia}."
+    ids_citados = ("claim-atendimento",)
+    proposta = {
+        "hipotese": Proposicao(hipotese=texto),
+        "pergunta": Proposicao(pergunta=texto),
+        "condicoes": Proposicao(condicoes=(texto,)),
+        "contraindicacoes": Proposicao(
+            contraindicacoes=(Contraindicacao(texto, ids_citados),)
+        ),
+    }[onde]
+    registro = RegistroDaProposicao("proposta", proposta, ids_citados)
+    _verificar_recusa_e_controle(banco, caplog, entrada, registro, valor, copia, onde)
 
 
 @pytest.mark.parametrize(
@@ -602,29 +651,31 @@ def _proposta_simulada(entrada, onde, texto):
     [
         ("Lívia Sintética", "Lívia Sintética"),
         ("Lívia Sintética", "nomeLívia Sintética"),
-        ("Lívia Sintética", "Lívia Sin\u200btética"),
         ("***", "***"),
         ("Rua Fictícia, 742", "Rua Fictícia, 742"),
-        ("nome@example.org", "NOME@example.org"),
         (TELEFONE, "11 5555 0101"),
         ("000.000.000-00", "00000000000"),
         ("Lívia Sintética", "LIVIA   SINTÉTICA"),
         ("Rua Fictícia, 742", "RUA FICTÍCIA 742"),
     ],
 )
-@pytest.mark.parametrize(
-    "onde", ["hipotese", "pergunta", "condicoes", "contraindicacoes"]
-)
+@pytest.mark.parametrize("onde", CAMPOS_DA_PROPOSTA)
 def test_issue_315_simulado_recusa_copia_antes_da_escrita(
     banco, caplog, valor, copia, onde
 ):
     corrigir(banco, valor)
     entrada = banco.entrada(WS_A, "atendimento", "telefone")
     registro = _proposta_simulada(entrada, onde, f"Consultar {copia}.")
+    _verificar_recusa_e_controle(banco, caplog, entrada, registro, valor, copia, onde)
+
+
+def _verificar_recusa_e_controle(banco, caplog, entrada, registro, valor, copia, onde):
+    mudancas = banco.arm.tx.total_changes
     antes = _todas_as_linhas(banco)
     with pytest.raises(GravacaoRecusada) as erro:
         banco.gravar(entrada, proposicao=registro)
     assert erro.value.codigo is CodigoDaGravacao.CONTATO_NO_TEXTO
+    assert banco.arm.tx.total_changes == mudancas
     assert _todas_as_linhas(banco) == antes
     recusada = RegistroDaProposicao("texto_recusado")
     assert banco.gravar(entrada, proposicao=recusada).analise.chave_da_ia == SEM_IA

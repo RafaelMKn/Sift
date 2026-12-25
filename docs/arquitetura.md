@@ -12,10 +12,11 @@ A fonte de verdade é o [`.importlinter`](../.importlinter). O mapa abaixo lista
 | CLI e entrada de dados | `cli`, `zona_abertura` |
 | Interface HTTP | `web` |
 | Migração do Beta | `migracao_beta` |
-| Aplicação | `pipeline`, `lotes`, `exportar`, `execucao`: [investigação](engenharia/investigacao.md) |
+| Aplicação | `pipeline`, `lotes`, `exportar`, `execucao`: [investigação](engenharia/investigacao.md), [alvo e cadastro](engenharia/alvo-e-cadastro.md) |
 | Validador semântico com IA (Domínio) | `validador_ia` |
 | Rubricas (Domínio) | `rubricas` |
 | Qualificação (Domínio) | `qualificacao`: [oito gates](engenharia/qualificacao.md) |
+| Hipótese e pergunta por IA (Domínio) | `proposicao_ia`: [contrato](engenharia/oportunidades.md#hipótese-e-pergunta-por-ia-314) |
 | Evidências (Domínio) | `evidencias` |
 | Domínio | `analise`, `contatos`, `guardrails_crawl`, `guardrails_lead`, `guardrails_url`, `liberacao`, `portfolio`, `verificacao_evidencia`, `planejador_ia`, `site` |
 | Orquestração (Domínio) | `orquestracao` |

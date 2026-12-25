@@ -8,6 +8,11 @@ from raio_x.evidencias.armazenamento import (
     ArmazenamentoEvidencias,
     LeituraDeObservacoes,
 )
+from raio_x.evidencias.atribuicao import (
+    SituacaoDoSite,
+    cita_so_a_unidade,
+    situacao_do_site,
+)
 from raio_x.evidencias.erros import (
     ConteudoDivergente,
     EvidenciaInvalida,
@@ -55,10 +60,13 @@ __all__ = [
     "Revisao",
     "ServicoEvidencias",
     "SituacaoDoClaim",
+    "SituacaoDoSite",
     "TipoEvidencia",
     "TrechoNaoEncontrado",
     "ValidadorSemantico",
     "Veredito",
     "VereditoInvalido",
     "VersaoDoClaim",
+    "cita_so_a_unidade",
+    "situacao_do_site",
 ]

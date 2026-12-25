@@ -16,11 +16,31 @@ Todos são `dataclass(frozen=True)`, validados na criação. Valor inválido lev
 | `Edge` | `relacao`, `de`, `para`, `origem`, `evidencia`, `identidades`, `escopo` | `origem` e `evidencia` são obrigatórias; aresta de um nó para ele mesmo é recusada. `identidades` são os alvos que o nó `para` resolve (vazio: não afirma nenhum). `escopo` é o recorte pedido sobre `para` (padrão `completo`). |
 | `Clue` | `recurso`, `escopo`, `aresta` | Pista: um recurso a investigar. `aresta` é `None` quando a pista é uma semente. |
 | `Action` | `acao`, `recurso`, `escopo`, `adaptador` | Ação aprovada. `Action.chave` é a tríade de deduplicação `(acao, recurso, escopo)`, a mesma da idempotência do WorkItem na [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md). |
-| `Result` | `acao`, `arestas` | O que um adaptador devolve por uma Action: arestas. |
+| `Result` | `acao`, `arestas`, `falha` | O que um adaptador devolve por uma Action: arestas ou, se a fonte não respondeu, a `falha` (ver abaixo). Com as duas, é recusado. |
 
 Relações (`Relacao`): `declara`, `links_to`, `corroborates` e `conflicts`. Só `declara` e `links_to` ampliam a investigação (geram pistas). `corroborates` e `conflicts` entram no grafo e não geram Action.
 
 `acao`, `escopo` e o nome do adaptador seguem `[a-z][a-z0-9_]{0,63}`.
+
+`Node.dominio` é o domínio registrável do servidor do recurso, para `dominio` e `url_canonica`; um host sem domínio registrável (IP, sufixo fora da lista) vale por si. Para `perfil_plataforma` e `cnpj`, que não são servidores, é `None`.
+
+### Falha da fonte (#275)
+
+`Result.falha` separa "a fonte não respondeu" de "a fonte respondeu e não achou nada". É opcional (`None`) e de lista fechada, `FalhaDaFonte`; o código não leva endereço nem conteúdo.
+
+| `FalhaDaFonte` | Quando |
+| --- | --- |
+| `tempo_esgotado` | A resposta não chegou no prazo. |
+| `conexao_recusada` | A conexão não abriu ou caiu. |
+| `nome_nao_resolvido` | O nome não resolveu no DNS. |
+| `erro_do_servidor` | HTTP 5xx. |
+| `limite_de_requisicoes` | HTTP 429. |
+
+- **Só quando nada foi lido.** Se ao menos uma página respondeu, o resultado é normal, com as arestas dela.
+- **Resultado sem `falha` conta como resposta da fonte**, com ou sem aresta. Recusa por política, robots.txt que proíbe e "não encontrado" entram aqui.
+- **O roteador não decide nada com ela.** Guarda o código em `Roteamento.resultados` e segue como num resultado vazio. Quem a usa é o [disjuntor](orquestracao.md#o-que-conta-como-falha-275) do orquestrador.
+
+O que o conector de site informa em cada caso está em [site](site.md#falha-da-fonte-275).
 
 ## Manifesto (`raio_x.pistas.manifesto`)
 
@@ -33,8 +53,9 @@ Relações (`Relacao`): `declara`, `links_to`, `corroborates` e `conflicts`. Só
 | `custo` | Inteiro maior ou igual a 0, somado em `Roteamento.custo_total` a cada Action emitida. |
 | `limite` | Inteiro maior ou igual a 1: máximo de Actions por investigação para esse adaptador. |
 | `politica` | Nome da fonte em [`docs/coleta/politicas-fontes.md`](../coleta/politicas-fontes.md), igual ao título da seção. A lista está em `FONTES_DE_POLITICA`; um teste compara a lista com o documento. |
+| `servidor_por_recurso` | Opcional, `false` por padrão. `true` diz que cada recurso é um servidor diferente (sites), e não consultas ao mesmo serviço; aí o disjuntor conta a falha por domínio ([chave](orquestracao.md#chave-do-disjuntor-275)). Exige `accepts` só com `dominio` e `url_canonica`. Não entra na comparação entre manifestos. |
 
-`Manifesto.carregar(dados)` aceita um dicionário (por exemplo, lido de JSON). Campo ausente, campo desconhecido, lista vazia ou repetida, tipo de nó desconhecido, número fora da faixa e fonte fora da lista levantam `ManifestoInvalido`, com o nome do campo na mensagem. Exemplo (sintético):
+`Manifesto.carregar(dados)` aceita um dicionário (por exemplo, lido de JSON). Campo ausente, campo desconhecido, lista vazia ou repetida, tipo de nó desconhecido, número fora da faixa e fonte fora da lista levantam `ManifestoInvalido`, com o nome do campo na mensagem. `servidor_por_recurso` é o único que pode faltar. Exemplo (sintético):
 
 ```json
 {
@@ -199,11 +220,11 @@ A #152 (entregue, [grafo de pistas persistido](grafo-de-pistas.md)) grava o graf
 - `arestas` e `nos`: o grafo aceito, em ordem natural. Cada `Edge` traz `origem` e `evidencia`.
 - `acoes`: as Actions aprovadas, na ordem de emissão; `Action.chave` é a tríade `(acao, recurso, escopo)` da idempotência.
 - `descartes`: um `Descarte` por pista ou aresta recusada, com `motivo` (ver a tabela), `recurso` e `detalhe`. O `Descarte` não carrega a origem da pista nem o id da Action.
-- `resultados`: o histórico, um `Result` por Action respondida, com todas as arestas que o adaptador devolveu (inclusive as que o roteador descartou depois), em ordem natural.
+- `resultados`: o histórico, um `Result` por Action respondida, com todas as arestas que o adaptador devolveu (inclusive as que o roteador descartou depois), em ordem natural, e a `falha`, se houve.
 
 ## Para quem escrever adaptadores
 
-Implemente `manifesto` (um `Manifesto`) e `executar(acao) -> Result`. Devolva só arestas, com `Origem` e `EvidenciaRef` preenchidas. Os adaptadores desta parte são falsos e ficam em `tests/pistas/`.
+Implemente `manifesto` (um `Manifesto`) e `executar(acao) -> Result`. Devolva só arestas, com `Origem` e `EvidenciaRef` preenchidas. Se a fonte não respondeu e nada foi lido, devolva `Result(acao, falha=...)` em vez de um resultado vazio ou de uma exceção; a exceção fica para o erro inesperado, que encerra a execução. Se cada recurso é um servidor diferente, declare `servidor_por_recurso`. Os adaptadores desta parte são falsos e ficam em `tests/pistas/`.
 
 ## Fora desta parte
 
