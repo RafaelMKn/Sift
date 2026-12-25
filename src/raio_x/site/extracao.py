@@ -293,6 +293,7 @@ _LIMPEZA = Cleaner(
     style=True,
     inline_style=True,
     processing_instructions=True,
+    # embedded remove a marca embed sem apagar o texto que o parser pôs dentro dela.
     embedded=True,
     frames=True,
     forms=True,
@@ -302,8 +303,13 @@ _LIMPEZA = Cleaner(
     remove_unknown_tags=False,
     safe_attrs_only=True,
     safe_attrs=frozenset({"href"}),
-    kill_tags={"svg", "math", "template", "noscript", "object", "embed", "applet"},
+    kill_tags={"svg", "math", "template", "noscript", "object", "applet"},
 )
+
+
+def limpar_arvore(arvore: Any) -> None:
+    """Limpa a árvore no lugar antes de ler o texto, os links e os campos do site."""
+    _LIMPEZA(arvore)
 
 
 class ExtracaoInvalida(ErroSift, ValueError):
@@ -1352,7 +1358,7 @@ def extrair(url: str, html: str) -> DadosDoSite:
     arvore = _ler_arvore(_validar_html(html), leitura)
     nos, topo = _nos_json_ld(arvore, leitura)
     secoes = _secoes_de_servicos(arvore)
-    _LIMPEZA(arvore)
+    limpar_arvore(arvore)
     divergentes = {a for a in arvore.iter("a") if _diverge(a)}
     da_pagina, identidade = _pedacos_da_pagina(arvore, divergentes)
     do_json = _pedacos_json_ld(nos, url)
