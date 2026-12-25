@@ -540,6 +540,33 @@ describe("páginas da lista (L-081, L-102, L-115)", () => {
     await screen.findByText("Mostrando 6 de 7 empresas.");
   });
 
+  it("ciclo entre páginas avisa, mantém a lista e espera antes de tentar de novo", async () => {
+    const servidor = sete();
+    await abrirComRelogio(servidor);
+    fireEvent.click(botao("Carregar mais empresas"));
+    await passar(0);
+    const antes = nomes();
+    expect(new Set(antes).size).toBe(6);
+    const pedidos: (string | null)[] = [];
+    servidor.interceptar((_, caminho) => {
+      if (!caminho.includes("/investigacoes?")) return;
+      const depois = new URLSearchParams(caminho.split("?")[1]).get("depois");
+      pedidos.push(depois);
+      if (depois === "inv-06")
+        return resposta(200, { itens: [], proximo: "inv-03", total: 7 });
+    });
+    fireEvent.click(botao("Carregar mais empresas"));
+    await passar(999);
+    expect(screen.getByRole("alert")).toHaveTextContent("página repetida");
+    expect(pedidos).toEqual([null, "inv-03", "inv-06"]);
+    expect(nomes()).toEqual(antes);
+    servidor.interceptar(undefined);
+    await passar(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(nomes()).toHaveLength(7);
+    expect(new Set(nomes()).size).toBe(7);
+  });
+
   it("um cursor que não anda vira erro, não um pedido sem fim", async () => {
     const servidor = sete();
     abrirInvestigacao(servidor);

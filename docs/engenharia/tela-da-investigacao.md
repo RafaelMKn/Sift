@@ -29,7 +29,7 @@ O cliente fica em `web/src/prospeccao/investigacao/http.ts`; a leitura e os cont
 ## Regras
 
 - **Nada sai sem confirmar.** A pessoa preenche, revisa e confirma. O segundo clique de um duplo clique, o Enter segurado e o clique com o pedido no ar não mandam outro.
-- **O número vem do servidor.** A tela não tem limite próprio. Enquanto a sugestão não chega, ou se ela falha ou vem incompleta, não há botão de confirmar; o erro tem "Tentar de novo". Vale a primeira sugestão lida: o número não muda enquanto a pessoa decide.
+- **O número vem do servidor.** A tela não tem limite próprio. Enquanto a sugestão não chega, ou se ela falha ou vem incompleta, não há botão de confirmar; o erro tem "Tentar de novo". Uma falha ou uma sugestão incompleta durante a revisão devolve a pessoa ao formulário com o rascunho preservado. Antes de enviar, a tela exige nova revisão e confere os valores digitados contra o teto da leitura atual.
 - **O limite só diminui.** A sugestão é o máximo que a tela aceita. 1 MB são 1.048.576 bytes.
 - **Zero tokens é escolha visível.** A revisão avisa que o Sift vai ler os sites, mas não vai sugerir oportunidades com IA nesta prospecção, e que isto não muda depois.
 - **Site:** de um a três por empresa. A tela recusa endereço IP, `https://`, caminho, porta, credencial, espaço e nome malformado, com a frase no campo. Um sufixo público isolado também é recusado no campo. O servidor confere o domínio novamente, inclusive se o final é desconhecido, e pode devolver `site_invalido`. Empresa sem site fica como "Aguardando o site".

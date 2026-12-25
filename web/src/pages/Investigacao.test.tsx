@@ -193,28 +193,116 @@ describe("sem a sugestão do servidor, não dá para confirmar", () => {
     expect(servidor.confirmacoes()).toEqual([]);
   });
 
-  it("com o formulário aberto, falha e número novo não mudam o que a pessoa vê", async () => {
+  it.each([
+    ["falha", 503, {}],
+    ["sem sugestão", 200, { candidatos: 3, confirmado: null }],
+    ["incompleta", 200, { sugestao: { acoes: 24 } }],
+  ])(
+    "releitura %s impede envio até revalidar o rascunho",
+    async (_, status, corpo) => {
+      const servidor = criarServidorDaInvestigacao();
+      relogioFalso();
+      abrirInvestigacao(servidor, { intervaloPadraoMs: 1000 });
+      await passar(0);
+      await passar(0);
+      fireEvent.change(campoDoSite(1), { target: { value: "a.example.com" } });
+      fireEvent.change(screen.getByLabelText("Ações"), {
+        target: { value: "7" },
+      });
+      fireEvent.click(botao("Revisar antes de confirmar"));
+      botao(CONFIRMAR).focus();
+      comLeitura(servidor, () => resposta(status, corpo));
+      await passar(1000);
+      semBotao();
+      expect(screen.getByRole("alert")).toBeVisible();
+      expect(servidor.confirmacoes()).toEqual([]);
+      servidor.interceptar(undefined);
+      fireEvent.click(botao("Tentar de novo"));
+      await passar(0);
+      expect(campoDoSite(1)).toHaveValue("a.example.com");
+      expect(screen.getByLabelText("Ações")).toHaveValue("7");
+      fireEvent.click(botao("Revisar antes de confirmar"));
+      fireEvent.click(botao(CONFIRMAR));
+      await passar(0);
+      expect(servidor.confirmacoes()).toEqual([
+        {
+          confirmacao_orcamento: { ...LIMITES_DE_3, acoes: 7 },
+          sites: [{ identidade: "osm:node-01", dominios: ["a.example.com"] }],
+        },
+      ]);
+    },
+  );
+
+  it.each([503, 200])(
+    "formulário aberto: releitura %i sem sugestão e recuperação com teto menor",
+    async (status) => {
+      const servidor = criarServidorDaInvestigacao();
+      relogioFalso();
+      abrirInvestigacao(servidor, { intervaloPadraoMs: 1000 });
+      await passar(0);
+      await passar(0);
+      const campo = screen.getByLabelText("Ações");
+      fireEvent.change(campo, { target: { value: "10" } });
+      fireEvent.change(campoDoSite(1), { target: { value: "a.example.com" } });
+      comLeitura(servidor, () =>
+        resposta(status, { candidatos: 3, confirmado: null }),
+      );
+      await passar(1000);
+      expect(campoDoSite(1)).toHaveValue("a.example.com");
+      expect(campo).toHaveValue("10");
+      semBotao();
+      fireEvent.submit(campo.closest("form") as HTMLFormElement);
+      semBotao();
+      expect(servidor.confirmacoes()).toEqual([]);
+      comLeitura(servidor, () =>
+        resposta(200, {
+          candidatos: 3,
+          sugestao: { ...LIMITES_DE_3, acoes: 9 },
+        }),
+      );
+      fireEvent.click(botao("Tentar de novo"));
+      await passar(0);
+      expect(campo).toHaveValue("10");
+      expect(campoDoSite(1)).toHaveValue("a.example.com");
+      fireEvent.click(botao("Revisar antes de confirmar"));
+      expect(campo).toBeInvalid();
+      expect(campo).toHaveAccessibleDescription(/O máximo é 9/);
+      expect(servidor.confirmacoes()).toEqual([]);
+    },
+  );
+
+  it("um teto menor durante a revisão exige corrigir os limites", async () => {
     const servidor = criarServidorDaInvestigacao();
     relogioFalso();
     abrirInvestigacao(servidor, { intervaloPadraoMs: 1000 });
     await passar(0);
     await passar(0);
-    fireEvent.change(campoDoSite(1), { target: { value: "a.example.com" } });
-    comLeitura(servidor, () => resposta(500, {}));
-    await passar(1000);
-    expect(screen.getByRole("alert")).toHaveTextContent(/última situação/);
-    comLeitura(servidor, () => resposta(200, { candidatos: 3 }));
-    await passar(1000);
+    fireEvent.click(botao("Revisar antes de confirmar"));
     comLeitura(servidor, () =>
-      resposta(200, { sugestao: { acoes: 1, bytes: 1, tokens: 1 } }),
+      resposta(200, {
+        candidatos: 3,
+        sugestao: { ...LIMITES_DE_3, acoes: 7, tokens: 0 },
+      }),
     );
     await passar(1000);
-    expect(campoDoSite(1)).toHaveValue("a.example.com");
+    expect(screen.queryByRole("button", { name: CONFIRMAR })).toBeNull();
+    const acoes = screen.getByLabelText("Ações");
+    expect(acoes).toHaveValue("24");
+    fireEvent.click(botao("Revisar antes de confirmar"));
+    expect(acoes).toHaveAccessibleDescription(/O máximo é 7/);
+    expect(servidor.confirmacoes()).toEqual([]);
+    fireEvent.change(acoes, { target: { value: "7" } });
+    const tokens = screen.getByLabelText("Tokens de IA");
+    expect(tokens).not.toHaveAttribute("readonly");
+    fireEvent.change(tokens, { target: { value: "0" } });
     fireEvent.click(botao("Revisar antes de confirmar"));
     fireEvent.click(botao(CONFIRMAR));
     await passar(0);
     expect(servidor.confirmacoes()).toEqual([
-      expect.objectContaining({ confirmacao_orcamento: LIMITES_DE_3 }),
+      {
+        confirmacao_orcamento: { ...LIMITES_DE_3, acoes: 7, tokens: 0 },
+        sites: [],
+      },
     ]);
   });
 });

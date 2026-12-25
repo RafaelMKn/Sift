@@ -69,7 +69,11 @@ export function CamposDeLimite({
                 inputMode="numeric"
                 autoComplete="off"
                 value={digitados[campo]}
-                readOnly={campo === "tokens" && sugestao.tokens === 0}
+                readOnly={
+                  campo === "tokens" &&
+                  sugestao.tokens === 0 &&
+                  digitados.tokens === "0"
+                }
                 aria-invalid={Boolean(erro)}
                 aria-describedby={`${id}-dica${erro ? ` ${id}-erro` : ""}`}
                 onChange={(e) => aoMudar(campo, e.target.value)}

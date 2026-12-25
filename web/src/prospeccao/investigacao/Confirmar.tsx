@@ -121,12 +121,14 @@ function ResumoDosErros({
 export function ConfirmarInvestigacao({
   empresas,
   proposta,
+  atual,
   enviar: enviarPedido,
 }: {
   /** As empresas que ainda esperam para começar. Pode diminuir com a tela aberta. */
   empresas: readonly EmpresaEscolhida[];
-  /** Não muda com a tela aberta: a pessoa confirma o número que viu. */
+  /** O último teto lido permite preservar o rascunho, mas não autoriza o envio sozinho. */
   proposta: PropostaDeLimite;
+  atual: boolean;
   /** Resolve quando o servidor aceitou; quem chama troca a tela. */
   enviar: (pedido: PedidoDeInicio) => Promise<unknown>;
 }) {
@@ -156,6 +158,13 @@ export function ConfirmarInvestigacao({
   const pagina = Math.min(paginaPedida, paginas);
   const sairam = inicialmente - empresas.length;
 
+  // Uma revisão interrompida não pode voltar sozinha com outros números.
+  useEffect(() => {
+    if (!revisando || (atual && limites.ok)) return;
+    voltou.current = true;
+    setRevisando(false);
+  }, [atual, limites.ok, revisando]);
+
   useEffect(() => {
     if (revisando || !voltou.current) return;
     voltou.current = false;
@@ -164,6 +173,7 @@ export function ConfirmarInvestigacao({
 
   function revisar(e: FormEvent) {
     e.preventDefault();
+    if (!atual) return;
     const novos: Erros = {
       limites: limites.ok ? {} : limites.erros,
       sites: conferencia.erros,
@@ -187,7 +197,7 @@ export function ConfirmarInvestigacao({
     document.getElementById(erro.id)?.focus();
   }
 
-  if (revisando && limites.ok) {
+  if (atual && revisando && limites.ok) {
     const pedido: PedidoDeInicio = {
       confirmacao_orcamento: limites.limites,
       sites: conferencia.sites,
@@ -278,9 +288,16 @@ export function ConfirmarInvestigacao({
         }}
       />
       <div className="pq-acoes">
-        <button type="submit" className="btn">
-          Revisar antes de confirmar
-        </button>
+        {atual ? (
+          <button type="submit" className="btn">
+            Revisar antes de confirmar
+          </button>
+        ) : (
+          <p role="status">
+            Rascunho preservado. Atualize o limite sugerido em “Tentar de novo”
+            para revisar.
+          </p>
+        )}
       </div>
     </form>
   );

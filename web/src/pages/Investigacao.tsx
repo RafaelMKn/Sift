@@ -132,32 +132,39 @@ const proporLimite = (
 function Confirmacao({
   empresas,
   lida: { itens, orcamento },
+  falhou,
   enviar,
   aoTentarDeNovo,
 }: {
   empresas: readonly EmpresaEscolhida[];
   lida: SituacaoLida;
+  falhou: boolean;
   enviar: (pedido: PedidoDeInicio) => Promise<void>;
   aoTentarDeNovo: () => void;
 }) {
-  // Vale a primeira sugestão lida: o número não muda enquanto a pessoa decide.
-  const [proposta, setProposta] = useState<PropostaDeLimite | null>(null);
-  const recebida = proposta ?? proporLimite(orcamento, empresas.length);
-  if (proposta === null && recebida !== null) setProposta(recebida);
-  if (recebida === null)
-    return (
-      <AvisoDeErro
-        titulo="Não foi possível carregar o limite sugerido."
-        detalhe="O servidor não informou o limite, e sem ele não dá para confirmar."
-        aoTentarDeNovo={aoTentarDeNovo}
-      />
-    );
+  // A última proposta mantém os campos montados. Só a leitura atual autoriza a revisão.
+  const [ultima, guardar] = useState<PropostaDeLimite | null>(null);
+  const atual = falhou ? null : proporLimite(orcamento, empresas.length);
+  if (atual && atual.sugestao !== ultima?.sugestao) guardar(atual);
+  const proposta = atual ?? ultima;
   return (
-    <ConfirmarInvestigacao
-      empresas={porComecar(empresas, itens)}
-      proposta={recebida}
-      enviar={enviar}
-    />
+    <>
+      {!falhou && !atual && (
+        <AvisoDeErro
+          titulo="Não foi possível carregar o limite sugerido."
+          detalhe="O servidor não informou o limite, e sem ele não dá para confirmar."
+          aoTentarDeNovo={aoTentarDeNovo}
+        />
+      )}
+      {proposta && (
+        <ConfirmarInvestigacao
+          empresas={porComecar(empresas, itens)}
+          proposta={proposta}
+          atual={atual !== null}
+          enviar={enviar}
+        />
+      )}
+    </>
   );
 }
 
@@ -206,6 +213,7 @@ function Empresas({
         <Confirmacao
           empresas={empresas}
           lida={lida}
+          falhou={lista.erro !== null}
           enviar={confirmar}
           aoTentarDeNovo={lista.recarregar}
         />
