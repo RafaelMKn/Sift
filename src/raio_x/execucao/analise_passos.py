@@ -1,0 +1,733 @@
+"""Os seis passos retomáveis da análise (#374). Sem agendador, transporte ou SQL."""
+
+import hashlib
+import json
+import re
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from typing import Protocol
+
+from raio_x import analise, claims_site, oportunidades, proposicao_ia
+from raio_x.discovery import Candidato, ResolvedorDeEmpresas
+from raio_x.empresas import Alvo, ResourceIdentity, ServicoEmpresas
+from raio_x.evidencias import (
+    ServicoEvidencias,
+    SituacaoDoClaim,
+    SituacaoDoSite,
+    TipoEvidencia,
+    TrechoNaoEncontrado,
+    cita_so_a_unidade,
+    situacao_do_site,
+)
+from raio_x.evidencias.servico import FONTES_SITE, MAX_TRECHO
+from raio_x.execucao import alvo, cadastro
+from raio_x.execucao.analise_modelo import (
+    CodigoDaAnalise,
+    CodigoDoSite,
+    CodigoIA,
+    FitAvaliado,
+    Passo,
+    RegistroDoFit,
+    ResultadoDaOferta,
+    ResultadoDoPasso,
+    id_da_analise,
+)
+from raio_x.guardrails_crawl import analisar_conteudo
+from raio_x.mascara_cpf import mascarar_cpf_no_nome
+from raio_x.observacoes import ServicoObservacoes, Snapshot, SourceOccurrence
+from raio_x.oportunidades import EntradaDaAnalise, FitDaOferta, OfertaAnalisada
+from raio_x.proposicao_ia import CodigoDaProposicao, ResultadoDaProposicao
+from raio_x.rubricas import (
+    ResultadoDeCobertura,
+    TipoDeNegocio,
+    avaliar_cobertura,
+    rubrica_padrao,
+)
+from raio_x.site.extracao import (
+    LIMITE_TRECHO,
+    Campo,
+    DadosDoSite,
+    ExtracaoInvalida,
+    extrair,
+)
+from raio_x.site.texto import ler_pagina
+
+
+def _sha(*partes: object) -> str:
+    return hashlib.sha256(json.dumps(partes, sort_keys=True).encode()).hexdigest()
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Origem:
+    """A porta fornece a investigação concluída inteira, inicial primeiro, e ofertas ativas."""
+
+    candidato: Candidato
+    snapshot_ids: tuple[str, ...]
+    ofertas: tuple[OfertaAnalisada, ...]
+    tipo_negocio: TipoDeNegocio | None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Plano:
+    resolucao: alvo.AlvoResolvido
+    snapshot_ids: tuple[str, ...]
+    ofertas: tuple[OfertaAnalisada, ...]
+    tipo_negocio: TipoDeNegocio | None
+
+    @property
+    def escopo_cadastro(self) -> str:
+        return hashlib.sha256((self.resolucao.cnpj or "").encode()).hexdigest()
+
+    @property
+    def alvo(self) -> Alvo:
+        if self.resolucao.alvo is None:
+            raise ValueError("Alvo ambíguo.")
+        return self.resolucao.alvo
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ClaimsDaPagina:
+    situacao_do_site: SituacaoDoSite
+    identidade_completa: bool
+    registro: claims_site.ResultadoDoRegistro
+    codigo: CodigoDoSite | None = None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Montagem:
+    entrada: EntradaDaAnalise
+    registro_do_fit: RegistroDoFit
+    proposta: ResultadoDaProposicao | None
+    oportunidade: oportunidades.Oportunidade
+    briefing: oportunidades.Briefing
+    leitura: ResultadoDaOferta
+
+
+type Conteudo = (
+    Plano
+    | cadastro.ResultadoDoCadastro
+    | ClaimsDaPagina
+    | ResultadoDeCobertura
+    | tuple[FitAvaliado, ...]
+    | Montagem
+    | None
+)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Item:
+    resultado: ResultadoDoPasso
+    conteudo: Conteudo = None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Chave:
+    workspace_id: str
+    analise_id: str
+    passo: Passo
+    escopo: str
+
+
+class Armazenamento(Protocol):
+    """A transação abrange os serviços injetados, a conclusão e o acerto de tokens."""
+
+    def origem(self, workspace_id: str, investigacao: str) -> Origem: ...
+    def transacao(self) -> AbstractContextManager[None]: ...
+    def obter(self, chave: Chave) -> Item | None: ...
+    def concluir(self, chave: Chave, item: Item) -> None: ...
+    def buscar_fit(
+        self, workspace_id: str, chave_do_fit: str
+    ) -> FitAvaliado | None: ...
+
+
+class Tokens(Protocol):
+    """Reserva pelo máximo. O dono é a análise. A porta liga o orçamento da prospecção."""
+
+    def reservar(self, dono: str, maximo: int) -> bool: ...
+    def confirmar(self, dono: str, gasto: int) -> None: ...
+    def liberar(self, dono: str) -> None: ...
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class IA:
+    provedor: str
+    modelo: str
+    cliente_fit: Callable[[str, str], str]
+    executar: proposicao_ia.Executor
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _Pagina:
+    snapshot: Snapshot
+    origem: SourceOccurrence
+    html: str
+
+    def dados(self) -> DadosDoSite:
+        return extrair(self.origem.referencia_de_origem, self.html)
+
+
+def _filtrar(
+    dados: DadosDoSite, situacao: SituacaoDoSite, completa: bool, cnpj: str | None
+) -> DadosDoSite:
+    """A decisão usa o contexto em memória, antes de qualquer strip ou recorte."""
+
+    def contatos(campos: tuple[Campo, ...]) -> tuple[Campo, ...]:
+        if not completa:
+            return ()
+        if situacao != SituacaoDoSite.VARIAS_UNIDADES:
+            return campos
+        return tuple(
+            c
+            for c in campos
+            if cnpj
+            and (t := c.origem.trecho)
+            and len(t) < LIMITE_TRECHO
+            and t.strip()
+            and cita_so_a_unidade(t, cnpj)
+        )
+
+    return replace(
+        dados,
+        cnpjs=tuple(c for c in dados.cnpjs if c.valor == cnpj),
+        emails=contatos(dados.emails),
+        telefones=contatos(dados.telefones),
+        whatsapps=contatos(dados.whatsapps),
+        perfis_json=contatos(dados.perfis_json),
+        perfis_declarados=contatos(dados.perfis_declarados),
+    )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Passos:
+    workspace_id: str
+    investigacao: str
+    arm: Armazenamento
+    empresas: ServicoEmpresas
+    observacoes: ServicoObservacoes
+    evidencias: ServicoEvidencias
+    resolvedor: ResolvedorDeEmpresas
+    ler_cadastro: cadastro.LerCadastro
+    fonte_restrita: Callable[[str], bool]
+    prazo: timedelta
+    agora: Callable[[], datetime]
+    tokens: Tokens
+    ia: IA | None
+
+    @property
+    def id(self) -> str:
+        return id_da_analise(self.workspace_id, self.investigacao)
+
+    def _chave(self, passo: Passo, escopo: str) -> Chave:
+        return Chave(self.workspace_id, self.id, passo, escopo)
+
+    def _executar(
+        self,
+        passo: Passo,
+        escopo: str | Callable[[], str],
+        fazer: Callable[[], Conteudo],
+    ) -> Item:
+        try:
+            chave = self._chave(passo, escopo() if callable(escopo) else escopo)
+            if anterior := self.arm.obter(chave):
+                return anterior
+            with self.arm.transacao():
+                if anterior := self.arm.obter(chave):
+                    return anterior
+                valor = fazer()
+                codigo = valor.codigo if isinstance(valor, ClaimsDaPagina) else None
+                item = Item(ResultadoDoPasso(passo, codigo=codigo), valor)
+                self.arm.concluir(chave, item)
+            return item
+        except Exception:  # noqa: BLE001 — nem a exceção nem a entrada saem do passo.
+            return Item(ResultadoDoPasso.falha(passo))
+
+    def _pagina(self, sid: str) -> _Pagina:
+        ws = self.workspace_id
+        snap = self.observacoes.obter_snapshot(ws, sid)
+        if snap is None:
+            raise ValueError("Snapshot indisponível.")
+        fonte = self.observacoes.obter_ocorrencia(ws, snap.occurrence_id)
+        if (
+            not fonte
+            or fonte.execucao != self.investigacao
+            or fonte.fonte not in FONTES_SITE
+        ):
+            raise ValueError("Origem inválida.")
+        bruto = self.observacoes.ler_conteudo(ws, sid)
+        if not bruto or hashlib.sha256(bruto).hexdigest() != snap.sha256:
+            raise ValueError("Conteúdo indisponível.")
+        return _Pagina(snap, fonte, bruto.decode())
+
+    def preparar_analise(self) -> Item:
+        return self._executar(Passo.PREPARAR, self.investigacao, self._preparar)
+
+    def _preparar(self) -> Plano:
+        ws = self.workspace_id
+        origem = self.arm.origem(ws, self.investigacao)
+        ofertas: dict[str, OfertaAnalisada] = {}
+        for o in origem.ofertas:
+            if (
+                o.workspace_id != ws
+                or not o.oferta_id.strip()
+                or ofertas.setdefault(o.oferta_id, o) != o
+            ):
+                raise ValueError("Oferta incompatível.")
+        ids = tuple(dict.fromkeys(origem.snapshot_ids))
+        cnpjs: list[str] = []
+        for sid in ids:
+            pagina = self._pagina(sid)
+            try:
+                dados = pagina.dados()
+            except ExtracaoInvalida:
+                continue  # A recusa será do item desta página.
+            cnpjs.extend(c.valor for c in dados.cnpjs if isinstance(c, Campo))
+        resolucao = alvo.resolver(
+            origem.candidato,
+            workspace_id=ws,
+            empresas=self.empresas,
+            resolvedor=self.resolvedor,
+            cnpjs_do_site=cnpjs,
+            ler_cadastro=self.ler_cadastro,
+            transacao=nullcontext,
+        )
+        return Plano(resolucao, ids, tuple(ofertas.values()), origem.tipo_negocio)
+
+    def _plano(self) -> Plano:
+        item = self.arm.obter(self._chave(Passo.PREPARAR, self.investigacao))
+        if not item or not isinstance(item.conteudo, Plano):
+            raise ValueError("Análise não preparada.")
+        return item.conteudo
+
+    def registrar_cadastro(self) -> Item:
+
+        def registrar() -> cadastro.ResultadoDoCadastro | None:
+            plano = self._plano()
+            if not plano.resolucao.cnpj:
+                return None
+            return cadastro.registrar(
+                workspace_id=self.workspace_id,
+                alvo=plano.alvo,
+                execucao=self.id,
+                ler_cadastro=self.ler_cadastro,
+                empresas=self.empresas,
+                observacoes=self.observacoes,
+                evidencias=self.evidencias,
+                fonte_restrita=self.fonte_restrita,
+                transacao=nullcontext,
+                agora=self.agora,
+            )
+
+        return self._executar(
+            Passo.CADASTRO, lambda: self._plano().escopo_cadastro, registrar
+        )
+
+    def registrar_claims(self, snapshot_id: str) -> Item:
+        return self._executar(
+            Passo.CLAIMS, snapshot_id, lambda: self._claims(snapshot_id)
+        )
+
+    def _identidade(
+        self, plano: Plano, atual: _Pagina, dados: DadosDoSite
+    ) -> tuple[SituacaoDoSite, bool]:
+        cnpjs: list[str] = []
+        completa = True
+        for sid in plano.snapshot_ids:
+            pagina = atual if sid == atual.snapshot.snapshot_id else self._pagina(sid)
+            if (pagina.origem.recurso_tipo, pagina.origem.recurso_valor) != (
+                atual.origem.recurso_tipo,
+                atual.origem.recurso_valor,
+            ):
+                continue
+            try:
+                pagina_lida = dados if pagina is atual else pagina.dados()
+            except ExtracaoInvalida:
+                completa = False
+                continue
+            if not isinstance(pagina_lida.cnpjs, tuple):
+                raise ValueError("Coleção de identidade inválida.")
+            completa &= pagina_lida.identidade_completa is True
+            cnpjs.extend(c.valor for c in pagina_lida.cnpjs)
+        return situacao_do_site(cnpjs, plano.resolucao.cnpj), completa
+
+    def _claims(self, sid: str) -> ClaimsDaPagina:
+        plano = self._plano()
+        if sid not in plano.snapshot_ids:
+            raise ValueError("Página fora da investigação.")
+        pagina = self._pagina(sid)
+        dados = pagina.dados()
+        situacao, completa = self._identidade(plano, pagina, dados)
+        cnpj = plano.resolucao.cnpj
+        if situacao == SituacaoDoSite.DIVERGENTE:
+            codigo = CodigoDoSite.OUTRO_CNPJ if cnpj else CodigoDoSite.CNPJ_SEM_VINCULO
+            return ClaimsDaPagina(
+                situacao, completa, claims_site.ResultadoDoRegistro(), codigo
+            )
+        fonte = pagina.origem
+        recurso = ResourceIdentity(
+            self.workspace_id, fonte.recurso_tipo, fonte.recurso_valor, fonte.criado_em
+        )
+        registro = claims_site.registrar(
+            self.workspace_id,
+            _filtrar(dados, situacao, completa, cnpj),
+            plano.alvo,
+            snapshot=pagina.snapshot,
+            ocorrencia=fonte,
+            recurso=recurso,
+            evidencias=self.evidencias,
+            observacoes=self.observacoes,
+            empresas=self.empresas,
+            fonte_restrita=self.fonte_restrita,
+        )
+        return ClaimsDaPagina(situacao, completa, registro)
+
+    def _situacoes(self, plano: Plano) -> tuple[SituacaoDoClaim, ...]:
+        cadastral = self.arm.obter(self._chave(Passo.CADASTRO, plano.escopo_cadastro))
+        ids: set[str] = set()
+        if cadastral and isinstance(cadastral.conteudo, cadastro.ResultadoDoCadastro):
+            ids.update(c.claim_id for c in cadastral.conteudo.claims)
+        for sid in plano.snapshot_ids:
+            item = self.arm.obter(self._chave(Passo.CLAIMS, sid))
+            if item and isinstance(item.conteudo, ClaimsDaPagina):
+                ids.update(r.claim_id for r in item.conteudo.registro.registradas)
+        return tuple(
+            self.evidencias.situacao(self.workspace_id, cid, prazo=self.prazo)
+            for cid in sorted(ids)
+        )
+
+    def avaliar_cobertura(self) -> Item:
+        def avaliar() -> ResultadoDeCobertura | None:
+            plano = self._plano()
+            if plano.tipo_negocio is None:
+                return None
+            return avaliar_cobertura(plano.tipo_negocio, self._situacoes(plano))
+
+        return self._executar(Passo.COBERTURA, lambda: rubrica_padrao().versao, avaliar)
+
+    def avaliar_fit(self) -> Item:
+        return self._executar(
+            Passo.FIT,
+            lambda: _escopo_fit(self._plano()),
+            lambda: _avaliar(self, self._plano()),
+        )
+
+    def montar_oportunidade(self, oferta_id: str) -> Item:
+        return self._executar(
+            Passo.OPORTUNIDADE, oferta_id, lambda: self._montar(oferta_id)
+        )
+
+    def _montar(self, oferta_id: str) -> Montagem:
+        plano = self._plano()
+        oferta = next(o for o in plano.ofertas if o.oferta_id == oferta_id)
+        item = self.arm.obter(self._chave(Passo.FIT, _escopo_fit(plano)))
+        if item and isinstance(item.conteudo, tuple):
+            calculo = next(c for c in item.conteudo if c.fit.oferta_id == oferta_id)
+        else:
+            calculo = _nulo(
+                self, plano, oferta, _sha(self.id, oferta_id), "avaliar_fit_falhou"
+            )
+        entrada = EntradaDaAnalise(
+            self.workspace_id,
+            plano.alvo,
+            oferta,
+            calculo.fit,
+            _sem_contatos(self, plano),
+        )
+        em = self.agora()
+        oid = _sha(self.id, oferta_id, calculo.registro_do_fit.chave_do_fit)
+        base = oportunidades.montar_oportunidade(entrada, oportunidade_id=oid, em=em)
+        codigo, proposta = _propor(self, calculo, entrada, base)
+        if proposta and proposta.codigo == CodigoDaProposicao.PROPOSTA:
+            base = oportunidades.montar_oportunidade(
+                entrada, proposta.proposicao, oportunidade_id=oid, em=em
+            )
+        ids = {s.claim_id for s in base.citacoes()}
+        briefing = oportunidades.montar_briefing(
+            base, (s for s in entrada.claims if s.claim.claim_id in ids), em=em
+        )
+        leitura = ResultadoDaOferta(oferta_id, base.estado, base.motivos, codigo)
+        return Montagem(
+            entrada, calculo.registro_do_fit, proposta, base, briefing, leitura
+        )
+
+
+# Não repassar destinos de links, usuários, contatos ou documentos, mesmo em texto livre.
+_LINK = re.compile(
+    r"\[[^\[\]\n]*\]\([^\n)]*\)|(?:https?://|www\.|mailto:|tel:)\S+|(?<!\S)\S*@\S+|\b(?:instagram|facebook|linkedin|tiktok|youtube|twitter|x)(?:\.\w+){0,2}/\S+",
+    re.I,
+)
+_NUMERO = re.compile(r"\+?\(?\d(?:[\s./()+–-]*\d){7,}")
+_CONTATOS = frozenset({"telefone", "email", "perfil_social", "cnpj"})
+
+
+def _limpar(texto: str) -> str:
+    texto = _LINK.sub("[contato]", texto)
+    return _NUMERO.sub("[número]", mascarar_cpf_no_nome(texto))
+
+
+def _escopo_fit(plano: Plano) -> str:
+    return _sha(sorted(o.oferta_id for o in plano.ofertas))
+
+
+def _sem_contatos(p: Passos, plano: Plano) -> tuple[SituacaoDoClaim, ...]:
+    return tuple(s for s in p._situacoes(plano) if s.claim.campo not in _CONTATOS)
+
+
+def _nulo(
+    p: Passos, plano: Plano, oferta: OfertaAnalisada, chave: str, codigo: str
+) -> FitAvaliado:
+    return FitAvaliado(
+        FitDaOferta(p.workspace_id, plano.alvo, oferta.oferta_id, "sem_dados", None),
+        RegistroDoFit(chave, codigo),
+    )
+
+
+def _chave_fit(
+    p: Passos,
+    plano: Plano,
+    oferta: OfertaAnalisada,
+    claims: tuple[SituacaoDoClaim, ...],
+) -> str:
+    fit = FitDaOferta(p.workspace_id, plano.alvo, oferta.oferta_id, "sem_dados", None)
+    entrada = EntradaDaAnalise(p.workspace_id, plano.alvo, oferta, fit, claims)
+    ia = p.ia
+    return _sha(
+        oportunidades.chave_de_entrada(entrada),
+        plano.snapshot_ids[:1],
+        plano.tipo_negocio,
+        (ia.provedor, ia.modelo) if ia else None,
+        analise.PROMPT_SISTEMA,
+    )
+
+
+def _impedimento(ia: IA | None) -> CodigoIA | None:
+    if ia is None or not callable(ia.cliente_fit) or not callable(ia.executar):
+        return CodigoDaAnalise.SEM_IA
+    if ia.provedor not in proposicao_ia.PROVEDORES_COM_TETO:
+        return CodigoDaProposicao.PROVEDOR_SEM_TETO
+    return None
+
+
+def _texto_inicial(p: Passos, pagina: _Pagina) -> str | CodigoDaAnalise:
+    if p.fonte_restrita(pagina.origem.politica_fonte) is not False:
+        return CodigoDaAnalise.SEM_PAGINA
+    texto = ler_pagina(pagina.origem.referencia_de_origem, pagina.html).markdown
+    diagnostico, limpo = analisar_conteudo(texto)  # type: ignore[no-untyped-call]
+    if diagnostico["sinais_erro"]:
+        return CodigoDaAnalise.PAGINA_DE_ERRO
+    return _limpar(limpo).strip() or CodigoDaAnalise.SEM_PAGINA
+
+
+def _referencias(
+    p: Passos, pagina: _Pagina, fit: analise.Fit, texto: str
+) -> tuple[str, ...]:
+    ids = set()
+    for citacao in fit.evidencias:
+        trecho = citacao.trecho.strip()
+        if (
+            not trecho
+            or len(trecho) > MAX_TRECHO
+            or trecho not in texto
+            or _limpar(trecho) != trecho
+        ):
+            continue
+        sid = pagina.snapshot.snapshot_id
+        try:
+            gravada = p.evidencias.registrar_evidencia(
+                p.workspace_id,
+                snapshot_id=sid,
+                trecho=trecho,
+                url_origem=pagina.origem.referencia_de_origem,
+                tipo=TipoEvidencia.OBSERVADO,
+                evidence_id="fit-" + _sha(sid, trecho),
+            )
+        except TrechoNaoEncontrado:
+            continue  # O trecho mascarado também precisa existir no Snapshot.
+        ids.add(gravada.entidade.evidence_id)
+    return tuple(sorted(ids))
+
+
+def _registrar_fit(
+    p: Passos,
+    plano: Plano,
+    pagina: _Pagina,
+    oferta: OfertaAnalisada,
+    chave: str,
+    fit: analise.Fit,
+    texto: str,
+) -> FitAvaliado:
+    ids = _referencias(p, pagina, fit, texto) if fit.nota is not None else ()
+    if fit.nota is not None and not ids:
+        return _nulo(p, plano, oferta, chave, CodigoDaAnalise.SEM_TRECHO)
+    valor = FitDaOferta(
+        p.workspace_id, plano.alvo, oferta.oferta_id, fit.estado, fit.nota
+    )
+    codigo = CodigoDaAnalise.AVALIADO if ids else CodigoDaAnalise.SEM_DADOS
+    return FitAvaliado(valor, RegistroDoFit(chave, codigo, ids))
+
+
+def _consultar(
+    p: Passos, ia: IA, plano: Plano, texto: str, ofertas: list[OfertaAnalisada]
+) -> list[analise.Fit] | CodigoIA:
+    produtos = [
+        {
+            "nome": _limpar(o.nome),
+            "criterio_3": _limpar(o.criterio_3),
+            "criterio_7": _limpar(o.criterio_7),
+        }
+        for o in ofertas
+    ]
+    entrada = {
+        "markdown": texto,
+        "tipo_negocio": plano.tipo_negocio,
+        "produtos": produtos,
+    }
+    esquema = json.dumps(analise.AnaliseLLM.model_json_schema(), ensure_ascii=False)
+    pedido = analise.PROMPT_SISTEMA + analise.montar_user(entrada) + esquema
+    unidade = (
+        len(pedido.encode())
+        + proposicao_ia.MARGEM_DO_PROVEDOR
+        + proposicao_ia.TETO_DE_SAIDA
+    )
+    if not p.tokens.reservar(p.id, analise.TENTATIVAS_LLM * unidade):
+        return CodigoDaAnalise.SEM_SALDO
+    feitas = 0
+
+    def chamar(sistema: str, usuario: str) -> str:
+        nonlocal feitas
+        feitas += 1
+        return ia.cliente_fit(sistema, usuario)
+
+    resposta = analise.analisar(
+        entrada, cliente=chamar, provedor=ia.provedor, modelo=ia.modelo
+    )
+    _acertar(p, feitas * unidade)
+    if resposta["fit"] is None:
+        return CodigoDaProposicao.FALHA_DO_PROVEDOR
+    return [analise.Fit.model_validate(f) for f in resposta["fit"]]
+
+
+def _acertar(p: Passos, gasto: int) -> None:
+    if gasto:
+        p.tokens.confirmar(p.id, gasto)
+    else:
+        p.tokens.liberar(p.id)
+
+
+def _conferir_fit(
+    p: Passos, plano: Plano, oferta: OfertaAnalisada, chave: str, calculo: FitAvaliado
+) -> None:
+    fit, registro = calculo.fit, calculo.registro_do_fit
+    if (fit.workspace_id, fit.alvo, fit.oferta_id, registro.chave_do_fit) != (
+        p.workspace_id,
+        plano.alvo,
+        oferta.oferta_id,
+        chave,
+    ) or (fit.nota is not None) != bool(registro.evidence_ids):
+        raise ValueError("Fit incompatível.")
+    for eid in registro.evidence_ids:
+        ev = p.evidencias.obter_evidencia(p.workspace_id, eid)
+        if not ev or ev.snapshot_id not in plano.snapshot_ids[:1] or ev.restrita:
+            raise ValueError("Evidência indisponível.")
+
+
+def _avaliar(p: Passos, plano: Plano) -> tuple[FitAvaliado, ...]:
+    prontos: dict[str, FitAvaliado] = {}
+    faltam: list[OfertaAnalisada] = []
+    claims = _sem_contatos(p, plano)
+    chaves = {o.oferta_id: _chave_fit(p, plano, o, claims) for o in plano.ofertas}
+    for o in plano.ofertas:
+        anterior = p.arm.buscar_fit(p.workspace_id, chaves[o.oferta_id])
+        if anterior is None:
+            faltam.append(o)
+        else:
+            _conferir_fit(p, plano, o, chaves[o.oferta_id], anterior)
+            prontos[o.oferta_id] = anterior
+    if faltam:
+        prontos.update(_calcular(p, plano, faltam, chaves))
+    return tuple(prontos[o.oferta_id] for o in plano.ofertas)
+
+
+def _calcular(
+    p: Passos, plano: Plano, ofertas: list[OfertaAnalisada], chaves: dict[str, str]
+) -> dict[str, FitAvaliado]:
+    def nulos(codigo: CodigoIA) -> dict[str, FitAvaliado]:
+        return {
+            o.oferta_id: _nulo(p, plano, o, chaves[o.oferta_id], codigo)
+            for o in ofertas
+        }
+
+    bloqueio = _impedimento(p.ia)
+    if bloqueio or p.ia is None:
+        return nulos(bloqueio or CodigoDaAnalise.SEM_IA)
+    if not plano.snapshot_ids:
+        return nulos(CodigoDaAnalise.SEM_PAGINA)
+    pagina = p._pagina(plano.snapshot_ids[0])
+    texto = _texto_inicial(p, pagina)
+    if isinstance(texto, CodigoDaAnalise):
+        return nulos(texto)
+    resposta = _consultar(p, p.ia, plano, texto, ofertas)
+    if not isinstance(resposta, list):
+        return nulos(resposta)
+    return {
+        o.oferta_id: _registrar_fit(
+            p, plano, pagina, o, chaves[o.oferta_id], fit, texto
+        )
+        for o, fit in zip(ofertas, resposta, strict=True)
+    }
+
+
+def _para_ia(entrada: EntradaDaAnalise) -> EntradaDaAnalise:
+    o = entrada.oferta
+    oferta = replace(
+        o,
+        nome=_limpar(o.nome),
+        categoria=_limpar(o.categoria),
+        descricao=_limpar(o.descricao),
+        criterio_3=_limpar(o.criterio_3),
+        criterio_7=_limpar(o.criterio_7),
+    )
+    claims = tuple(
+        replace(s, valor_vigente=_limpar(s.valor_vigente)) for s in entrada.claims
+    )
+    return replace(entrada, oferta=oferta, claims=claims)
+
+
+def _propor(
+    p: Passos,
+    calculo: FitAvaliado,
+    entrada: EntradaDaAnalise,
+    base: oportunidades.Oportunidade,
+) -> tuple[CodigoIA, ResultadoDaProposicao | None]:
+    bloqueio = _impedimento(p.ia)
+    if bloqueio or p.ia is None:
+        return bloqueio or CodigoDaAnalise.SEM_IA, None
+    if calculo.fit.estado != "pontuado" or calculo.fit.nota not in (7, 10):
+        for motivo in (
+            CodigoDaAnalise.SEM_SALDO,
+            CodigoDaProposicao.FALHA_DO_PROVEDOR,
+            CodigoDaAnalise.PAGINA_DE_ERRO,
+            CodigoDaAnalise.SEM_PAGINA,
+        ):
+            if calculo.registro_do_fit.codigo == motivo:
+                return motivo, None
+        return CodigoDaAnalise.ABAIXO, None
+    if not base.sinais:
+        return CodigoDaProposicao.SEM_SINAL, None
+    segura = _para_ia(entrada)
+    pedido = proposicao_ia.mensagem(segura, tuple(s.claim_id for s in base.sinais))
+    limite = 2 * proposicao_ia.reserva_por_tentativa(pedido)
+    if not p.tokens.reservar(p.id, limite):
+        return CodigoDaAnalise.SEM_SALDO, None
+    resultado = proposicao_ia.propor(
+        segura,
+        limite_de_tokens=limite,
+        tentativas=2,
+        prazo=120,
+        provedor=p.ia.provedor,
+        modelo=p.ia.modelo,
+        executar=p.ia.executar,
+    )
+    _acertar(p, resultado.tokens_reservados)
+    return resultado.codigo, resultado
