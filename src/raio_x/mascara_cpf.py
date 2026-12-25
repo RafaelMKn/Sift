@@ -70,3 +70,14 @@ def mascarar_cpf_no_nome(nome: str) -> str:
     while (mascarado := _NUMERO_NO_NOME.sub(trocar, nome)) != nome:
         nome = mascarado
     return nome
+
+
+def cpf_valido(numero: str) -> bool:
+    """Verifica os dois dígitos de controle de um candidato sem pontuação."""
+    if len(numero) != 11 or not numero.isdecimal() or len(set(numero)) == 1:
+        return False
+    for posicao in (9, 10):
+        soma = sum(int(d) * (posicao + 1 - i) for i, d in enumerate(numero[:posicao]))
+        if soma * 10 % 11 % 10 != int(numero[posicao]):
+            return False
+    return True

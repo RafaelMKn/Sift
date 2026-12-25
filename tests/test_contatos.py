@@ -1,5 +1,8 @@
 """Extração determinística de telefones e e-mails do markdown coletado (raio_x.contatos)."""
 
+import pytest
+from test_catalogo_rfb_cpf import _dv, _pontuado
+
 from raio_x.contatos import LIMITE, extrair_contatos
 
 
@@ -89,3 +92,23 @@ def test_dedupe_ordem_e_limite():
 
 def test_texto_vazio():
     assert extrair_contatos("") == {"telefones": [], "emails": []}
+
+
+@pytest.mark.parametrize("corpo", ["119000313", "011300313"], ids=["celular", "fixo"])
+@pytest.mark.parametrize(
+    "modelo", ["CPF {}", "cpf: {}", "{} (CPF)", "CPF: https://wa.me/{}"]
+)
+def test_issue_313_cpf_rotulado_nao_vira_contato(corpo, modelo, caplog):
+    # Prefixos de teste, contador da issue e os dois verificadores calculados.
+    cpf = corpo + _dv(corpo) + _dv(corpo + _dv(corpo))
+    assert extrair_contatos(modelo.format(cpf))["telefones"] == []
+    assert cpf not in caplog.text
+
+
+@pytest.mark.parametrize("corpo", ["119000313", "011300313"])
+def test_issue_313_sem_rotulo_ou_junto_a_outro_cpf_preserva_telefone(corpo):
+    numero = corpo + _dv(corpo) + _dv(corpo + _dv(corpo))
+    esperado = ["55" + numero.lstrip("0")]
+    assert _e164(numero) == esperado
+    assert _e164(f"CPF {_pontuado(numero)} Celular {numero}") == esperado
+    assert _e164(f"{numero} CPF {_pontuado(numero)}") == esperado

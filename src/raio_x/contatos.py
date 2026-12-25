@@ -15,6 +15,8 @@ Ordem de aparição preservada, sem duplicatas, no máximo LIMITE de cada.
 import re
 from urllib.parse import unquote
 
+from raio_x.mascara_cpf import cpf_valido
+
 LIMITE = 5
 
 _IMG = re.compile(r"!\[[^\]]*\]\([^)]*\)")
@@ -150,6 +152,19 @@ def _email_valido(email: str) -> bool:
     return ".." not in email and not local.startswith(".") and not local.endswith(".")
 
 
+def _cpf_rotulado(m: re.Match[str]) -> bool:
+    """Use a posição original, antes de remover o zero de um suposto fixo."""
+    numero = m.group("wa_num") or m.group()
+    if not cpf_valido(numero):
+        return False
+    antes = m.string[max(0, m.start() - 80) : m.start()]
+    depois = m.string[m.end() : m.end() + 80]
+    return bool(
+        re.search(r"\bcpf\b\D*$", antes, re.I)
+        or re.match(r"\s*[(\[]\s*cpf\b", depois, re.I)
+    )
+
+
 def extrair_contatos(texto: str) -> dict:
     telefones: list[dict] = []
     emails: list[dict[str, str]] = []
@@ -161,6 +176,8 @@ def extrair_contatos(texto: str) -> dict:
             telefones.append(t)
 
     for m in _PADRAO.finditer(_limpar(texto)):
+        if _cpf_rotulado(m):
+            continue
         if m.group("wa"):
             add_tel(_de_whatsapp(m.group("wa_num")))
         elif m.group("email"):
