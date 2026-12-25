@@ -457,12 +457,15 @@ _LINK = re.compile(
     r"\[[^\[\]\n]*\]\([^\n)]*\)|(?:https?://|www\.|mailto:|tel:)\S+|(?<!\S)\S*@\S+|\b(?:instagram|facebook|linkedin|tiktok|youtube|twitter|x)(?:\.\w+){0,2}/\S+",
     re.I,
 )
-_NUMERO = re.compile(r"\+?\(?\d(?:[\s./()+–-]*\d){7,}")
+_NUMERO = re.compile(r"\+?\(?[0-9](?:[\s./()+–-]*[0-9]){7,}")
 _CONTATOS = frozenset({"telefone", "email", "perfil_social", "cnpj"})
 
 
 def _limpar(texto: str) -> str:
     texto = _LINK.sub("[contato]", texto)
+    # O padrão é ASCII (#188). Dígitos decimais de outros alfabetos também são privados.
+    if not texto.isascii():
+        texto = "".join(str(int(c)) if c.isdecimal() else c for c in texto)
     return _NUMERO.sub("[número]", mascarar_cpf_no_nome(texto))
 
 

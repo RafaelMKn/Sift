@@ -575,3 +575,21 @@ def test_citacao_excede_o_maximo():
     assert (
         montagem.entrada.fit.nota is None and not montagem.registro_do_fit.evidence_ids
     )
+
+
+@pytest.mark.parametrize("zero", [0x0660, 0x06F0, 0xFF10])
+def test_documentos_e_contato_com_digitos_unicode(zero):
+    def converter(texto):
+        return "".join(chr(zero + int(c)) if c.isdecimal() else c for c in texto)
+
+    marcas = (CNPJ, CPF, TEL)
+    texto = " | ".join(map(converter, marcas))
+    p = criar(
+        pagina(f"{TRECHO}</p><p>{texto}", nome=NOME + " " + converter(CPF)),
+        com_cadastro=True,
+    )
+    montagem = rodar(p)[-1]
+    assert montagem.leitura.codigo_da_ia == "proposta" and len(p.tokens.pedidos) == 2
+    for _, pedido in p.tokens.pedidos:
+        for marca in marcas:
+            assert marca not in pedido and converter(marca) not in pedido
