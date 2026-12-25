@@ -204,6 +204,12 @@ texto. O campo `descartes_contato` traz pares de campo e código, sem valor.
 Rótulo de CPF e grafia de CPF são motivos para não tratar o número como telefone.
 No texto solto, onze dígitos contíguos exigem indicação de telefone, salvo 0800.
 
+Na extração de contatos, onze dígitos seguidos com verificadores de CPF válidos e
+rótulo de CPF associado não geram telefone nem link de WhatsApp. A conferência
+ocorre antes de retirar o zero inicial de um possível fixo. Sem o rótulo, a
+coincidência dos verificadores não elimina um celular. Um CPF pontuado entre o
+rótulo e outro número separa os dois.
+
 ### WhatsApp declarado
 
 Só entra o número que o próprio site escreveu:
@@ -385,7 +391,7 @@ resultado = consultar_cnpj(
 - **Um CNPJ.** `raio_x.empresas.normalizar_cnpj` confere os dígitos antes de qualquer efeito. Lista, lote e CNPJ inválido levantam `IdentidadeInvalida`, sem eco do valor.
 - **Transporte injetado.** Recebe a URL e o prazo em segundos (`PRAZO_S`, 10) e devolve o status e o corpo em partes de `bytes`. Ele responde por aplicar o prazo às esperas de rede, levantar `TimeoutError` quando o prazo acaba, não seguir redirect, não repetir o pedido e não guardar cache.
 - **Ritmo.** No máximo 1 pedido por segundo no processo, entre os inícios, com `raio_x.site.ritmo.Ritmo`. O limite **não** coordena processos diferentes. Uma falha não gera outro pedido.
-- **Campos.** Saem só razão social, nome fantasia, situação cadastral, CNAE principal (7 dígitos), município e UF, lidos das chaves `razao_social`, `nome_fantasia`, `descricao_situacao_cadastral`, `cnae_fiscal`, `municipio` e `uf` do [dicionário do Minha Receita](https://docs.minhareceita.org/dicionario/) (`descricao_situacao_cadastral` e `municipio` são campos que o provedor enriquece). As outras chaves são descartadas na leitura do JSON. Razão social e nome fantasia passam por `mascarar_cpf_no_nome`. Campo ausente, nulo ou em branco é `None`.
+- **Campos.** Saem só razão social, nome fantasia, situação cadastral, CNAE principal (7 dígitos), município e UF, lidos das chaves `razao_social`, `nome_fantasia`, `descricao_situacao_cadastral`, `cnae_fiscal`, `municipio` e `uf` do [dicionário do Minha Receita](https://docs.minhareceita.org/dicionario/) (`descricao_situacao_cadastral` e `municipio` são campos que o provedor enriquece). As outras chaves são descartadas na leitura do JSON. Razão social e nome fantasia passam pela [mesma máscara de CPF do catálogo](mascara-cpf.md). Campo ausente, nulo ou em branco é `None`.
 - **Sem destino.** O resultado não é gravado, não entra em cache, log ou exportação e não é Evidência nem pista. O `repr` não mostra os dados.
 
 Sem dados, `motivo` é `indisponivel` e `codigo` diz por quê. A ausência não é nota: não reprova o Lead nem interrompe outra fonte.

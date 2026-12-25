@@ -1,6 +1,6 @@
-"""Máscara de CPF no nome empresarial (#129, #213).
+"""Máscara de CPF em texto livre (#129, #213, #313).
 
-Regra geral, na camada mais baixa: usada pela carga do catálogo e pela consulta de CNPJ.
+Regra comum ao catálogo, ao verificador de resíduos, ao site e à base de empresas.
 """
 
 from __future__ import annotations
@@ -11,65 +11,55 @@ import re
 # original sobrevive nem somado a outro campo.
 CPF_MASCARA = "***.***.***-**"
 
-# Dígito é só `[0-9]` (ASCII): a decodificação ISO-8859-1 não produz outros algarismos
-# decimais, e `¹ ² ³` (nem dígito de outro sistema) não formam um número. Cadeia é uma
-# sequência de dígitos unidos, dois a dois, por no máximo um separador (`.`, `-`, espaço ou
-# `/`). A cadeia vale INTEIRA, nas duas pontas: de 9 a 11 dígitos vira a máscara; de 12 em
-# diante fica como está, inteira (#213). A ordem das alternativas importa: o CNPJ (14
-# dígitos, com ou sem pontuação) é reconhecido antes, para não ser tratado como número
-# pessoal. Depois dele:
-# - `cpf`: o CPF no formato antigo da #129 (11 dígitos 3-3-3-2). Para ele, só `.`, `-` e
-#   `/` colam um número vizinho à cadeia; o espaço separa dois números, como na #129
-#   (rótulo `0001 <CPF>`, `<CPF> <CNPJ>`), então um vizinho por espaço não o protege. Com
-#   vizinho colado, ele fica inteiro (L-051). Exceção histórica: `<CPF>-5` (hífen e UM
-#   dígito isolado) sai mascarado e o `-5` fica;
-# - `numero`: de 9 a 11 dígitos, contíguos ou com um separador (inclusive espaço) entre
-#   dois dígitos quaisquer, em qualquer posição do nome e colados ou não a letras, sem
-#   dígito nem `<separador><dígito>` nas pontas. Deixa de fora o número de 12 dígitos ou
-#   mais e o de 8 ou menos (série, lote, protocolo, ano, "24 Horas").
+# A #213 conserva ainda o critério de 9 e 10 dígitos ASCII, com separador simples.
+# O CPF antigo separado por espaço de outro número e o sufixo -5 continuam
+# independentes. O CNPJ tem precedência sobre qualquer trecho de 11 dígitos.
 _SEPARADOR = r"[. /\-]"
 _COLA = r"[./-]"
 _FIM_DA_CADEIA = rf"(?![0-9])(?!{_SEPARADOR}[0-9])"
+# Palavras podem separar blocos inteiros. Dentro dos blocos, admita
+# separadores não alfanuméricos sem somar números de frases distintas.
+_BLOCO = r"(?:\d{3}[^\d*]*){3}\d{2}"
+_CNPJ = r"\d{2}[. ]?\d{3}[. ]?\d{3}[/ ]?\d{4}[- ]?\d{2}"
+_SINAL = r"(?:[^\w\s*]|_)"
+_BLOCOS_VISIVEIS = re.compile(r"(?:\d{3}\D+){3}\d{2}")
 _NUMERO_NO_NOME = re.compile(
-    r"(?P<cnpj>(?<![0-9])[0-9]{2}\.?[0-9]{3}\.?[0-9]{3}/?[0-9]{4}-?[0-9]{2}(?![0-9]))"
-    rf"|(?P<cpf>(?<![0-9])(?<![0-9]{_COLA})"
-    r"[0-9]{3}[. ]?[0-9]{3}[. ]?[0-9]{3}[-. ]?[0-9]{2}"
-    rf"(?![0-9])(?:(?!{_COLA}[0-9])|(?=-[0-9](?![0-9])(?!{_COLA}[0-9]))))"
-    rf"|(?P<numero>(?<![0-9])(?<![0-9]{_SEPARADOR})"
-    rf"(?:[0-9]{_SEPARADOR}?){{8,10}}[0-9]{_FIM_DA_CADEIA})"
+    rf"(?P<cnpj>(?<!\d)(?<!\d{_COLA}){_CNPJ}(?!\d)(?!{_COLA}\d))"
+    rf"|(?P<cpf>(?<!\d)(?<!\d{_COLA}){_BLOCO}"
+    rf"(?!\d)(?:(?!{_COLA}\d)|(?=-\d(?!\d)(?!{_COLA}\d))))"
+    rf"|(?P<serie>(?<!\d)\d(?:{_SINAL}*\d){{11,}})"
+    # Um espaço isolado pode separar o rótulo numérico de uma série de oito
+    # dígitos. Em blocos por espaço, exija o espaço nas três divisões.
+    r"|(?P<espacados>(?<!\d)\d{3,} \d{3} \d{3} \d{2,}(?![\W_]*\d))"
+    r"|(?P<blocos>(?<!\d)\d{3,}(?! \d)[^\d*]+(?:\d{3}[^\d*]+){2}\d{2,}(?![\W_]*\d))"
+    rf"|(?P<intercalado>(?<!\d)(?<!\d{_COLA})\d(?:[\W_]*\d){{10}}(?!{_SINAL}*\d))"
+)
+# Só depois dos documentos completos: uma quebra no meio de um CPF misto
+# pode deixar um prefixo ASCII que completa nove dígitos com o número anterior.
+_NUMERO_CURTO = re.compile(
+    rf"(?<![0-9])(?<![0-9]{_SEPARADOR})(?:[0-9]{_SEPARADOR}?){{8,10}}[0-9]{_FIM_DA_CADEIA}"
 )
 
 
 def mascarar_cpf_no_nome(nome: str) -> str:
-    """Troca por `CPF_MASCARA` a sequência de 9 a 11 dígitos do nome (#129, #213).
-
-    - Sequência de 9, 10 ou 11 dígitos ASCII (`[0-9]`), contígua ou com um separador
-      (`.`, `-`, espaço ou `/`) entre dois dígitos, em qualquer posição do nome e colada
-      ou não a letras. A cadeia INTEIRA de dígitos e separadores, nas duas pontas, precisa
-      ter de 9 a 11 dígitos: o dígito que vem depois de um separador faz parte da cadeia.
-      Duas exceções, ambas da #129 e ambas só para o CPF de 11 dígitos no formato 3-3-3-2:
-      (1) `<CPF>-5` (hífen e um único dígito isolado) sai mascarado e o `-5` fica; (2) só
-      `.`, `-` e `/` colam um vizinho, e o espaço separa dois números (`0001 <CPF>`,
-      `<CPF> <CNPJ>`): o CPF é mascarado e o vizinho vale como número próprio (9 a 11
-      dígitos mascara; 8 ou menos e 12 ou mais ficam). Preservar o CPF inteiro nesse caso
-      deixaria um CPF visível, contra a #111.
-    - Todo o resto fica como está: CNPJ (14 dígitos, com ou sem pontuação), números de 1
-      a 8 dígitos (ano, "24 Horas", série curta), cadeias de 12 dígitos ou mais (inteiras,
-      com qualquer separador, em qualquer borda, salvo quando trazem um CPF no formato
-      antigo separado do vizinho por espaço, as duas exceções acima), e dígitos que não
-      são ASCII (`²`, arábico-índico, largura total). A segunda aplicação da máscara não
-      muda o resultado.
-    """
+    """Protege CPF antes de gravar, exibir, buscar ou contar (#129, #213, #313)."""
 
     def trocar(achado: re.Match[str]) -> str:
-        return CPF_MASCARA if achado.lastgroup in ("cpf", "numero") else achado.group()
+        if achado.lastgroup == "cnpj":
+            return achado.group()
+        if achado.lastgroup == "serie" and not _serie_sensivel(achado):
+            return achado.group()
+        return CPF_MASCARA
 
     # Repete até estabilizar: trocar uma sequência pode deixar a vizinha como cadeia própria
     # (`<CPF> <9 dígitos>`), e a segunda aplicação da máscara não pode mudar o resultado.
     # Cada volta troca dígitos por `*`, então o laço termina.
-    while (mascarado := _NUMERO_NO_NOME.sub(trocar, nome)) != nome:
+    while True:
+        completo = _NUMERO_NO_NOME.sub(trocar, nome)
+        mascarado = _NUMERO_CURTO.sub(CPF_MASCARA, completo)
+        if mascarado == nome:
+            return nome
         nome = mascarado
-    return nome
 
 
 def cpf_valido(numero: str) -> bool:
@@ -81,3 +71,27 @@ def cpf_valido(numero: str) -> bool:
         if soma * 10 % 11 % 10 != int(numero[posicao]):
             return False
     return True
+
+
+def tem_sequencia_sensivel(nome: str) -> bool:
+    """Indica resíduo após a máscara, sem expor o nome nem duplicar o detector."""
+    return mascarar_cpf_no_nome(nome) != nome
+
+
+def rotulo_cpf(achado: re.Match[str]) -> bool:
+    """O rótulo anterior não atravessa outro número para atingir este."""
+    antes = achado.string[max(0, achado.start() - 80) : achado.start()]
+    depois = achado.string[achado.end() : achado.end() + 80]
+    return bool(
+        re.search(r"\bcpf\b\D*$", antes, re.I)
+        or re.match(r"\s*[(\[]\s*cpf\b", depois, re.I)
+        or re.fullmatch(r"\s*[-:–]?\s*cpf[.\s]*", depois, re.I)
+    )
+
+
+def _serie_sensivel(achado: re.Match[str]) -> bool:
+    """Uma janela basta para proteger a cadeia, inclusive janelas sobrepostas."""
+    if rotulo_cpf(achado) or _BLOCOS_VISIVEIS.search(achado.group()):
+        return True
+    digitos = re.sub(r"\D", "", achado.group())
+    return any(cpf_valido(digitos[i : i + 11]) for i in range(len(digitos) - 10))

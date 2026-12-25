@@ -470,3 +470,15 @@ def test_consulta_ativada_funciona_e_o_gate_continua_negando_a_mesma_fonte():
         False,
         "fonte_condicional_sem_contexto",
     )
+
+
+def test_issue_313_consulta_mascara_sem_eco_na_falha(caplog):
+    relogio = Relogio()
+    cpf = "111\u200b222\u200b333–44"  # mesma sequência sintética inválida do teste dos nomes
+    corpo = resposta(razao_social=f"Exemplo {cpf}", nome_fantasia=cpf)
+    resultado = chamar(Transporte(relogio, partes=[corpo]), relogio)
+    assert resultado.dados.razao_social == "Exemplo ***.***.***-**"
+    assert resultado.dados.nome_fantasia == "***.***.***-**"
+    falha = chamar(Transporte(relogio, erro=ValueError(cpf)), relogio)
+    assert falha.codigo == Codigo.FALHA_NO_TRANSPORTE
+    assert cpf not in repr(falha) + repr(resultado.dados) + caplog.text

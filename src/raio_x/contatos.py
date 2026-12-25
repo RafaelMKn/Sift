@@ -15,7 +15,7 @@ Ordem de aparição preservada, sem duplicatas, no máximo LIMITE de cada.
 import re
 from urllib.parse import unquote
 
-from raio_x.mascara_cpf import cpf_valido
+from raio_x.mascara_cpf import cpf_valido, rotulo_cpf
 
 LIMITE = 5
 
@@ -155,14 +155,13 @@ def _email_valido(email: str) -> bool:
 def _cpf_rotulado(m: re.Match[str]) -> bool:
     """Use a posição original, antes de remover o zero de um suposto fixo."""
     numero = m.group("wa_num") or m.group()
-    if not cpf_valido(numero):
-        return False
-    antes = m.string[max(0, m.start() - 80) : m.start()]
-    depois = m.string[m.end() : m.end() + 80]
-    return bool(
-        re.search(r"\bcpf\b\D*$", antes, re.I)
-        or re.match(r"\s*[(\[]\s*cpf\b", depois, re.I)
-    )
+    return cpf_valido(numero) and rotulo_cpf(m)
+
+
+def telefone_comercial(valor: str) -> bool:
+    """A exceção da base exige que o campo inteiro tenha formato telefônico."""
+    achado = _PADRAO.fullmatch(valor.strip())
+    return bool(achado and (achado.group("tel") or achado.group("tel0800")))
 
 
 def extrair_contatos(texto: str) -> dict:

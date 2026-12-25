@@ -96,7 +96,7 @@ def test_texto_vazio():
 
 @pytest.mark.parametrize("corpo", ["119000313", "011300313"], ids=["celular", "fixo"])
 @pytest.mark.parametrize(
-    "modelo", ["CPF {}", "cpf: {}", "{} (CPF)", "CPF: https://wa.me/{}"]
+    "modelo", ["CPF {}", "cpf: {}", "{} (CPF)", "{} - CPF", "CPF: https://wa.me/{}"]
 )
 def test_issue_313_cpf_rotulado_nao_vira_contato(corpo, modelo, caplog):
     # Prefixos de teste, contador da issue e os dois verificadores calculados.
