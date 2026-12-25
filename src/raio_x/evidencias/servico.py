@@ -59,7 +59,14 @@ from raio_x.evidencias.tipos import (
     Veredito,
     VersaoDoClaim,
 )
+from raio_x.mascara_cpf import mascarar_cpf_no_nome
 from raio_x.observacoes import Linha
+from raio_x.site.extracao import (
+    LIMITE_TRECHO,
+    ExtracaoInvalida,
+    campos_da_empresa,
+    extrair,
+)
 from raio_x.verificacao_evidencia import _textos_pagina, trecho_na_pagina
 
 MIN_TRECHO = 8
@@ -69,6 +76,37 @@ MAX_CAMPO = 200
 MAX_URL = 2048
 MAX_REVISOR = 200
 MAX_MOTIVO = 2000
+
+
+VERSAO_SITE = "site-2"
+# Mesmo nome do manifesto (conferido no teste), sem importar o conector no domínio.
+FONTES_SITE = frozenset({"site", "Sites das empresas (HTTPX + lxml, Extruct)"})
+
+
+def recortes_do_site(url: str, pagina: str) -> dict[tuple[str, str, str, str], str]:
+    """Reproduz cada achado nos bytes guardados. O chamador não escolhe intervalos.
+
+    A chave contém campo, valor canônico, versão e contexto do mesmo achado.
+    O contexto não sai da memória. O serviço guarda somente o recorte reproduzido.
+    """
+    try:
+        dados = extrair(url, pagina)
+    except ExtracaoInvalida:
+        return {}
+    saida: dict[tuple[str, str, str, str], str] = {}
+    for campo, achado in campos_da_empresa(dados):
+        origem = achado.origem
+        bruto = origem.recorte
+        # O telefone já é a correspondência exata conferida pelo extrator.
+        # Nunca há autorização para liberar os caracteres vizinhos.
+        protegido = bruto if campo == "telefone" else mascarar_cpf_no_nome(bruto)
+        if campo in ("email", "perfil_social") and protegido != bruto:
+            continue
+        if not protegido or len(protegido) > LIMITE_TRECHO:
+            continue
+        chave = (campo, achado.valor, f"{VERSAO_SITE}/{origem.via}", origem.trecho)
+        saida.setdefault(chave, protegido)
+    return saida
 
 
 def _agora() -> datetime:
@@ -310,9 +348,16 @@ class ServicoEvidencias:
         snapshot = _do_workspace(
             self._obs.obter_snapshot(ws, snapshot_id), ws, "O Snapshot"
         )
-        if observation_id is not None:
+        obs = (
             self._observacao_do_snapshot(ws, observation_id, snapshot["snapshot_id"])
-        self._conferir_literal(ws, snapshot, trecho)
+            if observation_id is not None
+            else None
+        )
+        pagina = self._pagina(ws, snapshot)
+        if obs and str(obs.get("versao_extracao", "")).startswith(VERSAO_SITE + "/"):
+            trecho = self._conferir_site(ws, snapshot, obs, url, pagina, trecho)
+        else:
+            self._conferir_literal(pagina, trecho)
         restrita = self._fonte_restrita(ws, snapshot)
         dados: Linha = {
             "snapshot_id": snapshot["snapshot_id"],
@@ -349,7 +394,7 @@ class ServicoEvidencias:
             )
         return linha
 
-    def _conferir_literal(self, ws: str, snapshot: Linha, trecho: str) -> None:
+    def _pagina(self, ws: str, snapshot: Linha) -> str:
         conteudo = self._obs.ler_conteudo(ws, snapshot["sha256"])
         if conteudo is None:
             raise ReferenciaInexistente(
@@ -359,7 +404,34 @@ class ServicoEvidencias:
             raise ConteudoDivergente(
                 "O conteúdo do Snapshot não confere com o SHA-256 registrado; nada foi gravado."
             )
-        pagina = conteudo.decode("utf-8", errors="replace")
+        return conteudo.decode("utf-8", errors="replace")
+
+    def _conferir_site(
+        self, ws: str, snapshot: Linha, obs: Linha, url: str, pagina: str, trecho: str
+    ) -> str:
+        ocorrencia = _do_workspace(
+            self._obs.obter_ocorrencia(ws, snapshot["occurrence_id"]),
+            ws,
+            "A ocorrência de origem",
+        )
+        if (
+            ocorrencia.get("fonte") not in FONTES_SITE
+            or url != ocorrencia.get("referencia_de_origem")
+            or obs.get("occurrence_id") != snapshot["occurrence_id"]
+        ):
+            raise ReferenciaInexistente("A origem não corresponde ao Snapshot.")
+        chave = (obs["campo"], obs["valor"], obs["versao_extracao"])
+        for k, recorte in recortes_do_site(url, pagina).items():
+            if (
+                k[:3] == chave
+                and trecho in (k[3].strip(), recorte)
+                and len(normalizar(recorte)) >= MIN_TRECHO
+            ):
+                return recorte
+        raise TrechoNaoEncontrado("O trecho não comprova o campo na página de origem.")
+
+    @staticmethod
+    def _conferir_literal(pagina: str, trecho: str) -> None:
         if len(normalizar(trecho)) < MIN_TRECHO or not trecho_na_pagina(
             trecho, _textos_pagina(pagina)
         ):

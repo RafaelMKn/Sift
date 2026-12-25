@@ -181,3 +181,102 @@ def test_issue_293_nome_de_pessoa_com_cpf_continua_fora():
     nome = "Fulano Sintetico 000.000.001-91"
     no = EMPRESA | {"legalName": nome}
     assert valores("razao_social", no, PESSOA | {"name": nome}) == []
+
+
+# ------------------------------------------------ outra organização e empresa citada (#297)
+
+OUTRA = {"@type": "Organization", "legalName": "Outra Alheia Sintetica Ltda"}
+
+
+@pytest.mark.parametrize(
+    "nos",
+    [
+        [EMPRESA, OUTRA | {"url": "https://outra.example/"}],
+        [EMPRESA | {"url": URL}, OUTRA],
+        [
+            EMPRESA,
+            {"@type": "Event", "organizer": {"@id": "#outra"}},
+            OUTRA | {"@id": "#outra"},
+        ],
+        [EMPRESA | {"parentOrganization": OUTRA}],
+    ],
+    ids=["outro-site", "url-propria", "citada", "aninhada"],
+)
+def test_issue_297_so_a_razao_social_da_empresa_do_site_e_registrada(banco, nos):
+    resultado = banco.registrar(html(*nos))
+    assert [r.campo for r in resultado.registradas] == ["razao_social"]
+    assert {s.estado for s in banco.situacoes(resultado)} == {"observado"}
+    assert valores("razao_social", *nos) == [RAZAO]
+    assert "Alheia" not in repr(resultado)
+
+
+CITADA = EMPRESA | {"@id": "#org", "address": ENDERECO, "description": DESCRICAO}
+QUEM_CITA = {"@type": "WebSite", "publisher": {"@id": "#org"}}
+
+
+@pytest.mark.parametrize("prefixo", ["https://", "//", ""])
+@pytest.mark.parametrize("porta", ["8080", "65535", "65536", "abc", ""])
+def test_issue_297_porta_da_url_da_empresa(banco, prefixo, porta):
+    url = f"{prefixo}empresa.example:{porta}/sobre"
+    resultado = banco.registrar(html(EMPRESA | {"url": url, "address": ENDERECO}))
+    if porta in {"8080", "65535"}:
+        assert {r.campo for r in resultado.registradas} == {"razao_social", "endereco"}
+        assert {s.estado for s in banco.situacoes(resultado)} == {"observado"}
+    else:
+        assert resultado.registradas == ()
+        assert set(banco.contagens().values()) == {0}
+
+
+@pytest.mark.parametrize("ordem_inversa", [False, True])
+def test_issue_297_citada_ao_lado_da_empresa_do_site(banco, ordem_inversa):
+    propria = EMPRESA | {"url": URL, "@id": "#propria"}
+    citada = OUTRA | {"@id": "#org", "address": ENDERECO}
+    nos = [QUEM_CITA, citada, propria]
+    if ordem_inversa:
+        nos.reverse()
+    resultado = banco.registrar(html(*nos))
+    assert [r.campo for r in resultado.registradas] == ["razao_social"]
+    assert valores("razao_social", *nos) == [RAZAO]
+    assert [(d.campo, d.motivo) for d in resultado.descartadas] == [
+        (c, MotivoDoDescarte.ORGANIZACAO_CITADA) for c in ("razao_social", "endereco")
+    ]
+    assert "Alheia" not in repr(resultado)
+
+
+def test_issue_297_citada_com_mesmo_id_da_empresa_do_site(banco):
+    proprio = {"@type": "Organization", "url": URL, "@id": "#org"}
+    resultado = banco.registrar(html(QUEM_CITA, CITADA, proprio))
+    assert {r.campo for r in resultado.registradas} == {
+        "razao_social",
+        "endereco",
+        "descricao_institucional",
+    }
+    assert resultado.descartadas == ()
+
+
+def test_issue_297_empresa_citada_por_id_deixa_descarte_sem_o_valor(banco):
+    resultado = banco.registrar(html(QUEM_CITA, CITADA))
+    assert resultado.registradas == ()
+    assert [(d.campo, d.motivo) for d in resultado.descartadas] == [
+        (c, MotivoDoDescarte.ORGANIZACAO_CITADA)
+        for c in ("razao_social", "endereco", "descricao_institucional")
+    ]
+    assert "Sintetic" not in repr(resultado)
+
+
+def test_issue_297_citada_que_declara_o_site_e_registrada_sem_descarte(banco):
+    resultado = banco.registrar(html(QUEM_CITA, CITADA | {"url": URL}))
+    assert {r.campo for r in resultado.registradas} == {
+        "razao_social",
+        "endereco",
+        "descricao_institucional",
+    }
+    assert resultado.descartadas == ()
+
+
+def test_issue_297_valor_da_citada_que_outra_aceita_declara_nao_e_descartado(banco):
+    resultado = banco.registrar(html(QUEM_CITA, CITADA, EMPRESA))
+    assert {d.campo for d in resultado.descartadas} == {
+        "endereco",
+        "descricao_institucional",
+    }
