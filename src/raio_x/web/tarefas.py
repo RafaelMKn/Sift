@@ -24,6 +24,7 @@ import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
+from dataclasses import replace
 from datetime import datetime, UTC
 from functools import partial
 from pathlib import Path
@@ -33,6 +34,7 @@ from raio_x.coleta import contar_erros_inesperados, texto_erros_inesperados
 from raio_x.lotes import LIMITE_BYTES, HistoricoLotes, PlanilhaLida, ler_csv_leads
 from raio_x.pipeline import _gravar, salvar_coleta
 from raio_x.observabilidade import contexto_log, rodada_medida
+from raio_x.web.investigacoes import InvestigacoesDuraveis
 from raio_x.web.processamento import (
     avaliar_itens,
     configurar_verificacao,
@@ -105,6 +107,7 @@ class Tarefas:
         host: str = "127.0.0.1",
         execucao: ExecucaoDuravel | None = None,
     ) -> None:
+        self.investigacoes = InvestigacoesDuraveis(None)
         self.saida = Path(saida)
         self.host = host
         self.fabrica_buscador = fabrica_buscador
@@ -128,6 +131,13 @@ class Tarefas:
         )
 
     # ----------------------------------------------------------- consulta pública
+    def ligar_investigacoes(self, fila: InvestigacoesDuraveis) -> None:
+        self.investigacoes = fila
+        if self._duravel and fila.fabrica:
+            self._duravel.execucao = replace(
+                self._duravel.execucao, posse_de=fila.fabrica.posse_de
+            )
+
     def listar(self) -> list[_Registro]:
         if self._duravel is not None:
             return self._duravel.listar()
@@ -140,6 +150,8 @@ class Tarefas:
 
     def obter(self, id_: str, *, com_funil: bool = False) -> _Registro | None:
         """A tarefa. `com_funil` (só na rota de detalhe, #211) acrescenta `funil` à execução durável."""
+        if investigacao := self.investigacoes.tarefa(id_):
+            return investigacao
         if self._duravel is not None:
             return self._duravel.obter(id_, com_funil=com_funil)
         with self._lock:
@@ -168,6 +180,8 @@ class Tarefas:
         return self._pedido("retomar", id_)
 
     def _pedido(self, pedido: str, id_: str) -> _Registro:
+        if investigacao := self.investigacoes.tarefa(id_, pedido):
+            return investigacao
         if self._duravel is None:
             if self.obter(id_) is None:
                 raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA)
@@ -193,6 +207,8 @@ class Tarefas:
         return ler_itens(self._duravel_de(id_), id_, estado, depois, limite)
 
     def duplicar(self, id_: str) -> _Registro:
+        if self.investigacoes.tarefa(id_) is not None:
+            raise AcaoRecusada("Uma investigação não pode ser duplicada.")
         duravel = self._duravel_de(id_)
         with self._lock:
             # A checagem do lote em aberto e o registro do lote novo são indivisíveis entre dois POST.

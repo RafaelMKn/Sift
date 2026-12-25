@@ -263,3 +263,20 @@ def test_charset_que_nao_e_de_texto_e_lido_e_guardado_em_utf_8(
     resultado = c.leitor().executar(acao())
     assert resultado.falha is None and len(resultado.arestas) == 1
     assert c.conteudos() == [(f"{SITE}/", corpo.decode("utf-8"))]
+
+
+def test_soma_das_paginas_acima_do_limite_do_site(arm):
+    inicial = html('<a href="/sobre">Sobre</a>').ljust(600)
+    c = cenario(
+        arm,
+        {
+            f"{SITE}/": pagina(inicial),
+            f"{SITE}/sobre": pagina(html("Texto").ljust(600)),
+        },
+    )
+    leitor = c.leitor(limites=Limites(max_bytes_por_execucao=1000))
+    resultado = leitor.executar(acao())
+    assert f"{SITE}/sobre" in c.site.servidor.urls()
+    assert [s["url"] for s in c.snapshots()] == [f"{SITE}/"]
+    # Content-Length permite recusar a segunda antes de ler o corpo.
+    assert leitor.medir(acao(), resultado).bytes == 604

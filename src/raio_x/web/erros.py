@@ -30,6 +30,7 @@ from raio_x.provedores_ia import (
     ConfigIAVersaoNaoSuportada,
     ProvedorNaoPermitido,
 )
+from raio_x.execucao.investigacao_modelo import SiteInvalido, OrcamentoInvalido
 from raio_x.web.empresas import eh_rota_de_empresas, resposta_de_parametro_invalido
 from raio_x.web.prospeccoes import eh_rota_de_prospeccao, resposta_de_corpo_invalido
 from raio_x.web.tarefas_erros import AcaoRecusada, LoteEmAndamento, TarefaNaoEncontrada
@@ -106,6 +107,13 @@ def registrar_erros(app: FastAPI, *, endpoint_config_ia: Callable[..., object]) 
                 {"detail": "Corpo de configuração de IA inválido."}, status_code=422
             )
         if eh_rota_de_prospeccao(request.url.path):
+            if request.method == "POST" and request.url.path.endswith("/investigacao"):
+                site = any(e["loc"][:2] == ("body", "sites") for e in exc.errors())
+                erro = SiteInvalido if site else OrcamentoInvalido
+                return JSONResponse(
+                    {"detail": {"codigo": erro.codigo, "mensagem": erro.mensagem}},
+                    status_code=422,
+                )
             # O plano e a seleção citam identidades e filtros; o 422 padrão os devolveria (#154).
             return resposta_de_corpo_invalido()
         if eh_rota_de_empresas(request.url.path):
