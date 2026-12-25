@@ -229,9 +229,11 @@ class VersaoCatalogo:
         return pagina.itens[0] if pagina.itens else None
 
     @cached_property
-    def osm_com_municipio(self) -> bool:
-        """Há código de município em algum ponto desta versão imutável?"""
-        return bool(
+    def osm_sem_municipio(self) -> bool:
+        """A versão tem pontos OSM, todos sem código de município?"""
+        if not self._validada.manifesto["tabelas"][TABELA_PONTO_OSM]["linhas"]:
+            return False
+        return not bool(
             self._executar(
                 "SELECT 1 FROM read_parquet(?) WHERE municipio_codigo IS NOT NULL LIMIT 1",
                 TABELA_PONTO_OSM,

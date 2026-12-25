@@ -93,7 +93,7 @@ class AdaptadorCatalogo:
     def _avisos(self, plano: QueryPlan) -> tuple[str, ...]:
         if plano.cnaes:
             return (AVISO_OSM_SEM_CNAE,)
-        if plano.municipios and not self._catalogo.osm_com_municipio:
+        if plano.municipios and self._catalogo.osm_sem_municipio:
             return (AVISO_OSM_SEM_MUNICIPIO,)
         return ()
 
