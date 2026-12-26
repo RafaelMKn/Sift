@@ -423,7 +423,7 @@ bash verificar.d/py-importlinter.sh
 python scripts/checar-mypy-estritos.py
 ```
 
-Os testes rodam com o `pytest-socket` bloqueando sockets (`--disable-socket` no `pyproject.toml`) e só usam domínios reservados (`example.com`), CNPJ sintético e adaptadores falsos. O pacote está em `mypy.ini` e em `qualidade/mypy-estritos.txt`, módulo a módulo. O `calibracao.json` entra no pacote instalado por `orquestracao/*.json` no `package-data` do `pyproject.toml`, e `tests/orquestracao/test_orquestracao_empacotamento.py` confere isso.
+Os testes rodam com o `pytest-socket` bloqueando sockets (`--disable-socket` no `pyproject.toml`) e só usam domínios reservados (`example.com`), CNPJ sintético e adaptadores falsos. O pacote está em `qualidade/mypy-estritos.txt`, módulo a módulo. O `calibracao.json` entra no pacote instalado por `orquestracao/*.json` no `package-data` do `pyproject.toml`, e `tests/orquestracao/test_orquestracao_empacotamento.py` confere isso.
 
 ## Fora desta parte
 
