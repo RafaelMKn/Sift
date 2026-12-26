@@ -200,7 +200,9 @@ class LeitorComCaptura:
             inicio if lidas else None,
         )
         if item is not None and ids:
-            self._captura = (item, ids)
+            # Redireções podem repetir o mesmo Snapshot. Só o vínculo usa a
+            # primeira posição de cada ID. O gasto e o evento contam toda a leitura.
+            self._captura = (item, list(dict.fromkeys(ids)))
         return resultado
 
     def _evento(

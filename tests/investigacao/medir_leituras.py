@@ -1,9 +1,12 @@
 """Medição manual da #395. Apenas SQLite temporário com metadados sintéticos."""
 
+import os
+import sqlite3
 from pathlib import Path
+from platform import python_version
 from statistics import median
 from tempfile import TemporaryDirectory
-from time import perf_counter_ns
+from time import perf_counter_ns, process_time_ns
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.db.sqlite_leituras import _ULTIMA, LeiturasSqlite
@@ -51,13 +54,24 @@ def medir(arm: ArmazenamentoSqlite) -> None:
         50000,
     )
     leitor = LeiturasSqlite(arm)
+    print(
+        f"Python {python_version()}, SQLite {sqlite3.sqlite_version}, CPUs: {os.cpu_count()}"
+    )
+    if hasattr(os, "getloadavg"):
+        print(
+            "Carga antes das consultas (1, 5, 15 min):",
+            *(f"{v:.2f}" for v in os.getloadavg()),
+        )
     tempos = []
+    cpu = []
     for n in range(20):
+        inicio_cpu = process_time_ns()
         inicio = perf_counter_ns()
         paginas = leitor.ultima(
             "ws", f"site{n}.test", fonte=FONTE_SITES, politica=MANIFESTO.politica
         )
         tempos.append((perf_counter_ns() - inicio) / 1e6)
+        cpu.append((process_time_ns() - inicio_cpu) / 1e6)
         ultima = 9900 + n if n else 10000
         assert [p["snapshot_id"] for p in paginas] == [
             f"{ultima}-{i}" for i in range(1, 6)
@@ -72,11 +86,14 @@ def medir(arm: ArmazenamentoSqlite) -> None:
         ),
     ):
         print(linha[3])
-    print("20/20, cinco páginas na ordem esperada. Tempos (ms):")
-    print(" ".join(f"{t:.3f}" for t in tempos))
-    print(
-        f"50000 ocorrências, 20 consultas: mediana {median(tempos):.2f} ms, máximo {max(tempos):.2f} ms"
-    )
+    print("50000 ocorrências, 20/20 consultas com cinco páginas na ordem esperada")
+    for medida, valores in (("Decorrido", tempos), ("CPU do processo", cpu)):
+        print(f"{medida} (ms):", " ".join(f"{v:.3f}" for v in valores))
+        print(f"Mediana {median(valores):.3f} ms, máximo {max(valores):.3f} ms")
+    acima = sum(t > 50 for t in tempos)
+    print(f"{acima}/20 acima de 50 ms de tempo decorrido")
+    if acima:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

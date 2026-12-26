@@ -65,6 +65,8 @@ A consulta valida o vínculo da captura escolhida antes de abrir os conteúdos. 
 
 Por exemplo, uma tentativa interrompida guardou a inicial e o contato. Se a retomada obteve apenas a inicial, o próximo reuso devolve uma página e a meta continua pendente. Se obteve ambas, o contato pode satisfazer a meta. Isso vale mesmo que a inicial mantenha o mesmo ID e as duas capturas tenham a mesma data.
 
+Quando dois links redirecionam para a mesma URL e o mesmo conteúdo, o armazenamento devolve o mesmo ID. O leitor [mantém a primeira posição de cada ID no vínculo](https://github.com/RafaelMKn/Sift/issues/395#issuecomment-8083232413). O gasto e o evento da captura original incluem todas as respostas. Com a inicial e dois links, são três páginas lidas. O reuso considera duas páginas se os IDs dos dois links coincidirem e três se os destinos forem distintos, mesmo com corpos iguais. Duas versões diferentes da mesma URL final impedem o reuso do conjunto. A validação também recusa uma duplicação injetada no vínculo já gravado.
+
 ### Medição da consulta
 
 Na raiz, `.venv/bin/python tests/investigacao/medir_leituras.py` cria metadados sintéticos em SQLite temporário, confere a ordem dos cinco Snapshots em cada busca e imprime o plano e os tempos. A medição cobre a consulta de metadados. A descompressão e a extração ocorrem depois.
@@ -140,6 +142,23 @@ USE TEMP B-TREE FOR ORDER BY
 20/20, cinco páginas na ordem esperada. Tempos (ms):
 9.604 9.139 9.293 10.573 10.926 11.212 11.649 9.317 10.056 10.515 8.674 9.481 9.851 8.654 8.416 8.279 8.306 7.899 9.341 10.563
 50000 ocorrências, 20 consultas: mediana 9.41 ms, máximo 11.65 ms
+```
+
+**Repetições e variação de tempo**
+
+Antes do vínculo por tentativa, a [primeira revisão](https://github.com/RafaelMKn/Sift/pull/404#issuecomment-8082328466) mediu 9,30 ms de mediana e 13,39 ms de máximo. Com o vínculo, a [segunda revisão](https://github.com/RafaelMKn/Sift/pull/404#issuecomment-8083216029) acertou as 20 consultas, mas oito ultrapassaram 50 ms. A mediana foi 25,15 ms e o máximo foi 129,00 ms. Essas rodadas não mediram CPU por consulta. Os dois ensaios do vínculo com máximos de 11,65 e 129,00 ms começaram com a mesma carga de um minuto (0,76) e sem espera na fila. Esses dados não explicam a diferença.
+
+Após normalizar os IDs, a consulta, a massa e o plano acima permaneceram iguais. A rodada de 26/12/2026 às 03:15 UTC usou SQLite temporário e prioridade baixa, sem espera. A consulta mais lenta levou 21,103 ms e consumiu 20,606 ms de CPU. O tempo de CPU do processo inclui a instrumentação em torno do intervalo medido. O limite vale para o tempo decorrido de cada consulta. O ensaio agora registra a rodada inteira e termina com saída 1 se qualquer consulta ultrapassar 50 ms.
+
+```text
+Python 3.12.3, SQLite 3.45.1, CPUs: 2
+Carga antes das consultas (1, 5, 15 min): 1.26 0.94 0.78
+50000 ocorrências, 20/20 consultas com cinco páginas na ordem esperada
+Decorrido (ms): 13.577 10.074 12.042 12.300 11.944 18.810 21.103 12.517 10.983 10.426 11.325 15.461 11.651 11.339 12.512 12.969 12.134 12.199 10.453 10.344
+Mediana 12.088 ms, máximo 21.103 ms
+CPU do processo (ms): 13.513 9.989 11.408 12.100 11.833 18.558 20.606 12.407 10.866 10.008 11.238 14.223 11.569 11.266 12.350 12.965 12.144 12.208 10.461 10.353
+Mediana 11.966 ms, máximo 20.606 ms
+0/20 acima de 50 ms de tempo decorrido
 ```
 
 ## Medição

@@ -146,6 +146,76 @@ def evento(arm, run, ws=WS):
     return carga
 
 
+@pytest.mark.parametrize(
+    "caso", ["distintos", "mesmo", "duplicado_injetado", "divergente"]
+)
+def test_issue_395_destinos_dos_links(arm, rede, caso):
+    agora = Relogio(passo=timedelta())
+    inicial = '<a href="/servicos">Serviços</a><a href="/contato">Contato</a>'
+    destinos = {"/servicos": "/a", "/contato": "/b" if caso == "distintos" else "/a"}
+    visitados = []
+    tamanhos = []
+
+    def responder(req):
+        caminho = req.url.path
+        if caminho == "/robots.txt":
+            rede.chamadas["robots"] += 1
+            return httpx.Response(404)
+        rede.chamadas["http"] += 1
+        if caminho in destinos:
+            return httpx.Response(302, headers={"location": destinos[caminho]})
+        visitados.append(caminho)
+        texto = inicial if caminho == "/" else rede.contato
+        if caso == "divergente" and caminho == "/a" and visitados.count("/a") == 2:
+            texto = "Outra versão"
+        corpo = f"<html><body>{texto}</body></html>".encode()
+        tamanhos.append(len(corpo))
+        return httpx.Response(200, headers={"content-type": "text/html"}, content=corpo)
+
+    rede.responder = responder
+    run, primeira = buscar(arm, rede, agora, "p1")
+    assert visitados == ["/", *destinos.values()]
+    assert primeira.meta.atingida
+    assert primeira.orcamento.bytes.gasto_desta == sum(tamanhos) > 0
+    assert rede.chamadas["http"] == 5
+    assert evento(arm, run)["paginas_lidas"] == 3
+    assert evento(arm, run)["paginas_com_falha"] == 0
+    antes = historico(arm)
+    ids = [linha[1] for linha in antes[1]]
+    assert len(ids) == (3 if caso in ("distintos", "divergente") else 2)
+    checkpoint = arm.execucao.listar_work_items(WS, run)[0]["checkpoint"]
+    assert checkpoint["leitura_site"]["snapshot_ids"] == ids
+    if caso == "duplicado_injetado":
+        checkpoint["leitura_site"]["snapshot_ids"].append(ids[-1])
+        arm.tx.execute(
+            "UPDATE work_item SET checkpoint=? WHERE investigation_run_id=?",
+            (json.dumps(checkpoint), run),
+        )
+    rede.chamadas.clear()
+    validacoes = rede.validacoes
+    agora.avancar(days=1)
+    outra, segunda = buscar(arm, rede, agora, "p2")
+    assert rede.validacoes == validacoes + 1
+    if caso in ("divergente", "duplicado_injetado"):
+        assert all(rede.chamadas[k] > 0 for k in ("aberturas", "dns", "robots", "http"))
+        assert segunda.orcamento.bytes.gasto_desta > 0
+        assert evento(arm, outra)["codigo"] == "nova"
+        assert all(
+            depois[: len(original)] == original
+            for original, depois in zip(antes, historico(arm), strict=True)
+        )
+        return
+    assert not rede.chamadas and segunda.meta.atingida
+    assert (
+        segunda.orcamento.bytes.gasto_desta == 0
+        and segunda.orcamento.acoes.gasto_desta == 1
+    )
+    assert historico(arm) == antes
+    assert evento(arm, outra)["codigo"] == "reaproveitada"
+    assert evento(arm, outra)["paginas_lidas"] == len(ids)
+    assert [p["snapshot_id"] for p in ultima(arm)] == ids
+
+
 def test_segunda_busca_apos_redirecionamento(arm, rede):
     agora = Relogio(passo=timedelta())
     data = agora().isoformat()
