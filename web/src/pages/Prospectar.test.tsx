@@ -814,18 +814,19 @@ describe("seleção: automática e manual passam pela mesma operação", () => {
     await resultadoDe(fonte);
   });
 
-  it("o texto de sucesso não promete mais do que a operação fez: sem link para execuções (L-082)", async () => {
+  it("a revisão é o único destino e a confirmação não promete leitura real", async () => {
     const usuario = preparar();
     renderProspectar(fonteEspionada());
     await revisar(usuario);
     await usuario.click(botao("Selecionar todos os candidatos"));
     await screen.findByRole("heading", { level: 2, name: "Seleção feita" });
     expect(
-      screen.getByText(
-        /O início de cada execução é do executor, não desta tela\./,
-      ),
+      screen.getByText(/confirmar não inicia leituras reais/i),
     ).toBeVisible();
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(
+      screen.getByRole("link", { name: "Revisar sites e orçamento" }),
+    ).toBeVisible();
     expect(screen.queryByText(/simulad|exemplo/i)).not.toBeInTheDocument();
   });
 
@@ -846,6 +847,9 @@ describe("seleção: automática e manual passam pela mesma operação", () => {
     expect(fonte.selecionar).toHaveBeenCalledTimes(1);
     const [chamadoId, pedido] = fonte.selecionar.mock.calls[0];
     expect(chamadoId).toBe(id);
+    expect(
+      screen.getByRole("link", { name: "Revisar sites e orçamento" }),
+    ).toHaveAttribute("href", `/prospectar/${id}/investigacao`);
     expect(pedido.modo).toBe("manual");
     expect("identidades" in pedido && pedido.identidades).toHaveLength(2);
     expect(screen.getByRole("status")).toHaveTextContent("2 execuções na fila");
@@ -887,8 +891,13 @@ describe("seleção: automática e manual passam pela mesma operação", () => {
     await usuario.click(botao("Selecionar todos os candidatos"));
     await screen.findByRole("heading", { level: 2, name: "Seleção já feita" });
     expect(screen.getByRole("status")).toHaveTextContent(
-      "Esta seleção já tinha sido feita no modo automático: as 8 execuções que ela criou continuam na fila e nenhuma execução nova foi criada.",
+      "Seleção anterior no modo automático com 8 execuções. Nenhuma execução nova foi criada.",
     );
+    expect(screen.getByRole("status")).not.toHaveTextContent(/fila/i);
+    const [id] = fonte.selecionar.mock.calls[0];
+    expect(
+      screen.getByRole("link", { name: "Revisar sites e orçamento" }),
+    ).toHaveAttribute("href", `/prospectar/${id}/investigacao`);
     expect(fonte.base.execucoesCriadas()).toHaveLength(8);
   });
 

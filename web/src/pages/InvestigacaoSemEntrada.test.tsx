@@ -1,6 +1,3 @@
-// Enquanto as rotas da investigação não existem no servidor (issue 325), a tela não tem ponto de
-// entrada: nenhum menu, link ou botão do app leva até ela (issue 357). Quem ligar a entrada troca
-// este teste no mesmo PR.
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { render, waitFor } from "@testing-library/react";
@@ -9,8 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { ProspeccaoProvider } from "../prospeccao/contexto";
-import { criarFonteDeFixtures } from "../prospeccao/fixtures";
-import { revisar } from "../test/prospeccao";
+import { fonteEspionada, revisar } from "../test/prospeccao";
 import { screen, userEvent } from "../test/render";
 import {
   criarServidorDaInvestigacao,
@@ -56,16 +52,19 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const abrir = (rota: string) =>
+const abrir = (rota: string, fonte = fonteEspionada()) =>
   render(
-    <ProspeccaoProvider fonte={criarFonteDeFixtures()}>
+    <ProspeccaoProvider fonte={fonte}>
       <MemoryRouter initialEntries={[rota]}>
         <App />
       </MemoryRouter>
     </ProspeccaoProvider>,
   );
 
-describe("sem ponto de entrada visível", () => {
+const entradas = () =>
+  acionaveis().filter((t) => /investiga|Revisar sites e orçamento/i.test(t));
+
+describe("entrada só pela seleção com execuções", () => {
   it.each([
     "/",
     "/consulta",
@@ -82,19 +81,49 @@ describe("sem ponto de entrada visível", () => {
     abrir(rota);
     await waitFor(() => expect(acionaveis().length).toBeGreaterThan(5));
     await screen.findAllByRole("heading");
-    expect(acionaveis().filter((t) => /investiga/i.test(t))).toEqual([]);
+    expect(entradas()).toEqual([]);
   });
 
-  it("a seleção feita em Prospectar também não leva à tela", async () => {
-    abrir("/prospectar");
+  it("da prévia sem acesso à seleção com um único link da própria prospecção", async () => {
+    const fonte = fonteEspionada();
+    abrir("/prospectar", fonte);
+    const usuario = userEvent.setup();
+    await revisar(usuario);
+    expect(entradas()).toEqual([]);
+    await usuario.click(screen.getByRole("button", { name: /^Selecionar/ }));
+    await screen.findByRole("heading", { name: "Seleção feita" });
+    const [id] = fonte.selecionar.mock.calls[0];
+    expect(entradas()).toHaveLength(1);
+    const link = screen.getByRole("link", {
+      name: "Revisar sites e orçamento",
+    });
+    expect(link).toHaveAttribute("href", `/prospectar/${id}/investigacao`);
+    await usuario.tab();
+    expect(link).toHaveFocus();
+    expect(servidor.chamadas).toEqual([]);
+  });
+
+  it("resultado sem execuções mantém só as ações de prospecção", async () => {
+    const fonte = fonteEspionada();
+    fonte.selecionar.mockImplementationOnce(async (id, pedido) => ({
+      ...(await fonte.base.selecionar(id, pedido)),
+      execucoes: [],
+    }));
+    abrir("/prospectar", fonte);
     const usuario = userEvent.setup();
     await revisar(usuario);
     await usuario.click(screen.getByRole("button", { name: /^Selecionar/ }));
     await screen.findByRole("heading", { name: "Seleção feita" });
-    expect(acionaveis().filter((t) => /investiga/i.test(t))).toEqual([]);
+    expect(entradas()).toEqual([]);
+    expect(
+      screen.getByRole("button", { name: "Duplicar prospecção" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Nova prospecção" }),
+    ).toBeVisible();
   });
 
-  it("no código, só a própria tela cita o endereço dela", () => {
+  it("só a seleção aponta para a investigação fora da própria tela", () => {
     const lista = fontes();
     expect(lista).toEqual(expect.arrayContaining(DA_TELA));
     const citam = lista.filter((a) =>
@@ -102,7 +131,9 @@ describe("sem ponto de entrada visível", () => {
         readFileSync(resolve(raiz, a), "utf8"),
       ),
     );
-    expect(citam.filter((a) => !daTela(a))).toEqual([]);
+    expect(citam.filter((a) => !daTela(a))).toEqual([
+      "pages/ProspectarSelecionada.tsx",
+    ]);
     expect(citam).toContain("App.tsx");
   });
 });

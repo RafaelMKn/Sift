@@ -275,8 +275,8 @@ function Tela({ id }: { id: string }) {
             Investigação das empresas
           </h1>
           <p>
-            O Sift procura o CNPJ de cada empresa no site dela, dentro do limite
-            que você confirmar.
+            Confira os sites e o limite de gasto para a busca do CNPJ de cada
+            empresa.
           </p>
         </div>
       </header>
@@ -298,8 +298,7 @@ function Tela({ id }: { id: string }) {
 }
 
 /**
- * Confirmar o limite e os sites e acompanhar cada empresa (#357). A rota existe, mas nada no
- * app leva até ela enquanto o servidor não tiver as rotas da investigação (#325).
+ * Confirmar o limite e os sites e acompanhar cada empresa (#357).
  */
 export default function Investigacao() {
   const { id = "" } = useParams();
