@@ -132,7 +132,7 @@ def ligar_prospeccao_sintetica(workspace: Path, saida: Path):
     return ligar_prospeccao(banco, catalogo)
 
 
-def ligar_empresas_sinteticas(saida: Path):
+def ligar_empresas_sinteticas(saida: Path, dossie: bool = False):
     """A base de empresas (#322) sobre o mesmo banco: 4 empresas sintéticas e as 3 da prospecção."""
     sys.path[:0] = [str(TESTES / "empresas_web")]
     from demonstracao import semear
@@ -140,6 +140,11 @@ def ligar_empresas_sinteticas(saida: Path):
     from raio_x.cli import ligar_empresas
 
     semear(saida)
+    if dossie:
+        from dossie_sintetico import semear_completa, semear_fonte_longa
+
+        ids = semear_completa(saida)
+        semear_fonte_longa(saida, ids["company"], "Dossiê Exemplo")
     return ligar_empresas(saida)
 
 
@@ -186,6 +191,7 @@ def main():
         help="tarefas sobre o banco, como no `sift web` (o monitor precisa dele)",
     )
     parser.add_argument("--investigacao", action="store_true")
+    parser.add_argument("--dossie", action="store_true", help="a empresa com dossiê")
     args = parser.parse_args()
     if not (DIST / "index.html").is_file():
         parser.error("web/dist ausente: rode npm run build em web/")
@@ -210,7 +216,7 @@ def main():
             prospeccao, investigacao = jornada_investigacao(args.workspace, saida)
         else:
             prospeccao = ligar_prospeccao_sintetica(args.workspace, saida)
-        empresas = ligar_empresas_sinteticas(saida)
+        empresas = ligar_empresas_sinteticas(saida, args.dossie)
         app = criar_app(
             saida,
             dist=DIST,

@@ -474,16 +474,26 @@ def ligar_empresas(
     uma thread para outra.
     """
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.portfolio import Portfolio
+    from raio_x.web.empresas_dossie import BaseDoDossie
     from raio_x.web.empresas_leitura import BaseDeEmpresas
 
-    pasta = pasta_do_banco(Path(saida).resolve())
+    raiz = Path(saida).resolve()
+    pasta = pasta_do_banco(raiz)
 
     @contextmanager
     def abrir() -> Iterator[Any]:
         with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
             yield armazenamento.empresas
 
-    return BaseDeEmpresas(workspace_id, abrir)
+    @contextmanager
+    def abrir_dossie() -> Iterator[Any]:
+        with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
+            yield armazenamento
+
+    # A edição do briefing fica desligada até a prova de eliminação do texto livre (#328).
+    dossie = BaseDoDossie(abrir_dossie, lambda: Portfolio(raiz).listar(True))
+    return BaseDeEmpresas(workspace_id, abrir, dossie)
 
 
 def _raiz_do_catalogo(a) -> str | None:

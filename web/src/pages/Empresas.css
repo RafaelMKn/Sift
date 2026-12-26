@@ -162,8 +162,12 @@
   margin-bottom: var(--ds-space-2);
   font-size: var(--ds-text-base);
 }
-/* Identidade e unidades têm mais campos: ocupam a linha inteira. */
-.empresas .emp-grade > :nth-child(-n + 2) {
+/* Endereço longo de fonte, sem espaços, quebra em vez de alargar a tabela (#328). */
+.empresas .emp-tabela :is(.emp-procedencia, .emp-texto) {
+  overflow-wrap: anywhere;
+}
+/* Identidade, unidades e o dossiê têm mais campos: ocupam a linha inteira. */
+.empresas .emp-grade > :is(:nth-child(-n + 2), .emp-larga) {
   grid-column: 1 / -1;
 }
 .empresas .emp-campos {
@@ -234,4 +238,34 @@
   .empresas .emp-acoes .btn {
     flex: 1 1 auto;
   }
+}
+
+.empresas .emp-trecho {
+  margin: 0;
+  padding-left: var(--ds-space-3);
+  border-left: 3px solid var(--ds-line-default);
+  white-space: pre-wrap;
+}
+.empresas .emp-evidencias summary {
+  cursor: pointer;
+}
+.empresas .emp-evidencias > ul {
+  margin-top: var(--ds-space-3);
+}
+.empresas .emp-analise {
+  display: grid;
+  gap: var(--ds-space-3);
+}
+.empresas .emp-linha-do-tempo {
+  display: grid;
+  gap: var(--ds-space-2);
+  padding-left: var(--ds-space-5);
+}
+.empresas .emp-edicao {
+  display: grid;
+  gap: var(--ds-space-3);
+}
+.empresas .emp-edicao label {
+  display: grid;
+  gap: var(--ds-space-1);
 }
