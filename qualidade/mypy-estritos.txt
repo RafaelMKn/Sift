@@ -129,8 +129,10 @@ raio_x.execucao.analise_passos
 raio_x.execucao.cadastro
 raio_x.execucao.captura
 raio_x.execucao.ciclo
+raio_x.execucao.criterios_icp
 raio_x.execucao.eventos
 raio_x.execucao.fila
+raio_x.execucao.gates
 raio_x.execucao.grafo
 raio_x.execucao.investigacao
 raio_x.execucao.investigacao_limites
