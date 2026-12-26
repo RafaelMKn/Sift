@@ -16,7 +16,7 @@ PYTHONPATH=src:experiments python -m orquestrador.medir --saida /tmp/m51
 
 O [README do experimento](../../experiments/orquestrador/README.md) lista o que ele troca no processo de medição. Nada em `src/` muda.
 
-- **Código medido:** commit `b7e1af9` do PR #425, sem alteração local. O `src/` dele é igual ao da `main` em `a9bf856` (inclui o descarte de páginas da #406).
+- **Código medido:** a matriz é do commit `b7e1af9` do PR #425, sem alteração local, com o `src/` igual ao da `main` em `a9bf856` (inclui o descarte de páginas da #406). A fase de 2 processos foi repetida no commit `f0ffc62`, [depois da correção da #424](#depois-da-correção-da-424).
 - **Semente:** 51. **Amostra:** 40 candidatos, dois de cada um dos 5 perfis em cada um dos 4 nichos (e-commerce, serviços B2B, clínica e SaaS), cada um com dois domínios reservados. Perfis: CNPJ no site principal, só no segundo, CNPJ de outra empresa no principal, ausente e principal indisponível.
 - **Ambiente:** 2 núcleos, 7.940 MiB, Linux 6.8, Python 3.12.3, SQLite 3.45.1. Máquina compartilhada com outras cargas, com a medição na fila de CPU. Cada número de processos rodou em uma invocação própria (`--workers 1`, `2` e `4`), com 3 repetições.
 - **Carga (média de 1 minuto, mínimo e máximo nas fases medidas):** 1 processo, 1,9 a 4,5; 2 processos, 2,0 a 4,4; 4 processos, 1,2 a 3,0. A primeira tentativa com 4 processos, com carga de 5 a 7, passou do limite de 10 minutos e foi descartada.
@@ -130,7 +130,7 @@ if __name__ == "__main__":
 
 ## Disputa perdida entre processos
 
-Um processo pode escolher uma execução que outro termina ou pausa antes de ele assumir. A recusa que resulta disso ([#424](https://github.com/RafaelMKn/Sift/issues/424)) é contada como disputa perdida; qualquer outro erro reprova a passada.
+Um processo pode escolher uma execução que outro termina ou pausa antes de ele assumir. Na matriz (`b7e1af9`), a recusa que resultava disso ([#424](https://github.com/RafaelMKn/Sift/issues/424)) foi contada como disputa perdida, e qualquer outro erro reprovava a passada.
 
 | Cenário (ocorrências) | 1 processo | 2 processos | 4 processos |
 | --- | --- | --- | --- |
@@ -144,9 +144,22 @@ Um processo pode escolher uma execução que outro termina ou pausa antes de ele
 
 As linhas de tempo somam 3 repetições. A contagem não esconde perda nem repetição de ação: em todas as fases, cada execução terminou uma única vez, nenhuma ação concluiu duas vezes e o teto foi respeitado.
 
+### Depois da correção da #424
+
+Com a [#424](https://github.com/RafaelMKn/Sift/issues/424) corrigida, quem chega depois volta sem erro. A bancada deixou de filtrar essa recusa: qualquer erro reprova a passada, e a ocorrência não é mais contada. A fase de 2 processos (`--workers 2`) foi repetida no commit `f0ffc62` e terminou sem erro, sem violação de teto e com cada execução encerrada uma vez. As contagens e a tabela de políticas saíram iguais às da matriz.
+
+| Espera | Cache | Parede (s) | Ações/s | Ação p50 / p95 (ms) | Carga (1 min) |
+| --- | --- | --- | --- | --- | --- |
+| 0 ms | frio | 3,17 | 20,2 | 45,5 / 137,8 | 2,9 a 3,1 |
+| 0 ms | quente | 2,05 | 31,3 | 22,1 / 94,6 | 2,9 a 3,1 |
+| 100 ms | frio | 14,47 | 4,4 | 383,7 / 562,5 | 3,0 a 3,9 |
+| 100 ms | quente | 6,48 | 9,9 | 76,8 / 273,6 | 3,3 a 4,1 |
+
+Os tempos ficaram piores que os da matriz. Em máquina compartilhada, esta passada não separa o efeito da carga do efeito do código.
+
 ## Antes e depois da correção da #416
 
-Na primeira medição, processos simultâneos caíam em `BancoOcupado` ([#416](https://github.com/RafaelMKn/Sift/issues/416)). Comparação com o mesmo experimento, 20 candidatos e 10 repetições, trocando só o `src/` (entre os dois commits, muda apenas `execucao/investigacao.py`):
+Na primeira medição, processos simultâneos caíam em `BancoOcupado` ([#416](https://github.com/RafaelMKn/Sift/issues/416)). Comparação com o mesmo experimento (`experiments/` do commit `b7e1af9`), 20 candidatos e 10 repetições, trocando só o `src/` (entre os dois commits, muda apenas `execucao/investigacao.py`):
 
 | `src/` | Processos | Fases com `BancoOcupado` | Disputas perdidas | Carga (1 min) |
 | --- | --- | --- | --- | --- |
@@ -162,7 +175,7 @@ PYTHONPATH=<pasta>/src:experiments python -m orquestrador.antes_depois --repetic
 
 ## Dimensionamento
 
-- **Nesta máquina e nesta amostra, 2 processos** é a recomendação: dobra a vazão nos dois cenários frios, com p95 por ação parecido ao de 1 processo.
+- **Nesta máquina e nesta amostra, 2 processos** é a recomendação: na matriz, dobrou a vazão nos dois cenários frios, com p95 por ação parecido ao de 1 processo. Na repetição depois da #424, ficou cerca de 1,6 vez acima do 1 processo da matriz, com p95 maior; são passadas diferentes.
 - **4 processos** só ganharam quando o tempo era de espera de rede (100 ms), ao custo de cerca de 300 MiB de RSS somado a mais que 2. Sem espera, não ganharam e o p95 piorou.
 - **Antes de usar mais de um processo**, o orçamento de bytes precisa de folga para uma reserva de 10 MiB por execução simultânea, ou as execuções param cedo.
 - O produto roda hoje uma thread de consumo por processo. Esta medição não muda isso.
