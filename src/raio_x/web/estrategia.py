@@ -473,6 +473,44 @@ _INDISPONIVEL = _erro(
 )
 
 
+def _registrar_icp(
+    app: FastAPI, ligada: Callable[[], Estrategia], pesos: Pesos
+) -> None:
+    @app.post(
+        PREFIXO + "/icp/rascunho",
+        response_model=RascunhoDoIcp,
+        responses={
+            409: _erro("Os critérios já estão em uso (`icp_ja_em_uso`)."),
+            422: _erro(
+                "`criterio_invalido`, `tipo_negocio_obrigatorio`, `icp_invalido` ou `pedido_invalido`."
+            ),
+            500: _FALHA,
+            503: _INDISPONIVEL,
+        },
+    )
+    def rascunhar_icp(pedido: PedidoDeIcp) -> RascunhoDoIcp:
+        with _recusas():
+            return _rascunhar_icp(ligada(), pedido)
+
+    @app.post(
+        PREFIXO + "/icp/ativacao",
+        response_model=EstadoDaEstrategia,
+        responses={
+            404: _erro("A versão não existe (`versao_inexistente`)."),
+            409: _erro("Outra versão entrou em uso (`estrategia_mudou`)."),
+            422: _erro(
+                "`autor_invalido`, `criterio_invalido`, `tipo_negocio_obrigatorio` ou `pedido_invalido`."
+            ),
+            500: _FALHA,
+            503: _INDISPONIVEL,
+        },
+    )
+    def ativar_icp(pedido: PedidoDeAtivacao) -> EstadoDaEstrategia:
+        with _recusas():
+            _ativar(ligada(), "icp", pedido)
+            return _estado(ligada(), pesos)
+
+
 def registrar_estrategia(app: FastAPI, base: Estrategia | None) -> None:
     pesos = ler_pesos_iniciais().pesos
 
@@ -530,39 +568,7 @@ def registrar_estrategia(app: FastAPI, base: Estrategia | None) -> None:
             _ativar(ligada(), "politica", pedido)
             return _estado(ligada(), pesos)
 
-    @app.post(
-        PREFIXO + "/icp/rascunho",
-        response_model=RascunhoDoIcp,
-        responses={
-            409: _erro("Os critérios já estão em uso (`icp_ja_em_uso`)."),
-            422: _erro(
-                "`criterio_invalido`, `tipo_negocio_obrigatorio`, `icp_invalido` ou `pedido_invalido`."
-            ),
-            500: _FALHA,
-            503: _INDISPONIVEL,
-        },
-    )
-    def rascunhar_icp(pedido: PedidoDeIcp) -> RascunhoDoIcp:
-        with _recusas():
-            return _rascunhar_icp(ligada(), pedido)
-
-    @app.post(
-        PREFIXO + "/icp/ativacao",
-        response_model=EstadoDaEstrategia,
-        responses={
-            404: _erro("A versão não existe (`versao_inexistente`)."),
-            409: _erro("Outra versão entrou em uso (`estrategia_mudou`)."),
-            422: _erro(
-                "`autor_invalido`, `criterio_invalido`, `tipo_negocio_obrigatorio` ou `pedido_invalido`."
-            ),
-            500: _FALHA,
-            503: _INDISPONIVEL,
-        },
-    )
-    def ativar_icp(pedido: PedidoDeAtivacao) -> EstadoDaEstrategia:
-        with _recusas():
-            _ativar(ligada(), "icp", pedido)
-            return _estado(ligada(), pesos)
+    _registrar_icp(app, ligada, pesos)
 
     @app.post(
         PREFIXO + "/pesos/conferencia",
