@@ -106,7 +106,7 @@ O [leitor local](fontes-de-nicho-e-reputacao.md#leitor-sintético-desligado) só
 | Licença | "Creative Commons Attribution", sem versão indicada na página do conjunto. Decisão 3: usar o texto de atribuição do dados.gov.br e confirmar a versão com a fonte. Versão e texto exato: `a confirmar` (P1). |
 | Coleta automatizada | Download dos arquivos ZIP publicados. Não há consulta a páginas de terceiros. Para volume, é a fonte do Sift (também o caminho da BrasilAPI de CNPJ, que fica só para consulta avulsa; etapa 2). |
 | Limites | Limite de taxa e robots.txt do servidor de arquivos: `não documentado` na página lida. |
-| Retenção | Não definida pela licença. Política interna `a confirmar` (P3). |
+| Retenção | A licença não fixa prazo. Versão em uso e anterior pela [poda do catálogo](../engenharia/catalogo.md#reverter-e-podar) (P3). |
 | Dados pessoais | O conjunto traz duas notas técnicas sobre confidencialidade (RFB/Cocad nº 47/2024 e nº 86/2024). O quadro de sócios pode incluir pessoas físicas: tratamento sujeito à LGPD, art. 7º, §3º. |
 | Exportação ao cliente | Sim, com atribuição à RFB, incluindo sócios pessoa física (decisão 2). |
 | Status | `permitido` (download do conjunto aberto, com atribuição). |
@@ -125,7 +125,7 @@ Recorte do catálogo do Beta por atividade: [Tipo de negócio e CNAE](cnae-tipos
 | Coleta automatizada | Download de extratos `.osm.pbf` do servidor gratuito da Geofabrik (Brasil: arquivo de cerca de 2,0 GB, atualização diária). Processamento local com Pyosmium. |
 | Campos do ponto | O [catálogo](../engenharia/catalogo.md#importador-do-osm-parte-3) usa o limite administrativo de nível 8 do extrato para localizar o município e obtém código e nome no recorte da Receita da mesma UF. De `website` e `contact:website` conserva o domínio registrável como sugestão atribuída ao OpenStreetMap. Descarta as etiquetas de telefone e e-mail e a URL completa antes de gravar os extratos reduzidos. Não acessa o site durante a carga ou a descoberta. A pessoa precisa confirmar ou trocar a sugestão antes da leitura. |
 | Limites | Limite de taxa do servidor Geofabrik: `não documentado` nas páginas lidas. Os extratos públicos não trazem nome de usuário, ID de usuário nem changeset (dados pessoais dos contribuidores). API, tiles e Nominatim da OSMF têm políticas próprias e não são fonte deste manifesto. |
-| Retenção | Sem limite na licença. Política interna `a confirmar` (P3). |
+| Retenção | Sem limite na licença. Versão em uso e anterior pela [poda do catálogo](../engenharia/catalogo.md#reverter-e-podar) (P3). |
 | Exportação ao cliente | Decisão 4: exportar os campos do OSM sob a ODbL, com a mesma licença na base entregue e atribuição. Texto exato da atribuição e como separar, na entrega, os campos OSM (ODbL) dos de outras fontes (por exemplo, RFB, com atribuição própria): `a confirmar` (P2). |
 | Status | `permitido` (download, uso interno e exportação sob a ODbL com atribuição). |
 | Fonte primária | [OSM Copyright and License](https://www.openstreetmap.org/copyright), [Geofabrik: Downloads](https://www.geofabrik.de/data/download.html), [Geofabrik: Brasil](https://download.geofabrik.de/south-america/brazil.html), acesso em 2026-12-11. |
@@ -138,7 +138,7 @@ Recorte do catálogo do Beta por atividade: [Tipo de negócio e CNAE](cnae-tipos
 | Licença | Conteúdo de cada site: do titular. Nenhuma licença geral de reuso. |
 | Coleta automatizada | Regra aprovada (decisão 1): só páginas públicas sem login, com caminho permitido no robots.txt do site, sem termo do site que proíba coleta automatizada, sem quebra de captcha ou de bloqueio. Extração com HTTPX + lxml/Extruct (decisão 9: sem Crawl4AI). Site que não cumpre a regra fica fora da coleta. |
 | Limites | 1 requisição por segundo por domínio, ou o `Crawl-delay` do robots.txt do site, se for maior (decisão 1). |
-| Retenção | `a confirmar` (P3; o Sift guarda trecho literal como evidência, com URL e data da coleta, conforme o [glossário](../../CONTEXT.md)). |
+| Retenção | Página por 90 dias desde a coleta mais recente do conteúdo no Workspace. Permanecem trecho literal, URL, data, hash, Snapshot e Claim (P3). |
 | Endereço, descrição e razão social lidos do site | CPF em razão social e descrição é mascarado antes de virar afirmação. Endereço e descrição ficam só no banco local e não entram na exportação do Beta (#331): o endereço de profissional autônomo pode ser o de casa. O Snapshot guarda a página como veio. |
 | Exportação ao cliente | `a confirmar` (P4; trechos literais de conteúdo de terceiros e eventuais dados pessoais). Link ou @ de redes sociais que o site publica: pode ser guardado como dado do site (ver Instagram). |
 | Status | `permitido` somente dentro da regra aprovada (decisão 1), verificada por site no momento da coleta. |
@@ -295,13 +295,13 @@ Fontes: páginas PyPI `https://pypi.org/pypi/<pacote>/json` e API `https://api.g
 
 ## Perguntas a confirmar
 
-As dez perguntas da versão 1 foram respondidas pelo responsável pelo produto (ver "Decisões registradas"). Das 15 perguntas abaixo, P5, P7, P8, P12, P13 e P14 registram a decisão de produto (as cinco últimas em [Respostas sobre as fontes condicionais](#respostas-sobre-as-fontes-condicionais)). As demais continuam pendentes. Até a resposta, o ponto não vale como permissão. As recomendações são do time, não decisões.
+As dez perguntas da versão 1 foram respondidas pelo responsável pelo produto (ver "Decisões registradas"). Das 15 perguntas abaixo, P3, P5, P7, P8, P12, P13 e P14 registram a decisão de produto (as cinco últimas em [Respostas sobre as fontes condicionais](#respostas-sobre-as-fontes-condicionais)). As demais continuam pendentes. Até a resposta, o ponto não vale como permissão. As recomendações são do time, não decisões.
 
 | P | Onde | Pergunta | Recomendação |
 |---|---|---|---|
 | P1 | RFB, Licença | Qual é o texto exato de atribuição do dados.gov.br e qual versão da licença Creative Commons vale? (A decisão 3 manda usar o texto do dados.gov.br e confirmar a versão com a fonte.) | Até a resposta, atribuir "Fonte: Receita Federal do Brasil, dados abertos do CNPJ" em toda exportação. |
 | P2 | OSM, Exportação | Qual é o texto de atribuição e como separar, na base entregue, os campos OSM (ODbL) dos de outras fontes (RFB, com atribuição própria)? | Um campo ou tabela de origem por coluna e um arquivo de licenças junto da entrega. |
-| P3 | RFB, OSM e Sites, Retenção | Qual é a política interna de retenção para os dados da RFB, os extratos OSM e os trechos literais dos sites? As licenças não definem prazo. | Definir um prazo por fonte antes do primeiro armazenamento; trecho de site com URL e data da coleta. |
+| P3 | RFB, OSM e Sites, Retenção | Qual é a política interna de retenção para os dados da RFB, os extratos OSM e os trechos literais dos sites? As licenças não definem prazo. | [Respondida](https://github.com/RafaelMKn/Sift/issues/353#issuecomment-8081069471). RFB e OSM mantêm a política da #111. [Páginas de site](../engenharia/persistencia-sqlite.md#descarte-de-páginas-de-site) expiram após 90 dias. Trecho, URL e data permanecem. |
 | P4 | Sites, Exportação | Quais trechos literais e quais dados pessoais que aparecem nas páginas (nome, e-mail, telefone de pessoa) podem ser exportados ao cliente? | Exportar só dados de contato institucional. |
 | P5 | Busca web, Brave | Que URL o Sift pode registrar após a busca? | [Respondida](https://github.com/RafaelMKn/Sift/issues/52#issuecomment-7859113949). Descartar a pista transitória. Só registrar a URL confirmada pelo próprio site, com essa origem, mesmo se coincidir com a pista. Sem confirmação, domínio desconhecido. Nenhuma autorização contratual decorre dessa decisão. |
 | P6 | Busca web, Brave | A conta do Brave será contratada, e quem aprova? (As decisões registradas não tratam disso.) O crédito grátis mensal é US$ 5 ou "até US$ 20" (páginas divergem)? O Brave retém os dados do Sift (Enterprise e ZDR)? | Confirmar o crédito no painel e perguntar a retenção ao Brave antes de contratar. |

@@ -137,6 +137,7 @@ def test_migracoes_ficam_numa_pasta_propria_e_a_do_postgres_nao_as_enxerga():
     assert arquivos == [
         "snapshots/0001_conteudo.sql",
         "snapshots/0002_conteudo_sem_substituir.sql",
+        "snapshots/0003_descarte_pagina.sql",
         "transacional/0001_fundacao.sql",
         "transacional/0002_migracao_beta.sql",
         "transacional/0003_execucao_duravel.sql",

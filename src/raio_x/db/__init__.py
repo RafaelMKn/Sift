@@ -32,7 +32,7 @@ from typing import IO, Any
 from uuid import uuid4
 
 from raio_x.db import backup_sqlite
-from raio_x.erros import ErroBackup
+from raio_x.erros import ErroBackup, ErroPersistencia
 
 VERSAO_BACKUP = 1
 MANIFESTO = "MANIFESTO.json"
@@ -313,6 +313,21 @@ def _trocar(preparo: Path, saida: Path) -> None:
         ) from exc
 
 
+def _reter_no_preparo(preparo: Path) -> None:
+    """A cópia já foi validada. Só a área isolada pode receber migrações e retenção."""
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+
+    agora = datetime.now(UTC)
+    try:
+        with ArmazenamentoSqlite.abrir(pasta_do_banco(preparo)) as arm:
+            for (ws,) in arm.tx.execute("SELECT DISTINCT workspace_id FROM snapshot"):
+                arm.observacoes.expirar_paginas(ws, agora, simular=False)
+    except ErroPersistencia:
+        raise ErroBackup(
+            "Não foi possível reaplicar a retenção na restauração."
+        ) from None
+
+
 def _restaurar_aberto(bruto: IO[bytes], saida: Path) -> Path:
     saida.parent.mkdir(parents=True, exist_ok=True)
     preparo = saida.with_name(f".{saida.name}.restaurando-{uuid4().hex[:8]}")
@@ -322,6 +337,8 @@ def _restaurar_aberto(bruto: IO[bytes], saida: Path) -> Path:
             manifesto, extraidos, pastas = _extrair_tudo(tar, preparo)
             _conferir(manifesto, extraidos, set(pastas) - {""})
             backup_sqlite.conferir_bancos(manifesto, extraidos, preparo)
+        if "bancos" in manifesto:
+            _reter_no_preparo(preparo)
         # Filhas antes das mães: um modo restritivo não pode impedir a extração.
         for rel in sorted(pastas, reverse=True):
             (preparo / rel).chmod(pastas[rel])

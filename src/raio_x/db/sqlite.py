@@ -432,36 +432,49 @@ class ArmazenamentoSqlite:
         confirmações separadas no SQLite, então a ordem importa: o conteúdo dos Snapshots é
         confirmado primeiro, e as referências (arquivo transacional) por último. Quem lê só chega ao
         conteúdo por uma referência, então nada da carga fica visível antes da confirmação final.
-        Se essa última falhar, o conteúdo que a carga acabou de criar é apagado (era a única cópia,
-        sem referência) e a transação do arquivo transacional é desfeita. Uma queda do processo
-        entre as duas confirmações pode deixar conteúdo sem referência, que nenhuma linha do banco aponta.
+        Se a confirmação final falhar ainda sob a mesma trava, a compensação apaga os bytes
+        criados e restaura os comprovantes anteriores. Uma queda entre os dois commits pode
+        deixar bytes sem nova referência. A leitura recusa reativação sem essa confirmação.
         """
         if self.tx.in_transaction or self.snap.in_transaction:
             raise ErroPersistencia(
                 "Já existe uma transação aberta neste armazenamento."
             )
         antes = self._abrir_transacoes()
+        with self.observacoes.acompanhar_reativacoes():
+            try:
+                self.tx.execute("SAVEPOINT antes_da_carga")
+                yield
+                novos = self._chaves_de_conteudo() - antes
+                self.snap.execute("COMMIT")
+            except BaseException as erro:
+                self._desfazer(self.snap)
+                self._desfazer(self.tx)
+                if isinstance(erro, sqlite3.Error):
+                    raise traduzir_erro(erro) from erro
+                raise
+            try:
+                self._confirmar_transacional()
+            except BaseException as erro:
+                self._compensar_carga(novos)
+                if isinstance(erro, sqlite3.Error):
+                    raise traduzir_erro(erro) from erro
+                raise
+
+    def _compensar_carga(self, novos: set[tuple[str, str]]) -> None:
+        # in_transaction por si só não distingue outra transação após o COMMIT.
+        if not self.tx.in_transaction:
+            return
         try:
-            yield
-            novos = self._chaves_de_conteudo() - antes
-            self.snap.execute("COMMIT")
-        except BaseException as erro:
-            self._desfazer(self.snap)
-            self._desfazer(self.tx)
-            if isinstance(erro, sqlite3.Error):
-                raise traduzir_erro(erro) from erro
-            raise
-        try:
-            self._confirmar_transacional()
-        except BaseException as erro:
-            with suppress(
-                sqlite3.Error
-            ):  # sem a limpeza, sobra conteúdo sem referência
+            with suppress(sqlite3.Error):
+                self.tx.execute("RELEASE antes_da_carga")
                 self._apagar_conteudo(novos)
+                return
+            raise ErroPersistencia(
+                "Houve falha ao confirmar e não foi possível garantir a compensação."
+            ) from None
+        finally:
             self._desfazer(self.tx)
-            if isinstance(erro, sqlite3.Error):
-                raise traduzir_erro(erro) from erro
-            raise
 
     @traduzindo
     def _abrir_transacoes(self) -> set[tuple[str, str]]:
@@ -497,10 +510,13 @@ class ArmazenamentoSqlite:
             return
         self.snap.execute("BEGIN IMMEDIATE")
         try:
-            self.snap.executemany(
+            cursor = self.snap.executemany(
                 "DELETE FROM conteudo WHERE workspace_id = ? AND sha256 = ?",
                 sorted(chaves),
             )
+            if cursor.rowcount != len(chaves):
+                raise sqlite3.IntegrityError("Compensação incompleta.")
+            self.observacoes.repor_descartes(chaves)
             self.snap.execute("COMMIT")
         except BaseException:
             self._desfazer(self.snap)

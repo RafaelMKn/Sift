@@ -9,6 +9,24 @@ class ErroPersistencia(ErroSift):
     """Falha do armazenamento transacional. A mensagem nunca traz caminho nem valor gravado."""
 
 
+class ConteudoVencido(ErroSift):
+    """O descarte foi comprovado. Reanalisar depende de outra coleta."""
+
+    codigo = "conteudo_vencido"
+
+
+class ConteudoAusente(ErroPersistencia):
+    codigo = "conteudo_ausente"
+
+
+class ConteudoIlegivel(ErroPersistencia):
+    codigo = "conteudo_ilegivel"
+
+
+class ConteudoAlterado(ErroPersistencia):
+    codigo = "conteudo_alterado"
+
+
 class ReferenciaInexistente(ErroPersistencia):
     """A gravação aponta para uma entidade que não existe no Workspace informado."""
 
