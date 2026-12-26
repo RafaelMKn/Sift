@@ -244,6 +244,12 @@ describe("os tipos conferem com docs/api/openapi.json", () => {
         ["200"],
         ["depois", "limite"],
       ],
+      [
+        "/api/prospeccoes/{prospecting_run_id}/reanalise",
+        "post",
+        ["200", "201"],
+        [],
+      ],
     ];
     const caminhos = Object.keys(openapi.paths).filter((c) =>
       c.includes("prospec"),
