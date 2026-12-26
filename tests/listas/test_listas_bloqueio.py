@@ -193,6 +193,41 @@ def test_issue_317_email_com_caractere_invisivel_e_recusado(invisivel):
     assert tipos(limpo, emails=("contato@example.com",)) == (TipoDeBloqueio.EMAIL,)
 
 
+@pytest.mark.parametrize("operacao", ["registro", "conferencia"])
+@pytest.mark.parametrize(
+    "local",
+    [
+        "\tsegredo",
+        " \x1csegredo",
+        "\x85segredo",
+        "segre\ndo",
+        "\u200bsegredo",
+        "segre\u200bdo",
+        "segredo\u200b",
+        "segredo\t",
+    ],
+)
+def test_issue_317_controle_ou_formato_no_email_antes_de_aparar(operacao, local):
+    email = f"{local}@example.com"
+    original = bloqueio(TipoDeBloqueio.EMAIL, "segredo@example.com")
+    with pytest.raises(ListaRecusada) as erro:
+        if operacao == "registro":
+            registrar_bloqueio((), bloqueio(TipoDeBloqueio.EMAIL, email))
+        else:
+            tipos(original, emails=(email,))
+    assert erro.value.codigo is CodigoDeRecusa.EMAIL_INVALIDO
+    saida = str(erro.value) + repr(erro.value)
+    assert "segredo" not in saida
+    assert "example.com" not in saida
+
+
+@pytest.mark.parametrize("email", ["segredo@example.com", " segredo@example.com "])
+def test_issue_317_email_limpo_ou_com_espacos_nas_margens(email):
+    (registrado,) = registrar_bloqueio((), bloqueio(TipoDeBloqueio.EMAIL, email))
+    assert registrado.valor == "segredo@example.com"
+    assert tipos(registrado, emails=(email,)) == (TipoDeBloqueio.EMAIL,)
+
+
 def test_issue_317_caractere_invisivel_no_dominio_do_email_some_e_o_endereco_bate():
     b = bloqueio(TipoDeBloqueio.EMAIL, "contato@loja\u200b.example.com")
     assert tipos(b, emails=("contato@loja.example.com",)) == (TipoDeBloqueio.EMAIL,)

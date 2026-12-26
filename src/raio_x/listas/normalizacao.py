@@ -56,15 +56,15 @@ def normalizar_email(valor: object) -> str:
 
     O domínio não precisa ser registrável: há endereço em domínio que é só sufixo público.
     """
-    partes = valor.strip().casefold().split("@") if isinstance(valor, str) else []
+    partes = valor.split("@") if isinstance(valor, str) else []
+    # A limpeza das margens também removeria controles, como a tabulação.
     exigir(
-        len(partes) == 2
-        and bool(_LOCAL_DE_EMAIL.fullmatch(partes[0]))
-        # Categorias "C": controle, formato e o que não é caractere.
-        and all(unicodedata.category(c)[0] != "C" for c in partes[0]),
+        len(partes) == 2 and all(unicodedata.category(c)[0] != "C" for c in partes[0]),
         CodigoDeRecusa.EMAIL_INVALIDO,
     )
-    local, dominio = partes[0], partes[1].rstrip(".")
+    local = partes[0].lstrip().casefold()
+    exigir(bool(_LOCAL_DE_EMAIL.fullmatch(local)), CodigoDeRecusa.EMAIL_INVALIDO)
+    dominio = partes[1].rstrip().casefold().rstrip(".")
     try:
         dominio = dominio.encode("idna").decode("ascii")
     except UnicodeError:
