@@ -10,9 +10,23 @@ Sem tabela nem migração novas: os itens, o checkpoint e o orçamento da prospe
 
 A leitura sai no campo `analise` do bloco da investigação (`GET /api/tarefas/{id}` e a lista de investigações), nulo enquanto não houver análise. O formato está no [OpenAPI](../api/openapi.json) e só traz estados e códigos fixos.
 
-**Tokens.** Antes de chamar a IA, a reserva é gravada e o valor fica no checkpoint do item, confirmado fora da chamada. Depois de uma queda ou falha, o valor em voo é cobrado antes da nova tentativa. Sem saldo, a IA não é chamada. A análise não entra no rodízio entre execuções. Só o provedor Anthropic é usado, porque só ele tem teto de tokens aqui.
+**Tokens.** Antes de chamar a IA, a reserva é gravada e o valor fica no checkpoint do item, confirmado fora da chamada. Depois de uma queda ou falha, o valor em voo é cobrado antes da nova tentativa; se a falha encerra a análise, como o conteúdo que vence depois da resposta, a cobrança sai antes do encerramento e o código da falha fica. Sem saldo, a IA não é chamada. A análise não entra no rodízio entre execuções. Só o provedor Anthropic é usado, porque só ele tem teto de tokens aqui.
 
 **Páginas reaproveitadas.** Quando a investigação [reaproveitou uma leitura](investigacao.md), ela não vincula Snapshots. A análise os busca pela mesma consulta do reuso e só aceita o conjunto da data que o evento `leitura_do_site` gravou. `Origem.reaproveitados` lista esses IDs, que passam a conferência de origem.
+
+## Reanálise quando o Portfólio muda
+
+`POST /api/prospeccoes/{prospecting_run_id}/reanalise` recebe `{"confirmacao_orcamento": {"tokens": N}}`. Entram as oportunidades vigentes, dos alvos já analisados nesta prospecção, cuja oferta ativa mudou. Claim que venceu ou mudou, oferta nova e oferta arquivada não contam.
+
+- Cada alvo ganha uma execução própria, só com as ofertas mudadas. A execução não relê fonte: usa as páginas e os Claims da última análise encerrada do alvo, sem rede.
+- A lista de ofertas é congelada no primeiro passo, que segue para cobertura, Fit e oportunidade.
+- Os tokens saem do orçamento `reanalise:<id do pedido>`, com o limite confirmado no corpo, dividido entre as execuções do pedido. O orçamento da prospecção não muda.
+- A resposta traz `criada` e `execucoes` (`investigation_run_id`, `estado`, `ofertas`): 201 quando o pedido criou alguma, 200 quando não. Repetir devolve as que ainda estão abertas; a lista vazia indica que não há nada a refazer. Pedidos simultâneos são serializados pela transação de escrita.
+- Evidência vencida ou de fonte restrita não sustenta o Fit: a oportunidade é regravada sem ele, sem consultar a IA.
+- Sem saldo, a oportunidade é gravada com a oferta nova e `sem_orcamento_de_tokens`, como na primeira análise; um novo pedido não a lista até a oferta mudar outra vez.
+- Prospecção inexistente ou de outro Workspace responde o mesmo 404.
+
+A análise e a reanálise não são tarefas: `/api/tarefas/{id}`, `/itens` e `/eventos` respondem 404 para o id `ana-`. Como no restante da fila, as execuções só andam com o transporte ligado.
 
 ## Retomada
 
@@ -39,7 +53,7 @@ Uma leitura incompleta em qualquer página retém os contatos do site, inclusive
 
 ## Evidência e orçamento
 
-O Fit usa a página inicial após a verificação de conteúdo. Página de erro não gera consulta. A máscara de CPF e a remoção de contatos e documentos numéricos também se aplicam ao texto livre. Os Claims de telefone, e-mail, perfil e CNPJ entram na entrada completa da oportunidade: o gravador recusa texto da IA que copie um desses valores. Pela regra de [oportunidades](oportunidades.md), o fato observado é sinal e aparece nos fatos do briefing montado; o banco guarda a referência ao Claim, não o valor. A chave do Fit e a proposta não recebem esses Claims: a IA vê apenas os demais sinais citáveis, com referências locais. Só com contatos, nenhuma proposta é pedida. A atividade principal e o município podem ser sinais.
+O Fit usa a página inicial após a verificação de conteúdo. Página de erro não gera consulta. A máscara de CPF e a remoção de contatos e documentos numéricos também se aplicam ao texto livre. Os Claims de telefone, e-mail, perfil e CNPJ entram na entrada completa da oportunidade: o gravador recusa texto da IA que copie um desses valores. Pela regra de [oportunidades](oportunidades.md), o fato observado é sinal e aparece nos fatos do briefing montado; as tabelas da oportunidade guardam a referência ao Claim, não o valor; o valor do contato continua na observação, no Claim e na Evidence. A chave do Fit e a proposta não recebem esses Claims: a IA vê apenas os demais sinais citáveis, com referências locais. Só com contatos, nenhuma proposta é pedida. A atividade principal e o município podem ser sinais.
 
 Em lotes com mais de uma oferta, o nome enviado começa pela posição no pedido. O serviço associa a resposta pelo nome normalizado e devolve os resultados na ordem das ofertas. A posição mantém separados nomes que ficam iguais depois da máscara.
 

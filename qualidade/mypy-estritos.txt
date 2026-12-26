@@ -146,6 +146,7 @@ raio_x.execucao.investigacao_objetivo
 raio_x.execucao.modelo
 raio_x.execucao.prospeccao
 raio_x.execucao.prospeccao_modelo
+raio_x.execucao.reanalise
 raio_x.migracao_beta
 raio_x.migracao_beta.carga
 raio_x.migracao_beta.leitura

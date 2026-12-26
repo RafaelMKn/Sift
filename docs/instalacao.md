@@ -81,7 +81,7 @@ Preencha no `.env` a chave de um provedor (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`
 
 **Hipótese de oportunidade: só com a Anthropic.** Ela exige limite de tokens de saída, e só a chamada à Anthropic, que é o provedor padrão, leva esse limite. Pela [decisão da #314](https://github.com/RafaelMKn/Sift/issues/314#issuecomment-7995872032), o Beta não chama outro provedor para isso: com OpenAI, OpenRouter ou o `claude` CLI, a oportunidade fica `pendente`. OpenAI e OpenRouter ficam para depois do Beta ([#349](https://github.com/RafaelMKn/Sift/issues/349)). A verificação e a análise não têm essa restrição.
 
-Em 23/12/2026 a aplicação ainda não gera hipótese com nenhum provedor: falta ligar essa etapa à investigação ([#326](https://github.com/RafaelMKn/Sift/issues/326)).
+A hipótese é escrita pela [análise](engenharia/analise.md) que roda depois de uma investigação. Nesta versão a aplicação instalada ainda não lê sites na investigação ([#353](https://github.com/RafaelMKn/Sift/issues/353)): as investigações ficam na fila, a análise não começa e nenhuma hipótese é gerada. Quando a análise roda, um provedor sem limite de tokens de saída não é consultado.
 
 ## Conferir a instalação
 

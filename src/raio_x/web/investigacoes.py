@@ -23,6 +23,7 @@ from raio_x.execucao.investigacao_modelo import (
     InvestigacaoIndisponivel,
     OrcamentoDaInvestigacao,
     PortaInvestigacao,
+    ReanaliseDaProspeccao,
     SiteInformado,
 )
 from raio_x.execucao.prospeccao_modelo import MAX_SELECIONADOS
@@ -60,6 +61,14 @@ class PedidoInvestigacao(_Corpo):
 class PedidoAtualizacao(_Corpo):
     investigation_run_id: str = Field(min_length=1, max_length=200, pattern=r"^\S+$")
     confirmacao_orcamento: LimitesConfirmados
+
+
+class TokensConfirmados(_Corpo):
+    tokens: int = Field(ge=0, le=MAIOR_LIMITE)
+
+
+class PedidoReanalise(_Corpo):
+    confirmacao_orcamento: TokensConfirmados
 
 
 class _Medida(BaseModel):
@@ -292,6 +301,25 @@ def registrar_investigacoes(app: FastAPI, fila: InvestigacoesDuraveis) -> None:
         if inicio.criada:
             fila.acordar()
         return inicio
+
+    @app.post(
+        "/api/prospeccoes/{prospecting_run_id}/reanalise",
+        status_code=201,
+        responses={**_ERROS, 200: {"model": ReanaliseDaProspeccao}},
+    )
+    def reanalisar_prospeccao(
+        prospecting_run_id: Annotated[str, Path(max_length=200)],
+        pedido: PedidoReanalise,
+        response: Response,
+    ) -> ReanaliseDaProspeccao:
+        with fila.abrir() as porta:
+            feito = porta.reanalisar(
+                prospecting_run_id, tokens=pedido.confirmacao_orcamento.tokens
+            )
+        response.status_code = 201 if feito.criada else 200
+        if feito.criada:
+            fila.acordar()
+        return feito
 
     @app.get(
         "/api/prospeccoes/{prospecting_run_id}/investigacoes",

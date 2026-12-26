@@ -28,6 +28,8 @@ __all__ = [
     "CandidatoNaoSelecionado",
     "ConflitoAtualizacao",
     "ConsultaDaInvestigacao",
+    "ExecucaoDaReanalise",
+    "ReanaliseDaProspeccao",
     "ErroInvestigacao",
     "InicioDaAtualizacao",
     "InicioDaInvestigacao",
@@ -214,6 +216,22 @@ class InicioDaAtualizacao:
     investigation_run_id: str
     orcamento: OrcamentoDaInvestigacao
     criada: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ExecucaoDaReanalise:
+    investigation_run_id: str
+    estado: str
+    ofertas: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ReanaliseDaProspeccao:
+    """`criada` diz se este pedido criou execução; as já abertas voltam na lista (#326)."""
+
+    prospecting_run_id: str
+    criada: bool
+    execucoes: tuple[ExecucaoDaReanalise, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -468,6 +486,10 @@ class PortaDaAnalise(Protocol):
 
     def ler(self, investigation_run_id: str) -> AnaliseDoMonitor | None: ...
 
+    def reanalisar(
+        self, prospecting_run_id: str, *, tokens: int
+    ) -> ReanaliseDaProspeccao: ...
+
 
 class PortaInvestigacao(Protocol):
     """O que a borda HTTP e o executor usam do serviço. Tudo vale para o Workspace do serviço."""
@@ -482,6 +504,12 @@ class PortaInvestigacao(Protocol):
         sites: Sequence[SiteInformado],
     ) -> InicioDaInvestigacao:
         """Confirma o orçamento e grava os sites; repetir com os mesmos limites não cria nada."""
+        ...
+
+    def reanalisar(
+        self, prospecting_run_id: str, *, tokens: int
+    ) -> ReanaliseDaProspeccao:
+        """Cria a análise só das ofertas mudadas, sem rede; repetir não cria nada."""
         ...
 
     def atualizar(
