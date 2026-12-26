@@ -1,11 +1,13 @@
 raio_x.erros
 raio_x.liberacao
 raio_x.listas
+raio_x.listas.armazenamento
 raio_x.listas.base
 raio_x.listas.bloqueio
 raio_x.listas.erros
 raio_x.listas.lista
 raio_x.listas.normalizacao
+raio_x.listas.servico
 raio_x.provedores_ia
 raio_x.arquivos
 raio_x.observabilidade
@@ -15,6 +17,7 @@ raio_x.web
 raio_x.web.app
 raio_x.web.dados
 raio_x.web.empresas
+raio_x.web.empresas_dossie
 raio_x.web.empresas_leitura
 raio_x.web.erros
 raio_x.web.estrategia
@@ -116,6 +119,7 @@ raio_x.db.sqlite_base
 raio_x.db.sqlite_empresas
 raio_x.db.sqlite_observacoes
 raio_x.db.sqlite_leituras
+raio_x.db.sqlite_listas
 raio_x.db.sqlite_oportunidades
 raio_x.db.sqlite_orcamento
 raio_x.db.sqlite_disjuntor

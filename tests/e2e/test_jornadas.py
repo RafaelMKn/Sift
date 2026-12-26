@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import re
+from urllib.parse import urlsplit
 from typing import TYPE_CHECKING
 
 import pytest
@@ -152,10 +153,12 @@ def test_base_de_empresas_filtra_e_abre_a_identidade(pagina: Page, app_url: str)
     expect(unidades.get_by_text("15.740.317/0001-31")).to_be_visible()
     contatos = pagina.get_by_role("region", name="Contatos (2)")
     expect(contatos.get_by_text("(11) 5555-0101")).to_be_visible()
-    for secao in ("Afirmações", "Oportunidades", "Gates"):
-        expect(pagina.get_by_role("region", name=secao)).to_contain_text(
-            "Ainda não há análise."
-        )
+    for secao, texto in (
+        ("Afirmações por rubrica", "Nenhuma afirmação gravada."),
+        ("Oportunidades e briefing", "Nenhuma oportunidade gravada"),
+        ("Gates", "Indisponível."),
+    ):
+        expect(pagina.get_by_role("region", name=secao)).to_contain_text(texto)
 
     pagina.get_by_role("navigation", name="Localização").get_by_role(
         "link", name="Empresas"
@@ -194,6 +197,99 @@ def test_base_de_empresas_em_375_px_pelo_teclado(pagina: Page, app_url: str):
 
     pagina.goto(f"{app_url}/empresas/nao-existe")
     expect(pagina.get_by_role("heading", name="Empresa não encontrada")).to_be_visible()
+
+
+def _abrir_e_conferir_evidencias(escopo, evidencias: list[dict]) -> None:
+    """Abre o que o escopo guarda e confere trecho e endereço, um a um."""
+    from playwright.sync_api import expect
+
+    if not evidencias:
+        expect(escopo.locator("details")).to_have_count(0)
+        return
+    escopo.locator("summary").first.click()
+    for i, evidencia in enumerate(evidencias):
+        item = escopo.locator("details li").nth(i)
+        if evidencia["restrita"]:
+            expect(item.locator("blockquote, a")).to_have_count(0)
+            continue
+        expect(item.locator("blockquote")).to_have_text(evidencia["trecho"])
+        expect(item.get_by_role("link")).to_have_attribute(
+            "href", evidencia["endereco"]
+        )
+        expect(item.locator("time")).to_be_visible()
+
+
+@pytest.mark.parametrize("app_url", [("--dossie",)], indirect=True)
+def test_dossie_abre_toda_evidencia_sem_pedido_externo(pagina: Page, app_url: str):
+    from playwright.sync_api import expect
+
+    pedidos: list[str] = []
+    pagina.on("request", lambda pedido: pedidos.append(pedido.url))
+    pagina.goto(f"{app_url}/empresas/empresa-dossie")
+    afirmacoes = pagina.get_by_role("region", name="Afirmações por rubrica")
+    expect(afirmacoes).to_be_visible()
+    api = pagina.evaluate(
+        "() => fetch('/api/empresas/empresa-dossie/dossie').then((r) => r.json())"
+    )
+
+    assert len(api["afirmacoes"]) == 8
+    for afirmacao in api["afirmacoes"]:
+        item = afirmacoes.locator(f'li[data-claim="{afirmacao["claim_id"]}"]')
+        _abrir_e_conferir_evidencias(item, afirmacao["evidencias"])
+    (analise,) = api["ofertas"][0]["analises"]
+    oportunidades = pagina.get_by_role("region", name="Oportunidades e briefing")
+    por_claim = {a["claim_id"]: a["evidencias"] for a in api["afirmacoes"]}
+    assert analise["briefing"]["fatos"]
+    for fato in analise["briefing"]["fatos"]:
+        item = oportunidades.locator(f'li[data-claim="{fato["claim_id"]}"]')
+        _abrir_e_conferir_evidencias(item, por_claim[fato["claim_id"]])
+    fit = oportunidades.locator("div").filter(
+        has=pagina.get_by_role("heading", name="Fit com a oferta")
+    )
+    _abrir_e_conferir_evidencias(fit.last, analise["fit_evidencias"])
+
+    # Marcação e endereços gravados são só texto; acentos, pontuação e valores ficam.
+    briefing = analise["briefing"]
+    for texto in (*briefing["hipoteses"], f"Pergunta: {briefing['perguntas'][0]}"):
+        expect(oportunidades.get_by_text(texto, exact=True)).to_be_visible()
+    assert "R$ 1.200,50 por mês?" in briefing["hipoteses"][0]
+    assert briefing["hipoteses"][0].startswith("Hipótese: ")
+    expect(pagina.locator("main img, main b")).to_have_count(0)
+    expect(
+        pagina.locator('a[href*="link.example"], a[href*="solto.example"]')
+    ).to_have_count(0)
+    # Fora do app, só a fonte do CSS (abortada pelo harness); nada do texto gravado.
+    fora = {urlsplit(u).hostname for u in pedidos if not u.startswith(app_url)}
+    assert all(host.startswith("fonts.") for host in fora), fora
+    assert "5555-0199" not in pagina.content()
+
+
+@pytest.mark.parametrize("app_url", [("--dossie",)], indirect=True)
+def test_dossie_e_lista_com_endereco_longo_a_375_e_1280(pagina: Page, app_url: str):
+    from playwright.sync_api import expect
+
+    for largura in (375, 1280):
+        pagina.set_viewport_size({"width": largura, "height": 900})
+        pagina.goto(f"{app_url}/empresas")
+        tabela = pagina.get_by_role("table", name="Empresas da base")
+        expect(tabela).to_contain_text("caminhomuitocomprido")
+        expect(tabela).to_contain_text("Receita Federal")  # o rótulo curto segue
+        _nada_passa_da_largura(pagina)
+        tabela.get_by_role("link", name="Dossiê Exemplo").focus()
+        pagina.keyboard.press("Enter")
+        titulo = pagina.get_by_role("heading", level=1, name="Dossiê Exemplo")
+        expect(titulo).to_be_focused()
+        expect(pagina).to_have_title("Dossiê Exemplo · Sift")
+        regiao = pagina.get_by_role("region", name="Afirmações por rubrica")
+        expect(regiao.locator("summary")).to_have_count(7)
+        for resumo in regiao.locator("summary").all():
+            resumo.focus()
+            pagina.keyboard.press("Enter")
+        expect(regiao.locator("details[open]")).to_have_count(7)
+        _nada_passa_da_largura(pagina)
+    expect(pagina.get_by_role("button", name="Reanalisar")).to_have_attribute(
+        "aria-disabled", "true"
+    )
 
 
 def _revisar_plano_de_prospeccao(pagina: Page, app_url: str, manual: bool = False):

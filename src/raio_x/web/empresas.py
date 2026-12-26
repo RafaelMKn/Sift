@@ -2,14 +2,16 @@
 
     GET /api/empresas        ?q=&uf=&municipio=&situacao=&origem=&tamanho=&apos=
     GET /api/empresas/{id}   identidade, unidades, apelidos, recursos e contatos gravados
+    GET /api/empresas/{id}/dossie                             afirmações, oportunidades e linha do tempo
+    POST /api/empresas/{id}/oportunidades/{id}/briefing       versão nova do briefing; vem desligada
 
-As duas só leem. O Workspace é do servidor (`BaseDeEmpresas`, ligada pela `cli`), nunca do pedido: a
+Só o POST grava. O Workspace é do servidor (`BaseDeEmpresas`, ligada pela `cli`), nunca do pedido: a
 empresa de outro Workspace responde o mesmo 404 de uma que não existe. Regras de filtro, ordem, máscara
 e estado de cada valor: `raio_x.web.empresas_leitura`. Erro sai como `{"detail": {"codigo", "mensagem"}}`,
 sem repetir valores do pedido.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any
@@ -18,8 +20,15 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from raio_x.erros import BancoOcupado, ErroPersistencia, ErroSift
+from raio_x.erros import (
+    BancoOcupado,
+    ConflitoDeIdentidade,
+    ErroPersistencia,
+    ErroSift,
+)
 from raio_x.frescor import PoliticaFrescor
+from raio_x.oportunidades import GravacaoRecusada, OportunidadeRecusada
+from raio_x.web import empresas_dossie as dossie
 from raio_x.web import empresas_leitura as leitura
 from raio_x.web.empresas_leitura import (
     BaseDeEmpresas,
@@ -87,11 +96,15 @@ def _recusas() -> Iterator[None]:
         raise ErroDeEmpresas(422, "filtro_invalido", str(exc)) from exc
     except leitura.CursorInvalido as exc:
         raise ErroDeEmpresas(422, "cursor_invalido", str(exc)) from exc
+    except OportunidadeRecusada as exc:
+        raise ErroDeEmpresas(422, "edicao_invalida", str(exc)) from exc
+    except ConflitoDeIdentidade as exc:
+        raise ErroDeEmpresas(409, "edicao_concorrente", str(exc)) from exc
     except BancoOcupado as exc:
         raise ErroDeEmpresas(
             503, "banco_ocupado", "O banco está ocupado. Tente de novo."
         ) from exc
-    except ErroPersistencia as exc:
+    except (ErroPersistencia, GravacaoRecusada) as exc:
         raise ErroDeEmpresas(
             500, "leitura_falhou", "Não foi possível ler a base de empresas."
         ) from exc
@@ -113,10 +126,87 @@ def _sem_422_no_detalhe(app: FastAPI) -> None:
 
     def openapi() -> dict[str, Any]:
         spec = gerar()
-        spec["paths"][PREFIXO + "/{company_id}"]["get"]["responses"].pop("422", None)
+        for rota in ("/{company_id}", "/{company_id}/dossie"):
+            spec["paths"][PREFIXO + rota]["get"]["responses"].pop("422", None)
         return spec
 
     app.openapi = openapi  # type: ignore[method-assign]
+
+
+def _registrar_dossie(
+    app: FastAPI,
+    ligada: Callable[[], BaseDeEmpresas],
+    politica: PoliticaFrescor,
+) -> None:
+    def do_dossie() -> tuple[str, dossie.BaseDoDossie]:
+        base = ligada()
+        if base.dossie is None:
+            raise ErroDeEmpresas(
+                503,
+                "empresas_indisponiveis",
+                "O dossiê não está ligado nesta instância: inicie com `raio-x web`.",
+            )
+        return base.workspace_id, base.dossie
+
+    def ler(company_id: str) -> dossie.Dossie:
+        ws, base = do_dossie()
+        lido = dossie.montar(
+            base, ws, company_id, politica=politica, agora=lambda: _agora()
+        )
+        if lido is None:
+            raise ErroDeEmpresas(404, "empresa_inexistente", "Empresa não encontrada.")
+        return lido
+
+    @app.get(
+        PREFIXO + "/{company_id}/dossie",
+        response_model=dossie.Dossie,
+        responses={
+            200: {"description": "Afirmações, análises e linha do tempo gravadas."},
+            404: _erro(
+                "Não há empresa com esse id neste Workspace (`empresa_inexistente`)."
+            ),
+            500: _FALHA,
+            503: _INDISPONIVEL,
+        },
+    )
+    def obter_dossie(company_id: str) -> dossie.Dossie:
+        with _recusas():
+            return ler(company_id)
+
+    @app.post(
+        PREFIXO + "/{company_id}/oportunidades/{oportunidade_id}/briefing",
+        response_model=dossie.Dossie,
+        responses={
+            200: {"description": "O dossiê com a versão nova do briefing."},
+            403: _erro("A edição está desligada (`edicao_indisponivel`)."),
+            404: _erro(
+                "Empresa ou análise inexistente neste Workspace"
+                " (`empresa_inexistente`, `oportunidade_inexistente`)."
+            ),
+            409: _erro("Outra edição chegou antes (`edicao_concorrente`)."),
+            422: _erro("`edicao_invalida` ou `parametro_invalido`."),
+            500: _FALHA,
+            503: _INDISPONIVEL,
+        },
+    )
+    def editar_briefing(
+        company_id: str, oportunidade_id: str, edicao: dossie.EdicaoDoBriefing
+    ) -> dossie.Dossie:
+        with _recusas():
+            ws, base = do_dossie()
+            if not base.edicao_habilitada:
+                raise ErroDeEmpresas(
+                    403,
+                    "edicao_indisponivel",
+                    "A edição do briefing ainda não está disponível.",
+                )
+            if not dossie.editar(
+                base, ws, company_id, oportunidade_id, edicao, agora=lambda: _agora()
+            ):
+                raise ErroDeEmpresas(
+                    404, "oportunidade_inexistente", "Análise não encontrada."
+                )
+            return ler(company_id)
 
 
 def registrar_empresas(app: FastAPI, base: BaseDeEmpresas | None) -> None:
@@ -192,4 +282,5 @@ def registrar_empresas(app: FastAPI, base: BaseDeEmpresas | None) -> None:
                 )
             return leitura.detalhar(linhas, politica=politica, agora=_agora())
 
+    _registrar_dossie(app, ligada, politica)
     _sem_422_no_detalhe(app)

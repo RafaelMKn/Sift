@@ -215,6 +215,25 @@ describe("filtros", () => {
     expect(screen.getByText("1 empresa de 3 com esses filtros.")).toBeVisible();
   });
 
+  it("a falha atrasada do filtro anterior não aparece sobre a lista atual", async () => {
+    const usuario = userEvent.setup();
+    const lenta = adiavel<Response>();
+    servir((url) =>
+      url.searchParams.get("q") === "lenta"
+        ? lenta.promessa
+        : json(pagina([C], { total_na_base: 3 })),
+    );
+    abrir("/empresas?q=lenta");
+    await usuario.clear(filtro("Nome, apelido ou CNPJ"));
+    await usuario.type(filtro("Nome, apelido ou CNPJ"), "cacto{Enter}");
+    expect(await nomes()).toEqual(["Cacto Exemplo"]);
+    await act(async () =>
+      lenta.resolver(recusa(500, "leitura_falhou", "Falha do pedido antigo.")),
+    );
+    expect(await nomes()).toEqual(["Cacto Exemplo"]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("mostra a recusa do servidor a um filtro inválido do endereço", async () => {
     servir(() => recusa(422, "filtro_invalido", "`uf` precisa ser a sigla."));
     abrir("/empresas?uf=ZZ");

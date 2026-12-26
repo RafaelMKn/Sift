@@ -57,21 +57,45 @@ type Linha = [
   rotulo: string,
   campo: Campo,
   formatar?: (valor: string) => string,
+  deQuem?: (valor: string) => string,
 ];
 
 function Campos({ linhas }: { linhas: Linha[] }) {
   return (
     <dl className="emp-campos">
-      {linhas.map(([rotulo, campo, formatar]) => (
+      {linhas.map(([rotulo, campo, formatar, deQuem]) => (
         <div key={rotulo}>
           <dt>{rotulo}</dt>
           <dd>
-            <ValorDoCampo campo={campo} formatar={formatar} />
+            <ValorDoCampo campo={campo} formatar={formatar} deQuem={deQuem} />
           </dd>
         </div>
       ))}
     </dl>
   );
+}
+
+const semAcento = (valor: string) =>
+  valor.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+
+/**
+ * Quando a empresa tem mais de um valor, de qual unidade é cada um. O que nenhuma
+ * unidade tem foi lido para a própria empresa.
+ */
+function donoDoValor(
+  empresa: DetalheDaEmpresa,
+  campo: "situacao" | "municipio" | "uf",
+) {
+  if (empresa[campo].leituras.length < 2) return undefined;
+  return (valor: string) => {
+    const igual = semAcento(valor);
+    const donas = empresa.unidades.flatMap((u, i) =>
+      u[campo].leituras.some((l) => semAcento(l.valor ?? "") === igual)
+        ? [nomeDaUnidade(i)]
+        : [],
+    );
+    return donas.join(", ") || "Empresa";
+  };
 }
 
 export function Identidade({ empresa }: { empresa: DetalheDaEmpresa }) {
@@ -94,10 +118,20 @@ export function Identidade({ empresa }: { empresa: DetalheDaEmpresa }) {
           ["Razão social", empresa.razao_social],
           ["Nome fantasia", empresa.nome_fantasia],
           ["CNPJ raiz", empresa.cnpj_raiz, cnpj],
-          ["Situação cadastral", empresa.situacao, situacao],
+          [
+            "Situação cadastral",
+            empresa.situacao,
+            situacao,
+            donoDoValor(empresa, "situacao"),
+          ],
           ["CNAE principal", empresa.cnae_principal, cnae],
-          ["Município", empresa.municipio, municipio],
-          ["UF", empresa.uf],
+          [
+            "Município",
+            empresa.municipio,
+            municipio,
+            donoDoValor(empresa, "municipio"),
+          ],
+          ["UF", empresa.uf, undefined, donoDoValor(empresa, "uf")],
         ]}
       />
       {avisarSobreEndereco && (
@@ -115,7 +149,10 @@ export function Identidade({ empresa }: { empresa: DetalheDaEmpresa }) {
 const nomeDaUnidade = (indice: number) => `Unidade ${indice + 1}`;
 
 /** De quem é o apelido ou o contato: da empresa ou de uma unidade desta página. */
-function nomeDoAlvo(unidades: readonly Unidade[], id: string | null): string {
+export function nomeDoAlvo(
+  unidades: readonly Unidade[],
+  id: string | null,
+): string {
   if (id === null) return "Empresa";
   const indice = unidades.findIndex((u) => u.establishment_id === id);
   return indice < 0 ? "Unidade" : nomeDaUnidade(indice);
@@ -225,34 +262,4 @@ export function Recursos({ empresa }: { empresa: DetalheDaEmpresa }) {
       ))}
     </SecaoComLista>
   );
-}
-
-const SEM_ANALISE = [
-  {
-    id: "emp-afirmacoes",
-    titulo: "Afirmações",
-    texto: "Esta página ainda não mostra afirmações sobre a empresa.",
-  },
-  {
-    id: "emp-oportunidades",
-    titulo: "Oportunidades",
-    texto: "Esta página ainda não mostra oportunidades para a empresa.",
-  },
-  {
-    id: "emp-gates",
-    titulo: "Gates",
-    texto: "Esta página ainda não mostra o resultado dos gates.",
-  },
-] as const;
-
-/** Lugar reservado para o dossiê (#328): sem número, nota nem exemplo. */
-export function SecoesSemAnalise() {
-  return SEM_ANALISE.map(({ id, titulo, texto }) => (
-    <Secao key={id} id={id} titulo={titulo}>
-      <p>
-        <strong>Ainda não há análise.</strong>{" "}
-        <span className="muted">{texto}</span>
-      </p>
-    </Secao>
-  ));
 }

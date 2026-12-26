@@ -163,11 +163,23 @@ def test_contato_no_lugar_do_id_recebe_o_404_fixo_que_nao_o_repete(
 
 def test_o_caminho_das_rotas_so_leva_o_id_da_empresa(cliente):
     rotas = {
-        caminho: [p["name"] for p in rota["get"]["parameters"] if p["in"] == "path"]
+        caminho: [
+            p["name"]
+            for p in next(iter(rota.values()))["parameters"]
+            if p["in"] == "path"
+        ]
         for caminho, rota in cliente.app.openapi()["paths"].items()
         if caminho.startswith("/api/empresas")
     }
-    assert rotas == {"/api/empresas": [], "/api/empresas/{company_id}": ["company_id"]}
+    assert rotas == {
+        "/api/empresas": [],
+        "/api/empresas/{company_id}": ["company_id"],
+        "/api/empresas/{company_id}/dossie": ["company_id"],
+        "/api/empresas/{company_id}/oportunidades/{oportunidade_id}/briefing": [
+            "company_id",
+            "oportunidade_id",
+        ],
+    }
 
 
 def test_o_workspace_do_pedido_e_ignorado(base, cliente, tmp_path):
@@ -188,10 +200,19 @@ def test_o_mesmo_id_em_dois_workspaces_devolve_so_o_do_servidor(
     with Base(tmp_path / "saida", ws=OUTRO_WS) as alheia:
         alheia.empresa("Alheia Exemplo", id_="mesmo-id")
         alheia.unidade("mesmo-id", cnpj_completo=CNPJ_MATRIZ)
-        alheia.ler(company("mesmo-id"), email="alheio@example.org")
+        alheia.ler(
+            company("mesmo-id"), email="alheio@example.org", dominio="example.net"
+        )
+        alheia.empresas.registrar_alias(
+            alheia.ws, company("mesmo-id"), "Apelido Alheio", "nome_fantasia"
+        )
+    for termo, total in (("Apelido Alheio", 0), ("Minha Exemplo", 1)):
+        busca = cliente.get("/api/empresas", params={"q": termo}).json()
+        assert busca["total"] == total, termo
     corpo = obter(cliente, "mesmo-id")
     assert corpo["nome"]["valor"] == "Minha Exemplo"
-    assert (corpo["unidades"], corpo["contatos"], corpo["recursos"]) == ([], [], [])
+    assert (corpo["unidades"], corpo["contatos"]) == ([], [])
+    assert (corpo["apelidos"], corpo["recursos"]) == ([], [])
 
 
 def test_nome_com_cpf_sai_mascarado_em_todos_os_nomes(base, cliente):
