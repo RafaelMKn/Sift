@@ -1,6 +1,7 @@
 """O mapa da bateria adversarial (#323) só cita teste que existe e que roda no CI."""
 
 import ast
+import importlib.util
 import re
 from pathlib import Path
 
@@ -26,7 +27,7 @@ CASOS = (
 )
 CITACAO = re.compile(r"^- `(?P<arquivo>tests/[^`]+\.py)::(?P<teste>\w+)`: \S", re.M)
 # Marcas que tiram o teste da seleção padrão do pytest (`docs/engenharia/testes.md`) ou o pulam.
-FORA_DO_CI = re.compile(r"\bmark\.(?:rede|llm|e2e|skip|xfail)\b")
+FORA_DO_CI = re.compile(r"\bmark\.(?:rede|llm|e2e|skip|skipif|xfail)\b")
 
 
 def _testes_do_ci(arquivo: Path) -> set[str]:
@@ -34,19 +35,46 @@ def _testes_do_ci(arquivo: Path) -> set[str]:
     if not arquivo.is_file():
         return set()
     corpo = ast.parse(arquivo.read_text(encoding="utf-8")).body
-    if any(isinstance(n, ast.Assign) and _fora_do_ci(n) for n in corpo):
-        return set()  # `pytestmark` do módulo.
+    funcoes = ast.FunctionDef | ast.AsyncFunctionDef
+    if any(isinstance(n, ast.Assign | ast.AnnAssign) and _fora_do_ci(n) for n in corpo):
+        return set()  # `pytestmark` do módulo, com ou sem anotação de tipo.
+    if any(_pula(n) for n in corpo if not isinstance(n, funcoes | ast.ClassDef)):
+        return set()  # `pytest.skip` ou `importorskip` ao importar o módulo.
     return {
         n.name
         for n in corpo
-        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)
+        if isinstance(n, funcoes)
         and n.name.startswith("test_")
         and not any(map(_fora_do_ci, n.decorator_list))
+        and not _pula(n)
     }
 
 
 def _fora_do_ci(no: ast.AST) -> bool:
     return FORA_DO_CI.search(ast.unparse(no)) is not None
+
+
+def _pula(no: ast.AST) -> bool:
+    """`pytest.skip()`, ou `importorskip` de módulo que este ambiente não tem."""
+    for chamada in ast.walk(no):
+        if not isinstance(chamada, ast.Call):
+            continue
+        nome = ast.unparse(chamada.func)
+        if nome == "pytest.skip":
+            return True
+        if nome == "pytest.importorskip" and not _instalado(chamada.args):
+            return True
+    return False
+
+
+def _instalado(args: list[ast.expr]) -> bool:
+    """O módulo citado por extenso existe; nome calculado não dá para conferir."""
+    if not args or not isinstance(args[0], ast.Constant):
+        return False
+    try:
+        return importlib.util.find_spec(args[0].value) is not None
+    except ModuleNotFoundError:  # o pacote pai de um nome com ponto.
+        return False
 
 
 def problemas(texto: str, raiz: Path = RAIZ) -> list[str]:
@@ -92,6 +120,29 @@ def test_canario_o_mapa_errado_e_reprovado(tmp_path):
         "import pytest\npytestmark = [pytest.mark.llm]\n\ndef test_bom(): pass\n",
         encoding="utf-8",
     )
+    # As formas de pular um teste citado (#323); o par aceito usa um extra instalado.
+    pulos = {
+        "skipif": '@pytest.mark.skipif(True, reason="x")\ndef test_bom(): pass\n',
+        "corpo": "def test_bom():\n    pytest.skip()\n",
+        "importorskip": 'pytest.importorskip("modulo_ausente")\ndef test_bom(): pass\n',
+        "no_corpo": 'def test_bom():\n    pytest.importorskip("pacote_ausente.sub")\n',
+        "anotado": "pytestmark: list = [pytest.mark.skip]\ndef test_bom(): pass\n",
+    }
+    for forma, fonte in pulos.items():
+        (tmp_path / "tests" / f"test_{forma}.py").write_text(
+            f"import pytest\n{fonte}", encoding="utf-8"
+        )
+        citacao = f"tests/test_{forma}.py::test_bom"
+        assert problemas(_mapa(citacao), tmp_path) == [
+            f"teste que não roda no CI: {citacao}"
+        ] * len(CASOS), forma
+    (tmp_path / "tests" / "test_extra.py").write_text(
+        'import pytest\npytest.importorskip("fastapi")\n'
+        'def test_bom():\n    pytest.importorskip("fastapi")\n',
+        encoding="utf-8",
+    )
+    assert problemas(_mapa("tests/test_extra.py::test_bom"), tmp_path) == []
+
     bom = _mapa("tests/test_a.py::test_bom")
     assert problemas(bom, tmp_path) == []
 
