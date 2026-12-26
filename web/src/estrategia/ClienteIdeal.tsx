@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ativarIcp,
   type Criterios,
   type Estrategia,
   salvarRascunhoDoIcp,
 } from "./fonte";
-import { Versionado } from "./Versionado";
+import { type Falha, Versionado } from "./Versionado";
 
 const GRUPOS = [
   ["obrigatorios", "Obrigatórios", "A empresa precisa atender a todos."],
@@ -34,6 +34,54 @@ function Lista({ criterios }: { criterios: Criterios }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+function Campo({
+  nome,
+  rotulo,
+  valor,
+  falha,
+  mudar,
+}: {
+  nome: string;
+  rotulo: string;
+  valor: string;
+  falha: Falha | null;
+  mudar: (texto: string) => void;
+}) {
+  const caixa = useRef<HTMLTextAreaElement>(null);
+  const mensagem = falha?.campo === nome ? falha.mensagem : null;
+  useEffect(() => {
+    if (mensagem) caixa.current?.focus();
+  }, [mensagem]);
+  return (
+    <div className="est-grupo">
+      <label className="est-campo">
+        {rotulo}
+        <textarea
+          ref={caixa}
+          className="input"
+          rows={3}
+          spellCheck={false}
+          autoCapitalize="none"
+          aria-describedby={
+            mensagem ? `est-forma est-falha-${nome}` : "est-forma"
+          }
+          aria-invalid={mensagem ? true : undefined}
+          value={valor}
+          onChange={(e) => {
+            if (mensagem) falha?.limpar();
+            mudar(e.target.value);
+          }}
+        />
+      </label>
+      {mensagem && (
+        <p id={`est-falha-${nome}`} role="alert" className="est-erro">
+          {mensagem}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -69,7 +117,7 @@ export function ClienteIdeal({ icp, recarregar }: Props) {
           )}
         </>
       }
-      formulario={(enviando, salvar) => (
+      formulario={(enviando, salvar, falha) => (
         <form
           className="est-criterios"
           onSubmit={(e) => {
@@ -94,18 +142,14 @@ export function ClienteIdeal({ icp, recarregar }: Props) {
             telefone, email e tipo_negocio.
           </p>
           {GRUPOS.map(([nome, rotulo, ajuda]) => (
-            <label className="est-campo" key={nome}>
-              {rotulo}. {ajuda}
-              <textarea
-                className="input"
-                rows={3}
-                spellCheck={false}
-                autoCapitalize="none"
-                aria-describedby="est-forma"
-                value={texto[nome]}
-                onChange={(e) => setTexto({ ...texto, [nome]: e.target.value })}
-              />
-            </label>
+            <Campo
+              key={nome}
+              nome={nome}
+              rotulo={`${rotulo}. ${ajuda}`}
+              valor={texto[nome]}
+              falha={falha}
+              mudar={(valor) => setTexto({ ...texto, [nome]: valor })}
+            />
           ))}
           <button
             className="btn"

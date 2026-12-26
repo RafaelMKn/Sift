@@ -4,6 +4,13 @@ import { Confirmacao } from "./Confirmacao";
 import type { ErroDaEstrategia } from "./fonte";
 import { useEnvio } from "./useEnvio";
 
+/** Recusa de um campo do formulário, para aparecer junto dele. */
+export interface Falha {
+  campo: string;
+  mensagem: string;
+  limpar: () => void;
+}
+
 interface Item {
   versao: number;
   resumo: ReactNode;
@@ -18,6 +25,7 @@ interface Props {
   formulario: (
     enviando: boolean,
     salvar: (pedido: () => Promise<string>) => void,
+    falha: Falha | null,
   ) => ReactNode;
   rascunhos: Item[];
   ativacoes: { versao: number; autor: string; em: string; extra?: string }[];
@@ -31,7 +39,11 @@ export function Versionado(props: Props) {
   const { rascunhos, ativacoes, recarregar } = props;
   const [confirmando, setConfirmando] = useState<number | null>(null);
   const [aviso, setAviso] = useState("");
-  const { enviar, enviando, erro } = useEnvio();
+  const { enviar, enviando, erro, campo, setErro } = useEnvio();
+  const falha =
+    erro && campo
+      ? { campo, mensagem: erro, limpar: () => setErro(null) }
+      : null;
   const situacao = useRef<HTMLParagraphElement>(null);
   const botoes = useRef(new Map<number, HTMLButtonElement>());
   const aberta = rascunhos.find((r) => r.versao === confirmando)?.versao;
@@ -54,7 +66,8 @@ export function Versionado(props: Props) {
           setConfirmando(null);
           recarregar();
         }
-        throw e;
+        // Na ativação não há campo digitado: a mensagem fica no aviso geral.
+        throw new Error((e as Error).message);
       }
       setConfirmando(null);
       setAviso(props.ativado(versao));
@@ -71,11 +84,11 @@ export function Versionado(props: Props) {
     <section className="card est-bloco" aria-labelledby={props.id}>
       <h2 id={props.id}>{props.titulo}</h2>
       {props.cabecalho}
-      {props.formulario(enviando, salvar)}
+      {props.formulario(enviando, salvar, falha)}
       <p ref={situacao} tabIndex={-1} role="status">
         {aviso}
       </p>
-      {erro && (
+      {erro && !falha && (
         <p role="alert" className="est-erro">
           {erro}
         </p>

@@ -300,6 +300,47 @@ describe("cliente ideal e falhas de leitura", () => {
     expect(campo).toHaveValue("tipo_negocio:presente");
   });
 
+  it("mostra a recusa de formato junto do campo e some ao editar", async () => {
+    const mensagem =
+      "O critério 1 dos impeditivos tem um valor fora do formato.";
+    servir(
+      () => VAZIA,
+      () =>
+        json(
+          {
+            detail: {
+              codigo: "criterio_invalido",
+              mensagem,
+              campo: "impeditivos",
+            },
+          },
+          422,
+        ),
+    );
+    abrir();
+    const bloco = await screen.findByRole("region", { name: "Cliente ideal" });
+    await userEvent.type(
+      within(bloco).getByLabelText(/^Obrigatórios/),
+      "email:presente",
+    );
+    const campo = within(bloco).getByLabelText(/^Impeditivos/);
+    await userEvent.type(campo, "uf:um_de:sp");
+    await userEvent.click(
+      within(bloco).getByRole("button", { name: "Salvar rascunho" }),
+    );
+    const alerta = await within(bloco).findByRole("alert");
+    expect(alerta).toHaveTextContent(mensagem);
+    expect(within(bloco).getAllByRole("alert")).toHaveLength(1);
+    expect(campo).toHaveAttribute("aria-invalid", "true");
+    expect(campo).toHaveAccessibleDescription(new RegExp(mensagem));
+    expect(campo.closest(".est-grupo")).toContainElement(alerta);
+    expect(campo).toHaveFocus();
+    expect(campo).toHaveValue("uf:um_de:sp");
+    await userEvent.type(campo, "x");
+    expect(within(bloco).queryByRole("alert")).toBeNull();
+    expect(campo).not.toHaveAttribute("aria-invalid");
+  });
+
   it.each([
     ["sem rede", () => Promise.reject(new TypeError()), MSG_SEM_REDE],
     ["corpo estranho", async () => new Response("x"), MSG_FORMATO],

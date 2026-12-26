@@ -132,12 +132,23 @@ A tela `/estrategia` e as rotas `/api/estrategia` entregam uma parte da issue #3
 | Ler a política, o ICP em uso e os pesos iniciais | `GET /api/estrategia` | Nenhum. |
 | Criar rascunho de limiar | `POST /api/estrategia/politica/rascunho` | Grava uma versão que não está em uso. |
 | Ativar o rascunho | `POST /api/estrategia/politica/ativacao` | Troca o limiar em uso e registra autor e data. |
-| Criar rascunho do ICP | `POST /api/estrategia/icp/rascunho` | Confere os critérios com `criterios_icp.ler` e grava uma versão que não está em uso. |
+| Criar rascunho do ICP | `POST /api/estrategia/icp/rascunho` | Confere os critérios com `criterios_icp.ler` e o formato dos valores, e grava uma versão que não está em uso. |
 | Ativar o ICP | `POST /api/estrategia/icp/ativacao` | Confere de novo, troca o ICP em uso e registra autor e data. |
 | Conferir pesos | `POST /api/estrategia/pesos/conferencia` | Valida a soma 100. Não grava. |
 
 - A versão ativa não é editável: mudar o limiar ou o ICP cria outra versão.
 - `tipo_negocio` obrigatório é recusado (`tipo_negocio_obrigatorio`): o gate `icp` ficaria sempre sem avaliação. A tela orienta usar `cnae_principal`.
+- Valor fora do formato do campo é recusado ao salvar (`criterio_invalido`), sem repetir o valor. A resposta traz a lista em `detail.campo` e a tela mostra a mensagem junto dela. A conferência é da borda web (`web/formato_dos_criterios.py`); o que os gates aceitam não mudou.
+
+| Campo | `um_de` | `comeca_com` |
+|---|---|---|
+| `uf` | duas letras maiúsculas (`SP`) | uma ou duas letras maiúsculas |
+| `municipio_codigo` | letras e números, até 16 | o mesmo |
+| `cnae_principal` | 7 dígitos (`8630503`) | até 7 dígitos (`8630`) |
+| `telefone` | 8 a 15 dígitos, com o código do país | até 15 dígitos |
+| `email` | endereço em minúsculas, sem espaços | começo em minúsculas, sem espaços |
+| `perfil_social` | `rede/nome` em minúsculas (`instagram/loja`) | começo nesse formato |
+| `tipo_negocio` | `ecommerce`, `b2b_servicos`, `clinica`, `saas` ou `outro` | começo de um deles |
 - Um pedido de ICP aceita até 50 critérios por lista, com até 2000 caracteres cada.
 - A ativação leva a versão que a tela mostrava como ativa. Se ela mudou, a API responde `409` e nada é ativado.
 - O autor é o nome digitado na confirmação. Não há login, então ele não é uma identidade verificada.

@@ -10,7 +10,8 @@
 As versões são imutáveis: não há rota que edite uma. O Workspace é do servidor (`Estrategia`, ligada
 pela `cli`), nunca do pedido. A versão e o registro de quem ativou são do serviço da qualificação
 (`docs/engenharia/qualificacao.md`). A forma do critério é a de `criterios_icp.ler`, a mesma dos gates.
-Erro sai como `{"detail": {"codigo", "mensagem"}}`, sem repetir valores do pedido.
+Erro sai como `{"detail": {"codigo", "mensagem"}}`, sem repetir valores do pedido. Na recusa de um
+critério, `detail.campo` diz a lista (`obrigatorios`, `impeditivos` ou `opcionais`).
 """
 
 import json
@@ -40,6 +41,7 @@ from raio_x.qualificacao.tipos import ESCALA_DO_FIT, Icp, QualificationPolicy
 from raio_x.ranking.configuracao import ler_pesos_iniciais
 from raio_x.ranking.erros import RankingRecusado
 from raio_x.ranking.tipos import Pesos
+from raio_x.web.formato_dos_criterios import formato_esperado
 
 __all__ = [
     "PREFIXO",
@@ -172,15 +174,19 @@ class PedidoDePesos(BaseModel):
 class ErroDaEstrategia(ErroSift):
     """Recusa das rotas de estratégia; `codigo` faz parte do contrato."""
 
-    def __init__(self, status: int, codigo: str, mensagem: str) -> None:
+    def __init__(
+        self, status: int, codigo: str, mensagem: str, campo: str | None = None
+    ) -> None:
         super().__init__(mensagem)
         self.status = status
         self.codigo = codigo
+        self.campo = campo
 
 
 class DetalheDoErroDaEstrategia(BaseModel):
     codigo: str
     mensagem: str
+    campo: str | None = None
 
 
 class RespostaDeErroDaEstrategia(BaseModel):
@@ -192,9 +198,10 @@ def eh_rota_de_estrategia(caminho: str) -> bool:
 
 
 def _resposta(exc: ErroDaEstrategia) -> JSONResponse:
-    return JSONResponse(
-        {"detail": {"codigo": exc.codigo, "mensagem": str(exc)}}, status_code=exc.status
-    )
+    detalhe = {"codigo": exc.codigo, "mensagem": str(exc)}
+    if exc.campo is not None:
+        detalhe["campo"] = exc.campo
+    return JSONResponse({"detail": detalhe}, status_code=exc.status)
 
 
 def resposta_de_pedido_invalido() -> JSONResponse:
@@ -343,20 +350,27 @@ def _rascunhar(base: Estrategia, limiar: int) -> RascunhoDaPolitica:
 def _conferir_criterios(listas: dict[str, tuple[str, ...]]) -> None:
     for grupo in _GRUPOS:
         for posicao, texto in enumerate(listas[grupo], 1):
-            criterio = criterios_icp.ler(texto)
-            if criterio is None:
-                raise ErroDaEstrategia(
-                    422,
-                    "criterio_invalido",
-                    f"O critério {posicao} dos {_NOMES[grupo]} não está na forma campo:operador:valor.",
-                )
-            # Sem Claim para citar, o gate ficaria sempre sem avaliação (`gates-da-qualificacao.md`).
-            if grupo == "obrigatorios" and criterio.campo == "tipo_negocio":
-                raise ErroDaEstrategia(
-                    422,
-                    "tipo_negocio_obrigatorio",
-                    "Tipo de negócio não pode ser obrigatório. Use cnae_principal (a atividade principal do CNPJ).",
-                )
+            _conferir_criterio(grupo, posicao, texto)
+
+
+def _conferir_criterio(grupo: str, posicao: int, texto: str) -> None:
+    onde = f"O critério {posicao} dos {_NOMES[grupo]}"
+
+    def recusa(mensagem: str, codigo: str = "criterio_invalido") -> ErroDaEstrategia:
+        return ErroDaEstrategia(422, codigo, mensagem, grupo)
+
+    criterio = criterios_icp.ler(texto)
+    if criterio is None:
+        raise recusa(f"{onde} não está na forma campo:operador:valor.")
+    # Sem Claim para citar, o gate ficaria sempre sem avaliação (`gates-da-qualificacao.md`).
+    if grupo == "obrigatorios" and criterio.campo == "tipo_negocio":
+        raise recusa(
+            "Tipo de negócio não pode ser obrigatório. Use cnae_principal (a atividade principal do CNPJ).",
+            "tipo_negocio_obrigatorio",
+        )
+    formato = formato_esperado(criterio)
+    if formato is not None:
+        raise recusa(f"{onde} tem um valor fora do formato. {formato}")
 
 
 def _listas(origem: PedidoDeIcp | VersaoDoIcp) -> dict[str, tuple[str, ...]]:
@@ -365,11 +379,14 @@ def _listas(origem: PedidoDeIcp | VersaoDoIcp) -> dict[str, tuple[str, ...]]:
 
 def _icp_pedido(ws: str, id_: str, versao: int, pedido: PedidoDeIcp) -> Icp:
     listas = _listas(pedido)
-    textos = [c for lista in listas.values() for c in lista]
-    if any(len(c) > MAXIMO_DO_CRITERIO or not _gravavel(c) for c in textos):
-        raise ErroDaEstrategia(
-            422, "criterio_invalido", "Há um critério longo demais ou ilegível."
-        )
+    for grupo, textos in listas.items():
+        if any(len(c) > MAXIMO_DO_CRITERIO or not _gravavel(c) for c in textos):
+            raise ErroDaEstrategia(
+                422,
+                "criterio_invalido",
+                "Há um critério longo demais ou ilegível.",
+                grupo,
+            )
     _conferir_criterios(listas)
     try:
         return Icp(ws, id_, versao, **listas)

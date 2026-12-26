@@ -338,6 +338,17 @@
       },
       "DetalheDoErroDaEstrategia": {
         "properties": {
+          "campo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campo"
+          },
           "codigo": {
             "title": "Codigo",
             "type": "string"

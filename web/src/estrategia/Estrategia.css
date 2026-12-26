@@ -69,7 +69,8 @@
 .estrategia .est-pesos,
 .estrategia .est-campo,
 .estrategia .est-peso,
-.estrategia .est-criterios {
+.estrategia .est-criterios,
+.estrategia .est-grupo {
   display: grid;
   gap: var(--ds-space-2);
 }
@@ -84,6 +85,9 @@
 .estrategia textarea {
   width: 100%;
   resize: vertical;
+}
+.estrategia textarea[aria-invalid="true"] {
+  border-color: var(--ds-danger);
 }
 .estrategia .est-criterios dd {
   margin: 0;

@@ -366,7 +366,7 @@ def test_issue_329_tipo_negocio_obrigatorio_e_recusado(cliente, texto):
 def test_issue_329_tipo_negocio_impeditivo_ou_opcional_e_aceito(cliente):
     resposta = rascunhar_icp(
         cliente,
-        impeditivos=["tipo_negocio:um_de:industria"],
+        impeditivos=["tipo_negocio:um_de:clinica"],
         opcionais=["tipo_negocio:presente"],
     )
     assert resposta.status_code == 200
@@ -389,3 +389,75 @@ def test_issue_329_confirmacao_velha_do_icp_e_versao_inexistente(cliente):
     ativar_icp(cliente, 1)
     ativar_icp(cliente, 2, 1)
     assert codigo(ativar_icp(cliente, 3, 1)) == (409, "estrategia_mudou")
+
+
+@pytest.mark.parametrize("grupo", ["obrigatorios", "impeditivos", "opcionais"])
+@pytest.mark.parametrize(
+    ("texto", "formato"),
+    [
+        ("uf:um_de:sp", "duas letras maiúsculas, como SP"),
+        ("uf:um_de:RJ,sp", "duas letras maiúsculas"),
+        ("uf:um_de:SPX", "duas letras maiúsculas"),
+        ("uf:comeca_com:9x", "duas letras maiúsculas"),
+        ("cnae_principal:comeca_com:86.30", "até 7 dígitos, sem ponto, como 8630"),
+        ("cnae_principal:comeca_com:86301234", "até 7 dígitos"),
+        ("cnae_principal:um_de:4781", "7 dígitos, sem ponto, como 8630503"),
+        ("cnae_principal:um_de:8630503,86.30-5-03", "7 dígitos"),
+        ("municipio_codigo:um_de:33.04", "só letras e números"),
+        ("municipio_codigo:um_de:" + "1" * 17, "até 16"),
+        ("telefone:um_de:+5511900000000", "só dígitos, com o código do país"),
+        ("telefone:um_de:1234567", "só dígitos"),
+        ("telefone:comeca_com:(11)", "só dígitos"),
+        ("email:um_de:Contato@loja.example", "letras minúsculas"),
+        ("email:um_de:sem-arroba.example", "como contato@loja.example"),
+        ("email:comeca_com:Contato", "letras minúsculas"),
+        ("perfil_social:um_de:@loja", "como instagram/loja"),
+        ("perfil_social:comeca_com:Instagram/", "como instagram/loja"),
+        ("tipo_negocio:um_de:industria", "ecommerce, b2b_servicos, clinica"),
+        ("tipo_negocio:comeca_com:x", "ecommerce, b2b_servicos, clinica"),
+    ],
+)
+def test_issue_329_valor_fora_do_formato_e_recusado(cliente, grupo, texto, formato):
+    listas = {"obrigatorios": ["email:presente"]} | {grupo: [texto]}
+    if grupo == "obrigatorios" and texto.startswith("tipo_negocio"):
+        pytest.skip("obrigatório já é recusado por outro motivo")
+    resposta = rascunhar_icp(cliente, **listas)
+    assert codigo(resposta) == (422, "criterio_invalido")
+    detalhe = resposta.json()["detail"]
+    assert detalhe["campo"] == grupo
+    assert formato in detalhe["mensagem"]
+    # O valor recebido não volta na resposta.
+    assert texto.split(":", 2)[2] not in resposta.text
+    assert icp(cliente)["rascunhos"] == []
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "uf:um_de:SP",
+        "uf:comeca_com:S",
+        "cnae_principal:comeca_com:8630",
+        "cnae_principal:comeca_com:8630503",
+        "cnae_principal:um_de:8630503",
+        "municipio_codigo:um_de:6001,3304557",
+        "municipio_codigo:um_de:" + "1" * 16,
+        "telefone:um_de:5511900000000",
+        "telefone:comeca_com:55",
+        "email:um_de:contato@loja.example",
+        "email:comeca_com:contato@",
+        "perfil_social:um_de:instagram/loja",
+        "perfil_social:comeca_com:instagram/",
+    ],
+)
+def test_issue_329_valor_no_formato_e_aceito(cliente, texto):
+    assert rascunhar_icp(cliente, [texto]).status_code == 200
+
+
+def test_issue_329_ativar_icp_gravado_por_fora_confere_o_formato(saida, cliente):
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(saida.resolve())) as arm:
+        servico = HistoricoDeQualificacoes(
+            arm.qualificacoes, lambda _ws, _refs: (), agora=_agora
+        )
+        servico.gravar_icp(Icp(WORKSPACE_BETA, "icp", 1, ("uf:um_de:sp",)))
+    assert codigo(ativar_icp(cliente, 1)) == (422, "criterio_invalido")
+    assert icp(cliente)["ativa"] is None

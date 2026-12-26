@@ -42,6 +42,8 @@ export class ErroDaEstrategia extends Error {
   constructor(
     message: string,
     readonly codigo = "falha",
+    /** Lista do cliente ideal que a recusa aponta. */
+    readonly campo?: string,
   ) {
     super(message);
   }
@@ -68,12 +70,13 @@ async function pedir<T>(caminho: string, corpo?: unknown): Promise<T> {
     // `{"detail": {"codigo", "mensagem"}}`; sem isso, só o número do erro.
     const detalhe = (lido as { detail?: Record<string, unknown> } | null)
       ?.detail;
-    const { codigo, mensagem } = detalhe ?? {};
+    const { codigo, mensagem, campo } = detalhe ?? {};
     throw new ErroDaEstrategia(
       typeof mensagem === "string" && mensagem
         ? mensagem
         : `O servidor respondeu com erro (${resposta.status}).`,
       typeof codigo === "string" ? codigo : "falha",
+      typeof campo === "string" ? campo : undefined,
     );
   }
   if (lido === null) throw new ErroDaEstrategia(MSG_FORMATO);
