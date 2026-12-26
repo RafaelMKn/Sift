@@ -1,5 +1,6 @@
 """#395: da seleção da prospecção ao reuso de uma leitura em outra investigação."""
 
+import socket
 from collections import Counter
 from datetime import timedelta
 
@@ -64,6 +65,11 @@ class Rede:
 
 @pytest.fixture
 def rede(monkeypatch):
+    def proibido(*args, **kwargs):
+        pytest.fail("A investigação tentou abrir socket ou resolver um nome externo.")
+
+    monkeypatch.setattr(socket, "socket", proibido)
+    monkeypatch.setattr(socket, "getaddrinfo", proibido)
     rede = Rede()
     # O roteador valida a ação antes do leitor. Contar essa chamada à parte
     # sem substituir a política nem o resultado normal do resolvedor.
@@ -215,12 +221,20 @@ def registrar_contato(arm, agora):
     assert any(r.campo == "email" for r in resultado.registradas)
 
 
-def test_recusa_do_roteador_antes_do_reuso(arm, rede):
+def test_recusa_do_roteador_antes_do_reuso(arm, rede, monkeypatch):
     agora = Relogio()
     buscar(arm, rede, agora, "p1")
+    assert len(ultima(arm)) == 2
+    validacoes = rede.validacoes
+
+    def proibir_leitura(*args, **kwargs):
+        pytest.fail("A ação recusada chegou ao leitor.")
+
+    monkeypatch.setattr(LeitorComCaptura, "executar", proibir_leitura)
     rede.negar = True
     rede.chamadas.clear()
     run, resultado = buscar(arm, rede, agora, "p2")
+    assert rede.validacoes == validacoes + 1
     assert not rede.chamadas and not resultado.meta.atingida
     assert not any(
         e["evento"] == "leitura_do_site"
