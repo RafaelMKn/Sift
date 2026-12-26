@@ -23,16 +23,18 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import stat
 import tarfile
 import zlib
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
 from uuid import uuid4
 
 from raio_x.db import backup_sqlite
-from raio_x.erros import ErroBackup
+from raio_x.erros import ErroBackup, ErroPersistencia
 
 VERSAO_BACKUP = 1
 MANIFESTO = "MANIFESTO.json"
@@ -313,6 +315,48 @@ def _trocar(preparo: Path, saida: Path) -> None:
         ) from exc
 
 
+def _reter_no_preparo(preparo: Path) -> None:
+    """Só o arquivo com páginas vencidas pode mudar na cópia privada já conferida."""
+    from raio_x.db.sqlite import (
+        BUSY_TIMEOUT_MS,
+        PASTA_MIGRACOES,
+        abrir_conexao,
+        aplicar_migracoes,
+    )
+    from raio_x.db.sqlite_observacoes import (
+        ConexoesRetencao,
+        ObservacoesSqlite,
+        abrir_para_leitura,
+    )
+
+    transacional, conteudo = (preparo / rel for rel in backup_sqlite.RELATIVOS)
+    agora = datetime.now(UTC)
+    try:
+        # A abertura normal migraria também o transacional, impedindo a reversão.
+        with closing(abrir_para_leitura(transacional)) as tx:
+            with closing(abrir_para_leitura(conteudo)) as leitura:
+                obs = ObservacoesSqlite(ConexoesRetencao(tx, leitura))
+                pendentes = [
+                    ws
+                    for (ws,) in tx.execute(
+                        "SELECT DISTINCT workspace_id FROM snapshot"
+                    )
+                    if obs.expirar_paginas(ws, agora, simular=True)
+                ]
+            if not pendentes:
+                return
+            with closing(abrir_conexao(conteudo, BUSY_TIMEOUT_MS)) as snap:
+                if aplicar_migracoes(snap, PASTA_MIGRACOES / "snapshots"):
+                    snap.execute("PRAGMA optimize")
+                obs = ObservacoesSqlite(ConexoesRetencao(tx, snap))
+                for ws in pendentes:
+                    obs.expirar_paginas(ws, agora, simular=False)
+    except (ErroPersistencia, sqlite3.Error):
+        raise ErroBackup(
+            "Não foi possível reaplicar a retenção na restauração."
+        ) from None
+
+
 def _restaurar_aberto(bruto: IO[bytes], saida: Path) -> Path:
     saida.parent.mkdir(parents=True, exist_ok=True)
     preparo = saida.with_name(f".{saida.name}.restaurando-{uuid4().hex[:8]}")
@@ -322,6 +366,8 @@ def _restaurar_aberto(bruto: IO[bytes], saida: Path) -> Path:
             manifesto, extraidos, pastas = _extrair_tudo(tar, preparo)
             _conferir(manifesto, extraidos, set(pastas) - {""})
             backup_sqlite.conferir_bancos(manifesto, extraidos, preparo)
+        if "bancos" in manifesto:
+            _reter_no_preparo(preparo)
         # Filhas antes das mães: um modo restritivo não pode impedir a extração.
         for rel in sorted(pastas, reverse=True):
             (preparo / rel).chmod(pastas[rel])

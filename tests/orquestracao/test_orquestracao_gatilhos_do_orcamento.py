@@ -308,7 +308,7 @@ def test_issue_262_limite_acima_do_inteiro_do_sqlite_e_recusado(tmp_path) -> Non
 # ---------------------------------------------------------------- snapshots/0002: conteúdo
 SNAPSHOTS = PASTA.parent / "snapshots"
 SHA = "a" * 64
-_CONTEUDO = f"INTO conteudo VALUES ('ws-a', '{SHA}', 5, x'00', 'outra')"  # noqa: S608
+_CONTEUDO = f"INTO conteudo (workspace_id,sha256,tamanho,dados,criado_em) VALUES ('ws-a', '{SHA}', 5, x'00', 'outra')"  # noqa: S608
 
 
 def _conteudo(tx: sqlite3.Connection) -> list:
@@ -404,7 +404,11 @@ def test_issue_262_0002_preserva_dados_e_falha_desfaz_tudo(tmp_path) -> None:
         with pytest.raises(banco.ErroPersistencia, match="0002_conteudo"):
             banco.aplicar_migracoes(snap, quebrada)
         assert list(snap.iterdump()) == antes
-        assert banco.aplicar_migracoes(snap, SNAPSHOTS) == [nova.removesuffix(".sql")]
+        (so_0001 / nova).write_text(texto, encoding="utf-8")
+        assert banco.aplicar_migracoes(snap, so_0001) == [nova.removesuffix(".sql")]
         assert set(antes) <= set(snap.iterdump())
+        existentes = _conteudo(snap)
+        assert banco.aplicar_migracoes(snap, SNAPSHOTS) == ["0003_descarte_pagina"]
+        assert _conteudo(snap) == [(*linha, None) for linha in existentes]
         assert snap.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert banco.aplicar_migracoes(snap, SNAPSHOTS) == []
