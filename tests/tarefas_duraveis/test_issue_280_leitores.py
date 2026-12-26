@@ -5,6 +5,7 @@ O lote entra pela API, com coleta, verificação e análise falsas, na tarefa em
 
 import csv
 import io
+import json
 
 import pytest
 
@@ -28,22 +29,22 @@ RUINS = [
 IDS = ["colchete", "unicode", "porta", "entrada-d"]
 
 
-def _memoria(tmp_path, analisar_fn):
+def _memoria(tmp_path, analisar_fn, buscador):
     return Tarefas(
         tmp_path / "saida",
-        fabrica_buscador=Buscador(),
+        fabrica_buscador=buscador,
         verificar_fn=VerificadorFalso(),
         analisar_fn=analisar_fn,
     )
 
 
-def _duravel(tmp_path, analisar_fn):
-    return montar(tmp_path, analisar_fn=analisar_fn)
+def _duravel(tmp_path, analisar_fn, buscador):
+    return montar(tmp_path, analisar_fn=analisar_fn, buscador=buscador)
 
 
 @pytest.fixture(params=[_memoria, _duravel], ids=["memoria", "duravel"])
 def abrir(request):
-    def abrir_em(tmp_path):
+    def abrir_em(tmp_path, buscador=None):
         analisadas = []
 
         def analisar(entrada):
@@ -54,7 +55,7 @@ def abrir(request):
         app = criar_app(
             tmp_path / "saida",
             dist=tmp_path / "sem-dist",
-            tarefas=request.param(tmp_path, analisar),
+            tarefas=request.param(tmp_path, analisar, buscador or Buscador()),
         )
         return TestClient(app), analisadas
 
@@ -132,3 +133,74 @@ def test_issue_280_consulta_avulsa_ilegivel_abre_o_detalhe(tmp_path, abrir, ruim
     loja = _ler(cliente, f"/api/lojas/{tarefa['resultado_id']}").json()
 
     assert (loja["url_bruta"], loja["dominio"]) == (ruim, None)
+
+
+def _consultar(cliente, url):
+    return cliente.post(
+        "/api/tarefas/consulta",
+        content=json.dumps({"url": url}, ensure_ascii=True).encode("ascii"),
+        headers={"content-type": "application/json"},
+    )
+
+
+@pytest.mark.integracao
+@pytest.mark.parametrize("tamanho", [40, 2000])
+def test_issue_290_consulta_escapada_recusa_sem_eco(tmp_path, abrir, tamanho):
+    buscador = Buscador()
+    cliente, analisadas = abrir(tmp_path, buscador)
+    url = "https://example.com/?q=marcador".ljust(tamanho - 1, "x") + "\ud800"
+    resposta = _consultar(cliente, url)
+    assert resposta.status_code == 202, resposta.text
+    assert "marcador" not in resposta.text
+    tarefa = _esperar(cliente, resposta.json()["id"])
+    assert tarefa["estado"] == "concluida", tarefa
+    assert not buscador.urls
+    assert not analisadas
+
+    detalhe = _ler(cliente, f"/api/lojas/{tarefa['resultado_id']}")
+    loja = detalhe.json()
+    assert loja["decisao_guardrail"] == "BLOQUEADA"
+    assert loja["status_coleta"] == "nao_acessada"
+    assert loja["url_bruta"] == "[URL omitida]"
+    assert loja["dominio"] is None
+    assert "URL malformada: não foi possível interpretar" in [
+        alerta["texto"] for alerta in loja["alertas"]
+    ]
+    assert "marcador" not in detalhe.text
+    for rota in (
+        "/api/tarefas",
+        f"/api/tarefas/{tarefa['id']}",
+        "/api/fila",
+        "/api/fila/exportar.csv",
+        "/api/fit",
+        "/api/lotes",
+    ):
+        assert "marcador" not in _ler(cliente, rota).text
+
+
+@pytest.mark.integracao
+def test_issue_290_valida_tamanho_antes_de_omitir(tmp_path, abrir):
+    buscador = Buscador()
+    cliente, _ = abrir(tmp_path, buscador)
+    for url in ("", "   ", "x" * 2000 + "\udfff"):
+        resposta = _consultar(cliente, url)
+        assert resposta.status_code == 422
+        assert resposta.json() == {"detail": "Informe uma URL"}
+    assert _ler(cliente, "/api/tarefas").json() == []
+    assert not buscador.urls
+
+
+@pytest.mark.integracao
+def test_issue_290_consulta_preserva_acento_e_emoji(tmp_path, abrir):
+    buscador = Buscador()
+    cliente, _ = abrir(tmp_path, buscador)
+    url = "https://example.com/?q=café😀"
+    resposta = _consultar(cliente, url)
+    assert resposta.status_code == 202
+    tarefa = _esperar(cliente, resposta.json()["id"])
+    assert tarefa["estado"] == "concluida"
+    loja = _ler(cliente, f"/api/lojas/{tarefa['resultado_id']}").json()
+    assert loja["url_bruta"] == url
+    assert loja["decisao_guardrail"] == "APROVADA"
+    assert loja["url_limpa"] == "https://example.com/?q=caf%C3%A9%F0%9F%98%80"
+    assert buscador.urls == [loja["url_limpa"]]
