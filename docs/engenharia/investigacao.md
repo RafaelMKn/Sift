@@ -1,6 +1,8 @@
-# Investigação da prospecção: captura das páginas e contratos (#350)
+# Investigação da prospecção
 
-Parte A da [#325](https://github.com/RafaelMKn/Sift/issues/325). Esta parte entrega as peças da investigação de um candidato: o leitor que guarda as páginas, o objetivo, os limites sugeridos e a porta que a `web` vai usar. O serviço que cumpre a porta, o executor, as rotas e a tela são das partes seguintes. Nenhuma migração, rota ou tela entra aqui.
+A seleção da prévia cria uma execução por candidato. A confirmação de orçamento e sites permite usar essas mesmas execuções. A captura é da [#350](https://github.com/RafaelMKn/Sift/issues/350), a ligação ao servidor é da [#383](https://github.com/RafaelMKn/Sift/issues/383) e a tela é da [#357](https://github.com/RafaelMKn/Sift/issues/357).
+
+**A leitura real segue desligada.** O comando `raio-x web` monta a investigação para consultar e confirmar. Sem transporte, as execuções novas ficam na fila. Até a guarda da #353, só a injeção de `TransporteDeTeste` em `cli.ligar_investigacao` ativa o consumidor. Essa injeção fornece respostas HTTP em memória e DNS simulado. O leitor usa `abrir_transporte`, política de fontes e proteção de URL. Não há opção HTTP ou da linha de comando para trocar o transporte.
 
 | Módulo em `raio_x.execucao` | O que tem |
 | --- | --- |
@@ -8,19 +10,156 @@ Parte A da [#325](https://github.com/RafaelMKn/Sift/issues/325). Esta parte entr
 | `captura` | `LeitorComCaptura` (adaptador, estimador e medidor), `conteudo_para_snapshot` e `limites_do_transporte` |
 | `investigacao_objetivo` | `OBJETIVO` e o extrator `CnpjConfirmadoNoSite` |
 | `investigacao_limites` | Leitura e validação de `limites_investigacao.json` e o orçamento sugerido |
+| `investigacao` | `ServicoInvestigacao`, confirmação, monitor e execução durável |
+
+## Da prévia ao monitor
+
+As rotas usam o Workspace da CLI. O [OpenAPI](../api/openapi.json) descreve os corpos.
+
+1. `GET /api/prospeccoes/{id}/investigacao` lê a quantidade de selecionados, a sugestão, `ia_com_limite` e `confirmado` (nulo até a primeira confirmação). Entre as chamadas implementadas, a Anthropic envia teto de saída. Nos outros provedores a sugestão de tokens é zero. Nenhum provedor é chamado nesta etapa.
+2. `POST /api/prospeccoes/{id}/investigacao` recebe `confirmacao_orcamento` com inteiros `acoes`, `bytes` e `tokens`, até a sugestão vigente, e `sites`, uma lista que pode ficar vazia. Cada entrada traz `identidade` da prévia e `dominios`, de um a três. Domínio sugerido pelo catálogo só entra após confirmação. O servidor normaliza e deduplica por empresa. O teto de três vale também ao somar pedidos.
+3. A primeira confirmação retorna 201 e `criada` verdadeiro. Com os mesmos limites retorna 200 e `criada` falso, inclusive se gravou novos sites. `sites_gravados` conta domínios novos. Repetição do mesmo site é aceita depois de começar. Site novo exige execução na fila que ainda não começou. Uma recusa desfaz o pedido inteiro, inclusive a abertura do orçamento e os eventos.
+4. `GET /api/prospeccoes/{id}/investigacoes?limite=100` devolve `itens`, `total` e `proximo`. Passe o cursor em `depois` até receber nulo. A página aceita de 1 a 1.000 itens, na ordem da prévia. O detalhe em `GET /api/tarefas/{id}` traz os mesmos campos, inclusive datas, `estado_execucao` e `investigacao.candidato.identidade`. A lista geral de tarefas mantém as avulsas.
+5. Falta de confirmação ou de domínio aparece como `aguardando` igual a `confirmacao` ou `site`. O orçamento é nulo antes da confirmação e a meta é nula antes da execução. O saldo de cada dimensão desconta gasto e reservas vigentes, com `gasto_desta` separado por execução.
+6. Os pedidos `pausar`, `retomar` e `cancelar` em `POST /api/tarefas/{id}/{pedido}` devolvem 200 se o estado já foi alcançado, sem repetir a transição. A execução concluída não reabre. Transição incompatível ou duplicação devolve 409.
+
+A investigação consulta a configuração de IA ao calcular a sugestão e ao validar a primeira confirmação. Depois de confirmado o orçamento, o envio de novos sites usa os limites gravados. Uma configuração de IA inválida não impede consultar ou controlar tarefas. Se uma consulta avulsa falhar por esse motivo, o detalhe continua a responder com HTTP 200 e estado `falhou`.
+
+A confirmação grava orçamento, sementes e o evento `investigacao_iniciada` em uma transação. O orçamento `prospeccao:<id>` é único. Cada execução é dona das suas reservas. O consumidor tem uma thread própria e procura trabalho na subida, após pedidos e a cada 30 segundos. A posse e o lease do item protegem o trabalho de outro processo. Depois do vencimento, uma página que já teve Snapshot pode ser lida de novo. O mesmo conteúdo não duplica e o gasto é confirmado com o término do item.
+
+Cada site tem seu disjuntor. Se todos os sites estiverem em pausa, a execução espera na fila. Basta um livre para começar. A única ação ligada é a leitura do domínio informado, com até um salto para CNPJ. Não há consulta de CNPJ nem busca web. Encontrar o CNPJ é meta de leitura e não confirma identidade, contato ou qualificação. Um rodapé pode citar quem desenvolveu o site. A análise posterior cabe a outra execução.
+
+Se a parada gravada for `sem_pistas`, uma falha de item concluído aparece no monitor como `site_nao_respondeu`. Sem essa falha, um adiamento aparece como `fonte_indisponivel`. O evento permanece como foi gravado. Falta de pista não reprova a empresa.
 
 ## Captura
 
-`LeitorComCaptura` ocupa o lugar de `ConectorSite` no [grafo de pistas](pistas.md). Ele usa o mesmo manifesto e o mesmo `ler_site` do [conector de site](site.md), e devolve o mesmo `Result`, com as mesmas arestas. A diferença é que cada página lida fica guardada:
+`LeitorComCaptura` ocupa o lugar de `ConectorSite` no [grafo de pistas](pistas.md). Quando precisa ir à rede, usa o mesmo manifesto e o mesmo `ler_site` do [conector de site](site.md), e devolve o mesmo `Result`, com as mesmas arestas ou, se o site não respondeu, a mesma [`falha`](site.md#falha-da-fonte-275). A diferença é que cada página lida fica guardada:
 
 - **O que é gravado.** Uma SourceOccurrence e um Snapshot para cada página 2xx, de tipo HTML, que a extração conseguiu ler. A inicial vem primeiro e as outras seguem a ordem da leitura. Resposta 404, página negada pelo robots.txt, conteúdo que não é HTML e corpo vazio não gravam nada.
 - **Recurso.** É o domínio da ação, mesmo quando a página redireciona para `www`. A URL final fica em `referencia_de_origem`.
-- **Conteúdo.** `conteudo_para_snapshot` decodifica o HTML como a extração o decodificou (charset do cabeçalho, ou UTF-8) e o regrava em UTF-8. Quem lê o Snapshot o lê como UTF-8, então o trecho citado por uma aresta aparece nele também quando a página veio em ISO-8859-1. É a única função que produz esse conteúdo.
+- **Conteúdo.** `conteudo_para_snapshot` decodifica o HTML como a extração o decodificou (charset do cabeçalho; UTF-8 se ele falta, é desconhecido ou não é de texto) e o regrava em UTF-8. Quem lê o Snapshot o lê como UTF-8, então o trecho citado por uma aresta aparece nele também quando a página veio em ISO-8859-1. É a única função que produz esse conteúdo.
 - **Data.** `capturado_em` é o instante em que a leitura do site começou.
 - **Transação.** Cada página é uma transação: a ocorrência e o Snapshot entram juntos ou nenhum entra. Se a gravação de uma página falha, as anteriores ficam e o erro sobe.
 - **Repetição.** Ler de novo na mesma execução não duplica. Se a página mudou, a mesma ocorrência ganha um segundo Snapshot.
 
-O leitor recebe uma função que abre o transporte e a chama uma vez por leitura: cada site tem os próprios limites de páginas e de bytes. Quem monta essa função passa o mesmo `EstadoPorDominio` a todos os transportes, para o ritmo e os domínios encerrados valerem entre leituras.
+O leitor recebe uma função que abre o transporte e a chama uma vez por leitura nova: cada site tem os próprios limites de páginas e de bytes. Quem monta essa função passa o mesmo `EstadoPorDominio` a todos os transportes, para o ritmo e os domínios encerrados valerem entre leituras.
+
+## Reuso de uma leitura de site
+
+Na [#395](https://github.com/RafaelMKn/Sift/issues/395), `ServicoInvestigacao._orquestrador` injeta `LeiturasSqlite` e `Eventos` no leitor. O roteador avalia a ação pelo [Policy Gate](pistas.md) antes de entregá-la ao leitor. Essa validação chama o resolvedor simulado uma vez, inclusive no reuso. Depois de validar a ação, `LeitorComCaptura.executar` chama `site.reuso.obter` antes de abrir o transporte. Quando a leitura ainda vale, o transporte não faz DNS nem pedidos de robots.txt ou HTTP.
+
+1. A porta `LeiturasGuardadas.ultima` recebe Workspace, domínio pedido, fonte e política. A consulta exige o item `ler_site` concluído para aquele recurso, sem falha registrada, e exclui execuções em cancelamento ou canceladas. A URL final serve para interpretar a página, mesmo se o endereço pedido mudou por redirecionamento.
+2. A consulta escolhe a captura mais recente e desempata pela ordem de gravação. Só entram as páginas da tentativa que concluiu o item, na ordem do checkpoint. Uma falha de página secundária permite aproveitar as demais páginas legíveis dessa tentativa.
+3. A página mais antiga inicia a contagem. Vale o menor prazo da [política de frescor](frescor.md) para a fonte `site` e os campos de `claims_site.CAMPOS_PROPOSTOS`, inclusive no instante do vencimento. Se qualquer captura estiver no futuro, o leitor vai à rede.
+4. `ServicoObservacoes.ler_conteudo` lê o conteúdo de cada Snapshot. O leitor exige UTF-8 válido e recompõe a `LeituraDoSite` com `pagina_do_site`. Conteúdo ausente, adulterado ou ilegível em uma página impede aproveitar todo o conjunto. O leitor volta ao fluxo normal, preservando o histórico e as datas originais.
+
+O reuso reconstrói as arestas, custa uma ação e zero bytes e não cria Ocorrência de fonte, Snapshot, Observação de campo ou Evidência. A reserva prévia continua sendo o teto de bytes. O modo interno `atualizar` ignora a leitura guardada. A seleção desse modo pela pessoa e a reanálise ficam na [#321](https://github.com/RafaelMKn/Sift/issues/321).
+
+A carga de `leitura_do_site` traz somente `codigo` (`nova`, `reaproveitada` ou `falhou`), `motivo` da leitura nova (`sem_leitura`, `vencida`, `pedido_de_atualizacao`, `ilegivel` ou `relogio_anterior`, nulo no reuso), `paginas_lidas`, `paginas_com_falha` e `capturado_em` (UTC da captura mais antiga reaproveitada, início da nova leitura ou nulo se nenhuma página foi capturada). A carga omite domínio, URL e identificadores de contexto.
+
+### Páginas da tentativa concluída
+
+Na [decisão sobre a retomada](https://github.com/RafaelMKn/Sift/issues/395#issuecomment-8082838232), a fila privada da investigação conserva `passo` no checkpoint e acrescenta `leitura_site` com `tentativa` e `snapshot_ids` ao concluir uma nova captura. Os IDs vêm de `registrar_snapshot`, inclusive se o conteúdo já existia. A fila grava o checkpoint e conclui o item devolvido pela gravação, sob a mesma posse e na transação que confirma o gasto, o grafo e o evento de término. Uma falha ou perda de posse desfaz essa confirmação. O histórico das páginas já capturadas permanece intacto.
+
+A consulta valida o vínculo da captura escolhida antes de abrir os conteúdos. Cada ID deve apontar para um Snapshot do mesmo Workspace, execução, recurso pedido, fonte e política. Um vínculo ausente, legado, de outra tentativa ou com uma referência inválida ou repetida exige nova leitura protegida. O leitor preserva as datas originais e não cria um novo vínculo ao reaproveitar páginas.
+
+Por exemplo, uma tentativa interrompida guardou a inicial e o contato. Se a retomada obteve apenas a inicial, o próximo reuso devolve uma página e a meta continua pendente. Se obteve ambas, o contato pode satisfazer a meta. Isso vale mesmo que a inicial mantenha o mesmo ID e as duas capturas tenham a mesma data.
+
+Quando dois links redirecionam para a mesma URL e o mesmo conteúdo, o armazenamento devolve o mesmo ID. O leitor [mantém a primeira posição de cada ID no vínculo](https://github.com/RafaelMKn/Sift/issues/395#issuecomment-8083232413). O gasto e o evento da captura original incluem todas as respostas. Com a inicial e dois links, são três páginas lidas. O reuso considera duas páginas se os IDs dos dois links coincidirem e três se os destinos forem distintos, mesmo com corpos iguais. Duas versões diferentes da mesma URL final impedem o reuso do conjunto. A validação também recusa uma duplicação injetada no vínculo já gravado.
+
+### Medição da consulta
+
+Na raiz, `.venv/bin/python tests/investigacao/medir_leituras.py` cria metadados sintéticos em SQLite temporário, confere a ordem dos cinco Snapshots em cada busca e imprime o plano e os tempos. A medição cobre a consulta de metadados. A descompressão e a extração ocorrem depois.
+
+Em 26/12/2026 foram 50 mil ocorrências de um Workspace, com cem domínios e cem execuções por domínio. Cada rodada consultou os mesmos vinte domínios e acertou 20 de 20. A primeira medição guardou apenas a mediana (44,09 ms) e o máximo (54,88 ms). Para comparar os planos, repetimos a consulta original com registro de cada tempo. A versão otimizada filtra o domínio no índice existente que cobre Workspace e recurso, antes de acessar a tabela por `rowid`. Não foi criado índice.
+
+**Consulta original repetida**
+
+```text
+MATERIALIZE paginas
+SEARCH o USING INDEX sqlite_autoindex_source_occurrence_2 (workspace_id=? AND fonte=?)
+CORRELATED SCALAR SUBQUERY 2
+SEARCH r USING INDEX sqlite_autoindex_investigation_run_1 (workspace_id=? AND investigation_run_id=?)
+SEARCH i USING INDEX sqlite_autoindex_work_item_2 (workspace_id=? AND investigation_run_id=? AND acao=? AND recurso=?)
+SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+CORRELATED SCALAR SUBQUERY 1
+SEARCH u USING COVERING INDEX sqlite_autoindex_snapshot_2 (workspace_id=? AND occurrence_id=?)
+USE TEMP B-TREE FOR ORDER BY
+SCAN paginas
+SCALAR SUBQUERY 4
+SCAN paginas
+USE TEMP B-TREE FOR ORDER BY
+USE TEMP B-TREE FOR ORDER BY
+20/20, cinco páginas na ordem esperada. Tempos (ms):
+43.203 40.103 41.213 41.464 43.598 41.832 42.151 42.144 44.808 46.728 38.454 43.120 40.102 50.499 46.408 56.681 49.707 47.535 41.788 42.266
+50000 ocorrências, 20 consultas: mediana 42.69 ms, máximo 56.68 ms
+```
+
+**Consulta otimizada antes do vínculo por tentativa**
+
+```text
+MATERIALIZE paginas
+MATERIALIZE alvo
+SEARCH source_occurrence USING COVERING INDEX sqlite_autoindex_source_occurrence_3 (workspace_id=?)
+SCAN alvo
+SEARCH o USING INTEGER PRIMARY KEY (rowid=?)
+CORRELATED SCALAR SUBQUERY 3
+SEARCH r USING INDEX sqlite_autoindex_investigation_run_1 (workspace_id=? AND investigation_run_id=?)
+SEARCH i USING INDEX sqlite_autoindex_work_item_2 (workspace_id=? AND investigation_run_id=? AND acao=? AND recurso=?)
+SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+CORRELATED SCALAR SUBQUERY 2
+SEARCH u USING COVERING INDEX sqlite_autoindex_snapshot_2 (workspace_id=? AND occurrence_id=?)
+USE TEMP B-TREE FOR ORDER BY
+SCAN paginas
+SCALAR SUBQUERY 5
+SCAN paginas
+USE TEMP B-TREE FOR ORDER BY
+USE TEMP B-TREE FOR ORDER BY
+20/20, cinco páginas na ordem esperada. Tempos (ms):
+10.758 10.095 11.145 10.153 9.742 9.746 9.338 9.432 9.323 8.607 9.836 11.027 10.756 9.878 10.017 12.051 12.215 12.062 11.949 11.964
+50000 ocorrências, 20 consultas: mediana 10.12 ms, máximo 12.21 ms
+```
+
+**Consulta com o vínculo da tentativa concluída**
+
+Na mesma massa sintética, cada item recebeu um checkpoint com passo, tentativa e cinco IDs válidos em ordem. A mediana foi 9,41 ms e o máximo foi 11,65 ms. O plano usa os índices existentes.
+
+```text
+MATERIALIZE ultima
+MATERIALIZE alvo
+SEARCH source_occurrence USING COVERING INDEX sqlite_autoindex_source_occurrence_3 (workspace_id=?)
+SCAN alvo
+SEARCH o USING INTEGER PRIMARY KEY (rowid=?)
+SEARCH s USING INDEX sqlite_autoindex_snapshot_2 (workspace_id=? AND occurrence_id=?)
+SEARCH i USING INDEX sqlite_autoindex_work_item_2 (workspace_id=? AND investigation_run_id=? AND acao=? AND recurso=? AND escopo=?)
+SEARCH r USING INDEX sqlite_autoindex_investigation_run_1 (workspace_id=? AND investigation_run_id=?)
+USE TEMP B-TREE FOR ORDER BY
+SCAN u
+SCAN j VIRTUAL TABLE INDEX 3:
+SEARCH s USING INDEX sqlite_autoindex_snapshot_1 (workspace_id=? AND snapshot_id=?) LEFT-JOIN
+SEARCH o USING INDEX sqlite_autoindex_source_occurrence_3 (workspace_id=? AND occurrence_id=? AND recurso_tipo=? AND recurso_valor=?) LEFT-JOIN
+USE TEMP B-TREE FOR ORDER BY
+20/20, cinco páginas na ordem esperada. Tempos (ms):
+9.604 9.139 9.293 10.573 10.926 11.212 11.649 9.317 10.056 10.515 8.674 9.481 9.851 8.654 8.416 8.279 8.306 7.899 9.341 10.563
+50000 ocorrências, 20 consultas: mediana 9.41 ms, máximo 11.65 ms
+```
+
+**Repetições e variação de tempo**
+
+Antes do vínculo por tentativa, a [primeira revisão](https://github.com/RafaelMKn/Sift/pull/404#issuecomment-8082328466) mediu 9,30 ms de mediana e 13,39 ms de máximo. Com o vínculo, a [segunda revisão](https://github.com/RafaelMKn/Sift/pull/404#issuecomment-8083216029) acertou as 20 consultas, mas oito ultrapassaram 50 ms. A mediana foi 25,15 ms e o máximo foi 129,00 ms. Essas rodadas não mediram CPU por consulta. Os dois ensaios do vínculo com máximos de 11,65 e 129,00 ms começaram com a mesma carga de um minuto (0,76) e sem espera na fila. Esses dados não explicam a diferença.
+
+Após normalizar os IDs, a consulta, a massa e o plano acima permaneceram iguais. A rodada de 26/12/2026 às 03:15 UTC usou SQLite temporário e prioridade baixa, sem espera. A consulta mais lenta levou 21,103 ms e consumiu 20,606 ms de CPU. O tempo de CPU do processo inclui a instrumentação em torno do intervalo medido. O limite vale para o tempo decorrido de cada consulta. O ensaio agora registra a rodada inteira e termina com saída 1 se qualquer consulta ultrapassar 50 ms.
+
+```text
+Python 3.12.3, SQLite 3.45.1, CPUs: 2
+Carga antes das consultas (1, 5, 15 min): 1.26 0.94 0.78
+50000 ocorrências, 20/20 consultas com cinco páginas na ordem esperada
+Decorrido (ms): 13.577 10.074 12.042 12.300 11.944 18.810 21.103 12.517 10.983 10.426 11.325 15.461 11.651 11.339 12.512 12.969 12.134 12.199 10.453 10.344
+Mediana 12.088 ms, máximo 21.103 ms
+CPU do processo (ms): 13.513 9.989 11.408 12.100 11.833 18.558 20.606 12.407 10.866 10.008 11.238 14.223 11.569 11.266 12.350 12.965 12.144 12.208 10.461 10.353
+Mediana 11.966 ms, máximo 20.606 ms
+0/20 acima de 50 ms de tempo decorrido
+```
 
 ## Medição
 
@@ -51,11 +190,13 @@ Um CNPJ diferente não reprova o candidato; a execução termina com a meta não
 | Tokens por candidato, com provedor que tem teto de saída | 200.000 |
 | Tokens por candidato, sem esse provedor | 0 |
 
-`sugestao(candidatos, ia_com_teto_de_saida=...)` multiplica os valores pelo número de candidatos e conta um site por candidato. É só a sugestão: quem confirma o orçamento é a pessoa. `OrcamentoDaInvestigacao` recusa zero ação ou zero byte, porque os limites não mudam depois de confirmados.
+`sugestao(candidatos, ia_com_teto_de_saida=...)` multiplica os valores pelo número de candidatos e conta um site por candidato. A pessoa pode reduzir a sugestão. O arquivo aceita até cinco páginas por site e até o limite padrão de 50 MiB do transporte. As quantidades por empresa devem caber no inteiro do banco mesmo com 10.000 selecionados. `OrcamentoDaInvestigacao` recusa zero ação ou zero byte, porque os limites não mudam depois de confirmados.
 
 ## Porta e erros
 
-`PortaInvestigacao` tem `iniciar`, `informar_sites`, `listar`, `ler`, `pausar`, `cancelar`, `retomar`, `proxima` e `executar`. O Workspace é o do serviço; nenhuma operação o recebe.
+As recusas de prospecção usam `detail.codigo` e `detail.mensagem`. Prospecção ausente ou de outro Workspace devolve 404, conflito de seleção, limites ou início devolve 409, entrada inválida devolve 422 e ligação ausente devolve 503.
+
+`PortaInvestigacao` tem `consultar`, `iniciar`, `informar_sites`, `listar`, `ler`, `pausar`, `cancelar`, `retomar`, `proxima` e `executar`. O Workspace é o do serviço; nenhuma operação o recebe.
 
 | `codigo` | Quando |
 | --- | --- |
@@ -73,7 +214,7 @@ Cada parada tem um código do orquestrador e uma natureza, que a tela usa para e
 | --- | --- |
 | `fim_normal` | `meta_atingida`, `sem_pistas` |
 | `limite` | `orcamento`, `limite_de_passos` |
-| `precisa_de_acao` | `fonte_indisponivel`, `nome_nao_resolvido`, `reserva_expirada` |
+| `precisa_de_acao` | `site_nao_respondeu`, `fonte_indisponivel`, `nome_nao_resolvido`, `reserva_expirada`, `lease_expirado` |
 | `pedido` | `pausada`, `cancelada` |
 | `erro` | `erro` |
 | `desconhecida` | Qualquer outro |
@@ -91,3 +232,5 @@ Nenhum evento, log, erro ou `repr` destes módulos traz domínio, URL, CNPJ ou n
 ## Testes
 
 Ficam em `tests/investigacao/`, com dados sintéticos, SQLite temporário e um `httpx.MockTransport`; nada abre rede nem chama IA. `test_captura_paginas.py` compara o resultado com o de `ConectorSite` em cada situação de site, e `test_investigacao_fluxo.py` roda o leitor no orquestrador durável.
+
+Os testes de serviço e da API estão em `test_investigacao_servico.py` e `test_investigacao_web.py`. Eles cobrem a disputa entre processos, a queda após captura e o contrato HTTP da tela.

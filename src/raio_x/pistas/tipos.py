@@ -8,8 +8,13 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
+from urllib.parse import urlsplit
 
-from raio_x.empresas import TIPOS_DE_RECURSO, normalizar_recurso
+from raio_x.empresas import (
+    TIPOS_DE_RECURSO,
+    IdentidadeInvalida,
+    normalizar_recurso,
+)
 from raio_x.pistas.erros import PistaInvalida
 
 TIPOS_DE_NO = (*TIPOS_DE_RECURSO, "cnpj")
@@ -30,6 +35,16 @@ class Relacao(StrEnum):
 
 
 RELACOES_QUE_AMPLIAM = frozenset({Relacao.DECLARA, Relacao.LINKS_TO})
+
+
+class FalhaDaFonte(StrEnum):
+    """Por que a fonte não respondeu a uma Action (#275). Lista fechada: nunca endereço nem conteúdo."""
+
+    TEMPO_ESGOTADO = "tempo_esgotado"
+    CONEXAO_RECUSADA = "conexao_recusada"
+    NOME_NAO_RESOLVIDO = "nome_nao_resolvido"
+    ERRO_DO_SERVIDOR = "erro_do_servidor"  # HTTP 5xx
+    LIMITE_DE_REQUISICOES = "limite_de_requisicoes"  # HTTP 429
 
 
 def rotulo(campo: str, valor: object) -> str:
@@ -72,6 +87,22 @@ class Node:
                 f"Tipo de nó desconhecido; use um de: {', '.join(TIPOS_DE_NO)}."
             )
         object.__setattr__(self, "valor", _valor_de_no(self.tipo, self.valor))
+
+    @property
+    def dominio(self) -> str | None:
+        """Domínio registrável do servidor do recurso; `None` para o que não é um servidor.
+
+        Um host que não tem domínio registrável (IP, sufixo fora da lista) vale por si.
+        """
+        if self.tipo == "dominio":
+            return self.valor
+        if self.tipo != "url_canonica":
+            return None
+        host = urlsplit(self.valor).hostname or ""
+        try:
+            return normalizar_recurso("dominio", host)
+        except IdentidadeInvalida:
+            return host
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -191,10 +222,15 @@ class Action:
 
 @dataclass(frozen=True, slots=True)
 class Result:
-    """O que um adaptador devolve ao roteador por uma Action: arestas, nunca outras ações."""
+    """O que um adaptador devolve ao roteador por uma Action: arestas, nunca outras ações.
+
+    `falha` diz que a fonte não respondeu e nada foi lido, então não vem com arestas. Sem `falha`,
+    a fonte respondeu, mesmo que não haja aresta (#275).
+    """
 
     acao: Action
     arestas: tuple[Edge, ...] = ()
+    falha: FalhaDaFonte | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.acao, Action):
@@ -204,4 +240,9 @@ class Result:
         arestas = tuple(self.arestas)
         if not all(isinstance(a, Edge) for a in arestas):
             raise PistaInvalida("Todo item de arestas deve ser uma Edge.")
+        # Pelo tipo: um StrEnum compara igual ao texto, e texto não é código da lista.
+        if self.falha is not None and not isinstance(self.falha, FalhaDaFonte):
+            raise PistaInvalida("falha do resultado deve ser uma FalhaDaFonte.")
+        if self.falha is not None and arestas:
+            raise PistaInvalida("Resultado com falha não pode trazer arestas.")
         object.__setattr__(self, "arestas", arestas)

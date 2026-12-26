@@ -14,11 +14,13 @@ Devolve a `Proposicao` que `raio_x.oportunidades.montar_oportunidade` recebe, pe
 Contrato: `docs/engenharia/oportunidades.md`. No servidor, a IA é só simulada nos testes.
 """
 
+import html
 import json
 import logging
 import math
 import re
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -26,11 +28,14 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from raio_x.empresas import IdentidadeInvalida, normalizar_recurso
 from raio_x.oportunidades import (
+    CodigoDeRecusa,
     Contraindicacao,
     EntradaDaAnalise,
+    OportunidadeRecusada,
     Proposicao,
     montar_oportunidade,
 )
@@ -45,7 +50,8 @@ TAG_ABRE, TAG_FECHA = "<dados_da_oportunidade>", "</dados_da_oportunidade>"
 # limite de tokens não teria como ser cumprido, e o provedor não é consultado.
 PROVEDORES_COM_TETO = ("anthropic",)
 TETO_DE_SAIDA = 16_000
-# Folga para o que o provedor acrescenta ao pedido. Valor não medido.
+# Folga para o que o provedor acrescenta ao pedido, como o esquema que ele adapta. O que a API
+# soma depois do envio não foi medido.
 MARGEM_DO_PROVEDOR = 1_000
 MAXIMO_DA_FRASE = 600
 
@@ -57,12 +63,29 @@ _PROMESSA = re.compile(
     r"\bgarant(?:o|e|imos|em|ido|ida|idos|idas|ir[áa]|iremos)\b|\bcom certeza\b|\b100\s*%",
     re.IGNORECASE,
 )
+# Além das referências que html.unescape reconhece, mantenha a recusa conservadora
+# de entidades com terminador. Inclui links Markdown diretos e por referência.
+_MARCACAO = re.compile(
+    r"<[a-z/!?]|&(?:#\w+|[a-z]{2,}[0-9]*);|\]\(|\]\[|\[[^][]+\]:", re.IGNORECASE
+)
+# O esquema de uma URI não exige // nem pertence a uma lista fechada.
+# Preserve o rótulo de data curta da matriz, sem aceitar a vírgula de uma URI data:.
+_LINK = re.compile(
+    r"//|(?<![a-z0-9])www[.\u3002]"
+    r"|(?<![a-z0-9])(?!data:[0-9]{1,2}/[0-9]{1,2}[.!?]?(?:\s|$))[a-z][a-z0-9+.-]*:\S",
+    re.IGNORECASE,
+)
+# O rótulo que vem depois de um ponto colado a um nome, no texto de `_nomes`.
+_DEPOIS_DO_PONTO = re.compile(
+    r"(?<=[^\s.])\.(xn(?:-+[^\s.-]+)+|[^\s.-]+)", re.IGNORECASE
+)
 
 _LOG = logging.getLogger("sift.proposicao_ia")
 
 type Executor = Callable[..., object]
 
-_FECHADO = ConfigDict(extra="forbid", strict=True)
+# `revalidate_instances`: a instância que o executor devolve pode não ter sido validada.
+_FECHADO = ConfigDict(extra="forbid", strict=True, revalidate_instances="always")
 _Frase = Annotated[str, Field(min_length=1, max_length=MAXIMO_DA_FRASE)]
 _Citacoes = Annotated[list[str], Field(min_length=1)]
 
@@ -146,23 +169,66 @@ def mensagem(entrada: EntradaDaAnalise, claim_ids: tuple[str, ...]) -> str:
 
 
 def reserva_por_tentativa(usuario: str) -> int:
-    """Máximo de tokens de uma tentativa: um token por byte enviado, mais folga e teto de saída."""
+    """Máximo de tokens de uma tentativa: um por byte do texto e do esquema, folga e teto de saída."""
     esquema = json.dumps(RespostaDaProposicao.model_json_schema(), ensure_ascii=False)
     enviado = len((PROMPT_SISTEMA + usuario + esquema).encode("utf-8"))
     return enviado + MARGEM_DO_PROVEDOR + TETO_DE_SAIDA
 
 
-def _texto_aceito(texto: str) -> bool:
+def _invisivel(caractere: str) -> bool:
+    """Controle, formato (inclui direção de texto), substituto, uso privado e quebra de linha."""
+    categoria = unicodedata.category(caractere)
+    return categoria.startswith("C") or categoria in ("Zl", "Zp")
+
+
+def _nomes(texto: str) -> str:
+    """Só letra, marca, número, ponto e hífen; o resto vira espaço (`_example.com_`)."""
+    # O navegador lê o ponto ideográfico como ponto.
+    return "".join(
+        c if c in ".-" or unicodedata.category(c)[0] in "LMN" else " "
+        for c in texto.replace("\u3002", ".")
+    )
+
+
+def _eh_sufixo_publico(rotulo: str) -> bool:
+    # Dois rótulos na frente: a lista tem sufixos de dois níveis e regras com curinga.
     try:
-        texto.encode("utf-8")
-    except UnicodeEncodeError:
+        normalizar_recurso("dominio", f"x.y.{rotulo}")
+    except IdentidadeInvalida:
         return False
-    return bool(texto.strip()) and _PROMESSA.search(texto) is None
+    return True
 
 
-def _interpretar(resposta: object, ids: dict[str, str]) -> ResultadoDaProposicao:
-    """Traduz a resposta para `Proposicao`; uma falha em qualquer parte recusa tudo."""
+def _texto_aceito(texto: str) -> bool:
+    """Texto simples de uma linha, sem marcação, link nem promessa da lista."""
+    if not texto.strip() or any(_invisivel(c) for c in texto):
+        return False
+    # NFKC: a forma de largura total de `<`, `:` e `.` vale como a comum.
+    comum = unicodedata.normalize("NFKC", texto)
+    # Uma marca combinante pode mudar o fim da referência na normalização.
+    # O decodificador só detecta referências, inclusive sem ponto e vírgula.
+    if html.unescape(texto) != texto or html.unescape(comum) != comum:
+        return False
+    if any(p.search(comum) for p in (_PROMESSA, _MARCACAO, _LINK)):
+        return False
+    # Basta um sufixo depois de um ponto: o começo do nome não desfaz o domínio.
+    rotulos = _DEPOIS_DO_PONTO.findall(_nomes(comum))
+    return not any(_eh_sufixo_publico(rotulo) for rotulo in rotulos)
+
+
+def _validada(resposta: object) -> RespostaDaProposicao | None:
     if not isinstance(resposta, RespostaDaProposicao):
+        return None
+    try:
+        return RespostaDaProposicao.model_validate(resposta)
+    except ValidationError:
+        return None
+
+
+def _interpretar(bruta: object, ids: dict[str, str]) -> ResultadoDaProposicao:
+    """Traduz a resposta para `Proposicao`; uma falha em qualquer parte recusa tudo."""
+    resposta = _validada(bruta)
+    if resposta is None:
         return ResultadoDaProposicao(CodigoDaProposicao.RESPOSTA_INVALIDA)
     principais = [a for a in (resposta.hipotese, resposta.pergunta) if a is not None]
     todas = [*principais, *resposta.condicoes, *resposta.contraindicacoes]
@@ -224,6 +290,20 @@ def _encerrar(
     )
 
 
+def _sinais(entrada: EntradaDaAnalise) -> tuple[str, ...]:
+    """Ids dos Claims que são sinal. O domínio valida a entrada e decide, sem proposta."""
+    base = montar_oportunidade(
+        entrada,
+        None,
+        oportunidade_id="contexto-da-proposicao",
+        em=datetime(1970, 1, 1, tzinfo=UTC),
+    )
+    # O domínio aceita qualquer iterável; aqui `claims` é lido de novo, e um gerador já acabou.
+    if not isinstance(entrada.claims, tuple):
+        raise OportunidadeRecusada(CodigoDeRecusa.ENTRADA_INVALIDA)
+    return tuple(s.claim_id for s in base.sinais)
+
+
 def propor(
     entrada: EntradaDaAnalise,
     *,
@@ -243,19 +323,13 @@ def propor(
     - `prazo`, em segundos, vale para o conjunto; resposta que chega depois é descartada.
     - `executar` tem a assinatura de `executar_estruturado`.
 
-    Entrada fora do contrato levanta `OportunidadeRecusada`; limite inválido, `ValueError`.
+    Entrada fora do contrato levanta `OportunidadeRecusada`, inclusive com `claims` que não seja
+    tupla; limite inválido, `ValueError`. Falha do executor ou resposta inválida vira código.
     """
     limite = _inteiro_positivo(limite_de_tokens, "limite_de_tokens")
     maximo = _inteiro_positivo(tentativas, "tentativas")
     prazo_total = _prazo_valido(prazo)
-    # Sem proposta, o domínio valida a entrada e diz quais Claims são sinal.
-    base = montar_oportunidade(
-        entrada,
-        None,
-        oportunidade_id="contexto-da-proposicao",
-        em=datetime(1970, 1, 1, tzinfo=UTC),
-    )
-    sinais = tuple(s.claim_id for s in base.sinais)
+    sinais = _sinais(entrada)
     if not sinais:
         return _encerrar(ResultadoDaProposicao(CodigoDaProposicao.SEM_SINAL), 0, 0)
     if provedor not in PROVEDORES_COM_TETO:

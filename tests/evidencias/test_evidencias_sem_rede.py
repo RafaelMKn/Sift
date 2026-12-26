@@ -23,6 +23,7 @@ PERMITIDOS_DA_BIBLIOTECA_PADRAO = {
     "datetime",
     "enum",
     "hashlib",
+    "re",
     "threading",
     "typing",
     "unicodedata",
@@ -52,6 +53,14 @@ def test_o_pacote_so_importa_o_que_o_contrato_permite():
         for nome in _importados(arquivo):
             assert (
                 nome in PERMITIDOS_DE_RAIO_X
+                or (
+                    arquivo.name in {"servico.py", "tipos.py"}
+                    and nome == "raio_x.frescor"
+                )
+                or (
+                    arquivo.name == "servico.py"
+                    and nome in {"raio_x.site.extracao", "raio_x.mascara_cpf"}
+                )
                 or nome in PERMITIDOS_DA_BIBLIOTECA_PADRAO
                 or nome.split(".") == ["collections", "abc"]
                 or nome == "raio_x.evidencias"

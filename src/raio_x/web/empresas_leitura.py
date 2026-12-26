@@ -14,7 +14,8 @@ Estado de um valor (`Estado`), na ordem em que é decidido:
 5. o resto: `presente`.
 
 O nome sai sempre por `mascarar_cpf_no_nome`, e a ordem e a busca usam o nome já mascarado: procurar um
-CPF não confirma que ele está num nome.
+CPF não confirma que ele está num nome. Com a máscara no nome ou na razão social, o endereço de
+cada unidade sai ausente. A regra também protege textos de contato, fontes e recursos (#313).
 """
 
 import re
@@ -27,10 +28,11 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
 
+from raio_x.contatos import telefone_comercial
 from raio_x.empresas import IdentidadeInvalida, normalizar_nome
 from raio_x.erros import ErroSift
 from raio_x.frescor import FrescorRecusado, PoliticaFrescor, Situacao
-from raio_x.mascara_cpf import mascarar_cpf_no_nome
+from raio_x.mascara_cpf import CPF_MASCARA, mascarar_cpf_no_nome
 
 __all__ = [
     "BaseDeEmpresas",
@@ -79,6 +81,9 @@ CAMPOS = (
 
 ORIGEM_MIGRACAO = "migracao_beta"
 ORIGEM_SITE = "site"
+# A página do CNPJ no dados.gov.br, de onde vem o cadastro. É a mesma para todas as empresas, então não
+# é um recurso delas. Cópia de `execucao.cadastro.PAGINA_DA_FONTE`: a `web` não pode depender do catálogo.
+_PAGINA_DO_CADASTRO = "https://dados.gov.br/dados/conjuntos-dados/cadastro-nacional-da-pessoa-juridica---cnpj"
 _CODIGO_DE_FONTE = re.compile(r"[a-z][a-z0-9_]*")
 _FONTE_SEM_CODIGO = "sem_codigo"
 _SO_CNPJ = re.compile(r"[0-9./\-\s]+")
@@ -252,8 +257,9 @@ def _comparavel(campo: str, valor: str) -> str:
 
 
 def _publicar(campo: str, valor: str) -> str:
-    if campo in _NOMES:
-        return mascarar_cpf_no_nome(valor)
+    if campo == "telefone" and telefone_comercial(valor):
+        return valor
+    valor = mascarar_cpf_no_nome(valor)
     if campo == UF:
         return valor.strip().upper()
     if campo == SITUACAO:
@@ -297,7 +303,7 @@ class _Relogio:
         valor = linha["valor"]
         return Leitura(
             valor=None if valor is None else _publicar(linha["campo"], valor),
-            fonte=linha["fonte"],
+            fonte=mascarar_cpf_no_nome(linha["fonte"]),
             lido_em=linha["lido_em"],
             gravado_em=linha["registrado_em"],
             desatualizada=self.venceu(linha),
@@ -446,14 +452,15 @@ class _Empresa:
 
     def valores(self, campo: str) -> dict[str, str]:
         """Os valores que `reunido` mostra, pela forma comparável: é o que o filtro e as opções usam."""
-        return {
-            _texto(x["valor"]): _publicar(x["campo"], x["valor"])
+        publicados = (
+            _publicar(x["campo"], x["valor"])
             for alvo in self._alvos()
             for x in _visiveis(self._do_campo(alvo, campo))
-        }
+        )
+        return {_texto(valor): valor for valor in publicados}
 
     def origens(self) -> list[str]:
-        fontes = {_origem(x["fonte"]) for x in self.leituras}
+        fontes = {mascarar_cpf_no_nome(_origem(x["fonte"])) for x in self.leituras}
         return sorted(
             fontes | ({ORIGEM_MIGRACAO} if self.company["migrada"] else set())
         )
@@ -486,7 +493,7 @@ class _Empresa:
             total_de_unidades=len(self.unidades),
         )
 
-    def unidade(self, linha: Linha) -> UnidadeDaEmpresa:
+    def unidade(self, linha: Linha, *, ocultar_endereco: bool) -> UnidadeDaEmpresa:
         id_, gravada = linha["establishment_id"], linha["criado_em"]
 
         def da_entidade(campo: str, valor: str | None) -> Campo:
@@ -496,7 +503,9 @@ class _Empresa:
         return UnidadeDaEmpresa(
             establishment_id=id_,
             cnpj=da_entidade("cnpj", linha["cnpj_completo"]),
-            endereco=da_entidade("endereco", linha["endereco"]),
+            endereco=Campo(estado=Estado.AUSENTE, leituras=[])
+            if ocultar_endereco
+            else da_entidade("endereco", linha["endereco"]),
             uf=self.campo(id_, UF),
             municipio=self.campo(id_, MUNICIPIO),
             situacao=self.campo(id_, SITUACAO),
@@ -652,27 +661,47 @@ def listar(
 
 
 def _recursos(linhas: Iterable[Linha]) -> list[RecursoDaEmpresa]:
-    """Cada recurso uma vez, com a ocorrência gravada por último, na ordem em que apareceu."""
+    """Cada recurso uma vez, com a ocorrência gravada por último, na ordem em que apareceu.
+
+    A página do cadastro fica fora: é a origem do dado, não um site da empresa.
+    """
     unicos: dict[tuple[str, str], Linha] = {}
     for x in linhas:
-        unicos[(x["tipo"], x["valor"])] = x
-    return [RecursoDaEmpresa(**x, gravado_em=x["criado_em"]) for x in unicos.values()]
+        if x["valor"] != _PAGINA_DO_CADASTRO:
+            unicos[(x["tipo"], x["valor"])] = x
+    return [
+        RecursoDaEmpresa(
+            tipo=x["tipo"],
+            valor=mascarar_cpf_no_nome(x["valor"]),
+            fonte=mascarar_cpf_no_nome(x["fonte"]),
+            lido_em=x["lido_em"],
+            gravado_em=x["criado_em"],
+        )
+        for x in unicos.values()
+    ]
 
 
 def detalhar(
     linhas: Linhas, *, politica: PoliticaFrescor, agora: datetime
 ) -> DetalheDaEmpresa:
     (empresa,) = _empresas(linhas, _Relogio(agora, politica)).values()
+    razao = empresa.reunido("razao_social")
+    ocultar_endereco = CPF_MASCARA in empresa.nome or any(
+        CPF_MASCARA in (x.valor or "") for x in razao.leituras
+    )
     return DetalheDaEmpresa(
         **{nome: valor for nome, valor in empresa.resumo()},
-        razao_social=empresa.reunido("razao_social"),
+        razao_social=razao,
         nome_fantasia=empresa.reunido("nome_fantasia"),
         cnae_principal=empresa.reunido("cnae_principal"),
-        unidades=[empresa.unidade(x) for x in empresa.unidades],
+        unidades=[
+            empresa.unidade(x, ocultar_endereco=ocultar_endereco)
+            for x in empresa.unidades
+        ],
         apelidos=[
             ApelidoDaEmpresa(
                 nome=mascarar_cpf_no_nome(x["nome"]),
-                origem=x["origem"],
+                origem=mascarar_cpf_no_nome(x["origem"]),
                 gravado_em=x["criado_em"],
                 establishment_id=_unidade_de(x),
             )

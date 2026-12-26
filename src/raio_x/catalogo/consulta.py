@@ -13,6 +13,7 @@ import copy
 import json
 import re
 from collections.abc import Callable
+from functools import cached_property
 from pathlib import Path
 from types import TracebackType
 from typing import IO, Any
@@ -212,6 +213,44 @@ class VersaoCatalogo:
         )
         return pagina
 
+    def por_cnpj(self, cnpj: str) -> Estabelecimento | None:
+        """O estabelecimento da RFB com este CNPJ (14 dígitos), ou `None` se a versão não o tem."""
+        if not isinstance(cnpj, str) or not CNPJ.fullmatch(cnpj):
+            raise ParametroInvalido("`cnpj` deve ter 14 dígitos.")
+        pagina: Pagina[Estabelecimento] = self._pagina(
+            TABELA_ESTABELECIMENTO,
+            COLUNAS_ESTABELECIMENTO,
+            [("cnpj = ?", [cnpj])],
+            "cnpj",
+            1,
+            _estabelecimento,
+            lambda e: e.cnpj,
+        )
+        return pagina.itens[0] if pagina.itens else None
+
+    @cached_property
+    def osm_sem_municipio(self) -> bool:
+        """A versão tem pontos OSM, todos sem código de município?"""
+        if not self._validada.manifesto["tabelas"][TABELA_PONTO_OSM]["linhas"]:
+            return False
+        return not bool(
+            self._executar(
+                "SELECT 1 FROM read_parquet(?) WHERE municipio_codigo IS NOT NULL LIMIT 1",
+                TABELA_PONTO_OSM,
+                [],
+            )
+        )
+
+    @cached_property
+    def _colunas_osm(self) -> tuple[tuple[str, str], ...]:
+        # O manifesto é o mesmo. A coluna opcional só existe nas cargas novas.
+        esquema = self._executar(
+            "DESCRIBE SELECT * FROM read_parquet(?)", TABELA_PONTO_OSM, []
+        )
+        if any(linha[0] == "dominio" for linha in esquema):
+            return COLUNAS_PONTO_OSM
+        return tuple(c for c in COLUNAS_PONTO_OSM if c[0] != "dominio")
+
     def pontos_osm(
         self,
         *,
@@ -240,7 +279,7 @@ class VersaoCatalogo:
             )
         pagina: Pagina[PontoOsm] = self._pagina(
             TABELA_PONTO_OSM,
-            COLUNAS_PONTO_OSM,
+            self._colunas_osm,
             condicoes,
             "tipo_objeto, osm_id",
             limite,

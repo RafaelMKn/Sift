@@ -14,7 +14,7 @@ Estudo documental da [#266](https://github.com/RafaelMKn/Sift/issues/266), parte
 
 | Fonte | Grupo | Veredito proposto | Conector no Beta |
 |---|---|---|---|
-| CNES (estabelecimentos) | dado aberto, `clinica` | `permitido` (conjunto aberto oficial), só pessoa jurídica; **condições atendidas**, com pendências | entra, conector ainda não feito |
+| CNES (estabelecimentos) | dado aberto, `clinica` | `permitido` (conjunto aberto oficial), só pessoa jurídica; **condições atendidas**, com pendências | leitor sintético desligado, sem carga real |
 | Consumidor.gov.br | avaliações | `permitido` só para baixar o conjunto aberto; CNPJ **não confirmado** | depois do Beta, salvo confirmação do CNPJ |
 | Doctoralia | diretório, `clinica` | `proibido` | não |
 | B2B Stack | diretório, `saas` | `não testável` | não |
@@ -32,11 +32,11 @@ O CNES registra estabelecimentos e, em base separada, profissionais e equipes. *
 | Licença do conjunto | Creative Commons Attribution (atribuição). **A fonte não informa a versão**: a página do conjunto não traz número nem link para o texto da licença. | "Licença: Creative Commons Attribution" | [Conjunto do CNES no dados.gov.br](https://dados.gov.br/dados/conjuntos-dados/cnes-cadastro-nacional-de-estabelecimentos-de-saude) |
 | Decreto de dados abertos | Libera o uso dos dados disponibilizados pelo Executivo federal. | "são de livre utilização pelos Poderes Públicos e pela sociedade" | [Decreto 8.777/2016, art. 4º](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2016/decreto/d8777.htm) |
 | Definição do Ministério da Saúde | Dado aberto é o que sai sob licença aberta, com crédito à fonte. | "limitando-se a creditar a autoria ou a fonte" | [Dados abertos, Ministério da Saúde](https://www.gov.br/saude/pt-br/acesso-a-informacao/dados-abertos) |
-| Dicionário federal | Lido. É o do banco do SCNES (tabela `TB_ESTABELECIMENTO`), datado de 26/06/2026 na lista de downloads; não é um dicionário próprio do arquivo aberto. | "TABELA DE ESTABELECIMENTOS DE SAÚDE" | [Dicionário de Dados do SCNES (ZIP com DOCX)](https://cnes.datasus.gov.br/EstatisticasServlet?path=SCNES_DICIONARIO_DE_DADOS.ZIP), listado em [Documentação do CNES](https://cnes.datasus.gov.br/pages/downloads/documentacao.jsp) |
+| Dicionário federal | Lido. É o do banco do SCNES (tabela `TB_ESTABELECIMENTO`), listado em 26/06/2026. O DOCX no ZIP tem data de modificação de 07/12/2026, segundo o [laudo da parte 2](https://github.com/RafaelMKn/Sift/pull/301#issuecomment-7989628699). O dicionário descreve o banco, não o arquivo aberto. | "TABELA DE ESTABELECIMENTOS DE SAÚDE" | [Dicionário de Dados do SCNES (ZIP com DOCX)](https://cnes.datasus.gov.br/EstatisticasServlet?path=SCNES_DICIONARIO_DE_DADOS.ZIP), listado em [Documentação do CNES](https://cnes.datasus.gov.br/pages/downloads/documentacao.jsp) |
 | CNPJ do estabelecimento | **Há.** Campo `CNPJ` no banco local, `NU_CNPJ` no banco federal e no cabeçalho do CSV. | "CNPJ do Estabelecimento"; "Esse campo só é preenchido no caso do campo PFPJ_IND = 3" | [Dicionário de Dados do SCNES (ZIP com DOCX)](https://cnes.datasus.gov.br/EstatisticasServlet?path=SCNES_DICIONARIO_DE_DADOS.ZIP) e cabeçalho do [arquivo CSV (ZIP)](https://s3.sa-east-1.amazonaws.com/ckan.saude.gov.br/CNES/cnes_estabelecimentos_csv.zip) |
 | CNPJ da mantenedora | **Há.** Campo `CNPJ_MANT` no banco local, `NU_CNPJ_MANTENEDORA` no banco federal e no cabeçalho do CSV. | "CNPJ da Mantenedora" | idem |
 | Pessoa jurídica ou física | O campo que separa é `PFPJ_IND` (`TP_PFPJ` no banco federal). **Ele não está no cabeçalho do CSV aberto.** | "Indica se é Pessoa Física ou Jurídica"; "1 - Pessoa Física", "3 - Pessoa Jurídica" | [Dicionário de Dados do SCNES (ZIP com DOCX)](https://cnes.datasus.gov.br/EstatisticasServlet?path=SCNES_DICIONARIO_DE_DADOS.ZIP) |
-| Filtro possível no CSV | Proposta do time: aceitar só a linha com `NU_CNPJ` preenchido, que pelo dicionário só ocorre em pessoa jurídica. `NU_CNPJ_MANTENEDORA` sozinho não basta. Que o arquivo aberto siga a regra do dicionário **não foi conferido**: nenhuma linha de dados foi usada. `CO_NATUREZA_JUR` está no cabeçalho e serve de segunda conferência. | "Esse campo só é preenchido no caso do campo PFPJ_IND = 3" | [Dicionário de Dados do SCNES (ZIP com DOCX)](https://cnes.datasus.gov.br/EstatisticasServlet?path=SCNES_DICIONARIO_DE_DADOS.ZIP) |
+| Filtro no CSV | Exigir `NU_CNPJ` próprio válido, com os dois dígitos verificadores conferidos. `NU_CNPJ_MANTENEDORA` sozinho não basta. O [laudo da parte 2](https://github.com/RafaelMKn/Sift/pull/301#issuecomment-7989628699) registra que, em outra tabela (NFCES086), o campo homônimo também admite CPF. O conteúdo do CSV aberto não foi verificado. | "Esse campo só é preenchido no caso do campo PFPJ_IND = 3" | [Dicionário de Dados do SCNES (ZIP com DOCX)](https://cnes.datasus.gov.br/EstatisticasServlet?path=SCNES_DICIONARIO_DE_DADOS.ZIP) |
 | Cabeçalho do CSV | Separador `;`. Colunas: `CO_CNES`, `CO_UNIDADE`, `CO_UF`, `CO_IBGE`, `NU_CNPJ_MANTENEDORA`, `NO_RAZAO_SOCIAL`, `NO_FANTASIA`, `CO_NATUREZA_ORGANIZACAO`, `DS_NATUREZA_ORGANIZACAO`, `TP_GESTAO`, `CO_NIVEL_HIERARQUIA`, `DS_NIVEL_HIERARQUIA`, `CO_ESFERA_ADMINISTRATIVA`, `DS_ESFERA_ADMINISTRATIVA`, `CO_ATIVIDADE`, `TP_UNIDADE`, `CO_CEP`, `NO_LOGRADOURO`, `NU_ENDERECO`, `NO_BAIRRO`, `NU_TELEFONE`, `NU_LATITUDE`, `NU_LONGITUDE`, `CO_TURNO_ATENDIMENTO`, `DS_TURNO_ATENDIMENTO`, `NU_CNPJ`, `NO_EMAIL`, `CO_NATUREZA_JUR`, `ST_CENTRO_CIRURGICO`, `ST_CENTRO_OBSTETRICO`, `ST_CENTRO_NEONATAL`, `ST_ATEND_HOSPITALAR`, `ST_SERVICO_APOIO`, `ST_ATEND_AMBULATORIAL`, `CO_MOTIVO_DESAB`, `CO_AMBULATORIAL_SUS`. | `CO_CNES;"CO_UNIDADE";CO_UF` | cabeçalho do [arquivo CSV (ZIP)](https://s3.sa-east-1.amazonaws.com/ckan.saude.gov.br/CNES/cnes_estabelecimentos_csv.zip) |
 | Endereço, formato e tamanho | CSV, JSON e XML em ZIP, mais uma API. O ZIP do CSV tem 57.349.804 bytes (cerca de 234,6 MB descompactado, pelo cabeçalho do ZIP); o do [JSON](https://s3.sa-east-1.amazonaws.com/ckan.saude.gov.br/CNES/cnes_estabelecimentos_json.zip) tem 69.155.513 bytes e o do [XML](https://s3.sa-east-1.amazonaws.com/ckan.saude.gov.br/CNES/cnes_estabelecimentos_xml.zip), 73.781.759. | "Formatos: API; CSV; JSON; XML" | [Conjunto do CNES no dados.gov.br](https://dados.gov.br/dados/conjuntos-dados/cnes-cadastro-nacional-de-estabelecimentos-de-saude); [arquivo CSV (ZIP)](https://s3.sa-east-1.amazonaws.com/ckan.saude.gov.br/CNES/cnes_estabelecimentos_csv.zip); [API](https://apidadosabertos.saude.gov.br/v1/) (sem resposta) |
 | Periodicidade | **As fontes divergem.** O plano fala em competência mensal. A página do portal mostra "Atualização não verificável"; o metadado que ela carrega traz "Frequência Atualização: diária", sem aparecer na tela. O ZIP do CSV respondeu com `Last-Modified` de 22/12/2026. | "As bases de dados das informações são disponibilizadas por competência mensal." | [PDA-MS 2026-2028](https://www.gov.br/saude/pt-br/acesso-a-informacao/dados-abertos/pda/plano-de-dados-abertos-2026-2028.pdf/view); [Conjunto do CNES no dados.gov.br](https://dados.gov.br/dados/conjuntos-dados/cnes-cadastro-nacional-de-estabelecimentos-de-saude); [arquivo CSV (ZIP)](https://s3.sa-east-1.amazonaws.com/ckan.saude.gov.br/CNES/cnes_estabelecimentos_csv.zip) |
@@ -44,16 +44,29 @@ O CNES registra estabelecimentos e, em base separada, profissionais e equipes. *
 | Sigilo na publicação | O plano exige sigilo da informação pessoal. | "não sendo permitido o rastreio ou identificação de qualquer cidadão" | [PDA-MS 2026-2028](https://www.gov.br/saude/pt-br/acesso-a-informacao/dados-abertos/pda/plano-de-dados-abertos-2026-2028.pdf/view) |
 | Custo | Uso gratuito das bases do Executivo federal cujo direito autoral é da União. | "Fica autorizada a utilização gratuita das bases de dados" | [Decreto 8.777/2016, art. 4º, § 1º](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2016/decreto/d8777.htm) |
 | Retenção | **A confirmar** (nada lido sobre prazo). | — | — |
-| Crédito | A licença é de atribuição. **A fonte não traz texto de crédito obrigatório**, e sem a versão não se sabe o que a licença exige junto do crédito (link, aviso de alteração). Proposta: "Fonte: CNES, Ministério da Saúde", com o link do conjunto e a data do arquivo. | "Licença: Creative Commons Attribution" | [Conjunto do CNES no dados.gov.br](https://dados.gov.br/dados/conjuntos-dados/cnes-cadastro-nacional-de-estabelecimentos-de-saude) |
+| Crédito | A licença é de atribuição. **A fonte não traz texto de crédito obrigatório**, e sem a versão não se sabe o que a licença exige junto do crédito (link, aviso de alteração). Crédito adotado na [#304](https://github.com/RafaelMKn/Sift/issues/304): "Fonte: CNES, Ministério da Saúde", com o link do conjunto e a data do arquivo. | "Licença: Creative Commons Attribution" | [Conjunto do CNES no dados.gov.br](https://dados.gov.br/dados/conjuntos-dados/cnes-cadastro-nacional-de-estabelecimentos-de-saude) |
 | Exportação ao cliente | Reúso com atribuição, só de pessoa jurídica e sem dado pessoal. É leitura do time sobre o decreto e a licença; as condições ligadas à versão ficam **a confirmar**. | "permissão irrestrita de reuso das bases de dados publicadas em formato aberto" | [Decreto 8.777/2016, art. 3º, IV](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2016/decreto/d8777.htm) |
 | Dado agregado | Não é fonte de avaliação: não há nota. Contagem de estabelecimentos por município pode ser calculada a partir da base. | — | — |
 | robots | O host do CNES responde 404 para `robots.txt`. | sem trecho: resposta 404 | [cnes.datasus.gov.br/robots.txt](https://cnes.datasus.gov.br/robots.txt) |
 
 O rodapé do gov.br diz "Todo o conteúdo deste site está publicado sob a licença Creative Commons Atribuição-SemDerivações 3.0 Não Adaptada" ([termos do gov.br](https://www.gov.br/pt-br/termos-de-uso), lido em 2026-12-23). O time **entende** que isso cobre o conteúdo do site, não as bases de dados abertas, porque o portal declara licença própria para o conjunto. Na página do conjunto e na de documentação do CNES, não foi achado link de termos de uso próprios.
 
-**Fica fora:** todo estabelecimento de pessoa física (o registro inteiro é dado pessoal); a base de profissionais e equipes; `NU_CPF` (CPF do estabelecimento), `CO_CPFDIRETORCLN` (CPF do diretor clínico, gerente ou administrador) e `REG_DIRETORCLN` (registro dele no conselho), que estão no dicionário e não no cabeçalho do CSV; e, do CSV, `NO_EMAIL` e `NU_TELEFONE`, que podem identificar uma pessoa. `NO_RAZAO_SOCIAL` de pessoa jurídica de um só titular pode conter nome de pessoa: o conector precisa tratar esse caso antes de exibir o campo.
+**Fica fora:** estabelecimento de pessoa física, profissionais, equipes, endereço, `NO_EMAIL` e `NU_TELEFONE`. O dicionário também menciona campos ausentes do cabeçalho e excluídos do uso, como `NU_CPF`, `CO_CPFDIRETORCLN`, `REG_DIRETORCLN`, `NO_USUARIO_GEO` e `CO_USUARIO`. Tanto `NO_RAZAO_SOCIAL` quanto `NO_FANTASIA` podem identificar uma pessoa. O leitor omite ambos para empresário individual (2135) e natureza ausente ou desconhecida.
 
-**Conclusão do CNES: condições atendidas.** O dicionário federal foi lido e a licença está declarada pelo portal oficial, sem versão. Seguem abertos a versão, o texto de crédito, a periodicidade e a conferência de que o CSV segue o dicionário; o conector precisa filtrar pessoa jurídica por `NU_CNPJ` preenchido. A pergunta Q1 falava em confirmar a versão da licença; o registro da escolha fala em confirmar a licença. Se a versão for exigida, a conclusão passa a `não confirmado`.
+**Conclusão do CNES: condições atendidas** na leitura do time. O dicionário federal foi lido e o portal declara licença de atribuição sem indicar a versão. Depois do estudo, a [decisão do Tech Lead, agente de IA, na #54](https://github.com/RafaelMKn/Sift/issues/54#issuecomment-7989500127) esclareceu que a falta da versão não impede o conector. Exige crédito sempre visível, CNPJ próprio válido e teste sintético prévio. Permanecem em aberto a versão, o texto oficial do crédito, a periodicidade, a retenção e a correspondência entre o CSV e o dicionário. Não há autorização para carregar dados reais.
+
+### Leitor sintético desligado
+
+A [#304](https://github.com/RafaelMKn/Sift/issues/304) cobre apenas [`ler_cnes`](../../src/raio_x/catalogo/cnes.py). Recebe linhas binárias de CSV local em UTF-8, separadas por quebra de linha, com campos separados por ponto e vírgula. Quem chama passa `data_arquivo` como `date` e um `Counter` vazio em `descartes`. Na primeira iteração, data inválida ou cabeçalho ausente, inválido ou ambíguo gera `ParametroInvalido` antes dos dados.
+
+O cabeçalho precisa trazer uma vez cada coluna abaixo, em qualquer ordem. O leitor ignora as demais.
+
+- `CO_CNES`, `NU_CNPJ`, `NO_RAZAO_SOCIAL`, `NO_FANTASIA`, `TP_UNIDADE`, `CO_IBGE`, `CO_UF` e `CO_NATUREZA_JUR` fornecem os oito campos de saída. Município e UF saem como códigos. Cada registro também leva o crédito acima, o link do conjunto e a data informada.
+- `NU_CNPJ_MANTENEDORA` serve apenas para distinguir o motivo de descarte.
+
+Cada linha aceita gera um registro. Neste recorte, só a sociedade limitada (2062 ou 206-2) libera os nomes. Um nome vazio, com arroba ou com oito ou mais dígitos é omitido para evitar repassar contatos ou CPF. Códigos fora do formato são omitidos. O leitor não grava arquivos nem registra linhas em log.
+
+Cada linha descartada soma uma ocorrência. Os códigos são `cnpj_ausente`, `so_mantenedora`, `cpf`, `cnpj_invalido`, `codificacao_invalida` e `linha_invalida` (CSV malformado ou largura diferente do cabeçalho). O leitor exige um registro por linha física para que aspas abertas ou falhas de codificação não consumam o registro seguinte.
 
 ## Diretórios de nicho
 
@@ -125,7 +138,7 @@ Nenhum perfil, listagem de resultados ou nome de empresa foi coletado. Escala, c
 
 **Fica fora, qualquer que seja o nome da coluna:** relato, resposta da empresa e comentário do consumidor; qualquer identificador do consumidor; e recorte por característica dele, como sexo, faixa etária, cidade ou protocolo. Os nomes das colunas ficam para quando o dicionário for lido; até lá, só entra o que o conector aceitar por lista explícita.
 
-**Conclusão do Consumidor.gov.br: não confirmado.** Falta ler o dicionário e um cabeçalho oficial para saber se há CNPJ. Pela [escolha registrada na #54](https://github.com/RafaelMKn/Sift/issues/54#issuecomment-7978342640), sem CNPJ confirmado a fonte fica para depois do Beta.
+**Conclusão do Consumidor.gov.br: não confirmado.** Falta ler o dicionário e um cabeçalho oficial para saber se há CNPJ. A [escolha inicial registrada por um agente na #54](https://github.com/RafaelMKn/Sift/issues/54#issuecomment-7978342640) excluiu arquivos sem CNPJ. A [decisão posterior do Tech Lead, agente de IA](https://github.com/RafaelMKn/Sift/issues/54#issuecomment-7989500127) mantém a fonte fora do Beta até confirmar a presença de CNPJ.
 
 ### Trustpilot
 
@@ -162,7 +175,7 @@ Nenhum perfil, listagem de resultados ou nome de empresa foi coletado. Escala, c
 
 Nenhum **diretório** nem fonte de avaliação privada merece conector.
 
-1. **CNES, só estabelecimento de pessoa jurídica.** As condições da escolha estão atendidas, com as pendências acima. O conector filtra por `NU_CNPJ` preenchido, descarta os campos fora de uso e cita a fonte.
+1. **CNES, só estabelecimento de pessoa jurídica.** As condições da escolha estão atendidas, com as pendências acima. O leitor sintético exige `NU_CNPJ` próprio válido com dígitos verificadores conferidos, descarta os campos fora de uso e cita a fonte.
 2. **Consumidor.gov.br.** Nada a implementar no Beta enquanto o CNPJ não for confirmado.
 
 Custo de implementação e taxa de ligação com o catálogo: **não medidos**.
@@ -184,6 +197,35 @@ Respondidas pelo responsável pelo produto e [registradas na #54](https://github
 - O dicionário e os cabeçalhos do Consumidor.gov.br: `dados.mj.gov.br` sem resolução de DNS em 2026-12-23; a aba "Dados Abertos" do site não listou arquivos.
 - Termos e robots do Clutch: 403.
 - Diretrizes de cache, termos do site e "Master Terms" da Foursquare, e contratos enterprise de Foursquare e Trustpilot.
+
+## Reputação por estabelecimento no Beta
+
+**Nenhuma fonte de avaliações está autorizada no Beta.** Conforme a [decisão da #54](https://github.com/RafaelMKn/Sift/issues/54#issuecomment-8081129768), `reputacao_beta(cnpj)` devolve o CNPJ completo normalizado, `status="indisponível"`, `nota=None` e `contagem=None`. A ausência de fonte não permite concluir que a Unidade teve zero avaliações. O [leitor do CNES](#leitor-sintético-desligado) descreve estabelecimentos e não mede satisfação. O CNPJ no Consumidor.gov.br [continua sem confirmação](https://github.com/RafaelMKn/Sift/issues/54#issuecomment-7989500127). Diretórios, raspagem e fontes restritas continuam fora.
+
+O [módulo de domínio](../../src/raio_x/reputacao.py) só valida dados em memória. Não há rota, tarefa, conector, gravação ou efeito no ranking. A simulação abaixo não alimenta a consulta do Beta.
+
+### Amostra sintética e limitações
+
+No [teste do contrato](../../tests/test_reputacao.py), a Unidade de CNPJ sintético gerado pelo contador 54 tem **12 avaliações inventadas**, média **3,5 na escala de 1 a 5**, de **01 a 31/01/2026**. A fonte sintética A, datada de 01/02/2026, indica os temas recorrentes `prazo` e `atendimento`. A média vem pronta. O exemplo não mede representatividade, frequência por tema, satisfação real ou precisão da atribuição. Os temas registram relatos de terceiros. Qualquer oportunidade sugerida seria uma hipótese a validar.
+
+`amostras_sinteticas(entradas)` recebe uma lista de 1 a 100 dicionários com exatamente os campos abaixo e devolve uma tupla de resultados imutáveis na mesma ordem. Cada entrada permanece separada, inclusive repetições. Não se somam contagens nem se combinam médias, mesmo quando os períodos se sobrepõem.
+
+| Campo | Regra da simulação |
+| --- | --- |
+| `cnpj` | Texto com CNPJ completo da Unidade. As duas funções usam `normalizar_cnpj` para conferir os dígitos e guardar no resultado os 14 algarismos. Filiais com a mesma raiz permanecem distintas. |
+| `fonte` | Apenas `sintetica_a` ou `sintetica_b`. O resultado deriva `atribuicao` como “Fonte sintética A” ou “Fonte sintética B”. |
+| `inicio`, `fim`, `data_fonte` | Datas Python (`date`), com início ≤ fim ≤ data da fonte. Período inclusivo. |
+| `escala`, `nota` | `1-5` ou `0-10` e número finito (`int` ou `float`) dentro da escala, incluindo os extremos. |
+| `contagem` | Inteiro de 2 a 1.000.000. A simulação exclui a avaliação individual. Esses limites não comprovam anonimato e não autorizam uso real. Booleanos não valem como números. |
+| `temas` | Tupla sem repetição de códigos dentre `prazo`, `atendimento` e `entrega`. Tupla vazia se não houver tema recorrente. |
+
+A saída fixa `retencao="sem_persistencia"`, `natureza="relato_de_terceiros"` e `oportunidade="hipótese"`. O contrato recusa texto livre, autores, contatos, avaliações individuais e campos extras. Falha em qualquer item recusa o lote inteiro com `ReputacaoInvalida`, sem registrar nem repetir a entrada. Os códigos são `lote_invalido`, `campos_invalidos`, `cnpj_invalido` (também na consulta), `fonte_invalida`, `periodo_invalido`, `escala_invalida`, `nota_invalida`, `contagem_invalida` e `temas_invalidos`.
+
+### Antes de integrar
+
+Exigir autorização para a finalidade, atribuição, retenção e eventual exportação. Confirmar o CNPJ próprio na fonte e testar a precisão da ligação por Unidade com casos conhecidos, incluindo filiais. Medir o ganho marginal frente à mesma amostra sem a fonte, comparando acertos novos e atribuições erradas. Nenhum desses resultados pode ser inferido do exemplo sintético.
+
+Para verificar a identidade, as recusas sem eco, a separação em todas as ordens e a ausência de ativação, rode `pytest -q --disable-socket tests/test_reputacao.py`. Confira a documentação com `./verificar.sh docs`.
 
 ## Manutenção
 

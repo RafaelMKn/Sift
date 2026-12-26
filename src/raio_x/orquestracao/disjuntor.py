@@ -1,20 +1,23 @@
 """Circuit breaker por fonte e adiamento de pista (#216, parte 3b da #39).
 
-A fonte é `Manifesto.politica`: aberta, ela vale para todos os adaptadores dela. Três estados:
-fechado (conta as falhas seguidas), aberto (até o fim da janela, ninguém passa) e meio-aberto (passa
-uma tentativa por vez, a sonda). O estado fica num `ArmazenamentoDisjuntor` injetado, que lê e grava
-sob a mesma trava, então vale entre processos. Este módulo não lê relógio: o instante chega do
-armazenamento, em microssegundos.
+A fonte é a de `chave_da_fonte`: `Manifesto.politica`, e aberta ela vale para todos os adaptadores
+dela; ou, quando cada recurso é um servidor diferente (site), a política mais o resumo do domínio, e
+aberta ela vale só para aquele servidor (#275). Três estados: fechado (conta as falhas seguidas),
+aberto (até o fim da janela, ninguém passa) e meio-aberto (passa uma tentativa por vez, a sonda). O
+estado fica num `ArmazenamentoDisjuntor` injetado, que lê e grava sob a mesma trava, então vale entre
+processos. Este módulo não lê relógio: o instante chega do armazenamento, em microssegundos.
 """
 
+import hashlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
 
 from raio_x.orquestracao.configuracao import conferir_campos, inteiro_positivo, secao
+from raio_x.orquestracao.erros import OrquestracaoInvalida
 from raio_x.orquestracao.orcamento import segundos
-from raio_x.pistas import Action
+from raio_x.pistas import Action, Manifesto, Node
 
 EVENTO_DE_ABERTURA = "disjuntor_aberto"
 EVENTO_DE_FECHAMENTO = "disjuntor_fechado"
@@ -23,6 +26,21 @@ EVENTO_DE_ADIAMENTO = "disjuntor_pista_adiada"
 
 type Registro = Mapping[str, int | None]
 type Mudanca = Callable[[Registro | None, int], Registro | None]
+
+
+def chave_da_fonte(manifesto: Manifesto, recurso: Node) -> str:
+    """A chave do disjuntor para uma Action do adaptador sobre `recurso`.
+
+    É o único lugar que a monta: admitir, contar, trocar de fonte e adiar usam esta função. O
+    domínio entra só como os 32 primeiros caracteres do SHA-256; o endereço não é guardado.
+    """
+    if not manifesto.servidor_por_recurso:
+        return manifesto.politica
+    dominio = recurso.dominio
+    if dominio is None:
+        raise OrquestracaoInvalida("O recurso da Action não é um servidor.")
+    resumo = hashlib.sha256(dominio.encode("utf-8")).hexdigest()[:32]
+    return f"{manifesto.politica}:{resumo}"
 
 
 class EstadoDoDisjuntor(StrEnum):

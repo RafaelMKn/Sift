@@ -52,7 +52,7 @@ from raio_x.coleta import (
     contar_erros_inesperados,
     texto_erros_inesperados,
 )
-from raio_x.execucao.ciclo import ArmazenamentoCiclo, Ciclo
+from raio_x.execucao.ciclo import ArmazenamentoCiclo, Ciclo, PosseDaExecucao
 from raio_x.execucao.eventos import agora_utc
 from raio_x.execucao.fila import ArmazenamentoFila, Fila
 from raio_x.execucao.modelo import ESTADOS_DO_ITEM
@@ -157,6 +157,9 @@ class PortaTarefas(ArmazenamentoCiclo, ArmazenamentoFila, PortaLotes, Protocol):
     ) -> list[dict[str, Any]]: ...
 
 
+type FabricaDePosse = Callable[[PortaTarefas, str], PosseDaExecucao]
+
+
 @dataclass(frozen=True, slots=True)
 class ExecucaoDuravel:
     """A ligação das tarefas ao armazenamento, montada na raiz de composição (`cli`).
@@ -172,6 +175,7 @@ class ExecucaoDuravel:
     lease_s: float = 60.0
     pulso_s: float = 20.0
     esperar: Callable[[float], None] = time.sleep
+    posse_de: FabricaDePosse | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -684,7 +688,12 @@ class TarefasDuraveis:
             yield porta
 
     def _ciclo(self, porta: PortaTarefas) -> Ciclo:
-        return Ciclo(porta, agora=self.execucao.relogio)
+        fabrica = self.execucao.posse_de
+        return Ciclo(
+            porta,
+            agora=self.execucao.relogio,
+            posse_de=partial(fabrica, porta) if fabrica else None,
+        )
 
     def pasta_de(self, plano: _Plano) -> Path:
         if plano.tipo == TIPO_LOTE:
@@ -892,7 +901,11 @@ class TarefasDuraveis:
         são `TarefaNaoEncontrada`: nenhuma leitura chega a rodar.
         """
         with self._abrir() as porta:
-            if self._plano_de(porta, id_) is None:
+            linha = porta.obter_execucao(self.ws, id_)
+            if not linha or (
+                linha["tipo_origem"] != "prospeccao"
+                and self._plano_de(porta, id_) is None
+            ):
                 raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA)
             yield porta
 

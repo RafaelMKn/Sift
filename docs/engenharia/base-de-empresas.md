@@ -23,7 +23,7 @@ Até essa ligação existir, a tela de uma instalação nova abre com "Nenhuma e
 
 ## Rotas
 
-`GET /api/empresas` devolve uma página: `itens`, `proximo`, `total` (atendem aos filtros), `total_na_base` e `opcoes` (os valores que existem na base inteira). `GET /api/empresas/{company_id}` devolve a identidade, as unidades, os apelidos, os recursos e os contatos. O formato completo está no [OpenAPI](../api/openapi.json).
+`GET /api/empresas` devolve uma página: `itens`, `proximo`, `total` (atendem aos filtros), `total_na_base` e `opcoes` (os valores que existem na base inteira). `GET /api/empresas/{company_id}` devolve a identidade, as unidades, os apelidos, os recursos e os contatos. O formato completo está no [OpenAPI](../api/openapi.json). A página do dados.gov.br de onde vem o [cadastro](alvo-e-cadastro.md) não entra nos recursos, porque é a origem do dado e não um site da empresa; o valor do cadastro continua com a fonte e a data.
 
 | Parâmetro | Regra |
 | --- | --- |
@@ -54,7 +54,9 @@ Até essa ligação existir, a tela de uma instalação nova abre com "Nenhuma e
 - UF, município e situação vêm de leituras com alvo; nada é deduzido do endereço. Sem o nome do município, sai o código da fonte.
 - O CNPJ e o endereço gravados na própria Empresa ou Unidade não têm fonte no banco. Se uma leitura mostra o mesmo valor, valem a fonte e a data dela; se não, a tela diz "Fonte não registrada" e a data de gravação. O mesmo vale para o nome.
 - As datas da tela são o dia em UTC.
-- Nome, razão social, nome fantasia e apelido saem com o CPF mascarado (`raio_x.mascara_cpf`), e a busca usa o nome já mascarado. Telefone e endereço não passam pela máscara.
+- O [mascaramento de CPF](mascara-cpf.md) protege os textos de nome, razão social, nome fantasia, apelido, endereço, contatos, fontes, recursos e opções de filtro. A busca usa nome e apelido já mascarados. O filtro de município compara o texto publicado. A busca pelo CNPJ continua disponível.
+- Quando o nome da empresa ou qualquer razão social exibida contém a máscara fixa, o endereço de todas as unidades sai como `ausente`, com `leituras` vazias, mesmo que exista em mais de uma fonte. Município e UF continuam visíveis. Uma máscara apenas no nome fantasia ou em um apelido não aciona essa regra. Sem CPF no nome ou na razão social, a regra não identifica o empresário individual.
+- O campo de telefone preserva o número comercial reconhecido, mesmo que os verificadores coincidam com os de um CPF. Rótulo de CPF ou grafia de documento exige a máscara.
 
 ## Limites
 

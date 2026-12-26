@@ -6,7 +6,7 @@ Este manifesto diz, para cada fonte candidata do laboratório de scrapers e benc
 
 Matriz go/no-go das fontes condicionais, com evidência: [Fontes condicionais](fontes-condicionais.md).
 
-CNES (estabelecimentos): `permitido` só para pessoa jurídica, com atribuição (licença sem versão informada); condições atendidas na [verificação documental](fontes-de-nicho-e-reputacao.md#cnes-cadastro-nacional-de-estabelecimentos-de-saúde) de 2026-12-23, e entrada no Beta [registrada na #54](https://github.com/RafaelMKn/Sift/issues/54#issuecomment-7978342640). Ainda não há conector nem linha no [Resumo](#resumo): ela entra junto com o código que o espelha.
+O [registro de um agente na #54](https://github.com/RafaelMKn/Sift/issues/54#issuecomment-7978342640) condicionou a entrada do CNES no Beta à leitura do dicionário e à confirmação da licença, só para pessoa jurídica. Na [verificação documental de 2026-12-23](fontes-de-nicho-e-reputacao.md#cnes-cadastro-nacional-de-estabelecimentos-de-saúde), o time considerou as condições atendidas mesmo sem a versão da licença. A [decisão posterior do Tech Lead, agente de IA](https://github.com/RafaelMKn/Sift/issues/54#issuecomment-7989500127) confirmou que a falta da versão não impede o conector e exigiu crédito sempre visível, CNPJ próprio válido e teste sintético antes de qualquer carga real.
 
 Diretórios de nicho e avaliações (estudo): [Fontes de nicho e reputação](fontes-de-nicho-e-reputacao.md).
 
@@ -25,7 +25,7 @@ Diretórios de nicho e avaliações (estudo): [Fontes de nicho e reputação](fo
 
 ## Decisões registradas
 
-Registradas em 11/12/2026. O manifesto segue estas decisões; quando a decisão deixa um ponto em aberto, ele continua `a confirmar`. "Decisão N" (1 a 10) é a tabela de decisões abaixo; "etapa 2" é o quadro de decisões da etapa 2; Instagram e Reclame Aqui estão no quadro seguinte. Tudo o que não está nessas tabelas é **proposta** ou recomendação do time e não vale como decisão.
+Registradas em 11/12/2026. O manifesto segue estas decisões; quando a decisão deixa um ponto em aberto, ele continua `a confirmar`. "Decisão N" (1 a 10) é a tabela de decisões abaixo; "etapa 2" é o quadro de decisões da etapa 2; Instagram e Reclame Aqui estão no quadro seguinte. Fora das decisões posteriores da #54 citadas acima, tudo o que não está nessas tabelas é **proposta** ou recomendação do time e não vale como decisão.
 
 Dez decisões sobre as dez perguntas da versão 1:
 
@@ -76,6 +76,7 @@ Respostas do mantenedor a perguntas da seção [Perguntas a confirmar](#pergunta
 |---|---|---|---|---|---|
 | Dados abertos RFB/CNPJ | `permitido` | Sim | Download dos arquivos abertos | Sim, com atribuição, inclusive sócios pessoa física (decisão 2) | [dados.gov.br](https://dados.gov.br/dados/conjuntos-dados/cadastro-nacional-da-pessoa-juridica---cnpj) |
 | OpenStreetMap (Geofabrik + Pyosmium) | `permitido` | Sim | Download de extratos | Sim, sob a ODbL com atribuição (decisão 4) | [OSM Copyright](https://www.openstreetmap.org/copyright), [Geofabrik](https://www.geofabrik.de/data/download.html) |
+| CNES (estabelecimentos) | `permitido` só com CNPJ próprio válido e atribuição | Leitor sintético desligado | Sem coleta nem descoberta | Sem exportação | [Conjunto do CNES](https://dados.gov.br/dados/conjuntos-dados/cnes-cadastro-nacional-de-estabelecimentos-de-saude) |
 | Sites das empresas | `permitido` só dentro da regra aprovada (decisão 1) | Sim | HTTPX + lxml/Extruct; 1 req/s por domínio ou `Crawl-delay` | Trechos e dados pessoais: `a confirmar` (P4) | [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309.html), [LGPD](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm) |
 | Busca web: Brave Search API | `só com API/contrato` | Só transitório (etapa 2) | Só pela API, para descobrir URLs | Não: resultado não pode ser guardado nem exportado | [Termos Brave](https://api-dashboard.search.brave.com/documentation/resources/terms-of-service) |
 | Busca web: Exa | `só com API/contrato` | Não (a etapa 2 escolheu o Brave) | Só pela API | `a confirmar` (P11; termos silenciosos) | [Termos Exa](https://exa.ai/assets/Exa_Labs_Terms_of_Service.pdf) |
@@ -88,6 +89,12 @@ Respostas do mantenedor a perguntas da seção [Perguntas a confirmar](#pergunta
 | BrasilAPI: CNPJ | `permitido` só para consulta avulsa | Sim, só avulsa (etapa 2) | Consulta por CNPJ; varredura e lote proibidos pelo serviço | Não: a resposta não é guardada nem exportada ([P8](#respostas-sobre-as-fontes-condicionais)) | [BrasilAPI](https://brasilapi.com.br/), [Minha Receita](https://minhareceita.org/) |
 | BrasilAPI: CEP e geocodificação | Desligada (etapa 2) | Não; usa o centroide do município (etapa 2) | Não se aplica | Não se aplica | [BrasilAPI](https://brasilapi.com.br/) |
 | CNPJ.biz | Descartada | Não | Não se aplica | Não se aplica | [robots.txt](https://cnpj.biz/robots.txt) |
+
+## Fontes sem adaptador
+
+### CNES (estabelecimentos)
+
+O [leitor local](fontes-de-nicho-e-reputacao.md#leitor-sintético-desligado) só processa CSV sintético. Cada registro exige CNPJ próprio válido e inclui "Fonte: CNES, Ministério da Saúde", o link do conjunto e a data do arquivo. O CNES fica fora da descoberta e das políticas aceitas pelos adaptadores de pistas. Registrar a fonte aqui não habilita coleta, exportação ou carga real.
 
 ## Fontes
 
@@ -116,6 +123,7 @@ Recorte do catálogo do Beta por atividade: [Tipo de negócio e CNAE](cnae-tipos
 | Base legal/termos | Dados OSM licenciados pela OSMF sob a ODbL. É livre copiar, distribuir e adaptar com crédito a "OpenStreetMap e seus contribuidores". Resultado alterado ou derivado só pode ser distribuído sob a mesma licença. |
 | Licença | Open Database License 1.0 (dados); a Geofabrik repete: "Derived databases have to retain the same license". |
 | Coleta automatizada | Download de extratos `.osm.pbf` do servidor gratuito da Geofabrik (Brasil: arquivo de cerca de 2,0 GB, atualização diária). Processamento local com Pyosmium. |
+| Campos do ponto | O [catálogo](../engenharia/catalogo.md#importador-do-osm-parte-3) usa o limite administrativo de nível 8 do extrato para localizar o município e obtém código e nome no recorte da Receita da mesma UF. De `website` e `contact:website` conserva o domínio registrável como sugestão atribuída ao OpenStreetMap. Descarta as etiquetas de telefone e e-mail e a URL completa antes de gravar os extratos reduzidos. Não acessa o site durante a carga ou a descoberta. A pessoa precisa confirmar ou trocar a sugestão antes da leitura. |
 | Limites | Limite de taxa do servidor Geofabrik: `não documentado` nas páginas lidas. Os extratos públicos não trazem nome de usuário, ID de usuário nem changeset (dados pessoais dos contribuidores). API, tiles e Nominatim da OSMF têm políticas próprias e não são fonte deste manifesto. |
 | Retenção | Sem limite na licença. Política interna `a confirmar` (P3). |
 | Exportação ao cliente | Decisão 4: exportar os campos do OSM sob a ODbL, com a mesma licença na base entregue e atribuição. Texto exato da atribuição e como separar, na entrega, os campos OSM (ODbL) dos de outras fontes (por exemplo, RFB, com atribuição própria): `a confirmar` (P2). |

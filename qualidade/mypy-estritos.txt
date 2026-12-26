@@ -17,6 +17,7 @@ raio_x.web.dados
 raio_x.web.empresas
 raio_x.web.empresas_leitura
 raio_x.web.erros
+raio_x.web.investigacoes
 raio_x.web.processamento
 raio_x.web.prospeccoes
 raio_x.web.tarefas
@@ -26,6 +27,7 @@ raio_x.web.tarefas_duraveis
 raio_x.web.tarefas_erros
 raio_x.catalogo
 raio_x.catalogo.armazenamento
+raio_x.catalogo.cnes
 raio_x.catalogo.comandos
 raio_x.catalogo.consulta
 raio_x.catalogo.disco
@@ -55,6 +57,7 @@ raio_x.pistas.roteador
 raio_x.pistas.tipos
 raio_x.evidencias
 raio_x.evidencias.armazenamento
+raio_x.evidencias.atribuicao
 raio_x.evidencias.erros
 raio_x.evidencias.estado
 raio_x.evidencias.relevancia
@@ -88,6 +91,9 @@ raio_x.oportunidades.entrada
 raio_x.oportunidades.erros
 raio_x.oportunidades.regras
 raio_x.proposicao_ia
+raio_x.icp_historico
+raio_x.icp_historico.criterios
+raio_x.icp_historico.leitura
 raio_x.qualificacao
 raio_x.qualificacao.erros
 raio_x.qualificacao.regras
@@ -97,6 +103,7 @@ raio_x.db.sqlite
 raio_x.db.sqlite_base
 raio_x.db.sqlite_empresas
 raio_x.db.sqlite_observacoes
+raio_x.db.sqlite_leituras
 raio_x.db.sqlite_orcamento
 raio_x.db.sqlite_disjuntor
 raio_x.db.sqlite_posse
@@ -108,11 +115,16 @@ raio_x.db.sqlite_prospeccao
 raio_x.db.sqlite_grafo
 raio_x.db.sqlite_evidencias
 raio_x.execucao
+raio_x.execucao.alvo
+raio_x.execucao.analise_modelo
+raio_x.execucao.analise_passos
+raio_x.execucao.cadastro
 raio_x.execucao.captura
 raio_x.execucao.ciclo
 raio_x.execucao.eventos
 raio_x.execucao.fila
 raio_x.execucao.grafo
+raio_x.execucao.investigacao
 raio_x.execucao.investigacao_limites
 raio_x.execucao.investigacao_modelo
 raio_x.execucao.investigacao_objetivo
@@ -133,6 +145,7 @@ raio_x.site.extracao
 raio_x.site.leitor_busca
 raio_x.site.manifesto
 raio_x.site.rede
+raio_x.site.reuso
 raio_x.site.ritmo
 raio_x.site.robots
 raio_x.site.texto
@@ -140,3 +153,4 @@ raio_x.site.transporte
 raio_x.frescor
 raio_x.frescor.erros
 raio_x.frescor.politica
+raio_x.reputacao

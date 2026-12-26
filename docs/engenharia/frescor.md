@@ -1,6 +1,6 @@
-# Política de frescor (#269)
+# Política de frescor (#269 e #282)
 
-Parte 1 da [#42](https://github.com/RafaelMKn/Sift/issues/42). O pacote [`raio_x.frescor`](../../src/raio_x/frescor/politica.py) diz qual prazo vale para um campo vindo de uma fonte e se um dado coletado ainda está dentro dele. A [base de empresas](base-de-empresas.md) (#322) a usa para dizer que um valor está desatualizado. O estado `desatualizado` das [evidências](evidencias.md) continua recebendo o prazo como parâmetro. Cache, revalidação e ligação com o serviço de evidências não fazem parte desta entrega.
+A [base de empresas](base-de-empresas.md) e o [serviço de evidências](evidencias.md#estados) usam [`raio_x.frescor`](../../src/raio_x/frescor/politica.py) para calcular a validade de um dado por campo e por fonte. Reavaliar os registros com outra política dispensa nova coleta.
 
 ## Configuração
 
@@ -15,17 +15,19 @@ Parte 1 da [#42](https://github.com/RafaelMKn/Sift/issues/42). O pacote [`raio_x
 
 `PoliticaFrescor.ler` (arquivo) e `carregar` (objeto já lido) levantam `ConfiguracaoDeFrescorInvalida`, sem repetir o valor recebido. Só `ler` alcança arquivo ilegível, JSON inválido ou truncado e chave repetida. Os dois recusam: chave obrigatória ausente, chave desconhecida, nome de campo ou fonte fora de `[a-z][a-z0-9_]*` e prazo que não seja inteiro positivo até `timedelta.max.days` (bool, fracionário e texto são recusados).
 
-### Valores iniciais
+### Prazos de f2
 
-São hipóteses sem medição, a calibrar, como registra a [ADR 0009](../adr/0009-escopo-de-produto-do-beta.md). A versão `f1` usa:
+A [ADR 0009](../adr/0009-escopo-de-produto-do-beta.md#pendências) deixa a classificação em aberto. A divisão por campo e o prazo de 45 dias são propostas do time na [decisão da #282](https://github.com/RafaelMKn/Sift/issues/282#issuecomment-7995961510). Todos os prazos são hipóteses sem medição, a calibrar no piloto.
 
 | Prazo | Campos |
 | --- | --- |
-| 30 dias (cadastral) | `cnpj`, `cnae_principal`, `municipio_codigo`, `municipio_nome`, `uf` |
-| 14 dias (comercial e contato) | `email`, `telefone` |
+| 45 dias (cadastro) | `cnpj`, `razao_social`, `situacao_cadastral`, `porte_rfb`, `cnae_principal`, `municipio_codigo`, `municipio_nome`, `uf`, `endereco` |
+| 14 dias (comercial e contato) | `email`, `telefone`, `perfil_social`, `canal_de_atendimento`, `evidencia_de_fit`, `descricao_institucional` |
 | 7 dias (`padrao`) | os demais |
 
-Nenhuma fonte tem prazo máximo na versão `f1`.
+A fonte `site` limita o prazo a 30 dias. Assim, a mesma razão social vale por 45 dias no cadastro mensal da Receita e por 30 no site. O endereço do site também vale por 30 dias. Para telefone continuam valendo os 14 dias do campo.
+
+Ao mudar nomes ou prazos, suba a versão. O teste [da configuração](../../tests/frescor/test_frescor_padrao.py) confere a composição de f2 com os nomes das rubricas, do Candidato e do cadastro. A regra de `evidencia_de_fit` vem diretamente da decisão da #282.
 
 ## Contrato
 
@@ -49,6 +51,8 @@ Nomes e instantes são recusados com `FrescorRecusado`, cujo `codigo` é um dest
 ## Identidade da política
 
 `PoliticaFrescor.hash` é o SHA-256 do JSON canônico de `versao`, `campos`, `fontes` e `padrao` (chaves ordenadas, sem espaços). A ordem das chaves no arquivo não muda o hash; mudar a versão, um prazo ou o conjunto de nomes muda. `Avaliacao.politica` leva esse hash, para quem guardar o resultado saber com qual política ele foi avaliado.
+
+Os mapas são de leitura. Para identificar a configuração, use `politica.hash`. A instância não serve como chave de dicionário e não admite `copy.deepcopy` nem serialização com `pickle`. Para reconstruí-la, use `ler` ou `carregar` com os dados da configuração.
 
 ## Verificação
 

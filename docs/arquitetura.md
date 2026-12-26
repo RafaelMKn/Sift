@@ -12,14 +12,16 @@ A fonte de verdade é o [`.importlinter`](../.importlinter). O mapa abaixo lista
 | CLI e entrada de dados | `cli`, `zona_abertura` |
 | Interface HTTP | `web` |
 | Migração do Beta | `migracao_beta` |
-| Aplicação | `pipeline`, `lotes`, `exportar`, `execucao`: [investigação](engenharia/investigacao.md), `listas`: [listas e bloqueio de contato](engenharia/listas.md) |
+| Aplicação | `pipeline`, `lotes`, `exportar`, `execucao`: [investigação](engenharia/investigacao.md), [alvo e cadastro](engenharia/alvo-e-cadastro.md), [passos da análise](engenharia/analise.md), `listas`: [listas e bloqueio de contato](engenharia/listas.md) |
 | Validador semântico com IA (Domínio) | `validador_ia` |
 | Rubricas (Domínio) | `rubricas` |
 | Qualificação (Domínio) | `qualificacao`: [oito gates](engenharia/qualificacao.md) |
+| Hipótese e pergunta por IA (Domínio) | `proposicao_ia`: [contrato](engenharia/oportunidades.md#hipótese-e-pergunta-por-ia-314) |
 | Evidências (Domínio) | `evidencias` |
 | Domínio | `analise`, `contatos`, `guardrails_crawl`, `guardrails_lead`, `guardrails_url`, `liberacao`, `portfolio`, `verificacao_evidencia`, `planejador_ia`, `site` |
 | Orquestração (Domínio) | `orquestracao` |
 | Observações, pistas, descoberta e frescor (Domínio) | `observacoes`, `pistas`, `discovery`, `frescor` |
+| Histórico do ICP (Domínio) | `icp_historico`: [leitura do CSV e comparação por oferta](engenharia/icp-historico.md) |
 | Empresas (Domínio) | `empresas` |
 | Infraestrutura | `coleta`, `db`, `catalogo`, `provedores_ia` |
 | Núcleo compartilhado | `erros`, `sanitizacao`, `arquivos`, `observabilidade` |

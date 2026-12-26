@@ -130,7 +130,7 @@ Uma Action roda por vez, e a que está rodando termina e é absorvida antes de a
 
 ### Retrato
 
-`Retrato` é imutável e traz tudo em ordem determinística: `motivo`, `reprovado`, `parou_sem_achar`, `gates_reprovados`, `passos` (cada `Passo` com a Action, a `Pontuacao` e o gasto; `acoes_executadas` as lista em ordem), `nao_executadas` (por `Action.chave`), `gasto` por dimensão, `limites`, `violacoes`, `descartes` do roteador, `lacunas` restantes, `campos_conhecidos`, `versao_da_heuristica`, o `roteamento` completo e `planejamento`, o registro das consultas ao planejador semântico (vazio sem planejador; ver a seção seguinte).
+`Retrato` é imutável e traz tudo em ordem determinística: `motivo`, `reprovado`, `parou_sem_achar`, `gates_reprovados`, `passos` (cada `Passo` com a Action, a `Pontuacao`, o gasto e a `falha` da fonte, se ela não respondeu; `acoes_executadas` as lista em ordem), `nao_executadas` (por `Action.chave`), `gasto` por dimensão, `limites`, `violacoes`, `descartes` do roteador, `lacunas` restantes, `campos_conhecidos`, `versao_da_heuristica`, o `roteamento` completo e `planejamento`, o registro das consultas ao planejador semântico (vazio sem planejador; ver a seção seguinte).
 
 ## Planejador semântico (#203)
 
@@ -230,8 +230,8 @@ Todas as peças ficam sobre o mesmo armazenamento (a mesma conexão), para que a
 3. **Reserva.** Como na parte 1, mas no orçamento compartilhado. `AguardandoVez` (o rodízio deu a vez a outra execução) faz o laço chamar `esperar` e pedir de novo; o cancelamento é conferido a cada volta.
 4. **Item.** Numa transação só, o orquestrador confere a posse e que a execução ainda está `rodando`, grava pelo `ServicoGrafo` o retrato do roteador com só a Action escolhida (que vira um WorkItem pendente), toma o lease dele pela fila (`duracao_do_lease_s`) e vincula a reserva a esse lease. Se a execução não está `rodando`, a reserva é liberada e a Action volta às pendentes. Outro processo não grava no meio desse passo: a trava de escrita é uma só. Queda do processo ou erro inesperado no meio desfaz o passo inteiro. Se o vínculo é recusado, vale a seção "Vínculo recusado".
 5. **Ação.** Grava o checkpoint (`{"passo": n}`), roda o adaptador fora de qualquer transação, mede e renova o lease.
-6. **Conclusão, numa transação.** Confirma o gasto, grava o grafo com o resultado (se a execução ainda aceita conteúdo novo), conclui o item (o resultado gravado é só `{"arestas", "gasto"}`) e registra o RunEvent do término. Ou tudo confirma, ou nada.
-7. **Falha.** Erro no adaptador, no medidor ou em qualquer gravação devolve o item à fila (`falhar`), libera a reserva e para a execução com o código `erro`; o erro sobe. Um item que não está pendente na hora de ser tomado (já trabalhado) também para com `erro`, sem rodar nada.
+6. **Conclusão, numa transação.** Confirma o gasto, grava o grafo com o resultado (se a execução ainda aceita conteúdo novo), conclui o item (o resultado gravado é só `{"arestas", "gasto"}`, mais o código em `falha` quando a fonte não respondeu), registra o RunEvent do término e conta a resposta ou a falha no disjuntor. Ou tudo confirma, ou nada.
+7. **Falha.** Salvo o vencimento descrito abaixo, erro no adaptador, no medidor ou na gravação devolve o item à fila (`falhar`), libera a reserva e para a execução com o código `erro`; o erro sobe. Um item que não está pendente na hora de ser tomado (já trabalhado) também para com `erro`, sem rodar nada.
 
 ### Vínculo recusado (#309)
 
@@ -241,7 +241,9 @@ Se o processo para entre a reserva e o vínculo por mais que o prazo dela, o ví
 - **Limite.** Depois de `TENTATIVAS_DO_VINCULO` (3) recusas seguidas por prazo, a execução para `pausada` com o código `reserva_expirada` e pode ser retomada. Um vínculo aceito zera a contagem.
 - **Outro motivo:** o item é devolvido à fila, o erro sobe e a execução para com `erro`.
 
-Isso cobre a parada **antes** do vínculo. Uma parada depois dele, maior que o lease, ainda é recusada no checkpoint e termina em `erro`.
+**Depois do vínculo (#358).** Se o computador suspende e o lease vence, a fila recusa o checkpoint ou a renovação logo depois da ação. O vencimento também pode impedir a confirmação da reserva ou a conclusão do item. O orquestrador confere a posse e a tentativa sob a trava da fila. Se continua com a posse e o item perdeu o lease, a execução pausa com `lease_expirado`. O passo interrompido não deixa gasto nem resultado confirmado. Na retomada, a fila entrega primeiro o item pendente, respeitando o limite de tentativas. A leitura pode se repetir. Itens concluídos mantêm seus resultados e cobranças.
+
+Se outro orquestrador já assumiu, ele recupera o item e pode concluir a execução. O anterior recebe `PosseDoOrquestradorPerdida` e não registra a pausa. Um pedido de pausa ou cancelamento tem precedência sobre o código de vencimento.
 
 ### Parada
 
@@ -258,7 +260,8 @@ A última transição da execução e o RunEvent `orquestracao_parada` são grav
 | Pausa pedida | `pausada` | `pausada` |
 | Erro no laço | `erro` | `falhou`, com o motivo `erro_interno` (ou o fechamento do pedido, se havia um) |
 | Execução retomada em que, sem Action que possa rodar, resta pista adiada por fonte aberta | `fonte_indisponivel` | `pausada` |
-| Na retomada, um nome que antes resolvia não resolve (seção "Retomada") | `nome_nao_resolvido` | `pausada` (ou o fechamento do pedido, se havia um) |
+| Na retomada, uma falha de nome impede o avanço (seção "Retomada") | `nome_nao_resolvido` | `pausada` (ou o fechamento do pedido, se havia um) |
+| Lease vencido após o vínculo, sem sucessor nem pedido em curso | `lease_expirado` | `pausada` |
 | `TENTATIVAS_DO_VINCULO` recusas seguidas do vínculo por prazo vencido (seção "Vínculo recusado") | `reserva_expirada` | `pausada` (ou o fechamento do pedido, se havia um) |
 
 Nenhum estado final é gravado enquanto a execução tem item sob lease válido. A única exceção é o item que este orquestrador acabou de largar e cujo lease ainda é do próprio consumidor; se o lease venceu e outro consumidor tomou o item, ele volta a impedir. Com um item assim (de outro consumidor da fila), a parada levanta `OrquestracaoInvalida` e a execução continua como estava; na parada por erro, sobe o erro original.
@@ -281,16 +284,16 @@ Ao parar, a execução sai do rodízio do orçamento (`BudgetLedger.encerrar`), 
 Vale para a execução pausada e retomada pelo `Ciclo` e para a interrompida pela queda do processo, com as mesmas sementes.
 
 1. O roteador recomeça das sementes e, para cada item já gravado, na ordem de criação, recebe as arestas que o grafo persistido guardou para o adaptador e o recurso da Action. Nenhum adaptador é chamado.
-2. **Item concluído** não roda nem é cobrado de novo. Ele conta em `passos`, em `limite_de_passos` e no `Retrato`, com o gasto gravado no item.
+2. **Item concluído** não roda nem é cobrado de novo. Ele conta em `passos`, em `limite_de_passos` e no `Retrato`, com o gasto e a `falha` gravados no item.
 3. **Item pendente** (inclusive o de lease vencido, que volta à fila) roda antes de qualquer outra Action, porque a fila entrega o pendente mais antigo. Se ele não pode rodar (fonte aberta ou sem orçamento), nada passa à frente dele.
 4. **Item sem tentativas** (`falhou`) não roda de novo e aparece em `nao_executadas`.
 5. **Adaptador.** A Action já gravada mantém o adaptador do grafo, mesmo que a fonte dele esteja aberta: ela é adiada, não trocada.
-6. Se o grafo não se reconstrói (a política passou a negar uma Action gravada, o adaptador gravado sumiu ou um item concluído não tem o gasto), salvo o caso do nome abaixo, a execução para com `erro` (`RetomadaDivergente`), sem rodar nada.
+6. Se o grafo não se reconstrói (a política passou a negar uma Action gravada, o adaptador gravado sumiu ou um item concluído não tem o gasto ou tem um código de falha desconhecido), salvo o caso do nome abaixo, a execução para com `erro` (`RetomadaDivergente`), sem rodar nada.
 
-**Nome que deixou de resolver (#288, #309).** A retomada avalia de novo a política, e ela consulta o DNS. Se o roteador nega por `dns_nao_resolveu` o recurso de uma Action gravada, ou um recurso que o grafo não registrou como negado por esse motivo, a execução para `pausada` com o código `nome_nao_resolvido`, sem rodar nem gravar item, e pode ser retomada. Um nome que já não resolvia quando foi descartado continua descartado enquanto não resolve; se voltar a resolver, a Action dele roda. O orquestrador não distingue falha passageira de domínio que deixou de existir: nesse caso cada retomada volta a `pausada`, até alguém cancelar.
+**Nome que deixou de resolver (#288, #309).** A retomada avalia de novo a política, e ela consulta o DNS. Com itens já gravados, se o roteador nega por `dns_nao_resolveu` o recurso de uma Action gravada, ou um recurso que o grafo não registrou como negado por esse motivo, a execução para `pausada` com o código `nome_nao_resolvido`, sem rodar nem gravar item, e pode ser retomada. Um nome que já não resolvia quando foi descartado continua descartado enquanto não resolve; se voltar a resolver, a Action dele roda. O orquestrador não distingue falha passageira de domínio que deixou de existir: nesse caso cada retomada volta a `pausada`, até alguém cancelar.
 
-- **Sem item gravado**, a falha de nome numa semente também pausa, quando outro orquestrador já a conduziu ou o `Ciclo` a retomou de uma pausa (evento `execucao_retomada`). Numa primeira rodada, o nome que não resolve é descartado e a execução segue.
-- **A negativa vence a falha de nome.** Antes de pausar, a política é consultada para cada Action gravada cujo adaptador ainda está na lista, inclusive as que a reconstrução não alcançou. Se ela nega uma delas por outro motivo, é `RetomadaDivergente` e a execução termina `falhou`. A recusa de um recurso que ainda não virou item é descartada, com ou sem falha de nome.
+- **Sem item gravado**, não há histórico para distinguir um nome que nunca resolveu de uma falha nova. Depois de uma pausa (evento `execucao_retomada`) ou queda, a investigação segue com as Actions aprovadas das outras sementes. Se nenhuma Action foi aprovada e houve falha de nome, a retomada pausa com `nome_nao_resolvido`. Na primeira rodada, o nome que não resolve é descartado e a execução segue.
+- **A negativa vence a falha de nome.** Antes de pausar, a política é consultada para cada Action gravada cujo adaptador ainda está na lista, inclusive as que a reconstrução não alcançou. Se ela nega todas as pistas de uma delas (inclusive semente e `links_to`) por motivos diferentes da falha de nome, é `RetomadaDivergente` e a execução termina `falhou`. A recusa de um recurso que ainda não virou item é descartada, com ou sem falha de nome.
 - Fora da falha de nome, se uma Action gravada deixa de ser emitida, é `RetomadaDivergente` e a execução termina `falhou`.
 
 **Recuperação após reinício.** `Ciclo(..., posse_de=lambda ws: PosseSqlite(arm, workspace_id=ws))` faz `recuperar_apos_reinicio` manter a execução cuja posse ainda está no prazo, mesmo sem item em execução. Vencida a posse, a recuperação assume uma geração nova, para o dono antigo não gravar mais, e a solta na mesma transação; o próximo orquestrador conta a execução como retomada. A posse tem de usar a mesma conexão dos RunEvents. Sem `posse_de`, só o lease do item conta: é o caso da web hoje, que não usa o orquestrador. Quem o ligar à web passa `posse_de` no `Ciclo` da subida.
@@ -321,7 +324,22 @@ orquestrador = OrquestradorDuravel(..., disjuntor=disjuntor)
 
 Na construção, o `OrquestradorDuravel` recusa (`OrquestracaoInvalida`) um disjuntor de outro Workspace ou que grave em outra conexão que a dos RunEvents: em outra conexão sobre o mesmo arquivo a escrita daria `BancoOcupado` e o disjuntor nunca abriria; sobre outro arquivo, ele abriria sem o evento.
 
-A **fonte** é `Manifesto.politica`: aberta, ela vale para todos os adaptadores dela. O estado é por Workspace e fonte.
+O estado é por Workspace e **fonte**, a chave da seção seguinte.
+
+### Chave do disjuntor (#275)
+
+`chave_da_fonte(manifesto, recurso)` é o único lugar que monta a chave. Admitir, contar, trocar de fonte e adiar a usam.
+
+| `Manifesto.servidor_por_recurso` | Chave | Aberta, bloqueia |
+| --- | --- | --- |
+| `false` (padrão): consultas ao mesmo serviço | `Manifesto.politica` | todos os adaptadores que têm essa chave |
+| `true`: cada recurso é um servidor (o conector de site) | `politica`, dois-pontos e os 32 primeiros caracteres do SHA-256 de `Node.dominio` | só aquele domínio, em todos os adaptadores com a mesma política que também declaram o campo |
+
+As duas chaves não se misturam: a da política aberta não bloqueia um adaptador que conta por domínio, nem o contrário.
+
+**Limite aceito.** Se a rede do computador cair, cada site falha por si: nenhum disjuntor é comum a todos. A execução segue de site em site até acabarem as pistas ou o orçamento, ou, na retomada, até a pausa por nome não resolvido (seção "Retomada").
+
+### Estados
 
 | Estado | O que passa | Como sai |
 | --- | --- | --- |
@@ -329,14 +347,27 @@ A **fonte** é `Manifesto.politica`: aberta, ela vale para todos os adaptadores 
 | `aberto` | nada | no instante exato do fim de `janela_de_espera_s` fica meio-aberto |
 | `meio_aberto` | uma tentativa por vez (a sonda), também entre processos | sucesso fecha; falha reabre por outra janela |
 
-- **O que conta como falha:** exceção do adaptador e `Result` que o roteador recusa (`ResultadoInvalido`). Falha do medidor, do lease ou da gravação não diz nada sobre a fonte: a sonda é devolvida.
-- **Falhas entre execuções:** como na parte 3a, a falha do adaptador encerra a execução com `erro`. Então as `limiar_de_falhas` falhas seguidas se acumulam entre execuções e processos.
+- **Falhas entre execuções:** uma execução tenta cada Action uma vez, então as `limiar_de_falhas` falhas seguidas se acumulam entre execuções e processos.
 - **Sonda sem resposta:** sem orçamento, ou com a execução saindo de `rodando`, a sonda é devolvida. Se o processo morre, ela vence em `validade_da_sonda_s`. Quem espera a vez no rodízio do orçamento segura a sonda só durante cada pedido de reserva; outra execução que olhe a fonte nesse instante adia a pista e pode concluir sem que ninguém tenha sondado.
 - **Resultado atrasado:** cada abertura, fechamento e sonda muda a geração do registro; o fim de uma tentativa admitida antes não mexe no estado.
 
+### O que conta como falha (#275)
+
+| O que aconteceu | Disjuntor | Orçamento | Item e execução |
+| --- | --- | --- | --- |
+| `Result` com [`falha`](pistas.md#falha-da-fonte-275): a fonte não respondeu | conta uma falha | o gasto medido é cobrado uma vez | o item é concluído com o código, o grafo não recebe aresta e a execução segue para a próxima Action |
+| `Result` sem `falha`, com ou sem aresta | zera a contagem; na sonda, fecha | o gasto medido é cobrado uma vez | o item é concluído e a execução segue |
+| Exceção do adaptador ou `Result` que o roteador recusa (`ResultadoInvalido`), com lease válido na execução durável | conta uma falha | a reserva é liberada na execução durável | o item volta à fila e a execução para com `erro` |
+| Lease vencido após o vínculo, sem sucessor nem pedido em curso, mesmo se a ação lançar uma exceção como `TimeoutError` | não conta como falha da fonte | sem cobrança | a execução pausa com `lease_expirado` |
+| Outras falhas do medidor ou da gravação com lease válido | não conta: a sonda é devolvida | a reserva é liberada | o item volta à fila e a execução para com `erro` |
+
+- **Uma Action concluída não é repetida na execução**, nem na retomada. O site volta a ser tentado em outra execução.
+- **Para quem lê o `Retrato`:** `Passo.falha` separa "site fora do ar" de "nada encontrado". Uma execução em que nenhum site respondeu ainda termina `pistas_esgotadas` (`sem_pistas`), com o código em cada passo.
+- **Um sucesso zera só a chave dele.** Página sem pista num site não apaga as falhas de outro, e um site que nunca falhou não ganha linha na tabela.
+
 ### Troca e adiamento
 
-Antes de reservar, cada Action pendente de fonte bloqueada (aberta, ou com a sonda de outro em andamento) passa por [`Roteador.substituir`](pistas.md#troca-de-adaptador-216). Só entram fontes com adaptador no roteador e aprovadas pela política; robots continua sendo conferido pelo conector. Há uma reserva só, já da Action nova. A Action que já virou WorkItem não troca, nem depois de retomada.
+Antes de reservar, cada Action pendente de fonte bloqueada (aberta, ou com a sonda de outro em andamento) passa por [`Roteador.substituir`](pistas.md#troca-de-adaptador-216). O bloqueio é conferido para o recurso da Action: com um site bloqueado, a troca vale só para ele. Só entram fontes com adaptador no roteador e aprovadas pela política; robots continua sendo conferido pelo conector. Há uma reserva só, já da Action nova. A Action que já virou WorkItem não troca, nem depois de retomada.
 
 Sem substituto, a pista é **adiada**: sai das pendentes, entra em `Retrato.adiadas` (motivo `fonte_indisponivel`) e em `nao_executadas`. Não reprova, não falha a execução e não é reconsiderada na mesma chamada de `executar`; se nada mais resta, a parada é `pistas_esgotadas`. Na execução durável, o resultado depende de a execução ser nova ou retomada:
 
@@ -345,7 +376,7 @@ Sem substituto, a pista é **adiada**: sai das pendentes, entra em `Retrato.adia
 
 ### RunEvents
 
-Na execução durável. A carga traz só códigos, nomes do manifesto e hash, sem recurso, URL ou texto livre.
+Na execução durável. A carga traz só códigos, nomes do manifesto e hash, sem recurso, URL ou texto livre. A chave por domínio e o resumo dela não aparecem em evento nenhum.
 
 | Evento | Carga |
 | --- | --- |
@@ -356,7 +387,7 @@ Na execução durável. A carga traz só códigos, nomes do manifesto e hash, se
 
 ### Persistência
 
-`raio_x.db.sqlite_disjuntor.DisjuntorSqlite`, tabela `disjuntor_fonte` da migração [`0009_disjuntor_por_fonte.sql`](../../src/raio_x/db/migrations/sqlite/transacional/0009_disjuntor_por_fonte.sql). Cada alteração roda em `BEGIN IMMEDIATE`, com o relógio lido sob a trava, e junta-se à transação dos RunEvents. **Imutáveis:** a chave (`workspace_id`, `fonte`) e a existência da linha (gatilhos contra `UPDATE` da chave, `DELETE` e `INSERT OR REPLACE`). Falhas, geração e prazos mudam.
+`raio_x.db.sqlite_disjuntor.DisjuntorSqlite`, tabela `disjuntor_fonte` da migração [`0009_disjuntor_por_fonte.sql`](../../src/raio_x/db/migrations/sqlite/transacional/0009_disjuntor_por_fonte.sql). Cada alteração roda em `BEGIN IMMEDIATE`, com o relógio lido sob a trava, e junta-se à transação dos RunEvents. **Imutáveis:** a chave (`workspace_id`, `fonte`) e a existência da linha (gatilhos contra `UPDATE` da chave, `DELETE` e `INSERT OR REPLACE`). Falhas, geração e prazos mudam. A coluna `fonte` guarda a chave do disjuntor: para sites, há uma linha por domínio que já falhou, com o resumo no lugar do endereço. O resumo é um SHA-256 sem segredo: não mostra o domínio, mas quem já tem uma lista de domínios pode conferir se um deles está ali.
 
 ## Calibração
 
@@ -392,7 +423,7 @@ bash verificar.d/py-importlinter.sh
 python scripts/checar-mypy-estritos.py
 ```
 
-Os testes rodam com o `pytest-socket` bloqueando sockets (`--disable-socket` no `pyproject.toml`) e só usam domínios reservados (`example.com`), CNPJ sintético e adaptadores falsos. O pacote está em `mypy.ini` e em `qualidade/mypy-estritos.txt`, módulo a módulo. O `calibracao.json` entra no pacote instalado por `orquestracao/*.json` no `package-data` do `pyproject.toml`, e `tests/orquestracao/test_orquestracao_empacotamento.py` confere isso.
+Os testes rodam com o `pytest-socket` bloqueando sockets (`--disable-socket` no `pyproject.toml`) e só usam domínios reservados (`example.com`), CNPJ sintético e adaptadores falsos. O pacote está em `qualidade/mypy-estritos.txt`, módulo a módulo. O `calibracao.json` entra no pacote instalado por `orquestracao/*.json` no `package-data` do `pyproject.toml`, e `tests/orquestracao/test_orquestracao_empacotamento.py` confere isso.
 
 ## Fora desta parte
 
@@ -400,6 +431,7 @@ Os testes rodam com o `pytest-socket` bloqueando sockets (`--disable-socket` no 
 - **Parte 3a (#39):** feita na #215 (seção "Execução durável"): reserva atômica entre processos, justiça entre execuções, cancelamento durável e o `RunEvent` da parada.
 - **Parte 3b (#39):** o disjuntor por fonte e o failover de fonte foram feitos na #216 (seção "Disjuntor por fonte e failover").
 - **Parte 3c (#39):** a retomada e o orquestrador único foram feitos na #257.
+- **Falha da fonte (#275):** a chave por domínio e o site fora do ar como falha foram feitos na #275 (seção "Disjuntor por fonte e failover").
 - **Ponto de entrada:** ligar o orquestrador a uma rota, CLI ou tarefa.
 - **M4:** a implementação real dos gates impeditivos baratos (`AvaliadorDeGates`).
 - **Concorrência de Actions:** o laço executa uma Action por vez; só o `BudgetLedger` é seguro para uso concorrente.

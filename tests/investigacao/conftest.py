@@ -7,7 +7,11 @@ from pathlib import Path
 import pytest
 
 TESTES = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(TESTES / "site"), str(TESTES / "orquestracao")]
+sys.path[:0] = [
+    str(TESTES / "execucao"),
+    str(TESTES / "site"),
+    str(TESTES / "orquestracao"),
+]
 
 from raio_x.db.sqlite import ArmazenamentoSqlite  # noqa: E402
 

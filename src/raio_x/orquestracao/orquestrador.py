@@ -24,6 +24,7 @@ from raio_x.orquestracao.disjuntor import (
     Disjuntor,
     MotivoDoAdiamento,
     Passagem,
+    chave_da_fonte,
 )
 from raio_x.orquestracao.erros import OrcamentoRecusado, OrquestracaoInvalida
 from raio_x.orquestracao.gates import AvaliadorDeGates, VeredictoDeGate
@@ -47,6 +48,7 @@ from raio_x.pistas import (
     Adaptador,
     AvaliadorPolitica,
     Descarte,
+    FalhaDaFonte,
     Manifesto,
     Node,
     Result,
@@ -93,11 +95,15 @@ class CamposPorTipoDeNo:
 
 @dataclass(frozen=True, slots=True)
 class Passo:
-    """Uma Action executada: a pontuação que a pôs na frente e o que ela gastou."""
+    """Uma Action executada: a pontuação que a pôs na frente e o que ela gastou.
+
+    `falha` diz que a fonte não respondeu; sem ela, a fonte respondeu, com ou sem aresta (#275).
+    """
 
     acao: Action
     pontuacao: Pontuacao
     gasto: Dimensoes
+    falha: FalhaDaFonte | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -369,7 +375,7 @@ class Orquestrador:
         estimativa = self._estimador.estimar(acao, manifesto)
         passagem = None
         if self._disjuntor is not None:
-            passagem = self._disjuntor.admitir(manifesto.politica)
+            passagem = self._disjuntor.admitir(chave_da_fonte(manifesto, acao.recurso))
             if passagem is None:
                 raise _FonteBloqueada
         try:
@@ -398,8 +404,6 @@ class Orquestrador:
                 # O adaptador ou o medidor falhou: nada foi gasto de forma medida.
                 self._orcamento.liberar(reserva)
                 self._devolver_passagem(passagem)
-        self._passos.append(Passo(acao, pontuacao, gasto))
-        self._usos[acao.adaptador] += 1
         try:
             novas = self._roteador.receber(resultado)
         except ResultadoInvalido:
@@ -408,8 +412,10 @@ class Orquestrador:
         except Exception:
             self._devolver_passagem(passagem)
             raise
+        self._passos.append(Passo(acao, pontuacao, gasto, resultado.falha))
+        self._usos[acao.adaptador] += 1
         self._pendentes.extend(novas)
-        self._fonte_respondeu(passagem, acao)
+        self._contar_resposta(passagem, acao, resultado)
 
     # ------------------------------------------------------------------ disjuntor
     def _atomico(self) -> AbstractContextManager[None]:
@@ -421,40 +427,59 @@ class Orquestrador:
 
     def _desviar_das_fontes_bloqueadas(self) -> None:
         """Troca de fonte, ou adia, cada pendente cuja fonte o disjuntor fechou."""
-        if self._disjuntor is None:
+        disjuntor = self._disjuntor
+        if disjuntor is None:
             return
-        bloqueadas = {
-            fonte
-            for fonte in sorted({m.politica for m in self._manifestos.values()})
-            if self._disjuntor.bloqueada(fonte)
-        }
-        indisponiveis = {
-            nome for nome, m in self._manifestos.items() if m.politica in bloqueadas
-        }
-        for acao in [a for a in self._pendentes if a.adaptador in indisponiveis]:
-            posicao = self._pendentes.index(acao)
-            nova = (
-                None
-                if acao.chave in self._vinculadas
-                else self._roteador.substituir(acao, indisponiveis=indisponiveis)
-            )
-            codigo = CodigoDoDisjuntor.FONTE_INDISPONIVEL.value
-            with self._atomico():
-                if nova is None:
-                    del self._pendentes[posicao]
-                    motivo = MotivoDoAdiamento.FONTE_INDISPONIVEL
-                    self._adiadas.append(Adiamento(acao, motivo))
-                    self._anunciar(EVENTO_DE_ADIAMENTO, _carga_da_adiada(codigo, acao))
-                else:
-                    self._pendentes[posicao] = nova
-                    self._anunciar(
-                        EVENTO_DE_TROCA,
-                        {
-                            "codigo": codigo,
-                            "de": acao.adaptador,
-                            "para": nova.adaptador,
-                        },
-                    )
+        consultadas: dict[str, bool] = {}  # cada fonte é lida uma vez por volta
+
+        def bloqueada(manifesto: Manifesto, recurso: Node) -> bool:
+            fonte = chave_da_fonte(manifesto, recurso)
+            if fonte not in consultadas:
+                consultadas[fonte] = disjuntor.bloqueada(fonte)
+            return consultadas[fonte]
+
+        for acao in list(self._pendentes):
+            recurso = acao.recurso
+            if bloqueada(self._manifestos[acao.adaptador], recurso):
+                self._desviar(
+                    acao,
+                    {
+                        nome
+                        for nome, m in self._manifestos.items()
+                        if recurso.tipo in m.accepts and bloqueada(m, recurso)
+                    },
+                )
+
+    def _desviar(self, acao: Action, indisponiveis: set[str]) -> None:
+        """Troca o adaptador da Action por um de fonte livre para o recurso dela, ou a adia."""
+        posicao = self._pendentes.index(acao)
+        nova = (
+            None
+            if acao.chave in self._vinculadas
+            else self._roteador.substituir(acao, indisponiveis=indisponiveis)
+        )
+        codigo = CodigoDoDisjuntor.FONTE_INDISPONIVEL.value
+        with self._atomico():
+            if nova is None:
+                del self._pendentes[posicao]
+                motivo = MotivoDoAdiamento.FONTE_INDISPONIVEL
+                self._adiadas.append(Adiamento(acao, motivo))
+                self._anunciar(EVENTO_DE_ADIAMENTO, _carga_da_adiada(codigo, acao))
+            else:
+                self._pendentes[posicao] = nova
+                self._anunciar(
+                    EVENTO_DE_TROCA,
+                    {"codigo": codigo, "de": acao.adaptador, "para": nova.adaptador},
+                )
+
+    def _contar_resposta(
+        self, passagem: Passagem | None, acao: Action, resultado: Result
+    ) -> None:
+        """O fim normal da Action no disjuntor: `falha` conta contra a fonte; sem ela, zera (#275)."""
+        if resultado.falha is None:
+            self._fonte_respondeu(passagem, acao)
+        else:
+            self._fonte_falhou(passagem, acao)
 
     def _fonte_falhou(self, passagem: Passagem | None, acao: Action) -> None:
         if self._disjuntor is None or passagem is None:
