@@ -1,6 +1,6 @@
 # Ranking explicável (#316)
 
-Parte 1 da [#47](https://github.com/RafaelMKn/Sift/issues/47). O pacote [`raio_x.ranking`](../../src/raio_x/ranking/__init__.py) ordena os candidatos que já passaram nos oito gates e mostra de onde vem cada nota. São regras puras: sem IA, banco, rede nem relógio. Nada no produto chama o pacote ainda; gravação, ligação ao pipeline e tela ficam para as próximas partes. Os códigos são os do contrato compartilhado da M4 ([#63](https://github.com/RafaelMKn/Sift/issues/63)).
+Parte 1 da [#47](https://github.com/RafaelMKn/Sift/issues/47). O pacote [`raio_x.ranking`](../../src/raio_x/ranking/__init__.py) ordena os candidatos que já passaram nos oito gates e mostra de onde vem cada nota. O cálculo é feito de regras puras: sem IA, banco, rede nem relógio. A [gravação](#gravação-e-leitura-433) guarda pesos e rankings com histórico. Nada no produto chama o pacote ainda; ligação ao pipeline e tela ficam para as próximas partes. Os códigos são os do contrato compartilhado da M4 ([#63](https://github.com/RafaelMKn/Sift/issues/63)).
 
 ## O que a nota diz
 
@@ -80,8 +80,34 @@ Sem candidatos, o resultado é vazio: ICP e política de qualificação `None`, 
 | `versao_divergente` | candidatos de ICP ou de política de qualificação diferentes, em id, versão ou `tem_opcional` |
 | `workspace_divergente` | candidato ou política de outro Workspace |
 | `candidato_divergente` | a mesma unidade com conteúdos diferentes; a repetição idêntica conta uma vez |
+| `linha_adulterada` | o ranking lido não confere com o hash gravado |
 
 A conferência de versão vale para todos os candidatos, inclusive os que ficariam em `fora_da_ordem`: quem chama separa por versão antes.
+
+## Gravação e leitura (#433)
+
+`HistoricoDeRankings(armazenamento.rankings, agora=...)` é o serviço. O relógio vem de quem chama e precisa ter fuso. Toda operação é de um Workspace.
+
+| Método | O que faz |
+| --- | --- |
+| `gravar_pesos(politica) -> bool` | cria a versão; `False` se ela já existia igual; a mesma chave com outros pesos é `RegistroImutavel` |
+| `obter_pesos(workspace_id, policy_id, versao)` | a versão, ou `None` |
+| `ativar_pesos(workspace_id, policy_id, versao, *, autor) -> Ativacao` | ativa uma versão existente; ativar a já ativa não cria linha |
+| `ativacoes_dos_pesos(workspace_id)` | todas as ativações, na ordem |
+| `pesos_ativos(workspace_id)` | os pesos ativos, ou `None`; só lê |
+| `garantir_pesos_iniciais(workspace_id) -> RankingPolicy` | os pesos ativos; na primeira vez, cria a versão 1 de `pesos` (40, 25, 20 e 15), com autor `sistema` |
+| `gravar(workspace_id, oferta_id, candidatos, *, qualificacoes) -> RegistroDoRanking` | calcula com os pesos ativos e grava; `qualificacoes` diz o `qualification_id` de cada alvo `actionable` |
+| `obter(workspace_id, ranking_id)` | um ranking, ou `None` |
+| `historico(workspace_id, oferta_id)` | os rankings da oferta, do mais antigo ao vigente |
+| `vigente(workspace_id, oferta_id)` | o vigente, ou `None` |
+
+Ler nunca grava.
+
+A migração `0015` cria cinco tabelas só de acréscimo: `ranking_policy`, `ranking_policy_ativacao`, `ranking_result`, `ranking_item` e `ranking_vigencia`. O banco repete as regras para quem escreve SQL direto: pesos inteiros que somam 100, item só de qualificação `actionable` do mesmo alvo e oferta, referências do mesmo Workspace, posição nula só em incompleto e nenhuma alteração ou exclusão. Nenhum valor de Claim, trecho ou contato é copiado.
+
+**Coorte.** `chave_da_coorte` é o SHA-256 da versão das regras, da oferta, dos pesos, do ICP, da política de qualificação e, por alvo, da qualificação, das contribuições e das referências. Gravar a mesma coorte de novo, mesmo ao mesmo tempo, devolve o mesmo resultado. Uma coorte que volta a valer (pesos antigos reativados, por exemplo) passa a ser a vigente sem criar outro resultado.
+
+Só os candidatos `actionable` são gravados (`ordem` e `incompletos`); `fora_da_ordem` não é guardado, e por isso o ranking lido o traz vazio. Uma coorte vazia, sem nenhum `actionable`, é recusada.
 
 ## Exemplo calculado à mão
 
@@ -119,6 +145,6 @@ Com um ICP sem critério opcional, os pesos aplicados são 40, 20 e 15, que soma
 ## Verificação
 
 ```bash
-uv run pytest tests/ranking
+uv run pytest tests/ranking tests/qualificacao/test_ranking_gravacao.py tests/qualificacao/test_ranking_migracao.py
 uv run lint-imports
 ```

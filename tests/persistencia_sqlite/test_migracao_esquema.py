@@ -62,6 +62,13 @@ TABELAS_0013 = {
     "qualification_vigencia",
     "qualification_execucao",
 }
+TABELAS_0015 = {
+    "ranking_policy",
+    "ranking_policy_ativacao",
+    "ranking_result",
+    "ranking_item",
+    "ranking_vigencia",
+}
 PASTA = Path(banco.__file__).parent / "migrations" / "sqlite" / "transacional"
 
 
@@ -101,6 +108,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             | TABELAS_0010
             | TABELAS_0012
             | TABELAS_0013
+            | TABELAS_0015
         )
         versoes = [
             r[0]
@@ -122,6 +130,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             "0011_gatilhos_do_orcamento",
             "0012_oportunidades",
             "0013_qualificacao",
+            "0015_ranking",
         ]
         assert arm.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0002_migracao_beta'"
