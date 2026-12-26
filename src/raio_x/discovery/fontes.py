@@ -37,6 +37,12 @@ POLITICAS: dict[str, PoliticaDeFonte] = {
             "osm", "OpenStreetMap (Geofabrik + Pyosmium)", _PERMITIDO, True
         ),
         PoliticaDeFonte(
+            "cnes",
+            "CNES (estabelecimentos)",
+            "`permitido` só com CNPJ próprio válido e atribuição",
+            False,
+        ),
+        PoliticaDeFonte(
             "sites_das_empresas",
             "Sites das empresas",
             "`permitido` só dentro da regra aprovada (decisão 1)",
