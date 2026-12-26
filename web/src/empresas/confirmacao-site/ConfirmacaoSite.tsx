@@ -282,6 +282,10 @@ function Painel(props: Props) {
             <Campos texto={s.texto} editar={s.editar} />
             <button
               type="submit"
+              onClick={(evento) => {
+                // A resposta pode chegar antes do segundo clique do mesmo gesto.
+                if (evento.detail > 1) evento.preventDefault();
+              }}
               disabled={!s.valido}
               className={registro ? "btn danger" : "btn"}
             >

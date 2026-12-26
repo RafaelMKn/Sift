@@ -439,3 +439,18 @@ it("ignora uma resposta anterior após nova leitura da mesma unidade", async () 
   expect(screen.queryByText("Pronta")).toBeNull();
   expect(screen.getByRole("status")).toHaveTextContent(/outras unidades/);
 });
+
+it.each([false, true])(
+  "duplo clique com falha imediata não repete o pedido (desfazer = %s)",
+  async (desfaz) => {
+    const { confirmar, desfazer } = montar(desfaz ? confirmada : inicial);
+    const acao = desfaz ? desfazer : confirmar;
+    acao.mockRejectedValue(new Error());
+    preencher();
+    await userEvent.setup().dblClick(enviar());
+    expect(acao).toHaveBeenCalledTimes(1);
+    expect(enviar()).toBeEnabled();
+    await userEvent.setup().click(enviar());
+    expect(acao).toHaveBeenCalledTimes(2);
+  },
+);
