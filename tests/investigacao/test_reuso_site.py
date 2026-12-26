@@ -691,3 +691,63 @@ def test_falha_de_uma_pagina_conserva_as_legiveis(arm, rede):
     outro, _ = buscar(arm, rede, agora, "p2")
     assert evento(arm, outro)["codigo"] == "reaproveitada"
     assert not rede.chamadas and len(ultima(arm)) == 1
+
+
+@pytest.mark.parametrize("caso", ["sucesso", "falha", "recusa"])
+def test_pedido_apos_reuso_com_politica_e_orcamento_proprios(arm, rede, caso):
+    agora = Relogio(passo=timedelta())
+    original, inicial = buscar(arm, rede, agora, "p1")
+    registrar_contato(arm, agora)
+    antes = historico(arm)
+    assert antes[2] and antes[3]
+    rede.chamadas.clear()
+    validacoes = rede.validacoes
+    agora.avancar(days=1)
+    rede.negar = caso == "recusa"
+    normal, resultado = buscar(arm, rede, agora, "p2")
+    assert rede.validacoes == validacoes + 1 and not rede.chamadas
+    assert resultado.orcamento.bytes.gasto == 0
+    assert historico(arm) == antes
+    if not rede.negar:
+        assert evento(arm, normal)["codigo"] == "reaproveitada"
+        assert resultado.orcamento.acoes.gasto == 1
+
+    def responder(req):
+        assert not arm.tx.in_transaction
+        return rede.responder(req)
+
+    rede.falhar = caso == "falha"
+    s = investigacao.ServicoInvestigacao(
+        arm, WS, transporte=investigacao.TransporteDeTeste(responder), agora=agora
+    )
+    run = s.atualizar("p1", original, orcamento=LIMITE).investigation_run_id
+    assert s.proxima() == run and not rede.chamadas
+    s.executar(run)
+    assert s.ler(original) == inicial
+    assert rede.validacoes == validacoes + 2
+    atual = s.ler(run)
+    if rede.negar:
+        assert not rede.chamadas and historico(arm) == antes
+        assert atual.orcamento.acoes.gasto == 0
+        assert not any(
+            e["evento"] == "leitura_do_site"
+            for e in arm.execucao.listar_eventos(WS, "investigation_run", run)
+        )
+        return
+    assert all(rede.chamadas[k] > 0 for k in ("aberturas", "dns", "robots", "http"))
+    assert atual.orcamento.acoes.gasto == atual.orcamento.acoes.gasto_desta == 1
+    carga = evento(arm, run)
+    assert carga["motivo"] == "pedido_de_atualizacao"
+    if rede.falhar:
+        assert carga["codigo"] == "falhou" and carga["capturado_em"] is None
+        assert atual.parada.codigo == "site_nao_respondeu"
+        assert historico(arm) == antes
+    else:
+        assert (
+            carga["codigo"] == "nova" and carga["capturado_em"] == agora().isoformat()
+        )
+        assert atual.orcamento.bytes.gasto > 0
+        depois = historico(arm)
+        assert len(depois[0]) == len(depois[1]) == 4
+        assert depois[0][:2] == antes[0] and depois[1][:2] == antes[1]
+        assert depois[2:4] == antes[2:4]

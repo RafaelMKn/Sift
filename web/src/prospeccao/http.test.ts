@@ -233,6 +233,12 @@ describe("os tipos conferem com docs/api/openapi.json", () => {
         [],
       ],
       [
+        "/api/prospeccoes/{prospecting_run_id}/atualizacao",
+        "post",
+        ["200", "201"],
+        [],
+      ],
+      [
         "/api/prospeccoes/{prospecting_run_id}/investigacoes",
         "get",
         ["200"],

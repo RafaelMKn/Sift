@@ -434,6 +434,33 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "InicioDaAtualizacao": {
+        "properties": {
+          "criada": {
+            "title": "Criada",
+            "type": "boolean"
+          },
+          "investigation_run_id": {
+            "title": "Investigation Run Id",
+            "type": "string"
+          },
+          "orcamento": {
+            "$ref": "#/components/schemas/OrcamentoDaInvestigacao"
+          },
+          "prospecting_run_id": {
+            "title": "Prospecting Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prospecting_run_id",
+          "investigation_run_id",
+          "orcamento",
+          "criada"
+        ],
+        "title": "InicioDaAtualizacao",
+        "type": "object"
+      },
       "InicioDaInvestigacao": {
         "description": "`criada` indica apenas se o orçamento é novo.",
         "properties": {
@@ -868,6 +895,27 @@
           "opcoes"
         ],
         "title": "PaginaDeEmpresas",
+        "type": "object"
+      },
+      "PedidoAtualizacao": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmacao_orcamento": {
+            "$ref": "#/components/schemas/LimitesConfirmados"
+          },
+          "investigation_run_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^\\S+$",
+            "title": "Investigation Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "investigation_run_id",
+          "confirmacao_orcamento"
+        ],
+        "title": "PedidoAtualizacao",
         "type": "object"
       },
       "PedidoConsulta": {
@@ -2557,6 +2605,96 @@
           }
         },
         "summary": "Obter"
+      }
+    },
+    "/api/prospeccoes/{prospecting_run_id}/atualizacao": {
+      "post": {
+        "operationId": "atualizar_investigacao_api_prospeccoes__prospecting_run_id__atualizacao_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prospecting_run_id",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "title": "Prospecting Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoAtualizacao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InicioDaAtualizacao"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InicioDaAtualizacao"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Atualizar Investigacao"
       }
     },
     "/api/prospeccoes/{prospecting_run_id}/duplicar": {

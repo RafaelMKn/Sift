@@ -35,6 +35,8 @@ from raio_x.execucao.investigacao_modelo import (
 from raio_x.orquestracao import CodigoDeParada
 
 CODIGOS = {
+    "investigacao_inexistente",
+    "conflito_atualizacao",
     "prospeccao_nao_selecionada",
     "orcamento_ja_confirmado",
     "orcamento_invalido",
@@ -232,6 +234,7 @@ def test_o_repr_nao_traz_dominio_identidade_nem_nome() -> None:
 def test_a_porta_tem_as_operacoes_do_contrato() -> None:
     operacoes = {n for n in vars(PortaInvestigacao) if not n.startswith("_")}
     assert operacoes == {
+        "atualizar",
         "consultar",
         "iniciar",
         "informar_sites",

@@ -31,6 +31,31 @@ Cada site tem seu disjuntor. Se todos os sites estiverem em pausa, a execução 
 
 Se a parada gravada for `sem_pistas`, uma falha de item concluído aparece no monitor como `site_nao_respondeu`. Sem essa falha, um adiamento aparece como `fonte_indisponivel`. O evento permanece como foi gravado. Falta de pista não reprova a empresa.
 
+## Atualizar um candidato
+
+Conforme a [decisão da #407](https://github.com/RafaelMKn/Sift/issues/407#issuecomment-8084623380), `POST /api/prospeccoes/{prospecting_run_id}/atualizacao` recebe dois campos. Exemplo sintético com o teto de um candidato sem tokens de IA:
+
+```json
+{
+  "investigation_run_id": "original-1",
+  "confirmacao_orcamento": {"acoes": 8, "bytes": 10485760, "tokens": 0}
+}
+```
+
+A execução original deve pertencer ao candidato selecionado na mesma prospecção e no Workspace do servidor. Ela precisa estar `concluida`, `cancelada` ou em `falhou`. A atualização copia de um a três domínios iniciais normalizados do grafo original, excluindo destinos de arestas. O corpo não aceita sites, transporte ou Workspace. Uma atualização anterior não serve de origem.
+
+A resposta traz `prospecting_run_id`, o **novo** `investigation_run_id`, `orcamento` e `criada`. A criação devolve 201 e `true`. Enquanto o pedido não terminar, mesmo em pausa, a repetição com os mesmos limites devolve 200, o mesmo id e `false`. Limites diferentes geram 409. Após o término, use o id original para pedir outra leitura. O detalhe e os controles em `/api/tarefas/{id}` usam o novo id. A prévia, a lista paginada e o orçamento da prospecção continuam vinculados à investigação inicial.
+
+### Vínculo e recuperação
+
+O serviço serializa a escolha de `n` com `BEGIN IMMEDIATE`. Desde 1, consulta por chave os pedidos da origem até o primeiro ativo ou número livre. O id do pedido e da execução é `atu-` seguido do SHA-256 hexadecimal de `[workspace_id, investigation_run_id original, n]` em JSON compacto, com `ensure_ascii=True`, separadores vírgula e dois-pontos, sem espaços e codificado em UTF-8. A transação valida o teto de um candidato e grava o orçamento `atualizacao:<id do pedido>`, a execução de origem `prospeccao`, o evento inicial e as sementes. Uma falha desfaz o conjunto.
+
+O evento imutável `execucao_criada` de sequência 1 contém o complemento privado `atualizacao` com dois inteiros, `posicao` a partir de zero e `n` a partir de um. O filtro de eventos públicos omite esse complemento. A posição no grupo `candidato`, a prospecção e o Workspace identificam a seleção imutável. Na retomada, no detalhe e nos controles, o serviço confere a seleção, o estado da origem, o id recalculado, as sementes e o orçamento próprio. Se o vínculo falhar, o consumidor pula esse pedido e segue para o próximo. A execução nova é dona das reservas. Ela mantém o mesmo id após queda, com as mesmas regras de posse, tentativa e confirmação do gasto por item.
+
+A leitura ocorre fora da transação de criação. Após autorização do roteador, o modo `atualizar` ignora a captura guardada. No sucesso, uma nova ocorrência guarda a leitura e preserva a anterior. Se o site não responde, o evento registra a falha e os valores, datas e evidências anteriores permanecem. A validação simulada de política é contada à parte das chamadas do transporte. A análise e a qualificação posteriores ficam fora deste pedido.
+
+Para desativar novos pedidos, retire a rota e a criação de atualizações. Preserve a resolução do vínculo e os controles para concluir com segurança os pedidos já gravados.
+
 ## Captura
 
 `LeitorComCaptura` ocupa o lugar de `ConectorSite` no [grafo de pistas](pistas.md). Quando precisa ir à rede, usa o mesmo manifesto e o mesmo `ler_site` do [conector de site](site.md), e devolve o mesmo `Result`, com as mesmas arestas ou, se o site não respondeu, a mesma [`falha`](site.md#falha-da-fonte-275). A diferença é que cada página lida fica guardada:
@@ -53,7 +78,7 @@ Na [#395](https://github.com/RafaelMKn/Sift/issues/395), `ServicoInvestigacao._o
 3. A página mais antiga inicia a contagem. Vale o menor prazo da [política de frescor](frescor.md) para a fonte `site` e os campos de `claims_site.CAMPOS_PROPOSTOS`, inclusive no instante do vencimento. Se qualquer captura estiver no futuro, o leitor vai à rede.
 4. `ServicoObservacoes.ler_conteudo` lê o conteúdo de cada Snapshot. O leitor exige UTF-8 válido e recompõe a `LeituraDoSite` com `pagina_do_site`. Conteúdo ausente, adulterado ou ilegível em uma página impede aproveitar todo o conjunto. O leitor volta ao fluxo normal, preservando o histórico e as datas originais.
 
-O reuso reconstrói as arestas, custa uma ação e zero bytes e não cria Ocorrência de fonte, Snapshot, Observação de campo ou Evidência. A reserva prévia continua sendo o teto de bytes. O modo interno `atualizar` ignora a leitura guardada. A seleção desse modo pela pessoa e a reanálise ficam na [#321](https://github.com/RafaelMKn/Sift/issues/321).
+O reuso reconstrói as arestas, custa uma ação e zero bytes e não cria Ocorrência de fonte, Snapshot, Observação de campo ou Evidência. A reserva prévia continua sendo o teto de bytes. O modo interno `atualizar` ignora a leitura guardada. A [atualização explícita](#atualizar-um-candidato) seleciona esse modo. A reanálise é outra operação.
 
 A carga de `leitura_do_site` traz somente `codigo` (`nova`, `reaproveitada` ou `falhou`), `motivo` da leitura nova (`sem_leitura`, `vencida`, `pedido_de_atualizacao`, `ilegivel` ou `relogio_anterior`, nulo no reuso), `paginas_lidas`, `paginas_com_falha` e `capturado_em` (UTC da captura mais antiga reaproveitada, início da nova leitura ou nulo se nenhuma página foi capturada). A carga omite domínio, URL e identificadores de contexto.
 
@@ -196,7 +221,7 @@ Um CNPJ diferente não reprova o candidato; a execução termina com a meta não
 
 As recusas de prospecção usam `detail.codigo` e `detail.mensagem`. Prospecção ausente ou de outro Workspace devolve 404, conflito de seleção, limites ou início devolve 409, entrada inválida devolve 422 e ligação ausente devolve 503.
 
-`PortaInvestigacao` tem `consultar`, `iniciar`, `informar_sites`, `listar`, `ler`, `pausar`, `cancelar`, `retomar`, `proxima` e `executar`. O Workspace é o do serviço; nenhuma operação o recebe.
+`PortaInvestigacao` tem `consultar`, `iniciar`, `atualizar`, `informar_sites`, `listar`, `ler`, `pausar`, `cancelar`, `retomar`, `proxima` e `executar`. O Workspace é o do serviço; nenhuma operação o recebe.
 
 | `codigo` | Quando |
 | --- | --- |
@@ -206,6 +231,9 @@ As recusas de prospecção usam `detail.codigo` e `detail.mensagem`. Prospecçã
 | `site_invalido` | Falta a empresa, há domínio inválido ou não são de 1 a 3 domínios |
 | `candidato_nao_selecionado` | O site é de uma empresa que não foi escolhida |
 | `investigacao_ja_iniciada` | O site foi informado depois de a execução sair de `na_fila` |
+| `investigacao_inexistente` | 404 para origem ausente ou inacessível na seleção |
+| `conflito_atualizacao` | 409 para origem em curso, sem sementes válidas, vínculo inconsistente ou divergência de limites durante uma atualização |
+| `corpo_invalido` | 422 para formato inválido do pedido de atualização, inclusive campo extra |
 | `investigacao_indisponivel` | A instalação não tem a investigação ligada |
 
 Cada parada tem um código do orquestrador e uma natureza, que a tela usa para explicar o fim:
