@@ -98,10 +98,11 @@ def _anterior(tmp_path: Path, ultima: str) -> Path:
                 "0011_gatilhos_do_orcamento",
                 "0012_oportunidades",
                 "0013_qualificacao",
+                "0014_listas",
                 "0015_ranking",
             ],
         ),
-        ("0012", ["0013_qualificacao", "0015_ranking"]),
+        ("0012", ["0013_qualificacao", "0014_listas", "0015_ranking"]),
     ],
 )
 def test_issue_319_banco_anterior_chega_ao_esquema_do_banco_novo(

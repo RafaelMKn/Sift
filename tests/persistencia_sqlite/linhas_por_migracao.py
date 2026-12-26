@@ -630,6 +630,47 @@ _QUALIFICACOES: list[Linha] = [
     ),
 ]
 
+_LISTA = {"list_id": "lista-1"}
+_VINCULO = {"membership_id": "vinculo-1"}
+_ENTREGUE = {
+    "alvo_tipo": "company",
+    "alvo_id": "emp-1",
+    "oferta_id": "of-1",
+    "escopo": "geral",
+}
+_BLOQUEIO = {
+    "tipo": "email",
+    "valor": "contato@example.com",
+    "motivo": "pedido_do_contato",
+    "criado_em": EM,
+    "criado_por": "operador sintético",
+}
+_LISTAS: list[Linha] = [
+    (
+        "lead_list",
+        {**_LISTA, "oferta_id": "of-1", "nome": "Lista açaí 🙂", "criada_em": EM},
+    ),
+    ("list_membership", {**_LISTA, **_VINCULO, **_ENTREGUE}),
+    (
+        "list_membership_evento",
+        {**_VINCULO, "sequencia": 1, "presente": 1, "motivo": "selecao", "em": EM},
+    ),
+    ("delivery_history", {**_ENTREGUE, "entregue_em": EM}),
+    # Um bloqueio ativo e um já desfeito: a volta precisa devolver os dois como estavam.
+    ("contact_block", {**_BLOQUEIO, "bloqueio_id": "bloqueio-ativo"}),
+    (
+        "contact_block",
+        {
+            **_BLOQUEIO,
+            "bloqueio_id": "bloqueio-desfeito",
+            "tipo": "company",
+            "valor": "emp-2",
+            "desfeito_em": DEPOIS,
+            "desfeito_por": "operador sintético",
+        },
+    ),
+]
+
 _RANKING = {"ranking_id": "rank-1"}
 _PESOS = {"policy_id": "pesos", "versao": 1}
 _ACIONAVEL = {"qualification_id": "qual-2"}
@@ -770,6 +811,7 @@ LINHAS: dict[str, list[Linha]] = {
     ],
     "0012_oportunidades": _OPORTUNIDADES,
     "0013_qualificacao": _QUALIFICACOES,
+    "0014_listas": _LISTAS,
     "0015_ranking": _RANKINGS,
 }
 LINHAS_DE_SNAPSHOTS: dict[str, list[Linha]] = {

@@ -184,6 +184,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
             "0011_gatilhos_do_orcamento",  # a 0011 é da #262 e só acrescenta gatilhos
             "0012_oportunidades",  # a 0012 é da #315 e só acrescenta
             "0013_qualificacao",  # a 0013 é da #319 e só acrescenta
+            "0014_listas",
             "0015_ranking",
         ]
         assert _fotografia(tx) == antes
@@ -206,6 +207,11 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
                     "icp",
                     "qualification",
                     "gate_result",
+                    # a 0014, da #320
+                    "lead_list",
+                    "list_membership",
+                    "delivery_history",
+                    "contact_block",
                     "ranking_",  # a 0015, da #433
                 )
             )
@@ -227,7 +233,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
     try:
         assert (
             de_novo.tx.execute("SELECT count(*) FROM schema_migracao").fetchone()[0]
-            == 14
+            == 15
         )
         assert de_novo.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0005_grafo_de_pistas'"

@@ -180,6 +180,7 @@ def test_meta_divergencia_desenvolvedor_e_utf8(
     assert leitura.meta.atingida == (codigo == "meta_atingida")
     assert (f"https://{B}/" in rede.pedidos) == le_b
     assert set(leitura.como_dict()) == {
+        "analise",
         "candidato",
         "meta",
         "parada",

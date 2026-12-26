@@ -76,6 +76,9 @@ class Memoria:
         if chave.passo == self.falhar:
             raise RuntimeError(MARCA)
 
+    def resposta(self, entrada, registro_do_fit):
+        return None
+
     def buscar_fit(self, ws, chave):
         return self.cache.get((ws, chave))
 

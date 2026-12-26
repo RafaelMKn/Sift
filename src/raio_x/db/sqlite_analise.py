@@ -1,0 +1,127 @@
+"""Leituras da fila de análises (#414). Só textos e dicionários; o domínio fica acima."""
+
+import json
+from typing import Any
+
+from raio_x.db.sqlite_base import Conexoes, todos, um
+
+
+class AnaliseSqlite:
+    """Uma instância por Workspace, sobre as conexões do `ArmazenamentoSqlite`."""
+
+    def __init__(self, conexoes: Conexoes, workspace_id: str) -> None:
+        self._c = conexoes
+        self._ws = workspace_id
+
+    def investigacoes_sem_analise(self, acao_inicial: str) -> list[str]:
+        """Investigações concluídas de candidato selecionado, ainda sem item inicial de análise."""
+        return [
+            str(linha[0])
+            for linha in self._c.tx.execute(
+                "SELECT i.investigation_run_id FROM investigation_run i"
+                " JOIN prospecting_candidate c"
+                " USING(workspace_id,prospecting_run_id,investigation_run_id)"
+                " WHERE i.workspace_id=? AND i.tipo_origem='prospeccao'"
+                " AND i.estado='concluida' AND c.selecionado=1"
+                " AND NOT EXISTS (SELECT 1 FROM work_item w WHERE w.workspace_id=i.workspace_id"
+                " AND w.acao=? AND w.escopo=i.investigation_run_id)"
+                " ORDER BY i.terminada_em,i.rowid",
+                (self._ws, acao_inicial),
+            )
+        ]
+
+    def analises_abertas(
+        self, acao_inicial: str, agora_us: int, agora: str
+    ) -> list[str]:
+        """Análises por terminar que ninguém conduz: sem posse e sem lease no prazo."""
+        return [
+            str(linha[0])
+            for linha in self._c.tx.execute(
+                "SELECT i.investigation_run_id FROM investigation_run i"
+                " JOIN work_item a ON a.workspace_id=i.workspace_id"
+                " AND a.investigation_run_id=i.investigation_run_id AND a.acao=?"
+                " LEFT JOIN posse_orquestrador p ON p.workspace_id=i.workspace_id"
+                " AND p.investigation_run_id=i.investigation_run_id"
+                " WHERE i.workspace_id=?"
+                " AND i.estado IN ('na_fila','rodando','pausando','cancelando')"
+                " AND (p.expira_us IS NULL OR p.expira_us<=?)"
+                " AND NOT EXISTS (SELECT 1 FROM work_item w WHERE w.workspace_id=i.workspace_id"
+                " AND w.investigation_run_id=i.investigation_run_id"
+                " AND w.estado='em_execucao' AND w.lease_expira_em>?)"
+                " ORDER BY i.criada_em,i.rowid",
+                (acao_inicial, self._ws, agora_us, agora),
+            )
+        ]
+
+    def candidato(self, investigation_run_id: str) -> tuple[str, dict[str, Any]] | None:
+        """A prospecção e o candidato de uma investigação concluída."""
+        linha = um(
+            self._c.tx.execute(
+                "SELECT i.prospecting_run_id,c.dados FROM investigation_run i"
+                " JOIN prospecting_candidate c"
+                " USING(workspace_id,prospecting_run_id,investigation_run_id)"
+                " WHERE i.workspace_id=? AND i.investigation_run_id=?"
+                " AND i.estado='concluida' AND c.selecionado=1",
+                (self._ws, investigation_run_id),
+            )
+        )
+        if linha is None:
+            return None
+        return str(linha["prospecting_run_id"]), json.loads(linha["dados"])["candidato"]
+
+    def snapshots(
+        self, investigation_run_id: str, fontes_do_site: tuple[str, ...]
+    ) -> list[str]:
+        """Os Snapshots das páginas do site lidas na investigação, na ordem da captura.
+
+        Vale o vínculo que o item de leitura gravou ao concluir: uma página igual à de outra
+        investigação reaproveita o Snapshot, cuja ocorrência aponta para a primeira.
+        """
+        return [
+            str(linha[0])
+            for linha in self._c.tx.execute(
+                "SELECT s.snapshot_id FROM snapshot s JOIN source_occurrence o"
+                " USING(workspace_id,occurrence_id)"
+                " WHERE s.workspace_id=? AND s.snapshot_id IN ("
+                "SELECT lido.value FROM work_item w,"
+                " json_each(w.checkpoint,'$.leitura_site.snapshot_ids') lido"
+                " WHERE w.workspace_id=? AND w.investigation_run_id=?)"
+                " AND o.fonte IN (SELECT value FROM json_each(?))"
+                " ORDER BY s.capturado_em,s.rowid",
+                (self._ws, self._ws, investigation_run_id, json.dumps(fontes_do_site)),
+            )
+        ]
+
+    def dominios_sem_vinculo(self, investigation_run_id: str) -> list[str]:
+        """Sites cuja leitura concluiu sem falha e sem gravar página: candidatos a reaproveitada."""
+        return [
+            str(linha[0]).removeprefix("dominio:")
+            for linha in self._c.tx.execute(
+                "SELECT recurso FROM work_item WHERE workspace_id=?"
+                " AND investigation_run_id=? AND acao='ler_site' AND estado='concluido'"
+                " AND json_extract(resultado_parcial,'$.falha') IS NULL"
+                " AND json_type(checkpoint,'$.leitura_site') IS NULL ORDER BY rowid",
+                (self._ws, investigation_run_id),
+            )
+        ]
+
+    def resultados(self, acao: str) -> list[Any]:
+        """Os resultados gravados dos itens concluídos desta ação, do mais antigo ao mais novo."""
+        return [
+            json.loads(linha["resultado_parcial"])
+            for linha in todos(
+                self._c.tx.execute(
+                    "SELECT resultado_parcial FROM work_item WHERE workspace_id=?"
+                    " AND acao=? AND estado='concluido' AND resultado_parcial IS NOT NULL"
+                    " ORDER BY rowid",
+                    (self._ws, acao),
+                )
+            )
+        ]
+
+    def baixar_em_voo(self, work_item_id: str) -> None:
+        """Apaga o valor em voo de um item. Quem chama já o cobrou, na mesma transação."""
+        self._c.tx.execute(
+            "UPDATE work_item SET checkpoint='{}' WHERE workspace_id=? AND work_item_id=?",
+            (self._ws, work_item_id),
+        )

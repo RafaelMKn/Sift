@@ -50,7 +50,7 @@ Até essa ligação existir, a tela de uma instalação nova abre com "Nenhuma e
 | `presente` | o resto | o valor |
 
 - A leitura nova de uma fonte substitui a anterior da mesma fonte: mudança ao longo do tempo não é conflito. Unidades com valores diferentes também não são.
-- A fonte é restrita quando o banco tem uma Evidence restrita sob a mesma política de fonte (`claim_evidence.restrita`).
+- A fonte é restrita quando o banco tem uma Evidence restrita sob a mesma política de fonte (`claim_evidence.restrita`), ou quando a política não permite repassar o dado ou é desconhecida (`fonte_restrita_por_politica`, #414). Os dados migrados do Beta (`legado-beta`) não são restritos.
 - UF, município e situação vêm de leituras com alvo; nada é deduzido do endereço. Sem o nome do município, sai o código da fonte.
 - O CNPJ e o endereço gravados na própria Empresa ou Unidade não têm fonte no banco. Se uma leitura mostra o mesmo valor, valem a fonte e a data dela; se não, a tela diz "Fonte não registrada" e a data de gravação. O mesmo vale para o nome.
 - As datas da tela são o dia em UTC.

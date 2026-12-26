@@ -62,6 +62,13 @@ TABELAS_0013 = {
     "qualification_vigencia",
     "qualification_execucao",
 }
+TABELAS_0014 = {
+    "lead_list",
+    "list_membership",
+    "list_membership_evento",
+    "delivery_history",
+    "contact_block",
+}
 TABELAS_0015 = {
     "ranking_policy",
     "ranking_policy_ativacao",
@@ -108,6 +115,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             | TABELAS_0010
             | TABELAS_0012
             | TABELAS_0013
+            | TABELAS_0014
             | TABELAS_0015
         )
         versoes = [
@@ -130,6 +138,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             "0011_gatilhos_do_orcamento",
             "0012_oportunidades",
             "0013_qualificacao",
+            "0014_listas",
             "0015_ranking",
         ]
         assert arm.tx.execute(

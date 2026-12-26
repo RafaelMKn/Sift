@@ -41,6 +41,7 @@ from raio_x.execucao.investigacao_modelo import (
     OrcamentoJaConfirmado,
     PaginaDeInvestigacoes,
     ParadaDaInvestigacao,
+    PortaDaAnalise,
     ProspeccaoNaoSelecionada,
     SiteInformado,
     SiteInvalido,
@@ -190,6 +191,7 @@ class ServicoInvestigacao:
         transporte: TransporteDeTeste | None = None,
         ia_com_limite: bool | Callable[[], bool] = False,
         agora: Callable[[], datetime] = agora_utc,
+        analise: PortaDaAnalise | None = None,
     ) -> None:
         if transporte is not None and type(transporte) is not TransporteDeTeste:
             raise ValueError(
@@ -200,6 +202,7 @@ class ServicoInvestigacao:
         self.agora = agora
         self.transporte = transporte
         self.ia_com_limite = ia_com_limite
+        self.analise = analise
         self.limites = LimitesDaInvestigacao.ler()
         self.calibracao = Calibracao.ler()
         self.ciclo = Ciclo(
@@ -539,6 +542,7 @@ class ServicoInvestigacao:
             linha["criada_em"],
             linha["iniciada_em"],
             linha["terminada_em"],
+            None if self.analise is None else self.analise.ler(run),
         )
 
     def ler(self, investigation_run_id: str) -> Investigacao | None:
@@ -644,12 +648,17 @@ class ServicoInvestigacao:
                 and self._livre(self._dominios(run))
             ):
                 return str(run)
-        return None
+        return None if self.analise is None else self.analise.pendente()
 
     def executar(self, investigation_run_id: str) -> None:
         run = investigation_run_id
         if self.transporte is None:
             return
+        if self.analise is not None:
+            origem = self._alvo(run)
+            if not origem or origem["estado"] == "concluida":
+                self.analise.executar(run)
+                return
         with self.eventos.transacao():
             linha = self._alvo(run)
             if not linha or linha["estado"] not in {

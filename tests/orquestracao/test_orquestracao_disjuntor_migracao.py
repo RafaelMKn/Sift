@@ -41,6 +41,7 @@ def test_issue_216_0009_preserva_esquema_e_dados_e_nao_reaplica(conexao) -> None
         "0011_gatilhos_do_orcamento",
         "0012_oportunidades",
         "0013_qualificacao",
+        "0014_listas",
         "0015_ranking",
     ]
     assert antes <= set(conexao.iterdump())

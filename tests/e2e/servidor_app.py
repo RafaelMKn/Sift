@@ -140,7 +140,8 @@ def ligar_empresas_sinteticas(saida: Path):
     from raio_x.cli import ligar_empresas
 
     semear(saida)
-    return ligar_empresas(saida)
+    # Políticas sintéticas: só a Evidence restrita restringe.
+    return ligar_empresas(saida, fonte_restrita=lambda _politica: False)
 
 
 def jornada_investigacao(workspace: Path, saida: Path):
