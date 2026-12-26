@@ -17,6 +17,7 @@ from raio_x.execucao.investigacao_modelo import (
     MAIOR_LIMITE,
     ConsultaDaInvestigacao,
     ErroInvestigacao,
+    InicioDaAtualizacao,
     InicioDaInvestigacao,
     Investigacao,
     InvestigacaoIndisponivel,
@@ -54,6 +55,11 @@ class SitesDaEmpresa(_Corpo):
 class PedidoInvestigacao(_Corpo):
     confirmacao_orcamento: LimitesConfirmados
     sites: list[SitesDaEmpresa] = Field(max_length=MAX_SELECIONADOS)
+
+
+class PedidoAtualizacao(_Corpo):
+    investigation_run_id: str = Field(min_length=1, max_length=200, pattern=r"^\S+$")
+    confirmacao_orcamento: LimitesConfirmados
 
 
 class _Medida(BaseModel):
@@ -211,6 +217,8 @@ def registrar_investigacoes(app: FastAPI, fila: InvestigacoesDuraveis) -> None:
             "orcamento_ja_confirmado": 409,
             "investigacao_ja_iniciada": 409,
             "investigacao_indisponivel": 503,
+            "investigacao_inexistente": 404,
+            "conflito_atualizacao": 409,
         }.get(exc.codigo, 422)
         return JSONResponse(
             {"detail": {"codigo": exc.codigo, "mensagem": exc.mensagem}},
@@ -238,6 +246,26 @@ def registrar_investigacoes(app: FastAPI, fila: InvestigacoesDuraveis) -> None:
             inicio = porta.iniciar(prospecting_run_id, orcamento=limites, sites=sites)
         response.status_code = 201 if inicio.criada else 200
         fila.acordar()
+        return inicio
+
+    @app.post(
+        "/api/prospeccoes/{prospecting_run_id}/atualizacao",
+        status_code=201,
+        responses={**_ERROS, 200: {"model": InicioDaAtualizacao}},
+    )
+    def atualizar_investigacao(
+        prospecting_run_id: Annotated[str, Path(max_length=200)],
+        pedido: PedidoAtualizacao,
+        response: Response,
+    ) -> InicioDaAtualizacao:
+        limites = OrcamentoDaInvestigacao(**pedido.confirmacao_orcamento.model_dump())
+        with fila.abrir() as porta:
+            inicio = porta.atualizar(
+                prospecting_run_id, pedido.investigation_run_id, orcamento=limites
+            )
+        response.status_code = 201 if inicio.criada else 200
+        if inicio.criada:
+            fila.acordar()
         return inicio
 
     @app.get(

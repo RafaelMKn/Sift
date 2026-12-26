@@ -8,6 +8,8 @@ O domínio, a identidade e o nome da empresa ficam fora do `repr`. Cada erro tem
 e uma mensagem fixa da classe: o construtor não recebe texto, então não há como repetir um valor.
 """
 
+import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -24,11 +26,14 @@ __all__ = [
     "Aguardando",
     "CandidatoDaInvestigacao",
     "CandidatoNaoSelecionado",
+    "ConflitoAtualizacao",
     "ConsultaDaInvestigacao",
     "ErroInvestigacao",
+    "InicioDaAtualizacao",
     "InicioDaInvestigacao",
     "Investigacao",
     "InvestigacaoIndisponivel",
+    "InvestigacaoInexistente",
     "InvestigacaoJaIniciada",
     "MetaDaInvestigacao",
     "NaturezaDaParada",
@@ -43,6 +48,7 @@ __all__ = [
     "SiteInvalido",
     "UsoDaDimensao",
     "UsoDoOrcamento",
+    "id_da_atualizacao",
 ]
 
 LIMITE_DE_DOMINIOS: Final = 3
@@ -62,6 +68,16 @@ class ErroInvestigacao(ErroSift):
 
     def __init__(self) -> None:
         super().__init__(self.mensagem)
+
+
+class InvestigacaoInexistente(ErroInvestigacao):
+    codigo = "investigacao_inexistente"
+    mensagem = "Investigação original não encontrada."
+
+
+class ConflitoAtualizacao(ErroInvestigacao):
+    codigo = "conflito_atualizacao"
+    mensagem = "A investigação não permite esta atualização com os limites informados."
 
 
 class ProspeccaoNaoSelecionada(ErroInvestigacao):
@@ -183,6 +199,21 @@ class InicioDaInvestigacao:
     orcamento: OrcamentoDaInvestigacao
     criada: bool
     sites_gravados: int = 0
+
+
+def id_da_atualizacao(workspace_id: str, original: str, n: int) -> str:
+    partes = json.dumps(
+        [workspace_id, original, n], separators=(",", ":"), ensure_ascii=True
+    )
+    return "atu-" + hashlib.sha256(partes.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class InicioDaAtualizacao:
+    prospecting_run_id: str
+    investigation_run_id: str
+    orcamento: OrcamentoDaInvestigacao
+    criada: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -433,6 +464,14 @@ class PortaInvestigacao(Protocol):
     ) -> InicioDaInvestigacao:
         """Confirma o orçamento e grava os sites; repetir com os mesmos limites não cria nada."""
         ...
+
+    def atualizar(
+        self,
+        prospecting_run_id: str,
+        investigation_run_id: str,
+        *,
+        orcamento: OrcamentoDaInvestigacao,
+    ) -> InicioDaAtualizacao: ...
 
     def informar_sites(
         self, prospecting_run_id: str, sites: Sequence[SiteInformado]
