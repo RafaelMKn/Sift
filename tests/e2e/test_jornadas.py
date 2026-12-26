@@ -201,6 +201,10 @@ def _revisar_plano_de_prospeccao(pagina: Page, app_url: str, manual: bool = Fals
     from playwright.sync_api import expect
 
     pagina.goto(app_url)
+    expect(pagina.get_by_role("banner")).to_be_visible()
+    menu = pagina.get_by_role("button", name="Abrir navegação")
+    if menu.is_visible():
+        menu.click()
     pagina.get_by_role("link", name="Prospectar").click()
     expect(pagina.get_by_role("heading", name="Prospectar", exact=True)).to_be_visible()
     pagina.get_by_label(re.compile("^UFs")).fill("RJ")
@@ -539,3 +543,147 @@ def test_monitor_releitura_automatica_nao_puxa_a_pagina(pagina: Page, app_url: s
             expect(itens.get_by_role("alert")).to_have_count(0)
             expect(pagina.locator(".exec-lista-itens")).to_be_focused()
             assert titulo.bounding_box()["y"] == antes, (largura, nome)
+
+
+def _registrar(pagina: Page, pasta, etapa: str):
+    assert pagina.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    pagina.screenshot(
+        path=pasta / f"{etapa}.png", full_page=True, animations="disabled"
+    )
+
+
+def _selecionar_para_investigar(pagina: Page, app_url: str, pasta):
+    from playwright.sync_api import expect
+
+    _revisar_plano_de_prospeccao(pagina, app_url)
+    pagina.get_by_role("button", name=re.compile("^Confirmar orçamento de 100")).click()
+    pagina.get_by_role("button", name="Criar prévia").click()
+    entrada = pagina.get_by_role("link", name="Revisar sites e orçamento")
+    selecionar = pagina.get_by_role("button", name="Selecionar todos os candidatos")
+    expect(selecionar).to_be_enabled()
+    expect(entrada).to_have_count(0)
+    with pagina.expect_response(lambda r: r.url.endswith("/selecao")) as resposta:
+        selecionar.press("Enter")
+    selecao = resposta.value.json()
+    assert resposta.value.status == 201
+    assert len(selecao["execucoes"]) == 2
+    assert len({e["investigation_run_id"] for e in selecao["execucoes"]}) == 2
+    expect(pagina.get_by_role("heading", name="Seleção feita")).to_be_focused()
+    _registrar(pagina, pasta, "selecao")
+    pagina.keyboard.press("Tab")
+    expect(entrada).to_be_focused()
+    pagina.keyboard.press("Enter")
+    expect(
+        pagina.get_by_role("heading", name="Investigação das empresas")
+    ).to_be_focused()
+    assert (
+        pagina.url
+        == f"{app_url}/prospectar/{selecao['prospecting_run_id']}/investigacao"
+    )
+    return resposta.value, selecao["execucoes"]
+
+
+def _revisar_investigacao(pagina: Page, pasta):
+    from playwright.sync_api import expect
+
+    site = pagina.get_by_label("Site de Ponto Sintético 0001")
+    expect(site).to_have_value("example.com")
+    expect(pagina.get_by_text(re.compile("Sugestão do OpenStreetMap"))).to_be_visible()
+    expect(pagina.get_by_label("Ações", exact=True)).to_have_value("16")
+    _registrar(pagina, pasta, "sugestao")
+    site.fill("example.org")
+    pagina.get_by_role("button", name="Revisar antes de confirmar").press("Enter")
+    expect(pagina.get_by_role("heading", name="Revise e confirme")).to_be_focused()
+    expect(
+        pagina.get_by_text(re.compile("confirmar não inicia leituras reais"))
+    ).to_be_visible()
+    _registrar(pagina, pasta, "revisao")
+
+
+def _conferir_banco(pasta, confirmada: bool):
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(pasta / "saida")) as arm:
+        assert arm.tx.execute(
+            "SELECT count(*) FROM investigation_run WHERE tipo_origem='prospeccao'"
+        ).fetchone() == (2,)
+        assert arm.tx.execute("SELECT confirmado_acoes FROM orcamento").fetchall() == (
+            [(1,)] if confirmada else []
+        )
+        assert arm.tx.execute("SELECT count(*) FROM orcamento_gasto").fetchone() == (
+            int(confirmada),
+        )
+    assert (pasta / "leitura").exists() == confirmada
+
+
+def _repetir(pagina: Page, resposta):
+    # A mesma origem e o mesmo filtro de rede da jornada.
+    status, corpo = pagina.evaluate(
+        """async ([url, body]) => {
+            const r = await fetch(url, {
+                method: "POST", mode: "same-origin", redirect: "error",
+                headers: {"Content-Type": "application/json"}, body,
+                signal: AbortSignal.timeout(5000)
+            });
+            return [r.status, await r.json()];
+        }""",
+        [resposta.url, resposta.request.post_data],
+    )
+    assert status == 200 and corpo["criada"] is False
+    return corpo
+
+
+def _controlar_sem_site(pagina: Page, pasta):
+    from playwright.sync_api import expect
+
+    pagina.get_by_role("link", name="Ponto Sintético 0003").press("Enter")
+    pagina.get_by_role("button", name="Pausar").press("Enter")
+    expect(pagina.get_by_text("Pausada por você.")).to_be_visible()
+    _registrar(pagina, pasta, "pausada")
+    pagina.get_by_role("button", name="Retomar").press("Enter")
+    expect(pagina.get_by_text("Aguardando o site", exact=True)).to_be_visible()
+    _registrar(pagina, pasta, "retomada")
+    pagina.get_by_role("button", name="Cancelar investigação").press("Enter")
+    pagina.get_by_role("button", name="Confirmar cancelamento").press("Enter")
+    expect(pagina.get_by_text("Cancelada por você.")).to_be_visible()
+    _registrar(pagina, pasta, "cancelada")
+
+
+@pytest.mark.parametrize(
+    "app_url", [("--execucao-duravel", "--investigacao")], indirect=True
+)
+@pytest.mark.parametrize("largura", [375, 1280])
+def test_issue_325_da_previa_a_conclusao(pagina: Page, app_url: str, tmp_path, largura):
+    from playwright.sync_api import expect
+
+    pagina.set_viewport_size({"width": largura, "height": 812})
+    envios = []
+
+    def confirmou(req):
+        return req.method == "POST" and req.url.endswith("/investigacao")
+
+    pagina.on("request", lambda req: envios.append(req) if confirmou(req) else None)
+    selecao, execucoes = _selecionar_para_investigar(pagina, app_url, tmp_path)
+    _revisar_investigacao(pagina, tmp_path)
+    assert not envios
+    _conferir_banco(tmp_path, False)
+    pagina.keyboard.press("Tab")
+    expect(
+        pagina.get_by_role("button", name="Confirmar limite e começar")
+    ).to_be_focused()
+    with pagina.expect_response(lambda r: confirmou(r.request)) as resposta:
+        pagina.keyboard.press("Enter")
+    assert resposta.value.status == 201 and resposta.value.json()["sites_gravados"] == 1
+    fim = pagina.get_by_text("As fontes permitidas acabaram. Isto não reprova o Lead.")
+    expect(fim).to_be_visible(timeout=15000)
+    pagina.reload()
+    expect(fim).to_be_visible()
+    expect(pagina.get_by_role("heading", name="Limite e gasto")).to_be_visible()
+    _registrar(pagina, tmp_path, "conclusao")
+    assert len(envios) == 1
+    _conferir_banco(tmp_path, True)
+    # Só depois de contar os envios da interface, simular a reentrega dos pedidos.
+    assert _repetir(pagina, selecao)["execucoes"] == execucoes
+    assert _repetir(pagina, resposta.value)["sites_gravados"] == 0
+    _controlar_sem_site(pagina, tmp_path)
+    _conferir_banco(tmp_path, True)

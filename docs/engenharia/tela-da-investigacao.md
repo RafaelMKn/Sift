@@ -2,9 +2,11 @@
 
 Parte C da [#325](https://github.com/RafaelMKn/Sift/issues/325), a tela em que a pessoa confirma o limite de gasto e os sites das empresas escolhidas e acompanha a investigação de cada uma. O contrato é o da #325. As [rotas do servidor](investigacao.md) usam o contrato da tela. A leitura real continua desligada.
 
-## Sem ponto de entrada
+## Entrada pela seleção
 
-As rotas da web estão registradas, mas o menu e a seleção de empresas não oferecem entrada. O detalhe de execução já redireciona uma investigação para a tela da empresa. `web/src/pages/InvestigacaoSemEntrada.test.tsx` falha se alguém ligar uma entrada antes da hora. A entrada pelo menu fica para uma mudança de interface.
+Na [seleção concluída](prospeccao.md#da-seleção-à-investigação), **Revisar sites e orçamento** abre a investigação da própria prospecção, inclusive ao repetir a seleção. O link só aparece quando há execuções. O menu, a prévia sem seleção e o resultado vazio não oferecem esse acesso. `InvestigacaoSemEntrada.test.tsx` cobre os dois sentidos.
+
+Abrir ou recarregar a página consulta os dados sem enviar sites, confirmar limites ou cobrar ações. Antes da confirmação, a pessoa pode trocar as sugestões de site e reduzir os limites atuais. Se o orçamento já foi confirmado, a tela mostra o acompanhamento. O leitor real continua desligado. Confirmar não libera leituras reais ([#353](https://github.com/RafaelMKn/Sift/issues/353)).
 
 | Endereço | O que faz |
 | --- | --- |
@@ -31,7 +33,7 @@ O cliente fica em `web/src/prospeccao/investigacao/http.ts`; a leitura e os cont
 - **Nada sai sem confirmar.** A pessoa preenche, revisa e confirma. O segundo clique de um duplo clique, o Enter segurado e o clique com o pedido no ar não mandam outro.
 - **O número vem do servidor.** A tela não tem limite próprio. Enquanto a sugestão não chega, ou se ela falha ou vem incompleta, não há botão de confirmar; o erro tem "Tentar de novo". Uma falha ou uma sugestão incompleta durante a revisão devolve a pessoa ao formulário com o rascunho preservado. Antes de enviar, a tela exige nova revisão e confere os valores digitados contra o teto da leitura atual.
 - **O limite só diminui.** A sugestão é o máximo que a tela aceita. 1 MB são 1.048.576 bytes.
-- **Zero tokens é escolha visível.** A revisão avisa que o Sift vai ler os sites, mas não vai sugerir oportunidades com IA nesta prospecção, e que isto não muda depois.
+- **Zero tokens é escolha visível.** A revisão avisa que o Sift não vai sugerir oportunidades com IA nesta prospecção, e que isto não muda depois.
 - **Site:** de um a três por empresa. A tela recusa endereço IP, `https://`, caminho, porta, credencial, espaço e nome malformado, com a frase no campo. Um sufixo público isolado também é recusado no campo. O servidor confere o domínio novamente, inclusive se o final é desconhecido, e pode devolver `site_invalido`. Empresa sem site fica como "Aguardando o site".
 - **Site depois da confirmação:** o pedido repete os limites de `confirmado`. Site igual ao gravado não é novo, e a tela diz que nada mudou. A empresa é achada pela `identidade` do item da lista ou, enquanto o servidor não a manda, pela execução da prévia.
 - **Site sugerido:** vem preenchido, com a origem escrita. Quem o mantém precisa marcar que conferiu.
@@ -45,6 +47,8 @@ O cliente fica em `web/src/prospeccao/investigacao/http.ts`; a leitura e os cont
 ## Contrato
 
 O formato da lista, a sugestão de limite e o site informado depois foram decididos na [#357](https://github.com/RafaelMKn/Sift/issues/357#issuecomment-8001104100). O cliente HTTP da parte C é exercitado contra o servidor em `test_cliente_da_357_usa_o_servidor_real_em_memoria`.
+
+A jornada `test_issue_325_da_previa_a_conclusao`, em `tests/e2e/test_jornadas.py`, usa o app compilado, um catálogo sintético e transporte de teste. Em 375 e 1280 px, verifica o foco, a troca de uma sugestão, a confirmação única, a conclusão sem pistas e a recarga. Repete a seleção e a confirmação para conferir os mesmos identificadores e um único gasto. A segunda empresa fica sem site para testar pausa, retomada e cancelamento.
 
 ## Sufixos públicos
 
