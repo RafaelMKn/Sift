@@ -7,10 +7,13 @@ extra `experimentos`: o extrator é um substituto simples, e roda no CI.
 import json
 import re
 import socket
+import time
 from collections import defaultdict
 from dataclasses import replace
 
 import pytest
+from scrapers import rodada
+from scrapers.limite import LimitadorPorDominio
 from scrapers.amostra import Candidato, EntradaInvalida
 from scrapers.benchmark import executar_benchmark
 from scrapers.rodada import ConfigRodada, executar_rodada
@@ -937,15 +940,68 @@ def test_crawl_delay_vale_para_os_termos_e_para_a_pagina(tmp_path):
     assert min(_folgas(_instantes(servidor, "atraso.example.com"))) >= 1.95
 
 
-@pytest.mark.integracao
-@pytest.mark.serie
-def test_termos_em_www_dividem_o_limite_do_dominio_da_pagina(tmp_path):
-    site = _site("dividido.example.com")
-    www = _site("www.dividido.example.com", termos=_termos("Texto livre."))
-    candidato = Candidato(
-        "outro", site.url, "http://www.dividido.example.com/termos", "titular"
-    )
-    with ServidorSintetico([site, www]) as servidor:
+DOMINIO = "dividido.example.com"
+WWW = f"www.{DOMINIO}"
+ROTAS = [
+    (DOMINIO, "/robots.txt"),
+    (WWW, "/robots.txt"),
+    (WWW, "/termos"),
+    (DOMINIO, "/"),
+]
+
+
+def _medir_www(
+    tmp_path,
+    monkeypatch,
+    limitador,
+    agora,
+    atrasos=(None, None),
+    antes_de_registrar=None,
+):
+    def robots(atraso):
+        if atraso is not None:
+            return _robots(f"User-agent: *\nCrawl-delay: {atraso}")
+        return None
+
+    site = _site(DOMINIO, robots=robots(atrasos[0]))
+    www = _site(WWW, robots=robots(atrasos[1]), termos=_termos("Texto livre."))
+    candidato = Candidato("outro", site.url, www.termos_url, "titular")
+    liberacoes, envios, recepcoes = [], [], []
+    aguardar = limitador.aguardar
+    send = socket.socket.send
+
+    def aguardar_e_marcar(chave):
+        espera = aguardar(chave)
+        liberacoes.append((chave, agora()))
+        return espera
+
+    def enviar(conexao, dados, *args):
+        if conexao.getpeername() != ("127.0.0.1", servidor.porta):
+            return send(conexao, dados, *args)
+        # No loopback HTTP/1.1 cada GET cabe em um send. Só contar a escrita integral.
+        inicio = agora()
+        escritos = send(conexao, dados, *args)
+        assert escritos == len(dados) and dados.endswith(b"\r\n\r\n")
+        pedido, *campos = dados.decode("ascii").split("\r\n")
+        host = next(
+            c.split(": ", 1)[1] for c in campos if c.lower().startswith("host:")
+        )
+        metodo, caminho, _ = pedido.split()
+        assert metodo == "GET"
+        envios.append(((host, caminho), inicio))
+        return escritos
+
+    class ServidorMedido(ServidorSintetico):
+        def _atender(self, manipulador, host, caminho):
+            if antes_de_registrar:
+                antes_de_registrar(host, caminho)
+            recepcoes.append(((host, caminho), agora()))
+            super()._atender(manipulador, host, caminho)
+
+    monkeypatch.setattr(rodada, "LimitadorPorDominio", lambda estado_inicial: limitador)
+    monkeypatch.setattr(limitador, "aguardar", aguardar_e_marcar)
+    with ServidorMedido([site, www]) as servidor:
+        monkeypatch.setattr(socket.socket, "send", enviar)
         cfg = ConfigRodada(
             "outro",
             1,
@@ -958,12 +1014,68 @@ def test_termos_em_www_dividem_o_limite_do_dominio_da_pagina(tmp_path):
             {},
         )
         resultado = executar_rodada(cfg, extrator=_extrator)
+
+    assert [chave for chave, _ in liberacoes] == [DOMINIO] * 4
+    assert [rota for rota, _ in envios] == ROTAS
+    assert [rota for rota, _ in recepcoes] == ROTAS
+    assert [(h, c) for _, h, c in servidor.requisicoes] == ROTAS
     assert resultado["sites"][0]["status"] == "coletado"
-    # robots.txt de cada origem, termos em www e a página: quatro requisições, um só limite.
-    instantes = _instantes(servidor, "dividido.example.com", "www.dividido.example.com")
-    assert len(instantes) == 4
-    assert min(_folgas(instantes)) >= 0.95
-    assert set(resultado["limitador"]) == {"dividido.example.com"}
+    assert set(resultado["limitador"]) == {DOMINIO}
+    return [t for _, t in liberacoes], [t for _, t in envios], [t for _, t in recepcoes]
+
+
+def _conferir_envios(liberacoes, envios, recepcoes):
+    # Um worker, sem pedidos simultâneos. Cada linha segue a ordem da rodada.
+    linhas = list(zip(ROTAS, liberacoes, envios, recepcoes, strict=True))
+    assert min(_folgas(envios)) >= 0.95, f"rota, liberação, envio, recepção: {linhas}"
+
+
+@pytest.mark.integracao
+@pytest.mark.serie
+def test_termos_em_www_dividem_o_limite_do_dominio_da_pagina(tmp_path, monkeypatch):
+    medidas = _medir_www(tmp_path, monkeypatch, LimitadorPorDominio(), time.monotonic)
+    _conferir_envios(*medidas)
+
+
+@pytest.mark.integracao
+@pytest.mark.parametrize(
+    ("atrasos", "esperados"),
+    [
+        ((None, None), [0, 1, 2, 3]),
+        ((None, 2), [0, 1, 3, 5]),
+        ((3, 2), [0, 3, 6, 9]),
+    ],
+)
+def test_issue_411_ritmo_www_com_relogio_controlado(
+    tmp_path, monkeypatch, atrasos, esperados
+):
+    instante = 0.0
+
+    def agora():
+        return instante
+
+    def avancar(segundos):
+        nonlocal instante
+        instante += segundos
+
+    def atrasar_segundo_registro(host, caminho):
+        if (host, caminho) == (WWW, "/robots.txt"):
+            avancar(0.255)
+
+    limitador = LimitadorPorDominio(relogio=agora, dormir=avancar)
+    liberacoes, envios, recepcoes = _medir_www(
+        tmp_path, monkeypatch, limitador, agora, atrasos, atrasar_segundo_registro
+    )
+    assert liberacoes == esperados
+    assert envios == esperados
+    assert recepcoes == [0, esperados[1] + 0.255, *esperados[2:]]
+    _conferir_envios(liberacoes, envios, recepcoes)
+
+
+def test_issue_411_envio_curto_reprova_mesmo_com_recepcoes_regulares():
+    # A segunda conexão atrasou antes do envio. O servidor vê intervalos de 1 s.
+    with pytest.raises(AssertionError, match="liberação, envio, recepção"):
+        _conferir_envios([0, 1, 2, 3], [0, 1.255, 2, 3], [0.255, 1.255, 2.255, 3.255])
 
 
 # ------------------------------------------------------------------ reservas
