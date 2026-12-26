@@ -62,6 +62,7 @@ from raio_x.orquestracao import (
     Disjuntor,
     ExecucaoComOrquestrador,
     OrquestradorDuravel,
+    PartidaRecusada,
     PosseDoOrquestradorPerdida,
 )
 from raio_x.orquestracao.disjuntor import EVENTO_DE_ADIAMENTO, chave_da_fonte
@@ -682,7 +683,11 @@ class ServicoInvestigacao:
             )
             try:
                 orq.executar([Node("dominio", d) for d in dominios])
-            except (ExecucaoComOrquestrador, PosseDoOrquestradorPerdida):
+            except (
+                ExecucaoComOrquestrador,
+                PosseDoOrquestradorPerdida,
+                PartidaRecusada,
+            ):
                 return
 
     def _orquestrador(
