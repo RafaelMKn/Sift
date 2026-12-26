@@ -545,6 +545,91 @@ _OPORTUNIDADES: list[Linha] = [
     ),
 ]
 
+_ICP = {"icp_id": "icp-1", "versao": 1}
+_POLITICA = {"policy_id": "politica-1", "versao": 1}
+_QUALIFICACAO = {"qualification_id": "qual-1"}
+_ATIVADA = {"sequencia": 1, "autor": "pessoa-revisora", "em": EM}
+# Os dois que passam são os que citam referência; os outros seis ficam desconhecidos.
+_GATES = {
+    "identidade": "passou",
+    "cadastro_ativo": "desconhecido",
+    "icp": "desconhecido",
+    "fit": "desconhecido",
+    "oportunidade": "desconhecido",
+    "contato": "passou",
+    "abordagem": "desconhecido",
+    "bloqueios": "desconhecido",
+}
+
+# A ordem é a dos gatilhos: os gates e as referências deles antes da qualificação, que os fecha.
+_QUALIFICACOES: list[Linha] = [
+    (
+        "icp",
+        {
+            **_ICP,
+            "obrigatorios": json.dumps([TEXTO]),
+            "impeditivos": "[]",
+            "opcionais": "[]",
+            "criado_em": EM,
+        },
+    ),
+    ("qualification_policy", {**_POLITICA, "limiar_de_fit": 7, "criado_em": EM}),
+    ("icp_ativacao", {**_ICP, **_ATIVADA}),
+    ("qualification_policy_ativacao", {**_POLITICA, **_ATIVADA}),
+    *(
+        (
+            "gate_result",
+            {
+                **_QUALIFICACAO,
+                "gate_result_id": f"gate-{gate}",
+                "gate": gate,
+                "resultado": resultado,
+                "codigo": "atendido" if resultado == "passou" else "sem_dado",
+            },
+        )
+        for gate, resultado in _GATES.items()
+    ),
+    (
+        "gate_result_claim",
+        {
+            "gate_result_id": "gate-identidade",
+            "claim_id": "claim-1",
+            "marca": _sha("telefone"),
+        },
+    ),
+    (
+        "gate_result_evidencia",
+        {
+            "gate_result_id": "gate-contato",
+            "evidence_id": "cev-1",
+            "marca": _sha(TEXTO),
+        },
+    ),
+    (
+        "qualification",
+        {
+            **_QUALIFICACAO,
+            "alvo_tipo": "company",
+            "alvo_id": "emp-1",
+            "oferta_id": "of-1",
+            "icp_id": "icp-1",
+            "icp_versao": 1,
+            "policy_id": "politica-1",
+            "policy_versao": 1,
+            "chave_da_entrada": _sha("entrada"),
+            "estado": "pending",
+            "criada_em": EM,
+            "valida_ate": DEPOIS,
+            "conteudo_sha256": _sha("qualificação"),
+        },
+    ),
+    ("qualification_vigencia", {**_QUALIFICACAO, "sequencia": 1, "em": EM}),
+    (
+        "qualification_execucao",
+        {**_QUALIFICACAO, "investigation_run_id": "exec-avulsa", "em": EM},
+    ),
+]
+
 # Entra junto da 0001 só quando o banco de snapshots já guarda comprovante: sem ele, a referência sem
 # conteúdo é um banco quebrado, e o backup a recusa.
 _REFERENCIA_DESCARTADA: Linha = (
@@ -590,6 +675,7 @@ LINHAS: dict[str, list[Linha]] = {
         )
     ],
     "0012_oportunidades": _OPORTUNIDADES,
+    "0013_qualificacao": _QUALIFICACOES,
 }
 LINHAS_DE_SNAPSHOTS: dict[str, list[Linha]] = {
     "0001_conteudo": [
@@ -667,7 +753,9 @@ def crescer(monkeypatch, pasta: Path, onde: Path, **ate: str) -> None:
                 if arquivo == "snapshots":
                     gravar(arm.snap, LINHAS_DE_SNAPSHOTS.get(versao, []))
                 else:
-                    gravar(arm.tx, LINHAS.get(versao, []))
+                    # Uma transação só: os gates entram antes da qualificação (0013).
+                    with arm.transacao_unica():
+                        gravar(arm.tx, LINHAS.get(versao, []))
                     if (
                         versao == "0001_fundacao"
                         and "0003_descarte_pagina" in snapshots

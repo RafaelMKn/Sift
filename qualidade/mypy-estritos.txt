@@ -97,8 +97,10 @@ raio_x.icp_historico
 raio_x.icp_historico.criterios
 raio_x.icp_historico.leitura
 raio_x.qualificacao
+raio_x.qualificacao.armazenamento
 raio_x.qualificacao.erros
 raio_x.qualificacao.regras
+raio_x.qualificacao.servico
 raio_x.qualificacao.tipos
 raio_x.ranking
 raio_x.ranking.configuracao
@@ -122,6 +124,7 @@ raio_x.db.sqlite_lotes
 raio_x.db.sqlite_prospeccao
 raio_x.db.sqlite_grafo
 raio_x.db.sqlite_evidencias
+raio_x.db.sqlite_qualificacao
 raio_x.execucao
 raio_x.execucao.alvo
 raio_x.execucao.analise_modelo
