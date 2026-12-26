@@ -320,7 +320,7 @@ it("um valor que não é http nem https nunca vira link", async () => {
   expect(contatos.queryByRole("link")).not.toBeInTheDocument();
 });
 
-it("sem nada gravado, cada seção diz isso; e as sem análise não trazem número nem nota", async () => {
+it("sem nada gravado, cada seção diz isso, sem número, nota nem exemplo", async () => {
   servir(() => json(detalhe("a", "Exemplo", { origens: [] })));
   abrir();
   expect(
@@ -335,12 +335,64 @@ it("sem nada gravado, cada seção diz isso; e as sem análise não trazem núme
     ["Recursos", "Nenhum site ou perfil gravado."],
   ])
     expect((await regiao(titulo)).getByText(texto)).toBeVisible();
-  for (const titulo of ["Afirmações", "Oportunidades", "Gates"]) {
-    const secao = await screen.findByRole("region", { name: titulo });
-    expect(secao).toHaveTextContent("Ainda não há análise.");
-    expect(secao.textContent).not.toMatch(/\d/);
-    expect(within(secao).queryByRole("listitem")).not.toBeInTheDocument();
-  }
+  for (const [titulo, texto] of [
+    ["Afirmações por rubrica", "Nenhuma afirmação gravada."],
+    [
+      "Oportunidades e briefing",
+      "Nenhuma oportunidade gravada para esta empresa.",
+    ],
+    ["Linha do tempo da investigação", "Nenhuma investigação registrada."],
+    ["Gates", "Indisponível."],
+    ["Reputação", "Indisponível."],
+  ])
+    expect((await regiao(titulo)).getAllByText(texto)[0]).toBeVisible();
+});
+
+it("com duas unidades, cada situação e UF diz de quem é; com um valor só, não", async () => {
+  const duas = (a: string, b: string) => ({
+    estado: "presente" as const,
+    leituras: [leitura(a), leitura(b)],
+  });
+  servir(() =>
+    json(
+      detalhe("a", "Exemplo", {
+        situacao: duas("ativa", "baixada"),
+        uf: duas("SP", "RJ"),
+        municipio: presente("Campinas"),
+        unidades: [
+          unidade("u1", { situacao: presente("ativa"), uf: presente("SP") }),
+          unidade("u2", {
+            situacao: presente("baixada"),
+            uf: presente("sp"),
+            municipio: presente("Campinas"),
+          }),
+        ],
+      }),
+    ),
+  );
+  abrir();
+  const identidade = await regiao("Identidade");
+  const donos = identidade
+    .getAllByText(/^(Unidade \d(, Unidade \d)?|Empresa)$/)
+    .map((e) => e.textContent);
+  // Situação: ativa (1), baixada (2). UF: SP nas duas, RJ só na empresa.
+  expect(donos).toEqual([
+    "Unidade 1",
+    "Unidade 2",
+    "Unidade 1, Unidade 2",
+    "Empresa",
+  ]);
+});
+
+it("abre com o foco no título e o nome mascarado na aba, e devolve a aba ao sair", async () => {
+  document.title = "Sift";
+  servir(() => json(detalhe("a", "Exemplo ***.***.***-**")));
+  const { unmount } = abrir();
+  const titulo = await screen.findByRole("heading", { level: 1 });
+  expect(titulo).toHaveFocus();
+  expect(document.title).toBe("Exemplo ***.***.***-** · Sift");
+  unmount();
+  expect(document.title).toBe("Sift");
 });
 
 function Endereco() {

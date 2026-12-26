@@ -25,6 +25,7 @@ import re
 import shutil
 import sqlite3
 import stat
+import sys
 import tarfile
 import zlib
 from contextlib import closing
@@ -41,6 +42,10 @@ MANIFESTO = "MANIFESTO.json"
 RAIZ = "dados"
 SUFIXO = ".tar.gz"
 _LIMITE_MANIFESTO = 64 * 1024 * 1024
+AVISO_DE_BLOQUEIOS = (
+    "Atenção: bloqueios de contato criados ou desfeitos depois deste backup não estão "
+    "na cópia e precisam ser refeitos."
+)
 _TEMPORARIO_ATOMICO = re.compile(r"^\..+\.[0-9a-f]{32}\.tmp$")  # arquivos.gravar_*
 
 
@@ -396,6 +401,8 @@ def restaurar_backup(
         with arquivo.open("rb") as bruto:
             _conferir_gzip(bruto)
             bruto.seek(0)
-            return _restaurar_aberto(bruto, saida)
+            restaurada = _restaurar_aberto(bruto, saida)
+        sys.stderr.write(f"{AVISO_DE_BLOQUEIOS}\n")
+        return restaurada
     except OSError as exc:
         raise ErroBackup(f"Backup ilegível ou corrompido: {exc}") from exc

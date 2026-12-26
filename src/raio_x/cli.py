@@ -480,9 +480,11 @@ def ligar_empresas(
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
     from raio_x.db.sqlite_empresas import EmpresasSqlite
     from raio_x.execucao.analise import fonte_restrita_por_politica
+    from raio_x.web.empresas_dossie import BaseDoDossie
     from raio_x.web.empresas_leitura import BaseDeEmpresas
 
-    pasta = pasta_do_banco(Path(saida).resolve())
+    raiz = Path(saida).resolve()
+    pasta = pasta_do_banco(raiz)
     restrita = fonte_restrita or fonte_restrita_por_politica
 
     @contextmanager
@@ -490,7 +492,14 @@ def ligar_empresas(
         with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
             yield EmpresasSqlite(armazenamento, restrita)
 
-    return BaseDeEmpresas(workspace_id, abrir)
+    @contextmanager
+    def abrir_dossie() -> Iterator[Any]:
+        with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
+            yield armazenamento
+
+    # A edição do briefing fica desligada até a prova de eliminação do texto livre (#328).
+    dossie = BaseDoDossie(abrir_dossie, lambda: Portfolio(raiz).listar(True), restrita)
+    return BaseDeEmpresas(workspace_id, abrir, dossie)
 
 
 def _raiz_do_catalogo(a) -> str | None:

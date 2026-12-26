@@ -34,6 +34,8 @@ Rotas (CSV de importação do portfólio e markdown são texto):
     POST /api/tarefas/consulta        {"url": "https://..."}
     GET  /api/empresas                base de empresas do Workspace, com filtros e cursor (#322)
     GET  /api/empresas/{id}           identidade, unidades, apelidos, recursos e contatos gravados
+    GET  /api/empresas/{id}/dossie    afirmações, oportunidades e linha do tempo (#328)
+    POST /api/empresas/{id}/oportunidades/{id}/briefing   versão nova do briefing; vem desligada
                                       (rotas em `web/empresas.py`; 503 sem `empresas=` ligada)
     POST /api/prospeccoes             cria a ProspectingRun: congela o QueryPlan e a prévia (#154)
     GET  /api/prospeccoes/{id}        a prospecção; /previa (?tamanho=&apos=) pagina; /selecao e /duplicar (POST)

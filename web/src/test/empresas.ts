@@ -1,5 +1,6 @@
 // Respostas sintéticas de `/api/empresas`: nenhum dado real, domínios reservados.
 import { vi } from "vitest";
+import type { Dossie } from "../empresas/dossie";
 import type {
   Campo,
   DetalheDaEmpresa,
@@ -122,13 +123,26 @@ export const json = (corpo: unknown, status = 200) =>
 export const recusa = (status: number, codigo: string, mensagem: string) =>
   json({ detail: { codigo, mensagem } }, status);
 
-/** Troca o `fetch`: cada pedido chega como URL, e as URLs pedidas ficam na lista devolvida. */
+export const DOSSIE_VAZIO: Dossie = {
+  edicao_habilitada: false,
+  afirmacoes: [],
+  ofertas: [],
+  linha_do_tempo: [],
+};
+
+/**
+ * Troca o `fetch`: cada pedido chega como URL, e as URLs pedidas ficam na lista
+ * devolvida. O dossiê tem resposta própria (vazio) e não entra na lista nem na conta.
+ */
 export function servir(
   responder: (url: URL, vez: number) => Response | Promise<Response>,
+  dossie: (pedido: RequestInit) => Response | Promise<Response> = () =>
+    json(DOSSIE_VAZIO),
 ): URL[] {
   const pedidas: URL[] = [];
-  vi.stubGlobal("fetch", async (caminho: string) => {
+  vi.stubGlobal("fetch", async (caminho: string, pedido: RequestInit) => {
     const url = new URL(caminho, "http://sift.example");
+    if (/\/(dossie|briefing)$/.test(url.pathname)) return dossie(pedido);
     pedidas.push(url);
     return responder(url, pedidas.length);
   });

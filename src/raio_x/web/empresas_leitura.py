@@ -33,6 +33,7 @@ from raio_x.empresas import IdentidadeInvalida, normalizar_nome
 from raio_x.erros import ErroSift
 from raio_x.frescor import FrescorRecusado, PoliticaFrescor, Situacao
 from raio_x.mascara_cpf import CPF_MASCARA, mascarar_cpf_no_nome
+from raio_x.web.empresas_dossie import BaseDoDossie
 
 __all__ = [
     "BaseDeEmpresas",
@@ -106,6 +107,7 @@ class BaseDeEmpresas:
 
     workspace_id: str
     abrir: Callable[[], AbstractContextManager[LeitorDeEmpresas]]
+    dossie: BaseDoDossie | None = None
 
 
 class FiltroDeEmpresasInvalido(ErroSift, ValueError):
