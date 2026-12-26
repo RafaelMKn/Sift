@@ -86,10 +86,12 @@ raio_x.claims_site
 raio_x.claims_site.proposta
 raio_x.claims_site.registro
 raio_x.oportunidades
+raio_x.oportunidades.armazenamento
 raio_x.oportunidades.briefing
 raio_x.oportunidades.entrada
 raio_x.oportunidades.erros
 raio_x.oportunidades.regras
+raio_x.oportunidades.servico
 raio_x.proposicao_ia
 raio_x.icp_historico
 raio_x.icp_historico.criterios
@@ -109,6 +111,7 @@ raio_x.db.sqlite_base
 raio_x.db.sqlite_empresas
 raio_x.db.sqlite_observacoes
 raio_x.db.sqlite_leituras
+raio_x.db.sqlite_oportunidades
 raio_x.db.sqlite_orcamento
 raio_x.db.sqlite_disjuntor
 raio_x.db.sqlite_posse

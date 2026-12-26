@@ -38,6 +38,7 @@ def test_issue_257_0010_preserva_esquema_e_dados_e_nao_reaplica(conexao) -> None
     assert banco.aplicar_migracoes(conexao, PASTA) == [
         "0010_posse_do_orquestrador",
         "0011_gatilhos_do_orcamento",
+        "0012_oportunidades",
     ]
     assert antes <= set(conexao.iterdump())
     assert conexao.execute("PRAGMA foreign_key_check").fetchall() == []
