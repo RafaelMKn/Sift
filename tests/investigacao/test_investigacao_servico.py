@@ -363,6 +363,15 @@ def banco(arm):
     }
 
 
+def encerrar_em_outro_processo(pasta, run, pedido, saida):
+    with ArmazenamentoSqlite.abrir(pasta) as arm:
+        s = servico(arm, Servidor())
+        if pedido:
+            getattr(s, pedido)(run)
+        s.executar(run)
+        saida.put((os.getpid(), s.ler(run).estado))
+
+
 def consumir_uma_vez(s, run):
     """Uma passada do consumidor do servidor, que registra o erro em vez de levantar."""
     consumidor = InvestigacoesDuraveis(None)
@@ -394,20 +403,27 @@ def test_issue_424_estado_mudado_antes_da_posse_volta_sem_gravar(
         ArmazenamentoSqlite.abrir(pasta) as dois,
     ):
         run, *_ = selecionar(um)
-        s, outro = servico(um, Servidor()), servico(dois, Servidor())
+        s = servico(um, Servidor())
         s.iniciar(P, orcamento=LIM, sites=[site(1, A)])
         gravado = {}
 
         def o_outro_encerra(_):
-            if pedido:
-                getattr(outro, pedido)(run)
-            outro.executar(run)
+            ctx = multiprocessing.get_context("spawn")
+            saida = ctx.Queue()
+            processo = ctx.Process(
+                target=encerrar_em_outro_processo, args=(pasta, run, pedido, saida)
+            )
+            processo.start()
+            processo.join(25)
+            assert processo.exitcode == 0
+            pid, estado = saida.get(timeout=2)
+            assert pid != os.getpid() and estado == final
             gravado.update(banco(dois))
 
         entre_a_checagem_e_a_posse(monkeypatch, s, o_outro_encerra)
         consumir_uma_vez(s, run)
         assert "investigacao_interrompida" not in caplog.text
-        assert outro.ler(run).estado == final
+        assert s.ler(run).estado == final
         assert gravado and banco(dois) == gravado
         s.executar(run)  # chamada repetida, já com o estado final
         assert banco(dois) == gravado
