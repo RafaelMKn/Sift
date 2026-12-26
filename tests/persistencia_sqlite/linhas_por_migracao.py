@@ -455,6 +455,82 @@ _ORCAMENTO: list[Linha] = [
     ),
 ]
 
+_ANALISE = {"oportunidade_id": "opo-1"}
+
+# A ordem é a dos gatilhos: a análise, as partes dela e só então a vigência, que a fecha.
+_OPORTUNIDADES: list[Linha] = [
+    (
+        "oportunidade",
+        {
+            **_ANALISE,
+            "alvo_tipo": "company",
+            "alvo_id": "emp-1",
+            "oferta_id": "of-1",
+            "oferta_sha256": _sha("oferta"),
+            "chave_de_entrada": _sha("entrada"),
+            "chave_da_ia": "sem_ia",
+            "versao_regras": "1",
+            "estado": "contraindicada",
+            "motivos": '["contraindicacao"]',
+            "criada_em": EM,
+            "conteudo_sha256": _sha("análise"),
+        },
+    ),
+    (
+        "oportunidade_fit",
+        {
+            **_ANALISE,
+            "estado": "pontuado",
+            "nota": 3,
+            "chave_do_fit": _sha("fit"),
+            "codigo": "fit_sintetico",
+        },
+    ),
+    ("oportunidade_fit_evidencia", {**_ANALISE, "evidence_id": "cev-1"}),
+    (
+        "oportunidade_proposicao",
+        {
+            **_ANALISE,
+            "codigo": "sem_ia",
+            "hipotese": TEXTO,
+            "pergunta": TEXTO,
+            "condicoes": "[]",
+        },
+    ),
+    (
+        "oportunidade_claim",
+        {
+            **_ANALISE,
+            "claim_id": "claim-1",
+            "papel": "contraindicacao",
+            "marca": _sha("telefone"),
+            "citado": 0,
+        },
+    ),
+    (
+        "oportunidade_claim_evidencia",
+        {**_ANALISE, "claim_id": "claim-1", "evidence_id": "cev-1"},
+    ),
+    ("oportunidade_contraindicacao", {**_ANALISE, "posicao": 0, "descricao": TEXTO}),
+    (
+        "oportunidade_contraindicacao_claim",
+        {**_ANALISE, "posicao": 0, "claim_id": "claim-1"},
+    ),
+    ("oportunidade_vigencia", {**_ANALISE, "sequencia": 1, "em": EM}),
+    (
+        "briefing_versao",
+        {
+            **_ANALISE,
+            "versao": 2,
+            "autor": "pessoa-revisora",
+            "motivo": "ajuste sintético",
+            "texto_da_pessoa": TEXTO,
+            "em": DEPOIS,
+            "conteudo_sha256": _sha(TEXTO),
+        },
+    ),
+]
+
 LINHAS: dict[str, list[Linha]] = {
     "0001_fundacao": _FUNDACAO,
     "0002_migracao_beta": _MIGRACAO_BETA,
@@ -485,6 +561,7 @@ LINHAS: dict[str, list[Linha]] = {
             },
         )
     ],
+    "0012_oportunidades": _OPORTUNIDADES,
 }
 LINHAS_DE_SNAPSHOTS: dict[str, list[Linha]] = {
     "0001_conteudo": [

@@ -50,6 +50,7 @@ grep -oE 'tests/[^`]+\.py::test_\w+' docs/engenharia/bateria-adversarial.md | so
 - `tests/site/test_conector_texto.py::test_destino_perigoso_nao_vira_link`: `javascript:` e parecidos.
 - `tests/site/test_transporte_limites.py::test_bomba_de_compressao_nao_aloca_alem_do_limite`: resposta pequena que expande sem fim.
 - `tests/site/test_link_malformado_lote.py::test_issue_274_lote_com_link_malformado_entrega_os_dois`: link que não se interpreta não derruba o lote.
+- `tests/site/test_site_apos_embed.py::test_issue_362_extracao_apos_embed`: `<embed>` não apaga o texto, o CNPJ nem os contatos que vêm depois.
 - `tests/test_pipeline.py::test_injecao_detectada_pelo_g20_e_removida_antes_do_llm`: instrução para a IA escrita na página.
 - `tests/validador_ia/test_validador_ia_injecao.py::test_injecao_obedecida_pela_ia_nao_muda_a_decisao`: mesmo que a IA obedeça, a decisão não muda.
 - `tests/planejador_ia/test_planejador_ia.py::test_injecao_obedecida_pela_ia_nao_sai_da_lista_nem_aparece_no_retrato`: a IA não escolhe ação fora da lista.
@@ -148,9 +149,8 @@ O banco desses testes cresce versão a versão: cada migração roda sobre as li
 
 ## Lacunas
 
-- **Lista, exportação da lista e bloqueio de contato:** ainda não existem na `main`. As linhas entram aqui junto com essas partes.
+- **Lista, exportação da lista e bloqueio de contato:** as regras de lista, histórico e bloqueio estão na `main` ([#317](https://github.com/RafaelMKn/Sift/issues/317), testadas em [`tests/listas/`](../../tests/listas/)), ainda sem gravação em banco, rota nem exportação. Os casos daqui entram junto com essas partes.
 - **Retenção e supressão de dados do Lead:** a #56 pede, e a `main` ainda não as tem. O que existe é a remoção do conteúdo de Snapshot sem referência, testada em [`test_retencao_conteudo.py`](../../tests/persistencia_sqlite/test_retencao_conteudo.py).
-- **Texto depois de `<embed>`:** a página que tem essa marca perde o conteúdo que vem depois dela, inclusive CNPJ e contatos. É um defeito achado por esta bateria, a corrigir em issue própria.
 - **Postgres:** o `pg_dump` antes de migrar tem teste (`test_db_migrar_backup.py`), mas nenhum teste restaura o dump. O Beta usa SQLite ([ADR 0011](../adr/0011-armazenamento-beta.md)).
 
 ## O que só a jornada completa prova
