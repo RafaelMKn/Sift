@@ -83,6 +83,9 @@ raio_x.oportunidades.entrada
 raio_x.oportunidades.erros
 raio_x.oportunidades.regras
 raio_x.proposicao_ia
+raio_x.icp_historico
+raio_x.icp_historico.criterios
+raio_x.icp_historico.leitura
 raio_x.qualificacao
 raio_x.qualificacao.erros
 raio_x.qualificacao.regras
