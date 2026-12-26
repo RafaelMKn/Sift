@@ -2,7 +2,8 @@
 
 Funções puras, comuns ao prazo único e à política por campo e fonte.
 
-Ordem de decisão (a primeira que vale):
+Evidências substituídas ficam no histórico. Se eram os únicos apoios, o Claim fica
+`desatualizado`. Nos demais casos, só os vínculos não substituídos entram na decisão:
 
 1. `desconhecido`: nenhuma evidência sustenta o Claim. Uma evidência que diverge do valor do
    Claim (`nao_sustenta` pelo método `campo`) não sustenta: ela fica consultável, mas sozinha
@@ -29,6 +30,7 @@ from datetime import datetime, timedelta
 from raio_x.evidencias.relevancia import normalizar
 from raio_x.evidencias.tipos import (
     EstadoClaim,
+    Evidence,
     EvidenciaDoClaim,
     TipoEvidencia,
     Veredito,
@@ -61,6 +63,26 @@ def sustentam(evidencias: Iterable[EvidenciaDoClaim]) -> tuple[EvidenciaDoClaim,
     return tuple(e for e in evidencias if e.ref.relevancia is Veredito.SUSTENTA)
 
 
+def evidencias_substituidas(
+    observadas: Iterable[Evidence], *, agora: datetime
+) -> set[str]:
+    """Recebe evidências com observação de um mesmo alvo e Workspace, de todos os campos."""
+    coletas: dict[str, tuple[str, datetime]] = {}
+    ultimas: dict[str, datetime] = {}
+    for e in observadas:
+        try:
+            instante = datetime.fromisoformat(e.coletada_em)
+            if instante.tzinfo is None or instante > agora:
+                continue
+        except (TypeError, ValueError):
+            # Na dúvida não substitui. A política ainda valida cada apoio do Claim.
+            continue
+        url = e.url_origem
+        coletas[e.evidence_id] = (url, instante)
+        ultimas[url] = max(ultimas.get(url, instante), instante)
+    return {eid for eid, (url, em) in coletas.items() if em < ultimas[url]}
+
+
 def em_conflito(pares: Iterable[tuple[str, str]]) -> bool:
     """Há duas evidências diferentes que mostram valores distintos (normalizados).
 
@@ -83,8 +105,11 @@ def derivar_estado(
     conflito: bool,
     agora: datetime,
     prazo: timedelta,
+    houve_apoio: bool = False,
 ) -> EstadoClaim:
-    previo = estado_antes_do_frescor(sustentam_o_claim, conflito=conflito)
+    previo = estado_antes_do_frescor(
+        sustentam_o_claim, conflito=conflito, houve_apoio=houve_apoio
+    )
     if previo is not None:
         return previo
     recente = max(
@@ -94,10 +119,13 @@ def derivar_estado(
 
 
 def estado_antes_do_frescor(
-    sustentam_o_claim: Sequence[EvidenciaDoClaim], *, conflito: bool
+    sustentam_o_claim: Sequence[EvidenciaDoClaim],
+    *,
+    conflito: bool,
+    houve_apoio: bool = False,
 ) -> EstadoClaim | None:
     if not sustentam_o_claim:
-        return EstadoClaim.DESCONHECIDO
+        return EstadoClaim.DESATUALIZADO if houve_apoio else EstadoClaim.DESCONHECIDO
     if conflito:
         return EstadoClaim.CONFLITANTE
     if all(e.evidencia.restrita for e in sustentam_o_claim):

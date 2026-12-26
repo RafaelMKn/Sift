@@ -146,7 +146,15 @@ O EvidenceRef grava o veredito, o método, o `valor_evidenciado` e o `valor_sha2
 
 ## Estados
 
-O serviço lê os vínculos já gravados no Workspace e usa o relógio injetado. `situacao(ws, claim_id, *, prazo)` aplica um único `timedelta` positivo a todos os apoios. `situacao_por_politica(ws, claim_id, *, politica)` recebe uma [`PoliticaFrescor`](frescor.md) e calcula o prazo de cada apoio. Nos dois métodos, a primeira condição satisfeita decide o estado.
+O serviço lê os vínculos já gravados no Workspace e usa o relógio injetado. `situacao(ws, claim_id, *, prazo)` aplica um único `timedelta` positivo a todos os apoios. `situacao_por_politica(ws, claim_id, *, politica)` recebe uma [`PoliticaFrescor`](frescor.md) e calcula o prazo de cada apoio. Nos dois métodos, o serviço primeiro identifica as evidências substituídas conforme a [decisão da #394](https://github.com/RafaelMKn/Sift/issues/394#issuecomment-8080099212).
+
+### Quando a página muda
+
+Uma Evidence com observação sai do cálculo quando outra Evidence com observação comprova uma coleta posterior da mesma `url_origem`, para o mesmo alvo (tipo e ID) no mesmo Workspace. Se a observação não indicar alvo, vale o vínculo com o Claim consultado ou com outro Claim daquele alvo. Uma observação compartilhada pode assim perder a validade para uma unidade e continuar valendo para outra. Uma observação que indica outro alvo não comprova a mudança.
+
+A comparação usa o instante de `coletada_em` do Snapshot, independentemente da ordem de gravação. Empate, coleta futura, tentativa sem evidência ou página que falhou não substituem o apoio anterior. O serviço considera todos os campos da página antes de verificar conflito. Se a nova coleta traz a razão social e deixou de trazer o telefone, o telefone antigo perde o apoio daquela página. Outra página continua com a própria data e o próprio prazo.
+
+A consulta mantém os vínculos originais em `evidencias`, com as datas e restrições de acesso. Ela não relê o conteúdo nem grava no banco. Se todos os apoios foram substituídos, o estado é `desatualizado`, com `prazo` e `vence_em` nulos. Nos demais casos, só os vínculos não substituídos participam da tabela abaixo, na ordem indicada.
 
 | Estado | Condição |
 | --- | --- |
@@ -169,7 +177,7 @@ Em `evidencias`, apenas `servico.py` e `tipos.py` importam a interface pública 
 
 `SituacaoPorPolitica` estende `SituacaoDoClaim` com o hash `politica`, o `prazo` aplicado (`dias`, `regra`, `versao`) e `vence_em` em UTC. Para `desconhecido`, `conflitante` e `restrito`, o estado já está decidido antes da avaliação de validade. Nesses casos `prazo` e `vence_em` são `None`.
 
-Para os demais estados, o serviço normaliza o campo do Claim como na relevância (`Telefone` vira `telefone`). Cada vínculo `sustenta` usa a data de coleta da Evidence e a `politica_fonte` da ocorrência de origem do Snapshot no mesmo Workspace. A tabela fechada `FONTES_DE_FRESCOR` em [servico.py](../../src/raio_x/evidencias/servico.py) cobre os títulos de `FONTES_DE_POLITICA` e a migração `legado-beta` (`legado_beta`). A Receita usa `rfb` e os sites usam `site`. O campo livre `fonte` pode conter uma URL e não decide a validade. Uma política de origem fora da tabela causa `FrescorRecusado` com código `fonte_desconhecida`, sem repetir a entrada.
+Para os demais estados, o serviço normaliza o campo do Claim como na relevância (`Telefone` vira `telefone`). Cada vínculo `sustenta` não substituído usa a data de coleta da Evidence e a `politica_fonte` da ocorrência de origem do Snapshot no mesmo Workspace. A tabela fechada `FONTES_DE_FRESCOR` em [servico.py](../../src/raio_x/evidencias/servico.py) cobre os títulos de `FONTES_DE_POLITICA` e a migração `legado-beta` (`legado_beta`). A Receita usa `rfb` e os sites usam `site`. O campo livre `fonte` pode conter uma URL e não decide a validade. Uma política de origem fora da tabela causa `FrescorRecusado` com código `fonte_desconhecida`, sem repetir a entrada.
 
 O prazo informado é o do apoio que vence por último, mesmo quando já venceu. Em empate vale o primeiro vínculo na ordem de leitura. O instante `vence_em` ainda é válido. Um microssegundo depois o Claim fica `desatualizado`. Trocar a política e consultar de novo usa os metadados locais, sem ler o conteúdo do Snapshot, consultar a rede ou alterar o histórico.
 

@@ -39,6 +39,7 @@ from raio_x.evidencias.estado import (
     em_conflito,
     estado_antes_do_frescor,
     estado_com_frescor,
+    evidencias_substituidas,
     sustentam,
 )
 from raio_x.evidencias.relevancia import (
@@ -551,6 +552,10 @@ class ServicoEvidencias:
         """Todas as Evidences ligadas ao Claim, inclusive as que não o sustentam, na ordem do vínculo."""
         ws = validar_workspace(workspace_id)
         claim = self._claim_de(ws, claim_id)
+        return self._vinculos(claim)
+
+    def _vinculos(self, claim: Claim) -> tuple[EvidenciaDoClaim, ...]:
+        ws = claim.workspace_id
         return tuple(
             EvidenciaDoClaim(
                 _ref(r),
@@ -629,12 +634,13 @@ class ServicoEvidencias:
                 "O prazo precisa ser um intervalo de tempo positivo."
             )
         claim = self._claim_de(ws, claim_id)
-        todas = self.evidencias_do_claim(ws, claim.claim_id)
-        sustentam_o_claim = sustentam(todas)
+        agora = datetime.fromisoformat(self._instante())
+        todas, apoios, conflito = self._para_calculo(claim, agora)
         estado = derivar_estado(
-            sustentam_o_claim,
-            conflito=self._em_conflito(ws, claim),
-            agora=datetime.fromisoformat(self._instante()),
+            apoios,
+            conflito=conflito,
+            houve_apoio=bool(sustentam(todas)),
+            agora=agora,
             prazo=prazo,
         )
         return SituacaoDoClaim(claim, estado, self.valor_vigente(ws, claim_id), todas)
@@ -645,12 +651,13 @@ class ServicoEvidencias:
         """O Claim vence quando vence o último apoio, mesmo que coletado antes."""
         ws = validar_workspace(workspace_id)
         claim = self._claim_de(ws, claim_id)
-        todas = self.evidencias_do_claim(ws, claim.claim_id)
-        apoios = sustentam(todas)
-        estado = estado_antes_do_frescor(apoios, conflito=self._em_conflito(ws, claim))
+        agora = self._agora()
+        todas, apoios, conflito = self._para_calculo(claim, agora)
+        estado = estado_antes_do_frescor(
+            apoios, conflito=conflito, houve_apoio=bool(sustentam(todas))
+        )
         prazo = vence_em = None
         if estado is None:
-            agora = self._agora()
             campo = normalizar(claim.campo)
             avaliacoes = (
                 politica.avaliar(
@@ -690,30 +697,64 @@ class ServicoEvidencias:
             raise FrescorRecusado("fonte_desconhecida")
         return FONTES_DE_FRESCOR[politica]
 
-    def _em_conflito(self, ws: str, claim: Claim) -> bool:
-        return not aceita_varios_valores(claim.campo) and em_conflito(
-            self._valores_por_evidencia(ws, claim)
+    def _observada_no_alvo(self, e: Evidence, alvo: Alvo) -> bool:
+        if not e.observation_id:
+            return False
+        obs = self._obs.obter_observacao(e.workspace_id, e.observation_id)
+        if (
+            not obs
+            or obs.get("workspace_id") != e.workspace_id
+            or obs.get("snapshot_id") != e.snapshot_id
+        ):
+            return False
+        # Sem alvo explícito, vale o vínculo com o Claim deste alvo (claims_site).
+        return (obs.get("alvo_tipo"), obs.get("alvo_id")) in (
+            (None, None),
+            (alvo.tipo, alvo.id),
         )
 
-    def _valores_por_evidencia(self, ws: str, claim: Claim) -> list[tuple[str, str]]:
-        """Pares `(evidence_id, hash do valor)` das evidências que se pronunciam, para o alvo e campo.
+    def _para_calculo(
+        self, claim: Claim, agora: datetime
+    ) -> tuple[tuple[EvidenciaDoClaim, ...], tuple[EvidenciaDoClaim, ...], bool]:
+        """Histórico do Claim, apoios não substituídos e conflito atual."""
+        ws, alvo = claim.workspace_id, claim.alvo
+        linhas = self._arm.listar_claims_do_alvo(ws, alvo.tipo, alvo.id)
+        por_claim = {irmao: self._vinculos(irmao) for irmao in map(_claim, linhas)}
+        todas = por_claim[claim]
+        # Uma observação de outro campo pode comprovar que a página mudou.
+        unicas = {
+            v.evidencia.evidence_id: v.evidencia
+            for vinculos in por_claim.values()
+            for v in vinculos
+        }
+        substituidas = evidencias_substituidas(
+            (e for e in unicas.values() if self._observada_no_alvo(e, alvo)),
+            agora=agora,
+        )
+        apoios = sustentam(e for e in todas if e.ref.evidence_id not in substituidas)
+        conflito = not aceita_varios_valores(claim.campo) and em_conflito(
+            self._valores_por_evidencia(claim, por_claim, substituidas)
+        )
+        return todas, apoios, conflito
 
-        Entram as evidências do Claim e as dos Claims irmãos (mesmo alvo e campo) que sustentam
-        ou que divergem pelo método `campo` (a observação mostra outro valor). O valor registrado
-        no próprio Claim **não** entra: a afirmação não é evidência (L-104). Guardar o
-        `evidence_id` junto do valor impede contar a mesma Evidence duas vezes quando ela está
-        ligada a Claims irmãos com valores diferentes.
-        """
+    @staticmethod
+    def _valores_por_evidencia(
+        claim: Claim,
+        por_claim: dict[Claim, tuple[EvidenciaDoClaim, ...]],
+        substituidas: set[str],
+    ) -> list[tuple[str, str]]:
+        """Pares de ID e hash do mesmo campo. Vários vínculos não criam evidências (L-104)."""
         pares: list[tuple[str, str]] = []
         chave = normalizar(claim.campo)
-        for linha in self._arm.listar_claims_do_alvo(
-            ws, claim.alvo.tipo, claim.alvo.id
-        ):
-            irmao = _claim(linha)
+        for irmao, vinculos in por_claim.items():
             if normalizar(irmao.campo) != chave:
                 continue
-            for e in self.evidencias_do_claim(ws, irmao.claim_id):
+            for e in vinculos:
                 valor = e.ref.valor_sha256
-                if valor is not None and _se_pronuncia(e.ref):
+                if (
+                    e.ref.evidence_id not in substituidas
+                    and valor is not None
+                    and _se_pronuncia(e.ref)
+                ):
                     pares.append((e.ref.evidence_id, valor))
         return pares

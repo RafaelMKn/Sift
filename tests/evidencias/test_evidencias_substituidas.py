@@ -1,0 +1,281 @@
+"""Mudança de página na consulta de Claims (#394), sem rede ou dados reais."""
+
+import hashlib
+from datetime import timedelta, timezone
+
+import pytest
+from evidencias_sinteticas import (
+    ALVO,
+    INICIO,
+    OUTRO_ALVO,
+    POLITICA_RESTRITA,
+    TEL_1,
+    URL,
+    WS_A,
+    WS_B,
+    ObservacoesSinteticas,
+)
+from evidencias_sqlite_suporte import AGORA, abrir_backend, servico_sobre
+
+from raio_x.evidencias import EstadoClaim, TrechoNaoEncontrado
+from raio_x.execucao.cadastro import POLITICA as RFB
+from raio_x.frescor import PoliticaFrescor
+from raio_x.site.manifesto import FONTE_SITES
+
+DIA = timedelta(days=1)
+NOVA = INICIO + DIA
+OUTRA = URL + "/outra"
+POLITICA = PoliticaFrescor(
+    "teste", {"telefone": 20, "razao_social": 20}, {"site": 10, "rfb": 3}, 2
+)
+NOME = "Exemplo Antigo"
+NOVO = "Exemplo Atual"
+
+
+@pytest.fixture(params=["memoria", "sqlite"])
+def c(request, tmp_path):
+    backend = abrir_backend(request.param, tmp_path)
+    try:
+        yield Cenario(backend)
+    finally:
+        backend.fechar()
+
+
+class Cenario:
+    def __init__(self, backend):
+        self.obs = backend.observacoes
+        self.banco = backend._abertos[0] if backend.pasta else None
+        self.s, self.relogio = servico_sobre(backend.armazenamento, self.obs)
+        self.relogio.avancar(DIA)
+
+    def claim(self, valor=TEL_1, *, alvo=ALVO, ws=WS_A):
+        return self.s.registrar_claim(
+            ws,
+            alvo=alvo,
+            campo="telefone" if valor == TEL_1 else "razao_social",
+            valor=valor,
+            dimensao="comercial",
+            natureza="fato",
+        ).entidade
+
+    def pagina(
+        self,
+        claim,
+        sid,
+        em,
+        *,
+        url=URL,
+        fonte=FONTE_SITES,
+        observar=True,
+        alvo_obs=None,
+        falhar=False,
+    ):
+        ws = claim.workspace_id
+        texto = f"Cadastro: {claim.valor}"
+        conteudo = f"<p>{texto}</p>".encode()
+        oid = f"obs-{sid}" if observar else None
+        if isinstance(self.obs, ObservacoesSinteticas):
+            self.obs.adicionar_snapshot(
+                ws, sid, conteudo, politica=fonte, capturado_em=em
+            )
+            if oid:
+                self.obs.adicionar_observacao(
+                    ws, oid, sid, claim.campo, claim.valor, alvo_obs
+                )
+        else:
+            self._pagina_sqlite(claim, sid, em, url, fonte, conteudo, oid, alvo_obs)
+        ev = self.s.registrar_evidencia(
+            ws,
+            snapshot_id=sid,
+            url_origem=url,
+            tipo="observado",
+            observation_id=oid,
+            trecho="Texto ausente" if falhar else texto,
+        ).entidade
+        self.s.vincular(ws, claim.claim_id, ev.evidence_id)
+        return ev
+
+    def _pagina_sqlite(self, claim, sid, em, url, fonte, conteudo, oid, alvo):
+        ws = claim.workspace_id
+        assert self.obs.inserir_ocorrencia(
+            ws, sid, "dominio", "example.com", "site", url, sid, fonte, AGORA
+        )
+        assert self.obs.gravar_snapshot(
+            ws,
+            sid,
+            sid,
+            hashlib.sha256(conteudo).hexdigest(),
+            conteudo,
+            em.isoformat(),
+            AGORA,
+        )
+        if not oid:
+            return
+        if alvo:
+            self.banco.empresas.inserir_company(ws, alvo.id, "Exemplo", None, AGORA)
+        assert self.obs.inserir_observacao(
+            ws,
+            oid,
+            dict(
+                snapshot_id=sid,
+                occurrence_id=sid,
+                recurso_tipo="dominio",
+                recurso_valor="example.com",
+                alvo_tipo=alvo.tipo if alvo else None,
+                alvo_id=alvo.id if alvo else None,
+                campo=claim.campo,
+                valor=claim.valor,
+                politica_fonte=fonte,
+                versao_extracao="1",
+                lido_em=em.isoformat(),
+            ),
+            AGORA,
+        )
+
+    def conferir(self, claim, estado, *historico, vence=None, prazo=10 * DIA):
+        chave = claim.workspace_id, claim.claim_id
+        fixo = self.s.situacao(*chave, prazo=prazo)
+        atual = self.s.situacao_por_politica(*chave, politica=POLITICA)
+        assert fixo.estado is atual.estado is estado
+        assert atual.vence_em == vence
+        assert atual.politica == POLITICA.hash
+        assert fixo.evidencias == atual.evidencias == self.s.evidencias_do_claim(*chave)
+        assert tuple(e.evidencia for e in atual.evidencias) == historico
+        return atual
+
+
+@pytest.mark.parametrize("inverter", [False, True])
+def test_issue_394_razao_social_por_coleta_sem_regravar(c, inverter):
+    antiga, nova = c.claim(NOME), c.claim(NOVO)
+    ordem = [(antiga, "antiga", INICIO), (nova, "nova", NOVA)]
+    if inverter:
+        ordem.reverse()
+    primeiro, sid, coleta = ordem[0]
+    e1 = c.pagina(primeiro, sid, coleta)
+    antes = c.conferir(primeiro, EstadoClaim.OBSERVADO, e1, vence=coleta + 10 * DIA)
+    revisoes = c.s.historico(WS_A, primeiro.claim_id)
+    e2 = c.pagina(*ordem[1])
+    velha, recente = (e2, e1) if inverter else (e1, e2)
+    assert (velha.coletada_em, recente.coletada_em) == (
+        INICIO.isoformat(),
+        NOVA.isoformat(),
+    )
+    if c.banco:
+        conexoes = c.banco.tx, c.banco.snap
+        mudancas = [db.total_changes for db in conexoes]
+        for db in conexoes:
+            db.execute("PRAGMA query_only=ON")
+    for _ in range(2):
+        historica = c.conferir(antiga, EstadoClaim.DESATUALIZADO, velha)
+        assert historica.prazo is None
+        c.conferir(nova, EstadoClaim.OBSERVADO, recente, vence=NOVA + 10 * DIA)
+        assert c.s.historico(WS_A, primeiro.claim_id) == revisoes
+        assert c.s.evidencias_do_claim(WS_A, primeiro.claim_id) == antes.evidencias
+    if c.banco:
+        assert [db.total_changes for db in conexoes] == mudancas
+        for db in conexoes:
+            db.execute("PRAGMA query_only=OFF")
+
+
+def test_issue_394_telefone_retirado_e_observacao_compartilhada(c):
+    a, b = c.claim(), c.claim(alvo=OUTRO_ALVO)
+    tel = c.pagina(a, "tel", INICIO)
+    c.s.vincular(WS_A, b.claim_id, tel.evidence_id)
+    c.pagina(c.claim(NOVO), "sem-telefone", NOVA)
+    c.conferir(a, EstadoClaim.DESATUALIZADO, tel)
+    c.conferir(b, EstadoClaim.OBSERVADO, tel, vence=INICIO + 10 * DIA)
+
+
+def test_issue_394_telefone_mantido(c):
+    claim = c.claim()
+    velha = c.pagina(claim, "anterior", INICIO)
+    nova = c.pagina(claim, "atual", NOVA)
+    c.relogio.avancar(10 * DIA)
+    c.conferir(claim, EstadoClaim.OBSERVADO, velha, nova, vence=NOVA + 10 * DIA)
+
+
+def test_issue_394_apoio_independente_no_limite_e_depois(c):
+    claim = c.claim()
+    outra = c.pagina(claim, "cadastro", INICIO - DIA, url=OUTRA, fonte=RFB)
+    tel = c.pagina(claim, "telefone", INICIO)
+    c.pagina(c.claim(NOVO), "sem-telefone", NOVA)
+    c.relogio.avancar(DIA)
+    for estado in (EstadoClaim.OBSERVADO, EstadoClaim.DESATUALIZADO):
+        atual = c.conferir(
+            claim, estado, outra, tel, vence=INICIO + 2 * DIA, prazo=3 * DIA
+        )
+        assert atual.prazo.dias == 3
+        assert atual.prazo.regra == "fonte"
+        c.relogio.avancar(timedelta(microseconds=1))
+
+
+@pytest.mark.parametrize("parcial", [False, True])
+def test_issue_394_falha_preserva_pagina_do_telefone(c, parcial):
+    claim = c.claim()
+    tel = c.pagina(claim, "inicial", INICIO)
+    nome = c.claim(NOVO)
+    with pytest.raises(TrechoNaoEncontrado):
+        c.pagina(nome, "falhou", NOVA, falhar=True)
+    c.conferir(nome, EstadoClaim.DESCONHECIDO)
+    if parcial:
+        c.pagina(nome, "outra", NOVA, url=OUTRA)
+    c.conferir(claim, EstadoClaim.OBSERVADO, tel, vence=INICIO + 10 * DIA)
+
+
+@pytest.mark.parametrize("mesma_url", [True, False])
+def test_issue_394_empate_ou_outra_pagina_conflitam(c, mesma_url):
+    a, b = c.claim(NOME), c.claim(NOVO)
+    primeira = c.pagina(a, "primeira", INICIO)
+    mesmo_instante = INICIO.astimezone(timezone(timedelta(hours=-3)))
+    segunda = c.pagina(b, "segunda", mesmo_instante, url=URL if mesma_url else OUTRA)
+    c.conferir(a, EstadoClaim.CONFLITANTE, primeira)
+    c.conferir(b, EstadoClaim.CONFLITANTE, segunda)
+
+
+@pytest.mark.parametrize(
+    "caso", ["workspace", "alvo", "observacao_alheia", "sem_anterior", "sem_nova"]
+)
+def test_issue_394_sem_prova_da_atualizacao(c, caso):
+    claim = c.claim()
+    tel = c.pagina(claim, "inicio", INICIO, observar=caso != "sem_anterior")
+    nome = c.claim(
+        NOVO,
+        ws=WS_B if caso == "workspace" else WS_A,
+        alvo=OUTRO_ALVO if caso == "alvo" else ALVO,
+    )
+    c.pagina(
+        nome,
+        "nova",
+        NOVA,
+        observar=caso != "sem_nova",
+        alvo_obs=OUTRO_ALVO if caso == "observacao_alheia" else None,
+    )
+    c.conferir(claim, EstadoClaim.OBSERVADO, tel, vence=INICIO + 10 * DIA)
+
+
+def test_issue_394_livre_substituida_nao_libera_restrita(c):
+    claim = c.claim()
+    livre = c.pagina(claim, "livre", INICIO)
+    restrita = c.pagina(claim, "restrita", NOVA, fonte=POLITICA_RESTRITA)
+    atual = c.conferir(claim, EstadoClaim.RESTRITO, livre, restrita)
+    assert atual.evidencias[-1].ref.valor_evidenciado is None
+    assert restrita.trecho is None
+
+
+def test_issue_394_alvo_explicito_so_substitui_apos_coleta(c):
+    claim = c.claim()
+    tel = c.pagina(claim, "tel", INICIO, alvo_obs=ALVO)
+    c.pagina(c.claim(NOVO), "posterior", NOVA + DIA, alvo_obs=ALVO)
+    c.conferir(claim, EstadoClaim.OBSERVADO, tel, vence=INICIO + 10 * DIA)
+    c.relogio.avancar(DIA)
+    c.conferir(claim, EstadoClaim.DESATUALIZADO, tel)
+
+
+def test_issue_394_vinculo_divergente_nao_ressuscita_conflito(c):
+    antiga, nova = c.claim(NOME), c.claim(NOVO)
+    anterior = c.pagina(antiga, "antiga", INICIO)
+    c.s.vincular(WS_A, nova.claim_id, anterior.evidence_id)
+    atual = c.pagina(nova, "nova", NOVA)
+    c.s.vincular(WS_A, antiga.claim_id, atual.evidence_id)
+    c.conferir(antiga, EstadoClaim.DESATUALIZADO, anterior, atual)
+    c.conferir(nova, EstadoClaim.OBSERVADO, anterior, atual, vence=NOVA + 10 * DIA)
