@@ -122,8 +122,34 @@ class Dossie:
             natureza=natureza,
             claim_id=claim_id or self._id(),
         ).entidade.claim_id
-        if sem_evidencia:
-            return claim
+        if not sem_evidencia:
+            self.coletar(
+                company_id,
+                claim,
+                campo,
+                valor,
+                run=run,
+                politica=politica,
+                ha_dias=ha_dias,
+                endereco=endereco,
+            )
+        return claim
+
+    def coletar(
+        self,
+        company_id: str,
+        claim: str,
+        campo: str,
+        valor: str,
+        *,
+        run: str,
+        politica: str = POLITICA,
+        ha_dias: int = 1,
+        endereco: str = ENDERECO,
+        pagina: str | None = None,
+    ) -> None:
+        """Uma leitura que apoia o Claim; com `pagina`, a coleta seguinte dela substitui esta."""
+        endereco = pagina or endereco
         recurso = self.empresas.registrar_recurso(
             self.ws, "dominio", "example.com"
         ).entidade
@@ -131,14 +157,17 @@ class Dossie:
             self.ws,
             recurso,
             fonte="site",
-            referencia_de_origem=self._id(),
+            referencia_de_origem=pagina or self._id(),
             execucao=run,
             politica_fonte=politica,
         ).entidade
         quando = AGORA - timedelta(days=ha_dias)
         trecho = f"{campo}: {valor}"
         snapshot = self.observacoes.registrar_snapshot(
-            self.ws, ocorrencia, f"<p>{trecho}</p>".encode(), capturado_em=quando
+            self.ws,
+            ocorrencia,
+            f"<p>{trecho} ({ha_dias})</p>".encode(),
+            capturado_em=quando,
         ).entidade
         observacao = self.observacoes.registrar_observacao(
             self.ws,
@@ -161,7 +190,6 @@ class Dossie:
             evidence_id=self._id(),
         ).entidade
         self.evidencias.vincular(self.ws, claim, evidencia.evidence_id)
-        return claim
 
     def analisar(self, company_id: str, claims: list[str], **textos: str) -> str:
         oferta = OfertaAnalisada(

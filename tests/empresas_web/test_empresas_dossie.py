@@ -3,12 +3,13 @@
 import json
 
 import pytest
-from base_sintetica import AGORA, CPF_SINTETICO, OUTRO_WS
+from base_sintetica import AGORA, CPF_SINTETICO, OUTRO_WS, POLITICA_RESTRITA
 from dossie_sintetico import (
     ENDERECO,
     HIPOTESE,
     OFERTA,
     PERGUNTA,
+    POLITICA,
     SEGREDO,
     Dossie,
     semear_completa,
@@ -103,6 +104,80 @@ def test_valor_restrito_nao_sai_da_api(api, ids):
     ] == [(True, None, None)]
     # Par oposto: o valor de fonte aberta sai.
     assert "somente por telefone" in corpo
+
+
+def pagina_recoletada(tmp_path, monkeypatch, antes, depois, campo_depois="telefone"):
+    """A mesma página coletada há 5 dias e há 1 dia; com análise enquanto ela era aberta."""
+    d = Dossie(tmp_path / "saida")
+    try:
+        company = d.empresa("Página Exemplo", "empresa-dossie")
+        telefone = d.afirmar(company, "telefone", SEGREDO, run="", sem_evidencia=True)
+        d.coletar(
+            company,
+            telefone,
+            "telefone",
+            SEGREDO,
+            run=d.investigacao(),
+            politica=antes,
+            ha_dias=5,
+            pagina=ENDERECO,
+        )
+        if antes == POLITICA:
+            d.analisar(company, [telefone])
+        if campo_depois == "telefone":
+            outra = telefone
+        else:
+            outra = d.afirmar(company, campo_depois, "x", run="", sem_evidencia=True)
+        d.coletar(
+            company,
+            outra,
+            campo_depois,
+            SEGREDO if outra == telefone else "x",
+            run=d.investigacao(),
+            politica=depois,
+            ha_dias=1,
+            pagina=ENDERECO,
+        )
+        if antes != POLITICA and depois == POLITICA and outra == telefone:
+            d.analisar(company, [telefone])
+    finally:
+        d.fechar()
+    with TestClient(app_de(tmp_path, monkeypatch, edicao=False)) as c:
+        corpo = c.get(ROTA).text
+    dossie = json.loads(corpo)
+    fatos = [
+        f["valor"]
+        for o in dossie["ofertas"]
+        for f in o["analises"][0]["briefing"]["fatos"]
+    ]
+    return por_claim(dossie)[telefone], fatos, corpo
+
+
+def test_pagina_aberta_que_virou_restrita_nao_mostra_o_valor(tmp_path, monkeypatch):
+    afirmacao, fatos, corpo = pagina_recoletada(
+        tmp_path, monkeypatch, POLITICA, POLITICA_RESTRITA
+    )
+    assert (afirmacao["estado"], afirmacao["valor"]) == ("restrito", None)
+    assert fatos == [None]
+    # Nem pelo trecho da leitura antiga da mesma página.
+    assert SEGREDO not in corpo
+
+
+def test_pagina_restrita_que_virou_aberta_mostra_o_valor(tmp_path, monkeypatch):
+    afirmacao, fatos, _ = pagina_recoletada(
+        tmp_path, monkeypatch, POLITICA_RESTRITA, POLITICA
+    )
+    assert (afirmacao["estado"], afirmacao["valor"]) == ("observado", SEGREDO)
+    assert fatos == [SEGREDO]
+
+
+def test_leitura_restrita_substituida_nao_libera_o_valor(tmp_path, monkeypatch):
+    """A coleta seguinte já não traz o telefone: sem apoio atual, vale o histórico."""
+    afirmacao, _, corpo = pagina_recoletada(
+        tmp_path, monkeypatch, POLITICA_RESTRITA, POLITICA, campo_depois="horario"
+    )
+    assert (afirmacao["estado"], afirmacao["valor"]) == ("desatualizado", None)
+    assert SEGREDO not in corpo
 
 
 def test_o_cpf_sai_mascarado(api, ids):

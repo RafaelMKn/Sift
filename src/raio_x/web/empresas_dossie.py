@@ -218,18 +218,20 @@ def _grupo_por_campo() -> dict[str, str]:
     }
 
 
-def _so_restrita(vinculos: Sequence[EvidenciaDoClaim]) -> bool:
-    """Há fonte restrita e nenhuma outra, aberta, sustenta o valor."""
-    abertas = any(
-        not v.evidencia.restrita and v.ref.relevancia is Veredito.SUSTENTA
-        for v in vinculos
-    )
-    return not abertas and any(v.evidencia.restrita for v in vinculos)
+def _oculta(
+    atuais: Sequence[EvidenciaDoClaim], historico: Sequence[EvidenciaDoClaim]
+) -> bool:
+    """Decide pelos apoios que dão o estado; sem nenhum, qualquer restrita do histórico oculta."""
+    apoios = [v for v in atuais if v.ref.relevancia is Veredito.SUSTENTA]
+    if apoios:
+        return all(v.evidencia.restrita for v in apoios)
+    return any(v.evidencia.restrita for v in historico)
 
 
-def _evidencia(vinculo: EvidenciaDoClaim) -> EvidenciaDoDossie:
+def _evidencia(vinculo: EvidenciaDoClaim, oculta: bool) -> EvidenciaDoDossie:
+    """De um valor oculto, nem a leitura antiga sai: o trecho dela o repetiria."""
     e = vinculo.evidencia
-    aberta = not e.restrita and e.trecho is not None
+    aberta = not oculta and not e.restrita and e.trecho is not None
     return EvidenciaDoDossie(
         evidence_id=e.evidence_id,
         trecho=mascarar_cpf_no_nome(e.trecho or "") if aberta else None,
@@ -286,10 +288,10 @@ def _ler_afirmacao(
     situacao = _situacao(servico, ws, claim_id, politica)
     vinculos = servico.evidencias_do_claim(ws, claim_id)
     claim = situacao.claim
-    oculta = _so_restrita(vinculos)
+    oculta = _oculta(situacao.evidencias, vinculos)
     if oculta:
         lidas.ocultas.add(claim_id)
-    evidencias = [_evidencia(v) for v in vinculos]
+    evidencias = [_evidencia(v, oculta) for v in vinculos]
     lidas.evidencias.update({e.evidence_id: e for e in evidencias})
     lidas.snapshots.update(v.evidencia.snapshot_id for v in vinculos)
     lidas.afirmacoes.append(
