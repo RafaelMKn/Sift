@@ -12,7 +12,7 @@ A fonte de verdade é o [`.importlinter`](../.importlinter). O mapa abaixo lista
 | CLI e entrada de dados | `cli`, `zona_abertura` |
 | Interface HTTP | `web` |
 | Migração do Beta | `migracao_beta` |
-| Aplicação | `pipeline`, `lotes`, `exportar`, `execucao`: [investigação](engenharia/investigacao.md), [alvo e cadastro](engenharia/alvo-e-cadastro.md), [passos da análise](engenharia/analise.md) |
+| Aplicação | `pipeline`, `lotes`, `exportar`, `execucao`: [investigação](engenharia/investigacao.md), [alvo e cadastro](engenharia/alvo-e-cadastro.md), [passos da análise](engenharia/analise.md), `listas`: [listas e bloqueio de contato](engenharia/listas.md) |
 | Validador semântico com IA (Domínio) | `validador_ia` |
 | Rubricas (Domínio) | `rubricas` |
 | Qualificação (Domínio) | `qualificacao`: [oito gates](engenharia/qualificacao.md) |
@@ -31,7 +31,7 @@ Outros contratos do mesmo arquivo proíbem, entre outras coisas, ciclos entre m�
 
 ## Entidades de domínio do Beta
 
-A [ADR 0010](adr/0010-glossario-e-fronteiras-de-dominio.md), Aceita desde 19/12/2026, define as entidades, as chaves, o dono (`workspace_id` ou global) e o módulo de cada uma. Estão aceitos os nomes, as chaves de identidade e as regras de identidade. A [#249](https://github.com/RafaelMKn/Sift/issues/249) registra a aceitação das três chaves do catálogo e da indexação por CNPJ raiz e completo. Seguem como proposta os demais detalhes de contrato do catálogo público e os módulos que ainda não existem. Dos módulos da ADR, `empresas`, `observacoes`, `evidencias`, `catalogo` e `execucao` já existem em `src/raio_x` e constam do [`.importlinter`](../.importlinter); `qualificacao` (#306) já existe; `listas` não existe, e cada issue que criar um módulo o inclui no contrato. O diagrama mostra as relações, não imports.
+A [ADR 0010](adr/0010-glossario-e-fronteiras-de-dominio.md), Aceita desde 19/12/2026, define as entidades, as chaves, o dono (`workspace_id` ou global) e o módulo de cada uma. Estão aceitos os nomes, as chaves de identidade e as regras de identidade. A [#249](https://github.com/RafaelMKn/Sift/issues/249) registra a aceitação das três chaves do catálogo e da indexação por CNPJ raiz e completo. Seguem como proposta os demais detalhes de contrato do catálogo público e os módulos que ainda não existem. Dos módulos da ADR, `empresas`, `observacoes`, `evidencias`, `catalogo` e `execucao` já existem em `src/raio_x` e constam do [`.importlinter`](../.importlinter); `qualificacao` (#306) e `listas` (#317) já existem, e cada issue que criar um módulo o inclui no contrato. O diagrama mostra as relações, não imports.
 
 ```mermaid
 flowchart LR
