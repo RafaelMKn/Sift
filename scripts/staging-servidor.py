@@ -151,6 +151,24 @@ def _versao_implantada() -> dict[str, str]:
     return versao
 
 
+def _execucao_da_aplicacao(saida: Path) -> dict[str, Any]:
+    """Grava os lotes onde o `sift web` os lê: no banco de `<saida>/banco/` (#435).
+
+    Só com o JSON, o lote não aparecia na aplicação quando o banco já existia. Versão anterior à
+    execução durável não tem a ligação e lê o JSON: nada a passar.
+    """
+    from raio_x import cli
+    from raio_x.erros import ErroSift
+
+    ligar = getattr(cli, "ligar_execucao_web", None)
+    if ligar is None:
+        return {}
+    try:
+        return {"execucao": ligar(saida)}
+    except ErroSift as exc:
+        raise SystemExit(f"Servidor recusado: {exc}") from None
+
+
 def criar_app_staging(saida: Path, dist: Path) -> Any:
     ambiente = {k: v for k, v in os.environ.items() if k.endswith("_API_KEY")}
     ambiente["SIFT_ALLOW_LOCAL_CLI"] = os.environ.get("SIFT_ALLOW_LOCAL_CLI", "")
@@ -160,7 +178,11 @@ def criar_app_staging(saida: Path, dist: Path) -> Any:
     verificacao_evidencia.executar_estruturado = verificar_simulado  # type: ignore[assignment]
     analise.executar_estruturado = analisar_simulado  # type: ignore[assignment]
     ConfigIA(saida).atualizar(provedor_ativo="openai")
-    tarefas = Tarefas(saida, fabrica_buscador=lambda: nullcontext(buscar_sintetico))
+    tarefas = Tarefas(
+        saida,
+        fabrica_buscador=lambda: nullcontext(buscar_sintetico),
+        **_execucao_da_aplicacao(saida),
+    )
     app = criar_app(saida, dist=dist, tarefas=tarefas)
 
     @app.middleware("http")

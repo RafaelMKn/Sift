@@ -11,6 +11,7 @@
 #   SIFT_PY          interpretador do backup (padrão <versão>/.venv/bin/python)
 #   WEB_DIST_TAR     web-dist.tar.gz do release; sem ele, o front é compilado com npm
 #   PREPARAR_CMD     substitui o preparo (uv sync, web/dist, Chromium); roda na pasta da versão
+#   SIFT_SMOKE_ESPERA_S  segundos, de 1 a 3600, que o smoke espera o servidor responder (padrão 180)
 #   SMOKE_CMD        substitui o smoke (padrão: jornadas E2E de URL e CSV); roda na pasta da versão
 # Staging = mesmo script com outra SIFT_LOCAL_ROOT, SAIDA e PORTA: docs/engenharia/runbooks/release.md.
 set -euo pipefail
@@ -26,6 +27,12 @@ tag=$1
 if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
   falhar "tag '$tag' não é SemVer (vX.Y.Z ou vX.Y.Z-pre)."
 fi
+
+# Conferido antes de qualquer efeito. Ausente vale o padrão; vazio ou fora da faixa é recusado.
+espera=${SIFT_SMOKE_ESPERA_S-180}
+[[ $espera =~ ^[0-9]{1,4}$ ]] && (( 10#$espera >= 1 && 10#$espera <= 3600 )) ||
+  falhar "SIFT_SMOKE_ESPERA_S inválida (use um número inteiro de segundos, de 1 a 3600)."
+export SIFT_SMOKE_ESPERA_S=$((10#$espera))
 
 repo=${SIFT_REPO:-$(cd -- "$(dirname -- "$0")/.." && pwd)}
 commit=$(git -C "$repo" rev-parse -q --verify "refs/tags/$tag^{commit}") ||
