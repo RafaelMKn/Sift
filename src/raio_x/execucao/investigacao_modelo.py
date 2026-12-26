@@ -24,6 +24,7 @@ __all__ = [
     "Aguardando",
     "CandidatoDaInvestigacao",
     "CandidatoNaoSelecionado",
+    "ConsultaDaInvestigacao",
     "ErroInvestigacao",
     "InicioDaInvestigacao",
     "Investigacao",
@@ -176,11 +177,29 @@ class SiteInformado:
 
 @dataclass(frozen=True, slots=True)
 class InicioDaInvestigacao:
-    """`criada` é falso quando o pedido repetiu uma confirmação igual (nada novo foi gravado)."""
+    """`criada` indica apenas se o orçamento é novo."""
 
     prospecting_run_id: str
     orcamento: OrcamentoDaInvestigacao
     criada: bool
+    sites_gravados: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ConsultaDaInvestigacao:
+    candidatos: int
+    sugestao: OrcamentoDaInvestigacao
+    ia_com_limite: bool
+    confirmado: OrcamentoDaInvestigacao | None
+
+
+def _exigir(condicao: bool) -> None:
+    if not condicao:
+        raise ValueError("Valor inválido no monitor da investigação.")
+
+
+def _textos(*valores: object) -> bool:
+    return all(isinstance(v, str) or v is None for v in valores)
 
 
 # ----------------------------------------------------------------------------- o monitor
@@ -211,6 +230,7 @@ NATUREZA_POR_CODIGO: Final[Mapping[str, NaturezaDaParada]] = MappingProxyType(
         "orcamento": NaturezaDaParada.LIMITE,
         "limite_de_passos": NaturezaDaParada.LIMITE,
         "fonte_indisponivel": NaturezaDaParada.PRECISA_DE_ACAO,
+        "site_nao_respondeu": NaturezaDaParada.PRECISA_DE_ACAO,
         "nome_nao_resolvido": NaturezaDaParada.PRECISA_DE_ACAO,
         "reserva_expirada": NaturezaDaParada.PRECISA_DE_ACAO,
         "lease_expirado": NaturezaDaParada.PRECISA_DE_ACAO,
@@ -227,6 +247,9 @@ class ParadaDaInvestigacao:
 
     codigo: str
 
+    def __post_init__(self) -> None:
+        _exigir(isinstance(self.codigo, str))
+
     @property
     def natureza(self) -> NaturezaDaParada:
         return NATUREZA_POR_CODIGO.get(self.codigo, NaturezaDaParada.DESCONHECIDA)
@@ -240,9 +263,16 @@ class CandidatoDaInvestigacao:
     nome: str | None = field(repr=False)
     uf: str | None = field(repr=False)
     municipio: str | None = field(repr=False)
+    identidade: str | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        _exigir(_textos(self.nome, self.uf, self.municipio, self.identidade))
 
     def como_dict(self) -> dict[str, str | None]:
-        return {"nome": self.nome, "uf": self.uf, "municipio": self.municipio}
+        dados = {"nome": self.nome, "uf": self.uf, "municipio": self.municipio}
+        if self.identidade is not None:
+            dados["identidade"] = self.identidade
+        return dados
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,6 +281,13 @@ class MetaDaInvestigacao:
 
     campos: tuple[str, ...]
     atingida: bool | None
+
+    def __post_init__(self) -> None:
+        _exigir(
+            isinstance(self.campos, tuple)
+            and all(isinstance(c, str) for c in self.campos)
+        )
+        _exigir(self.atingida is None or isinstance(self.atingida, bool))
 
     def como_dict(self) -> dict[str, Any]:
         return {"campos": list(self.campos), "atingida": self.atingida}
@@ -264,6 +301,14 @@ class UsoDaDimensao:
     gasto: int
     gasto_desta: int
     reservado: int
+
+    def __post_init__(self) -> None:
+        _exigir(
+            all(
+                type(n) is int and n >= 0
+                for n in (self.limite, self.gasto, self.gasto_desta, self.reservado)
+            )
+        )
 
     @property
     def restante(self) -> int:
@@ -289,6 +334,15 @@ class UsoDoOrcamento:
     tokens: UsoDaDimensao
     fechado: bool
 
+    def __post_init__(self) -> None:
+        _exigir(
+            all(
+                isinstance(v, UsoDaDimensao)
+                for v in (self.acoes, self.bytes, self.tokens)
+            )
+        )
+        _exigir(isinstance(self.fechado, bool))
+
     def como_dict(self) -> dict[str, Any]:
         return {
             "acoes": self.acoes.como_dict(),
@@ -311,6 +365,27 @@ class Investigacao:
     meta: MetaDaInvestigacao
     orcamento: UsoDoOrcamento | None
     parada: ParadaDaInvestigacao | None
+    criada_em: str | None = None
+    iniciada_em: str | None = None
+    terminada_em: str | None = None
+
+    def __post_init__(self) -> None:
+        _exigir(
+            all(
+                isinstance(v, str)
+                for v in (
+                    self.investigation_run_id,
+                    self.prospecting_run_id,
+                    self.estado,
+                )
+            )
+        )
+        _exigir(_textos(self.criada_em, self.iniciada_em, self.terminada_em))
+        _exigir(isinstance(self.candidato, CandidatoDaInvestigacao))
+        _exigir(isinstance(self.meta, MetaDaInvestigacao))
+        _exigir(isinstance(self.aguardando, Aguardando | None))
+        _exigir(isinstance(self.orcamento, UsoDoOrcamento | None))
+        _exigir(isinstance(self.parada, ParadaDaInvestigacao | None))
 
     def como_dict(self) -> dict[str, Any]:
         """O bloco `investigacao` do contrato da #325; o id e o estado vão fora dele."""
@@ -331,10 +406,23 @@ class PaginaDeInvestigacoes:
     proximo: str | None
     total: int
 
+    def __post_init__(self) -> None:
+        _exigir(
+            isinstance(self.itens, tuple)
+            and all(isinstance(i, Investigacao) for i in self.itens)
+        )
+        _exigir(
+            _textos(self.proximo)
+            and type(self.total) is int
+            and self.total >= len(self.itens)
+        )
+
 
 # -------------------------------------------------------------------------------- porta
 class PortaInvestigacao(Protocol):
     """O que a borda HTTP e o executor usam do serviço. Tudo vale para o Workspace do serviço."""
+
+    def consultar(self, prospecting_run_id: str) -> ConsultaDaInvestigacao: ...
 
     def iniciar(
         self,
@@ -349,7 +437,7 @@ class PortaInvestigacao(Protocol):
     def informar_sites(
         self, prospecting_run_id: str, sites: Sequence[SiteInformado]
     ) -> int:
-        """Grava o site de execuções ainda `na_fila`; devolve quantas passaram a ter site."""
+        """Grava o site de execuções ainda `na_fila`; devolve quantos domínios novos entraram."""
         ...
 
     def listar(

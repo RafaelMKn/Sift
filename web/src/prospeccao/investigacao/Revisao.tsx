@@ -15,7 +15,7 @@ function avisosDe(
   const avisos: string[] = [];
   if (limites.tokens === 0)
     avisos.push(
-      "Sem tokens de IA, o Sift vai ler os sites, mas não vai sugerir oportunidades com IA nesta prospecção. Isto não muda depois.",
+      "Sem tokens de IA, o Sift não vai sugerir oportunidades com IA nesta prospecção. Isto não muda depois.",
     );
   if (comSite === 0)
     avisos.push(
@@ -118,7 +118,8 @@ export function Revisao({
         </div>
       )}
       <p>
-        Depois de confirmar, o limite não muda.
+        Depois de confirmar, o limite não muda. Com o leitor de sites desligado,
+        confirmar não inicia leituras reais.
         {!erro && !ocupado && " Nada foi enviado até aqui."}
       </p>
       {erro && (

@@ -489,20 +489,57 @@ def _raiz_do_catalogo(a) -> str | None:
     return a.catalogo or os.environ.get("SIFT_CATALOGO_RAIZ") or None
 
 
+def ligar_investigacao(
+    saida: Path | str, workspace_id: str = WORKSPACE_BETA, *, transporte=None
+):
+    """Uma conexão por uso. A CLI não instala transporte de rede na investigação."""
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.db.sqlite_posse import PosseSqlite
+    from raio_x.execucao.investigacao import ServicoInvestigacao, TransporteDeTeste
+    from raio_x.web.investigacoes import FabricaDeInvestigacao
+
+    if transporte is not None and type(transporte) is not TransporteDeTeste:
+        raise ValueError("Transporte de investigação não permitido.")
+    pasta = pasta_do_banco(Path(saida).resolve())
+
+    def com_teto():
+        return ConfigIA(Path(saida)).ler()["provedor_ativo"] == "anthropic"
+
+    @contextmanager
+    def abrir():
+        with ArmazenamentoSqlite.abrir(pasta) as arm:
+            yield ServicoInvestigacao(
+                arm, workspace_id, transporte=transporte, ia_com_limite=com_teto
+            )
+
+    def posse_de(porta, ws):
+        return PosseSqlite(porta._c, workspace_id=ws)
+
+    return FabricaDeInvestigacao(abrir, posse_de, transporte is not None)
+
+
 def _app_da_web(a, execucao):
     """O app que o servidor entrega; com catálogo configurado, a API de prospecção vem ligada."""
     from raio_x.web.app import criar_app
 
     raiz = _raiz_do_catalogo(a)
     empresas = ligar_empresas(a.saida)
+    investigacao = ligar_investigacao(a.saida)
     if raiz is None:
-        return criar_app(a.saida, host=a.host, execucao=execucao, empresas=empresas)
+        return criar_app(
+            a.saida,
+            host=a.host,
+            execucao=execucao,
+            empresas=empresas,
+            investigacao=investigacao,
+        )
     from raio_x.db.sqlite import pasta_do_banco
 
     return criar_app(
         a.saida,
         host=a.host,
         prospeccao=ligar_prospeccao(pasta_do_banco(a.saida), raiz),
+        investigacao=investigacao,
         execucao=execucao,
         empresas=empresas,
     )

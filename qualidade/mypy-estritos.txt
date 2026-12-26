@@ -11,6 +11,7 @@ raio_x.web.dados
 raio_x.web.empresas
 raio_x.web.empresas_leitura
 raio_x.web.erros
+raio_x.web.investigacoes
 raio_x.web.processamento
 raio_x.web.prospeccoes
 raio_x.web.tarefas
@@ -20,6 +21,7 @@ raio_x.web.tarefas_duraveis
 raio_x.web.tarefas_erros
 raio_x.catalogo
 raio_x.catalogo.armazenamento
+raio_x.catalogo.cnes
 raio_x.catalogo.comandos
 raio_x.catalogo.consulta
 raio_x.catalogo.disco
@@ -115,6 +117,7 @@ raio_x.execucao.ciclo
 raio_x.execucao.eventos
 raio_x.execucao.fila
 raio_x.execucao.grafo
+raio_x.execucao.investigacao
 raio_x.execucao.investigacao_limites
 raio_x.execucao.investigacao_modelo
 raio_x.execucao.investigacao_objetivo
@@ -142,3 +145,4 @@ raio_x.site.transporte
 raio_x.frescor
 raio_x.frescor.erros
 raio_x.frescor.politica
+raio_x.reputacao

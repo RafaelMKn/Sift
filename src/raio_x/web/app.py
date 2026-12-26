@@ -77,6 +77,11 @@ from raio_x.web import dados
 from raio_x.web.empresas import registrar_empresas
 from raio_x.web.empresas_leitura import BaseDeEmpresas
 from raio_x.web.erros import registrar_erros
+from raio_x.web.investigacoes import (
+    FabricaDeInvestigacao,
+    InvestigacoesDuraveis,
+    registrar_investigacoes,
+)
 from raio_x.web.prospeccoes import FabricaDeProspeccao, registrar_prospeccoes
 from raio_x.web.tarefas import ExecucaoDuravel, Tarefas
 from raio_x.web.tarefas_detalhe import registrar_rotas_de_detalhe
@@ -169,13 +174,18 @@ def _ler_upload(
 
 def _na_subida(
     tarefas: Tarefas,
+    fila: InvestigacoesDuraveis,
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
     """A subida do app: a recuperação do ciclo roda uma vez, aqui, e nunca de novo (sem agendamento)."""
 
     @asynccontextmanager
     async def subida(_app: FastAPI) -> AsyncIterator[None]:
         await run_in_threadpool(tarefas.na_subida)
-        yield
+        fila.subir()
+        try:
+            yield
+        finally:
+            await run_in_threadpool(fila.fechar)
 
     return subida
 
@@ -204,16 +214,19 @@ def criar_app(
     prospeccao: FabricaDeProspeccao | None = None,
     execucao: ExecucaoDuravel | None = None,
     empresas: BaseDeEmpresas | None = None,
+    investigacao: FabricaDeInvestigacao | None = None,
 ) -> FastAPI:
     saida = Path(saida).resolve()
     if tarefas is None:
         tarefas = Tarefas(saida, host=host, execucao=execucao)
+    fila_investigacoes = InvestigacoesDuraveis(investigacao)
+    tarefas.ligar_investigacoes(fila_investigacoes)
     historico = tarefas.historico
     app = FastAPI(
         title="Sift",
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
-        lifespan=_na_subida(tarefas),
+        lifespan=_na_subida(tarefas, fila_investigacoes),
     )
     instalar_request_id(app)
 
@@ -287,6 +300,7 @@ def criar_app(
 
     registrar_erros(app, endpoint_config_ia=atualizar_config_ia)
     registrar_prospeccoes(app, prospeccao)
+    registrar_investigacoes(app, fila_investigacoes)
     registrar_empresas(app, empresas)
 
     @app.get("/api/fila", response_model=None)

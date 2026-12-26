@@ -238,8 +238,8 @@ export function ConfirmarInvestigacao({
           Confirme o limite e os sites
         </h2>
         <p>
-          O Sift vai ler o site de cada empresa escolhida. Nada começa antes de
-          você confirmar.
+          O leitor de sites está desligado. Você pode confirmar os sites e o
+          limite sem iniciar leituras reais.
         </p>
         <AvisoDeSaida empresas={sairam} />
       </div>
