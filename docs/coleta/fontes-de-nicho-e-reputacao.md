@@ -198,6 +198,35 @@ Respondidas pelo responsável pelo produto e [registradas na #54](https://github
 - Termos e robots do Clutch: 403.
 - Diretrizes de cache, termos do site e "Master Terms" da Foursquare, e contratos enterprise de Foursquare e Trustpilot.
 
+## Reputação por estabelecimento no Beta
+
+**Nenhuma fonte de avaliações está autorizada no Beta.** Conforme a [decisão da #54](https://github.com/RafaelMKn/Sift/issues/54#issuecomment-8081129768), `reputacao_beta(cnpj)` devolve o CNPJ completo normalizado, `status="indisponível"`, `nota=None` e `contagem=None`. A ausência de fonte não permite concluir que a Unidade teve zero avaliações. O [leitor do CNES](#leitor-sintético-desligado) descreve estabelecimentos e não mede satisfação. O CNPJ no Consumidor.gov.br [continua sem confirmação](https://github.com/RafaelMKn/Sift/issues/54#issuecomment-7989500127). Diretórios, raspagem e fontes restritas continuam fora.
+
+O [módulo de domínio](../../src/raio_x/reputacao.py) só valida dados em memória. Não há rota, tarefa, conector, gravação ou efeito no ranking. A simulação abaixo não alimenta a consulta do Beta.
+
+### Amostra sintética e limitações
+
+No [teste do contrato](../../tests/test_reputacao.py), a Unidade de CNPJ sintético gerado pelo contador 54 tem **12 avaliações inventadas**, média **3,5 na escala de 1 a 5**, de **01 a 31/01/2026**. A fonte sintética A, datada de 01/02/2026, indica os temas recorrentes `prazo` e `atendimento`. A média vem pronta. O exemplo não mede representatividade, frequência por tema, satisfação real ou precisão da atribuição. Os temas registram relatos de terceiros. Qualquer oportunidade sugerida seria uma hipótese a validar.
+
+`amostras_sinteticas(entradas)` recebe uma lista de 1 a 100 dicionários com exatamente os campos abaixo e devolve uma tupla de resultados imutáveis na mesma ordem. Cada entrada permanece separada, inclusive repetições. Não se somam contagens nem se combinam médias, mesmo quando os períodos se sobrepõem.
+
+| Campo | Regra da simulação |
+| --- | --- |
+| `cnpj` | Texto com CNPJ completo da Unidade. As duas funções usam `normalizar_cnpj` para conferir os dígitos e guardar no resultado os 14 algarismos. Filiais com a mesma raiz permanecem distintas. |
+| `fonte` | Apenas `sintetica_a` ou `sintetica_b`. O resultado deriva `atribuicao` como “Fonte sintética A” ou “Fonte sintética B”. |
+| `inicio`, `fim`, `data_fonte` | Datas Python (`date`), com início ≤ fim ≤ data da fonte. Período inclusivo. |
+| `escala`, `nota` | `1-5` ou `0-10` e número finito (`int` ou `float`) dentro da escala, incluindo os extremos. |
+| `contagem` | Inteiro de 2 a 1.000.000. A simulação exclui a avaliação individual. Esses limites não comprovam anonimato e não autorizam uso real. Booleanos não valem como números. |
+| `temas` | Tupla sem repetição de códigos dentre `prazo`, `atendimento` e `entrega`. Tupla vazia se não houver tema recorrente. |
+
+A saída fixa `retencao="sem_persistencia"`, `natureza="relato_de_terceiros"` e `oportunidade="hipótese"`. O contrato recusa texto livre, autores, contatos, avaliações individuais e campos extras. Falha em qualquer item recusa o lote inteiro com `ReputacaoInvalida`, sem registrar nem repetir a entrada. Os códigos são `lote_invalido`, `campos_invalidos`, `cnpj_invalido` (também na consulta), `fonte_invalida`, `periodo_invalido`, `escala_invalida`, `nota_invalida`, `contagem_invalida` e `temas_invalidos`.
+
+### Antes de integrar
+
+Exigir autorização para a finalidade, atribuição, retenção e eventual exportação. Confirmar o CNPJ próprio na fonte e testar a precisão da ligação por Unidade com casos conhecidos, incluindo filiais. Medir o ganho marginal frente à mesma amostra sem a fonte, comparando acertos novos e atribuições erradas. Nenhum desses resultados pode ser inferido do exemplo sintético.
+
+Para verificar a identidade, as recusas sem eco, a separação em todas as ordens e a ausência de ativação, rode `pytest -q --disable-socket tests/test_reputacao.py`. Confira a documentação com `./verificar.sh docs`.
+
 ## Manutenção
 
 Releia as fontes e atualize a data antes de qualquer conector. Mudança de status continua exigindo PR no [manifesto](politicas-fontes.md) com a fonte primária.
