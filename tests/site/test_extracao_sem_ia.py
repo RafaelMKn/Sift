@@ -111,7 +111,7 @@ def test_todo_modulo_do_pacote_esta_classificado():
 def _verificar_reuso(codigo: str) -> None:
     """O reuso remonta páginas em memória. Banco e transporte ficam fora."""
     modulos = {
-        "collections.abc",
+        collections.abc.__name__,
         "dataclasses",
         "datetime",
         "typing",
