@@ -33,7 +33,7 @@ Se a parada gravada for `sem_pistas`, uma falha de item concluído aparece no mo
 
 ## Captura
 
-`LeitorComCaptura` ocupa o lugar de `ConectorSite` no [grafo de pistas](pistas.md). Ele usa o mesmo manifesto e o mesmo `ler_site` do [conector de site](site.md), e devolve o mesmo `Result`, com as mesmas arestas ou, se o site não respondeu, a mesma [`falha`](site.md#falha-da-fonte-275). A diferença é que cada página lida fica guardada:
+`LeitorComCaptura` ocupa o lugar de `ConectorSite` no [grafo de pistas](pistas.md). Quando precisa ir à rede, usa o mesmo manifesto e o mesmo `ler_site` do [conector de site](site.md), e devolve o mesmo `Result`, com as mesmas arestas ou, se o site não respondeu, a mesma [`falha`](site.md#falha-da-fonte-275). A diferença é que cada página lida fica guardada:
 
 - **O que é gravado.** Uma SourceOccurrence e um Snapshot para cada página 2xx, de tipo HTML, que a extração conseguiu ler. A inicial vem primeiro e as outras seguem a ordem da leitura. Resposta 404, página negada pelo robots.txt, conteúdo que não é HTML e corpo vazio não gravam nada.
 - **Recurso.** É o domínio da ação, mesmo quando a página redireciona para `www`. A URL final fica em `referencia_de_origem`.
@@ -42,7 +42,73 @@ Se a parada gravada for `sem_pistas`, uma falha de item concluído aparece no mo
 - **Transação.** Cada página é uma transação: a ocorrência e o Snapshot entram juntos ou nenhum entra. Se a gravação de uma página falha, as anteriores ficam e o erro sobe.
 - **Repetição.** Ler de novo na mesma execução não duplica. Se a página mudou, a mesma ocorrência ganha um segundo Snapshot.
 
-O leitor recebe uma função que abre o transporte e a chama uma vez por leitura: cada site tem os próprios limites de páginas e de bytes. Quem monta essa função passa o mesmo `EstadoPorDominio` a todos os transportes, para o ritmo e os domínios encerrados valerem entre leituras.
+O leitor recebe uma função que abre o transporte e a chama uma vez por leitura nova: cada site tem os próprios limites de páginas e de bytes. Quem monta essa função passa o mesmo `EstadoPorDominio` a todos os transportes, para o ritmo e os domínios encerrados valerem entre leituras.
+
+## Reuso de uma leitura de site
+
+Na [#395](https://github.com/RafaelMKn/Sift/issues/395), `ServicoInvestigacao._orquestrador` injeta `LeiturasSqlite` e `Eventos` no leitor. O roteador avalia a ação pelo [Policy Gate](pistas.md) antes de entregá-la ao leitor. Essa validação chama o resolvedor simulado uma vez, inclusive no reuso. Depois de validar a ação, `LeitorComCaptura.executar` chama `site.reuso.obter` antes de abrir o transporte. Quando a leitura ainda vale, o transporte não faz DNS nem pedidos de robots.txt ou HTTP.
+
+1. A porta `LeiturasGuardadas.ultima` recebe Workspace, domínio pedido, fonte e política. A consulta exige o item `ler_site` concluído para aquele recurso, sem falha registrada, e exclui execuções em cancelamento ou canceladas. A URL final serve para interpretar a página, mesmo se o endereço pedido mudou por redirecionamento.
+2. Para cada ocorrência vale o último Snapshot gravado. A consulta escolhe a execução com a captura mais recente, desempata pela ordem de gravação e devolve as páginas dessa execução em ordem de gravação. Uma falha de página secundária não impede aproveitar as páginas legíveis de um item concluído.
+3. A página mais antiga inicia a contagem. Vale o menor prazo da [política de frescor](frescor.md) para a fonte `site` e os campos de `claims_site.CAMPOS_PROPOSTOS`, inclusive no instante do vencimento. Se qualquer captura estiver no futuro, o leitor vai à rede.
+4. `ServicoObservacoes.ler_conteudo` lê o conteúdo de cada Snapshot. O leitor exige UTF-8 válido e recompõe a `LeituraDoSite` com `pagina_do_site`. Conteúdo ausente, adulterado ou ilegível em uma página impede aproveitar todo o conjunto. O leitor volta ao fluxo normal, preservando o histórico e as datas originais.
+
+O reuso reconstrói as arestas, custa uma ação e zero bytes e não cria Ocorrência de fonte, Snapshot, Observação de campo ou Evidência. A reserva prévia continua sendo o teto de bytes. O modo interno `atualizar` ignora a leitura guardada. A seleção desse modo pela pessoa e a reanálise ficam na [#321](https://github.com/RafaelMKn/Sift/issues/321).
+
+A carga de `leitura_do_site` traz somente `codigo` (`nova`, `reaproveitada` ou `falhou`), `motivo` da leitura nova (`sem_leitura`, `vencida`, `pedido_de_atualizacao`, `ilegivel` ou `relogio_anterior`, nulo no reuso), `paginas_lidas`, `paginas_com_falha` e `capturado_em` (UTC da captura mais antiga reaproveitada, início da nova leitura ou nulo se nenhuma página foi capturada). A carga omite domínio, URL e identificadores de contexto.
+
+### Medição da consulta
+
+Na raiz, `.venv/bin/python tests/investigacao/medir_leituras.py` cria metadados sintéticos em SQLite temporário, confere a ordem dos cinco Snapshots em cada busca e imprime o plano e os tempos. A medição cobre a consulta de metadados. A descompressão e a extração ocorrem depois.
+
+Em 26/12/2026 foram 50 mil ocorrências de um Workspace, com cem domínios e cem execuções por domínio. Cada rodada consultou os mesmos vinte domínios e acertou 20 de 20. A primeira medição guardou apenas a mediana (44,09 ms) e o máximo (54,88 ms). Para comparar os planos, repetimos a consulta original com registro de cada tempo. A versão otimizada filtra o domínio no índice existente que cobre Workspace e recurso, antes de acessar a tabela por `rowid`. Não foi criado índice.
+
+**Consulta original repetida**
+
+```text
+MATERIALIZE paginas
+SEARCH o USING INDEX sqlite_autoindex_source_occurrence_2 (workspace_id=? AND fonte=?)
+CORRELATED SCALAR SUBQUERY 2
+SEARCH r USING INDEX sqlite_autoindex_investigation_run_1 (workspace_id=? AND investigation_run_id=?)
+SEARCH i USING INDEX sqlite_autoindex_work_item_2 (workspace_id=? AND investigation_run_id=? AND acao=? AND recurso=?)
+SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+CORRELATED SCALAR SUBQUERY 1
+SEARCH u USING COVERING INDEX sqlite_autoindex_snapshot_2 (workspace_id=? AND occurrence_id=?)
+USE TEMP B-TREE FOR ORDER BY
+SCAN paginas
+SCALAR SUBQUERY 4
+SCAN paginas
+USE TEMP B-TREE FOR ORDER BY
+USE TEMP B-TREE FOR ORDER BY
+20/20, cinco páginas na ordem esperada. Tempos (ms):
+43.203 40.103 41.213 41.464 43.598 41.832 42.151 42.144 44.808 46.728 38.454 43.120 40.102 50.499 46.408 56.681 49.707 47.535 41.788 42.266
+50000 ocorrências, 20 consultas: mediana 42.69 ms, máximo 56.68 ms
+```
+
+**Consulta otimizada**
+
+```text
+MATERIALIZE paginas
+MATERIALIZE alvo
+SEARCH source_occurrence USING COVERING INDEX sqlite_autoindex_source_occurrence_3 (workspace_id=?)
+SCAN alvo
+SEARCH o USING INTEGER PRIMARY KEY (rowid=?)
+CORRELATED SCALAR SUBQUERY 3
+SEARCH r USING INDEX sqlite_autoindex_investigation_run_1 (workspace_id=? AND investigation_run_id=?)
+SEARCH i USING INDEX sqlite_autoindex_work_item_2 (workspace_id=? AND investigation_run_id=? AND acao=? AND recurso=?)
+SEARCH s USING INTEGER PRIMARY KEY (rowid=?)
+CORRELATED SCALAR SUBQUERY 2
+SEARCH u USING COVERING INDEX sqlite_autoindex_snapshot_2 (workspace_id=? AND occurrence_id=?)
+USE TEMP B-TREE FOR ORDER BY
+SCAN paginas
+SCALAR SUBQUERY 5
+SCAN paginas
+USE TEMP B-TREE FOR ORDER BY
+USE TEMP B-TREE FOR ORDER BY
+20/20, cinco páginas na ordem esperada. Tempos (ms):
+10.758 10.095 11.145 10.153 9.742 9.746 9.338 9.432 9.323 8.607 9.836 11.027 10.756 9.878 10.017 12.051 12.215 12.062 11.949 11.964
+50000 ocorrências, 20 consultas: mediana 10.12 ms, máximo 12.21 ms
+```
 
 ## Medição
 

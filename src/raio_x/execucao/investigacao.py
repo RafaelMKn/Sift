@@ -11,6 +11,7 @@ import httpx
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.db.sqlite_base import Linha, todos, um
 from raio_x.db.sqlite_disjuntor import DisjuntorSqlite
+from raio_x.db.sqlite_leituras import LeiturasSqlite
 from raio_x.db.sqlite_orcamento import OrcamentoSqlite, _reserva_vale
 from raio_x.db.sqlite_posse import PosseSqlite
 from raio_x.empresas import ServicoEmpresas
@@ -513,6 +514,8 @@ class ServicoInvestigacao:
         if transporte is None:
             raise ValueError("Transporte não configurado.")
         leitor = LeitorComCaptura(
+            leituras=LeiturasSqlite(self.arm),
+            eventos=self.eventos,
             workspace_id=self.ws,
             investigation_run_id=run,
             abrir=lambda limites: transporte.abrir(cliente, limites),
