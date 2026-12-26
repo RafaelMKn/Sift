@@ -399,6 +399,7 @@ class Investigacao:
     criada_em: str | None = None
     iniciada_em: str | None = None
     terminada_em: str | None = None
+    analise: "AnaliseDoMonitor | None" = None
 
     def __post_init__(self) -> None:
         _exigir(
@@ -417,6 +418,7 @@ class Investigacao:
         _exigir(isinstance(self.aguardando, Aguardando | None))
         _exigir(isinstance(self.orcamento, UsoDoOrcamento | None))
         _exigir(isinstance(self.parada, ParadaDaInvestigacao | None))
+        _exigir(self.analise is None or hasattr(self.analise, "como_dict"))
 
     def como_dict(self) -> dict[str, Any]:
         """O bloco `investigacao` do contrato da #325; o id e o estado vão fora dele."""
@@ -426,6 +428,7 @@ class Investigacao:
             "meta": self.meta.como_dict(),
             "orcamento": None if self.orcamento is None else self.orcamento.como_dict(),
             "parada": None if self.parada is None else self.parada.como_dict(),
+            "analise": None if self.analise is None else self.analise.como_dict(),
         }
 
 
@@ -450,6 +453,22 @@ class PaginaDeInvestigacoes:
 
 
 # -------------------------------------------------------------------------------- porta
+class AnaliseDoMonitor(Protocol):
+    """A projeção pública da análise (`analise_modelo.Analise`); este modelo só importa o núcleo."""
+
+    def como_dict(self) -> dict[str, object]: ...
+
+
+class PortaDaAnalise(Protocol):
+    """A análise que a investigação concluída ganha (#414), conduzida pelo mesmo executor."""
+
+    def pendente(self) -> str | None: ...
+
+    def executar(self, run_id: str) -> None: ...
+
+    def ler(self, investigation_run_id: str) -> AnaliseDoMonitor | None: ...
+
+
 class PortaInvestigacao(Protocol):
     """O que a borda HTTP e o executor usam do serviço. Tudo vale para o Workspace do serviço."""
 
