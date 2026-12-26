@@ -92,6 +92,11 @@ raio_x.qualificacao
 raio_x.qualificacao.erros
 raio_x.qualificacao.regras
 raio_x.qualificacao.tipos
+raio_x.ranking
+raio_x.ranking.configuracao
+raio_x.ranking.erros
+raio_x.ranking.motor
+raio_x.ranking.tipos
 raio_x.validador_ia
 raio_x.db.sqlite
 raio_x.db.sqlite_base
