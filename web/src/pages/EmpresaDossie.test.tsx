@@ -17,6 +17,7 @@ const evidencia = (id: string, restrita = false) => ({
   coletada_em: QUANDO,
   restrita,
   sustenta: true,
+  substituida: false,
 });
 
 const afirmacao = (
@@ -118,6 +119,28 @@ describe("dossiê", () => {
       expect(r.getByText(frase)).toBeInTheDocument();
     expect(r.queryByText("Valor restrito")).not.toBeInTheDocument();
     expect(r.queryByText("Trecho restrito")).not.toBeInTheDocument();
+  });
+
+  it("marca a prova substituída por coleta mais nova, e só ela", async () => {
+    abrir(() =>
+      json({
+        ...DOSSIE,
+        afirmacoes: [
+          afirmacao("observado", {
+            evidencias: [
+              { ...evidencia("antiga"), substituida: true },
+              evidencia("atual"),
+            ],
+          }),
+        ],
+      }),
+    );
+    const r = await regiao("Afirmações por rubrica");
+    const item = (id: string) =>
+      r.getByText(`Trecho ${id}`).closest("li") as HTMLElement;
+    const marca = /substituída por uma coleta mais nova/;
+    expect(item("antiga")).toHaveTextContent(marca);
+    expect(item("atual")).not.toHaveTextContent(marca);
   });
 
   it("mostra hipótese e pergunta como texto, sem criar imagem, link ou negrito", async () => {

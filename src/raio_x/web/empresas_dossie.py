@@ -97,6 +97,9 @@ class EvidenciaDoDossie(BaseModel):
     coletada_em: str
     restrita: bool
     sustenta: bool
+    substituida: bool = Field(
+        description="Uma coleta mais nova da mesma página tomou o lugar desta prova."
+    )
 
 
 class AfirmacaoDoDossie(BaseModel):
@@ -248,7 +251,9 @@ def _pela_politica(
     return replace(vinculo, evidencia=replace(vinculo.evidencia, restrita=True))
 
 
-def _evidencia(vinculo: EvidenciaDoClaim, oculta: bool) -> EvidenciaDoDossie:
+def _evidencia(
+    vinculo: EvidenciaDoClaim, oculta: bool, substituida: bool
+) -> EvidenciaDoDossie:
     """De um valor oculto, nem a leitura antiga sai: o trecho dela o repetiria."""
     e = vinculo.evidencia
     aberta = not oculta and not e.restrita and e.trecho is not None
@@ -259,6 +264,7 @@ def _evidencia(vinculo: EvidenciaDoClaim, oculta: bool) -> EvidenciaDoDossie:
         coletada_em=e.coletada_em,
         restrita=not aberta,
         sustenta=vinculo.ref.relevancia is Veredito.SUSTENTA,
+        substituida=substituida,
     )
 
 
@@ -342,7 +348,10 @@ def _ler_afirmacao(
     oculta = _oculta(atuais, vinculos)
     if oculta:
         lidas.ocultas.add(claim_id)
-    evidencias = [_evidencia(v, oculta) for v in vinculos]
+    vigentes = {v.ref.evidence_id for v in atuais}
+    evidencias = [
+        _evidencia(v, oculta, v.ref.evidence_id not in vigentes) for v in vinculos
+    ]
     lidas.evidencias.update({e.evidence_id: e for e in evidencias})
     lidas.snapshots.update(v.evidencia.snapshot_id for v in vinculos)
     lidas.afirmacoes.append(

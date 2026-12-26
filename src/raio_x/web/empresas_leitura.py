@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 from raio_x.contatos import telefone_comercial
 from raio_x.empresas import IdentidadeInvalida, normalizar_nome
 from raio_x.erros import ErroSift
+from raio_x.evidencias.servico import FONTES_SITE
 from raio_x.frescor import FrescorRecusado, PoliticaFrescor, Situacao
 from raio_x.mascara_cpf import CPF_MASCARA, mascarar_cpf_no_nome
 from raio_x.web.empresas_dossie import BaseDoDossie
@@ -333,6 +334,33 @@ def _um_por_valor(linhas: Iterable[Linha]) -> list[Linha]:
     return list(unicas.values())
 
 
+def _mesma_origem(livre: Linha, restrita: Linha) -> bool:
+    """Nas fontes de site vale a página; nas outras, ou sem a página, a fonte."""
+    paginas = livre["pagina"], restrita["pagina"]
+    fontes = livre["fonte"], restrita["fonte"]
+    if all(paginas) and all(x in FONTES_SITE for x in fontes):
+        return bool(paginas[0] == paginas[1])
+    return bool(fontes[0] == fontes[1])
+
+
+def _vigentes(linhas: Sequence[Linha]) -> list[Linha]:
+    """As leituras de **um** alvo e campo que ainda valem (#442).
+
+    A leitura livre sai quando há uma restrita da mesma origem, com data igual ou mais nova. É a
+    única regra: contatos, campos, filtros, opções e a fonte do nome partem daqui.
+    """
+    restritas = [x for x in linhas if x["restrita"]]
+    return [
+        x
+        for x in linhas
+        if x["restrita"]
+        or not any(
+            _mesma_origem(x, r) and _instante(r["lido_em"]) >= _instante(x["lido_em"])
+            for r in restritas
+        )
+    ]
+
+
 def _visiveis(linhas: Iterable[Linha]) -> list[Linha]:
     """O que se mostra de **um** alvo: os valores atuais de cada fonte, sem os restritos."""
     livres = [x for x in linhas if not x["restrita"]]
@@ -429,9 +457,10 @@ class _Empresa:
 
     def linhas(self, unidade: str | None, *campos: str) -> list[Linha]:
         if self._por_alvo is None:
-            self._por_alvo = {}
+            gravadas: dict[tuple[str | None, str], list[Linha]] = {}
             for x in self.leituras:
-                self._por_alvo.setdefault((_unidade_de(x), x["campo"]), []).append(x)
+                gravadas.setdefault((_unidade_de(x), x["campo"]), []).append(x)
+            self._por_alvo = {k: _vigentes(v) for k, v in gravadas.items()}
         return [x for c in campos for x in self._por_alvo.get((unidade, c), ())]
 
     def _do_campo(self, unidade: str | None, campo: str) -> list[Linha]:

@@ -11,6 +11,8 @@ export interface EvidenciaDoDossie {
   coletada_em: string;
   restrita: boolean;
   sustenta: boolean;
+  /** Uma coleta mais nova da mesma página tomou o lugar desta prova. */
+  substituida: boolean;
 }
 
 export interface Afirmacao {
@@ -104,6 +106,7 @@ const evidencia = objeto<EvidenciaDoDossie>({
   coletada_em: texto,
   restrita: logico,
   sustenta: logico,
+  substituida: logico,
 });
 
 const afirmacao = objeto<Afirmacao>({
