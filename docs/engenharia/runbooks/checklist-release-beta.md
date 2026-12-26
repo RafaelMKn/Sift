@@ -49,7 +49,7 @@ Preenchido por:
 
 - [ ] **Texto da licença íntegro.** Quem: DevOps. Como verificar: `curl -fsSL https://www.gnu.org/licenses/agpl-3.0.txt | diff - LICENSE` não mostra diferença, e `grep -n 'AGPL-3.0' README.md` acha a seção Licença.
   - Resultado:
-- [ ] **Licença declarada nos pacotes.** Quem: Tech Lead decide, DevOps aplica por PR. Como verificar: `grep -nE '^license' pyproject.toml` e `grep -n '"license"' web/package.json` mostram a AGPL-3.0. Em 23/12/2026 nenhum dos dois declara; ou se declara, ou se registra aqui por que não.
+- [ ] **Licença declarada nos pacotes.** Quem: Tech Lead decide, DevOps aplica por PR. Como verificar: `grep -nE '^license' pyproject.toml` e `grep -n '"license"' web/package.json` mostram `AGPL-3.0-only`, o que o `README.md` declara ("v3.0", sem "ou posterior").
   - Resultado:
 - [ ] **Código-fonte ao alcance de quem usa.** Quem: DevOps. Como verificar: a página do release oferece o código-fonte da tag. Se alguém servir uma versão **modificada** a outras pessoas pela rede, a seção 13 da AGPL-3.0 exige oferecer a elas o código dessa versão; hoje a interface não tem esse link (`git grep -n 'github.com/RafaelMKn/Sift' -- web/src` não acha nada). O Beta local, em `127.0.0.1`, não é esse caso.
   - Resultado:

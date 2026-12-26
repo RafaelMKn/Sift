@@ -37,6 +37,8 @@ bash scripts/staging.sh lote 1       # envia o CSV sintético pela API e espera 
 bash scripts/staging.sh parar        # pede o encerramento e força depois de 20 s
 ```
 
+O lote enviado é gravado no banco de `<raiz>/saida/banco/`, como no `sift web`, e por isso aparece também quando os mesmos dados são abertos pela aplicação. Numa versão antiga, sem execução durável, ele fica só nos arquivos JSON de `saida/lotes/`. Se o banco for recusado (ilegível ou de versão mais nova), o servidor não sobe e a mensagem começa com `Servidor recusado:`.
+
 `subir` recusa se a porta já estiver em uso. Com a CPU do servidor cheia, a primeira resposta pode levar minutos porque o processo roda na prioridade mais baixa (ver [limites](#limites-de-recurso)); `STAGING_ESPERA_S` (padrão 300) é o tempo de espera.
 
 Versão no ar: o endereço `http://127.0.0.1:18761/staging/versao` (navegador ou qualquer cliente HTTP) devolve `tag`, `commit`, `arvore` (hash do conteúdo do commit, quando implantada por `staging-atualizar.sh`), `ia` (`simulada`) e `escuta`. Para provar que o código servido é o de um commit do GitHub, compare `arvore` com a árvore desse commit (`git rev-parse <commit>^{tree}`; no GitHub, o campo `commit.tree.sha` do commit): o nome da tag sozinho não prova nada.
@@ -64,7 +66,7 @@ O comando: busca o ref em `SIFT_STAGING_FONTE` (padrão: o repositório do scrip
 
 O `implantar.sh` guarda uma cópia do registro (`<raiz>/estado`) antes de gravar o da candidata e a restaura se a troca de `atual` não acontecer; se `atual` já aponta para a candidata, a promoção vale e nada é desfeito. O script de atualização guarda a versão ativa antes de começar e compara com `atual` na saída: é assim que sabe se a troca já aconteceu, em qualquer ponto da interrupção. As pastas das versões nunca são apagadas pela atualização. O encerramento (`kill` sem `-9`) chega ao script depois que o comando em andamento termina (a subida, por exemplo); um `kill -9` não deixa o script agir (nem o `implantar.sh` restaurar o registro), e nesse caso use `bash scripts/staging.sh status` e, se a versão no ar for a nova sem lote validado, `bash scripts/staging.sh reverter`.
 
-**Ambiente da implantação.** `implantar.sh` roda com `env -i` e só recebe `PATH`, `HOME`, `LC_ALL`, caches, proxies e certificados, além das variáveis do próprio staging (`SIFT_LOCAL_ROOT`, `SAIDA`, `PORTA`, `SIFT_PY`, `PREPARAR_CMD`, `SMOKE_CMD`, `WEB_DIST_TAR`). Depois disso vêm os valores fixos `LANG=C.UTF-8`, `PYTHON_DOTENV_DISABLED=1`, `SIFT_ALLOW_LOCAL_CLI=0`, a chave de IA fictícia e `SIFT_REPO` (o espelho). Como vêm por último, eles sempre vencem. Variável de IA, token ou segredo do operador que não esteja nessas listas não chega ao preparo.
+**Ambiente da implantação.** `implantar.sh` roda com `env -i` e só recebe `PATH`, `HOME`, `LC_ALL`, caches, proxies e certificados, além das variáveis do próprio staging (`SIFT_LOCAL_ROOT`, `SAIDA`, `PORTA`, `SIFT_PY`, `PREPARAR_CMD`, `SMOKE_CMD`, `WEB_DIST_TAR`, `SIFT_SMOKE_ESPERA_S`). Depois disso vêm os valores fixos `LANG=C.UTF-8`, `PYTHON_DOTENV_DISABLED=1`, `SIFT_ALLOW_LOCAL_CLI=0`, a chave de IA fictícia e `SIFT_REPO` (o espelho). Como vêm por último, eles sempre vencem. Variável de IA, token ou segredo do operador que não esteja nessas listas não chega ao preparo.
 
 **Valores repassados são validados antes de qualquer efeito** (a recusa sai com exit 1, nomeia a variável, **não mostra o valor** e termina com "O serviço não foi tocado."):
 
@@ -98,7 +100,7 @@ A recusa, em qualquer das duas etapas, acontece antes de buscar o ref, de criar 
 - Se o servidor não tem credencial para clonar o repositório, `SIFT_STAGING_FONTE` deve apontar para um checkout local já atualizado da `main`. Com acesso ao GitHub, pode ser a URL do repositório (caminho não exercitado nos testes).
 - **Sem checkout atualizado, monte um espelho da `main` pelo conteúdo** (sem credencial no servidor): leia o commit e a lista de arquivos alterados pelo GitHub, baixe os blobs, grave-os sobre o último snapshot conhecido e confira que `git write-tree` devolve a **mesma árvore** do commit (`commit.tree.sha`). Só então faça um commit local com essa árvore, crie a tag local `v0.0.0-main.<commit12>` e atualize com `SIFT_STAGING_FONTE=<espelho> bash scripts/staging-atualizar.sh v0.0.0-main.<commit12>`. O `commit` servido é o do espelho local; o que prova a versão é a `arvore`.
 - O mesmo ref duas vezes responde “Nada a fazer”. Para **reimplantar** depois de reverter, mova a pasta antes: `mv <raiz>/<tag> <raiz>/<tag>.revertida-<UTC>` e rode a atualização de novo.
-- `PREPARAR_CMD`, `SMOKE_CMD` e `WEB_DIST_TAR` do `implantar.sh` valem aqui. A atualização roda com `nice`/`ionice`; leva cerca de 1,5 minuto com a CPU livre, mais com o servidor carregado.
+- `PREPARAR_CMD`, `SMOKE_CMD`, `WEB_DIST_TAR` e `SIFT_SMOKE_ESPERA_S` do `implantar.sh` valem aqui. A atualização roda com `nice`/`ionice`; leva cerca de 1,5 minuto com a CPU livre, mais com o servidor carregado.
 
 ## Reverter
 
