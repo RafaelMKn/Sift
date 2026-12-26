@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 from orquestrador import antes_depois, medir
 from orquestrador.bancada import (
+    WS,
     Fase,
     ProcessoFalhou,
-    _executar_contando,
     _servico,
     cada_execucao_uma_vez,
     contar,
@@ -21,7 +21,7 @@ from orquestrador.bancada import (
 from orquestrador.sintetico import Servidor, gerar
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
-from raio_x.orquestracao import OrquestracaoInvalida
+from raio_x.orquestracao.duravel import EVENTO_DE_PARADA
 
 pytestmark = pytest.mark.serie  # abre vários processos
 
@@ -141,9 +141,7 @@ def test_tokens_simulados_disputados_param_no_teto(tmp_path, sem_reserva):
 
 
 @pytest.mark.parametrize("intercalada", [False, True])
-def test_disputa_perdida_e_contada_so_quando_o_outro_conclui_no_meio(
-    tmp_path, intercalada
-):
+def test_quem_chega_depois_volta_sem_erro_e_nao_repete_acao(tmp_path, intercalada):
     fase = _fase(tmp_path)
     preparar(fase)
     servidor = Servidor(gerar(SEMENTE, 1))
@@ -156,30 +154,26 @@ def test_disputa_perdida_e_contada_so_quando_o_outro_conclui_no_meio(
         outro = _servico(outro_arm, fase, servidor)
         run = servico.proxima()
         montar = servico._orquestrador
+        concluidas = []
+
+        def concluir_pelo_outro():
+            outro.executar(run)
+            concluidas.append(servidor.requisicoes)
 
         def depois_da_checagem(*args, **kwargs):
-            outro.executar(run)
+            concluir_pelo_outro()
             return montar(*args, **kwargs)
 
         if intercalada:
             servico._orquestrador = depois_da_checagem
         else:
-            outro.executar(run)
+            concluir_pelo_outro()
 
-        assert _executar_contando(servico, arm, run) == int(intercalada)
+        servico.executar(run)
 
-
-def test_outra_recusa_do_orquestrador_continua_reprovando(tmp_path):
-    class Recusa:
-        def executar(self, _run):
-            raise OrquestracaoInvalida("outra recusa")
-
-    preparar(_fase(tmp_path))
-    with (
-        ArmazenamentoSqlite.abrir(tmp_path) as arm,
-        pytest.raises(OrquestracaoInvalida, match="outra recusa"),
-    ):
-        _executar_contando(Recusa(), arm, "inexistente")
+        assert concluidas == [servidor.requisicoes]
+        eventos = arm.execucao.listar_eventos(WS, "investigation_run", run)
+        assert sum(e["evento"] == EVENTO_DE_PARADA for e in eventos) == 1
 
 
 def test_politicas_na_mesma_amostra_mostram_ganho_e_perda(tmp_path):

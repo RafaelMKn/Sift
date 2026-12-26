@@ -6,7 +6,7 @@ PYTHONPATH=<src do commit a comparar>:experiments python -m orquestrador.antes_d
 
 Uma fase é uma passada completa da prospecção sintética, com o orçamento sugerido. Uma fase
 em que algum processo cai com `BancoOcupado` conta como queda; outro erro interrompe o
-comando. As disputas perdidas (#424) só são contadas nas fases que terminaram.
+comando. Com um `src/` anterior à correção da #424, a disputa antes da posse é um desses erros.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from orquestrador.bancada import OCUPADO, Fase, ProcessoFalhou, preparar, rodar
 
 
 def contar_quedas(workers: int, repeticoes: int, semente: int) -> dict[str, Any]:
-    quedas = disputas = 0
+    quedas = 0
     cargas: list[float] = []
     for _ in range(repeticoes):
         with tempfile.TemporaryDirectory(prefix="sift-m51-") as pasta:
@@ -32,18 +32,15 @@ def contar_quedas(workers: int, repeticoes: int, semente: int) -> dict[str, Any]
             preparar(fase)
             cargas.append(round(os.getloadavg()[0], 2))
             try:
-                resultados = rodar(fase)
+                rodar(fase)
             except ProcessoFalhou as erro:
                 if OCUPADO not in erro.codigos:
                     raise
                 quedas += 1
-            else:
-                disputas += sum(r["disputas_perdidas"] for r in resultados if r)
     return {
         "workers": workers,
         "repeticoes": repeticoes,
         "fases_com_banco_ocupado": quedas,
-        "disputas_perdidas": disputas,
         "carga_min": min(cargas),
         "carga_max": max(cargas),
     }

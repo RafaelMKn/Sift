@@ -23,8 +23,6 @@ Nada em `src/` muda. A lista completa está no topo de `bancada.py`. Os pontos q
 - `example.com` e `example.org` contam como sufixo público, para cada candidato ter domínios
   reservados só dele;
 - a política `completa` nunca dá a meta por atingida;
-- **disputa perdida** é a `OrquestracaoInvalida` levantada ao assumir uma execução que outro
-  processo já terminou ou pausou (#424). Qualquer outro erro reprova a passada;
 - o canário do teste retira as duas camadas do teto, no banco descartável: a conferência no código
   e o gatilho `orcamento_reserva_cabe`. Com o gatilho no lugar, a reserva excedente continua
   recusada, e o processo falha.

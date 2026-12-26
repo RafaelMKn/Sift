@@ -102,7 +102,7 @@ def _tempos(resultados: Sequence[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-_SOMADOS = ("disputas_perdidas", "leituras_repetidas")
+_SOMADOS = ("leituras_repetidas",)
 
 
 def _mediana(repeticoes: Sequence[dict[str, Any]]) -> dict[str, Any]:
@@ -137,7 +137,6 @@ def _passada(fase: Fase) -> tuple[dict[str, Any], dict[str, Any]]:
     lidas = [chave for r in resultados for chave in r["lidas"]]
     medida = {
         **_tempos(resultados),
-        "disputas_perdidas": sum(r["disputas_perdidas"] for r in resultados),
         "leituras_repetidas": len(lidas) - len(set(lidas)),
         "carga_1min": (_carga() or [None])[0],
     }
@@ -209,7 +208,6 @@ def _linha_de_teto(
         **{k: saldo[k] for k in ("limite", "confirmado", "pico_comprometido")},
         "violacoes": saldo["violacoes"],
         "respeitado": teto_respeitado(saldo),
-        "disputas_perdidas": medida.get("disputas_perdidas"),
         "leituras_repetidas": medida.get("leituras_repetidas"),
         "paradas_por_execucao": saldo.get("paradas_por_execucao"),
         "cada_execucao_uma_vez": cada_execucao_uma_vez(saldo) if execucoes else None,
@@ -246,10 +244,7 @@ def medir_tetos(base: Fase, workers: Sequence[int]) -> list[dict[str, Any]]:
             rodar(fase)
             retomada = replace(fase, workers=n, morrer_na_leitura=None, adiantar_s=421)
             resultados = [r for r in rodar(retomada) if r]
-            medida = {
-                "disputas_perdidas": sum(r["disputas_perdidas"] for r in resultados)
-            }
-            linha = _linha_de_teto("queda_e_retomada", n, contar(retomada), medida)
+            linha = _linha_de_teto("queda_e_retomada", n, contar(retomada), {})
             # Uma leitura feita antes da queda não é cobrada; a retomada a refaz.
             linha["leituras_apos_a_queda"] = sum(len(r["acoes"]) for r in resultados)
             linhas.append(linha)

@@ -46,13 +46,8 @@ from raio_x.orquestracao import (
     Calibracao,
     Dimensoes,
     OrcamentoExcedido,
-    OrquestracaoInvalida,
 )
-from raio_x.orquestracao.duravel import (
-    _ESTADOS_DE_PARTIDA,
-    EVENTO_DE_PARADA,
-    OrquestradorDuravel,
-)
+from raio_x.orquestracao.duravel import EVENTO_DE_PARADA
 from raio_x.erros import BancoOcupado
 
 WS = "ws-medicao"
@@ -333,42 +328,12 @@ def disputar_tokens(fase: Fase) -> dict[str, Any]:
         }
 
 
-def disputa_perdida(erro: OrquestracaoInvalida, estado: str | None) -> bool:
-    """A recusa de `_assumir()` a quem chegou depois de outro concluir ou pausar (#424).
-
-    Só ela é contada em vez de reprovar a amostra: o tipo exato, levantado por `_assumir`,
-    com a execução já fora dos estados de partida.
-    """
-    pilha = erro.__traceback__
-    while pilha is not None and pilha.tb_next is not None:
-        pilha = pilha.tb_next
-    return (
-        type(erro) is OrquestracaoInvalida
-        and pilha is not None
-        and pilha.tb_frame.f_code is OrquestradorDuravel._assumir.__code__
-        and estado not in _ESTADOS_DE_PARTIDA
-    )
-
-
-def _executar_contando(servico: Any, arm: ArmazenamentoSqlite, run: str) -> int:
-    """1 quando a execução foi uma disputa perdida; qualquer outro erro sobe."""
-    try:
-        servico.executar(run)
-    except OrquestracaoInvalida as erro:
-        linha = arm.execucao.obter_execucao(WS, run)
-        if not disputa_perdida(erro, None if linha is None else linha["estado"]):
-            raise
-        return 1
-    return 0
-
-
 def _trabalhar(
     fase: Fase, indice: int, largada: Any, encontro: Any, saida: Any
 ) -> None:
     amostras: list[tuple[float, float]] = []
     execucoes: list[float] = []
     lidas: list[str] = []
-    disputas = 0
     _instrumentar(fase, indice, encontro, amostras, lidas)
     with dominios_ficticios(), ArmazenamentoSqlite.abrir(Path(fase.pasta)) as arm:
         servidor = Servidor(gerar(fase.semente, fase.por_perfil), fase.latencia_s)
@@ -387,7 +352,7 @@ def _trabalhar(
                 raise TimeoutError("a fase não terminou no prazo")
             comeco, antes = time.perf_counter(), len(amostras)
             try:
-                disputas += _executar_contando(servico, arm, run)
+                servico.executar(run)
             except BancoOcupado:
                 raise SystemExit(OCUPADO) from None
             if len(amostras) > antes:
@@ -403,7 +368,6 @@ def _trabalhar(
                 "acoes": amostras,
                 "execucoes": execucoes,
                 "lidas": lidas,
-                "disputas_perdidas": disputas,
             }
         )
 
