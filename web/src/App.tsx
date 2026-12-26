@@ -1,5 +1,6 @@
 import { Route, Routes } from "react-router-dom";
 import { Shell } from "./components/Shell";
+import Estrategia from "./estrategia/Estrategia";
 import ConfigIA from "./pages/ConfigIA";
 import Consulta from "./pages/Consulta";
 import Empresa from "./pages/Empresa";
@@ -31,6 +32,7 @@ export default function App() {
           element={<InvestigacaoDaEmpresa />}
         />
         <Route path="/fit" element={<Fit />} />
+        <Route path="/estrategia" element={<Estrategia />} />
         <Route path="/config" element={<ConfigIA />} />
         <Route
           path="*"

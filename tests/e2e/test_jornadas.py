@@ -784,3 +784,48 @@ def test_issue_325_da_previa_a_conclusao(pagina: Page, app_url: str, tmp_path, l
     assert _repetir(pagina, resposta.value)["sites_gravados"] == 0
     _controlar_sem_site(pagina, tmp_path)
     _conferir_banco(tmp_path, True)
+
+
+@pytest.mark.parametrize("largura", [375, 1280])
+def test_issue_329_cria_rascunho_e_ativa_o_limiar_pelo_teclado(
+    pagina: Page, app_url: str, largura
+):
+    from playwright.sync_api import expect
+
+    pagina.set_viewport_size({"width": largura, "height": 800})
+    pagina.goto(f"{app_url}/estrategia")
+    sem_limiar = pagina.get_by_text("Nenhum limiar ativado ainda.")
+    expect(sem_limiar).to_be_visible()
+    pagina.get_by_role("radio", name="3").press("Space")
+    limiar = pagina.get_by_role("region", name="Limiar de Fit")
+    limiar.get_by_role("button", name="Salvar rascunho").press("Enter")
+    ativar = pagina.get_by_role("button", name="Ativar a versão 1 do limiar")
+    expect(ativar).to_be_visible()
+    expect(sem_limiar).to_be_visible()  # o rascunho não muda o que está em uso
+
+    ativar.press("Enter")
+    nome = pagina.get_by_label("Seu nome")
+    expect(nome).to_be_focused()
+    nome.fill("Pessoa Sintética")
+    nome.press("Enter")
+    expect(pagina.get_by_text("Limiar 3 ativado.")).to_be_focused()
+    pagina.reload()
+    expect(pagina.get_by_text("Em uso: 3")).to_be_visible()
+    expect(limiar.get_by_text("por Pessoa Sintética")).to_be_visible()
+    expect(ativar).to_have_count(0)  # versão ativa não volta a ser rascunho
+
+    icp = pagina.get_by_role("region", name="Cliente ideal")
+    obrigatorios = icp.get_by_label("Obrigatórios")
+    salvar = icp.get_by_role("button", name="Salvar rascunho")
+    obrigatorios.fill("tipo_negocio:presente")
+    salvar.press("Enter")
+    expect(icp.get_by_role("alert")).to_contain_text("cnae_principal")
+    obrigatorios.fill("uf:um_de:RJ")
+    salvar.press("Enter")
+    icp.get_by_role("button", name="Ativar a versão 1 do cliente ideal").press("Enter")
+    nome = pagina.get_by_label("Seu nome")
+    expect(nome).to_be_focused()
+    nome.fill("Pessoa Sintética")
+    nome.press("Enter")
+    expect(pagina.get_by_text("Cliente ideal na versão 1 ativado.")).to_be_focused()
+    _nada_passa_da_largura(pagina)
