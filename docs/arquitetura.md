@@ -21,6 +21,7 @@ A fonte de verdade é o [`.importlinter`](../.importlinter). O mapa abaixo lista
 | Domínio | `analise`, `contatos`, `guardrails_crawl`, `guardrails_lead`, `guardrails_url`, `liberacao`, `portfolio`, `verificacao_evidencia`, `planejador_ia`, `site` |
 | Orquestração (Domínio) | `orquestracao` |
 | Observações, pistas, descoberta e frescor (Domínio) | `observacoes`, `pistas`, `discovery`, `frescor` |
+| Histórico do ICP (Domínio) | `icp_historico`: [leitura do CSV e comparação por oferta](engenharia/icp-historico.md) |
 | Empresas (Domínio) | `empresas` |
 | Infraestrutura | `coleta`, `db`, `catalogo`, `provedores_ia` |
 | Núcleo compartilhado | `erros`, `sanitizacao`, `arquivos`, `observabilidade` |
