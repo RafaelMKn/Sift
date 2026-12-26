@@ -76,6 +76,11 @@ GATILHOS_DE_DELETE = {
     "qualification_policy_ativacao_imutavel_delete": "qualification_policy_ativacao",
     "qualification_policy_imutavel_delete": "qualification_policy",
     "qualification_vigencia_imutavel_delete": "qualification_vigencia",
+    "ranking_policy_imutavel_delete": "ranking_policy",
+    "ranking_policy_ativacao_imutavel_delete": "ranking_policy_ativacao",
+    "ranking_result_imutavel_delete": "ranking_result",
+    "ranking_item_imutavel_delete": "ranking_item",
+    "ranking_vigencia_imutavel_delete": "ranking_vigencia",
     "registro_legado_imutavel_delete": "registro_legado",
     "run_event_imutavel_delete": "run_event",
     "snapshot_imutavel_delete": "snapshot",
@@ -632,6 +637,112 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
             "criado_por": "revisora-1",
         },
         {"motivo": "contato_errado"},
+    ),
+    # Uma segunda qualificação, `actionable`, para o item do ranking (0015).
+    *(
+        (
+            "gate_result",
+            {
+                "qualification_id": "q-2",
+                "gate_result_id": f"g2-{gate}",
+                "gate": gate,
+                "resultado": "passou",
+                "codigo": "atendido",
+            },
+            None,
+        )
+        for gate in GATES
+    ),
+    # Gate `passou` precisa de referência, menos o de bloqueios.
+    *(
+        (
+            "gate_result_claim",
+            {"gate_result_id": f"g2-{gate}", "claim_id": "cl-1", "marca": SHA},
+            None,
+        )
+        for gate in GATES
+        if gate != "bloqueios"
+    ),
+    (
+        "qualification",
+        {
+            "qualification_id": "q-2",
+            "alvo_tipo": "company",
+            "alvo_id": "c-1",
+            "oferta_id": "o-1",
+            "icp_id": "icp-1",
+            "icp_versao": 1,
+            "policy_id": "pol-1",
+            "policy_versao": 1,
+            "chave_da_entrada": "b" * 64,
+            "estado": "actionable",
+            "criada_em": AGORA,
+            "valida_ate": AGORA,
+            "conteudo_sha256": SHA,
+        },
+        None,
+    ),
+    (
+        "ranking_policy",
+        {
+            "policy_id": "pesos",
+            "versao": 1,
+            "fit": 40,
+            "icp_opcional": 25,
+            "forca_da_oportunidade": 20,
+            "cobertura": 15,
+            "criado_em": AGORA,
+        },
+        {"fit": 41, "cobertura": 14},
+    ),
+    (
+        "ranking_policy_ativacao",
+        {
+            "sequencia": 1,
+            "policy_id": "pesos",
+            "versao": 1,
+            "autor": "sistema",
+            "em": AGORA,
+        },
+        {"autor": "outra"},
+    ),
+    (
+        "ranking_item",
+        {
+            "ranking_id": "rk-1",
+            "alvo_tipo": "company",
+            "alvo_id": "c-1",
+            "qualification_id": "q-2",
+            "posicao": 1,
+            "incompleto": 0,
+            "pontos": "1.0000",
+            "nota": "1.00",
+            "contribuicoes": "[]",
+        },
+        {"nota": "2.00"},
+    ),
+    (
+        "ranking_result",
+        {
+            "ranking_id": "rk-1",
+            "oferta_id": "o-1",
+            "chave_da_coorte": SHA,
+            "policy_id": "pesos",
+            "versao": 1,
+            "icp_id": "icp-1",
+            "icp_versao": 1,
+            "icp_tem_opcional": 0,
+            "qualificacao_policy_id": "pol-1",
+            "qualificacao_policy_versao": 1,
+            "criado_em": AGORA,
+            "conteudo_sha256": SHA,
+        },
+        {"chave_da_coorte": "b" * 64},
+    ),
+    (
+        "ranking_vigencia",
+        {"sequencia": 1, "ranking_id": "rk-1", "em": AGORA},
+        {"em": "2026-01-02T00:00:00+00:00"},
     ),
 ]
 

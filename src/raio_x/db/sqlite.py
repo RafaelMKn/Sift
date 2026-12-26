@@ -42,6 +42,7 @@ from raio_x.db.sqlite_observacoes import ObservacoesSqlite
 from raio_x.db.sqlite_listas import ListasSqlite
 from raio_x.db.sqlite_oportunidades import OportunidadesSqlite
 from raio_x.db.sqlite_qualificacao import QualificacoesSqlite
+from raio_x.db.sqlite_ranking import RankingsSqlite
 from raio_x.erros import BancoOcupado, ErroPersistencia
 
 BUSY_TIMEOUT_MS = 5000
@@ -382,6 +383,7 @@ class ArmazenamentoSqlite:
         self.oportunidades = OportunidadesSqlite(self)
         self.qualificacoes = QualificacoesSqlite(self)
         self.listas = ListasSqlite(self)
+        self.rankings = RankingsSqlite(self)
 
     @classmethod
     def abrir(
