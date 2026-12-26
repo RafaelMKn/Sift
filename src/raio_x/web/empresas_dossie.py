@@ -292,7 +292,23 @@ def _ler_afirmacoes(
                 for grupo in (situacao.evidencias, vinculos)
             )
             _ler_afirmacao(situacao, atuais, historico, grupos, lidas)
+    _ocultar_em_todas(lidas)
     return lidas
+
+
+def _ocultar_em_todas(lidas: _Lidas) -> None:
+    """A mesma Evidence apoia mais de uma afirmação: oculta numa, não sai em nenhuma."""
+    ocultas = {
+        e.evidence_id: e for a in lidas.afirmacoes for e in a.evidencias if e.restrita
+    }
+    for a in lidas.afirmacoes:
+        a.evidencias = [
+            e.model_copy(update={"trecho": None, "endereco": None, "restrita": True})
+            if e.evidence_id in ocultas
+            else e
+            for e in a.evidencias
+        ]
+        lidas.evidencias.update({e.evidence_id: e for e in a.evidencias})
 
 
 def _situacao(

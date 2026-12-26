@@ -204,6 +204,83 @@ def test_politica_que_nao_libera_oculta_mesmo_sem_marca(
     assert SEGREDO not in corpo
 
 
+@pytest.mark.parametrize("dias", [(1, 2), (2, 1)])
+def test_apoio_misto_mostra_o_valor_e_so_o_trecho_aberto(tmp_path, monkeypatch, dias):
+    """Um apoio atual aberto basta para o valor; o restrito continua sem trecho."""
+    aberta, restrita = "https://example.com/aberta", "https://example.com/fechada"
+    d = Dossie(tmp_path / "saida")
+    try:
+        company = d.empresa("Misto Exemplo", "empresa-dossie")
+        telefone = d.afirmar(
+            company, "telefone", SEGREDO, run=d.investigacao(), sem_evidencia=True
+        )
+        for pagina, politica, ha_dias in zip(
+            (aberta, restrita), (POLITICA, POLITICA_RESTRITA), dias, strict=True
+        ):
+            d.coletar(
+                company,
+                telefone,
+                "telefone",
+                SEGREDO,
+                run=d.investigacao(),
+                politica=politica,
+                ha_dias=ha_dias,
+                pagina=pagina,
+            )
+    finally:
+        d.fechar()
+    with TestClient(app_de(tmp_path, monkeypatch, edicao=False)) as c:
+        corpo = c.get(ROTA).text
+    afirmacao = por_claim(json.loads(corpo))[telefone]
+    assert (afirmacao["estado"], afirmacao["valor"]) == ("observado", SEGREDO)
+    assert sorted(
+        (e["restrita"], e["endereco"] or "") for e in afirmacao["evidencias"]
+    ) == [(False, aberta), (True, "")]
+    assert restrita not in corpo
+
+
+def test_evidence_oculta_numa_afirmacao_nao_sai_por_outra(tmp_path, monkeypatch):
+    """Um trecho com dois campos: se um deles virou restrito, o trecho não sai."""
+    d = Dossie(tmp_path / "saida")
+    try:
+        company = d.empresa("Trecho Exemplo", "empresa-dossie")
+        run = d.investigacao()
+        telefone = d.afirmar(company, "telefone", SEGREDO, run=run, sem_evidencia=True)
+        horario = d.afirmar(company, "horario", "das 8h", run=run, sem_evidencia=True)
+        d.coletar(
+            company,
+            telefone,
+            "telefone",
+            SEGREDO,
+            run=run,
+            ha_dias=5,
+            pagina=ENDERECO,
+        )
+        (antiga,) = d.evidencias.evidencias_do_claim(d.ws, telefone)
+        d.evidencias.vincular(d.ws, horario, antiga.evidencia.evidence_id)
+        for claim, campo, valor, politica, pagina in (
+            (telefone, "telefone", SEGREDO, POLITICA_RESTRITA, ENDERECO),
+            (horario, "horario", "das 8h", POLITICA, "https://example.com/unidade"),
+        ):
+            d.coletar(
+                company,
+                claim,
+                campo,
+                valor,
+                run=d.investigacao(),
+                politica=politica,
+                pagina=pagina,
+            )
+    finally:
+        d.fechar()
+    with TestClient(app_de(tmp_path, monkeypatch, edicao=False)) as c:
+        corpo = c.get(ROTA).text
+    lidas = por_claim(json.loads(corpo))
+    assert lidas[telefone]["valor"] is None
+    assert lidas[horario]["valor"] == "das 8h"
+    assert SEGREDO not in corpo
+
+
 def test_o_cpf_sai_mascarado(api, ids):
     corpo = api.get(ROTA).text
     assert CPF_SINTETICO not in corpo
