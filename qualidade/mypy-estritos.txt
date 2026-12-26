@@ -97,6 +97,7 @@ raio_x.db.sqlite
 raio_x.db.sqlite_base
 raio_x.db.sqlite_empresas
 raio_x.db.sqlite_observacoes
+raio_x.db.sqlite_leituras
 raio_x.db.sqlite_orcamento
 raio_x.db.sqlite_disjuntor
 raio_x.db.sqlite_posse
@@ -138,6 +139,7 @@ raio_x.site.extracao
 raio_x.site.leitor_busca
 raio_x.site.manifesto
 raio_x.site.rede
+raio_x.site.reuso
 raio_x.site.ritmo
 raio_x.site.robots
 raio_x.site.texto
