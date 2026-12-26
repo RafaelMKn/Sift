@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
+import { CAMPOS_DO_DOSSIE } from "./dossie";
 import { CAMPOS_POR_MODELO } from "./leitores";
 import { ESTADOS, NOMES_DOS_FILTROS } from "./tipos";
 
@@ -9,7 +10,7 @@ const openapi = JSON.parse(
 );
 const modelos = openapi.components.schemas;
 
-it.each(Object.entries(CAMPOS_POR_MODELO))(
+it.each(Object.entries({ ...CAMPOS_POR_MODELO, ...CAMPOS_DO_DOSSIE }))(
   "a tela confere todos os campos de %s, e só eles",
   (modelo, campos) => {
     expect([...campos].sort()).toEqual(

@@ -1,6 +1,6 @@
 # Base de empresas e página de identidade (#322)
 
-Parte 1 da [#45](https://github.com/RafaelMKn/Sift/issues/45). Mostra o que está gravado sobre cada Empresa do Workspace, com a fonte e a data de cada valor. Afirmações, oportunidades e gates ficam para o dossiê ([#328](https://github.com/RafaelMKn/Sift/issues/328)): a página reserva as três seções e diz que ainda não há análise.
+Parte 1 da [#45](https://github.com/RafaelMKn/Sift/issues/45). Mostra o que está gravado sobre cada Empresa do Workspace, com a fonte e a data de cada valor. As afirmações, as oportunidades e a linha do tempo são o [dossiê](#dossiê-328) ([#328](https://github.com/RafaelMKn/Sift/issues/328)).
 
 | Peça | Onde |
 | --- | --- |
@@ -10,7 +10,7 @@ Parte 1 da [#45](https://github.com/RafaelMKn/Sift/issues/45). Mostra o que est�
 | Ligação | `raio_x.cli.ligar_empresas`: a `web` não importa `db` |
 | Telas | `/empresas` e `/empresas/:id`, em `web/src/empresas/`, `web/src/pages/Empresas.tsx` e `web/src/pages/Empresa.tsx` |
 
-As duas rotas fazem apenas `SELECT`. Abrir o banco cria os arquivos e aplica as migrações pendentes, como nas outras ligações do `raio-x web`. Não há índice nem migração nova.
+As duas rotas da identidade e a de leitura do dossiê fazem apenas `SELECT`. Abrir o banco cria os arquivos e aplica as migrações pendentes, como nas outras ligações do `raio-x web`. Não há índice nem migração nova.
 
 ## O que chega à base hoje
 
@@ -38,6 +38,23 @@ Até essa ligação existir, a tela de uma instalação nova abre com "Nenhuma e
 - A ordem é por nome (sem acento nem caixa) e `company_id`. A página seguinte começa depois da posição do último item entregue, então uma empresa incluída no meio não repete nem pula as que já existiam. A que entrar antes dessa posição só aparece ao recomeçar, e a tela avisa.
 - O Workspace é do servidor. A empresa de outro Workspace responde o mesmo 404 de uma que não existe.
 - Erro sai como `{"detail": {"codigo", "mensagem"}}`, sem repetir o pedido: 422 `filtro_invalido`, `cursor_invalido` ou `parametro_invalido`; 404 `empresa_inexistente`; 503 `empresas_indisponiveis` (app sem a ligação) ou `banco_ocupado`; 500 `leitura_falhou`.
+
+Na identidade, quando a empresa tem mais de um valor de situação, município ou UF, a tela diz de qual unidade é cada um; o valor que nenhuma unidade tem aparece como "Empresa". Ao abrir a empresa, o foco vai para o título e o título da aba traz o nome já mascarado.
+
+## Dossiê (#328)
+
+| Rota | O que faz |
+| --- | --- |
+| `GET /api/empresas/{company_id}/dossie` | afirmações com a Evidência de cada uma, oportunidades por oferta com Fit e briefing, e a linha do tempo |
+| `POST /api/empresas/{company_id}/oportunidades/{oportunidade_id}/briefing` | grava uma versão nova do briefing, com autor e motivo; devolve o dossiê |
+
+A montagem está em [`raio_x.web.empresas_dossie`](../../src/raio_x/web/empresas_dossie.py) e usa os serviços de [Evidência](evidencias.md) e [oportunidades](oportunidades.md). Todo texto gravado (hipótese, pergunta, trecho, edição) é texto simples: a tela não cria elemento nem link a partir dele. Só o endereço de origem da Evidência vira link, e só `http` e `https`.
+
+- **Evidência restrita** (marcada no banco, ou de política que `fonte_restrita_por_politica` não libera) sai sem trecho e sem endereço. Afirmação apoiada só por fonte restrita sai sem valor, também nos fatos do briefing, e nenhuma Evidência dela sai com trecho ou endereço. Vale o apoio atual, o mesmo que dá o estado: página aberta que virou restrita oculta o valor, e a que voltou a ser aberta o mostra. Sem apoio atual, qualquer leitura restrita no histórico oculta. A Evidência oculta numa afirmação não sai com trecho nem endereço em outra que ela também apoie.
+- **Frescor:** política de fonte que a regra não sabe datar não vence a afirmação.
+- **A edição vem desligada** (403 `edicao_indisponivel`): falta a prova de que o texto livre, o autor e o motivo podem ser apagados por registro, inclusive depois de restaurar uma cópia. A `cli` não a liga; só testes com dado sintético.
+- **Linha do tempo:** só as investigações que deixaram Evidência da empresa. Ainda não há ligação gravada entre investigação e empresa, nem descarte de afirmação.
+- **Ainda indisponíveis, e a tela diz:** cobertura por rubrica (o tipo de negócio não é gravado), reputação (sem fonte), gates e motivos (a tela ainda não os lê), Atualizar (usa a rede) e Reanalisar (só o que está guardado).
 
 ## Estado de cada valor
 

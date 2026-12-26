@@ -1,12 +1,12 @@
-import type { ReactNode, RefObject } from "react";
+import { type ReactNode, type RefObject, useEffect } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
+import { DossieDaEmpresa } from "../empresas/Dossie";
 import { lerEmpresa } from "../empresas/fonte";
 import {
   Apelidos,
   Contatos,
   Identidade,
   Recursos,
-  SecoesSemAnalise,
   Unidades,
 } from "../empresas/Secoes";
 import type { DetalheDaEmpresa } from "../empresas/tipos";
@@ -26,6 +26,23 @@ function useVoltarParaALista() {
     pathname: "/empresas",
     search: typeof filtros === "string" && filtros ? `?${filtros}` : "",
   };
+}
+
+/**
+ * A aba traz o nome como a API o entrega (já mascarado). Ao abrir a empresa pela
+ * lista, o foco vai para o título, sem tirar de quem já está em outro lugar.
+ */
+function useTituloDaEmpresa(nome: string | undefined, alvo: Titulo) {
+  useEffect(() => {
+    if (nome === undefined) return;
+    const anterior = document.title;
+    document.title = `${nome} · Sift`;
+    if (document.activeElement === document.body)
+      alvo.current?.focus({ preventScroll: true });
+    return () => {
+      document.title = anterior;
+    };
+  }, [nome, alvo]);
 }
 
 type Titulo = RefObject<HTMLHeadingElement | null>;
@@ -72,7 +89,7 @@ function Conteudo({
         <Contatos empresa={empresa} />
         <Apelidos empresa={empresa} />
         <Recursos empresa={empresa} />
-        <SecoesSemAnalise />
+        <DossieDaEmpresa id={empresa.company_id} unidades={empresa.unidades} />
       </div>
     </>
   );
@@ -87,6 +104,7 @@ function PaginaDaEmpresa({ id }: { id: string }) {
   const { alvo, marcar } = useDevolverFoco(carregando);
   const titulo = alvo as Titulo;
   const empresa = dados?.empresa;
+  useTituloDaEmpresa(empresa?.nome.valor, titulo);
 
   return (
     <div className="page empresas">

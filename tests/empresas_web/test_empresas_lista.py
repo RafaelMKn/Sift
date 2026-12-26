@@ -35,13 +35,14 @@ def nomes(pagina):
 def paginas(cliente, tamanho, **filtros):
     """Percorre até o fim e devolve as páginas."""
     todas, apos = [], None
-    while True:
+    for _ in range(50):  # um cursor que não anda falha em vez de prender o teste
         extra = {} if apos is None else {"apos": apos}
         pagina = pedir(cliente, tamanho=tamanho, **filtros, **extra)
         todas.append(pagina)
         apos = pagina["proximo"]
         if apos is None:
             return todas
+    raise AssertionError("o cursor não chegou ao fim em 50 páginas")
 
 
 def popular(base):

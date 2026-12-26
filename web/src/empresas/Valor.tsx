@@ -66,10 +66,12 @@ function ValorLido({
   leitura,
   formatar,
   resumido,
+  deQuem,
 }: {
   leitura: Leitura;
   formatar: (valor: string) => string;
   resumido: boolean;
+  deQuem?: (valor: string) => string;
 }) {
   const { valor, desatualizada } = leitura;
   return (
@@ -82,6 +84,9 @@ function ValorLido({
             <TextoOuLink valor={valor} texto={formatar(valor)} />
           )}
         </span>
+      )}
+      {valor !== null && deQuem && (
+        <span className="emp-rotulo">{deQuem(valor)}</span>
       )}
       {desatualizada && <EstadoTag estado="desatualizado" />}
       <Procedencia leitura={leitura} comLink={!resumido} />
@@ -100,10 +105,13 @@ export function ValorDoCampo({
   campo,
   formatar = comoVeio,
   resumido = false,
+  deQuem,
 }: {
   campo: Campo;
   formatar?: (valor: string) => string;
   resumido?: boolean;
+  /** De quem é cada valor, quando a empresa tem mais de um. */
+  deQuem?: (valor: string) => string;
 }) {
   const { estado, leituras } = campo;
   if (estado === "ausente")
@@ -122,6 +130,7 @@ export function ValorDoCampo({
           leitura={l}
           formatar={formatar}
           resumido={resumido}
+          deQuem={deQuem}
         />
       ))}
       {resto > 0 && (

@@ -1,6 +1,154 @@
 {
   "components": {
     "schemas": {
+      "AfirmacaoDoDossie": {
+        "properties": {
+          "campo": {
+            "title": "Campo",
+            "type": "string"
+          },
+          "claim_id": {
+            "title": "Claim Id",
+            "type": "string"
+          },
+          "corrigido": {
+            "title": "Corrigido",
+            "type": "boolean"
+          },
+          "establishment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Establishment Id"
+          },
+          "estado": {
+            "title": "Estado",
+            "type": "string"
+          },
+          "evidencias": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenciaDoDossie"
+            },
+            "title": "Evidencias",
+            "type": "array"
+          },
+          "grupo": {
+            "description": "Grupo da rubrica em que o campo está, ou `outros`.",
+            "title": "Grupo",
+            "type": "string"
+          },
+          "natureza": {
+            "title": "Natureza",
+            "type": "string"
+          },
+          "valor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nulo quando só fonte restrita o sustenta.",
+            "title": "Valor"
+          }
+        },
+        "required": [
+          "claim_id",
+          "establishment_id",
+          "campo",
+          "grupo",
+          "estado",
+          "natureza",
+          "valor",
+          "corrigido",
+          "evidencias"
+        ],
+        "title": "AfirmacaoDoDossie",
+        "type": "object"
+      },
+      "AnaliseDoDossie": {
+        "properties": {
+          "briefing": {
+            "$ref": "#/components/schemas/BriefingDoDossie"
+          },
+          "condicoes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Condicoes",
+            "type": "array"
+          },
+          "contraindicacoes": {
+            "items": {
+              "$ref": "#/components/schemas/ContraindicacaoDoDossie"
+            },
+            "title": "Contraindicacoes",
+            "type": "array"
+          },
+          "criada_em": {
+            "title": "Criada Em",
+            "type": "string"
+          },
+          "estado": {
+            "title": "Estado",
+            "type": "string"
+          },
+          "fit_estado": {
+            "title": "Fit Estado",
+            "type": "string"
+          },
+          "fit_evidencias": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenciaDoDossie"
+            },
+            "title": "Fit Evidencias",
+            "type": "array"
+          },
+          "fit_nota": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit Nota"
+          },
+          "motivos": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Motivos",
+            "type": "array"
+          },
+          "oportunidade_id": {
+            "title": "Oportunidade Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "oportunidade_id",
+          "criada_em",
+          "estado",
+          "motivos",
+          "fit_estado",
+          "fit_nota",
+          "fit_evidencias",
+          "condicoes",
+          "contraindicacoes",
+          "briefing"
+        ],
+        "title": "AnaliseDoDossie",
+        "type": "object"
+      },
       "ApelidoDaEmpresa": {
         "properties": {
           "establishment_id": {
@@ -88,6 +236,56 @@
         "title": "Body_upload_lote_api_tarefas_lote_upload_post",
         "type": "object"
       },
+      "BriefingDoDossie": {
+        "properties": {
+          "criado_em": {
+            "title": "Criado Em",
+            "type": "string"
+          },
+          "edicoes": {
+            "items": {
+              "$ref": "#/components/schemas/EdicaoDeBriefing"
+            },
+            "title": "Edicoes",
+            "type": "array"
+          },
+          "fatos": {
+            "items": {
+              "$ref": "#/components/schemas/FatoDoBriefing"
+            },
+            "title": "Fatos",
+            "type": "array"
+          },
+          "hipoteses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hipoteses",
+            "type": "array"
+          },
+          "perguntas": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Perguntas",
+            "type": "array"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "versao",
+          "criado_em",
+          "fatos",
+          "hipoteses",
+          "perguntas",
+          "edicoes"
+        ],
+        "title": "BriefingDoDossie",
+        "type": "object"
+      },
       "Campo": {
         "properties": {
           "estado": {
@@ -173,6 +371,27 @@
           "establishment_id"
         ],
         "title": "ContatoDaEmpresa",
+        "type": "object"
+      },
+      "ContraindicacaoDoDossie": {
+        "properties": {
+          "claim_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Claim Ids",
+            "type": "array"
+          },
+          "descricao": {
+            "title": "Descricao",
+            "type": "string"
+          }
+        },
+        "required": [
+          "descricao",
+          "claim_ids"
+        ],
+        "title": "ContraindicacaoDoDossie",
         "type": "object"
       },
       "DetalheDaEmpresa": {
@@ -301,6 +520,43 @@
         "title": "DetalheDoErroDeEmpresas",
         "type": "object"
       },
+      "Dossie": {
+        "properties": {
+          "afirmacoes": {
+            "items": {
+              "$ref": "#/components/schemas/AfirmacaoDoDossie"
+            },
+            "title": "Afirmacoes",
+            "type": "array"
+          },
+          "edicao_habilitada": {
+            "title": "Edicao Habilitada",
+            "type": "boolean"
+          },
+          "linha_do_tempo": {
+            "items": {
+              "$ref": "#/components/schemas/EventoDoDossie"
+            },
+            "title": "Linha Do Tempo",
+            "type": "array"
+          },
+          "ofertas": {
+            "items": {
+              "$ref": "#/components/schemas/OfertaDoDossie"
+            },
+            "title": "Ofertas",
+            "type": "array"
+          }
+        },
+        "required": [
+          "edicao_habilitada",
+          "afirmacoes",
+          "ofertas",
+          "linha_do_tempo"
+        ],
+        "title": "Dossie",
+        "type": "object"
+      },
       "EdicaoConfigIA": {
         "additionalProperties": false,
         "properties": {
@@ -332,6 +588,57 @@
           }
         },
         "title": "EdicaoConfigIA",
+        "type": "object"
+      },
+      "EdicaoDeBriefing": {
+        "properties": {
+          "autor": {
+            "title": "Autor",
+            "type": "string"
+          },
+          "em": {
+            "title": "Em",
+            "type": "string"
+          },
+          "motivo": {
+            "title": "Motivo",
+            "type": "string"
+          },
+          "texto": {
+            "title": "Texto",
+            "type": "string"
+          }
+        },
+        "required": [
+          "autor",
+          "motivo",
+          "em",
+          "texto"
+        ],
+        "title": "EdicaoDeBriefing",
+        "type": "object"
+      },
+      "EdicaoDoBriefing": {
+        "properties": {
+          "autor": {
+            "title": "Autor",
+            "type": "string"
+          },
+          "motivo": {
+            "title": "Motivo",
+            "type": "string"
+          },
+          "texto": {
+            "title": "Texto",
+            "type": "string"
+          }
+        },
+        "required": [
+          "autor",
+          "motivo",
+          "texto"
+        ],
+        "title": "EdicaoDoBriefing",
         "type": "object"
       },
       "EdicaoOferta": {
@@ -403,6 +710,96 @@
         ],
         "type": "string"
       },
+      "EventoDoDossie": {
+        "properties": {
+          "evento": {
+            "title": "Evento",
+            "type": "string"
+          },
+          "investigacao": {
+            "description": "Ordinal da investigação nesta empresa.",
+            "title": "Investigacao",
+            "type": "integer"
+          },
+          "motivo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo"
+          },
+          "quando": {
+            "title": "Quando",
+            "type": "string"
+          }
+        },
+        "required": [
+          "investigacao",
+          "quando",
+          "evento",
+          "motivo"
+        ],
+        "title": "EventoDoDossie",
+        "type": "object"
+      },
+      "EvidenciaDoDossie": {
+        "properties": {
+          "coletada_em": {
+            "title": "Coletada Em",
+            "type": "string"
+          },
+          "endereco": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nulo quando a fonte é restrita.",
+            "title": "Endereco"
+          },
+          "evidence_id": {
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "restrita": {
+            "title": "Restrita",
+            "type": "boolean"
+          },
+          "sustenta": {
+            "title": "Sustenta",
+            "type": "boolean"
+          },
+          "trecho": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nulo quando a fonte é restrita.",
+            "title": "Trecho"
+          }
+        },
+        "required": [
+          "evidence_id",
+          "trecho",
+          "endereco",
+          "coletada_em",
+          "restrita",
+          "sustenta"
+        ],
+        "title": "EvidenciaDoDossie",
+        "type": "object"
+      },
       "ExecucaoCriada": {
         "properties": {
           "identidade": {
@@ -419,6 +816,46 @@
           "investigation_run_id"
         ],
         "title": "ExecucaoCriada",
+        "type": "object"
+      },
+      "FatoDoBriefing": {
+        "properties": {
+          "campo": {
+            "title": "Campo",
+            "type": "string"
+          },
+          "claim_id": {
+            "title": "Claim Id",
+            "type": "string"
+          },
+          "contraindica": {
+            "title": "Contraindica",
+            "type": "boolean"
+          },
+          "corrigido_depois": {
+            "title": "Corrigido Depois",
+            "type": "boolean"
+          },
+          "valor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valor"
+          }
+        },
+        "required": [
+          "claim_id",
+          "campo",
+          "valor",
+          "contraindica",
+          "corrigido_depois"
+        ],
+        "title": "FatoDoBriefing",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -686,6 +1123,53 @@
           "criterio_7"
         ],
         "title": "NovaOferta",
+        "type": "object"
+      },
+      "OfertaDoDossie": {
+        "properties": {
+          "analises": {
+            "description": "Na ordem de gravação; a última é a vigente.",
+            "items": {
+              "$ref": "#/components/schemas/AnaliseDoDossie"
+            },
+            "title": "Analises",
+            "type": "array"
+          },
+          "establishment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Establishment Id"
+          },
+          "nome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nulo quando a oferta saiu do Portfólio.",
+            "title": "Nome"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "oferta_id",
+          "nome",
+          "establishment_id",
+          "analises"
+        ],
+        "title": "OfertaDoDossie",
         "type": "object"
       },
       "OpcoesDeFiltro": {
@@ -2114,6 +2598,173 @@
           }
         },
         "summary": "Obter Empresa"
+      }
+    },
+    "/api/empresas/{company_id}/dossie": {
+      "get": {
+        "operationId": "obter_dossie_api_empresas__company_id__dossie_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "title": "Company Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dossie"
+                }
+              }
+            },
+            "description": "Afirmações, análises e linha do tempo gravadas."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Não há empresa com esse id neste Workspace (`empresa_inexistente`)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido (`leitura_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`empresas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Obter Dossie"
+      }
+    },
+    "/api/empresas/{company_id}/oportunidades/{oportunidade_id}/briefing": {
+      "post": {
+        "operationId": "editar_briefing_api_empresas__company_id__oportunidades__oportunidade_id__briefing_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "oportunidade_id",
+            "required": true,
+            "schema": {
+              "title": "Oportunidade Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EdicaoDoBriefing"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dossie"
+                }
+              }
+            },
+            "description": "O dossiê com a versão nova do briefing."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "A edição está desligada (`edicao_indisponivel`)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Empresa ou análise inexistente neste Workspace (`empresa_inexistente`, `oportunidade_inexistente`)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Outra edição chegou antes (`edicao_concorrente`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "`edicao_invalida` ou `parametro_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido (`leitura_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`empresas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Editar Briefing"
       }
     },
     "/api/fila": {
