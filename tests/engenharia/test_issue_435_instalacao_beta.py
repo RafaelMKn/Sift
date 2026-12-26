@@ -5,6 +5,7 @@ Só dados sintéticos e rede em loopback. Todo subprocesso recebe ambiente próp
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import socket
@@ -350,3 +351,10 @@ def test_issue_435_espera_chega_ao_smoke_pela_atualizacao_do_staging(
         assert resultado.returncode == 0, resultado.stdout + resultado.stderr
     finally:
         _rodar(STAGING, env, "parar")
+
+
+@pytest.mark.parametrize(
+    "script", ["subir.sh", "scripts/implantar.sh", "scripts/staging-atualizar.sh"]
+)
+def test_issue_435_script_de_chamada_direta_continua_executavel(script):
+    assert os.access(RAIZ / script, os.X_OK), f"{script} perdeu o modo 100755"
