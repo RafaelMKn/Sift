@@ -191,3 +191,4 @@ ignore_imports =
     raio_x.db.importar -> raio_x.liberacao
     raio_x.catalogo.modelo -> raio_x.guardrails_url
     raio_x.catalogo.modelo -> raio_x.empresas
+    raio_x.catalogo.cnes -> raio_x.empresas
