@@ -109,12 +109,17 @@ def test_a_0004_aplica_sobre_a_0003_sem_alterar_nenhum_dado_existente(tmp_path):
         ]
         assert _fotografia(tx) == antes
         # Nenhuma tabela existente foi refeita: o esquema delas é o mesmo, byte a byte, mais o
-        # gatilho do vínculo com a ProspectingRun.
+        # gatilho do vínculo com a ProspectingRun. O `*_sem_delete` é da 0011 (#262).
         for tabela, esquema in esquema_antes.items():
             depois = [
                 linha
                 for linha in _esquema(tx, tabela)
-                if linha[1] != "investigation_run_prospeccao_existe"
+                if linha[1]
+                not in {
+                    "investigation_run_prospeccao_existe",
+                    "investigation_run_sem_delete",
+                    "work_item_sem_delete",
+                }
             ]
             assert depois == esquema
         for tabela in TABELAS_NOVAS:

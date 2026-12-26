@@ -775,6 +775,20 @@ def test_issue_319_estado_que_os_gates_nao_dao_e_recusado_com_a_impressao_refeit
     )
 
 
+def test_issue_319_linha_com_alvo_nulo_e_recusada_na_leitura(banco, monkeypatch):
+    """O NOT NULL da 0013 não deixa o nulo no arquivo; a leitura recusa mesmo que ele chegue."""
+    banco.qualificar()
+    porta = banco.arm.qualificacoes
+    linhas = porta.obter_qualificacao(WS_A, "q-1")
+    assert linhas is not None
+    linhas["qualification"][0]["alvo_id"] = None
+    linhas["qualification"][0]["conteudo_sha256"] = servico._impressao(
+        linhas, icp(), politica()
+    )
+    monkeypatch.setattr(porta, "obter_qualificacao", lambda *_: linhas)
+    recusa(CodigoDeRecusa.LINHA_ADULTERADA, lambda: banco.servico.obter(WS_A, "q-1"))
+
+
 def test_issue_319_linha_levada_para_outro_workspace_e_recusada(banco):
     """Tudo o que ela cita existe com o mesmo id no Workspace B; só o dono é outro."""
     banco.qualificar(banco.entrada(alvo=VIZINHA))

@@ -106,11 +106,105 @@ def test_portfolio_cria_le_edita_e_arquiva_oferta(pagina: Page, app_url: str):
     expect(oferta.get_by_text("Arquivada", exact=True)).to_be_visible()
 
 
+def _nada_passa_da_largura(pagina: Page):
+    """Nem a página nem o cartão da tabela têm conteúdo mais largo que o espaço deles."""
+    sobras = pagina.evaluate(
+        """() => [document.documentElement, ...document.querySelectorAll(".emp-tabela")]
+            .map((no) => no.scrollWidth - no.clientWidth)"""
+    )
+    assert max(sobras) <= 0, f"sobra de {max(sobras)} px"
+
+
+def test_base_de_empresas_filtra_e_abre_a_identidade(pagina: Page, app_url: str):
+    from playwright.sync_api import expect
+
+    pagina.goto(app_url)
+    menu = pagina.get_by_role("navigation", name="Principal")
+    menu.get_by_role("link", name="Empresas").click()
+    expect(pagina.get_by_role("heading", level=1, name="Empresas")).to_be_visible()
+    tabela = pagina.get_by_role("table", name="Empresas da base")
+    expect(tabela.get_by_role("row")).to_have_count(8)  # cabeçalho e 7 empresas
+    expect(pagina.get_by_text("7 empresas na base.")).to_be_visible()
+    for largura in (1280, 1181, 1000):  # tabela, e cartões quando as colunas não cabem
+        pagina.set_viewport_size({"width": largura, "height": 900})
+        _nada_passa_da_largura(pagina)
+    pessoa = tabela.get_by_role("row", name=re.compile("Fulana Exemplo"))
+    expect(pessoa.get_by_role("link")).to_have_text("Fulana Exemplo ***.***.***-**")
+    expect(pessoa.get_by_text("Restrito", exact=True)).to_be_visible()
+    assert "123.456.789-01" not in pagina.content()
+
+    filtros = pagina.get_by_role("form", name="Filtrar empresas")
+    filtros.get_by_label("UF").select_option("SP")
+    filtros.get_by_role("button", name="Filtrar").click()
+    expect(pagina.get_by_text("2 empresas de 7 com esses filtros.")).to_be_visible()
+    expect(tabela.get_by_role("row")).to_have_count(3)
+    mercado = tabela.get_by_role("row", name=re.compile("Mercado Sintético"))
+    expect(mercado.get_by_text("Conflitante", exact=True)).to_be_visible()
+    filtros.get_by_label("Nome, apelido ou CNPJ").fill("padaria sintetica")
+    filtros.get_by_label("Nome, apelido ou CNPJ").press("Enter")
+    expect(pagina.get_by_text("1 empresa de 7 com esses filtros.")).to_be_visible()
+
+    tabela.get_by_role("link", name="Padaria Sintética Aurora").click()
+    expect(
+        pagina.get_by_role("heading", level=1, name="Padaria Sintética Aurora")
+    ).to_be_visible()
+    unidades = pagina.get_by_role("region", name="Unidades (2)")
+    expect(unidades.get_by_text("15.740.317/0001-31")).to_be_visible()
+    contatos = pagina.get_by_role("region", name="Contatos (2)")
+    expect(contatos.get_by_text("(11) 5555-0101")).to_be_visible()
+    for secao in ("Afirmações", "Oportunidades", "Gates"):
+        expect(pagina.get_by_role("region", name=secao)).to_contain_text(
+            "Ainda não há análise."
+        )
+
+    pagina.get_by_role("navigation", name="Localização").get_by_role(
+        "link", name="Empresas"
+    ).click()
+    expect(pagina.get_by_text("1 empresa de 7 com esses filtros.")).to_be_visible()
+    expect(filtros.get_by_label("UF")).to_have_value("SP")
+
+
+def test_base_de_empresas_em_375_px_pelo_teclado(pagina: Page, app_url: str):
+    from playwright.sync_api import expect
+
+    pagina.set_viewport_size({"width": 375, "height": 812})
+    pagina.goto(f"{app_url}/empresas")
+    tabela = pagina.get_by_role("table", name="Empresas da base")
+    expect(tabela.get_by_role("row")).to_have_count(8)  # os cartões seguem uma tabela
+    _nada_passa_da_largura(pagina)
+
+    busca = pagina.get_by_label("Nome, apelido ou CNPJ")
+    busca.focus()
+    pagina.keyboard.type("oficina")
+    pagina.keyboard.press("Enter")
+    expect(pagina.get_by_text("1 empresa de 7 com esses filtros.")).to_be_visible()
+    expect(busca).to_be_focused()
+    oficina = tabela.get_by_role("link", name="Oficina Sintética")
+    # Do texto até a empresa: quatro listas, dois botões e o link.
+    for _ in range(7):
+        pagina.keyboard.press("Tab")
+    expect(oficina).to_be_focused()
+    pagina.keyboard.press("Enter")
+    expect(
+        pagina.get_by_role("heading", level=1, name="Oficina Sintética")
+    ).to_be_visible()
+    identidade = pagina.get_by_role("region", name="Identidade")
+    expect(identidade.get_by_text("Desatualizado", exact=True)).to_have_count(3)
+    _nada_passa_da_largura(pagina)
+
+    pagina.goto(f"{app_url}/empresas/nao-existe")
+    expect(pagina.get_by_role("heading", name="Empresa não encontrada")).to_be_visible()
+
+
 def _revisar_plano_de_prospeccao(pagina: Page, app_url: str, manual: bool = False):
     """Do menu até a revisão do plano: UF RJ, meta 10 e orçamento 100 (nada vai ao servidor ainda)."""
     from playwright.sync_api import expect
 
     pagina.goto(app_url)
+    expect(pagina.get_by_role("banner")).to_be_visible()
+    menu = pagina.get_by_role("button", name="Abrir navegação")
+    if menu.is_visible():
+        menu.click()
     pagina.get_by_role("link", name="Prospectar").click()
     expect(pagina.get_by_role("heading", name="Prospectar", exact=True)).to_be_visible()
     pagina.get_by_label(re.compile("^UFs")).fill("RJ")
@@ -449,3 +543,147 @@ def test_monitor_releitura_automatica_nao_puxa_a_pagina(pagina: Page, app_url: s
             expect(itens.get_by_role("alert")).to_have_count(0)
             expect(pagina.locator(".exec-lista-itens")).to_be_focused()
             assert titulo.bounding_box()["y"] == antes, (largura, nome)
+
+
+def _registrar(pagina: Page, pasta, etapa: str):
+    assert pagina.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    pagina.screenshot(
+        path=pasta / f"{etapa}.png", full_page=True, animations="disabled"
+    )
+
+
+def _selecionar_para_investigar(pagina: Page, app_url: str, pasta):
+    from playwright.sync_api import expect
+
+    _revisar_plano_de_prospeccao(pagina, app_url)
+    pagina.get_by_role("button", name=re.compile("^Confirmar orçamento de 100")).click()
+    pagina.get_by_role("button", name="Criar prévia").click()
+    entrada = pagina.get_by_role("link", name="Revisar sites e orçamento")
+    selecionar = pagina.get_by_role("button", name="Selecionar todos os candidatos")
+    expect(selecionar).to_be_enabled()
+    expect(entrada).to_have_count(0)
+    with pagina.expect_response(lambda r: r.url.endswith("/selecao")) as resposta:
+        selecionar.press("Enter")
+    selecao = resposta.value.json()
+    assert resposta.value.status == 201
+    assert len(selecao["execucoes"]) == 2
+    assert len({e["investigation_run_id"] for e in selecao["execucoes"]}) == 2
+    expect(pagina.get_by_role("heading", name="Seleção feita")).to_be_focused()
+    _registrar(pagina, pasta, "selecao")
+    pagina.keyboard.press("Tab")
+    expect(entrada).to_be_focused()
+    pagina.keyboard.press("Enter")
+    expect(
+        pagina.get_by_role("heading", name="Investigação das empresas")
+    ).to_be_focused()
+    assert (
+        pagina.url
+        == f"{app_url}/prospectar/{selecao['prospecting_run_id']}/investigacao"
+    )
+    return resposta.value, selecao["execucoes"]
+
+
+def _revisar_investigacao(pagina: Page, pasta):
+    from playwright.sync_api import expect
+
+    site = pagina.get_by_label("Site de Ponto Sintético 0001")
+    expect(site).to_have_value("example.com")
+    expect(pagina.get_by_text(re.compile("Sugestão do OpenStreetMap"))).to_be_visible()
+    expect(pagina.get_by_label("Ações", exact=True)).to_have_value("16")
+    _registrar(pagina, pasta, "sugestao")
+    site.fill("example.org")
+    pagina.get_by_role("button", name="Revisar antes de confirmar").press("Enter")
+    expect(pagina.get_by_role("heading", name="Revise e confirme")).to_be_focused()
+    expect(
+        pagina.get_by_text(re.compile("confirmar não inicia leituras reais"))
+    ).to_be_visible()
+    _registrar(pagina, pasta, "revisao")
+
+
+def _conferir_banco(pasta, confirmada: bool):
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(pasta / "saida")) as arm:
+        assert arm.tx.execute(
+            "SELECT count(*) FROM investigation_run WHERE tipo_origem='prospeccao'"
+        ).fetchone() == (2,)
+        assert arm.tx.execute("SELECT confirmado_acoes FROM orcamento").fetchall() == (
+            [(1,)] if confirmada else []
+        )
+        assert arm.tx.execute("SELECT count(*) FROM orcamento_gasto").fetchone() == (
+            int(confirmada),
+        )
+    assert (pasta / "leitura").exists() == confirmada
+
+
+def _repetir(pagina: Page, resposta):
+    # A mesma origem e o mesmo filtro de rede da jornada.
+    status, corpo = pagina.evaluate(
+        """async ([url, body]) => {
+            const r = await fetch(url, {
+                method: "POST", mode: "same-origin", redirect: "error",
+                headers: {"Content-Type": "application/json"}, body,
+                signal: AbortSignal.timeout(5000)
+            });
+            return [r.status, await r.json()];
+        }""",
+        [resposta.url, resposta.request.post_data],
+    )
+    assert status == 200 and corpo["criada"] is False
+    return corpo
+
+
+def _controlar_sem_site(pagina: Page, pasta):
+    from playwright.sync_api import expect
+
+    pagina.get_by_role("link", name="Ponto Sintético 0003").press("Enter")
+    pagina.get_by_role("button", name="Pausar").press("Enter")
+    expect(pagina.get_by_text("Pausada por você.")).to_be_visible()
+    _registrar(pagina, pasta, "pausada")
+    pagina.get_by_role("button", name="Retomar").press("Enter")
+    expect(pagina.get_by_text("Aguardando o site", exact=True)).to_be_visible()
+    _registrar(pagina, pasta, "retomada")
+    pagina.get_by_role("button", name="Cancelar investigação").press("Enter")
+    pagina.get_by_role("button", name="Confirmar cancelamento").press("Enter")
+    expect(pagina.get_by_text("Cancelada por você.")).to_be_visible()
+    _registrar(pagina, pasta, "cancelada")
+
+
+@pytest.mark.parametrize(
+    "app_url", [("--execucao-duravel", "--investigacao")], indirect=True
+)
+@pytest.mark.parametrize("largura", [375, 1280])
+def test_issue_325_da_previa_a_conclusao(pagina: Page, app_url: str, tmp_path, largura):
+    from playwright.sync_api import expect
+
+    pagina.set_viewport_size({"width": largura, "height": 812})
+    envios = []
+
+    def confirmou(req):
+        return req.method == "POST" and req.url.endswith("/investigacao")
+
+    pagina.on("request", lambda req: envios.append(req) if confirmou(req) else None)
+    selecao, execucoes = _selecionar_para_investigar(pagina, app_url, tmp_path)
+    _revisar_investigacao(pagina, tmp_path)
+    assert not envios
+    _conferir_banco(tmp_path, False)
+    pagina.keyboard.press("Tab")
+    expect(
+        pagina.get_by_role("button", name="Confirmar limite e começar")
+    ).to_be_focused()
+    with pagina.expect_response(lambda r: confirmou(r.request)) as resposta:
+        pagina.keyboard.press("Enter")
+    assert resposta.value.status == 201 and resposta.value.json()["sites_gravados"] == 1
+    fim = pagina.get_by_text("As fontes permitidas acabaram. Isto não reprova o Lead.")
+    expect(fim).to_be_visible(timeout=15000)
+    pagina.reload()
+    expect(fim).to_be_visible()
+    expect(pagina.get_by_role("heading", name="Limite e gasto")).to_be_visible()
+    _registrar(pagina, tmp_path, "conclusao")
+    assert len(envios) == 1
+    _conferir_banco(tmp_path, True)
+    # Só depois de contar os envios da interface, simular a reentrega dos pedidos.
+    assert _repetir(pagina, selecao)["execucoes"] == execucoes
+    assert _repetir(pagina, resposta.value)["sites_gravados"] == 0
+    _controlar_sem_site(pagina, tmp_path)
+    _conferir_banco(tmp_path, True)

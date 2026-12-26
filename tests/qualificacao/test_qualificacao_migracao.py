@@ -79,25 +79,38 @@ def _recusa(motivo: str, conexao: sqlite3.Connection, *insercao: Any) -> None:
 
 
 # ------------------------------------------------------------------ esquema
-def _ate_a_0010(tmp_path: Path) -> Path:
-    pasta = tmp_path / "ate-0010"
+def _anterior(tmp_path: Path, ultima: str) -> Path:
+    """A pasta de migrações como era quando a `ultima` era a mais nova."""
+    pasta = tmp_path / f"ate-{ultima}"
     pasta.mkdir()
     for arquivo in PASTA.glob("*.sql"):
-        if arquivo.name < "0011":
+        if arquivo.name[:4] <= ultima:
             shutil.copyfile(arquivo, pasta / arquivo.name)
     return pasta
 
 
-def test_issue_319_banco_da_0010_chega_ao_esquema_do_banco_novo(tmp_path):
+@pytest.mark.parametrize(
+    ("ultima", "faltam"),
+    [
+        (
+            "0010",
+            ["0011_gatilhos_do_orcamento", "0012_oportunidades", "0013_qualificacao"],
+        ),
+        ("0012", ["0013_qualificacao"]),
+    ],
+)
+def test_issue_319_banco_anterior_chega_ao_esquema_do_banco_novo(
+    tmp_path, ultima, faltam
+):
     antigo = sqlite3.connect(":memory:", isolation_level=None)
     novo = sqlite3.connect(":memory:", isolation_level=None)
-    sqlite_db.aplicar_migracoes(antigo, _ate_a_0010(tmp_path))
+    sqlite_db.aplicar_migracoes(antigo, _anterior(tmp_path, ultima))
     antigo.execute(
         "INSERT INTO company (workspace_id, company_id, nome, criado_em) VALUES (?, 'c', 'N', 'x')",
         (WS_A,),
     )
     antes = set(antigo.iterdump())
-    assert ARQUIVO.stem in sqlite_db.aplicar_migracoes(antigo, PASTA)
+    assert sqlite_db.aplicar_migracoes(antigo, PASTA) == faltam
     sqlite_db.aplicar_migracoes(novo, PASTA)
     assert _esquema(antigo) == _esquema(novo)
     assert antes <= set(antigo.iterdump())
@@ -106,7 +119,7 @@ def test_issue_319_banco_da_0010_chega_ao_esquema_do_banco_novo(tmp_path):
 
 
 def test_issue_319_falha_no_meio_da_0013_desfaz_tudo(tmp_path):
-    pasta = _ate_a_0010(tmp_path)
+    pasta = _anterior(tmp_path, "0012")
     conexao = sqlite3.connect(":memory:", isolation_level=None)
     sqlite_db.aplicar_migracoes(conexao, pasta)
     antes = tuple(conexao.iterdump())

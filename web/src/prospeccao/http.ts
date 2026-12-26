@@ -1,5 +1,6 @@
 import { ehCodigoDoServidor } from "./erros";
 import { ErroFonte, type FonteDeProspeccao } from "./fonte";
+import { type Buscar, criarPedir, type ErrosDoPedido, objeto } from "./pedir";
 import {
   CAMPOS_DA_PAGINA,
   CAMPOS_DA_PROSPECCAO,
@@ -8,12 +9,7 @@ import {
   type PedidoDeDuplicacao,
 } from "./tiposApi";
 
-type Buscar = (entrada: string, init?: RequestInit) => Promise<Response>;
-
 const BASE = "/api/prospeccoes";
-
-const objeto = (valor: unknown): valor is Record<string, unknown> =>
-  typeof valor === "object" && valor !== null && !Array.isArray(valor);
 
 /** A resposta de sucesso é um objeto com os campos do esquema; senão é `resposta_inesperada`. */
 function conferir<T>(corpo: unknown, campos: readonly string[]): T {
@@ -22,49 +18,18 @@ function conferir<T>(corpo: unknown, campos: readonly string[]): T {
   return corpo as T;
 }
 
-/** O código do erro vem de `detail.codigo`; o texto do servidor nunca é usado. */
-async function erroDaResposta(resposta: Response): Promise<ErroFonte> {
-  const corpo: unknown = await resposta.json().catch(() => null);
-  const codigo =
-    objeto(corpo) && objeto(corpo.detail) ? corpo.detail.codigo : undefined;
-  return new ErroFonte(
-    ehCodigoDoServidor(codigo) ? codigo : "resposta_inesperada",
-  );
-}
+const ERROS: ErrosDoPedido = {
+  doServidor: (codigo) =>
+    new ErroFonte(ehCodigoDoServidor(codigo) ? codigo : "resposta_inesperada"),
+  doCliente: (codigo) => new ErroFonte(codigo),
+};
 
 /**
  * A fonte de verdade da tela: as rotas de `docs/engenharia/prospeccao.md`. O
  * `fetch` pode ser trocado nos testes, que registram cada chamada.
  */
-export function criarFonteHttp(
-  buscar: Buscar = (entrada, init) => fetch(entrada, init),
-): FonteDeProspeccao {
-  async function pedir(
-    metodo: "GET" | "POST",
-    caminho: string,
-    sucessos: readonly number[],
-    corpo?: unknown,
-  ): Promise<unknown> {
-    let resposta: Response;
-    try {
-      resposta = await buscar(`${BASE}${caminho}`, {
-        method: metodo,
-        ...(corpo !== undefined && {
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(corpo),
-        }),
-      });
-    } catch {
-      throw new ErroFonte("sem_resposta");
-    }
-    if (!sucessos.includes(resposta.status)) {
-      if (resposta.ok) throw new ErroFonte("resposta_inesperada");
-      throw await erroDaResposta(resposta);
-    }
-    return resposta.json().catch(() => {
-      throw new ErroFonte("resposta_inesperada");
-    });
-  }
+export function criarFonteHttp(buscar?: Buscar): FonteDeProspeccao {
+  const pedir = criarPedir(BASE, ERROS, buscar);
   const rota = (id: string) => `/${encodeURIComponent(id)}`;
 
   return {

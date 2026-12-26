@@ -9,9 +9,11 @@ Todos são imutáveis. As chaves seguem a ADR 0010:
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 
 from raio_x.empresas import Alvo
+from raio_x.frescor import PrazoAplicado
 
 
 class EstadoClaim(StrEnum):
@@ -155,3 +157,13 @@ class SituacaoDoClaim:
     estado: EstadoClaim
     valor_vigente: str
     evidencias: tuple[EvidenciaDoClaim, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SituacaoPorPolitica(SituacaoDoClaim):
+    """O prazo do último apoio a vencer, quando o estado depende do frescor."""
+
+    prazo: PrazoAplicado | None
+    vence_em: datetime | None
+    politica: str
+    """Hash da política consultada."""

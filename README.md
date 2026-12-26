@@ -111,6 +111,7 @@ Por padrão, os testes marcados `llm` não são executados. Testes de banco usam
 
 ## Documentação
 
+- [`docs/instalacao.md`](docs/instalacao.md): instalação do zero; a operação do Beta está nos [runbooks](docs/engenharia/runbooks/README.md).
 - [`CONTEXT.md`](CONTEXT.md): glossário canônico do domínio.
 - [`docs/decisoes.md`](docs/decisoes.md): decisões vigentes, escopo e vínculo com as issues.
 - [`docs/adr/`](docs/adr/): decisões de arquitetura, incluindo portfólio configurável e persistência local no Beta.

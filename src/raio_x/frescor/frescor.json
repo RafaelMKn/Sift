@@ -1,14 +1,22 @@
 {
-  "versao": "f1",
+  "versao": "f2",
   "campos": {
-    "cnpj": 30,
-    "cnae_principal": 30,
-    "municipio_codigo": 30,
-    "municipio_nome": 30,
-    "uf": 30,
+    "cnpj": 45,
+    "razao_social": 45,
+    "situacao_cadastral": 45,
+    "porte_rfb": 45,
+    "cnae_principal": 45,
+    "municipio_codigo": 45,
+    "municipio_nome": 45,
+    "uf": 45,
+    "endereco": 45,
     "email": 14,
-    "telefone": 14
+    "telefone": 14,
+    "perfil_social": 14,
+    "canal_de_atendimento": 14,
+    "evidencia_de_fit": 14,
+    "descricao_institucional": 14
   },
-  "fontes": {},
+  "fontes": {"site": 30},
   "padrao": 7
 }

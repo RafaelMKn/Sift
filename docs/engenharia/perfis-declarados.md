@@ -1,6 +1,6 @@
 # Perfis declarados pelo site
 
-A [extração do site](../../src/raio_x/site/extracao.py) lê as âncoras do HTML que recebeu. O último campo de `DadosDoSite`, `perfis_declarados`, tem valor padrão `()`. Cada `Campo` registra um perfil indicado pela página. O link não comprova titularidade, existência da conta ou domínio oficial.
+A [extração do site](../../src/raio_x/site/extracao.py) lê as âncoras do HTML que recebeu. O campo `DadosDoSite.perfis_declarados` tem valor padrão `()`. Cada `Campo` registra um perfil indicado pela página. O link não comprova titularidade, existência da conta ou domínio oficial.
 
 ## O que entra
 
@@ -13,7 +13,9 @@ O critério local abaixo vale para o `href` na árvore já limpa. Não depende d
 
 ## Valor e procedência
 
-Para o caminho sintético `/Loja_1.Teste/`, `empresas.normalizar_recurso` com o tipo `perfil_plataforma` produz `instagram/loja_1.teste`. A origem inclui a URL da página sem fragmento, o seletor XPath `(//a)[n]/@href` e o nome literal `Loja_1.Teste`. A posição começa em 1 e conta todas as âncoras da árvore limpa. Assim a origem não copia o endereço de destino nem o texto do link.
+Para o caminho sintético `/Loja_1.Teste/`, `empresas.normalizar_recurso` com o tipo `perfil_plataforma` produz `instagram/loja_1.teste`. A origem inclui a URL da página sem fragmento, o seletor XPath `(//a)[n]/@href` e o nome literal `Loja_1.Teste`. A posição começa em 1 e conta todas as âncoras da árvore limpa. O contexto guarda o nome. O recorte para a Evidence usa o endereço até o fim do nome, sem consulta nem fragmento. Assim, mesmo um nome de cinco caracteres tem prova suficiente.
+
+Separadamente, `perfis_json` aplica a mesma gramática ao `sameAs` textual da [organização escolhida](site.md#outra-organização-na-mesma-página). Esse campo serve aos Claims. Não muda os perfis das âncoras devolvidos pela busca transitória.
 
 Por página ficam os primeiros 20 valores distintos (`LIMITE_LISTA`), na ordem do documento, com a primeira origem. Esse teto independe dos links institucionais, dos agregadores e dos limites de identidade. A ausência de perfis não indica que a empresa não tenha conta.
 

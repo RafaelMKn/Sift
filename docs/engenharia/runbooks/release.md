@@ -4,6 +4,8 @@ Escopo: gerar um release a partir de uma tag SemVer e instalá-lo na máquina lo
 
 ## Gerar o release
 
+Antes, preencha o [checklist de release do Beta](checklist-release-beta.md). Enviar a tag já publica o release, e isso depende da aprovação do mantenedor.
+
 1. Tenha o commit na `main` (merge por PR, conforme a [governança](../governanca.md)).
 2. Crie e envie a tag. Só `vX.Y.Z` e `vX.Y.Z-pre` (SemVer) passam; `-pre` publica como pré-release:
 

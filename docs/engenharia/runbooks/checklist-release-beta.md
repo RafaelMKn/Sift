@@ -1,0 +1,139 @@
+# Checklist de release do Beta
+
+Este é o modelo. Para usar, copie o conteúdo para a issue do release e preencha lá: marque a caixa e escreva em `Resultado:` o que viu, com link ou saída. Não preencha neste arquivo e não cole dado real, chave ou nome de cliente. Item que não passou fica desmarcado, com o motivo.
+
+Quem faz: **Tech Lead**, **DevOps**, **QA** ou **Rafael** (mantenedor, `RafaelMKn`). Os itens da seção [Decisões do Rafael](#decisões-do-rafael) só acontecem depois da aprovação dele no GitHub. Preparar o resto não autoriza nenhum deles.
+
+Nos comandos, troque `v1.2.3` pela tag e rode na raiz do clone, no commit candidato, com o [ambiente de desenvolvimento](../../../README.md#preparar-o-ambiente) instalado.
+
+Use um terminal novo, sem as variáveis do [runbook de operação](operacao-beta.md#antes-de-começar). Os testes de implantação não as leem, mas `scripts/staging.sh` e `./subir.sh` leem.
+
+```text
+Versão (tag):
+Commit (SHA completo):
+Data:
+Preenchido por:
+```
+
+## Escopo e qualidade
+
+- [ ] **Marcos do Beta fechados.** Quem: Tech Lead. Como verificar: em [Milestones](https://github.com/RafaelMKn/Sift/milestones), P0 e M0 a M6 não têm issue aberta, salvo as que tratam deste release. O que ficou para depois está sem marco e com `pós-Beta:` no título.
+  - Resultado:
+- [ ] **Nenhuma decisão pendente bloqueia o release.** Quem: Tech Lead. Como verificar: a busca [`is:open label:needs-decision`](https://github.com/RafaelMKn/Sift/issues?q=is%3Aissue%20is%3Aopen%20label%3Aneeds-decision) está vazia, ou cada issue listada tem um comentário dizendo por que não bloqueia.
+  - Resultado:
+- [ ] **Jornada completa e bateria adversarial aprovadas.** Quem: QA. Como verificar: [#56](https://github.com/RafaelMKn/Sift/issues/56) e [#323](https://github.com/RafaelMKn/Sift/issues/323) fechadas por PR com a evidência dos testes.
+  - Resultado:
+- [ ] **Limites medidos.** Quem: DevOps. Como verificar: [#51](https://github.com/RafaelMKn/Sift/issues/51) fechada, e cada linha dela em [Pendências do Beta](operacao-beta.md#pendências-do-beta) trocada pelo número medido, com a origem.
+  - Resultado:
+- [ ] **Commit candidato verde.** Quem: QA. Como verificar: `./verificar.sh tudo` e `./verificar.sh e2e` saem com 0 no commit candidato, sem etapa `PULADO`, e a página `https://github.com/RafaelMKn/Sift/commit/<SHA>/checks` não tem check vermelho.
+  - Resultado:
+- [ ] **Versão do pacote igual à tag.** Quem: DevOps, por PR antes da tag; o Tech Lead define o número. Como verificar: `grep -m1 '^version' pyproject.toml` e `grep -m1 '"version"' web/package.json` mostram a versão da tag, sem o `v`. Esse número é gravado como `versao_codigo` em cada rodada; em 23/12/2026 os dois dizem `0.1.0`.
+  - Resultado:
+- [ ] **Aviso de IA em dia.** Quem: DevOps, por PR antes da tag. Como verificar: a seção [Configurar a IA](../../instalacao.md#configurar-a-ia) diz se a aplicação gera hipótese de oportunidade, conforme o commit candidato. Rode `git grep -n proposicao_ia -- src ':!src/raio_x/proposicao_ia.py'`: sem nenhuma linha, a aplicação ainda não gera hipótese, e o texto tem de dizer isso; se aparecer a chamada da [#326](https://github.com/RafaelMKn/Sift/issues/326), ela gera, e o aviso de que ainda não gera tem de sair.
+  - Resultado:
+
+## Segurança e dados
+
+- [ ] **Sem segredo no histórico.** Quem: QA. Como verificar: `bash verificar.d/py-sec-gitleaks.sh` sai com 0 num clone com histórico completo.
+  - Resultado:
+- [ ] **Dependências e código sem alerta aberto.** Quem: DevOps. Como verificar: a última execução do workflow [Segurança](https://github.com/RafaelMKn/Sift/actions/workflows/seguranca.yml) na `main` está verde e é posterior à última mudança de dependência. Se não for, dispare o workflow à mão.
+  - Resultado:
+- [ ] **Só domínios reservados nos testes.** Quem: QA. Como verificar: `.venv/bin/pytest -q tests/engenharia/test_dominios_reservados.py` passa.
+  - Resultado:
+- [ ] **Só as fontes permitidas.** Quem: QA. Como verificar: `.venv/bin/pytest -q tests/pistas/test_politica_direitos.py` passa, o que prova que os direitos no código seguem o [manifesto de fontes](../../coleta/politicas-fontes.md). Fonte de prioridade P1 indisponível não impede o release se os gates estiverem satisfeitos.
+  - Resultado:
+- [ ] **Aviso ao operador nas notas.** Quem: DevOps. Como verificar: as notas do release trazem as duas frases da [política de fontes](operacao-beta.md#política-de-fontes-em-resumo) (termos de uso e coleta só HTTP) e o link de [arquivos antigos com razão social e CPF](operacao-beta.md#arquivos-antigos-com-razão-social-e-cpf).
+  - Resultado:
+
+## Marca, licença e atribuições
+
+- [ ] **Texto da licença íntegro.** Quem: DevOps. Como verificar: `curl -fsSL https://www.gnu.org/licenses/agpl-3.0.txt | diff - LICENSE` não mostra diferença, e `grep -n 'AGPL-3.0' README.md` acha a seção Licença.
+  - Resultado:
+- [ ] **Licença declarada nos pacotes.** Quem: Tech Lead decide, DevOps aplica por PR. Como verificar: `grep -nE '^license' pyproject.toml` e `grep -n '"license"' web/package.json` mostram a AGPL-3.0. Em 23/12/2026 nenhum dos dois declara; ou se declara, ou se registra aqui por que não.
+  - Resultado:
+- [ ] **Código-fonte ao alcance de quem usa.** Quem: DevOps. Como verificar: a página do release oferece o código-fonte da tag. Se alguém servir uma versão **modificada** a outras pessoas pela rede, a seção 13 da AGPL-3.0 exige oferecer a elas o código dessa versão; hoje a interface não tem esse link (`git grep -n 'github.com/RafaelMKn/Sift' -- web/src` não acha nada). O Beta local, em `127.0.0.1`, não é esse caso.
+  - Resultado:
+- [ ] **Licenças das dependências revistas.** Quem: DevOps lista; dúvida jurídica vai ao Rafael. Como verificar: rode o [bloco de licenças](#listar-as-licenças-das-dependências) e confira cada licença nova desde o release anterior. Pacote sem licença declarada se confere na página dele.
+  - Resultado:
+- [ ] **Atribuição da Receita Federal.** Quem: QA. Como verificar: `sift catalogo situacao --raiz <raiz do catálogo>` mostra, na tabela da RFB, `atribuicao` igual a "Fonte: Receita Federal do Brasil, dados abertos do CNPJ", e o `LICENCAS.md` da versão do catálogo repete o texto. A versão da licença Creative Commons ainda está a confirmar ([pergunta P1](../../coleta/politicas-fontes.md#perguntas-a-confirmar)).
+  - Resultado:
+- [ ] **Atribuição do OpenStreetMap.** Quem: QA. Como verificar: o mesmo comando mostra, na tabela do OSM, a licença ODbL e "Dados do OpenStreetMap e seus contribuidores, licença ODbL". O texto exato ainda está a confirmar ([pergunta P2](../../coleta/politicas-fontes.md#perguntas-a-confirmar)).
+  - Resultado:
+- [ ] **Exportação com atribuição.** Quem: QA. Como verificar: exporte com dados sintéticos e abra a entrega. Se ela leva campo da RFB ou do OSM, a atribuição de cada fonte vai junto, e os campos do OSM saem sob a ODbL ([decisões 3 e 4](../../coleta/politicas-fontes.md#decisões-registradas)). Pendente até a exportação das listas existir ([#331](https://github.com/RafaelMKn/Sift/issues/331) e [#332](https://github.com/RafaelMKn/Sift/issues/332)).
+  - Resultado:
+- [ ] **Nome e identidade.** Quem: QA. Como verificar: `.venv/bin/pytest -q tests/test_identidade_sift.py` e `(cd web && npx vitest run src/styles/contrato-css.test.ts)` passam (nome Sift no pacote e nenhum nome antigo na interface). O título da página, o cabeçalho e o release dizem Sift.
+  - Resultado:
+- [ ] **Uso da marca.** Quem: Rafael. Como verificar: há um comentário dele no GitHub dizendo se o release precisa de regra de uso do nome Sift e do símbolo. A AGPL-3.0 cobre o código; o repositório não tem política de marca, e o registro do nome não foi verificado.
+  - Resultado:
+- [ ] **Fontes tipográficas.** Quem: DevOps. Como verificar: `git ls-files | grep -iE '\.(woff2?|ttf|otf)$'` não acha nada, ou cada arquivo achado tem a licença ao lado. Hoje a interface pede a Outfit ao Google Fonts e nenhuma fonte é distribuída no repositório.
+  - Resultado:
+
+## Operação ensaiada
+
+Tudo com dados sintéticos, no commit candidato, num terminal novo em que o `HOME` e a pasta atual são uma pasta temporária vazia:
+
+```bash
+ENSAIO="$(mktemp -d)" && cd "$ENSAIO" && export HOME="$ENSAIO"
+pwd; echo ~
+```
+
+Só continue se as duas linhas mostrarem a mesma pasta temporária. Assim, o `git clone` da instalação, o `~` dos comandos e as variáveis do runbook não alcançam o clone nem a instalação de verdade. O [staging](staging.md) também serve, em outro terminal: ele lê as mesmas variáveis.
+
+No fim, pare a aplicação, apague a pasta, que tem cópias dos dados do ensaio, e feche o terminal:
+
+```bash
+cd / && rm -rf -- "${ENSAIO:?}"
+```
+
+- [ ] **Instalação do zero.** Quem: DevOps. Como verificar: siga a [instalação](../../instalacao.md) num `HOME` vazio; `/api/status` responde e `/` devolve `200`.
+  - Resultado:
+- [ ] **Backup e restauração.** Quem: DevOps. Como verificar: siga [Fazer backup](operacao-beta.md#fazer-backup) e [Restaurar](operacao-beta.md#restaurar); o bloco de conferência imprime `igual`.
+  - Resultado:
+- [ ] **Atualização e volta de versão.** Quem: DevOps. Como verificar: num clone temporário, crie duas tags locais (sem enviar), implante a segunda sobre a primeira, mude um dado e rode `scripts/reverter.sh`; `atual` volta à primeira e o dado volta ao valor anterior.
+  - Resultado:
+- [ ] **Implantação que falha não derruba a versão ativa.** Quem: DevOps. Como verificar: `.venv/bin/pytest -q tests/engenharia/test_ef_17_release_rollback.py` passa.
+  - Resultado:
+- [ ] **Caminho de volta combinado.** Quem: DevOps. Como verificar: a issue do release diz qual versão e qual backup valem se algo der errado. No primeiro release não há versão anterior: o caminho é restaurar o backup e voltar ao clone.
+  - Resultado:
+
+## Decisões do Rafael
+
+Cada item precisa de um comentário ou aprovação da conta `RafaelMKn`, escrito por ele e não por agente. Sem isso, pare aqui.
+
+- [ ] **Aprovar a versão, o commit e as notas.** Quem: Rafael. Como verificar: link do comentário dele citando a tag e o SHA.
+  - Resultado:
+- [ ] **Criar a tag, o que já publica o release.** Quem: Rafael, ou quem ele autorizar por escrito. O envio da tag dispara o workflow [Release](../../../.github/workflows/release.yml), que cria o release na hora, sem rascunho ([passo a passo](release.md#gerar-o-release)). Como verificar: `git ls-remote --tags origin v1.2.3` mostra o SHA aprovado.
+  - Resultado:
+- [ ] **Implantar na máquina de operação (deploy).** Quem: Rafael. Como verificar: `readlink ~/.local/share/sift-local/atual` mostra a tag e `/api/status` responde.
+  - Resultado:
+- [ ] **Provar com IA real.** Quem: Rafael, na máquina dele e com a chave dele. Como verificar: os testes `llm` do [guia de testes](../testes.md) passam e uma consulta real termina com evidência literal conferida.
+  - Resultado:
+- [ ] **Fazer a carga real do catálogo.** Quem: Rafael decide. Como verificar: [#313](https://github.com/RafaelMKn/Sift/issues/313) (máscara de CPF) fechada antes; decisão e resultado registrados na [#116](https://github.com/RafaelMKn/Sift/issues/116).
+  - Resultado:
+- [ ] **Usar dados reais no piloto.** Quem: Rafael. Como verificar: link do comentário dele. Dado real não entra no repositório, em issue nem neste checklist.
+  - Resultado:
+
+## Depois de publicar
+
+- [ ] **Release conferido.** Quem: DevOps. Como verificar: a [página do release](https://github.com/RafaelMKn/Sift/releases) traz as notas, o `web-dist.tar.gz` e a marca de pré-release, se a tag tem sufixo (`v1.2.3-beta.1`). O workflow `Release` está verde.
+  - Resultado:
+- [ ] **Guia atualizado.** Quem: DevOps, por PR. Como verificar: a [instalação](../../instalacao.md#escolher-o-modo) deixou de dizer que não há tag.
+  - Resultado:
+- [ ] **Primeiro backup guardado fora da máquina.** Quem: Rafael. Como verificar: o arquivo restaura numa pasta vazia ([ensaio](operacao-beta.md#restaurar)).
+  - Resultado:
+
+Se algo der errado depois do deploy, siga [Voltar de versão](operacao-beta.md#voltar-de-versão). Tag publicada não se move nem se reaproveita: corrija por PR e lance outra versão.
+
+## Listar as licenças das dependências
+
+```bash
+.venv/bin/python - <<'PY'
+from importlib.metadata import distributions
+for d in sorted(distributions(), key=lambda d: d.metadata["Name"].lower()):
+    m = d.metadata
+    classes = [c.split(" :: ")[-1] for c in m.get_all("Classifier", []) if c.startswith("License")]
+    texto = (m.get("License") or "").strip().splitlines()[:1]
+    print(m["Name"], "|", m.get("License-Expression") or "; ".join(classes) or "".join(texto) or "NÃO DECLARADA")
+PY
+node -e 'const p=require("./web/package-lock.json").packages;for(const[k,v]of Object.entries(p))if(k)console.log(k.replace(/^.*node_modules\//,""),"|",v.license||"NÃO DECLARADA")' | sort -u
+```

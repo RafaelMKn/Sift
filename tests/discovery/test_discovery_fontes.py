@@ -72,3 +72,12 @@ def test_issue_153_mensagem_de_fonte_desconhecida_nao_repete_o_nome() -> None:
     with pytest.raises(FonteNaoAutorizada) as erro:
         exigir_autorizadas(("fonte-sentinela-x",))
     assert "sentinela" not in str(erro.value)
+
+
+@pytest.mark.parametrize("fontes", [("cnes",), ("rfb", "cnes")])
+def test_cnes_consta_no_resumo_mas_nao_alimenta_descoberta(
+    fontes: tuple[str, ...],
+) -> None:
+    assert not POLITICAS["cnes"].descoberta
+    with pytest.raises(FonteNaoAutorizada, match="não autoriza `cnes`"):
+        exigir_autorizadas(fontes)

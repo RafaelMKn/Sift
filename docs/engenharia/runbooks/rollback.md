@@ -38,11 +38,11 @@ Perde-se o que foi gravado em `saida/` **depois** do backup: o dado volta ao ins
 
 ```bash
 readlink ~/.local/share/sift-local/atual      # versão anterior
-(cd ~/.local/share/sift-local/saida && find . -type f ! -name '*.tmp' -print0 | sort -z | xargs -0 sha256sum) > /tmp/restaurado.sha
-tar -xzOf ~/.local/share/sift-local/backups/antes-<tag>-<UTC>.tar.gz MANIFESTO.json | head   # hashes do backup
+export SAIDA=~/.local/share/sift-local/saida
+export BACKUP="$(cat "$(ls -d ~/.local/share/sift-local/estado.revertido-* | tail -n 1)/backup")"   # backup usado na última reversão
 ```
 
-Depois suba (`atual/subir.sh --rapido`) e abra a fila e o histórico de lotes.
+Com essas duas variáveis, rode o bloco de conferência do [restore](restore.md#restaurar-saida) antes de abrir o app: ele compara os dados com o manifesto do backup e imprime `igual`. Não rode testes neste terminal: com `SAIDA` definida, eles podem agir nos seus dados. Depois suba (`atual/subir.sh --rapido`, com `SAIDA`) e abra a fila e o histórico de lotes.
 
 ## Limites
 

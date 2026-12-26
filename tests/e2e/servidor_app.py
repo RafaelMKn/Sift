@@ -7,13 +7,15 @@ from contextlib import nullcontext
 from http.client import HTTPConnection
 from pathlib import Path
 
+import httpx
 import pytest
 import uvicorn
 from bs4 import BeautifulSoup
 from pytest_socket import socket_allow_hosts
 
 from raio_x import analise, verificacao_evidencia
-from raio_x.cli import ligar_execucao_web
+from raio_x.cli import ligar_execucao_web, ligar_investigacao
+from raio_x.execucao.investigacao import TransporteDeTeste
 from raio_x.provedores_ia import ConfigIA
 from raio_x.web.app import criar_app
 from raio_x.web.tarefas import Tarefas
@@ -130,6 +132,50 @@ def ligar_prospeccao_sintetica(workspace: Path, saida: Path):
     return ligar_prospeccao(banco, catalogo)
 
 
+def ligar_empresas_sinteticas(saida: Path):
+    """A base de empresas (#322) sobre o mesmo banco: 4 empresas sintéticas e as 3 da prospecção."""
+    sys.path[:0] = [str(TESTES / "empresas_web")]
+    from demonstracao import semear
+
+    from raio_x.cli import ligar_empresas
+
+    semear(saida)
+    return ligar_empresas(saida)
+
+
+def jornada_investigacao(workspace: Path, saida: Path):
+    """Uma empresa com sugestão e outra aguardando site, no catálogo da jornada."""
+    sys.path[:0] = [str(TESTES)]
+    from catalogo_sintetico import FONTE_OSM, ponto_osm
+
+    from raio_x.catalogo import publicar
+    from raio_x.cli import ligar_prospeccao
+    from raio_x.db.sqlite import pasta_do_banco
+
+    def responder(req):
+        # Marca até a primeira consulta a robots, sem abrir conexão nem resolver nomes.
+        (workspace / "leitura").touch()
+        assert req.url.host == "example.org"
+        if req.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html"},
+            content=b"<html>sem pista</html>",
+        )
+
+    catalogo = workspace / "catalogo"
+    publicar(
+        catalogo,
+        pontos_osm=[ponto_osm(1, dominio="example.com"), ponto_osm(3)],
+        fonte_pontos_osm=FONTE_OSM,
+    )
+    return (
+        ligar_prospeccao(pasta_do_banco(saida), catalogo),
+        ligar_investigacao(saida, transporte=TransporteDeTeste(responder)),
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
@@ -139,6 +185,7 @@ def main():
         action="store_true",
         help="tarefas sobre o banco, como no `sift web` (o monitor precisa dele)",
     )
+    parser.add_argument("--investigacao", action="store_true")
     args = parser.parse_args()
     if not (DIST / "index.html").is_file():
         parser.error("web/dist ausente: rode npm run build em web/")
@@ -158,8 +205,20 @@ def main():
             fabrica_buscador=lambda: nullcontext(buscar),
             execucao=ligar_execucao_web(saida) if args.execucao_duravel else None,
         )
-        prospeccao = ligar_prospeccao_sintetica(args.workspace, saida)
-        app = criar_app(saida, dist=DIST, tarefas=tarefas, prospeccao=prospeccao)
+        investigacao = None
+        if args.investigacao:
+            prospeccao, investigacao = jornada_investigacao(args.workspace, saida)
+        else:
+            prospeccao = ligar_prospeccao_sintetica(args.workspace, saida)
+        empresas = ligar_empresas_sinteticas(saida)
+        app = criar_app(
+            saida,
+            dist=DIST,
+            tarefas=tarefas,
+            prospeccao=prospeccao,
+            empresas=empresas,
+            investigacao=investigacao,
+        )
         servidor = uvicorn.Server(
             uvicorn.Config(app, ws="none", timeout_graceful_shutdown=3)
         )

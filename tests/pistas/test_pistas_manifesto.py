@@ -90,3 +90,19 @@ def test_as_fontes_do_codigo_sao_exatamente_as_secoes_da_politica_de_fontes() ->
     titulos = re.findall(r"^### (.+)$", fontes, flags=re.MULTILINE)
     titulos.remove("Fontes descartadas")
     assert list(FONTES_DE_POLITICA) == titulos
+
+
+def test_fontes_sem_adaptador_espelham_o_documento() -> None:
+    from raio_x.pistas.manifesto import FONTES_SEM_ADAPTADOR
+
+    texto = POLITICAS.read_text(encoding="utf-8")
+    secao = texto.split("\n## Fontes sem adaptador\n", 1)[1].split("\n## ", 1)[0]
+    titulos = re.findall(r"^### (.+)$", secao, flags=re.MULTILINE)
+    assert list(FONTES_SEM_ADAPTADOR) == titulos == ["CNES (estabelecimentos)"]
+    assert set(titulos).isdisjoint(FONTES_DE_POLITICA)
+
+
+@pytest.mark.parametrize("fonte", ["cnes", "CNES (estabelecimentos)"])
+def test_manifesto_recusa_cnes_por_codigo_e_titulo(fonte: str) -> None:
+    with pytest.raises(ManifestoInvalido, match="politica deve ser"):
+        Manifesto.carregar({**VALIDO, "politica": fonte})

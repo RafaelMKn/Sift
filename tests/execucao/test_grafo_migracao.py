@@ -181,6 +181,8 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
             "0008_orcamento_compartilhado",  # a 0008 é da #215 e só acrescenta
             "0009_disjuntor_por_fonte",  # a 0009 é da #216 e só acrescenta
             "0010_posse_do_orquestrador",  # a 0010 é da #257 e só acrescenta
+            "0011_gatilhos_do_orcamento",  # a 0011 é da #262 e só acrescenta gatilhos
+            "0012_oportunidades",  # a 0012 é da #315 e só acrescenta
             "0013_qualificacao",  # a 0013 é da #319 e só acrescenta
         ]
         assert _fotografia(tx) == antes
@@ -192,10 +194,20 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
             for chave in objetos_depois
             if chave not in objetos_antes
             and chave[1] not in OBJETOS_0006 | OBJETOS_0008
-            # a 0009, da #216, e a 0010, da #257
-            and not chave[1].startswith(("disjuntor_fonte", "posse_orquestrador"))
-            # a 0013, da #319
-            and not chave[1].startswith(("icp", "qualification", "gate_result"))
+            # a 0009, da #216, a 0010, da #257, a 0011, da #262, a 0012, da #315, e a 0013, da #319
+            and not chave[1].startswith(
+                (
+                    "disjuntor_fonte",
+                    "posse_orquestrador",
+                    "orcamento_",
+                    "oportunidade",
+                    "briefing_versao",
+                    "icp",
+                    "qualification",
+                    "gate_result",
+                )
+            )
+            and chave[1] not in {"investigation_run_sem_delete", "work_item_sem_delete"}
         }
         # A pasta atual traz também a 0007 (evidências): só as tabelas dela vêm além das do grafo.
         assert {n for t, n in novos if t == "table"} == set(
@@ -213,7 +225,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
     try:
         assert (
             de_novo.tx.execute("SELECT count(*) FROM schema_migracao").fetchone()[0]
-            == 11
+            == 13
         )
         assert de_novo.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0005_grafo_de_pistas'"

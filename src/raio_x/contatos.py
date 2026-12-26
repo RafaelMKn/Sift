@@ -15,6 +15,8 @@ Ordem de aparição preservada, sem duplicatas, no máximo LIMITE de cada.
 import re
 from urllib.parse import unquote
 
+from raio_x.mascara_cpf import cpf_valido, rotulo_cpf
+
 LIMITE = 5
 
 _IMG = re.compile(r"!\[[^\]]*\]\([^)]*\)")
@@ -150,6 +152,30 @@ def _email_valido(email: str) -> bool:
     return ".." not in email and not local.startswith(".") and not local.endswith(".")
 
 
+def _cpf_rotulado(m: re.Match[str]) -> bool:
+    """Use a posição original, antes de remover o zero de um suposto fixo."""
+    numero = m.group("wa_num") or m.group()
+    if m.group("wa") and len(numero) == 13:
+        numero = numero.removeprefix("55")
+    if not cpf_valido(numero):
+        return False
+    if rotulo_cpf(m):
+        return True
+    if not m.group("wa"):
+        return False
+    # _limpar põe o texto do link antes do destino. Não recrie o contato
+    # quando o destino apenas repete o documento rotulado no próprio texto.
+    antes = m.string[max(0, m.start() - 120) : m.start()]
+    copia = re.search(r"(?<![0-9])[0-9]{11}(?=\s*(?:https?://)?(?:api\.)?$)", antes)
+    return bool(copia and copia.group() == numero and rotulo_cpf(copia))
+
+
+def telefone_comercial(valor: str) -> bool:
+    """A exceção da base exige que o campo inteiro tenha formato telefônico."""
+    achado = _PADRAO.fullmatch(valor.strip())
+    return bool(achado and (achado.group("tel") or achado.group("tel0800")))
+
+
 def extrair_contatos(texto: str) -> dict:
     telefones: list[dict] = []
     emails: list[dict[str, str]] = []
@@ -161,6 +187,8 @@ def extrair_contatos(texto: str) -> dict:
             telefones.append(t)
 
     for m in _PADRAO.finditer(_limpar(texto)):
+        if _cpf_rotulado(m):
+            continue
         if m.group("wa"):
             add_tel(_de_whatsapp(m.group("wa_num")))
         elif m.group("email"):

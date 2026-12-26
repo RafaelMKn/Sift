@@ -97,6 +97,28 @@ forbidden_modules = raio_x.provedores_ia
 # proíbe o import direto.
 allow_indirect_imports = True
 
+[importlinter:contract:proposicao-ia-sem-infraestrutura]
+name = Proposição por IA não depende de db, web, coleta nem catálogo
+type = forbidden
+source_modules = raio_x.proposicao_ia
+forbidden_modules =
+    raio_x.db
+    raio_x.web
+    raio_x.coleta
+    raio_x.catalogo
+
+[importlinter:contract:listas-sem-infraestrutura]
+name = Listas não dependem de db, web, coleta, catálogo nem IA
+type = forbidden
+source_modules = raio_x.listas
+forbidden_modules =
+    raio_x.db
+    raio_x.web
+    raio_x.coleta
+    raio_x.catalogo
+    raio_x.provedores_ia
+    raio_x.validador_ia
+
 [importlinter:contract:qualificacao-sem-infraestrutura]
 name = Qualificação não depende de db, web, coleta nem catálogo
 type = forbidden
@@ -112,6 +134,18 @@ name = Qualificação não importa IA
 type = forbidden
 source_modules = raio_x.qualificacao
 forbidden_modules =
+    raio_x.provedores_ia
+    raio_x.validador_ia
+
+[importlinter:contract:ranking-sem-infraestrutura]
+name = Ranking não depende de db, web, coleta, catálogo nem IA
+type = forbidden
+source_modules = raio_x.ranking
+forbidden_modules =
+    raio_x.db
+    raio_x.web
+    raio_x.coleta
+    raio_x.catalogo
     raio_x.provedores_ia
     raio_x.validador_ia
 
@@ -149,6 +183,19 @@ forbidden_modules =
     raio_x.catalogo
     raio_x.provedores_ia
 
+[importlinter:contract:icp-historico]
+name = Histórico do ICP não depende de infraestrutura, IA ou qualificação
+type = forbidden
+source_modules = raio_x.icp_historico
+forbidden_modules =
+    raio_x.db
+    raio_x.web
+    raio_x.coleta
+    raio_x.catalogo
+    raio_x.provedores_ia
+    raio_x.validador_ia
+    raio_x.qualificacao
+
 [importlinter:contract:camadas]
 name = Dependências seguem das interfaces ao núcleo compartilhado
 type = layers
@@ -159,15 +206,16 @@ layers =
     cli : zona_abertura
     web
     migracao_beta
-    pipeline : lotes : exportar : execucao
+    pipeline : lotes : exportar : execucao : listas
     validador_ia
     rubricas : claims_site
-    qualificacao
+    qualificacao | ranking
+    proposicao_ia
     oportunidades
     evidencias
     analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : planejador_ia : site
     orquestracao
-    observacoes : pistas : discovery : frescor
+    observacoes : pistas : discovery : frescor : reputacao : icp_historico
     empresas
     coleta : db : catalogo : provedores_ia
     erros : sanitizacao : arquivos : observabilidade : mascara_cpf
@@ -178,3 +226,6 @@ ignore_imports =
     raio_x.coleta -> raio_x.site.conector
     raio_x.db.importar -> raio_x.guardrails_url
     raio_x.db.importar -> raio_x.liberacao
+    raio_x.catalogo.modelo -> raio_x.guardrails_url
+    raio_x.catalogo.modelo -> raio_x.empresas
+    raio_x.catalogo.cnes -> raio_x.empresas

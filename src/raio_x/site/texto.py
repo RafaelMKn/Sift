@@ -14,7 +14,8 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import lxml.html
 from lxml import etree
-from lxml.html.clean import Cleaner
+
+from raio_x.site.extracao import limpar_arvore
 
 LIMITE_HTML: Final = 2_000_000
 LIMITE_URL: Final = 2048
@@ -36,24 +37,6 @@ _BLOCOS: Final = frozenset(
     }
 )
 _PREFIXOS: Final = {f"h{n}": "#" * n + " " for n in range(1, 7)} | {"li": "- "}
-_LIMPEZA: Final = Cleaner(
-    scripts=True,
-    javascript=True,
-    comments=True,
-    style=True,
-    inline_style=True,
-    processing_instructions=True,
-    embedded=True,
-    frames=True,
-    forms=True,
-    meta=True,
-    links=True,
-    page_structure=False,
-    remove_unknown_tags=False,
-    safe_attrs_only=True,
-    safe_attrs=frozenset({"href"}),
-    kill_tags={"svg", "math", "template", "noscript", "object", "embed", "applet"},
-)
 
 
 class TextoInvalido(ValueError):
@@ -226,7 +209,7 @@ def ler_pagina(url: str, html: str) -> PaginaLida:
     titulo = _titulo(arvore)
     sinais = (_tem_script_ativo(arvore), _aviso_de_javascript(arvore))
     raiz_vazia = _raiz_de_aplicativo(arvore)
-    _LIMPEZA(arvore)
+    limpar_arvore(arvore)
     conversor = _Conversor(url)
     corpo = arvore.find("body")
     markdown = conversor.converter(arvore if corpo is None else corpo)

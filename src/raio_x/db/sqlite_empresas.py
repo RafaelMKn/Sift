@@ -4,7 +4,16 @@ Toda consulta e toda chave começam por `workspace_id`. Não aplica regra de dom
 sem sobrescrever (`ON CONFLICT DO NOTHING`) e informa se a linha foi criada. A porta é
 satisfeita por tipagem estrutural; o domínio não é importado aqui (a Infraestrutura não
 depende do Domínio).
+
+`ler_base` e `ler_empresa` são a leitura da base de empresas (#322), usada pela `web` por injeção:
+devolvem as linhas gravadas, de um só instante do banco, e deixam para quem chama o filtro, a
+ordem, a máscara e o estado de cada valor. O valor de uma leitura restrita não sai daqui.
 """
+
+import json
+import sqlite3
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 
 from raio_x.db.sqlite_base import Conexoes, Linha, escrita, todos, traduzindo, um
 
@@ -14,6 +23,89 @@ _ESTABELECIMENTO = (
 )
 _ALIAS = "workspace_id, alias_id, alvo_tipo, alvo_id, nome, nome_normalizado, origem, criado_em"
 _RECURSO = "workspace_id, tipo, valor_canonico, criado_em"
+
+# Política de fonte das ocorrências migradas do Beta (a de `raio_x.migracao_beta`, que esta camada
+# não importa); um teste compara as duas.
+POLITICA_DA_MIGRACAO = "legado-beta"
+
+# O alvo é uma Company ou uma unidade: a junção leva os dois à Company.
+_UNIDADE_DO_ALVO = (
+    "LEFT JOIN establishment e ON {t}.alvo_tipo = 'establishment'"
+    " AND e.workspace_id = {t}.workspace_id AND e.establishment_id = {t}.alvo_id"
+)
+_COMPANY_DO_ALVO = "COALESCE(e.company_id, {t}.alvo_id)"
+
+_BASE_COMPANIES = """
+SELECT c.company_id, c.nome, c.cnpj_raiz, c.criado_em, m.company_id IS NOT NULL AS migrada
+FROM company c
+LEFT JOIN migracao_lead m ON m.workspace_id = c.workspace_id AND m.company_id = c.company_id
+WHERE c.workspace_id = :ws"""
+
+_BASE_UNIDADES = """
+SELECT company_id, establishment_id, cnpj_completo, endereco, criado_em
+FROM establishment WHERE workspace_id = :ws"""
+
+_BASE_APELIDOS = f"""
+SELECT {_COMPANY_DO_ALVO.format(t="a")} AS company_id, a.alvo_tipo, a.alvo_id, a.nome, a.origem,
+       a.criado_em
+FROM alias a {_UNIDADE_DO_ALVO.format(t="a")}
+WHERE a.workspace_id = :ws"""  # noqa: S608 — só constantes deste módulo.
+
+# Uma política de fonte é restrita quando alguma Evidence dela foi gravada como restrita (#200):
+# é o registro que o banco tem. O valor lido sob essa política fica no banco.
+_BASE_LEITURAS = f"""
+WITH restrita AS (
+    SELECT DISTINCT so.politica_fonte
+    FROM claim_evidence ce
+    JOIN snapshot sn ON sn.workspace_id = ce.workspace_id AND sn.snapshot_id = ce.snapshot_id
+    JOIN source_occurrence so
+      ON so.workspace_id = sn.workspace_id AND so.occurrence_id = sn.occurrence_id
+    WHERE ce.workspace_id = :ws AND ce.restrita = 1
+)
+SELECT {_COMPANY_DO_ALVO.format(t="o")} AS company_id, o.alvo_tipo, o.alvo_id, o.campo,
+       CASE WHEN s.politica_fonte IN restrita THEN NULL ELSE o.valor END AS valor,
+       s.fonte, o.lido_em, o.registrado_em, s.politica_fonte IN restrita AS restrita
+FROM field_observation o
+JOIN source_occurrence s
+  ON s.workspace_id = o.workspace_id AND s.occurrence_id = o.occurrence_id
+{_UNIDADE_DO_ALVO.format(t="o")}
+WHERE o.workspace_id = :ws AND o.alvo_tipo IS NOT NULL
+  AND o.campo IN (SELECT value FROM json_each(:campos))"""  # noqa: S608 — só constantes.
+
+# Recurso não tem coluna de Company: o caminho é a leitura com alvo ou a ocorrência do Lead migrado.
+_RECURSOS_DA_COMPANY = f"""
+WITH ocorrencia AS (
+    SELECT o.occurrence_id
+    FROM field_observation o {_UNIDADE_DO_ALVO.format(t="o")}
+    WHERE o.workspace_id = :ws AND o.alvo_tipo IS NOT NULL
+      AND {_COMPANY_DO_ALVO.format(t="o")} = :company
+    UNION
+    SELECT s.occurrence_id
+    FROM migracao_lead m
+    JOIN source_occurrence s ON s.workspace_id = m.workspace_id
+     AND s.referencia_de_origem = m.origem || '/' || m.id_legado
+     AND s.politica_fonte = :politica_da_migracao
+    WHERE m.workspace_id = :ws AND m.company_id = :company
+)
+SELECT s.recurso_tipo AS tipo, s.recurso_valor AS valor, s.fonte, s.criado_em,
+       (SELECT MAX(n.capturado_em) FROM snapshot n
+        WHERE n.workspace_id = s.workspace_id AND n.occurrence_id = s.occurrence_id) AS lido_em
+FROM ocorrencia
+JOIN source_occurrence s ON s.workspace_id = :ws AND s.occurrence_id = ocorrencia.occurrence_id
+ORDER BY s.rowid"""  # noqa: S608 — só constantes.
+
+
+@contextmanager
+def _leitura(conexao: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Várias consultas sobre o mesmo instante do banco; junta-se à transação já aberta."""
+    if conexao.in_transaction:
+        yield conexao
+        return
+    conexao.execute("BEGIN")
+    try:
+        yield conexao
+    finally:
+        conexao.execute("ROLLBACK")  # só leu: não há o que confirmar
 
 
 class EmpresasSqlite:
@@ -198,3 +290,59 @@ class EmpresasSqlite:
                 (workspace_id, tipo, valor_canonico),
             )
         )
+
+    # ------------------------------------------------------------------ base de empresas (#322)
+    @traduzindo
+    def ler_base(
+        self, workspace_id: str, campos: Sequence[str]
+    ) -> dict[str, list[Linha]]:
+        """Companies, unidades, apelidos e leituras com alvo do Workspace, na ordem de gravação."""
+        with _leitura(self._c.tx) as tx:
+            return self._linhas(tx, workspace_id, campos, None)
+
+    @traduzindo
+    def ler_empresa(
+        self, workspace_id: str, company_id: str, campos: Sequence[str]
+    ) -> dict[str, list[Linha]] | None:
+        """O mesmo de `ler_base`, de uma Company só, com os recursos; `None` se ela não é do Workspace."""
+        with _leitura(self._c.tx) as tx:
+            linhas = self._linhas(tx, workspace_id, campos, company_id)
+            if not linhas["companies"]:
+                return None
+            parametros = {
+                "ws": workspace_id,
+                "company": company_id,
+                "politica_da_migracao": POLITICA_DA_MIGRACAO,
+            }
+            linhas["recursos"] = todos(tx.execute(_RECURSOS_DA_COMPANY, parametros))
+            return linhas
+
+    @staticmethod
+    def _linhas(
+        tx: sqlite3.Connection,
+        workspace_id: str,
+        campos: Sequence[str],
+        company_id: str | None,
+    ) -> dict[str, list[Linha]]:
+        consultas = {
+            "companies": (_BASE_COMPANIES, "c.company_id", "c.rowid"),
+            "unidades": (_BASE_UNIDADES, "company_id", "rowid"),
+            "apelidos": (_BASE_APELIDOS, _COMPANY_DO_ALVO.format(t="a"), "a.rowid"),
+            "leituras": (_BASE_LEITURAS, _COMPANY_DO_ALVO.format(t="o"), "o.rowid"),
+        }
+        parametros = {
+            "ws": workspace_id,
+            "campos": json.dumps(list(campos)),
+            "company": company_id,
+        }
+        return {
+            nome: todos(
+                tx.execute(
+                    sql
+                    + (f" AND {coluna} = :company" if company_id is not None else "")
+                    + f" ORDER BY {ordem}",
+                    parametros,
+                )
+            )
+            for nome, (sql, coluna, ordem) in consultas.items()
+        }

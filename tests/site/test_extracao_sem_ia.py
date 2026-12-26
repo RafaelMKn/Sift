@@ -39,6 +39,7 @@ DO_CONECTOR = {"conector.py", "manifesto.py", "texto.py"}
 DE_AGREGADORES = {"agregadores.py"}
 DO_LEITOR = {"leitor_busca.py"}
 DA_BUSCA = {"busca_transitoria.py"}
+DO_REUSO = {"reuso.py"}
 # A consulta avulsa (#253) tem os imports conferidos em `test_consulta_brasilapi.py`.
 DA_CONSULTA = {"consulta_brasilapi.py"}
 PROIBIDOS_DO_CONECTOR = (PROIBIDOS - {"httpx", "http"}) | {
@@ -100,10 +101,52 @@ def test_todo_modulo_do_pacote_esta_classificado():
         | DA_EXTRACAO
         | DO_CONECTOR
         | DA_BUSCA
+        | DO_REUSO
         | DE_AGREGADORES
         | DO_LEITOR
         | DA_CONSULTA
     )
+
+
+def _verificar_reuso(codigo: str) -> None:
+    """O reuso remonta páginas em memória. Banco e transporte ficam fora."""
+    modulos = {
+        collections.abc.__name__,
+        "dataclasses",
+        "datetime",
+        "typing",
+        "raio_x.erros",
+        "raio_x.frescor",
+        "raio_x.site.manifesto",
+    }
+    simbolos = {
+        "raio_x.site.transporte.Pagina",
+        "raio_x.site.conector.LeituraDoSite",
+        "raio_x.site.conector.PaginaDoSite",
+        "raio_x.site.conector.pagina_do_site",
+    }
+    for origem, nome in _importacoes(codigo):
+        assert origem in modulos or nome in simbolos, nome
+
+
+def test_reuso_so_remonta_paginas_sem_rede_banco_ou_ia():
+    for nome in DO_REUSO:
+        _verificar_reuso((PACOTE / nome).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize(
+    "codigo",
+    [
+        "import socket",
+        "from .conector import ler_site",
+        "from .transporte import Transporte",
+        "from raio_x import db",
+        "from .. import provedores_ia",
+    ],
+)
+def test_reuso_recusa_dependencia_externa(codigo):
+    with pytest.raises(AssertionError):
+        _verificar_reuso(codigo)
 
 
 def test_agregadores_so_importa_tipos_e_contrato_de_pistas():
@@ -263,6 +306,12 @@ def test_a_extracao_nao_importa_ia_nem_rede_nem_banco_nem_o_transporte():
             | {"raio_x.contatos.LIMITE", "raio_x.contatos.extrair_contatos"}
             | {"raio_x.empresas.IdentidadeInvalida", "raio_x.empresas.normalizar_cnpj"}
             | {"raio_x.erros.ErroSift"}
+            # Máscara pura, sem E/S, para CPF em razão social e descrição (#293).
+            | {
+                "raio_x.mascara_cpf",
+                "raio_x.mascara_cpf.CPF_MASCARA",
+                "raio_x.mascara_cpf.mascarar_cpf_no_nome",
+            }
         ), nome
 
 

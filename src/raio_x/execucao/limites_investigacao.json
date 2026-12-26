@@ -1,0 +1,13 @@
+{
+  "versao": "i1",
+  "situacao": "hipotese",
+  "por_candidato": {
+    "acoes": 8,
+    "tokens_com_teto_de_saida": 200000,
+    "tokens_sem_teto_de_saida": 0
+  },
+  "por_site": {
+    "paginas": 5,
+    "bytes": 10485760
+  }
+}

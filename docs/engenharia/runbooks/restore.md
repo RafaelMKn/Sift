@@ -33,6 +33,8 @@ Conferência depois de restaurar:
   SAIDA=${SAIDA:-saida}
   [ -f "$BACKUP" ] || { echo "ERRO: backup ausente: $BACKUP" >&2; exit 1; }
   [ -d "$SAIDA" ] || { echo "ERRO: pasta restaurada ausente: $SAIDA" >&2; exit 1; }
+  tmp=$(mktemp -d)
+  trap 'rm -rf -- "$tmp"' EXIT
   python3 -c 'import gzip, json, sys, tarfile
 with open(sys.argv[1], "rb") as f:
     with gzip.GzipFile(fileobj=f) as gz:
@@ -42,9 +44,9 @@ with open(sys.argv[1], "rb") as f:
     with tarfile.open(fileobj=f, mode="r:gz") as tar:
         arquivos = json.load(tar.extractfile("MANIFESTO.json"))["arquivos"]
 for rel in sorted(arquivos):
-    sys.stdout.write(arquivos[rel]["sha256"] + "  ./" + rel + "\0")' "$BACKUP" > /tmp/esperado.sha
-  (cd "$SAIDA" && find . -type f -regextype posix-extended ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum -z) > /tmp/restaurado.sha
-  cmp -s /tmp/esperado.sha /tmp/restaurado.sha || { echo "ERRO: $SAIDA difere do manifesto de $BACKUP" >&2; exit 1; }
+    sys.stdout.write(arquivos[rel]["sha256"] + "  ./" + rel + "\0")' "$BACKUP" > "$tmp/esperado.sha"
+  (cd "$SAIDA" && find . -type f -regextype posix-extended ! -regex '.*/\.[^/]+\.[0-9a-f]{32}\.tmp' -print0 | LC_ALL=C sort -z | xargs -r0 sha256sum -z) > "$tmp/restaurado.sha"
+  cmp -s "$tmp/esperado.sha" "$tmp/restaurado.sha" || { echo "ERRO: $SAIDA difere do manifesto de $BACKUP" >&2; exit 1; }
   echo igual
 )
 ```

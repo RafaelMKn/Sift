@@ -266,6 +266,10 @@ def test_importar_mostra_so_as_contagens_das_relacoes_do_osm(
     assert codigo == 0, erro
     resultado = json.loads(saida)
     assert resultado["relatorio_osm"] == {
+        "pontos_com_site": 0,
+        "sites_descartados": 0,
+        "pontos_com_sites_divergentes": 0,
+        "pontos_sem_municipio": resultado["linhas"]["ponto_osm"],
         "relacoes_descartadas_incompletas": 1,
         "relacoes_ignoradas_fora_do_recorte": 2,
     }
@@ -1056,7 +1060,14 @@ def _importar_com_lote_defeituoso(
 
     monkeypatch.setattr(comandos, "recorte_rfb_em_disco", recorte)
     leitura = SimpleNamespace(pontos=pontos, relatorio=RelatorioOsm(0, 0))
-    monkeypatch.setattr(comandos, "ler_extrato", lambda _extrato: leitura)
+
+    def ler_defeituoso(
+        _extrato: Path, *, estabelecimentos: Iterator[dict[str, Any]]
+    ) -> SimpleNamespace:
+        assert list(estabelecimentos) == list(lido.registros())
+        return leitura
+
+    monkeypatch.setattr(comandos, "ler_extrato", ler_defeituoso)
     assert cli.main(argumentos_importar(tmp_path / "catalogo", rfb, osm)) == 1
 
 

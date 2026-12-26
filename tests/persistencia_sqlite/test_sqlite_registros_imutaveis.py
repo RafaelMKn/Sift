@@ -32,6 +32,7 @@ GATES = (
 
 # Gatilho `BEFORE DELETE` -> tabela, nos dois arquivos.
 GATILHOS_DE_DELETE = {
+    "briefing_versao_imutavel_delete": "briefing_versao",
     "claim_evidence_imutavel_delete": "claim_evidence",
     "claim_evidence_ref_imutavel_delete": "claim_evidence_ref",
     "claim_imutavel_delete": "claim",
@@ -48,8 +49,19 @@ GATILHOS_DE_DELETE = {
     "grafo_no_imutavel_delete": "grafo_no",
     "icp_ativacao_imutavel_delete": "icp_ativacao",
     "icp_imutavel_delete": "icp",
+    "investigation_run_sem_delete": "investigation_run",
     "migracao_lead_imutavel_delete": "migracao_lead",
+    "oportunidade_claim_evidencia_imutavel_delete": "oportunidade_claim_evidencia",
+    "oportunidade_claim_imutavel_delete": "oportunidade_claim",
+    "oportunidade_contraindicacao_claim_imutavel_delete": "oportunidade_contraindicacao_claim",
+    "oportunidade_contraindicacao_imutavel_delete": "oportunidade_contraindicacao",
+    "oportunidade_fit_evidencia_imutavel_delete": "oportunidade_fit_evidencia",
+    "oportunidade_fit_imutavel_delete": "oportunidade_fit",
+    "oportunidade_imutavel_delete": "oportunidade",
+    "oportunidade_proposicao_imutavel_delete": "oportunidade_proposicao",
+    "oportunidade_vigencia_imutavel_delete": "oportunidade_vigencia",
     "orcamento_gasto_imutavel_delete": "orcamento_gasto",
+    "orcamento_sem_delete": "orcamento",
     "orcamento_violacao_imutavel_delete": "orcamento_violacao",
     "posse_orquestrador_sem_delete": "posse_orquestrador",
     "prospecting_candidate_nao_apaga": "prospecting_candidate",
@@ -62,6 +74,7 @@ GATILHOS_DE_DELETE = {
     "registro_legado_imutavel_delete": "registro_legado",
     "run_event_imutavel_delete": "run_event",
     "snapshot_imutavel_delete": "snapshot",
+    "work_item_sem_delete": "work_item",
 }
 
 TABELAS_IMUTAVEIS = sorted(set(GATILHOS_DE_DELETE.values()))
@@ -97,6 +110,7 @@ def _conferir_gatilhos(conexoes: list[sqlite3.Connection]) -> None:
 
 _RECURSO = {"recurso_tipo": "dominio", "recurso_valor": "example.com"}
 _EXECUCAO = {"investigation_run_id": "run-1"}
+_ANALISE = {"oportunidade_id": "op-1"}
 _ICP = {"icp_id": "icp-1", "versao": 1}
 _POLITICA = {"policy_id": "pol-1", "versao": 1}
 _QUALIFICACAO = {"qualification_id": "q-1"}
@@ -199,7 +213,7 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
             "tipo_origem": "avulsa",
             "criada_em": AGORA,
         },
-        None,
+        {"criada_em": "2026-01-16T12:00:00+00:00"},
     ),
     (
         "work_item",
@@ -215,7 +229,7 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
             "criado_em": AGORA,
             "atualizado_em": AGORA,
         },
-        None,
+        {"limite_tentativas": 9},
     ),
     (
         "run_event",
@@ -371,7 +385,7 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
             "limite_tokens": 1,
             "criado_em": AGORA,
         },
-        None,
+        {"limite_acoes": 9},
     ),
     (
         "orcamento_gasto",
@@ -404,6 +418,85 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
         "posse_orquestrador",
         {"investigation_run_id": "run-1", "geracao": 2, "expira_us": 0},
         {"geracao": 1},
+    ),
+    (
+        "oportunidade",
+        {
+            **_ANALISE,
+            "alvo_tipo": "company",
+            "alvo_id": "c-1",
+            "oferta_id": "o-1",
+            "oferta_sha256": SHA,
+            "chave_de_entrada": SHA,
+            "chave_da_ia": "sem_ia",
+            "versao_regras": "1",
+            "estado": "contraindicada",
+            "motivos": "[]",
+            "criada_em": AGORA,
+            "conteudo_sha256": SHA,
+        },
+        {"estado": "pendente"},
+    ),
+    (
+        "oportunidade_fit",
+        {
+            **_ANALISE,
+            "estado": "pontuado",
+            "nota": 7,
+            "chave_do_fit": SHA,
+            "codigo": "calculado",
+        },
+        {"nota": 10},
+    ),
+    ("oportunidade_fit_evidencia", {**_ANALISE, "evidence_id": "ce-1"}, {}),
+    (
+        "oportunidade_proposicao",
+        {**_ANALISE, "codigo": "proposta", "condicoes": "[]"},
+        {"hipotese": "Outra."},
+    ),
+    (
+        "oportunidade_claim",
+        {
+            **_ANALISE,
+            "claim_id": "cl-1",
+            "papel": "contraindicacao",
+            "marca": SHA,
+            "citado": 1,
+        },
+        {"citado": 0},
+    ),
+    (
+        "oportunidade_claim_evidencia",
+        {**_ANALISE, "claim_id": "cl-1", "evidence_id": "ce-1"},
+        {},
+    ),
+    (
+        "oportunidade_contraindicacao",
+        {**_ANALISE, "posicao": 0, "descricao": "Já resolvido."},
+        {"descricao": "Outra."},
+    ),
+    (
+        "oportunidade_contraindicacao_claim",
+        {**_ANALISE, "posicao": 0, "claim_id": "cl-1"},
+        {},
+    ),
+    (
+        "oportunidade_vigencia",
+        {**_ANALISE, "sequencia": 1, "em": AGORA},
+        {"em": "outra"},
+    ),
+    (
+        "briefing_versao",
+        {
+            **_ANALISE,
+            "versao": 2,
+            "autor": "revisora-1",
+            "motivo": "ajuste",
+            "texto_da_pessoa": "Texto sintético.",
+            "em": AGORA,
+            "conteudo_sha256": SHA,
+        },
+        {"texto_da_pessoa": "Outro."},
     ),
     (
         "icp",

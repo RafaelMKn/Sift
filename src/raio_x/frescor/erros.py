@@ -3,6 +3,7 @@
 from raio_x.erros import ErroSift
 
 _MOTIVOS = {
+    "fonte_desconhecida": "A política da fonte não está na tabela de origens.",
     "campo_fora_do_formato": "O campo precisa estar no formato [a-z][a-z0-9_]*.",
     "fonte_fora_do_formato": "A fonte precisa estar no formato [a-z][a-z0-9_]*.",
     "instante_invalido": "A coleta e o agora precisam ser data e hora.",
