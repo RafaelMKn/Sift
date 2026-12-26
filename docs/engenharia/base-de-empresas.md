@@ -54,7 +54,7 @@ A montagem está em [`raio_x.web.empresas_dossie`](../../src/raio_x/web/empresas
 - **Frescor:** política de fonte que a regra não sabe datar não vence a afirmação.
 - **A edição vem desligada** (403 `edicao_indisponivel`): falta a prova de que o texto livre, o autor e o motivo podem ser apagados por registro, inclusive depois de restaurar uma cópia. A `cli` não a liga; só testes com dado sintético.
 - **Linha do tempo:** só as investigações que deixaram Evidência da empresa. Ainda não há ligação gravada entre investigação e empresa, nem descarte de afirmação.
-- **Ainda indisponíveis, e a tela diz:** cobertura por rubrica (o tipo de negócio não é gravado), reputação (sem fonte), gates e motivos (ainda não são gravados), Atualizar (usa a rede) e Reanalisar (só o que está guardado).
+- **Ainda indisponíveis, e a tela diz:** cobertura por rubrica (o tipo de negócio não é gravado), reputação (sem fonte), gates e motivos (a tela ainda não os lê), Atualizar (usa a rede) e Reanalisar (só o que está guardado).
 
 ## Estado de cada valor
 

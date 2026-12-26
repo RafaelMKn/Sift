@@ -349,7 +349,7 @@ export function DossieDaEmpresa({
       <Indisponivel
         id="emp-gates"
         titulo="Gates"
-        texto="O resultado dos oito gates e os motivos ainda não são gravados."
+        texto="O resultado dos oito gates e os motivos ainda não aparecem nesta tela."
       />
       <LinhaDoTempo eventos={dossie.linha_do_tempo} />
     </>
