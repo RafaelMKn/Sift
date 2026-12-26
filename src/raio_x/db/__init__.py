@@ -16,6 +16,7 @@ arquivos comuns. Cada um é copiado pela API de backup online do SQLite, conferi
 a seção `bancos` do manifesto guarda a conferência. A restauração a refaz antes de aceitar.
 """
 
+import contextlib
 import gzip
 import hashlib
 import io
@@ -384,6 +385,14 @@ def _restaurar_aberto(bruto: IO[bytes], saida: Path) -> Path:
     return saida
 
 
+def _avisar(texto: str) -> None:
+    """A restauração já terminou: um aviso que não sai não a transforma em erro."""
+    if sys.stderr is None:  # processo sem console
+        return
+    with contextlib.suppress(OSError, ValueError):
+        sys.stderr.write(f"{texto}\n")
+
+
 def restaurar_backup(
     arquivo: Path | str, saida: Path | str, *, substituir: bool = False
 ) -> Path:
@@ -402,7 +411,7 @@ def restaurar_backup(
             _conferir_gzip(bruto)
             bruto.seek(0)
             restaurada = _restaurar_aberto(bruto, saida)
-        sys.stderr.write(f"{AVISO_DE_BLOQUEIOS}\n")
-        return restaurada
     except OSError as exc:
         raise ErroBackup(f"Backup ilegível ou corrompido: {exc}") from exc
+    _avisar(AVISO_DE_BLOQUEIOS)
+    return restaurada

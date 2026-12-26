@@ -67,6 +67,7 @@ if TYPE_CHECKING:
     from raio_x.db.sqlite import ArmazenamentoSqlite
     from raio_x.web.empresas_leitura import BaseDeEmpresas
     from raio_x.web.prospeccoes import FabricaDeProspeccao
+    from raio_x.web.app import SemBloqueados
     from raio_x.web.tarefas import ExecucaoDuravel
 
 # Arquivo de saída com versão de esquema mais nova que a suportada (#5).
@@ -613,6 +614,67 @@ def ligar_investigacao(
     return FabricaDeInvestigacao(abrir, posse_de, transporte is not None)
 
 
+def _dominios_do_alvo(empresas, ws: str, tipo: str, alvo_id: str) -> list[str]:
+    if tipo == "establishment":
+        unidade = empresas.obter_estabelecimento(ws, alvo_id)
+        alvo_id = unidade["company_id"] if unidade else ""
+    lida = empresas.ler_empresa(ws, alvo_id, ()) if alvo_id else None
+    recursos = lida["recursos"] if lida else []
+    return [r["valor"] for r in recursos if r["tipo"] == "dominio"]
+
+
+def ligar_bloqueios(
+    saida: Path | str, workspace_id: str = WORKSPACE_BETA
+) -> "SemBloqueados":
+    """Tira do CSV da fila o que está bloqueado (#331). Sem banco na saída não há bloqueio.
+
+    A fila só conhece domínios: o bloqueio de uma empresa ou unidade vale pelos domínios dela.
+    Se o banco existe e não abre, a exportação falha, em vez de sair sem conferir.
+    """
+    from dataclasses import replace
+
+    from raio_x.db.backup_sqlite import localizar
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.exportar import aplicar_bloqueios
+    from raio_x.listas.bloqueio import ContatosDoAlvo, TipoDeBloqueio
+    from raio_x.listas.servico import ListasGravadas
+
+    raiz = Path(saida).resolve()
+    dos_alvos = {
+        TipoDeBloqueio.COMPANY: "company",
+        TipoDeBloqueio.ESTABLISHMENT: "establishment",
+    }
+
+    def sem_bloqueados(lojas: list[dict]) -> tuple[list[dict], int]:
+        if not localizar(raiz):
+            return lojas, 0
+        bloqueios = []
+        with ArmazenamentoSqlite.abrir(pasta_do_banco(raiz)) as armazenamento:
+            # Só o histórico de bloqueios é lido: qualificação e contatos não entram.
+            listas = ListasGravadas(
+                armazenamento.listas,
+                vigente=lambda *_: None,
+                contatos=lambda *_: (None, ContatosDoAlvo()),
+            )
+            for gravado in listas.historico_de_bloqueios(workspace_id):
+                bloqueio = gravado.bloqueio
+                if not bloqueio.ativo:
+                    continue
+                alvo = dos_alvos.get(bloqueio.tipo)
+                if alvo is None:
+                    bloqueios.append(bloqueio)
+                    continue
+                for dominio in _dominios_do_alvo(
+                    armazenamento.empresas, workspace_id, alvo, bloqueio.valor
+                ):
+                    bloqueios.append(
+                        replace(bloqueio, tipo=TipoDeBloqueio.DOMINIO, valor=dominio)
+                    )
+        return aplicar_bloqueios(lojas, bloqueios, workspace_id)
+
+    return sem_bloqueados
+
+
 def _app_da_web(a, execucao):
     """O app que o servidor entrega; com catálogo configurado, a API de prospecção vem ligada."""
     from raio_x.web.app import criar_app
@@ -620,6 +682,7 @@ def _app_da_web(a, execucao):
     raiz = _raiz_do_catalogo(a)
     empresas = ligar_empresas(a.saida)
     investigacao = ligar_investigacao(a.saida, catalogo=raiz)
+    sem_bloqueados = ligar_bloqueios(a.saida)
     if raiz is None:
         return criar_app(
             a.saida,
@@ -627,6 +690,7 @@ def _app_da_web(a, execucao):
             execucao=execucao,
             empresas=empresas,
             investigacao=investigacao,
+            sem_bloqueados=sem_bloqueados,
         )
     from raio_x.db.sqlite import pasta_do_banco
 
@@ -637,6 +701,7 @@ def _app_da_web(a, execucao):
         investigacao=investigacao,
         execucao=execucao,
         empresas=empresas,
+        sem_bloqueados=sem_bloqueados,
     )
 
 

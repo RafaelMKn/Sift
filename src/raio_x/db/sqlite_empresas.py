@@ -53,14 +53,17 @@ WHERE a.workspace_id = :ws"""  # noqa: S608 — só constantes deste módulo.
 
 # Uma política de fonte é restrita quando alguma Evidence dela foi gravada como restrita (#200):
 # é o registro que o banco tem. O valor lido sob essa política fica no banco.
-_BASE_LEITURAS = f"""
-WITH restrita AS (
+# A entrega (#331) usa a mesma consulta.
+COM_EVIDENCIA_RESTRITA = """
     SELECT DISTINCT so.politica_fonte
     FROM claim_evidence ce
     JOIN snapshot sn ON sn.workspace_id = ce.workspace_id AND sn.snapshot_id = ce.snapshot_id
     JOIN source_occurrence so
       ON so.workspace_id = sn.workspace_id AND so.occurrence_id = sn.occurrence_id
-    WHERE ce.workspace_id = :ws AND ce.restrita = 1
+    WHERE ce.workspace_id = :ws AND ce.restrita = 1"""
+
+_BASE_LEITURAS = f"""
+WITH restrita AS ({COM_EVIDENCIA_RESTRITA}
     UNION
     SELECT value FROM json_each(:vedadas)
 )

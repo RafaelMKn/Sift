@@ -1,0 +1,65 @@
+# Exportação
+
+O pacote [`raio_x.exportar`](../../src/raio_x/exportar/) tem dois caminhos: o CSV da fila, que já existia, e a entrega de uma lista (#331, parte 1 da #49). A exportação é onde o dado sai do Sift, então tudo é conferido de novo no instante do pedido. Não há IA nem rede. A rota e a tela da entrega são da #332.
+
+## CSV da fila
+
+`filtrar_lojas`, `gerar_csv`, `linha_csv`, `sanitizar` e as constantes mantêm os nomes. Sem bloqueio, o arquivo sai byte a byte como antes, com três diferenças:
+
+- Contato bloqueado sai vazio. A resposta de `GET /api/fila/exportar.csv` conta quantos saíram no cabeçalho `X-Sift-Contatos-Bloqueados`. Contato que não dá para conferir também sai vazio quando há bloqueio ativo.
+- A recusa de filtro, porte ou lote tem mensagem fixa e não repete o valor recebido.
+- A proteção contra fórmula conta o primeiro sinal depois de espaços e quebras de linha.
+
+O bloqueio de Company ou de unidade vale pelo domínio do site dela. O CSV da fila não exige o gate `contato`.
+
+## Entrega de uma lista
+
+`Exportacoes` recebe o armazenamento (`ArmazenamentoSqlite.exportacoes`), o leitor de empresas, o `ServicoEvidencias`, a política de frescor, a regra de fonte restrita, a qualificação e a análise vigentes, os bloqueios e, quando houver, as posições do ranking.
+
+| Uso | O que faz |
+| --- | --- |
+| `previa(workspace_id, unidades)` | Diz o que sai, o que fica fora e o motivo. Não grava. |
+| `gerar(workspace_id, unidades, finalidade=, autor=)` | Confere tudo outra vez, grava o registro e devolve o arquivo. |
+| `repetir(workspace_id, export_id, autor=)` | Gera de novo a mesma seleção, com as regras de agora. |
+| `obter(workspace_id, export_id)` | Lê o registro, sem valores e sem arquivo. |
+
+`Unidade` é o alvo (Company ou Establishment) e a oferta. A seleção vai de 1 a 2000 unidades, sem repetição. Gerar avalia e grava numa só transação: falha no meio não deixa registro nem arquivo.
+
+### Recusas
+
+`ExportacaoRecusada` tem só o código: `entrada_invalida`, `unidade_repetida`, `limite_excedido`, `alvo_desconhecido` e `exportacao_desconhecida`. Alvo de outro Workspace e alvo inexistente dão a mesma recusa.
+
+### Lead fora da entrega
+
+| Motivo | Quando | Detalhe |
+| --- | --- | --- |
+| `bloqueado` | Um bloqueio ativo pega o alvo, a Company, o domínio ou um contato, ou a qualificação está bloqueada. | Tipo do bloqueio ou gate. |
+| `nao_conferido` | Não foi possível conferir o bloqueio. | |
+| `sem_qualificacao` | Não há qualificação vigente. | |
+| `qualificacao_desatualizada` | A qualificação venceu ou está `stale`. | Motivo do `stale` ou `vencida`. |
+| `nao_acionavel` | O estado não é `actionable`. | Primeiro gate que não passou. |
+
+### Campo fora de um Lead exportado
+
+| Motivo | Quando |
+| --- | --- |
+| `sem_origem_confirmada` | O contato não está no gate `contato`. |
+| `fonte_restrita` | A fonte do Claim é restrita, já teve Evidence restrita ou é desconhecida. |
+| `desatualizado` | O Claim venceu ou deixou de ser observado. |
+| `contato_no_texto` | O texto traz um contato que não foi liberado. |
+
+Hipótese, pergunta e trecho saem juntos, e só se tudo o que a análise cita ainda vale e é de fonte liberada. O trecho sai com a máscara de CPF. Endereço e descrição lidos do site não entram. Histórico de ganhos e perdidos não entra.
+
+### Arquivo
+
+CSV com BOM, `;` e CRLF. Colunas, na ordem: `alvo_tipo`, `alvo_id`, `oferta_id`, `nome`, `cnpj`, `segmento`, `telefones`, `emails`, `fit`, `posicao`, `versao_do_ranking`, `hipotese`, `pergunta`, `data`, `evidencia` e `fonte`. Toda célula passa pela proteção contra fórmula.
+
+A posição só sai quando o ranking foi calculado sobre a qualificação vigente. Enquanto ninguém entrega as posições, as duas colunas saem vazias.
+
+### Registro
+
+A migração `0016` cria `export_run` (finalidade, direitos, versão das colunas, contagens, autor e instante), `export_member` (um por Lead pedido, com o motivo de quem ficou fora) e `export_member_campo` (código do campo, `claim_id`, versão, Evidence, política de fonte e motivo). Nenhuma coluna guarda valor exportado. Nada se apaga nem muda.
+
+Não há `down`: o caminho de volta é o backup tirado antes da migração (`sift backup`). Restaurá-lo perde o que foi gravado depois.
+
+O direito `contato_institucional` é a resposta da [P4](../coleta/politicas-fontes.md#perguntas-a-confirmar): exportar só dados de contato institucional.
