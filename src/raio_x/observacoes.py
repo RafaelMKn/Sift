@@ -144,6 +144,10 @@ class ArmazenamentoObservacoes(Protocol):
         """Grava conteúdo e referência sob a mesma trava de escrita que a coleta usa."""
         ...
 
+    def expirar_paginas(
+        self, workspace_id: str, agora: datetime, *, simular: bool
+    ) -> int: ...
+
     def remover_conteudo_sem_referencia(
         self, workspace_id: str, criado_antes_de: str
     ) -> Linha:
@@ -330,6 +334,15 @@ class ServicoObservacoes:
             self._arm.obter_snapshot_por_chave(ws, persistida.occurrence_id, sha256)
         )
         return Gravacao(_snapshot(linha), criada)
+
+    def expirar_paginas(self, workspace_id: str, *, simular: bool) -> int:
+        """Conta páginas elegíveis, removendo só com simular=False explícito."""
+        ws = validar_workspace(workspace_id)
+        if type(simular) is not bool:
+            raise ObservacaoInvalida("Informe se a execução é uma simulação.")
+        return self._arm.expirar_paginas(
+            ws, datetime.fromisoformat(self._instante()), simular=simular
+        )
 
     def coletar_conteudo_sem_referencia(
         self, workspace_id: str, *, prazo_minimo: timedelta = PRAZO_MINIMO_PADRAO

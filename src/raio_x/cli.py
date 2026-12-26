@@ -9,6 +9,7 @@
     raio-x db seed [--dados data/]          # kit, produtos, revisores e HIL (idempotente)
     raio-x db importar saida/ [--lote planilha_kit:urls_exemplo.csv]
     raio-x evidencias claim ID --saida saida/ [--prazo-dias N] [--workspace W]   # claim, situação, evidências e revisões (JSON)
+    raio-x retencao-paginas --saida saida/ [--workspace W] [--simular]
     raio-x backup saida/ destino/           # saida/ -> .tar.gz verificável (feche o app antes)
     raio-x restaurar arquivo.tar.gz saida/ [--substituir]
     raio-x web [--saida saida/] [--host 127.0.0.1] [--porta 8000] [--catalogo RAIZ]   # API + front (extra [web])
@@ -26,6 +27,7 @@ import json
 import os
 import runpy
 import sys
+from threading import Event, Thread
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -41,7 +43,7 @@ from raio_x.arquivos import (
     ler_json_resultado,
     motivo_versao_recusada,
 )
-from raio_x.empresas import ServicoEmpresas
+from raio_x.empresas import ServicoEmpresas, validar_workspace
 from raio_x.erros import ErroSift, ReferenciaInexistente
 from raio_x.migracao_beta import WORKSPACE_BETA
 from raio_x.observacoes import ServicoObservacoes
@@ -545,11 +547,48 @@ def _app_da_web(a, execucao):
     )
 
 
+def _reter_paginas(saida: Path | str, ws: str, *, simular: bool) -> int:
+    from raio_x.db.backup_sqlite import localizar
+    from raio_x.db.sqlite import pasta_do_banco
+    from raio_x.db.sqlite_observacoes import simular_retencao
+
+    validar_workspace(ws)
+    pasta = Path(saida).resolve()
+    bancos = localizar(pasta)
+    if not bancos:
+        raise ErroSift("Banco ausente na saída.")
+    if simular:
+        return simular_retencao(pasta / bancos[0], pasta / bancos[1], ws)
+    with ligar_persistencia(pasta_do_banco(pasta)) as p:
+        return p.observacoes.expirar_paginas(ws, simular=False)
+
+
+def _retencao(a: argparse.Namespace) -> int:
+    try:
+        n = _reter_paginas(a.saida, a.workspace, simular=a.simular)
+    except ErroSift as exc:
+        print(f"Retenção recusada: {exc}", file=sys.stderr)
+        return 1
+    print(f"elegiveis={n} removidos={0 if a.simular else n}")
+    return 0
+
+
+def _retencao_diaria(saida, esperar) -> None:
+    while not esperar(24 * 60 * 60):
+        try:
+            _reter_paginas(saida, WORKSPACE_BETA, simular=False)
+        except (ErroSift, OSError):
+            print(
+                "Falha na retenção diária de páginas. Confira o banco.", file=sys.stderr
+            )
+
+
 def _web(a) -> int:
     import uvicorn
 
     try:
         execucao = ligar_execucao_web(a.saida)
+        _reter_paginas(a.saida, WORKSPACE_BETA, simular=False)
     except ErroSift as exc:
         print(f"Servidor recusado: {exc}", file=sys.stderr)
         return 1
@@ -558,7 +597,16 @@ def _web(a) -> int:
         f"Sift em http://{a.host}:{a.porta}  (saída: {Path(a.saida).resolve()})",
         flush=True,
     )
-    uvicorn.run(app, host=a.host, port=a.porta, log_level="warning")
+    parar = Event()
+    rotina = Thread(
+        target=_retencao_diaria, args=(a.saida, parar.wait), name="retencao-paginas"
+    )
+    rotina.start()
+    try:
+        uvicorn.run(app, host=a.host, port=a.porta, log_level="warning")
+    finally:
+        parar.set()
+        rotina.join()
     return 0
 
 
@@ -598,6 +646,7 @@ def _resumo_analise(resultados):
 _COMANDOS_DIRETOS = {
     "db": _db,
     "web": _web,
+    "retencao-paginas": _retencao,
     "backup": _backup,
     "restaurar": _restaurar,
     "evidencias": _evidencias,
@@ -697,6 +746,12 @@ def main(argv=None) -> int:
         "catalogo", help="catálogo regional: importar, reverter, situacao, consultar"
     )
     cg.add_argument("args", nargs=argparse.REMAINDER)  # `main` o atende antes do parse
+    rp = sub.add_parser(
+        "retencao-paginas", help="Remove páginas após 90 dias da última coleta"
+    )
+    rp.add_argument("--saida", required=True, help="pasta de saída com o banco")
+    rp.add_argument("--workspace", default=WORKSPACE_BETA)
+    rp.add_argument("--simular", action="store_true", help="só conta, sem apagar")
     w = sub.add_parser("web", help="API e front do Sift")
     w.add_argument("--saida", default="saida")
     w.add_argument("--host", default="127.0.0.1")

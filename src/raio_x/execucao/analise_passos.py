@@ -12,6 +12,12 @@ from typing import Protocol
 from raio_x import analise, claims_site, oportunidades, proposicao_ia
 from raio_x.discovery import Candidato, ResolvedorDeEmpresas
 from raio_x.empresas import Alvo, ResourceIdentity, ServicoEmpresas
+from raio_x.erros import (
+    ConteudoVencido,
+    ConteudoAlterado,
+    ConteudoIlegivel,
+    ConteudoAusente,
+)
 from raio_x.evidencias import (
     ServicoEvidencias,
     SituacaoDoClaim,
@@ -251,6 +257,10 @@ class Passos:
                 item = Item(ResultadoDoPasso(passo, codigo=codigo), valor)
                 self.arm.concluir(chave, item)
             return item
+        except ConteudoVencido as exc:
+            return Item(ResultadoDoPasso(passo, "precisa_nova_leitura", exc.codigo))
+        except (ConteudoAlterado, ConteudoIlegivel, ConteudoAusente) as exc:
+            return Item(ResultadoDoPasso(passo, "falhou", exc.codigo))
         except Exception:  # noqa: BLE001 — nem a exceção nem a entrada saem do passo.
             return Item(ResultadoDoPasso.falha(passo))
 
