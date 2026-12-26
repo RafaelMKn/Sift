@@ -548,3 +548,121 @@ example.org,ganho"""
         assert a.criterios[0].ganhos.presentes == int(valor)
     with pytest.raises(ErroHistorico, match="^vinculos_invalidos$"):
         resolver_historico(p, None)
+
+
+@pytest.mark.parametrize("titulo", ["Cliente,Site,Status", '"Cliente,Site,Status"'])
+@pytest.mark.parametrize("sep,extra", [(";", ","), (",", ";"), ("|", "\t")])
+@pytest.mark.parametrize("outro", ["perdido", "ganho"])
+def test_issue_318_largura_majoritaria_nao_decide(titulo, sep, extra, outro, caplog):
+    titulo = titulo.replace(",", extra)
+    dados = (
+        f"Site{sep}Resultado{sep}{titulo}\n"
+        f"example.org{sep}ganho{sep}texto{extra}example.net{extra}{outro}\n"
+        f"example.com{sep}ganho{sep}campo{sep}extra{extra}example.net{extra}{outro}"
+    )
+    with pytest.raises(ErroHistorico, match="^separador_ambiguo$") as erro:
+        ler_csv_historico("x", dados.encode())
+    assert vars(erro.value) == {"linha": 1, "codigo": "separador_ambiguo"}
+    assert "example" not in repr((erro.value, caplog.text))
+
+
+@pytest.mark.parametrize(
+    "titulo,observacao,extra",
+    [
+        ("Cliente", "texto,example.net,perdido", "extra,example.net,perdido"),
+        (
+            '"Cliente,Site,Status"',
+            '"texto,example.net,perdido"',
+            '"extra,example.net,perdido"',
+        ),
+        (
+            '"Cliente,Site,Status,Fim"',
+            '"texto,example.net,perdido,x"',
+            '"extra,example.net,perdido,x"',
+        ),
+        ("Cliente,Site,Status", "texto,example.net,aberto", "extra,example.net,aberto"),
+        (
+            "Cliente,Site,Status",
+            "texto,sem dominio,perdido",
+            "extra,sem dominio,perdido",
+        ),
+    ],
+)
+def test_issue_318_leitura_inequivoca(titulo, observacao, extra):
+    dados = f"""Site;Resultado;{titulo}
+example.org;ganho;{observacao}
+example.com;ganho;campo;{extra}"""
+    p = ler_csv_historico("x", dados.encode())
+    ref = Referencia("x", "dominio", "example.org")
+    assert [(r.referencia, r.resultado) for r in p.registros] == [
+        (ref, Resultado.GANHO)
+    ]
+    assert p.descartes == (Descarte(3, "largura_invalida"),)
+    alvo = Alvo("company", "correto")
+    h = resolver_historico(p, {ref: (alvo,)})
+    assert h.total == p.total == 2 and h.descartes == p.descartes
+    assert [(r.alvo, r.resultado) for r in h.registros] == [(alvo, Resultado.GANHO)]
+
+
+@pytest.mark.parametrize(
+    "titulo,padrao,valor",
+    [
+        ("CNPJ da empresa", "CNPJ", cnpj_sintetico(11)),
+        ("CNPJ Empresa", "CNPJ", cnpj_sintetico(11)),
+        ("Site da empresa", "Site", "example.org"),
+    ],
+)
+def test_issue_318_cabecalhos_de_empresa(titulo, padrao, valor):
+    def ler(cabecalho):
+        return ler_csv_historico("x", f"{cabecalho},Resultado\n{valor},ganho".encode())
+
+    p = ler(titulo)
+    assert p == ler(padrao)
+    assert len(_resolver(p).registros) == 1
+    with pytest.raises(ErroHistorico, match="^coluna_duplicada$"):
+        ler(f"{titulo},{padrao}")
+
+
+@pytest.mark.parametrize("cnpj", ["CNPJ", "CNPJ da empresa", "CNPJ Empresa"])
+@pytest.mark.parametrize("site", ["Site", "Site da empresa"])
+@pytest.mark.parametrize("inverter", [False, True])
+def test_issue_318_prioridade_do_cnpj(cnpj, site, inverter):
+    numero = cnpj_sintetico(12)
+    colunas = [(cnpj, numero), (site, "example.org")]
+    if inverter:
+        colunas.reverse()
+    nomes, valores = zip(*colunas, strict=True)
+    dados = f"{','.join(nomes)},Status\n{','.join(valores)},ganho"
+    p = ler_csv_historico("x", dados.encode())
+    ref = Referencia("x", "cnpj", numero)
+    (linha,) = p.registros
+    assert (linha.referencia, linha.dominio) == (ref, "example.org")
+    alvo = Alvo("establishment", "unidade")
+    h = resolver_historico(p, {ref: (alvo,)})
+    assert [r.alvo for r in h.registros] == [alvo] and not h.descartes
+
+
+def test_issue_318_aspas_internas_nao_justificam_perda():
+    dados = b"""Site;Resultado;Cliente,Site,Status
+example.org;ganho;texto,"example.net",perdido"""
+    with pytest.raises(ErroHistorico, match="^separador_ambiguo$"):
+        ler_csv_historico("x", dados)
+
+
+def test_issue_318_mesmos_registros_e_descartes():
+    dados = b"""Site;Resultado;Cliente,Site,Status
+example.org;ganho;texto,example.org,ganho"""
+    p = ler_csv_historico("x", dados)
+    assert p == ler_csv_historico(
+        "x",
+        b"""Site;Resultado
+example.org;ganho""",
+    )
+
+
+def test_issue_318_sem_registro_valido_preserva_motivo():
+    dados = b"""Site;Resultado;Cliente,Site,Status
+example.org;aberto;texto"""
+    p = ler_csv_historico("x", dados)
+    assert p.descartes == (Descarte(2, "resultado_invalido"),)
+    assert not p.registros and p.total == 1

@@ -11,25 +11,44 @@ a aprovação e a validação do ranking são etapas distintas da
 `ler_csv_historico(workspace_id, conteudo)` recebe bytes em UTF-8 com ou sem
 BOM ou, se a decodificação falhar, Latin-1. O limite é 5 MiB. O leitor detecta
 vírgula, ponto e vírgula, tabulação ou barra vertical. Ignora caixa, acentos e
-pontuação nos títulos e descarta as colunas desconhecidas. Se mais de um
-separador produzir cabeçalhos reconhecíveis, prevalece o que explica mais
-registros com a largura esperada. Em empate, prefere o cabeçalho sem
-duplicação de campos. Se persistir a dúvida, recusa com `separador_ambiguo`.
+pontuação nos títulos e descarta as colunas desconhecidas.
 Duas colunas para o mesmo campo no formato escolhido geram `coluna_duplicada`.
 Campos entre aspas podem conter separadores, aspas duplicadas e quebras de linha.
 O limite vale para o arquivo inteiro, inclusive as colunas ignoradas.
 
+### Como corrigir um separador ambíguo
+
+Quando há mais de um cabeçalho possível, o leitor compara os registros
+e os descartes antes de resolver as identidades. Se duas leituras válidas
+divergirem, o leitor [recusa o arquivo inteiro](https://github.com/RafaelMKn/Sift/issues/318#issuecomment-8081566883)
+com `separador_ambiguo` na linha 1. A quantidade de linhas com a largura
+esperada não decide qual separador usar. Se apenas uma leitura produzir
+registros válidos, ela prevalece.
+
+Para corrigir, remova as colunas desnecessárias ou exporte novamente com
+um separador uniforme e aspas duplas ao redor de cada campo. Delimite tanto
+o título quanto os valores das colunas extras. Por exemplo, neste CSV sintético,
+as vírgulas ficam dentro da observação e o único resultado é um ganho.
+
+```csv
+Site;Resultado;"Cliente,Site,Status"
+example.org;ganho;"texto,example.net,perdido"
+```
+
+### Colunas reconhecidas
+
 | Campo | Exemplos de cabeçalho | Regra |
 | --- | --- | --- |
-| CNPJ | CNPJ, CNPJ completo | Valida os dígitos do número completo, com ou sem máscara. |
-| Site | Site, Website, URL, Domínio | Extrai o domínio registrável de um host ou URL HTTP(S). Descarta caminho e consulta. |
+| CNPJ | CNPJ, CNPJ completo, CNPJ da empresa, CNPJ Empresa | Valida os dígitos do número completo, com ou sem máscara. |
+| Site | Site, Site da empresa, Website, URL, Domínio | Extrai o domínio registrável de um host ou URL HTTP(S). Descarta caminho e consulta. |
 | Resultado | Resultado, Situação, Status, Desfecho | Aceita ganho, ganha, won, perdido, perdida ou lost, sem distinguir caixa. |
 | Oferta | Oferta, oferta_id, Produto, Serviço | Opcional. Preserva caixa e remove espaços nas pontas. |
 | Data | Data, Data de fechamento | Opcional. Aceita AAAA-MM-DD ou DD/MM/AAAA. |
 
 Cada registro precisa de CNPJ ou site e de resultado. Todo campo de identidade
 preenchido deve ser válido. Cada `Linha` da `Planilha` traz uma `referencia`
-com Workspace, tipo e valor normalizado. Usa o CNPJ completo se informado e
+com Workspace, tipo e valor normalizado. Usa o CNPJ completo se informado,
+independentemente da ordem das colunas, e
 o domínio registrável nos demais casos. A leitura mantém todas as linhas
 válidas até a resolução, inclusive as repetições.
 

@@ -72,6 +72,8 @@ _COLUNAS = {
     "cnpj": {
         "cnpj",
         "cnpjcompleto",
+        "cnpjdaempresa",
+        "cnpjempresa",
         "cnpjdareferencia",
         "cnpjreferencia",
         "cnpjdocliente",
@@ -83,6 +85,7 @@ _COLUNAS = {
         "website",
         "dominio",
         "link",
+        "sitedaempresa",
         "sitedareferencia",
     },
     "resultado": {
@@ -142,7 +145,9 @@ _ENTRE_ASPAS = re.compile(r'"((?:[^"]++|"")*+)"')
 _QUEBRA = re.compile(r"\r\n?|\n")
 
 
-def _linhas(texto: str, separador: str) -> Iterator[tuple[int, list[str]]]:
+def _linhas(
+    texto: str, separador: str, *, conferir_aspas: bool = False
+) -> Iterator[tuple[int, list[str]]]:
     simples = re.compile(rf"[^{re.escape(separador)}\r\n]*")
     inicio = linha = 1
     pos = 0
@@ -154,6 +159,10 @@ def _linhas(texto: str, separador: str) -> Iterator[tuple[int, list[str]]]:
             raise ErroHistorico("csv_invalido", inicio)
         pos = campo.end()
         valor = campo[1].replace('""', '"') if aspas else campo[0]
+        # Um separador concorrente pode cortar uma observação delimitada
+        # e apresentar seus fragmentos como identidade e resultado.
+        if conferir_aspas and inicio > 1 and not aspas and valor.count('"') % 2:
+            raise ErroHistorico("csv_invalido", inicio)
         campos.append(valor)
         if aspas:
             linha += len(_QUEBRA.findall(valor))
@@ -197,32 +206,6 @@ def _candidato(texto: str, separador: str) -> _Cabecalho | None:
     if "resultado" in indices and ("cnpj" in indices or "site" in indices):
         return _Cabecalho(separador, len(campos), indices, duplicada)
     return None
-
-
-def _coerencia(texto: str, cabecalho: _Cabecalho) -> int:
-    linhas = _linhas(texto, cabecalho.separador)
-    next(linhas)
-    try:
-        return sum(len(campos) == cabecalho.largura for _, campos in linhas)
-    except ErroHistorico:
-        return -1
-
-
-def _cabecalho(texto: str) -> _Cabecalho:
-    candidatos = [c for sep in (",", ";", "\t", "|") if (c := _candidato(texto, sep))]
-    if not candidatos:
-        raise ErroHistorico("cabecalho_invalido", 1)
-    if len(candidatos) > 1:
-        pontos = [(_coerencia(texto, c), not c.duplicada) for c in candidatos]
-        melhor = max(pontos)
-        if melhor[0] <= 0 or pontos.count(melhor) > 1:
-            raise ErroHistorico("separador_ambiguo", 1)
-        escolhido = candidatos[pontos.index(melhor)]
-    else:
-        escolhido = candidatos[0]
-    if escolhido.duplicada:
-        raise ErroHistorico("coluna_duplicada", 1)
-    return escolhido
 
 
 def _dominio(site: str) -> str:
@@ -276,9 +259,14 @@ def _registro(
     )
 
 
-def _ler(workspace_id: str, texto: str) -> Planilha:
-    cabecalho = _cabecalho(texto)
-    linhas = _linhas(texto, cabecalho.separador)
+def _interpretar(
+    workspace_id: str,
+    texto: str,
+    cabecalho: _Cabecalho,
+    *,
+    conferir_aspas: bool = False,
+) -> Planilha:
+    linhas = _linhas(texto, cabecalho.separador, conferir_aspas=conferir_aspas)
     next(linhas)
     registros: list[Linha] = []
     descartes: list[Descarte] = []
@@ -300,6 +288,44 @@ def _ler(workspace_id: str, texto: str) -> Planilha:
     if not total:
         raise ErroHistorico("sem_registros")
     return Planilha(workspace_id, tuple(registros), tuple(descartes), total)
+
+
+def _comparar(leituras: list[Planilha]) -> Planilha:
+    # Se nenhuma leitura tem um registro válido, conserve o diagnóstico
+    # da que reconheceu a estrutura, sem premiar uma maioria de linhas.
+    plausiveis = [p for p in leituras if p.registros]
+    if not plausiveis:
+        plausiveis = [
+            p
+            for p in leituras
+            if any(d.codigo != "largura_invalida" for d in p.descartes)
+        ] or leituras
+    if not plausiveis or any(p != plausiveis[0] for p in plausiveis[1:]):
+        raise ErroHistorico("separador_ambiguo", 1)
+    return plausiveis[0]
+
+
+def _ler(workspace_id: str, texto: str) -> Planilha:
+    candidatos = [c for sep in (",", ";", "\t", "|") if (c := _candidato(texto, sep))]
+    if not candidatos:
+        raise ErroHistorico("cabecalho_invalido", 1)
+    unicos = [c for c in candidatos if not c.duplicada]
+    if not unicos:
+        raise ErroHistorico("coluna_duplicada", 1)
+    if len(unicos) == 1:
+        return _interpretar(workspace_id, texto, unicos[0])
+
+    # Compare as leituras completas antes da resolução. Uma única linha
+    # válida divergente já impede a escolha, mesmo com larguras desiguais.
+    leituras = []
+    for cabecalho in unicos:
+        try:
+            leituras.append(
+                _interpretar(workspace_id, texto, cabecalho, conferir_aspas=True)
+            )
+        except ErroHistorico:
+            continue
+    return _comparar(leituras)
 
 
 def ler_csv_historico(workspace_id: str, conteudo: bytes) -> Planilha:
