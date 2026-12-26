@@ -12,9 +12,24 @@ a aprovação e a validação do ranking são etapas distintas da
 BOM ou, se a decodificação falhar, Latin-1. O limite é 5 MiB. O leitor detecta
 vírgula, ponto e vírgula, tabulação ou barra vertical. Ignora caixa, acentos e
 pontuação nos títulos e descarta as colunas desconhecidas.
-Duas colunas para o mesmo campo no formato escolhido geram `coluna_duplicada`.
 Campos entre aspas podem conter separadores, aspas duplicadas e quebras de linha.
 O limite vale para o arquivo inteiro, inclusive as colunas ignoradas.
+
+### Como corrigir uma coluna duplicada
+
+Antes de interpretar os resultados, o leitor verifica se algum cabeçalho
+possível repete um campo reconhecido. Por exemplo, `Status` e `Resultado`
+representam o mesmo campo. Se ao menos um registro tiver o número de colunas
+desse cabeçalho, o leitor [recusa o arquivo inteiro](https://github.com/RafaelMKn/Sift/issues/318#issuecomment-8082073706)
+com `coluna_duplicada` na linha 1. A recusa também vale quando todos os
+cabeçalhos possíveis têm duplicação. Mantenha uma coluna por campo e exporte
+novamente.
+
+Se a repetição só aparecer no título de uma coluna extra e nenhum registro
+tiver essa largura, o leitor continua com os cabeçalhos sem duplicação.
+Separadores e quebras de linha dentro de campos entre aspas fazem parte do
+valor. Uma observação como `"a,b,c,d"` é um campo. Sem as aspas, `a,b,c,d`
+pode sustentar um cabeçalho de quatro colunas separado por vírgulas.
 
 ### Como corrigir um separador ambíguo
 

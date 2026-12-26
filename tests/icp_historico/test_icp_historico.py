@@ -526,12 +526,107 @@ def test_issue_318_vinculo_invalido(alvos, codigo):
         resolver_historico(p, {p.registros[0].referencia: alvos})
 
 
-def test_issue_318_separador_com_aspas_e_alias_duplicado():
-    for observacao in ("a,b,c,d", 'a,"b'):
-        dados = f"""Site;Resultado;Cliente,Site,Status,Site
-example.org;ganho;{observacao}"""
-        p = ler_csv_historico("x", dados.encode())
-        assert len(p.registros) == p.total == 1 and not p.descartes
+def _exigir_duplicada(dados, caplog):
+    with pytest.raises(ErroHistorico, match="^coluna_duplicada$") as erro:
+        ler_csv_historico("x", dados.encode())
+    assert vars(erro.value) == {"linha": 1, "codigo": "coluna_duplicada"}
+    assert "example" not in repr((erro.value, caplog.text))
+    assert "sigiloso" not in caplog.text and cnpj_sintetico(8) not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "sep,extra", [(";", ","), (",", ";"), ("|", "\t"), ("\t", "|")]
+)
+@pytest.mark.parametrize(
+    "cabecalho,campos",
+    [
+        (("Site", "Status", "Resultado"), ("example.org", "ganho", "ganho")),
+        (
+            ("Site", "Site da empresa", "Desfecho"),
+            ("example.org", "example.org", "ganho"),
+        ),
+        (
+            ("CNPJ", "CNPJ Empresa", "Resultado"),
+            (cnpj_sintetico(8), cnpj_sintetico(8), "ganho"),
+        ),
+    ],
+)
+@pytest.mark.parametrize("inverter", [False, True])
+def test_issue_318_duplicada_com_perda_ficticia(
+    sep, extra, cabecalho, campos, inverter, caplog
+):
+    titulo = extra.join(("Cliente", "Site", "Status"))
+    prefixo = sep.join((*cabecalho, ""))
+    linha = sep.join((*campos, "texto"))
+    _exigir_duplicada(f"{prefixo}Cliente\n{linha}", caplog)
+    _exigir_duplicada(f"{prefixo}{titulo}\n{linha}", caplog)
+    falsa = extra.join((linha, "example.net", "perdido"))
+    outra = linha.replace("example.org", "example.com")
+    linhas = [outra, falsa] if inverter else [falsa, outra]
+    _exigir_duplicada("\n".join([prefixo + titulo, *linhas]), caplog)
+
+
+@pytest.mark.parametrize("inverter", [False, True])
+@pytest.mark.parametrize("sep,extra", [(";", ","), (",", ";")])
+def test_issue_318_duplicada_basta_um_registro_logico(sep, extra, inverter, caplog):
+    cabecalho = sep.join(
+        ("Site", "Status", "Resultado", extra.join(("Nota", "Site", "Status")))
+    )
+    # Só a linha com a quebra entre aspas tem os quatro campos. Nenhuma
+    # das suas linhas físicas tem a largura completa nem resultado válido.
+    apoio = sep.join(("example.org", '"sigiloso\ncontinua"', "aberto", "texto"))
+    falsa = sep.join(
+        ("example.com", "ganho", extra.join(("texto", "example.net", "perdido")))
+    )
+    linhas = [falsa, apoio] if inverter else [apoio, falsa]
+    _exigir_duplicada("\n".join([cabecalho, *linhas]), caplog)
+
+
+@pytest.mark.parametrize("sep,extra", [(";", ","), (",", ";")])
+@pytest.mark.parametrize("alias", ["Site", "Resultado"])
+def test_issue_318_separador_com_aspas_e_alias_duplicado(sep, extra, alias, caplog):
+    titulo = extra.join(("Cliente", "Site", "Status", alias))
+    observacao = extra.join("abcd")
+    cabecalho = sep.join(("Site", "Resultado", titulo))
+    linha = sep.join(("example.org", "ganho", observacao))
+    _exigir_duplicada(f"{cabecalho}\n{linha}", caplog)
+    # Uma observação protegida na primeira linha não oculta o suporte na próxima.
+    protegida = sep.join(("example.com", "ganho", f'"{observacao}"'))
+    _exigir_duplicada(f"{cabecalho}\n{protegida}\n{linha}", caplog)
+    curta = sep.join(("example.com", "ganho", f'a{extra}"b'))
+    _exigir_duplicada(f"{cabecalho}\n{curta}\n{linha}", caplog)
+
+
+def test_issue_318_todos_cabecalhos_duplicados(caplog):
+    _exigir_duplicada("Site;Status;Resultado;Cliente,Site,Status,Site\ntexto", caplog)
+
+
+@pytest.mark.parametrize("sep,extra", [(";", ","), (",", ";")])
+@pytest.mark.parametrize("alias", ["Site", "Resultado"])
+@pytest.mark.parametrize(
+    "aspas,nota",
+    [
+        (False, "texto"),
+        (False, 'a,"b'),
+        (True, "texto"),
+        (True, "a,b,c,d"),
+        (True, 'sigiloso\r\na,b,c,d\r\n""fim""'),
+    ],
+)
+def test_issue_318_duplicada_so_no_titulo(sep, extra, alias, aspas, nota):
+    titulo = extra.join(("Cliente", "Site", "Status", alias))
+    nota = nota.replace(",", extra)
+    if aspas:
+        titulo, nota = f'"{titulo}"', f'"{nota}"'
+    cabecalho = sep.join(("Site", "Resultado", titulo))
+    linha = sep.join(("example.org", "ganho", nota))
+    p = ler_csv_historico("x", f"{cabecalho}\n{linha}".encode())
+    assert p.total == len(p.registros) == 1 and not p.descartes
+    ref = Referencia("x", "dominio", "example.org")
+    assert p.registros[0].referencia == ref and "sigiloso" not in str(asdict(p))
+    h = resolver_historico(p, {ref: (Alvo("company", "cliente"),)})
+    a = avaliar_criterios(h, {}, ("x",), workspace_id="x", minimo_amostra=1)
+    assert (a.ganhos, a.perdidos, a.aviso) == (1, 0, None)
 
 
 def test_issue_318_mesmo_id_em_workspaces_distintos():

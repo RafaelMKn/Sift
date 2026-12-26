@@ -305,13 +305,42 @@ def _comparar(leituras: list[Planilha]) -> Planilha:
     return plausiveis[0]
 
 
-def _ler(workspace_id: str, texto: str) -> Planilha:
+def _sustenta_largura(estrutura: str, cabecalho: _Cabecalho) -> bool:
+    # A estrutura já não contém as quebras internas de campos delimitados.
+    # Examine cada registro após o título, mesmo se outro estiver malformado.
+    sep = cabecalho.separador
+    for registro in re.finditer(r"(?<=[\r\n])[^\r\n]+", estrutura):
+        linha = registro[0]
+        if linha.startswith('"') or sep + '"' in linha:
+            continue  # Restou uma abertura de campo sem fechamento válido.
+        if linha.count(sep) + 1 == cabecalho.largura:
+            return True
+    return False
+
+
+def _cabecalhos(texto: str) -> list[_Cabecalho]:
     candidatos = [c for sep in (",", ";", "\t", "|") if (c := _candidato(texto, sep))]
     if not candidatos:
         raise ErroHistorico("cabecalho_invalido", 1)
-    unicos = [c for c in candidatos if not c.duplicada]
-    if not unicos:
+    duplicados = [c for c in candidatos if c.duplicada]
+    if not duplicados:
+        return candidatos
+    if len(duplicados) == len(candidatos):
         raise ErroHistorico("coluna_duplicada", 1)
+
+    # Para conferir larguras, ignore o conteúdo dos campos entre aspas em
+    # qualquer formato candidato. Um separador dentro de uma observação
+    # delimitada não cria outra coluna, nem uma quebra cria outro registro.
+    limites = re.escape("".join(c.separador for c in candidatos) + "\r\n")
+    delimitado = rf"(?<![^{limites}]){_ENTRE_ASPAS.pattern}(?=[{limites}]|\Z)"
+    estrutura = re.sub(delimitado, "", texto)
+    if any(_sustenta_largura(estrutura, c) for c in duplicados):
+        raise ErroHistorico("coluna_duplicada", 1)
+    return [c for c in candidatos if not c.duplicada]
+
+
+def _ler(workspace_id: str, texto: str) -> Planilha:
+    unicos = _cabecalhos(texto)
     if len(unicos) == 1:
         return _interpretar(workspace_id, texto, unicos[0])
 
