@@ -3,6 +3,7 @@
 import json
 import logging
 from collections.abc import Callable
+from dataclasses import fields
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -25,11 +26,12 @@ from alvo_sintetico import (
 )
 from catalogo_sintetico import estabelecimento, lote_pontos
 
-from raio_x.catalogo import abrir, fonte_osm, fonte_rfb, publicar
+from raio_x.catalogo import Estabelecimento, abrir, fonte_osm, fonte_rfb, publicar
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.empresas import Alvo, ServicoEmpresas
 from raio_x.erros import ErroSift, ExecucaoInvalida, ReferenciaInexistente
 from raio_x.evidencias import EstadoClaim, ServicoEvidencias
+from raio_x.execucao import cadastro
 from raio_x.execucao.cadastro import (
     CAMPOS,
     PAGINA_DA_FONTE,
@@ -148,29 +150,111 @@ def test_snapshot_e_o_json_canonico_da_lista_fechada(arm, alvo) -> None:
     )
 
 
-def test_nenhum_outro_campo_da_linha_chega_ao_banco(arm, alvo) -> None:
-    marcada = linha(
-        1,
-        nome_fantasia="Fantasia Proibida",
-        natureza_juridica="9999",
-        cnaes_secundarios=["8888888"],
-        latitude=-12.3456,
-        precisao_geo="geo_proibida",
-        tipo_negocio_esperado="tipo_proibido",
-        situacao_decisao_cnae="decisao_proibida",
-    )
-    resultado = _registrar(arm, alvo, leitura(marcada))
-    conteudo, _ = _snapshot(arm)
-    assert set(json.loads(conteudo)) == {*CAMPOS, "versao_fonte"}
+# Os canários não podem surgir por acaso no que o banco gera (#418). "zq" não existe em ID nem em
+# hash hexadecimal, número ou hora. Nas coordenadas, os dois dígitos antes do ponto passam de 59
+# (73 e 68), então não são os segundos de uma hora, único valor gerado com ponto.
+CANARIOS: dict[str, Any] = {
+    "nome_fantasia": "zq fantasia proibida",
+    "natureza_juridica": "zq-natureza-proibida",
+    "cnaes_secundarios": ["zq-cnae-secundario-proibido"],
+    "latitude": -73.4567,
+    "longitude": -168.7654,
+    "precisao_geo": "zq-precisao-proibida",
+    "tipo_negocio_esperado": "zq-tipo-proibido",
+    "situacao_decisao_cnae": "zq-decisao-proibida",
+}
+# Booleano não comporta marcador: este é conferido pelo nome do campo gravado.
+SEM_CANARIO = "empresario_individual"
+PERMITIDOS_DA_LINHA = {
+    "cnpj",
+    "nome_empresarial",
+    "situacao_cadastral",
+    "cnae_principal",
+    "uf",
+    "municipio_codigo",
+    "municipio_nome",
+}
+
+
+def _linha_marcada() -> Estabelecimento:
+    return linha(1, empresario_individual=True, **CANARIOS)
+
+
+def _texto_gravado(arm: ArmazenamentoSqlite) -> str:
+    """O conteúdo do Snapshot e todas as colunas das tabelas de `TABELAS`."""
     linhas = [
         str(tuple(r))
         for t in TABELAS
         for r in arm.tx.execute(f"SELECT * FROM {t}")  # noqa: S608
     ]
-    tudo = conteudo.decode() + " ".join(linhas)
-    for proibido in ("roibid", "9999", "8888888", "12.3456"):
-        assert proibido not in tudo
+    return _snapshot(arm)[0].decode() + " ".join(linhas)
+
+
+def _vazamentos(arm: ArmazenamentoSqlite) -> set[str]:
+    """Os campos proibidos achados: pelo canário no texto ou pelo nome do campo gravado."""
+    texto = _texto_gravado(arm).casefold()
+    achados = set()
+    for campo, canario in CANARIOS.items():
+        (valor,) = canario if isinstance(canario, list) else [canario]
+        # Sem o sinal, a coordenada gravada em valor absoluto também é achada.
+        if str(valor).lstrip("-") in texto:
+            achados.add(campo)
+    nomes = set(json.loads(_snapshot(arm)[0])) - {"versao_fonte"}
+    for tabela in ("field_observation", "claim"):
+        consulta = f"SELECT campo FROM {tabela}"  # noqa: S608
+        nomes |= {r[0] for r in arm.tx.execute(consulta)}
+    return achados | (nomes - set(CAMPOS))
+
+
+def test_nenhum_outro_campo_da_linha_chega_ao_banco(arm, alvo) -> None:
+    resultado = _registrar(arm, alvo, leitura(_linha_marcada()))
+    conteudo, _ = _snapshot(arm)
+    assert set(json.loads(conteudo)) == {*CAMPOS, "versao_fonte"}
+    assert _vazamentos(arm) == set()
     assert [c.campo for c in resultado.claims] == list(CAMPOS)
+
+
+def test_issue_418_todo_campo_da_linha_e_permitido_ou_tem_prova() -> None:
+    todos = {f.name for f in fields(Estabelecimento)}
+    assert todos == PERMITIDOS_DA_LINHA | set(CANARIOS) | {SEM_CANARIO}
+
+
+@pytest.mark.parametrize("campo", [*CANARIOS, SEM_CANARIO])
+def test_issue_418_campo_proibido_gravado_e_achado(
+    arm, alvo, monkeypatch, campo
+) -> None:
+    original = cadastro._campos
+    # O valor proibido sai num campo permitido; o booleano só se acha como campo a mais.
+    destino = campo if campo == SEM_CANARIO else "razao_social"
+    monkeypatch.setattr(
+        cadastro,
+        "_campos",
+        lambda e: {**original(e), destino: str(getattr(e, campo))},
+    )
+    _registrar(arm, alvo, leitura(_linha_marcada()))
+    assert _vazamentos(arm) == {campo}
+
+
+def test_issue_418_id_hash_e_hora_com_9999_nao_reprovam(arm, alvo, monkeypatch) -> None:
+    original = cadastro._id
+    monkeypatch.setattr(
+        cadastro,
+        "_id",
+        lambda *partes: original(*partes).replace("cadastro-", "cadastro-9999"),
+    )
+    execucao = "00000000-9999-4999-8999-000000000000"
+    hora = AGORA.replace(microsecond=999_900)
+    _registrar(
+        arm,
+        alvo,
+        leitura(_linha_marcada()),
+        execucao=execucao,
+        evidencias=_evidencias(arm, lambda: hora),
+    )
+    texto = _texto_gravado(arm)
+    for coincidencia in (execucao, "cadastro-9999", hora.isoformat()):
+        assert coincidencia in texto
+    assert _vazamentos(arm) == set()
 
 
 def test_cada_claim_tem_a_evidencia_com_o_par_literal_do_json(arm, alvo) -> None:

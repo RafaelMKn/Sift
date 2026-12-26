@@ -11,10 +11,11 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
-from scrapers import cli, rede
+from scrapers import cli, rede, rodada
 from scrapers.amostra import (
     Candidato,
     EntradaInvalida,
@@ -735,12 +736,13 @@ def _rodar(
     cache="frio",
     pasta_cache=None,
     limitador=None,
+    classe_servidor=ServidorSintetico,
 ):
     termos = {s.url: s.termos_url for s in sites}
     candidatos = [
         Candidato("outro", u, termos.get(u)) for u in (urls or [s.url for s in sites])
     ]
-    with ServidorSintetico(sites) as servidor:
+    with classe_servidor(sites) as servidor:
         cfg = ConfigRodada(
             "outro",
             workers,
@@ -1034,44 +1036,188 @@ def test_robots_proibido_nao_pede_a_pagina_nem_o_caminho_proibido(tmp_path):
     assert por_url["http://parcial.example.com/a"]["status"] == "coletado"
 
 
+def _medir_envios(
+    tmp_path,
+    monkeypatch,
+    sites,
+    agora,
+    relogio=None,
+    antes_de_registrar=None,
+    **rodada_kwargs,
+):
+    """Uma rodada com o limitador real, anotando liberação, envio e registro de cada pedido.
+
+    O envio é o instante da escrita no socket do cliente: o registro do servidor depende de
+    quando a thread dele é agendada e não mede o ritmo do coletor. `relogio` troca o relógio
+    e a espera do limitador; sem ele, valem os reais.
+    """
+    liberacoes, envios, registros = [], [], []
+    porta = None
+    send = socket.socket.send
+
+    class ServidorMedido(ServidorSintetico):
+        def __init__(self, sites):
+            nonlocal porta
+            super().__init__(sites)
+            porta = self.porta
+
+        def _atender(self, manipulador, host, caminho):
+            if antes_de_registrar:
+                antes_de_registrar(host, caminho)
+            registros.append(agora())
+            super()._atender(manipulador, host, caminho)
+
+    def criar_limitador(estado_inicial):
+        relogios = {"relogio": relogio, "dormir": relogio.dormir} if relogio else {}
+        limitador = LimitadorPorDominio(estado_inicial=estado_inicial, **relogios)
+        aguardar = limitador.aguardar
+
+        def aguardar_e_marcar(chave):
+            espera = aguardar(chave)
+            liberacoes.append(agora())
+            return espera
+
+        limitador.aguardar = aguardar_e_marcar
+        return limitador
+
+    def enviar(conexao, dados, *args):
+        if conexao.getpeername() != ("127.0.0.1", porta):
+            return send(conexao, dados, *args)
+        instante = agora()
+        escritos = send(conexao, dados, *args)
+        # No loopback cada GET cabe em um send; uma escrita partida invalida a medida.
+        assert escritos == len(dados) and dados.endswith(b"\r\n\r\n")
+        envios.append(instante)
+        return escritos
+
+    with monkeypatch.context() as troca:
+        troca.setattr(rodada, "LimitadorPorDominio", criar_limitador)
+        troca.setattr(socket.socket, "send", enviar)
+        servidor, resultado, por_url = _rodar(
+            tmp_path, sites, classe_servidor=ServidorMedido, **rodada_kwargs
+        )
+    # Sem um envio e uma liberação por pedido recebido, o espião não mediu a rodada.
+    assert len(liberacoes) == len(envios) == len(servidor.requisicoes)
+    return resultado, por_url, sorted(liberacoes), sorted(envios), sorted(registros)
+
+
+def _conferir_ritmo(minimo, liberacoes, envios, registros):
+    intervalos = [b - a for a, b in zip(envios, envios[1:], strict=False)]
+    assert intervalos and min(intervalos) >= minimo, (
+        f"liberação: {liberacoes}; envio: {envios}; registro: {registros}"
+    )
+
+
 @pytest.mark.integracao
 @pytest.mark.serie
-def test_limite_de_1_req_por_segundo_no_servidor(tmp_path):
+def test_limite_de_1_req_por_segundo_no_servidor(tmp_path, monkeypatch):
     site = _site("limite.example.com")
     urls = [f"http://limite.example.com{c}" for c in ("/", "/a", "/b")]
-    servidor, _, por_url = _rodar(tmp_path, [site], urls=urls, workers=3)
-    instantes = sorted(
-        t for t, host, _ in servidor.requisicoes if host == "limite.example.com"
+    _, por_url, *medidas = _medir_envios(
+        tmp_path, monkeypatch, [site], time.monotonic, urls=urls, workers=3
     )
-    assert len(instantes) == 4  # robots.txt + 3 páginas
-    assert all(b - a >= 0.95 for a, b in zip(instantes, instantes[1:], strict=False)), (
-        instantes
-    )
+    assert len(medidas[1]) == 4  # robots.txt + 3 páginas
+    _conferir_ritmo(0.95, *medidas)
     assert sum(r["espera_s"] for r in por_url.values()) > 1.5
 
 
+def _site_com_atraso():
+    site = _site("atraso.example.com", robots=_robots("User-agent: *\nCrawl-delay: 2"))
+    return site, ["http://atraso.example.com/", "http://atraso.example.com/a"]
+
+
 @pytest.mark.integracao
 @pytest.mark.serie
-def test_crawl_delay_maior_que_1s_vale_e_o_estado_segue_na_proxima_rodada(tmp_path):
-    site = _site("atraso.example.com", robots=_robots("User-agent: *\nCrawl-delay: 2"))
-    urls = ["http://atraso.example.com/", "http://atraso.example.com/a"]
-    servidor, primeira, _ = _rodar(tmp_path, [site], urls=urls, workers=2)
-    instantes = sorted(t for t, _, _ in servidor.requisicoes)
-    assert len(instantes) == 3
-    assert all(b - a >= 1.95 for a, b in zip(instantes, instantes[1:], strict=False)), (
-        instantes
+def test_crawl_delay_maior_que_1s_vale_e_o_estado_segue_na_proxima_rodada(
+    tmp_path, monkeypatch
+):
+    site, urls = _site_com_atraso()
+    primeira, _, *medidas = _medir_envios(
+        tmp_path, monkeypatch, [site], time.monotonic, urls=urls, workers=2
     )
+    envios = medidas[1]
+    assert len(envios) == 3
+    _conferir_ritmo(1.95, *medidas)
     assert primeira["limitador"]["atraso.example.com"]["atraso"] == 2.0
     # Outra rodada, cache novo: o robots.txt é pedido de novo e respeita o atraso da anterior.
-    servidor2, _, _ = _rodar(
+    _, _, liberacoes2, envios2, registros2 = _medir_envios(
         tmp_path,
+        monkeypatch,
         [site],
+        time.monotonic,
         urls=urls[:1],
         workers=1,
         pasta_cache=tmp_path / "cache2",
         limitador=primeira["limitador"],
     )
-    assert min(t for t, _, _ in servidor2.requisicoes) - instantes[-1] >= 1.95
+    _conferir_ritmo(1.95, liberacoes2, [envios[-1], *envios2], registros2)
+
+
+def _rodadas_com_relogio_falso(tmp_path, monkeypatch, relogio, antes_de_registrar=None):
+    """Duas rodadas seguidas, cada uma com o seu cache; um worker, para instantes exatos."""
+    site, urls = _site_com_atraso()
+    inicio = relogio.agora
+    estado, medidas = None, []
+    for numero, alvos in enumerate((urls, urls[:1]), start=1):
+        resultado, _, *instantes = _medir_envios(
+            tmp_path,
+            monkeypatch,
+            [site],
+            relogio,
+            relogio=relogio,
+            antes_de_registrar=antes_de_registrar,
+            urls=alvos,
+            workers=1,
+            pasta_cache=tmp_path / f"cache{numero}",
+            limitador=estado,
+        )
+        estado = resultado["limitador"]
+        medidas.append([[t - inicio for t in lista] for lista in instantes])
+    return medidas
+
+
+@pytest.mark.integracao
+def test_issue_421_crawl_delay_com_relogio_controlado(tmp_path, monkeypatch):
+    primeira, segunda = _rodadas_com_relogio_falso(
+        tmp_path, monkeypatch, RelogioFalso()
+    )
+    assert primeira == [[0, 2, 4]] * 3  # liberação, envio e registro
+    assert segunda == [[6, 8]] * 3
+
+
+@pytest.mark.integracao
+def test_issue_421_atraso_so_no_registro_nao_reprova_o_envio(tmp_path, monkeypatch):
+    relogio = RelogioFalso()
+
+    def atrasar_primeira_pagina(host, caminho):
+        if caminho == "/":
+            relogio.agora += 0.255
+
+    primeira, _ = _rodadas_com_relogio_falso(
+        tmp_path, monkeypatch, relogio, atrasar_primeira_pagina
+    )
+    liberacoes, envios, registros = primeira
+    assert liberacoes == envios == [0, 2, 4]
+    assert registros == pytest.approx([0, 2.255, 4])  # 1,745 s entre registros
+    _conferir_ritmo(1.95, *primeira)
+
+
+@pytest.mark.integracao
+def test_issue_421_liberacao_antecipada_reprova(tmp_path, monkeypatch):
+    class RelogioAdiantado(RelogioFalso):
+        def dormir(self, segundos):
+            super().dormir(segundos - 0.255)
+
+    primeira, _ = _rodadas_com_relogio_falso(tmp_path, monkeypatch, RelogioAdiantado())
+    assert primeira[0] == pytest.approx([0, 1.745, 3.49])
+    with pytest.raises(AssertionError, match="liberação"):
+        _conferir_ritmo(1.95, *primeira)
+
+
+def test_issue_421_envio_curto_reprova_mesmo_com_registros_regulares():
+    # O segundo pedido saiu antes da hora; o servidor o registrou tarde e viu 2 s.
+    with pytest.raises(AssertionError, match="envio"):
+        _conferir_ritmo(1.95, [0, 1.745, 4], [0, 1.745, 4], [0, 2, 4])
 
 
 @pytest.mark.integracao
