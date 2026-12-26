@@ -1,5 +1,7 @@
 """Testes de caracterização do guardrile.py (avaliar_url, avaliar_lote, lista_final)."""
 
+import json
+
 import pytest
 
 from raio_x.guardrails_url import (
@@ -306,3 +308,42 @@ def test_issue_280_linha_malformada_nao_altera_as_outras_do_lote():
 def test_issue_280_linhas_malformadas_repetidas_nao_viram_duplicata():
     res = avaliar_lote(["https://[::1/x", "https://[::1/x"])
     assert [(r["decisao"], r["duplicata_de"]) for r in res] == [("BLOQUEADA", "")] * 2
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://marcador\ud800.example.com/",
+        "https://example.com/marcador\udfff",
+        "https://example.com/?q=marcador\ud800",
+        "https://example.com/?utm_source=marcador\udfff",
+        "https://example.com/#marcador\ud800",
+    ],
+    ids=["host", "caminho", "consulta", "rastreio", "fragmento"],
+)
+def test_issue_290_unicode_invalido_nao_vaza_nem_interrompe(url, tmp_path):
+    resultado = avaliar_url(url)
+    assert resultado == {
+        "url_bruta": "[URL omitida]",
+        "url_limpa": "",
+        "dominio": "",
+        "tipo": "",
+        "decisao": "BLOQUEADA",
+        "motivos": MOTIVO_ILEGIVEL,
+    }
+    arquivo = tmp_path / "resultado.json"
+    arquivo.write_text(json.dumps(resultado, ensure_ascii=False), encoding="utf-8")
+    assert json.loads(arquivo.read_text(encoding="utf-8")) == resultado
+    assert avaliar_url(resultado["url_bruta"]) == resultado
+
+
+def test_issue_290_acento_e_emoji_preservam_resultado():
+    url = "https://example.com/?q=café😀"
+    assert avaliar_url(url) == {
+        "url_bruta": url,
+        "url_limpa": "https://example.com/?q=caf%C3%A9%F0%9F%98%80",
+        "dominio": "example.com",
+        "tipo": "site",
+        "decisao": "APROVADA",
+        "motivos": "",
+    }

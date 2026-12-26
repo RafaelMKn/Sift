@@ -333,9 +333,9 @@ def _dominio_da_rota(url: str | None) -> str | None:
     if not url:
         return None
     try:
-        host = (
-            urlparse(url if "://" in url else f"https://{url}").hostname or ""
-        ).lower()
+        partes = urlparse(url if "://" in url else f"https://{url}")
+        _ = partes.port  # A leitura do host por si só não valida a porta.
+        host = (partes.hostname or "").lower()
     except ValueError:
         return None
     return host.removeprefix("www.") or None

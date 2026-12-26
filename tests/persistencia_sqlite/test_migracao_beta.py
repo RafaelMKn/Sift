@@ -646,3 +646,25 @@ def test_migracao_nao_cria_o_portfolio_semente_numa_saida_sem_ele(tmp_path):
     assert not (saida / "workspace").exists()
     with _banco(saida) as bd:
         assert bd.execute("SELECT count(*) FROM oferta").fetchone()[0] == 0
+
+
+def test_issue_290_migracao_valida_porta_como_a_web(tmp_path):
+    saida = tmp_path / "saida"
+    saida.mkdir()
+    casos = {
+        "1": ("https://www.example.com:abc/", None),
+        "2": ("https://www.example.com:65536/", None),
+        "3": ("https://www.example.com:65535/", "example.com"),
+        "4": ("www.example.com:443", "example.com"),
+        "5": ("www.example.com:abc", None),
+        "6": ("www.example.com:65536", None),
+    }
+    registros = [{"id": i, "url_bruta": url} for i, (url, _) in casos.items()]
+    gravar_json_resultado(saida / "resultado.json", registros)
+    migrar(saida, backup=tmp_path / "b0.tar.gz")
+    with _banco(saida) as bd:
+        gravados = dict(
+            bd.execute("SELECT id_legado, dominio_legado FROM migracao_lead")
+        )
+    web = {r["id"]: web_dados.montar_loja(r, saida)["dominio"] for r in registros}
+    assert gravados == web == {i: dominio for i, (_, dominio) in casos.items()}
