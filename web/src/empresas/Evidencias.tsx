@@ -25,6 +25,7 @@ function Item({ e }: { e: EvidenciaDoDossie }) {
         {e.endereco !== null && " · "}coletada em{" "}
         <time dateTime={e.coletada_em}>{dia(e.coletada_em)}</time>
         {!e.sustenta && " · não sustenta a afirmação"}
+        {e.substituida && " · substituída por uma coleta mais nova"}
       </p>
     </li>
   );

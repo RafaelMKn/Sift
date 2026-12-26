@@ -69,6 +69,7 @@ class Base:
         ha_dias: int = 1,
         politica: str = POLITICA,
         dominio: str = "example.com",
+        pagina: str | None = None,
         **campos: str,
     ) -> Any:
         """Uma leitura por campo, de um Snapshot próprio; devolve o Snapshot."""
@@ -78,7 +79,7 @@ class Base:
             self.ws,
             recurso,
             fonte=fonte,
-            referencia_de_origem=f"ref-{n}",
+            referencia_de_origem=pagina or f"ref-{n}",
             execucao=f"exec-{n}",
             politica_fonte=politica,
         ).entidade

@@ -882,6 +882,11 @@
             "title": "Restrita",
             "type": "boolean"
           },
+          "substituida": {
+            "description": "Uma coleta mais nova da mesma página tomou o lugar desta prova.",
+            "title": "Substituida",
+            "type": "boolean"
+          },
           "sustenta": {
             "title": "Sustenta",
             "type": "boolean"
@@ -905,7 +910,8 @@
           "endereco",
           "coletada_em",
           "restrita",
-          "sustenta"
+          "sustenta",
+          "substituida"
         ],
         "title": "EvidenciaDoDossie",
         "type": "object"
