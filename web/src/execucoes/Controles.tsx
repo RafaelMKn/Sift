@@ -1,28 +1,39 @@
-import {
-  type KeyboardEvent,
-  type MouseEvent,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
+import { semRepeticao } from "./teclado";
 import {
   type AcaoDeControle,
   type EstadoMonitorado,
   podeExecutar,
 } from "./tipos";
 
-const ROTULO: Record<AcaoDeControle, string> = {
-  pausar: "Pausar",
-  cancelar: "Cancelar execução",
-  retomar: "Retomar",
-  duplicar: "Duplicar pesquisa",
-};
+/** O que os controles comandam: muda só o nome que aparece nos textos. */
+export type AssuntoDosControles = "execução" | "investigação";
+
+const rotuloDaAcao = (
+  acao: AcaoDeControle,
+  assunto: AssuntoDosControles,
+): string =>
+  ({
+    pausar: "Pausar",
+    cancelar: `Cancelar ${assunto}`,
+    retomar: "Retomar",
+    duplicar: "Duplicar pesquisa",
+  })[acao];
+
 const ORDEM: readonly AcaoDeControle[] = [
   "pausar",
   "retomar",
   "cancelar",
   "duplicar",
 ];
+
+/** A releitura pode remover o botão depois que o pedido já devolveu o foco a ele. */
+function preservarFoco(botao: HTMLButtonElement | null) {
+  if (!botao) return;
+  return () => {
+    if (document.activeElement === botao) botao.closest("fieldset")?.focus();
+  };
+}
 
 /**
  * Os quatro controles. Enquanto um pedido não volta, todos ficam desabilitados
@@ -38,11 +49,13 @@ export function Controles({
   estado,
   aoPedir,
   acoes = ORDEM,
+  assunto = "execução",
 }: {
   estado: EstadoMonitorado;
   aoPedir: (acao: AcaoDeControle) => Promise<void>;
   /** Os controles que a fonte oferece; os outros nem aparecem. */
   acoes?: readonly AcaoDeControle[];
+  assunto?: AssuntoDosControles;
 }) {
   const [pedindo, setPedindo] = useState<AcaoDeControle | null>(null);
   const [confirmando, setConfirmando] = useState(false);
@@ -107,11 +120,6 @@ export function Controles({
   // uma fonte que responde na hora solta a trava entre os dois cliques.
   const repeticao = (e: MouseEvent) => e.detail > 1;
 
-  // Enter segurado repete o keydown, e cada um viraria um clique.
-  function semRepeticao(e: KeyboardEvent) {
-    if (e.repeat && e.key === "Enter") e.preventDefault();
-  }
-
   function clicar(acao: AcaoDeControle, e: MouseEvent) {
     if (repeticao(e)) return;
     setMudou(false);
@@ -122,7 +130,7 @@ export function Controles({
   if (confirmacaoAberta) {
     return (
       <fieldset className="exec-controles">
-        <legend>Cancelar esta execução? Não há como desfazer.</legend>
+        <legend>Cancelar esta {assunto}? Não há como desfazer.</legend>
         <button
           ref={confirmar}
           type="button"
@@ -143,7 +151,7 @@ export function Controles({
             setConfirmando(false);
           }}
         >
-          Manter execução
+          Manter {assunto}
         </button>
       </fieldset>
     );
@@ -151,10 +159,11 @@ export function Controles({
 
   return (
     <fieldset ref={grupo} tabIndex={-1} className="exec-controles">
-      <legend className="sr-only">Controles da execução</legend>
+      <legend className="sr-only">Controles da {assunto}</legend>
       {ORDEM.filter((acao) => acoes.includes(acao)).map((acao) => (
         <button
           key={acao}
+          ref={preservarFoco}
           type="button"
           data-acao={acao}
           className={`btn sm ${acao === "cancelar" ? "danger" : "ghost"}`}
@@ -163,12 +172,13 @@ export function Controles({
           onKeyDown={semRepeticao}
           onClick={(e) => clicar(acao, e)}
         >
-          {pedindo === acao ? `${ROTULO[acao]}…` : ROTULO[acao]}
+          {rotuloDaAcao(acao, assunto)}
+          {pedindo === acao && "…"}
         </button>
       ))}
       {mudou && (
         <p role="status" className="muted">
-          O estado da execução mudou e a confirmação foi fechada: cancelar não
+          O estado da {assunto} mudou e a confirmação foi fechada: cancelar não
           vale mais nesse estado.
         </p>
       )}

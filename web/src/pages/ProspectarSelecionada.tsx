@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { Link } from "react-router-dom";
 import type { Prospeccao, ResultadoDaSelecao } from "../prospeccao/tiposApi";
 import { ProspectarDuplicar } from "./ProspectarDuplicar";
 import { plural } from "./ProspectarResumo";
@@ -31,12 +32,25 @@ export function ProspectarSelecionada({
       <p role="status">
         {resultado.criada
           ? `${total} na fila, uma para cada candidato selecionado, no modo ${ROTULO_DO_MODO[resultado.modo]}.`
-          : `Esta seleção já tinha sido feita no modo ${ROTULO_DO_MODO[resultado.modo]}: as ${total} que ela criou continuam na fila e nenhuma execução nova foi criada.`}
+          : `Seleção anterior no modo ${ROTULO_DO_MODO[resultado.modo]} com ${total}. Nenhuma execução nova foi criada.`}
       </p>
       <p className="muted">
         Prospecção <span className="mono">{resultado.prospecting_run_id}</span>.
-        O início de cada execução é do executor, não desta tela.
       </p>
+      {execucoes.length > 0 && (
+        <div className="pq-acoes">
+          <Link
+            className="btn"
+            to={`/prospectar/${encodeURIComponent(resultado.prospecting_run_id)}/investigacao`}
+          >
+            Revisar sites e orçamento
+          </Link>
+          <p className="muted">
+            O leitor de sites está desligado. Confirmar não inicia leituras
+            reais.
+          </p>
+        </div>
+      )}
       <div className="pq-tabela">
         <table aria-label="Execuções criadas">
           <thead>

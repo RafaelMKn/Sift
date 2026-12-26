@@ -137,7 +137,7 @@ def test_todo_codigo_do_orquestrador_tem_natureza() -> None:
     codigos = {c.value for c in CodigoDeParada}
     # `gate_impeditivo` não ocorre: o objetivo da investigação não tem gates.
     assert codigos - set(NATUREZA_POR_CODIGO) == {"gate_impeditivo"}
-    assert set(NATUREZA_POR_CODIGO) <= codigos
+    assert set(NATUREZA_POR_CODIGO) - codigos == {"site_nao_respondeu"}
     assert NaturezaDaParada.DESCONHECIDA not in NATUREZA_POR_CODIGO.values()
 
 
@@ -232,6 +232,7 @@ def test_o_repr_nao_traz_dominio_identidade_nem_nome() -> None:
 def test_a_porta_tem_as_operacoes_do_contrato() -> None:
     operacoes = {n for n in vars(PortaInvestigacao) if not n.startswith("_")}
     assert operacoes == {
+        "consultar",
         "iniciar",
         "informar_sites",
         "listar",
@@ -275,3 +276,43 @@ def test_importar_o_modelo_nao_carrega_site_db_discovery_nem_catalogo() -> None:
     assert carregados("raio_x.execucao.investigacao_modelo") == "[]"
     # Par oposto: a mesma conferência acusa quem importa o site.
     assert "raio_x.site" in carregados("raio_x.execucao.captura")
+
+
+@pytest.mark.parametrize(
+    ("natureza", "codigos"),
+    [
+        ("fim_normal", "meta_atingida sem_pistas"),
+        ("limite", "orcamento limite_de_passos"),
+        (
+            "precisa_de_acao",
+            "site_nao_respondeu fonte_indisponivel nome_nao_resolvido reserva_expirada lease_expirado",
+        ),
+        ("pedido", "pausada cancelada"),
+        ("erro", "erro"),
+        ("desconhecida", "novo"),
+    ],
+)
+def test_natureza_de_cada_parada(natureza, codigos):
+    for codigo in codigos.split():
+        assert ParadaDaInvestigacao(codigo).natureza.value == natureza
+
+
+@pytest.mark.parametrize(
+    "montar",
+    [
+        lambda: UsoDaDimensao(True, 0, 0, 0),
+        lambda: UsoDaDimensao(1, -1, 0, 0),
+        lambda: UsoDoOrcamento(1, 2, 3, True),
+        lambda: CandidatoDaInvestigacao([], None, None),
+        lambda: MetaDaInvestigacao(("cnpj",), 1),
+        lambda: MetaDaInvestigacao("cnpj", False),
+        lambda: ParadaDaInvestigacao(None),
+        lambda: _investigacao(aguardando="site"),
+        lambda: _investigacao(meta={}),
+        lambda: _investigacao(estado=1),
+        lambda: PaginaDeInvestigacoes(("item",), None, 1),
+    ],
+)
+def test_monitor_recusa_tipo_invalido_na_construcao(montar):
+    with pytest.raises(ValueError):
+        montar()

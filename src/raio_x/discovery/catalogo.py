@@ -36,6 +36,7 @@ from raio_x.discovery.erros import CandidatoInvalido, CursorInvalido
 from raio_x.discovery.plano import QueryPlan
 
 NOME = "catalogo"
+AVISO_OSM_SEM_MUNICIPIO = "catalogo:osm_nao_consultado_sem_municipio"
 AVISO_OSM_SEM_CNAE = "catalogo:osm_nao_consultado_com_cnae"
 _CURSOR_RFB = re.compile(r"rfb:([0-9]{1,2}):([0-9]{14})?")
 _CURSOR_OSM = re.compile(r"osm:([0-9]{1,2}):((?:node|way|relation):[1-9][0-9]*)?")
@@ -86,12 +87,15 @@ class AdaptadorCatalogo:
             posicao = self._proxima_com_registro(plano, posicao)
         return PaginaBruta((), None, self._catalogo.versao, 0, self._avisos(plano))
 
-    @staticmethod
-    def _usa_osm(plano: QueryPlan) -> bool:
-        return not plano.cnaes
+    def _usa_osm(self, plano: QueryPlan) -> bool:
+        return not self._avisos(plano)
 
     def _avisos(self, plano: QueryPlan) -> tuple[str, ...]:
-        return () if self._usa_osm(plano) else (AVISO_OSM_SEM_CNAE,)
+        if plano.cnaes:
+            return (AVISO_OSM_SEM_CNAE,)
+        if plano.municipios and self._catalogo.osm_sem_municipio:
+            return (AVISO_OSM_SEM_MUNICIPIO,)
+        return ()
 
     def _combos(self, plano: QueryPlan, fase: str) -> list[tuple[str | None, ...]]:
         if fase == "rfb":
@@ -204,6 +208,7 @@ class AdaptadorCatalogo:
                 fonte="osm",
                 chave=f"{bruto.tipo_objeto}:{bruto.osm_id}",
                 nome=bruto.nome,
+                dominio=bruto.dominio,
                 uf=bruto.uf,
                 municipio_codigo=bruto.municipio_codigo,
                 municipio_nome=bruto.municipio_nome,

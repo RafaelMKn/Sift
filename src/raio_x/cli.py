@@ -8,7 +8,7 @@
     raio-x db migrar                        # aplica as migrações (DATABASE_URL)
     raio-x db seed [--dados data/]          # kit, produtos, revisores e HIL (idempotente)
     raio-x db importar saida/ [--lote planilha_kit:urls_exemplo.csv]
-    raio-x evidencias claim ID --saida saida/ --prazo-dias N [--workspace W]   # claim, situação, evidências e revisões (JSON)
+    raio-x evidencias claim ID --saida saida/ [--prazo-dias N] [--workspace W]   # claim, situação, evidências e revisões (JSON)
     raio-x backup saida/ destino/           # saida/ -> .tar.gz verificável (feche o app antes)
     raio-x restaurar arquivo.tar.gz saida/ [--substituir]
     raio-x web [--saida saida/] [--host 127.0.0.1] [--porta 8000] [--catalogo RAIZ]   # API + front (extra [web])
@@ -328,11 +328,28 @@ def _sem_escrita(_politica: str) -> bool:
     raise ErroSift("Este comando só lê: não registra Evidence.")
 
 
-def _evidencias_do_claim(servico, ws: str, claim_id: str, prazo_dias: int) -> dict:
+def _evidencias_do_claim(
+    servico, ws: str, claim_id: str, prazo_dias: int | None
+) -> dict:
     """O Claim, a situação, as evidências e as revisões, só do Workspace (JSON-serializável)."""
     from datetime import timedelta
 
-    situacao = servico.situacao(ws, claim_id, prazo=timedelta(days=prazo_dias))
+    if prazo_dias is None:
+        from raio_x.frescor import PoliticaFrescor
+
+        politica = PoliticaFrescor.ler()
+        situacao = servico.situacao_por_politica(ws, claim_id, politica=politica)
+        prazo = situacao.prazo
+        validade = {
+            "prazo_dias": prazo.dias if prazo else None,
+            "regra": prazo.regra if prazo else None,
+            "versao": politica.versao,
+            "politica": situacao.politica,
+            "vence_em": situacao.vence_em.isoformat() if situacao.vence_em else None,
+        }
+    else:
+        situacao = servico.situacao(ws, claim_id, prazo=timedelta(days=prazo_dias))
+        validade = {"prazo_dias": prazo_dias}
     claim = situacao.claim
     return {
         "workspace_id": ws,
@@ -348,7 +365,7 @@ def _evidencias_do_claim(servico, ws: str, claim_id: str, prazo_dias: int) -> di
         "situacao": {
             "estado": situacao.estado.value,
             "valor_vigente": situacao.valor_vigente,
-            "prazo_dias": prazo_dias,
+            **validade,
         },
         # Fonte restrita: `trecho` e `valor_evidenciado` são `null`; ficam a referência e o hash.
         "evidencias": [
@@ -391,10 +408,11 @@ def _evidencias(a) -> int:
         pasta_do_banco,
     )
     from raio_x.evidencias import ServicoEvidencias
+    from raio_x.frescor import FrescorRecusado
 
     try:
         maximo = (date.max - datetime.now(UTC).date()).days
-        if not 1 <= a.prazo_dias <= maximo:
+        if a.prazo_dias is not None and not 1 <= a.prazo_dias <= maximo:
             raise ValueError(
                 f"O prazo precisa estar no intervalo de 1 a {maximo} dias."
             )
@@ -408,6 +426,9 @@ def _evidencias(a) -> int:
                 fonte_restrita=_sem_escrita,
             )
             saida = _evidencias_do_claim(servico, a.workspace, a.claim_id, a.prazo_dias)
+    except FrescorRecusado as exc:
+        print(f"Leitura recusada: {exc.codigo} — {exc}", file=sys.stderr)
+        return 1
     except ReferenciaInexistente:
         print("Leitura recusada: o Claim não existe neste Workspace.", file=sys.stderr)
         return 1
@@ -468,20 +489,57 @@ def _raiz_do_catalogo(a) -> str | None:
     return a.catalogo or os.environ.get("SIFT_CATALOGO_RAIZ") or None
 
 
+def ligar_investigacao(
+    saida: Path | str, workspace_id: str = WORKSPACE_BETA, *, transporte=None
+):
+    """Uma conexão por uso. A CLI não instala transporte de rede na investigação."""
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.db.sqlite_posse import PosseSqlite
+    from raio_x.execucao.investigacao import ServicoInvestigacao, TransporteDeTeste
+    from raio_x.web.investigacoes import FabricaDeInvestigacao
+
+    if transporte is not None and type(transporte) is not TransporteDeTeste:
+        raise ValueError("Transporte de investigação não permitido.")
+    pasta = pasta_do_banco(Path(saida).resolve())
+
+    def com_teto():
+        return ConfigIA(Path(saida)).ler()["provedor_ativo"] == "anthropic"
+
+    @contextmanager
+    def abrir():
+        with ArmazenamentoSqlite.abrir(pasta) as arm:
+            yield ServicoInvestigacao(
+                arm, workspace_id, transporte=transporte, ia_com_limite=com_teto
+            )
+
+    def posse_de(porta, ws):
+        return PosseSqlite(porta._c, workspace_id=ws)
+
+    return FabricaDeInvestigacao(abrir, posse_de, transporte is not None)
+
+
 def _app_da_web(a, execucao):
     """O app que o servidor entrega; com catálogo configurado, a API de prospecção vem ligada."""
     from raio_x.web.app import criar_app
 
     raiz = _raiz_do_catalogo(a)
     empresas = ligar_empresas(a.saida)
+    investigacao = ligar_investigacao(a.saida)
     if raiz is None:
-        return criar_app(a.saida, host=a.host, execucao=execucao, empresas=empresas)
+        return criar_app(
+            a.saida,
+            host=a.host,
+            execucao=execucao,
+            empresas=empresas,
+            investigacao=investigacao,
+        )
     from raio_x.db.sqlite import pasta_do_banco
 
     return criar_app(
         a.saida,
         host=a.host,
         prospeccao=ligar_prospeccao(pasta_do_banco(a.saida), raiz),
+        investigacao=investigacao,
         execucao=execucao,
         empresas=empresas,
     )
@@ -630,8 +688,7 @@ def main(argv=None) -> int:
     evc.add_argument(
         "--prazo-dias",
         type=_dias,
-        required=True,
-        help="prazo de frescor, em dias (a política por campo é da #42)",
+        help="prazo único em dias (padrão: política por campo e fonte)",
     )
     evc.add_argument(
         "--workspace", default=WORKSPACE_BETA, help="Workspace (padrão: o do Beta)"

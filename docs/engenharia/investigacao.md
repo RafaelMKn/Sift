@@ -1,6 +1,8 @@
-# Investigação da prospecção: captura das páginas e contratos (#350)
+# Investigação da prospecção
 
-Parte A da [#325](https://github.com/RafaelMKn/Sift/issues/325). Esta parte entrega as peças da investigação de um candidato: o leitor que guarda as páginas, o objetivo, os limites sugeridos e a porta que a `web` vai usar. O serviço que cumpre a porta, o executor, as rotas e a tela são das partes seguintes. Nenhuma migração, rota ou tela entra aqui.
+A seleção da prévia cria uma execução por candidato. A confirmação de orçamento e sites permite usar essas mesmas execuções. A captura é da [#350](https://github.com/RafaelMKn/Sift/issues/350), a ligação ao servidor é da [#383](https://github.com/RafaelMKn/Sift/issues/383) e a tela é da [#357](https://github.com/RafaelMKn/Sift/issues/357).
+
+**A leitura real segue desligada.** O comando `raio-x web` monta a investigação para consultar e confirmar. Sem transporte, as execuções novas ficam na fila. Até a guarda da #353, só a injeção de `TransporteDeTeste` em `cli.ligar_investigacao` ativa o consumidor. Essa injeção fornece respostas HTTP em memória e DNS simulado. O leitor usa `abrir_transporte`, política de fontes e proteção de URL. Não há opção HTTP ou da linha de comando para trocar o transporte.
 
 | Módulo em `raio_x.execucao` | O que tem |
 | --- | --- |
@@ -8,6 +10,26 @@ Parte A da [#325](https://github.com/RafaelMKn/Sift/issues/325). Esta parte entr
 | `captura` | `LeitorComCaptura` (adaptador, estimador e medidor), `conteudo_para_snapshot` e `limites_do_transporte` |
 | `investigacao_objetivo` | `OBJETIVO` e o extrator `CnpjConfirmadoNoSite` |
 | `investigacao_limites` | Leitura e validação de `limites_investigacao.json` e o orçamento sugerido |
+| `investigacao` | `ServicoInvestigacao`, confirmação, monitor e execução durável |
+
+## Da prévia ao monitor
+
+As rotas usam o Workspace da CLI. O [OpenAPI](../api/openapi.json) descreve os corpos.
+
+1. `GET /api/prospeccoes/{id}/investigacao` lê a quantidade de selecionados, a sugestão, `ia_com_limite` e `confirmado` (nulo até a primeira confirmação). Entre as chamadas implementadas, a Anthropic envia teto de saída. Nos outros provedores a sugestão de tokens é zero. Nenhum provedor é chamado nesta etapa.
+2. `POST /api/prospeccoes/{id}/investigacao` recebe `confirmacao_orcamento` com inteiros `acoes`, `bytes` e `tokens`, até a sugestão vigente, e `sites`, uma lista que pode ficar vazia. Cada entrada traz `identidade` da prévia e `dominios`, de um a três. Domínio sugerido pelo catálogo só entra após confirmação. O servidor normaliza e deduplica por empresa. O teto de três vale também ao somar pedidos.
+3. A primeira confirmação retorna 201 e `criada` verdadeiro. Com os mesmos limites retorna 200 e `criada` falso, inclusive se gravou novos sites. `sites_gravados` conta domínios novos. Repetição do mesmo site é aceita depois de começar. Site novo exige execução na fila que ainda não começou. Uma recusa desfaz o pedido inteiro, inclusive a abertura do orçamento e os eventos.
+4. `GET /api/prospeccoes/{id}/investigacoes?limite=100` devolve `itens`, `total` e `proximo`. Passe o cursor em `depois` até receber nulo. A página aceita de 1 a 1.000 itens, na ordem da prévia. O detalhe em `GET /api/tarefas/{id}` traz os mesmos campos, inclusive datas, `estado_execucao` e `investigacao.candidato.identidade`. A lista geral de tarefas mantém as avulsas.
+5. Falta de confirmação ou de domínio aparece como `aguardando` igual a `confirmacao` ou `site`. O orçamento é nulo antes da confirmação e a meta é nula antes da execução. O saldo de cada dimensão desconta gasto e reservas vigentes, com `gasto_desta` separado por execução.
+6. Os pedidos `pausar`, `retomar` e `cancelar` em `POST /api/tarefas/{id}/{pedido}` devolvem 200 se o estado já foi alcançado, sem repetir a transição. A execução concluída não reabre. Transição incompatível ou duplicação devolve 409.
+
+A investigação consulta a configuração de IA ao calcular a sugestão e ao validar a primeira confirmação. Depois de confirmado o orçamento, o envio de novos sites usa os limites gravados. Uma configuração de IA inválida não impede consultar ou controlar tarefas. Se uma consulta avulsa falhar por esse motivo, o detalhe continua a responder com HTTP 200 e estado `falhou`.
+
+A confirmação grava orçamento, sementes e o evento `investigacao_iniciada` em uma transação. O orçamento `prospeccao:<id>` é único. Cada execução é dona das suas reservas. O consumidor tem uma thread própria e procura trabalho na subida, após pedidos e a cada 30 segundos. A posse e o lease do item protegem o trabalho de outro processo. Depois do vencimento, uma página que já teve Snapshot pode ser lida de novo. O mesmo conteúdo não duplica e o gasto é confirmado com o término do item.
+
+Cada site tem seu disjuntor. Se todos os sites estiverem em pausa, a execução espera na fila. Basta um livre para começar. A única ação ligada é a leitura do domínio informado, com até um salto para CNPJ. Não há consulta de CNPJ nem busca web. Encontrar o CNPJ é meta de leitura e não confirma identidade, contato ou qualificação. Um rodapé pode citar quem desenvolveu o site. A análise posterior cabe a outra execução.
+
+Se a parada gravada for `sem_pistas`, uma falha de item concluído aparece no monitor como `site_nao_respondeu`. Sem essa falha, um adiamento aparece como `fonte_indisponivel`. O evento permanece como foi gravado. Falta de pista não reprova a empresa.
 
 ## Captura
 
@@ -51,11 +73,13 @@ Um CNPJ diferente não reprova o candidato; a execução termina com a meta não
 | Tokens por candidato, com provedor que tem teto de saída | 200.000 |
 | Tokens por candidato, sem esse provedor | 0 |
 
-`sugestao(candidatos, ia_com_teto_de_saida=...)` multiplica os valores pelo número de candidatos e conta um site por candidato. É só a sugestão: quem confirma o orçamento é a pessoa. `OrcamentoDaInvestigacao` recusa zero ação ou zero byte, porque os limites não mudam depois de confirmados.
+`sugestao(candidatos, ia_com_teto_de_saida=...)` multiplica os valores pelo número de candidatos e conta um site por candidato. A pessoa pode reduzir a sugestão. O arquivo aceita até cinco páginas por site e até o limite padrão de 50 MiB do transporte. As quantidades por empresa devem caber no inteiro do banco mesmo com 10.000 selecionados. `OrcamentoDaInvestigacao` recusa zero ação ou zero byte, porque os limites não mudam depois de confirmados.
 
 ## Porta e erros
 
-`PortaInvestigacao` tem `iniciar`, `informar_sites`, `listar`, `ler`, `pausar`, `cancelar`, `retomar`, `proxima` e `executar`. O Workspace é o do serviço; nenhuma operação o recebe.
+As recusas de prospecção usam `detail.codigo` e `detail.mensagem`. Prospecção ausente ou de outro Workspace devolve 404, conflito de seleção, limites ou início devolve 409, entrada inválida devolve 422 e ligação ausente devolve 503.
+
+`PortaInvestigacao` tem `consultar`, `iniciar`, `informar_sites`, `listar`, `ler`, `pausar`, `cancelar`, `retomar`, `proxima` e `executar`. O Workspace é o do serviço; nenhuma operação o recebe.
 
 | `codigo` | Quando |
 | --- | --- |
@@ -73,7 +97,7 @@ Cada parada tem um código do orquestrador e uma natureza, que a tela usa para e
 | --- | --- |
 | `fim_normal` | `meta_atingida`, `sem_pistas` |
 | `limite` | `orcamento`, `limite_de_passos` |
-| `precisa_de_acao` | `fonte_indisponivel`, `nome_nao_resolvido`, `reserva_expirada` |
+| `precisa_de_acao` | `site_nao_respondeu`, `fonte_indisponivel`, `nome_nao_resolvido`, `reserva_expirada`, `lease_expirado` |
 | `pedido` | `pausada`, `cancelada` |
 | `erro` | `erro` |
 | `desconhecida` | Qualquer outro |
@@ -91,3 +115,5 @@ Nenhum evento, log, erro ou `repr` destes módulos traz domínio, URL, CNPJ ou n
 ## Testes
 
 Ficam em `tests/investigacao/`, com dados sintéticos, SQLite temporário e um `httpx.MockTransport`; nada abre rede nem chama IA. `test_captura_paginas.py` compara o resultado com o de `ConectorSite` em cada situação de site, e `test_investigacao_fluxo.py` roda o leitor no orquestrador durável.
+
+Os testes de serviço e da API estão em `test_investigacao_servico.py` e `test_investigacao_web.py`. Eles cobrem a disputa entre processos, a queda após captura e o contrato HTTP da tela.

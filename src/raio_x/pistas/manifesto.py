@@ -27,6 +27,9 @@ FONTES_DE_POLITICA = (
     "BrasilAPI: CEP e geocodificação",
 )
 
+# Seção "Fontes sem adaptador". Registrá-las não autoriza o roteador a usá-las.
+FONTES_SEM_ADAPTADOR = ("CNES (estabelecimentos)",)
+
 CAMPOS_DO_MANIFESTO = (
     "nome",
     "accepts",

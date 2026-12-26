@@ -270,7 +270,7 @@ def test_unidades_em_estados_diferentes_nao_sao_conflito(base, cliente):
 
 @pytest.mark.parametrize(
     ("campo", "resposta", "prazo"),
-    [("uf", "uf", 30), ("situacao_cadastral", "situacao", 7)],
+    [("uf", "uf", 45), ("situacao_cadastral", "situacao", 45)],
 )
 def test_o_prazo_de_frescor_vale_ate_o_ultimo_dia(
     base, cliente, campo, resposta, prazo

@@ -12,7 +12,10 @@ from pathlib import Path
 from typing import Any, Final
 
 from raio_x.erros import ExecucaoInvalida
-from raio_x.execucao.investigacao_modelo import OrcamentoDaInvestigacao
+from raio_x.execucao.investigacao_modelo import MAIOR_LIMITE, OrcamentoDaInvestigacao
+from raio_x.execucao.prospeccao_modelo import MAX_SELECIONADOS
+from raio_x.site.manifesto import LIMITE_DE_PAGINAS
+from raio_x.site.transporte import Limites
 from raio_x.orquestracao import ConfiguracaoInvalida
 from raio_x.orquestracao.configuracao import conferir_campos, inteiro_positivo, secao
 
@@ -38,6 +41,27 @@ class LimitesDaInvestigacao:
     tokens_sem_teto_de_saida: int
     paginas_por_site: int
     bytes_por_site: int
+
+    def __post_init__(self) -> None:
+        # Mesmo na seleção máxima, a sugestão deve caber no INTEGER do banco.
+        teto = MAIOR_LIMITE // MAX_SELECIONADOS
+        for campo, valor, maximo in (
+            ("por_candidato.acoes", self.acoes_por_candidato, teto),
+            (
+                "por_candidato.tokens_com_teto_de_saida",
+                self.tokens_com_teto_de_saida,
+                teto,
+            ),
+            (
+                "por_candidato.tokens_sem_teto_de_saida",
+                self.tokens_sem_teto_de_saida,
+                0,
+            ),
+            ("por_site.paginas", self.paginas_por_site, LIMITE_DE_PAGINAS),
+            ("por_site.bytes", self.bytes_por_site, Limites().max_bytes_por_execucao),
+        ):
+            if valor > maximo:
+                raise ConfiguracaoInvalida(f"{campo} excede o limite.")
 
     @classmethod
     def carregar(cls, dados: Mapping[str, Any]) -> "LimitesDaInvestigacao":

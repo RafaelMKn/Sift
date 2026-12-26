@@ -150,7 +150,7 @@ dados = extrair("https://www.empresa.example/", html)  # DadosDoSite
 | --- | --- |
 | `DadosDoSite` | `url` e uma tupla de `Campo` por campo extraído (tabela abaixo). Campo não encontrado é a tupla vazia, sem valor inventado no lugar. |
 | `Campo` | `valor`, `origem` e `rotulo` (só no JSON-LD: `Tipo.propriedade`; vazio nos demais). |
-| `Origem` | `url` da página (sem fragmento), `seletor` do ponto de onde o valor saiu e `trecho` (até 160 caracteres do texto de origem, a partir do início da frase). |
+| `Origem` | `url` da página (sem fragmento), `seletor` do ponto de onde o valor saiu e `trecho` (contexto em memória de até 160 caracteres, centrado no contato ou CNPJ quando a frase é longa). |
 | `ExtracaoInvalida` | `ErroSift` e `ValueError`. A mensagem é fixa e não repete a URL nem o HTML recebidos. |
 
 `extrair` recusa com `ExtracaoInvalida` (sem tentar corrigir) a URL que não for `http` ou `https` com host, a que tiver usuário, senha ou porta inválida, a que passar de 2.048 caracteres ou tiver espaço ou caractere de controle, o HTML que não for texto, estiver vazio ou passar de 2.000.000 caracteres e o HTML que o lxml não consegue ler. Ela é determinística: a mesma entrada dá o mesmo resultado.
@@ -160,7 +160,8 @@ dados = extrair("https://www.empresa.example/", html)  # DadosDoSite
 | Campo | De onde sai | Regra |
 | --- | --- | --- |
 | `json_ld` | Blocos `script[type="application/ld+json"]`, lidos pelo Extruct um a um | Só `@type` e as propriedades `name`, `legalName`, `url`, `sameAs`, `telephone`, `email` e `taxID`, em objetos com `@type` (inclusive aninhados, até 8 níveis). Valor que não é texto, tem `<` ou `>` ou tem caractere de controle é descartado. `url` e `sameAs` só ficam se forem URL `http` ou `https`. Bloco ilegível é ignorado e os demais seguem. No máximo 60 campos. |
-| `declarados` | `legalName`, `address` e `description` de objetos JSON-LD | Cada item traz a `propriedade`, o `Campo` e todos os `@type` do objeto. `legalName` vem de qualquer objeto que o limite de 60 campos de `json_ld` não tenha cortado; endereço e descrição, só do objeto do topo do bloco ou membro do `@graph` dele, que não seja de pessoa (`Person`, `Patient`, `Physician`, `IndividualPhysician`, sem diferenciar maiúsculas) e que passe no filtro de [outra organização](#outra-organização-na-mesma-página). Em `legalName` e `description`, CPF sai mascarado. O endereço sai de um objeto `PostalAddress` (ou sem `@type`), com as partes presentes em `streetAddress`, `addressLocality`, `addressRegion`, `postalCode` e `addressCountry`, nessa ordem, separadas por vírgula; o trecho é a parte mais longa. Texto, endereço montado e descrição com mais de 300 caracteres ou com marcação ficam fora. No máximo 20 endereços e 20 descrições. |
+| `declarados` | `legalName`, `address` e `description` de objetos JSON-LD | Cada item traz a `propriedade`, o `Campo` e todos os `@type` do objeto. Os três vêm só do objeto do topo do bloco ou membro do `@graph` dele, que não seja de pessoa (`Person`, `Patient`, `Physician`, `IndividualPhysician`, sem diferenciar maiúsculas) e que passe no filtro de [outra organização](#outra-organização-na-mesma-página). `legalName` de objeto que o limite de 60 campos de `json_ld` cortou não sai. Em razão social, endereço e descrição, CPF sai mascarado. O endereço sai de um objeto `PostalAddress` (ou sem `@type`), com as partes presentes em `streetAddress`, `addressLocality`, `addressRegion`, `postalCode` e `addressCountry`, nessa ordem, separadas por vírgula; o contexto usa a parte mais longa e o recorte da Evidence inclui o endereço completo. Texto, endereço montado e descrição com mais de 300 caracteres ou com marcação ficam fora. No máximo 20 endereços e 20 descrições. |
+| `citados` | Os mesmos três, da organização sem `url` que outro objeto cita por `@id` | Pode ser a empresa do site ou outra. Não entra em `declarados`; quem propõe o valor usa para registrar o descarte. |
 | `nomes_de_pessoa` | `name` e `legalName` de objetos JSON-LD de pessoa | Em `casefold`, para quem propõe razão social descartar o nome igual. |
 | `cnpjs` | Texto visível e `taxID` do JSON-LD | Candidato com 14 dígitos, com ou sem pontuação, que não faz parte de um número maior. Só fica o que passa por `raio_x.empresas.normalizar_cnpj` (dígitos verificadores conferidos); o valor sai com 14 dígitos. |
 | `servicos` | Itens de lista (`li`) sob um título como "Serviços", "Nossos serviços", "O que fazemos", "Soluções", "Áreas de atuação" ou "Especialidades", itens de uma seção com `id` `servicos`, `services` ou `solucoes`, e o `name` de objetos JSON-LD do tipo `Service` | Texto de até 120 caracteres, sem marcação. No máximo 20. |
@@ -172,16 +173,43 @@ dados = extrair("https://www.empresa.example/", html)  # DadosDoSite
 
 ### Outra organização na mesma página
 
-Vale para endereço e descrição. O domínio comparado é o registrável (lista de sufixos públicos), então `www` e outros subdomínios do site valem.
+Vale para razão social, endereço, descrição e os contatos e identificadores propostos pelo JSON-LD. O domínio comparado é o registrável (lista de sufixos públicos), então `www` e outros subdomínios do site valem. Endereço IP é comparado inteiro.
 
 1. Se algum nó de organização do topo (e não de pessoa) declara `url` deste domínio, só ele é lido, junto com os nós de mesmo `@id`. `url` relativa conta como deste site.
 2. Senão, fica fora o nó de outro site e o nó cujo `@id` outro nó cita por dentro (`organizer`, `hiringOrganization`, `itemReviewed`, `parentOrganization` e qualquer outra propriedade).
 
 Nó de outro site é o que declara `url` só de outros domínios, inclusive escrita sem `https://`, ou que, sem `url`, tem `@id` absoluto de outro domínio.
 
-**Limite aceito:** um nó de outra organização no topo, sem `url` nem `@id` e sem que a empresa declare a `url` do site, não se distingue da própria empresa e é lido. Duas organizações assim deixam os Claims `conflitante`. Na direção contrária, a regra 2 também deixa de fora a própria empresa quando ela não declara `url` e outro nó a cita por `@id` (por exemplo, `WebSite.publisher`).
+`url` em forma incomum não prova de quem é o nó, então não conta como deste site, e o nó que só tem `url` assim fica fora:
+
+- esquema que não é `http` nem `https` (`ftp:`, `mailto:`, `javascript:`);
+- barra invertida em qualquer ponto;
+- `http:` ou `https:` sem as duas barras, ou sem host depois delas;
+- endereço sem esquema seguido direto de consulta ou âncora (`empresa.example?x`, `empresa.example#x`);
+- começo com ponto que não é host nem arquivo, porta vazia, não numérica ou acima de 65535 e URL ilegível ou acima de 2.048 caracteres;
+- valor que não é texto, como um objeto com `@id`.
+
+`url` nula, vazia ou só com espaços vale como ausente. Continuam deste site `https://`, `//host`, host sem esquema (com caminho ou não), subdomínio e caminho relativo (`/`, `sobre`, `sobre.html`, `?x`, `#org`).
+
+Uma organização sem `url` que outro nó cita por `@id` (por exemplo, `WebSite.publisher`) pode ser a própria empresa. Se ficou de fora e o identificador não aponta para outro site, os dados dela saem em `citados` e o descarte usa `organizacao_citada`, mesmo quando outra organização declara a URL do site.
+
+**Limite aceito:** um nó de outra organização no topo, sem `url` nem `@id` e sem que a empresa declare a `url` do site, não se distingue da própria empresa e é lido. Duas organizações assim deixam os Claims `conflitante`.
 
 Cada campo guarda, no máximo, `raio_x.contatos.LIMITE` valores (5) quando vem de contatos ou de CNPJ, sem repetição. Vale a primeira ocorrência, com o JSON-LD antes do corpo da página.
+
+Para propor Claims, `campos_da_empresa` exclui `cnpjs_alheios` e usa os contatos e
+`perfis_json` dos nós selecionados. A decisão de domínio continua vendo os demais
+CNPJs. A proposta prefere a organização e, entre dois achados de telefone, o link ao
+texto. O campo `descartes_contato` traz pares de campo e código, sem valor.
+Rótulo de CPF e grafia de CPF são motivos para não tratar o número como telefone.
+No texto solto, onze dígitos contíguos exigem indicação de telefone, salvo 0800.
+
+Na extração de contatos, onze dígitos seguidos com verificadores de CPF válidos e
+rótulo de CPF associado não geram telefone nem link de WhatsApp. A conferência
+ocorre antes de retirar o zero inicial de um possível fixo. Sem o rótulo, a
+coincidência dos verificadores não elimina um celular. Um CPF pontuado entre o
+rótulo e outro número separa os dois. Uma menção ao CPF em outra frase
+ou antes de um novo rótulo de telefone não descarta o contato comercial.
 
 ### WhatsApp declarado
 
@@ -189,6 +217,8 @@ Só entra o número que o próprio site escreveu:
 
 - link `https://wa.me/<número>` (o caminho é só o número, com `+` opcional) ou `https://api.whatsapp.com/send?phone=<número>` (também em `web.whatsapp.com` e `whatsapp.com`), em que o número passa na validação de `extrair_contatos`;
 - texto em que um número de telefone aparece logo depois da palavra "WhatsApp", "Zap" ou "WPP" (até 25 caracteres sem dígito entre elas). Vale o primeiro número depois da palavra; 0800 não conta.
+
+Em links de WhatsApp e `tel:`, um número diferente no texto da âncora impede usar tanto o rótulo quanto o destino como prova desse link. Uma declaração independente em outro bloco continua válida.
 
 Link `wa.me` sem número (botão de compartilhar, `wa.me/?text=`, `wa.me/message/…`, `wa.me/qr/…`), link da API sem `phone` e número inválido não viram WhatsApp. Esta extração também não deduz WhatsApp de um telefone comum: o campo `whatsapp` que `extrair_contatos` monta para todo telefone brasileiro não é usado aqui. Um telefone escrito sem a palavra WhatsApp fica só em `telefones`.
 
@@ -362,7 +392,7 @@ resultado = consultar_cnpj(
 - **Um CNPJ.** `raio_x.empresas.normalizar_cnpj` confere os dígitos antes de qualquer efeito. Lista, lote e CNPJ inválido levantam `IdentidadeInvalida`, sem eco do valor.
 - **Transporte injetado.** Recebe a URL e o prazo em segundos (`PRAZO_S`, 10) e devolve o status e o corpo em partes de `bytes`. Ele responde por aplicar o prazo às esperas de rede, levantar `TimeoutError` quando o prazo acaba, não seguir redirect, não repetir o pedido e não guardar cache.
 - **Ritmo.** No máximo 1 pedido por segundo no processo, entre os inícios, com `raio_x.site.ritmo.Ritmo`. O limite **não** coordena processos diferentes. Uma falha não gera outro pedido.
-- **Campos.** Saem só razão social, nome fantasia, situação cadastral, CNAE principal (7 dígitos), município e UF, lidos das chaves `razao_social`, `nome_fantasia`, `descricao_situacao_cadastral`, `cnae_fiscal`, `municipio` e `uf` do [dicionário do Minha Receita](https://docs.minhareceita.org/dicionario/) (`descricao_situacao_cadastral` e `municipio` são campos que o provedor enriquece). As outras chaves são descartadas na leitura do JSON. Razão social e nome fantasia passam por `mascarar_cpf_no_nome`. Campo ausente, nulo ou em branco é `None`.
+- **Campos.** Saem só razão social, nome fantasia, situação cadastral, CNAE principal (7 dígitos), município e UF, lidos das chaves `razao_social`, `nome_fantasia`, `descricao_situacao_cadastral`, `cnae_fiscal`, `municipio` e `uf` do [dicionário do Minha Receita](https://docs.minhareceita.org/dicionario/) (`descricao_situacao_cadastral` e `municipio` são campos que o provedor enriquece). As outras chaves são descartadas na leitura do JSON. Razão social e nome fantasia passam pela [mesma máscara de CPF do catálogo](mascara-cpf.md). Campo ausente, nulo ou em branco é `None`.
 - **Sem destino.** O resultado não é gravado, não entra em cache, log ou exportação e não é Evidência nem pista. O `repr` não mostra os dados.
 
 Sem dados, `motivo` é `indisponivel` e `codigo` diz por quê. A ausência não é nota: não reprova o Lead nem interrompe outra fonte.

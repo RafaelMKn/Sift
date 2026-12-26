@@ -146,3 +146,28 @@ def test_issue_350_limites_json_entra_no_package_data() -> None:
 
 def test_o_padrao_do_package_data_so_alcanca_o_json_dos_limites() -> None:
     assert {a.name for a in _cobertos(["execucao/*.json"])} == {CAMINHO_PADRAO.name}
+
+
+def test_repeticao_em_arquivo_completo(tmp_path):
+    caminho = tmp_path / "limites.json"
+    caminho.write_text('{"versao":"i1",' + json.dumps(_dados())[1:])
+    with pytest.raises(ConfiguracaoInvalida) as erro:
+        LimitesDaInvestigacao.ler(caminho)
+    assert erro.value.__suppress_context__
+
+
+@pytest.mark.parametrize(
+    ("grupo", "campo"),
+    [
+        ("por_site", "paginas"),
+        ("por_site", "bytes"),
+        ("por_candidato", "acoes"),
+        ("por_candidato", "tokens_com_teto_de_saida"),
+        ("por_candidato", "tokens_sem_teto_de_saida"),
+    ],
+)
+def test_recusa_limite_excessivo(grupo, campo):
+    dados = _dados()
+    dados[grupo][campo] = 10**6 if campo == "paginas" else 10**30
+    with pytest.raises(ConfiguracaoInvalida):
+        LimitesDaInvestigacao.carregar(dados)
