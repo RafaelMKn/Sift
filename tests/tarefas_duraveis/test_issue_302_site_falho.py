@@ -1,11 +1,16 @@
 """Na web durável, o item que gasta as tentativas não derruba o lote (#302). Só dados sintéticos."""
 
 import asyncio
+import json
 import logging
+import os
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
 from stat import S_ISREG
+from types import SimpleNamespace
 
 import pytest
 
@@ -18,7 +23,7 @@ from raio_x.coleta import ERRO_INESPERADO  # noqa: E402
 from raio_x.db.backup_sqlite import ARQUIVOS_BANCO, PASTA_BANCO  # noqa: E402
 from raio_x.erros import ErroPersistencia  # noqa: E402
 from raio_x.execucao.fila import Fila  # noqa: E402
-from raio_x.observabilidade import NOME_LOGGER  # noqa: E402
+from raio_x.observabilidade import ARQUIVO_METRICAS, NOME_LOGGER  # noqa: E402
 from raio_x.site import conector, transporte  # noqa: E402
 from raio_x.web import processamento, tarefas_duraveis  # noqa: E402
 from raio_x.web.app import criar_app  # noqa: E402
@@ -147,6 +152,86 @@ def _textos(pasta: Path) -> str:
     return "".join(textos)
 
 
+def _textos_da_saida(tarefas, pasta: Path, prazo=10.0) -> str:
+    """`_textos` depois que o executor terminar o que já recebeu.
+
+    O estado terminal sai antes de a rodada gravar `metricas_rodada.json`. O executor
+    tem uma thread só: uma tarefa vazia só roda depois da que ainda está gravando.
+    """
+    assert tarefas._exec._max_workers == 1
+    tarefas._exec.submit(lambda: None).result(timeout=prazo)
+    return _textos(pasta)
+
+
+@pytest.mark.parametrize("anterior", [False, True], ids=["sem-json", "com-json"])
+@pytest.mark.parametrize("valor", ["limpo", MARCADOR])
+def test_issue_413_varredura_espera_a_publicacao_das_metricas(
+    tmp_path, monkeypatch, valor, anterior
+):
+    chegou, liberar, publicado = (threading.Event() for _ in range(3))
+    publicacao = {}
+    substituir, consultar = os.replace, Path.stat
+
+    def segurar(origem, destino):
+        if Path(destino).name != ARQUIVO_METRICAS:
+            return substituir(origem, destino)
+        publicacao.update(temporario=Path(origem), destino=Path(destino))
+        if anterior:
+            Path(destino).write_text('{"versao": "anterior"}', encoding="utf-8")
+        chegou.set()
+        publicacao["liberada"] = liberar.wait(10)
+        Path(origem).write_text(json.dumps({"valor": valor}), encoding="utf-8")
+        substituir(origem, destino)
+        publicado.set()
+
+    def consultar_apos_publicar(arquivo, **opcoes):
+        # Sem a espera, a varredura lista o temporário e a publicação o leva antes da consulta.
+        if arquivo == publicacao.get("temporario") and not liberar.is_set():
+            liberar.set()
+            assert publicado.wait(10), "a publicação não terminou"
+        return consultar(arquivo, **opcoes)
+
+    monkeypatch.setattr(os, "replace", segurar)
+    tarefas = montar(tmp_path)
+    try:
+        with _app(tmp_path, tarefas) as cliente:
+            assert _enviar(cliente, tmp_path)["estado"] == "concluida"
+            assert chegou.wait(10), "a publicação não começou"
+            destino = publicacao["destino"]
+            assert publicacao["temporario"].exists() and not publicado.is_set()
+            assert destino.exists() is anterior
+
+            submeter = tarefas._exec.submit
+
+            def submeter_e_liberar(*args, **opcoes):
+                futuro = submeter(*args, **opcoes)
+                liberar.set()
+                return futuro
+
+            monkeypatch.setattr(tarefas._exec, "submit", submeter_e_liberar)
+            monkeypatch.setattr(Path, "stat", consultar_apos_publicar)
+            textos = _textos_da_saida(tarefas, tmp_path / "saida")
+    finally:
+        liberar.set()
+
+    assert publicacao["liberada"] and publicado.is_set()
+    assert json.loads(destino.read_text(encoding="utf-8")) == {"valor": valor}
+    assert valor in textos
+    assert (MARCADOR in textos) == (valor == MARCADOR)
+
+
+def test_issue_413_gravacao_que_nao_termina_falha_no_prazo(tmp_path):
+    liberar = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        gravando = executor.submit(liberar.wait, 10)
+        try:
+            with pytest.raises(TimeoutError):
+                _textos_da_saida(SimpleNamespace(_exec=executor), tmp_path, prazo=0.05)
+            assert not gravando.done()
+        finally:
+            liberar.set()
+
+
 @pytest.mark.parametrize("fechar", [False, True], ids=["presente", "removido"])
 @pytest.mark.parametrize("valor", ["limpo", MARCADOR])
 def test_issue_398_leitura_do_wal(tmp_path, monkeypatch, fechar, valor):
@@ -268,7 +353,7 @@ def test_issue_302_um_site_sempre_com_erro_conclui_ativa_e_as_rotas_respondem(
     assert len(lidas["/api/fila"].json()["lojas"]) == 3
     assert ERRO_INESPERADO in caplog.messages
     assert MARCADOR not in "".join(r.text for r in lidas.values()) + caplog.text
-    assert MARCADOR not in _textos(ruins / "saida")
+    assert MARCADOR not in _textos_da_saida(tarefas, ruins / "saida")
 
 
 def test_issue_302_erro_so_na_primeira_tentativa_nao_tem_aviso(tmp_path):
@@ -309,7 +394,7 @@ def test_issue_302_os_tres_com_erro_falha_e_mantem_o_lote_anterior(tmp_path, cap
     ] * 3
     assert len(verificador.chamadas) == chamadas
     assert MARCADOR not in str(ruim) + lotes.text + caplog.text
-    assert MARCADOR not in _textos(tmp_path / "saida")
+    assert MARCADOR not in _textos_da_saida(tarefas, tmp_path / "saida")
 
 
 def test_issue_302_os_tres_fora_do_ar_saem_como_na_memoria(tmp_path):
@@ -377,8 +462,12 @@ def test_issue_302_falha_na_verificacao_so_afeta_a_linha_dela(
     tmp_path, caplog, falhas, sem_verificacao
 ):
     verificador = _Verificador(falhas)
-    with caplog.at_level(logging.INFO, logger=NOME_LOGGER):
-        tarefa = _rodar(tmp_path, _Sites(), verificador)
+    tarefas = montar(tmp_path, buscador=_Sites(), verificar_fn=verificador)
+    with (
+        caplog.at_level(logging.INFO, logger=NOME_LOGGER),
+        _app(tmp_path, tarefas) as cliente,
+    ):
+        tarefa = _enviar(cliente, tmp_path)
 
     linhas = _linhas(tmp_path, tarefa["lote_id"])
     assert (tarefa["estado"], tarefa["erro"]) == ("concluida", None)
@@ -393,7 +482,7 @@ def test_issue_302_falha_na_verificacao_so_afeta_a_linha_dela(
         )
         assert "erro_na_verificacao_da_linha" in caplog.messages
     assert MARCADOR not in str(tarefa) + caplog.text
-    assert MARCADOR not in _textos(tmp_path / "saida")
+    assert MARCADOR not in _textos_da_saida(tarefas, tmp_path / "saida")
 
 
 # ------------------------------------------------------------------ queda e pausa
