@@ -2,7 +2,7 @@
 
 Parte 2 da [#35](https://github.com/RafaelMKn/Sift/issues/35). A parte 1 ([descoberta](discovery.md)) calcula a `Descoberta` de um `QueryPlan` sem gravar nada; esta parte a grava. Os nomes e as chaves vêm da [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md): a ProspectingRun tem a chave `(workspace_id, prospecting_run_id)` e liga ao esquema de execução da [#145](execucao.md) por `investigation_run.prospecting_run_id` e pelo RunEvent.
 
-O que entra: a migração `0004_prospecting_run.sql`, `raio_x.db.sqlite_prospeccao` (adaptador), `raio_x.execucao.prospeccao` (serviço), `raio_x.execucao.prospeccao_modelo` (tipos, erros e porta, o único módulo que a `web` importa) e `raio_x.web.prospeccoes` (rotas). Não entra: tela (`web/`) e execução dos itens (o executor é a parte 4 da [#34](https://github.com/RafaelMKn/Sift/issues/34)). O `raio-x web` liga a API quando recebe a raiz do catálogo (seção "Ligação ao app").
+O que entra: a migração `0004_prospecting_run.sql`, `raio_x.db.sqlite_prospeccao` (adaptador), `raio_x.execucao.prospeccao` (serviço), `raio_x.execucao.prospeccao_modelo` (tipos, erros e porta, o único módulo que a `web` importa) e `raio_x.web.prospeccoes` (rotas). O `raio-x web` liga a API quando recebe a raiz do catálogo (seção "Ligação ao app"). A tela que vem depois da seleção está em [tela da investigação](tela-da-investigacao.md).
 
 ## Estados
 
@@ -24,7 +24,7 @@ A descoberta para na `meta` de candidatos promovíveis, então uma seleção nun
 
 ## Seleção
 
-`POST /api/prospeccoes/{id}/selecao` com `{"modo", "identidades"}`. A seleção **não repete** a confirmação do orçamento: a prospecção só existe depois de confirmada (criar e duplicar a exigem), e um campo `confirmacao_orcamento` neste corpo é `corpo_invalido`:
+`POST /api/prospeccoes/{id}/selecao` com `{"modo", "identidades"}`. A seleção **não repete** a confirmação do orçamento de descoberta: a prospecção só existe depois de confirmada (criar e duplicar a exigem), e um campo `confirmacao_orcamento` neste corpo é `corpo_invalido`:
 
 - `modo: "automatica"`: todos os candidatos da prévia (nenhum ambíguo); não leva `identidades`.
 - `modo: "manual"`: de 1 a 10.000 identidades, sem repetição, todas candidatas desta prospecção (ambíguas ou desconhecidas são recusadas sem repetir o valor).
@@ -32,6 +32,12 @@ A descoberta para na `meta` de candidatos promovíveis, então uma seleção nun
 Tudo numa transação: a decisão (a prospecção ainda está em `previa_pronta`?) e os efeitos ficam juntos. Para cada escolhido, cria uma InvestigationRun `na_fila` com `tipo_origem = prospeccao` e `prospecting_run_id`, registra a criação (RunEvent) e grava a marca; no fim muda a prospecção para `selecionada` e registra `prospeccao_selecionada`. O banco confere que o número de marcados é o `total_selecionados` (`selecao_incoerente`). Nenhum WorkItem é criado: **iniciar** é do executor (parte 4 da #34).
 
 A primeira seleção responde 201; repetir a mesma devolve a mesma resposta com `criada: false` (HTTP 200) e não grava nada; uma seleção diferente da feita é `selecao_ja_feita` (409), sem efeito. Duas seleções ao mesmo tempo: a trava de escrita do SQLite ordena, uma ganha e a outra vê `selecionada`.
+
+### Da seleção à investigação
+
+Quando a seleção manual ou automática devolve execuções, **Revisar sites e orçamento** abre a [investigação](tela-da-investigacao.md) do `prospecting_run_id` desse resultado. A seleção repetida dá o mesmo acesso, sem afirmar que as execuções ainda estão na fila. Sem execuções, a ação não aparece. Duplicar e iniciar uma nova prospecção continuam disponíveis.
+
+O orçamento de descoberta limita os registros consultados para montar a prévia. O da investigação é separado e compartilhado pelas empresas escolhidas. Abrir o link só consulta o estado atual. A confirmação dos sites e dos limites não ativa o leitor real, que continua desligado até a implementação da guarda prevista na [#353](https://github.com/RafaelMKn/Sift/issues/353).
 
 ## Rotas
 

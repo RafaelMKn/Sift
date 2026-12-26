@@ -2,6 +2,7 @@ import { act, render } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  AUSENTE,
   conflito,
   DESATUALIZADO,
   detalhe,
@@ -118,6 +119,91 @@ it("mostra a identidade com a fonte e a data de cada valor", async () => {
       "Origem das leituras: OpenStreetMap, Receita Federal.",
     ),
   ).toBeVisible();
+});
+
+describe("test_issue_313_aviso_de_endereco_residencial", () => {
+  const aviso = "Não mostramos o endereço porque pode ser residencial.";
+  const mascarado = "Exemplo ***.***.***-**";
+  const matriz = unidade("u1", {
+    municipio: presente("Campinas"),
+    uf: presente("SP"),
+  });
+
+  it.each([
+    ["nome", mascarado, AUSENTE, [matriz]],
+    [
+      "segunda leitura da razão social",
+      "Exemplo",
+      conflito(["Exemplo", "osm"], [mascarado, "rfb"]),
+      [matriz],
+    ],
+    [
+      "ambos e duas unidades",
+      mascarado,
+      presente(mascarado),
+      [matriz, unidade("u2")],
+    ],
+  ])(
+    "avisa uma vez em Identidade com máscara em %s",
+    async (_, nome, razao, unidades) => {
+      servir(() =>
+        json(
+          detalhe("a", nome, {
+            razao_social: razao,
+            unidades,
+            total_de_unidades: unidades.length,
+          }),
+        ),
+      );
+      abrir();
+      expect((await regiao("Identidade")).getByText(aviso)).toBeVisible();
+      expect(screen.getAllByText(aviso)).toHaveLength(1);
+      const secao = await regiao(`Unidades (${unidades.length})`);
+      expect(secao.getByText("Campinas")).toBeVisible();
+      expect(secao.getByText("SP")).toBeVisible();
+      for (const campo of secao.getAllByText("Endereço")) {
+        expect(campo.nextElementSibling).toHaveTextContent(/^Não informado$/);
+      }
+    },
+  );
+
+  it.each([
+    ["ausência comum", "Exemplo", [matriz]],
+    ["máscara incompleta", "Exemplo ***.***.***-*", [matriz]],
+    ["empresa sem unidades", mascarado, []],
+    [
+      "endereço restrito pela fonte",
+      mascarado,
+      [unidade("u1", { endereco: RESTRITO })],
+    ],
+  ])("não avisa em caso de %s", async (_, nome, unidades) => {
+    servir(() =>
+      json(
+        detalhe("a", nome, { unidades, total_de_unidades: unidades.length }),
+      ),
+    );
+    abrir();
+    await regiao("Identidade");
+    expect(screen.queryByText(aviso)).not.toBeInTheDocument();
+  });
+
+  it.each(["Exemplo", mascarado])(
+    "preserva o endereço visível de %s sem aviso",
+    async (nome) => {
+      const endereco = "Rua Exemplo, 10";
+      servir(() =>
+        json(
+          detalhe("a", nome, {
+            unidades: [matriz, unidade("u2", { endereco: presente(endereco) })],
+            total_de_unidades: 2,
+          }),
+        ),
+      );
+      abrir();
+      expect((await regiao("Unidades (2)")).getByText(endereco)).toBeVisible();
+      expect(screen.queryByText(aviso)).not.toBeInTheDocument();
+    },
+  );
 });
 
 it("liga apelido e contato à empresa ou à unidade e mascara o CPF como veio", async () => {

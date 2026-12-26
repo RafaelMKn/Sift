@@ -14,9 +14,14 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from enum import StrEnum
 
-from raio_x.claims_site.proposta import Proposta, de_tipo_desconhecido, propor
+from raio_x.claims_site.proposta import (
+    Descarte,
+    MotivoDoDescarte,
+    Proposta,
+    descartes,
+    propor,
+)
 from raio_x.empresas import Alvo, ResourceIdentity, ServicoEmpresas, validar_workspace
 from raio_x.erros import ReferenciaInexistente
 from raio_x.evidencias import (
@@ -26,26 +31,25 @@ from raio_x.evidencias import (
     TipoEvidencia,
 )
 from raio_x.evidencias.relevancia import normalizar
-from raio_x.evidencias.servico import MIN_TRECHO
+from raio_x.evidencias.servico import (
+    FONTES_SITE,
+    MIN_TRECHO,
+    VERSAO_SITE,
+    recortes_do_site,
+)
 from raio_x.observacoes import ServicoObservacoes, Snapshot, SourceOccurrence
 from raio_x.site.extracao import DadosDoSite
-from raio_x.verificacao_evidencia import _textos_pagina, trecho_na_pagina
-
-VERSAO_EXTRACAO = "site-1"
 
 
-class MotivoDoDescarte(StrEnum):
-    TRECHO_NAO_LITERAL = "trecho_nao_literal"
-    FONTE_RESTRITA = "fonte_restrita"
-    TIPO_DESCONHECIDO = "tipo_desconhecido"
+VERSAO_EXTRACAO = VERSAO_SITE
 
 
-@dataclass(frozen=True, slots=True)
-class Descarte:
-    """Proposta que não foi registrada. Só o campo e o código: nunca o valor."""
-
-    campo: str
-    motivo: MotivoDoDescarte
+def ler_origem(versao_extracao: str) -> str | None:
+    """Versões antigas ou desconhecidas não provam procedência."""
+    for via in ("organizacao", "texto", "link"):
+        if versao_extracao == f"{VERSAO_EXTRACAO}/{via}":
+            return via
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +60,7 @@ class Registrada:
     claim_id: str
     evidence_id: str
     criada: bool
+    origem: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +83,7 @@ def _id(*partes: str) -> str:
 
 def _texto_do_snapshot(
     observacoes: ServicoObservacoes, ws: str, snapshot: Snapshot
-) -> tuple[str, str]:
+) -> str:
     conteudo = observacoes.ler_conteudo(ws, snapshot.snapshot_id)
     if conteudo is None:
         raise ReferenciaInexistente(
@@ -88,12 +93,36 @@ def _texto_do_snapshot(
         raise ConteudoDivergente(
             "O conteúdo do Snapshot não confere com o SHA-256 registrado; nada foi gravado."
         )
-    return _textos_pagina(conteudo.decode("utf-8", errors="replace"))
+    return conteudo.decode("utf-8", errors="replace")
 
 
-def _literal(trecho: str, textos: tuple[str, str]) -> bool:
-    """A mesma regra do serviço, conferida antes para nada ficar gravado sem trecho."""
-    return len(normalizar(trecho)) >= MIN_TRECHO and trecho_na_pagina(trecho, textos)
+def _origem_gravada(
+    ws: str,
+    observacoes: ServicoObservacoes,
+    snapshot: Snapshot,
+    ocorrencia: SourceOccurrence,
+    recurso: ResourceIdentity,
+    url: str,
+) -> _Origem:
+    gravado = observacoes.obter_snapshot(ws, snapshot.snapshot_id)
+    fonte = observacoes.obter_ocorrencia(ws, ocorrencia.occurrence_id)
+    if (
+        not gravado
+        or not fonte
+        or (
+            gravado.occurrence_id != fonte.occurrence_id
+            or fonte.fonte not in FONTES_SITE
+            or fonte.referencia_de_origem != url
+            or (fonte.recurso_tipo, fonte.recurso_valor)
+            != (recurso.tipo, recurso.valor_canonico)
+        )
+    ):
+        raise ReferenciaInexistente(
+            "A origem informada não corresponde à página gravada."
+        )
+    if gravado.sha256 != snapshot.sha256:
+        raise ConteudoDivergente("O SHA-256 informado diverge do Snapshot gravado.")
+    return _Origem(ws, gravado, fonte, recurso)
 
 
 def _restrita(fonte_restrita: Callable[[str], bool], politica: str) -> bool:
@@ -119,13 +148,23 @@ def _conferir_alvo(empresas: ServicoEmpresas, ws: str, alvo: Alvo) -> None:
 
 def _gravar(
     proposta: Proposta,
+    recorte: str,
     origem: _Origem,
     evidencias: ServicoEvidencias,
     observacoes: ServicoObservacoes,
 ) -> Registrada:
     ws, alvo, snapshot = origem.workspace_id, proposta.alvo, origem.snapshot
-    chave = (alvo.tipo, alvo.id, proposta.campo, proposta.valor)
-    oid = _id("observacao", snapshot.snapshot_id, proposta.campo, proposta.valor)
+    chave = (
+        alvo.tipo,
+        alvo.id,
+        proposta.campo,
+        proposta.valor,
+        proposta.dimensao.value,
+    )
+    versao = f"{VERSAO_EXTRACAO}/{proposta.origem}"
+    oid = _id(
+        "observacao", snapshot.snapshot_id, proposta.campo, proposta.valor, versao
+    )
     # Primeiro a observação: ela confere a coerência da origem antes de qualquer outro registro.
     observacoes.registrar_observacao(
         ws,
@@ -134,7 +173,7 @@ def _gravar(
         recurso=origem.recurso,
         campo=proposta.campo,
         valor=proposta.valor,
-        versao_extracao=VERSAO_EXTRACAO,
+        versao_extracao=versao,
         lido_em=datetime.fromisoformat(snapshot.capturado_em),
         alvo=None,
         observation_id=oid,
@@ -151,16 +190,16 @@ def _gravar(
     evidencia = evidencias.registrar_evidencia(
         ws,
         snapshot_id=snapshot.snapshot_id,
-        trecho=proposta.trecho,
+        trecho=recorte,
         url_origem=proposta.url,
         tipo=TipoEvidencia.OBSERVADO,
         observation_id=oid,
-        evidence_id=_id("evidencia", oid, proposta.url, proposta.trecho),
+        evidence_id=_id("evidencia", oid, proposta.url, recorte),
     )
     cid, eid = claim.entidade.claim_id, evidencia.entidade.evidence_id
     vinculo = evidencias.vincular(ws, cid, eid)
     criada = claim.criada or evidencia.criada or vinculo.criada
-    return Registrada(proposta.campo, cid, eid, criada)
+    return Registrada(proposta.campo, cid, eid, criada, proposta.origem)
 
 
 def registrar(
@@ -194,29 +233,43 @@ def registrar(
             "A origem informada não pertence a este Workspace; nada foi gravado."
         )
     _conferir_alvo(empresas, ws, alvo)
-    fora_da_lista = tuple(
-        Descarte(campo, MotivoDoDescarte.TIPO_DESCONHECIDO)
-        for campo in de_tipo_desconhecido(dados)
-    )
-    textos = _texto_do_snapshot(observacoes, ws, snapshot)
-    if _restrita(fonte_restrita, ocorrencia.politica_fonte):
+    recusados = descartes(dados)
+    origem = _origem_gravada(ws, observacoes, snapshot, ocorrencia, recurso, dados.url)
+    if any(p.url != dados.url for p in propostas):
+        raise ReferenciaInexistente(
+            "A origem do campo não corresponde à página gravada."
+        )
+    if _restrita(fonte_restrita, origem.ocorrencia.politica_fonte):
         return ResultadoDoRegistro(
             descartadas=(
                 *(
                     Descarte(p.campo, MotivoDoDescarte.FONTE_RESTRITA)
                     for p in propostas
                 ),
-                *fora_da_lista,
+                *recusados,
             )
         )
-    origem = _Origem(ws, snapshot, ocorrencia, recurso)
+    recortes = recortes_do_site(
+        dados.url, _texto_do_snapshot(observacoes, ws, origem.snapshot)
+    )
     registradas: list[Registrada] = []
-    descartadas = list(fora_da_lista)
+    descartadas = list(recusados)
     for proposta in propostas:
-        if _literal(proposta.trecho, textos):
-            registradas.append(_gravar(proposta, origem, evidencias, observacoes))
-        else:
+        chave = (
+            proposta.campo,
+            proposta.valor,
+            f"{VERSAO_EXTRACAO}/{proposta.origem}",
+            proposta.trecho,
+        )
+        recorte = recortes.get(chave)
+        if recorte is None:
             descartadas.append(
                 Descarte(proposta.campo, MotivoDoDescarte.TRECHO_NAO_LITERAL)
+            )
+        elif len(normalizar(recorte)) < MIN_TRECHO:
+            descartadas.append(Descarte(proposta.campo, MotivoDoDescarte.VALOR_CURTO))
+        else:
+            registradas.append(
+                _gravar(proposta, recorte, origem, evidencias, observacoes)
             )
     return ResultadoDoRegistro(tuple(registradas), tuple(descartadas))

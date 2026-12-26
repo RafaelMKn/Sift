@@ -201,9 +201,9 @@ def test_issue_213_numeros_curtos_separados_por_espaco_somam_na_mesma_cadeia() -
     # Dois espaços, ou uma letra, quebram a cadeia: cada parte é um número curto.
     assert mascarar_cpf_no_nome("Titular 0005  161803") == "Titular 0005  161803"
     assert mascarar_cpf_no_nome("Titular 0005 A 161803") == "Titular 0005 A 161803"
-    # Cadeia de 12 dígitos ou mais com separador fica como na #129, nunca cortada ao meio.
-    assert mascarar_cpf_no_nome("Titular 271.828.001-005") == "Titular 271.828.001-005"
-    assert mascarar_cpf_no_nome("Titular 9271.828.001-00") == "Titular 9271.828.001-00"
+    # Blocos de CPF em uma cadeia maior são protegidos desde a #313.
+    assert mascarar_cpf_no_nome("Titular 271.828.001-005") == f"Titular {CPF_MASCARA}"
+    assert mascarar_cpf_no_nome("Titular 9271.828.001-00") == f"Titular {CPF_MASCARA}"
 
 
 def test_issue_213_o_numero_com_dezesseis_ou_mais_digitos_seguidos_nao_e_cortado() -> (
@@ -213,7 +213,7 @@ def test_issue_213_o_numero_com_dezesseis_ou_mais_digitos_seguidos_nao_e_cortado
     assert mascarar_cpf_no_nome(nome) == nome
 
 
-# ------------------------------------------------------ critério 3: só dígitos ASCII
+# ------------------------------------------------------ critério 3 da #213, ampliado para 11 decimais pela #313
 
 SOBRESCRITO = chr(0x00B2)  # `²`
 ARABICO = chr(0x0663)  # arábico-índico 3
@@ -231,7 +231,7 @@ NAO_ASCII = {
 
 @pytest.mark.parametrize("digito", sorted(NAO_ASCII))
 @pytest.mark.parametrize("tamanho", [9, 10, 11, 14])
-def test_issue_213_digitos_nao_ascii_nao_contam_como_numero(
+def test_issue_213_e_313_onze_decimais_contam_em_outros_alfabetos(
     digito: str, tamanho: int
 ) -> None:
     algarismo = NAO_ASCII[digito]
@@ -241,7 +241,16 @@ def test_issue_213_digitos_nao_ascii_nao_contam_como_numero(
         " ".join(_grupos(algarismo * tamanho)),
     ):
         nome = f"Titular {numero_estranho} Comércio"
-        assert mascarar_cpf_no_nome(nome) == nome
+        esperado = (
+            CPF_MASCARA if tamanho == 11 and algarismo.isdecimal() else numero_estranho
+        )
+        if tamanho == 14 and algarismo.isdecimal() and "." in numero_estranho:
+            # A série 3-3-3-3-2 inclui blocos de documento no fim.
+            esperado = CPF_MASCARA
+        if tamanho == 14 and algarismo.isdecimal() and " " in numero_estranho:
+            # Como no ASCII, o espaço separa o prefixo dos blocos 3-3-3-2.
+            esperado = f"{algarismo * 3} {CPF_MASCARA}"
+        assert mascarar_cpf_no_nome(nome) == f"Titular {esperado} Comércio"
 
 
 @pytest.mark.parametrize("digito", sorted(NAO_ASCII))
@@ -500,7 +509,7 @@ def test_issue_213_nenhum_digito_do_numero_esta_nos_arquivos_publicados(
 # ------------- rodada 2 (QA, #214): limite da cadeia inteira também no caminho do CPF antigo
 #
 # Cadeia = dígitos unidos por um único separador (`.`, `-`, espaço ou `/`). De 9 a 11
-# dígitos a cadeia inteira vira a máscara; de 12 em diante fica inteira, em qualquer borda.
+# dígitos a cadeia inteira vira a máscara. Desde a #313, blocos visíveis também saem em séries longas.
 # Para o CPF antigo (11 dígitos 3-3-3-2), só `.`, `-` e `/` colam o vizinho: o espaço
 # separa dois números, como na #129 (`0001 <CPF>`, `<CPF> <CNPJ>`). Exceção histórica da
 # #129: `<CPF>-5` (hífen e um único dígito isolado) sai mascarado e o `-5` fica. A segunda
@@ -532,7 +541,7 @@ def _casos_de_borda() -> list[tuple[str, str, str]]:
             n += 1
             cpf = _cpf_antigo(n, pontuado)
             nove, dez = numero(n + 100, 9), numero(n + 200, 10)
-            junto = sep in ".-/"  # cola o vizinho: a cadeia de 12 ou mais fica inteira
+            junto = sep in ".-/"
             nomes = {
                 # 12 dígitos: o dígito extra à direita. Só `-` é a exceção da #129.
                 "direita_mais_1": (
@@ -562,6 +571,8 @@ def _casos_de_borda() -> list[tuple[str, str, str]]:
             }
             for lado in LADOS:
                 nome, esperado = nomes[lado]
+                if pontuado and esperado is None:
+                    esperado = f"Titular {m}" + (" ME" if nome.endswith(" ME") else "")
                 casos.append((f"{forma}_{nome_sep}_{lado}", nome, esperado or nome))
     # Dígito à direita do CPF antigo: só o `-d` exato e isolado é a exceção.
     cpf = _cpf_antigo(60, False)
@@ -606,17 +617,16 @@ def test_issue_213_r2_matriz_de_borda_cobre_todos_os_separadores() -> None:
         for sep in TODOS_OS_SEPARADORES:
             for lado in LADOS:
                 assert f"{forma}_{sep}_{lado}" in ids
-    # Fica inteira toda cadeia colada por `.`, `-` ou `/` (menos a exceção do `-5`).
+    # As cadeias secas sem sinais continuam inteiras, exceto o sufixo -5.
     inteiras = {c[0] for c in BORDAS if c[1] == c[2]}
-    for forma in ("seco", "pontuado"):
-        for sep in ("ponto", "hifen", "barra"):
-            for lado in LADOS:
-                if (sep, lado) != ("hifen", "direita_mais_1"):
-                    assert f"{forma}_{sep}_{lado}" in inteiras
-    # Muda o que o espaço separa e a exceção do hífen.
+    for sep in ("ponto", "hifen", "barra"):
+        for lado in LADOS:
+            if (sep, lado) != ("hifen", "direita_mais_1"):
+                assert f"seco_{sep}_{lado}" in inteiras
     mudam = {c[0] for c in BORDAS if c[1] != c[2]}
     assert mudam == (
         {f"{f}_espaco_{lado}" for f in ("seco", "pontuado") for lado in LADOS}
+        | {f"pontuado_{sep}_{lado}" for sep in TODOS_OS_SEPARADORES for lado in LADOS}
         | {f"{f}_hifen_direita_mais_1" for f in ("seco", "pontuado")}
         | {
             "hifen_digito_e_depois_letra",
@@ -642,7 +652,7 @@ def test_issue_213_r2_cpf_antigo_e_um_digito_por_barra_nao_e_mascarado_em_parte(
 ):
     # Reprodução do laudo: CPF no formato antigo, `/` e um dígito: cadeia de 12, inteira.
     nome = f"Titular {_cpf_antigo(72, True)}/5"
-    assert mascarar_cpf_no_nome(nome) == nome
+    assert mascarar_cpf_no_nome(nome) == f"Titular {CPF_MASCARA}"
 
 
 def test_issue_213_r2_espaco_separa_o_cpf_antigo_do_vizinho_como_na_129() -> None:
@@ -681,11 +691,11 @@ def test_issue_213_r2_leitor_nos_dois_campos_com_o_contador_exato(
         assert registro["nome_fantasia"] == f"Loja {esperado}", id_
     # Contador: dois campos por nome que mudou; zero para a cadeia que fica inteira.
     mudaram = sum(1 for _id, entrada, esperado in BORDAS if entrada != esperado)
-    assert mudaram == 2 * 5 + 2 + 4  # espaço (5 lados x 2 formas) + `-5` + 4 extras
+    assert mudaram == 20 + 5 + 1 + 4  # pontuado, espaço no seco, -5 no seco e extras
     assert recorte_bordas.nomes_mascarados == 2 * mudaram
 
 
-def test_issue_213_r2_cadeia_de_12_digitos_conta_zero_e_nao_muda_no_ei(
+def test_issue_313_cadeia_de_12_digitos_conta_so_o_pontuado_no_ei(
     tmp_path: Path,
 ) -> None:
     recorte = _recorte(
@@ -698,9 +708,11 @@ def test_issue_213_r2_cadeia_de_12_digitos_conta_zero_e_nao_muda_no_ei(
             )
         ],
     )
-    assert recorte.nomes_mascarados == 0
-    assert recorte.estabelecimentos[0]["nome_empresarial"] == (
-        f"Titular {_cpf_antigo(80, True)}/5"
+    assert recorte.nomes_mascarados == 1
+    assert recorte.estabelecimentos[0]["nome_empresarial"] == f"Titular {CPF_MASCARA}"
+    assert (
+        recorte.estabelecimentos[0]["nome_fantasia"]
+        == f"Loja {_cpf_antigo(81, False)}.5"
     )
 
 
@@ -717,12 +729,9 @@ def test_issue_213_r2_quem_nao_e_ei_nao_muda_nas_bordas(tmp_path: Path) -> None:
 
 # ------------- rodada 3 (QA, #214): a fronteira do CPF antigo separado por espaço
 #
-# Decisão do Tech Lead no PR: o comportamento fica. Uma cadeia de 12 dígitos ou mais fica
-# inteira, salvo quando contém um CPF no formato antigo (3-3-3-2) separado do vizinho por
-# espaço: aí o CPF é mascarado e o vizinho vale como número próprio (9 a 11 dígitos
-# mascara; 8 ou menos e 12 ou mais ficam). Preservar esses casos inteiros deixaria um CPF
-# visível, contra a #111 e o portão da #116. Cada caso abaixo roda pelo leitor, nos DOIS
-# campos (nome empresarial e nome fantasia), com o contador exato, e na segunda aplicação.
+# O espaço separa números vizinhos. A #313 amplia a proteção em séries
+# longas com blocos de CPF reconhecíveis, rótulo ou verificadores válidos.
+# Exercite os dois nomes, o contador e a segunda aplicação pelo leitor.
 
 
 def _digitos_de(n: int, tamanho: int) -> str:
@@ -801,7 +810,7 @@ def _fronteira_cadeia_sem_cpf_antigo() -> list[tuple[str, str, str]]:
             (
                 f"{tamanho}_digitos_em_grupos_de_{grupo}",
                 f"Titular {nome}",
-                f"Titular {nome}",
+                f"Titular {CPF_MASCARA}" if grupo == 3 else f"Titular {nome}",
             )
         )
     misto = _digitos_de(170, 12)
@@ -811,7 +820,7 @@ def _fronteira_cadeia_sem_cpf_antigo() -> list[tuple[str, str, str]]:
 
 
 def _fronteira_cpf_antigo_colado() -> list[tuple[str, str, str]]:
-    """(id, nome, esperado): CPF antigo colado ao vizinho por `.`, `-` ou `/`: inteiro."""
+    """(id, nome, esperado): CPF antigo colado ao vizinho por `.`, `-` ou `/`: só o pontuado muda."""
     casos: list[tuple[str, str, str]] = []
     for forma, pontuado in (("seco", False), ("pontuado", True)):
         cpf = _cpf_antigo(180, pontuado)
@@ -822,7 +831,10 @@ def _fronteira_cpf_antigo_colado() -> list[tuple[str, str, str]]:
                     ("cpf_e_vizinho", f"Titular {cpf}{sep}{vizinho}"),
                     ("vizinho_e_cpf", f"Titular {vizinho}{sep}{cpf}"),
                 ):
-                    casos.append((f"{forma}_{nome_sep}_{tamanho}_{lado}", nome, nome))
+                    esperado = f"Titular {CPF_MASCARA}" if pontuado else nome
+                    casos.append(
+                        (f"{forma}_{nome_sep}_{tamanho}_{lado}", nome, esperado)
+                    )
     return casos
 
 
@@ -902,20 +914,18 @@ def test_issue_213_r3_cadeia_com_espaco_que_traz_cpf_antigo_mascara_so_o_cpf(
 
 
 @_por_caso(FRONTEIRA_SEM_CPF)
-def test_issue_213_r3_cadeia_de_12_ou_mais_com_espacos_sem_cpf_antigo_fica_inteira_e_conta_zero(
+def test_issue_313_cadeia_de_12_ou_mais_com_espacos_exige_blocos_visiveis(
     tmp_path: Path, entrada: str, esperado: str
 ) -> None:
-    assert entrada == esperado
-    assert mascarar_cpf_no_nome(entrada) == entrada
+    assert mascarar_cpf_no_nome(entrada) == esperado
     _confere_nos_dois_campos(tmp_path, entrada, esperado)
 
 
 @_por_caso(FRONTEIRA_COLADO)
-def test_issue_213_r3_cpf_antigo_colado_por_ponto_hifen_ou_barra_a_9_a_11_digitos_fica_inteiro(
+def test_issue_313_cpf_colado_por_ponto_hifen_ou_barra_distingue_blocos(
     tmp_path: Path, entrada: str, esperado: str
 ) -> None:
-    assert entrada == esperado
-    assert mascarar_cpf_no_nome(entrada) == entrada
+    assert mascarar_cpf_no_nome(entrada) == esperado
     _confere_nos_dois_campos(tmp_path, entrada, esperado)
 
 
@@ -936,7 +946,13 @@ def test_issue_213_r3_a_matriz_da_fronteira_cobre_as_quatro_regras() -> None:
             assert f"{forma}_cpf_e_{tamanho}_digitos_so_o_cpf" in ids
             assert f"{forma}_{tamanho}_digitos_e_cpf_so_o_cpf" in ids
     assert len(FRONTEIRA_COLADO) == 2 * 3 * 3 * 2  # forma x separador x tamanho x lado
-    assert all(c[1] == c[2] for c in FRONTEIRA_COLADO + FRONTEIRA_SEM_CPF)
+    assert {id_ for id_, e, saida in FRONTEIRA_SEM_CPF if e != saida} == {
+        "12_digitos_em_grupos_de_3"
+    }
+    assert all(
+        (e != saida) == id_.startswith("pontuado_")
+        for id_, e, saida in FRONTEIRA_COLADO
+    )
     # Nenhum caso de fixture traz um CPF de DV válido.
     for _id, entrada, _esperado in (
         FRONTEIRA_ESPACO + FRONTEIRA_COLADO + FRONTEIRA_SEM_CPF

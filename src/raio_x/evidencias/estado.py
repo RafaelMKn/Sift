@@ -1,9 +1,9 @@
 """Estado de um Claim, derivado das evidências que o sustentam (#200).
 
-Função pura: não lê armazenamento nem relógio. Quem chama passa o instante e o prazo.
-A política de frescor (qual prazo vale para cada campo) é da #42; aqui o prazo é um parâmetro.
+Funções puras, comuns ao prazo único e à política por campo e fonte.
 
-Ordem de decisão (a primeira que vale):
+Evidências substituídas ficam no histórico. Se eram os únicos apoios, o Claim fica
+`desatualizado`. Nos demais casos, só os vínculos não substituídos entram na decisão:
 
 1. `desconhecido`: nenhuma evidência sustenta o Claim. Uma evidência que diverge do valor do
    Claim (`nao_sustenta` pelo método `campo`) não sustenta: ela fica consultável, mas sozinha
@@ -17,7 +17,7 @@ Ordem de decisão (a primeira que vale):
    consultáveis. Os campos de `CAMPOS_MULTIVALORADOS` aceitam vários valores e nunca ficam
    `conflitante` (#264).
 3. `restrito`: toda evidência que sustenta é de fonte restrita (sem trecho guardado).
-4. `desatualizado`: a evidência mais recente que sustenta foi coletada há mais que o prazo.
+4. `desatualizado`: todas as evidências que sustentam passaram dos respectivos prazos.
 5. `observado`: há evidência do tipo `observado` que sustenta.
 6. `estimado`: só há evidência do tipo `estimado`.
 
@@ -30,6 +30,7 @@ from datetime import datetime, timedelta
 from raio_x.evidencias.relevancia import normalizar
 from raio_x.evidencias.tipos import (
     EstadoClaim,
+    Evidence,
     EvidenciaDoClaim,
     TipoEvidencia,
     Veredito,
@@ -62,6 +63,26 @@ def sustentam(evidencias: Iterable[EvidenciaDoClaim]) -> tuple[EvidenciaDoClaim,
     return tuple(e for e in evidencias if e.ref.relevancia is Veredito.SUSTENTA)
 
 
+def evidencias_substituidas(
+    observadas: Iterable[Evidence], *, agora: datetime
+) -> set[str]:
+    """Recebe evidências com observação de um mesmo alvo e Workspace, de todos os campos."""
+    coletas: dict[str, tuple[str, datetime]] = {}
+    ultimas: dict[str, datetime] = {}
+    for e in observadas:
+        try:
+            instante = datetime.fromisoformat(e.coletada_em)
+            if instante.tzinfo is None or instante > agora:
+                continue
+        except (TypeError, ValueError):
+            # Na dúvida não substitui. A política ainda valida cada apoio do Claim.
+            continue
+        url = e.url_origem
+        coletas[e.evidence_id] = (url, instante)
+        ultimas[url] = max(ultimas.get(url, instante), instante)
+    return {eid for eid, (url, em) in coletas.items() if em < ultimas[url]}
+
+
 def em_conflito(pares: Iterable[tuple[str, str]]) -> bool:
     """Há duas evidências diferentes que mostram valores distintos (normalizados).
 
@@ -84,17 +105,38 @@ def derivar_estado(
     conflito: bool,
     agora: datetime,
     prazo: timedelta,
+    houve_apoio: bool = False,
 ) -> EstadoClaim:
+    previo = estado_antes_do_frescor(
+        sustentam_o_claim, conflito=conflito, houve_apoio=houve_apoio
+    )
+    if previo is not None:
+        return previo
+    recente = max(
+        datetime.fromisoformat(e.evidencia.coletada_em) for e in sustentam_o_claim
+    )
+    return estado_com_frescor(sustentam_o_claim, vencido=agora - recente > prazo)
+
+
+def estado_antes_do_frescor(
+    sustentam_o_claim: Sequence[EvidenciaDoClaim],
+    *,
+    conflito: bool,
+    houve_apoio: bool = False,
+) -> EstadoClaim | None:
     if not sustentam_o_claim:
-        return EstadoClaim.DESCONHECIDO
+        return EstadoClaim.DESATUALIZADO if houve_apoio else EstadoClaim.DESCONHECIDO
     if conflito:
         return EstadoClaim.CONFLITANTE
     if all(e.evidencia.restrita for e in sustentam_o_claim):
         return EstadoClaim.RESTRITO
-    recente = max(
-        datetime.fromisoformat(e.evidencia.coletada_em) for e in sustentam_o_claim
-    )
-    if agora - recente > prazo:
+    return None
+
+
+def estado_com_frescor(
+    sustentam_o_claim: Sequence[EvidenciaDoClaim], *, vencido: bool
+) -> EstadoClaim:
+    if vencido:
         return EstadoClaim.DESATUALIZADO
     if any(e.evidencia.tipo is TipoEvidencia.OBSERVADO for e in sustentam_o_claim):
         return EstadoClaim.OBSERVADO

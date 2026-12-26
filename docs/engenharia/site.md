@@ -31,6 +31,7 @@ with Transporte(gate, manifesto, limites=Limites()) as transporte:
 | --- | --- |
 | `url_final` | URL canônica em que a busca terminou (depois dos redirects aprovados). Fora do `repr`. |
 | `status` | Status HTTP da resposta final; `None` quando nenhuma resposta chegou. |
+| `status_do_encerramento` | Em `dominio_encerrado`, status HTTP que encerrou o domínio, se houve. Nos demais casos, `None`. |
 | `tipo_conteudo`, `tipo_midia` | Cabeçalho `Content-Type` (até 200 caracteres) e só o tipo de mídia, em minúsculas. |
 | `bytes_lidos` | Bytes do corpo da resposta final lidos até o fim ou até o limite. |
 | `motivo` | `None` quando uma resposta foi entregue (qualquer status que não encerra o domínio); senão o `Motivo` de parada. |
@@ -149,7 +150,7 @@ dados = extrair("https://www.empresa.example/", html)  # DadosDoSite
 | --- | --- |
 | `DadosDoSite` | `url` e uma tupla de `Campo` por campo extraído (tabela abaixo). Campo não encontrado é a tupla vazia, sem valor inventado no lugar. |
 | `Campo` | `valor`, `origem` e `rotulo` (só no JSON-LD: `Tipo.propriedade`; vazio nos demais). |
-| `Origem` | `url` da página (sem fragmento), `seletor` do ponto de onde o valor saiu e `trecho` (até 160 caracteres do texto de origem, a partir do início da frase). |
+| `Origem` | `url` da página (sem fragmento), `seletor` do ponto de onde o valor saiu e `trecho` (contexto em memória de até 160 caracteres, centrado no contato ou CNPJ quando a frase é longa). |
 | `ExtracaoInvalida` | `ErroSift` e `ValueError`. A mensagem é fixa e não repete a URL nem o HTML recebidos. |
 
 `extrair` recusa com `ExtracaoInvalida` (sem tentar corrigir) a URL que não for `http` ou `https` com host, a que tiver usuário, senha ou porta inválida, a que passar de 2.048 caracteres ou tiver espaço ou caractere de controle, o HTML que não for texto, estiver vazio ou passar de 2.000.000 caracteres e o HTML que o lxml não consegue ler. Ela é determinística: a mesma entrada dá o mesmo resultado.
@@ -159,7 +160,8 @@ dados = extrair("https://www.empresa.example/", html)  # DadosDoSite
 | Campo | De onde sai | Regra |
 | --- | --- | --- |
 | `json_ld` | Blocos `script[type="application/ld+json"]`, lidos pelo Extruct um a um | Só `@type` e as propriedades `name`, `legalName`, `url`, `sameAs`, `telephone`, `email` e `taxID`, em objetos com `@type` (inclusive aninhados, até 8 níveis). Valor que não é texto, tem `<` ou `>` ou tem caractere de controle é descartado. `url` e `sameAs` só ficam se forem URL `http` ou `https`. Bloco ilegível é ignorado e os demais seguem. No máximo 60 campos. |
-| `declarados` | `legalName`, `address` e `description` de objetos JSON-LD | Cada item traz a `propriedade`, o `Campo` e todos os `@type` do objeto. `legalName` vem de qualquer objeto que o limite de 60 campos de `json_ld` não tenha cortado; endereço e descrição, só do objeto do topo do bloco ou membro do `@graph` dele, que não seja de pessoa (`Person`, `Patient`, `Physician`, `IndividualPhysician`, sem diferenciar maiúsculas) e que passe no filtro de [outra organização](#outra-organização-na-mesma-página). Em `legalName` e `description`, CPF sai mascarado. O endereço sai de um objeto `PostalAddress` (ou sem `@type`), com as partes presentes em `streetAddress`, `addressLocality`, `addressRegion`, `postalCode` e `addressCountry`, nessa ordem, separadas por vírgula; o trecho é a parte mais longa. Texto, endereço montado e descrição com mais de 300 caracteres ou com marcação ficam fora. No máximo 20 endereços e 20 descrições. |
+| `declarados` | `legalName`, `address` e `description` de objetos JSON-LD | Cada item traz a `propriedade`, o `Campo` e todos os `@type` do objeto. Os três vêm só do objeto do topo do bloco ou membro do `@graph` dele, que não seja de pessoa (`Person`, `Patient`, `Physician`, `IndividualPhysician`, sem diferenciar maiúsculas) e que passe no filtro de [outra organização](#outra-organização-na-mesma-página). `legalName` de objeto que o limite de 60 campos de `json_ld` cortou não sai. Em razão social, endereço e descrição, CPF sai mascarado. O endereço sai de um objeto `PostalAddress` (ou sem `@type`), com as partes presentes em `streetAddress`, `addressLocality`, `addressRegion`, `postalCode` e `addressCountry`, nessa ordem, separadas por vírgula; o contexto usa a parte mais longa e o recorte da Evidence inclui o endereço completo. Texto, endereço montado e descrição com mais de 300 caracteres ou com marcação ficam fora. No máximo 20 endereços e 20 descrições. |
+| `citados` | Os mesmos três, da organização sem `url` que outro objeto cita por `@id` | Pode ser a empresa do site ou outra. Não entra em `declarados`; quem propõe o valor usa para registrar o descarte. |
 | `nomes_de_pessoa` | `name` e `legalName` de objetos JSON-LD de pessoa | Em `casefold`, para quem propõe razão social descartar o nome igual. |
 | `cnpjs` | Texto visível e `taxID` do JSON-LD | Candidato com 14 dígitos, com ou sem pontuação, que não faz parte de um número maior. Só fica o que passa por `raio_x.empresas.normalizar_cnpj` (dígitos verificadores conferidos); o valor sai com 14 dígitos. |
 | `servicos` | Itens de lista (`li`) sob um título como "Serviços", "Nossos serviços", "O que fazemos", "Soluções", "Áreas de atuação" ou "Especialidades", itens de uma seção com `id` `servicos`, `services` ou `solucoes`, e o `name` de objetos JSON-LD do tipo `Service` | Texto de até 120 caracteres, sem marcação. No máximo 20. |
@@ -171,16 +173,43 @@ dados = extrair("https://www.empresa.example/", html)  # DadosDoSite
 
 ### Outra organização na mesma página
 
-Vale para endereço e descrição. O domínio comparado é o registrável (lista de sufixos públicos), então `www` e outros subdomínios do site valem.
+Vale para razão social, endereço, descrição e os contatos e identificadores propostos pelo JSON-LD. O domínio comparado é o registrável (lista de sufixos públicos), então `www` e outros subdomínios do site valem. Endereço IP é comparado inteiro.
 
 1. Se algum nó de organização do topo (e não de pessoa) declara `url` deste domínio, só ele é lido, junto com os nós de mesmo `@id`. `url` relativa conta como deste site.
 2. Senão, fica fora o nó de outro site e o nó cujo `@id` outro nó cita por dentro (`organizer`, `hiringOrganization`, `itemReviewed`, `parentOrganization` e qualquer outra propriedade).
 
 Nó de outro site é o que declara `url` só de outros domínios, inclusive escrita sem `https://`, ou que, sem `url`, tem `@id` absoluto de outro domínio.
 
-**Limite aceito:** um nó de outra organização no topo, sem `url` nem `@id` e sem que a empresa declare a `url` do site, não se distingue da própria empresa e é lido. Duas organizações assim deixam os Claims `conflitante`. Na direção contrária, a regra 2 também deixa de fora a própria empresa quando ela não declara `url` e outro nó a cita por `@id` (por exemplo, `WebSite.publisher`).
+`url` em forma incomum não prova de quem é o nó, então não conta como deste site, e o nó que só tem `url` assim fica fora:
+
+- esquema que não é `http` nem `https` (`ftp:`, `mailto:`, `javascript:`);
+- barra invertida em qualquer ponto;
+- `http:` ou `https:` sem as duas barras, ou sem host depois delas;
+- endereço sem esquema seguido direto de consulta ou âncora (`empresa.example?x`, `empresa.example#x`);
+- começo com ponto que não é host nem arquivo, porta vazia, não numérica ou acima de 65535 e URL ilegível ou acima de 2.048 caracteres;
+- valor que não é texto, como um objeto com `@id`.
+
+`url` nula, vazia ou só com espaços vale como ausente. Continuam deste site `https://`, `//host`, host sem esquema (com caminho ou não), subdomínio e caminho relativo (`/`, `sobre`, `sobre.html`, `?x`, `#org`).
+
+Uma organização sem `url` que outro nó cita por `@id` (por exemplo, `WebSite.publisher`) pode ser a própria empresa. Se ficou de fora e o identificador não aponta para outro site, os dados dela saem em `citados` e o descarte usa `organizacao_citada`, mesmo quando outra organização declara a URL do site.
+
+**Limite aceito:** um nó de outra organização no topo, sem `url` nem `@id` e sem que a empresa declare a `url` do site, não se distingue da própria empresa e é lido. Duas organizações assim deixam os Claims `conflitante`.
 
 Cada campo guarda, no máximo, `raio_x.contatos.LIMITE` valores (5) quando vem de contatos ou de CNPJ, sem repetição. Vale a primeira ocorrência, com o JSON-LD antes do corpo da página.
+
+Para propor Claims, `campos_da_empresa` exclui `cnpjs_alheios` e usa os contatos e
+`perfis_json` dos nós selecionados. A decisão de domínio continua vendo os demais
+CNPJs. A proposta prefere a organização e, entre dois achados de telefone, o link ao
+texto. O campo `descartes_contato` traz pares de campo e código, sem valor.
+Rótulo de CPF e grafia de CPF são motivos para não tratar o número como telefone.
+No texto solto, onze dígitos contíguos exigem indicação de telefone, salvo 0800.
+
+Na extração de contatos, onze dígitos seguidos com verificadores de CPF válidos e
+rótulo de CPF associado não geram telefone nem link de WhatsApp. A conferência
+ocorre antes de retirar o zero inicial de um possível fixo. Sem o rótulo, a
+coincidência dos verificadores não elimina um celular. Um CPF pontuado entre o
+rótulo e outro número separa os dois. Uma menção ao CPF em outra frase
+ou antes de um novo rótulo de telefone não descarta o contato comercial.
 
 ### WhatsApp declarado
 
@@ -188,6 +217,8 @@ Só entra o número que o próprio site escreveu:
 
 - link `https://wa.me/<número>` (o caminho é só o número, com `+` opcional) ou `https://api.whatsapp.com/send?phone=<número>` (também em `web.whatsapp.com` e `whatsapp.com`), em que o número passa na validação de `extrair_contatos`;
 - texto em que um número de telefone aparece logo depois da palavra "WhatsApp", "Zap" ou "WPP" (até 25 caracteres sem dígito entre elas). Vale o primeiro número depois da palavra; 0800 não conta.
+
+Em links de WhatsApp e `tel:`, um número diferente no texto da âncora impede usar tanto o rótulo quanto o destino como prova desse link. Uma declaração independente em outro bloco continua válida.
 
 Link `wa.me` sem número (botão de compartilhar, `wa.me/?text=`, `wa.me/message/…`, `wa.me/qr/…`), link da API sem `phone` e número inválido não viram WhatsApp. Esta extração também não deduz WhatsApp de um telefone comum: o campo `whatsapp` que `extrair_contatos` monta para todo telefone brasileiro não é usado aqui. Um telefone escrito sem a palavra WhatsApp fica só em `telefones`.
 
@@ -231,9 +262,32 @@ As fixtures e os testes usam domínios reservados (`.example`). Os hosts que o c
 ### Interface
 
 - `abrir_transporte(limites=None, *, cliente, relogio, dormir, resolvedor_dns, guardrail_url, rede, estado)` monta o Policy Gate e o transporte de uma execução. `estado` é um `EstadoPorDominio` (ritmo, robots.txt lidos e domínios encerrados) que o coletor passa a vários transportes; sem ele, cada transporte começa do zero. `guardrail_url` é o `avaliar_url` real por padrão.
-- `ConectorSite(transporte)` é o adaptador de pistas: `manifesto` (`leitor_site`, aceita `dominio`, emite `cnpj`, capacidade `ler_site`, custo 2, limite 10, política "Sites das empresas (HTTPX + lxml, Extruct)") e `executar(acao) -> Result`. Uma ação de outro adaptador, outra capacidade ou outro tipo de nó levanta `PistaInvalida`. O resultado traz uma aresta `DECLARA` de domínio para cada CNPJ válido encontrado na página, com a origem e a Evidência (`site:` mais 24 caracteres do SHA-256 do texto), sem repetir o nó.
+- `ConectorSite(transporte)` é o adaptador de pistas: `manifesto` (`leitor_site`, aceita `dominio`, emite `cnpj`, capacidade `ler_site`, custo 2, limite 10, política "Sites das empresas (HTTPX + lxml, Extruct)") e `executar(acao) -> Result`. Uma ação de outro adaptador, outra capacidade ou outro tipo de nó levanta `PistaInvalida`. O resultado traz uma aresta `DECLARA` de domínio para cada CNPJ válido encontrado na página, com a origem e a Evidência (`site:` mais 24 caracteres do SHA-256 do texto), sem repetir o nó. Se o site não respondeu, volta sem arestas e com `falha` (seção "Falha da fonte"). O manifesto declara `servidor_por_recurso`: cada domínio é um servidor.
 - `ConectorSite.resolver_dominio_oficial(candidatos, *, cnpj, dominios_do_catalogo)` lê os candidatos (no máximo 5, `ValueError` acima) e devolve a decisão abaixo.
 - `BuscadorSite` é o buscador do caminho padrão: contexto síncrono e chamável `buscar(url) -> dict`, no formato de hoje da coleta.
+- `ler_site(transporte, url) -> LeituraDoSite` busca as páginas; `pagina_do_site(pagina) -> PaginaDoSite` só transforma uma `Pagina` já recebida em texto e campos, sem buscar; `falha_da_leitura(leitura)` diz se o site respondeu. Quem lê com `ler_site` e monta o próprio `Result` passa a ele essa falha.
+- **Charset.** A página é lida no `charset` do cabeçalho, com byte inválido trocado por `�`. Sem charset, com um desconhecido ou com um que não é de texto (`hex`, `zlib`, `undefined`, `punycode`), vale UTF-8: um valor errado nele não derruba a leitura nem conta como falha.
+
+### Falha da fonte (#275)
+
+`falha_da_leitura` devolve um código de [`FalhaDaFonte`](pistas.md#falha-da-fonte-275) quando nenhuma página respondeu. As prioritárias só são buscadas depois de a inicial ser lida, então na prática quem decide é a inicial. A primeira linha que vale decide:
+
+| O que o transporte devolveu | `falha` |
+| --- | --- |
+| `desafio`, mesmo com status 5xx | nenhuma: o site respondeu e recusou o robô |
+| Status 500 a 599, na página ou no robots.txt | `erro_do_servidor` |
+| `negado_pelo_gate` com `dns_nao_resolveu` | `nome_nao_resolvido` |
+| `dominio_encerrado` | `limite_de_requisicoes` para 429, `erro_do_servidor` para `robots_inacessivel` com status anterior de 500 a 599, nenhuma para os outros |
+| `limite_tempo_pagina` | `tempo_esgotado` |
+| `erro_de_rede` | `conexao_recusada` |
+| `limite_429`, `retry_after_invalido`, `retry_after_acima_do_teto` | `limite_de_requisicoes` |
+| Qualquer outro: página entregue com outro status (200 sem pista, 404), `robots_proibe`, outra recusa do Gate, `bloqueio`, `exige_login`, redirect inválido, corpo ilegível, limites de páginas, de bytes ou de tempo da execução | nenhuma |
+
+- **`conexao_recusada` é o código de toda queda de conexão**: recusada, cortada no meio, TLS inválido e nome que resolveu no Gate e deixou de resolver na conexão. O transporte junta tudo em `erro_de_rede`.
+- **`nome_nao_resolvido` cobre também o destino de um redirect**, porque o transporte não diz qual dos nomes falhou.
+- **`limite_tempo_execucao` não conta** porque o prazo é da execução inteira, e outros sites podem tê-lo gasto.
+- **Duas ações no mesmo domínio.** Se o robots.txt redireciona em laço ou sem destino, nenhuma das ações conta como falha. Se devolve 503, as duas contam. A segunda ação usa o estado guardado por domínio e não faz novo pedido. Por isso, `status` fica vazio e o código anterior vem em `status_do_encerramento`.
+- `BuscadorSite` e `resolver_dominio_oficial` não usam a falha e não mudaram.
 
 ### Pista opcional de agregador
 
@@ -314,7 +368,7 @@ O Crawl4AI saiu do código e das dependências na parte 5 da #38. A lista abaixo
 ### Verificação do conector
 
 ```bash
-.venv/bin/pytest -q tests/site/test_conector_pistas.py tests/site/test_conector_dominio.py tests/site/test_conector_compat.py tests/site/test_conector_js.py tests/site/test_conector_prazo.py tests/site/test_conector_caminho_padrao.py tests/site/test_conector_texto.py tests/site/test_conector_estado.py tests/site/test_conector_paginas.py
+.venv/bin/pytest -q tests/site/test_conector_falha.py tests/site/test_conector_pistas.py tests/site/test_conector_dominio.py tests/site/test_conector_compat.py tests/site/test_conector_js.py tests/site/test_conector_prazo.py tests/site/test_conector_caminho_padrao.py tests/site/test_conector_texto.py tests/site/test_conector_estado.py tests/site/test_conector_paginas.py
 .venv/bin/pytest -q tests/site/test_extracao_sem_ia.py
 bash verificar.d/py-mypy.sh
 bash verificar.d/py-importlinter.sh
@@ -338,7 +392,7 @@ resultado = consultar_cnpj(
 - **Um CNPJ.** `raio_x.empresas.normalizar_cnpj` confere os dígitos antes de qualquer efeito. Lista, lote e CNPJ inválido levantam `IdentidadeInvalida`, sem eco do valor.
 - **Transporte injetado.** Recebe a URL e o prazo em segundos (`PRAZO_S`, 10) e devolve o status e o corpo em partes de `bytes`. Ele responde por aplicar o prazo às esperas de rede, levantar `TimeoutError` quando o prazo acaba, não seguir redirect, não repetir o pedido e não guardar cache.
 - **Ritmo.** No máximo 1 pedido por segundo no processo, entre os inícios, com `raio_x.site.ritmo.Ritmo`. O limite **não** coordena processos diferentes. Uma falha não gera outro pedido.
-- **Campos.** Saem só razão social, nome fantasia, situação cadastral, CNAE principal (7 dígitos), município e UF, lidos das chaves `razao_social`, `nome_fantasia`, `descricao_situacao_cadastral`, `cnae_fiscal`, `municipio` e `uf` do [dicionário do Minha Receita](https://docs.minhareceita.org/dicionario/) (`descricao_situacao_cadastral` e `municipio` são campos que o provedor enriquece). As outras chaves são descartadas na leitura do JSON. Razão social e nome fantasia passam por `mascarar_cpf_no_nome`. Campo ausente, nulo ou em branco é `None`.
+- **Campos.** Saem só razão social, nome fantasia, situação cadastral, CNAE principal (7 dígitos), município e UF, lidos das chaves `razao_social`, `nome_fantasia`, `descricao_situacao_cadastral`, `cnae_fiscal`, `municipio` e `uf` do [dicionário do Minha Receita](https://docs.minhareceita.org/dicionario/) (`descricao_situacao_cadastral` e `municipio` são campos que o provedor enriquece). As outras chaves são descartadas na leitura do JSON. Razão social e nome fantasia passam pela [mesma máscara de CPF do catálogo](mascara-cpf.md). Campo ausente, nulo ou em branco é `None`.
 - **Sem destino.** O resultado não é gravado, não entra em cache, log ou exportação e não é Evidência nem pista. O `repr` não mostra os dados.
 
 Sem dados, `motivo` é `indisponivel` e `codigo` diz por quê. A ausência não é nota: não reprova o Lead nem interrompe outra fonte.

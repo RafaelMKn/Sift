@@ -142,3 +142,15 @@ def test_o_repr_nao_traz_dominio_nem_cnpj() -> None:
     texto = repr(CnpjConfirmadoNoSite(["example.com"], CNPJ))
     assert "example.com" not in texto
     assert CNPJ not in texto
+
+
+def test_outra_relacao_nao_declara_o_cnpj():
+    leitor = LeitorDado([(INFORMADO, Relacao.CORROBORATES, CNPJ)])
+    resultado = Roteador(
+        alvo="teste",
+        adaptadores=[leitor],
+        avaliador=PoliticaSintetica(),
+        limite_de_acoes=10,
+    ).executar([INFORMADO])
+    assert resultado.arestas
+    assert not CnpjConfirmadoNoSite([INFORMADO.valor], CNPJ).campos(resultado)

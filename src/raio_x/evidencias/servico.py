@@ -37,6 +37,9 @@ from raio_x.evidencias.estado import (
     aceita_varios_valores,
     derivar_estado,
     em_conflito,
+    estado_antes_do_frescor,
+    estado_com_frescor,
+    evidencias_substituidas,
     sustentam,
 )
 from raio_x.evidencias.relevancia import (
@@ -55,11 +58,20 @@ from raio_x.evidencias.tipos import (
     Natureza,
     Revisao,
     SituacaoDoClaim,
+    SituacaoPorPolitica,
     TipoEvidencia,
     Veredito,
     VersaoDoClaim,
 )
+from raio_x.frescor import FrescorRecusado, PoliticaFrescor, Situacao
+from raio_x.mascara_cpf import mascarar_cpf_no_nome
 from raio_x.observacoes import Linha
+from raio_x.site.extracao import (
+    LIMITE_TRECHO,
+    ExtracaoInvalida,
+    campos_da_empresa,
+    extrair,
+)
 from raio_x.verificacao_evidencia import _textos_pagina, trecho_na_pagina
 
 MIN_TRECHO = 8
@@ -69,6 +81,54 @@ MAX_CAMPO = 200
 MAX_URL = 2048
 MAX_REVISOR = 200
 MAX_MOTIVO = 2000
+
+
+VERSAO_SITE = "site-2"
+# Mesmo nome do manifesto (conferido no teste), sem importar o conector no domínio.
+FONTES_SITE = frozenset({"site", "Sites das empresas (HTTPX + lxml, Extruct)"})
+
+
+# Títulos do manifesto de políticas e origem da migração. Não derivar da URL.
+FONTES_DE_FRESCOR = {
+    "Dados abertos RFB/CNPJ": "rfb",
+    "OpenStreetMap (Geofabrik + Pyosmium)": "osm",
+    "Sites das empresas (HTTPX + lxml, Extruct)": "site",
+    "Busca web": "busca_web",
+    "Agregadores de links": "agregadores_de_links",
+    "Google Maps": "google_maps",
+    "Instagram": "instagram",
+    "LinkedIn": "linkedin",
+    "Reclame Aqui": "reclame_aqui",
+    "BrasilAPI: CNPJ": "brasilapi_cnpj",
+    "BrasilAPI: CEP e geocodificação": "brasilapi_cep",
+    "legado-beta": "legado_beta",
+}
+
+
+def recortes_do_site(url: str, pagina: str) -> dict[tuple[str, str, str, str], str]:
+    """Reproduz cada achado nos bytes guardados. O chamador não escolhe intervalos.
+
+    A chave contém campo, valor canônico, versão e contexto do mesmo achado.
+    O contexto não sai da memória. O serviço guarda somente o recorte reproduzido.
+    """
+    try:
+        dados = extrair(url, pagina)
+    except ExtracaoInvalida:
+        return {}
+    saida: dict[tuple[str, str, str, str], str] = {}
+    for campo, achado in campos_da_empresa(dados):
+        origem = achado.origem
+        bruto = origem.recorte
+        # O telefone já é a correspondência exata conferida pelo extrator.
+        # Nunca há autorização para liberar os caracteres vizinhos.
+        protegido = bruto if campo == "telefone" else mascarar_cpf_no_nome(bruto)
+        if campo in ("email", "perfil_social") and protegido != bruto:
+            continue
+        if not protegido or len(protegido) > LIMITE_TRECHO:
+            continue
+        chave = (campo, achado.valor, f"{VERSAO_SITE}/{origem.via}", origem.trecho)
+        saida.setdefault(chave, protegido)
+    return saida
 
 
 def _agora() -> datetime:
@@ -170,6 +230,13 @@ def _revisao(linha: Linha) -> Revisao:
 
 def _igual(existente: Linha, dados: Linha) -> bool:
     return all(existente.get(k) == v for k, v in dados.items())
+
+
+def _coleta_da_evidencia(valor: str) -> datetime:
+    try:
+        return datetime.fromisoformat(valor)
+    except (TypeError, ValueError):
+        raise FrescorRecusado("instante_invalido") from None
 
 
 def _hash_do_valor(valor: str) -> str:
@@ -310,9 +377,16 @@ class ServicoEvidencias:
         snapshot = _do_workspace(
             self._obs.obter_snapshot(ws, snapshot_id), ws, "O Snapshot"
         )
-        if observation_id is not None:
+        obs = (
             self._observacao_do_snapshot(ws, observation_id, snapshot["snapshot_id"])
-        self._conferir_literal(ws, snapshot, trecho)
+            if observation_id is not None
+            else None
+        )
+        pagina = self._pagina(ws, snapshot)
+        if obs and str(obs.get("versao_extracao", "")).startswith(VERSAO_SITE + "/"):
+            trecho = self._conferir_site(ws, snapshot, obs, url, pagina, trecho)
+        else:
+            self._conferir_literal(pagina, trecho)
         restrita = self._fonte_restrita(ws, snapshot)
         dados: Linha = {
             "snapshot_id": snapshot["snapshot_id"],
@@ -349,7 +423,7 @@ class ServicoEvidencias:
             )
         return linha
 
-    def _conferir_literal(self, ws: str, snapshot: Linha, trecho: str) -> None:
+    def _pagina(self, ws: str, snapshot: Linha) -> str:
         conteudo = self._obs.ler_conteudo(ws, snapshot["sha256"])
         if conteudo is None:
             raise ReferenciaInexistente(
@@ -359,7 +433,34 @@ class ServicoEvidencias:
             raise ConteudoDivergente(
                 "O conteúdo do Snapshot não confere com o SHA-256 registrado; nada foi gravado."
             )
-        pagina = conteudo.decode("utf-8", errors="replace")
+        return conteudo.decode("utf-8", errors="replace")
+
+    def _conferir_site(
+        self, ws: str, snapshot: Linha, obs: Linha, url: str, pagina: str, trecho: str
+    ) -> str:
+        ocorrencia = _do_workspace(
+            self._obs.obter_ocorrencia(ws, snapshot["occurrence_id"]),
+            ws,
+            "A ocorrência de origem",
+        )
+        if (
+            ocorrencia.get("fonte") not in FONTES_SITE
+            or url != ocorrencia.get("referencia_de_origem")
+            or obs.get("occurrence_id") != snapshot["occurrence_id"]
+        ):
+            raise ReferenciaInexistente("A origem não corresponde ao Snapshot.")
+        chave = (obs["campo"], obs["valor"], obs["versao_extracao"])
+        for k, recorte in recortes_do_site(url, pagina).items():
+            if (
+                k[:3] == chave
+                and trecho in (k[3].strip(), recorte)
+                and len(normalizar(recorte)) >= MIN_TRECHO
+            ):
+                return recorte
+        raise TrechoNaoEncontrado("O trecho não comprova o campo na página de origem.")
+
+    @staticmethod
+    def _conferir_literal(pagina: str, trecho: str) -> None:
         if len(normalizar(trecho)) < MIN_TRECHO or not trecho_na_pagina(
             trecho, _textos_pagina(pagina)
         ):
@@ -451,6 +552,10 @@ class ServicoEvidencias:
         """Todas as Evidences ligadas ao Claim, inclusive as que não o sustentam, na ordem do vínculo."""
         ws = validar_workspace(workspace_id)
         claim = self._claim_de(ws, claim_id)
+        return self._vinculos(claim)
+
+    def _vinculos(self, claim: Claim) -> tuple[EvidenciaDoClaim, ...]:
+        ws = claim.workspace_id
         return tuple(
             EvidenciaDoClaim(
                 _ref(r),
@@ -529,36 +634,152 @@ class ServicoEvidencias:
                 "O prazo precisa ser um intervalo de tempo positivo."
             )
         claim = self._claim_de(ws, claim_id)
-        todas = self.evidencias_do_claim(ws, claim.claim_id)
-        sustentam_o_claim = sustentam(todas)
+        agora = datetime.fromisoformat(self._instante())
+        todas, atuais, conflito = self._para_calculo(claim, agora)
         estado = derivar_estado(
-            sustentam_o_claim,
-            conflito=not aceita_varios_valores(claim.campo)
-            and em_conflito(self._valores_por_evidencia(ws, claim)),
-            agora=datetime.fromisoformat(self._instante()),
+            sustentam(atuais),
+            conflito=conflito,
+            houve_apoio=bool(sustentam(todas)),
+            agora=agora,
             prazo=prazo,
         )
-        return SituacaoDoClaim(claim, estado, self.valor_vigente(ws, claim_id), todas)
+        return SituacaoDoClaim(claim, estado, self.valor_vigente(ws, claim_id), atuais)
 
-    def _valores_por_evidencia(self, ws: str, claim: Claim) -> list[tuple[str, str]]:
-        """Pares `(evidence_id, hash do valor)` das evidências que se pronunciam, para o alvo e campo.
+    def situacao_por_politica(
+        self, workspace_id: str, claim_id: str, *, politica: PoliticaFrescor
+    ) -> SituacaoPorPolitica:
+        """O Claim vence quando vence o último apoio, mesmo que coletado antes."""
+        ws = validar_workspace(workspace_id)
+        claim = self._claim_de(ws, claim_id)
+        agora = self._agora()
+        todas, atuais, conflito = self._para_calculo(claim, agora)
+        apoios = sustentam(atuais)
+        estado = estado_antes_do_frescor(
+            apoios, conflito=conflito, houve_apoio=bool(sustentam(todas))
+        )
+        prazo = vence_em = None
+        if estado is None:
+            campo = normalizar(claim.campo)
+            avaliacoes = (
+                politica.avaliar(
+                    campo,
+                    self._fonte_de_frescor(ws, e.evidencia.snapshot_id),
+                    coletado_em=_coleta_da_evidencia(e.evidencia.coletada_em),
+                    agora=agora,
+                )
+                for e in apoios
+            )
+            ultima = max(avaliacoes, key=lambda a: a.vence_em)
+            prazo, vence_em = ultima.prazo, ultima.vence_em
+            estado = estado_com_frescor(
+                apoios, vencido=ultima.situacao is Situacao.VENCIDO
+            )
+        return SituacaoPorPolitica(
+            claim,
+            estado,
+            self.valor_vigente(ws, claim_id),
+            atuais,
+            prazo,
+            vence_em,
+            politica.hash,
+        )
 
-        Entram as evidências do Claim e as dos Claims irmãos (mesmo alvo e campo) que sustentam
-        ou que divergem pelo método `campo` (a observação mostra outro valor). O valor registrado
-        no próprio Claim **não** entra: a afirmação não é evidência (L-104). Guardar o
-        `evidence_id` junto do valor impede contar a mesma Evidence duas vezes quando ela está
-        ligada a Claims irmãos com valores diferentes.
-        """
+    def _fonte_de_frescor(self, ws: str, snapshot_id: str) -> str:
+        snapshot = _do_workspace(
+            self._obs.obter_snapshot(ws, snapshot_id), ws, "O Snapshot"
+        )
+        origem = _do_workspace(
+            self._obs.obter_ocorrencia(ws, snapshot["occurrence_id"]),
+            ws,
+            "A ocorrência de origem",
+        )
+        politica = origem.get("politica_fonte")
+        if not isinstance(politica, str) or politica not in FONTES_DE_FRESCOR:
+            raise FrescorRecusado("fonte_desconhecida")
+        return FONTES_DE_FRESCOR[politica]
+
+    def _pagina_de_site(self, e: Evidence, obs: Linha) -> bool:
+        """A URL publicada por um cadastro pode ser comum a várias edições."""
+        ws = e.workspace_id
+        snapshot = self._obs.obter_snapshot(ws, e.snapshot_id)
+        if (
+            not snapshot
+            or snapshot.get("workspace_id") != ws
+            or snapshot.get("snapshot_id") != e.snapshot_id
+        ):
+            return False
+        oid = snapshot.get("occurrence_id")
+        if not isinstance(oid, str) or not oid or obs.get("occurrence_id") != oid:
+            return False
+        origem = self._obs.obter_ocorrencia(ws, oid)
+        # A política de acesso pode mudar entre duas leituras do mesmo site.
+        return (
+            origem is not None
+            and origem.get("workspace_id") == ws
+            and origem.get("occurrence_id") == oid
+            and origem.get("fonte") in FONTES_SITE
+            and origem.get("referencia_de_origem") == e.url_origem
+        )
+
+    def _observada_no_alvo(self, e: Evidence, alvo: Alvo) -> bool:
+        if not e.observation_id:
+            return False
+        obs = self._obs.obter_observacao(e.workspace_id, e.observation_id)
+        if (
+            not obs
+            or obs.get("workspace_id") != e.workspace_id
+            or obs.get("observation_id") != e.observation_id
+            or obs.get("snapshot_id") != e.snapshot_id
+        ):
+            return False
+        # Sem alvo explícito, vale o vínculo com o Claim deste alvo (claims_site).
+        return (obs.get("alvo_tipo"), obs.get("alvo_id")) in (
+            (None, None),
+            (alvo.tipo, alvo.id),
+        ) and self._pagina_de_site(e, obs)
+
+    def _para_calculo(
+        self, claim: Claim, agora: datetime
+    ) -> tuple[tuple[EvidenciaDoClaim, ...], tuple[EvidenciaDoClaim, ...], bool]:
+        """Histórico do Claim, vínculos não substituídos e conflito atual."""
+        ws, alvo = claim.workspace_id, claim.alvo
+        linhas = self._arm.listar_claims_do_alvo(ws, alvo.tipo, alvo.id)
+        por_claim = {irmao: self._vinculos(irmao) for irmao in map(_claim, linhas)}
+        todas = por_claim[claim]
+        # Uma observação de outro campo pode comprovar que a página mudou.
+        unicas = {
+            v.evidencia.evidence_id: v.evidencia
+            for vinculos in por_claim.values()
+            for v in vinculos
+        }
+        substituidas = evidencias_substituidas(
+            (e for e in unicas.values() if self._observada_no_alvo(e, alvo)),
+            agora=agora,
+        )
+        atuais = tuple(e for e in todas if e.ref.evidence_id not in substituidas)
+        conflito = not aceita_varios_valores(claim.campo) and em_conflito(
+            self._valores_por_evidencia(claim, por_claim, substituidas)
+        )
+        return todas, atuais, conflito
+
+    @staticmethod
+    def _valores_por_evidencia(
+        claim: Claim,
+        por_claim: dict[Claim, tuple[EvidenciaDoClaim, ...]],
+        substituidas: set[str],
+    ) -> list[tuple[str, str]]:
+        """Pares de ID e hash do mesmo campo. Vários vínculos não criam evidências (L-104)."""
         pares: list[tuple[str, str]] = []
         chave = normalizar(claim.campo)
-        for linha in self._arm.listar_claims_do_alvo(
-            ws, claim.alvo.tipo, claim.alvo.id
-        ):
-            irmao = _claim(linha)
+        for irmao, vinculos in por_claim.items():
             if normalizar(irmao.campo) != chave:
                 continue
-            for e in self.evidencias_do_claim(ws, irmao.claim_id):
+            for e in vinculos:
                 valor = e.ref.valor_sha256
-                if valor is not None and _se_pronuncia(e.ref):
+                if (
+                    e.ref.evidence_id not in substituidas
+                    and valor is not None
+                    and _se_pronuncia(e.ref)
+                ):
                     pares.append((e.ref.evidence_id, valor))
         return pares

@@ -117,12 +117,12 @@ if modo == "escrita":
 else:
     ler = comandos.ler_extrato
 
-    def na_transicao(extrato):
+    def na_transicao(extrato, *, estabelecimentos):
         anunciar("transicao")
         if modo.startswith("SIG"):
             os.kill(os.getpid(), getattr(signal, modo))
             time.sleep(30)
-        return ler(extrato)
+        return ler(extrato, estabelecimentos=estabelecimentos)
 
     comandos.ler_extrato = na_transicao
 sys.exit(comandos.executar(argv))

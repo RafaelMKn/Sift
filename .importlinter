@@ -159,6 +159,19 @@ forbidden_modules =
     raio_x.catalogo
     raio_x.provedores_ia
 
+[importlinter:contract:icp-historico]
+name = Histórico do ICP não depende de infraestrutura, IA ou qualificação
+type = forbidden
+source_modules = raio_x.icp_historico
+forbidden_modules =
+    raio_x.db
+    raio_x.web
+    raio_x.coleta
+    raio_x.catalogo
+    raio_x.provedores_ia
+    raio_x.validador_ia
+    raio_x.qualificacao
+
 [importlinter:contract:camadas]
 name = Dependências seguem das interfaces ao núcleo compartilhado
 type = layers
@@ -178,7 +191,7 @@ layers =
     evidencias
     analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : planejador_ia : site
     orquestracao
-    observacoes : pistas : discovery : frescor
+    observacoes : pistas : discovery : frescor : reputacao : icp_historico
     empresas
     coleta : db : catalogo : provedores_ia
     erros : sanitizacao : arquivos : observabilidade : mascara_cpf
@@ -189,3 +202,6 @@ ignore_imports =
     raio_x.coleta -> raio_x.site.conector
     raio_x.db.importar -> raio_x.guardrails_url
     raio_x.db.importar -> raio_x.liberacao
+    raio_x.catalogo.modelo -> raio_x.guardrails_url
+    raio_x.catalogo.modelo -> raio_x.empresas
+    raio_x.catalogo.cnes -> raio_x.empresas

@@ -6,7 +6,7 @@ Quem faz: **Tech Lead**, **DevOps**, **QA** ou **Rafael** (mantenedor, `RafaelMK
 
 Nos comandos, troque `v1.2.3` pela tag e rode na raiz do clone, no commit candidato, com o [ambiente de desenvolvimento](../../../README.md#preparar-o-ambiente) instalado.
 
-**Use um terminal novo, sem as variáveis do [runbook de operação](operacao-beta.md#antes-de-começar).** Com `SAIDA` definida, os testes de implantação fazem backup e reversão na pasta de dados do operador. Por isso, os comandos que rodam esses testes começam com `env -u`, que tira as variáveis.
+Use um terminal novo, sem as variáveis do [runbook de operação](operacao-beta.md#antes-de-começar). Os testes de implantação não as leem, mas `scripts/staging.sh` e `./subir.sh` leem.
 
 ```text
 Versão (tag):
@@ -25,11 +25,11 @@ Preenchido por:
   - Resultado:
 - [ ] **Limites medidos.** Quem: DevOps. Como verificar: [#51](https://github.com/RafaelMKn/Sift/issues/51) fechada, e cada linha dela em [Pendências do Beta](operacao-beta.md#pendências-do-beta) trocada pelo número medido, com a origem.
   - Resultado:
-- [ ] **Commit candidato verde.** Quem: QA. Como verificar: `env -u SIFT_LOCAL_ROOT -u SAIDA -u PORTA ./verificar.sh tudo` e `./verificar.sh e2e` saem com 0 no commit candidato, sem etapa `PULADO`, e a página `https://github.com/RafaelMKn/Sift/commit/<SHA>/checks` não tem check vermelho.
+- [ ] **Commit candidato verde.** Quem: QA. Como verificar: `./verificar.sh tudo` e `./verificar.sh e2e` saem com 0 no commit candidato, sem etapa `PULADO`, e a página `https://github.com/RafaelMKn/Sift/commit/<SHA>/checks` não tem check vermelho.
   - Resultado:
 - [ ] **Versão do pacote igual à tag.** Quem: DevOps, por PR antes da tag; o Tech Lead define o número. Como verificar: `grep -m1 '^version' pyproject.toml` e `grep -m1 '"version"' web/package.json` mostram a versão da tag, sem o `v`. Esse número é gravado como `versao_codigo` em cada rodada; em 23/12/2026 os dois dizem `0.1.0`.
   - Resultado:
-- [ ] **Aviso de IA em dia.** Quem: DevOps, por PR antes da tag. Como verificar: a seção [Configurar a IA](../../instalacao.md#configurar-a-ia) diz se a aplicação gera hipótese de oportunidade, conforme o estado da [#326](https://github.com/RafaelMKn/Sift/issues/326) no commit candidato.
+- [ ] **Aviso de IA em dia.** Quem: DevOps, por PR antes da tag. Como verificar: a seção [Configurar a IA](../../instalacao.md#configurar-a-ia) diz se a aplicação gera hipótese de oportunidade, conforme o commit candidato. Rode `git grep -n proposicao_ia -- src ':!src/raio_x/proposicao_ia.py'`: sem nenhuma linha, a aplicação ainda não gera hipótese, e o texto tem de dizer isso; se aparecer a chamada da [#326](https://github.com/RafaelMKn/Sift/issues/326), ela gera, e o aviso de que ainda não gera tem de sair.
   - Resultado:
 
 ## Segurança e dados
@@ -70,7 +70,20 @@ Preenchido por:
 
 ## Operação ensaiada
 
-Tudo com dados sintéticos, no commit candidato, num terminal novo em que o `HOME` é uma pasta vazia (`export HOME="$(mktemp -d)"`). Assim, o `~` dos comandos e as variáveis do runbook não alcançam a instalação de verdade. O [staging](staging.md) também serve, em outro terminal: ele lê as mesmas variáveis.
+Tudo com dados sintéticos, no commit candidato, num terminal novo em que o `HOME` e a pasta atual são uma pasta temporária vazia:
+
+```bash
+ENSAIO="$(mktemp -d)" && cd "$ENSAIO" && export HOME="$ENSAIO"
+pwd; echo ~
+```
+
+Só continue se as duas linhas mostrarem a mesma pasta temporária. Assim, o `git clone` da instalação, o `~` dos comandos e as variáveis do runbook não alcançam o clone nem a instalação de verdade. O [staging](staging.md) também serve, em outro terminal: ele lê as mesmas variáveis.
+
+No fim, pare a aplicação, apague a pasta, que tem cópias dos dados do ensaio, e feche o terminal:
+
+```bash
+cd / && rm -rf -- "${ENSAIO:?}"
+```
 
 - [ ] **Instalação do zero.** Quem: DevOps. Como verificar: siga a [instalação](../../instalacao.md) num `HOME` vazio; `/api/status` responde e `/` devolve `200`.
   - Resultado:
@@ -78,7 +91,7 @@ Tudo com dados sintéticos, no commit candidato, num terminal novo em que o `HOM
   - Resultado:
 - [ ] **Atualização e volta de versão.** Quem: DevOps. Como verificar: num clone temporário, crie duas tags locais (sem enviar), implante a segunda sobre a primeira, mude um dado e rode `scripts/reverter.sh`; `atual` volta à primeira e o dado volta ao valor anterior.
   - Resultado:
-- [ ] **Implantação que falha não derruba a versão ativa.** Quem: DevOps. Como verificar: `env -u SIFT_LOCAL_ROOT -u SAIDA -u PORTA .venv/bin/pytest -q tests/engenharia/test_ef_17_release_rollback.py` passa.
+- [ ] **Implantação que falha não derruba a versão ativa.** Quem: DevOps. Como verificar: `.venv/bin/pytest -q tests/engenharia/test_ef_17_release_rollback.py` passa.
   - Resultado:
 - [ ] **Caminho de volta combinado.** Quem: DevOps. Como verificar: a issue do release diz qual versão e qual backup valem se algo der errado. No primeiro release não há versão anterior: o caminho é restaurar o backup e voltar ao clone.
   - Resultado:

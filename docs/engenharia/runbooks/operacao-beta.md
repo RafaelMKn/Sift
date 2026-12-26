@@ -44,10 +44,10 @@ O JSON traz `saida`, a pasta de dados em uso, e `ia.configurado`. O `readlink` m
 
 ## Parar
 
-Use `Ctrl+C` no terminal da aplicação. Se o terminal foi fechado e ela continuou no ar, encerre pelo processo, com as [variáveis](#antes-de-começar) definidas. Sem `PORTA`, o comando recusa, para não encerrar outras instâncias:
+Use `Ctrl+C` no terminal da aplicação. Se o terminal foi fechado e ela continuou no ar, encerre pelo processo, com as [variáveis](#antes-de-começar) definidas. Use a porta numérica exata. O comando recusa valores vazios ou com caracteres não numéricos.
 
 ```bash
-pkill -TERM -f "raio_x web .*--porta ${PORTA:?}"
+[[ ${PORTA:?} =~ ^[0-9]+$ ]] && pkill -TERM -f "raio_x web .*--porta ${PORTA}( |\$)"
 ```
 
 Uma tarefa que estava rodando volta à fila na próxima subida, e os itens já concluídos não são refeitos ([executor e subida](../execucao-tarefas.md#executor-e-subida)). Tarefa pausada continua pausada.
@@ -105,14 +105,15 @@ O backup cobre `saida/`, com os dois bancos SQLite. Ficam de fora:
 
 ## Restaurar
 
-Primeiro ensaie numa pasta vazia, sem tocar nos dados atuais. Troque o nome do arquivo pelo seu:
+Primeiro ensaie numa pasta vazia, sem tocar nos dados atuais. Ela é criada fechada para os outros usuários da máquina, e os dados vão para dentro dela. Troque o nome do arquivo pelo seu:
 
 ```bash
 BACKUP=~/backups-sift/sift-backup-20261231T120000Z.tar.gz
-"$SIFT" restaurar "$BACKUP" ~/ensaio-restauracao
+TESTE_RESTORE="$(mktemp -d "$HOME/ensaio-restauracao.XXXXXXXX")" &&
+  "$SIFT" restaurar "$BACKUP" "$TESTE_RESTORE/saida"
 ```
 
-Se terminar com `Restaurado em:`, o arquivo está íntegro. Apague a pasta do ensaio (`rm -r ~/ensaio-restauracao`), pare a aplicação e restaure de verdade:
+Apague a pasta criada para o ensaio com `rm -r -- "${TESTE_RESTORE:?}"`. Só prossiga se o ensaio terminou com `Restaurado em:`. Pare a aplicação e restaure os dados em uso.
 
 ```bash
 "$SIFT" restaurar "$BACKUP" "$SAIDA" --substituir
