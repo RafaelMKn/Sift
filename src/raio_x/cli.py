@@ -66,6 +66,7 @@ from raio_x.provedores_ia import (
 if TYPE_CHECKING:
     from raio_x.db.sqlite import ArmazenamentoSqlite
     from raio_x.web.empresas_leitura import BaseDeEmpresas
+    from raio_x.web.estrategia import Estrategia
     from raio_x.web.prospeccoes import FabricaDeProspeccao
     from raio_x.web.tarefas import ExecucaoDuravel
 
@@ -502,6 +503,23 @@ def ligar_empresas(
     return BaseDeEmpresas(workspace_id, abrir, dossie)
 
 
+def ligar_estrategia(
+    saida: Path | str, workspace_id: str = WORKSPACE_BETA
+) -> "Estrategia":
+    """Raiz de composição da estratégia (#329): uma conexão por uso, no Workspace do servidor."""
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.web.estrategia import Estrategia
+
+    pasta = pasta_do_banco(Path(saida).resolve())
+
+    @contextmanager
+    def abrir() -> Iterator[Any]:
+        with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
+            yield armazenamento.qualificacoes
+
+    return Estrategia(workspace_id, abrir)
+
+
 def _raiz_do_catalogo(a) -> str | None:
     """A raiz do catálogo que liga a prospecção: `--catalogo` vence `SIFT_CATALOGO_RAIZ`."""
     return a.catalogo or os.environ.get("SIFT_CATALOGO_RAIZ") or None
@@ -626,6 +644,7 @@ def _app_da_web(a, execucao):
             host=a.host,
             execucao=execucao,
             empresas=empresas,
+            estrategia=ligar_estrategia(a.saida),
             investigacao=investigacao,
         )
     from raio_x.db.sqlite import pasta_do_banco
@@ -637,6 +656,7 @@ def _app_da_web(a, execucao):
         investigacao=investigacao,
         execucao=execucao,
         empresas=empresas,
+        estrategia=ligar_estrategia(a.saida),
     )
 
 

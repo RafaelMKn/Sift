@@ -184,6 +184,59 @@
         "title": "ApelidoDaEmpresa",
         "type": "object"
       },
+      "AtivacaoDaPolitica": {
+        "properties": {
+          "autor": {
+            "title": "Autor",
+            "type": "string"
+          },
+          "em": {
+            "format": "date-time",
+            "title": "Em",
+            "type": "string"
+          },
+          "limiar_de_fit": {
+            "title": "Limiar De Fit",
+            "type": "integer"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "versao",
+          "limiar_de_fit",
+          "autor",
+          "em"
+        ],
+        "title": "AtivacaoDaPolitica",
+        "type": "object"
+      },
+      "AtivacaoDoIcp": {
+        "properties": {
+          "autor": {
+            "title": "Autor",
+            "type": "string"
+          },
+          "em": {
+            "format": "date-time",
+            "title": "Em",
+            "type": "string"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "versao",
+          "autor",
+          "em"
+        ],
+        "title": "AtivacaoDoIcp",
+        "type": "object"
+      },
       "Body_previa_lote_api_tarefas_lote_previa_post": {
         "properties": {
           "arquivo": {
@@ -502,6 +555,35 @@
         "title": "DetalheDoErro",
         "type": "object"
       },
+      "DetalheDoErroDaEstrategia": {
+        "properties": {
+          "campo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campo"
+          },
+          "codigo": {
+            "title": "Codigo",
+            "type": "string"
+          },
+          "mensagem": {
+            "title": "Mensagem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "codigo",
+          "mensagem"
+        ],
+        "title": "DetalheDoErroDaEstrategia",
+        "type": "object"
+      },
       "DetalheDoErroDeEmpresas": {
         "properties": {
           "codigo": {
@@ -700,6 +782,34 @@
         "title": "Estado",
         "type": "string"
       },
+      "EstadoDaEstrategia": {
+        "properties": {
+          "icp": {
+            "$ref": "#/components/schemas/IcpDaEstrategia"
+          },
+          "limiares": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Limiares",
+            "type": "array"
+          },
+          "pesos_iniciais": {
+            "$ref": "#/components/schemas/PesosDoRanking"
+          },
+          "politica": {
+            "$ref": "#/components/schemas/PoliticaDaEstrategia"
+          }
+        },
+        "required": [
+          "politica",
+          "icp",
+          "limiares",
+          "pesos_iniciais"
+        ],
+        "title": "EstadoDaEstrategia",
+        "type": "object"
+      },
       "EstadoDoItem": {
         "enum": [
           "pendente",
@@ -869,6 +979,41 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "IcpDaEstrategia": {
+        "properties": {
+          "ativa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersaoDoIcp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ativacoes": {
+            "items": {
+              "$ref": "#/components/schemas/AtivacaoDoIcp"
+            },
+            "title": "Ativacoes",
+            "type": "array"
+          },
+          "rascunhos": {
+            "items": {
+              "$ref": "#/components/schemas/VersaoDoIcp"
+            },
+            "title": "Rascunhos",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ativa",
+          "rascunhos",
+          "ativacoes"
+        ],
+        "title": "IcpDaEstrategia",
         "type": "object"
       },
       "InicioDaAtualizacao": {
@@ -1415,6 +1560,37 @@
         "title": "PedidoConsulta",
         "type": "object"
       },
+      "PedidoDeAtivacao": {
+        "additionalProperties": false,
+        "properties": {
+          "autor": {
+            "title": "Autor",
+            "type": "string"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          },
+          "versao_ativa": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versao Ativa"
+          }
+        },
+        "required": [
+          "versao",
+          "versao_ativa",
+          "autor"
+        ],
+        "title": "PedidoDeAtivacao",
+        "type": "object"
+      },
       "PedidoDeCriacao": {
         "additionalProperties": false,
         "properties": {
@@ -1466,6 +1642,85 @@
           }
         },
         "title": "PedidoDeDuplicacao",
+        "type": "object"
+      },
+      "PedidoDeIcp": {
+        "additionalProperties": false,
+        "properties": {
+          "impeditivos": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Impeditivos",
+            "type": "array"
+          },
+          "obrigatorios": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Obrigatorios",
+            "type": "array"
+          },
+          "opcionais": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Opcionais",
+            "type": "array"
+          }
+        },
+        "required": [
+          "obrigatorios",
+          "impeditivos",
+          "opcionais"
+        ],
+        "title": "PedidoDeIcp",
+        "type": "object"
+      },
+      "PedidoDePesos": {
+        "additionalProperties": false,
+        "properties": {
+          "cobertura": {
+            "title": "Cobertura",
+            "type": "integer"
+          },
+          "fit": {
+            "title": "Fit",
+            "type": "integer"
+          },
+          "forca_da_oportunidade": {
+            "title": "Forca Da Oportunidade",
+            "type": "integer"
+          },
+          "icp_opcional": {
+            "title": "Icp Opcional",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fit",
+          "icp_opcional",
+          "forca_da_oportunidade",
+          "cobertura"
+        ],
+        "title": "PedidoDePesos",
+        "type": "object"
+      },
+      "PedidoDeRascunho": {
+        "additionalProperties": false,
+        "properties": {
+          "limiar_de_fit": {
+            "title": "Limiar De Fit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limiar_de_fit"
+        ],
+        "title": "PedidoDeRascunho",
         "type": "object"
       },
       "PedidoDeSelecao": {
@@ -1535,6 +1790,69 @@
           }
         },
         "title": "PedidoLote",
+        "type": "object"
+      },
+      "PesosDoRanking": {
+        "properties": {
+          "cobertura": {
+            "title": "Cobertura",
+            "type": "integer"
+          },
+          "fit": {
+            "title": "Fit",
+            "type": "integer"
+          },
+          "forca_da_oportunidade": {
+            "title": "Forca Da Oportunidade",
+            "type": "integer"
+          },
+          "icp_opcional": {
+            "title": "Icp Opcional",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fit",
+          "icp_opcional",
+          "forca_da_oportunidade",
+          "cobertura"
+        ],
+        "title": "PesosDoRanking",
+        "type": "object"
+      },
+      "PoliticaDaEstrategia": {
+        "properties": {
+          "ativa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersaoDaPolitica"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ativacoes": {
+            "items": {
+              "$ref": "#/components/schemas/AtivacaoDaPolitica"
+            },
+            "title": "Ativacoes",
+            "type": "array"
+          },
+          "rascunhos": {
+            "items": {
+              "$ref": "#/components/schemas/VersaoDaPolitica"
+            },
+            "title": "Rascunhos",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ativa",
+          "rascunhos",
+          "ativacoes"
+        ],
+        "title": "PoliticaDaEstrategia",
         "type": "object"
       },
       "ProspeccaoResposta": {
@@ -1668,6 +1986,71 @@
         "title": "ProspeccaoResposta",
         "type": "object"
       },
+      "RascunhoDaPolitica": {
+        "properties": {
+          "criada": {
+            "title": "Criada",
+            "type": "boolean"
+          },
+          "limiar_de_fit": {
+            "title": "Limiar De Fit",
+            "type": "integer"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "versao",
+          "limiar_de_fit",
+          "criada"
+        ],
+        "title": "RascunhoDaPolitica",
+        "type": "object"
+      },
+      "RascunhoDoIcp": {
+        "properties": {
+          "criada": {
+            "title": "Criada",
+            "type": "boolean"
+          },
+          "impeditivos": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Impeditivos",
+            "type": "array"
+          },
+          "obrigatorios": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Obrigatorios",
+            "type": "array"
+          },
+          "opcionais": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Opcionais",
+            "type": "array"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "versao",
+          "obrigatorios",
+          "impeditivos",
+          "opcionais",
+          "criada"
+        ],
+        "title": "RascunhoDoIcp",
+        "type": "object"
+      },
       "RecursoDaEmpresa": {
         "properties": {
           "fonte": {
@@ -1706,6 +2089,18 @@
           "gravado_em"
         ],
         "title": "RecursoDaEmpresa",
+        "type": "object"
+      },
+      "RespostaDeErroDaEstrategia": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/DetalheDoErroDaEstrategia"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "RespostaDeErroDaEstrategia",
         "type": "object"
       },
       "RespostaDeErroDeEmpresas": {
@@ -1907,6 +2302,61 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VersaoDaPolitica": {
+        "properties": {
+          "limiar_de_fit": {
+            "title": "Limiar De Fit",
+            "type": "integer"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "versao",
+          "limiar_de_fit"
+        ],
+        "title": "VersaoDaPolitica",
+        "type": "object"
+      },
+      "VersaoDoIcp": {
+        "properties": {
+          "impeditivos": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Impeditivos",
+            "type": "array"
+          },
+          "obrigatorios": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Obrigatorios",
+            "type": "array"
+          },
+          "opcionais": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Opcionais",
+            "type": "array"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "versao",
+          "obrigatorios",
+          "impeditivos",
+          "opcionais"
+        ],
+        "title": "VersaoDoIcp",
         "type": "object"
       },
       "_Analise": {
@@ -2765,6 +3215,374 @@
           }
         },
         "summary": "Editar Briefing"
+      }
+    },
+    "/api/estrategia": {
+      "get": {
+        "operationId": "obter_estrategia_api_estrategia_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoDaEstrategia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Obter Estrategia"
+      }
+    },
+    "/api/estrategia/icp/ativacao": {
+      "post": {
+        "operationId": "ativar_icp_api_estrategia_icp_ativacao_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeAtivacao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoDaEstrategia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "A versão não existe (`versao_inexistente`)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Outra versão entrou em uso (`estrategia_mudou`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`autor_invalido`, `criterio_invalido`, `tipo_negocio_obrigatorio` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Ativar Icp"
+      }
+    },
+    "/api/estrategia/icp/rascunho": {
+      "post": {
+        "operationId": "rascunhar_icp_api_estrategia_icp_rascunho_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeIcp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RascunhoDoIcp"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Os critérios já estão em uso (`icp_ja_em_uso`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`criterio_invalido`, `tipo_negocio_obrigatorio`, `icp_invalido` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Rascunhar Icp"
+      }
+    },
+    "/api/estrategia/pesos/conferencia": {
+      "post": {
+        "operationId": "conferir_pesos_api_estrategia_pesos_conferencia_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDePesos"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PesosDoRanking"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`pesos_invalidos` ou `pedido_invalido`."
+          }
+        },
+        "summary": "Conferir Pesos"
+      }
+    },
+    "/api/estrategia/politica/ativacao": {
+      "post": {
+        "operationId": "ativar_politica_api_estrategia_politica_ativacao_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeAtivacao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoDaEstrategia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "A versão não existe (`versao_inexistente`)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Outra versão entrou em uso (`estrategia_mudou`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`autor_invalido` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Ativar Politica"
+      }
+    },
+    "/api/estrategia/politica/rascunho": {
+      "post": {
+        "operationId": "rascunhar_politica_api_estrategia_politica_rascunho_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeRascunho"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RascunhoDaPolitica"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O limiar já está em uso (`limiar_ja_em_uso`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`limiar_invalido` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Rascunhar Politica"
       }
     },
     "/api/fila": {

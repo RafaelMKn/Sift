@@ -36,6 +36,16 @@ export function EmpresasIcon() {
   );
 }
 
+export function EstrategiaIcon() {
+  return (
+    <Icon>
+      <circle cx="12" cy="12" r="8.5" />
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3" />
+    </Icon>
+  );
+}
+
 export function FitIcon() {
   return (
     <Icon>
