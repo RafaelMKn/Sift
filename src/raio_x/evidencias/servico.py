@@ -698,6 +698,29 @@ class ServicoEvidencias:
             raise FrescorRecusado("fonte_desconhecida")
         return FONTES_DE_FRESCOR[politica]
 
+    def _pagina_de_site(self, e: Evidence, obs: Linha) -> bool:
+        """A URL publicada por um cadastro pode ser comum a várias edições."""
+        ws = e.workspace_id
+        snapshot = self._obs.obter_snapshot(ws, e.snapshot_id)
+        if (
+            not snapshot
+            or snapshot.get("workspace_id") != ws
+            or snapshot.get("snapshot_id") != e.snapshot_id
+        ):
+            return False
+        oid = snapshot.get("occurrence_id")
+        if not isinstance(oid, str) or not oid or obs.get("occurrence_id") != oid:
+            return False
+        origem = self._obs.obter_ocorrencia(ws, oid)
+        # A política de acesso pode mudar entre duas leituras do mesmo site.
+        return (
+            origem is not None
+            and origem.get("workspace_id") == ws
+            and origem.get("occurrence_id") == oid
+            and origem.get("fonte") in FONTES_SITE
+            and origem.get("referencia_de_origem") == e.url_origem
+        )
+
     def _observada_no_alvo(self, e: Evidence, alvo: Alvo) -> bool:
         if not e.observation_id:
             return False
@@ -705,6 +728,7 @@ class ServicoEvidencias:
         if (
             not obs
             or obs.get("workspace_id") != e.workspace_id
+            or obs.get("observation_id") != e.observation_id
             or obs.get("snapshot_id") != e.snapshot_id
         ):
             return False
@@ -712,7 +736,7 @@ class ServicoEvidencias:
         return (obs.get("alvo_tipo"), obs.get("alvo_id")) in (
             (None, None),
             (alvo.tipo, alvo.id),
-        )
+        ) and self._pagina_de_site(e, obs)
 
     def _para_calculo(
         self, claim: Claim, agora: datetime

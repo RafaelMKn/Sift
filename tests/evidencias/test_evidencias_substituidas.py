@@ -1,6 +1,7 @@
 """Mudança de página na consulta de Claims (#394), sem rede ou dados reais."""
 
 import hashlib
+import json
 from datetime import timedelta, timezone
 
 import pytest
@@ -17,9 +18,13 @@ from evidencias_sinteticas import (
 )
 from evidencias_sqlite_suporte import AGORA, abrir_backend, servico_sobre
 
+from raio_x import cli
+from raio_x.db.sqlite import pasta_do_banco
 from raio_x.evidencias import EstadoClaim, TrechoNaoEncontrado
+from raio_x.execucao.cadastro import FONTE as CADASTRO
 from raio_x.execucao.cadastro import POLITICA as RFB
 from raio_x.frescor import PoliticaFrescor
+from raio_x.oportunidades.entrada import conferir_claims, sustentacao
 from raio_x.rubricas import avaliar_cobertura
 from raio_x.site.manifesto import FONTE_SITES
 
@@ -67,6 +72,8 @@ class Cenario:
         *,
         url=URL,
         fonte=FONTE_SITES,
+        politica=FONTE_SITES,
+        referencia=None,
         observar=True,
         alvo_obs=None,
         falhar=False,
@@ -75,16 +82,24 @@ class Cenario:
         texto = f"Cadastro: {claim.valor}"
         conteudo = f"<p>{texto}</p>".encode()
         oid = f"obs-{sid}" if observar else None
+        origem = url if referencia is None else referencia
         if isinstance(self.obs, ObservacoesSinteticas):
-            self.obs.adicionar_snapshot(
-                ws, sid, conteudo, politica=fonte, capturado_em=em
+            snapshot = self.obs.adicionar_snapshot(
+                ws, sid, conteudo, politica=politica, capturado_em=em
+            )
+            oc = snapshot["occurrence_id"]
+            self.obs.ocorrencias[ws, oc].update(
+                fonte=fonte, referencia_de_origem=origem
             )
             if oid:
                 self.obs.adicionar_observacao(
                     ws, oid, sid, claim.campo, claim.valor, alvo_obs
                 )
+                self.obs.observacoes[ws, oid]["occurrence_id"] = oc
         else:
-            self._pagina_sqlite(claim, sid, em, url, fonte, conteudo, oid, alvo_obs)
+            self._pagina_sqlite(
+                claim, sid, em, origem, fonte, politica, conteudo, oid, alvo_obs
+            )
         ev = self.s.registrar_evidencia(
             ws,
             snapshot_id=sid,
@@ -96,10 +111,12 @@ class Cenario:
         self.s.vincular(ws, claim.claim_id, ev.evidence_id)
         return ev
 
-    def _pagina_sqlite(self, claim, sid, em, url, fonte, conteudo, oid, alvo):
+    def _pagina_sqlite(
+        self, claim, sid, em, origem, fonte, politica, conteudo, oid, alvo
+    ):
         ws = claim.workspace_id
         assert self.obs.inserir_ocorrencia(
-            ws, sid, "dominio", "example.com", "site", url, sid, fonte, AGORA
+            ws, sid, "dominio", "example.com", fonte, origem, sid, politica, AGORA
         )
         assert self.obs.gravar_snapshot(
             ws,
@@ -126,7 +143,7 @@ class Cenario:
                 alvo_id=alvo.id if alvo else None,
                 campo=claim.campo,
                 valor=claim.valor,
-                politica_fonte=fonte,
+                politica_fonte=politica,
                 versao_extracao="1",
                 lido_em=em.isoformat(),
             ),
@@ -203,8 +220,47 @@ def test_issue_394_retorno_ao_valor_inicial_cita_so_a_terceira_coleta(c, por_pol
     retorno = consultar()
     assert retorno.estado is EstadoClaim.OBSERVADO
     assert avaliar_cobertura("outro", [retorno]).evidencias == (terceira.evidence_id,)
+    (entrada,) = conferir_claims([retorno], WS_A, a.alvo)
+    assert sustentacao(entrada) == (terceira.evidence_id,)
     assert tuple(e.evidencia for e in retorno.evidencias) == (terceira,)
     assert c.s.evidencias_do_claim(*chave) == antes.evidencias + retorno.evidencias
+
+
+def test_issue_394_cli_preserva_revisoes_e_cita_so_a_terceira_coleta(tmp_path, capsys):
+    banco = abrir_backend("sqlite", tmp_path)
+    try:
+        c = Cenario(banco)
+        a = c.claim(NOME)
+        c.pagina(a, "primeira", INICIO)
+        c.pagina(c.claim(NOVO), "segunda", NOVA)
+        c.relogio.avancar(DIA)
+        terceira = c.pagina(a, "terceira", NOVA + DIA)
+        c.s.registrar_revisao(
+            WS_A,
+            a.claim_id,
+            revisor="teste",
+            motivo="Grafia",
+            valor_corrigido="Exemplo Revisto",
+        )
+    finally:
+        banco.fechar()
+    saida = tmp_path / "saida"
+    saida.mkdir()
+    banco.pasta.rename(pasta_do_banco(saida))
+    args = [
+        "evidencias",
+        "claim",
+        a.claim_id,
+        "--workspace",
+        WS_A,
+        "--saida",
+        str(saida),
+    ]
+    for prazo in ([], ["--prazo-dias", "3650"]):
+        assert cli.main([*args, *prazo]) == 0
+        dados = json.loads(capsys.readouterr().out)
+        assert [e["evidence_id"] for e in dados["evidencias"]] == [terceira.evidence_id]
+        assert [v["valor"] for v in dados["historico"]] == [NOME, "Exemplo Revisto"]
 
 
 def test_issue_394_telefone_retirado_e_observacao_compartilhada(c):
@@ -228,7 +284,9 @@ def test_issue_394_telefone_mantido(c):
 
 def test_issue_394_apoio_independente_no_limite_e_depois(c):
     claim = c.claim()
-    outra = c.pagina(claim, "cadastro", INICIO - DIA, url=OUTRA, fonte=RFB)
+    outra = c.pagina(
+        claim, "cadastro", INICIO - DIA, url=OUTRA, fonte=CADASTRO, politica=RFB
+    )
     tel = c.pagina(claim, "telefone", INICIO)
     c.pagina(c.claim(NOVO), "sem-telefone", NOVA)
     c.relogio.avancar(DIA)
@@ -245,6 +303,34 @@ def test_issue_394_apoio_independente_no_limite_e_depois(c):
         assert atual.prazo.dias == 3
         assert atual.prazo.regra == "fonte"
         c.relogio.avancar(timedelta(microseconds=1))
+
+
+@pytest.mark.parametrize("cadastro_primeiro", [False, True])
+def test_issue_394_mesma_url_nao_substitui_fonte_independente(c, cadastro_primeiro):
+    claim = c.claim()
+    rfb = {"fonte": CADASTRO, "politica": RFB}
+    primeiro, segundo = (rfb, {}) if cadastro_primeiro else ({}, rfb)
+    antiga = c.pagina(claim, "antiga", INICIO, **primeiro)
+    nova = c.pagina(claim, "nova", NOVA, **segundo)
+    coleta_site = NOVA if cadastro_primeiro else INICIO
+    c.conferir(claim, EstadoClaim.OBSERVADO, antiga, nova, vence=coleta_site + 10 * DIA)
+
+
+def test_issue_394_duas_edicoes_de_cadastro_mantem_os_dois_apoios(c):
+    claim = c.claim()
+    antiga = c.pagina(claim, "anterior", INICIO, fonte=CADASTRO, politica=RFB)
+    nova = c.pagina(claim, "seguinte", NOVA, fonte=CADASTRO, politica=RFB)
+    c.conferir(claim, EstadoClaim.OBSERVADO, antiga, nova, vence=NOVA + 3 * DIA)
+
+
+@pytest.mark.parametrize("origem", [{"fonte": "incerta"}, {"referencia": OUTRA}])
+def test_issue_394_origem_incerta_nao_substitui_pagina_restrita(c, origem):
+    claim = c.claim()
+    restrita = c.pagina(claim, "restrita", INICIO, politica=POLITICA_RESTRITA)
+    c.pagina(c.claim(NOVO), "outra", NOVA, **origem)
+    atual = c.conferir(claim, EstadoClaim.RESTRITO, restrita)
+    assert atual.evidencias[0].ref.valor_evidenciado is None
+    assert restrita.trecho is None
 
 
 @pytest.mark.parametrize("parcial", [False, True])
@@ -294,7 +380,9 @@ def test_issue_394_sem_prova_da_atualizacao(c, caso):
 def test_issue_394_livre_substituida_nao_libera_restrita(c):
     claim = c.claim()
     livre = c.pagina(claim, "livre", INICIO)
-    restrita = c.pagina(claim, "restrita", NOVA, fonte=POLITICA_RESTRITA)
+    restrita = c.pagina(
+        claim, "restrita", NOVA, fonte="site", politica=POLITICA_RESTRITA
+    )
     atual = c.conferir(claim, EstadoClaim.RESTRITO, livre, restrita, atuais=(restrita,))
     assert atual.evidencias[-1].ref.valor_evidenciado is None
     assert restrita.trecho is None
