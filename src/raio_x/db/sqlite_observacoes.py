@@ -197,12 +197,12 @@ def _anterior(criado_em: str, corte: datetime) -> bool:
 
 
 @dataclass
-class _Leitura:
+class ConexoesRetencao:
     tx: sqlite3.Connection
     snap: sqlite3.Connection
 
 
-def _leitura(caminho: Path) -> sqlite3.Connection:
+def abrir_para_leitura(caminho: Path) -> sqlite3.Connection:
     # mode=ro sozinho ainda cria auxiliares se o banco em WAL estiver fechado.
     wal = caminho.with_name(caminho.name + "-wal")
     uri = caminho.as_uri() + "?mode=ro"
@@ -217,10 +217,10 @@ def _leitura(caminho: Path) -> sqlite3.Connection:
 def simular_retencao(transacional: Path, snapshots: Path, ws: str) -> int:
     """Só leitura, inclusive em banco anterior à 0003. Não aplicar migrações na simulação."""
     with (
-        closing(_leitura(transacional)) as tx,
-        closing(_leitura(snapshots)) as snap,
+        closing(abrir_para_leitura(transacional)) as tx,
+        closing(abrir_para_leitura(snapshots)) as snap,
     ):
-        return ObservacoesSqlite(_Leitura(tx, snap)).expirar_paginas(
+        return ObservacoesSqlite(ConexoesRetencao(tx, snap)).expirar_paginas(
             ws, datetime.now(UTC), simular=True
         )
 

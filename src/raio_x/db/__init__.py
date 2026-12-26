@@ -23,9 +23,11 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import stat
 import tarfile
 import zlib
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
@@ -314,15 +316,42 @@ def _trocar(preparo: Path, saida: Path) -> None:
 
 
 def _reter_no_preparo(preparo: Path) -> None:
-    """A cópia já foi validada. Só a área isolada pode receber migrações e retenção."""
-    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    """Só o arquivo com páginas vencidas pode mudar na cópia privada já conferida."""
+    from raio_x.db.sqlite import (
+        BUSY_TIMEOUT_MS,
+        PASTA_MIGRACOES,
+        abrir_conexao,
+        aplicar_migracoes,
+    )
+    from raio_x.db.sqlite_observacoes import (
+        ConexoesRetencao,
+        ObservacoesSqlite,
+        abrir_para_leitura,
+    )
 
+    transacional, conteudo = (preparo / rel for rel in backup_sqlite.RELATIVOS)
     agora = datetime.now(UTC)
     try:
-        with ArmazenamentoSqlite.abrir(pasta_do_banco(preparo)) as arm:
-            for (ws,) in arm.tx.execute("SELECT DISTINCT workspace_id FROM snapshot"):
-                arm.observacoes.expirar_paginas(ws, agora, simular=False)
-    except ErroPersistencia:
+        # A abertura normal migraria também o transacional, impedindo a reversão.
+        with closing(abrir_para_leitura(transacional)) as tx:
+            with closing(abrir_para_leitura(conteudo)) as leitura:
+                obs = ObservacoesSqlite(ConexoesRetencao(tx, leitura))
+                pendentes = [
+                    ws
+                    for (ws,) in tx.execute(
+                        "SELECT DISTINCT workspace_id FROM snapshot"
+                    )
+                    if obs.expirar_paginas(ws, agora, simular=True)
+                ]
+            if not pendentes:
+                return
+            with closing(abrir_conexao(conteudo, BUSY_TIMEOUT_MS)) as snap:
+                if aplicar_migracoes(snap, PASTA_MIGRACOES / "snapshots"):
+                    snap.execute("PRAGMA optimize")
+                obs = ObservacoesSqlite(ConexoesRetencao(tx, snap))
+                for ws in pendentes:
+                    obs.expirar_paginas(ws, agora, simular=False)
+    except (ErroPersistencia, sqlite3.Error):
         raise ErroBackup(
             "Não foi possível reaplicar a retenção na restauração."
         ) from None

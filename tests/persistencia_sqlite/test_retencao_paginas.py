@@ -3,6 +3,7 @@
 import hashlib
 import multiprocessing
 import sqlite3
+import tarfile
 import zlib
 from datetime import UTC, datetime, timedelta
 
@@ -435,6 +436,20 @@ def test_reenvio_idempotente_nao_restaura_pagina_vencida(arm):
     repetido = _capturar(arm, DEPOIS)
     assert repetido == s
     _vencido(arm, s)
+
+
+@pytest.mark.parametrize("vencida", [False, True])
+def test_restauracao_preserva_bytes_sem_descarte_e_banco_transacional(
+    arm, tmp_path, vencida
+):
+    _capturar(arm, T if vencida else datetime.now(UTC))
+    copia = db.criar_backup(tmp_path / "saida", tmp_path / "antes.tar.gz")
+    destino = db.restaurar_backup(copia, tmp_path / "depois")
+    with tarfile.open(copia, mode="r:gz") as tar:
+        for nome in ("sift.sqlite3", "snapshots.sqlite3"):
+            with tar.extractfile(f"dados/banco/{nome}") as original:
+                mudou = (destino / "banco" / nome).read_bytes() != original.read()
+                assert mudou == (vencida and nome == "snapshots.sqlite3")
 
 
 def test_restauracao_aplica_por_workspace_antes_de_trocar(arm, tmp_path, monkeypatch):
