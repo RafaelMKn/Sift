@@ -17,13 +17,9 @@ jurídicas), aplica o recorte do Beta e entrega o lote ao `publicar` do catálog
   (`codificacao_inesperada`): mais de 0,01% das linhas de uma tabela descartadas, ou NUL
   ou UTF-8 nas primeiras 1.000 linhas de um arquivo. O relatório só traz contagens.
 - Geolocalização indisponível até a #111 decidir a fonte dos centroides (P9).
-- LGPD (#129, #213): no nome empresarial e no nome fantasia do empresário individual
-  (natureza 2135), a sequência de 9, 10 ou 11 dígitos (contígua ou com `.`, `-`, espaço ou
-  `/` entre os dígitos; `mascarar_cpf_no_nome`) é trocada por uma máscara fixa antes de o
-  registro chegar ao `publicar`. O resto do nome sai como entrou: de 1 a 8 dígitos, o CNPJ
-  e o número de 12 dígitos ou mais não mudam, salvo as duas exceções da #129 para o CPF no
-  formato antigo (`<CPF>-5` e o CPF separado do vizinho por espaço), descritas em
-  `mascarar_cpf_no_nome`.
+- LGPD (#129, #213, #313): a razão social e o nome fantasia do empresário individual
+  (natureza 2135) passam por mascarar_cpf_no_nome antes dos temporários. A conferência
+  do modo de teste reaplica a mesma regra ao recorte final, sem registrar os nomes.
 
 Memória (#184): cada arquivo é lido em lotes de `tamanho_lote` registros e o que a leitura
 acha vai para um banco SQLite temporário em disco (`disco.py`), em lotes, sem acumular
@@ -728,9 +724,6 @@ def _ler_estabelecimentos(
         )
     contagem.conferir_teto(T_ESTABELECIMENTOS, lidos)
     return lidos
-
-
-# ---------------------------------------------------------------- CPF no nome
 
 
 # ------------------------------------------------------------------- empresas

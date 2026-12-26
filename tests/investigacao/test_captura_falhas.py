@@ -253,11 +253,30 @@ def test_leitura_que_deu_certo_nao_escreve_no_log_nem_no_repr(
         _sem_dado(str(c.conteudos()))
 
 
-def test_charset_que_nao_e_de_texto_vira_falha_da_leitura(
-    arm: ArmazenamentoSqlite,
+@pytest.mark.parametrize("charset", ["hex", "undefined", "punycode"])
+def test_charset_que_nao_e_de_texto_e_lido_e_guardado_em_utf_8(
+    arm: ArmazenamentoSqlite, charset: str
 ) -> None:
-    """O conector sobe `LookupError` nesse caso; aqui sai um erro do contrato, sem gravar nada."""
-    c = cenario(arm, {f"{SITE}/": resposta(b"6f69", "text/html; charset=hex")})
-    with pytest.raises(ResultadoInvalido):
-        c.leitor().executar(acao())
-    assert (c.ocorrencias(), c.snapshots()) == ([], [])
+    """O par oposto, `iso-8859-1`, está em `test_captura_paginas.py`."""
+    corpo = html(f"<p>Clínica São João - CNPJ {formatado(CNPJ)}</p>")
+    c = cenario(arm, {f"{SITE}/": resposta(corpo, f"text/html; charset={charset}")})
+    resultado = c.leitor().executar(acao())
+    assert resultado.falha is None and len(resultado.arestas) == 1
+    assert c.conteudos() == [(f"{SITE}/", corpo.decode("utf-8"))]
+
+
+def test_soma_das_paginas_acima_do_limite_do_site(arm):
+    inicial = html('<a href="/sobre">Sobre</a>').ljust(600)
+    c = cenario(
+        arm,
+        {
+            f"{SITE}/": pagina(inicial),
+            f"{SITE}/sobre": pagina(html("Texto").ljust(600)),
+        },
+    )
+    leitor = c.leitor(limites=Limites(max_bytes_por_execucao=1000))
+    resultado = leitor.executar(acao())
+    assert f"{SITE}/sobre" in c.site.servidor.urls()
+    assert [s["url"] for s in c.snapshots()] == [f"{SITE}/"]
+    # Content-Length permite recusar a segunda antes de ler o corpo.
+    assert leitor.medir(acao(), resultado).bytes == 604

@@ -3,6 +3,7 @@
 // não tem (acionáveis, inelegíveis, bloqueados, novos/reutilizados/atualizados,
 // meta e orçamento da execução, fonte do evento) fica fora e vai para a #148.
 // O teste `contrato.test.ts` compara estas listas com o documento.
+import type { Investigacao } from "./investigacao";
 
 export const ESTADOS_EXECUCAO = [
   "na_fila",
@@ -159,6 +160,8 @@ export interface DetalheDaExecucao {
   funil?: FunilPorEstado | null;
   /** A fonte mandou um `funil` fora do contrato: a tela avisa e não troca o que já tinha. */
   funilInvalido?: boolean;
+  /** O bloco da investigação de uma empresa (#357); ausente nas outras tarefas. */
+  investigacao?: Investigacao;
 }
 
 export type AcaoDeControle = "pausar" | "cancelar" | "retomar" | "duplicar";

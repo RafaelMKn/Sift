@@ -26,4 +26,5 @@ MANIFESTO: Final = Manifesto(
     custo=2,
     limite=10,
     politica=FONTE_SITES,
+    servidor_por_recurso=True,  # um site fora do ar não fecha os outros (#275).
 )

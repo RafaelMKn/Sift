@@ -109,6 +109,39 @@
         "title": "Campo",
         "type": "object"
       },
+      "ConsultaDaInvestigacao": {
+        "properties": {
+          "candidatos": {
+            "title": "Candidatos",
+            "type": "integer"
+          },
+          "confirmado": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrcamentoDaInvestigacao"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ia_com_limite": {
+            "title": "Ia Com Limite",
+            "type": "boolean"
+          },
+          "sugestao": {
+            "$ref": "#/components/schemas/OrcamentoDaInvestigacao"
+          }
+        },
+        "required": [
+          "candidatos",
+          "sugestao",
+          "ia_com_limite",
+          "confirmado"
+        ],
+        "title": "ConsultaDaInvestigacao",
+        "type": "object"
+      },
       "ContatoDaEmpresa": {
         "properties": {
           "campo": {
@@ -401,6 +434,34 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "InicioDaInvestigacao": {
+        "description": "`criada` indica apenas se o orçamento é novo.",
+        "properties": {
+          "criada": {
+            "title": "Criada",
+            "type": "boolean"
+          },
+          "orcamento": {
+            "$ref": "#/components/schemas/OrcamentoDaInvestigacao"
+          },
+          "prospecting_run_id": {
+            "title": "Prospecting Run Id",
+            "type": "string"
+          },
+          "sites_gravados": {
+            "default": 0,
+            "title": "Sites Gravados",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "prospecting_run_id",
+          "orcamento",
+          "criada"
+        ],
+        "title": "InicioDaInvestigacao",
+        "type": "object"
+      },
       "ItemDaPreviaResposta": {
         "properties": {
           "candidato": {
@@ -500,6 +561,69 @@
         "title": "Leitura",
         "type": "object"
       },
+      "LimitesConfirmados": {
+        "additionalProperties": false,
+        "properties": {
+          "acoes": {
+            "maximum": 9.223372036854776e+18,
+            "minimum": 1.0,
+            "title": "Acoes",
+            "type": "integer"
+          },
+          "bytes": {
+            "maximum": 9.223372036854776e+18,
+            "minimum": 1.0,
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "tokens": {
+            "maximum": 9.223372036854776e+18,
+            "minimum": 0.0,
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "acoes",
+          "bytes",
+          "tokens"
+        ],
+        "title": "LimitesConfirmados",
+        "type": "object"
+      },
+      "ListaDeInvestigacoes": {
+        "properties": {
+          "itens": {
+            "items": {
+              "$ref": "#/components/schemas/_Resumo"
+            },
+            "title": "Itens",
+            "type": "array"
+          },
+          "proximo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proximo"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "itens",
+          "proximo",
+          "total"
+        ],
+        "title": "ListaDeInvestigacoes",
+        "type": "object"
+      },
       "NovaOferta": {
         "additionalProperties": false,
         "properties": {
@@ -576,6 +700,30 @@
           "origens"
         ],
         "title": "OpcoesDeFiltro",
+        "type": "object"
+      },
+      "OrcamentoDaInvestigacao": {
+        "description": "Os limites que a pessoa confirma, somados para a prospecção inteira.\n\nNão é o `orcamento` do QueryPlan, que conta registros lidos do catálogo. Zero ação ou zero\nbyte é recusado: os limites não mudam depois de confirmados, e nada poderia ser lido.",
+        "properties": {
+          "acoes": {
+            "title": "Acoes",
+            "type": "integer"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "acoes",
+          "bytes",
+          "tokens"
+        ],
+        "title": "OrcamentoDaInvestigacao",
         "type": "object"
       },
       "PaginaDaPreviaResposta": {
@@ -816,6 +964,28 @@
           }
         },
         "title": "PedidoDeSelecao",
+        "type": "object"
+      },
+      "PedidoInvestigacao": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmacao_orcamento": {
+            "$ref": "#/components/schemas/LimitesConfirmados"
+          },
+          "sites": {
+            "items": {
+              "$ref": "#/components/schemas/SitesDaEmpresa"
+            },
+            "maxItems": 10000,
+            "title": "Sites",
+            "type": "array"
+          }
+        },
+        "required": [
+          "confirmacao_orcamento",
+          "sites"
+        ],
+        "title": "PedidoInvestigacao",
         "type": "object"
       },
       "PedidoLote": {
@@ -1108,6 +1278,32 @@
         "title": "SelecaoResposta",
         "type": "object"
       },
+      "SitesDaEmpresa": {
+        "additionalProperties": false,
+        "properties": {
+          "dominios": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "title": "Dominios",
+            "type": "array"
+          },
+          "identidade": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Identidade",
+            "type": "string"
+          }
+        },
+        "required": [
+          "identidade",
+          "dominios"
+        ],
+        "title": "SitesDaEmpresa",
+        "type": "object"
+      },
       "UnidadeDaEmpresa": {
         "properties": {
           "cnpj": {
@@ -1179,6 +1375,298 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "_Candidato": {
+        "properties": {
+          "identidade": {
+            "title": "Identidade",
+            "type": "string"
+          },
+          "municipio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Municipio"
+          },
+          "nome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome"
+          },
+          "uf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uf"
+          }
+        },
+        "required": [
+          "identidade",
+          "nome",
+          "uf",
+          "municipio"
+        ],
+        "title": "_Candidato",
+        "type": "object"
+      },
+      "_Medida": {
+        "properties": {
+          "gasto": {
+            "title": "Gasto",
+            "type": "integer"
+          },
+          "gasto_desta": {
+            "title": "Gasto Desta",
+            "type": "integer"
+          },
+          "limite": {
+            "title": "Limite",
+            "type": "integer"
+          },
+          "reservado": {
+            "title": "Reservado",
+            "type": "integer"
+          },
+          "restante": {
+            "title": "Restante",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limite",
+          "gasto",
+          "gasto_desta",
+          "reservado",
+          "restante"
+        ],
+        "title": "_Medida",
+        "type": "object"
+      },
+      "_Meta": {
+        "properties": {
+          "atingida": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atingida"
+          },
+          "campos": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Campos",
+            "type": "array"
+          }
+        },
+        "required": [
+          "campos",
+          "atingida"
+        ],
+        "title": "_Meta",
+        "type": "object"
+      },
+      "_Monitor": {
+        "properties": {
+          "aguardando": {
+            "anyOf": [
+              {
+                "enum": [
+                  "site",
+                  "confirmacao"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aguardando"
+          },
+          "candidato": {
+            "$ref": "#/components/schemas/_Candidato"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/_Meta"
+          },
+          "orcamento": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_Saldo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parada": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_Parada"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "candidato",
+          "aguardando",
+          "meta",
+          "orcamento",
+          "parada"
+        ],
+        "title": "_Monitor",
+        "type": "object"
+      },
+      "_Parada": {
+        "properties": {
+          "codigo": {
+            "title": "Codigo",
+            "type": "string"
+          },
+          "natureza": {
+            "title": "Natureza",
+            "type": "string"
+          }
+        },
+        "required": [
+          "codigo",
+          "natureza"
+        ],
+        "title": "_Parada",
+        "type": "object"
+      },
+      "_Resumo": {
+        "properties": {
+          "criada_em": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Criada Em"
+          },
+          "estado_execucao": {
+            "title": "Estado Execucao",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "iniciada_em": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iniciada Em"
+          },
+          "investigacao": {
+            "$ref": "#/components/schemas/_Monitor"
+          },
+          "investigation_run_id": {
+            "title": "Investigation Run Id",
+            "type": "string"
+          },
+          "prospecting_run_id": {
+            "title": "Prospecting Run Id",
+            "type": "string"
+          },
+          "terminada_em": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminada Em"
+          },
+          "tipo": {
+            "const": "investigacao",
+            "title": "Tipo",
+            "type": "string"
+          },
+          "tipo_origem": {
+            "const": "prospeccao",
+            "title": "Tipo Origem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "tipo",
+          "tipo_origem",
+          "investigation_run_id",
+          "prospecting_run_id",
+          "estado_execucao",
+          "criada_em",
+          "iniciada_em",
+          "terminada_em",
+          "investigacao"
+        ],
+        "title": "_Resumo",
+        "type": "object"
+      },
+      "_Saldo": {
+        "properties": {
+          "acoes": {
+            "$ref": "#/components/schemas/_Medida"
+          },
+          "bytes": {
+            "$ref": "#/components/schemas/_Medida"
+          },
+          "fechado": {
+            "title": "Fechado",
+            "type": "boolean"
+          },
+          "ms": {
+            "title": "Ms",
+            "type": "null"
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/_Medida"
+          }
+        },
+        "required": [
+          "acoes",
+          "tokens",
+          "bytes",
+          "ms",
+          "fechado"
+        ],
+        "title": "_Saldo",
         "type": "object"
       }
     }
@@ -2145,6 +2633,260 @@
           }
         },
         "summary": "Duplicar"
+      }
+    },
+    "/api/prospeccoes/{prospecting_run_id}/investigacao": {
+      "get": {
+        "operationId": "consultar_investigacao_api_prospeccoes__prospecting_run_id__investigacao_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prospecting_run_id",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "title": "Prospecting Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsultaDaInvestigacao"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Consultar Investigacao"
+      },
+      "post": {
+        "operationId": "iniciar_investigacao_api_prospeccoes__prospecting_run_id__investigacao_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prospecting_run_id",
+            "required": true,
+            "schema": {
+              "title": "Prospecting Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoInvestigacao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InicioDaInvestigacao"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InicioDaInvestigacao"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Iniciar Investigacao"
+      }
+    },
+    "/api/prospeccoes/{prospecting_run_id}/investigacoes": {
+      "get": {
+        "operationId": "listar_investigacoes_api_prospeccoes__prospecting_run_id__investigacoes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prospecting_run_id",
+            "required": true,
+            "schema": {
+              "title": "Prospecting Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "depois",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Depois"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limite",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limite",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListaDeInvestigacoes"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Listar Investigacoes"
       }
     },
     "/api/prospeccoes/{prospecting_run_id}/previa": {

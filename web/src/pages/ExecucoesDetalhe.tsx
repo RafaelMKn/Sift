@@ -1,5 +1,5 @@
 import { type ComponentProps, useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, Navigate, useParams } from "react-router-dom";
 import { AvisoDeErro, BarraDeAtualizacao } from "../execucoes/Avisos";
 import { Controles } from "../execucoes/Controles";
 import { useMonitor } from "../execucoes/contexto";
@@ -7,6 +7,7 @@ import { Eventos } from "../execucoes/Eventos";
 import { Funil, OrcamentoDaExecucao } from "../execucoes/Funil";
 import type { ConsultaDeItens, FonteDeExecucoes } from "../execucoes/fonte";
 import { type ControleDosItens, Itens } from "../execucoes/Itens";
+import { rotaDaEmpresa } from "../execucoes/investigacao";
 import { ResultadosParciais } from "../execucoes/ResultadosParciais";
 import {
   EstadoTag,
@@ -170,6 +171,14 @@ function Painel({
   );
 }
 
+/** Uma investigação tem a tela dela, com frases no lugar dos códigos que esta mostra (#357). */
+function rotaPropria(dados: DetalheDaExecucao | null): string | null {
+  const prospeccao = dados?.execucao.prospecting_run_id;
+  return dados?.investigacao && prospeccao
+    ? rotaDaEmpresa(prospeccao, dados.execucao.investigation_run_id)
+    : null;
+}
+
 /** `itens` é opcional na fonte; o bloco só recebe o leitor quando ela o tem. */
 function lerItens(
   fonte: FonteDeExecucoes,
@@ -208,6 +217,7 @@ function Monitor({ id }: { id: string }) {
 
   const dados = detalhe.dados;
   const naoEncontrada = detalhe.codigoDoErro === "nao_encontrada";
+  const outraTela = rotaPropria(dados);
 
   function atualizar() {
     detalhe.recarregar();
@@ -215,6 +225,7 @@ function Monitor({ id }: { id: string }) {
     itens.current?.atualizar();
   }
 
+  if (outraTela) return <Navigate to={outraTela} replace />;
   return (
     <div className="page execucoes">
       <Voltar />

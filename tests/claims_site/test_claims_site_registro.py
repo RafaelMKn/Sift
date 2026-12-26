@@ -140,24 +140,56 @@ def test_issue_283_trecho_ausente_descarta_so_o_campo(banco):
 
 @pytest.mark.parametrize(("trecho", "registra"), [("x" * 7, False), ("x" * 8, True)])
 def test_issue_283_limite_do_tamanho_do_trecho(banco, trecho, registra):
+    resultado = banco.registrar(pagina(razao=trecho))
+    assert ("razao_social" in {r.campo for r in resultado.registradas}) is registra
+    if not registra:
+        assert resultado.descartadas == (
+            Descarte("razao_social", MotivoDoDescarte.VALOR_CURTO),
+        )
+
+
+def test_issue_297_oito_caracteres_sem_o_email_nao_sustentam_o_valor(banco):
+    trecho = "x" * 8
     html = pagina(extra=f"<p>{'x' * 8}</p>")
     dados = extrair(URL, html)
     (email,) = dados.emails
     curto = replace(email, origem=replace(email.origem, trecho=trecho))
     resultado = banco.registrar(html, dados=replace(dados, emails=(curto,)))
-    assert ("email" in {r.campo for r in resultado.registradas}) is registra
+    assert resultado.descartadas == (
+        Descarte("email", MotivoDoDescarte.TRECHO_NAO_LITERAL),
+    )
 
 
-def test_issue_283_snapshot_em_markdown_descarta_o_que_so_esta_no_json_ld(banco):
+def test_issue_297_html_e_markdown_nao_sao_intercambiaveis(banco):
     html = pagina()
     markdown = ler_pagina(URL, html).markdown
     resultado = banco.registrar(
         html, snapshot=banco.snapshot(markdown), dados=extrair(URL, html)
     )
-    assert resultado.descartadas == (
-        Descarte("razao_social", MotivoDoDescarte.TRECHO_NAO_LITERAL),
-    )
+    assert not resultado.registradas
+    assert {d.campo for d in resultado.descartadas} == {
+        "cnpj",
+        "telefone",
+        "email",
+        "razao_social",
+        "perfil_social",
+    }
+    assert {d.motivo for d in resultado.descartadas} == {
+        MotivoDoDescarte.TRECHO_NAO_LITERAL
+    }
     assert RAZAO not in markdown
+    assert {r.campo for r in banco.registrar(markdown).registradas} == {
+        "cnpj",
+        "telefone",
+        "email",
+    }
+    assert {r.campo for r in banco.registrar(html).registradas} == {
+        "cnpj",
+        "telefone",
+        "email",
+        "razao_social",
+        "perfil_social",
+    }
 
 
 def test_issue_283_repetir_o_snapshot_nao_cria_registro_novo(banco):

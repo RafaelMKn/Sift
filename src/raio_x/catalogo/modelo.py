@@ -11,6 +11,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Generic, TypeVar
+from urllib.parse import urlsplit
+
+from raio_x.empresas import IdentidadeInvalida, normalizar_recurso
+from raio_x.guardrails_url import avaliar_url
 
 VERSAO_ESQUEMA = 1
 
@@ -24,6 +28,57 @@ TIPOS_NEGOCIO = ("ecommerce", "b2b_servicos", "clinica", "saas", "outro")
 PRECISOES_GEO = ("municipio", "indisponivel")
 SITUACOES_DECISAO = ("aceita", "proposta")
 TIPOS_OBJETO_OSM = ("node", "way", "relation")
+
+# Lista local, sem resolver redirecionamentos ou abrir o site.
+ENCURTADORES = frozenset(
+    {
+        "bit.ly",
+        "tinyurl.com",
+        "t.co",
+        "goo.gl",
+        "is.gd",
+        "ow.ly",
+        "buff.ly",
+        "cutt.ly",
+        "rb.gy",
+        "shorturl.at",
+        "rebrand.ly",
+        "tiny.cc",
+        "encurtador.com.br",
+        "s.id",
+        "lnkd.in",
+        "linktr.ee",
+        "abre.ai",
+        "bityli.com",
+        "bitly.com",
+    }
+)
+PERFIS_SOCIAIS = frozenset(
+    {"youtube.com", "youtu.be", "linkedin.com", "pinterest.com", "threads.net", "t.me"}
+)
+
+
+def dominio_osm(valor: str) -> str | None:
+    """Sugestão local: aplica as proteções da URL e a identidade de domínio do candidato."""
+    texto = valor.strip()
+    if ";https://" in texto.lower() or ";http://" in texto.lower():
+        return None
+    if any(c.isspace() or not c.isprintable() for c in texto) or "\\" in texto:
+        return None
+    try:
+        if avaliar_url(texto)["decisao"] == "BLOQUEADA":
+            return None
+        url = texto if "://" in texto else "https://" + texto
+        partes = urlsplit(url)
+        if "@" in partes.netloc or partes.netloc.endswith(":") or partes.port == 0:
+            return None
+        dominio = normalizar_recurso("dominio", partes.hostname or "")
+    except (IdentidadeInvalida, ValueError):
+        return None
+    if dominio in ENCURTADORES or dominio in PERFIS_SOCIAIS:
+        return None
+    return dominio
+
 
 # Nome da coluna e tipo DuckDB, na ordem gravada nos arquivos Parquet.
 COLUNAS_ESTABELECIMENTO = (
@@ -54,6 +109,7 @@ COLUNAS_PONTO_OSM = (
     ("uf", "VARCHAR"),
     ("municipio_codigo", "VARCHAR"),
     ("municipio_nome", "VARCHAR"),
+    ("dominio", "VARCHAR"),
 )
 
 
@@ -122,6 +178,7 @@ class PontoOsm:
     uf: str | None
     municipio_codigo: str | None
     municipio_nome: str | None
+    dominio: str | None = None
 
 
 T = TypeVar("T")

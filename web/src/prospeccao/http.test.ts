@@ -220,20 +220,51 @@ describe("os tipos conferem com docs/api/openapi.json", () => {
         [],
       ],
       ["/api/prospeccoes/{prospecting_run_id}/duplicar", "post", ["201"], []],
+      [
+        "/api/prospeccoes/{prospecting_run_id}/investigacao",
+        "get",
+        ["200"],
+        [],
+      ],
+      [
+        "/api/prospeccoes/{prospecting_run_id}/investigacao",
+        "post",
+        ["200", "201"],
+        [],
+      ],
+      [
+        "/api/prospeccoes/{prospecting_run_id}/investigacoes",
+        "get",
+        ["200"],
+        ["depois", "limite"],
+      ],
     ];
+    const caminhos = Object.keys(openapi.paths).filter((c) =>
+      c.includes("prospec"),
+    );
+    expect(new Set(caminhos)).toEqual(
+      new Set(rotas.map(([caminho]) => caminho)),
+    );
+    const pares = caminhos.flatMap((caminho) =>
+      Object.keys(openapi.paths[caminho]).map(
+        (metodo) => `${metodo} ${caminho}`,
+      ),
+    );
+    expect(pares.sort()).toEqual(
+      rotas.map(([caminho, metodo]) => `${metodo} ${caminho}`).sort(),
+    );
     for (const [caminho, metodo, sucessos, consulta] of rotas) {
       const operacao = openapi.paths[caminho]?.[metodo];
       expect(operacao, `${metodo} ${caminho}`).toBeDefined();
-      for (const status of sucessos)
-        expect(Object.keys(operacao.responses)).toContain(status);
+      const codigos = Object.keys(operacao.responses).filter((s) =>
+        s.startsWith("2"),
+      );
+      expect(codigos.sort(), `${metodo} ${caminho}`).toEqual(sucessos);
       const noQuery = (operacao.parameters ?? [])
         .filter((p) => p.in === "query")
         .map((p) => p.name);
       expect(noQuery).toEqual(consulta);
     }
-    expect(
-      Object.keys(openapi.paths).filter((c) => c.includes("prospec")),
-    ).toHaveLength(5);
   });
 
   /** Os status de erro (4xx e 5xx) declarados nas rotas de prospecção, com o que cada um devolve. */

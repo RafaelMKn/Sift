@@ -74,6 +74,8 @@ CNPJ = cnpj_sintetico(7)
 
 # (nome, esperado) com `{cpf}`, `{pont}`, `{cnpj}`, `{cnpj_pont}` e `{m}` (máscara).
 CASOS_MASCARADOS = {
+    "pontuado_com_tres_digitos_no_fim": ("Titular 271.828.001-005", "Titular {m}"),
+    "cpf_pontuado_com_digito_vizinho": ("Titular 9{pont}", "Titular {m}"),
     "fim_sem_pontuacao": ("Titular {cpf}", "Titular {m}"),
     "fim_pontuado": ("Titular {pont}", "Titular {m}"),
     "meio_sem_pontuacao": ("Titular {cpf} Comércio", "Titular {m} Comércio"),
@@ -113,8 +115,6 @@ CASOS_INTACTOS = {
     "treze_digitos": "Titular 2718280010012",
     "quinze_digitos": "Titular 271828001001234",
     "cpf_com_digito_vizinho": "Titular 9{cpf}",
-    "cpf_pontuado_com_digito_vizinho": "Titular 9{pont}",
-    "pontuado_com_tres_digitos_no_fim": "Titular 271.828.001-005",
 }
 
 
