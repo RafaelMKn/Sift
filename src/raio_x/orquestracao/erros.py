@@ -45,6 +45,15 @@ class AguardandoVez(ErroSift):
         super().__init__("Outra execução espera há mais passos; aguarde a sua vez.")
 
 
+class PartidaRecusada(OrquestracaoInvalida):
+    """A execução não está em estado de partida na hora da posse (#424). Nada foi gravado."""
+
+    codigo = "partida_recusada"
+
+    def __init__(self) -> None:
+        super().__init__("A execução terminou ou está pausada; nada foi executado.")
+
+
 class ExecucaoComOrquestrador(OrquestracaoInvalida):
     """Outro orquestrador está ativo na execução (#257). Nada foi gravado."""
 

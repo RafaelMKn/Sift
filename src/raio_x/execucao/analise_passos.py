@@ -74,6 +74,8 @@ class Origem:
     snapshot_ids: tuple[str, ...]
     ofertas: tuple[OfertaAnalisada, ...]
     tipo_negocio: TipoDeNegocio | None
+    # Snapshots que a investigação reaproveitou: a ocorrência é de outra execução.
+    reaproveitados: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -82,6 +84,7 @@ class Plano:
     snapshot_ids: tuple[str, ...]
     ofertas: tuple[OfertaAnalisada, ...]
     tipo_negocio: TipoDeNegocio | None
+    reaproveitados: tuple[str, ...] = ()
 
     @property
     def escopo_cadastro(self) -> str:
@@ -147,6 +150,11 @@ class Armazenamento(Protocol):
     def buscar_fit(
         self, workspace_id: str, chave_do_fit: str
     ) -> FitAvaliado | None: ...
+    def resposta(
+        self, entrada: EntradaDaAnalise, registro_do_fit: RegistroDoFit
+    ) -> ResultadoDaProposicao | None:
+        """A proposta que esta IA já deu a esta entrada, se há uma gravada."""
+        ...
 
 
 class Tokens(Protocol):
@@ -264,7 +272,7 @@ class Passos:
         except Exception:  # noqa: BLE001 — nem a exceção nem a entrada saem do passo.
             return Item(ResultadoDoPasso.falha(passo))
 
-    def _pagina(self, sid: str) -> _Pagina:
+    def _pagina(self, sid: str, reaproveitados: tuple[str, ...]) -> _Pagina:
         ws = self.workspace_id
         snap = self.observacoes.obter_snapshot(ws, sid)
         if snap is None:
@@ -272,7 +280,7 @@ class Passos:
         fonte = self.observacoes.obter_ocorrencia(ws, snap.occurrence_id)
         if (
             not fonte
-            or fonte.execucao != self.investigacao
+            or (fonte.execucao != self.investigacao and sid not in reaproveitados)
             or fonte.fonte not in FONTES_SITE
         ):
             raise ValueError("Origem inválida.")
@@ -298,7 +306,7 @@ class Passos:
         ids = tuple(dict.fromkeys(origem.snapshot_ids))
         cnpjs: list[str] = []
         for sid in ids:
-            pagina = self._pagina(sid)
+            pagina = self._pagina(sid, origem.reaproveitados)
             try:
                 dados = pagina.dados()
             except ExtracaoInvalida:
@@ -313,7 +321,13 @@ class Passos:
             ler_cadastro=self.ler_cadastro,
             transacao=nullcontext,
         )
-        return Plano(resolucao, ids, tuple(ofertas.values()), origem.tipo_negocio)
+        return Plano(
+            resolucao,
+            ids,
+            tuple(ofertas.values()),
+            origem.tipo_negocio,
+            origem.reaproveitados,
+        )
 
     def _plano(self) -> Plano:
         item = self.arm.obter(self._chave(Passo.PREPARAR, self.investigacao))
@@ -355,7 +369,11 @@ class Passos:
         cnpjs: list[str] = []
         completa = True
         for sid in plano.snapshot_ids:
-            pagina = atual if sid == atual.snapshot.snapshot_id else self._pagina(sid)
+            pagina = (
+                atual
+                if sid == atual.snapshot.snapshot_id
+                else self._pagina(sid, plano.reaproveitados)
+            )
             if (pagina.origem.recurso_tipo, pagina.origem.recurso_valor) != (
                 atual.origem.recurso_tipo,
                 atual.origem.recurso_valor,
@@ -376,7 +394,7 @@ class Passos:
         plano = self._plano()
         if sid not in plano.snapshot_ids:
             raise ValueError("Página fora da investigação.")
-        pagina = self._pagina(sid)
+        pagina = self._pagina(sid, plano.reaproveitados)
         dados = pagina.dados()
         situacao, completa = self._identidade(plano, pagina, dados)
         cnpj = plano.resolucao.cnpj
@@ -431,7 +449,7 @@ class Passos:
     def avaliar_fit(self) -> Item:
         return self._executar(
             Passo.FIT,
-            lambda: _escopo_fit(self._plano()),
+            lambda: escopo_fit(self._plano()),
             lambda: _avaliar(self, self._plano()),
         )
 
@@ -443,7 +461,7 @@ class Passos:
     def _montar(self, oferta_id: str) -> Montagem:
         plano = self._plano()
         oferta = next(o for o in plano.ofertas if o.oferta_id == oferta_id)
-        item = self.arm.obter(self._chave(Passo.FIT, _escopo_fit(plano)))
+        item = self.arm.obter(self._chave(Passo.FIT, escopo_fit(plano)))
         em = self.agora()
         if item and isinstance(item.conteudo, tuple):
             salvo = next(c for c in item.conteudo if c.fit.oferta_id == oferta_id)
@@ -457,7 +475,8 @@ class Passos:
             plano.alvo,
             oferta,
             calculo.fit,
-            _sem_contatos(self, plano),
+            # A entrada vai completa ao gravador, que recusa texto da IA que copie um contato.
+            self._situacoes(plano),
         )
         oid = _sha(self.id, oferta_id, calculo.registro_do_fit.chave_do_fit)
         base = oportunidades.montar_oportunidade(entrada, oportunidade_id=oid, em=em)
@@ -493,7 +512,7 @@ def _limpar(texto: str) -> str:
     return _NUMERO.sub("[número]", mascarar_cpf_no_nome(texto))
 
 
-def _escopo_fit(plano: Plano) -> str:
+def escopo_fit(plano: Plano) -> str:
     return _sha(sorted(o.oferta_id for o in plano.ofertas))
 
 
@@ -719,7 +738,7 @@ def _calcular(
         return nulos(bloqueio or CodigoDaAnalise.SEM_IA)
     if not plano.snapshot_ids:
         return nulos(CodigoDaAnalise.SEM_PAGINA)
-    pagina = p._pagina(plano.snapshot_ids[0])
+    pagina = p._pagina(plano.snapshot_ids[0], plano.reaproveitados)
     if _venceu(p, pagina.snapshot.capturado_em, p.agora()):
         return nulos(CodigoDaAnalise.SEM_TRECHO)
     texto = _texto_inicial(p, pagina)
@@ -771,10 +790,20 @@ def _propor(
             if calculo.registro_do_fit.codigo == motivo:
                 return motivo, None
         return CodigoDaAnalise.ABAIXO, None
-    if not base.sinais:
+    contatos = {s.claim.claim_id for s in entrada.claims if s.claim.campo in _CONTATOS}
+    sinais = tuple(s.claim_id for s in base.sinais if s.claim_id not in contatos)
+    if not sinais:
         return CodigoDaProposicao.SEM_SINAL, None
-    segura = _para_ia(entrada)
-    pedido = proposicao_ia.mensagem(segura, tuple(s.claim_id for s in base.sinais))
+    if anterior := p.arm.resposta(entrada, calculo.registro_do_fit):
+        return anterior.codigo, anterior
+    # Contato não vai à IA: só o gravador o vê.
+    segura = _para_ia(
+        replace(
+            entrada,
+            claims=tuple(s for s in entrada.claims if s.claim.campo not in _CONTATOS),
+        )
+    )
+    pedido = proposicao_ia.mensagem(segura, sinais)
     limite = 2 * proposicao_ia.reserva_por_tentativa(pedido)
     if not p.tokens.reservar(p.id, limite):
         return CodigoDaAnalise.SEM_SALDO, None

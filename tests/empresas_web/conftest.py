@@ -22,7 +22,11 @@ def cliente(tmp_path, monkeypatch):
     app = criar_app(
         tmp_path / "saida",
         dist=tmp_path / "sem-dist",
-        empresas=ligar_empresas(tmp_path / "saida"),
+        empresas=ligar_empresas(
+            tmp_path / "saida",
+            # Políticas sintéticas: aqui só a Evidence restrita restringe (#414 testa a política).
+            fonte_restrita=lambda _politica: False,
+        ),
     )
     with TestClient(app) as c:
         yield c

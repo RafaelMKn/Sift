@@ -6,7 +6,7 @@ fonte restrita sustenta não sai daqui. O contrato está em `docs/engenharia/bas
 
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
@@ -16,6 +16,7 @@ from raio_x.empresas import Alvo
 from raio_x.erros import ErroSift
 from raio_x.evidencias import (
     ArmazenamentoEvidencias,
+    EstadoClaim,
     EvidenciaDoClaim,
     LeituraDeObservacoes,
     ServicoEvidencias,
@@ -23,6 +24,7 @@ from raio_x.evidencias import (
     SituacaoPorPolitica,
     Veredito,
 )
+from raio_x.evidencias.estado import estado_antes_do_frescor, sustentam
 from raio_x.evidencias.relevancia import normalizar
 from raio_x.frescor import FrescorRecusado, PoliticaFrescor
 from raio_x.mascara_cpf import mascarar_cpf_no_nome
@@ -83,6 +85,7 @@ class BaseDoDossie:
 
     abrir: Callable[[], AbstractContextManager[PortasDoDossie]]
     ofertas: Callable[[], list[dict[str, Any]]]
+    fonte_restrita: Callable[[str], bool]
     edicao_habilitada: bool = False
 
 
@@ -222,10 +225,27 @@ def _oculta(
     atuais: Sequence[EvidenciaDoClaim], historico: Sequence[EvidenciaDoClaim]
 ) -> bool:
     """Decide pelos apoios que dão o estado; sem nenhum, qualquer restrita do histórico oculta."""
-    apoios = [v for v in atuais if v.ref.relevancia is Veredito.SUSTENTA]
+    apoios = sustentam(atuais)
     if apoios:
         return all(v.evidencia.restrita for v in apoios)
     return any(v.evidencia.restrita for v in historico)
+
+
+def _pela_politica(
+    portas: PortasDoDossie,
+    ws: str,
+    vinculo: EvidenciaDoClaim,
+    fonte_restrita: Callable[[str], bool],
+) -> EvidenciaDoClaim:
+    """A Evidence cuja política não libera a fonte vale como restrita (#414)."""
+    snapshot = portas.observacoes.obter_snapshot(ws, vinculo.evidencia.snapshot_id)
+    origem = snapshot and portas.observacoes.obter_ocorrencia(
+        ws, snapshot["occurrence_id"]
+    )
+    # Só um `False` explícito libera; sem a origem, a fonte é desconhecida.
+    if origem and fonte_restrita(str(origem["politica_fonte"])) is False:
+        return vinculo
+    return replace(vinculo, evidencia=replace(vinculo.evidencia, restrita=True))
 
 
 def _evidencia(vinculo: EvidenciaDoClaim, oculta: bool) -> EvidenciaDoDossie:
@@ -258,12 +278,20 @@ def _ler_afirmacoes(
     ws: str,
     alvos: list[Alvo],
     politica: PoliticaFrescor,
+    fonte_restrita: Callable[[str], bool],
 ) -> _Lidas:
     lidas = _Lidas([], set(), {}, set())
     grupos = _grupo_por_campo()
     for alvo in alvos:
         for linha in portas.evidencias.listar_claims_do_alvo(ws, alvo.tipo, alvo.id):
-            _ler_afirmacao(servico, ws, linha["claim_id"], politica, grupos, lidas)
+            claim_id = linha["claim_id"]
+            situacao = _situacao(servico, ws, claim_id, politica)
+            vinculos = servico.evidencias_do_claim(ws, claim_id)
+            atuais, historico = (
+                [_pela_politica(portas, ws, v, fonte_restrita) for v in grupo]
+                for grupo in (situacao.evidencias, vinculos)
+            )
+            _ler_afirmacao(situacao, atuais, historico, grupos, lidas)
     return lidas
 
 
@@ -277,18 +305,25 @@ def _situacao(
         return servico.situacao(ws, claim_id, prazo=timedelta(days=36500))
 
 
+def _estado(situado: EstadoClaim, atuais: Sequence[EvidenciaDoClaim]) -> EstadoClaim:
+    """A regra do Domínio de novo, agora com o que a política diz dos apoios atuais."""
+    apoios = sustentam(atuais)
+    if not apoios:
+        return situado
+    conflito = situado is EstadoClaim.CONFLITANTE
+    return estado_antes_do_frescor(apoios, conflito=conflito) or situado
+
+
 def _ler_afirmacao(
-    servico: ServicoEvidencias,
-    ws: str,
-    claim_id: str,
-    politica: PoliticaFrescor,
+    situacao: SituacaoPorPolitica | SituacaoDoClaim,
+    atuais: Sequence[EvidenciaDoClaim],
+    vinculos: Sequence[EvidenciaDoClaim],
     grupos: dict[str, str],
     lidas: _Lidas,
 ) -> None:
-    situacao = _situacao(servico, ws, claim_id, politica)
-    vinculos = servico.evidencias_do_claim(ws, claim_id)
     claim = situacao.claim
-    oculta = _oculta(situacao.evidencias, vinculos)
+    claim_id = claim.claim_id
+    oculta = _oculta(atuais, vinculos)
     if oculta:
         lidas.ocultas.add(claim_id)
     evidencias = [_evidencia(v, oculta) for v in vinculos]
@@ -300,7 +335,7 @@ def _ler_afirmacao(
             establishment_id=_unidade(claim.alvo),
             campo=claim.campo,
             grupo=grupos.get(normalizar(claim.campo), _OUTROS),
-            estado=situacao.estado.value,
+            estado=_estado(situacao.estado, atuais).value,
             natureza=claim.natureza.value,
             valor=None if oculta else mascarar_cpf_no_nome(situacao.valor_vigente),
             corrigido=situacao.valor_vigente != claim.valor,
@@ -444,7 +479,9 @@ def montar(
         if alvos is None:
             return None
         evidencias, oportunidades = _servicos(portas, agora)
-        lidas = _ler_afirmacoes(portas, evidencias, workspace_id, alvos, politica)
+        lidas = _ler_afirmacoes(
+            portas, evidencias, workspace_id, alvos, politica, base.fonte_restrita
+        )
         return Dossie(
             edicao_habilitada=base.edicao_habilitada,
             afirmacoes=lidas.afirmacoes,

@@ -702,6 +702,7 @@ def _conferir_banco(pasta, confirmada: bool):
     with ArmazenamentoSqlite.abrir(pasta_do_banco(pasta / "saida")) as arm:
         assert arm.tx.execute(
             "SELECT count(*) FROM investigation_run WHERE tipo_origem='prospeccao'"
+            " AND investigation_run_id NOT LIKE 'ana-%'"  # a análise é execução própria
         ).fetchone() == (2,)
         assert arm.tx.execute("SELECT confirmado_acoes FROM orcamento").fetchall() == (
             [(1,)] if confirmada else []

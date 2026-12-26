@@ -4,7 +4,9 @@ import json
 import multiprocessing
 import os
 import time
+from contextlib import nullcontext
 from datetime import timedelta
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -23,9 +25,11 @@ from raio_x.execucao.investigacao_modelo import (
     SiteInvalido,
 )
 from raio_x.observacoes import ServicoObservacoes
+from raio_x.orquestracao import OrquestracaoInvalida, Orquestrador
 from raio_x.orquestracao.disjuntor import chave_da_fonte
 from raio_x.pistas import Node
 from raio_x.site.manifesto import MANIFESTO
+from raio_x.web.investigacoes import InvestigacoesDuraveis
 
 pytestmark = pytest.mark.integracao
 A, B, C = "example.com", "example.org", "example.net"
@@ -176,6 +180,7 @@ def test_meta_divergencia_desenvolvedor_e_utf8(
     assert leitura.meta.atingida == (codigo == "meta_atingida")
     assert (f"https://{B}/" in rede.pedidos) == le_b
     assert set(leitura.como_dict()) == {
+        "analise",
         "candidato",
         "meta",
         "parada",
@@ -335,3 +340,122 @@ def test_issue_416_banco_ocupado_alem_do_limite_continua_recusado(tmp_path):
     finally:
         outro.fechar()
         arm.fechar()
+
+
+def entre_a_checagem_e_a_posse(monkeypatch, s, intervalo):
+    """Roda `intervalo` depois de `executar` conferir o estado e antes de tomar a posse (#424)."""
+    montar = s._orquestrador
+
+    def montar_e_intercalar(*args, **kwargs):
+        orquestrador = montar(*args, **kwargs)
+        intervalo(orquestrador)
+        return orquestrador
+
+    monkeypatch.setattr(s, "_orquestrador", montar_e_intercalar)
+
+
+def banco(arm):
+    tabelas = arm.tx.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'"
+    ).fetchall()
+    return {
+        nome: sorted(map(repr, arm.tx.execute(f'SELECT * FROM "{nome}"').fetchall()))  # noqa: S608 — nomes vêm do sqlite_master.
+        for (nome,) in tabelas
+    }
+
+
+def encerrar_em_outro_processo(pasta, run, pedido, saida):
+    with ArmazenamentoSqlite.abrir(pasta) as arm:
+        s = servico(arm, Servidor())
+        if pedido:
+            getattr(s, pedido)(run)
+        s.executar(run)
+        saida.put((os.getpid(), s.ler(run).estado))
+
+
+def consumir_uma_vez(s, run):
+    """Uma passada do consumidor do servidor, que registra o erro em vez de levantar."""
+    consumidor = InvestigacoesDuraveis(None)
+    fila = [run]
+
+    class Porta:
+        executar = s.executar
+
+        def proxima(self):
+            if fila:
+                return fila.pop()
+            consumidor._fim.set()
+            return None
+
+    consumidor.abrir = lambda: nullcontext(Porta())
+    consumidor._rodar()
+
+
+@pytest.mark.parametrize(
+    ("pedido", "final"),
+    [(None, "concluida"), ("pausar", "pausada"), ("cancelar", "cancelada")],
+)
+def test_issue_424_estado_mudado_antes_da_posse_volta_sem_gravar(
+    tmp_path, monkeypatch, caplog, pedido, final
+):
+    pasta = tmp_path / "disputa"
+    with (
+        ArmazenamentoSqlite.abrir(pasta) as um,
+        ArmazenamentoSqlite.abrir(pasta) as dois,
+    ):
+        run, *_ = selecionar(um)
+        s = servico(um, Servidor())
+        s.iniciar(P, orcamento=LIM, sites=[site(1, A)])
+        gravado = {}
+
+        def o_outro_encerra(_):
+            ctx = multiprocessing.get_context("spawn")
+            saida = ctx.Queue()
+            processo = ctx.Process(
+                target=encerrar_em_outro_processo, args=(pasta, run, pedido, saida)
+            )
+            processo.start()
+            processo.join(25)
+            assert processo.exitcode == 0
+            pid, estado = saida.get(timeout=2)
+            assert pid != os.getpid() and estado == final
+            gravado.update(banco(dois))
+
+        entre_a_checagem_e_a_posse(monkeypatch, s, o_outro_encerra)
+        consumir_uma_vez(s, run)
+        assert "investigacao_interrompida" not in caplog.text
+        assert s.ler(run).estado == final
+        assert gravado and banco(dois) == gravado
+        s.executar(run)  # chamada repetida, já com o estado final
+        assert banco(dois) == gravado
+
+
+def test_issue_424_execucao_inexistente_na_posse_continua_subindo(arm, monkeypatch):
+    run, *_ = selecionar(arm)
+    s = servico(arm, Servidor())
+    s.iniciar(P, orcamento=LIM, sites=[site(1, A)])
+
+    def sumir(orquestrador):
+        monkeypatch.setattr(
+            orquestrador,
+            "_execucoes",
+            SimpleNamespace(obter_execucao=lambda *_: None),
+        )
+
+    entre_a_checagem_e_a_posse(monkeypatch, s, sumir)
+    with pytest.raises(OrquestracaoInvalida, match="não existe"):
+        s.executar(run)
+
+
+def test_issue_424_erro_dentro_do_laco_continua_subindo(arm, monkeypatch):
+    run, *_ = selecionar(arm)
+    s = servico(arm, Servidor())
+    s.iniciar(P, orcamento=LIM, sites=[site(1, A)])
+
+    def falhar(self, sementes):
+        raise OrquestracaoInvalida("erro sintético no laço")
+
+    monkeypatch.setattr(Orquestrador, "executar", falhar)
+    with pytest.raises(OrquestracaoInvalida, match="erro sintético no laço"):
+        s.executar(run)
+    assert s.ler(run).estado == "falhou"

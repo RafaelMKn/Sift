@@ -180,6 +180,30 @@ def test_leitura_restrita_substituida_nao_libera_o_valor(tmp_path, monkeypatch):
     assert SEGREDO not in corpo
 
 
+@pytest.mark.parametrize("politica", ["Busca web", "politica-que-ninguem-conhece"])
+def test_politica_que_nao_libera_oculta_mesmo_sem_marca(
+    tmp_path, monkeypatch, politica
+):
+    """A Evidence foi gravada como aberta; a resposta da política (#414) vale mesmo assim."""
+    d = Dossie(tmp_path / "saida")
+    try:
+        company = d.empresa("Política Exemplo", "empresa-dossie")
+        telefone = d.afirmar(
+            company, "telefone", SEGREDO, run=d.investigacao(), politica=politica
+        )
+        d.analisar(company, [telefone])
+    finally:
+        d.fechar()
+    with TestClient(app_de(tmp_path, monkeypatch, edicao=False)) as c:
+        corpo = c.get(ROTA).text
+    dossie = json.loads(corpo)
+    afirmacao = por_claim(dossie)[telefone]
+    assert (afirmacao["estado"], afirmacao["valor"]) == ("restrito", None)
+    (fato,) = dossie["ofertas"][0]["analises"][0]["briefing"]["fatos"]
+    assert fato["valor"] is None
+    assert SEGREDO not in corpo
+
+
 def test_o_cpf_sai_mascarado(api, ids):
     corpo = api.get(ROTA).text
     assert CPF_SINTETICO not in corpo

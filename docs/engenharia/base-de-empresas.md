@@ -50,7 +50,7 @@ Na identidade, quando a empresa tem mais de um valor de situação, município o
 
 A montagem está em [`raio_x.web.empresas_dossie`](../../src/raio_x/web/empresas_dossie.py) e usa os serviços de [Evidência](evidencias.md) e [oportunidades](oportunidades.md). Todo texto gravado (hipótese, pergunta, trecho, edição) é texto simples: a tela não cria elemento nem link a partir dele. Só o endereço de origem da Evidência vira link, e só `http` e `https`.
 
-- **Evidência restrita** sai sem trecho e sem endereço. Afirmação apoiada só por fonte restrita sai sem valor, também nos fatos do briefing, e nenhuma Evidência dela sai com trecho ou endereço. Vale o apoio atual, o mesmo que dá o estado: página aberta que virou restrita oculta o valor, e a que voltou a ser aberta o mostra. Sem apoio atual, qualquer leitura restrita no histórico oculta.
+- **Evidência restrita** (marcada no banco, ou de política que `fonte_restrita_por_politica` não libera) sai sem trecho e sem endereço. Afirmação apoiada só por fonte restrita sai sem valor, também nos fatos do briefing, e nenhuma Evidência dela sai com trecho ou endereço. Vale o apoio atual, o mesmo que dá o estado: página aberta que virou restrita oculta o valor, e a que voltou a ser aberta o mostra. Sem apoio atual, qualquer leitura restrita no histórico oculta.
 - **Frescor:** política de fonte que a regra não sabe datar não vence a afirmação.
 - **A edição vem desligada** (403 `edicao_indisponivel`): falta a prova de que o texto livre, o autor e o motivo podem ser apagados por registro, inclusive depois de restaurar uma cópia. A `cli` não a liga; só testes com dado sintético.
 - **Linha do tempo:** só as investigações que deixaram Evidência da empresa. Ainda não há ligação gravada entre investigação e empresa, nem descarte de afirmação.
@@ -67,7 +67,7 @@ A montagem está em [`raio_x.web.empresas_dossie`](../../src/raio_x/web/empresas
 | `presente` | o resto | o valor |
 
 - A leitura nova de uma fonte substitui a anterior da mesma fonte: mudança ao longo do tempo não é conflito. Unidades com valores diferentes também não são.
-- A fonte é restrita quando o banco tem uma Evidence restrita sob a mesma política de fonte (`claim_evidence.restrita`).
+- A fonte é restrita quando o banco tem uma Evidence restrita sob a mesma política de fonte (`claim_evidence.restrita`), ou quando a política não permite repassar o dado ou é desconhecida (`fonte_restrita_por_politica`, #414). Os dados migrados do Beta (`legado-beta`) não são restritos.
 - UF, município e situação vêm de leituras com alvo; nada é deduzido do endereço. Sem o nome do município, sai o código da fonte.
 - O CNPJ e o endereço gravados na própria Empresa ou Unidade não têm fonte no banco. Se uma leitura mostra o mesmo valor, valem a fonte e a data dela; se não, a tela diz "Fonte não registrada" e a data de gravação. O mesmo vale para o nome.
 - As datas da tela são o dia em UTC.

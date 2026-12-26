@@ -50,6 +50,18 @@ TABELAS_0012 = {
     "oportunidade_vigencia",
     "briefing_versao",
 }
+TABELAS_0013 = {
+    "icp",
+    "icp_ativacao",
+    "qualification_policy",
+    "qualification_policy_ativacao",
+    "qualification",
+    "gate_result",
+    "gate_result_claim",
+    "gate_result_evidencia",
+    "qualification_vigencia",
+    "qualification_execucao",
+}
 PASTA = Path(banco.__file__).parent / "migrations" / "sqlite" / "transacional"
 
 
@@ -88,6 +100,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             | TABELAS_0009
             | TABELAS_0010
             | TABELAS_0012
+            | TABELAS_0013
         )
         versoes = [
             r[0]
@@ -108,6 +121,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             "0010_posse_do_orquestrador",
             "0011_gatilhos_do_orcamento",
             "0012_oportunidades",
+            "0013_qualificacao",
         ]
         assert arm.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0002_migracao_beta'"

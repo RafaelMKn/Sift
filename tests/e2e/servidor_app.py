@@ -145,7 +145,8 @@ def ligar_empresas_sinteticas(saida: Path, dossie: bool = False):
 
         ids = semear_completa(saida)
         semear_fonte_longa(saida, ids["company"], "Dossiê Exemplo")
-    return ligar_empresas(saida)
+    # Políticas sintéticas: só a Evidence restrita restringe.
+    return ligar_empresas(saida, fonte_restrita=lambda _politica: False)
 
 
 def jornada_investigacao(workspace: Path, saida: Path):
