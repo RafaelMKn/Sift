@@ -29,7 +29,7 @@ import runpy
 import sys
 from threading import Event, Thread
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,6 +52,7 @@ from raio_x.pipeline import analisar_pasta, coletar_csv, verificar_pasta
 from raio_x.observabilidade import configurar_logging
 from raio_x.portfolio import (
     VERSAO_ESQUEMA_PORTFOLIO,
+    Portfolio,
     PortfolioVersaoInvalida,
     PortfolioVersaoNaoSuportada,
 )
@@ -467,7 +468,10 @@ def ligar_execucao_web(saida: Path | str) -> "ExecucaoDuravel":
 
 
 def ligar_empresas(
-    saida: Path | str, workspace_id: str = WORKSPACE_BETA
+    saida: Path | str,
+    workspace_id: str = WORKSPACE_BETA,
+    *,
+    fonte_restrita: Callable[[str], bool] | None = None,
 ) -> "BaseDeEmpresas":
     """Raiz de composição da base de empresas (#322): um leitor novo por pedido, no Workspace do servidor.
 
@@ -475,14 +479,17 @@ def ligar_empresas(
     uma thread para outra.
     """
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.db.sqlite_empresas import EmpresasSqlite
+    from raio_x.execucao.analise import fonte_restrita_por_politica
     from raio_x.web.empresas_leitura import BaseDeEmpresas
 
     pasta = pasta_do_banco(Path(saida).resolve())
+    restrita = fonte_restrita or fonte_restrita_por_politica
 
     @contextmanager
     def abrir() -> Iterator[Any]:
         with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
-            yield armazenamento.empresas
+            yield EmpresasSqlite(armazenamento, restrita)
 
     return BaseDeEmpresas(workspace_id, abrir)
 
@@ -509,8 +516,80 @@ def _raiz_do_catalogo(a) -> str | None:
     return a.catalogo or os.environ.get("SIFT_CATALOGO_RAIZ") or None
 
 
+def _analise_de(saida: Path, catalogo: str | None, workspace_id: str):
+    """O que a análise durável precisa da composição: ofertas, cadastro e IA (#414)."""
+    from raio_x.execucao.analise import ServicoAnalise, fonte_restrita_por_politica
+    from raio_x.oportunidades import OfertaAnalisada
+
+    def ofertas():
+        return [
+            OfertaAnalisada(
+                workspace_id,
+                o["id"],
+                o["nome"],
+                o["categoria"],
+                o["descricao"],
+                o["criterio_3"],
+                o["criterio_7"],
+                o["versao_matriz"],
+            )
+            for o in Portfolio(saida).listar()
+        ]
+
+    def ia():
+        from raio_x.analise import cliente_anthropic
+        from raio_x.execucao.analise_passos import IA
+        from raio_x.provedores_ia import executar_estruturado
+
+        ajustes = ConfigIA(saida)
+        config = ajustes.ler()
+        if config["provedor_ativo"] != "anthropic":
+            return None  # só a Anthropic tem teto de tokens na análise
+        if not ajustes.status_ia()["configurado"]:
+            return None
+        modelo = config["modelos"]["anthropic"]["analise"]
+        return IA("anthropic", modelo, cliente_anthropic(), executar_estruturado)
+
+    @contextmanager
+    def cadastro():
+        from raio_x.catalogo import abrir as abrir_catalogo
+        from raio_x.execucao.cadastro import leitura_do_catalogo
+
+        if catalogo is None:
+            yield lambda _cnpj: None
+            return
+        try:
+            versao = abrir_catalogo(catalogo)
+        except ErroSift as erro:
+            falha = erro
+
+            def indisponivel(_cnpj):
+                raise falha  # o passo falha; sem catálogo não é "não encontrado"
+
+            yield indisponivel
+            return
+        with versao:
+            yield leitura_do_catalogo(versao)
+
+    def montar(arm):
+        return ServicoAnalise(
+            arm,
+            workspace_id,
+            ofertas=ofertas,
+            fonte_restrita=fonte_restrita_por_politica,
+            ler_cadastro=cadastro,
+            ia=ia,
+        )
+
+    return montar
+
+
 def ligar_investigacao(
-    saida: Path | str, workspace_id: str = WORKSPACE_BETA, *, transporte=None
+    saida: Path | str,
+    workspace_id: str = WORKSPACE_BETA,
+    *,
+    transporte=None,
+    catalogo: str | None = None,
 ):
     """Uma conexão por uso. A CLI não instala transporte de rede na investigação."""
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
@@ -521,6 +600,7 @@ def ligar_investigacao(
     if transporte is not None and type(transporte) is not TransporteDeTeste:
         raise ValueError("Transporte de investigação não permitido.")
     pasta = pasta_do_banco(Path(saida).resolve())
+    analise = _analise_de(Path(saida), catalogo, workspace_id)
 
     def com_teto():
         return ConfigIA(Path(saida)).ler()["provedor_ativo"] == "anthropic"
@@ -529,7 +609,11 @@ def ligar_investigacao(
     def abrir():
         with ArmazenamentoSqlite.abrir(pasta) as arm:
             yield ServicoInvestigacao(
-                arm, workspace_id, transporte=transporte, ia_com_limite=com_teto
+                arm,
+                workspace_id,
+                transporte=transporte,
+                ia_com_limite=com_teto,
+                analise=analise(arm),
             )
 
     def posse_de(porta, ws):
@@ -544,7 +628,7 @@ def _app_da_web(a, execucao):
 
     raiz = _raiz_do_catalogo(a)
     empresas = ligar_empresas(a.saida)
-    investigacao = ligar_investigacao(a.saida)
+    investigacao = ligar_investigacao(a.saida, catalogo=raiz)
     if raiz is None:
         return criar_app(
             a.saida,

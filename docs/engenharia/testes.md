@@ -42,3 +42,7 @@ Não use `--force-enable-socket` no gate padrão. Para `rede`, prefira permitir 
 - `experiments/` fica fora da medição de cobertura, mas **dentro do gate de segurança**. Ao configurar cobertura (EF.11), não inclua esse diretório; ao rodar os checks de segurança, não o exclua por ser experimental.
 
 Os canários deste ticket rodam com `.venv/bin/pytest -q tests/engenharia/test_ef_10_estrategia_testes.py`: `pytester` executa um subprocesso com a configuração real do projeto para comparar o caso permitido com o caso que deve falhar.
+
+## Bateria adversarial e de recuperação
+
+O [mapa da bateria](bateria-adversarial.md) liga cada caso hostil do Beta (SSRF, DNS, CSV, 429, reinício e outros) ao teste que o prova e lista as lacunas. Migração que cria tabela precisa de uma linha sintética em [`linhas_por_migracao.py`](../../tests/persistencia_sqlite/linhas_por_migracao.py): o teste de backup reprova a tabela sem linha.

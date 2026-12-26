@@ -111,6 +111,7 @@ raio_x.ranking.motor
 raio_x.ranking.tipos
 raio_x.validador_ia
 raio_x.db.sqlite
+raio_x.db.sqlite_analise
 raio_x.db.sqlite_base
 raio_x.db.sqlite_empresas
 raio_x.db.sqlite_observacoes
@@ -129,6 +130,7 @@ raio_x.db.sqlite_evidencias
 raio_x.db.sqlite_qualificacao
 raio_x.execucao
 raio_x.execucao.alvo
+raio_x.execucao.analise
 raio_x.execucao.analise_modelo
 raio_x.execucao.analise_passos
 raio_x.execucao.cadastro

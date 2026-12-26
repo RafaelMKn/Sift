@@ -1875,6 +1875,69 @@
         "title": "VersaoDoIcp",
         "type": "object"
       },
+      "_Analise": {
+        "description": "A análise da investigação concluída (#414): só estados e códigos fixos.",
+        "properties": {
+          "estado": {
+            "title": "Estado",
+            "type": "string"
+          },
+          "investigation_run_id": {
+            "title": "Investigation Run Id",
+            "type": "string"
+          },
+          "ofertas": {
+            "items": {
+              "$ref": "#/components/schemas/_OfertaDaAnalise"
+            },
+            "title": "Ofertas",
+            "type": "array"
+          },
+          "passos": {
+            "items": {
+              "$ref": "#/components/schemas/_PassoDaAnalise"
+            },
+            "title": "Passos",
+            "type": "array"
+          },
+          "situacao_do_alvo": {
+            "anyOf": [
+              {
+                "enum": [
+                  "resolvido",
+                  "ambiguo"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Situacao Do Alvo"
+          },
+          "situacao_do_site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Situacao Do Site"
+          }
+        },
+        "required": [
+          "investigation_run_id",
+          "estado",
+          "situacao_do_alvo",
+          "situacao_do_site",
+          "passos",
+          "ofertas"
+        ],
+        "title": "_Analise",
+        "type": "object"
+      },
       "_Candidato": {
         "properties": {
           "identidade": {
@@ -2002,6 +2065,16 @@
             ],
             "title": "Aguardando"
           },
+          "analise": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_Analise"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "candidato": {
             "$ref": "#/components/schemas/_Candidato"
           },
@@ -2034,9 +2107,48 @@
           "aguardando",
           "meta",
           "orcamento",
-          "parada"
+          "parada",
+          "analise"
         ],
         "title": "_Monitor",
+        "type": "object"
+      },
+      "_OfertaDaAnalise": {
+        "properties": {
+          "codigo_da_ia": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codigo Da Ia"
+          },
+          "estado": {
+            "title": "Estado",
+            "type": "string"
+          },
+          "motivos": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Motivos",
+            "type": "array"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "oferta_id",
+          "estado",
+          "motivos",
+          "codigo_da_ia"
+        ],
+        "title": "_OfertaDaAnalise",
         "type": "object"
       },
       "_Parada": {
@@ -2055,6 +2167,36 @@
           "natureza"
         ],
         "title": "_Parada",
+        "type": "object"
+      },
+      "_PassoDaAnalise": {
+        "properties": {
+          "codigo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codigo"
+          },
+          "estado": {
+            "title": "Estado",
+            "type": "string"
+          },
+          "passo": {
+            "title": "Passo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "passo",
+          "estado",
+          "codigo"
+        ],
+        "title": "_PassoDaAnalise",
         "type": "object"
       },
       "_Resumo": {

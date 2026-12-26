@@ -299,8 +299,9 @@ def test_so_telefone():
     p = criar(f"<p>{TRECHO}</p><p>Telefone {TEL}</p>")
     montagem = rodar(p)[-1]
     assert campos(p) == ["telefone"] and montagem.entrada.fit.nota == 7
-    assert not montagem.oportunidade.sinais and not montagem.briefing.fatos
-    assert MotivoDoEstado.SEM_SINAL in montagem.leitura.motivos
+    # O contato entra na oportunidade como fato observado, mas não vai à IA.
+    assert [f.campo for f in montagem.briefing.fatos] == ["telefone"]
+    assert MotivoDoEstado.SEM_HIPOTESE in montagem.leitura.motivos
     assert montagem.leitura.estado == "pendente" and len(p.tokens.pedidos) == 1
 
 

@@ -12,7 +12,7 @@ ordem, a máscara e o estado de cada valor. O valor de uma leitura restrita não
 
 import json
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 
 from raio_x.db.sqlite_base import Conexoes, Linha, escrita, todos, traduzindo, um
@@ -61,6 +61,8 @@ WITH restrita AS (
     JOIN source_occurrence so
       ON so.workspace_id = sn.workspace_id AND so.occurrence_id = sn.occurrence_id
     WHERE ce.workspace_id = :ws AND ce.restrita = 1
+    UNION
+    SELECT value FROM json_each(:vedadas)
 )
 SELECT {_COMPANY_DO_ALVO.format(t="o")} AS company_id, o.alvo_tipo, o.alvo_id, o.campo,
        CASE WHEN s.politica_fonte IN restrita THEN NULL ELSE o.valor END AS valor,
@@ -109,8 +111,14 @@ def _leitura(conexao: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
 
 
 class EmpresasSqlite:
-    def __init__(self, conexoes: Conexoes) -> None:
+    def __init__(
+        self,
+        conexoes: Conexoes,
+        fonte_restrita: Callable[[str], bool] | None = None,
+    ) -> None:
+        """`fonte_restrita`, se dada, é a mesma do serviço de evidências (#414)."""
         self._c = conexoes
+        self._fonte_restrita = fonte_restrita
 
     @traduzindo
     def inserir_company(
@@ -317,8 +325,22 @@ class EmpresasSqlite:
             linhas["recursos"] = todos(tx.execute(_RECURSOS_DA_COMPANY, parametros))
             return linhas
 
-    @staticmethod
+    def _vedadas(self, tx: sqlite3.Connection, workspace_id: str) -> list[str]:
+        if self._fonte_restrita is None:
+            return []
+        return [
+            str(linha[0])
+            for linha in tx.execute(
+                "SELECT DISTINCT politica_fonte FROM source_occurrence"
+                " WHERE workspace_id = ?",
+                (workspace_id,),
+            )
+            # Só um `False` explícito libera.
+            if self._fonte_restrita(str(linha[0])) is not False
+        ]
+
     def _linhas(
+        self,
         tx: sqlite3.Connection,
         workspace_id: str,
         campos: Sequence[str],
@@ -334,6 +356,7 @@ class EmpresasSqlite:
             "ws": workspace_id,
             "campos": json.dumps(list(campos)),
             "company": company_id,
+            "vedadas": json.dumps(self._vedadas(tx, workspace_id)),
         }
         return {
             nome: todos(
