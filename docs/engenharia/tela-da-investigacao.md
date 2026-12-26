@@ -1,10 +1,10 @@
 # Tela da investigação (#357)
 
-Parte C da [#325](https://github.com/RafaelMKn/Sift/issues/325), a tela em que a pessoa confirma o limite de gasto e os sites das empresas escolhidas e acompanha a investigação de cada uma. O contrato é o da #325. As rotas do servidor são da parte B e **ainda não existem**: a tela foi feita e testada com respostas sintéticas do contrato.
+Parte C da [#325](https://github.com/RafaelMKn/Sift/issues/325), a tela em que a pessoa confirma o limite de gasto e os sites das empresas escolhidas e acompanha a investigação de cada uma. O contrato é o da #325. As [rotas do servidor](investigacao.md) usam o contrato da tela. A leitura real continua desligada.
 
 ## Sem ponto de entrada
 
-As rotas da web estão registradas, mas o menu e a seleção de empresas não oferecem entrada. O detalhe de execução já redireciona uma investigação para a tela da empresa. `web/src/pages/InvestigacaoSemEntrada.test.tsx` falha se alguém ligar uma entrada antes da hora. Quem ligar a tela ao servidor acrescenta a entrada e troca esse teste no mesmo PR.
+As rotas da web estão registradas, mas o menu e a seleção de empresas não oferecem entrada. O detalhe de execução já redireciona uma investigação para a tela da empresa. `web/src/pages/InvestigacaoSemEntrada.test.tsx` falha se alguém ligar uma entrada antes da hora. A entrada pelo menu fica para uma mudança de interface.
 
 | Endereço | O que faz |
 | --- | --- |
@@ -44,7 +44,7 @@ O cliente fica em `web/src/prospeccao/investigacao/http.ts`; a leitura e os cont
 
 ## Contrato
 
-O formato da lista, a sugestão de limite e o site informado depois foram decididos na [#357](https://github.com/RafaelMKn/Sift/issues/357#issuecomment-8001104100). As rotas são da parte B da #325; se o contrato mudar antes dela, a leitura está toda em `http.ts`.
+O formato da lista, a sugestão de limite e o site informado depois foram decididos na [#357](https://github.com/RafaelMKn/Sift/issues/357#issuecomment-8001104100). O cliente HTTP da parte C é exercitado contra o servidor em `test_cliente_da_357_usa_o_servidor_real_em_memoria`.
 
 ## Sufixos públicos
 
