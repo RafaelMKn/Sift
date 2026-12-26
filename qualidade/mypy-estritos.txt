@@ -21,6 +21,7 @@ raio_x.web.tarefas_duraveis
 raio_x.web.tarefas_erros
 raio_x.catalogo
 raio_x.catalogo.armazenamento
+raio_x.catalogo.cnes
 raio_x.catalogo.comandos
 raio_x.catalogo.consulta
 raio_x.catalogo.disco
