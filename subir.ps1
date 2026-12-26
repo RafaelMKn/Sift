@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   1. Sincroniza .venv com uv.lock ou, sem uv, instala o pacote por pip.
-  2. Cria .env a partir de .env.example, se faltar.
+  2. Cria .env a partir de .env.example, se faltar (não numa versão instalada).
   3. Instala as dependências do front e compila web/dist.
   4. Inicia o Sift (`sift web`, também disponível como `raio-x web`) e abre o navegador.
 
@@ -55,7 +55,11 @@ if (-not $Rapido) {
     if ($LASTEXITCODE -ne 0) { Falhar "pip install falhou" }
   }
 
-  if (-not (Test-Path ".env")) {
+  # Versão instalada por scripts/implantar.sh (tem .implantacao): o .env vale o da raiz da instalação, e
+  # um .env criado aqui, sem chaves, passaria na frente dele (#435).
+  if (Test-Path ".implantacao") {
+    Passo "Versão instalada: o .env não é criado aqui; use o da raiz da instalação"
+  } elseif (-not (Test-Path ".env")) {
     Passo "Criando .env a partir de .env.example"
     Copy-Item ".env.example" ".env"
   }

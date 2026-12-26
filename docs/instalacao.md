@@ -72,7 +72,7 @@ SAIDA=~/.local/share/sift-local/saida PORTA=8000 ~/.local/share/sift-local/atual
 
 No modo B, use sempre `--rapido` e sempre `SAIDA`:
 
-- sem `--rapido`, o `subir.sh` copia o `.env.example`, sem chaves, para dentro da pasta da versão, e esse arquivo passa na frente do `.env` da raiz;
+- sem `--rapido`, o `subir.sh` instala as dependências e compila o front de novo dentro da pasta da versão. Ele não cria `.env` ali: vale o da raiz;
 - sem `SAIDA`, os dados iriam para dentro da pasta da versão, fora do backup automático.
 
 ## Configurar a IA

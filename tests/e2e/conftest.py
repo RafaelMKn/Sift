@@ -32,8 +32,21 @@ def porta_sites():
             thread.join()
 
 
+ESPERA_PADRAO_S = 180
+
+
+def _espera_do_app():
+    """Segundos até o servidor responder: SIFT_SMOKE_ESPERA_S, de 1 a 3600 (scripts/implantar.sh)."""
+    valor = os.environ.get("SIFT_SMOKE_ESPERA_S", str(ESPERA_PADRAO_S))
+    if not (valor.isascii() and valor.isdigit() and 1 <= int(valor) <= 3600):
+        pytest.fail(
+            "SIFT_SMOKE_ESPERA_S inválida (use um número inteiro de segundos, de 1 a 3600)."
+        )
+    return int(valor)
+
+
 def _aguardar_app(processo, workspace):
-    limite = monotonic() + 30
+    limite = monotonic() + _espera_do_app()
     while processo.poll() is None and monotonic() < limite:
         try:
             porta = int((workspace / "porta-app").read_text(encoding="utf-8"))

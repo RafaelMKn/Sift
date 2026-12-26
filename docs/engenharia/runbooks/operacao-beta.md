@@ -135,14 +135,14 @@ Cada `saida.anterior-<UTC>-<id>`, cada arquivo de `$SIFT_LOCAL_ROOT/backups` e c
 | `Node.js 26.x (npm) não encontrado.` | npm fora do `PATH` | Instale o Node da `.nvmrc` ou rode `nvm use` |
 | `address already in use` | A porta está ocupada, talvez por outra janela do Sift | [Pare](#parar) a outra ou suba com outra `PORTA` |
 | `provedor de IA ativo não confirmado` | Falta a chave do provedor ativo | Preencha o `.env` certo ([configurar a IA](../../instalacao.md#configurar-a-ia)) e reinicie. Sem chave, a verificação fica pendente |
-| A chave está no `.env` da raiz e o aviso continua | Há outro `.env` dentro da pasta da versão | Apague `"$SIFT_LOCAL_ROOT/atual/.env"` e reinicie com `--rapido` |
+| A chave está no `.env` da raiz e o aviso continua | Há outro `.env` dentro da pasta da versão (versões anteriores o criavam ao subir sem `--rapido`) | Apague `"$SIFT_LOCAL_ROOT/atual/.env"` e reinicie com `--rapido` |
 | A fila aparece vazia depois de subir | `SAIDA` não foi definida ou aponta para outra pasta | Compare `saida` em `/api/status` com a pasta esperada |
 | `/` responde `{"detail":"Not Found"}` e `/api/status` funciona | Falta `web/dist` | No clone, rode `./subir.sh` sem `--rapido`. No modo B, implante a tag de novo |
 | `Servidor recusado: Migração aplicada … ou o banco é de uma versão mais nova do Sift.` | O código é mais antigo que os dados | Suba a versão mais nova ou [volte de versão](#voltar-de-versão) pelo script |
 | `usa a versão de esquema …, mais nova que a suportada` | O mesmo, num arquivo JSON | O mesmo |
 | `… já existe. Para voltar a ela use reverter.sh; para reinstalar, mova a pasta.` | A tag já foi implantada | Mova a pasta da versão e implante de novo |
 | `tag … não existe em …` | O clone não tem a tag | `git fetch --tags origin` |
-| `smoke falhou em …; o symlink 'atual' não foi trocado.` | O teste de fumaça da versão nova reprovou. Se a saída tem `FastAPI de teste não ficou pronto`, o servidor de teste demorou demais para subir, o que acontece com a máquina ocupada | A versão ativa segue valendo. No caso da máquina ocupada, feche o que estiver pesando e implante de novo. Com outra mensagem, ou se repetir com a máquina livre, guarde a saída e abra uma issue |
+| `smoke falhou em …; o symlink 'atual' não foi trocado.` | O teste de fumaça da versão nova reprovou. Se a saída tem `FastAPI de teste não ficou pronto`, o servidor de teste demorou demais para subir, o que acontece com a máquina ocupada | A versão ativa segue valendo. No caso da máquina ocupada, feche o que estiver pesando e implante de novo; se a máquina for lenta, aumente a espera com `SIFT_SMOKE_ESPERA_S` ([variáveis](release.md#variáveis)). Com outra mensagem, ou se repetir com a máquina livre, guarde a saída e abra uma issue |
 | `… foi a primeira implantação: não há versão anterior para voltar.` | Não há para onde reverter | [Restaure um backup](#restaurar) |
 | `sem registro de implantação em …; nada para reverter.` | A última implantação já foi revertida | Para outra versão, implante a tag dela |
 | `Backup recusado: Banco incompleto: falta …` | Um dos dois bancos sumiu de `saida/banco/` | Não apague o outro. Restaure o último backup íntegro |

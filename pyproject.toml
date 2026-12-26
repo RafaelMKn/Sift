@@ -7,6 +7,7 @@ name = "sift"
 version = "0.1.0"
 description = "Sift: inteligência comercial e qualificação de leads com evidências verificadas"
 requires-python = ">=3.12"
+license = "AGPL-3.0-only"
 dependencies = [
     "anthropic>=2.25.0",
     "duckdb>=2.0.1",
