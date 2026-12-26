@@ -204,6 +204,84 @@ def test_politica_que_nao_libera_oculta_mesmo_sem_marca(
     assert SEGREDO not in corpo
 
 
+def test_apoio_antigo_de_fonte_nao_liberada_sai_sem_trecho(tmp_path, monkeypatch):
+    """Sem marca no banco: a política também vale para o histórico de um valor visível."""
+    afirmacao, _, _ = pagina_recoletada(tmp_path, monkeypatch, "Busca web", POLITICA)
+    assert (afirmacao["estado"], afirmacao["valor"]) == ("observado", SEGREDO)
+    assert sorted(
+        (e["substituida"], e["restrita"], e["trecho"] is None)
+        for e in afirmacao["evidencias"]
+    ) == [(False, False, False), (True, True, True)]
+
+
+@pytest.mark.parametrize(
+    ("resposta", "liberada"), [(False, True), (None, False), (0, False), ("", False)]
+)
+def test_so_um_false_explicito_libera_a_fonte(
+    ids, tmp_path, monkeypatch, resposta, liberada
+):
+    monkeypatch.setattr(rotas, "_agora", lambda: AGORA)
+    app = criar_app(
+        tmp_path / "saida",
+        dist=tmp_path / "sem-dist",
+        empresas=ligar_empresas(
+            tmp_path / "saida", fonte_restrita=lambda _politica: resposta
+        ),
+    )
+    with TestClient(app) as c:
+        atendimento = por_claim(ler(c))[ids["atendimento"]]
+    assert (atendimento["valor"] == "somente por telefone") is liberada
+    assert (atendimento["evidencias"][0]["trecho"] is not None) is liberada
+
+
+@pytest.mark.parametrize("politica", [POLITICA_RESTRITA, POLITICA])
+def test_o_fit_nao_reabre_evidence_oculta_em_outra_afirmacao(
+    tmp_path, monkeypatch, politica
+):
+    """A Evidence do Fit também apoia o telefone; se ele some, o trecho não volta pelo Fit."""
+    d = Dossie(tmp_path / "saida")
+    try:
+        company = d.empresa("Fit Exemplo", "empresa-dossie")
+        run = d.investigacao()
+        telefone = d.afirmar(company, "telefone", SEGREDO, run=run, sem_evidencia=True)
+        horario = d.afirmar(company, "horario", "das 8h", run=run, sem_evidencia=True)
+        d.coletar(
+            company, telefone, "telefone", SEGREDO, run=run, ha_dias=5, pagina=ENDERECO
+        )
+        (antiga,) = d.evidencias.evidencias_do_claim(d.ws, telefone)
+        d.evidencias.vincular(d.ws, horario, antiga.evidencia.evidence_id)
+        d.analisar(company, [horario])
+        for claim, campo, valor, da_vez, pagina in (
+            (telefone, "telefone", SEGREDO, politica, ENDERECO),
+            (horario, "horario", "das 8h", POLITICA, "https://example.com/unidade"),
+        ):
+            d.coletar(
+                company,
+                claim,
+                campo,
+                valor,
+                run=d.investigacao(),
+                politica=da_vez,
+                pagina=pagina,
+            )
+    finally:
+        d.fechar()
+    with TestClient(app_de(tmp_path, monkeypatch, edicao=False)) as c:
+        dossie = ler(c)
+    (apoio,) = dossie["ofertas"][0]["analises"][0]["fit_evidencias"]
+    assert (apoio["trecho"] is None) is (politica == POLITICA_RESTRITA)
+    assert apoio["restrita"] is (politica == POLITICA_RESTRITA)
+
+
+def test_prova_substituida_sai_marcada_e_a_atual_nao(tmp_path, monkeypatch):
+    afirmacao, _, corpo = pagina_recoletada(tmp_path, monkeypatch, POLITICA, POLITICA)
+    antiga, atual = sorted(afirmacao["evidencias"], key=lambda e: e["coletada_em"])
+    assert (antiga["substituida"], antiga["sustenta"]) == (True, True)
+    assert (atual["substituida"], atual["sustenta"]) == (False, True)
+    (analise,) = json.loads(corpo)["ofertas"][0]["analises"]
+    assert [e["substituida"] for e in analise["fit_evidencias"]] == [True]
+
+
 @pytest.mark.parametrize("dias", [(1, 2), (2, 1)])
 def test_apoio_misto_mostra_o_valor_e_so_o_trecho_aberto(tmp_path, monkeypatch, dias):
     """Um apoio atual aberto basta para o valor; o restrito continua sem trecho."""

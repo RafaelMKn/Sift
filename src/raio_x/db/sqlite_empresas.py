@@ -66,7 +66,8 @@ WITH restrita AS (
 )
 SELECT {_COMPANY_DO_ALVO.format(t="o")} AS company_id, o.alvo_tipo, o.alvo_id, o.campo,
        CASE WHEN s.politica_fonte IN restrita THEN NULL ELSE o.valor END AS valor,
-       s.fonte, o.lido_em, o.registrado_em, s.politica_fonte IN restrita AS restrita
+       s.fonte, s.referencia_de_origem AS pagina, o.lido_em, o.registrado_em,
+       s.politica_fonte IN restrita AS restrita
 FROM field_observation o
 JOIN source_occurrence s
   ON s.workspace_id = o.workspace_id AND s.occurrence_id = o.occurrence_id
