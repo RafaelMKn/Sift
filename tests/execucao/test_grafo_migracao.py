@@ -182,6 +182,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
             "0009_disjuntor_por_fonte",  # a 0009 é da #216 e só acrescenta
             "0010_posse_do_orquestrador",  # a 0010 é da #257 e só acrescenta
             "0011_gatilhos_do_orcamento",  # a 0011 é da #262 e só acrescenta gatilhos
+            "0012_oportunidades",  # a 0012 é da #315 e só acrescenta
         ]
         assert _fotografia(tx) == antes
         objetos_depois = _objetos(tx)
@@ -192,9 +193,15 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
             for chave in objetos_depois
             if chave not in objetos_antes
             and chave[1] not in OBJETOS_0006 | OBJETOS_0008
-            # a 0009, da #216, a 0010, da #257, e a 0011, da #262
+            # a 0009, da #216, a 0010, da #257, a 0011, da #262, e a 0012, da #315
             and not chave[1].startswith(
-                ("disjuntor_fonte", "posse_orquestrador", "orcamento_")
+                (
+                    "disjuntor_fonte",
+                    "posse_orquestrador",
+                    "orcamento_",
+                    "oportunidade",
+                    "briefing_versao",
+                )
             )
             and chave[1] not in {"investigation_run_sem_delete", "work_item_sem_delete"}
         }
@@ -214,7 +221,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
     try:
         assert (
             de_novo.tx.execute("SELECT count(*) FROM schema_migracao").fetchone()[0]
-            == 11
+            == 12
         )
         assert de_novo.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0005_grafo_de_pistas'"

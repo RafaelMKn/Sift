@@ -1,8 +1,9 @@
-"""Oportunidade por oferta e briefing só com fatos (#292, parte 1 da #44).
+"""Oportunidade por oferta e briefing só com fatos (#292), com gravação e histórico (#315).
 
 Contrato e regras: `docs/engenharia/oportunidades.md`.
 """
 
+from raio_x.oportunidades.armazenamento import ArmazenamentoOportunidades
 from raio_x.oportunidades.briefing import (
     Briefing,
     Edicao,
@@ -35,10 +36,30 @@ from raio_x.oportunidades.regras import (
     montar_oportunidade,
     oportunidade_vencida,
 )
+from raio_x.oportunidades.servico import (
+    CODIGOS_COM_RESPOSTA,
+    SEM_IA,
+    AnaliseGravada,
+    BriefingLido,
+    CodigoDaGravacao,
+    FatoLido,
+    GravacaoRecusada,
+    OfertaMudada,
+    Registro,
+    RegistroDaProposicao,
+    RegistroDoFit,
+    ServicoOportunidades,
+)
 
 __all__ = [
+    "CODIGOS_COM_RESPOSTA",
+    "SEM_IA",
     "VERSAO_REGRAS",
+    "AnaliseGravada",
+    "ArmazenamentoOportunidades",
     "Briefing",
+    "BriefingLido",
+    "CodigoDaGravacao",
     "CodigoDeRecusa",
     "Contraindicacao",
     "ContraindicacaoSustentada",
@@ -46,17 +67,24 @@ __all__ = [
     "EntradaDaAnalise",
     "EstadoDaOportunidade",
     "Fato",
+    "FatoLido",
     "FitDaOferta",
+    "GravacaoRecusada",
     "Hipotese",
     "HistoricoDoBriefing",
     "Lacuna",
     "MotivoDaLacuna",
     "MotivoDoEstado",
     "OfertaAnalisada",
+    "OfertaMudada",
     "Oportunidade",
     "OportunidadeRecusada",
     "Pergunta",
     "Proposicao",
+    "Registro",
+    "RegistroDaProposicao",
+    "RegistroDoFit",
+    "ServicoOportunidades",
     "Sinal",
     "chave_de_entrada",
     "editar_briefing",
