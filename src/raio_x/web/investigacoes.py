@@ -95,12 +95,37 @@ class _Parada(BaseModel):
     natureza: str
 
 
+class _PassoDaAnalise(BaseModel):
+    passo: str
+    estado: str
+    codigo: str | None
+
+
+class _OfertaDaAnalise(BaseModel):
+    oferta_id: str
+    estado: str
+    motivos: list[str]
+    codigo_da_ia: str | None
+
+
+class _Analise(BaseModel):
+    """A análise da investigação concluída (#414): só estados e códigos fixos."""
+
+    investigation_run_id: str
+    estado: str
+    situacao_do_alvo: Literal["resolvido", "ambiguo"] | None
+    situacao_do_site: str | None
+    passos: list[_PassoDaAnalise]
+    ofertas: list[_OfertaDaAnalise]
+
+
 class _Monitor(BaseModel):
     candidato: _Candidato
     aguardando: Literal["site", "confirmacao"] | None
     meta: _Meta
     orcamento: _Saldo | None
     parada: _Parada | None
+    analise: _Analise | None
 
 
 class _Resumo(BaseModel):

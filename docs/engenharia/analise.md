@@ -1,6 +1,18 @@
 # Da investigação à oportunidade
 
-A parte B da [#326](https://github.com/RafaelMKn/Sift/issues/326) recebe uma investigação concluída. O módulo [analise_modelo](../../src/raio_x/execucao/analise_modelo.py) define a leitura pública. [Passos](../../src/raio_x/execucao/analise_passos.py) reúne as seis operações da [#374](https://github.com/RafaelMKn/Sift/issues/374). O serviço que agenda os itens, a gravação durável e a ligação com a API ficam para a parte C.
+A parte B da [#326](https://github.com/RafaelMKn/Sift/issues/326) recebe uma investigação concluída. O módulo [analise_modelo](../../src/raio_x/execucao/analise_modelo.py) define a leitura pública. [Passos](../../src/raio_x/execucao/analise_passos.py) reúne as seis operações da [#374](https://github.com/RafaelMKn/Sift/issues/374). A [#414](https://github.com/RafaelMKn/Sift/issues/414) (parte C1) acrescenta o [serviço durável](../../src/raio_x/execucao/analise.py), que agenda os itens, grava e liga a leitura à API.
+
+## Execução durável
+
+O executor das investigações conduz também as análises: sem investigação na fila, `proxima()` devolve a análise aberta mais antiga ou a investigação de prospecção `concluida` que ainda não tem análise. A análise é uma execução própria da mesma prospecção. Cada passo é um WorkItem, com duas tentativas, lease e posse; o próximo item nasce na transação que conclui o anterior. Repetir não grava de novo. Como o consumidor é o mesmo das investigações, a análise só anda quando há transporte ligado.
+
+Sem tabela nem migração novas: os itens, o checkpoint e o orçamento da prospecção guardam tudo. Falha em `preparar_analise` ou `montar_oportunidade` encerra a análise em `falhou`; os passos já concluídos ficam. Com alvo ambíguo, a análise conclui depois de preparar, sem oportunidade. Sem catálogo utilizável, o passo do cadastro falha e a análise segue sem cadastro. Página indisponível aparece no passo com o código do conteúdo; em `conteudo_vencido`, a análise termina em `falhou` sem nova tentativa, e a releitura do site fica fora deste fluxo.
+
+A leitura sai no campo `analise` do bloco da investigação (`GET /api/tarefas/{id}` e a lista de investigações), nulo enquanto não houver análise. O formato está no [OpenAPI](../api/openapi.json) e só traz estados e códigos fixos.
+
+**Tokens.** Antes de chamar a IA, a reserva é gravada e o valor fica no checkpoint do item, confirmado fora da chamada. Depois de uma queda ou falha, o valor em voo é cobrado antes da nova tentativa. Sem saldo, a IA não é chamada. A análise não entra no rodízio entre execuções. Só o provedor Anthropic é usado, porque só ele tem teto de tokens aqui.
+
+**Páginas reaproveitadas.** Quando a investigação [reaproveitou uma leitura](investigacao.md), ela não vincula Snapshots. A análise os busca pela mesma consulta do reuso e só aceita o conjunto da data que o evento `leitura_do_site` gravou. `Origem.reaproveitados` lista esses IDs, que passam a conferência de origem.
 
 ## Retomada
 
@@ -27,18 +39,18 @@ Uma leitura incompleta em qualquer página retém os contatos do site, inclusive
 
 ## Evidência e orçamento
 
-O Fit usa a página inicial após a verificação de conteúdo. Página de erro não gera consulta. A máscara de CPF e a remoção de contatos e documentos numéricos também se aplicam ao texto livre. Telefone, e-mail, perfil e CNPJ ficam fora da entrada da oportunidade. A proposta recebe apenas os sinais citáveis, com referências locais. A atividade principal e o município podem ser sinais.
+O Fit usa a página inicial após a verificação de conteúdo. Página de erro não gera consulta. A máscara de CPF e a remoção de contatos e documentos numéricos também se aplicam ao texto livre. Os Claims de telefone, e-mail, perfil e CNPJ entram na entrada completa da oportunidade: o gravador recusa texto da IA que copie um desses valores. Pela regra de [oportunidades](oportunidades.md), o fato observado é sinal e aparece nos fatos do briefing montado; o banco guarda a referência ao Claim, não o valor. A chave do Fit e a proposta não recebem esses Claims: a IA vê apenas os demais sinais citáveis, com referências locais. Só com contatos, nenhuma proposta é pedida. A atividade principal e o município podem ser sinais.
 
 Em lotes com mais de uma oferta, o nome enviado começa pela posição no pedido. O serviço associa a resposta pelo nome normalizado e devolve os resultados na ordem das ofertas. A posição mantém separados nomes que ficam iguais depois da máscara.
 
 A [política de frescor](frescor.md) rege os Claims por campo e fonte. Para o Fit, a análise aplica a regra de `evidencia_de_fit` da fonte `site` à captura da página inicial. No limite a página ainda vale. Depois dele, a análise devolve nota nula sem referências, mesmo com sinais recentes em outra página. A releitura e a montagem conferem a data de coleta da evidência sem alterar o cálculo histórico.
 
-O cálculo distingue oferta, Claims e evidências, Snapshot inicial, tipo de negócio, provedor, modelo e prompt. A nota depende de trecho verificado no texto enviado e no Snapshot. `RegistroDoFit` acompanha a montagem com `chave_do_fit`, `codigo` e `evidence_ids` para a parte C. Sem trecho válido a nota fica nula e a lista de referências fica vazia.
+O cálculo distingue oferta, Claims e evidências, Snapshot inicial, tipo de negócio, provedor, modelo e prompt. A nota depende de trecho verificado no texto enviado e no Snapshot. `RegistroDoFit` acompanha a montagem com `chave_do_fit`, `codigo` e `evidence_ids`, que o serviço durável grava. Sem trecho válido a nota fica nula e a lista de referências fica vazia.
 
-A porta `Tokens` reserva antes da consulta. Para o Fit, cada uma das duas tentativas prevê os bytes do pedido com o esquema, margem de 1.000 e teto de 16.000. Para a proposição vale `reserva_por_tentativa`, com até duas tentativas em 120 segundos. Confirma-se o máximo das tentativas feitas e libera-se a reserva se nenhuma começou. A ligação do orçamento da prospecção, a cobrança por interrupção e o controle de concorrência são da parte C.
+A porta `Tokens` reserva antes da consulta. Para o Fit, cada uma das duas tentativas prevê os bytes do pedido com o esquema, margem de 1.000 e teto de 16.000. Para a proposição vale `reserva_por_tentativa`, com até duas tentativas em 120 segundos. Confirma-se o máximo das tentativas feitas e libera-se a reserva se nenhuma começou.
 
 Só há consulta de proposição com Fit pontuado em 7 ou 10 e sinal válido. Sem saldo, sem configuração ou sem teto de saída, a montagem conserva o código e não consulta o provedor. Em `texto_recusado`, a hipótese e a pergunta ficam vazias.
 
 ## Prova local
 
-`uv run pytest -q --disable-socket tests/execucao/test_analise_modelo.py tests/execucao/test_analise_passos.py` usa armazenamento em memória, páginas sintéticas e IA simulada.
+`uv run pytest -q --disable-socket tests/execucao/test_analise_modelo.py tests/execucao/test_analise_passos.py` usa armazenamento em memória, páginas sintéticas e IA simulada. `tests/investigacao/test_analise_*.py` roda a execução durável sobre SQLite, com site e IA simulados.
