@@ -4,14 +4,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal
 
-from .leitura import Empresa, ErroHistorico, Historico, Registro, Resultado
+from raio_x.empresas import Alvo
 
-type Atributos = Mapping[Empresa, Mapping[str, bool | None]]
+from .leitura import ErroHistorico, Historico, Registro, Resultado
+
+type Atributos = Mapping[Alvo, Mapping[str, bool | None]]
 
 
 @dataclass(frozen=True, slots=True)
 class Contagem:
-    apoiadores: tuple[Empresa, ...] = field(repr=False)
+    apoiadores: tuple[Alvo, ...] = field(repr=False)
     ausentes: int
     desconhecidos: int
 
@@ -62,9 +64,9 @@ def _contar(registros: list[Registro], atributos: Atributos, criterio: str) -> C
     apoiadores = []
     ausentes = desconhecidos = 0
     for registro in registros:
-        valor = atributos.get(registro.empresa, {}).get(criterio)
+        valor = atributos.get(registro.alvo, {}).get(criterio)
         if valor is True:
-            apoiadores.append(registro.empresa)
+            apoiadores.append(registro.alvo)
         elif valor is False:
             ausentes += 1
         elif valor is None:
@@ -75,7 +77,6 @@ def _contar(registros: list[Registro], atributos: Atributos, criterio: str) -> C
 
 
 def _validar(
-    historico: Historico,
     atributos: Atributos,
     criterios: tuple[str, ...],
     minimo_amostra: int,
@@ -90,12 +91,10 @@ def _validar(
     ):
         raise ErroHistorico("criterios_invalidos")
     if not isinstance(atributos, Mapping) or any(
-        not isinstance(e, Empresa) or not isinstance(dados, Mapping)
+        not isinstance(e, Alvo) or not isinstance(dados, Mapping)
         for e, dados in atributos.items()
     ):
         raise ErroHistorico("atributos_invalidos")
-    if any(e.workspace_id != historico.workspace_id for e in atributos):
-        raise ErroHistorico("workspace_divergente")
 
 
 def avaliar_criterios(
@@ -103,11 +102,16 @@ def avaliar_criterios(
     atributos: Atributos,
     criterios: tuple[str, ...],
     *,
+    workspace_id: str,
     minimo_amostra: int,
     oferta: str | None = None,
 ) -> Amostra:
     """Avalia uma oferta por vez. None seleciona as linhas sem oferta."""
-    _validar(historico, atributos, criterios, minimo_amostra)
+    if not isinstance(historico, Historico):
+        raise ErroHistorico("historico_nao_resolvido")
+    if workspace_id != historico.workspace_id:
+        raise ErroHistorico("workspace_divergente")
+    _validar(atributos, criterios, minimo_amostra)
     registros = [r for r in historico.registros if r.oferta == oferta]
     ganhos = [r for r in registros if r.resultado == Resultado.GANHO]
     perdidos = [r for r in registros if r.resultado == Resultado.PERDIDO]

@@ -6,14 +6,16 @@ from datetime import date
 import pytest
 from catalogo_sintetico import cnpj_sintetico
 
+from raio_x.empresas import Alvo
 from raio_x.icp_historico import (
     Contagem,
     Descarte,
-    Empresa,
     ErroHistorico,
+    Referencia,
     Resultado,
     avaliar_criterios,
     ler_csv_historico,
+    resolver_historico,
 )
 
 
@@ -44,7 +46,7 @@ def test_planilhas(codec, sep, cabecalho):
     h = ler_csv_historico("loja", texto.encode(codec))
     a, b = h.registros
     assert h.total == 2 and not h.descartes
-    assert a.empresa == Empresa("loja", "dominio", "example.com")
+    assert a.referencia == Referencia("loja", "dominio", "example.com")
     assert (a.resultado, a.oferta, a.data) == (
         Resultado.GANHO,
         "Ação",
@@ -59,6 +61,14 @@ def test_planilhas(codec, sep, cabecalho):
         assert valor not in str(asdict(h))
 
 
+def _resolver(planilha):
+    refs = dict.fromkeys(r.referencia for r in planilha.registros)
+    return resolver_historico(
+        planilha,
+        {ref: (Alvo("company", f"cliente-{i}"),) for i, ref in enumerate(refs)},
+    )
+
+
 def test_cnpj_site_e_ofertas():
     cnpj = cnpj_sintetico(1)
     mascara = f"{cnpj[:2]}.{cnpj[2:5]}.{cnpj[5:8]}/{cnpj[8:12]}-{cnpj[12:]}"
@@ -70,17 +80,26 @@ def test_cnpj_site_e_ofertas():
         f"{cnpj_sintetico(2)},example.com,perdido,A\n"
         ",example.org,ganho,A\n"
     )
-    h = ler_csv_historico("x", texto.encode())
+    planilha = ler_csv_historico("x", texto.encode())
+    h = _resolver(planilha)
     a, b, c, d = h.registros
-    assert a.empresa == b.empresa == Empresa("x", "cnpj", cnpj)
-    assert a.empresa != c.empresa and a.dominio == c.dominio == "example.com"
-    assert d.empresa.tipo == "dominio"
+    assert planilha.registros[0].referencia == Referencia("x", "cnpj", cnpj)
+    assert (
+        planilha.registros[0].dominio == planilha.registros[3].dominio == "example.com"
+    )
+    assert planilha.registros[4].referencia.tipo == "dominio"
+    assert a.alvo == b.alvo and len({a.alvo, c.alvo, d.alvo}) == 3
     assert h.descartes == (Descarte(3, "repetido"),)
     assert len(h.registros) + len(h.descartes) == h.total == 5
-    atributos = {a.empresa: {"sinal": True}}
+    atributos = {a.alvo: {"sinal": True}}
     for oferta, contagens in [("A", (2, 1)), ("B", (0, 1)), (None, (0, 0))]:
         amostra = avaliar_criterios(
-            h, atributos, ("sinal",), minimo_amostra=2, oferta=oferta
+            h,
+            atributos,
+            ("sinal",),
+            workspace_id=h.workspace_id,
+            minimo_amostra=2,
+            oferta=oferta,
         )
         assert (amostra.ganhos, amostra.perdidos) == contagens
         assert amostra.criterios[0].perdidos.presentes == int(oferta == "B")
@@ -98,7 +117,8 @@ def test_conflito_descarta_grupo_inteiro(resultados):
         f"https://example.com/;{resultados[2]};A\n"
         "example.com;aberto;B\n"
     )
-    h = ler_csv_historico("x", texto.encode())
+    planilha = ler_csv_historico("x", texto.encode())
+    h = _resolver(planilha)
     assert [r.linha for r in h.registros] == [4]
     assert h.descartes == (
         Descarte(2, "conflito"),
@@ -108,7 +128,10 @@ def test_conflito_descarta_grupo_inteiro(resultados):
     )
     assert len(h.registros) + len(h.descartes) == h.total == 5
     assert (
-        avaliar_criterios(h, {}, ("sinal",), minimo_amostra=1, oferta="A").ganhos == 0
+        avaliar_criterios(
+            h, {}, ("sinal",), workspace_id=h.workspace_id, minimo_amostra=1, oferta="A"
+        ).ganhos
+        == 0
     )
 
 
@@ -142,10 +165,13 @@ def test_descartes_sem_eco(caplog):
         )
     )
     assert "Sigiloso" not in str(asdict(h))
+    bruto = h
+    h = _resolver(bruto)
     a = avaliar_criterios(
         h,
-        {h.registros[0].empresa: {"Sigiloso": True}},
+        {h.registros[0].alvo: {"Sigiloso": True}},
         ("Sigiloso",),
+        workspace_id=h.workspace_id,
         minimo_amostra=1,
         oferta="Privada",
     )
@@ -153,7 +179,9 @@ def test_descartes_sem_eco(caplog):
         ler_csv_historico("x", (texto + f'"Sigiloso;{cnpj};example.org').encode())
     assert (erro.value.codigo, erro.value.linha) == ("csv_invalido", 10)
     for dado in (cnpj, invalido, "example.com", "example.org", "Sigiloso", "Privada"):
-        assert dado not in repr((h, a, erro.value, vars(erro.value), caplog.text))
+        assert dado not in repr(
+            (bruto, h, a, erro.value, vars(erro.value), caplog.text)
+        )
         assert dado not in str(asdict(h.descartes[0]))
 
 
@@ -211,16 +239,18 @@ def _historico(ganhos=2, perdas=2):
     for i in range(ganhos + perdas):
         resultado = "ganho" if i < ganhos else "perdido"
         linhas.append(f"{cnpj_sintetico(i)},{resultado}")
-    return ler_csv_historico("loja", "\n".join(linhas).encode())
+    return _resolver(ler_csv_historico("loja", "\n".join(linhas).encode()))
 
 
 def test_separacao_e_apoiadores():
     h = _historico()
-    a, b, c, d = (r.empresa for r in h.registros)
+    a, b, c, d = (r.alvo for r in h.registros)
     atributos = {
         e: {"porte": e in (a, b, c), "regiao": e in (c, d)} for e in (a, b, c, d)
     }
-    amostra = avaliar_criterios(h, atributos, ("porte", "regiao"), minimo_amostra=4)
+    amostra = avaliar_criterios(
+        h, atributos, ("porte", "regiao"), workspace_id=h.workspace_id, minimo_amostra=4
+    )
     porte, regiao = amostra.criterios
     assert (amostra.ganhos, amostra.perdidos) == (2, 2)
     assert porte.ganhos == Contagem((a, b), 0, 0)
@@ -231,7 +261,13 @@ def test_separacao_e_apoiadores():
     assert regiao.perdidos == Contagem((c, d), 0, 0)
     assert regiao.pode_ser_impeditivo and not regiao.pode_ser_obrigatorio
     assert (
-        avaliar_criterios(h, atributos, ("porte", "regiao"), minimo_amostra=4)
+        avaliar_criterios(
+            h,
+            atributos,
+            ("porte", "regiao"),
+            workspace_id=h.workspace_id,
+            minimo_amostra=4,
+        )
         == amostra
     )
 
@@ -241,30 +277,38 @@ def test_separacao_e_apoiadores():
 )
 def test_mesma_proporcao(valores):
     h = _historico(2, 4)
-    atributos = {r.empresa: {"x": v} for r, v in zip(h.registros, valores, strict=True)}
-    (x,) = avaliar_criterios(h, atributos, ("x",), minimo_amostra=6).criterios
+    atributos = {r.alvo: {"x": v} for r, v in zip(h.registros, valores, strict=True)}
+    (x,) = avaliar_criterios(
+        h, atributos, ("x",), workspace_id=h.workspace_id, minimo_amostra=6
+    ).criterios
     assert x.aviso is None and not x.pode_ser_obrigatorio and not x.pode_ser_impeditivo
 
 
 def test_desconhecido():
     h = _historico(3, 3)
-    a, b, c, d, e, _ = (r.empresa for r in h.registros)
+    a, b, c, d, e, _ = (r.alvo for r in h.registros)
     atributos = {a: {"x": True}, b: {"x": False}, c: {"x": None}, d: {"x": True}, e: {}}
-    (x, y) = avaliar_criterios(h, atributos, ("x", "y"), minimo_amostra=3).criterios
+    (x, y) = avaliar_criterios(
+        h, atributos, ("x", "y"), workspace_id=h.workspace_id, minimo_amostra=3
+    ).criterios
     assert x.ganhos == Contagem((a,), 1, 1)
     assert x.perdidos == Contagem((d,), 0, 2)
     assert x.pode_ser_impeditivo
     assert y.ganhos == y.perdidos == Contagem((), 0, 3)
     assert y.aviso == "insuficiente"
-    (x,) = avaliar_criterios(h, atributos, ("x",), minimo_amostra=4).criterios
+    (x,) = avaliar_criterios(
+        h, atributos, ("x",), workspace_id=h.workspace_id, minimo_amostra=4
+    ).criterios
     assert x.aviso == "insuficiente" and not x.pode_ser_impeditivo
 
 
 @pytest.mark.parametrize(("minimo", "aviso"), [(4, None), (5, "insuficiente")])
 def test_minimo_configuravel(minimo, aviso):
     h = _historico()
-    atributos = {r.empresa: {"x": r.resultado == Resultado.GANHO} for r in h.registros}
-    amostra = avaliar_criterios(h, atributos, ("x",), minimo_amostra=minimo)
+    atributos = {r.alvo: {"x": r.resultado == Resultado.GANHO} for r in h.registros}
+    amostra = avaliar_criterios(
+        h, atributos, ("x",), workspace_id=h.workspace_id, minimo_amostra=minimo
+    )
     (x,) = amostra.criterios
     assert amostra.aviso == x.aviso == aviso
     assert x.pode_ser_obrigatorio == (aviso is None)
@@ -284,16 +328,32 @@ def test_avaliacao_invalida(minimo, criterios, valor, codigo):
     h = _historico()
     with pytest.raises(ErroHistorico, match=f"^{codigo}$"):
         avaliar_criterios(
-            h, {h.registros[0].empresa: {"x": valor}}, criterios, minimo_amostra=minimo
+            h,
+            {h.registros[0].alvo: {"x": valor}},
+            criterios,
+            workspace_id=h.workspace_id,
+            minimo_amostra=minimo,
         )
 
 
 def test_workspace():
     with pytest.raises(ErroHistorico, match="^workspace_invalido$"):
         ler_csv_historico("inválido", b"")
-    outro = Empresa("outro", "cnpj", cnpj_sintetico(0))
+    alvo = Alvo("company", "cliente-0")
+    outro = Referencia("outro", "cnpj", cnpj_sintetico(0))
+    planilha = ler_csv_historico("loja", f"CNPJ,Status\n{outro.valor},ganho".encode())
     with pytest.raises(ErroHistorico, match="^workspace_divergente$"):
-        avaliar_criterios(_historico(), {outro: {"x": True}}, ("x",), minimo_amostra=1)
+        resolver_historico(planilha, {outro: (alvo,)})
+    with pytest.raises(ErroHistorico, match="^workspace_divergente$"):
+        avaliar_criterios(
+            _historico(),
+            {alvo: {"x": True}},
+            ("x",),
+            workspace_id="outro",
+            minimo_amostra=1,
+        )
+    with pytest.raises(ErroHistorico, match="^historico_nao_resolvido$"):
+        avaliar_criterios(planilha, {}, ("x",), workspace_id="loja", minimo_amostra=1)
 
 
 def test_data_sem_formato_e_atributos_invalidos():
@@ -304,7 +364,9 @@ example.com,ganho,ontem""",
     )
     assert h.descartes == (Descarte(2, "data_invalida"),)
     with pytest.raises(ErroHistorico, match="^atributos_invalidos$"):
-        avaliar_criterios(h, None, ("x",), minimo_amostra=1)
+        avaliar_criterios(
+            _resolver(h), None, ("x",), workspace_id=h.workspace_id, minimo_amostra=1
+        )
 
 
 def test_repeticao_nao_infla_minimo():
@@ -314,5 +376,175 @@ example.org,ganho
 example.com,perdido"""
     h = ler_csv_historico("loja", dados)
     assert ler_csv_historico("loja", dados) == h
+    h = _resolver(h)
     assert h.descartes == (Descarte(3, "repetido"),)
-    assert avaliar_criterios(h, {}, ("x",), minimo_amostra=3).aviso == "insuficiente"
+    assert (
+        avaliar_criterios(
+            h, {}, ("x",), workspace_id=h.workspace_id, minimo_amostra=3
+        ).aviso
+        == "insuficiente"
+    )
+
+
+@pytest.mark.parametrize(
+    "titulo", ["Cliente", "Cliente,Site,Status", "Cliente,Site,Status,Site"]
+)
+@pytest.mark.parametrize("tamanho", [1, 150_000])
+def test_issue_318_coluna_ignorada(titulo, tamanho):
+    base = ler_csv_historico(
+        "x",
+        b"""Site;Resultado
+example.org;ganho
+example.com;aberto""",
+    )
+    dados = f"""Site;Resultado;{titulo}
+example.org;ganho;{"z" * tamanho}
+example.com;aberto;nao-guardar"""
+    assert ler_csv_historico("x", dados.encode()) == base
+    assert base.total == 2 and len(base.registros) == 1
+    assert base.descartes == (Descarte(3, "resultado_invalido"),)
+
+
+def test_issue_318_limite_do_arquivo():
+    prefixo = b"""site;resultado;observacoes
+example.org;ganho;"""
+    dados = prefixo.ljust(5 * 1024 * 1024, b"z")
+    assert ler_csv_historico("x", dados) == ler_csv_historico("x", prefixo)
+    with pytest.raises(ErroHistorico, match="^csv_grande$"):
+        ler_csv_historico("x", dados + b"z")
+
+
+def test_issue_318_separador_ambiguo():
+    dados = b"""Site;Resultado;Cliente,Site,Status
+example.org;ganho;dado,example.com,perdido"""
+    with pytest.raises(ErroHistorico, match="^separador_ambiguo$"):
+        ler_csv_historico("x", dados)
+
+
+def test_issue_318_aspas_quebras_e_campo_final():
+    dados = b'''Site;Resultado;Oferta;Notas\r
+example.org;ganho;"A;""B""";"um\rdois\r\ntres"
+example.com;perdido;;'''
+    planilha = ler_csv_historico("x", dados)
+    a, b = planilha.registros
+    assert (a.linha, a.oferta, b.linha, b.oferta) == (2, 'A;"B"', 5, None)
+    with pytest.raises(ErroHistorico, match="^csv_invalido$"):
+        ler_csv_historico("x", dados + b'"truncado"x')
+
+
+@pytest.mark.parametrize("inverter", [False, True])
+@pytest.mark.parametrize("segundo", ["ganho", "perdido"])
+def test_issue_318_identidade_mista(inverter, segundo):
+    linhas = [
+        f"{cnpj_sintetico(5)},example.com,ganho,A",
+        f",www.example.com,{segundo},A",
+    ]
+    if inverter:
+        linhas.reverse()
+    linhas.append(",example.com,perdido,B")
+    dados = "CNPJ,Site,Resultado,Oferta\n" + "\n".join(linhas)
+    planilha = ler_csv_historico("x", dados.encode())
+    alvo = Alvo("establishment", "unidade-sigilosa")
+    vinculos = {r.referencia: (alvo,) for r in planilha.registros}
+    h = resolver_historico(planilha, vinculos)
+    assert h.total == len(h.registros) + len(h.descartes) == 3
+    a = avaliar_criterios(
+        h, {alvo: {"x": True}}, ("x",), workspace_id="x", minimo_amostra=2, oferta="A"
+    )
+    assert a.aviso == "insuficiente"
+    assert h.registros[-1].oferta == "B" and h.registros[-1].alvo == alvo
+    assert "unidade-sigilosa" not in repr((h, a))
+    if segundo == "ganho":
+        assert (a.ganhos, a.perdidos) == (1, 0)
+        assert a.criterios[0].ganhos.apoiadores == (alvo,)
+        assert h.descartes == (Descarte(3, "repetido"),)
+    else:
+        assert (a.ganhos, a.perdidos) == (0, 0)
+        assert h.descartes == (Descarte(2, "conflito"), Descarte(3, "conflito"))
+
+
+def test_issue_318_dominio_compartilhado():
+    dados = f"""CNPJ;Site;Resultado
+{cnpj_sintetico(1)};example.org;ganho
+;example.org;perdido
+{cnpj_sintetico(2)};example.org;perdido
+;example.com;ganho"""
+    p = ler_csv_historico("loja", dados.encode())
+    r1, site, r2, _ = p.registros
+    a, b = Alvo("establishment", "a"), Alvo("establishment", "b")
+    h = resolver_historico(
+        p, {r1.referencia: (a,), r2.referencia: (b,), site.referencia: (a, b)}
+    )
+    assert [r.alvo for r in h.registros] == [a, b]
+    assert h.descartes == (
+        Descarte(3, "alvo_ambiguo"),
+        Descarte(5, "alvo_nao_resolvido"),
+    )
+    assert h.total == len(h.registros) + len(h.descartes) == 4
+    amostra = avaliar_criterios(
+        h,
+        {a: {"x": True}, b: {"x": False}},
+        ("x",),
+        workspace_id="loja",
+        minimo_amostra=2,
+    )
+    assert (amostra.ganhos, amostra.perdidos, amostra.aviso) == (1, 1, None)
+    assert amostra.criterios[0].ganhos.apoiadores == (a,)
+
+
+def test_issue_318_sem_inferencia_por_site():
+    dados = f"""cnpj,site,status
+{cnpj_sintetico(9)},example.org,ganho
+,example.org,perdido"""
+    p = ler_csv_historico("loja", dados.encode())
+    alvo = Alvo("company", "id-local")
+    h = resolver_historico(p, {p.registros[0].referencia: (alvo,)})
+    assert h.descartes == (Descarte(3, "alvo_nao_resolvido"),)
+    assert h.registros[0].alvo == alvo
+    assert not resolver_historico(p, {}).registros
+    with pytest.raises(ErroHistorico, match="^atributos_invalidos$"):
+        avaliar_criterios(
+            h,
+            {p.registros[0].referencia: {}},
+            ("x",),
+            workspace_id="loja",
+            minimo_amostra=2,
+        )
+
+
+@pytest.mark.parametrize(
+    ("alvos", "codigo"),
+    [
+        (None, "vinculos_invalidos"),
+        (("invalido",), "alvo_invalido"),
+        ((Alvo("company", ""),), "alvo_invalido"),
+    ],
+)
+def test_issue_318_vinculo_invalido(alvos, codigo):
+    p = ler_csv_historico("loja", f"CNPJ,Status\n{cnpj_sintetico(2)},ganho".encode())
+    with pytest.raises(ErroHistorico, match=f"^{codigo}$"):
+        resolver_historico(p, {p.registros[0].referencia: alvos})
+
+
+def test_issue_318_separador_com_aspas_e_alias_duplicado():
+    for observacao in ("a,b,c,d", 'a,"b'):
+        dados = f"""Site;Resultado;Cliente,Site,Status,Site
+example.org;ganho;{observacao}"""
+        p = ler_csv_historico("x", dados.encode())
+        assert len(p.registros) == p.total == 1 and not p.descartes
+
+
+def test_issue_318_mesmo_id_em_workspaces_distintos():
+    dados = b"""Site,Status
+example.org,ganho"""
+    alvo = Alvo("company", "id-local")
+    for workspace, valor in (("a", True), ("b", False)):
+        p = ler_csv_historico(workspace, dados)
+        h = resolver_historico(p, {p.registros[0].referencia: (alvo, alvo)})
+        a = avaliar_criterios(
+            h, {alvo: {"x": valor}}, ("x",), workspace_id=workspace, minimo_amostra=1
+        )
+        assert a.workspace_id == workspace
+        assert a.criterios[0].ganhos.presentes == int(valor)
+    with pytest.raises(ErroHistorico, match="^vinculos_invalidos$"):
+        resolver_historico(p, None)

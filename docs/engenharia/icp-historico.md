@@ -10,9 +10,14 @@ a aprovação e a validação do ranking são etapas distintas da
 
 `ler_csv_historico(workspace_id, conteudo)` recebe bytes em UTF-8 com ou sem
 BOM ou, se a decodificação falhar, Latin-1. O limite é 5 MiB. O leitor detecta
-vírgula, ponto e vírgula, tabulação ou barra vertical pelo cabeçalho. Ignora
-caixa, acentos e pontuação nos títulos e descarta as colunas desconhecidas.
-Duas colunas para o mesmo campo tornam o cabeçalho ambíguo.
+vírgula, ponto e vírgula, tabulação ou barra vertical. Ignora caixa, acentos e
+pontuação nos títulos e descarta as colunas desconhecidas. Se mais de um
+separador produzir cabeçalhos reconhecíveis, prevalece o que explica mais
+registros com a largura esperada. Em empate, prefere o cabeçalho sem
+duplicação de campos. Se persistir a dúvida, recusa com `separador_ambiguo`.
+Duas colunas para o mesmo campo no formato escolhido geram `coluna_duplicada`.
+Campos entre aspas podem conter separadores, aspas duplicadas e quebras de linha.
+O limite vale para o arquivo inteiro, inclusive as colunas ignoradas.
 
 | Campo | Exemplos de cabeçalho | Regra |
 | --- | --- | --- |
@@ -23,12 +28,27 @@ Duas colunas para o mesmo campo tornam o cabeçalho ambíguo.
 | Data | Data, Data de fechamento | Opcional. Aceita AAAA-MM-DD ou DD/MM/AAAA. |
 
 Cada registro precisa de CNPJ ou site e de resultado. Todo campo de identidade
-preenchido deve ser válido. A chave na planilha é o CNPJ completo quando
-informado, ou o domínio quando falta o CNPJ. Uma linha identificada por site
-não comprova o vínculo com um CNPJ. Empresas que informam CNPJs distintos
-continuam separadas mesmo que compartilhem o site. Essa referência local inclui
-o Workspace e não cria um cadastro de [Empresa](../../CONTEXT.md).
+preenchido deve ser válido. Cada `Linha` da `Planilha` traz uma `referencia`
+com Workspace, tipo e valor normalizado. Usa o CNPJ completo se informado e
+o domínio registrável nos demais casos. A leitura mantém todas as linhas
+válidas até a resolução, inclusive as repetições.
 
+## Resolução de identidade
+
+Conforme a [decisão da #318](https://github.com/RafaelMKn/Sift/issues/318#issuecomment-8080491663),
+`resolver_historico(planilha, vinculos)` recebe um mapa de cada `Referencia` para
+uma tupla de possíveis [alvos](../../src/raio_x/empresas.py) do mesmo Workspace.
+O chamador fornece os vínculos já apurados. O pacote não gera identificadores.
+Referência ausente ou sem alvo recebe `alvo_nao_resolvido`. Mais de um
+`Alvo` distinto recebe `alvo_ambiguo`. Esses descartes ficam fora da amostra.
+
+Um site no campo ao lado do CNPJ não prova que outra linha com esse site seja
+do mesmo cliente. Se o chamador vincular as duas referências ao mesmo alvo,
+elas entram no mesmo grupo. Quando duas unidades compartilham o site, cada
+CNPJ continua com seu próprio alvo e a linha que só tem o site fica de fora
+se o vínculo for ambíguo.
+
+O `Historico` agrupa por Workspace, `Alvo` (tipo e ID) e oferta.
 Dentro de cada oferta, inclusive a ausência de oferta, repetições com o mesmo
 resultado preservam a primeira linha e sua data. Se houver resultados opostos,
 todas as linhas válidas do grupo recebem `conflito`. Uma linha já recusada
@@ -37,7 +57,8 @@ por outro motivo não altera o grupo.
 `Historico.total` conta os registros depois do cabeçalho, inclusive linhas vazias.
 É a soma dos registros aceitos e dos descartes. Uma quebra dentro de aspas
 não começa outro registro. Cada descarte traz a primeira linha física (cabeçalho
-na linha 1) e um código entre `largura_invalida`, `sem_identidade`,
+na linha 1) e um código. Além dos motivos de resolução, há `largura_invalida`,
+`sem_identidade`,
 `identidade_invalida`, `resultado_invalido`, `data_invalida`, `repetido` e
 `conflito`. Um arquivo vazio, sem registros, com erro de sintaxe do CSV ou sem
 cabeçalho reconhecível gera `ErroHistorico`, sem resultado parcial. Os valores
@@ -47,10 +68,12 @@ Não os envie a logs ou à exportação comercial.
 
 ## Contagem por oferta
 
-`avaliar_criterios` recebe o histórico, um mapa de atributos por `registro.empresa`,
-uma tupla de identificadores de critério e o inteiro positivo `minimo_amostra`
+`avaliar_criterios` recebe o histórico, um mapa de atributos por `registro.alvo`,
+uma tupla de critérios, o `workspace_id` dos atributos e o inteiro positivo
+`minimo_amostra`
 da configuração. Use `oferta` para escolher o grupo. O padrão `None` seleciona
-os registros sem oferta. Atributos de outro Workspace geram recusa.
+os registros sem oferta. O Workspace informado precisa coincidir com o do histórico.
+Uma planilha sem resolução gera `historico_nao_resolvido`.
 
 Para cada critério e resultado, `True` conta presença e inclui a referência em
 `apoiadores`, `False` conta ausência e `None` ou chave ausente conta desconhecido.

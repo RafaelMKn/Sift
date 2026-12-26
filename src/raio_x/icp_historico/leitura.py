@@ -1,18 +1,19 @@
 """Leitura em memória do histórico comercial de um Workspace."""
 
-import csv
 import re
 import unicodedata
 from collections import defaultdict
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
-from io import StringIO
 from typing import Literal
 from urllib.parse import urlsplit
 
 from raio_x.empresas import (
+    Alvo,
     IdentidadeInvalida,
+    alvo_valido,
     normalizar_cnpj,
     normalizar_recurso,
     validar_workspace,
@@ -35,7 +36,7 @@ class Resultado(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class Empresa:
+class Referencia:
     """Referência no histórico. Não cria nem funde cadastros do Workspace."""
 
     workspace_id: str = field(repr=False)
@@ -44,9 +45,9 @@ class Empresa:
 
 
 @dataclass(frozen=True, slots=True)
-class Registro:
+class Linha:
     linha: int
-    empresa: Empresa
+    referencia: Referencia
     resultado: Resultado
     dominio: str | None = field(repr=False)
     oferta: str | None = field(repr=False)
@@ -60,16 +61,30 @@ class Descarte:
 
 
 @dataclass(frozen=True, slots=True)
-class Historico:
+class Planilha:
     workspace_id: str = field(repr=False)
-    registros: tuple[Registro, ...]
+    registros: tuple[Linha, ...]
     descartes: tuple[Descarte, ...]
     total: int
 
 
 _COLUNAS = {
-    "cnpj": {"cnpj", "cnpjcompleto", "cnpjdaempresa", "cnpjempresa", "cnpjdocliente"},
-    "site": {"site", "url", "urlbruta", "website", "dominio", "link", "sitedaempresa"},
+    "cnpj": {
+        "cnpj",
+        "cnpjcompleto",
+        "cnpjdareferencia",
+        "cnpjreferencia",
+        "cnpjdocliente",
+    },
+    "site": {
+        "site",
+        "url",
+        "urlbruta",
+        "website",
+        "dominio",
+        "link",
+        "sitedareferencia",
+    },
     "resultado": {
         "resultado",
         "status",
@@ -100,10 +115,12 @@ _RESULTADOS = {
 
 
 def _texto(conteudo: bytes) -> str:
-    if not isinstance(conteudo, bytes) or not conteudo.strip():
+    if not isinstance(conteudo, bytes):
         raise ErroHistorico("csv_vazio")
     if len(conteudo) > 5 * 1024 * 1024:
         raise ErroHistorico("csv_grande")
+    if not conteudo.strip():
+        raise ErroHistorico("csv_vazio")
     if b"\0" in conteudo:
         raise ErroHistorico("csv_invalido")
     try:
@@ -118,31 +135,94 @@ def _nome(texto: str) -> str:
     )
 
 
-def _cabecalho(texto: str) -> tuple[str, dict[str, int], int]:
-    # Testar o cabeçalho com o próprio parser respeita separadores entre aspas.
-    for separador in (",", ";", "\t", "|"):
-        try:
-            campos = next(
-                csv.reader(
-                    StringIO(texto, newline=""), delimiter=separador, strict=True
-                ),
-                [],
-            )
-        except csv.Error:
+# O limite de campo de csv.reader é global e compartilhado com o upload de
+# Leads. Aqui o orçamento é o do arquivo. Cada padrão consome um campo inteiro
+# sem retroceder, inclusive entre aspas com quebras de linha ou aspas duplas.
+_ENTRE_ASPAS = re.compile(r'"((?:[^"]++|"")*+)"')
+_QUEBRA = re.compile(r"\r\n?|\n")
+
+
+def _linhas(texto: str, separador: str) -> Iterator[tuple[int, list[str]]]:
+    simples = re.compile(rf"[^{re.escape(separador)}\r\n]*")
+    inicio = linha = 1
+    pos = 0
+    campos: list[str] = []
+    while pos < len(texto):
+        aspas = texto[pos] == '"'
+        campo = (_ENTRE_ASPAS if aspas else simples).match(texto, pos)
+        if campo is None:
+            raise ErroHistorico("csv_invalido", inicio)
+        pos = campo.end()
+        valor = campo[1].replace('""', '"') if aspas else campo[0]
+        campos.append(valor)
+        if aspas:
+            linha += len(_QUEBRA.findall(valor))
+        if texto.startswith(separador, pos):
+            pos += 1
+            if pos == len(texto):
+                campos.append("")
+                yield inicio, campos
             continue
-        if len(campos) < 2:
-            continue
-        indices: dict[str, int] = {}
-        for i, campo in enumerate(campos):
-            nome = _nome(campo)
-            for chave, nomes in _COLUNAS.items():
-                if nome in nomes:
-                    if chave in indices:
-                        raise ErroHistorico("coluna_duplicada", 1)
-                    indices[chave] = i
-        if "resultado" in indices and ("cnpj" in indices or "site" in indices):
-            return separador, indices, len(campos)
-    raise ErroHistorico("cabecalho_invalido", 1)
+        fim = _QUEBRA.match(texto, pos)
+        if not fim and pos != len(texto):
+            raise ErroHistorico("csv_invalido", inicio)
+        yield inicio, campos
+        pos = fim.end() if fim else pos
+        campos = []
+        linha += 1
+        inicio = linha
+
+
+@dataclass(frozen=True, slots=True)
+class _Cabecalho:
+    separador: str
+    largura: int
+    indices: dict[str, int]
+    duplicada: bool
+
+
+def _candidato(texto: str, separador: str) -> _Cabecalho | None:
+    try:
+        _, campos = next(_linhas(texto, separador))
+    except (ErroHistorico, StopIteration):
+        return None
+    indices: dict[str, int] = {}
+    duplicada = False
+    for i, campo in enumerate(campos):
+        nome = _nome(campo)
+        for chave, nomes in _COLUNAS.items():
+            if nome in nomes:
+                duplicada |= chave in indices
+                indices[chave] = i
+    if "resultado" in indices and ("cnpj" in indices or "site" in indices):
+        return _Cabecalho(separador, len(campos), indices, duplicada)
+    return None
+
+
+def _coerencia(texto: str, cabecalho: _Cabecalho) -> int:
+    linhas = _linhas(texto, cabecalho.separador)
+    next(linhas)
+    try:
+        return sum(len(campos) == cabecalho.largura for _, campos in linhas)
+    except ErroHistorico:
+        return -1
+
+
+def _cabecalho(texto: str) -> _Cabecalho:
+    candidatos = [c for sep in (",", ";", "\t", "|") if (c := _candidato(texto, sep))]
+    if not candidatos:
+        raise ErroHistorico("cabecalho_invalido", 1)
+    if len(candidatos) > 1:
+        pontos = [(_coerencia(texto, c), not c.duplicada) for c in candidatos]
+        melhor = max(pontos)
+        if melhor[0] <= 0 or pontos.count(melhor) > 1:
+            raise ErroHistorico("separador_ambiguo", 1)
+        escolhido = candidatos[pontos.index(melhor)]
+    else:
+        escolhido = candidatos[0]
+    if escolhido.duplicada:
+        raise ErroHistorico("coluna_duplicada", 1)
+    return escolhido
 
 
 def _dominio(site: str) -> str:
@@ -172,14 +252,14 @@ def _data(texto: str) -> date | None:
 
 def _registro(
     workspace_id: str, linha: int, campos: dict[str, str]
-) -> Registro | Descarte:
+) -> Linha | Descarte:
     cnpj, site = campos.get("cnpj"), campos.get("site")
     try:
         dominio = _dominio(site) if site else None
         if cnpj:
-            empresa = Empresa(workspace_id, "cnpj", normalizar_cnpj(cnpj))
+            referencia = Referencia(workspace_id, "cnpj", normalizar_cnpj(cnpj))
         elif dominio:
-            empresa = Empresa(workspace_id, "dominio", dominio)
+            referencia = Referencia(workspace_id, "dominio", dominio)
         else:
             return Descarte(linha, "sem_identidade")
     except ValueError:
@@ -191,58 +271,113 @@ def _registro(
         data = _data(campos.get("data", ""))
     except ValueError:
         return Descarte(linha, "data_invalida")
-    return Registro(
-        linha, empresa, resultado, dominio, campos.get("oferta") or None, data
+    return Linha(
+        linha, referencia, resultado, dominio, campos.get("oferta") or None, data
     )
 
 
-def _ler(workspace_id: str, texto: str) -> Historico:
-    separador, indices, largura = _cabecalho(texto)
-    leitor = csv.reader(StringIO(texto, newline=""), delimiter=separador, strict=True)
-    next(leitor)
-    grupos: dict[tuple[Empresa, str | None], list[Registro]] = defaultdict(list)
+def _ler(workspace_id: str, texto: str) -> Planilha:
+    cabecalho = _cabecalho(texto)
+    linhas = _linhas(texto, cabecalho.separador)
+    next(linhas)
+    registros: list[Linha] = []
     descartes: list[Descarte] = []
     total = 0
-    while True:
-        linha = leitor.line_num + 1
-        try:
-            valores = next(leitor, None)
-        except csv.Error:
-            raise ErroHistorico("csv_invalido", linha) from None
-        if valores is None:
-            break
+    for linha, valores in linhas:
         total += 1
-        if len(valores) != largura:
+        if len(valores) != cabecalho.largura:
             descartes.append(Descarte(linha, "largura_invalida"))
             continue
         registro = _registro(
-            workspace_id, linha, {k: valores[i].strip() for k, i in indices.items()}
+            workspace_id,
+            linha,
+            {k: valores[i].strip() for k, i in cabecalho.indices.items()},
         )
         if isinstance(registro, Descarte):
             descartes.append(registro)
         else:
-            grupos[registro.empresa, registro.oferta].append(registro)
+            registros.append(registro)
     if not total:
         raise ErroHistorico("sem_registros")
-    aceitos = []
-    for grupo in grupos.values():
-        if len({r.resultado for r in grupo}) > 1:
-            descartes.extend(Descarte(r.linha, "conflito") for r in grupo)
-        else:
-            aceitos.append(grupo[0])
-            descartes.extend(Descarte(r.linha, "repetido") for r in grupo[1:])
-    return Historico(
-        workspace_id,
-        tuple(aceitos),
-        tuple(sorted(descartes, key=lambda d: d.linha)),
-        total,
-    )
+    return Planilha(workspace_id, tuple(registros), tuple(descartes), total)
 
 
-def ler_csv_historico(workspace_id: str, conteudo: bytes) -> Historico:
+def ler_csv_historico(workspace_id: str, conteudo: bytes) -> Planilha:
     """Lê bytes de CSV, preservando o número da primeira linha física de cada registro."""
     try:
         validar_workspace(workspace_id)
     except IdentidadeInvalida:
         raise ErroHistorico("workspace_invalido") from None
     return _ler(workspace_id, _texto(conteudo))
+
+
+@dataclass(frozen=True, slots=True)
+class Registro:
+    linha: int
+    alvo: Alvo = field(repr=False)
+    resultado: Resultado
+    oferta: str | None = field(repr=False)
+    data: date | None = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Historico:
+    workspace_id: str = field(repr=False)
+    registros: tuple[Registro, ...]
+    descartes: tuple[Descarte, ...]
+    total: int
+
+
+type Vinculos = Mapping[Referencia, tuple[Alvo, ...]]
+
+
+def _indexar_vinculos(
+    planilha: Planilha, vinculos: Vinculos
+) -> dict[Referencia, tuple[Alvo, ...]]:
+    indice: dict[Referencia, tuple[Alvo, ...]] = {}
+    if not isinstance(vinculos, Mapping):
+        raise ErroHistorico("vinculos_invalidos")
+    for ref, alvos in vinculos.items():
+        if not isinstance(ref, Referencia) or not isinstance(alvos, tuple):
+            raise ErroHistorico("vinculos_invalidos")
+        if ref.workspace_id != planilha.workspace_id:
+            raise ErroHistorico("workspace_divergente")
+        for alvo in alvos:
+            if not isinstance(alvo, Alvo):
+                raise ErroHistorico("alvo_invalido")
+            try:
+                alvo_valido(alvo)
+            except IdentidadeInvalida:
+                raise ErroHistorico("alvo_invalido") from None
+        indice[ref] = tuple(dict.fromkeys(alvos))
+    return indice
+
+
+def resolver_historico(planilha: Planilha, vinculos: Vinculos) -> Historico:
+    """Conta por Alvo e oferta no Workspace, sem inferir posse por coocorrência."""
+    indice = _indexar_vinculos(planilha, vinculos)
+    grupos: dict[tuple[Alvo, str | None], list[Registro]] = defaultdict(list)
+    descartes = list(planilha.descartes)
+    for r in planilha.registros:
+        alvos = indice.get(r.referencia, ())
+        if len(alvos) != 1:
+            codigo = "alvo_ambiguo" if alvos else "alvo_nao_resolvido"
+            descartes.append(Descarte(r.linha, codigo))
+            continue
+        alvo = alvos[0]
+        grupos[alvo, r.oferta].append(
+            Registro(r.linha, alvo, r.resultado, r.oferta, r.data)
+        )
+    aceitos = []
+    for grupo in grupos.values():
+        if len({item.resultado for item in grupo}) > 1:
+            descartes.extend(Descarte(item.linha, "conflito") for item in grupo)
+        else:
+            aceitos.append(grupo[0])
+            descartes.extend(Descarte(item.linha, "repetido") for item in grupo[1:])
+    return Historico(
+        planilha.workspace_id,
+        tuple(aceitos),
+        tuple(sorted(descartes, key=lambda d: d.linha)),
+        planilha.total,
+    )

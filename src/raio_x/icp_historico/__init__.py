@@ -3,12 +3,15 @@
 from .criterios import Amostra, Avaliacao, Contagem, avaliar_criterios
 from .leitura import (
     Descarte,
-    Empresa,
     ErroHistorico,
     Historico,
+    Linha,
+    Planilha,
+    Referencia,
     Registro,
     Resultado,
     ler_csv_historico,
+    resolver_historico,
 )
 
 __all__ = [
@@ -16,11 +19,14 @@ __all__ = [
     "Avaliacao",
     "Contagem",
     "Descarte",
-    "Empresa",
     "ErroHistorico",
     "Historico",
+    "Linha",
+    "Planilha",
+    "Referencia",
     "Registro",
     "Resultado",
     "avaliar_criterios",
     "ler_csv_historico",
+    "resolver_historico",
 ]
