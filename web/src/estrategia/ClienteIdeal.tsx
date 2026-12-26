@@ -1,0 +1,137 @@
+import { useState } from "react";
+import {
+  ativarIcp,
+  type Criterios,
+  type Estrategia,
+  salvarRascunhoDoIcp,
+} from "./fonte";
+import { Versionado } from "./Versionado";
+
+const GRUPOS = [
+  ["obrigatorios", "Obrigatórios", "A empresa precisa atender a todos."],
+  ["impeditivos", "Impeditivos", "Se atender a um, a empresa sai."],
+  ["opcionais", "Opcionais", "Ajudam na ordem da fila, sem eliminar."],
+] as const;
+
+const linhas = (texto: string) =>
+  texto
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+function Lista({ criterios }: { criterios: Criterios }) {
+  return (
+    <dl className="est-criterios">
+      {GRUPOS.map(([nome, rotulo]) => (
+        <div key={nome}>
+          <dt>{rotulo}</dt>
+          {criterios[nome].length === 0 && <dd className="muted">Nenhum.</dd>}
+          {criterios[nome].map((criterio) => (
+            <dd key={criterio}>
+              <code>{criterio}</code>
+            </dd>
+          ))}
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+interface Props {
+  icp: Estrategia["icp"];
+  recarregar: () => void;
+}
+
+export function ClienteIdeal({ icp, recarregar }: Props) {
+  const { ativa, rascunhos, ativacoes } = icp;
+  // O formulário começa pelos critérios em uso, para mudar só o que precisa.
+  const [texto, setTexto] = useState(() => ({
+    obrigatorios: ativa?.obrigatorios.join("\n") ?? "",
+    impeditivos: ativa?.impeditivos.join("\n") ?? "",
+    opcionais: ativa?.opcionais.join("\n") ?? "",
+  }));
+
+  return (
+    <Versionado
+      id="est-icp"
+      titulo="Cliente ideal"
+      de="do cliente ideal"
+      recarregar={recarregar}
+      cabecalho={
+        <>
+          <p className="muted">
+            Os critérios que dizem quais empresas interessam.
+          </p>
+          {ativa ? (
+            <Lista criterios={ativa} />
+          ) : (
+            <p>Nenhum cliente ideal em uso.</p>
+          )}
+        </>
+      }
+      formulario={(enviando, salvar) => (
+        <form
+          className="est-criterios"
+          onSubmit={(e) => {
+            e.preventDefault();
+            salvar(async () => {
+              const r = await salvarRascunhoDoIcp({
+                obrigatorios: linhas(texto.obrigatorios),
+                impeditivos: linhas(texto.impeditivos),
+                opcionais: linhas(texto.opcionais),
+              });
+              return r.criada
+                ? `Rascunho na versão ${r.versao} salvo. Nada mudou ainda.`
+                : `Já existe um rascunho igual, na versão ${r.versao}.`;
+            });
+          }}
+        >
+          <p id="est-forma" className="muted">
+            Um critério por linha. Exemplos: <code>uf:um_de:RJ,SP</code> (estado
+            é um destes), <code>cnae_principal:comeca_com:86</code> (atividade
+            principal começa com), <code>email:presente</code> (tem e-mail).
+            Campos: uf, municipio_codigo, cnae_principal, perfil_social,
+            telefone, email e tipo_negocio.
+          </p>
+          {GRUPOS.map(([nome, rotulo, ajuda]) => (
+            <label className="est-campo" key={nome}>
+              {rotulo}. {ajuda}
+              <textarea
+                className="input"
+                rows={3}
+                spellCheck={false}
+                autoCapitalize="none"
+                aria-describedby="est-forma"
+                value={texto[nome]}
+                onChange={(e) => setTexto({ ...texto, [nome]: e.target.value })}
+              />
+            </label>
+          ))}
+          <button
+            className="btn"
+            type="submit"
+            disabled={linhas(texto.obrigatorios).length === 0}
+            aria-disabled={enviando}
+          >
+            Salvar rascunho
+          </button>
+        </form>
+      )}
+      rascunhos={rascunhos.map((r) => ({
+        versao: r.versao,
+        resumo: <Lista criterios={r} />,
+      }))}
+      ativacoes={ativacoes}
+      confirmacao={(versao) => ({
+        titulo: `Ativar a versão ${versao} do cliente ideal?`,
+        texto: ativa
+          ? `As qualificações feitas com a versão ${ativa.versao} passam a ficar desatualizadas.`
+          : "Este será o primeiro cliente ideal em uso.",
+      })}
+      ativar={(versao, autor) =>
+        ativarIcp(versao, ativa?.versao ?? null, autor)
+      }
+      ativado={(versao) => `Cliente ideal na versão ${versao} ativado.`}
+    />
+  );
+}

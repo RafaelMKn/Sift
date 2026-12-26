@@ -1,0 +1,391 @@
+"""Rotas da estratégia (#329): limiar de Fit, pesos e ICP em uso. Só dados sintéticos, sem rede."""
+
+import json
+from argparse import Namespace
+from contextlib import contextmanager
+
+import pytest
+from fastapi.testclient import TestClient
+
+from raio_x import cli
+from raio_x.cli import ligar_estrategia
+from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+from raio_x.erros import BancoOcupado, ErroPersistencia
+from raio_x.migracao_beta import WORKSPACE_BETA
+from raio_x.qualificacao.servico import HistoricoDeQualificacoes
+from raio_x.qualificacao.tipos import Icp, QualificationPolicy
+from raio_x.web.app import criar_app
+from raio_x.web.estrategia import Estrategia, _agora
+
+pytestmark = pytest.mark.integracao
+RAIZ = "/api/estrategia"
+RASCUNHO = RAIZ + "/politica/rascunho"
+ATIVACAO = RAIZ + "/politica/ativacao"
+PESOS = RAIZ + "/pesos/conferencia"
+ICP = RAIZ + "/icp/rascunho"
+ICP_ATIVACAO = RAIZ + "/icp/ativacao"
+VALIDOS = {
+    "fit": 40,
+    "icp_opcional": 25,
+    "forca_da_oportunidade": 20,
+    "cobertura": 15,
+}
+
+
+@pytest.fixture
+def saida(tmp_path):
+    return tmp_path / "saida"
+
+
+def cliente_de(saida, **extra) -> TestClient:
+    base = extra.pop("base", None) or ligar_estrategia(saida)
+    return TestClient(criar_app(saida, dist=saida / "dist", estrategia=base))
+
+
+@pytest.fixture
+def cliente(saida):
+    return cliente_de(saida)
+
+
+def rascunhar(cliente, limiar):
+    return cliente.post(RASCUNHO, json={"limiar_de_fit": limiar})
+
+
+def ativar(cliente, versao, versao_ativa=None, autor="Pessoa Sintética"):
+    return cliente.post(
+        ATIVACAO,
+        json={"versao": versao, "versao_ativa": versao_ativa, "autor": autor},
+    )
+
+
+def politica(cliente):
+    return cliente.get(RAIZ).json()["politica"]
+
+
+def codigo(resposta):
+    return resposta.status_code, resposta.json()["detail"]["codigo"]
+
+
+def test_issue_329_workspace_novo_nao_tem_nada_em_uso(cliente):
+    corpo = cliente.get(RAIZ).json()
+    assert corpo == {
+        "politica": {"ativa": None, "rascunhos": [], "ativacoes": []},
+        "icp": {"ativa": None, "rascunhos": [], "ativacoes": []},
+        "limiares": [1, 3, 7, 10],
+        "pesos_iniciais": VALIDOS,
+    }
+
+
+def test_issue_329_rascunho_nao_muda_o_que_esta_em_uso_e_ativar_muda(cliente):
+    assert rascunhar(cliente, 7).json() == {
+        "versao": 1,
+        "limiar_de_fit": 7,
+        "criada": True,
+    }
+    assert politica(cliente)["ativa"] is None
+    assert ativar(cliente, 1).status_code == 200
+    assert rascunhar(cliente, 3).json()["versao"] == 2
+    antes = politica(cliente)
+    assert antes["ativa"] == {"versao": 1, "limiar_de_fit": 7}
+    assert antes["rascunhos"] == [{"versao": 2, "limiar_de_fit": 3}]
+    assert ativar(cliente, 2, 1).status_code == 200
+    depois = politica(cliente)
+    assert depois["ativa"] == {"versao": 2, "limiar_de_fit": 3}
+    assert depois["rascunhos"] == []
+
+
+def test_issue_329_ativacao_registra_quem_e_quando(cliente):
+    rascunhar(cliente, 7)
+    ativar(cliente, 1, autor="  Pessoa Sintética  ")
+    (registro,) = politica(cliente)["ativacoes"]
+    assert registro["autor"] == "Pessoa Sintética"
+    assert registro["em"].endswith("Z") or registro["em"].endswith("+00:00")
+
+
+@pytest.mark.parametrize("autor", ["", "   ", "a" * 201, "\ud800"])
+def test_issue_329_ativar_sem_autor_valido_e_recusado(cliente, autor):
+    rascunhar(cliente, 7)
+    # `json.dumps` escreve o substituto solto como escape; o cliente não o codifica sozinho.
+    resposta = cliente.post(
+        ATIVACAO,
+        content=json.dumps({"versao": 1, "versao_ativa": None, "autor": autor}),
+        headers={"Content-Type": "application/json"},
+    )
+    assert resposta.status_code == 422
+    assert politica(cliente)["ativa"] is None
+
+
+def test_issue_329_autor_no_limite_e_aceito(cliente):
+    rascunhar(cliente, 7)
+    assert ativar(cliente, 1, autor="a" * 200).status_code == 200
+
+
+def test_issue_329_pedido_repetido_nao_duplica(cliente):
+    rascunhar(cliente, 7)
+    assert rascunhar(cliente, 7).json() == {
+        "versao": 1,
+        "limiar_de_fit": 7,
+        "criada": False,
+    }
+    assert ativar(cliente, 1).status_code == 200
+    assert ativar(cliente, 1).status_code == 200
+    assert len(politica(cliente)["ativacoes"]) == 1
+    assert codigo(rascunhar(cliente, 7)) == (409, "limiar_ja_em_uso")
+
+
+def test_issue_329_confirmacao_velha_e_recusada(cliente):
+    for limiar in (7, 3, 10):
+        rascunhar(cliente, limiar)
+    ativar(cliente, 1)
+    ativar(cliente, 2, 1)
+    assert codigo(ativar(cliente, 3, 1)) == (409, "estrategia_mudou")
+    assert politica(cliente)["ativa"]["versao"] == 2
+
+
+def test_issue_329_voltar_a_um_limiar_antigo_cria_versao_nova(cliente):
+    rascunhar(cliente, 7)
+    ativar(cliente, 1)
+    rascunhar(cliente, 3)
+    ativar(cliente, 2, 1)
+    assert rascunhar(cliente, 7).json()["versao"] == 3
+
+
+@pytest.mark.parametrize("limiar", [0, 2, 11, -1])
+def test_issue_329_limiar_fora_da_escala_e_recusado(cliente, limiar):
+    assert codigo(rascunhar(cliente, limiar)) == (422, "limiar_invalido")
+
+
+@pytest.mark.parametrize(
+    ("rota", "corpo"),
+    [
+        (RASCUNHO, {}),
+        (RASCUNHO, {"limiar_de_fit": "7"}),
+        (RASCUNHO, {"limiar_de_fit": True}),
+        (ATIVACAO, {"versao": 1, "autor": "x"}),
+        (PESOS, {**VALIDOS, "extra": "segredo-sintetico"}),
+    ],
+)
+def test_issue_329_corpo_invalido_nao_repete_o_valor(cliente, rota, corpo):
+    resposta = cliente.post(rota, json=corpo)
+    assert codigo(resposta) == (422, "pedido_invalido")
+    assert "segredo-sintetico" not in resposta.text
+
+
+def test_issue_329_versao_inexistente(cliente):
+    assert codigo(ativar(cliente, 9)) == (404, "versao_inexistente")
+
+
+def test_issue_329_versao_nao_e_editavel(cliente):
+    rascunhar(cliente, 7)
+    ativar(cliente, 1)
+    for metodo in ("put", "patch", "delete"):
+        assert getattr(cliente, metodo)(RAIZ + "/politica/1").status_code in (404, 405)
+    caminhos = cliente.app.openapi()["paths"]
+    do_recurso = [m for c, v in caminhos.items() if c.startswith(RAIZ) for m in v]
+    assert set(do_recurso) == {"get", "post"}
+
+
+@pytest.mark.parametrize(
+    "mudanca",
+    [{"fit": 39}, {"fit": 41}, {"fit": -10, "icp_opcional": 75}],
+)
+def test_issue_329_pesos_que_nao_somam_100_sao_recusados(cliente, mudanca):
+    resposta = cliente.post(PESOS, json=VALIDOS | mudanca)
+    assert codigo(resposta) == (422, "pesos_invalidos")
+
+
+def test_issue_329_pesos_que_somam_100_sao_aceitos(cliente):
+    assert cliente.post(PESOS, json=VALIDOS).json() == VALIDOS
+
+
+def test_issue_329_mostra_o_icp_em_uso_e_usa_o_id_da_politica_ativa(saida, cliente):
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(saida.resolve())) as arm:
+        servico = HistoricoDeQualificacoes(
+            arm.qualificacoes, lambda _ws, _refs: (), agora=_agora
+        )
+        servico.gravar_icp(Icp(WORKSPACE_BETA, "i1", 1, ("uf:um_de:RJ",)))
+        servico.ativar_icp(WORKSPACE_BETA, "i1", 1, autor="sistema")
+        servico.gravar_politica(QualificationPolicy(WORKSPACE_BETA, "outra", 1, 7))
+        servico.ativar_politica(WORKSPACE_BETA, "outra", 1, autor="sistema")
+    corpo = cliente.get(RAIZ).json()
+    assert corpo["icp"]["ativa"]["obrigatorios"] == ["uf:um_de:RJ"]
+    assert corpo["icp"]["ativacoes"][0]["autor"] == "sistema"
+    assert rascunhar(cliente, 3).json()["versao"] == 2
+    assert ativar(cliente, 2, 1).status_code == 200
+    assert politica(cliente)["ativa"] == {"versao": 2, "limiar_de_fit": 3}
+
+
+def test_issue_329_outro_workspace_nao_aparece(saida, cliente):
+    outro = cliente_de(saida, base=ligar_estrategia(saida, "outro-workspace"))
+    rascunhar(outro, 7)
+    ativar(outro, 1)
+    assert politica(cliente) == {"ativa": None, "rascunhos": [], "ativacoes": []}
+
+
+def test_issue_329_sem_banco_ligado_responde_503(saida):
+    cliente = TestClient(criar_app(saida, dist=saida / "dist"))
+    assert codigo(cliente.get(RAIZ)) == (503, "estrategia_indisponivel")
+    assert codigo(rascunhar(cliente, 7)) == (503, "estrategia_indisponivel")
+
+
+@pytest.mark.parametrize(
+    ("erro", "esperado"),
+    [
+        (BancoOcupado("x"), (503, "banco_ocupado")),
+        (ErroPersistencia("caminho/sintetico"), (500, "estrategia_falhou")),
+    ],
+)
+def test_issue_329_falha_do_banco_sai_no_contrato(saida, erro, esperado):
+    @contextmanager
+    def abrir():
+        raise erro
+        yield
+
+    cliente = cliente_de(saida, base=Estrategia(WORKSPACE_BETA, abrir))
+    for resposta in (
+        cliente.get(RAIZ),
+        rascunhar(cliente, 7),
+        ativar(cliente, 1),
+    ):
+        assert codigo(resposta) == esperado
+        assert "caminho/sintetico" not in resposta.text
+
+
+def test_issue_329_openapi_declara_as_respostas_das_rotas(cliente):
+    paths = cliente.app.openapi()["paths"]
+    declarado = {
+        (rota, metodo): set(operacao["responses"])
+        for rota, operacoes in paths.items()
+        if rota.startswith(RAIZ)
+        for metodo, operacao in operacoes.items()
+    }
+    assert declarado == {
+        (RAIZ, "get"): {"200", "500", "503"},
+        (RASCUNHO, "post"): {"200", "409", "422", "500", "503"},
+        (ATIVACAO, "post"): {"200", "404", "409", "422", "500", "503"},
+        (PESOS, "post"): {"200", "422"},
+        (ICP, "post"): {"200", "409", "422", "500", "503"},
+        (ICP_ATIVACAO, "post"): {"200", "404", "409", "422", "500", "503"},
+    }
+
+
+def test_issue_329_o_servidor_liga_a_estrategia_com_e_sem_catalogo(tmp_path):
+    for catalogo in (None, str(tmp_path / "catalogo")):
+        a = Namespace(saida=tmp_path / "saida", host="127.0.0.1", catalogo=catalogo)
+        with TestClient(cli._app_da_web(a, None)) as c:
+            assert c.get(RAIZ).status_code == 200
+
+
+def rascunhar_icp(cliente, obrigatorios=("uf:um_de:RJ",), **listas):
+    corpo = {"obrigatorios": list(obrigatorios), "impeditivos": [], "opcionais": []}
+    return cliente.post(ICP, json=corpo | listas)
+
+
+def ativar_icp(cliente, versao, versao_ativa=None):
+    return cliente.post(
+        ICP_ATIVACAO,
+        json={"versao": versao, "versao_ativa": versao_ativa, "autor": "Pessoa"},
+    )
+
+
+def icp(cliente):
+    return cliente.get(RAIZ).json()["icp"]
+
+
+def test_issue_329_rascunho_do_icp_nao_muda_o_que_esta_em_uso_e_ativar_muda(cliente):
+    assert rascunhar_icp(cliente).json()["criada"] is True
+    assert icp(cliente)["ativa"] is None
+    assert ativar_icp(cliente, 1).status_code == 200
+    assert rascunhar_icp(cliente, ["uf:um_de:SP"]).json()["versao"] == 2
+    assert icp(cliente)["ativa"]["obrigatorios"] == ["uf:um_de:RJ"]
+    assert ativar_icp(cliente, 2, 1).status_code == 200
+    depois = icp(cliente)
+    assert depois["ativa"]["obrigatorios"] == ["uf:um_de:SP"]
+    assert depois["rascunhos"] == []
+    assert [a["versao"] for a in depois["ativacoes"]] == [2, 1]
+    # A política não é tocada pelo ICP.
+    assert politica(cliente)["ativa"] is None
+
+
+def test_issue_329_icp_repetido_nao_duplica(cliente):
+    criterios = ["uf:um_de:RJ", "email:presente"]
+    rascunhar_icp(cliente, criterios)
+    repetido = rascunhar_icp(cliente, criterios[::-1]).json()
+    assert (repetido["versao"], repetido["criada"]) == (1, False)
+    assert ativar_icp(cliente, 1).status_code == 200
+    assert ativar_icp(cliente, 1).status_code == 200
+    assert len(icp(cliente)["ativacoes"]) == 1
+    assert codigo(rascunhar_icp(cliente, criterios)) == (409, "icp_ja_em_uso")
+
+
+@pytest.mark.parametrize("grupo", ["obrigatorios", "impeditivos", "opcionais"])
+@pytest.mark.parametrize(
+    "texto",
+    ["", "uf", "cor:um_de:azul", "uf:um_de:RJ, SP", "a" * 2001, "uf:um_de:\ud800"],
+)
+def test_issue_329_criterio_fora_da_forma_e_recusado(cliente, grupo, texto):
+    listas = {"obrigatorios": ["uf:um_de:RJ"]} | {grupo: [texto]}
+    resposta = cliente.post(
+        ICP,
+        content=json.dumps({"impeditivos": [], "opcionais": []} | listas),
+        headers={"Content-Type": "application/json"},
+    )
+    assert codigo(resposta) == (422, "criterio_invalido")
+    assert icp(cliente)["rascunhos"] == []
+
+
+@pytest.mark.parametrize(
+    "listas",
+    [
+        {"obrigatorios": []},
+        {"obrigatorios": ["email:presente", "email:presente"]},
+        {"impeditivos": ["uf:um_de:RJ"]},
+    ],
+)
+def test_issue_329_icp_vazio_ou_repetido_e_recusado(cliente, listas):
+    corpo = {"obrigatorios": ["uf:um_de:RJ"]} | listas
+    assert codigo(rascunhar_icp(cliente, **corpo)) == (422, "icp_invalido")
+
+
+def test_issue_329_icp_no_teto_de_criterios(cliente):
+    criterios = [f"municipio_codigo:um_de:{n}" for n in range(51)]
+    assert rascunhar_icp(cliente, criterios[:50]).status_code == 200
+    assert codigo(rascunhar_icp(cliente, criterios)) == (422, "pedido_invalido")
+
+
+@pytest.mark.parametrize(
+    "texto", ["tipo_negocio:presente", "tipo_negocio:um_de:clinica"]
+)
+def test_issue_329_tipo_negocio_obrigatorio_e_recusado(cliente, texto):
+    resposta = rascunhar_icp(cliente, [texto])
+    assert codigo(resposta) == (422, "tipo_negocio_obrigatorio")
+    assert "cnae_principal" in resposta.json()["detail"]["mensagem"]
+    assert icp(cliente)["rascunhos"] == []
+
+
+def test_issue_329_tipo_negocio_impeditivo_ou_opcional_e_aceito(cliente):
+    resposta = rascunhar_icp(
+        cliente,
+        impeditivos=["tipo_negocio:um_de:industria"],
+        opcionais=["tipo_negocio:presente"],
+    )
+    assert resposta.status_code == 200
+
+
+def test_issue_329_ativar_icp_gravado_por_fora_confere_os_criterios(saida, cliente):
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(saida.resolve())) as arm:
+        servico = HistoricoDeQualificacoes(
+            arm.qualificacoes, lambda _ws, _refs: (), agora=_agora
+        )
+        servico.gravar_icp(Icp(WORKSPACE_BETA, "icp", 1, ("tipo_negocio:presente",)))
+    assert codigo(ativar_icp(cliente, 1)) == (422, "tipo_negocio_obrigatorio")
+    assert icp(cliente)["ativa"] is None
+
+
+def test_issue_329_confirmacao_velha_do_icp_e_versao_inexistente(cliente):
+    assert codigo(ativar_icp(cliente, 9)) == (404, "versao_inexistente")
+    for uf in ("RJ", "SP", "MG"):
+        rascunhar_icp(cliente, [f"uf:um_de:{uf}"])
+    ativar_icp(cliente, 1)
+    ativar_icp(cliente, 2, 1)
+    assert codigo(ativar_icp(cliente, 3, 1)) == (409, "estrategia_mudou")

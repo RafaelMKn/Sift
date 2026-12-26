@@ -1,0 +1,132 @@
+// O que o limiar e o cliente ideal têm em comum: rascunhos, confirmação para ativar e quem ativou.
+import { type ReactNode, useRef, useState } from "react";
+import { Confirmacao } from "./Confirmacao";
+import type { ErroDaEstrategia } from "./fonte";
+import { useEnvio } from "./useEnvio";
+
+interface Item {
+  versao: number;
+  resumo: ReactNode;
+}
+
+interface Props {
+  id: string;
+  titulo: string;
+  /** Completa o nome do botão: "Ativar a versão 2 do limiar". */
+  de: string;
+  cabecalho: ReactNode;
+  formulario: (
+    enviando: boolean,
+    salvar: (pedido: () => Promise<string>) => void,
+  ) => ReactNode;
+  rascunhos: Item[];
+  ativacoes: { versao: number; autor: string; em: string; extra?: string }[];
+  confirmacao: (versao: number) => { titulo: string; texto: string };
+  ativar: (versao: number, autor: string) => Promise<unknown>;
+  ativado: (versao: number) => string;
+  recarregar: () => void;
+}
+
+export function Versionado(props: Props) {
+  const { rascunhos, ativacoes, recarregar } = props;
+  const [confirmando, setConfirmando] = useState<number | null>(null);
+  const [aviso, setAviso] = useState("");
+  const { enviar, enviando, erro } = useEnvio();
+  const situacao = useRef<HTMLParagraphElement>(null);
+  const botoes = useRef(new Map<number, HTMLButtonElement>());
+  const aberta = rascunhos.find((r) => r.versao === confirmando)?.versao;
+
+  const salvar = (pedido: () => Promise<string>) =>
+    enviar(async () => {
+      setAviso("");
+      setAviso(await pedido());
+      recarregar();
+    });
+
+  const ativar = (versao: number, autor: string) =>
+    enviar(async () => {
+      setAviso("");
+      try {
+        await props.ativar(versao, autor);
+      } catch (e) {
+        // A tela ficou velha: fecha a confirmação e mostra o que vale agora.
+        if ((e as ErroDaEstrategia).codigo === "estrategia_mudou") {
+          setConfirmando(null);
+          recarregar();
+        }
+        throw e;
+      }
+      setConfirmando(null);
+      setAviso(props.ativado(versao));
+      situacao.current?.focus();
+      recarregar();
+    });
+
+  function cancelar(versao: number) {
+    setConfirmando(null);
+    botoes.current.get(versao)?.focus();
+  }
+
+  return (
+    <section className="card est-bloco" aria-labelledby={props.id}>
+      <h2 id={props.id}>{props.titulo}</h2>
+      {props.cabecalho}
+      {props.formulario(enviando, salvar)}
+      <p ref={situacao} tabIndex={-1} role="status">
+        {aviso}
+      </p>
+      {erro && (
+        <p role="alert" className="est-erro">
+          {erro}
+        </p>
+      )}
+      {rascunhos.length > 0 && (
+        <ul className="est-lista" aria-label={`Rascunhos ${props.de}`}>
+          {rascunhos.map((r) => (
+            <li key={r.versao}>
+              <span>
+                Versão {r.versao}: {r.resumo}
+              </span>
+              <button
+                ref={(el) => {
+                  if (el) botoes.current.set(r.versao, el);
+                  else botoes.current.delete(r.versao);
+                }}
+                className="btn ghost"
+                type="button"
+                aria-label={`Ativar a versão ${r.versao} ${props.de}`}
+                aria-expanded={confirmando === r.versao}
+                onClick={() => setConfirmando(r.versao)}
+              >
+                Ativar
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {aberta !== undefined && (
+        <Confirmacao
+          key={aberta}
+          {...props.confirmacao(aberta)}
+          enviando={enviando}
+          aoConfirmar={(autor) => ativar(aberta, autor)}
+          aoCancelar={() => cancelar(aberta)}
+        />
+      )}
+      {ativacoes.length > 0 && (
+        <>
+          <h3>Quem ativou</h3>
+          <ul className="est-historico">
+            {ativacoes.map((a) => (
+              <li key={`${a.versao}-${a.em}`}>
+                Versão {a.versao}
+                {a.extra}, por {a.autor}, em{" "}
+                {new Date(a.em).toLocaleString("pt-BR")}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}

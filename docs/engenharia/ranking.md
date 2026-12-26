@@ -122,3 +122,24 @@ Com um ICP sem critério opcional, os pesos aplicados são 40, 20 e 15, que soma
 uv run pytest tests/ranking
 uv run lint-imports
 ```
+
+## Tela de estratégia (#329)
+
+A tela `/estrategia` e as rotas `/api/estrategia` entregam uma parte da issue #329.
+
+| Ação | Rota | Efeito |
+|---|---|---|
+| Ler a política, o ICP em uso e os pesos iniciais | `GET /api/estrategia` | Nenhum. |
+| Criar rascunho de limiar | `POST /api/estrategia/politica/rascunho` | Grava uma versão que não está em uso. |
+| Ativar o rascunho | `POST /api/estrategia/politica/ativacao` | Troca o limiar em uso e registra autor e data. |
+| Criar rascunho do ICP | `POST /api/estrategia/icp/rascunho` | Confere os critérios com `criterios_icp.ler` e grava uma versão que não está em uso. |
+| Ativar o ICP | `POST /api/estrategia/icp/ativacao` | Confere de novo, troca o ICP em uso e registra autor e data. |
+| Conferir pesos | `POST /api/estrategia/pesos/conferencia` | Valida a soma 100. Não grava. |
+
+- A versão ativa não é editável: mudar o limiar ou o ICP cria outra versão.
+- `tipo_negocio` obrigatório é recusado (`tipo_negocio_obrigatorio`): o gate `icp` ficaria sempre sem avaliação. A tela orienta usar `cnae_principal`.
+- Um pedido de ICP aceita até 50 critérios por lista, com até 2000 caracteres cada.
+- A ativação leva a versão que a tela mostrava como ativa. Se ela mudou, a API responde `409` e nada é ativado.
+- O autor é o nome digitado na confirmação. Não há login, então ele não é uma identidade verificada.
+
+Ainda não disponível: prévia de quantas empresas entram e saem e gravação de pesos.
