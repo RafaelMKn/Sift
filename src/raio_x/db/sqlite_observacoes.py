@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from raio_x.db.sqlite_base import Conexoes, Linha, escrita, todos, traduzindo, um
+from raio_x.db.sqlite_empresas import POLITICA_DA_MIGRACAO
 from raio_x.erros import (
     ConteudoVencido,
     ConteudoAusente,
@@ -92,13 +93,20 @@ def _instante(data: str) -> datetime:
     return valor.astimezone(UTC)
 
 
+def _pagina_de_site(fonte: str | None, politica: str | None) -> bool:
+    """A migração do Beta grava a URL em `fonte`: a origem dela é reconhecida pela política."""
+    return fonte in _FONTES_SITE or politica == POLITICA_DA_MIGRACAO
+
+
 def _grupo(ws: str, sha: str, linhas: Iterator[tuple[Any, ...]]) -> _Grupo | None:
     """Vincula também os IDs, inclusive de uma segunda captura na mesma data."""
     resumo = hashlib.sha256(json.dumps([ws, sha]).encode())
     ultima = None
     tamanho = None
-    for _, sid, oid, n, data, fonte in linhas:
-        if fonte not in _FONTES_SITE or (tamanho is not None and n != tamanho):
+    for _, sid, oid, n, data, fonte, politica in linhas:
+        if not _pagina_de_site(fonte, politica) or (
+            tamanho is not None and n != tamanho
+        ):
             return None
         try:
             agora = _instante(data)
@@ -117,7 +125,7 @@ def _grupos(
 ) -> Iterator[tuple[str, _Grupo]]:
     """Uma consulta de referências por lote. Uma origem ausente também veta a remoção."""
     refs = tx.execute(
-        "SELECT s.sha256,s.snapshot_id,s.occurrence_id,s.tamanho,s.capturado_em,o.fonte "
+        "SELECT s.sha256,s.snapshot_id,s.occurrence_id,s.tamanho,s.capturado_em,o.fonte,o.politica_fonte "
         "FROM snapshot s LEFT JOIN source_occurrence o ON s.workspace_id=o.workspace_id "
         "AND s.occurrence_id=o.occurrence_id WHERE s.workspace_id=? "
         "AND s.sha256 IN (SELECT value FROM json_each(?)) ORDER BY s.sha256,s.snapshot_id",
@@ -144,13 +152,13 @@ def validar_descartes(con: sqlite3.Connection) -> bool:
     ):
         return False
     refs = con.execute(
-        "SELECT r.sha256,r.snapshot_id,r.occurrence_id,r.tamanho,r.capturado_em,o.fonte,r.workspace_id "
+        "SELECT r.sha256,r.snapshot_id,r.occurrence_id,r.tamanho,r.capturado_em,o.fonte,o.politica_fonte,r.workspace_id "
         "FROM main.snapshot r LEFT JOIN s.conteudo c ON c.workspace_id=r.workspace_id AND c.sha256=r.sha256 "
         "LEFT JOIN main.source_occurrence o ON r.workspace_id=o.workspace_id AND r.occurrence_id=o.occurrence_id "
         "WHERE c.sha256 IS NULL OR c.tamanho<>r.tamanho ORDER BY r.workspace_id,r.sha256,r.snapshot_id"
     )
     total = 0
-    for (ws, sha), linhas in groupby(refs, key=itemgetter(6, 0)):
+    for (ws, sha), linhas in groupby(refs, key=itemgetter(7, 0)):
         marca = (
             possui
             and con.execute(
@@ -159,7 +167,7 @@ def validar_descartes(con: sqlite3.Connection) -> bool:
                 (ws, sha),
             ).fetchone()
         )
-        grupo = _grupo(ws, sha, (linha[:6] for linha in linhas))
+        grupo = _grupo(ws, sha, (linha[:7] for linha in linhas))
         if not marca or not _confere(grupo, marca):
             return False
         total += 1
@@ -392,8 +400,14 @@ class ObservacoesSqlite:
 
         A coleta de conteúdo sem referência (`remover_conteudo_sem_referencia`) pega a mesma
         trava antes de conferir as referências: ela não enxerga uma gravação pela metade nem
-        remove o conteúdo que esta acabou de reaproveitar. Se a referência falha, o transacional
-        é desfeito e o conteúdo já confirmado no outro arquivo fica (sem referência até a coleta).
+        remove o conteúdo que esta acabou de reaproveitar.
+
+        Chave nova: se a referência falha, o transacional é desfeito e o conteúdo já confirmado
+        no outro arquivo fica, sem referência até a coleta. Reativação de página vencida: a falha
+        ao gravar a referência desfaz também o conteúdo e mantém o comprovante. Se só a
+        confirmação do transacional falha, `transacao_unica` repõe o comprovante; fora dela
+        sobram bytes sem referência confirmada, que a leitura e o backup recusam (runbook de
+        restauração).
         """
         with escrita(self._c.tx):
             # Repetir a mesma ocorrência não é uma nova coleta. Não reponha os bytes
@@ -519,20 +533,25 @@ class ObservacoesSqlite:
                 raise ConteudoVencido("Página vencida. Faça uma nova leitura.")
             raise ConteudoAusente(_AUSENTE)
 
-    def _expirar(
+    def _incoerencia(
+        self, ws: str, sha: str, grupo: _Grupo, legado: bool
+    ) -> ErroPersistencia | None:
+        """Só leitura: o que impede o descarte desta página, sem tocar em nada."""
+        try:
+            dados = self._ler_confirmado(ws, sha, legado=legado)
+        except (ConteudoAusente, ConteudoIlegivel, ConteudoAlterado) as erro:
+            return erro
+        if dados is None or len(dados) != grupo.tamanho:
+            return ConteudoAlterado(_INTEGRIDADE)
+        return None
+
+    def _descartar(
         self,
         ws: str,
         sha: str,
         grupo: _Grupo,
         agora: datetime,
-        simular: bool,
-        legado: bool,
     ) -> None:
-        dados = self._ler_confirmado(ws, sha, legado=legado)
-        if dados is None or len(dados) != grupo.tamanho:
-            raise ConteudoAlterado(_INTEGRIDADE)
-        if simular:
-            return
         snap = self._c.snap
         marca = snap.execute(
             "INSERT INTO descarte_pagina (workspace_id,sha256,tamanho,ultima_coleta,descartado_em,comprovante) VALUES (?,?,?,?,?,?)",
@@ -559,7 +578,10 @@ class ObservacoesSqlite:
     def expirar_paginas(
         self, workspace_id: str, agora: datetime, *, simular: bool
     ) -> int:
-        """Cada lote libera as duas travas. O cursor também avança na simulação."""
+        """Cada lote libera as duas travas. O cursor também avança na simulação.
+
+        Uma página incoerente fica como está e não segura as outras: a falha sobe no fim.
+        """
         if self._c.tx.in_transaction or self._c.snap.in_transaction:
             raise ErroPersistencia(
                 "A retenção exige uma conexão sem transação em curso."
@@ -574,6 +596,7 @@ class ObservacoesSqlite:
         if not simular:
             self._c.snap.execute("PRAGMA secure_delete=ON")
         total = 0
+        falha: ErroPersistencia | None = None
         cursor = ""
         while True:
             with escrita(self._c.tx) as tx, escrita(self._c.snap) as snap:
@@ -585,12 +608,21 @@ class ObservacoesSqlite:
                     )
                 ]
                 if not hashes:
-                    return total
+                    break
                 for sha, grupo in _grupos(tx, workspace_id, hashes):
-                    if agora - grupo.ultima > PRAZO_PAGINA:
-                        self._expirar(workspace_id, sha, grupo, agora, simular, legado)
-                        total += 1
+                    if agora - grupo.ultima <= PRAZO_PAGINA:
+                        continue
+                    erro = self._incoerencia(workspace_id, sha, grupo, legado)
+                    if erro:
+                        falha = falha or erro
+                        continue
+                    if not simular:
+                        self._descartar(workspace_id, sha, grupo, agora)
+                    total += 1
                 cursor = hashes[-1]
+        if falha:
+            raise falha
+        return total
 
     # ------------------------------------------------------------------ observações
     @traduzindo

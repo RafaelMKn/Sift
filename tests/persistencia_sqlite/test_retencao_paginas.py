@@ -8,14 +8,17 @@ import zlib
 from datetime import UTC, datetime, timedelta
 
 import pytest
+import saida_sintetica
 
-from raio_x import cli, db
+from raio_x import cli, db, empresas
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.empresas import Alvo, ServicoEmpresas
 from raio_x.erros import ErroBackup, ErroPersistencia, ErroSift
 from raio_x.evidencias import ServicoEvidencias
+from raio_x.migracao_beta import POLITICA_FONTE, WORKSPACE_BETA, migrar
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.site.manifesto import FONTE_SITES
+from saida_sintetica import construir_saida, sufixos_da_saida_sintetica
 
 T = datetime(2024, 1, 1, tzinfo=UTC)
 LIMITE = T + timedelta(days=90)
@@ -32,7 +35,9 @@ def arm(tmp_path):
         yield banco
 
 
-def _capturar(arm, data=T, *, ws=WS, fonte="site", pagina=PAG, execucao="a"):
+def _capturar(
+    arm, data=T, *, ws=WS, fonte="site", pagina=PAG, execucao="a", politica="p1"
+):
     obs = ServicoObservacoes(arm.observacoes, agora=lambda: data)
     recurso = (
         ServicoEmpresas(arm.empresas)
@@ -45,7 +50,7 @@ def _capturar(arm, data=T, *, ws=WS, fonte="site", pagina=PAG, execucao="a"):
         fonte=fonte,
         referencia_de_origem=URL,
         execucao=execucao,
-        politica_fonte="p1",
+        politica_fonte=politica,
     ).entidade
     return obs.registrar_snapshot(ws, origem, pagina, capturado_em=data).entidade
 
@@ -616,3 +621,118 @@ def test_reversao_externa_nao_reexpoe_conteudo(arm, tmp_path):
         _ler(volta, s)
     with pytest.raises(ErroBackup):
         db.criar_backup(tmp_path / "saida", tmp_path / "parcial.tar.gz")
+
+
+# ------------------------------------------------- páginas trazidas pela migração do Beta
+ANTIGA = "2024-01-01T10:05:00+00:00"
+
+
+def _migrar_sintetica(tmp_path, monkeypatch):
+    """Migração real sobre fixture sintética, com as capturas já antigas."""
+    monkeypatch.setattr(empresas, "_sufixos_publicos", sufixos_da_saida_sintetica)
+    monkeypatch.setattr(saida_sintetica, "COLETADO_EM", ANTIGA)
+    s = construir_saida(tmp_path)
+    migrar(s.pasta, backup=tmp_path / "pre-migracao.tar.gz")
+    return s
+
+
+def _paginas_migradas(banco):
+    return banco.tx.execute(
+        "SELECT s.snapshot_id, s.sha256, s.occurrence_id, o.fonte, o.politica_fonte "
+        "FROM snapshot s JOIN source_occurrence o ON o.workspace_id=s.workspace_id "
+        "AND o.occurrence_id=s.occurrence_id WHERE s.workspace_id=? ORDER BY s.snapshot_id",
+        (WORKSPACE_BETA,),
+    ).fetchall()
+
+
+def _expirar_migradas(banco, agora):
+    return ServicoObservacoes(banco.observacoes, agora=lambda: agora).expirar_paginas(
+        WORKSPACE_BETA, simular=False
+    )
+
+
+def _assert_migradas_vencidas(banco, paginas):
+    obs = ServicoObservacoes(banco.observacoes)
+    for sid, *_ in paginas:
+        with pytest.raises(ErroSift) as erro:
+            obs.ler_conteudo(WORKSPACE_BETA, sid)
+        assert erro.value.codigo == "conteudo_vencido"
+
+
+def test_issue_353_pagina_migrada_vence_apos_90_dias(tmp_path, monkeypatch):
+    s = _migrar_sintetica(tmp_path, monkeypatch)
+    captura = datetime.fromisoformat(ANTIGA)
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(s.pasta)) as banco:
+        paginas = _paginas_migradas(banco)
+        hashes = {p[1] for p in paginas}
+        assert paginas and {p[4] for p in paginas} == {POLITICA_FONTE}
+        assert all(p[3].startswith("https://") for p in paginas)
+        assert _expirar_migradas(banco, captura + timedelta(days=90)) == 0
+        depois = captura + timedelta(days=90, microseconds=1)
+        assert _expirar_migradas(banco, depois) == len(hashes)
+        _assert_migradas_vencidas(banco, paginas)
+        assert _paginas_migradas(banco) == paginas
+    # Reimportar não é nova coleta: os bytes não voltam.
+    migrar(s.pasta, backup=tmp_path / "de-novo.tar.gz")
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(s.pasta)) as banco:
+        _assert_migradas_vencidas(banco, paginas)
+
+
+@pytest.mark.parametrize("migrada_primeiro", [True, False])
+def test_mesmo_sha_migrado_e_capturado_vence_so_com_os_dois(arm, migrada_primeiro):
+    ocorrencias = [(URL, POLITICA_FONTE), (FONTE_SITES, "p1")]
+    if not migrada_primeiro:
+        ocorrencias.reverse()
+    datas = (T, T + timedelta(days=10))
+    snaps = [
+        _capturar(arm, data, fonte=fonte, politica=politica, execucao=str(i))
+        for i, ((fonte, politica), data) in enumerate(
+            zip(ocorrencias, datas, strict=True)
+        )
+    ]
+    assert _rodar(arm) == 0  # só a primeira gravação venceu
+    assert _ler(arm, snaps[0]) == PAG
+    assert _rodar(arm, datas[1] + timedelta(days=90, microseconds=1)) == 1
+    for s in snaps:
+        _vencido(arm, s)
+
+
+@pytest.mark.parametrize("fonte", ["rfb", URL])
+def test_fonte_que_nao_e_pagina_de_site_continua_preservada(arm, fonte):
+    s = _capturar(arm, fonte=fonte, politica="p1")
+    assert _rodar(arm) == 0
+    assert _ler(arm, s) == PAG
+
+
+def test_backup_e_restauracao_com_pagina_migrada_vencida(tmp_path, monkeypatch):
+    s = _migrar_sintetica(tmp_path, monkeypatch)
+    antes = db.criar_backup(s.pasta, tmp_path / "antes.tar.gz")
+    db.restaurar_backup(antes, tmp_path / "volta")
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(tmp_path / "volta")) as banco:
+        paginas = _paginas_migradas(banco)
+        _assert_migradas_vencidas(banco, paginas)
+    depois = db.criar_backup(tmp_path / "volta", tmp_path / "depois.tar.gz")
+    db.restaurar_backup(depois, tmp_path / "outra")
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(tmp_path / "outra")) as banco:
+        _assert_migradas_vencidas(banco, paginas)
+
+
+def test_pagina_incoerente_nao_segura_as_outras_vencidas(arm):
+    snaps = [_capturar(arm, pagina=f"pagina {i}".encode()) for i in range(60)]
+    ruim = min(snaps, key=lambda s: s.sha256)  # cai no primeiro lote
+    arm.snap.execute("DELETE FROM conteudo WHERE sha256=?", (ruim.sha256,))
+    arm.snap.execute(
+        "INSERT INTO conteudo(workspace_id,sha256,tamanho,dados,criado_em) VALUES(?,?,?,?,?)",
+        (WS, ruim.sha256, ruim.tamanho, b"quebrado", T.isoformat()),
+    )
+    for simular in (True, False):
+        with pytest.raises(ErroPersistencia) as erro:
+            _rodar(arm, simular=simular)
+        assert erro.value.codigo == "conteudo_ilegivel"
+    assert arm.snap.execute("SELECT sha256 FROM conteudo").fetchall() == [
+        (ruim.sha256,)
+    ]
+    assert len(_marcas(arm)) == 59
+    for s in snaps:
+        if s != ruim:
+            _vencido(arm, s)
