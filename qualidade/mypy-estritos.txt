@@ -142,3 +142,4 @@ raio_x.site.transporte
 raio_x.frescor
 raio_x.frescor.erros
 raio_x.frescor.politica
+raio_x.reputacao

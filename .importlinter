@@ -178,7 +178,7 @@ layers =
     evidencias
     analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : planejador_ia : site
     orquestracao
-    observacoes : pistas : discovery : frescor
+    observacoes : pistas : discovery : frescor : reputacao
     empresas
     coleta : db : catalogo : provedores_ia
     erros : sanitizacao : arquivos : observabilidade : mascara_cpf
