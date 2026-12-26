@@ -11,6 +11,7 @@ import httpx
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.db.sqlite_base import Linha, todos, um
 from raio_x.db.sqlite_disjuntor import DisjuntorSqlite
+from raio_x.db.sqlite_leituras import LeiturasSqlite
 from raio_x.db.sqlite_orcamento import OrcamentoSqlite, _reserva_vale
 from raio_x.db.sqlite_posse import PosseSqlite
 from raio_x.empresas import ServicoEmpresas
@@ -43,6 +44,7 @@ from raio_x.execucao.investigacao_modelo import (
     UsoDoOrcamento,
 )
 from raio_x.execucao.investigacao_objetivo import OBJETIVO, CnpjConfirmadoNoSite
+from raio_x.execucao.modelo import WorkItem
 from raio_x.execucao.prospeccao_modelo import (
     CursorInvalidoNaPrevia,
     ProspeccaoInexistente,
@@ -63,6 +65,40 @@ from raio_x.pistas import Node, PolicyGate
 from raio_x.site.conector import abrir_transporte
 from raio_x.site.manifesto import MANIFESTO
 from raio_x.site.transporte import EstadoPorDominio, Limites, Transporte
+
+
+class _FilaInvestigacao(Fila):
+    """Vincula as páginas ao item na transação de conclusão do orquestrador."""
+
+    def __init__(
+        self,
+        arm: ArmazenamentoSqlite,
+        ws: str,
+        agora: Callable[[], datetime],
+        leitor: LeitorComCaptura,
+    ) -> None:
+        super().__init__(arm.execucao, ws, relogio=agora)
+        self._leitor = leitor
+
+    def gravar_checkpoint(
+        self, item: WorkItem, *, checkpoint: Any, resultado_parcial: Any
+    ) -> WorkItem:
+        atual = super().gravar_checkpoint(
+            item, checkpoint=checkpoint, resultado_parcial=resultado_parcial
+        )
+        self._leitor._iniciar_tentativa(atual)
+        return atual
+
+    def concluir(self, item: WorkItem, *, resultado: Any) -> WorkItem:
+        ids = self._leitor._retirar_ids(item)
+        if ids:
+            leitura = {"tentativa": item.tentativas, "snapshot_ids": ids}
+            item = super().gravar_checkpoint(
+                item,
+                checkpoint={**item.checkpoint, "leitura_site": leitura},
+                resultado_parcial=item.resultado_parcial,
+            )
+        return super().concluir(item, resultado=resultado)
 
 
 def _dns_simulado(_host: str, _porta: int = 443) -> list[str]:
@@ -513,6 +549,8 @@ class ServicoInvestigacao:
         if transporte is None:
             raise ValueError("Transporte não configurado.")
         leitor = LeitorComCaptura(
+            leituras=LeiturasSqlite(self.arm),
+            eventos=self.eventos,
             workspace_id=self.ws,
             investigation_run_id=run,
             abrir=lambda limites: transporte.abrir(cliente, limites),
@@ -526,7 +564,7 @@ class ServicoInvestigacao:
             workspace_id=self.ws,
             investigation_run_id=run,
             consumidor=novo_id(),
-            fila=Fila(self.arm.execucao, self.ws, relogio=self.agora),
+            fila=_FilaInvestigacao(self.arm, self.ws, self.agora, leitor),
             grafo=ServicoGrafo(
                 workspace_id=self.ws,
                 execucao=self.arm.execucao,

@@ -1,7 +1,7 @@
 """Leitura do site com captura: guarda cada página lida e devolve as mesmas pistas (#350).
 
 `LeitorComCaptura` é o adaptador do grafo de pistas que a investigação usa no lugar de
-`ConectorSite`. Ele chama o mesmo `ler_site` e grava, para cada página 2xx em HTML legível, a
+`ConectorSite`. Sem reuso, chama o mesmo `ler_site` e grava, para cada página 2xx em HTML legível, a
 SourceOccurrence e o Snapshot, sem os quais a análise não teria o que ler. É também o estimador e o
 medidor da ação. Contrato: `docs/engenharia/investigacao.md`.
 
@@ -11,14 +11,17 @@ Nada aqui escreve domínio, URL, CNPJ ou nome em log, erro ou `repr`.
 import logging
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Final
 
+from raio_x.claims_site import CAMPOS_PROPOSTOS
 from raio_x.empresas import ServicoEmpresas, validar_workspace
 from raio_x.erros import ExecucaoInvalida
-from raio_x.execucao.eventos import agora_utc
+from raio_x.execucao.eventos import Eventos, agora_utc
+from raio_x.execucao.grafo import recurso_do_item
 from raio_x.execucao.investigacao_limites import LimitesDaInvestigacao
-from raio_x.observabilidade import NOME_LOGGER
+from raio_x.execucao.modelo import WorkItem
+from raio_x.observabilidade import NOME_LOGGER, contexto_log
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.orquestracao import Dimensoes
 from raio_x.pistas import (
@@ -29,6 +32,7 @@ from raio_x.pistas import (
     Result,
     ResultadoInvalido,
 )
+from raio_x.site import reuso
 from raio_x.site.conector import (
     LeituraDoSite,
     _arestas,
@@ -89,6 +93,9 @@ class LeitorComCaptura:
         observacoes: ServicoObservacoes,
         transacao: Callable[[], AbstractContextManager[None]],
         agora: Callable[[], datetime] = agora_utc,
+        leituras: reuso.LeiturasGuardadas | None = None,
+        eventos: Eventos | None = None,
+        modo: reuso.Modo = "normal",
     ) -> None:
         self._ws = validar_workspace(workspace_id)
         if not isinstance(investigation_run_id, str) or not investigation_run_id:
@@ -102,7 +109,32 @@ class LeitorComCaptura:
         self._observacoes = observacoes
         self._transacao = transacao
         self._agora = agora
+        self._leituras = leituras
+        self._eventos = eventos
+        self._modo = modo
         self._lidos: dict[_Chave, int] = {}
+        self._tentativa: WorkItem | None = None
+        self._captura: tuple[WorkItem, list[str]] | None = None
+
+    def _iniciar_tentativa(self, item: WorkItem) -> None:
+        self._captura = None
+        self._tentativa = item
+
+    def _retirar_ids(self, item: WorkItem) -> list[str]:
+        captura, self._captura = self._captura, None
+        self._tentativa = None
+        if captura is None:
+            return []
+        origem, ids = captura
+        # O lease foi renovado após a leitura. Seu prazo pode ter mudado.
+        if (
+            origem.workspace_id,
+            origem.work_item_id,
+            origem.tentativas,
+            origem.dono,
+        ) != (item.workspace_id, item.work_item_id, item.tentativas, item.dono):
+            raise ExecucaoInvalida("A captura pertence a outra tentativa.")
+        return ids
 
     # ------------------------------------------------------------------ adaptador
     def executar(self, acao: Action) -> Result:
@@ -112,6 +144,16 @@ class LeitorComCaptura:
         busca. Se a gravação de uma página falha, as anteriores ficam e o erro do banco sobe; ler
         de novo não duplica as que já estão lá.
         """
+        item, self._tentativa = self._tentativa, None
+        self._captura = None
+        if item is not None and (
+            item.workspace_id != self._ws
+            or item.investigation_run_id != self._execucao
+            or item.acao != acao.acao
+            or item.recurso != recurso_do_item(acao.recurso)
+            or item.escopo != acao.escopo
+        ):
+            raise ExecucaoInvalida("A ação não corresponde ao item da captura.")
         if (
             acao.acao != ACAO_LER
             or acao.adaptador != ADAPTADOR
@@ -119,12 +161,76 @@ class LeitorComCaptura:
         ):
             raise PistaInvalida("Ação fora do que o leitor de site executa.")
         inicio = self._agora()
-        leitura, resultado = self._ler(acao)
+        decisao = reuso.obter(
+            self._ws,
+            acao.recurso.valor,
+            modo=self._modo,
+            agora=inicio,
+            leituras=self._leituras,
+            ler_conteudo=self._observacoes.ler_conteudo,
+            campos=CAMPOS_PROPOSTOS,
+        )
+        if decisao.leitura is not None:
+            resultado = Result(acao, _arestas(acao, decisao.leitura))
+            self._lidos[acao.chave] = 0
+            self._evento(
+                "reaproveitada",
+                None,
+                len(decisao.leitura.paginas),
+                0,
+                decisao.capturado_em,
+            )
+            return resultado
+        try:
+            leitura, resultado = self._ler(acao)
+        except ResultadoInvalido:
+            self._evento("falhou", decisao.motivo, 0, 1, None)
+            raise
+        ids = []
         for pagina in leitura.paginas:
             # Só há `dados` em resposta 2xx, de tipo HTML e que a extração conseguiu ler.
             if pagina.dados is not None:
-                self._gravar(acao.recurso, pagina.pagina, inicio)
+                ids.append(self._gravar(acao.recurso, pagina.pagina, inicio))
+        lidas = len(ids)
+        self._evento(
+            "nova" if lidas else "falhou",
+            decisao.motivo,
+            lidas,
+            len(leitura.paginas) - lidas,
+            inicio if lidas else None,
+        )
+        if item is not None and ids:
+            # Redireções podem repetir o mesmo Snapshot. Só o vínculo usa a
+            # primeira posição de cada ID. O gasto e o evento contam toda a leitura.
+            self._captura = (item, list(dict.fromkeys(ids)))
         return resultado
+
+    def _evento(
+        self,
+        codigo: str,
+        motivo: reuso.Motivo | None,
+        lidas: int,
+        falhas: int,
+        captura: datetime | None,
+    ) -> None:
+        if self._eventos is None:
+            return
+        # Eventos.registrar acrescentaria os IDs do contexto à carga fechada.
+        with contexto_log(request_id=None, rodada_id=None):
+            self._eventos.registrar(
+                self._ws,
+                self._execucao,
+                "leitura_do_site",
+                {
+                    "codigo": codigo,
+                    "motivo": motivo,
+                    "paginas_lidas": lidas,
+                    "paginas_com_falha": falhas,
+                    "capturado_em": captura.astimezone(UTC).isoformat()
+                    if captura
+                    else None,
+                },
+            )
 
     def _ler(self, acao: Action) -> tuple[LeituraDoSite, Result]:
         try:
@@ -139,7 +245,7 @@ class LeitorComCaptura:
         # Fora do except para não reter o conteúdo da exceção original.
         raise ResultadoInvalido(_FALHA)
 
-    def _gravar(self, dominio: Node, pagina: Pagina, capturado_em: datetime) -> None:
+    def _gravar(self, dominio: Node, pagina: Pagina, capturado_em: datetime) -> str:
         conteudo = conteudo_para_snapshot(pagina)
         with self._transacao():
             recurso = self._empresas.registrar_recurso(
@@ -153,9 +259,10 @@ class LeitorComCaptura:
                 execucao=self._execucao,
                 politica_fonte=MANIFESTO.politica,
             )
-            self._observacoes.registrar_snapshot(
+            gravacao = self._observacoes.registrar_snapshot(
                 self._ws, ocorrencia.entidade, conteudo, capturado_em=capturado_em
             )
+            return gravacao.entidade.snapshot_id
 
     # ------------------------------------------------------------ estimador e medidor
     def estimar(self, acao: Action, manifesto: Manifesto) -> Dimensoes:

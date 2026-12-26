@@ -1,0 +1,11 @@
+{
+  "versao": "r1",
+  "hipotese": true,
+  "fonte": "ADR 0009, Pendências: hipótese de partida sem medição, a calibrar",
+  "pesos": {
+    "fit": 40,
+    "icp_opcional": 25,
+    "forca_da_oportunidade": 20,
+    "cobertura": 15
+  }
+}
