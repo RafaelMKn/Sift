@@ -99,6 +99,7 @@ Observações sobre a tabela:
 - Nenhuma chave se repete: cada entidade tem identificador próprio, e o CNPJ completo é só atributo único da Establishment, não a chave de outra entidade. Nenhuma definição é circular: Company não cita Establishment, Evidence não cita Claim e GateResult é definido a partir de Qualification, e não o contrário.
 - As entidades que as issues dos marcos citam e esta ADR não define (por exemplo, DeliveryHistory, Opportunity e o Fit versionado) continuam nas issues #44 e #48. Elas seguem as mesmas regras: `workspace_id` e chave própria.
 - O Lead e o Lote atuais continuam como termos do produto. O mapeamento deles para Company e Establishment é assunto do plano de migração (#26).
+- Nota de 26/12/2026 (#434), sem mudar a decisão: a unicidade da Qualification na tabela acima vale para a qualificação **vigente**, uma por alvo, oferta e política, conforme a [decisão da #319](https://github.com/RafaelMKn/Sift/issues/319#issuecomment-7995963023). Na [migração `0013`](../../src/raio_x/db/migrations/sqlite/transacional/0013_qualificacao.sql), a chave única das linhas gravadas é `(workspace_id, alvo_tipo, alvo_id, oferta_id, policy_id, policy_versao, chave_da_entrada)`: a `chave_da_entrada` faz parte dela, então o mesmo alvo pode ter várias linhas, e as anteriores ficam como histórico. A vigente é a última pela ordem de vigência (`qualification_vigencia`) daquele alvo e oferta, qualquer que seja a política.
 
 ### Regras de identidade
 
