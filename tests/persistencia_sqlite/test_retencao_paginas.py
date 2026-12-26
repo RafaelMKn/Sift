@@ -373,6 +373,7 @@ def test_simular_nao_aplica_migracoes_nem_altera_os_arquivos(tmp_path, capsys):
         a.snap.executescript("""
             DROP TRIGGER invalidar_descarte;
             DROP TABLE descarte_pagina;
+            ALTER TABLE conteudo DROP COLUMN reativado_por;
             DELETE FROM schema_migracao WHERE versao='0003_descarte_pagina';
         """)
 
@@ -562,6 +563,29 @@ def test_commit_incerto_nao_apaga_o_que_foi_confirmado(arm, monkeypatch, nova_tr
         nova = _capturar(arm, DEPOIS, execucao="b")
     assert _ler(arm, nova) == _ler(arm, s) == PAG
     assert not _marcas(arm)
+
+
+def test_comprovante_ignorado_nao_apaga_bytes(arm):
+    s = _capturar(arm)
+    arm.snap.execute("""CREATE TEMP TRIGGER ignorar BEFORE INSERT ON descarte_pagina
+        BEGIN SELECT RAISE(IGNORE); END""")
+    with pytest.raises(ErroPersistencia):
+        _rodar(arm)
+    assert _ler(arm, s) == PAG
+    assert not _marcas(arm)
+
+
+@pytest.mark.parametrize("simular", [True, False])
+def test_retencao_nao_encobre_reativacao_sem_confirmacao(arm, simular):
+    _capturar(arm)
+    assert _rodar(arm) == 1
+    with pytest.raises(RuntimeError), arm.execucao.transacao():
+        _capturar(arm, DEPOIS, execucao="b")
+        raise RuntimeError
+    with pytest.raises(ErroPersistencia, match="Reativação"):
+        _rodar(arm, simular=simular)
+    assert not _marcas(arm)
+    assert arm.snap.execute("SELECT count(*) FROM conteudo").fetchone() == (1,)
 
 
 def test_reversao_externa_nao_reexpoe_conteudo(arm, tmp_path):

@@ -188,47 +188,6 @@ def _confere(grupo: _Grupo | None, marca: tuple[Any, ...]) -> bool:
     )
 
 
-def _conteudo(snap: sqlite3.Connection, ws: str, sha: str) -> bytes | None:
-    linha = snap.execute(
-        "SELECT tamanho,dados FROM conteudo WHERE workspace_id=? AND sha256=?",
-        (ws, sha),
-    ).fetchone()
-    return descomprimir_pagina(sha, *linha) if linha else None
-
-
-def _expirar(
-    snap: sqlite3.Connection,
-    ws: str,
-    sha: str,
-    grupo: _Grupo,
-    agora: datetime,
-    simular: bool,
-) -> None:
-    dados = _conteudo(snap, ws, sha)
-    if dados is None or len(dados) != grupo.tamanho:
-        raise ConteudoAlterado(_INTEGRIDADE)
-    if simular:
-        return
-    snap.execute(
-        "INSERT INTO descarte_pagina (workspace_id,sha256,tamanho,ultima_coleta,descartado_em,comprovante) VALUES (?,?,?,?,?,?)",
-        (
-            ws,
-            sha,
-            grupo.tamanho,
-            grupo.ultima.isoformat(),
-            agora.isoformat(),
-            grupo.prova(agora),
-        ),
-    )
-    if (
-        snap.execute(
-            "DELETE FROM conteudo WHERE workspace_id=? AND sha256=?", (ws, sha)
-        ).rowcount
-        != 1
-    ):
-        raise ConteudoAusente(_AUSENTE)
-
-
 def _anterior(criado_em: str, corte: datetime) -> bool:
     """True só para data válida, com fuso, estritamente anterior ao corte; na dúvida, não remove."""
     try:
@@ -300,9 +259,13 @@ class ObservacoesSqlite:
         ).fetchone()
         return marca
 
-    def _ler_confirmado(self, ws: str, sha: str) -> bytes | None:
+    def _ler_confirmado(
+        self, ws: str, sha: str, *, legado: bool = False
+    ) -> bytes | None:
         linha = self._c.snap.execute(
-            "SELECT tamanho,dados,reativado_por FROM conteudo WHERE workspace_id=? AND sha256=?",
+            "SELECT tamanho,dados,NULL FROM conteudo WHERE workspace_id=? AND sha256=?"
+            if legado
+            else "SELECT tamanho,dados,reativado_por FROM conteudo WHERE workspace_id=? AND sha256=?",
             (ws, sha),
         ).fetchone()
         if not linha:
@@ -556,6 +519,42 @@ class ObservacoesSqlite:
                 raise ConteudoVencido("Página vencida. Faça uma nova leitura.")
             raise ConteudoAusente(_AUSENTE)
 
+    def _expirar(
+        self,
+        ws: str,
+        sha: str,
+        grupo: _Grupo,
+        agora: datetime,
+        simular: bool,
+        legado: bool,
+    ) -> None:
+        dados = self._ler_confirmado(ws, sha, legado=legado)
+        if dados is None or len(dados) != grupo.tamanho:
+            raise ConteudoAlterado(_INTEGRIDADE)
+        if simular:
+            return
+        snap = self._c.snap
+        marca = snap.execute(
+            "INSERT INTO descarte_pagina (workspace_id,sha256,tamanho,ultima_coleta,descartado_em,comprovante) VALUES (?,?,?,?,?,?)",
+            (
+                ws,
+                sha,
+                grupo.tamanho,
+                grupo.ultima.isoformat(),
+                agora.isoformat(),
+                grupo.prova(agora),
+            ),
+        )
+        if marca.rowcount != 1:
+            raise ErroPersistencia("Não foi possível registrar o descarte.")
+        if (
+            snap.execute(
+                "DELETE FROM conteudo WHERE workspace_id=? AND sha256=?", (ws, sha)
+            ).rowcount
+            != 1
+        ):
+            raise ConteudoAusente(_AUSENTE)
+
     @traduzindo
     def expirar_paginas(
         self, workspace_id: str, agora: datetime, *, simular: bool
@@ -565,6 +564,13 @@ class ObservacoesSqlite:
             raise ErroPersistencia(
                 "A retenção exige uma conexão sem transação em curso."
             )
+        # A simulação também aceita cópias da 0002, sem a coluna de reativação.
+        legado = (
+            simular
+            and not self._c.snap.execute(
+                "SELECT 1 FROM pragma_table_info('conteudo') WHERE name='reativado_por'"
+            ).fetchone()
+        )
         if not simular:
             self._c.snap.execute("PRAGMA secure_delete=ON")
         total = 0
@@ -582,7 +588,7 @@ class ObservacoesSqlite:
                     return total
                 for sha, grupo in _grupos(tx, workspace_id, hashes):
                     if agora - grupo.ultima > PRAZO_PAGINA:
-                        _expirar(snap, workspace_id, sha, grupo, agora, simular)
+                        self._expirar(workspace_id, sha, grupo, agora, simular, legado)
                         total += 1
                 cursor = hashes[-1]
 
