@@ -48,8 +48,12 @@ describe("critério 1: sem confirmar, o pedido não sai", () => {
     expect(
       within(naRevisao()).getByText(/Nada foi enviado até aqui/),
     ).toBeVisible();
+    expect(
+      within(naRevisao()).getByText(/confirmar não inicia leituras reais/i),
+    ).toBeVisible();
     await usuario.click(botao("Voltar e mudar"));
     await acharTitulo("Confirme o limite e os sites");
+    expect(screen.getByText(/leitor de sites está desligado/i)).toBeVisible();
     expect(servidor.confirmacoes()).toEqual([]);
     expect(servidor.chamadas.every((c) => c.metodo === "GET")).toBe(true);
   });
