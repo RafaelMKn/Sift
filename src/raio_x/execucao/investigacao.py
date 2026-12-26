@@ -618,6 +618,8 @@ class ServicoInvestigacao:
             return None
         agora = self.agora()
         micros = (agora - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
+        # A leitura termina antes do laço: `_livre` grava nesta conexão, e com o cursor aberto
+        # uma escrita de outra conexão vira `BancoOcupado` sem esperar o `busy_timeout` (#416).
         linhas = self.arm.tx.execute(
             """
             SELECT i.investigation_run_id FROM investigation_run i
@@ -632,7 +634,7 @@ class ServicoInvestigacao:
                   AND w.lease_expira_em>?)
             ORDER BY i.criada_em,i.rowid""",
             (self.ws, micros, instante_iso(agora)),
-        )
+        ).fetchall()
         for (run,) in linhas:
             alvo = self._alvo(run)
             if (

@@ -3,6 +3,7 @@
 import json
 import multiprocessing
 import os
+import time
 from datetime import timedelta
 
 import httpx
@@ -12,6 +13,7 @@ from prospeccao_sintetica import dados_do_candidato, gravar_prospeccao, novo_ser
 from site_conector import CNPJ, CNPJ_OUTRO, formatado
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
+from raio_x.erros import BancoOcupado
 from raio_x.execucao.investigacao_modelo import (
     CandidatoNaoSelecionado,
     InvestigacaoJaIniciada,
@@ -272,3 +274,64 @@ def test_transporte_simulado_explicita_o_prazo_por_pagina():
 
     with TransporteDeTeste(Servidor()).cliente() as cliente:
         assert cliente.timeout == httpx.Timeout(Limites().tempo_por_pagina_s)
+
+
+def fila_com_tres(arm, servidor):
+    runs = selecionar(arm)
+    s = servico(arm, servidor, agora=Relogio(passo=timedelta()))
+    s.iniciar(P, orcamento=LIM, sites=[site(1, A), site(2, B), site(3, C)])
+    return s, runs
+
+
+def test_issue_416_gravacao_de_outra_conexao_nao_derruba_a_escolha(
+    arm, tmp_path, monkeypatch
+):
+    s, (primeira, segunda, terceira) = fila_com_tres(arm, Servidor())
+    pausar_fonte(s)
+    outro = ArmazenamentoSqlite.abrir(tmp_path / "dados")
+    livre, gravacoes = s._livre, []
+
+    def gravar_e_conferir(dominios):
+        # A outra conexão confirma entre a leitura da fila e a escrita do disjuntor.
+        if not gravacoes:
+            gravacoes.append(
+                servico(outro, Servidor()).informar_sites(P, [site(2, "example.edu")])
+            )
+        return livre(dominios)
+
+    monkeypatch.setattr(s, "_livre", gravar_e_conferir)
+    try:
+        assert s.proxima() == segunda
+        assert gravacoes == [1]
+    finally:
+        outro.fechar()
+
+
+def test_issue_416_ordem_da_fila_pula_fonte_bloqueada(arm):
+    s, (primeira, segunda, terceira) = fila_com_tres(arm, Servidor())
+    assert s.proxima() == primeira
+    pausar_fonte(s)
+    assert s.proxima() == segunda
+    s.executar(segunda)
+    assert s.proxima() == terceira
+    s.executar(terceira)
+    assert s.proxima() is None
+    assert s.ler(primeira).estado == "na_fila"
+
+
+def test_issue_416_banco_ocupado_alem_do_limite_continua_recusado(tmp_path):
+    limite_ms = 200
+    arm = ArmazenamentoSqlite.abrir(tmp_path / "dados", busy_timeout_ms=limite_ms)
+    outro = ArmazenamentoSqlite.abrir(tmp_path / "dados")
+    try:
+        s, (primeira, *_) = fila_com_tres(arm, Servidor())
+        outro.tx.execute("BEGIN IMMEDIATE")
+        inicio = time.monotonic()
+        with pytest.raises(BancoOcupado):
+            s.proxima()
+        assert time.monotonic() - inicio >= limite_ms / 1000 * 0.9
+        outro.tx.execute("ROLLBACK")
+        assert s.proxima() == primeira
+    finally:
+        outro.fechar()
+        arm.fechar()
