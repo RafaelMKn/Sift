@@ -1,7 +1,8 @@
 # Medição do orquestrador (#51)
 
 Roda o `ServicoInvestigacao` real sobre uma amostra sintética de quatro nichos, em um ou mais
-processos, sem rede externa, sem IA e sem dado real.
+processos, sem rede externa, sem IA e sem dado real. Os resultados estão no
+[relatório](../../docs/coleta/medicao-orquestrador.md).
 
 ## Comandos
 
