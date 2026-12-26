@@ -18,7 +18,9 @@ from raio_x.claims_site import CAMPOS_PROPOSTOS
 from raio_x.empresas import ServicoEmpresas, validar_workspace
 from raio_x.erros import ExecucaoInvalida
 from raio_x.execucao.eventos import Eventos, agora_utc
+from raio_x.execucao.grafo import recurso_do_item
 from raio_x.execucao.investigacao_limites import LimitesDaInvestigacao
+from raio_x.execucao.modelo import WorkItem
 from raio_x.observabilidade import NOME_LOGGER, contexto_log
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.orquestracao import Dimensoes
@@ -111,6 +113,28 @@ class LeitorComCaptura:
         self._eventos = eventos
         self._modo = modo
         self._lidos: dict[_Chave, int] = {}
+        self._tentativa: WorkItem | None = None
+        self._captura: tuple[WorkItem, list[str]] | None = None
+
+    def _iniciar_tentativa(self, item: WorkItem) -> None:
+        self._captura = None
+        self._tentativa = item
+
+    def _retirar_ids(self, item: WorkItem) -> list[str]:
+        captura, self._captura = self._captura, None
+        self._tentativa = None
+        if captura is None:
+            return []
+        origem, ids = captura
+        # O lease foi renovado após a leitura. Seu prazo pode ter mudado.
+        if (
+            origem.workspace_id,
+            origem.work_item_id,
+            origem.tentativas,
+            origem.dono,
+        ) != (item.workspace_id, item.work_item_id, item.tentativas, item.dono):
+            raise ExecucaoInvalida("A captura pertence a outra tentativa.")
+        return ids
 
     # ------------------------------------------------------------------ adaptador
     def executar(self, acao: Action) -> Result:
@@ -120,6 +144,16 @@ class LeitorComCaptura:
         busca. Se a gravação de uma página falha, as anteriores ficam e o erro do banco sobe; ler
         de novo não duplica as que já estão lá.
         """
+        item, self._tentativa = self._tentativa, None
+        self._captura = None
+        if item is not None and (
+            item.workspace_id != self._ws
+            or item.investigation_run_id != self._execucao
+            or item.acao != acao.acao
+            or item.recurso != recurso_do_item(acao.recurso)
+            or item.escopo != acao.escopo
+        ):
+            raise ExecucaoInvalida("A ação não corresponde ao item da captura.")
         if (
             acao.acao != ACAO_LER
             or acao.adaptador != ADAPTADOR
@@ -152,12 +186,12 @@ class LeitorComCaptura:
         except ResultadoInvalido:
             self._evento("falhou", decisao.motivo, 0, 1, None)
             raise
-        lidas = 0
+        ids = []
         for pagina in leitura.paginas:
             # Só há `dados` em resposta 2xx, de tipo HTML e que a extração conseguiu ler.
             if pagina.dados is not None:
-                self._gravar(acao.recurso, pagina.pagina, inicio)
-                lidas += 1
+                ids.append(self._gravar(acao.recurso, pagina.pagina, inicio))
+        lidas = len(ids)
         self._evento(
             "nova" if lidas else "falhou",
             decisao.motivo,
@@ -165,6 +199,8 @@ class LeitorComCaptura:
             len(leitura.paginas) - lidas,
             inicio if lidas else None,
         )
+        if item is not None and ids:
+            self._captura = (item, ids)
         return resultado
 
     def _evento(
@@ -207,7 +243,7 @@ class LeitorComCaptura:
         # Fora do except para não reter o conteúdo da exceção original.
         raise ResultadoInvalido(_FALHA)
 
-    def _gravar(self, dominio: Node, pagina: Pagina, capturado_em: datetime) -> None:
+    def _gravar(self, dominio: Node, pagina: Pagina, capturado_em: datetime) -> str:
         conteudo = conteudo_para_snapshot(pagina)
         with self._transacao():
             recurso = self._empresas.registrar_recurso(
@@ -221,9 +257,10 @@ class LeitorComCaptura:
                 execucao=self._execucao,
                 politica_fonte=MANIFESTO.politica,
             )
-            self._observacoes.registrar_snapshot(
+            gravacao = self._observacoes.registrar_snapshot(
                 self._ws, ocorrencia.entidade, conteudo, capturado_em=capturado_em
             )
+            return gravacao.entidade.snapshot_id
 
     # ------------------------------------------------------------ estimador e medidor
     def estimar(self, acao: Action, manifesto: Manifesto) -> Dimensoes:

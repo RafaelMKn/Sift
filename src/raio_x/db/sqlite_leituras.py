@@ -2,38 +2,39 @@
 
 from raio_x.db.sqlite_base import Conexoes, Linha, todos, traduzindo
 
-# A chave da ocorrência contém a URL final. O recurso e o item identificam o
-# domínio pedido. Uma repetição na mesma execução pode acrescentar um Snapshot
-# à mesma ocorrência: vale a última gravação dela. As datas são ISO em UTC.
+# Escolher antes de verificar o checkpoint. Um vínculo incompleto da última
+# captura não autoriza buscar uma execução mais antiga. O horário só ordena
+# as capturas candidatas, nunca identifica as páginas da tentativa.
 _ULTIMA = """
--- Filtrar primeiro pelo índice que já cobre o Workspace e o recurso.
--- Buscar por fonte antes disso acessaria a tabela para cada URL da fonte.
 WITH alvo AS MATERIALIZED (
     SELECT rowid AS id FROM source_occurrence
     WHERE workspace_id = :ws AND recurso_tipo = 'dominio' AND recurso_valor = :dominio
-), paginas AS MATERIALIZED (
-    SELECT o.execucao, o.referencia_de_origem, s.snapshot_id, s.capturado_em,
-           s.rowid AS ordem
-    FROM alvo JOIN source_occurrence AS o ON o.rowid = alvo.id
-    JOIN snapshot AS s ON s.rowid = (
-        SELECT u.rowid FROM snapshot AS u
-        WHERE u.workspace_id = o.workspace_id AND u.occurrence_id = o.occurrence_id
-        ORDER BY u.rowid DESC LIMIT 1
-    )
-    WHERE o.fonte = :fonte
-      AND o.politica_fonte = :politica
-      AND EXISTS (
-          SELECT 1 FROM work_item AS i
-          JOIN investigation_run AS r USING (workspace_id, investigation_run_id)
-          WHERE i.workspace_id = o.workspace_id AND i.investigation_run_id = o.execucao
-            AND i.acao = 'ler_site' AND i.recurso = 'dominio:' || o.recurso_valor
-            AND i.estado = 'concluido' AND r.estado NOT IN ('cancelando', 'cancelada')
-            AND json_extract(i.resultado_parcial, '$.falha') IS NULL
-      )
+), ultima AS MATERIALIZED (
+    SELECT o.execucao, i.tentativas, i.checkpoint
+    FROM alvo CROSS JOIN source_occurrence AS o ON o.rowid = alvo.id
+    CROSS JOIN snapshot AS s ON s.workspace_id = o.workspace_id AND s.occurrence_id = o.occurrence_id
+    CROSS JOIN work_item AS i ON i.workspace_id = o.workspace_id AND i.investigation_run_id = o.execucao
+      AND i.acao = 'ler_site' AND i.recurso = 'dominio:' || o.recurso_valor
+      AND i.escopo = 'completo'
+    CROSS JOIN investigation_run AS r ON r.workspace_id = i.workspace_id
+      AND r.investigation_run_id = i.investigation_run_id
+    WHERE o.fonte = :fonte AND o.politica_fonte = :politica
+      AND i.estado = 'concluido' AND r.estado NOT IN ('cancelando', 'cancelada')
+      AND json_extract(i.resultado_parcial, '$.falha') IS NULL
+    ORDER BY s.capturado_em DESC, s.rowid DESC LIMIT 1
 )
-SELECT snapshot_id, referencia_de_origem, capturado_em FROM paginas
-WHERE execucao = (SELECT execucao FROM paginas ORDER BY capturado_em DESC, ordem DESC LIMIT 1)
-ORDER BY ordem
+SELECT s.snapshot_id, o.referencia_de_origem, s.capturado_em
+FROM ultima AS u JOIN json_each(u.checkpoint, '$.leitura_site.snapshot_ids') AS j
+LEFT JOIN snapshot AS s ON j.type = 'text' AND j.value <> ''
+  AND s.workspace_id = :ws AND s.snapshot_id = j.value
+LEFT JOIN source_occurrence AS o ON o.workspace_id = :ws AND o.occurrence_id = s.occurrence_id
+  AND o.execucao = u.execucao AND o.recurso_tipo = 'dominio' AND o.recurso_valor = :dominio
+  AND o.fonte = :fonte AND o.politica_fonte = :politica
+WHERE json_type(u.checkpoint, '$.passo') = 'integer' AND json_extract(u.checkpoint, '$.passo') > 0
+  AND json_type(u.checkpoint, '$.leitura_site.snapshot_ids') = 'array'
+  AND json_type(u.checkpoint, '$.leitura_site.tentativa') = 'integer'
+  AND u.tentativas > 0 AND json_extract(u.checkpoint, '$.leitura_site.tentativa') = u.tentativas
+ORDER BY j.key
 """
 
 
@@ -45,9 +46,14 @@ class LeiturasSqlite:
     def ultima(
         self, workspace_id: str, dominio: str, *, fonte: str, politica: str
     ) -> list[Linha]:
-        return todos(
+        paginas = todos(
             self._c.tx.execute(
                 _ULTIMA,
                 dict(ws=workspace_id, dominio=dominio, fonte=fonte, politica=politica),
             )
         )
+        # Os LEFT JOIN conservam uma linha vazia para cada referência inválida.
+        urls = {p["referencia_de_origem"] for p in paginas}
+        if None in urls or len(urls) != len(paginas):
+            return []
+        return paginas

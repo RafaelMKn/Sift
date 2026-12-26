@@ -25,9 +25,12 @@ def medir(arm: ArmazenamentoSqlite) -> None:
             SELECT 'ws',n,'concluida','avulsa',data,data FROM amostra;
         INSERT INTO work_item
             (workspace_id,work_item_id,investigation_run_id,acao,recurso,escopo,estado,
-             tentativas,limite_tentativas,criado_em,atualizado_em)
-            SELECT 'ws',n,n,'ler_site','dominio:' || dominio,'padrao','concluido',
-                   1,1,data,data FROM amostra;
+             tentativas,limite_tentativas,criado_em,atualizado_em,checkpoint)
+            SELECT 'ws',n,n,'ler_site','dominio:' || dominio,'completo','concluido',
+                   1,1,data,data,json_object('passo',1,'leitura_site',
+                      json_object('tentativa',1,'snapshot_ids',
+                        json_array(n||'-1',n||'-2',n||'-3',n||'-4',n||'-5')))
+            FROM amostra;
     """)
     arm.tx.execute(
         """

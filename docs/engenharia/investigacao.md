@@ -49,13 +49,21 @@ O leitor recebe uma função que abre o transporte e a chama uma vez por leitura
 Na [#395](https://github.com/RafaelMKn/Sift/issues/395), `ServicoInvestigacao._orquestrador` injeta `LeiturasSqlite` e `Eventos` no leitor. O roteador avalia a ação pelo [Policy Gate](pistas.md) antes de entregá-la ao leitor. Essa validação chama o resolvedor simulado uma vez, inclusive no reuso. Depois de validar a ação, `LeitorComCaptura.executar` chama `site.reuso.obter` antes de abrir o transporte. Quando a leitura ainda vale, o transporte não faz DNS nem pedidos de robots.txt ou HTTP.
 
 1. A porta `LeiturasGuardadas.ultima` recebe Workspace, domínio pedido, fonte e política. A consulta exige o item `ler_site` concluído para aquele recurso, sem falha registrada, e exclui execuções em cancelamento ou canceladas. A URL final serve para interpretar a página, mesmo se o endereço pedido mudou por redirecionamento.
-2. Para cada ocorrência vale o último Snapshot gravado. A consulta escolhe a execução com a captura mais recente, desempata pela ordem de gravação e devolve as páginas dessa execução em ordem de gravação. Uma falha de página secundária não impede aproveitar as páginas legíveis de um item concluído.
+2. A consulta escolhe a captura mais recente e desempata pela ordem de gravação. Só entram as páginas da tentativa que concluiu o item, na ordem do checkpoint. Uma falha de página secundária permite aproveitar as demais páginas legíveis dessa tentativa.
 3. A página mais antiga inicia a contagem. Vale o menor prazo da [política de frescor](frescor.md) para a fonte `site` e os campos de `claims_site.CAMPOS_PROPOSTOS`, inclusive no instante do vencimento. Se qualquer captura estiver no futuro, o leitor vai à rede.
 4. `ServicoObservacoes.ler_conteudo` lê o conteúdo de cada Snapshot. O leitor exige UTF-8 válido e recompõe a `LeituraDoSite` com `pagina_do_site`. Conteúdo ausente, adulterado ou ilegível em uma página impede aproveitar todo o conjunto. O leitor volta ao fluxo normal, preservando o histórico e as datas originais.
 
 O reuso reconstrói as arestas, custa uma ação e zero bytes e não cria Ocorrência de fonte, Snapshot, Observação de campo ou Evidência. A reserva prévia continua sendo o teto de bytes. O modo interno `atualizar` ignora a leitura guardada. A seleção desse modo pela pessoa e a reanálise ficam na [#321](https://github.com/RafaelMKn/Sift/issues/321).
 
 A carga de `leitura_do_site` traz somente `codigo` (`nova`, `reaproveitada` ou `falhou`), `motivo` da leitura nova (`sem_leitura`, `vencida`, `pedido_de_atualizacao`, `ilegivel` ou `relogio_anterior`, nulo no reuso), `paginas_lidas`, `paginas_com_falha` e `capturado_em` (UTC da captura mais antiga reaproveitada, início da nova leitura ou nulo se nenhuma página foi capturada). A carga omite domínio, URL e identificadores de contexto.
+
+### Páginas da tentativa concluída
+
+Na [decisão sobre a retomada](https://github.com/RafaelMKn/Sift/issues/395#issuecomment-8082838232), a fila privada da investigação conserva `passo` no checkpoint e acrescenta `leitura_site` com `tentativa` e `snapshot_ids` ao concluir uma nova captura. Os IDs vêm de `registrar_snapshot`, inclusive se o conteúdo já existia. A fila grava o checkpoint e conclui o item devolvido pela gravação, sob a mesma posse e na transação que confirma o gasto, o grafo e o evento de término. Uma falha ou perda de posse desfaz essa confirmação. O histórico das páginas já capturadas permanece intacto.
+
+A consulta valida o vínculo da captura escolhida antes de abrir os conteúdos. Cada ID deve apontar para um Snapshot do mesmo Workspace, execução, recurso pedido, fonte e política. Um vínculo ausente, legado, de outra tentativa ou com uma referência inválida ou repetida exige nova leitura protegida. O leitor preserva as datas originais e não cria um novo vínculo ao reaproveitar páginas.
+
+Por exemplo, uma tentativa interrompida guardou a inicial e o contato. Se a retomada obteve apenas a inicial, o próximo reuso devolve uma página e a meta continua pendente. Se obteve ambas, o contato pode satisfazer a meta. Isso vale mesmo que a inicial mantenha o mesmo ID e as duas capturas tenham a mesma data.
 
 ### Medição da consulta
 
@@ -85,7 +93,7 @@ USE TEMP B-TREE FOR ORDER BY
 50000 ocorrências, 20 consultas: mediana 42.69 ms, máximo 56.68 ms
 ```
 
-**Consulta otimizada**
+**Consulta otimizada antes do vínculo por tentativa**
 
 ```text
 MATERIALIZE paginas
@@ -108,6 +116,30 @@ USE TEMP B-TREE FOR ORDER BY
 20/20, cinco páginas na ordem esperada. Tempos (ms):
 10.758 10.095 11.145 10.153 9.742 9.746 9.338 9.432 9.323 8.607 9.836 11.027 10.756 9.878 10.017 12.051 12.215 12.062 11.949 11.964
 50000 ocorrências, 20 consultas: mediana 10.12 ms, máximo 12.21 ms
+```
+
+**Consulta com o vínculo da tentativa concluída**
+
+Na mesma massa sintética, cada item recebeu um checkpoint com passo, tentativa e cinco IDs válidos em ordem. A mediana foi 9,41 ms e o máximo foi 11,65 ms. O plano usa os índices existentes.
+
+```text
+MATERIALIZE ultima
+MATERIALIZE alvo
+SEARCH source_occurrence USING COVERING INDEX sqlite_autoindex_source_occurrence_3 (workspace_id=?)
+SCAN alvo
+SEARCH o USING INTEGER PRIMARY KEY (rowid=?)
+SEARCH s USING INDEX sqlite_autoindex_snapshot_2 (workspace_id=? AND occurrence_id=?)
+SEARCH i USING INDEX sqlite_autoindex_work_item_2 (workspace_id=? AND investigation_run_id=? AND acao=? AND recurso=? AND escopo=?)
+SEARCH r USING INDEX sqlite_autoindex_investigation_run_1 (workspace_id=? AND investigation_run_id=?)
+USE TEMP B-TREE FOR ORDER BY
+SCAN u
+SCAN j VIRTUAL TABLE INDEX 3:
+SEARCH s USING INDEX sqlite_autoindex_snapshot_1 (workspace_id=? AND snapshot_id=?) LEFT-JOIN
+SEARCH o USING INDEX sqlite_autoindex_source_occurrence_3 (workspace_id=? AND occurrence_id=? AND recurso_tipo=? AND recurso_valor=?) LEFT-JOIN
+USE TEMP B-TREE FOR ORDER BY
+20/20, cinco páginas na ordem esperada. Tempos (ms):
+9.604 9.139 9.293 10.573 10.926 11.212 11.649 9.317 10.056 10.515 8.674 9.481 9.851 8.654 8.416 8.279 8.306 7.899 9.341 10.563
+50000 ocorrências, 20 consultas: mediana 9.41 ms, máximo 11.65 ms
 ```
 
 ## Medição

@@ -1,7 +1,9 @@
 """#395: da seleção da prospecção ao reuso de uma leitura em outra investigação."""
 
+import json
 import socket
 from collections import Counter
+from dataclasses import replace
 from datetime import timedelta
 
 import httpx
@@ -15,11 +17,13 @@ from site_conector import CNPJ, CNPJ_OUTRO, formatado
 from raio_x import claims_site
 from raio_x.db.sqlite_leituras import LeiturasSqlite
 from raio_x.empresas import Alvo, ServicoEmpresas
+from raio_x.erros import LeaseInvalido
 from raio_x.evidencias import ServicoEvidencias
 from raio_x.evidencias.atribuicao import cita_so_a_unidade
 from raio_x.execucao import investigacao
 from raio_x.execucao.captura import LeitorComCaptura
 from raio_x.execucao.ciclo import Ciclo
+from raio_x.execucao.fila import Fila
 from raio_x.execucao.investigacao_modelo import OrcamentoDaInvestigacao, SiteInformado
 from raio_x.frescor import PoliticaFrescor
 from raio_x.observabilidade import contexto_log
@@ -179,9 +183,9 @@ def test_segunda_busca_apos_redirecionamento(arm, rede):
     )
 
 
-def ultima(arm, **opcoes):
+def ultima(arm, workspace_id=WS, **opcoes):
     parametros = dict(fonte=FONTE_SITES, politica=MANIFESTO.politica) | opcoes
-    return LeiturasSqlite(arm).ultima(WS, DOMINIO, **parametros)
+    return LeiturasSqlite(arm).ultima(workspace_id, DOMINIO, **parametros)
 
 
 def registrar_contato(arm, agora):
@@ -318,6 +322,165 @@ def test_interrupcao_depois_da_segunda_pagina(arm, rede, monkeypatch):
     assert rede.chamadas["http"] and evento(arm, run)["codigo"] == "nova"
 
 
+@pytest.mark.parametrize("com_contato", [False, True], ids=["so-inicial", "ambas"])
+def test_reuso_apenas_da_tentativa_concluida(arm, rede, monkeypatch, com_contato):
+    class Queda(BaseException):
+        pass
+
+    agora = Relogio(passo=timedelta())
+    instante = agora()
+    executar = LeitorComCaptura.executar
+
+    def cair(self, acao):
+        executar(self, acao)
+        raise Queda
+
+    with monkeypatch.context() as m:
+        m.setattr(LeitorComCaptura, "executar", cair)
+        with pytest.raises(Queda):
+            buscar(arm, rede, agora, "p1")
+    (run,) = arm.tx.execute("SELECT investigation_run_id FROM work_item").fetchone()
+    antes = historico(arm)
+    assert len(antes[0]) == len(antes[1]) == 2 and not ultima(arm)
+    responder = rede.responder
+
+    def retomar(req):
+        if req.url.path == "/contato" and not com_contato:
+            return httpx.Response(503)
+        return responder(req)
+
+    # A fila precisa vencer o lease. As duas capturas têm o mesmo instante
+    # e a mesma inicial, por isso o Snapshot da inicial já existe.
+    agora.avancar(hours=1)
+
+    def reler(self, acao):
+        self._agora = lambda: instante
+        return executar(self, acao)
+
+    servico = investigacao.ServicoInvestigacao(
+        arm, WS, transporte=investigacao.TransporteDeTeste(retomar), agora=agora
+    )
+    with monkeypatch.context() as m:
+        m.setattr(LeitorComCaptura, "executar", reler)
+        servico.executar(run)
+    assert arm.tx.execute("SELECT estado, tentativas FROM work_item").fetchall() == [
+        ("concluido", 2)
+    ]
+    assert servico.ler(run).meta.atingida is com_contato
+    assert historico(arm) == antes
+    rede.chamadas.clear()
+    validacoes = rede.validacoes
+    outro, resultado = buscar(arm, rede, agora, "p2")
+    assert not rede.chamadas and rede.validacoes == validacoes + 1
+    assert historico(arm) == antes
+    assert resultado.meta.atingida is com_contato
+    urls = [DESTINO, DESTINO + "contato"] if com_contato else [DESTINO]
+    assert [p["referencia_de_origem"] for p in ultima(arm)] == urls
+    assert all(p["capturado_em"] == instante.isoformat() for p in ultima(arm))
+    assert evento(arm, outro) == dict(
+        codigo="reaproveitada",
+        motivo=None,
+        paginas_lidas=len(urls),
+        paginas_com_falha=0,
+        capturado_em=instante.isoformat(),
+    )
+    assert not ultima(arm, workspace_id="outro")
+    item = arm.execucao.listar_work_items(WS, run)[0]
+    assert item["checkpoint"] == {
+        "passo": 1,
+        "leitura_site": {
+            "tentativa": 2,
+            "snapshot_ids": [p["snapshot_id"] for p in ultima(arm)],
+        },
+    }
+    assert arm.execucao.listar_work_items(WS, outro)[0]["checkpoint"] == {"passo": 1}
+    terceiro, repetida = buscar(arm, rede, agora, "p3")
+    assert repetida.meta.atingida is com_contato
+    assert evento(arm, terceiro) == evento(arm, outro)
+    assert not rede.chamadas and historico(arm) == antes
+
+
+@pytest.mark.parametrize("perde_posse", [True, False])
+def test_reverte_checkpoint_e_conclusao(arm, rede, monkeypatch, perde_posse):
+    agora = Relogio(passo=timedelta())
+    concluir = Fila.concluir
+    capturas = []
+
+    def falhar(self, item, *, resultado):
+        assert item.checkpoint["leitura_site"]["tentativa"] == item.tentativas
+        assert len(item.checkpoint["leitura_site"]["snapshot_ids"]) == 2
+        capturas.append(historico(arm))
+        if perde_posse:
+            return concluir(self, replace(item, dono="outro"), resultado=resultado)
+        raise RuntimeError("interrupção na conclusão")
+
+    monkeypatch.setattr(Fila, "concluir", falhar)
+    with pytest.raises(LeaseInvalido if perde_posse else RuntimeError):
+        buscar(arm, rede, agora, "p1")
+    (run,) = arm.tx.execute("SELECT investigation_run_id FROM work_item").fetchone()
+    item = arm.execucao.listar_work_items(WS, run)[0]
+    assert item["checkpoint"] == {"passo": 1}
+    assert item["resultado_parcial"] is None and item["estado"] != "concluido"
+    assert not ultima(arm) and capturas == [historico(arm)]
+    servico = investigacao.ServicoInvestigacao(arm, WS, transporte=None, agora=agora)
+    assert servico.ler(run).orcamento.acoes.gasto_desta == 0
+    assert not servico.ler(run).meta.atingida
+
+
+@pytest.mark.parametrize(
+    "defeito",
+    [
+        "legado",
+        "sem_passo",
+        "tentativa",
+        "booleano",
+        "ausente",
+        "duplicado",
+        "vazio",
+        "tipo",
+        "outra_execucao",
+    ],
+)
+def test_vinculo_invalido_nao_volta_a_captura_anterior(arm, rede, defeito):
+    agora = Relogio(passo=timedelta())
+    anterior, _ = buscar(arm, rede, agora, "p1")
+    antigo = ultima(arm)[1]["snapshot_id"]
+    arm.tx.execute("UPDATE work_item SET estado='pendente'")
+    agora.avancar(days=1)
+    atual, _ = buscar(arm, rede, agora, "p2")
+    arm.tx.execute(
+        "UPDATE work_item SET estado='concluido' WHERE investigation_run_id=?",
+        (anterior,),
+    )
+    dados = arm.execucao.listar_work_items(WS, atual)[0]["checkpoint"]
+    leitura = dados["leitura_site"]
+    ids = leitura["snapshot_ids"]
+    assert ids[1] != antigo
+    if defeito == "legado":
+        del dados["leitura_site"]
+    elif defeito == "sem_passo":
+        del dados["passo"]
+    elif defeito in ("tentativa", "booleano"):
+        leitura["tentativa"] = 2 if defeito == "tentativa" else True
+    else:
+        leitura["snapshot_ids"] = {
+            "ausente": [ids[0], "inexistente"],
+            "duplicado": [ids[0], ids[0]],
+            "vazio": [],
+            "tipo": [ids[0], 1],
+            "outra_execucao": [ids[0], antigo],
+        }[defeito]
+    arm.tx.execute(
+        "UPDATE work_item SET checkpoint=? WHERE investigation_run_id=?",
+        (json.dumps(dados), atual),
+    )
+    assert not ultima(arm)
+    rede.chamadas.clear()
+    run, _ = buscar(arm, rede, agora, "p3")
+    assert evento(arm, run)["codigo"] == "nova"
+    assert all(rede.chamadas[k] for k in ("dns", "robots", "http"))
+
+
 @pytest.mark.parametrize("adulterado", [True, False])
 def test_conteudo_integro_ou_ausente_ou_adulterado(arm, rede, adulterado):
     agora = Relogio()
@@ -342,12 +505,22 @@ def test_prazo_inclusivo_da_mais_antiga(arm, rede):
     obs = ServicoObservacoes(arm.observacoes)
     snap = obs.obter_snapshot(WS, ultima(arm)[0]["snapshot_id"])
     agora.avancar(days=1)
-    obs.registrar_snapshot(
+    nova = obs.registrar_snapshot(
         WS,
         obs.obter_ocorrencia(WS, snap.occurrence_id),
         b"<p>nova inicial</p>",
         capturado_em=agora(),
     )
+    # A inicial mais nova foi lida antes da segunda página deduplicada.
+    arm.tx.execute(
+        "UPDATE work_item SET checkpoint=json_set(checkpoint,'$.leitura_site.snapshot_ids[0]',?)",
+        (nova.entidade.snapshot_id,),
+    )
+    assert [p["referencia_de_origem"] for p in ultima(arm)] == [
+        DESTINO,
+        DESTINO + "contato",
+    ]
+    assert ultima(arm)[0]["snapshot_id"] == nova.entidade.snapshot_id
     dias = min(
         PoliticaFrescor.ler().prazo(c, "site").dias
         for c in claims_site.CAMPOS_PROPOSTOS
