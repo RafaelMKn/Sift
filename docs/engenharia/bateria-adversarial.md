@@ -150,7 +150,7 @@ O banco desses testes cresce versão a versão: cada migração roda sobre as li
 ## Lacunas
 
 - **Lista, exportação da lista e bloqueio de contato:** as regras de lista, histórico e bloqueio estão na `main` ([#317](https://github.com/RafaelMKn/Sift/issues/317), testadas em [`tests/listas/`](../../tests/listas/)), ainda sem gravação em banco, rota nem exportação. Os casos daqui entram junto com essas partes.
-- **Retenção e supressão de dados do Lead:** a #56 pede, e a `main` ainda não as tem. O que existe é a remoção do conteúdo de Snapshot sem referência, testada em [`test_retencao_conteudo.py`](../../tests/persistencia_sqlite/test_retencao_conteudo.py).
+- **Retenção e supressão de dados do Lead:** a `main` descarta as páginas de site 90 dias depois da última coleta ([#353](https://github.com/RafaelMKn/Sift/issues/353), testada em [`test_retencao_paginas.py`](../../tests/persistencia_sqlite/test_retencao_paginas.py)) e remove o conteúdo de Snapshot sem referência ([`test_retencao_conteudo.py`](../../tests/persistencia_sqlite/test_retencao_conteudo.py)). O restante que a #56 pede, inclusive a supressão de dados do Lead, ainda não entrou neste mapa.
 - **Postgres:** o `pg_dump` antes de migrar tem teste (`test_db_migrar_backup.py`), mas nenhum teste restaura o dump. O Beta usa SQLite ([ADR 0011](../adr/0011-armazenamento-beta.md)).
 
 ## O que só a jornada completa prova

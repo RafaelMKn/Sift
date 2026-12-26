@@ -36,6 +36,20 @@ def _sha(texto: str) -> str:
     return hashlib.sha256(texto.encode()).hexdigest()
 
 
+# A restauração reaplica a retenção de 90 dias (#353) com o relógio de agora: a página que fica
+# guardada precisa de uma coleta que não vença, senão o teste passa a reprovar com o tempo.
+COLETA_QUE_NAO_VENCE = "2099-01-01T12:00:00+00:00"
+
+# Uma página já descartada: a referência continua, o conteúdo não, e o comprovante confere.
+SHA_DESCARTADA = _sha("página descartada sintética")
+COLETA_ANTIGA = "2026-01-01T12:00:00+00:00"
+DESCARTADA_EM = "2026-06-01T12:00:00+00:00"
+_PROVA_DA_REFERENCIA = hashlib.sha256(json.dumps([WS, SHA_DESCARTADA]).encode())
+_PROVA_DA_REFERENCIA.update(
+    json.dumps(["snap-descartado", "oco-1", 1, COLETA_ANTIGA, "site"]).encode()
+)
+COMPROVANTE = _sha(f"{_PROVA_DA_REFERENCIA.hexdigest()}:{DESCARTADA_EM}")
+
 Linha = tuple[str, dict[str, object]]
 
 _RECURSO = {"recurso_tipo": "dominio", "recurso_valor": SITE}
@@ -105,7 +119,7 @@ _FUNDACAO: list[Linha] = [
             "occurrence_id": "oco-1",
             "sha256": SHA_PAGINA,
             "tamanho": len(PAGINA),
-            "capturado_em": EM,
+            "capturado_em": COLETA_QUE_NAO_VENCE,
             "criado_em": EM,
         },
     ),
@@ -531,6 +545,20 @@ _OPORTUNIDADES: list[Linha] = [
     ),
 ]
 
+# Entra junto da 0001 só quando o banco de snapshots já guarda comprovante: sem ele, a referência sem
+# conteúdo é um banco quebrado, e o backup a recusa.
+_REFERENCIA_DESCARTADA: Linha = (
+    "snapshot",
+    {
+        "snapshot_id": "snap-descartado",
+        "occurrence_id": "oco-1",
+        "sha256": SHA_DESCARTADA,
+        "tamanho": 1,
+        "capturado_em": COLETA_ANTIGA,
+        "criado_em": EM,
+    },
+)
+
 LINHAS: dict[str, list[Linha]] = {
     "0001_fundacao": _FUNDACAO,
     "0002_migracao_beta": _MIGRACAO_BETA,
@@ -574,7 +602,19 @@ LINHAS_DE_SNAPSHOTS: dict[str, list[Linha]] = {
                 "criado_em": EM,
             },
         )
-    ]
+    ],
+    "0003_descarte_pagina": [
+        (
+            "descarte_pagina",
+            {
+                "sha256": SHA_DESCARTADA,
+                "tamanho": 1,
+                "ultima_coleta": COLETA_ANTIGA,
+                "descartado_em": DESCARTADA_EM,
+                "comprovante": COMPROVANTE,
+            },
+        )
+    ],
 }
 
 
@@ -628,6 +668,11 @@ def crescer(monkeypatch, pasta: Path, onde: Path, **ate: str) -> None:
                     gravar(arm.snap, LINHAS_DE_SNAPSHOTS.get(versao, []))
                 else:
                     gravar(arm.tx, LINHAS.get(versao, []))
+                    if (
+                        versao == "0001_fundacao"
+                        and "0003_descarte_pagina" in snapshots
+                    ):
+                        gravar(arm.tx, [_REFERENCIA_DESCARTADA])
 
 
 def tabelas(conexao: sqlite3.Connection) -> list[str]:
