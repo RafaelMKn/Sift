@@ -1,0 +1,273 @@
+"""Adaptador SQLite da porta `raio_x.listas.armazenamento.ArmazenamentoListas` (#320, migração 0014).
+
+Toda leitura e toda chave começam por `workspace_id`. `escrevendo` é `BEGIN IMMEDIATE`: de duas
+conexões que conferem e gravam a mesma chave, a segunda só confere depois da primeira confirmar.
+`lendo` é uma transação de leitura, para a lista, os bloqueios e a qualificação virem do mesmo
+estado. O adaptador não importa o Domínio. Nenhuma mensagem de erro traz valor gravado.
+"""
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+from raio_x.db.sqlite_base import (
+    Conexoes,
+    Linha,
+    escrita,
+    todos,
+    traduzindo,
+    traduzir_erro,
+    um,
+)
+from raio_x.erros import ErroPersistencia
+
+# Tabela -> colunas que quem grava informa, fora `workspace_id`.
+_CAMPOS: dict[str, tuple[str, ...]] = {
+    "lead_list": ("list_id", "oferta_id", "nome", "criada_em"),
+    "list_membership": (
+        "membership_id",
+        "list_id",
+        "alvo_tipo",
+        "alvo_id",
+        "oferta_id",
+        "escopo",
+    ),
+    "delivery_history": (
+        "alvo_tipo",
+        "alvo_id",
+        "oferta_id",
+        "escopo",
+        "entregue_em",
+    ),
+    "contact_block": (
+        "bloqueio_id",
+        "tipo",
+        "valor",
+        "motivo",
+        "criado_em",
+        "criado_por",
+    ),
+}
+_PRESENTE = (
+    "(SELECT e.presente FROM list_membership_evento AS e"
+    " WHERE e.workspace_id = m.workspace_id AND e.membership_id = m.membership_id"
+    " ORDER BY e.sequencia DESC LIMIT 1)"
+)
+_POSICAO = "(m.alvo_tipo, m.alvo_id, m.escopo)"
+
+
+def _filtro_da_posicao(
+    posicao: tuple[str, str, str] | None, comparacao: str = "="
+) -> tuple[str, tuple[str, ...]]:
+    if posicao is None:
+        return "", ()
+    return f" AND {_POSICAO} {comparacao} (?, ?, ?)", posicao
+
+
+class ListasSqlite:
+    def __init__(self, conexoes: Conexoes) -> None:
+        self._c = conexoes
+
+    @contextmanager
+    def lendo(self) -> Iterator[None]:
+        conexao = self._c.tx
+        if conexao.in_transaction:
+            yield
+            return
+        try:
+            conexao.execute("BEGIN")
+            try:
+                yield
+            finally:
+                if conexao.in_transaction:
+                    conexao.execute("ROLLBACK")
+        except sqlite3.Error as erro:
+            raise traduzir_erro(erro) from erro
+
+    @contextmanager
+    def escrevendo(self) -> Iterator[None]:
+        try:
+            with escrita(self._c.tx):
+                yield
+        except sqlite3.Error as erro:
+            raise traduzir_erro(erro) from erro
+
+    def _inserir(self, tabela: str, workspace_id: str, linha: Linha) -> None:
+        if set(linha) != set(_CAMPOS[tabela]):
+            raise ErroPersistencia(
+                "A linha não tem exatamente os campos do contrato; nada foi gravado."
+            )
+        colunas = ("workspace_id", *linha)
+        self._c.tx.execute(
+            f"INSERT INTO {tabela} ({', '.join(colunas)})"  # noqa: S608 — tabela e colunas fixas.
+            f" VALUES ({', '.join('?' * len(colunas))})",
+            (workspace_id, *linha.values()),
+        )
+
+    def _obter(self, tabela: str, onde: str, valores: tuple[str, ...]) -> Linha | None:
+        return um(
+            self._c.tx.execute(
+                f"SELECT * FROM {tabela} WHERE {onde}",  # noqa: S608 — textos fixos.
+                valores,
+            )
+        )
+
+    # ------------------------------------------------------------------ listas
+    @traduzindo
+    def inserir_lista(self, workspace_id: str, linha: Linha) -> None:
+        self._inserir("lead_list", workspace_id, linha)
+
+    @traduzindo
+    def obter_lista(self, workspace_id: str, list_id: str) -> Linha | None:
+        return self._obter(
+            "lead_list", "workspace_id = ? AND list_id = ?", (workspace_id, list_id)
+        )
+
+    @traduzindo
+    def inserir_vinculo(self, workspace_id: str, linha: Linha) -> None:
+        self._inserir("list_membership", workspace_id, linha)
+
+    @traduzindo
+    def inserir_evento(
+        self,
+        workspace_id: str,
+        membership_id: str,
+        *,
+        presente: bool,
+        motivo: str,
+        em: str,
+    ) -> None:
+        with escrita(self._c.tx) as tx:
+            tx.execute(
+                "INSERT INTO list_membership_evento"
+                " (workspace_id, membership_id, sequencia, presente, motivo, em)"
+                " SELECT ?, ?, COALESCE(MAX(sequencia), 0) + 1, ?, ?, ?"
+                " FROM list_membership_evento WHERE workspace_id = ? AND membership_id = ?",
+                (
+                    workspace_id,
+                    membership_id,
+                    int(presente),
+                    motivo,
+                    em,
+                    workspace_id,
+                    membership_id,
+                ),
+            )
+
+    @traduzindo
+    def listar_vinculos(
+        self,
+        workspace_id: str,
+        list_id: str,
+        posicao: tuple[str, str, str] | None = None,
+    ) -> list[Linha]:
+        filtro, valores = _filtro_da_posicao(posicao)
+        return todos(
+            self._c.tx.execute(
+                f"SELECT m.*, {_PRESENTE} AS presente FROM list_membership AS m"  # noqa: S608
+                f" WHERE m.workspace_id = ? AND m.list_id = ?{filtro}"
+                f" ORDER BY {_POSICAO[1:-1]}",
+                (workspace_id, list_id, *valores),
+            )
+        )
+
+    @traduzindo
+    def listar_eventos(
+        self,
+        workspace_id: str,
+        list_id: str,
+        posicao: tuple[str, str, str] | None = None,
+    ) -> list[Linha]:
+        filtro, valores = _filtro_da_posicao(posicao)
+        return todos(
+            self._c.tx.execute(
+                "SELECT m.*, e.presente, e.motivo, e.em FROM list_membership AS m"  # noqa: S608
+                " JOIN list_membership_evento AS e USING (workspace_id, membership_id)"
+                f" WHERE m.workspace_id = ? AND m.list_id = ?{filtro}"
+                f" ORDER BY e.em, {_POSICAO[1:-1]}, e.sequencia",
+                (workspace_id, list_id, *valores),
+            )
+        )
+
+    @traduzindo
+    def listar_presentes(
+        self,
+        workspace_id: str,
+        list_id: str,
+        depois_de: tuple[str, str, str] | None,
+        limite: int,
+    ) -> list[Linha]:
+        filtro, valores = _filtro_da_posicao(depois_de, ">")
+        return todos(
+            self._c.tx.execute(
+                "SELECT m.*, d.entregue_em FROM list_membership AS m"  # noqa: S608
+                " LEFT JOIN delivery_history AS d"
+                " USING (workspace_id, alvo_tipo, alvo_id, oferta_id, escopo)"
+                f" WHERE m.workspace_id = ? AND m.list_id = ? AND {_PRESENTE} = 1{filtro}"
+                f" ORDER BY {_POSICAO[1:-1]} LIMIT ?",
+                (workspace_id, list_id, *valores, limite),
+            )
+        )
+
+    # ------------------------------------------------------------------ entrega
+    @traduzindo
+    def inserir_entrega(self, workspace_id: str, linha: Linha) -> None:
+        self._inserir("delivery_history", workspace_id, linha)
+
+    @traduzindo
+    def obter_entrega(
+        self, workspace_id: str, oferta_id: str, posicao: tuple[str, str, str]
+    ) -> Linha | None:
+        alvo_tipo, alvo_id, escopo = posicao
+        return self._obter(
+            "delivery_history",
+            "workspace_id = ? AND alvo_tipo = ? AND alvo_id = ? AND oferta_id = ? AND escopo = ?",
+            (workspace_id, alvo_tipo, alvo_id, oferta_id, escopo),
+        )
+
+    # ------------------------------------------------------------------ bloqueio
+    @traduzindo
+    def inserir_bloqueio(self, workspace_id: str, linha: Linha) -> None:
+        self._inserir("contact_block", workspace_id, linha)
+
+    @traduzindo
+    def desfazer_bloqueio(
+        self, workspace_id: str, bloqueio_id: str, *, em: str, por: str
+    ) -> None:
+        with escrita(self._c.tx) as tx:
+            tx.execute(
+                "UPDATE contact_block SET desfeito_em = ?, desfeito_por = ?"
+                " WHERE workspace_id = ? AND bloqueio_id = ? AND desfeito_em IS NULL",
+                (em, por, workspace_id, bloqueio_id),
+            )
+
+    @traduzindo
+    def obter_bloqueio(self, workspace_id: str, bloqueio_id: str) -> Linha | None:
+        return self._obter(
+            "contact_block",
+            "workspace_id = ? AND bloqueio_id = ?",
+            (workspace_id, bloqueio_id),
+        )
+
+    @traduzindo
+    def obter_bloqueio_ativo(
+        self, workspace_id: str, tipo: str, valor: str
+    ) -> Linha | None:
+        return self._obter(
+            "contact_block",
+            "workspace_id = ? AND tipo = ? AND valor = ? AND desfeito_em IS NULL",
+            (workspace_id, tipo, valor),
+        )
+
+    @traduzindo
+    def listar_bloqueios(
+        self, workspace_id: str, *, so_ativos: bool = False
+    ) -> list[Linha]:
+        filtro = " AND desfeito_em IS NULL" if so_ativos else ""
+        return todos(
+            self._c.tx.execute(
+                f"SELECT * FROM contact_block WHERE workspace_id = ?{filtro}"  # noqa: S608
+                " ORDER BY criado_em, bloqueio_id",
+                (workspace_id,),
+            )
+        )

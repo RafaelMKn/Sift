@@ -1,6 +1,6 @@
 # Listas, entrega e bloqueio de contato
 
-O pacote [`raio_x.listas`](../../src/raio_x/listas/) (#317, parte 1 da #48) guarda as regras das listas de Leads, do histórico, da entrega e do bloqueio de contato. São regras puras: sem IA, banco nem rede, e o instante entra como argumento. Gravação é a #320; rotas e tela ficam para depois. Segue a [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md) e o contrato compartilhado da M4 (#63).
+O pacote [`raio_x.listas`](../../src/raio_x/listas/) (#317, parte 1 da #48) guarda as regras das listas de Leads, do histórico, da entrega e do bloqueio de contato. São regras puras: sem IA, banco nem rede, e o instante entra como argumento. A [gravação e a leitura](#gravação-e-leitura-320) vêm da #320; rotas e tela ficam para depois. Segue a [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md) e o contrato compartilhado da M4 (#63).
 
 ## Bloqueio de contato
 
@@ -51,6 +51,38 @@ Motivos de entrada: `selecao`, `resultado_congelado` e `inclusao_manual`. Motivo
 `projetar_acionaveis` é calculada na leitura e não grava. Sai quem está na lista, veio com a situação `actionable` para o mesmo alvo e oferta e não tem bloqueio ativo. `ja_entregue` separa o Lead já entregue do que é só conhecido.
 
 A situação da qualificação chega em `SituacaoDoLead`, com os códigos do contrato (`actionable`, `pending`, `ineligible`, `blocked`, `stale`); o pacote não importa a qualificação. Quem chama informa a situação vigente e os contatos atuais do alvo: contato não informado não é conferido.
+
+## Gravação e leitura (#320)
+
+`raio_x.listas.servico.ListasGravadas` grava e relê o que está acima pela porta `raio_x.listas.armazenamento`. O adaptador é `raio_x.db.sqlite_listas` (`ArmazenamentoSqlite.listas`) e a migração é a `0014`. Quem chama entrega duas funções:
+
+- `vigente(workspace_id, alvo, oferta_id)`: a qualificação que vale agora, ou nulo. `HistoricoDeQualificacoes.vigente` serve.
+- `contatos(workspace_id, alvo)`: a Company do alvo (obrigatória para uma unidade) e os contatos atuais.
+
+| Método | O que faz |
+| --- | --- |
+| `gravar_lista(LeadList)` | Grava a lista. Repetir igual responde `False`; outro conteúdo no mesmo id é `RegistroImutavel`. |
+| `obter(ws, list_id)` | A lista com vínculos e histórico, ou nulo. |
+| `incluir`, `remover` | Aplicam as regras de `lista` e acrescentam o evento. Repetir não grava. |
+| `registrar_entrega(ws, chave)` | Fica a primeira entrega de cada chave. |
+| `bloquear(ws, tipo, valor, motivo, autor=...)` | Guarda o valor normalizado. Se o contato já está bloqueado, devolve o bloqueio ativo, sem mudar o motivo nem o autor. |
+| `desfazer(ws, bloqueio_id, autor=...)` | Grava quem desfez e quando. Desfazer de novo mantém o primeiro. |
+| `historico_de_bloqueios(ws)` | Todos os bloqueios, com quem bloqueou e quem desfez. |
+| `projetar(ws, list_id, limite=500, depois_de=None)` | Uma página da projeção acionável. |
+
+O que o banco garante, também por SQL direto:
+
+- Só o bloqueio guarda o valor de um contato. Lista, entrada, saída e entrega guardam referências e códigos. O nome da lista, o escopo e o autor são texto digitado: não escreva contato neles.
+- Há um bloqueio ativo por `(workspace_id, tipo, valor)`. Depois de desfeito, um novo é aceito.
+- Nada é apagado nem alterado, fora preencher quem desfez um bloqueio ativo e quando.
+- Alvo de outro Workspace ou inexistente é recusado em vínculo, entrega e bloqueio por Company ou unidade.
+- Bloqueio por domínio, telefone ou e-mail vale por si: não precisa que alguém tenha o contato hoje.
+
+A normalização e o limite de 200 caracteres para nome, escopo e autor são conferidos pelo serviço; o SQL direto não normaliza contato.
+
+`projetar` lê a lista, os bloqueios ativos e a qualificação vigente na mesma transação de leitura, então um bloqueio ou uma mudança de gate vale na leitura seguinte, sem reprocessar. Os bloqueios são montados uma vez por leitura. A página examina até `limite` Leads presentes (de 1 a 2.000), em ordem de alvo e escopo, e `proxima` é o `depois_de` da página seguinte; uma página pode vir com menos acionáveis que o limite. Quem passaria, mas tem contato que não dá para normalizar, sai dos `acionaveis` e aparece em `nao_conferidos`, sem o valor. Quem já está bloqueado pelo id só sai.
+
+**Caminho de volta:** a `0014` só acrescenta tabelas e não tem `down`; volte restaurando o backup tirado antes (`sift backup`), o que perde o que foi gravado depois. Restaurar qualquer backup SQLite avisa no erro padrão que os bloqueios criados ou desfeitos depois dele precisam ser refeitos.
 
 ## Recusas
 
