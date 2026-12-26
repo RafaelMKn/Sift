@@ -32,6 +32,9 @@ Rotas (CSV de importação do portfólio e markdown são texto):
     POST /api/tarefas/lote/previa     valida e mostra prévia; multipart: arquivo, coluna_url (opcional)
     POST /api/tarefas/lote/upload     cria lote; multipart: arquivo, coluna_url (opcional)
     POST /api/tarefas/consulta        {"url": "https://..."}
+    GET  /api/empresas                base de empresas do Workspace, com filtros e cursor (#322)
+    GET  /api/empresas/{id}           identidade, unidades, apelidos, recursos e contatos gravados
+                                      (rotas em `web/empresas.py`; 503 sem `empresas=` ligada)
     POST /api/prospeccoes             cria a ProspectingRun: congela o QueryPlan e a prévia (#154)
     GET  /api/prospeccoes/{id}        a prospecção; /previa (?tamanho=&apos=) pagina; /selecao e /duplicar (POST)
                                       (rotas em `web/prospeccoes.py`; só existem com `prospeccao=` ligada)
@@ -61,6 +64,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, with_config
 
 from raio_x.exportar import filtrar_lojas, gerar_csv
+from raio_x.guardrails_url import url_para_registro
 from raio_x.lotes import (
     LIMITE_BYTES,
     LoteNaoEncontrado,
@@ -71,7 +75,14 @@ from raio_x.portfolio import ErroImportacao, Portfolio
 from raio_x.provedores_ia import ConfigIA
 from raio_x.observabilidade import contexto_log, ler_metricas
 from raio_x.web import dados
+from raio_x.web.empresas import registrar_empresas
+from raio_x.web.empresas_leitura import BaseDeEmpresas
 from raio_x.web.erros import registrar_erros
+from raio_x.web.investigacoes import (
+    FabricaDeInvestigacao,
+    InvestigacoesDuraveis,
+    registrar_investigacoes,
+)
 from raio_x.web.prospeccoes import FabricaDeProspeccao, registrar_prospeccoes
 from raio_x.web.tarefas import ExecucaoDuravel, Tarefas
 from raio_x.web.tarefas_detalhe import registrar_rotas_de_detalhe
@@ -164,13 +175,18 @@ def _ler_upload(
 
 def _na_subida(
     tarefas: Tarefas,
+    fila: InvestigacoesDuraveis,
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
     """A subida do app: a recuperação do ciclo roda uma vez, aqui, e nunca de novo (sem agendamento)."""
 
     @asynccontextmanager
     async def subida(_app: FastAPI) -> AsyncIterator[None]:
         await run_in_threadpool(tarefas.na_subida)
-        yield
+        fila.subir()
+        try:
+            yield
+        finally:
+            await run_in_threadpool(fila.fechar)
 
     return subida
 
@@ -198,16 +214,20 @@ def criar_app(
     host: str = "127.0.0.1",
     prospeccao: FabricaDeProspeccao | None = None,
     execucao: ExecucaoDuravel | None = None,
+    empresas: BaseDeEmpresas | None = None,
+    investigacao: FabricaDeInvestigacao | None = None,
 ) -> FastAPI:
     saida = Path(saida).resolve()
     if tarefas is None:
         tarefas = Tarefas(saida, host=host, execucao=execucao)
+    fila_investigacoes = InvestigacoesDuraveis(investigacao)
+    tarefas.ligar_investigacoes(fila_investigacoes)
     historico = tarefas.historico
     app = FastAPI(
         title="Sift",
         docs_url="/api/docs",
         openapi_url="/api/openapi.json",
-        lifespan=_na_subida(tarefas),
+        lifespan=_na_subida(tarefas, fila_investigacoes),
     )
     instalar_request_id(app)
 
@@ -281,6 +301,8 @@ def criar_app(
 
     registrar_erros(app, endpoint_config_ia=atualizar_config_ia)
     registrar_prospeccoes(app, prospeccao)
+    registrar_investigacoes(app, fila_investigacoes)
+    registrar_empresas(app, empresas)
 
     @app.get("/api/fila", response_model=None)
     def fila(lote_id: str | None = None) -> dict[str, Any]:
@@ -415,7 +437,7 @@ def criar_app(
         url = p.url.strip()
         if not url or len(url) > 2000:
             raise HTTPException(422, "Informe uma URL")
-        return tarefas.consultar_url(url)
+        return tarefas.consultar_url(url_para_registro(url))
 
     @app.post("/api/tarefas/lote/previa", response_model=None)
     def previa_lote(

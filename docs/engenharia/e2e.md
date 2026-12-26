@@ -20,6 +20,7 @@ No Ubuntu do CI, o Playwright também instala as bibliotecas do sistema com `--w
 - **URL avulsa:** envia pela fila, aguarda a consulta concluída, abre o Raio-X e confere o trecho exibido na evidência.
 - **CSV:** envia um arquivo pela interface, espera o lote ficar concluído e ativo, baixa o CSV pelo link da fila e confere os dados do lead exportado.
 - **Portfólio:** cadastra, recarrega para confirmar a leitura, edita e arquiva uma oferta. O arquivamento é a exclusão lógica do produto; com o filtro, a oferta continua acessível após recarregar.
+- **Base de empresas:** abre a lista pelo menu, filtra, abre uma empresa e volta com os mesmos filtros; confere a máscara do CPF e as seções sem análise. Outra jornada faz o caminho pelo teclado em 375 px e confere que nada passa da largura da janela.
 
 O FastAPI real serve `web/dist` com Uvicorn em uma porta efêmera em `127.0.0.1`, com armazenamento temporário por jornada. Um `http.server`, também em loopback e porta efêmera, serve os catálogos sintéticos de `tests/e2e/sites/`. As URLs inseridas na interface passam pela validação real; depois, o buscador de teste mapeia essas URLs para os arquivos locais, sem resolver os domínios ou seguir redirecionamentos. `servidor_app.py` injeta as respostas de IA pela costura de execução do provedor, sem editar `src/`, sem credenciais reais e sem carregar `.env`. As jornadas não avaliam a qualidade da IA real nem a leitura real dos sites pelo conector HTTP.
 

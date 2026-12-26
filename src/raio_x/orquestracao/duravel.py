@@ -17,17 +17,19 @@ O que muda em cada passo, em relação à parte 1:
 3. O adaptador roda fora de qualquer transação. Depois, numa só transação: o gasto é confirmado, o
    grafo recebe o resultado, o item é concluído e o RunEvent do término é registrado. Falha no
    adaptador, no medidor ou na gravação devolve o item à fila (`falhar`), libera a reserva e para a
-   execução com o código `erro`.
+   execução com o código `erro`, salvo a perda do lease após o vínculo (#358), que pausa.
 4. Na parada, a última transição da execução e o RunEvent `orquestracao_parada`, com um
    `CodigoDeParada`, são gravados na mesma transação.
 
 Retomada e posse (#257). Cada execução tem no máximo um orquestrador: `executar` toma a posse dela
 (porta `ArmazenamentoPosse`) antes de gravar qualquer coisa, renova o prazo a cada gravação e, se
 outro a assumiu depois do prazo, para sem gravar. Conferir a posse, gravar o WorkItem, tomar o lease
-dele e vincular a reserva são uma transação só (#288). Numa execução com itens já gravados, o roteador é
-reconstruído a partir do grafo persistido: item concluído não roda nem é cobrado de novo, e item
-com lease vencido volta à fila e é o primeiro a rodar. Se, nessa reconstrução, um nome que antes
-resolvia deixa de resolver, a execução para `pausada` (`nome_nao_resolvido`), sem rodar nada (#288).
+dele e vincular a reserva são uma transação só (#288); se o vínculo é recusado porque a reserva ou o
+lease venceu, o passo inteiro é desfeito e tentado de novo, até `TENTATIVAS_DO_VINCULO` seguidas
+(#309). Numa execução com itens já gravados, o roteador é reconstruído a partir do grafo persistido:
+item concluído não roda nem é cobrado de novo, e item com lease vencido volta à fila e é o primeiro
+a rodar. Se um nome deixa de resolver na retomada, a execução para `pausada` (`nome_nao_resolvido`),
+sem rodar nada, a menos que a política negue uma Action gravada por outro motivo (#288, #309).
 """
 
 import hashlib
@@ -71,13 +73,17 @@ from raio_x.orquestracao.planejamento import Chave, PlanejadorSemantico
 from raio_x.orquestracao.posse import ArmazenamentoPosse
 from raio_x.orquestracao.prioridade import Heuristica, Pontuacao
 from raio_x.pistas import (
+    ESCOPO_PADRAO,
     Action,
     Adaptador,
     AvaliadorPolitica,
+    Clue,
     Edge,
+    FalhaDaFonte,
     Motivo,
     MotivoNegacao,
     Node,
+    Relacao,
     Result,
     ResultadoInvalido,
     Roteamento,
@@ -90,6 +96,10 @@ MOTIVO_DO_ERRO = "erro_interno"
 _SEM_GRAFO_NOVO = frozenset({"cancelando", "cancelada", "concluida", "falhou"})
 _PEDIDOS = {"cancelando": "cancelada", "pausando": "pausada"}
 _ESTADOS_DE_PARTIDA = frozenset({"na_fila", "rodando", "pausando", "cancelando"})
+# Recusas seguidas do vínculo por prazo vencido até a execução pausar (`reserva_expirada`).
+TENTATIVAS_DO_VINCULO = 3
+# As mesmas de `raio_x.pistas.tipos.RELACOES_QUE_AMPLIAM`, que `raio_x.pistas` não exporta.
+_RELACOES_DE_PISTA = frozenset({Relacao.DECLARA, Relacao.LINKS_TO})
 
 
 class CodigoDeParada(StrEnum):
@@ -105,6 +115,8 @@ class CodigoDeParada(StrEnum):
     ERRO = "erro"
     FONTE_INDISPONIVEL = "fonte_indisponivel"
     NOME_NAO_RESOLVIDO = "nome_nao_resolvido"
+    RESERVA_EXPIRADA = "reserva_expirada"
+    LEASE_EXPIRADO = "lease_expirado"
 
 
 _CODIGO_DO_MOTIVO: Mapping[MotivoDeParada, CodigoDeParada] = {
@@ -269,6 +281,12 @@ class LeitorDeExecucao(Protocol):
         """Os itens da execução, na ordem em que foram criados."""
         ...
 
+    def listar_eventos(
+        self, workspace_id: str, tipo_execucao: str, execucao_id: str
+    ) -> list[dict[str, Any]]:
+        """Os RunEvents da execução, em ordem de sequência."""
+        ...
+
 
 # ---------------------------------------------------------------------- calibração
 @dataclass(frozen=True, slots=True)
@@ -354,6 +372,10 @@ class _ItemPreso(Exception):
     """O item que a retomada tem de rodar primeiro não pode rodar agora (fonte bloqueada)."""
 
 
+class _PrazoVencido(Exception):
+    """O vínculo foi recusado porque a reserva ou o lease venceu: desfazer o passo inteiro."""
+
+
 def _gasto_gravado(item: Mapping[str, Any]) -> Dimensoes:
     """O gasto que o item concluído guardou no resultado (`_resumo`)."""
     try:
@@ -363,17 +385,31 @@ def _gasto_gravado(item: Mapping[str, Any]) -> Dimensoes:
         raise RetomadaDivergente("Um item concluído não tem o gasto gravado.") from None
 
 
+def _falha_gravada(item: Mapping[str, Any]) -> FalhaDaFonte | None:
+    """A falha da fonte que o item concluído guardou no resultado (`_resumo`), se houve (#275)."""
+    codigo = item["resultado_parcial"].get("falha")
+    try:
+        return None if codigo is None else FalhaDaFonte(codigo)
+    except ValueError:
+        raise RetomadaDivergente(
+            "Um item concluído tem um código de falha desconhecido."
+        ) from None
+
+
 def _sha256_do_no(no: Node) -> str:
     """O mesmo hash de `raio_x.execucao.grafo.sha256_do_recurso`, que o pacote não importa."""
     return hashlib.sha256(f"{no.tipo}:{no.valor}".encode()).hexdigest()
 
 
 def _resumo(resultado: Result, gasto: Dimensoes) -> dict[str, Any]:
-    """O resultado gravado no WorkItem: contadores, nunca o recurso nem o conteúdo."""
-    return {
+    """O resultado gravado no WorkItem: contadores e código, nunca o recurso nem o conteúdo."""
+    resumo: dict[str, Any] = {
         "arestas": len(resultado.arestas),
         "gasto": {n: getattr(gasto, n) for n in DIMENSOES},
     }
+    if resultado.falha is not None:
+        resumo["falha"] = resultado.falha.value
+    return resumo
 
 
 # ---------------------------------------------------------------------- orquestrador
@@ -434,7 +470,11 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
         self._validade_da_posse_s = calibracao.validade_da_posse_s
         self._geracao: int | None = None  # a da posse, enquanto `executar` roda
         self._retomada = False
-        self._sem_nome = False  # um nome deixou de resolver na reconstrução
+        self._antes_do_passo: Roteamento
+        self._lease_expirado = False  # a tentativa vinculada perdeu o lease
+        self._sem_nome = False  # um nome deixou de resolver na retomada
+        self._vinculos_vencidos = 0  # recusas seguidas do vínculo por prazo vencido
+        self._politica = avaliador_de_politica
         self._devolvidos: set[str] = set()  # itens que este orquestrador já largou
         self._a_retomar: list[Chave] = []  # itens já gravados e ainda pendentes
         self._fila = fila
@@ -564,21 +604,72 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
     # ------------------------------------------------------------------ retomada
     def _iniciar(self, sementes: Iterable[Node]) -> Iterable[Action]:
         """As pistas pendentes: as sementes mais o que o grafo persistido já alcançou."""
-        novas = super()._iniciar(sementes)
+        sementes = tuple(sementes)
+        novas = tuple(super()._iniciar(sementes))
         if not self._execucoes.listar_work_items(self._ws, self._run):
-            return novas
-        gravado = self._grafo.ler(self._run)
-        try:
-            pendentes = self._reconstruir(novas, gravado)
-        except RetomadaDivergente:
-            if not self._nome_deixou_de_resolver(gravado):
-                raise
+            # Sem histórico de itens, não há como distinguir um nome novo de um que
+            # nunca resolveu. Se outra semente gerou trabalho, ele pode seguir.
+            if novas or not (self._ha_falha_de_nome() and self._ja_foi_retomada()):
+                return novas
         else:
-            if not self._nome_deixou_de_resolver(gravado):
-                return pendentes
+            gravado = self._grafo.ler(self._run)
+            try:
+                pendentes = self._reconstruir(novas, gravado)
+            except RetomadaDivergente:
+                if not self._nome_deixou_de_resolver(gravado):
+                    raise
+            else:
+                if not self._nome_deixou_de_resolver(gravado):
+                    return pendentes
+            if self._politica_nega_gravada(sementes, gravado):
+                raise RetomadaDivergente(
+                    "A política passou a negar uma Action gravada."
+                )
         # Sem pendentes o laço para sem rodar nem gravar item, e a parada pausa a execução.
         self._sem_nome = True
         return []
+
+    def _ha_falha_de_nome(self) -> bool:
+        falha = MotivoNegacao.DNS_NAO_RESOLVEU.value
+        return any(
+            d.motivo is Motivo.POLITICA_NEGADA and d.detalhe == falha
+            for d in self._roteador.instantaneo().descartes
+        )
+
+    def _ja_foi_retomada(self) -> bool:
+        """Outro orquestrador já a conduziu, ou o `Ciclo` a retomou de uma pausa (#309)."""
+        return self._retomada or any(
+            e["evento"] == "execucao_retomada"
+            for e in self._execucoes.listar_eventos(
+                self._ws, "investigation_run", self._run
+            )
+        )
+
+    def _politica_nega_gravada(
+        self, sementes: tuple[Node, ...], gravado: GrafoLido
+    ) -> bool:
+        """Se a política nega, por outro motivo que não o nome, alguma Action gravada.
+
+        A reconstrução para no primeiro recurso que o roteador não emite, e o que vinha depois dele
+        não passa pela política; por isso cada Action gravada é conferida aqui, com a pista dela.
+        """
+        falha = MotivoNegacao.DNS_NAO_RESOLVEU.value
+        for acao in (g.acao for g in gravado.acoes):
+            manifesto = self._manifestos.get(acao.adaptador)
+            pistas = [
+                Clue(acao.recurso, a.escopo, a)
+                for a in gravado.arestas
+                if (a.para, a.escopo) == (acao.recurso, acao.escopo)
+                and a.relacao in _RELACOES_DE_PISTA
+            ]
+            if acao.recurso in sementes and acao.escopo == ESCOPO_PADRAO:
+                pistas.append(Clue(acao.recurso, acao.escopo))
+            if manifesto is None or not pistas:
+                continue
+            decisoes = (self._politica.avaliar(acao, manifesto, p) for p in pistas)
+            if all(not d.aprovada and d.motivo != falha for d in decisoes):
+                return True
+        return False
 
     def _nome_deixou_de_resolver(self, gravado: GrafoLido) -> bool:
         """Se o roteador negou por `dns_nao_resolveu` algo que antes não era negado assim.
@@ -654,7 +745,7 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
         self, acao: Action, item: Mapping[str, Any], arestas: tuple[Edge, ...]
     ) -> tuple[Action, ...]:
         """Recoloca um item concluído no roteador e no retrato, sem rodar nem cobrar."""
-        gasto = _gasto_gravado(item)
+        gasto, falha = _gasto_gravado(item), _falha_gravada(item)
         (pontuacao,) = self._agendador.ordenar(
             [acao],
             manifestos=self._manifestos,
@@ -668,8 +759,10 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
             if (a.origem.adaptador, a.origem.fonte, a.origem.recurso)
             == (acao.adaptador, fonte, acao.recurso)
         )
-        novas = self._roteador.receber(Result(acao, proprias))
-        self._passos.append(Passo(acao, pontuacao, gasto))
+        if falha is not None:  # o que há no grafo veio de outra Action sobre o recurso.
+            proprias = ()
+        novas = self._roteador.receber(Result(acao, proprias, falha))
+        self._passos.append(Passo(acao, pontuacao, gasto, falha))
         self._usos[acao.adaptador] += 1
         return novas
 
@@ -699,11 +792,19 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
                 self._esperar()
 
     def _admitir_uma(self, situacao: Situacao) -> MotivoDeParada | None:
+        consultas, vencidos = len(self._planejamento), self._vinculos_vencidos
         try:
-            return super()._admitir_uma(situacao)
+            motivo = super()._admitir_uma(situacao)
         except _ItemPreso:
             # Nada mais pode rodar antes do item gravado: a fila entrega o mais antigo primeiro.
             return self._parada.avaliar(replace(situacao, pendentes=0))
+        if self._lease_expirado:
+            return self._parada.avaliar(replace(situacao, pendentes=0))
+        if self._vinculos_vencidos > vencidos:
+            del self._planejamento[consultas:]  # o passo foi desfeito
+            if self._vinculos_vencidos >= TENTATIVAS_DO_VINCULO:
+                return self._parada.avaliar(replace(situacao, pendentes=0))
+        return motivo
 
     def _escolher_e_reservar(
         self,
@@ -725,15 +826,19 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
         passagem, self._passagem = self._passagem, None
         try:
             item = self._tomar(acao, reserva)
+        except _PrazoVencido:
+            self._vinculos_vencidos += 1
+            item = None
         except Exception:
             self._liberar(reserva)
             self._devolver_passagem(passagem)
             raise
-        if item is None:  # a execução saiu de `rodando`: a Action não começa
+        if item is None:  # fora de `rodando` ou prazo vencido: a Action não começa
             self._liberar(reserva)
             self._devolver_passagem(passagem)
             self._pendentes.append(acao)
             return
+        self._vinculos_vencidos = 0
         if self._a_retomar[:1] == [acao.chave]:
             del self._a_retomar[0]
         self._rodar(pontuacao, reserva, item, passagem)
@@ -742,31 +847,39 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
         """Grava a Action como WorkItem, toma o lease dele e vincula a reserva a esse lease.
 
         Tudo numa transação que começa conferindo a posse: quem a perdeu não toma nem grava, e
-        outro processo só assume antes ou depois do passo inteiro (#288).
+        outro processo só assume antes ou depois do passo inteiro (#288). `_PrazoVencido` sai daqui
+        com o passo inteiro desfeito (#309).
         """
-        with self._atomico():
-            if self._fora_de_rodando():
-                return None
-            gravacao = self._grafo.gravar(
-                self._run, replace(self._roteador.instantaneo(), acoes=(acao,))
-            )
-            self._vinculadas.add(acao.chave)
-            if len(gravacao.itens) != 1 or gravacao.itens[0].estado != "pendente":
-                raise OrquestracaoInvalida(
-                    "O item da Action escolhida já foi trabalhado; nada foi executado."
-                )
-            item = self._fila.tomar(
-                self._consumidor,
-                duracao_lease_s=self._lease_s,
-                investigation_run_id=self._run,
-            )
-            if item is None:
-                if self._fora_de_rodando():  # o item fica gravado, sem tomar
+        ja_vinculada = acao.chave in self._vinculadas
+        try:
+            with self._atomico():
+                if self._fora_de_rodando():
                     return None
-                raise OrquestracaoInvalida(
-                    "O item da Action escolhida não pôde ser tomado."
+                self._antes_do_passo = self._roteador.instantaneo()
+                gravacao = self._grafo.gravar(
+                    self._run, replace(self._antes_do_passo, acoes=(acao,))
                 )
-            recusa = self._vincular(reserva, item, gravacao.itens[0].work_item_id)
+                self._vinculadas.add(acao.chave)
+                if len(gravacao.itens) != 1 or gravacao.itens[0].estado != "pendente":
+                    raise OrquestracaoInvalida(
+                        "O item da Action escolhida já foi trabalhado; nada foi executado."
+                    )
+                item = self._fila.tomar(
+                    self._consumidor,
+                    duracao_lease_s=self._lease_s,
+                    investigation_run_id=self._run,
+                )
+                if item is None:
+                    if self._fora_de_rodando():  # o item fica gravado, sem tomar
+                        return None
+                    raise OrquestracaoInvalida(
+                        "O item da Action escolhida não pôde ser tomado."
+                    )
+                recusa = self._vincular(reserva, item, gravacao.itens[0].work_item_id)
+        except _PrazoVencido:
+            if not ja_vinculada:
+                self._vinculadas.discard(acao.chave)
+            raise
         if recusa is not None:  # fora da transação: o item devolvido fica gravado
             raise recusa
         return item
@@ -788,9 +901,27 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
                 tentativa=item.tentativas,
             )
         except ReservaInvalida as erro:
+            if self._prazo_vencido(reserva, item):
+                raise _PrazoVencido from None
             self._falhar_item(item)
             return erro
         return None
+
+    def _prazo_vencido(self, reserva: Reserva, item: I) -> bool:
+        """Se a recusa do vínculo veio do lease ou da reserva vencidos.
+
+        Liberar a reserva que ainda vale não muda o resultado: a recusa por outro motivo a libera.
+        """
+        if any(
+            vencido.work_item_id == item.work_item_id
+            for vencido in self._fila.liberar_vencidos(self._run)
+        ):
+            return True
+        try:
+            self._orcamento.liberar(reserva)
+        except ReservaInvalida:
+            return True
+        return False
 
     def _rodar(
         self,
@@ -824,8 +955,17 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
                 raise
             with self._atomico():
                 self._concluir(item, reserva, gasto, resultado)
-                self._fonte_respondeu(passagem, acao)
+                self._contar_resposta(passagem, acao, resultado)
+        except PosseDoOrquestradorPerdida:
+            raise  # o sucessor já recuperou o item
         except Exception:
+            # O adaptador pode falhar antes de a fila detectar o vencimento na renovação.
+            if self._venceu_apos_vinculo(item):
+                self._liberar(reserva)
+                self._devolver_passagem(passagem)
+                self._pendentes.append(acao)
+                self._lease_expirado = True
+                return
             self._falhar_item(item)
             self._liberar(reserva)
             if fonte_falhou:
@@ -833,9 +973,21 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
             else:
                 self._devolver_passagem(passagem)
             raise
-        self._passos.append(Passo(acao, pontuacao, gasto))
+        self._passos.append(Passo(acao, pontuacao, gasto, resultado.falha))
         self._usos[acao.adaptador] += 1
         self._pendentes.extend(novas)
+
+    def _venceu_apos_vinculo(self, item: I) -> bool:
+        """Confirma a perda desta tentativa, sem confundir outra recusa com suspensão."""
+        with self._atomico():
+            if self._ha_lease_valido():
+                return False
+            return any(
+                i["work_item_id"] == item.work_item_id
+                and i["tentativas"] == item.tentativas
+                and i["estado"] in {"pendente", "falhou"}
+                for i in self._execucoes.listar_work_items(self._ws, self._run)
+            )
 
     def _concluir(
         self, item: I, reserva: Reserva, gasto: Dimensoes, resultado: Result
@@ -870,6 +1022,21 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
             self._orcamento.liberar(reserva)
 
     # ------------------------------------------------------------------ parada
+    def _retrato(self, motivo: MotivoDeParada) -> Retrato:
+        retrato = super()._retrato(motivo)
+        if not self._lease_expirado:
+            return retrato
+        # O roteador pode já ter recebido o resultado quando a conclusão foi desfeita.
+        anterior = self._antes_do_passo
+        sabidos = self._conhecidos(anterior)
+        return replace(
+            retrato,
+            roteamento=anterior,
+            descartes=anterior.descartes,
+            campos_conhecidos=tuple(sorted(sabidos)),
+            lacunas=self._analisador.analisar(self._objetivo, sabidos),
+        )
+
     def _registrar_parada(self, motivo: MotivoDeParada | None) -> None:
         """A última transição e o `orquestracao_parada` na mesma transação. `None` é parada por erro.
 
@@ -923,8 +1090,12 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
 
     def _codigo_de_espera(self, motivo: MotivoDeParada) -> CodigoDeParada | None:
         """O código da parada em que o próprio orquestrador pausa, ou `None`."""
+        if self._lease_expirado:
+            return CodigoDeParada.LEASE_EXPIRADO
         if self._sem_nome:
             return CodigoDeParada.NOME_NAO_RESOLVIDO
+        if self._vinculos_vencidos >= TENTATIVAS_DO_VINCULO:
+            return CodigoDeParada.RESERVA_EXPIRADA
         if (
             motivo is MotivoDeParada.PISTAS_ESGOTADAS
             and self._retomada

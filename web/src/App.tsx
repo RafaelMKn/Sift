@@ -2,10 +2,14 @@ import { Route, Routes } from "react-router-dom";
 import { Shell } from "./components/Shell";
 import ConfigIA from "./pages/ConfigIA";
 import Consulta from "./pages/Consulta";
+import Empresa from "./pages/Empresa";
+import Empresas from "./pages/Empresas";
 import Execucoes from "./pages/Execucoes";
 import ExecucoesDetalhe from "./pages/ExecucoesDetalhe";
 import Fila from "./pages/Fila";
 import Fit from "./pages/Fit";
+import Investigacao from "./pages/Investigacao";
+import InvestigacaoDaEmpresa from "./pages/InvestigacaoDaEmpresa";
 import Loja from "./pages/Loja";
 import Prospectar from "./pages/Prospectar";
 
@@ -16,9 +20,16 @@ export default function App() {
         <Route path="/" element={<Fila />} />
         <Route path="/consulta" element={<Consulta />} />
         <Route path="/lojas/:id" element={<Loja />} />
+        <Route path="/empresas" element={<Empresas />} />
+        <Route path="/empresas/:id" element={<Empresa />} />
         <Route path="/execucoes" element={<Execucoes />} />
         <Route path="/execucoes/:id" element={<ExecucoesDetalhe />} />
         <Route path="/prospectar" element={<Prospectar />} />
+        <Route path="/prospectar/:id/investigacao" element={<Investigacao />} />
+        <Route
+          path="/prospectar/:id/investigacao/:execucao"
+          element={<InvestigacaoDaEmpresa />}
+        />
         <Route path="/fit" element={<Fit />} />
         <Route path="/config" element={<ConfigIA />} />
         <Route

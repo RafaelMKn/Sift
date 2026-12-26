@@ -5,7 +5,7 @@ carga, com o nome do campo na mensagem e sem repetir o valor recebido.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from raio_x.pistas.erros import ManifestoInvalido, PistaInvalida
@@ -27,6 +27,9 @@ FONTES_DE_POLITICA = (
     "BrasilAPI: CEP e geocodificação",
 )
 
+# Seção "Fontes sem adaptador". Registrá-las não autoriza o roteador a usá-las.
+FONTES_SEM_ADAPTADOR = ("CNES (estabelecimentos)",)
+
 CAMPOS_DO_MANIFESTO = (
     "nome",
     "accepts",
@@ -36,6 +39,9 @@ CAMPOS_DO_MANIFESTO = (
     "limite",
     "politica",
 )
+CAMPOS_OPCIONAIS = ("servidor_por_recurso",)
+# Tipos de nó que são o endereço de um servidor (`Node.dominio` não é `None`).
+TIPOS_DE_SERVIDOR = ("dominio", "url_canonica")
 
 
 def _rotulo(campo: str, valor: object) -> str:
@@ -76,7 +82,12 @@ def _inteiro(campo: str, valor: object, minimo: int) -> int:
 
 @dataclass(frozen=True, slots=True)
 class Manifesto:
-    """Declaração de um adaptador. `limite` é o máximo de ações por investigação."""
+    """Declaração de um adaptador. `limite` é o máximo de ações por investigação.
+
+    `servidor_por_recurso` diz que cada recurso é um servidor diferente (um site), e não consultas
+    ao mesmo serviço: o disjuntor da orquestração conta a falha por domínio (#275). Só orienta a
+    operação e fica fora da comparação: dois manifestos iguais aceitam, emitem e custam o mesmo.
+    """
 
     nome: str
     accepts: tuple[str, ...]
@@ -85,6 +96,7 @@ class Manifesto:
     custo: int
     limite: int
     politica: str
+    servidor_por_recurso: bool = field(default=False, compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "nome", _rotulo("nome", self.nome))
@@ -100,6 +112,14 @@ class Manifesto:
             raise ManifestoInvalido(
                 "politica deve ser o nome de uma fonte de docs/coleta/politicas-fontes.md."
             )
+        if not isinstance(self.servidor_por_recurso, bool):
+            raise ManifestoInvalido("servidor_por_recurso deve ser true ou false.")
+        if self.servidor_por_recurso and not set(self.accepts) <= set(
+            TIPOS_DE_SERVIDOR
+        ):
+            raise ManifestoInvalido(
+                f"servidor_por_recurso exige accepts só com: {', '.join(TIPOS_DE_SERVIDOR)}."
+            )
 
     @classmethod
     def carregar(cls, dados: Mapping[str, Any]) -> "Manifesto":
@@ -113,9 +133,10 @@ class Manifesto:
             raise ManifestoInvalido(
                 f"Campos ausentes no manifesto: {', '.join(ausentes)}."
             )
-        extras = sorted(str(c) for c in dados if c not in CAMPOS_DO_MANIFESTO)
+        campos = (*CAMPOS_DO_MANIFESTO, *CAMPOS_OPCIONAIS)
+        extras = sorted(str(c) for c in dados if c not in campos)
         if extras:
             raise ManifestoInvalido(
                 f"Campos desconhecidos no manifesto: {', '.join(extras)}."
             )
-        return cls(**{campo: dados[campo] for campo in CAMPOS_DO_MANIFESTO})
+        return cls(**{campo: dados[campo] for campo in campos if campo in dados})

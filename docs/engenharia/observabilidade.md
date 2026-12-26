@@ -92,6 +92,12 @@ Não há preço embutido. `SIFT_PRECOS_IA_ARQUIVO` aponta para um JSON `{"<prove
 | `item_concluido` | `work_item_id`, `acao`, `estado`, `tentativas`, `request_id`, `rodada_id` |
 | `item_falhou` | `work_item_id`, `acao`, `estado`, `tentativas`, `request_id`, `rodada_id` |
 | `item_cancelado` | `work_item_id`, `acao`, `estado`, `tentativas`, `request_id`, `rodada_id` |
+| `orquestracao_parada` | `codigo`, `estado_final`, `passos`, `request_id`, `rodada_id` |
+| `leitura_do_site` | `paginas`, `bytes`, `request_id`, `rodada_id` |
+| `disjuntor_aberto` | `codigo`, `adaptador`, `request_id`, `rodada_id` |
+| `disjuntor_fechado` | `codigo`, `adaptador`, `request_id`, `rodada_id` |
+| `disjuntor_fonte_trocada` | `codigo`, `de`, `para`, `request_id`, `rodada_id` |
+| `disjuntor_pista_adiada` | `codigo`, `adaptador`, `acao`, `escopo`, `recurso_tipo`, `request_id`, `rodada_id` |
 
 - A tabela é `CARGA_PERMITIDA` em `src/raio_x/web/tarefas_detalhe.py`, e `tests/tarefas_duraveis/test_detalhe_eventos.py` confere as duas e que nenhuma chave que o ciclo grava para esses eventos é descartada. Evento novo, ou chave nova num evento existente, só aparece na API depois de entrar nas duas.
 - Ficam de fora, por não serem eventos de uma tarefa da web: os eventos do grafo de pistas (`pista_*`, `grafo_atualizado`) e os de `prospecting_run`. Quando uma tarefa os ganhar, saem com a `carga` vazia até a tabela os listar.

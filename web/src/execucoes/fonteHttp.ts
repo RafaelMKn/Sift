@@ -10,6 +10,7 @@ import {
   ErroFonte,
   type FonteDeExecucoes,
 } from "./fonte";
+import { investigacaoDaTarefa } from "./investigacao";
 import { lerFunil, lerPaginaDeEventos, lerPaginaDeItens } from "./leituras";
 import { contagem, ehObjeto, invalida, type Objeto } from "./resposta";
 import {
@@ -54,7 +55,8 @@ function lerProgresso(bruto: Objeto): Progresso | null {
   return { feitos, total };
 }
 
-function lerEstado(
+/** O estado durável da tarefa; o que não é dos oito vira desconhecido, sem falhar a leitura. */
+export function lerEstado(
   bruto: Objeto,
 ): Pick<Execucao, "estado" | "estado_recebido"> {
   const recebido = bruto.estado_execucao;
@@ -87,7 +89,9 @@ export function lerTarefa(
   if (!ehObjeto(bruto)) return invalida();
   const { id, criada_em: criadaEm } = bruto;
   if (typeof id !== "string" || !id) return invalida();
-  if (typeof criadaEm !== "string" || !criadaEm) return invalida();
+  const criada = textoOuNulo(criadaEm);
+  // Numa investigação, campo ausente não esconde o resto (#357); a tela diz "não informado".
+  if (!criada && !investigacaoDaTarefa(bruto)) return invalida();
   if (idEsperado !== undefined && id !== idEsperado)
     throw new ErroFonte(
       "indisponivel",
@@ -99,7 +103,7 @@ export function lerTarefa(
       ...lerEstado(bruto),
       tipo_origem: lerOrigem(bruto.tipo_origem),
       prospecting_run_id: textoOuNulo(bruto.prospecting_run_id),
-      criada_em: criadaEm,
+      criada_em: criada ?? "",
       iniciada_em: textoOuNulo(bruto.iniciada_em),
       terminada_em: textoOuNulo(bruto.terminada_em),
       motivo: textoOuNulo(bruto.motivo),
@@ -212,12 +216,14 @@ export function criarFonteHttp({
     async detalhar(id) {
       const corpo = await chamar(rota(id), "GET");
       const { execucao, progresso } = lerTarefa(corpo, id);
+      const investigacao = investigacaoDaTarefa(corpo);
       return {
         execucao,
         itens: null,
         orcamento: null,
         progresso,
         ...lerDetalheDoFunil(corpo),
+        ...(investigacao && { investigacao }),
       };
     },
     async eventos(id, depoisDe = 0) {

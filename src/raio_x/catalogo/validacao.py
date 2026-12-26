@@ -21,6 +21,7 @@ from raio_x.catalogo.modelo import (
     TIPOS_OBJETO_OSM,
     UFS_RECORTE,
     FonteTabela,
+    dominio_osm,
 )
 
 CNPJ = re.compile(r"[0-9]{14}")
@@ -147,6 +148,14 @@ def _inteiro_positivo(valor: object) -> int:
     return valor
 
 
+def _dominio_osm(valor: object) -> str | None:
+    if valor is None:
+        return None
+    if not isinstance(valor, str) or dominio_osm(valor) != valor:
+        raise _Invalido("formato_invalido")
+    return valor
+
+
 def _etiquetas(valor: object) -> str:
     if valor is None:
         raise _Invalido("campo_obrigatorio_ausente")
@@ -192,6 +201,7 @@ CAMPOS_PONTO_OSM: Campos = (
     ("uf", _dominio(UFS_RECORTE, "uf_fora_do_recorte", obrigatorio=False)),
     ("municipio_codigo", _texto(False)),
     ("municipio_nome", _texto(False)),
+    ("dominio", _dominio_osm),
 )
 
 
@@ -326,6 +336,10 @@ def _conferir_estabelecimento(
 def _conferir_ponto(
     saida: Registro, invalidos: set[str], coleta: Coleta, linha: int
 ) -> None:
+    # Preserve a entrada canônica de versões anteriores (#184). A coluna
+    # opcional ausente no NDJSON é lida como NULL pelo esquema do DuckDB.
+    if saida.get("dominio") is None:
+        saida.pop("dominio", None)
     saida["_valida"] = not invalidos & {"osm_id", "tipo_objeto"}
 
 

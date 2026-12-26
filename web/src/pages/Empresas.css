@@ -1,0 +1,237 @@
+/* Base de empresas e página da empresa. Só tokens de global.css; escopo em .empresas. */
+.empresas {
+  overflow-wrap: anywhere;
+}
+.empresas .page-head {
+  align-items: flex-start;
+}
+.empresas .emp-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+.empresas .emp-acoes .btn[aria-disabled="true"] {
+  cursor: progress;
+  opacity: 0.55;
+}
+
+/* filtros */
+.empresas .emp-filtros {
+  display: grid;
+  grid-template-columns: repeat(
+      auto-fit,
+      minmax(min(100%, calc(215 * var(--u))), 1fr)
+    );
+  align-items: end;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-4);
+  margin-bottom: var(--ds-space-4);
+}
+.empresas .emp-filtro {
+  display: grid;
+  gap: var(--ds-space-1);
+  min-width: 0;
+  font-size: var(--ds-text-sm);
+  color: var(--ds-text-secondary);
+}
+.empresas .emp-resumo {
+  margin-bottom: var(--ds-space-3);
+  color: var(--ds-text-muted);
+}
+.empresas .emp-resumo:empty {
+  margin: 0;
+}
+
+/* valor, fonte e data */
+.empresas .emp-valor {
+  display: grid;
+  justify-items: start;
+  gap: var(--ds-space-2);
+}
+.empresas .emp-leitura {
+  display: grid;
+  justify-items: start;
+  gap: var(--ds-space-1);
+}
+.empresas .emp-procedencia {
+  display: block;
+  font-size: var(--ds-text-xs);
+  font-weight: 400;
+  color: var(--ds-text-muted);
+}
+.empresas time,
+.empresas .emp-tabela .tag {
+  white-space: nowrap;
+}
+.empresas .emp-ausente {
+  color: var(--ds-text-muted);
+  font-style: italic;
+}
+
+/* lista */
+.empresas .emp-tabela {
+  container-type: inline-size;
+  margin-bottom: var(--ds-space-4);
+  overflow-x: auto;
+  /* `anywhere` deixaria a coluna estreitar até partir datas e títulos. */
+  overflow-wrap: break-word;
+}
+.empresas .emp-tabela table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--ds-text-sm);
+}
+.empresas .emp-tabela :is(th, td) {
+  padding: var(--ds-space-3);
+  border-bottom: 1px solid var(--ds-line-default);
+  text-align: left;
+  vertical-align: top;
+}
+.empresas .emp-tabela tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.empresas .emp-tabela thead th {
+  background: var(--ds-bg-canvas);
+  color: var(--ds-text-secondary);
+  font-weight: 500;
+}
+.empresas .emp-tabela tbody th {
+  width: 30%;
+  font-weight: 500;
+}
+
+/* estados da página */
+.empresas .emp-erro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3) var(--ds-space-4);
+  margin-top: var(--ds-space-4);
+  background: var(--ds-danger-bg);
+  border-color: var(--ds-danger-border);
+}
+.empresas .emp-carregando {
+  display: grid;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-6);
+}
+.empresas .emp-barra {
+  width: 46%;
+  height: var(--ds-text-xl);
+  border-radius: var(--ds-radius-xs);
+  background: var(--ds-bg-deep);
+}
+.empresas .emp-barra.curta {
+  width: 30%;
+  height: var(--ds-text-base);
+}
+
+/* página da empresa */
+.empresas .emp-voltar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+  margin-bottom: var(--ds-space-4);
+  font-size: var(--ds-text-sm);
+  color: var(--ds-text-muted);
+}
+.empresas .emp-voltar [aria-current] {
+  color: var(--ds-text-primary);
+}
+.empresas .emp-grade {
+  display: grid;
+  grid-template-columns: repeat(
+      auto-fit,
+      minmax(min(100%, calc(300 * var(--u))), 1fr)
+    );
+  gap: var(--ds-space-4);
+}
+.empresas .emp-secao {
+  display: grid;
+  align-content: start;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-4);
+}
+.empresas .emp-secao h2 {
+  font-size: var(--ds-text-lg);
+}
+.empresas .emp-secao h3 {
+  margin-bottom: var(--ds-space-2);
+  font-size: var(--ds-text-base);
+}
+/* Identidade e unidades têm mais campos: ocupam a linha inteira. */
+.empresas .emp-grade > :nth-child(-n + 2) {
+  grid-column: 1 / -1;
+}
+.empresas .emp-campos {
+  display: grid;
+  grid-template-columns: repeat(
+      auto-fit,
+      minmax(min(100%, calc(190 * var(--u))), 1fr)
+    );
+  gap: var(--ds-space-4);
+}
+.empresas dt,
+.empresas .emp-rotulo {
+  margin-bottom: var(--ds-space-1);
+  font-size: var(--ds-text-xs);
+  color: var(--ds-text-muted);
+}
+.empresas .emp-itens {
+  display: grid;
+  gap: var(--ds-space-4);
+  padding: 0;
+  list-style: none;
+}
+.empresas .emp-itens > li + li {
+  padding-top: var(--ds-space-4);
+  border-top: 1px solid var(--ds-line-default);
+}
+
+/* Sem espaço para as colunas: cada linha vira um cartão, com o título em cada valor. */
+@container (max-width: 880px) {
+  .empresas .emp-tabela :is(table, tbody) {
+    display: block;
+  }
+  .empresas .emp-tabela thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .empresas .emp-tabela tbody tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(calc(130 * var(--u)), 1fr));
+    gap: var(--ds-space-3);
+    padding: var(--ds-space-4);
+    border-bottom: 1px solid var(--ds-line-default);
+  }
+  .empresas .emp-tabela tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .empresas .emp-tabela tbody :is(th, td) {
+    width: auto;
+    padding: 0;
+    border: 0;
+  }
+  .empresas .emp-tabela tbody th {
+    grid-column: 1 / -1;
+    font-size: var(--ds-text-base);
+  }
+  .empresas .emp-tabela td::before {
+    content: attr(data-rotulo);
+    display: block;
+    margin-bottom: var(--ds-space-1);
+    font-size: var(--ds-text-xs);
+    color: var(--ds-text-muted);
+  }
+}
+@media (max-width: 450px) {
+  .empresas .emp-acoes .btn {
+    flex: 1 1 auto;
+  }
+}

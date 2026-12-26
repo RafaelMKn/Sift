@@ -189,6 +189,8 @@ class Pagina:
     papel: Papel = Papel.PAGINA
     detalhe: str | None = None
     corpo: bytes = field(default=b"", repr=False, compare=False)
+    # Em DOMINIO_ENCERRADO, o status que encerrou o domínio não é uma nova resposta.
+    status_do_encerramento: int | None = None
 
     @property
     def tipo_midia(self) -> str | None:
@@ -423,6 +425,7 @@ class EstadoPorDominio:
         self.ritmo = Ritmo(relogio, dormir)
         self.robots: dict[str, Robots] = {}
         self.encerrados: dict[str, Motivo] = {}
+        self.status_do_encerramento: dict[str, int | None] = {}
 
 
 class Transporte:
@@ -482,6 +485,7 @@ class Transporte:
         self._inicio = relogio()
         self._robots = estado.robots
         self._encerrados = estado.encerrados
+        self._status_do_encerramento = estado.status_do_encerramento
         self._por_host: Counter[tuple[str, Papel]] = Counter()
         self._motivos: Counter[str] = Counter()
         self._resultados: list[Pagina] = []
@@ -551,6 +555,7 @@ class Transporte:
             self._parada = parada.motivo
         if parada.encerra and p.dominio:
             self._encerrados.setdefault(p.dominio, parada.motivo)
+            self._status_do_encerramento.setdefault(p.dominio, parada.status)
         return Pagina(
             url_final=p.atual,
             status=parada.status,
@@ -559,6 +564,11 @@ class Transporte:
             motivo=parada.motivo,
             papel=p.papel,
             detalhe=parada.detalhe,
+            status_do_encerramento=(
+                self._status_do_encerramento.get(p.dominio)
+                if parada.motivo is Motivo.DOMINIO_ENCERRADO
+                else None
+            ),
         )
 
     def _conferir_execucao(self) -> None:

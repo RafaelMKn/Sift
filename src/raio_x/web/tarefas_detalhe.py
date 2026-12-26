@@ -66,6 +66,16 @@ CARGA_PERMITIDA: Mapping[str, frozenset[str]] = {
     "item_concluido": _ITEM,
     "item_falhou": _ITEM,
     "item_cancelado": _ITEM,
+    "disjuntor_pista_adiada": frozenset(
+        ["codigo", "adaptador", "acao", "escopo", "recurso_tipo"]
+    )
+    | _CORRELACAO,
+    "disjuntor_fonte_trocada": frozenset(["codigo", "de", "para"]) | _CORRELACAO,
+    "disjuntor_fechado": frozenset(["codigo", "adaptador"]) | _CORRELACAO,
+    "disjuntor_aberto": frozenset(["codigo", "adaptador"]) | _CORRELACAO,
+    "leitura_do_site": frozenset(["paginas", "bytes"]) | _CORRELACAO,
+    "orquestracao_parada": frozenset(["codigo", "estado_final", "passos"])
+    | _CORRELACAO,
 }
 _ESCALARES = (str, int, float, bool, type(None))
 

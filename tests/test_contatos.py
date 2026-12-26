@@ -1,5 +1,8 @@
 """Extração determinística de telefones e e-mails do markdown coletado (raio_x.contatos)."""
 
+import pytest
+from test_catalogo_rfb_cpf import _dv, _pontuado
+
 from raio_x.contatos import LIMITE, extrair_contatos
 
 
@@ -89,3 +92,62 @@ def test_dedupe_ordem_e_limite():
 
 def test_texto_vazio():
     assert extrair_contatos("") == {"telefones": [], "emails": []}
+
+
+@pytest.mark.parametrize("corpo", ["119000313", "011300313"], ids=["celular", "fixo"])
+@pytest.mark.parametrize(
+    "modelo", ["CPF {}", "cpf: {}", "{} (CPF)", "{} - CPF", "CPF: https://wa.me/{}"]
+)
+def test_issue_313_cpf_rotulado_nao_vira_contato(corpo, modelo, caplog):
+    # Prefixos de teste, contador da issue e os dois verificadores calculados.
+    cpf = corpo + _dv(corpo) + _dv(corpo + _dv(corpo))
+    assert extrair_contatos(modelo.format(cpf))["telefones"] == []
+    assert cpf not in caplog.text
+
+
+@pytest.mark.parametrize("corpo", ["119000313", "011300313"])
+def test_issue_313_sem_rotulo_ou_junto_a_outro_cpf_preserva_telefone(corpo):
+    numero = corpo + _dv(corpo) + _dv(corpo + _dv(corpo))
+    esperado = ["55" + numero.lstrip("0")]
+    assert _e164(numero) == esperado
+    assert _e164(f"CPF {_pontuado(numero)} Celular {numero}") == esperado
+    assert _e164(f"{numero} CPF {_pontuado(numero)}") == esperado
+    assert _e164(f"{numero} (CPF: {_pontuado(numero)})") == esperado
+
+
+@pytest.mark.parametrize(
+    "modelo",
+    [
+        "[CPF {0}](https://wa.me/{0})",
+        "CPF: [{0}](https://wa.me/55{0})",
+        "[CPF {0}](https://api.whatsapp.com/send?phone=55{0})",
+    ],
+)
+def test_issue_313_destino_repete_cpf_do_link(modelo):
+    corpo = "119000313"
+    numero = corpo + _dv(corpo) + _dv(corpo + _dv(corpo))
+    assert extrair_contatos(modelo.format(numero))["telefones"] == []
+    assert _e164(modelo.replace("CPF", "Contato").format(numero)) == ["55" + numero]
+
+
+@pytest.mark.parametrize("corpo", ["119000313", "011300313"])
+@pytest.mark.parametrize(
+    "contexto",
+    [
+        "Não informe CPF. Telefone: ",
+        "Cadastro por CPF. Atendimento: ",
+        "CPF opcional. ",
+        "CPF opcional | Celular: ",
+        "Solicitamos CPF para emissão da nota\nFone: ",
+        "Dados de CPF ou CNPJ, telefone comercial: ",
+    ],
+)
+def test_issue_313_rotulo_pertence_ao_mesmo_contexto(corpo, contexto):
+    numero = corpo + _dv(corpo) + _dv(corpo + _dv(corpo))
+    referencia = extrair_contatos(f"Telefone: {numero}")
+    assert [t["e164"] for t in referencia["telefones"]] == ["55" + numero.lstrip("0")]
+    assert extrair_contatos(contexto + numero) == referencia
+    assert (
+        extrair_contatos(f"Telefone da loja. CPF do titular: {numero}")["telefones"]
+        == []
+    )

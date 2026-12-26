@@ -165,7 +165,8 @@ class Roteador:
         for aresta in resultado.arestas:
             _conferir_aresta(aresta, acao, manifesto)
         del self._pendentes[acao.chave]
-        self._resultados.append(Result(acao, tuple(sorted(resultado.arestas))))
+        arestas = tuple(sorted(resultado.arestas))
+        self._resultados.append(Result(acao, arestas, resultado.falha))
         return tuple(self._absorver(resultado.arestas))
 
     def substituir(

@@ -459,6 +459,18 @@ class ServicoObservacoes:
             raise ObservacaoInvalida("valor é obrigatório e precisa ser texto.")
         return valor  # literal: não se remove nem se normaliza nada do que foi lido.
 
+    def obter_ocorrencia(
+        self, workspace_id: str, occurrence_id: str
+    ) -> SourceOccurrence | None:
+        ws = validar_workspace(workspace_id)
+        linha = self._arm.obter_ocorrencia(ws, occurrence_id)
+        return _ocorrencia(linha) if linha and linha["workspace_id"] == ws else None
+
+    def obter_snapshot(self, workspace_id: str, snapshot_id: str) -> Snapshot | None:
+        ws = validar_workspace(workspace_id)
+        linha = self._arm.obter_snapshot(ws, snapshot_id)
+        return _snapshot(linha) if linha and linha["workspace_id"] == ws else None
+
     def obter_observacao(
         self, workspace_id: str, observation_id: str
     ) -> FieldObservation | None:

@@ -198,6 +198,10 @@ class _EspiaoDoCatalogo:
     def versao(self) -> str:
         return self._catalogo.versao
 
+    @property
+    def osm_sem_municipio(self) -> bool:
+        return self._catalogo.osm_sem_municipio
+
     def estabelecimentos(self, **filtros: Any) -> Any:
         resposta = self._catalogo.estabelecimentos(**filtros)
         self._anotar("rfb", filtros, [i.cnpj for i in resposta.itens])

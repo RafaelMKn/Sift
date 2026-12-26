@@ -12,14 +12,17 @@ A fonte de verdade é o [`.importlinter`](../.importlinter). O mapa abaixo lista
 | CLI e entrada de dados | `cli`, `zona_abertura` |
 | Interface HTTP | `web` |
 | Migração do Beta | `migracao_beta` |
-| Aplicação | `pipeline`, `lotes`, `exportar`, `execucao` |
+| Aplicação | `pipeline`, `lotes`, `exportar`, `execucao`: [investigação](engenharia/investigacao.md), [alvo e cadastro](engenharia/alvo-e-cadastro.md), [passos da análise](engenharia/analise.md), `listas`: [listas e bloqueio de contato](engenharia/listas.md) |
 | Validador semântico com IA (Domínio) | `validador_ia` |
 | Rubricas (Domínio) | `rubricas` |
 | Qualificação (Domínio) | `qualificacao`: [oito gates](engenharia/qualificacao.md) |
+| Ranking (Domínio) | `ranking`: [ranking explicável](engenharia/ranking.md) |
+| Hipótese e pergunta por IA (Domínio) | `proposicao_ia`: [contrato](engenharia/oportunidades.md#hipótese-e-pergunta-por-ia-314) |
 | Evidências (Domínio) | `evidencias` |
 | Domínio | `analise`, `contatos`, `guardrails_crawl`, `guardrails_lead`, `guardrails_url`, `liberacao`, `portfolio`, `verificacao_evidencia`, `planejador_ia`, `site` |
 | Orquestração (Domínio) | `orquestracao` |
 | Observações, pistas, descoberta e frescor (Domínio) | `observacoes`, `pistas`, `discovery`, `frescor` |
+| Histórico do ICP (Domínio) | `icp_historico`: [leitura do CSV e comparação por oferta](engenharia/icp-historico.md) |
 | Empresas (Domínio) | `empresas` |
 | Infraestrutura | `coleta`, `db`, `catalogo`, `provedores_ia` |
 | Núcleo compartilhado | `erros`, `sanitizacao`, `arquivos`, `observabilidade` |
@@ -28,7 +31,7 @@ Outros contratos do mesmo arquivo proíbem, entre outras coisas, ciclos entre m�
 
 ## Entidades de domínio do Beta
 
-A [ADR 0010](adr/0010-glossario-e-fronteiras-de-dominio.md), Aceita desde 19/12/2026, define as entidades, as chaves, o dono (`workspace_id` ou global) e o módulo de cada uma. Estão aceitos os nomes, as chaves de identidade e as regras de identidade. A [#249](https://github.com/RafaelMKn/Sift/issues/249) registra a aceitação das três chaves do catálogo e da indexação por CNPJ raiz e completo. Seguem como proposta os demais detalhes de contrato do catálogo público e os módulos que ainda não existem. Dos módulos da ADR, `empresas`, `observacoes`, `evidencias`, `catalogo` e `execucao` já existem em `src/raio_x` e constam do [`.importlinter`](../.importlinter); `qualificacao` (#306) já existe; `listas` não existe, e cada issue que criar um módulo o inclui no contrato. O diagrama mostra as relações, não imports.
+A [ADR 0010](adr/0010-glossario-e-fronteiras-de-dominio.md), Aceita desde 19/12/2026, define as entidades, as chaves, o dono (`workspace_id` ou global) e o módulo de cada uma. Estão aceitos os nomes, as chaves de identidade e as regras de identidade. A [#249](https://github.com/RafaelMKn/Sift/issues/249) registra a aceitação das três chaves do catálogo e da indexação por CNPJ raiz e completo. Seguem como proposta os demais detalhes de contrato do catálogo público e os módulos que ainda não existem. Dos módulos da ADR, `empresas`, `observacoes`, `evidencias`, `catalogo` e `execucao` já existem em `src/raio_x` e constam do [`.importlinter`](../.importlinter); `qualificacao` (#306) e `listas` (#317) já existem, e cada issue que criar um módulo o inclui no contrato. O diagrama mostra as relações, não imports.
 
 ```mermaid
 flowchart LR
@@ -90,5 +93,6 @@ flowchart LR
 - Coordenação de lotes e etapas do Raio-X fica na aplicação. Por compatibilidade, `web.tarefas` ainda coordena a execução a partir da borda.
 - A coleta e os provedores de IA são adaptadores de infraestrutura. O Beta persiste localmente; o uso de arquivos por lotes e portfólio não autoriza a web a importar `db`. Veja [persistência](engenharia/persistencia.md) e o status adiado do [ADR 0003](adr/0003-banco-de-dados-postgres.md). O que cada fonte de coleta permite está no [manifesto de política por fonte](coleta/politicas-fontes.md).
 - A migração dos JSON de `saida/` para a persistência transacional do Beta, com o rollback e os contratos de compatibilidade, está no [plano de migração do Beta](engenharia/migracao-beta.md).
+- A lista de empresas e a página de identidade, com o que ainda falta para as empresas chegarem ao banco no uso normal, estão em [base de empresas](engenharia/base-de-empresas.md).
 
 Execute `bash verificar.d/py-importlinter.sh` na raiz (também roda em `./verificar.sh py`). O [guia de camadas](engenharia/arquitetura-camadas.md) detalha as exceções, o tratamento de erros e os canários. A decisão está no [ADR 0007](adr/0007-camadas-e-erros.md). Para mudar uma fronteira HTTP ou JSON, siga o [guia de contratos](engenharia/contratos.md).

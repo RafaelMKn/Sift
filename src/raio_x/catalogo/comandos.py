@@ -382,7 +382,7 @@ def _importar(args: argparse.Namespace, metrica: Metrica) -> dict[str, Any]:
             diagnosticos_na_amostra=0,
         )
         with metrica.etapa("leitura_osm"):
-            leitura = ler_extrato(extrato)
+            leitura = ler_extrato(extrato, estabelecimentos=recorte.registros())
         pontos, relatorio = leitura.pontos, leitura.relatorio
         # O leitor do OSM só devolve os objetos aceitos: o total lido não é informado (null).
         metrica.fonte(
@@ -413,6 +413,10 @@ def _importar(args: argparse.Namespace, metrica: Metrica) -> dict[str, Any]:
             },
             # Só contagens (#165): nenhum id, etiqueta nem coordenada de objeto do extrato.
             "relatorio_osm": {
+                "pontos_com_site": relatorio.pontos_com_site,
+                "sites_descartados": relatorio.sites_descartados,
+                "pontos_com_sites_divergentes": relatorio.pontos_com_sites_divergentes,
+                "pontos_sem_municipio": relatorio.pontos_sem_municipio,
                 "relacoes_descartadas_incompletas": relatorio.relacoes_descartadas_incompletas,
                 "relacoes_ignoradas_fora_do_recorte": relatorio.relacoes_ignoradas_fora_do_recorte,
             },

@@ -287,3 +287,29 @@ def test_mensagens_g4b_usam_terminologia_multi_nicho_para_tlds_de_risco(
     assert msgs_g4b
     assert all("incompatível com loja" not in m for m in msgs_g4b)
     assert any("suspeita para site do lead" in m for m in msgs_g4b)
+
+
+@pytest.mark.parametrize(
+    "ruim",
+    [
+        "https://[marcador/",
+        "marcador.example.com:abc",
+        "https://marcador.example.com:65536",
+        "https://marcador\u2100.example.com/",
+        "https://example.com/?q=marcador\ud800",
+    ],
+    ids=["colchete", "porta", "limite", "normalizacao", "unicode"],
+)
+def test_issue_290_lote_preserva_os_outros_leads(ruim, monkeypatch, tmp_path):
+    monkeypatch.setattr(guardrails_lead, "APROVACOES_ARQUIVO", tmp_path / "aprov.csv")
+    monkeypatch.setattr(guardrails_lead, "EVIDENCIAS_ARQUIVO", tmp_path / "evid.csv")
+    primeira, ultima = "https://example.com/", "https://example.org:443/"
+    controle = processar([primeira, ultima])
+    antes, recusada, depois = processar([primeira, ruim, ultima])
+    assert [antes, depois] == controle
+    assert antes["decisao"] == depois["decisao"] == "APROVADA"
+    assert recusada["decisao"] == "BLOQUEADA"
+    assert recusada["motivos"] == "[G2] URL malformada: não foi possível interpretar"
+    assert recusada["dominio"] == recusada["url_limpa"] == ""
+    if "\ud800" in ruim:
+        assert recusada["url_bruta"] == "[URL omitida]"

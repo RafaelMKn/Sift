@@ -25,6 +25,7 @@ from raio_x.orquestracao.disjuntor import (
     EstadoDoDisjuntor,
     MotivoDoAdiamento,
     Passagem,
+    chave_da_fonte,
 )
 from raio_x.orquestracao.duravel import (
     EVENTO_DE_PARADA,
@@ -165,4 +166,5 @@ __all__ = [
     "UmaAcaoPorPasso",
     "VeredictoDeGate",
     "Violacao",
+    "chave_da_fonte",
 ]

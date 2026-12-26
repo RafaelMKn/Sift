@@ -1,0 +1,124 @@
+# Ranking explicável (#316)
+
+Parte 1 da [#47](https://github.com/RafaelMKn/Sift/issues/47). O pacote [`raio_x.ranking`](../../src/raio_x/ranking/__init__.py) ordena os candidatos que já passaram nos oito gates e mostra de onde vem cada nota. São regras puras: sem IA, banco, rede nem relógio. Nada no produto chama o pacote ainda; gravação, ligação ao pipeline e tela ficam para as próximas partes. Os códigos são os do contrato compartilhado da M4 ([#63](https://github.com/RafaelMKn/Sift/issues/63)).
+
+## O que a nota diz
+
+A nota ordena candidatos do mesmo ranking. Ela **não é chance de compra**, não mede probabilidade e não compensa um gate reprovado.
+
+O Potencial de 0 a 100 é outra medida, calculada em [`raio_x.analise`](../../src/raio_x/analise.py), e fica separado: não entra na conta e não é alterado por ela.
+
+## Política e pesos
+
+`RankingPolicy` tem a chave `(workspace_id, policy_id, versao)` e os `Pesos`. É imutável: mudar um peso é criar outra versão. `versao` é um inteiro a partir de 1. Cada peso é um inteiro não negativo, e os quatro somam 100.
+
+| Componente | Código | Peso inicial |
+| --- | --- | --- |
+| Fit | `fit` | 40 |
+| ICP opcional | `icp_opcional` | 25 |
+| Força da oportunidade | `forca_da_oportunidade` | 20 |
+| Cobertura | `cobertura` | 15 |
+
+**Os pesos iniciais são hipótese sem medição**, a calibrar, como registra a [ADR 0009](../adr/0009-escopo-de-produto-do-beta.md#pendências). Eles ficam em [`pesos.json`](../../src/raio_x/ranking/pesos.json), com `hipotese: true`, e não têm valor padrão no código: quem cria a política informa os pesos, por exemplo os de `ler_pesos_iniciais()`. A `versao` do arquivo identifica o arquivo; a da política é de quem a cria.
+
+O arquivo é recusado se faltar ou sobrar uma chave, se uma chave se repetir, se `hipotese` não for `true` ou `false` ou se os pesos não seguirem a regra acima.
+
+## Entrada
+
+`ranquear(politica, candidatos)` recebe um `Candidato` por unidade:
+
+| Campo | Conteúdo |
+| --- | --- |
+| `unidade` | `(workspace_id, alvo, oferta_id)`, a unidade única da M4 |
+| `estado` | estado da qualificação: `actionable`, `pending`, `ineligible`, `blocked` ou `stale` |
+| `icp` | id e versão do ICP e `tem_opcional`, que diz se ele tem algum critério opcional |
+| `qualificacao` | id e versão da política de qualificação |
+| `fit`, `icp_opcional`, `forca_da_oportunidade`, `cobertura` | `ValorDoComponente` ou `None`, quando falta |
+
+`ValorDoComponente` leva um `Decimal` de 0 a 100, com até quatro casas, e as referências (ids de Claim ou de Evidence) que o sustentam. `int`, `float` e texto são recusados. Valor sem referência é aceito, porque uma cobertura zero não tem evidência para citar. O pacote não confere se a referência existe.
+
+A conversão do dado de origem para a escala de 0 a 100 é de quem chama, inclusive o arredondamento de uma proporção como 2 de 3. Este pacote não define como medir a força da oportunidade.
+
+## Conta
+
+1. Contribuição: `pontos = peso × valor`.
+2. Pontos do candidato: a soma das contribuições.
+3. Nota: pontos divididos pela soma dos pesos aplicados, de 0 a 100, com duas casas e o meio arredondado para cima.
+
+Contribuições e pontos são decimais exatos. Só a nota é arredondada, e ela serve para mostrar: a ordem usa os pontos. Por isso, dois candidatos podem mostrar a mesma nota sem estarem empatados.
+
+**ICP sem critério opcional:** `icp_opcional` não se aplica a nenhum candidato. Ele sai da conta de todos, e a soma dos pesos aplicados passa a ser a dos outros três. O valor informado para um ICP sem opcional é recusado, até quando é zero.
+
+## Resultado
+
+`RankingResult` traz a política (com os pesos), o ICP, a política de qualificação, os componentes aplicados, a soma dos pesos e três listas:
+
+| Lista | Quem entra | O que traz |
+| --- | --- | --- |
+| `ordem` | `actionable` com todos os componentes aplicados | posição, nota, pontos e a contribuição de cada componente com as referências |
+| `incompletos` | `actionable` a que falta componente | o que falta e a contribuição do que há, sem nota nem posição |
+| `fora_da_ordem` | os outros estados | o estado, como motivo, sem nota nem posição |
+
+Componente ausente não vira zero, mesmo com peso zero na política. Componente zero conta como zero e o candidato segue na `ordem`.
+
+**Desempate**, nesta ordem: maior Fit, maior cobertura e a chave `(alvo.tipo, alvo.id, oferta_id)`, em ordem crescente. A ordem de chegada dos candidatos não muda o resultado. `incompletos` e `fora_da_ordem` seguem a mesma chave.
+
+Sem candidatos, o resultado é vazio: ICP e política de qualificação `None`, nenhum componente e soma dos pesos 0.
+
+## Recusas
+
+`RankingRecusado` (um `ErroSift`) leva um código fixo, e a mensagem não repete o valor recebido. A entrada é recusada inteira.
+
+| Código | Quando |
+| --- | --- |
+| `entrada_invalida` | tipo, texto, versão ou estado fora do contrato |
+| `valor_invalido` | valor que não é `Decimal` finito de 0 a 100 com até quatro casas |
+| `pesos_invalidos` | peso não inteiro, negativo ou soma diferente de 100 |
+| `pesos_sem_aplicacao` | todo o peso está em `icp_opcional` e o ICP não tem critério opcional |
+| `configuracao_invalida` | arquivo de pesos ausente, ilegível ou fora do formato |
+| `componente_nao_aplicavel` | valor de `icp_opcional` para um ICP sem critério opcional |
+| `versao_divergente` | candidatos de ICP ou de política de qualificação diferentes, em id, versão ou `tem_opcional` |
+| `workspace_divergente` | candidato ou política de outro Workspace |
+| `candidato_divergente` | a mesma unidade com conteúdos diferentes; a repetição idêntica conta uma vez |
+
+A conferência de versão vale para todos os candidatos, inclusive os que ficariam em `fora_da_ordem`: quem chama separa por versão antes.
+
+## Exemplo calculado à mão
+
+Dados sintéticos, com os pesos iniciais (40, 25, 20 e 15) e a mesma oferta.
+
+| Alvo | Estado | Fit | ICP opcional | Força | Cobertura |
+| --- | --- | --- | --- | --- | --- |
+| `a` | `actionable` | 70 | 50 | 60 | 80 |
+| `b` | `actionable` | 100 | 0 | 60 | 80 |
+| `c` | `actionable` | 100 | falta | 60 | 80 |
+| `d` | `ineligible` | 100 | 100 | 100 | 100 |
+| `e` | `actionable` | 100 | 50 | 0 | 80 |
+
+Para `a`: 40 × 70 = 2800, 25 × 50 = 1250, 20 × 60 = 1200 e 15 × 80 = 1200. A soma é 6450, e 6450 ÷ 100 = 64,50.
+
+| Posição | Alvo | Contribuições | Pontos | Nota |
+| --- | --- | --- | --- | --- |
+| 1 | `e` | 4000 + 1250 + 0 + 1200 | 6450 | 64,50 |
+| 2 | `a` | 2800 + 1250 + 1200 + 1200 | 6450 | 64,50 |
+| 3 | `b` | 4000 + 0 + 1200 + 1200 | 6400 | 64,00 |
+
+`e` e `a` empatam em pontos, e o Fit maior põe `e` na frente. `c` fica em `incompletos`, porque falta o ICP opcional. `d` fica em `fora_da_ordem` com o motivo `ineligible`, apesar dos valores máximos.
+
+Com um ICP sem critério opcional, os pesos aplicados são 40, 20 e 15, que somam 75. Para `a`: 2800 + 1200 + 1200 = 5200, e 5200 ÷ 75 = 69,33. `c` passa a ser completo.
+
+| Posição | Alvo | Contribuições | Pontos | Nota |
+| --- | --- | --- | --- | --- |
+| 1 | `b` | 4000 + 1200 + 1200 | 6400 | 85,33 |
+| 2 | `c` | 4000 + 1200 + 1200 | 6400 | 85,33 |
+| 3 | `e` | 4000 + 0 + 1200 | 5200 | 69,33 |
+| 4 | `a` | 2800 + 1200 + 1200 | 5200 | 69,33 |
+
+`b` e `c` empatam em pontos, Fit e cobertura, e a chave decide.
+
+## Verificação
+
+```bash
+uv run pytest tests/ranking
+uv run lint-imports
+```

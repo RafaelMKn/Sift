@@ -1,8 +1,16 @@
 """Na web durável, o item que gasta as tentativas não derruba o lote (#302). Só dados sintéticos."""
 
 import asyncio
+import json
 import logging
-from contextlib import contextmanager
+import os
+import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
+from pathlib import Path
+from stat import S_ISREG
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,9 +20,10 @@ from fastapi.testclient import TestClient  # noqa: E402
 from raio_x import pipeline  # noqa: E402
 from raio_x.arquivos import ler_json_resultado  # noqa: E402
 from raio_x.coleta import ERRO_INESPERADO  # noqa: E402
+from raio_x.db.backup_sqlite import ARQUIVOS_BANCO, PASTA_BANCO  # noqa: E402
 from raio_x.erros import ErroPersistencia  # noqa: E402
 from raio_x.execucao.fila import Fila  # noqa: E402
-from raio_x.observabilidade import NOME_LOGGER  # noqa: E402
+from raio_x.observabilidade import ARQUIVO_METRICAS, NOME_LOGGER  # noqa: E402
 from raio_x.site import conector, transporte  # noqa: E402
 from raio_x.web import processamento, tarefas_duraveis  # noqa: E402
 from raio_x.web.app import criar_app  # noqa: E402
@@ -124,12 +133,162 @@ def _coleta(linha: dict) -> dict:
     return linha.get("coleta", linha)
 
 
-def _textos(pasta) -> str:
-    return "".join(
-        p.read_text(encoding="utf-8", errors="replace")
-        for p in pasta.rglob("*")
-        if p.is_file()
-    )
+def _textos(pasta: Path) -> str:
+    # Ao fechar a última conexão, o SQLite incorpora o WAL ao banco e remove
+    # os auxiliares. Leia o banco depois deles para cobrir também essa transição.
+    auxiliares = {
+        pasta / PASTA_BANCO / f"{nome}{sufixo}"
+        for nome in ARQUIVOS_BANCO
+        for sufixo in ("-wal", "-shm")
+    }
+    textos = []
+    for arquivo in sorted(pasta.rglob("*"), key=lambda p: p not in auxiliares):
+        try:
+            if S_ISREG(arquivo.stat().st_mode):
+                textos.append(arquivo.read_text(encoding="utf-8", errors="replace"))
+        except FileNotFoundError:
+            if arquivo not in auxiliares:
+                raise
+    return "".join(textos)
+
+
+def _textos_da_saida(tarefas, pasta: Path, prazo=10.0) -> str:
+    """`_textos` depois que o executor terminar o que já recebeu.
+
+    O estado terminal sai antes de a rodada gravar `metricas_rodada.json`. O executor
+    tem uma thread só: uma tarefa vazia só roda depois da que ainda está gravando.
+    """
+    assert tarefas._exec._max_workers == 1
+    tarefas._exec.submit(lambda: None).result(timeout=prazo)
+    return _textos(pasta)
+
+
+@pytest.mark.parametrize("anterior", [False, True], ids=["sem-json", "com-json"])
+@pytest.mark.parametrize("valor", ["limpo", MARCADOR])
+def test_issue_413_varredura_espera_a_publicacao_das_metricas(
+    tmp_path, monkeypatch, valor, anterior
+):
+    chegou, liberar, publicado = (threading.Event() for _ in range(3))
+    publicacao = {}
+    substituir, consultar = os.replace, Path.stat
+
+    def segurar(origem, destino):
+        if Path(destino).name != ARQUIVO_METRICAS:
+            return substituir(origem, destino)
+        publicacao.update(temporario=Path(origem), destino=Path(destino))
+        if anterior:
+            Path(destino).write_text('{"versao": "anterior"}', encoding="utf-8")
+        chegou.set()
+        publicacao["liberada"] = liberar.wait(10)
+        Path(origem).write_text(json.dumps({"valor": valor}), encoding="utf-8")
+        substituir(origem, destino)
+        publicado.set()
+
+    def consultar_apos_publicar(arquivo, **opcoes):
+        # Sem a espera, a varredura lista o temporário e a publicação o leva antes da consulta.
+        if arquivo == publicacao.get("temporario") and not liberar.is_set():
+            liberar.set()
+            assert publicado.wait(10), "a publicação não terminou"
+        return consultar(arquivo, **opcoes)
+
+    monkeypatch.setattr(os, "replace", segurar)
+    tarefas = montar(tmp_path)
+    try:
+        with _app(tmp_path, tarefas) as cliente:
+            assert _enviar(cliente, tmp_path)["estado"] == "concluida"
+            assert chegou.wait(10), "a publicação não começou"
+            destino = publicacao["destino"]
+            assert publicacao["temporario"].exists() and not publicado.is_set()
+            assert destino.exists() is anterior
+
+            submeter = tarefas._exec.submit
+
+            def submeter_e_liberar(*args, **opcoes):
+                futuro = submeter(*args, **opcoes)
+                liberar.set()
+                return futuro
+
+            monkeypatch.setattr(tarefas._exec, "submit", submeter_e_liberar)
+            monkeypatch.setattr(Path, "stat", consultar_apos_publicar)
+            textos = _textos_da_saida(tarefas, tmp_path / "saida")
+    finally:
+        liberar.set()
+
+    assert publicacao["liberada"] and publicado.is_set()
+    assert json.loads(destino.read_text(encoding="utf-8")) == {"valor": valor}
+    assert valor in textos
+    assert (MARCADOR in textos) == (valor == MARCADOR)
+
+
+def test_issue_413_gravacao_que_nao_termina_falha_no_prazo(tmp_path):
+    liberar = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        gravando = executor.submit(liberar.wait, 10)
+        try:
+            with pytest.raises(TimeoutError):
+                _textos_da_saida(SimpleNamespace(_exec=executor), tmp_path, prazo=0.05)
+            assert not gravando.done()
+        finally:
+            liberar.set()
+
+
+@pytest.mark.parametrize("fechar", [False, True], ids=["presente", "removido"])
+@pytest.mark.parametrize("valor", ["limpo", MARCADOR])
+def test_issue_398_leitura_do_wal(tmp_path, monkeypatch, fechar, valor):
+    pasta = tmp_path / "banco"
+    pasta.mkdir()
+    banco = pasta / "sift.sqlite3"
+    wal = pasta / "sift.sqlite3-wal"
+    ler = Path.read_text
+
+    with closing(sqlite3.connect(banco)) as conexao:
+        assert conexao.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        conexao.execute("CREATE TABLE dados (valor TEXT)")
+        conexao.execute("INSERT INTO dados VALUES (?)", (valor,))
+        conexao.commit()
+        assert valor.encode() in wal.read_bytes()
+        assert valor.encode() not in banco.read_bytes()
+
+        def ler_apos_fechamento(arquivo, **opcoes):
+            if arquivo == wal and fechar:
+                conexao.close()
+                assert not wal.exists()
+            return ler(arquivo, **opcoes)
+
+        monkeypatch.setattr(Path, "read_text", ler_apos_fechamento)
+        textos = _textos(tmp_path)
+        assert wal.exists() is not fechar
+        assert valor in textos
+        assert (MARCADOR in textos) == (valor == MARCADOR)
+
+
+def test_issue_398_marcador_em_arquivo_estavel(tmp_path):
+    arquivo = tmp_path / "resultado.json"
+    arquivo.write_text("{}", encoding="utf-8")
+    assert MARCADOR not in _textos(tmp_path)
+    arquivo.write_text(f'["{MARCADOR}"]', encoding="utf-8")
+    assert MARCADOR in _textos(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("nome", "erro"),
+    [("resultado.json", FileNotFoundError), ("sift.sqlite3-wal", PermissionError)],
+)
+def test_issue_398_propaga_erro_de_leitura(tmp_path, monkeypatch, nome, erro):
+    pasta = tmp_path / "banco"
+    pasta.mkdir()
+    alvo = pasta / nome
+    alvo.touch()
+    ler = Path.read_text
+
+    def falhar(arquivo, **opcoes):
+        if arquivo == alvo:
+            raise erro("falha de leitura")
+        return ler(arquivo, **opcoes)
+
+    monkeypatch.setattr(Path, "read_text", falhar)
+    with pytest.raises(erro, match="falha de leitura"):
+        _textos(tmp_path)
 
 
 def _coletas_do_banco(tmp_path, run_id) -> dict:
@@ -194,7 +353,7 @@ def test_issue_302_um_site_sempre_com_erro_conclui_ativa_e_as_rotas_respondem(
     assert len(lidas["/api/fila"].json()["lojas"]) == 3
     assert ERRO_INESPERADO in caplog.messages
     assert MARCADOR not in "".join(r.text for r in lidas.values()) + caplog.text
-    assert MARCADOR not in _textos(ruins / "saida")
+    assert MARCADOR not in _textos_da_saida(tarefas, ruins / "saida")
 
 
 def test_issue_302_erro_so_na_primeira_tentativa_nao_tem_aviso(tmp_path):
@@ -235,7 +394,7 @@ def test_issue_302_os_tres_com_erro_falha_e_mantem_o_lote_anterior(tmp_path, cap
     ] * 3
     assert len(verificador.chamadas) == chamadas
     assert MARCADOR not in str(ruim) + lotes.text + caplog.text
-    assert MARCADOR not in _textos(tmp_path / "saida")
+    assert MARCADOR not in _textos_da_saida(tarefas, tmp_path / "saida")
 
 
 def test_issue_302_os_tres_fora_do_ar_saem_como_na_memoria(tmp_path):
@@ -303,8 +462,12 @@ def test_issue_302_falha_na_verificacao_so_afeta_a_linha_dela(
     tmp_path, caplog, falhas, sem_verificacao
 ):
     verificador = _Verificador(falhas)
-    with caplog.at_level(logging.INFO, logger=NOME_LOGGER):
-        tarefa = _rodar(tmp_path, _Sites(), verificador)
+    tarefas = montar(tmp_path, buscador=_Sites(), verificar_fn=verificador)
+    with (
+        caplog.at_level(logging.INFO, logger=NOME_LOGGER),
+        _app(tmp_path, tarefas) as cliente,
+    ):
+        tarefa = _enviar(cliente, tmp_path)
 
     linhas = _linhas(tmp_path, tarefa["lote_id"])
     assert (tarefa["estado"], tarefa["erro"]) == ("concluida", None)
@@ -319,7 +482,7 @@ def test_issue_302_falha_na_verificacao_so_afeta_a_linha_dela(
         )
         assert "erro_na_verificacao_da_linha" in caplog.messages
     assert MARCADOR not in str(tarefa) + caplog.text
-    assert MARCADOR not in _textos(tmp_path / "saida")
+    assert MARCADOR not in _textos_da_saida(tarefas, tmp_path / "saida")
 
 
 # ------------------------------------------------------------------ queda e pausa
