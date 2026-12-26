@@ -47,8 +47,8 @@ servico = ServicoEvidencias(
 | `registrar_claim(ws, *, alvo, campo, valor, dimensao, natureza, claim_id=None)` | Cria o Claim. O mesmo `claim_id` com o mesmo conteúdo é idempotente; com outro conteúdo, `RegistroImutavel`. |
 | `registrar_evidencia(ws, *, snapshot_id, trecho, url_origem, tipo, observation_id=None, evidence_id=None)` | Cria a Evidence depois da validação literal (abaixo). |
 | `vincular(ws, claim_id, evidence_id)` | Grava o EvidenceRef com a decisão de relevância. |
-| `evidencias_do_claim(ws, claim_id)` | Todas as Evidences ligadas, inclusive as que não sustentam, na ordem do vínculo. |
-| `situacao(ws, claim_id, *, prazo)` | O estado, o valor vigente e as evidências com prazo único. |
+| `evidencias_do_claim(ws, claim_id)` | Histórico completo na ordem do vínculo, inclusive evidências substituídas e as que não sustentam o Claim. |
+| `situacao(ws, claim_id, *, prazo)` | O estado, o valor vigente e as evidências não substituídas com prazo único. |
 | `situacao_por_politica(ws, claim_id, *, politica)` | Os mesmos dados com a validade por campo e origem de cada evidência. |
 | `registrar_revisao(ws, claim_id, *, revisor, motivo, valor_corrigido)` | Acrescenta uma correção humana. |
 | `historico(ws, claim_id)` / `valor_vigente(ws, claim_id)` | Versões do Claim e o valor da última. |
@@ -154,7 +154,9 @@ Uma Evidence com observação sai do cálculo quando outra Evidence com observa�
 
 A comparação usa o instante de `coletada_em` do Snapshot, independentemente da ordem de gravação. Empate, coleta futura, tentativa sem evidência ou página que falhou não substituem o apoio anterior. O serviço considera todos os campos da página antes de verificar conflito. Se a nova coleta traz a razão social e deixou de trazer o telefone, o telefone antigo perde o apoio daquela página. Outra página continua com a própria data e o próprio prazo.
 
-A consulta mantém os vínculos originais em `evidencias`, com as datas e restrições de acesso. Ela não relê o conteúdo nem grava no banco. Se todos os apoios foram substituídos, o estado é `desatualizado`, com `prazo` e `vence_em` nulos. Nos demais casos, só os vínculos não substituídos participam da tabela abaixo, na ordem indicada.
+Nas duas consultas de situação, `evidencias` contém os vínculos não substituídos, inclusive os divergentes. Se a mesma página mostrar os valores A, B e A em três coletas sucessivas, a cobertura cita apenas a terceira coleta como apoio para A. A primeira continua em `evidencias_do_claim`, com a data e as restrições de acesso originais.
+
+A consulta não relê o conteúdo nem grava no banco. Se todos os apoios foram substituídos, o estado é `desatualizado`, com `prazo` e `vence_em` nulos. Nos demais casos, só os vínculos não substituídos participam da tabela abaixo, na ordem indicada.
 
 | Estado | Condição |
 | --- | --- |
@@ -296,7 +298,7 @@ raio-x evidencias claim CLAIM_ID --saida saida/ [--prazo-dias 30] [--workspace b
 
 O comando lê `saida/banco/sift.sqlite3` com o esquema de evidências da migração `0007` já aplicado. Banco ausente, esquema pendente ou Claim inexistente no Workspace retornam código 1. A consulta preserva os arquivos do banco e dispensa o arquivo de snapshots.
 
-O JSON traz o Claim, a situação (estado, valor vigente e prazo usado), as evidências (com relevância e método de cada vínculo) e o histórico de revisões do Workspace pedido (padrão: o do Beta). Numa fonte restrita, `trecho` e `valor_evidenciado` saem `null`, com o hash.
+O JSON traz o Claim, a situação (estado, valor vigente e prazo usado), as evidências não substituídas (com relevância e método de cada vínculo) e o histórico de revisões do Workspace pedido (padrão: o do Beta). Numa fonte restrita, `trecho` e `valor_evidenciado` saem `null`, com o hash.
 
 Sem `--prazo-dias`, o comando lê a política versionada. O objeto `situacao` contém `estado`, `valor_vigente`, `prazo_dias`, `regra`, `versao`, `politica` (hash) e `vence_em` (ISO 8601 em UTC). Sem avaliação de validade, prazo, regra e vencimento saem `null`. Uma recusa de frescor retorna código 1 com o motivo em stderr.
 

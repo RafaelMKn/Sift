@@ -20,6 +20,7 @@ from evidencias_sqlite_suporte import AGORA, abrir_backend, servico_sobre
 from raio_x.evidencias import EstadoClaim, TrechoNaoEncontrado
 from raio_x.execucao.cadastro import POLITICA as RFB
 from raio_x.frescor import PoliticaFrescor
+from raio_x.rubricas import avaliar_cobertura
 from raio_x.site.manifesto import FONTE_SITES
 
 DIA = timedelta(days=1)
@@ -132,15 +133,20 @@ class Cenario:
             AGORA,
         )
 
-    def conferir(self, claim, estado, *historico, vence=None, prazo=10 * DIA):
+    def conferir(
+        self, claim, estado, *historico, atuais=None, vence=None, prazo=10 * DIA
+    ):
         chave = claim.workspace_id, claim.claim_id
         fixo = self.s.situacao(*chave, prazo=prazo)
         atual = self.s.situacao_por_politica(*chave, politica=POLITICA)
         assert fixo.estado is atual.estado is estado
         assert atual.vence_em == vence
         assert atual.politica == POLITICA.hash
-        assert fixo.evidencias == atual.evidencias == self.s.evidencias_do_claim(*chave)
-        assert tuple(e.evidencia for e in atual.evidencias) == historico
+        vinculos = self.s.evidencias_do_claim(*chave)
+        assert tuple(e.evidencia for e in vinculos) == historico
+        esperadas = historico if atuais is None else atuais
+        assert fixo.evidencias == atual.evidencias
+        assert tuple(e.evidencia for e in atual.evidencias) == esperadas
         return atual
 
 
@@ -166,7 +172,7 @@ def test_issue_394_razao_social_por_coleta_sem_regravar(c, inverter):
         for db in conexoes:
             db.execute("PRAGMA query_only=ON")
     for _ in range(2):
-        historica = c.conferir(antiga, EstadoClaim.DESATUALIZADO, velha)
+        historica = c.conferir(antiga, EstadoClaim.DESATUALIZADO, velha, atuais=())
         assert historica.prazo is None
         c.conferir(nova, EstadoClaim.OBSERVADO, recente, vence=NOVA + 10 * DIA)
         assert c.s.historico(WS_A, primeiro.claim_id) == revisoes
@@ -177,12 +183,36 @@ def test_issue_394_razao_social_por_coleta_sem_regravar(c, inverter):
             db.execute("PRAGMA query_only=OFF")
 
 
+@pytest.mark.parametrize("por_politica", [False, True])
+def test_issue_394_retorno_ao_valor_inicial_cita_so_a_terceira_coleta(c, por_politica):
+    a, b = c.claim(NOME), c.claim(NOVO)
+    chave = WS_A, a.claim_id
+
+    def consultar():
+        if por_politica:
+            return c.s.situacao_por_politica(*chave, politica=POLITICA)
+        return c.s.situacao(*chave, prazo=10 * DIA)
+
+    primeira = c.pagina(a, "primeira", INICIO)
+    antes = consultar()
+    assert avaliar_cobertura("outro", [antes]).evidencias == (primeira.evidence_id,)
+    c.pagina(b, "segunda", NOVA)
+    assert consultar().estado is EstadoClaim.DESATUALIZADO
+    c.relogio.avancar(DIA)
+    terceira = c.pagina(a, "terceira", NOVA + DIA)
+    retorno = consultar()
+    assert retorno.estado is EstadoClaim.OBSERVADO
+    assert avaliar_cobertura("outro", [retorno]).evidencias == (terceira.evidence_id,)
+    assert tuple(e.evidencia for e in retorno.evidencias) == (terceira,)
+    assert c.s.evidencias_do_claim(*chave) == antes.evidencias + retorno.evidencias
+
+
 def test_issue_394_telefone_retirado_e_observacao_compartilhada(c):
     a, b = c.claim(), c.claim(alvo=OUTRO_ALVO)
     tel = c.pagina(a, "tel", INICIO)
     c.s.vincular(WS_A, b.claim_id, tel.evidence_id)
     c.pagina(c.claim(NOVO), "sem-telefone", NOVA)
-    c.conferir(a, EstadoClaim.DESATUALIZADO, tel)
+    c.conferir(a, EstadoClaim.DESATUALIZADO, tel, atuais=())
     c.conferir(b, EstadoClaim.OBSERVADO, tel, vence=INICIO + 10 * DIA)
 
 
@@ -191,7 +221,9 @@ def test_issue_394_telefone_mantido(c):
     velha = c.pagina(claim, "anterior", INICIO)
     nova = c.pagina(claim, "atual", NOVA)
     c.relogio.avancar(10 * DIA)
-    c.conferir(claim, EstadoClaim.OBSERVADO, velha, nova, vence=NOVA + 10 * DIA)
+    c.conferir(
+        claim, EstadoClaim.OBSERVADO, velha, nova, atuais=(nova,), vence=NOVA + 10 * DIA
+    )
 
 
 def test_issue_394_apoio_independente_no_limite_e_depois(c):
@@ -202,7 +234,13 @@ def test_issue_394_apoio_independente_no_limite_e_depois(c):
     c.relogio.avancar(DIA)
     for estado in (EstadoClaim.OBSERVADO, EstadoClaim.DESATUALIZADO):
         atual = c.conferir(
-            claim, estado, outra, tel, vence=INICIO + 2 * DIA, prazo=3 * DIA
+            claim,
+            estado,
+            outra,
+            tel,
+            atuais=(outra,),
+            vence=INICIO + 2 * DIA,
+            prazo=3 * DIA,
         )
         assert atual.prazo.dias == 3
         assert atual.prazo.regra == "fonte"
@@ -257,7 +295,7 @@ def test_issue_394_livre_substituida_nao_libera_restrita(c):
     claim = c.claim()
     livre = c.pagina(claim, "livre", INICIO)
     restrita = c.pagina(claim, "restrita", NOVA, fonte=POLITICA_RESTRITA)
-    atual = c.conferir(claim, EstadoClaim.RESTRITO, livre, restrita)
+    atual = c.conferir(claim, EstadoClaim.RESTRITO, livre, restrita, atuais=(restrita,))
     assert atual.evidencias[-1].ref.valor_evidenciado is None
     assert restrita.trecho is None
 
@@ -268,7 +306,7 @@ def test_issue_394_alvo_explicito_so_substitui_apos_coleta(c):
     c.pagina(c.claim(NOVO), "posterior", NOVA + DIA, alvo_obs=ALVO)
     c.conferir(claim, EstadoClaim.OBSERVADO, tel, vence=INICIO + 10 * DIA)
     c.relogio.avancar(DIA)
-    c.conferir(claim, EstadoClaim.DESATUALIZADO, tel)
+    c.conferir(claim, EstadoClaim.DESATUALIZADO, tel, atuais=())
 
 
 def test_issue_394_vinculo_divergente_nao_ressuscita_conflito(c):
@@ -277,5 +315,12 @@ def test_issue_394_vinculo_divergente_nao_ressuscita_conflito(c):
     c.s.vincular(WS_A, nova.claim_id, anterior.evidence_id)
     atual = c.pagina(nova, "nova", NOVA)
     c.s.vincular(WS_A, antiga.claim_id, atual.evidence_id)
-    c.conferir(antiga, EstadoClaim.DESATUALIZADO, anterior, atual)
-    c.conferir(nova, EstadoClaim.OBSERVADO, anterior, atual, vence=NOVA + 10 * DIA)
+    c.conferir(antiga, EstadoClaim.DESATUALIZADO, anterior, atual, atuais=(atual,))
+    c.conferir(
+        nova,
+        EstadoClaim.OBSERVADO,
+        anterior,
+        atual,
+        atuais=(atual,),
+        vence=NOVA + 10 * DIA,
+    )

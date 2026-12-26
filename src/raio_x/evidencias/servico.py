@@ -635,15 +635,15 @@ class ServicoEvidencias:
             )
         claim = self._claim_de(ws, claim_id)
         agora = datetime.fromisoformat(self._instante())
-        todas, apoios, conflito = self._para_calculo(claim, agora)
+        todas, atuais, conflito = self._para_calculo(claim, agora)
         estado = derivar_estado(
-            apoios,
+            sustentam(atuais),
             conflito=conflito,
             houve_apoio=bool(sustentam(todas)),
             agora=agora,
             prazo=prazo,
         )
-        return SituacaoDoClaim(claim, estado, self.valor_vigente(ws, claim_id), todas)
+        return SituacaoDoClaim(claim, estado, self.valor_vigente(ws, claim_id), atuais)
 
     def situacao_por_politica(
         self, workspace_id: str, claim_id: str, *, politica: PoliticaFrescor
@@ -652,7 +652,8 @@ class ServicoEvidencias:
         ws = validar_workspace(workspace_id)
         claim = self._claim_de(ws, claim_id)
         agora = self._agora()
-        todas, apoios, conflito = self._para_calculo(claim, agora)
+        todas, atuais, conflito = self._para_calculo(claim, agora)
+        apoios = sustentam(atuais)
         estado = estado_antes_do_frescor(
             apoios, conflito=conflito, houve_apoio=bool(sustentam(todas))
         )
@@ -677,7 +678,7 @@ class ServicoEvidencias:
             claim,
             estado,
             self.valor_vigente(ws, claim_id),
-            todas,
+            atuais,
             prazo,
             vence_em,
             politica.hash,
@@ -716,7 +717,7 @@ class ServicoEvidencias:
     def _para_calculo(
         self, claim: Claim, agora: datetime
     ) -> tuple[tuple[EvidenciaDoClaim, ...], tuple[EvidenciaDoClaim, ...], bool]:
-        """Histórico do Claim, apoios não substituídos e conflito atual."""
+        """Histórico do Claim, vínculos não substituídos e conflito atual."""
         ws, alvo = claim.workspace_id, claim.alvo
         linhas = self._arm.listar_claims_do_alvo(ws, alvo.tipo, alvo.id)
         por_claim = {irmao: self._vinculos(irmao) for irmao in map(_claim, linhas)}
@@ -731,11 +732,11 @@ class ServicoEvidencias:
             (e for e in unicas.values() if self._observada_no_alvo(e, alvo)),
             agora=agora,
         )
-        apoios = sustentam(e for e in todas if e.ref.evidence_id not in substituidas)
+        atuais = tuple(e for e in todas if e.ref.evidence_id not in substituidas)
         conflito = not aceita_varios_valores(claim.campo) and em_conflito(
             self._valores_por_evidencia(claim, por_claim, substituidas)
         )
-        return todas, apoios, conflito
+        return todas, atuais, conflito
 
     @staticmethod
     def _valores_por_evidencia(
