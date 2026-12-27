@@ -67,7 +67,8 @@ export function impedimento(leitura: LeituraSite) {
     case null:
       return "O site ainda não foi lido.";
     case "sem_cnpj":
-      if (leitura.acao_adicional === "confirmar_site" && leitura.dominio) return null;
+      if (leitura.acao_adicional === "confirmar_site" && leitura.dominio)
+        return null;
   }
   return "A confirmação não está disponível para esta empresa.";
 }

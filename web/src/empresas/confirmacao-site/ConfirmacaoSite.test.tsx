@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConfirmacaoSite } from "./ConfirmacaoSite";
 import type { LeituraSite, Props } from "./identidade";
 
@@ -25,7 +25,7 @@ const inicial: LeituraSite = {
   temCnpj: true,
   dominio: "oficina.example",
   situacao_do_site: "sem_cnpj",
-  acao: "confirmar_site",
+  acao_adicional: "confirmar_site",
   trechos: [trecho],
   confirmacao: null,
   situacao: "Pendente",
@@ -41,7 +41,7 @@ const registro = {
 };
 const confirmada = {
   ...inicial,
-  acao: null,
+  acao_adicional: null,
   confirmacao: registro,
   situacao: "Pronta",
 };
@@ -53,30 +53,51 @@ const enviar = () =>
 const digitar = (campo: HTMLElement, value: string) =>
   fireEvent.change(campo, { target: { value } });
 
-function respostaPendente() {
-  let resolve!: (leitura: LeituraSite) => void;
-  const promise = new Promise<LeituraSite>((resolver) => {
+function pendencia<T>() {
+  let resolve!: (valor: T) => void;
+  const promise = new Promise<T>((resolver) => {
     resolve = resolver;
   });
   return { resolve, promise };
 }
 
+const gravada = {
+  id: registro.id,
+  alvo_id: contexto.establishment_id,
+  dominio: registro.dominio,
+  evidence_id: trecho.evidence_id,
+  confirmado_por: registro.confirmado_por,
+  motivo: registro.motivo,
+  em: registro.em,
+  desfeita_em: null,
+  desfeita_por: null,
+};
+const resposta = (status = 200, corpo: unknown = gravada) =>
+  new Response(JSON.stringify(corpo), { status });
+const recusa = (status: number, mensagem: string) =>
+  resposta(status, { detail: { codigo: "sintetico", mensagem } });
+
+/** O que saiu pela rede: rota e corpo de cada pedido. */
+const pedidos = (rede: ReturnType<typeof vi.fn<typeof fetch>>) =>
+  rede.mock.calls.map(([rota, envio]) => [
+    rota,
+    JSON.parse(String(envio?.body)),
+  ]);
+
+afterEach(() => vi.unstubAllGlobals());
+
 function montar(leitura: LeituraSite = inicial) {
-  const confirmar = vi.fn<Props["confirmar"]>().mockResolvedValue(confirmada);
-  const desfazer = vi.fn<Props["desfazer"]>().mockResolvedValue(inicial);
-  const reler = vi.fn<Props["reler"]>().mockResolvedValue(inicial);
+  const rede = vi.fn<typeof fetch>().mockImplementation(async () => resposta());
+  vi.stubGlobal("fetch", rede);
+  const reler = vi
+    .fn<Props["reler"]>()
+    .mockResolvedValue(leitura.confirmacao ? inicial : confirmada);
   const tela = (valor: LeituraSite) => (
-    <ConfirmacaoSite
-      leitura={valor}
-      confirmar={confirmar}
-      desfazer={desfazer}
-      reler={reler}
-    />
+    <ConfirmacaoSite leitura={valor} reler={reler} />
   );
   const { rerender } = render(tela(leitura));
   return {
-    confirmar,
-    desfazer,
+    rede,
     reler,
     atualizar: (valor: LeituraSite) => rerender(tela(valor)),
   };
@@ -118,7 +139,7 @@ it.each<[Partial<LeituraSite>, RegExp]>([
   [{ situacao_do_site: null }, /site ainda não foi lido/],
   [{ temCnpj: false }, /empresa não tem CNPJ/],
   [{ situacao_do_site: "varias_unidades" }, /outras unidades/],
-  [{ acao: null }, /confirmação não está disponível/i],
+  [{ acao_adicional: null }, /confirmação não está disponível/i],
   [{ situacao_do_site: "confirmada" }, /não precisa de confirmação/i],
 ])("não oferece confirmação para %o", (mudanca, mensagem) => {
   montar({ ...inicial, ...mudanca });
@@ -147,12 +168,15 @@ it("recusa trechos alheios, vazios ou sem fonte segura", () => {
   expect(enviar()).toBeDisabled();
 });
 
+const CONFIRMAR = "/api/confirmacoes-de-site";
+const DESFAZER = `${CONFIRMAR}/conf-a/desfazer`;
+const pessoa = { nome: "Equipe teste", motivo: "Conferência local" };
+
 describe.each([false, true])("desfazer = %s", (desfaz) => {
   it("valida os campos aparados, exige trecho só ao confirmar e não duplica o envio", async () => {
-    const { desfazer, confirmar } = montar(desfaz ? confirmada : inicial);
-    const pendente = respostaPendente();
-    const acao = desfaz ? desfazer : confirmar;
-    acao.mockReturnValue(pendente.promise);
+    const { rede, reler } = montar(desfaz ? confirmada : inicial);
+    const pendente = pendencia<Response>();
+    rede.mockReturnValue(pendente.promise);
     const limite = "🌱".repeat(200);
     const texto = "a".repeat(2000);
     digitar(nome(), limite);
@@ -169,31 +193,38 @@ describe.each([false, true])("desfazer = %s", (desfaz) => {
         digitar(campo, invalido);
         expect(enviar()).toBeDisabled();
         fireEvent.submit(campo.closest("form") as HTMLFormElement);
-        expect(acao).not.toHaveBeenCalled();
+        expect(rede).not.toHaveBeenCalled();
       }
       digitar(campo, `  ${valor}  `);
       expect(enviar()).toBeEnabled();
     }
     await userEvent.setup().dblClick(enviar());
     fireEvent.submit(nome().closest("form") as HTMLFormElement);
-    expect(acao).toHaveBeenCalledTimes(1);
-    expect(acao).toHaveBeenCalledWith(
-      limite,
-      texto,
-      desfaz ? registro.id : trecho.evidence_id,
-    );
+    expect(pedidos(rede)).toEqual([
+      desfaz
+        ? [DESFAZER, { nome: limite, motivo: texto }]
+        : [
+            CONFIRMAR,
+            {
+              alvo_id: "unidade-a",
+              evidence_id: "ev-a",
+              nome: limite,
+              motivo: texto,
+            },
+          ],
+    ]);
     expect(enviar()).toBeDisabled();
-    await act(async () => pendente.resolve(desfaz ? inicial : confirmada));
+    expect(reler).not.toHaveBeenCalled();
+    await act(async () => pendente.resolve(resposta()));
+    expect(
+      await screen.findByText(/Situação da empresa: (Pronta|Pendente)/),
+    ).toHaveFocus();
+    expect(reler).toHaveBeenCalledTimes(1);
     expect(nome()).toHaveValue("");
-    expect(screen.getByRole("status")).toHaveFocus();
   });
   it("mantém o texto na falha de rede sem repetir dados do erro", async () => {
-    const { desfazer, confirmar, reler } = montar(
-      desfaz ? confirmada : inicial,
-    );
-    (desfaz ? desfazer : confirmar).mockRejectedValue(
-      new Error("marcador privado"),
-    );
+    const { rede, reler } = montar(desfaz ? confirmada : inicial);
+    rede.mockRejectedValue(new Error("marcador privado"));
     preencher();
     fireEvent.click(enviar());
     expect(await screen.findByText(/conexão/)).toHaveFocus();
@@ -203,10 +234,36 @@ describe.each([false, true])("desfazer = %s", (desfaz) => {
     expect(enviar()).toBeEnabled();
     expect(reler).not.toHaveBeenCalled();
   });
+  it("mostra a recusa do servidor e mantém o texto, sem reler", async () => {
+    const { rede, reler } = montar(desfaz ? confirmada : inicial);
+    rede.mockImplementation(async () => recusa(503, "O banco está ocupado."));
+    preencher();
+    fireEvent.click(enviar());
+    expect(await screen.findByText("O banco está ocupado.")).toHaveFocus();
+    expect(motivo()).toHaveValue("  Conferência local  ");
+    expect(enviar()).toBeEnabled();
+    expect(reler).not.toHaveBeenCalled();
+  });
+  it("gravou mas não releu: não reenvia e pede para atualizar", async () => {
+    const { rede, reler } = montar(desfaz ? confirmada : inicial);
+    reler.mockRejectedValueOnce(new Error());
+    preencher();
+    fireEvent.click(enviar());
+    expect(
+      await screen.findByText(/Não foi possível atualizar a situação/),
+    ).toHaveTextContent(desfaz ? /desfeita/ : /registrada/);
+    expect(enviar()).toBeDisabled();
+    expect(nome()).toHaveValue("");
+    expect(screen.queryByLabelText("Motivo anterior")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Atualizar situação" }));
+    expect(await screen.findByText(/Situação atualizada/)).toHaveFocus();
+    expect(rede).toHaveBeenCalledTimes(1);
+    expect(reler).toHaveBeenCalledTimes(2);
+  });
 });
 
 it("confirma por teclado, mostra o que veio e desfaz com aviso e novos dados", async () => {
-  const { confirmar, desfazer } = montar();
+  const { rede, reler } = montar();
   const usuario = userEvent.setup();
   await usuario.tab();
   expect(radio()).toHaveFocus();
@@ -220,13 +277,17 @@ it("confirma por teclado, mostra o que veio e desfaz com aviso e novos dados", a
   await usuario.keyboard("y");
   await usuario.tab();
   await usuario.keyboard("{Enter}{Enter}");
-  expect(confirmar).toHaveBeenCalledTimes(1);
-  expect(confirmar).toHaveBeenCalledWith("x", "y", "ev-a");
   expect(
-    screen.getByRole("heading", {
+    await screen.findByRole("heading", {
       name: "Site confirmado por Operação A em 24/12/2026",
     }),
   ).toBeVisible();
+  expect(pedidos(rede)).toEqual([
+    [
+      CONFIRMAR,
+      { alvo_id: "unidade-a", evidence_id: "ev-a", nome: "x", motivo: "y" },
+    ],
+  ]);
   expect(screen.getByText(registro.motivo)).toBeVisible();
   expect(screen.getByText(registro.trecho)).toBeVisible();
   expect(screen.queryByText(/CNPJ (foi )?encontrado/i)).toBeNull();
@@ -234,20 +295,17 @@ it("confirma por teclado, mostra o que veio e desfaz com aviso e novos dados", a
   expect(screen.getByText(/deixa de estar pronta/)).toBeVisible();
   expect(enviar()).toBeDisabled();
   preencher();
+  reler.mockResolvedValue(inicial);
   await usuario.click(enviar());
-  expect(desfazer).toHaveBeenCalledWith(
-    "Equipe teste",
-    "Conferência local",
-    "conf-a",
-  );
-  expect(screen.getByText("Pendente")).toBeVisible();
+  expect(await screen.findByText("Pendente")).toBeVisible();
+  expect(pedidos(rede)[1]).toEqual([DESFAZER, pessoa]);
   expect(radio()).not.toBeChecked();
   expect(screen.getByRole("status")).toHaveTextContent(/desfeita/);
 });
 
 it("com outro impedimento, não deduz prontidão da confirmação", async () => {
-  const { confirmar } = montar();
-  confirmar.mockResolvedValue({
+  const { reler } = montar();
+  reler.mockResolvedValue({
     ...confirmada,
     situacao: "Pendente",
     impedimentos: ["Contato sem aprovação"],
@@ -259,11 +317,15 @@ it("com outro impedimento, não deduz prontidão da confirmação", async () => 
   expect(screen.queryByText("Pronta")).toBeNull();
 });
 
-it.each([true, false])(
-  "409 relê uma vez e só mantém a seleção ainda válida (%s)",
-  async (valido) => {
-    const { confirmar, reler } = montar();
-    confirmar.mockRejectedValue({ status: 409 });
+it.each([
+  [409, true],
+  [409, false],
+  [404, false],
+])(
+  "%i relê uma vez e só mantém a seleção ainda válida (%s)",
+  async (status, valido) => {
+    const { rede, reler } = montar();
+    rede.mockImplementation(async () => recusa(status, "Recusa sintética."));
     reler.mockResolvedValue({
       ...inicial,
       trechos: [valido ? trecho : { ...trecho, trecho: "Outro texto" }],
@@ -272,7 +334,7 @@ it.each([true, false])(
     fireEvent.click(enviar());
     expect(await screen.findByText(/Situação atualizada/)).toHaveFocus();
     expect(reler).toHaveBeenCalledTimes(1);
-    expect(confirmar).toHaveBeenCalledTimes(1);
+    expect(rede).toHaveBeenCalledTimes(1);
     expect(nome()).toHaveValue("  Equipe teste ");
     expect(motivo()).toHaveValue("  Conferência local  ");
     expect(radio()).toHaveProperty("checked", valido);
@@ -281,8 +343,8 @@ it.each([true, false])(
 );
 
 it("409 terminal mantém rascunho separado e foco após remover a ação", async () => {
-  const { confirmar, reler } = montar();
-  confirmar.mockRejectedValue({ status: 409 });
+  const { rede, reler } = montar();
+  rede.mockImplementation(async () => recusa(409, "Recusa sintética."));
   reler.mockResolvedValue(confirmada);
   preencher();
   fireEvent.click(enviar());
@@ -297,8 +359,8 @@ it("409 terminal mantém rascunho separado e foco após remover a ação", async
 });
 
 it("falha ao reler um conflito bloqueia nova gravação até atualizar", async () => {
-  const { desfazer, reler } = montar(confirmada);
-  desfazer.mockRejectedValue({ status: 409 });
+  const { rede, reler } = montar(confirmada);
+  rede.mockImplementation(async () => recusa(409, "Recusa sintética."));
   reler.mockRejectedValueOnce(new Error()).mockResolvedValue({
     ...confirmada,
     confirmacao: { ...registro, id: "outra" },
@@ -314,19 +376,20 @@ it("falha ao reler um conflito bloqueia nova gravação até atualizar", async (
   expect(screen.getByLabelText("Nome anterior")).toHaveValue("  Equipe teste ");
   expect(screen.getByLabelText("Nome anterior")).toHaveAttribute("readonly");
   expect(enviar()).toBeDisabled();
-  expect(desfazer).toHaveBeenCalledTimes(1);
+  expect(rede).toHaveBeenCalledTimes(1);
 });
 
 it.each(["workspace_id", "company_id", "establishment_id"] as const)(
   "limpa dados na troca de %s e ignora retorno tardio",
   async (campo) => {
-    const { atualizar, confirmar } = montar();
-    const pendente = respostaPendente();
-    confirmar.mockReturnValue(pendente.promise);
+    const { atualizar, rede, reler } = montar();
+    const pendente = pendencia<Response>();
+    rede.mockReturnValue(pendente.promise);
     preencher();
     fireEvent.click(enviar());
     atualizar({ ...inicial, [campo]: "outro" });
-    await act(async () => pendente.resolve(confirmada));
+    await act(async () => pendente.resolve(resposta()));
+    expect(reler).not.toHaveBeenCalled();
     expect(nome()).toHaveValue("");
     expect(motivo()).toHaveValue("");
     expect(screen.queryByRole("radio")).toBeNull();
@@ -335,8 +398,8 @@ it.each(["workspace_id", "company_id", "establishment_id"] as const)(
 );
 
 it("não aceita uma leitura de outro contexto nem revela seus dados", async () => {
-  const { confirmar } = montar();
-  confirmar.mockResolvedValue({ ...confirmada, company_id: "outra" });
+  const { reler } = montar();
+  reler.mockResolvedValue({ ...confirmada, company_id: "outra" });
   preencher();
   fireEvent.click(enviar());
   expect(
@@ -348,7 +411,7 @@ it("não aceita uma leitura de outro contexto nem revela seus dados", async () =
 it("revalida a permissão e não ressuscita uma seleção retirada", () => {
   const { atualizar } = montar();
   preencher();
-  atualizar({ ...inicial, acao: null });
+  atualizar({ ...inicial, acao_adicional: null });
   expect(screen.queryByRole("radio")).toBeNull();
   atualizar({ ...inicial });
   expect(radio()).not.toBeChecked();
@@ -361,7 +424,7 @@ it("só envia a evidência escolhida e não persiste o rascunho", async () => {
   const salvar = vi.spyOn(Storage.prototype, "setItem");
   const log = vi.spyOn(console, "log");
   try {
-    const { confirmar } = montar({
+    const { rede } = montar({
       ...inicial,
       enderecoProtegido: false,
       trechos: [
@@ -380,11 +443,17 @@ it("só envia a evidência escolhida e não persiste o rascunho", async () => {
     digitar(motivo(), "Motivo sintético");
     fireEvent.click(enviar());
     await screen.findByText("Pronta");
-    expect(confirmar).toHaveBeenCalledWith(
-      "Equipe teste",
-      "Motivo sintético",
-      "ev-b",
-    );
+    expect(pedidos(rede)).toEqual([
+      [
+        CONFIRMAR,
+        {
+          alvo_id: "unidade-a",
+          evidence_id: "ev-b",
+          nome: "Equipe teste",
+          motivo: "Motivo sintético",
+        },
+      ],
+    ]);
     expect(window.location.href).toBe(url);
     expect(salvar).not.toHaveBeenCalled();
     expect(log).not.toHaveBeenCalled();
@@ -395,23 +464,27 @@ it("só envia a evidência escolhida e não persiste o rascunho", async () => {
 });
 
 it("409 com permissão revogada anuncia o motivo e preserva o texto sem novo envio", async () => {
-  const { confirmar, reler } = montar();
-  confirmar.mockRejectedValue({ status: 409 });
-  const nova = respostaPendente();
+  const { rede, reler } = montar();
+  rede.mockImplementation(async () => recusa(409, "Recusa sintética."));
+  const nova = pendencia<LeituraSite>();
   reler.mockReturnValue(nova.promise);
   preencher();
   fireEvent.click(enviar());
   await screen.findByText(/A situação mudou/);
   expect(enviar()).toBeDisabled();
   await act(async () =>
-    nova.resolve({ ...inicial, acao: null, situacao_do_site: "divergente" }),
+    nova.resolve({
+      ...inicial,
+      acao_adicional: null,
+      situacao_do_site: "divergente",
+    }),
   );
   expect(screen.getByRole("status")).toHaveFocus();
   expect(screen.getByRole("status")).toHaveTextContent(/mostra outro CNPJ/);
   expect(screen.getAllByText(/mostra outro CNPJ/)).toHaveLength(1);
   expect(screen.getByLabelText("Nome anterior")).toHaveValue("  Equipe teste ");
   expect(screen.queryByRole("button")).toBeNull();
-  expect(confirmar).toHaveBeenCalledTimes(1);
+  expect(rede).toHaveBeenCalledTimes(1);
 });
 
 it("não aceita evidência sem unidade identificada nem um id ambíguo", () => {
@@ -429,13 +502,17 @@ it("não aceita evidência sem unidade identificada nem um id ambíguo", () => {
 });
 
 it("ignora uma resposta anterior após nova leitura da mesma unidade", async () => {
-  const { confirmar, atualizar } = montar();
-  const anterior = respostaPendente();
-  confirmar.mockReturnValue(anterior.promise);
+  const { rede, atualizar } = montar();
+  const anterior = pendencia<Response>();
+  rede.mockReturnValue(anterior.promise);
   preencher();
   fireEvent.click(enviar());
-  atualizar({ ...inicial, acao: null, situacao_do_site: "varias_unidades" });
-  await act(async () => anterior.resolve(confirmada));
+  atualizar({
+    ...inicial,
+    acao_adicional: null,
+    situacao_do_site: "varias_unidades",
+  });
+  await act(async () => anterior.resolve(resposta()));
   expect(screen.queryByText("Pronta")).toBeNull();
   expect(screen.getByRole("status")).toHaveTextContent(/outras unidades/);
 });
@@ -443,14 +520,29 @@ it("ignora uma resposta anterior após nova leitura da mesma unidade", async () 
 it.each([false, true])(
   "duplo clique com falha imediata não repete o pedido (desfazer = %s)",
   async (desfaz) => {
-    const { confirmar, desfazer } = montar(desfaz ? confirmada : inicial);
-    const acao = desfaz ? desfazer : confirmar;
-    acao.mockRejectedValue(new Error());
+    const { rede } = montar(desfaz ? confirmada : inicial);
+    rede.mockRejectedValue(new Error());
     preencher();
     await userEvent.setup().dblClick(enviar());
-    expect(acao).toHaveBeenCalledTimes(1);
+    expect(rede).toHaveBeenCalledTimes(1);
     expect(enviar()).toBeEnabled();
     await userEvent.setup().click(enviar());
-    expect(acao).toHaveBeenCalledTimes(2);
+    expect(rede).toHaveBeenCalledTimes(2);
   },
 );
+
+it("só oferece com acao_adicional confirmar_site", () => {
+  const { atualizar } = montar({ ...inicial, acao_adicional: null });
+  expect(screen.queryByRole("button")).toBeNull();
+  atualizar({ ...inicial });
+  expect(screen.getByRole("button", { name: "Confirmar site" })).toBeVisible();
+});
+
+it("confirmação encerrada por leitura posterior deixa confirmar de novo", () => {
+  const { atualizar, rede } = montar(confirmada);
+  atualizar({ ...inicial });
+  expect(screen.getByRole("status")).toHaveTextContent(/deixou de valer/);
+  expect(screen.queryByText(registro.motivo)).toBeNull();
+  expect(radio()).not.toBeChecked();
+  expect(rede).not.toHaveBeenCalled();
+});
