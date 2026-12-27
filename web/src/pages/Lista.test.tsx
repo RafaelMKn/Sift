@@ -22,27 +22,29 @@ const secao = (nome: string) => screen.findByRole("region", { name: nome });
 const AURORA = lead("c1", "Padaria Sintética Aurora");
 const comUm = () => json(paginaDe([AURORA]));
 
-describe("três estados dos prontos para abordar", () => {
+describe("três estados dos Leads acionáveis", () => {
   it("indisponível explica e não parece lista vazia", async () => {
     servirListas({
       "GET /api/listas/l1/acionaveis": () =>
         recusa(503, "qualificacao_indisponivel", "Sem qualificação."),
     });
     abrir();
-    const prontos = await secao("Prontos para abordar");
+    const prontos = await secao("Leads acionáveis");
 
     await within(prontos).findByText(/qualificação ainda não está ligada/);
-    expect(within(prontos).queryByText(/Nenhum Lead está pronto/)).toBeNull();
+    expect(
+      within(prontos).queryByText(/ainda não tem Leads acionáveis/),
+    ).toBeNull();
     expect(within(prontos).queryByRole("alert")).toBeNull();
   });
 
   it("vazia diz que não há ninguém", async () => {
     servirListas();
     abrir();
-    const prontos = await secao("Prontos para abordar");
+    const prontos = await secao("Leads acionáveis");
 
     await within(prontos).findByText(
-      "Nenhum Lead está pronto para abordar agora.",
+      "Esta lista ainda não tem Leads acionáveis.",
     );
   });
 
@@ -52,7 +54,7 @@ describe("três estados dos prontos para abordar", () => {
         json(acionaveis([AURORA], [lead("c2", "Mercado Sintético Brisa")])),
     });
     abrir();
-    const prontos = await secao("Prontos para abordar");
+    const prontos = await secao("Leads acionáveis");
 
     await within(prontos).findByRole("link", {
       name: "Padaria Sintética Aurora",
@@ -69,7 +71,7 @@ describe("três estados dos prontos para abordar", () => {
         recusa(503, "banco_ocupado", "O banco está ocupado."),
     });
     abrir();
-    const prontos = await secao("Prontos para abordar");
+    const prontos = await secao("Leads acionáveis");
 
     expect(await within(prontos).findByRole("alert")).toHaveTextContent(
       "O banco está ocupado.",
@@ -85,7 +87,7 @@ it("página vazia de prontos com `proxima` carrega a seguinte", async () => {
   });
   const user = userEvent.setup();
   abrir();
-  const prontos = await secao("Prontos para abordar");
+  const prontos = await secao("Leads acionáveis");
   await user.click(
     await within(prontos).findByRole("button", { name: "Carregar mais" }),
   );
@@ -165,6 +167,24 @@ describe("ações de um Lead", () => {
     expect(
       screen.getByRole("heading", { name: "Lista de pesquisa" }),
     ).toHaveFocus();
+  });
+
+  it("retirada recusada pelo servidor ainda relê a lista", async () => {
+    const pedidos = servirListas({
+      "GET /api/listas/l1/pesquisa": () => json(paginaDe([AURORA])),
+      "POST /api/listas/l1/retiradas": () =>
+        recusa(409, "banco_ocupado", "A base está ocupada."),
+    });
+    const user = userEvent.setup();
+    abrir();
+    await user.click(await botao("Retirar"));
+    const leituras = () =>
+      pedidos.filter((p) => p.url.pathname === "/api/listas/l1/pesquisa")
+        .length;
+    const antes = leituras();
+    await user.click(screen.getByRole("button", { name: "Retirar da lista" }));
+
+    await waitFor(() => expect(leituras()).toBeGreaterThan(antes));
   });
 
   it("entrega pede confirmação, manda uma vez e o Lead aparece marcado", async () => {

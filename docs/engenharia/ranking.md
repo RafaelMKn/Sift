@@ -202,4 +202,4 @@ A tela `/estrategia` e as rotas `/api/estrategia` entregam a issue #329 e os pes
 - A prévia mostra o nome da empresa e o da oferta. O nome da empresa é o da lista de empresas, com a mesma regra para fonte restrita e CPF. Sem nome, ou com a oferta fora do Portfólio, aparece o identificador. A resposta não leva contato, CNPJ nem trecho de Evidence.
 - Com pesos, quem foi bloqueado depois que a fila foi ordenada vem marcado, pela mesma regra da lista acionável.
 - A prévia vale enquanto as três versões em uso (cliente ideal, limiar e pesos) forem as de quando foi gerada. A tela confere ao voltar para a janela, ao ativar algo nela e antes de confirmar; se mudou, pede para gerar de novo e não envia a ativação.
-- O servidor recusa a ativação quando a versão em uso do mesmo tipo mudou. A conferência dos outros dois tipos é da tela.
+- O servidor recusa a ativação quando a versão em uso do mesmo tipo mudou. Quando o pedido leva `versoes_da_previa`, como o da tela, recusa também se qualquer uma das três mudou.
