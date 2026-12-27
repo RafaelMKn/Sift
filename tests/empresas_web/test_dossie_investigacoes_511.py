@@ -648,6 +648,26 @@ def test_original_id_nulo_quando_atualizar_nao_aceitaria(
     assert achada["original_id"] is None
 
 
+def test_original_id_da_atualizacao_nao_depende_da_ordem_dos_ids(tmp_path):
+    """O id da original é sorteado: aqui ele vem antes de `atu-` na ordem do texto."""
+    saida = tmp_path / "saida"
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(saida)):
+        pass
+    atualizacao = id_da_atualizacao(WS, "0-original", 1)
+    with sql(saida) as db:
+        for id_, criada in (("0-original", CEDO), (atualizacao, TARDE)):
+            execucao(db, id_, tipo="prospeccao", criada=criada, prospecting_run_id=P)
+        candidato(db, "0-original", posicao=0)
+        carga = {"atualizacao": {"posicao": 0, "n": 1}}
+        evento(db, atualizacao, nome="execucao_criada", carga=carga)
+        preparacao(db, "emp-a", atualizacao)
+    _, lidas = ler_direto(saida, "emp-a")
+    assert [(i["investigation_run_id"], i["original_id"]) for i in lidas] == [
+        (atualizacao, "0-original"),
+        ("0-original", "0-original"),
+    ]
+
+
 def test_descarte_gravado_sai_com_codigo_e_quantidade_e_sem_registro_sai_vazio(
     modelo, copia, tmp_path, monkeypatch
 ):
@@ -1050,6 +1070,44 @@ def test_bloqueio_no_dominio_do_site_lido_que_nenhuma_afirmacao_cita(
     [antes] = dossie(tmp_path, monkeypatch, modelo.agora, modelo.c1)["gates"]
     assert antes["bloqueio_ativo"] is False
     bloquear(copia, TipoDeBloqueio.DOMINIO, "example.net", WS)
+    [marcada] = dossie(tmp_path, monkeypatch, modelo.agora, modelo.c1)["gates"]
+    assert marcada["bloqueio_ativo"] is True
+
+
+def test_bloqueio_no_dominio_gravado_da_empresa_fora_do_site_lido(
+    modelo, copia, tmp_path, monkeypatch
+):
+    qualificar(copia, modelo.agora, modelo.alvo)
+    d = Dossie(copia, ws=WS, prefixo="g")
+    try:
+        recurso = d.empresas.registrar_recurso(WS, "dominio", "example.org").entidade
+        origem = d.observacoes.registrar_ocorrencia(
+            WS,
+            recurso,
+            fonte="site",
+            referencia_de_origem="https://example.org/",
+            execucao=modelo.run,
+            politica_fonte=POLITICA,
+        ).entidade
+        foto = d.observacoes.registrar_snapshot(
+            WS, origem, b"<p>agenda</p>", capturado_em=AGORA
+        ).entidade
+        d.observacoes.registrar_observacao(
+            WS,
+            snapshot=foto,
+            ocorrencia=origem,
+            recurso=recurso,
+            campo="agenda",
+            valor="sem agenda",
+            versao_extracao="1",
+            lido_em=AGORA,
+            alvo=Alvo("company", modelo.c1),
+        )
+    finally:
+        d.fechar()
+    [antes] = dossie(tmp_path, monkeypatch, modelo.agora, modelo.c1)["gates"]
+    assert antes["bloqueio_ativo"] is False
+    bloquear(copia, TipoDeBloqueio.DOMINIO, "example.org", WS)
     [marcada] = dossie(tmp_path, monkeypatch, modelo.agora, modelo.c1)["gates"]
     assert marcada["bloqueio_ativo"] is True
 

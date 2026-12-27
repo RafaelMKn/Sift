@@ -118,7 +118,7 @@ SELECT inv.investigation_run_id, inv.prospecting_run_id, inv.estado, inv.tipo, i
  ORDER BY sift_instante(inv.data) DESC NULLS LAST, inv.investigation_run_id
 """
 
-_DATA_ISO = re.compile(r"\d{4}-\d{2}-\d{2}")
+_DATA_ISO = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 
 
 def _instante(texto: object) -> float | None:
