@@ -24,6 +24,7 @@ O Fit usa o portfólio ativo da saída, lido uma vez no início da execução de
 """
 
 import argparse
+import hashlib
 import json
 import os
 import runpy
@@ -65,9 +66,16 @@ from raio_x.provedores_ia import (
 )
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from raio_x.db.sqlite import ArmazenamentoSqlite
     from raio_x.web.empresas_leitura import BaseDeEmpresas
-    from raio_x.listas.servico import ContatosAtuais, Vigente
+    from raio_x.listas.servico import (
+        ContatosAtuais,
+        OrdemDosLeads,
+        Prospeccoes,
+        Vigente,
+    )
     from raio_x.web.estrategia import Estrategia
     from raio_x.web.listas import Listas
     from raio_x.web.prospeccoes import FabricaDeProspeccao
@@ -768,13 +776,15 @@ def _sem_qualificacao(*_args: object) -> NoReturn:
 def ligar_listas(
     saida: Path | str,
     workspace_id: str = WORKSPACE_BETA,
-    qualificacao: "Callable[[Any], tuple[Vigente, ContatosAtuais]] | None" = None,
+    qualificacao: "Callable[[Any], tuple[Vigente, ContatosAtuais | None]] | None" = None,
+    ordem: "Callable[[Any], OrdemDosLeads] | None" = None,
+    prospeccoes: "Callable[[Any], Prospeccoes] | None" = None,
 ) -> "Listas":
     """Raiz de composição das listas (#451): uma conexão por uso, no Workspace do servidor.
 
     `qualificacao` recebe o armazenamento aberto e devolve a qualificação vigente e os contatos
-    atuais. O `web` ainda não a informa, então os acionáveis respondem indisponível, e as listas
-    leem os contatos do próprio banco para conferir os bloqueios.
+    atuais; sem contatos, as listas os leem do próprio banco, a mesma regra da pesquisa. `ordem`
+    dá a posição de cada alvo no ranking. O `web` informa os dois (`_qualificacao_das_listas`).
     """
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
     from raio_x.exportar import Exportacoes
@@ -795,9 +805,156 @@ def ligar_listas(
                 armazenamento.listas.para_bloqueio(Exportacoes.de_plataforma),
                 vigente=vigente,
                 contatos=contatos,
+                ordem=None if ordem is None else ordem(armazenamento),
+                prospeccoes=None if prospeccoes is None else prospeccoes(armazenamento),
             )
 
     return Listas(workspace_id, abrir, qualificada=qualificacao is not None)
+
+
+def _qualificacao_das_listas(
+    saida: Path | str,
+    workspace_id: str = WORKSPACE_BETA,
+    *,
+    agora: "Callable[[], datetime] | None" = None,
+) -> dict[str, Any]:
+    """O que liga os acionáveis (#481): a qualificação vigente e a ordem do ranking."""
+    from datetime import UTC, datetime
+
+    from raio_x.execucao.analise import fonte_restrita_por_politica
+    from raio_x.execucao.qualificacao import ServicoQualificacao
+    from raio_x.ranking.servico import HistoricoDeRankings
+
+    relogio = {} if agora is None else {"agora": agora}
+
+    def qualificacao(arm):
+        # Lido uma vez por pedido: oferta que mudou vence a oportunidade.
+        ofertas = _ofertas_do_portfolio(Path(saida), workspace_id)()
+        servico = ServicoQualificacao(
+            arm,
+            workspace_id,
+            ofertas=lambda: ofertas,
+            fonte_restrita=fonte_restrita_por_politica,
+            **relogio,
+        )
+        # Os bloqueios são lidos uma vez por pedido, como `ServicoQualificacao.acionaveis` faz;
+        # este armazenamento dura um pedido.
+        lidos: list[Any] = []
+
+        def vigente(_ws, alvo, oferta):
+            with arm.execucao.transacao():
+                if not lidos:
+                    lidos.append(servico._bloqueios())
+                return servico._situacao(alvo, oferta, lidos[0])
+
+        return vigente, None
+
+    class Ordem:
+        def __init__(self, arm) -> None:
+            self.lendo = arm.execucao.transacao
+            self._rankings = HistoricoDeRankings(
+                arm.rankings, agora=agora or (lambda: datetime.now(UTC))
+            )
+
+        def posicoes(self, ws, oferta_id, vigentes):
+            ranking = self._rankings.vigente(ws, oferta_id)
+            if ranking is None:
+                return {}
+            # Posição de uma qualificação que já não é a vigente não vale.
+            return {
+                c.unidade.alvo: c.posicao
+                for c in ranking.resultado.ordem
+                if (lida := vigentes.get(c.unidade.alvo)) is not None
+                and ranking.qualificacoes.get(c.unidade.alvo)
+                == lida.qualificacao.qualification_id
+            }
+
+    class Congeladas:
+        def __init__(self, arm) -> None:
+            self.transacao = arm.execucao.transacao
+            self._arm = arm
+
+        def ler(self, ws, prospecting_run_id, oferta_id):
+            return _prospeccao_congelada(
+                self._arm,
+                ws,
+                prospecting_run_id,
+                oferta_id,
+                agora or (lambda: datetime.now(UTC)),
+            )
+
+    return {"qualificacao": qualificacao, "ordem": Ordem, "prospeccoes": Congeladas}
+
+
+def _prospeccao_congelada(arm, ws, p, oferta_id, agora):
+    """A prospecção vista pela lista (#481). Só lê; `None` se ela não existe.
+
+    Concluída é: seleção feita e nenhuma investigação, análise ou requalificação por fazer.
+    """
+    from raio_x.db.sqlite_analise import AnaliseSqlite
+    from raio_x.execucao.analise import _REQUALIFICACAO, _plano_de
+    from raio_x.execucao.analise_modelo import Passo
+    from raio_x.execucao.modelo import ESTADOS_TERMINAIS
+    from raio_x.listas.servico import ProspeccaoCongelada
+    from raio_x.qualificacao.servico import HistoricoDeQualificacoes
+
+    prospeccao = arm.prospeccao.obter_prospeccao(ws, p)
+    if prospeccao is None:
+        return None
+    db = AnaliseSqlite(arm, ws)
+    historico = HistoricoDeQualificacoes(
+        arm.qualificacoes, lambda _ws, r: r, agora=agora
+    )
+    selecionados = {
+        str(x["investigation_run_id"])
+        for x in arm.prospeccao.listar_selecionados(ws, p)
+    }
+    abertas = not selecionados.isdisjoint(db.investigacoes_sem_analise(Passo.PREPARAR))
+    antes_de = None
+    while not abertas:
+        pagina = arm.execucao.listar_execucoes(
+            ws, tipo_origem="prospeccao", antes_de=antes_de
+        )
+        if not pagina:
+            break
+        abertas = any(
+            x["prospecting_run_id"] == p and x["estado"] not in ESTADOS_TERMINAIS
+            for x in pagina
+        )
+        antes_de = (pagina[-1]["criada_em"], pagina[-1]["investigation_run_id"])
+    # A requalificação que o worker ainda vai criar: o mesmo id que `ServicoAnalise` usa.
+    if (
+        not abertas
+        and historico.icp_ativo(ws) is not None
+        and p in db.prospeccoes_analisadas(Passo.PREPARAR)
+    ):
+        partes = json.dumps([ws, p, db.contexto_da_qualificacao()])
+        run = _REQUALIFICACAO + hashlib.sha256(partes.encode()).hexdigest()
+        abertas = arm.execucao.obter_execucao(ws, run) is None
+
+    alvos = tuple(
+        dict.fromkeys(
+            q.alvo
+            for q in historico.vigentes_da_prospeccao(ws, p)
+            if q.oferta_id == oferta_id
+        )
+    )
+    # O alvo de cada análise, lido como a requalificação o lê.
+    analisados: set[Any] = set()
+    com_alvo: set[str] = set()
+    for analise in db.analises_da_prospeccao(p, Passo.PREPARAR):
+        if analise["resultado_parcial"] is None:
+            continue
+        conteudo = json.loads(analise["resultado_parcial"])["conteudo"]
+        alvo = _plano_de(conteudo).resolucao.alvo
+        if alvo is not None:
+            analisados.add(alvo)
+            com_alvo.add(str(analise["escopo"]))
+    return ProspeccaoCongelada(
+        concluida=prospeccao["estado"] == "selecionada" and not abertas,
+        alvos=alvos,
+        sem_qualificacao=len(analisados - set(alvos)) + len(selecionados - com_alvo),
+    )
 
 
 def _app_da_web(a, execucao):
@@ -817,7 +974,7 @@ def _app_da_web(a, execucao):
             execucao=execucao,
             empresas=empresas,
             estrategia=ligar_estrategia(a.saida),
-            listas=ligar_listas(a.saida),
+            listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
             investigacao=investigacao,
             sem_bloqueados=sem_bloqueados,
         )
@@ -831,7 +988,7 @@ def _app_da_web(a, execucao):
         execucao=execucao,
         empresas=empresas,
         estrategia=ligar_estrategia(a.saida),
-        listas=ligar_listas(a.saida),
+        listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
         sem_bloqueados=sem_bloqueados,
     )
 

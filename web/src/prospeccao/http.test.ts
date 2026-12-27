@@ -161,6 +161,10 @@ async function recusa(promessa: Promise<unknown>): Promise<ErroFonte> {
   throw new Error("deveria ter recusado");
 }
 
+/** `/api/listas/de-prospeccao` é rota das listas: o corpo de erro dela é o das listas. */
+const rotaDeProspeccao = (caminho: string): boolean =>
+  caminho.includes("prospec") && !caminho.startsWith("/api/listas/");
+
 describe("os tipos conferem com docs/api/openapi.json", () => {
   const respostas: [string, string[]][] = [
     ["ProspeccaoResposta", CAMPOS_DA_PROSPECCAO],
@@ -251,9 +255,7 @@ describe("os tipos conferem com docs/api/openapi.json", () => {
         [],
       ],
     ];
-    const caminhos = Object.keys(openapi.paths).filter((c) =>
-      c.includes("prospec"),
-    );
+    const caminhos = Object.keys(openapi.paths).filter(rotaDeProspeccao);
     expect(new Set(caminhos)).toEqual(
       new Set(rotas.map(([caminho]) => caminho)),
     );
@@ -282,7 +284,7 @@ describe("os tipos conferem com docs/api/openapi.json", () => {
   /** Os status de erro (4xx e 5xx) declarados nas rotas de prospecção, com o que cada um devolve. */
   function errosDeclarados(): [string, string][] {
     return Object.entries(openapi.paths)
-      .filter(([caminho]) => caminho.includes("prospec"))
+      .filter(([caminho]) => rotaDeProspeccao(caminho))
       .flatMap(([, operacoes]) => Object.values(operacoes))
       .flatMap((operacao) => Object.entries(operacao.responses))
       .filter(([status]) => Number(status) >= 400)

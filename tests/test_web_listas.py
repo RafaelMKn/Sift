@@ -229,16 +229,24 @@ def test_issue_451_listas_paginam_sem_repetir_nem_pular(cliente):
     assert [x["list_id"] for x in vistos] == ["lista-1", "lista-2", "lista-3"]
 
 
-@pytest.mark.parametrize(
-    ("rota", "campo"), [("/pesquisa", "itens"), ("/acionaveis", "acionaveis")]
-)
-def test_issue_451_leads_da_lista_paginam(cliente, rota, campo):
+def test_issue_451_leads_da_lista_paginam(cliente):
     incluir(cliente, "e2", "e3")
     vistos = paginas(
-        cliente, LISTA + rota, campo, entre=lambda: incluir(cliente, "e1", "e4")
+        cliente, LISTA + "/pesquisa", entre=lambda: incluir(cliente, "e1", "e4")
     )
     # `e1` entrou antes do ponto já lido: não repete nada e não desloca o resto.
     assert [x["alvo_id"] for x in vistos] == ["e2", "e3", "e4"]
+
+
+def test_issue_481_lista_que_muda_entre_paginas_recusa_o_cursor_dos_acionaveis(cliente):
+    incluir(cliente, "e2", "e3")
+    rota = LISTA + "/acionaveis"
+    cursor = cliente.get(rota, params={"limite": 1}).json()["proxima"]
+    incluir(cliente, "e1")
+
+    resposta = cliente.get(rota, params={"limite": 1, "depois": cursor})
+
+    assert codigo(resposta) == (409, "cursor_desatualizado")
 
 
 def test_issue_451_historico_da_lista_pagina(cliente):
