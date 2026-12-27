@@ -18,10 +18,12 @@ raio_x.web.app
 raio_x.web.confirmacoes
 raio_x.web.dados
 raio_x.web.empresas
+raio_x.web.empresas_contatos
 raio_x.web.empresas_dossie
 raio_x.web.empresas_leitura
 raio_x.web.erros
 raio_x.web.estrategia
+raio_x.web.exportacoes
 raio_x.web.formato_dos_criterios
 raio_x.web.investigacoes
 raio_x.web.listas
@@ -189,6 +191,7 @@ raio_x.frescor.politica
 raio_x.reputacao
 raio_x.db.sqlite_exportacoes
 raio_x.exportar.armazenamento
+raio_x.exportar.bloqueados
 raio_x.exportar.colocacoes
 raio_x.exportar.endereco
 raio_x.exportar.fila

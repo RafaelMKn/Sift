@@ -8,6 +8,7 @@ import {
   rotuloDoContato,
   rotuloDoRecurso,
   situacao,
+  TEXTO_BLOQUEADO,
 } from "./rotulos";
 import type { Campo, DetalheDaEmpresa, Unidade } from "./tipos";
 import { Quando, ValorDoCampo } from "./Valor";
@@ -203,7 +204,11 @@ export function Contatos({ empresa }: { empresa: DetalheDaEmpresa }) {
             {rotuloDoContato(c.campo)} ·{" "}
             {nomeDoAlvo(empresa.unidades, c.establishment_id)}
           </p>
-          <ValorDoCampo campo={{ estado: c.estado, leituras: [c.leitura] }} />
+          {c.bloqueado ? (
+            <p className="muted">{TEXTO_BLOQUEADO}</p>
+          ) : (
+            <ValorDoCampo campo={{ estado: c.estado, leituras: [c.leitura] }} />
+          )}
         </li>
       ))}
     </SecaoComLista>

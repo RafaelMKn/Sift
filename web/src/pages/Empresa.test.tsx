@@ -237,12 +237,14 @@ it("liga apelido e contato à empresa ou à unidade e mascara o CPF como veio", 
               fonte: "https://www.example.com/contato",
             }),
             establishment_id: "u1",
+            bloqueado: false,
           },
           {
             campo: "email",
             estado: "restrito",
             leitura: { ...leitura(""), valor: null },
             establishment_id: null,
+            bloqueado: false,
           },
         ],
         recursos: [
@@ -309,6 +311,7 @@ it("um valor que não é http nem https nunca vira link", async () => {
               fonte: "javascript:alert(2)",
             }),
             establishment_id: null,
+            bloqueado: false,
           },
         ],
       }),
@@ -342,7 +345,7 @@ it("sem nada gravado, cada seção diz isso, sem número, nota nem exemplo", asy
       "Nenhuma oportunidade gravada para esta empresa.",
     ],
     ["Linha do tempo da investigação", "Nenhuma investigação registrada."],
-    ["Gates", "Indisponível."],
+    ["Gates", "Nenhuma qualificação gravada para esta empresa."],
     ["Reputação", "Indisponível."],
   ])
     expect((await regiao(titulo)).getAllByText(texto)[0]).toBeVisible();

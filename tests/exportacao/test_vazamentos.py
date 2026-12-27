@@ -14,7 +14,7 @@ from exportacao_suporte import (
 from test_entrega import VEDADA, linhas, omitidos, registro_em_texto
 
 from raio_x.exportar import MotivoDeExclusao, MotivoDoCampo, Unidade
-from raio_x.exportar.fila import aplicar_bloqueios, gerar_csv
+from raio_x.exportar.fila import gerar_csv
 from raio_x.listas.bloqueio import MotivoDoBloqueio, TipoDeBloqueio
 from raio_x.mascara_cpf import CPF_MASCARA
 from raio_x.oportunidades import Proposicao
@@ -217,23 +217,11 @@ GRAFIAS_NO_CSV = [g for g in GRAFIAS if "0199" in g or "\uff19" in g]
 
 @pytest.mark.parametrize("grafia", [*GRAFIAS_NO_CSV, "outra%40example.org"])
 @pytest.mark.parametrize("coluna", ["url_bruta", "url_final", "motivo_status"])
-def test_csv_da_fila_nao_leva_o_bloqueado_em_texto(banco, coluna, grafia):
-    for tipo, bloqueado in (
-        (TipoDeBloqueio.TELEFONE, "(11) 5555-0199"),
-        (TipoDeBloqueio.TELEFONE, "(11) 95555-0199"),
-        (TipoDeBloqueio.EMAIL, "outra@example.org"),
-    ):
-        banco.listas.bloquear(
-            WS_A, tipo, bloqueado, MotivoDoBloqueio.RECLAMACAO, autor="Pessoa"
-        )
+def test_csv_da_fila_nao_leva_contato_em_texto(coluna, grafia):
     valor = f"https://example.com/{grafia}"
     loja = {"id": "1", "url_bruta": "https://example.com/", coluna: valor}
 
-    limpas, total = aplicar_bloqueios([loja], banco.bloqueios(WS_A), WS_A)
-
-    assert total == 1
-    assert valor not in gerar_csv(limpas)
-    assert aplicar_bloqueios([loja], (), WS_A) == ([loja], 0)
+    assert valor not in gerar_csv([loja])
 
 
 @pytest.mark.parametrize("bloqueado", [TELEFONE, "(11) 5555-0303"])

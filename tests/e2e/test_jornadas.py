@@ -156,7 +156,7 @@ def test_base_de_empresas_filtra_e_abre_a_identidade(pagina: Page, app_url: str)
     for secao, texto in (
         ("Afirmações por rubrica", "Nenhuma afirmação gravada."),
         ("Oportunidades e briefing", "Nenhuma oportunidade gravada"),
-        ("Gates", "Indisponível."),
+        ("Gates", "Nenhuma qualificação gravada para esta empresa."),
     ):
         expect(pagina.get_by_role("region", name=secao)).to_contain_text(texto)
 
@@ -290,6 +290,43 @@ def test_dossie_e_lista_com_endereco_longo_a_375_e_1280(pagina: Page, app_url: s
     expect(pagina.get_by_role("button", name="Reanalisar")).to_have_attribute(
         "aria-disabled", "true"
     )
+
+
+@pytest.mark.parametrize(
+    ("app_url", "situacao", "icp", "motivo"),
+    [
+        (
+            ("--gates", "aprovado"),
+            "Pronta para abordagem",
+            "Passou",
+            "O requisito foi atendido.",
+        ),
+        (
+            ("--gates", "desconhecido"),
+            "Pendente",
+            "Pendente",
+            "Um critério do ICP ainda não pôde ser avaliado.",
+        ),
+    ],
+    indirect=["app_url"],
+)
+def test_dossie_mostra_os_oito_gates_com_motivo_a_375_px(
+    pagina: Page, app_url: str, situacao: str, icp: str, motivo: str
+):
+    from playwright.sync_api import expect
+
+    pagina.set_viewport_size({"width": 375, "height": 812})
+    pagina.goto(f"{app_url}/empresas")
+    tabela = pagina.get_by_role("table", name="Empresas da base")
+    tabela.get_by_role("link").first.focus()
+    pagina.keyboard.press("Enter")
+    gates = pagina.get_by_role("region", name="Gates")
+    expect(gates.locator("li[data-gate]")).to_have_count(8)
+    expect(gates.get_by_text(f"Situação: {situacao}", exact=True)).to_be_visible()
+    do_icp = gates.locator('li[data-gate="icp"]')
+    expect(do_icp.get_by_text(icp, exact=True)).to_be_visible()
+    expect(do_icp).to_contain_text(motivo)
+    _nada_passa_da_largura(pagina)
 
 
 def _revisar_plano_de_prospeccao(pagina: Page, app_url: str, manual: bool = False):
@@ -927,3 +964,198 @@ def test_issue_486_previa_com_nomes_e_outra_aba_muda_o_cliente_ideal(
     expect(gerar).to_have_count(0)
     expect(nome).to_be_focused()
     expect(nome).to_have_value("Pessoa Sintética")
+
+
+def _publicar_no_app(pagina: Page, rota: str, corpo: dict) -> int:
+    # Pela própria página: o `pagina.request` passaria pelo proxy bloqueado do harness.
+    return pagina.evaluate(
+        """async ([rota, corpo]) => (await fetch(rota, {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify(corpo),
+        })).status""",
+        [rota, corpo],
+    )
+
+
+def _criar_lista_com_o_lead_acionavel(pagina: Page, app_url: str, nome: str):
+    """Com `--acionaveis`: a oferta, pelo nome que vira o id "oferta" da semente, e a lista."""
+    from playwright.sync_api import expect
+
+    pagina.goto(app_url)
+    status = _publicar_no_app(
+        pagina,
+        "/api/portfolio",
+        {
+            "nome": "Oferta",
+            "descricao": "Organiza pedidos de lojas.",
+            "criterio_3": "Loja recebe pedidos.",
+            "criterio_7": "Loja recebe pedidos toda semana.",
+        },
+    )
+    assert status == 201, status
+
+    pagina.goto(f"{app_url}/prospectar/p-1/investigacao")
+    pagina.get_by_role("button", name="Criar lista com estes Leads").click()
+    pagina.get_by_label("Nome da lista").fill(nome)
+    pagina.get_by_label("Oferta do Portfólio").select_option("oferta")
+    pagina.get_by_role("button", name="Criar lista", exact=True).click()
+    expect(pagina.get_by_text("Lista criada com 1 Lead.")).to_be_visible()
+
+
+# Leads acionáveis (#330).
+@pytest.mark.parametrize("app_url", [("--acionaveis",)], indirect=True)
+@pytest.mark.parametrize("largura", [375, 1280])
+def test_issue_330_cria_filtra_le_o_briefing_entrega_e_bloqueia(
+    pagina: Page, app_url: str, tmp_path, largura: int
+):
+    from playwright.sync_api import expect
+
+    pagina.set_viewport_size({"width": largura, "height": 812})
+    _criar_lista_com_o_lead_acionavel(pagina, app_url, "Lojas acionáveis")
+    _registrar(pagina, tmp_path, f"criada-{largura}")
+    pagina.get_by_role("link", name="Abrir a lista Lojas acionáveis").click()
+
+    secao = pagina.get_by_role("region", name="Leads acionáveis", exact=True)
+    expect(secao.get_by_text("1 Lead acionável.", exact=True)).to_be_visible()
+    secao.get_by_label("UF").select_option("AC")
+    secao.get_by_role("button", name="Filtrar", exact=True).click()
+    expect(
+        secao.get_by_text("Nenhum Lead acionável com estes filtros.")
+    ).to_be_visible()
+    secao.get_by_label("UF").select_option("RJ")
+    secao.get_by_label("Nome da empresa").fill("aurora")
+    secao.get_by_role("button", name="Filtrar", exact=True).click()
+    expect(secao.get_by_text("1 Lead acionável com estes filtros.")).to_be_visible()
+    _registrar(pagina, tmp_path, f"filtrada-{largura}")
+
+    # Briefing pelo teclado, sem corte, com o foco de volta ao Lead.
+    abrir = secao.get_by_role("button", name="Ver briefing:")
+    abrir.focus()
+    pagina.keyboard.press("Enter")
+    painel = pagina.get_by_role(
+        "dialog", name=re.compile("^Briefing: .*Aurora Sintética$")
+    )
+    expect(painel).to_contain_text("Versão 1")
+    expect(painel.get_by_role("button", name="Fechar")).to_be_focused()
+    caixa = painel.bounding_box()
+    assert caixa and caixa["x"] >= 0 and caixa["x"] + caixa["width"] <= largura, caixa
+    assert painel.evaluate("d => d.scrollWidth <= d.clientWidth")
+    pagina.screenshot(path=tmp_path / f"briefing-{largura}.png", animations="disabled")
+    pagina.keyboard.press("Escape")
+    expect(painel).to_be_hidden()
+    expect(abrir).to_be_focused()
+
+    secao.get_by_role("button", name="Registrar entrega:").click()
+    dialogo = pagina.get_by_role("dialog", name="Registrar entrega")
+    dialogo.get_by_role("button", name="Registrar entrega").click()
+    expect(dialogo).to_be_hidden()
+    expect(secao.get_by_text("Entregue", exact=True)).to_be_visible()
+    _registrar(pagina, tmp_path, f"entregue-{largura}")
+
+    secao.get_by_role("button", name="Bloquear:").click()
+    dialogo = pagina.get_by_role("dialog", name="Bloquear contato")
+    dialogo.get_by_role("button", name="Bloquear contato").click()
+    expect(dialogo).to_be_hidden()
+    expect(
+        secao.get_by_text("Nenhum Lead acionável com estes filtros.")
+    ).to_be_visible()
+    expect(secao.get_by_role("listitem")).to_have_count(0)
+    _registrar(pagina, tmp_path, f"bloqueada-{largura}")
+
+
+# Exportação da lista em CSV (#332).
+def _linhas_do_csv_baixado(pagina: Page, clicar: Locator) -> list[dict[str, str]]:
+    with pagina.expect_download() as evento:
+        clicar.click()
+    arquivo = evento.value
+    assert re.fullmatch(r"exportacao-[0-9a-f]{32}\.csv", arquivo.suggested_filename)
+    # O arquivo tem de chegar como o servidor o fez: com BOM e separado por `;`.
+    assert arquivo.path().read_bytes().startswith(b"\xef\xbb\xbfalvo_tipo;")
+    with arquivo.path().open(encoding="utf-8-sig", newline="") as baixado:
+        return list(csv.DictReader(baixado, delimiter=";"))
+
+
+@pytest.mark.parametrize("app_url", [("--acionaveis",)], indirect=True)
+@pytest.mark.parametrize("largura", [375, 1280])
+def test_issue_332_da_lista_ao_csv_baixado(
+    pagina: Page, app_url: str, tmp_path, largura: int
+):
+    from playwright.sync_api import expect
+
+    from raio_x.exportar.modelo import COLUNAS_DA_ENTREGA
+
+    pagina.set_viewport_size({"width": largura, "height": 812})
+    _criar_lista_com_o_lead_acionavel(pagina, app_url, "Lojas para exportar")
+    pagina.get_by_role("link", name="Abrir a lista Lojas para exportar").click()
+    expect(
+        pagina.get_by_role("heading", name="Lojas para exportar", level=1)
+    ).to_be_visible()
+    lista = pagina.url
+
+    pagina.get_by_role("link", name="Exportar CSV").click()
+    previa = pagina.get_by_role("region", name="Prévia")
+    expect(previa.get_by_role("heading", name="Entram no arquivo (1)")).to_be_visible()
+    gerar = previa.get_by_role("button", name="Gerar CSV")
+    expect(gerar).to_have_attribute("aria-disabled", "true")
+    pagina.get_by_label("Prospecção comercial").check()
+    expect(gerar).to_have_attribute("aria-disabled", "false")
+    _registrar(pagina, tmp_path, f"previa-{largura}")
+
+    gerar.click()
+    dialogo = pagina.get_by_role("dialog", name="Gerar o arquivo CSV")
+    expect(dialogo).to_contain_text("não é enviado a ninguém")
+    marcar = dialogo.get_by_label("Marcar os Leads do arquivo como entregues")
+    expect(marcar).not_to_be_checked()
+    marcar.check()
+    gerado = _linhas_do_csv_baixado(
+        pagina, dialogo.get_by_role("button", name="Gerar e baixar")
+    )
+    assert [tuple(linha) for linha in gerado] == [COLUNAS_DA_ENTREGA]
+    assert gerado[0]["oferta_id"] == "oferta"
+    assert gerado[0]["nome"] == "Aurora Sintética"
+    expect(pagina.get_by_role("heading", name="Arquivo gerado")).to_be_focused()
+    expect(pagina.get_by_text("Marcados como entregues: 1 Lead.")).to_be_visible()
+    _registrar(pagina, tmp_path, f"gerado-{largura}")
+
+    # Do registro, "baixar de novo" confere outra vez e grava outra exportação.
+    pagina.get_by_role("link", name="Ver o registro desta exportação").click()
+    repetir = pagina.get_by_role("button", name="Baixar de novo")
+    expect(repetir).to_have_accessible_description(re.compile("mesmos Leads"))
+    _registrar(pagina, tmp_path, f"registro-{largura}")
+    repetir.click()
+    repetido = _linhas_do_csv_baixado(
+        pagina,
+        pagina.get_by_role("dialog", name="Baixar de novo").get_by_role(
+            "button", name="Conferir e baixar"
+        ),
+    )
+    assert [linha["alvo_id"] for linha in repetido] == [gerado[0]["alvo_id"]]
+    pagina.get_by_role("navigation", name="Localização").get_by_role(
+        "link", name="Exportações"
+    ).click()
+    historico = pagina.get_by_role("region", name="Histórico")
+    expect(historico.get_by_role("listitem")).to_have_count(2)
+    expect(historico.get_by_role("listitem").first).to_contain_text(
+        "1 no arquivo, 0 fora"
+    )
+    _registrar(pagina, tmp_path, f"historico-{largura}")
+
+    # A marcação chegou à lista.
+    pagina.goto(lista)
+    acionaveis = pagina.get_by_role("region", name="Leads acionáveis", exact=True)
+    expect(acionaveis.get_by_text("Entregue", exact=True)).to_be_visible()
+
+    # Lista sem Lead: o servidor recusa a prévia, e a tela diz o que há.
+    status = _publicar_no_app(
+        pagina,
+        "/api/listas",
+        {"list_id": "lista-vazia", "nome": "Lista vazia", "oferta_id": "oferta"},
+    )
+    assert status == 200, status
+    pagina.goto(f"{app_url}/listas/lista-vazia/exportar")
+    expect(
+        pagina.get_by_text("Esta lista não tem Leads para exportar.")
+    ).to_be_visible()
+    expect(pagina.get_by_role("button", name="Gerar CSV")).to_have_count(0)
+    _registrar(pagina, tmp_path, f"vazia-{largura}")

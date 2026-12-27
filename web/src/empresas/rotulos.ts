@@ -10,6 +10,8 @@ export const ROTULO_ESTADO: Record<Estado, { texto: string; classe: string }> =
     desatualizado: { texto: "Desatualizado", classe: "warn" },
   };
 
+export const TEXTO_BLOQUEADO = "Contato bloqueado";
+
 export const TEXTO_RESTRITO = "A fonte não permite mostrar o valor.";
 export const FONTE_NAO_REGISTRADA = "Fonte não registrada";
 

@@ -113,6 +113,27 @@ describe("criar lista", () => {
     await waitFor(() => expect(gravadas.size).toBe(2));
   });
 
+  it("já existe e a releitura falha: diz o que fazer", async () => {
+    const pedidos: ReturnType<typeof servirListas> = servirListas({
+      "POST /api/listas": () => {
+        const corpo = envios(pedidos, "/api/listas").at(-1)?.corpo;
+        const { list_id } = corpo as { list_id: string };
+        pedidos.rota(`GET /api/listas/${list_id}`, () =>
+          recusa(503, "banco_ocupado", "Ocupado."),
+        );
+        return recusa(409, "lista_ja_existe", "Já existe outra lista.");
+      },
+    });
+    const user = userEvent.setup();
+    abrir();
+    await preencher(user);
+    await user.click(criar());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Confira em Listas; se ela não aparecer, envie de novo em instantes.",
+    );
+  });
+
   it.each([404, 409, 422, 500, 503])(
     "erro %i mostra a mensagem e mantém o que foi digitado",
     async (status) => {

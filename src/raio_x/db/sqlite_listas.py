@@ -335,7 +335,7 @@ class ListasSqlite:
         }
 
     def _dominios(self, workspace_id: str, companies: list[str]) -> list[Linha]:
-        """Os mesmos domínios que o CSV da fila e a entrega conferem (#467)."""
+        """Os mesmos domínios que a entrega confere (#467)."""
         achados = EmpresasSqlite(self._c).dominios_para_bloqueio(
             workspace_id, companies, self._de_plataforma
         )

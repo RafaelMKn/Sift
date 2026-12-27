@@ -17,6 +17,7 @@ from raio_x import analise, cli, verificacao_evidencia
 from raio_x.cli import (
     ligar_estrategia,
     ligar_execucao_web,
+    ligar_exportacoes,
     ligar_investigacao,
     ligar_listas,
 )
@@ -154,6 +155,52 @@ def ligar_empresas_sinteticas(saida: Path, dossie: bool = False):
     return ligar_empresas(saida, fonte_restrita=lambda _politica: False)
 
 
+def ligar_empresas_com_gates(patch, saida: Path, caso: str):
+    """Uma análise real (site e IA simulados) já qualificada, para os gates do dossiê (#431).
+
+    `aprovado` passa nos oito gates; `desconhecido` usa um ICP fora da forma, e o gate de ICP fica
+    sem avaliação. O relógio das rotas é o da análise, para nada vencer.
+    """
+    sys.path[:0] = [
+        str(TESTES / p)
+        for p in ("", "investigacao", "execucao", "site", "orquestracao")
+    ]
+    from duravel_sintetico import INICIO, WS
+    from test_analise_duravel import OFERTAS
+    from test_qualificacao_servico import Cenario
+
+    from raio_x import cli
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.web import empresas as rotas
+
+    arm = ArmazenamentoSqlite.abrir(pasta_do_banco(saida))
+    try:
+        cenario = Cenario(arm)
+        cenario.ativar_icp(
+            "uf:um_de:RJ" if caso == "aprovado" else "uf:qualquer",
+        )
+        cenario.qualificar()
+    finally:
+        arm.fechar()
+    patch.setattr(cli, "_ofertas_do_portfolio", lambda *_: lambda: list(OFERTAS))
+    patch.setattr(rotas, "_agora", lambda: INICIO)
+    return cli.ligar_empresas(saida, WS)
+
+
+def concluir_prospeccao(saida: Path):
+    """A semente deixa candidatos na fila, e lista só sai de prospecção terminada: cancele-os."""
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+
+    armazenamento = ArmazenamentoSqlite.abrir(pasta_do_banco(saida))
+    try:
+        armazenamento.tx.execute(
+            "UPDATE investigation_run SET estado = 'cancelada', terminada_em = criada_em"
+            " WHERE estado = 'na_fila'"
+        )
+    finally:
+        armazenamento.fechar()
+
+
 def jornada_investigacao(workspace: Path, saida: Path):
     """Uma empresa com sugestão e outra aguardando site, no catálogo da jornada."""
     sys.path[:0] = [str(TESTES)]
@@ -199,7 +246,17 @@ def main():
     parser.add_argument("--investigacao", action="store_true")
     parser.add_argument("--dossie", action="store_true", help="a empresa com dossiê")
     parser.add_argument(
+        "--gates",
+        choices=("aprovado", "desconhecido"),
+        help="só a base com uma empresa qualificada",
+    )
+    parser.add_argument(
         "--fila", action="store_true", help="Leads ordenados para a estratégia"
+    )
+    parser.add_argument(
+        "--acionaveis",
+        action="store_true",
+        help="um Lead qualificado com as listas ligadas à qualificação (#330)",
     )
     args = parser.parse_args()
     if not (DIST / "index.html").is_file():
@@ -225,7 +282,11 @@ def main():
             prospeccao, investigacao = jornada_investigacao(args.workspace, saida)
         else:
             prospeccao = ligar_prospeccao_sintetica(args.workspace, saida)
-        empresas = ligar_empresas_sinteticas(saida, args.dossie)
+        empresas = (
+            ligar_empresas_com_gates(patch, saida, args.gates)
+            if args.gates
+            else ligar_empresas_sinteticas(saida, args.dossie)
+        )
         estrategia = ligar_estrategia(saida)
         if args.fila:
             from fila_sintetica import semear
@@ -233,6 +294,24 @@ def main():
             ws, ofertas = semear(saida)
             patch.setattr(cli, "_ofertas_do_portfolio", lambda *_: lambda: ofertas)
             estrategia = ligar_estrategia(saida, ws)
+        listas = ligar_listas(saida)
+        exportacoes = ligar_exportacoes(saida)
+        if args.acionaveis:
+            from fila_sintetica import semear
+
+            ws, ofertas = semear(saida)
+            patch.setattr(cli, "_ofertas_do_portfolio", lambda *_: lambda: ofertas)
+            empresas = cli.ligar_empresas(saida, ws, fonte_restrita=lambda _p: False)
+            concluir_prospeccao(saida)
+            from raio_x.cli import ligar_prospeccao
+            from raio_x.db.sqlite import pasta_do_banco
+
+            prospeccao = ligar_prospeccao(
+                pasta_do_banco(saida), args.workspace / "catalogo", ws
+            )
+            investigacao = ligar_investigacao(saida, ws)
+            listas = ligar_listas(saida, ws, **cli._qualificacao_das_listas(saida, ws))
+            exportacoes = ligar_exportacoes(saida, ws)
         app = criar_app(
             saida,
             dist=DIST,
@@ -241,7 +320,8 @@ def main():
             empresas=empresas,
             estrategia=estrategia,
             investigacao=investigacao,
-            listas=ligar_listas(saida),
+            listas=listas,
+            exportacoes=exportacoes,
         )
         servidor = uvicorn.Server(
             uvicorn.Config(app, ws="none", timeout_graceful_shutdown=3)

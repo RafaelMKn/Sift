@@ -92,7 +92,7 @@ def test_lista_inclui_entrega_retira_bloqueia_e_desfaz(
     pesquisa = _secao(pagina, "Lista de pesquisa")
     expect(pesquisa.get_by_role("listitem")).to_have_count(2)
     # O servidor de teste não liga a qualificação, como o `raio-x web` hoje.
-    expect(_secao(pagina, "Prontos para abordar")).to_contain_text(
+    expect(_secao(pagina, "Leads acionáveis")).to_contain_text(
         "A qualificação ainda não está ligada neste Sift."
     )
     _nada_passa_da_largura(pagina)
