@@ -3,6 +3,7 @@
 import csv
 import io
 from datetime import timedelta
+from decimal import Decimal
 
 import pytest
 from exportacao_suporte import (
@@ -16,6 +17,14 @@ from exportacao_suporte import (
     WS_B,
 )
 
+from raio_x.ranking import (
+    Candidato,
+    EstadoDaQualificacao,
+    ValorDoComponente,
+    VersaoDaQualificacao,
+    VersaoDoIcp,
+)
+from raio_x.ranking import Unidade as UnidadeDoRanking
 from raio_x.empresas import Alvo
 from raio_x.exportar import (
     CodigoDeRecusa,
@@ -258,17 +267,60 @@ def test_claim_vencido_tira_o_campo_e_mantem_o_lead(banco):
     assert linhas(entrega.arquivo)[0]["telefones"] == ""
 
 
-def test_a_posicao_so_vale_para_a_mesma_qualificacao(banco):
-    vigente = banco.qualificacoes.vigente(WS_A, banco.alvo(), OFERTA)
-    colocacao = Colocacao("rank-1", 3, 2, vigente.qualification_id)
-    banco.colocacoes = lambda ws, oferta: {banco.alvo(ws): colocacao}
+def ranquear_vigente(banco):
+    """Grava o ranking da oferta sobre a qualificação vigente, pelo serviço de verdade."""
+    alvo = banco.alvo()
+    vigente = banco.qualificacoes.vigente(WS_A, alvo, OFERTA)
+    valor = ValorDoComponente(Decimal("70"))
+    candidato = Candidato(
+        unidade=UnidadeDoRanking(WS_A, alvo, OFERTA),
+        estado=EstadoDaQualificacao.ACTIONABLE,
+        icp=VersaoDoIcp("icp-1", 1, False),
+        qualificacao=VersaoDaQualificacao("pol-1", 1),
+        fit=valor,
+        forca_da_oportunidade=valor,
+        cobertura=valor,
+    )
+    return banco.rankings.gravar(
+        WS_A, OFERTA, [candidato], qualificacoes={alvo: vigente.qualification_id}
+    ).ranking
 
-    (linha,) = linhas(banco.gerar().arquivo)
-    assert (linha["posicao"], linha["versao_do_ranking"]) == ("3", "2")
 
+def test_posicao_de_ranking_da_mesma_qualificacao_sai_e_fica_registrada(banco):
+    ranking = ranquear_vigente(banco)
+
+    entrega = banco.gerar()
+
+    (linha,) = linhas(entrega.arquivo)
+    assert (linha["posicao"], linha["versao_do_ranking"]) == ("1", "1")
+    (registrado,) = banco.exportacoes.obter(WS_A, entrega.export_id).previa.membros
+    assert registrado.colocacao == Colocacao(
+        ranking.ranking_id, 1, 1, registrado.qualification_id
+    )
+    assert "posicao" not in dict(omitidos(registrado))
+
+
+def test_ranking_de_qualificacao_anterior_sai_sem_posicao_e_com_motivo(banco):
+    ranquear_vigente(banco)
     banco.qualificar(WS_A, valida_ate=INICIO + timedelta(days=40))
-    (linha,) = linhas(banco.gerar().arquivo)
+
+    entrega = banco.gerar()
+
+    (linha,) = linhas(entrega.arquivo)
     assert (linha["posicao"], linha["versao_do_ranking"]) == ("", "")
+    (registrado,) = banco.exportacoes.obter(WS_A, entrega.export_id).previa.membros
+    assert registrado.colocacao is None
+    assert ("posicao", MotivoDoCampo.RANKING_DE_OUTRA_QUALIFICACAO) in omitidos(
+        registrado
+    )
+
+
+def test_sem_ranking_a_posicao_sai_vazia_com_motivo(banco):
+    entrega = banco.gerar()
+
+    (membro,) = entrega.previa.incluidos
+    assert linhas(entrega.arquivo)[0]["posicao"] == ""
+    assert ("posicao", MotivoDoCampo.SEM_POSICAO) in omitidos(membro)
 
 
 def test_repetir_confere_tudo_outra_vez(banco):

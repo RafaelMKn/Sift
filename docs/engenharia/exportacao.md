@@ -54,7 +54,10 @@ Hipótese, pergunta e trecho saem juntos, e só se tudo o que a análise cita ai
 
 CSV com BOM, `;` e CRLF. Colunas, na ordem: `alvo_tipo`, `alvo_id`, `oferta_id`, `nome`, `cnpj`, `segmento`, `telefones`, `emails`, `fit`, `posicao`, `versao_do_ranking`, `hipotese`, `pergunta`, `data`, `evidencia` e `fonte`. Toda célula passa pela proteção contra fórmula.
 
-A posição só sai quando o ranking foi calculado sobre a qualificação vigente. Enquanto ninguém entrega as posições, as duas colunas saem vazias.
+A porta das posições é `colocacoes_do_ranking(HistoricoDeRankings(...))`, que lê o [ranking](ranking.md) vigente da oferta. A posição e a versão dos pesos só saem quando o item do ranking é da mesma qualificação vigente. Caso contrário, as duas colunas saem vazias e o campo `posicao` é registrado com o motivo:
+
+- `ranking_de_outra_qualificacao`: o item do ranking foi calculado sobre outra qualificação;
+- `sem_posicao`: não há ranking, o alvo não está nele ou ficou sem posição por falta de componente.
 
 ### Registro
 

@@ -671,6 +671,100 @@ _LISTAS: list[Linha] = [
     ),
 ]
 
+_RANKING = {"ranking_id": "rank-1"}
+_PESOS = {"policy_id": "pesos", "versao": 1}
+_ACIONAVEL = {"qualification_id": "qual-2"}
+
+# O item do ranking só aceita qualificação `actionable`; os gates dela entram antes, como na 0013.
+_RANKINGS: list[Linha] = [
+    *(
+        (
+            "gate_result",
+            {
+                **_ACIONAVEL,
+                "gate_result_id": f"g2-{gate}",
+                "gate": gate,
+                "resultado": "passou",
+                "codigo": "atendido",
+            },
+        )
+        for gate in _GATES
+    ),
+    *(
+        (
+            "gate_result_claim",
+            {
+                "gate_result_id": f"g2-{gate}",
+                "claim_id": "claim-1",
+                "marca": _sha("telefone"),
+            },
+        )
+        for gate in _GATES
+        if gate != "bloqueios"
+    ),
+    (
+        "qualification",
+        {
+            **_ACIONAVEL,
+            "alvo_tipo": "company",
+            "alvo_id": "emp-1",
+            "oferta_id": "of-1",
+            "icp_id": "icp-1",
+            "icp_versao": 1,
+            "policy_id": "politica-1",
+            "policy_versao": 1,
+            "chave_da_entrada": _sha("entrada acionável"),
+            "estado": "actionable",
+            "criada_em": EM,
+            "valida_ate": DEPOIS,
+            "conteudo_sha256": _sha("qualificação acionável"),
+        },
+    ),
+    (
+        "ranking_policy",
+        {
+            **_PESOS,
+            "fit": 40,
+            "icp_opcional": 25,
+            "forca_da_oportunidade": 20,
+            "cobertura": 15,
+            "criado_em": EM,
+        },
+    ),
+    ("ranking_policy_ativacao", {**_PESOS, **_ATIVADA}),
+    (
+        "ranking_item",
+        {
+            **_RANKING,
+            **_ACIONAVEL,
+            "alvo_tipo": "company",
+            "alvo_id": "emp-1",
+            "posicao": 1,
+            "incompleto": 0,
+            "pontos": "6450.0000",
+            "nota": "64.50",
+            "contribuicoes": json.dumps([{"referencias": [["claim", "claim-1"]]}]),
+        },
+    ),
+    (
+        "ranking_result",
+        {
+            **_RANKING,
+            **_PESOS,
+            "oferta_id": "of-1",
+            "chave_da_coorte": _sha("coorte"),
+            "icp_id": "icp-1",
+            "icp_versao": 1,
+            "icp_tem_opcional": 0,
+            "qualificacao_policy_id": "politica-1",
+            "qualificacao_policy_versao": 1,
+            "criado_em": EM,
+            "conteudo_sha256": _sha("ranking"),
+        },
+    ),
+    ("ranking_vigencia", {**_RANKING, "sequencia": 1, "em": EM}),
+]
+
 _EXPORTACOES: list[Linha] = [
     (
         "export_run",
@@ -749,6 +843,7 @@ LINHAS: dict[str, list[Linha]] = {
     "0012_oportunidades": _OPORTUNIDADES,
     "0013_qualificacao": _QUALIFICACOES,
     "0014_listas": _LISTAS,
+    "0015_ranking": _RANKINGS,
     "0016_exportacoes": _EXPORTACOES,
 }
 LINHAS_DE_SNAPSHOTS: dict[str, list[Linha]] = {

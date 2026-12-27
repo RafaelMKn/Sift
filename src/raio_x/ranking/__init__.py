@@ -1,8 +1,10 @@
 """Ranking explicável e versionado dos candidatos acionáveis (#316, parte 1 da #47).
 
-Contrato e uso: `docs/engenharia/ranking.md`. Nada no produto chama o pacote ainda.
+Pesos e rankings são gravados com histórico (#433). Contrato e uso: `docs/engenharia/ranking.md`.
+Nada no produto chama o pacote ainda.
 """
 
+from raio_x.ranking.armazenamento import ArmazenamentoRankings
 from raio_x.ranking.configuracao import (
     CAMINHO_PADRAO,
     PesosIniciais,
@@ -16,6 +18,14 @@ from raio_x.ranking.motor import (
     Incompleto,
     RankingResult,
     ranquear,
+)
+from raio_x.ranking.servico import (
+    AUTOR_DO_SISTEMA,
+    POLITICA_INICIAL,
+    Ativacao,
+    HistoricoDeRankings,
+    RankingGravado,
+    RegistroDoRanking,
 )
 from raio_x.ranking.tipos import (
     Candidato,
@@ -32,7 +42,11 @@ from raio_x.ranking.tipos import (
 )
 
 __all__ = [
+    "AUTOR_DO_SISTEMA",
     "CAMINHO_PADRAO",
+    "POLITICA_INICIAL",
+    "ArmazenamentoRankings",
+    "Ativacao",
     "Candidato",
     "CodigoDeRecusa",
     "Colocado",
@@ -40,13 +54,16 @@ __all__ = [
     "Contribuicao",
     "EstadoDaQualificacao",
     "ForaDaOrdem",
+    "HistoricoDeRankings",
     "Incompleto",
     "Pesos",
     "PesosIniciais",
+    "RankingGravado",
     "RankingPolicy",
     "RankingRecusado",
     "RankingResult",
     "Referencia",
+    "RegistroDoRanking",
     "TipoDeReferencia",
     "Unidade",
     "ValorDoComponente",

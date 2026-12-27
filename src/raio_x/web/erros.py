@@ -32,6 +32,7 @@ from raio_x.provedores_ia import (
 )
 from raio_x.execucao.investigacao_modelo import SiteInvalido, OrcamentoInvalido
 from raio_x.web.empresas import eh_rota_de_empresas, resposta_de_parametro_invalido
+from raio_x.web.estrategia import eh_rota_de_estrategia, resposta_de_pedido_invalido
 from raio_x.web.prospeccoes import eh_rota_de_prospeccao, resposta_de_corpo_invalido
 from raio_x.web.tarefas_erros import AcaoRecusada, LoteEmAndamento, TarefaNaoEncontrada
 
@@ -119,4 +120,7 @@ def registrar_erros(app: FastAPI, *, endpoint_config_ia: Callable[..., object]) 
         if eh_rota_de_empresas(request.url.path):
             # A busca pode trazer um nome ou um documento; o 422 padrão o devolveria (#322).
             return resposta_de_parametro_invalido()
+        if eh_rota_de_estrategia(request.url.path):
+            # O pedido traz o nome de quem ativa; o 422 padrão o devolveria.
+            return resposta_de_pedido_invalido()
         return await request_validation_exception_handler(request, exc)

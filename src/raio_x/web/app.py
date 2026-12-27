@@ -37,6 +37,10 @@ Rotas (CSV de importação do portfólio e markdown são texto):
     GET  /api/empresas/{id}/dossie    afirmações, oportunidades e linha do tempo (#328)
     POST /api/empresas/{id}/oportunidades/{id}/briefing   versão nova do briefing; vem desligada
                                       (rotas em `web/empresas.py`; 503 sem `empresas=` ligada)
+    GET  /api/estrategia              ICP em uso, limiar de Fit, rascunhos e quem ativou (#329)
+    POST /api/estrategia/politica/rascunho|ativacao  versão nova do limiar e a troca da que está em uso
+    POST /api/estrategia/pesos/conferencia  confere os pesos, sem gravar
+                                      (rotas em `web/estrategia.py`; 503 sem `estrategia=` ligada)
     POST /api/prospeccoes             cria a ProspectingRun: congela o QueryPlan e a prévia (#154)
     GET  /api/prospeccoes/{id}        a prospecção; /previa (?tamanho=&apos=) pagina; /selecao e /duplicar (POST)
                                       (rotas em `web/prospeccoes.py`; só existem com `prospeccao=` ligada)
@@ -80,6 +84,7 @@ from raio_x.web import dados
 from raio_x.web.empresas import registrar_empresas
 from raio_x.web.empresas_leitura import BaseDeEmpresas
 from raio_x.web.erros import registrar_erros
+from raio_x.web.estrategia import Estrategia, registrar_estrategia
 from raio_x.web.investigacoes import (
     FabricaDeInvestigacao,
     InvestigacoesDuraveis,
@@ -239,6 +244,7 @@ def criar_app(
     execucao: ExecucaoDuravel | None = None,
     empresas: BaseDeEmpresas | None = None,
     investigacao: FabricaDeInvestigacao | None = None,
+    estrategia: Estrategia | None = None,
     sem_bloqueados: SemBloqueados | None = None,
 ) -> FastAPI:
     saida = Path(saida).resolve()
@@ -327,6 +333,7 @@ def criar_app(
     registrar_prospeccoes(app, prospeccao)
     registrar_investigacoes(app, fila_investigacoes)
     registrar_empresas(app, empresas)
+    registrar_estrategia(app, estrategia)
 
     @app.get("/api/fila", response_model=None)
     def fila(lote_id: str | None = None) -> dict[str, Any]:

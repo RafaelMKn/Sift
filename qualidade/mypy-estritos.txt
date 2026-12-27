@@ -20,6 +20,8 @@ raio_x.web.empresas
 raio_x.web.empresas_dossie
 raio_x.web.empresas_leitura
 raio_x.web.erros
+raio_x.web.estrategia
+raio_x.web.formato_dos_criterios
 raio_x.web.investigacoes
 raio_x.web.processamento
 raio_x.web.prospeccoes
@@ -106,9 +108,11 @@ raio_x.qualificacao.regras
 raio_x.qualificacao.servico
 raio_x.qualificacao.tipos
 raio_x.ranking
+raio_x.ranking.armazenamento
 raio_x.ranking.configuracao
 raio_x.ranking.erros
 raio_x.ranking.motor
+raio_x.ranking.servico
 raio_x.ranking.tipos
 raio_x.validador_ia
 raio_x.db.sqlite
@@ -130,6 +134,7 @@ raio_x.db.sqlite_prospeccao
 raio_x.db.sqlite_grafo
 raio_x.db.sqlite_evidencias
 raio_x.db.sqlite_qualificacao
+raio_x.db.sqlite_ranking
 raio_x.execucao
 raio_x.execucao.alvo
 raio_x.execucao.analise
@@ -175,6 +180,7 @@ raio_x.frescor.politica
 raio_x.reputacao
 raio_x.db.sqlite_exportacoes
 raio_x.exportar.armazenamento
+raio_x.exportar.colocacoes
 raio_x.exportar.fila
 raio_x.exportar.modelo
 raio_x.exportar.servico

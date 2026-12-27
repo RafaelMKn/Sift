@@ -9,7 +9,12 @@ from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.empresas import Alvo, ServicoEmpresas
 from raio_x.evidencias import Dimensao, Natureza, ServicoEvidencias
 from raio_x.execucao.analise import fonte_restrita_por_politica
-from raio_x.exportar import Exportacoes, Finalidade, Unidade
+from raio_x.exportar import (
+    Exportacoes,
+    Finalidade,
+    Unidade,
+    colocacoes_do_ranking,
+)
 from raio_x.frescor import PoliticaFrescor
 from raio_x.listas.servico import ListasGravadas
 from raio_x.observacoes import ServicoObservacoes
@@ -34,6 +39,7 @@ from raio_x.qualificacao import (
     Referencia,
     TipoDeReferencia,
 )
+from raio_x.ranking import HistoricoDeRankings
 
 WS_A, WS_B = "ws-a", "ws-b"
 INICIO = datetime(2026, 1, 15, 12, tzinfo=UTC)
@@ -66,7 +72,6 @@ class Banco:
         self.pasta = pasta
         self.arm = ArmazenamentoSqlite.abrir(pasta)
         self.agora = INICIO
-        self.colocacoes = None
         ids = count(1)
 
         def novo_id() -> str:
@@ -94,6 +99,9 @@ class Banco:
             agora=relogio,
             novo_id=novo_id,
         )
+        self.rankings = HistoricoDeRankings(
+            self.arm.rankings, agora=relogio, novo_id=novo_id
+        )
         self.exportacoes = Exportacoes(
             self.arm.exportacoes,
             empresas=self.arm.empresas,
@@ -103,9 +111,7 @@ class Banco:
             vigente=self.qualificacoes.vigente,
             analise=self.oportunidades.vigente,
             bloqueios=self.bloqueios,
-            colocacoes=lambda ws, oferta: (
-                {} if self.colocacoes is None else self.colocacoes(ws, oferta)
-            ),
+            colocacoes=colocacoes_do_ranking(self.rankings),
             agora=relogio,
             novo_id=novo_id,
         )

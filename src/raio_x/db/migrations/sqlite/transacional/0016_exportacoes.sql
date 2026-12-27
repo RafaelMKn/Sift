@@ -49,7 +49,7 @@ CREATE TABLE export_member_campo (
     claim_versao INTEGER CHECK (claim_versao >= 1),
     evidence_id TEXT,
     politica_fonte TEXT,
-    motivo TEXT CHECK (motivo IN ('fonte_restrita', 'sem_origem_confirmada', 'desatualizado', 'contato_no_texto')),
+    motivo TEXT CHECK (motivo IN ('fonte_restrita', 'sem_origem_confirmada', 'desatualizado', 'contato_no_texto', 'sem_posicao', 'ranking_de_outra_qualificacao')),
     PRIMARY KEY (workspace_id, export_id, ordem, sequencia),
     FOREIGN KEY (workspace_id, export_id, ordem) REFERENCES export_member (workspace_id, export_id, ordem)
 ) WITHOUT ROWID;

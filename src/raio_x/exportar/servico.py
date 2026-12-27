@@ -329,6 +329,12 @@ class Exportacoes:
             lead.valor("posicao", str(colocacao.posicao))
             lead.celulas["versao_do_ranking"] = str(colocacao.versao)
         else:
+            lead.omitir(
+                "posicao",
+                MotivoDoCampo.SEM_POSICAO
+                if colocacao is None
+                else MotivoDoCampo.RANKING_DE_OUTRA_QUALIFICACAO,
+            )
             colocacao = None
         return Membro(
             unidade,

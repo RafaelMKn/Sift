@@ -15,6 +15,7 @@ class CodigoDeRecusa(StrEnum):
     CANDIDATO_DIVERGENTE = "candidato_divergente"
     VERSAO_DIVERGENTE = "versao_divergente"
     WORKSPACE_DIVERGENTE = "workspace_divergente"
+    LINHA_ADULTERADA = "linha_adulterada"
 
 
 _MENSAGENS: dict[CodigoDeRecusa, str] = {
@@ -27,6 +28,7 @@ _MENSAGENS: dict[CodigoDeRecusa, str] = {
     CodigoDeRecusa.CANDIDATO_DIVERGENTE: "O mesmo candidato veio com conteúdos diferentes.",
     CodigoDeRecusa.VERSAO_DIVERGENTE: "Há candidatos de versões diferentes do ICP ou da política de qualificação.",
     CodigoDeRecusa.WORKSPACE_DIVERGENTE: "A entrada traz registros de mais de um Workspace.",
+    CodigoDeRecusa.LINHA_ADULTERADA: "O que está gravado não confere com o contrato.",
 }
 
 

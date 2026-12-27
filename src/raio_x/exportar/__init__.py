@@ -1,5 +1,6 @@
 """Exportação: o CSV da fila e a entrega de uma lista (#331). Contrato: `docs/engenharia/exportacao.md`."""
 
+from raio_x.exportar.colocacoes import colocacoes_do_ranking
 from raio_x.exportar.fila import (
     COLUNAS,
     FILTROS,
@@ -42,6 +43,7 @@ __all__ = [
     "Previa",
     "Unidade",
     "aplicar_bloqueios",
+    "colocacoes_do_ranking",
     "filtrar_lojas",
     "gerar_csv",
     "linha_csv",
