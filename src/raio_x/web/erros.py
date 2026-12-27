@@ -33,6 +33,8 @@ from raio_x.provedores_ia import (
 from raio_x.execucao.investigacao_modelo import SiteInvalido, OrcamentoInvalido
 from raio_x.web.empresas import eh_rota_de_empresas, resposta_de_parametro_invalido
 from raio_x.web.estrategia import eh_rota_de_estrategia, resposta_de_pedido_invalido
+from raio_x.web.listas import eh_rota_de_listas
+from raio_x.web.listas import resposta_de_pedido_invalido as pedido_de_lista_invalido
 from raio_x.web.prospeccoes import eh_rota_de_prospeccao, resposta_de_corpo_invalido
 from raio_x.web.tarefas_erros import AcaoRecusada, LoteEmAndamento, TarefaNaoEncontrada
 
@@ -68,6 +70,17 @@ _RESPOSTAS: dict[type[ErroSift], tuple[int, str | None]] = {
     BancoOcupado: (503, None),
     ErroPersistencia: (500, None),
 }
+
+
+# Rotas em que o 422 padrão devolveria o que veio no pedido: nome ou documento na busca (#322),
+# o nome de quem ativa a estratégia, telefone ou e-mail de um bloqueio (#451).
+_PEDIDO_INVALIDO: tuple[
+    tuple[Callable[[str], bool], Callable[[], JSONResponse]], ...
+] = (
+    (eh_rota_de_empresas, resposta_de_parametro_invalido),
+    (eh_rota_de_estrategia, resposta_de_pedido_invalido),
+    (eh_rota_de_listas, pedido_de_lista_invalido),
+)
 
 
 def _responder(
@@ -117,10 +130,7 @@ def registrar_erros(app: FastAPI, *, endpoint_config_ia: Callable[..., object]) 
                 )
             # O plano e a seleção citam identidades e filtros; o 422 padrão os devolveria (#154).
             return resposta_de_corpo_invalido()
-        if eh_rota_de_empresas(request.url.path):
-            # A busca pode trazer um nome ou um documento; o 422 padrão o devolveria (#322).
-            return resposta_de_parametro_invalido()
-        if eh_rota_de_estrategia(request.url.path):
-            # O pedido traz o nome de quem ativa; o 422 padrão o devolveria.
-            return resposta_de_pedido_invalido()
+        for eh_rota, responder in _PEDIDO_INVALIDO:
+            if eh_rota(request.url.path):
+                return responder()
         return await request_validation_exception_handler(request, exc)
