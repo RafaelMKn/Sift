@@ -22,7 +22,7 @@ também protege textos de contato, fontes e recursos.
 import re
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Protocol
@@ -110,6 +110,21 @@ class BaseDeEmpresas:
     workspace_id: str
     abrir: Callable[[], AbstractContextManager[LeitorDeEmpresas]]
     dossie: BaseDoDossie | None = None
+
+    def __post_init__(self) -> None:
+        """O dossiê decide o endereço com o mesmo leitor e a mesma regra da página (#457)."""
+        if self.dossie is not None:
+            ligado = replace(self.dossie, oculta_endereco=self._oculta_endereco)
+            object.__setattr__(self, "dossie", ligado)
+
+    def _oculta_endereco(
+        self, company_id: str, politica: PoliticaFrescor, agora: datetime
+    ) -> bool:
+        linhas = ler_empresa(self, company_id)
+        if linhas is None:
+            return True
+        (empresa,) = _empresas(linhas, _Relogio(agora, politica)).values()
+        return empresa.oculta_endereco()
 
 
 class FiltroDeEmpresasInvalido(ErroSift, ValueError):
@@ -531,6 +546,19 @@ class _Empresa:
             for alvo in self._alvos()
         )
 
+    def oculta_endereco(self) -> bool:
+        """Se o endereço de todas as unidades some: a página e o dossiê decidem por aqui.
+
+        CPF mascarado no nome ou na razão social exibida (#313), ou razão social restrita
+        vigente (#449).
+        """
+        razao = self.reunido("razao_social").leituras
+        return (
+            CPF_MASCARA in self.nome
+            or any(CPF_MASCARA in (x.valor or "") for x in razao)
+            or self.razao_social_fechada()
+        )
+
     def nome_com_fonte(self) -> Leitura:
         """O nome gravado, com a fonte da leitura que mostra o mesmo nome, se houver."""
         nome, igual = self.company["nome"], _texto(self.company["nome"])
@@ -753,15 +781,10 @@ def detalhar(
     linhas: Linhas, *, politica: PoliticaFrescor, agora: datetime
 ) -> DetalheDaEmpresa:
     (empresa,) = _empresas(linhas, _Relogio(agora, politica)).values()
-    razao = empresa.reunido("razao_social")
-    ocultar_endereco = (
-        CPF_MASCARA in empresa.nome
-        or any(CPF_MASCARA in (x.valor or "") for x in razao.leituras)
-        or empresa.razao_social_fechada()
-    )
+    ocultar_endereco = empresa.oculta_endereco()
     return DetalheDaEmpresa(
         **{nome: valor for nome, valor in empresa.resumo()},
-        razao_social=razao,
+        razao_social=empresa.reunido("razao_social"),
         nome_fantasia=empresa.reunido("nome_fantasia"),
         cnae_principal=empresa.reunido("cnae_principal"),
         unidades=[
