@@ -148,6 +148,20 @@ def test_bloqueio_de_outro_workspace_nao_vale_aqui(
     assert "5555-0101" in texto
 
 
+@pytest.mark.parametrize(("bloqueio", "oculto"), [(None, False), (BLOQUEADO, True)])
+def test_telefone_ilegivel_so_fica_oculto_com_bloqueio_ativo(
+    contatos, tmp_path, monkeypatch, bloqueio, oculto
+):
+    d = Dossie(contatos, prefixo="il")
+    d.ler_contato("empresa-dossie", "telefone", "ramal interno")
+    d.fechar()
+    if bloqueio:
+        bloquear(contatos, TipoDeBloqueio.TELEFONE, bloqueio)
+    with cliente(tmp_path, monkeypatch) as api:
+        _, texto = ler(api, FICHA)
+    assert ("ramal interno" not in texto) is oculto
+
+
 # ---------------------------------------------------------------- gates e cobertura
 
 
