@@ -1,4 +1,4 @@
-"""Máscara de CPF em texto livre (#129, #213, #313).
+"""Máscara de CPF em texto livre (#129, #213, #313, #470).
 
 Regra comum ao catálogo, ao verificador de resíduos, ao site e à base de empresas.
 """
@@ -41,13 +41,57 @@ _NUMERO_CURTO = re.compile(
     rf"(?<![0-9])(?<![0-9]{_SEPARADOR})(?:[0-9]{_SEPARADOR}?){{8,10}}[0-9]{_FIM_DA_CADEIA}"
 )
 
+# Grafias da #470: posições 3-3-3-2, com dígito ou sinal de ocultação.
+# Os tamanhos são limitados, então o custo cresce só com o tamanho do texto.
+_SINAIS_FORTES = "*＊∗✱✳•●◦∙·⋅"
+_SINAIS = _SINAIS_FORTES + "#_xXｘＸ×"
+_OCULTO = f"[{_SINAIS}]"
+_POSICAO = f"[0-9{_SINAIS}]"
+_ENTRE = r"[\s./\\\-‐-―]{0,3}"
+_PARCIAL = re.compile(
+    rf"(?<![0-9{_SINAIS_FORTES}])(?<!{_POSICAO}[./-])"
+    rf"(?P<a>{_OCULTO}{{3,5}}|{_POSICAO}{{3}})(?P<s1>{_ENTRE})"
+    rf"(?P<b>{_POSICAO}{{3}})(?P<s2>{_ENTRE})"
+    rf"(?P<c>{_POSICAO}{{3}}){_ENTRE}"
+    rf"(?P<d>{_OCULTO}{{2,4}}|{_POSICAO}{{2}})"
+    rf"(?![0-9{_SINAIS_FORTES}])(?![./-]{_POSICAO})"
+)
 
-def _mascarar_documentos(nome: str) -> str:
+
+def _copia_de_busca(nome: str) -> str:
     # Um decimal vira um dígito ASCII na cópia de busca (#188). Cada posição
     # continua correspondendo à original, inclusive em nomes com grafias mistas.
-    busca = nome
-    if not nome.isascii():
-        busca = "".join(str(int(c)) if c.isdecimal() else c for c in nome)
+    if nome.isascii():
+        return nome
+    return "".join(str(int(c)) if c.isdecimal() else c for c in nome)
+
+
+def _cpf_parcial(achado: re.Match[str]) -> bool:
+    """Exige dígito e ocultação. Bloco misturado só vale com os pontos do CPF."""
+    blocos = achado.group("a", "b", "c", "d")
+    texto = "".join(blocos)
+    if not any(c in _SINAIS for c in texto) or not any(
+        c in "0123456789" for c in texto
+    ):
+        return False
+    inteiros = all(b.isdecimal() or all(c in _SINAIS for c in b) for b in blocos)
+    return inteiros or ("." in achado["s1"] and "." in achado["s2"])
+
+
+def _mascarar_parciais(nome: str) -> str:
+    partes: list[str] = []
+    inicio = 0
+    for achado in _PARCIAL.finditer(_copia_de_busca(nome)):
+        if not _cpf_parcial(achado):
+            continue
+        partes.extend((nome[inicio : achado.start()], CPF_MASCARA))
+        inicio = achado.end()
+    partes.append(nome[inicio:])
+    return "".join(partes)
+
+
+def _mascarar_documentos(nome: str) -> str:
+    busca = _copia_de_busca(nome)
     partes: list[str] = []
     inicio = 0
     for achado in _NUMERO_NO_NOME.finditer(busca):
@@ -67,7 +111,8 @@ def mascarar_cpf_no_nome(nome: str) -> str:
     # (`<CPF> <9 dígitos>`), e a segunda aplicação da máscara não pode mudar o resultado.
     # Cada volta troca dígitos por `*`, então o laço termina.
     while True:
-        completo = _mascarar_documentos(nome)
+        # O parcial vem antes: senão a regra de 9 dígitos deixa sobra da ocultação.
+        completo = _mascarar_documentos(_mascarar_parciais(nome))
         mascarado = _NUMERO_CURTO.sub(CPF_MASCARA, completo)
         if mascarado == nome:
             return nome

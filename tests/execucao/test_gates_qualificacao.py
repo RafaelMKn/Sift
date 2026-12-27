@@ -120,6 +120,7 @@ def dados(*claims, do_site=None, **sobre):
         cnpj=CNPJ,
         company_id="empresa-428",
         dominio_do_site=SITE,
+        oportunidade_vencida=False,
         claims=claims,
         claims_do_site=frozenset(ids),
     )
@@ -355,7 +356,7 @@ SINAL = claim("atendimento", "atende equipes")
 
 
 def com_analise(estado=EstadoDaOportunidade.FUNDAMENTADA, atual=SINAL, **sobre):
-    base = dict(oportunidade=oportunidade(SINAL, estado), tem_briefing=True)
+    base = dict(oportunidade=oportunidade(SINAL, estado), oferta_do_briefing=OFERTA)
     return dados(atual, **{**base, **sobre})
 
 
@@ -365,7 +366,7 @@ def com_analise(estado=EstadoDaOportunidade.FUNDAMENTADA, atual=SINAL, **sobre):
         (com_analise(), "passou", "passou"),
         (com_analise(EstadoDaOportunidade.CONTRAINDICADA), "falhou", "passou"),
         (com_analise(EstadoDaOportunidade.PENDENTE), "desconhecido", "passou"),
-        (com_analise(tem_briefing=False), "passou", "desconhecido"),
+        (com_analise(oferta_do_briefing=None), "passou", "desconhecido"),
         (com_analise(oportunidade=None), "desconhecido", "desconhecido"),
         (com_analise(oportunidade_vencida=True), "desconhecido", "desconhecido"),
         (
@@ -511,7 +512,8 @@ def test_qualquer_contato_bloqueado_bloqueia(d):
         (com_bloqueios(claims=(claim("uf", "SP"),)), Resultado.PASSOU),
         (com_bloqueios(claims=(claim("telefone", "12"),)), Resultado.DESCONHECIDO),
         (com_bloqueios(dominio_do_site="???"), Resultado.DESCONHECIDO),
-        (com_bloqueios(dominio_do_site=None), Resultado.PASSOU),
+        (com_bloqueios(dominio_do_site=None), Resultado.DESCONHECIDO),
+        (com_bloqueios(dominio_do_site=None, sem_site=True), Resultado.PASSOU),
         (dados(bloqueios=None), Resultado.DESCONHECIDO),
     ],
 )
@@ -595,3 +597,117 @@ def test_instante_sem_fuso_e_recusado(em):
     with pytest.raises(MontagemRecusada) as erro:
         montada(dados(), em=em)
     assert erro.value.codigo is CodigoDaMontagem.ENTRADA_INVALIDA
+
+
+# ressalvas da parte A (#327): nada passa por esquecimento
+
+
+@pytest.mark.parametrize(
+    ("informado", "esperado"),
+    [
+        ({}, "desconhecido"),
+        ({"oportunidade_vencida": None}, "desconhecido"),
+        ({"oportunidade_vencida": True}, "desconhecido"),
+        ({"oportunidade_vencida": False}, "passou"),
+    ],
+)
+def test_sem_conferir_o_vencimento_a_oportunidade_fica_desconhecida(
+    informado, esperado
+):
+    d = DadosDaMontagem(
+        workspace_id=WS,
+        alvo=ALVO,
+        oferta_id=OFERTA,
+        claims=(SINAL,),
+        oportunidade=oportunidade(SINAL),
+        oferta_do_briefing=OFERTA,
+        **informado,
+    )
+    assert resultado(d, Gate.OPORTUNIDADE) == esperado
+    assert resultado(d, Gate.ABORDAGEM) == esperado
+
+
+def test_briefing_de_outra_oferta_e_erro():
+    with pytest.raises(MontagemRecusada) as erro:
+        montada(com_analise(oferta_do_briefing="outra"))
+    assert erro.value.codigo is CodigoDaMontagem.OFERTA_DIVERGENTE
+
+
+@pytest.mark.parametrize(
+    ("bloqueios", "esperado"),
+    [
+        ((), Resultado.PASSOU),
+        (
+            (bloqueio(TipoDeBloqueio.COMPANY, "empresa-428"),),
+            Resultado.DESCONHECIDO,
+        ),
+        ((bloqueio(TipoDeBloqueio.EMAIL, EMAIL),), Resultado.BLOQUEADO),
+        (
+            (
+                bloqueio(TipoDeBloqueio.COMPANY, "empresa-428"),
+                bloqueio(TipoDeBloqueio.EMAIL, EMAIL),
+            ),
+            Resultado.BLOQUEADO,
+        ),
+    ],
+    ids=["sem_bloqueio", "so_de_empresa", "contato", "empresa_e_contato"],
+)
+def test_unidade_sem_company_com_lista_de_bloqueios(bloqueios, esperado):
+    d = com_bloqueios(*bloqueios, claims=(claim("email", EMAIL),), company_id=None)
+    assert resultado(d, Gate.BLOQUEIOS) is esperado
+
+
+def test_marca_de_email_depende_da_chave():
+    def marca(chave):
+        d = dados(claim("email", EMAIL, cid="mail"))
+        (referencia,) = montada(d, chave).entrada.contato.referencias
+        return referencia.marca
+
+    assert marca(CHAVE) != marca(b"z" * 32)
+
+
+def test_bloqueio_pelo_valor_corrigido_por_uma_pessoa():
+    d = com_bloqueios(
+        bloqueio(TipoDeBloqueio.TELEFONE, "+551155550102"),
+        claims=(claim("telefone", TELEFONE, vigente=OUTRO_TELEFONE),),
+    )
+    assert resultado(d, Gate.BLOQUEIOS) is Resultado.BLOQUEADO
+
+
+def test_evidence_de_um_claim_em_outro_workspace_e_erro():
+    situacao = claim("uf", "SP")
+    apoio = situacao.evidencias[0]
+    alheio = replace(apoio, evidencia=replace(apoio.evidencia, workspace_id="outro"))
+    with pytest.raises(MontagemRecusada) as erro:
+        montada(dados(replace(situacao, evidencias=(alheio,))))
+    assert erro.value.codigo is CodigoDaMontagem.WORKSPACE_DIVERGENTE
+
+
+@pytest.mark.parametrize(
+    ("outro", "esperado"),
+    [((), "passou"), ((EstadoClaim.CONFLITANTE,), "desconhecido")],
+    ids=["so_observado", "com_conflito"],
+)
+def test_cadastro_em_conflito_com_outro_claim_observado(outro, esperado):
+    claims = [claim("situacao_cadastral", "ativa", cid="a")]
+    claims += [claim("situacao_cadastral", "baixada", cid="b", estado=e) for e in outro]
+    assert resultado(dados(*claims), Gate.CADASTRO_ATIVO) == esperado
+
+
+def test_a_identidade_cita_a_evidence_mais_recente():
+    situacao = claim("cnpj", CNPJ, cid="c")
+    apoio = situacao.evidencias[0]
+
+    def outro(eid, dias):
+        return replace(
+            apoio,
+            ref=replace(apoio.ref, evidence_id=eid),
+            evidencia=evidencia(eid, trecho=CNPJ, dias=dias),
+        )
+
+    # A ordem de entrada e a dos ids não decidem: só a data da coleta.
+    apoios = (outro("z-antiga", 9), outro("a-recente", 1), outro("m-meio", 5))
+    (referencia,) = montada(
+        dados(replace(situacao, evidencias=apoios))
+    ).entrada.identidade.referencias
+    assert referencia.id == "a-recente"

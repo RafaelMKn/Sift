@@ -1689,6 +1689,16 @@
             ],
             "title": "Proximo"
           },
+          "resumo_da_meta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_ResumoDaMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -1697,7 +1707,8 @@
         "required": [
           "itens",
           "proximo",
-          "total"
+          "total",
+          "resumo_da_meta"
         ],
         "title": "ListaDeInvestigacoes",
         "type": "object"
@@ -3298,6 +3309,46 @@
         "title": "_Candidato",
         "type": "object"
       },
+      "_Gate": {
+        "properties": {
+          "acao": {
+            "anyOf": [
+              {
+                "enum": [
+                  "informar_site",
+                  "atualizar",
+                  "ativar_icp"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acao"
+          },
+          "codigo": {
+            "title": "Codigo",
+            "type": "string"
+          },
+          "gate": {
+            "title": "Gate",
+            "type": "string"
+          },
+          "resultado": {
+            "title": "Resultado",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gate",
+          "resultado",
+          "codigo",
+          "acao"
+        ],
+        "title": "_Gate",
+        "type": "object"
+      },
       "_Medida": {
         "properties": {
           "gasto": {
@@ -3392,6 +3443,11 @@
           "meta": {
             "$ref": "#/components/schemas/_Meta"
           },
+          "meta_atingida": {
+            "default": false,
+            "title": "Meta Atingida",
+            "type": "boolean"
+          },
           "orcamento": {
             "anyOf": [
               {
@@ -3411,6 +3467,16 @@
                 "type": "null"
               }
             ]
+          },
+          "qualificacao": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_Qualificacao"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3419,7 +3485,8 @@
           "meta",
           "orcamento",
           "parada",
-          "analise"
+          "analise",
+          "qualificacao"
         ],
         "title": "_Monitor",
         "type": "object"
@@ -3460,6 +3527,51 @@
           "codigo_da_ia"
         ],
         "title": "_OfertaDaAnalise",
+        "type": "object"
+      },
+      "_OfertaQualificada": {
+        "properties": {
+          "estado": {
+            "title": "Estado",
+            "type": "string"
+          },
+          "gates": {
+            "items": {
+              "$ref": "#/components/schemas/_Gate"
+            },
+            "title": "Gates",
+            "type": "array"
+          },
+          "motivos_de_stale": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Motivos De Stale",
+            "type": "array"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          },
+          "ranking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_Posicao"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "oferta_id",
+          "estado",
+          "motivos_de_stale",
+          "gates",
+          "ranking"
+        ],
+        "title": "_OfertaQualificada",
         "type": "object"
       },
       "_Parada": {
@@ -3508,6 +3620,64 @@
           "codigo"
         ],
         "title": "_PassoDaAnalise",
+        "type": "object"
+      },
+      "_Posicao": {
+        "properties": {
+          "nota": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nota"
+          },
+          "posicao": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posicao"
+          }
+        },
+        "required": [
+          "posicao",
+          "nota"
+        ],
+        "title": "_Posicao",
+        "type": "object"
+      },
+      "_Qualificacao": {
+        "description": "Qualificação e ranking do alvo (#327): só estados e códigos fixos.",
+        "properties": {
+          "icp_ativo": {
+            "title": "Icp Ativo",
+            "type": "boolean"
+          },
+          "ofertas": {
+            "items": {
+              "$ref": "#/components/schemas/_OfertaQualificada"
+            },
+            "title": "Ofertas",
+            "type": "array"
+          },
+          "versoes": {
+            "$ref": "#/components/schemas/_Versoes"
+          }
+        },
+        "required": [
+          "icp_ativo",
+          "versoes",
+          "ofertas"
+        ],
+        "title": "_Qualificacao",
         "type": "object"
       },
       "_Resumo": {
@@ -3590,6 +3760,34 @@
         "title": "_Resumo",
         "type": "object"
       },
+      "_ResumoDaMeta": {
+        "properties": {
+          "atingida": {
+            "title": "Atingida",
+            "type": "boolean"
+          },
+          "leads_acionaveis": {
+            "title": "Leads Acionaveis",
+            "type": "integer"
+          },
+          "meta": {
+            "title": "Meta",
+            "type": "integer"
+          },
+          "unidades_acionaveis": {
+            "title": "Unidades Acionaveis",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "meta",
+          "unidades_acionaveis",
+          "leads_acionaveis",
+          "atingida"
+        ],
+        "title": "_ResumoDaMeta",
+        "type": "object"
+      },
       "_Saldo": {
         "properties": {
           "acoes": {
@@ -3618,6 +3816,50 @@
           "fechado"
         ],
         "title": "_Saldo",
+        "type": "object"
+      },
+      "_Versoes": {
+        "properties": {
+          "icp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icp"
+          },
+          "politica": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Politica"
+          },
+          "ranking": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ranking"
+          }
+        },
+        "required": [
+          "icp",
+          "politica",
+          "ranking"
+        ],
+        "title": "_Versoes",
         "type": "object"
       }
     }

@@ -27,7 +27,13 @@ from raio_x.evidencias.tipos import (
 )
 from raio_x.execucao import criterios_icp
 from raio_x.frescor import PoliticaFrescor
-from raio_x.listas import Bloqueio, ContatosDoAlvo, ListaRecusada, tipos_bloqueados
+from raio_x.listas import (
+    Bloqueio,
+    ContatosDoAlvo,
+    ListaRecusada,
+    TipoDeBloqueio,
+    tipos_bloqueados,
+)
 from raio_x.listas.normalizacao import (
     normalizar_dominio,
     normalizar_email,
@@ -59,6 +65,7 @@ __all__ = [
     "DadosDaMontagem",
     "Montada",
     "MontagemRecusada",
+    "marca_no_gate",
     "montar",
 ]
 
@@ -105,6 +112,8 @@ class DadosDaMontagem:
 
     `claims_do_site` são os ids registrados pela regra da #326, que só guarda o que é da própria
     empresa. `bloqueios=None` diz que a conferência não foi feita; vazio, que não há bloqueio.
+    `sem_site=True` diz que a empresa não tem site; sem isso, domínio ausente é "não sei".
+    `oportunidade_vencida=None` diz que ninguém conferiu. `oferta_do_briefing` vazia: sem briefing.
     """
 
     workspace_id: str
@@ -120,8 +129,9 @@ class DadosDaMontagem:
     fit: FitDaOferta | None = None
     evidencias_do_fit: tuple[Evidence, ...] = field(default=(), repr=False)
     oportunidade: Oportunidade | None = field(default=None, repr=False)
-    oportunidade_vencida: bool = False
-    tem_briefing: bool = False
+    oportunidade_vencida: bool | None = None
+    oferta_do_briefing: str | None = None
+    sem_site: bool = False
     bloqueios: tuple[Bloqueio, ...] | None = field(default=None, repr=False)
 
 
@@ -343,7 +353,7 @@ def _contato(m: _Montagem) -> Dado:
 def _oportunidade_confere(m: _Montagem) -> tuple[SituacaoPorPolitica, ...]:
     """Os Claims citados, se a análise ainda vale sobre eles; senão, nenhum."""
     oportunidade = m.dados.oportunidade
-    if oportunidade is None or m.dados.oportunidade_vencida:
+    if oportunidade is None or m.dados.oportunidade_vencida is not False:
         return ()
     citados = {c.claim_id for c in oportunidade.citacoes()}
     situacoes = tuple(
@@ -371,7 +381,7 @@ def _oportunidade(m: _Montagem, citados: tuple[SituacaoPorPolitica, ...]) -> Dad
 
 
 def _abordagem(m: _Montagem, citados: tuple[SituacaoPorPolitica, ...]) -> Dado:
-    if not citados or not m.dados.tem_briefing:
+    if not citados or m.dados.oferta_do_briefing is None:
         return m.dado(None)
     return m.dado(True, m.referencias(list(citados)))
 
@@ -403,6 +413,8 @@ def _contatos_do_alvo(m: _Montagem) -> tuple[ContatosDoAlvo, bool]:
             ilegivel = True
         else:
             dominios.add(dominio)
+    elif not m.dados.sem_site:
+        ilegivel = True
     contatos = ContatosDoAlvo(
         tuple(sorted(dominios)), tuple(sorted(telefones)), tuple(sorted(emails))
     )
@@ -413,11 +425,18 @@ def _bloqueios(m: _Montagem) -> Dado:
     if m.dados.bloqueios is None:
         return m.dado(None)
     contatos, ilegivel = _contatos_do_alvo(m)
+    bloqueios, company_id = m.dados.bloqueios, m.dados.company_id
+    # Unidade sem Company: o bloqueio de empresa não dá para conferir; os outros, sim.
+    sem_company = m.dados.alvo.tipo != "company" and not company_id
+    if sem_company:
+        bloqueios = tuple(b for b in bloqueios if b.tipo is not TipoDeBloqueio.COMPANY)
+        company_id = m.dados.alvo.id
+        ilegivel = ilegivel or len(bloqueios) != len(m.dados.bloqueios)
     achados = tipos_bloqueados(
-        m.dados.bloqueios,
+        bloqueios,
         m.dados.workspace_id,
         m.dados.alvo,
-        company_id=m.dados.company_id,
+        company_id=company_id,
         contatos=contatos,
     )
     if achados:
@@ -467,9 +486,18 @@ def _conferir_donos(dados: DadosDaMontagem) -> None:
         CodigoDaMontagem.ALVO_DIVERGENTE,
     )
     _exigir(
-        all(x.oferta_id == dados.oferta_id for x in da_oferta),
+        all(x.oferta_id == dados.oferta_id for x in da_oferta)
+        and dados.oferta_do_briefing in (None, dados.oferta_id),
         CodigoDaMontagem.OFERTA_DIVERGENTE,
     )
+
+
+def marca_no_gate(s: SituacaoPorPolitica, chave_de_marca: bytes) -> str:
+    """A marca que o gate grava para o Claim; quem relê compara com ela."""
+    _exigir(
+        len(chave_de_marca) >= _TAMANHO_DA_CHAVE, CodigoDaMontagem.SEM_CHAVE_DE_MARCA
+    )
+    return _marca(s, chave_de_marca)
 
 
 def montar(

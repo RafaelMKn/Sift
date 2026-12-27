@@ -47,6 +47,7 @@ from raio_x.execucao.investigacao_modelo import (
     PortaDaAnalise,
     ProspeccaoNaoSelecionada,
     ReanaliseDaProspeccao,
+    ResumoDaMeta,
     SiteInformado,
     SiteInvalido,
     UsoDaDimensao,
@@ -283,6 +284,17 @@ class ServicoInvestigacao:
         if not pro["total_selecionados"]:
             raise ProspeccaoNaoSelecionada
         return int(pro["total_selecionados"])
+
+    def _resumo_da_meta(self, p: str) -> ResumoDaMeta | None:
+        pro = self.arm.prospeccao.obter_prospeccao(self.ws, p)
+        meta = None if not pro else pro["plano"].get("meta")
+        if self.analise is None or type(meta) is not int:
+            return None
+        return ResumoDaMeta(meta, *self.analise.acionaveis(p))
+
+    def _meta_atingida(self, p: str) -> bool:
+        resumo = self._resumo_da_meta(p)
+        return resumo is not None and resumo.atingida
 
     def _confirmado(self, chave: str) -> OrcamentoDaInvestigacao | None:
         linha = self.arm.tx.execute(
@@ -589,15 +601,20 @@ class ServicoInvestigacao:
         linha = self.arm.execucao.obter_execucao(self.ws, run)
         return self._atualizacao(linha) if linha else None
 
-    def _monitor(self, linha: Linha, saldo: Linha | None) -> Investigacao:
+    def _monitor(
+        self, linha: Linha, saldo: Linha | None, *, meta_atingida: bool
+    ) -> Investigacao:
         run = linha["investigation_run_id"]
         estado = linha["estado"]
         candidato = json.loads(linha["dados"])["candidato"]
         espera = None
+        segurada = False
         if estado == "na_fila":
             if saldo is None:
                 espera = Aguardando.CONFIRMACAO
-            elif not self._dominios(run):
+            else:
+                segurada = meta_atingida and "original" not in linha
+            if saldo is not None and not self._dominios(run):
                 espera = Aguardando.SITE
         eventos = self.arm.execucao.listar_eventos(self.ws, "investigation_run", run)
         codigo = _codigo(
@@ -626,12 +643,20 @@ class ServicoInvestigacao:
             linha["iniciada_em"],
             linha["terminada_em"],
             None if self.analise is None else self.analise.ler(run),
+            None if self.analise is None else self.analise.qualificacao_de(run),
+            segurada,
         )
 
     def ler(self, investigation_run_id: str) -> Investigacao | None:
         with self.eventos.transacao():
             linha = self._alvo(investigation_run_id)
-            return self._monitor(linha, self._saldo(linha["livro"])) if linha else None
+            if not linha:
+                return None
+            return self._monitor(
+                linha,
+                self._saldo(linha["livro"]),
+                meta_atingida=self._meta_atingida(linha["prospecting_run_id"]),
+            )
 
     def listar(
         self, prospecting_run_id: str, *, depois: str | None, limite: int
@@ -657,11 +682,17 @@ class ServicoInvestigacao:
                 )
             )
             saldo = self._saldo("prospeccao:" + p)
-            itens = tuple(self._monitor(linha, saldo) for linha in linhas[:limite])
+            resumo = self._resumo_da_meta(p)
+            atingida = resumo is not None and resumo.atingida
+            itens = tuple(
+                self._monitor(linha, saldo, meta_atingida=atingida)
+                for linha in linhas[:limite]
+            )
             return PaginaDeInvestigacoes(
                 itens,
                 itens[-1].investigation_run_id if len(linhas) > limite else None,
                 total,
+                resumo,
             )
 
     def _pedido(
@@ -723,8 +754,11 @@ class ServicoInvestigacao:
             ORDER BY i.criada_em,i.rowid""",
             (self.ws, micros, instante_iso(agora)),
         ).fetchall()
+        atingidas: dict[str, bool] = {}
         for (run,) in linhas:
             alvo = self._alvo(run)
+            if alvo and self._espera_pela_meta(alvo, atingidas):
+                continue
             if (
                 alvo
                 and self._confirmado(alvo["livro"])
@@ -732,6 +766,18 @@ class ServicoInvestigacao:
             ):
                 return str(run)
         return None if self.analise is None else self.analise.pendente()
+
+    def _espera_pela_meta(self, linha: Linha, lidas: dict[str, bool]) -> bool:
+        """Com a meta alcançada, a que ainda não começou fica na fila.
+
+        A atualização é pedido explícito da pessoa e roda mesmo assim.
+        """
+        if linha["estado"] != "na_fila" or "original" in linha:
+            return False
+        p = linha["prospecting_run_id"]
+        if p not in lidas:
+            lidas[p] = self._meta_atingida(p)
+        return lidas[p]
 
     def executar(self, investigation_run_id: str) -> None:
         run = investigation_run_id
@@ -750,6 +796,8 @@ class ServicoInvestigacao:
                 "pausando",
                 "cancelando",
             }:
+                return
+            if self._espera_pela_meta(linha, {}):
                 return
             chave = linha["livro"]
             confirmado = self._confirmado(chave)

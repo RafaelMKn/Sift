@@ -144,8 +144,11 @@ def test_issue_350_limites_json_entra_no_package_data() -> None:
     assert alvo not in _cobertos([p for p in padroes if p != "execucao/*.json"])
 
 
-def test_o_padrao_do_package_data_so_alcanca_o_json_dos_limites() -> None:
-    assert {a.name for a in _cobertos(["execucao/*.json"])} == {CAMINHO_PADRAO.name}
+def test_o_padrao_do_package_data_so_alcanca_os_json_previstos() -> None:
+    assert {a.name for a in _cobertos(["execucao/*.json"])} == {
+        CAMINHO_PADRAO.name,
+        "qualificacao.json",
+    }
 
 
 def test_repeticao_em_arquivo_completo(tmp_path):

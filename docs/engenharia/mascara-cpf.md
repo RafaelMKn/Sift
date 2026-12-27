@@ -19,6 +19,9 @@ ao resultado mantém o texto.
   para cobrir inclusive documentos sobrepostos. Sem esses sinais, mantém a série.
   O espaço entre números independentes e o sufixo histórico de hífen com um
   dígito isolado continuam separando o CPF do vizinho.
+- A [#470](https://github.com/RafaelMKn/Sift/issues/470) cobre as grafias que
+  faltavam. Na dúvida, mascara. Os casos e os pares que não mudam estão em
+  `tests/test_catalogo_rfb_cpf_470.py`.
 
 ## Conferência da carga
 

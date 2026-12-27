@@ -44,11 +44,11 @@ class ArmazenamentoRankings(Protocol):
 
     def gravar_ranking(
         self, workspace_id: str, resultado: Linha, itens: list[Linha]
-    ) -> tuple[str, bool]:
+    ) -> tuple[str, bool] | None:
         """Grava tudo ou nada, numa operação indivisível. Devolve `(ranking_id, criado)`.
 
         Se a coorte já está gravada para a oferta, nada é duplicado, e aquele ranking volta a ser o
-        vigente.
+        vigente. Se os pesos ativos já não são os do resultado, devolve `None` e não grava nada.
         """
         ...
 

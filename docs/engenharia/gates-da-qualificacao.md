@@ -1,12 +1,14 @@
 # Gates da qualificação
 
-`raio_x.execucao.gates.montar` transforma o que a [análise](analise.md) já gravou na entrada dos oito gates, para o motor de [qualificação](qualificacao.md) avaliar. É uma função pura: não lê banco, não usa rede e não grava. É a parte A da #327.
+`raio_x.execucao.gates.montar` transforma o que a [análise](analise.md) já gravou na entrada dos oito gates, para o motor de [qualificação](qualificacao.md) avaliar. É uma função pura: não lê banco, não usa rede e não grava. É a parte A da #327. Quem lê o banco e grava é o [serviço](#serviço-de-qualificação).
 
 ## Como chamar
 
 `montar(dados, chave_de_marca=..., politica=..., em=...)` devolve `Montada(entrada, valida_ate)`. O `valida_ate` é o segundo argumento que `qualificar` recebe, fora da entrada.
 
-`DadosDaMontagem` leva o alvo, a oferta, o CNPJ e a empresa do alvo, o domínio do site, o tipo de negócio, os Claims na situação atual (`situacao_por_politica`), o ICP ativo, o Fit e as Evidences dele, a análise vigente e os bloqueios. `claims_do_site` são os ids registrados pela regra da análise, que só guarda o que é da própria empresa.
+`DadosDaMontagem` leva o alvo, a oferta, o CNPJ e a empresa do alvo, o domínio do site, o tipo de negócio, os Claims na situação atual (`situacao_por_politica`), o ICP ativo, o Fit e as Evidences dele, a análise vigente, a oferta do briefing e os bloqueios.
+
+Três campos separam "não" de "não sei": `oportunidade_vencida=None` diz que ninguém conferiu, `oferta_do_briefing` vazia diz que não há briefing e `sem_site=True` diz que a empresa não tem site. Sem `sem_site`, domínio ausente deixa o gate `bloqueios` desconhecido. `claims_do_site` são os ids registrados pela regra da análise, que só guarda o que é da própria empresa.
 
 ## Gates
 
@@ -25,6 +27,7 @@ Um Claim só conta quando é `fato`, está `observado` e não venceu.
 
 - **E-mail elegível:** do domínio do site (ou de um subdomínio dele) ou de um provedor da lista fechada `PROVEDORES_PUBLICOS`. E-mail de outro domínio pode ser de quem fez o site.
 - **Bloqueios:** são conferidos todos os telefones e e-mails do alvo, em qualquer estado, inclusive o valor anterior a uma correção, e o domínio do site. Um bloqueado basta.
+- **Unidade sem Company:** com algum bloqueio de empresa na lista, o gate `bloqueios` fica desconhecido. Um bloqueio de outro tipo que acerte o alvo continua bloqueando.
 - **Outro dono:** dado de outro Workspace, alvo ou oferta é recusado com `MontagemRecusada` (bloqueio de outro Workspace, com `ListaRecusada`). Nunca vira desconhecido.
 
 ## Critérios do ICP
@@ -44,6 +47,56 @@ Campos: `uf`, `municipio_codigo`, `cnae_principal`, `perfil_social`, `telefone`,
 ## Marcas e validade
 
 - **Claim:** SHA-256 do campo, do valor vigente e do estado. Reler o mesmo valor não muda a marca.
-- **Claim de telefone ou e-mail:** HMAC-SHA256 com a chave recebida, de pelo menos 32 bytes. Sem ela, nada é montado. A montagem não gera nem guarda chave.
+- **Claim de telefone ou e-mail:** HMAC-SHA256 com a chave recebida, de pelo menos 32 bytes, e não SHA-256 simples, que se desfaz por tentativa. Sem ela, nada é montado. A montagem não gera nem guarda chave.
 - **Evidence:** o `trecho_sha256` dela.
 - **`valida_ate`:** o menor vencimento entre as referências. Num Claim, é o vencimento dado por `situacao_por_politica`; na identidade, o do Claim do CNPJ; no Fit, o de cada Evidence. Referência já vencida não é criada.
+
+## Serviço de qualificação
+
+`raio_x.execucao.qualificacao.ServicoQualificacao` junta o que está gravado, monta os gates e guarda o resultado. Não usa IA nem rede. A análise, o worker dela e a leitura da investigação o chamam.
+
+| Método | O que faz |
+| --- | --- |
+| `qualificar(alvo, oferta_id)` | grava a qualificação; `None`, sem gravar nada, se não há ICP ativo ou o alvo não tem análise |
+| `situacao_vigente(alvo, oferta_id)` | a vigente, com `stale` e bloqueios conferidos agora; nunca grava |
+| `ranquear(oferta_id)` | ordena só o que está vigente, válido e `actionable`; sem ninguém, não grava |
+| `leitura(alvo)` | o campo `qualificacao` da API; nunca grava |
+| `acionaveis(prospecting_run_id)` | alvos distintos e pares alvo e oferta acionáveis agora |
+
+Cada operação roda numa só transação `IMMEDIATE`, então um bloqueio criado por outro processo entra antes ou depois dela, nunca no meio.
+
+- **Política:** vale a ativa do Workspace, de quem quer que seja. Sem nenhuma, o serviço cria `politica` (limiar 7) na próxima versão livre, com autor `sistema`, e ativa. Rascunho de pessoa fica como está.
+- **Domínio:** com vários domínios lidos, o bloqueado é o conferido.
+- **Sem site:** nada do que é gravado hoje diz que a empresa não tem site, então domínio ausente é desconhecido.
+- **Fit e abordagem:** só entram as Evidences do próprio registro de Fit, e só com Fit pontuado.
+- **Validade sem referência:** conta da data da análise, em períodos de frescor.
+- **Análise refeita (#326):** os Claims do site e a investigação vêm da análise de origem.
+- **Força da oportunidade:** `min(sinais, 5) / 5`; o teto está em `qualificacao.json`.
+
+### Quando qualifica
+
+Sem ICP ativo, nada é gravado.
+
+- **No fim da análise:** com ICP ativo, os passos `qualificar` e `ordenar` entram depois do briefing, um por oferta.
+- **Quando algo muda:** ativar ICP, política ou pesos, criar ou desfazer bloqueio e corrigir Claim. O worker da análise percebe pela contagem desses registros e cria uma execução `req-` por prospecção e contexto. Até ela rodar, a leitura já mostra `stale` ou `blocked`. O atraso é o do ciclo do worker, de até 30 segundos.
+
+### Leitura na API
+
+`investigacao.qualificacao` é nulo sem serviço de análise. Traz `icp_ativo`, `versoes` e uma entrada por oferta, com `estado`, `motivos_de_stale`, os oito `gates` (resultado, código e `acao`) e `ranking` (posição e nota, só se `actionable` no ranking vigente). `acao` é `informar_site`, `atualizar`, `ativar_icp` ou nula; bloqueio não tem ação. Só há códigos fixos: nenhum contato, CNPJ ou chave.
+
+Sem ICP ativo, os gates são calculados na hora, com o do ICP `desconhecido`.
+
+### Meta
+
+A meta conta alvos distintos com ao menos uma oferta `actionable`, entre os que a prospecção qualificou. Cada qualificação fica ligada à investigação da prospecção que a pediu, no passo da análise e na requalificação, mesmo que os dados venham de uma análise mais nova de outra. A lista mostra `resumo_da_meta`: `meta`, `unidades_acionaveis`, `leads_acionaveis` e `atingida`. Alcançada, as investigações na fila não começam e mostram o campo `meta_atingida: true`; atualização pedida por pessoa continua valendo.
+
+### Investigação complementar
+
+`planejar_complemento` escolhe no máximo uma ação por alvo, dentro do saldo, para uma fonte ainda não tentada que preencha um gate sem dado. O Beta tem um leitor só, então nada a chama ainda.
+
+### Chave da marca de contato
+
+Cada alvo tem uma chave aleatória de 32 bytes por Workspace, na tabela `chave_de_marca` (migração `0017`), criada na primeira qualificação. A linha pode ser apagada, mas não alterada. A chave não vai a resposta, log, erro nem `repr`.
+
+- Quem apaga o contato de um alvo chama `arm.chaves_de_marca.apagar(workspace_id, alvo_tipo, alvo_id)`. Sem a chave, as marcas antigas não se conferem mais: a leitura diz `referencia_mudou`, e requalificar cria outra chave.
+- **Limite:** um backup feito antes ainda contém a chave apagada.
