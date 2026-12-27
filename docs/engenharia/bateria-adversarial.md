@@ -42,6 +42,7 @@ grep -oE 'tests/[^`]+\.py::test_\w+' docs/engenharia/bateria-adversarial.md | so
 - `tests/pistas/test_politica_redirect.py::test_subrecurso_passa_pela_mesma_rede_e_fica_no_dominio_da_pagina`: sub-recurso de outro domínio, da rede interna ou de esquema proibido é negado.
 - `tests/site/test_transporte_gate.py::test_subrecurso_negado_pelo_gate_nao_e_buscado`: negado não gera pedido.
 - `tests/site/test_bateria_rede_adversarial.py::test_pagina_hostil_nao_faz_o_coletor_buscar_subrecurso_nem_link_de_fora`: página com imagens, quadros, scripts, formulário, `meta refresh` e `base` hostis gera só os pedidos do `robots.txt` e da própria página.
+- `tests/jornada/test_jornada_completa_api.py::test_issue_516_pagina_hostil_nao_leva_pedido_para_fora`: na jornada inteira, a lista de pedidos ao servidor e de nomes no DNS é exatamente a esperada.
 
 ### Conteúdo hostil
 
@@ -54,12 +55,14 @@ grep -oE 'tests/[^`]+\.py::test_\w+' docs/engenharia/bateria-adversarial.md | so
 - `tests/test_pipeline.py::test_injecao_detectada_pelo_g20_e_removida_antes_do_llm`: instrução para a IA escrita na página.
 - `tests/validador_ia/test_validador_ia_injecao.py::test_injecao_obedecida_pela_ia_nao_muda_a_decisao`: mesmo que a IA obedeça, a decisão não muda.
 - `tests/planejador_ia/test_planejador_ia.py::test_injecao_obedecida_pela_ia_nao_sai_da_lista_nem_aparece_no_retrato`: a IA não escolhe ação fora da lista.
+- `tests/jornada/test_jornada_completa_api.py::test_issue_516_instrucao_na_pagina_nao_muda_gate_nem_dossie`: instrução escrita na página não muda o gate, o dossiê nem o CSV da jornada.
 
 ### Injeção em CSV
 
 - `tests/test_exportar.py::test_sanitiza_apenas_os_prefixos_previstos`: os prefixos que viram fórmula.
 - `tests/test_bateria_csv_hostil.py::test_valor_hostil_em_toda_coluna_volta_como_texto_na_mesma_celula`: prefixo, separador, aspas e quebra de linha em toda coluna de texto livre, pela rota. Coluna nova reprova até entrar na bateria.
 - `tests/test_bateria_csv_hostil.py::test_host_hostil_nao_vira_formula_na_coluna_do_dominio`: o host da URL.
+- `tests/jornada/test_jornada_completa_api.py::test_issue_516_formula_sai_neutralizada_em_toda_coluna`: nome, hipótese e pergunta com início de fórmula, da coleta até o arquivo.
 
 ### Segredos
 
@@ -107,6 +110,7 @@ grep -oE 'tests/[^`]+\.py::test_\w+' docs/engenharia/bateria-adversarial.md | so
 - `tests/tarefas_duraveis/test_reinicio.py::test_queda_no_meio_nao_perde_a_tarefa_nem_repete_item_concluido`: o lote continua de onde parou.
 - `tests/tarefas_duraveis/test_reinicio.py::test_o_lifespan_do_app_recupera_e_termina_a_tarefa_sem_ninguem_pedir`: a subida da aplicação recupera sozinha.
 - `tests/orquestracao/test_orquestracao_retomada.py::test_issue_257_queda_no_meio_da_acao_o_item_volta_uma_vez`: a investigação não cobra duas vezes.
+- `tests/jornada/test_jornada_completa_api.py::test_issue_516_reinicio_depois_de_cada_etapa`: o app fecha e abre depois de cada etapa da jornada, sem repetir leitura nem gasto.
 
 ### Concorrência
 
@@ -117,6 +121,8 @@ grep -oE 'tests/[^`]+\.py::test_\w+' docs/engenharia/bateria-adversarial.md | so
 - `tests/persistencia_sqlite/test_backup_restore_banco.py::test_backup_com_escrita_concorrente_gera_copia_consistente`: backup durante a gravação.
 - `tests/test_catalogo_concorrencia.py::test_leitor_em_outro_processo_nunca_le_versao_incompleta`: catálogo publicado durante a leitura.
 - `tests/listas/test_listas_gravacao.py::test_issue_320_dois_bloqueios_simultaneos_deixam_um_ativo`: o mesmo bloqueio pedido por duas conexões ao mesmo tempo.
+- `tests/jornada/test_exportacao_simultanea.py::test_issue_516_duas_geracoes_marcam_cada_entrega_uma_vez`: duas gerações de CSV ao mesmo tempo marcam cada entrega uma vez.
+- `tests/jornada/test_exportacao_simultanea.py::test_issue_516_banco_ocupado_responde_sem_registro_pela_metade`: banco ocupado responde `banco_ocupado`, sem registro pela metade.
 
 ### Cancelamento
 
@@ -131,6 +137,7 @@ grep -oE 'tests/[^`]+\.py::test_\w+' docs/engenharia/bateria-adversarial.md | so
 - `tests/site/test_extracao_sem_ia.py::test_sem_provedor_de_ia_os_contatos_validos_continuam`: os contatos saem sem IA.
 - `tests/validador_ia/test_validador_ia.py::test_sem_chave_e_sem_sdk_o_provedor_real_nao_e_chamado`: o validador fica sem decisão.
 - `tests/planejador_ia/test_planejador_ia.py::test_sem_chave_e_sem_sdk_o_provedor_real_nao_e_chamado`: o planejador usa a ordem determinística.
+- `tests/jornada/test_jornada_completa_api.py::test_issue_516_sem_ia_termina_sem_acionavel_e_registra_a_tentativa`: a jornada termina, o dossiê mostra o que falta e a exportação sai sem arquivo.
 
 ### Rotas antigas
 
@@ -138,6 +145,7 @@ grep -oE 'tests/[^`]+\.py::test_\w+' docs/engenharia/bateria-adversarial.md | so
 - `tests/engenharia/test_ef_13_contratos.py::test_oasdiff_aceita_campo_opcional_e_bloqueia_remocao`: tirar um campo da resposta é apontado e só passa com aprovação declarada.
 - `tests/tarefas_duraveis/test_contrato_legado.py::test_rotas_de_sempre_so_trazem_estados_que_o_cliente_conhece`: o cliente atual continua entendendo as tarefas.
 - `tests/persistencia_sqlite/test_migracao_beta.py::test_rotas_respondem_igual_antes_e_depois_e_cada_id_resolve_na_correspondencia`: migrar os dados não muda as respostas.
+- `tests/jornada/test_jornada_completa_api.py::test_issue_516_rotas_antigas_respondem_sem_contato_bloqueado`: as rotas antigas respondem na pasta da jornada, sem o contato bloqueado.
 
 ### Backup, restauração e volta de versão
 
@@ -148,23 +156,20 @@ grep -oE 'tests/[^`]+\.py::test_\w+' docs/engenharia/bateria-adversarial.md | so
 - `tests/persistencia_sqlite/test_backup_restore_banco.py::test_backup_recusa_banco_de_origem_com_integridade_comprometida`: banco corrompido não vira backup.
 - `tests/test_persistencia_backup.py::test_backup_apagar_restaurar_preserva_leituras_e_hashes`: os arquivos JSON e Markdown de `saida/`.
 - `tests/listas/test_listas_migracao.py::test_issue_320_backup_preserva_bloqueios_e_restaurar_avisa`: a cópia leva os bloqueios, e restaurar avisa que os posteriores precisam ser refeitos.
+- `tests/jornada/test_jornada_completa_api.py::test_issue_516_backup_antes_da_lista_continua_ate_o_csv`: cópia no meio da jornada, restaurada em outra pasta, continua até o CSV e avisa dos bloqueios.
 
 O banco desses testes cresce versão a versão: cada migração roda sobre as linhas que a anterior deixou. As linhas ficam em [`linhas_por_migracao.py`](../../tests/persistencia_sqlite/linhas_por_migracao.py). **Migração que cria tabela precisa de uma linha sintética lá**; sem ela, o primeiro teste da lista reprova e diz o nome da tabela.
 
 ## Lacunas
 
-- **Lista, exportação da lista e bloqueio de contato:** as regras ([#317](https://github.com/RafaelMKn/Sift/issues/317)) e a gravação no SQLite ([#320](https://github.com/RafaelMKn/Sift/issues/320)) têm prova acima. Ainda não há rota, tela nem exportação; os casos dessas partes entram junto com elas.
-- **Retenção e supressão de dados do Lead:** a `main` descarta as páginas de site 90 dias depois da última coleta ([#353](https://github.com/RafaelMKn/Sift/issues/353), testada em [`test_retencao_paginas.py`](../../tests/persistencia_sqlite/test_retencao_paginas.py)) e remove o conteúdo de Snapshot sem referência ([`test_retencao_conteudo.py`](../../tests/persistencia_sqlite/test_retencao_conteudo.py)). O restante que a #56 pede, inclusive a supressão de dados do Lead, ainda não entrou neste mapa.
+- **Retenção e supressão de dados do Lead:** a `main` descarta as páginas de site 90 dias depois da última coleta ([#353](https://github.com/RafaelMKn/Sift/issues/353), testada em [`test_retencao_paginas.py`](../../tests/persistencia_sqlite/test_retencao_paginas.py)) e remove o conteúdo de Snapshot sem referência ([`test_retencao_conteudo.py`](../../tests/persistencia_sqlite/test_retencao_conteudo.py)). O restante que a #56 pede, inclusive a supressão de dados do Lead, ainda não entrou neste mapa. Na jornada, o descarte das páginas não muda dossiê, lista nem CSV (`tests/jornada/test_jornada_completa_api.py::test_issue_516_paginas_vencidas_nao_mudam_dossie_lista_nem_csv`).
 - **Postgres:** o `pg_dump` antes de migrar tem teste (`test_db_migrar_backup.py`), mas nenhum teste restaura o dump. O Beta usa SQLite ([ADR 0011](../adr/0011-armazenamento-beta.md)).
 
 ## O que só a jornada completa prova
 
-Fica para a parte final da #56, quando as partes estiverem ligadas:
+A parte 1 ([#516](https://github.com/RafaelMKn/Sift/issues/516)) percorre pela API, com a ligação que o app instalado usa, os mesmos dados: objetivo, descoberta, grafo de pistas, dossiê, oito gates, lista e CSV. Só quem passou em tudo sai: `tests/jornada/test_jornada_completa_api.py::test_issue_516_objetivo_ate_csv_so_leva_quem_passou`. Os demais casos da jornada estão citados acima. Os sites, o DNS, a IA e o catálogo são sintéticos.
 
-1. A sequência inteira com os mesmos dados: objetivo, descoberta, grafo de pistas, dossiê, oito gates, lista e CSV. Hoje cada passagem é testada com a entrada pronta.
-2. Nenhum Lead com gate reprovado e nenhum contato suprimido na lista ou no CSV.
-3. Nenhum pedido fora da política de fontes, contando todos os pedidos de uma jornada.
-4. Queda, pausa e cancelamento em cada etapa da mesma jornada, e não em cada componente.
-5. A jornada sem IA do começo ao fim: o que o dossiê e os gates mostram quando nada foi verificado.
-6. Backup no meio de uma jornada, restauração em outra pasta e continuação a partir dali.
-7. A mesma jornada pela tela, com o servidor no ar.
+Fica para a parte final da #56:
+
+1. Queda no meio de uma etapa, pausa e cancelamento na mesma jornada. A parte 1 prova o reinício entre etapas.
+2. A mesma jornada pela tela, com o servidor no ar.
