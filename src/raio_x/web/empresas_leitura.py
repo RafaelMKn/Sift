@@ -15,8 +15,9 @@ Estado de um valor (`Estado`), na ordem em que é decidido:
 
 O nome sai sempre por `mascarar_cpf_no_nome`, e a ordem e a busca usam o nome já mascarado: procurar um
 CPF não confirma que ele está num nome. Com a máscara no nome ou na razão social, ou com uma leitura
-restrita vigente de razão social, o endereço de cada unidade sai ausente (#313, #449). A máscara
-também protege textos de contato, fontes e recursos.
+restrita vigente de razão social, o endereço de cada unidade sai ausente (#313, #449). O mesmo vale
+para o Claim de razão social, que é onde a leitura de site grava (#458). A máscara também protege
+textos de contato, fontes e recursos.
 """
 
 import re
@@ -407,6 +408,10 @@ def _tem_restrita_vigente(linhas: Sequence[Linha]) -> bool:
     )
 
 
+def _tem_cpf(linha: Linha) -> bool:
+    return CPF_MASCARA in mascarar_cpf_no_nome(linha["valor"] or "")
+
+
 def _visiveis(linhas: Iterable[Linha]) -> list[Linha]:
     """O que se mostra de **um** alvo: os valores atuais de cada fonte, sem os restritos."""
     livres = [x for x in linhas if not x["restrita"]]
@@ -498,6 +503,8 @@ class _Empresa:
         self.unidades: list[Linha] = []
         self.apelidos: list[Linha] = []
         self.leituras: list[Linha] = []
+        #: Claims dos campos pedidos, com a prova; só a decisão de endereço os usa (#458).
+        self.claims: list[Linha] = []
         self._relogio = relogio
         self._por_alvo: dict[tuple[str | None, str], list[Linha]] | None = None
         self.nome = mascarar_cpf_no_nome(company["nome"])
@@ -564,17 +571,43 @@ class _Empresa:
             for alvo in self._alvos()
         )
 
+    def razao_social_do_claim_fechada(self) -> bool:
+        """Um Claim de razão social de prova restrita, ou com CPF, ainda vale (#458).
+
+        A leitura de site só liga a empresa ao Claim. Para a vigência da #449, o valor com CPF
+        conta como restrito, e só uma leitura aberta, sem CPF, da mesma origem o substitui. Aberta
+        que não sustenta o Claim não substitui nada.
+        """
+        for alvo in self._alvos():
+            claims = [
+                {**x, "restrita": bool(x["restrita"]) or _tem_cpf(x)}
+                for x in self.claims
+                if x["campo"] == "razao_social" and _unidade_de(x) == alvo
+            ]
+            claims = [x for x in claims if x["restrita"] or x["sustenta"]]
+            if not claims:
+                continue
+            abertas = [
+                x
+                for x in self.linhas(alvo, "razao_social")
+                if not x["restrita"] and not _tem_cpf(x)
+            ]
+            if _tem_restrita_vigente(_vigentes([*claims, *abertas])):
+                return True
+        return False
+
     def oculta_endereco(self) -> bool:
         """Se o endereço de todas as unidades some: a página e o dossiê decidem por aqui.
 
-        CPF mascarado no nome ou na razão social exibida (#313), ou razão social restrita
-        vigente (#449).
+        CPF mascarado no nome ou na razão social exibida (#313), razão social restrita
+        vigente (#449), ou Claim de razão social restrito ou com CPF (#458).
         """
         razao = self.reunido("razao_social").leituras
         return (
             CPF_MASCARA in self.nome
             or any(CPF_MASCARA in (x.valor or "") for x in razao)
             or self.razao_social_fechada()
+            or self.razao_social_do_claim_fechada()
         )
 
     def nome_com_fonte(self) -> Leitura:
@@ -664,6 +697,8 @@ def _empresas(linhas: Linhas, relogio: _Relogio) -> dict[str, _Empresa]:
         empresas[x["company_id"]].apelidos.append(x)
     for x in linhas["leituras"]:
         empresas[x["company_id"]].leituras.append(x)
+    for x in linhas["claims"]:
+        empresas[x["company_id"]].claims.append(x)
     return empresas
 
 

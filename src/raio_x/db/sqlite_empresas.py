@@ -78,6 +78,44 @@ JOIN source_occurrence s
 WHERE o.workspace_id = :ws AND o.alvo_tipo IS NOT NULL
   AND o.campo IN (SELECT value FROM json_each(:campos))"""  # noqa: S608 — só constantes.
 
+# Os Claims de um campo, com a prova de cada um (#458): a leitura de site grava a observação sem
+# alvo, e a empresa só aparece no Claim. Sem prova, a linha vem só do Claim. O valor é o do Claim e
+# o de cada correção; o de prova restrita não sai.
+_BASE_CLAIMS = f"""
+WITH restrita AS ({COM_EVIDENCIA_RESTRITA}
+    UNION
+    SELECT value FROM json_each(:vedadas)
+), valor AS (
+    SELECT workspace_id, claim_id, valor FROM claim
+    WHERE workspace_id = :ws AND campo IN (SELECT value FROM json_each(:campos))
+    UNION
+    SELECT workspace_id, claim_id, valor_corrigido FROM claim_revision WHERE workspace_id = :ws
+), lida AS (
+    SELECT k.rowid AS ordem, {_COMPANY_DO_ALVO.format(t="k")} AS company_id,
+           k.alvo_tipo, k.alvo_id, k.campo, v.valor, s.fonte,
+           s.referencia_de_origem AS pagina,
+           COALESCE(ce.coletada_em, k.criado_em) AS lido_em,
+           COALESCE(ce.restrita = 1 OR s.politica_fonte IN restrita, 0) AS restrita,
+           COALESCE(r.relevancia = 'sustenta', 0) AS sustenta
+    FROM claim k
+    JOIN valor v ON v.workspace_id = k.workspace_id AND v.claim_id = k.claim_id
+    LEFT JOIN claim_evidence_ref r
+      ON r.workspace_id = k.workspace_id AND r.claim_id = k.claim_id
+    LEFT JOIN claim_evidence ce
+      ON ce.workspace_id = r.workspace_id AND ce.evidence_id = r.evidence_id
+    LEFT JOIN snapshot sn
+      ON sn.workspace_id = ce.workspace_id AND sn.snapshot_id = ce.snapshot_id
+    LEFT JOIN source_occurrence s
+      ON s.workspace_id = sn.workspace_id AND s.occurrence_id = sn.occurrence_id
+    {_UNIDADE_DO_ALVO.format(t="k")}
+    WHERE k.workspace_id = :ws AND k.campo IN (SELECT value FROM json_each(:campos))
+)
+SELECT company_id, alvo_tipo, alvo_id, campo,
+       CASE WHEN restrita THEN NULL ELSE valor END AS valor,
+       fonte, pagina, lido_em, restrita, sustenta
+FROM lida
+WHERE 1 = 1"""  # noqa: S608 — só constantes.
+
 # Recurso não tem coluna de Company: o caminho é a leitura com alvo ou a ocorrência do Lead migrado.
 _RECURSOS_DA_COMPANY = f"""
 WITH ocorrencia AS (
@@ -308,7 +346,7 @@ class EmpresasSqlite:
     def ler_base(
         self, workspace_id: str, campos: Sequence[str]
     ) -> dict[str, list[Linha]]:
-        """Companies, unidades, apelidos e leituras com alvo do Workspace, na ordem de gravação."""
+        """Companies, unidades, apelidos, leituras com alvo e Claims, na ordem de gravação."""
         with _leitura(self._c.tx) as tx:
             return self._linhas(tx, workspace_id, campos, None)
 
@@ -380,6 +418,7 @@ class EmpresasSqlite:
             "unidades": (_BASE_UNIDADES, "company_id", "rowid"),
             "apelidos": (_BASE_APELIDOS, _COMPANY_DO_ALVO.format(t="a"), "a.rowid"),
             "leituras": (_BASE_LEITURAS, _COMPANY_DO_ALVO.format(t="o"), "o.rowid"),
+            "claims": (_BASE_CLAIMS, "company_id", "ordem"),
         }
         parametros = {
             "ws": workspace_id,

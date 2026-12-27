@@ -22,6 +22,7 @@ Diretórios de nicho e avaliações (estudo): [Fontes de nicho e reputação](fo
 - robots.txt não é autorização de acesso: a RFC 9309 diz que essas regras "não são uma forma de autorização de acesso" ([RFC 9309, seção 2](https://www.rfc-editor.org/rfc/rfc9309.html), acesso em 2026-12-11). Respeitar o robots.txt é condição mínima, não suficiente.
 - Dados pessoais seguem a LGPD. O tratamento de dado de acesso público "deve considerar a finalidade, a boa-fé e o interesse público que justificaram sua disponibilização" (art. 7º, §3º), e a dispensa de consentimento para dados "tornados manifestamente públicos pelo titular" mantém os direitos do titular e os princípios da lei (art. 7º, §4º) ([Lei 13.709/2018](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm), acesso em 2026-12-11).
 - Status e decisões não são parecer jurídico.
+- Mudar a política de uma fonte já coletada para restrita, qualquer que seja a fonte, exige antes a [#456](https://github.com/RafaelMKn/Sift/issues/456).
 
 ## Decisões registradas
 
@@ -139,7 +140,7 @@ Recorte do catálogo do Beta por atividade: [Tipo de negócio e CNAE](cnae-tipos
 | Coleta automatizada | Regra aprovada (decisão 1): só páginas públicas sem login, com caminho permitido no robots.txt do site, sem termo do site que proíba coleta automatizada, sem quebra de captcha ou de bloqueio. Extração com HTTPX + lxml/Extruct (decisão 9: sem Crawl4AI). Site que não cumpre a regra fica fora da coleta. |
 | Limites | 1 requisição por segundo por domínio, ou o `Crawl-delay` do robots.txt do site, se for maior (decisão 1). |
 | Retenção | Página por 90 dias desde a coleta mais recente do conteúdo no Workspace. Permanecem trecho literal, URL, data, hash, Snapshot e Claim (P3). |
-| Endereço, descrição e razão social lidos do site | CPF em razão social e descrição é mascarado antes de virar afirmação. Endereço e descrição ficam só no banco local e não entram na exportação do Beta (#331): o endereço de profissional autônomo pode ser o de casa. O Snapshot guarda a página como veio. Mudar a política de uma fonte já coletada para restrita exige antes a [#456](https://github.com/RafaelMKn/Sift/issues/456). |
+| Endereço, descrição e razão social lidos do site | CPF em razão social e descrição é mascarado antes de virar afirmação. Endereço e descrição ficam só no banco local e não entram na exportação do Beta (#331): o endereço de profissional autônomo pode ser o de casa. O Snapshot guarda a página como veio. Razão social restrita ou com CPF também oculta o endereço das unidades ([base de empresas](../engenharia/base-de-empresas.md#estado-de-cada-valor)). |
 | Exportação ao cliente | Exportar só dados de contato institucional ([P4](#perguntas-a-confirmar)). Link ou @ de redes sociais que o site publica: pode ser guardado como dado do site (ver Instagram). |
 | Status | `permitido` somente dentro da regra aprovada (decisão 1), verificada por site no momento da coleta. |
 | Fonte primária | [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309.html), [LGPD](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm), acesso em 2026-12-11. |
