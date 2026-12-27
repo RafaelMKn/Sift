@@ -1,12 +1,12 @@
 # Tela da investigação (#357)
 
-Parte C da [#325](https://github.com/RafaelMKn/Sift/issues/325), a tela em que a pessoa confirma o limite de gasto e os sites das empresas escolhidas e acompanha a investigação de cada uma. O contrato é o da #325. As [rotas do servidor](investigacao.md) usam o contrato da tela. A leitura real continua desligada.
+Parte C da [#325](https://github.com/RafaelMKn/Sift/issues/325), a tela em que a pessoa confirma o limite de gasto e os sites das empresas escolhidas e acompanha a investigação de cada uma. O contrato é o da #325. As [rotas do servidor](investigacao.md) usam o contrato da tela. A leitura real vem desligada; `leitura_ativa`, em `GET /api/prospeccoes/{id}/investigacao`, diz à tela qual é o estado.
 
 ## Entrada pela seleção
 
 Na [seleção concluída](prospeccao.md#da-seleção-à-investigação), **Revisar sites e orçamento** abre a investigação da própria prospecção, inclusive ao repetir a seleção. O link só aparece quando há execuções. O menu, a prévia sem seleção e o resultado vazio não oferecem esse acesso. `InvestigacaoSemEntrada.test.tsx` cobre os dois sentidos.
 
-Abrir ou recarregar a página consulta os dados sem enviar sites, confirmar limites ou cobrar ações. Antes da confirmação, a pessoa pode trocar as sugestões de site e reduzir os limites atuais. Se o orçamento já foi confirmado, a tela mostra o acompanhamento. O leitor real continua desligado. Confirmar não libera leituras reais ([#353](https://github.com/RafaelMKn/Sift/issues/353)).
+Abrir ou recarregar a página consulta os dados sem enviar sites, confirmar limites ou cobrar ações. Antes da confirmação, a pessoa pode trocar as sugestões de site e reduzir os limites atuais. Se o orçamento já foi confirmado, a tela mostra o acompanhamento. O aviso de confirmação segue `leitura_ativa`, na seleção feita, na confirmação e na revisão: desligada, confirmar não inicia leituras reais; ligada, confirmar começa a ler os sites informados. Na seleção feita, o aviso só aparece depois que o servidor responde.
 
 | Endereço | O que faz |
 | --- | --- |

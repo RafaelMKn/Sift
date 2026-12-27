@@ -12,7 +12,8 @@
     raio-x retencao-paginas --saida saida/ [--workspace W] [--simular]
     raio-x backup saida/ destino/           # saida/ -> .tar.gz verificável (feche o app antes)
     raio-x restaurar arquivo.tar.gz saida/ [--substituir]
-    raio-x web [--saida saida/] [--host 127.0.0.1] [--porta 8000] [--catalogo RAIZ]   # API + front (extra [web])
+    raio-x web [--saida saida/] [--host 127.0.0.1] [--porta 8000] [--catalogo RAIZ] [--ler-sites]
+                                                           # API + front (extra [web])
     raio-x catalogo importar --raiz R --rfb pasta/ --osm extrato.osm.pbf --versao-rfb V --versao-osm V
     raio-x catalogo reverter|situacao --raiz R
     raio-x catalogo consultar --raiz R [--uf UF] [--municipio COD] [--cnae C] [--tipo-negocio T]
@@ -600,13 +601,16 @@ def ligar_investigacao(
     transporte=None,
     catalogo: str | None = None,
 ):
-    """Uma conexão por uso. A CLI não instala transporte de rede na investigação."""
+    """Uma conexão por uso. Sem `transporte`, nenhuma investigação é lida."""
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
     from raio_x.db.sqlite_posse import PosseSqlite
-    from raio_x.execucao.investigacao import ServicoInvestigacao, TransporteDeTeste
+    from raio_x.execucao.investigacao import (
+        TRANSPORTES_PERMITIDOS,
+        ServicoInvestigacao,
+    )
     from raio_x.web.investigacoes import FabricaDeInvestigacao
 
-    if transporte is not None and type(transporte) is not TransporteDeTeste:
+    if transporte is not None and type(transporte) not in TRANSPORTES_PERMITIDOS:
         raise ValueError("Transporte de investigação não permitido.")
     pasta = pasta_do_banco(Path(saida).resolve())
     analise = _analise_de(Path(saida), catalogo, workspace_id)
@@ -631,13 +635,45 @@ def ligar_investigacao(
     return FabricaDeInvestigacao(abrir, posse_de, transporte is not None)
 
 
+def _ler_sites(a) -> bool:
+    """`--ler-sites` ou `SIFT_LER_SITES=1`; outro valor da variável recusa a subida (#447)."""
+    valor = os.environ.get("SIFT_LER_SITES")
+    if valor not in (None, "1"):
+        raise ErroSift(
+            "SIFT_LER_SITES aceita só o valor 1. "
+            "Apague a variável para deixar a leitura de sites desligada."
+        )
+    return valor == "1" or getattr(a, "ler_sites", False)
+
+
+def _transporte_de_leitura(a):
+    if not _ler_sites(a):
+        return None
+    from raio_x.execucao.investigacao import TransporteReal
+
+    return TransporteReal()
+
+
+def _avisar_fila_de_leitura(saida) -> None:
+    """Só a contagem: nem domínio nem empresa."""
+    with ligar_investigacao(saida).abrir() as porta:
+        n = porta.a_ler()
+    print(
+        "Leitura de sites ligada. "
+        f"Investigações confirmadas na fila que serão lidas: {n}.",
+        flush=True,
+    )
+
+
 def _app_da_web(a, execucao):
     """O app que o servidor entrega; com catálogo configurado, a API de prospecção vem ligada."""
     from raio_x.web.app import criar_app
 
     raiz = _raiz_do_catalogo(a)
     empresas = ligar_empresas(a.saida)
-    investigacao = ligar_investigacao(a.saida, catalogo=raiz)
+    investigacao = ligar_investigacao(
+        a.saida, catalogo=raiz, transporte=_transporte_de_leitura(a)
+    )
     if raiz is None:
         return criar_app(
             a.saida,
@@ -700,12 +736,15 @@ def _web(a) -> int:
     import uvicorn
 
     try:
+        ler = _ler_sites(a)
         execucao = ligar_execucao_web(a.saida)
         _reter_paginas(a.saida, WORKSPACE_BETA, simular=False)
     except ErroSift as exc:
         print(f"Servidor recusado: {exc}", file=sys.stderr)
         return 1
     app = _app_da_web(a, execucao)
+    if ler:
+        _avisar_fila_de_leitura(a.saida)
     print(
         f"Sift em http://{a.host}:{a.porta}  (saída: {Path(a.saida).resolve()})",
         flush=True,
@@ -875,6 +914,12 @@ def main(argv=None) -> int:
         metavar="RAIZ",
         help="raiz do catálogo regional que a prospecção (/api/prospeccoes) lê; "
         "sem ela a variável SIFT_CATALOGO_RAIZ; sem nenhuma, a API responde 503",
+    )
+    w.add_argument(
+        "--ler-sites",
+        action="store_true",
+        help="liga a leitura dos sites na investigação (desligada por padrão); "
+        "o mesmo que SIFT_LER_SITES=1",
     )
 
     a = p.parse_args(argv)

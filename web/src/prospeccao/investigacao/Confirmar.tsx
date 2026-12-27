@@ -122,6 +122,7 @@ export function ConfirmarInvestigacao({
   empresas,
   proposta,
   atual,
+  leituraAtiva,
   enviar: enviarPedido,
 }: {
   /** As empresas que ainda esperam para começar. Pode diminuir com a tela aberta. */
@@ -129,6 +130,7 @@ export function ConfirmarInvestigacao({
   /** O último teto lido permite preservar o rascunho, mas não autoriza o envio sozinho. */
   proposta: PropostaDeLimite;
   atual: boolean;
+  leituraAtiva: boolean;
   /** Resolve quando o servidor aceitou; quem chama troca a tela. */
   enviar: (pedido: PedidoDeInicio) => Promise<unknown>;
 }) {
@@ -216,6 +218,7 @@ export function ConfirmarInvestigacao({
       <>
         <AvisoDeSaida empresas={sairam} />
         <Revisao
+          leituraAtiva={leituraAtiva}
           pedido={pedido}
           semSite={conferencia.semSite}
           bytesPorEmpresa={Math.floor(sugestao.bytes / candidatos)}
@@ -238,8 +241,9 @@ export function ConfirmarInvestigacao({
           Confirme o limite e os sites
         </h2>
         <p>
-          O leitor de sites está desligado. Você pode confirmar os sites e o
-          limite sem iniciar leituras reais.
+          {leituraAtiva
+            ? "A leitura de sites está ligada. Confirmar o limite e os sites inicia a leitura deles."
+            : "O leitor de sites está desligado. Você pode confirmar os sites e o limite sem iniciar leituras reais."}
         </p>
         <AvisoDeSaida empresas={sairam} />
       </div>

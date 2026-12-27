@@ -43,6 +43,7 @@ export function Revisao({
   bytesPorEmpresa,
   ocupado,
   erro,
+  leituraAtiva,
   aoConfirmar,
   aoVoltar,
 }: {
@@ -52,6 +53,7 @@ export function Revisao({
   bytesPorEmpresa: number;
   ocupado: boolean;
   erro: string | null;
+  leituraAtiva: boolean;
   /** Já com a proteção do duplo clique. */
   aoConfirmar: (e: MouseEvent) => void;
   aoVoltar: () => void;
@@ -118,8 +120,10 @@ export function Revisao({
         </div>
       )}
       <p>
-        Depois de confirmar, o limite não muda. Com o leitor de sites desligado,
-        confirmar não inicia leituras reais.
+        Depois de confirmar, o limite não muda.{" "}
+        {leituraAtiva
+          ? "A leitura de sites está ligada: confirmar começa a ler os sites informados."
+          : "Com o leitor de sites desligado, confirmar não inicia leituras reais."}
         {!erro && !ocupado && " Nada foi enviado até aqui."}
       </p>
       {erro && (

@@ -380,6 +380,10 @@
             "title": "Ia Com Limite",
             "type": "boolean"
           },
+          "leitura_ativa": {
+            "title": "Leitura Ativa",
+            "type": "boolean"
+          },
           "sugestao": {
             "$ref": "#/components/schemas/OrcamentoDaInvestigacao"
           }
@@ -388,7 +392,8 @@
           "candidatos",
           "sugestao",
           "ia_com_limite",
-          "confirmado"
+          "confirmado",
+          "leitura_ativa"
         ],
         "title": "ConsultaDaInvestigacao",
         "type": "object"

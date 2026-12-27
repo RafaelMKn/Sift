@@ -76,6 +76,7 @@ function lerOrcamento(corpo: unknown): OrcamentoDaProspeccao {
       typeof corpo.ia_com_limite === "boolean" ? corpo.ia_com_limite : null,
     confirmado:
       confirmado === null ? null : (lerLimites(confirmado) ?? "incompleto"),
+    leitura_ativa: corpo.leitura_ativa === true,
   };
 }
 

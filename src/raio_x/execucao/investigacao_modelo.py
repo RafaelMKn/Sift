@@ -240,6 +240,7 @@ class ConsultaDaInvestigacao:
     sugestao: OrcamentoDaInvestigacao
     ia_com_limite: bool
     confirmado: OrcamentoDaInvestigacao | None
+    leitura_ativa: bool
 
 
 def _exigir(condicao: bool) -> None:
@@ -493,6 +494,10 @@ class PortaDaAnalise(Protocol):
 
 class PortaInvestigacao(Protocol):
     """O que a borda HTTP e o executor usam do serviço. Tudo vale para o Workspace do serviço."""
+
+    def a_ler(self) -> int:
+        """Investigações confirmadas, com site, que o consumidor vai ler."""
+        ...
 
     def consultar(self, prospecting_run_id: str) -> ConsultaDaInvestigacao: ...
 

@@ -99,6 +99,7 @@ def test_sugestao_so_le_selecionados_e_revalida_teto(cliente, tmp_path):
             "sugestao": {"acoes": 16, "bytes": 20971520, "tokens": 400000},
             "ia_com_limite": True,
             "confirmado": None,
+            "leitura_ativa": False,
         }
         assert arm.tx.execute("SELECT count(*) FROM orcamento").fetchone() == (0,)
     ConfigIA(tmp_path).atualizar(provedor_ativo="openai")

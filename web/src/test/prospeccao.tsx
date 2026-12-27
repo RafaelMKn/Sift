@@ -5,6 +5,7 @@ import Prospectar from "../pages/Prospectar";
 import { ProspeccaoProvider } from "../prospeccao/contexto";
 import { criarFonteDeFixtures } from "../prospeccao/fixtures";
 import type { FonteDeProspeccao } from "../prospeccao/fonte";
+import type { FonteDaInvestigacao } from "../prospeccao/investigacao/fonte";
 import { adiavel } from "./execucoes";
 import { screen, type userEvent, within } from "./render";
 
@@ -35,9 +36,22 @@ export function segurarSelecao(fonte: FonteEspionada) {
   return espera;
 }
 
+/** Depois de selecionar, a tela só lê o orçamento; aqui o leitor de sites está desligado. */
+const investigacaoDesligada: FonteDaInvestigacao = {
+  lerOrcamento: async () => ({
+    candidatos: null,
+    sugestao: null,
+    ia_com_limite: null,
+    confirmado: null,
+    leitura_ativa: false,
+  }),
+  listar: () => Promise.reject(new Error("fora destes testes")),
+  iniciar: () => Promise.reject(new Error("fora destes testes")),
+};
+
 export function renderProspectar(fonte: FonteDeProspeccao) {
   return render(
-    <ProspeccaoProvider fonte={fonte}>
+    <ProspeccaoProvider fonte={fonte} investigacao={investigacaoDesligada}>
       <MemoryRouter initialEntries={["/prospectar"]}>
         <Routes>
           <Route path="/prospectar" element={<Prospectar />} />

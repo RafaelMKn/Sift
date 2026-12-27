@@ -114,6 +114,7 @@ describe("lerOrcamento", () => {
     sugestao: LIMITES,
     ia_com_limite: true,
     confirmado: null,
+    leitura_ativa: true,
   };
 
   it("lê o corpo do contrato, com o id escapado, antes e depois de confirmar", async () => {
@@ -139,6 +140,7 @@ describe("lerOrcamento", () => {
       sugestao: null,
       ia_com_limite: null,
       confirmado: null,
+      leitura_ativa: false,
     });
   });
 

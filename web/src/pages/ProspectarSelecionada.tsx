@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
+import { useCarregar } from "../hooks";
+import { useProspeccao } from "../prospeccao/contexto";
 import type { Prospeccao, ResultadoDaSelecao } from "../prospeccao/tiposApi";
 import { ProspectarDuplicar } from "./ProspectarDuplicar";
 import { plural } from "./ProspectarResumo";
@@ -23,6 +25,12 @@ export function ProspectarSelecionada({
   const titulo = useRef<HTMLHeadingElement>(null);
   useEffect(() => titulo.current?.focus(), []);
   const { execucoes } = resultado;
+  const { investigacao } = useProspeccao();
+  // Sem a resposta do servidor a tela não afirma se a leitura está ligada.
+  const { dados: orcamento } = useCarregar(
+    () => investigacao.lerOrcamento(resultado.prospecting_run_id),
+    [investigacao, resultado.prospecting_run_id],
+  );
   const total = plural(execucoes.length, "execução", "execuções");
   return (
     <section aria-labelledby="pq-selecionada" className="card pq-iniciada">
@@ -45,10 +53,13 @@ export function ProspectarSelecionada({
           >
             Revisar sites e orçamento
           </Link>
-          <p className="muted">
-            O leitor de sites está desligado. Confirmar não inicia leituras
-            reais.
-          </p>
+          {orcamento && (
+            <p className="muted">
+              {orcamento.leitura_ativa
+                ? "A leitura de sites está ligada. Confirmar o limite e os sites inicia a leitura deles."
+                : "O leitor de sites está desligado. Confirmar não inicia leituras reais."}
+            </p>
+          )}
         </div>
       )}
       <div className="pq-tabela">

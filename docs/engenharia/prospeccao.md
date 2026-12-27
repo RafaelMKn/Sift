@@ -37,7 +37,7 @@ A primeira seleção responde 201; repetir a mesma devolve a mesma resposta com 
 
 Quando a seleção manual ou automática devolve execuções, **Revisar sites e orçamento** abre a [investigação](tela-da-investigacao.md) do `prospecting_run_id` desse resultado. A seleção repetida dá o mesmo acesso, sem afirmar que as execuções ainda estão na fila. Sem execuções, a ação não aparece. Duplicar e iniciar uma nova prospecção continuam disponíveis.
 
-O orçamento de descoberta limita os registros consultados para montar a prévia. O da investigação é separado e compartilhado pelas empresas escolhidas. Abrir o link só consulta o estado atual. A confirmação dos sites e dos limites não ativa o leitor real, que continua desligado até a implementação da guarda prevista na [#353](https://github.com/RafaelMKn/Sift/issues/353).
+O orçamento de descoberta limita os registros consultados para montar a prévia. O da investigação é separado e compartilhado pelas empresas escolhidas. Abrir o link só consulta o estado atual. A confirmação dos sites e dos limites só inicia leituras quando a [leitura de sites](investigacao.md) está ligada; ela vem desligada.
 
 ## Rotas
 
@@ -105,6 +105,6 @@ Cada InvestigationRun criada pela seleção registra a criação com `{prospecti
 
 ### Ligação pelo comando `raio-x web`
 
-`raio-x web --catalogo RAIZ` (ou a variável de ambiente `SIFT_CATALOGO_RAIZ`; a opção vence a variável) monta o app com `criar_app(saida, host=..., prospeccao=ligar_prospeccao(pasta_do_banco(saida), RAIZ))`, no Workspace `beta`, usando o banco em `saida/banco/`. O banco é criado e migrado ao primeiro pedido, como em qualquer uso do `ArmazenamentoSqlite`. Sem a opção nem a variável, o app sobe como antes e as rotas respondem 503 `prospeccao_indisponivel`, com uma mensagem que cita as duas formas de configurar. Com a raiz configurada mas sem versão publicada do catálogo, a resposta é 503 `fonte_indisponivel` (sem o caminho). `tests/execucao/test_prospeccao_cli.py` percorre criar, prévia e seleção pelo app que o próprio comando entrega ao servidor.
+`raio-x web --catalogo RAIZ` (ou a variável de ambiente `SIFT_CATALOGO_RAIZ`; a opção vence a variável) monta o app com `criar_app(saida, host=..., prospeccao=ligar_prospeccao(pasta_do_banco(saida), RAIZ))`, no Workspace `beta`, usando o banco em `saida/banco/`. O banco é criado e migrado ao primeiro pedido, como em qualquer uso do `ArmazenamentoSqlite`. Sem a opção nem a variável, o app sobe como antes e as rotas respondem 503 `prospeccao_indisponivel`, com uma mensagem que cita as duas formas de configurar. Com a raiz configurada mas sem versão publicada do catálogo, a resposta é 503 `fonte_indisponivel` (sem o caminho). A opção `--ler-sites` (ou `SIFT_LER_SITES=1`) liga a [leitura de sites da investigação](investigacao.md). `tests/execucao/test_prospeccao_cli.py` percorre criar, prévia e seleção pelo app que o próprio comando entrega ao servidor.
 
 Um catálogo fica em `RAIZ`, publicado por `raio-x catalogo importar --raiz RAIZ ...` ([catálogo](catalogo.md)).
