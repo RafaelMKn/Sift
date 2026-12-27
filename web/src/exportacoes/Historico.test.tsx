@@ -1,4 +1,4 @@
-// Histórico, registro e "baixar de novo" das exportações (issue 332).
+// Histórico, registro e "baixar de novo" das exportações (issues 332 e 514).
 import { afterEach, expect, it, vi } from "vitest";
 import { json, recusa } from "../test/empresas";
 import {
@@ -11,9 +11,11 @@ import {
 import { envios, paginaDe, servirListas } from "../test/listas";
 import { renderComRota, screen, userEvent, within } from "../test/render";
 import Exportacao from "./Exportacao";
+import { api } from "./fonte";
 import Historico from "./Historico";
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -73,6 +75,38 @@ it("histórico vazio diz como começar", async () => {
   expect(await screen.findByText(/Nenhuma exportação ainda/)).toBeVisible();
 });
 
+it("duas exportações do mesmo dia se distinguem pela hora local e trazem a versão das colunas", async () => {
+  vi.stubEnv("TZ", "America/Sao_Paulo");
+  abrirHistorico(() =>
+    json(
+      paginaDe([
+        // Já é dia 20 em UTC, mas ainda dia 19 para quem lê.
+        resumo({
+          export_id: "x2",
+          criado_em: "2026-12-20T01:30:00+00:00",
+          versao_das_colunas: 2,
+          incluidos: 3,
+          excluidos: 2,
+          campos_omitidos: 1,
+        }),
+        resumo(),
+      ]),
+    ),
+  );
+  const [nova, antiga] = await screen.findAllByRole("listitem");
+
+  expect(within(nova as HTMLElement).getByRole("link")).toHaveAccessibleName(
+    "Prospecção comercial · 19/12/2026, 22:30",
+  );
+  expect(nova).toHaveTextContent("3 no arquivo, 2 fora, 1 campo omitido");
+  expect(nova).toHaveTextContent("Versão das colunas: 2");
+  expect(within(antiga as HTMLElement).getByRole("link")).toHaveAccessibleName(
+    "Prospecção comercial · 19/12/2026, 09:00",
+  );
+  expect(antiga).toHaveTextContent("1 no arquivo, 0 fora, 0 campos omitidos");
+  expect(antiga).toHaveTextContent("Versão das colunas: 1");
+});
+
 const DETALHE = "GET /api/exportacoes/x1";
 const REPETIR = "POST /api/exportacoes/x1/repetir";
 const registro = {
@@ -83,7 +117,7 @@ const registro = {
   ],
 };
 
-async function baixarDeNovo(repetir: () => Response) {
+async function baixarDeNovo(repetir: () => Response | Promise<Response>) {
   const pedidos = servirListas({
     [DETALHE]: () => json(registro),
     [REPETIR]: repetir,
@@ -109,6 +143,33 @@ it("o registro lista quem saiu e quem ficou fora, e só pede ao confirmar", asyn
   expect(secao).toHaveTextContent("Sem qualificação para a oferta desta lista");
   expect(secao.querySelector("details")).toBeNull();
   expect(envios(pedidos, "/api/exportacoes/x1/repetir")).toHaveLength(0);
+});
+
+it("o registro mostra a data e a hora locais e a versão das colunas", async () => {
+  vi.stubEnv("TZ", "America/Sao_Paulo");
+  servirListas({
+    [DETALHE]: () => json({ ...registro, versao_das_colunas: 2 }),
+  });
+  renderComRota(<Exportacao />, {
+    rota: "/exportacoes/x1",
+    caminho: "/exportacoes/:id",
+  });
+
+  expect(await screen.findByText(/^Prospecção comercial/)).toHaveTextContent(
+    "Prospecção comercial · 19/12/2026, 09:00 · 1 no arquivo, 1 fora, 0 campos omitidos · Versão das colunas: 2",
+  );
+});
+
+it("o identificador vai codificado no caminho das rotas do registro", async () => {
+  const pedidos = servirListas();
+
+  await api.obter("x/1?a").catch(() => {});
+  await api.repetir("x/1?a").catch(() => {});
+
+  expect(pedidos.map((p) => p.url.pathname)).toEqual([
+    "/api/exportacoes/x%2F1%3Fa",
+    "/api/exportacoes/x%2F1%3Fa/repetir",
+  ]);
 });
 
 it("ao lado do botão, diz com quais Leads a repetição é feita", async () => {
@@ -166,6 +227,24 @@ it("baixar de novo recusado não baixa e diz por quê", async () => {
   expect(
     await within(screen.getByRole("dialog")).findByRole("alert"),
   ).toHaveTextContent("não foi encontrada");
+  expect(screen.getByRole("dialog")).not.toHaveTextContent(
+    "pode já estar no histórico",
+  );
+  expect(baixados).toHaveLength(0);
+});
+
+it("baixar de novo sem resposta avisa que a exportação pode já estar no histórico", async () => {
+  const baixados = espiarDownloads();
+  const { user, confirmar } = await baixarDeNovo(() =>
+    Promise.reject(new TypeError("sem rede")),
+  );
+  await user.click(confirmar);
+
+  expect(
+    await within(screen.getByRole("dialog")).findByRole("alert"),
+  ).toHaveTextContent(
+    "A nova exportação pode já estar no histórico: confira antes de repetir.",
+  );
   expect(baixados).toHaveLength(0);
 });
 

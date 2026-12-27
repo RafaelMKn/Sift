@@ -1,5 +1,5 @@
 /** O que aconteceu na geração: o arquivo, quem saiu, quem mudou e a entrega. */
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { NomeDoAlvo } from "../listas/NomeDoAlvo";
 import {
@@ -62,16 +62,20 @@ function Entrega({ resultado }: { resultado: Resultado }) {
         marcar pela lista, em “Registrar entrega”.
       </p>
     );
+  if (marcados === 0) return <p>Nenhum Lead foi marcado como entregue.</p>;
   return <p>Marcados como entregues: {leads(marcados)}.</p>;
 }
 
 export function ResultadoDaGeracao({
   resultado,
   nomes,
+  children,
 }: {
   resultado: Resultado;
   /** A prévia ou o registro de onde o pedido saiu, para dar nome a quem mudou. */
   nomes: ItemGravado[];
+  /** O que dá para fazer em seguida, ao lado do link para o registro. */
+  children?: ReactNode;
 }) {
   const titulo = useRef<HTMLHeadingElement>(null);
   useEffect(() => titulo.current?.focus(), []);
@@ -99,12 +103,15 @@ export function ResultadoDaGeracao({
         itens={diferenca.mudaram}
         nomes={nomes}
       />
-      <Link
-        className="btn ghost"
-        to={`/exportacoes/${encodeURIComponent(exportacao.export_id)}`}
-      >
-        Ver o registro desta exportação
-      </Link>
+      <span className="listas-acoes">
+        {children}
+        <Link
+          className="btn ghost"
+          to={`/exportacoes/${encodeURIComponent(exportacao.export_id)}`}
+        >
+          Ver o registro desta exportação
+        </Link>
+      </span>
     </section>
   );
 }

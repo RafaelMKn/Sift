@@ -1,4 +1,4 @@
-// Da lista ao CSV: finalidade, prévia, confirmação e resultado (issue 332).
+// Da lista ao CSV: finalidade, prévia, confirmação e resultado (issues 332 e 514).
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { waitFor } from "@testing-library/react";
@@ -16,6 +16,7 @@ import {
   item,
   previa,
   resultado,
+  resumo,
 } from "../test/exportacoes";
 import { envios, lista, servirListas } from "../test/listas";
 import { renderComRota, screen, userEvent, within } from "../test/render";
@@ -28,7 +29,7 @@ afterEach(() => {
 });
 
 const AURORA = item("c1", "Padaria Sintética Aurora", {
-  campos_omitidos: [{ campo: "telefones", motivo: "fonte_restrita" }],
+  campos_omitidos: [{ campo: "telefone", motivo: "fonte_restrita" }],
 });
 const BRISA = fora("c2", "Mercado Sintético Brisa", "bloqueado");
 const PREVIA = "POST /api/exportacoes/previa";
@@ -86,11 +87,57 @@ describe("prévia", () => {
     expect(regiao).toHaveTextContent("Ficam fora (1)");
     expect(regiao).toHaveTextContent("Empresa, unidade ou contato bloqueado");
     expect(regiao).toHaveTextContent(
-      "Fica fora: Telefones (a fonte é restrita)",
+      "Fica fora: Telefone (a fonte é restrita)",
     );
     const pedido = envios(pedidos, "/api/exportacoes/previa")[0]?.corpo;
     expect(pedido).toEqual({ list_id: "l1", leads: null });
     expect(chaves(pedido)).toEqual(camposDe("PedidoDePrevia"));
+  });
+
+  it("campos omitidos, com os nomes do servidor: em português e uma linha por motivo", async () => {
+    const omitido = (campo: string, motivo: string) => ({ campo, motivo });
+    abrir({}, [
+      item("c1", "Padaria Sintética Aurora", {
+        campos_omitidos: [
+          omitido("telefone", "fonte_restrita"),
+          omitido("telefone", "fonte_restrita"),
+        ],
+      }),
+      item("c2", "Mercado Sintético Brisa", {
+        campos_omitidos: [
+          omitido("telefone", "desatualizado"),
+          omitido("email", "desatualizado"),
+          omitido("email", "sem_origem_confirmada"),
+        ],
+      }),
+    ]);
+    const regiao = await screen.findByRole("region", { name: "Prévia" });
+
+    expect(
+      within(regiao)
+        .getAllByText(/^Ficam? fora(:| \d)/)
+        .map((linha) => linha.textContent),
+    ).toEqual([
+      "Ficam fora 2 campos: Telefone (a fonte é restrita)",
+      "Ficam fora 2 campos: Telefone e E-mail (informação desatualizada)",
+      "Fica fora: E-mail (sem origem confirmada)",
+    ]);
+    expect(regiao).toHaveTextContent("5 campos omitidos na lista");
+  });
+
+  it("a coluna atribuicao aparece como Atribuição", async () => {
+    const comAtribuicao = item("c1", "Padaria Sintética Aurora", {
+      celulas: { atribuicao: "Fonte sintética" },
+    });
+    abrir({
+      [PREVIA]: () =>
+        json({ ...previa([comAtribuicao]), colunas: ["atribuicao"] }),
+    });
+    const regiao = await screen.findByRole("region", { name: "Prévia" });
+
+    // Uma vez nas colunas do arquivo, outra no que vai no arquivo.
+    expect(within(regiao).getAllByText("Atribuição")).toHaveLength(2);
+    expect(regiao).not.toHaveTextContent("atribuicao");
   });
 
   it("ninguém pode sair: diz por quê e não gera", async () => {
@@ -187,6 +234,9 @@ describe("prévia", () => {
     );
 
     expect(screen.queryByRole("button", { name: "Gerar CSV" })).toBeNull();
+    expect(
+      screen.getByRole("heading", { name: "Exportar lista" }),
+    ).toHaveFocus();
     segunda.resolver(json(previa([AURORA])));
     await screen.findByRole("button", { name: "Gerar CSV" });
   });
@@ -380,6 +430,51 @@ describe("geração", () => {
     expect(baixados).toHaveLength(0);
   });
 
+  it("diz quantos Leads foram no arquivo", async () => {
+    espiarDownloads();
+    const { user } = await pedirArquivo({
+      [GERAR]: () => json(resultado({ exportacao: resumo({ incluidos: 2 }) })),
+    });
+    await user.click(confirmar());
+
+    expect(
+      await screen.findByRole("region", { name: "Arquivo gerado" }),
+    ).toHaveTextContent(
+      "exportacao-x1.csv foi baixado com 2 Leads. Ele não foi enviado a ninguém.",
+    );
+  });
+
+  it.each([
+    ["marcação sem falha", null, "Nenhum Lead foi marcado como entregue."],
+    [
+      "marcação recusada",
+      "banco_ocupado",
+      "Nenhum Lead foi marcado como entregue: o Sift estava ocupado.",
+    ],
+  ])(
+    "ninguém passou, %s: diz que ninguém foi marcado, sem contar zero",
+    async (_caso, falha, frase) => {
+      const { user } = await pedirArquivo({
+        [GERAR]: () =>
+          json(
+            resultado({
+              arquivo: null,
+              entrega: { pedida: true, marcados: 0, falha },
+            }),
+          ),
+      });
+      await user.click(marcar());
+      await user.click(confirmar());
+
+      const secao = await screen.findByRole("region", {
+        name: "Nenhum arquivo foi gerado",
+      });
+      expect(secao).toHaveTextContent(frase);
+      expect(secao).not.toHaveTextContent("0 Leads");
+      expect(secao).not.toHaveTextContent("O arquivo foi gerado");
+    },
+  );
+
   it.each(Object.entries(RECUSAS))(
     "recusa %s: diz o que fazer e não baixa",
     async (codigo, texto) => {
@@ -392,6 +487,7 @@ describe("geração", () => {
       expect(await within(dialogo()).findByRole("alert")).toHaveTextContent(
         texto,
       );
+      expect(dialogo()).not.toHaveTextContent("pode ter sido gravada");
       expect(baixados).toHaveLength(0);
     },
   );
@@ -405,6 +501,7 @@ describe("geração", () => {
     expect(await within(dialogo()).findByRole("alert")).toHaveTextContent(
       "Recusa sintética.",
     );
+    expect(dialogo()).not.toHaveTextContent("pode ter sido gravada");
   });
 
   it("sem resposta: avisa que pode ter gravado", async () => {
@@ -414,8 +511,12 @@ describe("geração", () => {
     await user.click(confirmar());
 
     expect(await within(dialogo()).findByRole("alert")).toHaveTextContent(
-      "confira o histórico antes de gerar de novo",
+      "A exportação pode ter sido gravada: confira o histórico antes de gerar de novo.",
     );
+    await user.click(
+      within(dialogo()).getByRole("button", { name: "Cancelar" }),
+    );
+    expect(gerar()).toBeInTheDocument();
   });
 
   it("dois cliques em confirmar pedem um arquivo só", async () => {
@@ -433,6 +534,107 @@ describe("geração", () => {
 
     await screen.findByRole("heading", { name: "Arquivo gerado" });
     expect(envios(pedidos, "/api/exportacoes")).toHaveLength(1);
+  });
+});
+
+describe("depois de gerar", () => {
+  const COM_CONTATO = item("c1", "Padaria Sintética Aurora", {
+    celulas: {
+      telefones: "(11) 5555-0101",
+      emails: "pessoa@empresa.example",
+    },
+  });
+  const BLOQUEADA = fora("c1", "Padaria Sintética Aurora", "bloqueado");
+  const bloqueadaNoMeio = resultado({
+    arquivo: null,
+    exportacao: resumo({ incluidos: 0, excluidos: 1 }),
+    diferenca: {
+      sairam: [
+        {
+          alvo_tipo: "company",
+          alvo_id: "c1",
+          oferta_id: "oferta-1",
+          motivo: "bloqueado",
+        },
+      ],
+      mudaram: [],
+    },
+  });
+
+  it.each([
+    ["Arquivo gerado", resultado()],
+    ["Nenhum arquivo foi gerado", bloqueadaNoMeio],
+  ])(
+    "%s: a prévia usada sai da tela, e Gerar CSV só volta com uma nova",
+    async (titulo, gerado) => {
+      espiarDownloads();
+      let vez = 0;
+      const { pedidos, user } = abrir({
+        [PREVIA]: () => json(previa([vez++ === 0 ? COM_CONTATO : BLOQUEADA])),
+        [GERAR]: () => json(gerado),
+      });
+      await user.click(
+        await screen.findByRole("radio", { name: "Prospecção comercial" }),
+      );
+      // Antes de gerar, a prévia está completa.
+      expect(document.body).toHaveTextContent("(11) 5555-0101");
+      expect(document.body).toHaveTextContent("pessoa@empresa.example");
+
+      await user.click(gerar());
+      await user.click(confirmar());
+      await screen.findByRole("heading", { name: titulo });
+
+      expect(screen.queryByRole("region", { name: "Prévia" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Gerar CSV" })).toBeNull();
+      expect(screen.queryByRole("radio")).toBeNull();
+      expect(document.body).not.toHaveTextContent("5555-0101");
+      expect(document.body).not.toHaveTextContent("pessoa@empresa.example");
+      expect(envios(pedidos, "/api/exportacoes/previa")).toHaveLength(1);
+
+      await user.click(
+        screen.getByRole("button", { name: "Fazer nova prévia" }),
+      );
+
+      expect(
+        await screen.findByRole("region", { name: "Prévia" }),
+      ).toHaveTextContent("Ficam fora (1)");
+      expect(screen.queryByRole("heading", { name: titulo })).toBeNull();
+      expect(
+        screen.getByRole("heading", { name: "Exportar lista" }),
+      ).toHaveFocus();
+      expect(gerar()).toBeInTheDocument();
+      expect(
+        screen.getByRole("radio", { name: "Prospecção comercial" }),
+      ).toBeChecked();
+      expect(envios(pedidos, "/api/exportacoes/previa")).toHaveLength(2);
+    },
+  );
+
+  it("pelo teclado: gera e chega por Tab ao botão da nova prévia", async () => {
+    espiarDownloads();
+    const { pedidos, user } = abrir();
+    (
+      await screen.findByRole("radio", { name: "Prospecção comercial" })
+    ).focus();
+    await user.keyboard(" ");
+    gerar().focus();
+    await user.keyboard("{Enter}");
+    await user.tab({ shift: true });
+    expect(confirmar()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    const titulo = await screen.findByRole("heading", {
+      name: "Arquivo gerado",
+    });
+    await waitFor(() => expect(titulo).toHaveFocus());
+
+    await user.tab();
+    expect(
+      screen.getByRole("button", { name: "Fazer nova prévia" }),
+    ).toHaveFocus();
+    await user.keyboard("{Enter}");
+
+    await screen.findByRole("region", { name: "Prévia" });
+    expect(envios(pedidos, "/api/exportacoes/previa")).toHaveLength(2);
   });
 });
 
