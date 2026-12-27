@@ -476,9 +476,10 @@ def test_issue_481_o_limite_nao_muda_as_consultas(saida, tres, monkeypatch):
         assert len(lidos(cliente, limite=limite)["acionaveis"]) == limite
         medidas[limite] = len(consultas)
     assert medidas[1] == medidas[3]
-    for tabela in ("contact_block", "ranking_result"):
+    # Os bloqueios têm uma leitura a mais, fixa por página: a do nome da empresa (#463).
+    for tabela, teto in (("contact_block", 3), ("ranking_result", 2)):
         vezes = [s for s in consultas if f"FROM {tabela} " in s]
-        assert len(vezes) <= 2, vezes
+        assert len(vezes) <= teto, vezes
 
 
 ROTA_DE_PROSPECCAO = "/api/listas/de-prospeccao"

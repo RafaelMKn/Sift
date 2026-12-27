@@ -21,7 +21,7 @@ textos de contato, fontes e recursos.
 """
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -719,8 +719,12 @@ def empresas_dos_alvos(
     *,
     politica: PoliticaFrescor,
     agora: datetime,
+    bloqueados: Mapping[str, ContatosBloqueados] | None = None,
 ) -> dict[tuple[str, str], EmpresaDaLista]:
-    """A empresa de cada alvo `(tipo, id)`; o alvo que não é do Workspace não entra."""
+    """A empresa de cada alvo `(tipo, id)`; o alvo que não é do Workspace não entra.
+
+    `bloqueados` (`company_id` -> regra da empresa) esconde o nome com contato bloqueado.
+    """
     empresas = _empresas(linhas, _Relogio(agora, politica))
     donas = {x["establishment_id"]: x["company_id"] for x in linhas["unidades"]}
     saida: dict[tuple[str, str], EmpresaDaLista] = {}
@@ -735,9 +739,14 @@ def empresas_dos_alvos(
             if unidade is None
             else (empresa.campo(unidade, MUNICIPIO), empresa.campo(unidade, UF))
         )
+        nome = empresa.nome_com_fonte()
+        regra = (bloqueados or {}).get(empresa.company["company_id"])
+        if regra is not None:
+            todas = tuple(u["establishment_id"] for u in empresa.unidades)
+            nome = _nome_sem_bloqueado(nome, regra, todas)
         saida[tipo, id_] = EmpresaDaLista(
             company_id=empresa.company["company_id"],
-            nome=empresa.nome_com_fonte(),
+            nome=nome,
             municipio=municipio,
             uf=uf,
         )
@@ -884,6 +893,15 @@ def _sem_bloqueado(
     return campo.model_copy(update={"leituras": leituras})
 
 
+def _nome_sem_bloqueado(
+    nome: Leitura, bloqueados: ContatosBloqueados, unidades: tuple[str, ...]
+) -> Leitura:
+    """O nome segue a regra de contato bloqueado, na ficha e nas listas."""
+    if nome.valor and bloqueados.no_texto(nome.valor, unidades=unidades):
+        return nome.model_copy(update={"valor": TEXTO_BLOQUEADO})
+    return nome
+
+
 def _contatos_livres(
     contatos: list[ContatoDaEmpresa], bloqueados: ContatosBloqueados
 ) -> list[ContatoDaEmpresa]:
@@ -916,9 +934,7 @@ def _ocultar_contatos(
 
     return detalhe.model_copy(
         update={
-            "nome": detalhe.nome.model_copy(update={"valor": TEXTO_BLOQUEADO})
-            if tem(detalhe.nome.valor)
-            else detalhe.nome,
+            "nome": _nome_sem_bloqueado(detalhe.nome, bloqueados, unidades),
             "razao_social": livre(detalhe.razao_social),
             "nome_fantasia": livre(detalhe.nome_fantasia),
             "unidades": [
