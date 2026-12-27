@@ -512,74 +512,117 @@ def test_issue_489_dado_migrado_sem_identificacao_continua_valendo_o_provedor(tm
     assert [e for e in EMAILS if e in resposta.text] == []
 
 
+def _no_reservado(monkeypatch, provedor):
+    """Põe as regras do provedor, achado pelo rótulo, no domínio reservado."""
+    real = next(h for h in fila._FORMAS if h.startswith(f"{provedor}."))
+    monkeypatch.setitem(fila._FORMAS, AGREGADOR, fila._FORMAS[real])
+    for regra in ("_SO_COM_ARROBA", "_SEM_PONTO_NO_NOME"):
+        if real in getattr(fila, regra):
+            monkeypatch.setattr(fila, regra, frozenset([AGREGADOR]))
+
+
 # Só o formato que prova o cliente conta como página: o resto é dúvida (L-177).
+@pytest.mark.parametrize(
+    ("provedor", "caminho"),
+    [
+        ("shopee", "shop/123"),
+        ("shopee", "shop"),
+        ("shopee", "m/oferta"),
+        ("shopee", "universal-link/loja-a"),
+        ("shopee", "123456"),
+        ("shopee", "loja-b/loja-a"),
+        ("g", "r/CxYz"),
+        ("facebook", "pg/loja.a"),
+        ("facebook", "photo/?fbid=1"),
+        ("facebook", "photo"),
+        ("facebook", "media/x"),
+        ("facebook", "p/Loja-A-100"),
+        ("facebook", "pages/Loja-A/123"),
+        ("facebook", "100000000000001"),
+        ("instagram", "invites/x"),
+        ("instagram", "loja-a;x"),
+        ("instagram", "loja-a."),
+        ("instagram", "loja-a%20"),
+        ("tiktok", "t/ZT"),
+        ("tiktok", "discover/x"),
+        ("tiktok", "tag/x"),
+        ("tiktok", "loja.a"),
+        ("x", "i/x"),
+        ("linktr", "s/loja-a"),
+        ("google", "maps/place/Loja+A,+Rua+B"),
+        ("google", "maps/place/-23.55,-46.63"),
+        ("google", "maps/place/23%C2%B033'S+46%C2%B037'W"),
+        ("google", "maps/place/Loja+A/reviews"),
+        ("google", "maps/place/Loja%252520A"),
+        ("mercadolivre", "perfil/123456"),
+        ("olx", "perfil/123456"),
+    ],
+)
+def test_issue_489_formato_que_nao_prova_o_cliente_e_duvida(
+    monkeypatch, provedor, caminho
+):
+    _no_reservado(monkeypatch, provedor)
+    url = f"https://{AGREGADOR}/{caminho}"
+
+    assert fila.pagina_do_provedor(url, AGREGADOR) is None
+
+
 @pytest.mark.parametrize(
     "endereco",
     [
-        "shopee.com.br/shop/123",
-        "shopee.com.br/shop",
-        "shopee.com.br/m/oferta",
-        "shopee.com.br/universal-link/loja-a",
-        "shopee.com.br/123456",
-        "g.page/r/CxYz",
-        "maps.app.goo.gl/CxYz",
-        "facebook.com/pg/loja.a",
-        "facebook.com/photo/?fbid=1",
-        "facebook.com/photo",
-        "facebook.com/media/x",
-        "facebook.com/p/Loja-A-100",
-        "facebook.com/pages/Loja-A/123",
-        "facebook.com/100000000000001",
-        "instagram.com/invites/x",
-        "tiktok.com/t/ZT",
-        "tiktok.com/discover/x",
-        "tiktok.com/tag/x",
-        "tiktok.com/loja.a",
-        "x.com/i/x",
         "wa.me/c/5511955550101",
         "wa.me/channel/abc",
         "wa.me/loja-a",
-        "linktr.ee/s/loja-a",
-        "shopee.com.br/loja-b/loja-a",
         "wa.me/11955550101",
-        "yelp.com.br/biz/loja-a",
-        "google.com/maps/place/Loja+A,+Rua+B",
-        "mercadolivre.com.br/perfil/123456",
-        "olx.com.br/perfil/123456",
-        "google.com/maps/place/-23.55,-46.63",
-        "google.com/maps/place/Loja+A/reviews",
-        "google.com/maps/place/Loja%252520A",
-        "instagram.com/loja-a;x",
-        "instagram.com/loja-a.",
-        "instagram.com/loja-a%20",
-        "loja.lojaintegrada.com.br",
-        "loja-a.files.wordpress.com",
-        "loja-a.pt.wordpress.com",
-        "loja-a.my.canva.site",
+        f"loja.{CONSTRUTOR}",
     ],
 )
-def test_issue_489_formato_que_nao_prova_o_cliente_e_duvida(monkeypatch, endereco):
-    monkeypatch.undo()
+def test_issue_489_host_ou_numero_que_nao_prova_o_cliente_e_duvida(endereco):
     dominio = fila._dominio_do_endereco(endereco)
 
     assert fila.pagina_do_provedor(f"https://{endereco}", dominio) is None
 
 
+@pytest.mark.parametrize("sub", ["files", "pt", "my"])
+def test_issue_489_subdominio_do_provedor_no_meio_e_duvida(sub):
+    url = f"https://loja-a.{sub}.{CONSTRUTOR}/"
+
+    assert fila.pagina_do_provedor(url, CONSTRUTOR) is None
+
+
+def test_issue_489_link_curto_e_endereco_so_com_id_nao_tem_formato_de_pagina():
+    assert not [h for h in fila._FORMAS if h.startswith(("maps.", "yelp."))]
+
+
 @pytest.mark.parametrize(
-    ("um", "outro"),
+    ("provedor", "um", "outro"),
     [
-        ("facebook.com/loja.a", "facebook.com/lojaa"),
-        ("google.com/maps/place/Loja+A/", "google.com/maps/place/Loja%20A/"),
-        ("loja-a.wordpress.com", "shop.loja-a.wordpress.com"),
-        ("wa.me/5511955550101", "wa.me/+5511955550101"),
-        ("wa.me/5511955550101", "wa.me/551155550101"),
-        ("tiktok.com/@loja.a", "m.tiktok.com/@Loja.A/"),
+        ("facebook", "loja.a", "lojaa"),
+        ("google", "maps/place/Loja+A/", "maps/place/Loja%20A/"),
+        ("tiktok", "@loja.a", "@Loja.A/"),
     ],
 )
 def test_issue_489_o_mesmo_dono_escrito_de_outra_forma_tem_a_mesma_pagina(
-    monkeypatch, um, outro
+    monkeypatch, provedor, um, outro
 ):
-    monkeypatch.undo()
+    _no_reservado(monkeypatch, provedor)
+    paginas = [
+        fila.pagina_do_provedor(f"https://{AGREGADOR}/{caminho}", AGREGADOR)
+        for caminho in (um, outro)
+    ]
+
+    assert paginas[0] is not None and paginas[0] == paginas[1]
+
+
+@pytest.mark.parametrize(
+    ("um", "outro"),
+    [
+        (f"loja-a.{CONSTRUTOR}", f"shop.loja-a.{CONSTRUTOR}"),
+        ("wa.me/5511955550101", "wa.me/+5511955550101"),
+        ("wa.me/5511955550101", "wa.me/551155550101"),
+    ],
+)
+def test_issue_489_o_mesmo_dono_em_outro_host_ou_numero_tem_a_mesma_pagina(um, outro):
     dominio = fila._dominio_do_endereco(um)
     paginas = [fila.pagina_do_provedor(f"https://{e}", dominio) for e in (um, outro)]
 
@@ -588,27 +631,30 @@ def test_issue_489_o_mesmo_dono_escrito_de_outra_forma_tem_a_mesma_pagina(
 
 # (provedor, página gravada da bloqueada, a mesma loja em outro endereço, outra loja)
 FAMILIAS = {
-    "shopee-id": ("shopee.com.br", "/loja-a", "/shop/123", "/loja-b"),
-    "shopee-id-inverso": ("shopee.com.br", "/shop/123", "/loja-a", None),
-    "maps-mais": ("google.com", "/maps/place/Loja+A/", "/maps/place/Loja%20A/", None),
-    "g-page": ("g.page", "/loja-a", "/r/CxYz", None),
-    "facebook-pg": ("facebook.com", "/loja.a", "/pg/loja.a", "/loja.b"),
-    "facebook-foto": ("facebook.com", "/loja.a", "/photo/?fbid=1", "/loja.b"),
-    "tiktok-curto": ("tiktok.com", "/@loja.a", "/t/ZT", "/@loja.b"),
+    "shopee-id": ("shopee", "loja-a", "shop/123", "loja-b"),
+    "shopee-id-inverso": ("shopee", "shop/123", "loja-a", None),
+    "maps-mais": ("google", "maps/place/Loja+A/", "maps/place/Loja%20A/", None),
+    "g-page": ("g", "loja-a", "r/CxYz", None),
+    "facebook-pg": ("facebook", "loja.a", "pg/loja.a", "loja.b"),
+    "facebook-foto": ("facebook", "loja.a", "photo/?fbid=1", "loja.b"),
+    "tiktok-curto": ("tiktok", "@loja.a", "t/ZT", "@loja.b"),
 }
 
 
 @pytest.mark.parametrize("familia", FAMILIAS)
-def test_issue_489_o_mesmo_registro_relido_em_outro_endereco_nao_sai(tmp_path, familia):
-    dominio, gravada, relida, outra = FAMILIAS[familia]
+def test_issue_489_o_mesmo_registro_relido_em_outro_endereco_nao_sai(
+    tmp_path, monkeypatch, familia
+):
+    provedor, gravada, relida, outra = FAMILIAS[familia]
+    _no_reservado(monkeypatch, provedor)
     urls = (
-        f"https://{dominio}{gravada}",
-        f"https://{dominio}{outra}" if outra else PAGINAS["rede"][1],
+        f"https://{AGREGADOR}/{gravada}",
+        f"https://{AGREGADOR}/{outra}" if outra else PAGINAS["rede"][1],
     )
     saida, ws, (a, _) = _preparar(tmp_path, urls, "migrada")
     arquivo = saida / "resultado.json"
     lojas = json.loads(arquivo.read_text(encoding="utf-8"))
-    lojas[0]["evidencia"]["fonte"] = f"https://{dominio}{relida}"
+    lojas[0]["evidencia"]["fonte"] = f"https://{AGREGADOR}/{relida}"
     arquivo.write_text(json.dumps(lojas), encoding="utf-8")
     bloquear(saida, a, ws)
 

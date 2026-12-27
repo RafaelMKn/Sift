@@ -233,6 +233,9 @@ _FORMAS: dict[str, tuple[tuple[str, ...], ...]] = {
     "google.com": (_NO_MAPA,),
     "google.com.br": (_NO_MAPA,),
 }
+# Regras que dependem de qual é o provedor.
+_SO_COM_ARROBA = frozenset(["tiktok.com"])
+_SEM_PONTO_NO_NOME = frozenset(["facebook.com"])
 # Trechos que são do provedor, não de um cliente. Somam-se às rotas do Instagram da extração.
 _DO_PROVEDOR = frozenset(
     [
@@ -383,7 +386,7 @@ def _nome_de_perfil(host: str, trechos: list[str]) -> str | None:
     """
     from raio_x.site.extracao import _ROTAS_INSTAGRAM
 
-    if len(trechos) != 1 or (host == "tiktok.com" and not trechos[0].startswith("@")):
+    if len(trechos) != 1 or (host in _SO_COM_ARROBA and not trechos[0].startswith("@")):
         return None
     nome = trechos[0].removeprefix("+" if host == "wa.me" else "@")
     if host == "wa.me":
@@ -398,8 +401,8 @@ def _nome_de_perfil(host: str, trechos: list[str]) -> str | None:
         or _DE_PRODUTO.search(nome)
     ):
         return None
-    # O Facebook ignora o ponto no nome de usuário.
-    return nome.replace(".", "") if host == "facebook.com" else nome
+    # Onde o provedor ignora o ponto, ele não separa dois clientes.
+    return nome.replace(".", "") if host in _SEM_PONTO_NO_NOME else nome
 
 
 def pagina_do_provedor(endereco: str, dominio: str) -> str | None:
