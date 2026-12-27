@@ -6,7 +6,7 @@ Contrato: `docs/engenharia/gates-da-qualificacao.md`.
 """
 
 import json
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -18,7 +18,7 @@ from raio_x.db.sqlite_analise import AnaliseSqlite
 from raio_x.db.sqlite_em_lote import ArmazenamentoEmLote
 from raio_x.empresas import Alvo, validar_workspace
 from raio_x.evidencias import Evidence, ServicoEvidencias, SituacaoPorPolitica
-from raio_x.execucao import gates, reanalise
+from raio_x.execucao import confirmacao_de_site, gates, reanalise
 from raio_x.execucao.analise_modelo import Passo
 from raio_x.execucao.eventos import agora_utc, novo_id as _novo_id
 from raio_x.frescor import PoliticaFrescor
@@ -137,6 +137,25 @@ def _gate(
         "resultado": resultado.value,
         "codigo": codigo,
         "acao": acao,
+    }
+
+
+def _oferecer_confirmacao(ofertas: list[dict[str, Any]]) -> None:
+    for oferta in ofertas:
+        for gate in oferta["gates"]:
+            if gate["gate"] == Gate.IDENTIDADE.value:
+                gate["acao_adicional"] = "confirmar_site"
+
+
+def _lida(vale: confirmacao_de_site.ConfirmacaoVigente) -> dict[str, str | None]:
+    lida = vale.confirmacao
+    return {
+        "id": lida.confirmacao_id,
+        "confirmado_por": lida.confirmado_por,
+        "motivo": lida.motivo,
+        "em": lida.criado_em,
+        "trecho": vale.evidencia.trecho,
+        "dominio": lida.dominio,
     }
 
 
@@ -574,7 +593,16 @@ class ServicoQualificacao:
                 )
                 if lida is not None:
                     ofertas.append(lida)
+            site = None if alvo is None else self.site_lido(alvo)
+            vale = self._confirmacao(site)
+            if (
+                vale is None
+                and site is not None
+                and site.aceita(self._frescor, self._agora())
+            ):
+                _oferecer_confirmacao(ofertas)
             return {
+                **({} if vale is None else {"confirmacao": _lida(vale)}),
                 "icp_ativo": icp is not None,
                 "versoes": {
                     "icp": None if icp is None else icp.versao,
@@ -677,7 +705,10 @@ class ServicoQualificacao:
             evidencia = self._evidencias.obter_evidencia(ws, referencia.id)
             if evidencia is None:
                 return None
-            return Referencia(referencia.tipo, referencia.id, evidencia.trecho_sha256)
+            atual = Referencia(referencia.tipo, referencia.id, evidencia.trecho_sha256)
+            if atual == referencia:
+                return atual
+            return referencia if self._confirma(referencia) else atual
         claim = self._evidencias.obter_claim(ws, referencia.id)
         if claim is None:
             return None
@@ -690,6 +721,119 @@ class ServicoQualificacao:
         return Referencia(
             referencia.tipo, referencia.id, gates.marca_no_gate(situacao, chave)
         )
+
+    def site_lido(self, alvo: Alvo) -> confirmacao_de_site.SiteLido | None:
+        """O site do alvo na análise mais nova (#372); `None` sem análise."""
+        preparada = self._db.ultima_preparacao(Passo.PREPARAR, alvo.tipo, alvo.id)
+        if preparada is None:
+            return None
+        analise, escopo, _, resultado = preparada
+        return self._ler_site(alvo, analise, self._origem(escopo)[2], resultado)
+
+    def _ler_site(
+        self,
+        alvo: Alvo,
+        analise: str,
+        origens: list[str],
+        resultado: Any,
+        *,
+        vigente: bool = True,
+    ) -> confirmacao_de_site.SiteLido:
+        plano = resultado["conteudo"]
+        cnpj = plano["resolucao"]["cnpj"]
+        return confirmacao_de_site.ler_site(
+            self.arm,
+            self.ws,
+            alvo,
+            cnpj,
+            plano["snapshot_ids"],
+            [
+                item
+                for run in (analise, *origens)
+                for item in self._db.resultados_da_analise(run, Passo.CLAIMS)
+            ],
+            analise=analise,
+            corrigido=lambda dominio: (
+                vigente and self._correcao(alvo, cnpj, dominio) is not None
+            ),
+            posteriores=lambda depois_de: self._leituras(alvo, depois_de),
+        )
+
+    def _leituras(
+        self, alvo: Alvo, depois_de: str | None = None
+    ) -> Iterator[confirmacao_de_site.SiteLido]:
+        """As leituras do site do alvo. A análise refeita (#326) não lê o site de novo."""
+        for analise, escopo, resultado in self._db.preparacoes_do_alvo(
+            Passo.PREPARAR, alvo.tipo, alvo.id, depois_de
+        ):
+            if reanalise.ler_escopo(escopo) is None:
+                yield self._ler_site(alvo, analise, [], resultado, vigente=False)
+
+    def _correcao(
+        self, alvo: Alvo, cnpj: str | None, dominio: str | None
+    ) -> Evidence | None:
+        """A correção humana que ainda vale para o CNPJ lido no site do alvo neste domínio.
+
+        Conta a mais recente entre os Claims de CNPJ de qualquer leitura do domínio. Se ela
+        aponta outro CNPJ, devolve um trecho do Claim corrigido; gate, leitura e rotas usam esta.
+        """
+        esperado = gates.cnpj_normalizado(cnpj)
+        if esperado is None or dominio is None:
+            return None
+        revisados = {}
+        for s in self._claims(alvo):
+            if s.claim.campo == "cnpj":
+                versoes = self._evidencias.historico(self.ws, s.claim.claim_id)
+                if len(versoes) > 1:
+                    revisados[s.claim.claim_id] = (versoes[-1], s)
+        if not revisados:
+            return None
+        lidos: set[str] = set()
+        for analise, _, resultado in self._db.preparacoes_do_alvo(
+            Passo.PREPARAR, alvo.tipo, alvo.id
+        ):
+            snapshots = resultado["conteudo"]["snapshot_ids"]
+            if dominio in self._db.dominios_dos_snapshots(snapshots):
+                lidos.update(
+                    r["claim_id"]
+                    for item in self._db.resultados_da_analise(analise, Passo.CLAIMS)
+                    for r in item["conteudo"]["registradas"]
+                )
+        no_dominio = [par for claim, par in revisados.items() if claim in lidos]
+        if not no_dominio:
+            return None
+        # No mesmo instante, fica a que aponta outro CNPJ.
+        versao, situacao = max(
+            no_dominio,
+            key=lambda par: (
+                datetime.fromisoformat(par[0].em),
+                gates.cnpj_normalizado(par[0].valor) != esperado,
+            ),
+        )
+        if gates.cnpj_normalizado(versao.valor) in (None, esperado):
+            return None
+        trechos = self._evidencias.evidencias_do_claim(self.ws, situacao.claim.claim_id)
+        return trechos[-1].evidencia if trechos else None
+
+    def _confirmacao(
+        self, site: confirmacao_de_site.SiteLido | None
+    ) -> confirmacao_de_site.ConfirmacaoVigente | None:
+        if site is None:
+            return None
+        return confirmacao_de_site.vigente(
+            site, self._evidencias, self._frescor, self._agora()
+        )
+
+    def _confirma(self, referencia: Referencia) -> bool:
+        """A marca é a da confirmação que ainda vale para a unidade dela."""
+        for linha in self.arm.confirmacoes_de_site.listar_da_evidencia(
+            self.ws, referencia.id
+        ):
+            alvo = Alvo("establishment", linha["establishment_id"])
+            vale = self._confirmacao(self.site_lido(alvo))
+            if vale is not None and vale.marca == referencia.marca:
+                return True
+        return False
 
     def _situacao(
         self, alvo: Alvo, oferta_id: str, bloqueios: tuple[BloqueioGravado, ...]
@@ -823,6 +967,8 @@ class ServicoQualificacao:
                 )
                 evidencias_do_fit = tuple(e for e in lidas if e is not None)
         tipo = plano["tipo_negocio"]
+        site = self.site_lido(alvo)
+        vale = self._confirmacao(site)
         dados = gates.DadosDaMontagem(
             workspace_id=self.ws,
             alvo=alvo,
@@ -842,6 +988,12 @@ class ServicoQualificacao:
             # Nada do que é gravado hoje diz que a empresa não tem site: sem domínio é "não sei".
             sem_site=False,
             bloqueios=tuple(b.bloqueio for b in bloqueios if b.bloqueio.ativo),
+            confirmacao=None
+            if vale is None
+            else gates.ConfirmacaoDoSite(vale.evidencia, vale.marca, vale.vence_em),
+            correcao=None
+            if site is None
+            else self._correcao(alvo, plano["resolucao"]["cnpj"], site.dominio),
         )
         return _Coleta(dados, investigacao, datetime.fromisoformat(criada_em), gravada)
 

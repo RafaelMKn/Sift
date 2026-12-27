@@ -105,6 +105,7 @@ def conexao(antiga: sqlite3.Connection) -> sqlite3.Connection:
         "0015_ranking",
         "0016_exportacoes",
         "0017_chave_de_marca",
+        "0018_confirmacao_de_site",
     ]
     return antiga
 
@@ -345,6 +346,7 @@ def test_issue_262_0011_preserva_esquema_e_dados_e_nao_reaplica(antiga) -> None:
         "0015_ranking",
         "0016_exportacoes",
         "0017_chave_de_marca",
+        "0018_confirmacao_de_site",
     ]
     assert antes <= set(antiga.iterdump())
     assert antiga.execute("PRAGMA foreign_key_check").fetchall() == []

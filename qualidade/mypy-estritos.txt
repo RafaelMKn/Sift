@@ -15,6 +15,7 @@ raio_x.mascara_cpf
 raio_x.sanitizacao
 raio_x.web
 raio_x.web.app
+raio_x.web.confirmacoes
 raio_x.web.dados
 raio_x.web.empresas
 raio_x.web.empresas_dossie
@@ -121,6 +122,7 @@ raio_x.db.sqlite
 raio_x.db.sqlite_analise
 raio_x.db.sqlite_base
 raio_x.db.sqlite_chaves
+raio_x.db.sqlite_confirmacoes
 raio_x.execucao.qualificacao
 raio_x.db.sqlite_empresas
 raio_x.db.sqlite_observacoes
@@ -147,6 +149,8 @@ raio_x.execucao.analise_passos
 raio_x.execucao.cadastro
 raio_x.execucao.captura
 raio_x.execucao.ciclo
+raio_x.execucao.confirmacao_de_site
+raio_x.execucao.confirmacao_de_site_modelo
 raio_x.execucao.criterios_icp
 raio_x.execucao.eventos
 raio_x.execucao.fila

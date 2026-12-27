@@ -16,7 +16,7 @@ Um Claim só conta quando é `fato`, está `observado` e não venceu.
 
 | Gate | Passa | Falha | Desconhecido | Referência |
 | --- | --- | --- | --- | --- |
-| identidade | o site mostra o CNPJ do alvo | uma pessoa corrigiu esse CNPJ para outro | site sem CNPJ, com outro ou não lido; alvo sem CNPJ | Evidence do site |
+| identidade | o site mostra o CNPJ do alvo, ou o site não mostra CNPJ e há [confirmação vigente](#confirmação-de-site-por-uma-pessoa-372) | uma pessoa corrigiu esse CNPJ para outro | site sem CNPJ, com outro ou não lido; alvo sem CNPJ | Evidence do site |
 | cadastro_ativo | situação `ativa` | outra situação | sem Claim, vencido, em conflito ou com respostas diferentes | Claim |
 | icp | regra do motor | regra do motor | sem ICP ativo ou critério sem avaliação | Claims dos critérios |
 | fit | nota no limiar ou acima | nota abaixo, inclusive 0 | sem nota, sem Evidence, Evidence vencida ou restrita | Evidences do Fit |
@@ -78,13 +78,35 @@ Cada operação roda numa só transação `IMMEDIATE`, então um bloqueio criado
 Sem ICP ativo, nada é gravado.
 
 - **No fim da análise:** com ICP ativo, os passos `qualificar` e `ordenar` entram depois do briefing, um por oferta.
-- **Quando algo muda:** ativar ICP, política ou pesos, criar ou desfazer bloqueio e corrigir Claim. O worker da análise percebe pela contagem desses registros e cria uma execução `req-` por prospecção e contexto. Até ela rodar, a leitura já mostra `stale` ou `blocked`. O atraso é o do ciclo do worker, de até 30 segundos.
+- **Quando algo muda:** ativar ICP, política ou pesos, criar ou desfazer bloqueio, confirmar um site ou desfazer a confirmação e corrigir Claim. O worker da análise percebe pela contagem desses registros e cria uma execução `req-` por prospecção e contexto. Até ela rodar, a leitura já mostra `stale` ou `blocked`. O atraso é o do ciclo do worker, de até 30 segundos.
 
 ### Leitura na API
 
-`investigacao.qualificacao` é nulo sem serviço de análise. Traz `icp_ativo`, `versoes` e uma entrada por oferta, com `estado`, `motivos_de_stale`, os oito `gates` (resultado, código e `acao`) e `ranking` (posição e nota, só se `actionable` no ranking vigente). `acao` é `informar_site`, `atualizar`, `ativar_icp` ou nula; bloqueio não tem ação. Só há códigos fixos: nenhum contato, CNPJ ou chave.
+`investigacao.qualificacao` é nulo sem serviço de análise. Traz `icp_ativo`, `versoes`, `confirmacao` e uma entrada por oferta, com `estado`, `motivos_de_stale`, os oito `gates` (resultado, código, `acao` e, só na identidade, `acao_adicional`) e `ranking` (posição e nota, só se `actionable` no ranking vigente). `acao` é `informar_site`, `atualizar`, `ativar_icp` ou nula; bloqueio não tem ação. Nas entradas por oferta só há códigos fixos: nenhum contato, CNPJ ou chave. A exceção é `confirmacao`, descrita [abaixo](#confirmação-de-site-por-uma-pessoa-372).
 
 Sem ICP ativo, os gates são calculados na hora, com o do ICP `desconhecido`.
+
+### Confirmação de site por uma pessoa (#372)
+
+Quando o site lido não mostra nenhum CNPJ, uma pessoa pode confirmar que ele é da empresa. A confirmação guarda quem confirmou, o motivo, o trecho do site (uma Evidence) e o instante. Fica nas tabelas `confirmacao_de_site` e `confirmacao_de_site_desfeita` (migração `0018`): nada se altera nem se apaga, e desfazer é um registro novo.
+
+| Rota | Corpo | Resposta |
+| --- | --- | --- |
+| `POST /api/confirmacoes-de-site` | `alvo_id`, `evidence_id`, `nome`, `motivo` | 200 com a confirmação |
+| `POST /api/confirmacoes-de-site/{confirmacao_id}/desfazer` | `nome`, `motivo` | 200 com a confirmação desfeita |
+
+| Status | `detail.codigo` |
+| --- | --- |
+| 404 | `lead_inexistente`, `trecho_inexistente`, `confirmacao_inexistente` |
+| 409 | `confirmacao_nao_permitida`, `confirmacao_ja_existe` |
+| 422 | `pedido_invalido` |
+| 500 | `listas_falharam` |
+| 503 | `confirmacoes_indisponiveis`, `banco_ocupado` |
+
+- **Quando a rota aceita:** alvo com CNPJ, site lido dentro da validade, sem nenhum CNPJ nas páginas, sem confirmação vigente, e trecho (não restrito) de uma página da análise atual da unidade.
+- **Vigente:** uma regra só para o gate, a leitura e as rotas. A última confirmação da unidade naquele domínio, não desfeita, enquanto o mesmo trecho continua no site, o trecho está dentro da validade e o site não mostra CNPJ. Uma leitura posterior que mostra CNPJ, não traz o trecho ou é de outro domínio encerra a confirmação, mesmo que a leitura seguinte volte a ser como antes; leitura que não leu o site não encerra. A correção humana de um CNPJ lido naquele domínio, em qualquer leitura, continua contando depois de uma releitura; vale a mais recente. Se ela aponta outro CNPJ, a identidade falha, a confirmação não vale e a rota não aceita. Uma confirmação desfeita, substituída ou encerrada não volta a valer: é preciso confirmar de novo. O prazo vencido é diferente: volta quando o site é lido de novo.
+- **O que muda nos gates:** só o de identidade. O CNPJ do cadastro continua não contando, e os outros sete ficam iguais. Se o site passar a mostrar algum CNPJ, vale a regra normal.
+- **Na leitura:** `acao` continua `informar_site`; `acao_adicional` vale `confirmar_site` só quando a rota aceitaria o pedido, inclusive na prévia sem ICP. `confirmacao` traz `id`, `confirmado_por`, `motivo`, `em`, `trecho` e `dominio`, ou é nula quando não há confirmação vigente.
 
 ### Meta
 

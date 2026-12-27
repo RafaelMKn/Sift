@@ -133,6 +133,8 @@ class _Gate(BaseModel):
     resultado: str
     codigo: str
     acao: Literal["informar_site", "atualizar", "ativar_icp"] | None
+    # Só o gate `identidade`, quando a rota de confirmar aceitaria o pedido (#372).
+    acao_adicional: Literal["confirmar_site"] | None = None
 
 
 class _Posicao(BaseModel):
@@ -154,12 +156,24 @@ class _Versoes(BaseModel):
     ranking: int | None
 
 
+class _Confirmacao(BaseModel):
+    """A confirmação vigente do site (#372): a tela não pode dizer que o CNPJ foi achado."""
+
+    id: str
+    confirmado_por: str
+    motivo: str
+    em: str
+    trecho: str
+    dominio: str
+
+
 class _Qualificacao(BaseModel):
-    """Qualificação e ranking do alvo (#327): só estados e códigos fixos."""
+    """Qualificação e ranking do alvo (#327) e a confirmação do site (#372)."""
 
     icp_ativo: bool
     versoes: _Versoes
     ofertas: list[_OfertaQualificada]
+    confirmacao: _Confirmacao | None = None
 
 
 class _ResumoDaMeta(BaseModel):
@@ -369,6 +383,8 @@ def registrar_investigacoes(app: FastAPI, fila: InvestigacoesDuraveis) -> None:
         "/api/prospeccoes/{prospecting_run_id}/investigacoes",
         responses=_ERROS,
         response_model=ListaDeInvestigacoes,
+        # Campo opcional ausente fica ausente, como em `/api/tarefas/<id>` (#372).
+        response_model_exclude_unset=True,
     )
     def listar_investigacoes(
         prospecting_run_id: str,
