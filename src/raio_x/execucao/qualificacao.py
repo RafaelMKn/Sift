@@ -34,6 +34,7 @@ from raio_x.qualificacao import (
     Referencia,
     Resultado,
     TipoDeReferencia,
+    conferir_validade,
     qualificar as avaliar_gates,
 )
 from raio_x.qualificacao.servico import (
@@ -41,10 +42,18 @@ from raio_x.qualificacao.servico import (
     HistoricoDeQualificacoes,
     Registro,
 )
+from raio_x.ranking.erros import RankingRecusado
+from raio_x.ranking.motor import (
+    Colocado,
+    Incompleto,
+    RankingResult,
+    ranquear as reordenar,
+)
 from raio_x.ranking.servico import HistoricoDeRankings, RegistroDoRanking
 from raio_x.ranking.tipos import (
     Candidato,
     EstadoDaQualificacao,
+    RankingPolicy,
     Referencia as ReferenciaDoRanking,
     TipoDeReferencia as TipoNoRanking,
     Unidade,
@@ -55,6 +64,7 @@ from raio_x.ranking.tipos import (
 from raio_x.rubricas import TipoDeNegocio, avaliar_cobertura
 
 __all__ = [
+    "TETO_DA_PREVIA",
     "ServicoQualificacao",
     "Situacao",
     "candidato_da_qualificacao",
@@ -64,6 +74,8 @@ __all__ = [
 # A política criada na primeira vez (#327): limiar 7 na versão 1.
 POLITICA_INICIAL = "politica"
 LIMIAR_INICIAL = 7
+# Pares que a prévia mostra (#440). A leitura por alvo é cara e segura quem grava (#471).
+TETO_DA_PREVIA = 50
 AUTOR_DO_SISTEMA = "sistema"
 _CONFIGURACAO = Path(__file__).with_name("qualificacao.json")
 _QUATRO_CASAS = Decimal("0.0001")
@@ -212,6 +224,54 @@ def candidato_da_qualificacao(
     )
 
 
+def _posicoes_com_outros_pesos(
+    lido: RankingResult,
+    pesos: RankingPolicy,
+    icp: VersaoDoIcp,
+    qualificacao: VersaoDaQualificacao,
+    oferta_id: str,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Reordena os valores já gravados de um ranking com outros pesos, sem gravar."""
+    itens: tuple[Colocado | Incompleto, ...] = (*lido.ordem, *lido.incompletos)
+    try:
+        novo = reordenar(
+            pesos,
+            [
+                Candidato(
+                    unidade=item.unidade,
+                    estado=EstadoDaQualificacao.ACTIONABLE,
+                    icp=icp,
+                    qualificacao=qualificacao,
+                    **{
+                        c.componente.value: ValorDoComponente(c.valor, c.referencias)
+                        for c in item.contribuicoes
+                    },
+                )
+                for item in itens
+            ],
+        )
+    except RankingRecusado:
+        return "pesos_sem_aplicacao", []
+    antes = {c.unidade.alvo: c for c in lido.ordem}
+    depois = {c.unidade.alvo: c for c in novo.ordem}
+    posicoes = []
+    for item in itens:
+        alvo = item.unidade.alvo
+        a, d = antes.get(alvo), depois.get(alvo)
+        posicoes.append(
+            {
+                "alvo_tipo": alvo.tipo,
+                "alvo_id": alvo.id,
+                "oferta_id": oferta_id,
+                "posicao_atual": a and a.posicao,
+                "nota_atual": a and str(a.nota),
+                "posicao_nova": d and d.posicao,
+                "nota_nova": d and str(d.nota),
+            }
+        )
+    return "comparado", posicoes
+
+
 class ServicoQualificacao:
     """Qualificação e ranking de um Workspace, a partir do que está no banco."""
 
@@ -310,6 +370,131 @@ class ServicoQualificacao:
             return self._rankings.gravar(
                 self.ws, oferta_id, candidatos, qualificacoes=qualificacoes
             )
+
+    def _previa_de_pesos(
+        self,
+        previa: dict[str, Any],
+        pesos: RankingPolicy,
+        ofertas: list[str],
+        icp: Icp,
+        politica: QualificationPolicy,
+        pesos_ativos: RankingPolicy | None,
+    ) -> dict[str, Any]:
+        """Posição e nota de cada Lead no ranking gravado, se os pesos fossem usados."""
+        icp_em_uso = VersaoDoIcp(icp.icp_id, icp.versao, bool(icp.opcionais))
+        politica_em_uso = VersaoDaQualificacao(politica.policy_id, politica.versao)
+        posicoes: list[dict[str, Any]] = []
+        for oferta_id in ofertas:
+            vigente = self._rankings.vigente(self.ws, oferta_id)
+            if vigente is None:
+                continue
+            lido = vigente.resultado
+            situacao = "desatualizado"
+            if (lido.politica, lido.icp, lido.qualificacao) == (
+                pesos_ativos,
+                icp_em_uso,
+                politica_em_uso,
+            ):
+                situacao, novas = _posicoes_com_outros_pesos(
+                    lido, pesos, icp_em_uso, politica_em_uso, oferta_id
+                )
+                posicoes.extend(novas)
+            previa["rankings"].append({"oferta_id": oferta_id, "situacao": situacao})
+        posicoes.sort(key=lambda p: (p["alvo_tipo"], p["alvo_id"], p["oferta_id"]))
+        previa["total_de_pares"] = len(posicoes)
+        previa["posicoes"] = posicoes[:TETO_DA_PREVIA]
+        return previa
+
+    def previa_de_rascunho(
+        self,
+        *,
+        icp: Icp | None = None,
+        politica: QualificationPolicy | None = None,
+        pesos: RankingPolicy | None = None,
+    ) -> dict[str, Any]:
+        """O que mudaria com o rascunho em uso (#440). Nunca grava: nem chave, nem versão.
+
+        Com ICP ou política, o estado de hoje e o novo de cada par já qualificado, pelo mesmo
+        caminho de `qualificar`. Com pesos, a posição e a nota no ranking gravado. A resposta
+        traz só estados, identificadores do par, posições, notas e versões.
+        """
+        with self.arm.execucao.transacao():
+            historico = self._historico()
+            icp_ativo = historico.icp_ativo(self.ws)
+            politica_ativa = historico.politica_ativa(self.ws)
+            pesos_ativos = self._rankings.pesos_ativos(self.ws)
+            ofertas = sorted(o.oferta_id for o in self._ofertas())
+            previa: dict[str, Any] = {
+                "versoes": {
+                    "icp": None if icp_ativo is None else icp_ativo.versao,
+                    "politica": None
+                    if politica_ativa is None
+                    else politica_ativa.versao,
+                    "pesos": None if pesos_ativos is None else pesos_ativos.versao,
+                },
+                "total_de_pares": 0,
+                "estados": [],
+                "posicoes": [],
+                "rankings": [],
+            }
+            # Sem ICP e política em uso, nada foi qualificado: não há o que comparar.
+            if icp_ativo is None or politica_ativa is None:
+                return previa
+            if pesos is not None:
+                return self._previa_de_pesos(
+                    previa, pesos, ofertas, icp_ativo, politica_ativa, pesos_ativos
+                )
+            pares = sorted(
+                (tipo, alvo_id, oferta_id)
+                for oferta_id in ofertas
+                for tipo, alvo_id in self.arm.qualificacoes.listar_alvos_da_oferta(
+                    self.ws, oferta_id
+                )
+            )
+            previa["total_de_pares"] = len(pares)
+            icp_usado = icp or icp_ativo
+            politica_usada = politica or politica_ativa
+            bloqueios = self._bloqueios()
+            for tipo, alvo_id, oferta_id in pares[:TETO_DA_PREVIA]:
+                alvo = Alvo(tipo, alvo_id)
+                situacao = self._situacao(alvo, oferta_id, bloqueios)
+                assert situacao is not None  # noqa: S101 — o par veio das qualificações
+                estado_novo = Estado.STALE
+                coleta = self._coletar(alvo, oferta_id, icp_usado, bloqueios)
+                if coleta is not None:
+                    montada = self._montar(
+                        coleta.dados,
+                        self.arm.chaves_de_marca.obter(self.ws, alvo.tipo, alvo.id)
+                        or _SEM_CHAVE,
+                    )
+                    em = self._agora()
+                    avaliada = avaliar_gates(
+                        montada.entrada,
+                        icp_usado,
+                        politica_usada,
+                        qualification_id="previa",
+                        em=em,
+                        valida_ate=montada.valida_ate
+                        or self._validade_sem_referencia(coleta),
+                    )
+                    # Gravada, ela seria lida com a validade conferida.
+                    estado_novo = conferir_validade(
+                        avaliada,
+                        icp=icp_usado,
+                        politica=politica_usada,
+                        referencias=avaliada.referencias,
+                        em=em,
+                    ).estado
+                previa["estados"].append(
+                    {
+                        "alvo_tipo": alvo.tipo,
+                        "alvo_id": alvo.id,
+                        "oferta_id": oferta_id,
+                        "estado_atual": situacao.estado.value,
+                        "estado_novo": estado_novo.value,
+                    }
+                )
+            return previa
 
     def icp_ativo(self) -> bool:
         return self._historico().icp_ativo(self.ws) is not None

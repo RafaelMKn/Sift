@@ -103,3 +103,17 @@
 .estrategia [role="status"]:empty {
   position: absolute;
 }
+.estrategia .est-previa {
+  display: grid;
+  gap: var(--ds-space-2);
+}
+.estrategia .est-previa h4 {
+  font-size: var(--ds-text-sm);
+}
+/* Cabem os 50 pares sem empurrar o botão de confirmar para longe. */
+.estrategia .est-previa-lista {
+  max-height: calc(220 * var(--u));
+  overflow-y: auto;
+  margin: 0;
+  font-size: var(--ds-text-sm);
+}

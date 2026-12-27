@@ -519,19 +519,25 @@ def ligar_estrategia(
     @contextmanager
     def abrir() -> Iterator[Any]:
         with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
-            yield armazenamento.qualificacoes
+            yield armazenamento
 
-    return Estrategia(workspace_id, abrir)
+    def previa(armazenamento, **rascunho):
+        from raio_x.execucao.analise import fonte_restrita_por_politica
+        from raio_x.execucao.qualificacao import ServicoQualificacao
+
+        servico = ServicoQualificacao(
+            armazenamento,
+            workspace_id,
+            ofertas=_ofertas_do_portfolio(Path(saida), workspace_id),
+            fonte_restrita=fonte_restrita_por_politica,
+        )
+        return servico.previa_de_rascunho(**rascunho)
+
+    return Estrategia(workspace_id, abrir, previa=previa)
 
 
-def _raiz_do_catalogo(a) -> str | None:
-    """A raiz do catálogo que liga a prospecção: `--catalogo` vence `SIFT_CATALOGO_RAIZ`."""
-    return a.catalogo or os.environ.get("SIFT_CATALOGO_RAIZ") or None
-
-
-def _analise_de(saida: Path, catalogo: str | None, workspace_id: str):
-    """O que a análise durável precisa da composição: ofertas, cadastro e IA (#414)."""
-    from raio_x.execucao.analise import ServicoAnalise, fonte_restrita_por_politica
+def _ofertas_do_portfolio(saida: Path, workspace_id: str):
+    """As ofertas do Portfólio, na forma que a análise e a qualificação leem."""
     from raio_x.oportunidades import OfertaAnalisada
 
     def ofertas():
@@ -548,6 +554,20 @@ def _analise_de(saida: Path, catalogo: str | None, workspace_id: str):
             )
             for o in Portfolio(saida).listar()
         ]
+
+    return ofertas
+
+
+def _raiz_do_catalogo(a) -> str | None:
+    """A raiz do catálogo que liga a prospecção: `--catalogo` vence `SIFT_CATALOGO_RAIZ`."""
+    return a.catalogo or os.environ.get("SIFT_CATALOGO_RAIZ") or None
+
+
+def _analise_de(saida: Path, catalogo: str | None, workspace_id: str):
+    """O que a análise durável precisa da composição: ofertas, cadastro e IA (#414)."""
+    from raio_x.execucao.analise import ServicoAnalise, fonte_restrita_por_politica
+
+    ofertas = _ofertas_do_portfolio(saida, workspace_id)
 
     def ia():
         from raio_x.analise import cliente_anthropic

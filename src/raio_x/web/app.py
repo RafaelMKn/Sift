@@ -37,8 +37,11 @@ Rotas (CSV de importação do portfólio e markdown são texto):
     GET  /api/empresas/{id}/dossie    afirmações, oportunidades e linha do tempo (#328)
     POST /api/empresas/{id}/oportunidades/{id}/briefing   versão nova do briefing; vem desligada
                                       (rotas em `web/empresas.py`; 503 sem `empresas=` ligada)
-    GET  /api/estrategia              ICP em uso, limiar de Fit, rascunhos e quem ativou (#329)
+    GET  /api/estrategia              ICP, limiar de Fit e pesos em uso, rascunhos e quem ativou (#329)
     POST /api/estrategia/politica/rascunho|ativacao  versão nova do limiar e a troca da que está em uso
+    POST /api/estrategia/icp/rascunho|ativacao       o mesmo para o ICP
+    POST /api/estrategia/pesos/rascunho|ativacao     o mesmo para os pesos do ranking (#440)
+    GET  /api/estrategia/politica|icp|pesos/previa   o que o rascunho mudaria, sem gravar (#440)
     POST /api/estrategia/pesos/conferencia  confere os pesos, sem gravar
                                       (rotas em `web/estrategia.py`; 503 sem `estrategia=` ligada)
     /api/listas e /api/bloqueios      listas de Leads, entrega e bloqueio de contato (#451)

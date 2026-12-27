@@ -1,6 +1,6 @@
 # Ranking explicável (#316)
 
-Parte 1 da [#47](https://github.com/RafaelMKn/Sift/issues/47). O pacote [`raio_x.ranking`](../../src/raio_x/ranking/__init__.py) ordena os candidatos que já passaram nos oito gates e mostra de onde vem cada nota. O cálculo é feito de regras puras: sem IA, banco, rede nem relógio. A [gravação](#gravação-e-leitura-433) guarda pesos e rankings com histórico. No produto, quem usa o pacote é o [serviço de qualificação](gates-da-qualificacao.md#serviço-de-qualificação), chamado pela análise; a tela fica para uma próxima parte. Os códigos são os do contrato compartilhado da M4 ([#63](https://github.com/RafaelMKn/Sift/issues/63)).
+Parte 1 da [#47](https://github.com/RafaelMKn/Sift/issues/47). O pacote [`raio_x.ranking`](../../src/raio_x/ranking/__init__.py) ordena os candidatos que já passaram nos oito gates e mostra de onde vem cada nota. O cálculo é feito de regras puras: sem IA, banco, rede nem relógio. A [gravação](#gravação-e-leitura-433) guarda pesos e rankings com histórico. No produto, quem usa o pacote é o [serviço de qualificação](gates-da-qualificacao.md#serviço-de-qualificação), chamado pela análise; a [tela de estratégia](#tela-de-estratégia-329) grava e ativa os pesos. Os códigos são os do contrato compartilhado da M4 ([#63](https://github.com/RafaelMKn/Sift/issues/63)).
 
 ## O que a nota diz
 
@@ -155,18 +155,22 @@ uv run lint-imports
 
 ## Tela de estratégia (#329)
 
-A tela `/estrategia` e as rotas `/api/estrategia` entregam uma parte da issue #329.
+A tela `/estrategia` e as rotas `/api/estrategia` entregam a issue #329 e os pesos da #440.
 
 | Ação | Rota | Efeito |
 |---|---|---|
-| Ler a política, o ICP em uso e os pesos iniciais | `GET /api/estrategia` | Nenhum. |
+| Ler a política, o ICP e os pesos em uso | `GET /api/estrategia` | Nenhum. |
 | Criar rascunho de limiar | `POST /api/estrategia/politica/rascunho` | Grava uma versão que não está em uso. |
 | Ativar o rascunho | `POST /api/estrategia/politica/ativacao` | Troca o limiar em uso e registra autor e data. |
 | Criar rascunho do ICP | `POST /api/estrategia/icp/rascunho` | Confere os critérios com `criterios_icp.ler` e o formato dos valores, e grava uma versão que não está em uso. |
 | Ativar o ICP | `POST /api/estrategia/icp/ativacao` | Confere de novo, troca o ICP em uso e registra autor e data. |
 | Conferir pesos | `POST /api/estrategia/pesos/conferencia` | Valida a soma 100. Não grava. |
+| Criar rascunho de pesos | `POST /api/estrategia/pesos/rascunho` | Grava uma versão que não está em uso. Soma diferente de 100 é recusada (`pesos_invalidos`). |
+| Ativar os pesos | `POST /api/estrategia/pesos/ativacao` | Troca os pesos em uso e registra o autor fixo e a data. |
 
-- A versão ativa não é editável: mudar o limiar ou o ICP cria outra versão.
+- A versão ativa não é editável: mudar o limiar, o ICP ou os pesos cria outra versão.
+- Sem nenhuma ativação, valem os pesos iniciais. O primeiro rascunho grava antes os iniciais como versão 1, sem ativá-los; o rascunho fica na versão 2 em diante.
+- Ativar não apaga rankings: os anteriores continuam gravados e legíveis.
 - `tipo_negocio` obrigatório é recusado (`tipo_negocio_obrigatorio`): o gate `icp` ficaria sempre sem avaliação. A tela orienta usar `cnae_principal`.
 - Valor fora do formato do campo é recusado ao salvar (`criterio_invalido`), sem repetir o valor. A resposta traz a lista em `detail.campo` e a tela mostra a mensagem junto dela. A conferência é da borda web (`web/formato_dos_criterios.py`); o que os gates aceitam não mudou.
 
@@ -179,8 +183,19 @@ A tela `/estrategia` e as rotas `/api/estrategia` entregam uma parte da issue #3
 | `email` | endereço em minúsculas, sem espaços | começo em minúsculas, sem espaços |
 | `perfil_social` | `rede/nome` em minúsculas (`instagram/loja`) | começo nesse formato |
 | `tipo_negocio` | `ecommerce`, `b2b_servicos`, `clinica`, `saas` ou `outro` | começo de um deles |
-- Um pedido de ICP aceita até 50 critérios por lista, com até 2000 caracteres cada.
-- A ativação leva a versão que a tela mostrava como ativa. Se ela mudou, a API responde `409` e nada é ativado.
-- O autor é o nome digitado na confirmação. Não há login, então ele não é uma identidade verificada.
 
-Ainda não disponível: prévia de quantas empresas entram e saem e gravação de pesos.
+- Um pedido de ICP aceita até 50 critérios por lista, com até 2000 caracteres cada.
+- A ativação leva a versão que a tela mostrava como ativa. Se ela mudou, a API responde `409` (`estrategia_mudou`) e nada é ativado. A conferência e a ativação são um passo só dentro de um processo; dois processos sobre o mesmo banco não se travam.
+- No limiar e no ICP, o autor é o nome digitado na confirmação. Não há login, então ele não é uma identidade verificada.
+- Nos pesos, o autor não pode ser apagado, então é sempre `operador-local`. Um corpo com `autor` é recusado.
+
+
+## Prévia antes de ativar
+
+`GET /api/estrategia/{politica,icp,pesos}/previa?versao=N` mostra o efeito do rascunho sobre o que já está gravado. Não grava nada e usa as mesmas regras da qualificação e do ranking.
+
+- **Limiar e ICP:** compara o estado de cada par de empresa e oferta, hoje e com o rascunho. A amostra tem até 50 pares, sempre os mesmos para os mesmos dados (`TETO_DA_PREVIA`), e a resposta traz o total.
+- **Pesos:** compara posição e nota no ranking inteiro de cada oferta. Usa os valores guardados no ranking; uma mudança nas empresas só aparece depois de gerar o ranking de novo.
+- Se o ranking gravado não for das versões em uso, a resposta diz `desatualizado` e não há prévia dele.
+- Sem par qualificado, a tela diz que não há o que comparar.
+- A tela recusa a prévia de um rascunho ou de uma versão em uso que mudou.

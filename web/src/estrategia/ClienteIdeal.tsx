@@ -104,6 +104,7 @@ export function ClienteIdeal({ icp, recarregar }: Props) {
       id="est-icp"
       titulo="Cliente ideal"
       de="do cliente ideal"
+      previa={{ tipo: "icp", ativa: ativa?.versao ?? null }}
       recarregar={recarregar}
       cabecalho={
         <>

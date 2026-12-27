@@ -1,7 +1,8 @@
 // O que o limiar e o cliente ideal têm em comum: rascunhos, confirmação para ativar e quem ativou.
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Confirmacao } from "./Confirmacao";
-import type { ErroDaEstrategia } from "./fonte";
+import type { ErroDaEstrategia, TipoDaPrevia } from "./fonte";
+import { Previa } from "./Previa";
 import { useEnvio } from "./useEnvio";
 
 /** Recusa de um campo do formulário, para aparecer junto dele. */
@@ -28,7 +29,11 @@ interface Props {
     falha: Falha | null,
   ) => ReactNode;
   rascunhos: Item[];
-  ativacoes: { versao: number; autor: string; em: string; extra?: string }[];
+  ativacoes: { versao: number; autor?: string; em: string; extra?: string }[];
+  /** A ativação não pede nome. */
+  semNome?: boolean;
+  /** Qual prévia a confirmação mostra, e a versão em uso desta tela. */
+  previa: { tipo: TipoDaPrevia; ativa: number | null };
   confirmacao: (versao: number) => { titulo: string; texto: string };
   ativar: (versao: number, autor: string) => Promise<unknown>;
   ativado: (versao: number) => string;
@@ -46,6 +51,15 @@ export function Versionado(props: Props) {
       : null;
   const situacao = useRef<HTMLParagraphElement>(null);
   const botoes = useRef(new Map<number, HTMLButtonElement>());
+  const alerta = useRef<HTMLParagraphElement>(null);
+  const focarAlerta = useRef(false);
+  // A confirmação recusada some com o foco dentro dele: o foco vai para o aviso (L-127).
+  useEffect(() => {
+    if (erro && focarAlerta.current) {
+      focarAlerta.current = false;
+      alerta.current?.focus();
+    }
+  }, [erro]);
   const aberta = rascunhos.find((r) => r.versao === confirmando)?.versao;
 
   const salvar = (pedido: () => Promise<string>) =>
@@ -63,6 +77,7 @@ export function Versionado(props: Props) {
       } catch (e) {
         // A tela ficou velha: fecha a confirmação e mostra o que vale agora.
         if ((e as ErroDaEstrategia).codigo === "estrategia_mudou") {
+          focarAlerta.current = true;
           setConfirmando(null);
           recarregar();
         }
@@ -89,7 +104,7 @@ export function Versionado(props: Props) {
         {aviso}
       </p>
       {erro && !falha && (
-        <p role="alert" className="est-erro">
+        <p ref={alerta} tabIndex={-1} role="alert" className="est-erro">
           {erro}
         </p>
       )}
@@ -122,6 +137,14 @@ export function Versionado(props: Props) {
           key={aberta}
           {...props.confirmacao(aberta)}
           enviando={enviando}
+          semNome={props.semNome}
+          previa={
+            <Previa
+              key={`${aberta}-${props.previa.ativa}`}
+              versao={aberta}
+              {...props.previa}
+            />
+          }
           aoConfirmar={(autor) => ativar(aberta, autor)}
           aoCancelar={() => cancelar(aberta)}
         />
@@ -133,7 +156,8 @@ export function Versionado(props: Props) {
             {ativacoes.map((a) => (
               <li key={`${a.versao}-${a.em}`}>
                 Versão {a.versao}
-                {a.extra}, por {a.autor}, em{" "}
+                {a.extra}
+                {a.autor && `, por ${a.autor}`}, em{" "}
                 {new Date(a.em).toLocaleString("pt-BR")}
               </li>
             ))}
