@@ -711,25 +711,50 @@ def test_analise_de_outra_prospeccao_nao_entra(arm: ArmazenamentoSqlite) -> None
     assert base.analises_da_prospeccao("outra-prospeccao", "preparar_analise") == []
 
 
-def test_execucao_aberta_cobre_so_a_lista_congelada(arm: ArmazenamentoSqlite) -> None:
+def test_execucao_aberta_cobre_so_a_lista_congelada(
+    arm: ArmazenamentoSqlite,
+) -> None:
     cena = Cena(arm)
     cena.portfolio.mudar(1, B2)
     (primeira,) = cena.reanalisar().execucoes
+    run = primeira.investigation_run_id
+    # A oferta muda entre o pedido e o passo 1: o congelado é o texto novo.
+    cena.portfolio.mudar(1, "marca-congelada")
     s = cena.analise()
-    escopo = s._investigacao_de(primeira.investigation_run_id)
-    with arm.execucao.transacao():
-        arm.tx.execute(
-            "UPDATE investigation_run SET estado='rodando'"
-            " WHERE investigation_run_id=?",
-            (primeira.investigation_run_id,),
-        )
-    (item,) = arm.execucao.listar_work_items(WS, primeira.investigation_run_id)
-    s._item = SimpleNamespace(**item)
-    s._preparar_reanalise(
-        primeira.investigation_run_id, escopo, reanalise.ler_escopo(escopo)
-    )
-    # A oferta "a" muda depois do congelamento: a execução aberta não a cobre.
-    cena.portfolio.mudar(0, "marca-mudou-depois")
-    feito = cena.reanalisar()
-    assert feito.criada
-    assert sorted(e.ofertas for e in feito.execucoes) == [("a",), ("b",)]
+
+    def cair(*_args):
+        raise Queda
+
+    # A reanálise não usa `_fazer` no passo 1: a primeira chamada é a do passo seguinte.
+    s._fazer = cair
+    with pytest.raises(Queda):
+        s.executar(run)
+    item, *_ = arm.execucao.listar_work_items(WS, run)
+    assert item["estado"] == "concluido" and item["resultado_parcial"]
+    repetido = cena.reanalisar()
+    assert not repetido.criada
+    assert [e.investigation_run_id for e in repetido.execucoes] == [run]
+    # Mudou depois do congelamento: a execução aberta não cobre.
+    cena.portfolio.mudar(1, "marca-depois-do-congelamento")
+    assert cena.reanalisar().criada
+
+
+@pytest.mark.parametrize(
+    ("ultima", "entra"),
+    [("proposta", False), ("provedor_sem_teto", True), ("ia_nao_configurada", True)],
+)
+def test_tentativa_posterior_decide_se_a_oferta_ainda_entra(
+    arm: ArmazenamentoSqlite, ultima: str, entra: bool
+) -> None:
+    cena = Cena(arm)
+    cena.portfolio.mudar(1, B2)
+    _quebrar(cena, "proposta")
+    cena.reanalisar()
+    cena.correr()
+    assert _codigo_vigente(cena, "b") == "falha_do_provedor"
+    s = cena.analise()
+    origens, tentativas, _ = s._analises_anteriores(P)
+    (chave,) = [c for c in tentativas if c[1] == "b"]
+    atuais = {o.oferta_id: o for o in cena.portfolio.ofertas}
+    falharam = s._que_falharam(origens, atuais, {**tentativas, chave: ultima})
+    assert (chave in falharam) is entra

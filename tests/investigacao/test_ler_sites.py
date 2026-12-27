@@ -429,7 +429,6 @@ def test_queda_no_meio_da_leitura_nao_perde_nem_repete_gasto(tmp_path, site_loca
         with pytest.raises(Queda):
             antes.executar(run)
         antes.arm.observacoes.gravar_snapshot = guardar
-        gravadas = arm.tx.execute("SELECT COUNT(*) FROM snapshot").fetchone()[0]
         # "Reinício": outro serviço e outro transporte sobre o mesmo banco.
         novo, _ = real(site_local)
         depois = ServicoInvestigacao(arm, WS, transporte=novo, agora=agora)
@@ -441,7 +440,7 @@ def test_queda_no_meio_da_leitura_nao_perde_nem_repete_gasto(tmp_path, site_loca
         assert lida.orcamento.acoes.gasto == 1
         assert lida.orcamento.acoes.reservado == 0
         total = arm.tx.execute("SELECT COUNT(*) FROM snapshot").fetchone()[0]
-        assert total >= max(gravadas, 1)
+        assert total == 1, "a queda não duplica a página"
 
 
 # ----------------------------------------------------------------------- saída e logs
