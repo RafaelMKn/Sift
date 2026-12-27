@@ -93,6 +93,7 @@ from raio_x.web.empresas import registrar_empresas
 from raio_x.web.empresas_leitura import BaseDeEmpresas
 from raio_x.web.erros import registrar_erros
 from raio_x.web.estrategia import Estrategia, registrar_estrategia
+from raio_x.web.exportacoes import ExportacoesDaWeb, registrar_exportacoes
 from raio_x.web.listas import Listas, registrar_listas
 from raio_x.web.investigacoes import (
     FabricaDeInvestigacao,
@@ -255,6 +256,7 @@ def criar_app(
     investigacao: FabricaDeInvestigacao | None = None,
     estrategia: Estrategia | None = None,
     listas: Listas | None = None,
+    exportacoes: ExportacoesDaWeb | None = None,
     confirmacoes: Confirmacoes | None = None,
     sem_bloqueados: SemBloqueados | None = None,
 ) -> FastAPI:
@@ -346,6 +348,7 @@ def criar_app(
     registrar_empresas(app, empresas)
     registrar_estrategia(app, estrategia)
     registrar_listas(app, listas)
+    registrar_exportacoes(app, exportacoes)
     registrar_confirmacoes(app, confirmacoes)
 
     @app.get("/api/fila", response_model=None)
