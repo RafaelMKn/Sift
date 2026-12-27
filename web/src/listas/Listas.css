@@ -72,6 +72,7 @@
   color: var(--ds-text-muted);
 }
 .listas-dialogo {
+  margin: auto;
   width: min(calc(100% - var(--ds-space-4) * 2), calc(520 * var(--u)));
   max-height: calc(100dvh - var(--ds-space-4) * 2);
   padding: var(--ds-space-4);

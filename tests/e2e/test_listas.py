@@ -69,6 +69,10 @@ def test_lista_inclui_entrega_retira_bloqueia_e_desfaz(
     pagina.get_by_label("Selecionar Oficina Sintética").check()
     pagina.get_by_role("button", name="Incluir em uma lista").click()
     dialogo = pagina.get_by_role("dialog", name="Incluir em uma lista")
+    expect(dialogo).to_be_visible()
+    caixa = dialogo.bounding_box()
+    assert caixa and abs(caixa["x"] * 2 + caixa["width"] - largura) <= 16, caixa
+    assert abs(caixa["y"] * 2 + caixa["height"] - 812) <= 16, caixa
     dialogo.get_by_role("button", name="Incluir na lista").click()
     expect(dialogo).to_be_hidden()
     expect(pagina.get_by_text("1 empresa incluída em")).to_be_visible()
