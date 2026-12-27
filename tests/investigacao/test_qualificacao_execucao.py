@@ -377,6 +377,34 @@ def test_corrigir_claim_requalifica_pelo_worker(arm):
     assert contar(arm, "qualification") > antes
 
 
+def test_issue_321_reanalise_por_regras_no_worker_sem_rede_e_sem_ia(arm, monkeypatch):
+    c = Cenario(arm, icp_antes=True)
+    analise = analise_de(c)
+    correr(analise)
+    antes = contar(arm, "qualification")
+    c.corrigir(c.claim("telefone"), "(11) 5555-0199")
+    chamadas = []
+
+    def proibido(*_, **__):
+        chamadas.append(1)
+        raise AssertionError("reanálise por regras não usa rede nem IA")
+
+    for nome in ("socket", "create_connection", "getaddrinfo"):
+        monkeypatch.setattr(socket, nome, proibido)
+    c.ia.sim.fit = c.ia.sim.propor = proibido
+
+    correr(analise)
+
+    assert not chamadas
+    assert contar(arm, "qualification") > antes
+    assert analise.pendente() is None
+    (estado,) = arm.tx.execute(
+        "SELECT estado FROM investigation_run"
+        " WHERE investigation_run_id GLOB 'req-*' ORDER BY rowid DESC LIMIT 1"
+    ).fetchone()
+    assert estado == "concluida"
+
+
 def _meta_ja_alcancada(arm):
     plano = {**json.loads(PLANO_JSON), "meta": 1}
     c = Cenario(arm, icp_antes=True, prospeccao={"plano": plano})
