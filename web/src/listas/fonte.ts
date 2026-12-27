@@ -15,9 +15,11 @@ import {
   lerLista,
   lerListas,
   lerPesquisa,
+  lerRecusados,
 } from "./leitores";
 import type {
   Alvo,
+  LeadRecusado,
   MotivoDeEntrada,
   MotivoDeSaida,
   MotivoDoBloqueio,
@@ -28,6 +30,8 @@ export class ErroDeListas extends Error {
   constructor(
     message: string,
     readonly codigo = "falha",
+    /** Só em `lead_bloqueado`: os Leads do pedido que estão bloqueados. */
+    readonly bloqueados: LeadRecusado[] = [],
   ) {
     super(message);
   }
@@ -35,13 +39,25 @@ export class ErroDeListas extends Error {
 
 async function erroDaResposta(resposta: Response): Promise<ErroDeListas> {
   const corpo: unknown = await resposta.json().catch(() => null);
-  const { codigo, mensagem } = objetoOuVazio(objetoOuVazio(corpo).detail);
+  const { codigo, mensagem, leads } = objetoOuVazio(
+    objetoOuVazio(corpo).detail,
+  );
   return new ErroDeListas(
     typeof mensagem === "string" && mensagem
       ? mensagem
       : `O servidor respondeu com erro (${resposta.status}).`,
     typeof codigo === "string" ? codigo : "falha",
+    recusados(leads),
   );
+}
+
+/** Lista malformada não esconde a recusa: fica só a mensagem do servidor. */
+function recusados(leads: unknown): LeadRecusado[] {
+  try {
+    return leads === undefined ? [] : lerRecusados(leads);
+  } catch {
+    return [];
+  }
 }
 
 async function pedir<T>(

@@ -17,10 +17,13 @@ import {
   type Evento,
   type Lead,
   type LeadComEntrega,
+  type LeadDaPesquisa,
+  type LeadRecusado,
   type Lista,
   MOTIVOS_DE_ENTRADA,
   MOTIVOS_DE_SAIDA,
   MOTIVOS_DO_BLOQUEIO,
+  MOTIVOS_DO_LEAD_BLOQUEADO,
   type Pagina,
   TIPOS_DE_BLOQUEIO,
 } from "./tipos";
@@ -59,6 +62,20 @@ const leadComEntrega = objeto<LeadComEntrega>({
   ...camposDoLead,
   ja_entregue: logico,
 });
+const motivoDoLead = codigo(MOTIVOS_DO_LEAD_BLOQUEADO);
+const leadDaPesquisa = objeto<LeadDaPesquisa>({
+  ...camposDoLead,
+  ja_entregue: logico,
+  bloqueado: logico,
+  motivo_do_bloqueio: ouNulo(motivoDoLead),
+});
+const leadRecusado = objeto<LeadRecusado>({
+  alvo_tipo: tipoDeAlvo,
+  alvo_id: texto,
+  escopo: texto,
+  motivo_do_bloqueio: motivoDoLead,
+});
+export const lerRecusados = lista(leadRecusado);
 const evento = objeto<Evento>({
   ...camposDoLead,
   presente: logico,
@@ -90,7 +107,7 @@ const pagina = <T>(item: (v: unknown) => T) =>
   objeto<Pagina<T>>({ itens: lista(item), proxima: ouNulo(texto) });
 
 export const lerListas = pagina(lerLista);
-export const lerPesquisa = pagina(leadComEntrega);
+export const lerPesquisa = pagina(leadDaPesquisa);
 export const lerHistorico = pagina(evento);
 export const lerBloqueios = pagina(bloqueio);
 export const lerAcionaveis = objeto<Acionaveis>({
@@ -112,6 +129,8 @@ export const CAMPOS_POR_MODELO: Record<string, string[]> = {
   Lista: lerLista.campos,
   LeadComEmpresa: lead.campos,
   LeadComEntrega: leadComEntrega.campos,
+  LeadDaListaDePesquisa: leadDaPesquisa.campos,
+  LeadRecusado: leadRecusado.campos,
   EventoDoHistorico: evento.campos,
   BloqueioDaLista: bloqueio.campos,
   PaginaDeAcionaveis: lerAcionaveis.campos,

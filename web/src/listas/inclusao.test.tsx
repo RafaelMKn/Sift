@@ -2,9 +2,17 @@ import { waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import Empresa from "../pages/Empresa";
 import Empresas from "../pages/Empresas";
-import { detalhe, json, pagina, resumo, unidade } from "../test/empresas";
-import { envios, paginaDe, servirListas } from "../test/listas";
-import { renderComRota, screen, userEvent } from "../test/render";
+import {
+  DOSSIE_VAZIO,
+  detalhe,
+  json,
+  pagina,
+  presente,
+  resumo,
+  unidade,
+} from "../test/empresas";
+import { bloqueio, envios, paginaDe, servirListas } from "../test/listas";
+import { renderComRota, screen, userEvent, within } from "../test/render";
 import { IncluirDialogo } from "./IncluirDialogo";
 import { ESCOPO, MAXIMO_DE_LEADS } from "./tipos";
 
@@ -126,4 +134,56 @@ it("sem nenhuma lista, aponta para criar uma e não envia", async () => {
 
   await screen.findByRole("link", { name: "Criar uma lista" });
   expect(incluir()).toHaveAttribute("aria-disabled", "true");
+});
+
+it("na página da empresa, cada unidade mostra cidade e CNPJ e o bloqueio vai na escolhida", async () => {
+  const pedidos = servirListas({
+    "GET /api/empresas/c1": () =>
+      json(
+        detalhe("c1", "Exemplo", {
+          unidades: [
+            unidade("u1", { municipio: presente("Campinas") }),
+            unidade("u2", {
+              municipio: presente("Niterói"),
+              uf: presente("RJ"),
+              cnpj: presente("00000000000191"),
+            }),
+          ],
+        }),
+      ),
+    "GET /api/empresas/c1/dossie": () => json(DOSSIE_VAZIO),
+    "POST /api/bloqueios": () =>
+      json(bloqueio({ tipo: "establishment", valor: "u2" })),
+  });
+  const user = userEvent.setup();
+  renderComRota(<Empresa />, {
+    rota: "/empresas/c1",
+    caminho: "/empresas/:id",
+  });
+  await user.click(
+    await screen.findByRole("button", { name: "Bloquear contato" }),
+  );
+  expect(
+    screen.getByRole("option", { name: "Unidade 1 · Campinas" }),
+  ).toBeVisible();
+  await user.selectOptions(
+    screen.getByRole("combobox", { name: "O que bloquear" }),
+    "u2",
+  );
+  expect(
+    screen.getByRole("option", {
+      name: "Unidade 2 · Niterói/RJ · CNPJ 00.000.000/0001-91",
+    }),
+  ).toBeVisible();
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Bloquear contato",
+    }),
+  );
+
+  await screen.findByText(/Bloqueio registrado: Unidade 2 · Niterói/);
+  expect(envios(pedidos, "/api/bloqueios")[0]?.corpo).toMatchObject({
+    tipo: "establishment",
+    valor: "u2",
+  });
 });

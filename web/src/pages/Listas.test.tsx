@@ -4,6 +4,7 @@ import { json, recusa } from "../test/empresas";
 import { adiavel } from "../test/execucoes";
 import {
   bloqueio,
+  empresaDoLead,
   envios,
   lista,
   paginaDe,
@@ -46,7 +47,7 @@ describe("criar lista", () => {
     resposta.resolver(json(lista("l9", "Lista Beta")));
   });
 
-  it("depois de a rede cair, tentar de novo reusa o list_id; outro nome gera outro", async () => {
+  it("depois de a rede cair, o list_id é o mesmo, também com outro nome", async () => {
     const pedidos = servirListas({
       "POST /api/listas": () => Promise.reject(new TypeError("sem rede")),
     });
@@ -65,7 +66,51 @@ describe("criar lista", () => {
       (p) => (p.corpo as { list_id: string }).list_id,
     );
     expect(ids[1]).toBe(ids[0]);
-    expect(ids[2]).not.toBe(ids[0]);
+    expect(ids[2]).toBe(ids[0]);
+  });
+
+  it("gravou e a resposta se perdeu: com outro nome, mostra a lista e não cria outra", async () => {
+    const gravadas = new Map<string, string>();
+    let cair = true;
+    const pedidos: ReturnType<typeof servirListas> = servirListas({
+      "GET /api/listas": () =>
+        json(paginaDe([...gravadas].map(([id, nome]) => lista(id, nome)))),
+      "POST /api/listas": () => {
+        const corpo = envios(pedidos, "/api/listas").at(-1)?.corpo;
+        const { list_id, nome } = corpo as { list_id: string; nome: string };
+        if (gravadas.has(list_id) && gravadas.get(list_id) !== nome)
+          return recusa(409, "lista_ja_existe", "Já existe outra lista.");
+        gravadas.set(list_id, nome);
+        pedidos.rota(`GET /api/listas/${list_id}`, () =>
+          json(lista(list_id, nome)),
+        );
+        if (cair) {
+          cair = false;
+          return Promise.reject(new TypeError("sem rede"));
+        }
+        return json(lista(list_id, nome));
+      },
+    });
+    const user = userEvent.setup();
+    abrir();
+    await preencher(user);
+    await user.click(criar());
+    await screen.findByText(/Não foi possível falar com o servidor/);
+    await user.type(nomeDaLista(), " 2");
+    await user.click(criar());
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "A tentativa anterior já tinha criado uma lista, e nada novo foi criado.",
+    );
+    expect(
+      screen.getByRole("link", { name: "Abrir a lista Lista Beta" }),
+    ).toBeVisible();
+    await screen.findByRole("link", { name: "Lista Beta" });
+    expect(gravadas.size).toBe(1);
+
+    // Só depois do aviso um novo envio cria outra lista.
+    await user.click(criar());
+    await waitFor(() => expect(gravadas.size).toBe(2));
   });
 
   it.each([404, 409, 422, 500, 503])(
@@ -229,4 +274,70 @@ describe("bloqueios", () => {
       screen.getByRole("heading", { name: "Bloqueios de contato" }),
     ).toHaveFocus();
   });
+});
+
+describe("o que a tela mostra depois de um erro (issue 482)", () => {
+  it("bloqueio gravado com resposta 500 aparece na lista", async () => {
+    let gravado = false;
+    servirListas({
+      "GET /api/bloqueios": () => json(paginaDe(gravado ? [bloqueio()] : [])),
+      "POST /api/bloqueios": () => {
+        gravado = true;
+        return recusa(500, "listas_falharam", "Falha sintética.");
+      },
+    });
+    const user = userEvent.setup();
+    abrir();
+    await screen.findByText("Nenhum bloqueio registrado.");
+    await user.type(
+      screen.getByRole("textbox", { name: "Contato a bloquear" }),
+      "loja.example.com",
+    );
+    await user.click(screen.getByRole("button", { name: "Bloquear…" }));
+    await user.click(screen.getByRole("button", { name: "Bloquear contato" }));
+
+    await screen.findByRole("alert");
+    await screen.findByText("Ativo");
+  });
+
+  it("desfazer gravado com resposta 500 aparece como desfeito", async () => {
+    let desfeito = false;
+    servirListas({
+      "GET /api/bloqueios": () =>
+        json(paginaDe([bloqueio({ ativo: !desfeito })])),
+      "POST /api/bloqueios/b-1/desfazer": () => {
+        desfeito = true;
+        return recusa(500, "listas_falharam", "Falha sintética.");
+      },
+    });
+    const user = userEvent.setup();
+    abrir();
+    await user.click(
+      await screen.findByRole("button", { name: /Desfazer o bloqueio/ }),
+    );
+    await user.click(screen.getByRole("button", { name: "Desfazer bloqueio" }));
+
+    await screen.findByRole("alert");
+    await screen.findByText("Desfeito");
+  });
+});
+
+it("bloqueios de duas unidades da mesma empresa têm botões distintos", async () => {
+  const daUnidade = (id: string) =>
+    bloqueio({
+      bloqueio_id: `b-${id}`,
+      tipo: "establishment",
+      valor: id,
+      empresa: empresaDoLead("c1", "Padaria Sintética Aurora"),
+    });
+  servirListas({
+    "GET /api/bloqueios": () =>
+      json(paginaDe([daUnidade("u1"), daUnidade("u2")])),
+  });
+  abrir();
+
+  for (const id of ["u1", "u2"])
+    await screen.findByRole("button", {
+      name: `Desfazer o bloqueio de Unidade ${id} de Padaria Sintética Aurora`,
+    });
 });
