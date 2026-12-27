@@ -300,9 +300,11 @@ class ServicoAnalise:
             for p in self._db.prospeccoes_analisadas(Passo.PREPARAR):
                 partes = json.dumps([self.ws, p, contexto])
                 run = _REQUALIFICACAO + hashlib.sha256(partes.encode()).hexdigest()
-                if self.arm.execucao.inserir_execucao(
-                    self.ws, run, "prospeccao", p, instante_iso(self.agora())
-                ):
+                # O instante muda a cada chamada: repetir o id na inserção seria conflito (#480).
+                if self.arm.execucao.obter_execucao(self.ws, run) is None:
+                    self.arm.execucao.inserir_execucao(
+                        self.ws, run, "prospeccao", p, instante_iso(self.agora())
+                    )
                     self.ciclo.eventos.registrar_criacao(self.ws, run)
                     return run
         return None
