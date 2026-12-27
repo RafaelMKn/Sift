@@ -30,6 +30,7 @@ from raio_x.execucao.investigacao_modelo import (
     ConflitoAtualizacao,
     ConsultaDaInvestigacao,
     InicioDaAtualizacao,
+    InvestigacaoIndisponivel,
     InvestigacaoInexistente,
     id_da_atualizacao,
     InicioDaInvestigacao,
@@ -43,6 +44,7 @@ from raio_x.execucao.investigacao_modelo import (
     ParadaDaInvestigacao,
     PortaDaAnalise,
     ProspeccaoNaoSelecionada,
+    ReanaliseDaProspeccao,
     SiteInformado,
     SiteInvalido,
     UsoDaDimensao,
@@ -291,6 +293,16 @@ class ServicoInvestigacao:
         if any(v > teto[k] for k, v in orcamento.como_dict().items()):
             raise OrcamentoInvalido
         self._livro(chave).abrir({**orcamento.como_dict(), "ms": 1})
+
+    def reanalisar(
+        self, prospecting_run_id: str, *, tokens: int
+    ) -> ReanaliseDaProspeccao:
+        p = prospecting_run_id
+        if not self.arm.prospeccao.obter_prospeccao(self.ws, p):
+            raise ProspeccaoInexistente("Prospecção não encontrada.")
+        if self.analise is None:
+            raise InvestigacaoIndisponivel
+        return self.analise.reanalisar(p, tokens=tokens)
 
     def atualizar(
         self,

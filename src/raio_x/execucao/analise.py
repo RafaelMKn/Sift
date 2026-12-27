@@ -32,7 +32,7 @@ from raio_x.evidencias import (
     SituacaoDoSite,
 )
 from raio_x.evidencias.servico import FONTES_SITE
-from raio_x.execucao import alvo, analise_passos, cadastro
+from raio_x.execucao import alvo, analise_passos, cadastro, reanalise
 from raio_x.execucao.analise_modelo import (
     Analise,
     CodigoDoSite,
@@ -46,6 +46,10 @@ from raio_x.execucao.analise_modelo import (
 from raio_x.execucao.ciclo import Ciclo
 from raio_x.execucao.eventos import agora_utc, instante_iso, novo_id
 from raio_x.execucao.fila import Fila
+from raio_x.execucao.investigacao_modelo import (
+    ExecucaoDaReanalise,
+    ReanaliseDaProspeccao,
+)
 from raio_x.execucao.modelo import WorkItem
 from raio_x.frescor import PoliticaFrescor
 from raio_x.observacoes import ServicoObservacoes
@@ -73,6 +77,7 @@ from raio_x.site.manifesto import FONTE_SITES, MANIFESTO
 __all__ = ["ServicoAnalise", "fonte_restrita_por_politica"]
 
 _LEASE_S = 420
+_ABERTAS = frozenset({"na_fila", "rodando", "pausando", "cancelando"})
 _LIMITE_TENTATIVAS = 2
 _VALIDADE_DA_RESERVA_S = 3600
 # A análise não disputa a vez: falta de saldo é o único motivo para não chamar.
@@ -284,6 +289,107 @@ class ServicoAnalise:
                 self._enfileirar(run, Passo.PREPARAR, investigation_run_id)
             return run
 
+    def reanalisar(
+        self, prospecting_run_id: str, *, tokens: int
+    ) -> ReanaliseDaProspeccao:
+        """Uma execução por alvo com oferta mudada, num orçamento só deste pedido (#326).
+
+        Tudo numa transação de escrita: o pedido concorrente espera e já acha a execução aberta.
+        """
+        p = prospecting_run_id
+        with self.arm.execucao.transacao():
+            atuais = {o.oferta_id: o for o in self._ofertas()}
+            origens: dict[Alvo, str] = {}
+            abertas: list[tuple[str, str, Alvo, dict[str, str]]] = []
+            for linha in self._db.analises_da_prospeccao(p, Passo.PREPARAR):
+                run, estado = linha["investigation_run_id"], linha["estado"]
+                pedido = reanalise.ler_escopo(linha["escopo"])
+                gravado = linha["resultado_parcial"]
+                plano = (
+                    None
+                    if gravado is None
+                    else _plano_de(json.loads(gravado)["conteudo"])
+                )
+                if pedido and estado in _ABERTAS:
+                    # Antes do passo 1, vale o que o pedido anotou; depois, o congelado.
+                    cobertas = (
+                        pedido.ofertas
+                        if plano is None
+                        else {o.oferta_id: reanalise.marca(o) for o in plano.ofertas}
+                    )
+                    abertas.append((run, estado, pedido.alvo, cobertas))
+                elif (
+                    not pedido
+                    and estado not in _ABERTAS
+                    and plano
+                    and plano.resolucao.alvo
+                ):
+                    origens[plano.resolucao.alvo] = run
+            faltam: dict[Alvo, dict[str, str]] = {}
+            execucoes: dict[str, ExecucaoDaReanalise] = {}
+            for mudada in self._oportunidades.ofertas_mudadas(self.ws, atuais.values()):
+                if mudada.alvo not in origens:
+                    continue
+                marca = reanalise.marca(atuais[mudada.oferta_id])
+                cobre = [
+                    a
+                    for a in abertas
+                    if a[2] == mudada.alvo and a[3].get(mudada.oferta_id) == marca
+                ]
+                if cobre:
+                    run, estado, _, cobertas = cobre[0]
+                    execucoes[run] = ExecucaoDaReanalise(
+                        run, estado, tuple(sorted(cobertas))
+                    )
+                else:
+                    faltam.setdefault(mudada.alvo, {})[mudada.oferta_id] = marca
+            if faltam:
+                pedido_id = novo_id()
+                self._orcamento(reanalise.orcamento_id(pedido_id)).abrir(
+                    self._tokens(tokens)
+                )
+                for alvo_novo, ofertas in faltam.items():
+                    escopo = reanalise.escrever_escopo(
+                        origens[alvo_novo], pedido_id, alvo_novo, ofertas
+                    )
+                    run = id_da_analise(self.ws, escopo)
+                    self.arm.execucao.inserir_execucao(
+                        self.ws, run, "prospeccao", p, instante_iso(self.agora())
+                    )
+                    self.ciclo.eventos.registrar_criacao(self.ws, run)
+                    self._enfileirar(run, Passo.PREPARAR, escopo)
+                    execucoes[run] = ExecucaoDaReanalise(
+                        run, "na_fila", tuple(sorted(ofertas))
+                    )
+        return ReanaliseDaProspeccao(p, bool(faltam), tuple(execucoes.values()))
+
+    def _reanalise_de(self, run: str) -> reanalise.Pedido | None:
+        escopo = self._investigacao_de(run)
+        return None if escopo is None else reanalise.ler_escopo(escopo)
+
+    def _preparar_reanalise(
+        self, run: str, escopo: str, pedido: reanalise.Pedido
+    ) -> ResultadoDoPasso:
+        """Congela o plano sobre o da origem: as mesmas páginas e só as ofertas pedidas."""
+        try:
+            with self.transacao():
+                origem = self._plano(pedido.origem)
+                plano = replace(
+                    origem,
+                    ofertas=tuple(
+                        o for o in self._ofertas() if o.oferta_id in pedido.ofertas
+                    ),
+                    # As páginas são da investigação de origem: aqui todas são reaproveitadas.
+                    reaproveitados=origem.snapshot_ids,
+                )
+                self.concluir(
+                    analise_passos.Chave(self.ws, run, Passo.PREPARAR, escopo),
+                    analise_passos.Item(ResultadoDoPasso(Passo.PREPARAR), plano),
+                )
+        except Exception:  # noqa: BLE001 — nem a exceção nem a entrada saem do passo.
+            return ResultadoDoPasso.falha(Passo.PREPARAR)
+        return ResultadoDoPasso(Passo.PREPARAR)
+
     def _enfileirar(self, run: str, passo: Passo, escopo: str) -> None:
         self._fila.enfileirar(
             run,
@@ -319,9 +425,13 @@ class ServicoAnalise:
         plano = _plano_de(preparado["conteudo"])
         if plano.resolucao.alvo is None:
             return None  # alvo ambíguo: não há o que analisar sem escolher a empresa
-        sequencia = [
+        # A reanálise não relê fonte: usa os Claims que a origem registrou.
+        leitura = [
             (Passo.CADASTRO, plano.escopo_cadastro),
             *((Passo.CLAIMS, sid) for sid in plano.snapshot_ids),
+        ]
+        sequencia = [
+            *([] if self._reanalise_de(run) else leitura),
             (Passo.COBERTURA, rubrica_padrao().versao),
             (Passo.FIT, analise_passos.escopo_fit(plano)),
             *((Passo.OPORTUNIDADE, o.oferta_id) for o in plano.ofertas),
@@ -414,11 +524,22 @@ class ServicoAnalise:
                     return False
             return True
         self._item = item
-        feito = self._fazer(passos, item)
+        pedido = (
+            reanalise.ler_escopo(item.escopo)
+            if item.acao == "preparar_analise"
+            else None
+        )
+        feito = (
+            self._preparar_reanalise(run, item.escopo, pedido)
+            if pedido
+            else self._fazer(passos, item)
+        )
         if feito.estado == "concluido":
             return True
         self._guardar_codigo(run, item, feito.codigo)
         self._fila.falhar(item)
+        # Cobra já: a execução pode encerrar aqui e ninguém voltaria a este item.
+        self._cobrar_em_voo(run)
         if feito.estado == "precisa_nova_leitura":
             # A página foi descartada: repetir não a traz de volta.
             self.ciclo.falhar(self.ws, run, "erro_interno")
@@ -531,9 +652,14 @@ class ServicoAnalise:
     def obter(self, chave: analise_passos.Chave) -> analise_passos.Item | None:
         if chave.workspace_id != self.ws:
             return None
+        run = chave.analise_id
+        if chave.passo in (Passo.CADASTRO, Passo.CLAIMS) and (
+            pedido := self._reanalise_de(run)
+        ):
+            run = pedido.origem
         linha = self.arm.execucao.obter_work_item_por_chave(
             self.ws,
-            chave.analise_id,
+            run,
             chave.passo,
             _RECURSOS[chave.passo],
             chave.escopo,
@@ -680,10 +806,18 @@ class ServicoAnalise:
         linha = self.arm.execucao.obter_execucao(self.ws, run)
         if linha is None:
             raise ValueError("Análise indisponível.")
+        pedido = self._reanalise_de(run)
+        return self._orcamento(
+            reanalise.orcamento_id(pedido.pedido)
+            if pedido
+            else "prospeccao:" + str(linha["prospecting_run_id"])
+        )
+
+    def _orcamento(self, orcamento_id: str) -> OrcamentoSqlite:
         return OrcamentoSqlite(
             self.arm,
             workspace_id=self.ws,
-            orcamento_id="prospeccao:" + str(linha["prospecting_run_id"]),
+            orcamento_id=orcamento_id,
             relogio=self.agora,
         )
 
