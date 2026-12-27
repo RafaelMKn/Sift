@@ -459,15 +459,22 @@ class EmpresasSqlite:
     @traduzindo
     def paginas_para_bloqueio(
         self, workspace_id: str, company_ids: Sequence[str]
-    ) -> dict[str, tuple[tuple[str, str | None], ...]]:
-        """As páginas gravadas de cada Company, `(domínio, endereço)`, sem filtro (#489)."""
-        achados: dict[str, set[tuple[str, str | None]]] = {
+    ) -> dict[str, tuple[tuple[str, str | None, bool], ...]]:
+        """As páginas gravadas de cada Company, `(domínio, endereço, do site)`, sem filtro (#489).
+
+        `do site` marca a página que só chegou pela leitura de site, até o Claim.
+        """
+        achados: dict[str, set[tuple[str, str | None, bool]]] = {
             i: set() for i in company_ids
         }
         for linha in self._linhas_de_bloqueio(workspace_id, company_ids):
             endereco = linha["endereco"]
             achados[str(linha["company_id"])].add(
-                (str(linha["dominio"]), None if endereco is None else str(endereco))
+                (
+                    str(linha["dominio"]),
+                    None if endereco is None else str(endereco),
+                    linha["pagina"] is not None,
+                )
             )
         return {i: tuple(sorted(p, key=str)) for i, p in achados.items()}
 

@@ -162,7 +162,8 @@ def test_issue_489_paginas_de_outro_workspace_nao_entram(tmp_path, origem):
 
     achadas = banco.arm.empresas.paginas_para_bloqueio(WS_A, [meu])
 
-    assert achadas == {meu: ((SOCIAL, PAGINAS["rede"][0]),)}
+    assert list(achadas) == [meu]
+    assert {(d, e) for d, e, _ in achadas[meu]} == {(SOCIAL, PAGINAS["rede"][0])}
 
 
 def test_issue_489_csv_lista_previa_e_entrega_concordam(tmp_path):
@@ -339,6 +340,7 @@ def test_issue_489_texto_com_email_da_pagina_bloqueada_sai_vazio():
 
 
 def _separar(dominios, enderecos):
+    enderecos = [(*e, False)[:3] for e in enderecos]
     return fila.separar_por_pagina(dominios, enderecos, Exportacoes.de_plataforma)
 
 
@@ -379,9 +381,10 @@ def test_issue_489_dominio_proprio_vale_inteiro_e_o_provedor_pela_pagina():
     )
 
 
-def test_issue_489_pagina_de_terceiro_sem_identificacao_nao_bloqueia_o_provedor():
-    """Como hoje: o site lido em página de terceiro não vira domínio da empresa (#467)."""
-    assert _separar([], [(SOCIAL, f"https://{SOCIAL}/p/AbC")]) == ((), {})
+def test_issue_489_site_de_terceiro_sem_identificacao_vale_so_sem_identificacao():
+    lido = (SOCIAL, f"https://{SOCIAL}/p/AbC", True)
+
+    assert _separar([], [lido]) == ((), {SOCIAL: set()})
 
 
 def test_issue_489_bloqueio_explicito_vale_mais_que_a_pagina():
@@ -429,3 +432,81 @@ def test_issue_489_formato_da_pagina_por_provedor(monkeypatch, provedor, caminho
     url = f"https://pt-br.{AGREGADOR}/{caminho}"
 
     assert fila.pagina_do_provedor(url, AGREGADOR) == nome
+
+
+SEM_PERFIL = {
+    "rede-raiz": (f"https://{SOCIAL}/", PAGINAS["rede"][1]),
+    "rede-php": (f"https://{SOCIAL}/profile.php?id=1", PAGINAS["rede"][1]),
+    "agregador-raiz": (f"https://{AGREGADOR}/", PAGINAS["agregador"][1]),
+    "construtor-raiz": (f"https://{CONSTRUTOR}/", PAGINAS["construtor"][1]),
+}
+
+
+@pytest.mark.parametrize("forma", SEM_PERFIL)
+def test_issue_489_lida_sem_identificacao_nao_sai_e_a_identificada_fica(
+    tmp_path, forma
+):
+    saida, ws, (a, _) = _preparar(tmp_path, SEM_PERFIL[forma], "lida")
+    bloquear(saida, a, ws)
+
+    resposta = baixar(saida, ws)
+
+    assert EMAILS[0] not in resposta.text
+    assert EMAILS[1] in resposta.text
+    assert resposta.headers["X-Sift-Contatos-Bloqueados"] == "1"
+
+
+def test_issue_489_duas_sem_identificacao_continuam_se_bloqueando(tmp_path):
+    urls = (f"https://{SOCIAL}/", f"https://{SOCIAL}/profile.php?id=2")
+    saida, ws, (a, _) = _preparar(tmp_path, urls, "lida")
+    bloquear(saida, a, ws)
+
+    resposta = baixar(saida, ws)
+
+    assert not any(email in resposta.text for email in EMAILS)
+
+
+@pytest.mark.parametrize("campo", ["url_bruta", "url_final"])
+def test_issue_489_um_endereco_sem_identificacao_basta_para_a_linha_nao_sair(
+    tmp_path, campo
+):
+    saida, ws, (a, _) = _preparar(tmp_path, SEM_PERFIL["rede-raiz"], "lida")
+    arquivo = saida / "resultado.json"
+    lojas = json.loads(arquivo.read_text(encoding="utf-8"))
+    # No CSV, `url_final` é a fonte da evidência.
+    destino = lojas[1]["evidencia"] if campo == "url_final" else lojas[1]
+    destino["fonte" if campo == "url_final" else campo] = f"https://{SOCIAL}/"
+    arquivo.write_text(json.dumps(lojas), encoding="utf-8")
+    bloquear(saida, a, ws)
+
+    resposta = baixar(saida, ws)
+
+    assert [e for e in EMAILS if e in resposta.text] == [], resposta.text
+
+
+def test_issue_489_fonte_de_catalogo_sem_identificacao_nao_bloqueia(tmp_path):
+    saida = _saida(tmp_path, (f"https://{SOCIAL}/", PAGINAS["rede"][1]))
+    banco = Banco(saida / "banco")
+    a = empresa(banco, "emp-a")
+    ler_site(banco, a, SOCIAL, fonte="catalogo sintetico", pagina=f"https://{SOCIAL}/")
+    banco.arm.fechar()
+    bloquear(saida, a)
+
+    resposta = baixar(saida)
+
+    assert all(email in resposta.text for email in EMAILS)
+
+
+def test_issue_489_pagina_de_outro_dominio_nao_poe_o_dominio_proprio_na_regra():
+    lido = ("proprio.test", f"https://{SOCIAL}/", True)
+
+    assert _separar([], [lido]) == ((), {})
+
+
+def test_issue_489_dado_migrado_sem_identificacao_continua_valendo_o_provedor(tmp_path):
+    saida, ws, (a, _) = _preparar(tmp_path, SEM_PERFIL["rede-raiz"], "migrada")
+    bloquear(saida, a, ws)
+
+    resposta = baixar(saida, ws)
+
+    assert [e for e in EMAILS if e in resposta.text] == []

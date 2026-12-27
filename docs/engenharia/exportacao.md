@@ -18,10 +18,11 @@ Na lista, na prévia e na entrega, o bloqueio pega a empresa e a unidade pelo id
 
 - **Domínio próprio:** o domínio inteiro.
 - **Provedor compartilhado** (rede social, marketplace, agregador de links e construtor de site): o domínio não identifica a empresa. Vale a página gravada dela. No dado migrado é a fonte do lead; no site lido, a página de origem. Com subdomínio por cliente, a página é o host; com caminho por cliente, o nome no caminho. `www.`, `m.`, maiúsculas, barra final, parâmetros e âncora não criam outra página.
-- **Dúvida:** o provedor inteiro, quando a empresa não tem página gravada, quando alguma página dela não identifica um cliente ou quando o provedor não tem formato de página conhecido. Com uma página bloqueada no provedor, a linha dele sem página legível também sai sem contatos, assim como o e-mail no domínio do provedor que não seja do subdomínio de outro cliente.
+- **Site lido sem página identificada:** quando a página lida pela fila não identifica um cliente (raiz do provedor, `profile.php?id=`, provedor sem formato de página conhecido), saem sem contatos as linhas daquele provedor que também não têm página identificada; basta um dos dois endereços da linha estar assim. Linha com os dois identificados e de outra página continua. Duas empresas sem página identificada no mesmo provedor se bloqueiam. Fonte de catálogo não entra nesta regra.
+- **Dúvida:** o provedor inteiro, quando a empresa não tem página gravada, ou quando uma página que não veio do site lido (dado migrado ou outro recurso ligado à empresa) não identifica um cliente ou é de provedor sem formato de página conhecido. Com uma página bloqueada no provedor, a linha dele sem página legível também sai sem contatos, assim como o e-mail no domínio do provedor que não seja do subdomínio de outro cliente.
 - **Bloqueio explícito de um domínio:** o domínio inteiro, mesmo o de um provedor.
 
-No site lido pela fila, página de rede social, marketplace ou agregador não vira domínio da empresa; só a página reconhecida é bloqueada. Construtor de site fora da lista conta como domínio próprio. Os provedores estão em `guardrails_url.py`, `coleta.py` e `site/extracao.py`; os formatos de página, em `exportar/fila.py`.
+No site lido pela fila, página de rede social, marketplace ou agregador não vira domínio da empresa; vale a página reconhecida ou, sem ela, a regra do site lido sem página identificada. Construtor de site fora da lista conta como domínio próprio. Os provedores estão em `guardrails_url.py`, `coleta.py` e `site/extracao.py`; os formatos de página, em `exportar/fila.py`.
 
 ## Entrega de uma lista
 

@@ -329,21 +329,21 @@ def pagina_do_provedor(endereco: str, dominio: str) -> str | None:
 
 def separar_por_pagina(
     dominios: Sequence[str],
-    enderecos: Iterable[tuple[str, str | None]],
+    enderecos: Iterable[tuple[str, str | None, bool]],
     de_plataforma: Callable[[str], bool],
 ) -> tuple[tuple[str, ...], dict[str, set[str]]]:
     """Dos domínios de uma empresa bloqueada, quais valem inteiros e quais só pela página.
 
-    `enderecos` são as páginas gravadas dela, `(domínio, endereço)`. Domínio próprio vale inteiro.
-    O de provedor compartilhado vale pelas páginas; se alguma falta ou gera dúvida, inteiro. Um
-    domínio que só aparece em `enderecos` (site lido em página de terceiro) vale pelas páginas
-    reconhecidas.
+    `enderecos` são as páginas gravadas dela, `(domínio, endereço, do site)`. Domínio próprio vale
+    inteiro. O de provedor compartilhado vale pelas páginas. Página do site lido sem identificação
+    não soma nome: no domínio, só a linha também sem identificação sai (ver `pela_pagina`). Sem
+    página gravada, ou com dúvida em página que não é do site lido, o domínio vale inteiro.
     """
     from raio_x.coleta import CONSTRUTORES_DE_SITE
 
-    gravados: dict[str, list[str | None]] = {}
-    for dominio, endereco in enderecos:
-        gravados.setdefault(dominio, []).append(endereco)
+    gravados: dict[str, list[tuple[str, bool]]] = {}
+    for dominio, endereco, do_site in enderecos:
+        gravados.setdefault(dominio, []).append((endereco or "", do_site))
     inteiros = []
     paginas: dict[str, set[str]] = {}
     for dominio in dominios:
@@ -351,18 +351,20 @@ def separar_por_pagina(
         compartilhado = (
             dominio in CONSTRUTORES_DE_SITE
             or de_plataforma(f"https://{dominio}/")
-            or any(e is not None and de_plataforma(e) for e in lidos)
+            or any(de_plataforma(e) for e, _ in lidos)
         )
-        achadas = [pagina_do_provedor(e or "", dominio) for e in lidos]
-        conhecidas = {p for p in achadas if p is not None}
-        if compartilhado and achadas and len(conhecidas) == len(set(achadas)):
-            paginas[dominio] = conhecidas
+        achadas = [(pagina_do_provedor(e, dominio), do_site) for e, do_site in lidos]
+        if compartilhado and lidos and (None, False) not in achadas:
+            paginas[dominio] = {p for p, _ in achadas if p is not None}
         else:
             inteiros.append(dominio)
     for dominio, lidos in gravados.items():
-        achadas = [pagina_do_provedor(e or "", dominio) for e in lidos]
-        if conhecidas := {p for p in achadas if p is not None}:
-            paginas[dominio] = conhecidas
+        # Sobra só o site lido em página de terceiro, que não vira domínio da empresa (#467).
+        conhecidas = {pagina_do_provedor(e, dominio) for e, _ in lidos} - {None}
+        if conhecidas or any(
+            de_plataforma(e) and _dominio_do_endereco(e) == dominio for e, _ in lidos
+        ):
+            paginas[dominio] = {p for p in conhecidas if p is not None}
     return tuple(inteiros), paginas
 
 
