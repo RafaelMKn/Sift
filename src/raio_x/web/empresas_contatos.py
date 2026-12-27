@@ -5,6 +5,7 @@ aqui só se acham os contatos dentro de cada valor publicado. Nada daqui vai par
 """
 
 import re
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -25,9 +26,9 @@ TEXTO_BLOQUEADO = "Texto oculto: contém contato bloqueado."
 _DE_CONTATO = frozenset(
     {TipoDeBloqueio.DOMINIO, TipoDeBloqueio.TELEFONE, TipoDeBloqueio.EMAIL}
 )
-_NUMERO = re.compile(r"\+?\(?\d[\d\s().\-]{6,}\d")
+_NUMERO = re.compile(r"\+?\(?[0-9][0-9\s().\-]{6,}[0-9]")
 _EMAIL = re.compile(r"[^\s@<>,;:\"()\[\]/=?&]+@[\w\-]+(?:\.[\w\-]+)+")
-_DOMINIO = re.compile(r"(?:[\w\-]+\.)+[^\W\d_]{2,}")
+_DOMINIO = re.compile(r"(?:[\w\-]+\.)+[^\W0-9_]{2,}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,7 +119,8 @@ def _dentro(
 ) -> Iterator[ContatosDoAlvo]:
     """Cada candidato a contato do texto, um por vez: o ilegível não esconde os outros."""
     telefones = [t["e164"] for t in achados["telefones"]]
-    telefones += _NUMERO.findall(texto)
+    # NFKC: dígito de largura total vira ASCII antes da busca.
+    telefones += _NUMERO.findall(unicodedata.normalize("NFKC", texto))
     yield from (ContatosDoAlvo(telefones=(t,)) for t in telefones)
     emails = [e["email"] for e in achados["emails"]] + _EMAIL.findall(texto)
     yield from (ContatosDoAlvo(emails=(e.rstrip(".-"),)) for e in emails)
