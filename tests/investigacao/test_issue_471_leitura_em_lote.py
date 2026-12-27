@@ -100,13 +100,12 @@ def confirmar_todos(arm, c):
     c.qualificar()
 
 
-@pytest.mark.parametrize("rota", ["lista", "meta", "investigacoes"])
 def test_issue_471_10_e_100_alvos_fazem_o_mesmo_numero_de_consultas(
     tmp_path,
     monkeypatch,
     ofertas_do_cenario,  # noqa: F811
-    rota,  # noqa: F811
 ):
+    """Um cenário por tamanho serve às três leituras: montá-lo é o que custa (L-042)."""
     consultas: list[str] = []
     abrir = ArmazenamentoSqlite.abrir
 
@@ -120,13 +119,57 @@ def test_issue_471_10_e_100_alvos_fazem_o_mesmo_numero_de_consultas(
         saida = tmp_path / f"saida-{quantos}"
         with abrir(pasta_do_banco(saida)) as arm:
             c = muitos(arm, monkeypatch, ofertas_do_cenario, quantos)
-            if rota == "lista":
-                cliente = cliente_com_varios(saida, c)
-                with monkeypatch.context() as m:
-                    m.setattr(ArmazenamentoSqlite, "abrir", contando_ao_abrir)
-                    consultas.clear()
-                    achados[quantos] = lidos(cliente, limite=1)["total"]
-            elif rota == "investigacoes":
+            arm.tx.set_trace_callback(consultas.append)
+            consultas.clear()
+            meta = c.servico.acionaveis(P).leads_acionaveis
+            medidas["meta", quantos] = len(consultas)
+
+            servico = ServicoInvestigacao(
+                arm, WS, analise=c.analisador(), agora=c.agora
+            )
+            consultas.clear()
+            pagina = servico.listar(P, depois=None, limite=100)
+            medidas["investigacoes", quantos] = len(consultas)
+            arm.tx.set_trace_callback(None)
+            assert len(pagina.itens) == quantos
+            assert all(i.analise and i.qualificacao for i in pagina.itens)
+            assert servico.ler(pagina.itens[0].investigation_run_id) == pagina.itens[0]
+
+            cliente = cliente_com_varios(saida, c)
+            with monkeypatch.context() as m:
+                m.setattr(ArmazenamentoSqlite, "abrir", contando_ao_abrir)
+                consultas.clear()
+                lista = lidos(cliente, limite=1)["total"]
+                medidas["lista", quantos] = len(consultas)
+            achados[quantos] = (meta, pagina.resumo_da_meta.leads_acionaveis, lista)
+    assert min(*achados[10], *achados[100]) >= 5, achados
+    for rota in ("meta", "investigacoes", "lista"):
+        assert medidas[rota, 10] == medidas[rota, 100], medidas
+
+
+def test_issue_471_site_sem_cnpj_nao_faz_a_listagem_consultar_por_alvo(
+    tmp_path,
+    monkeypatch,
+    ofertas_do_cenario,  # noqa: F811
+):
+    """A confirmação de site (#372) só entra em jogo quando o site não mostra o CNPJ.
+
+    A leitura é medida com as confirmações pendentes e, no mesmo cenário, depois delas.
+    Aqui bastam 10 e 30 alvos: já mostram consulta por alvo, e cada um custa caro (L-042).
+    """
+    com_cnpj = acionaveis_api.pagina
+    monkeypatch.setattr(
+        acionaveis_api, "pagina", lambda **campos: com_cnpj(**{**campos, "taxID": None})
+    )
+    consultas: list[str] = []
+    medidas = {}
+    for quantos in (10, 30):
+        saida = tmp_path / f"saida-{quantos}"
+        with ArmazenamentoSqlite.abrir(pasta_do_banco(saida)) as arm:
+            c = muitos(arm, monkeypatch, ofertas_do_cenario, quantos)
+            for momento in ("pendentes", "confirmados"):
+                if momento == "confirmados":
+                    confirmar_todos(arm, c)
                 servico = ServicoInvestigacao(
                     arm, WS, analise=c.analisador(), agora=c.agora
                 )
@@ -134,56 +177,15 @@ def test_issue_471_10_e_100_alvos_fazem_o_mesmo_numero_de_consultas(
                 consultas.clear()
                 pagina = servico.listar(P, depois=None, limite=100)
                 arm.tx.set_trace_callback(None)
-                assert len(pagina.itens) == quantos
-                assert all(i.analise and i.qualificacao for i in pagina.itens)
-                achados[quantos] = pagina.resumo_da_meta.leads_acionaveis
-                um = servico.ler(pagina.itens[0].investigation_run_id)
-                assert um == pagina.itens[0]
-            else:
-                arm.tx.set_trace_callback(consultas.append)
-                consultas.clear()
-                achados[quantos] = c.servico.acionaveis(P).leads_acionaveis
-                arm.tx.set_trace_callback(None)
-            medidas[quantos] = len(consultas)
-    assert achados[10] >= 5 and achados[100] >= 5
-    assert medidas[10] == medidas[100], medidas
-
-
-@pytest.mark.parametrize("confirmar", [False, True], ids=["pendentes", "confirmados"])
-def test_issue_471_site_sem_cnpj_nao_faz_a_listagem_consultar_por_alvo(
-    tmp_path,
-    monkeypatch,
-    ofertas_do_cenario,  # noqa: F811
-    confirmar,
-):
-    """A confirmação de site (#372) só entra em jogo quando o site não mostra o CNPJ."""
-    com_cnpj = acionaveis_api.pagina
-    monkeypatch.setattr(
-        acionaveis_api, "pagina", lambda **campos: com_cnpj(**{**campos, "taxID": None})
-    )
-    consultas: list[str] = []
-    medidas = {}
-    for quantos in (10, 100):
-        saida = tmp_path / f"saida-{quantos}"
-        with ArmazenamentoSqlite.abrir(pasta_do_banco(saida)) as arm:
-            c = muitos(arm, monkeypatch, ofertas_do_cenario, quantos)
-            if confirmar:
-                confirmar_todos(arm, c)
-            servico = ServicoInvestigacao(
-                arm, WS, analise=c.analisador(), agora=c.agora
-            )
-            arm.tx.set_trace_callback(consultas.append)
-            consultas.clear()
-            pagina = servico.listar(P, depois=None, limite=100)
-            arm.tx.set_trace_callback(None)
-            medidas[quantos] = len(consultas)
-            lidas = [i.qualificacao for i in pagina.itens]
-            assert len(lidas) == quantos
-            if confirmar:
-                assert sum("confirmacao" in lida for lida in lidas) >= 5
-            else:
-                assert sum("confirmar_site" in str(x) for x in lidas) >= 5
-            # Lido um por um, sem lote, cada item diz o mesmo.
-            for item in pagina.itens[:20]:
-                assert servico.ler(item.investigation_run_id) == item
-    assert medidas[10] == medidas[100], medidas
+                medidas[momento, quantos] = len(consultas)
+                lidas = [i.qualificacao for i in pagina.itens]
+                assert len(lidas) == quantos
+                if momento == "confirmados":
+                    assert sum("confirmacao" in lida for lida in lidas) >= 5
+                else:
+                    assert sum("confirmar_site" in str(x) for x in lidas) >= 5
+                # Lido um por um, sem lote, cada item diz o mesmo.
+                for item in pagina.itens[:10]:
+                    assert servico.ler(item.investigation_run_id) == item
+    for momento in ("pendentes", "confirmados"):
+        assert medidas[momento, 10] == medidas[momento, 30], medidas
