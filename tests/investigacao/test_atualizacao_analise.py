@@ -9,8 +9,9 @@ from dataclasses import replace
 
 import pytest
 from catalogo_sintetico import estabelecimento
-from duravel_sintetico import WS
-from test_investigacao_servico import A, P, Servidor, servico
+from duravel_sintetico import WS, Contador
+from prospeccao_sintetica import dados_do_candidato, gravar_prospeccao
+from test_investigacao_servico import A, P, Servidor, novo_servico, servico, site
 from test_qualificacao_servico import CNPJ, TELEFONE, Cenario, contagens, pagina
 
 from raio_x.catalogo import Estabelecimento, fonte_rfb
@@ -174,6 +175,48 @@ def test_issue_321_atualizacao_leva_a_leitura_nova_ao_lead(arm):
     assert lida["estado"] == "concluida"
     assert contatos(c, "telefone") == depois
     assert contatos(c, "razao_social")["Oficina Modelo"] == ("desatualizado", None)
+
+
+def test_issue_321_nova_busca_atualizacao_e_reanalise_encadeadas(arm):
+    c = Cenario(arm, pag=ANTES, icp_antes=True)
+    dados = dados_do_candidato(1)
+    dados["candidato"].update(cnpj=CNPJ, dominio=A)
+    gravar_prospeccao(
+        arm, WS, run_id="p2", candidatos=[("osm:node:1", dados)], n_ambiguos=0
+    )
+    c.agora.avancar(days=1)
+    busca = novo_servico(arm, None, WS, gerar_id=Contador("p2"))
+    busca.selecionar("p2", modo="automatica", identidades=None)
+    rede = Servidor(**{A: ANTES})
+    s = servico(arm, rede, analise=analise_de(c), agora=c.agora, ia_com_limite=True)
+    s.iniciar("p2", orcamento=COM_IA, sites=[site(1, A)])
+    correr(s)
+    assert not rede.pedidos  # a nova busca reaproveita a leitura, ainda no prazo
+    assert analise_de(c).acionaveis("p2") == (1, 1)
+
+    nova = atualizar(c, orcamento=COM_IA)
+
+    assert contatos(c, "telefone") == {
+        "551155550101": ("observado", "2026-12-03"),
+        "551155550202": ("desatualizado", None),
+    }
+    razoes = contatos(c, "razao_social")
+    assert razoes["Oficina Modelo"] == ("desatualizado", None)
+    assert razoes["Oficina Modelo Nova"][1] == "2026-12-03"
+    assert analise_de(c).ler(nova).estado == "concluida"
+    assert gate(c, "contato") == "passou"
+    assert analise_de(c).acionaveis(P) == (1, 1)
+
+    c.ofertas = (replace(c.ofertas[0], criterio_3="outro"),)
+    s = investigacoes(c)
+    (execucao,) = analise_de(c).reanalisar(P, tokens=400_000).execucoes
+    correr(s)
+    lida = arm.execucao.obter_execucao(WS, execucao.investigation_run_id)
+    assert lida["estado"] == "concluida"
+    assert contatos(c, "telefone")["551155550202"] == ("desatualizado", None)
+    assert contatos(c, "razao_social")["Oficina Modelo"] == ("desatualizado", None)
+    assert gate(c, "contato") == "passou"
+    assert analise_de(c).acionaveis(P) == (1, 1)
 
 
 def test_issue_321_contato_que_sumiu_tira_o_lead_dos_acionaveis(arm):
