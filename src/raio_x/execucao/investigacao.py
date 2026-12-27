@@ -595,6 +595,11 @@ class ServicoInvestigacao:
             dados=origem["dados"],
         )
 
+    def atualizacao_vinculada(self, investigation_run_id: str) -> Linha | None:
+        """A atualização com o candidato, pela mesma conferência do detalhe e dos controles."""
+        linha = self.arm.execucao.obter_execucao(self.ws, investigation_run_id)
+        return self._atualizacao(linha) if linha else None
+
     def _alvo(self, run: str) -> Linha | None:
         if not run.startswith("atu-"):
             return self._original(run)

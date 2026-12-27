@@ -46,6 +46,7 @@ from raio_x.execucao.analise_modelo import (
 from raio_x.execucao.ciclo import Ciclo
 from raio_x.execucao.eventos import agora_utc, instante_iso, novo_id
 from raio_x.execucao.fila import Fila
+from raio_x.execucao.investigacao import ServicoInvestigacao
 from raio_x.execucao.investigacao_modelo import (
     ExecucaoDaReanalise,
     ReanaliseDaProspeccao,
@@ -240,6 +241,8 @@ class ServicoAnalise:
         self._fabrica_de_ia = ia
         self._fonte_restrita = fonte_restrita
         self._db = AnaliseSqlite(arm, workspace_id)
+        # Só para conferir o vínculo da atualização: sem transporte, não lê site.
+        self._investigacoes = ServicoInvestigacao(arm, workspace_id, agora=agora)
         self._politica = PoliticaFrescor.ler()
         self.ciclo = Ciclo(
             arm.execucao,
@@ -285,9 +288,10 @@ class ServicoAnalise:
         abertas = self._db.analises_abertas(Passo.PREPARAR, micros, instante_iso(agora))
         if abertas:
             return abertas[0]
-        novas = self._db.investigacoes_sem_analise(Passo.PREPARAR)
-        if novas:
-            return novas[0]
+        for investigacao in self._db.investigacoes_sem_analise(Passo.PREPARAR):
+            # A de vínculo inválido é pulada, e a fila segue.
+            if self._candidato(investigacao) is not None:
+                return investigacao
         abertas = self._db.requalificacoes_abertas(micros)
         return abertas[0] if abertas else self._criar_requalificacao()
 
@@ -395,10 +399,26 @@ class ServicoAnalise:
         lidos = self._qualificacao.acionaveis(prospecting_run_id)
         return lidos.unidades_acionaveis, lidos.leads_acionaveis
 
+    def _candidato(self, investigacao: str) -> tuple[str, dict[str, Any]] | None:
+        """A prospecção e o candidato de uma investigação que pode ser analisada."""
+        if not investigacao.startswith("atu-"):
+            return self._db.candidato(investigacao)
+        atualizacao = self._investigacoes.atualizacao_vinculada(investigacao)
+        if (
+            atualizacao is None
+            or atualizacao["estado"] != "concluida"
+            or not self._db.leu_o_site(investigacao)
+        ):
+            return None
+        return (
+            str(atualizacao["prospecting_run_id"]),
+            json.loads(atualizacao["dados"])["candidato"],
+        )
+
     def criar(self, investigation_run_id: str) -> str | None:
         """Cria a análise de uma investigação concluída. Repetir não cria nada novo."""
         with self.arm.execucao.transacao():
-            achado = self._db.candidato(investigation_run_id)
+            achado = self._candidato(investigation_run_id)
             if achado is None:
                 return None
             run = id_da_analise(self.ws, investigation_run_id)
@@ -761,7 +781,7 @@ class ServicoAnalise:
 
     # ------------------------------------------------------------------ porta Armazenamento
     def origem(self, workspace_id: str, investigacao: str) -> analise_passos.Origem:
-        achado = self._db.candidato(investigacao) if workspace_id == self.ws else None
+        achado = self._candidato(investigacao) if workspace_id == self.ws else None
         if achado is None:
             raise ValueError("Investigação indisponível.")
         dados = dict(achado[1])
@@ -990,9 +1010,13 @@ class ServicoAnalise:
         if linha is None:
             raise ValueError("Análise indisponível.")
         pedido = self._reanalise_de(run)
+        if pedido:
+            return self._orcamento(reanalise.orcamento_id(pedido.pedido))
+        # A análise de uma atualização gasta o orçamento que a pessoa confirmou para ela.
+        investigacao = self._investigacao_de(run)
         return self._orcamento(
-            reanalise.orcamento_id(pedido.pedido)
-            if pedido
+            "atualizacao:" + investigacao
+            if investigacao is not None and investigacao.startswith("atu-")
             else "prospeccao:" + str(linha["prospecting_run_id"])
         )
 
