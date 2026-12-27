@@ -74,8 +74,8 @@ SINAIS = [f"{s * 3}.000.111-{s * 2}" for s in "○■█□?-.+~$@＃＿NAZХ＊
 INTERCALADOS = [
     ("000111222xxx33", M),
     ("000 111xxx22233", M),
-    ("000 111.222.33***", f"{M}***"),
-    ("xxx000111xxx22233", f"xxx{M}"),
+    ("000 111.222.33***", M),
+    ("xxx000111xxx22233", M),
     ("000111 xxx 222xxx33", M),
 ]
 LISTA = (
@@ -192,3 +192,56 @@ def test_issue_475_codigo_parecido_nao_muda(nome):
 def test_issue_475_ordem_e_repeticao_das_regras(entrada, esperado):
     assert mascarar_cpf_no_nome(entrada) == esperado
     assert mascarar_cpf_no_nome(esperado) == esperado
+
+
+@pytest.mark.parametrize(
+    ("entrada", "esperado"),
+    [
+        # Sinal, letra ou complemento colado depois do número.
+        ("***.111.222-33_", f"{M}_"),
+        ("***.111.222-33#", f"{M}#"),
+        ("***.111.222-33x", f"{M}x"),
+        ("***.111.222-33_ME", f"{M}_ME"),
+        ("***11122233_", f"{M}_"),
+        ("111.***.***-33_", f"{M}_"),
+        ("***.***.222-33_", f"{M}_"),
+        ("000.111.***-33_", f"{M}_"),
+        # Sinais seguidos, sem pontuação que separe as posições.
+        ("******222**", M),
+        ("xxxxxx222xx", M),
+        ("●●●●●●222●●", M),
+        ("000•••222••", M),
+        ("•••111•••••", M),
+        ("000••••••••", M),
+        # Dois números colados um no outro.
+        ("***000111**#***000111**", M),
+        # Sinais equivalentes e número sobrescrito ou circulado.
+        ("××.000.111-××", M),
+        ("ххх.000.111-хх", M),
+        ("***000111¹", f"{M}¹"),
+        ("***000111①", f"{M}①"),
+    ],
+)
+def test_issue_475_nao_mostra_o_que_ja_era_oculto(entrada: str, esperado: str) -> None:
+    assert mascarar_cpf_no_nome(entrada) == esperado
+    assert mascarar_cpf_no_nome(esperado) == esperado
+
+
+@pytest.mark.parametrize("unidade", ["***.000.111.", "***/222", "***/000 -", "222***."])
+def test_issue_475_repeticao_longa_termina_no_prazo(unidade: str) -> None:
+    texto = unidade * (24_000 // len(unidade)) + unidade[:5]
+    inicio = time.process_time()
+    saida = mascarar_cpf_no_nome(texto)
+    assert time.process_time() - inicio < 8
+    assert mascarar_cpf_no_nome(saida) == saida
+
+
+def test_issue_475_texto_que_nao_estabiliza_e_ocultado_inteiro() -> None:
+    assert mascarar_cpf_no_nome("***/222" * 200 + "***/2") == M
+
+
+def test_issue_475_resultado_sem_estabilizar_e_ocultado_inteiro(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("raio_x.mascara_cpf._VOLTAS", 1)
+    assert mascarar_cpf_no_nome("Exemplo ***.000.111-**") == M

@@ -1,6 +1,8 @@
 """Máscara de CPF em texto livre (#129, #213, #313, #470, #475).
 
 Regra comum ao catálogo, ao verificador de resíduos, ao site e à base de empresas.
+O resultado oculta a união do que cada conjunto de regras acha: ampliar um não solta o
+que o outro já ocultava.
 """
 
 from __future__ import annotations
@@ -8,12 +10,15 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from urllib.parse import unquote
 
 # Máscara fixa do CPF no nome empresarial (#129): nenhum dígito, então nada do número
 # original sobrevive nem somado a outro campo.
 CPF_MASCARA = "***.***.***-**"
+
+Trecho = tuple[int, int]
+Regra = Callable[[str], Iterable[Trecho]]
 
 # A #213 conserva ainda o critério de 9 e 10 dígitos ASCII, com separador simples.
 # O CPF antigo separado por espaço de outro número e o sufixo -5 continuam
@@ -45,7 +50,22 @@ _NUMERO_CURTO = re.compile(
     rf"(?<![0-9])(?<![0-9]{_SEPARADOR})(?:[0-9]{_SEPARADOR}?){{8,10}}[0-9]{_FIM_DA_CADEIA}"
 )
 
-# Grafias da #470 e da #475: posições 3-3-3-2, com dígito ou sinal de ocultação. A busca
+# Grafias da #470: posições 3-3-3-2, lidas direto no texto. A #475 só acrescenta a elas.
+_SINAIS_FORTES = "*＊∗✱✳•●◦∙·⋅"
+_SINAIS_470 = _SINAIS_FORTES + "#_xXｘＸ×"
+_OCULTO_470 = f"[{_SINAIS_470}]"
+_POSICAO_470 = f"[0-9{_SINAIS_470}]"
+_ENTRE_470 = r"[\s./\\\-‐-―]{0,3}"
+_PARCIAL_470 = re.compile(
+    rf"(?<![0-9{_SINAIS_FORTES}])(?<!{_POSICAO_470}[./-])"
+    rf"(?P<a>{_OCULTO_470}{{3,5}}|{_POSICAO_470}{{3}})(?P<s1>{_ENTRE_470})"
+    rf"(?P<b>{_POSICAO_470}{{3}})(?P<s2>{_ENTRE_470})"
+    rf"(?P<c>{_POSICAO_470}{{3}}){_ENTRE_470}"
+    rf"(?P<d>{_OCULTO_470}{{2,4}}|{_POSICAO_470}{{2}})"
+    rf"(?![0-9{_SINAIS_FORTES}])(?![./-]{_POSICAO_470})"
+)
+
+# Grafias da #475: posições 3-3-3-2, com dígito ou sinal de ocultação. A busca
 # roda numa cópia legível do texto, e só o trecho achado muda no original.
 _SINAIS = "*∗✱✳•●◦∙·⋅#_xX×"
 # Sinais que a cópia legível troca por um dos de cima.
@@ -144,18 +164,22 @@ def _copia_legivel(nome: str) -> tuple[str, list[int], list[int]]:
     return "".join(partes), inicios, fins
 
 
-def _cpf_parcial(achado: re.Match[str]) -> bool:
+def _parcial_valido(achado: re.Match[str], sinais: str) -> bool:
     """Exige dígito e ocultação. Bloco misturado só vale com os pontos do CPF."""
     blocos = achado.group("a", "b", "c", "d")
     texto = "".join(blocos)
-    if not any(c in _SINAIS for c in texto) or not any(
-        c in "0123456789" for c in texto
-    ):
+    if not any(c in sinais for c in texto) or not any(c in "0123456789" for c in texto):
         return False
-    if not (_inicio_plausivel(achado) and _final_plausivel(achado)):
-        return False
-    inteiros = all(b.isdecimal() or all(c in _SINAIS for c in b) for b in blocos)
+    inteiros = all(b.isdecimal() or all(c in sinais for c in b) for b in blocos)
     return inteiros or ("." in achado["s1"] and "." in achado["s2"])
+
+
+def _cpf_parcial(achado: re.Match[str]) -> bool:
+    return (
+        _parcial_valido(achado, _SINAIS)
+        and _inicio_plausivel(achado)
+        and _final_plausivel(achado)
+    )
 
 
 def _inicio_plausivel(achado: re.Match[str]) -> bool:
@@ -194,73 +218,107 @@ def _colado_sensivel(achado: re.Match[str]) -> bool:
     return any(c in _SINAIS for c in texto) and not _CELULAR.match(texto)
 
 
-def _achados_parciais(copia: str) -> Iterator[tuple[int, int]]:
-    yield from _aceitos(_PARCIAL, copia, _cpf_parcial)
-    yield from _aceitos(_COLADO, copia, _colado_sensivel)
-    for padrao in (_SEM_FINAL, _PONTUADO):
-        yield from (achado.span() for achado in padrao.finditer(copia))
+def _achados_470(nome: str) -> Iterator[Trecho]:
+    for achado in _PARCIAL_470.finditer(_copia_de_busca(nome)):
+        if _parcial_valido(achado, _SINAIS_470):
+            yield achado.span()
+
+
+def _achados_475(nome: str) -> Iterator[Trecho]:
+    copia, inicios, fins = _copia_legivel(nome)
+    achados = [
+        *_aceitos(_PARCIAL, copia, _cpf_parcial),
+        *_aceitos(_COLADO, copia, _colado_sensivel),
+        *(a.span() for p in (_SEM_FINAL, _PONTUADO) for a in p.finditer(copia)),
+    ]
+    for de, ate in achados:
+        yield inicios[de], fins[ate - 1]
 
 
 def _mascarar_parciais(nome: str) -> str:
-    copia, inicios, fins = _copia_legivel(nome)
-    partes: list[str] = []
-    inicio = 0
-    for de, ate in sorted(_achados_parciais(copia)):
-        if inicios[de] < inicio:
-            inicio = max(inicio, fins[ate - 1])
-            continue
-        partes.extend((nome[inicio : inicios[de]], CPF_MASCARA))
-        inicio = fins[ate - 1]
-    partes.append(nome[inicio:])
-    return "".join(partes)
+    """Só as regras de posições, sem documentos nem números curtos."""
+    achados = [*_achados_470(nome), *_achados_475(nome)]
+    return _substituir(nome, _juntar(achados))
 
 
-def _mascarar_documentos(nome: str) -> str:
-    busca = _copia_de_busca(nome)
-    partes: list[str] = []
-    inicio = 0
-    for achado in _NUMERO_NO_NOME.finditer(busca):
+def _achados_documentos(nome: str) -> Iterator[Trecho]:
+    for achado in _NUMERO_NO_NOME.finditer(_copia_de_busca(nome)):
         if achado.lastgroup == "cnpj":
             continue
         if achado.lastgroup == "serie" and not _serie_sensivel(achado):
             continue
-        partes.extend((nome[inicio : achado.start()], CPF_MASCARA))
-        inicio = achado.end()
+        yield achado.span()
+
+
+def _achados_curtos(nome: str) -> Iterator[Trecho]:
+    return (achado.span() for achado in _NUMERO_CURTO.finditer(nome))
+
+
+def _juntar(trechos: Iterable[Trecho]) -> list[Trecho]:
+    """Ordena e funde os trechos sobrepostos; vizinhos que só se tocam ficam separados."""
+    juntos: list[Trecho] = []
+    for de, ate in sorted(trechos):
+        if juntos and de < juntos[-1][1]:
+            juntos[-1] = (juntos[-1][0], max(juntos[-1][1], ate))
+        else:
+            juntos.append((de, ate))
+    return juntos
+
+
+def _substituir(nome: str, trechos: list[Trecho]) -> str:
+    partes: list[str] = []
+    inicio = 0
+    for de, ate in trechos:
+        partes.extend((nome[inicio:de], CPF_MASCARA))
+        inicio = ate
     partes.append(nome[inicio:])
     return "".join(partes)
 
 
-def _estabilizar(nome: str, parciais: bool) -> str:
+def _ocultos(nome: str, regras: tuple[Regra, ...]) -> list[Trecho]:
+    """Os trechos do texto original que um conjunto de regras oculta até estabilizar."""
     # Repete até estabilizar: trocar uma sequência pode deixar a vizinha como cadeia própria
-    # (`<CPF> <9 dígitos>`), e a segunda aplicação da máscara não pode mudar o resultado.
-    # Cada volta troca dígitos ou sinais pela máscara inteira, até nada mais mudar.
-    while True:
-        # O parcial vem antes: senão a regra de 9 dígitos deixa sobra da ocultação.
-        completo = _mascarar_documentos(_mascarar_parciais(nome) if parciais else nome)
-        mascarado = _NUMERO_CURTO.sub(CPF_MASCARA, completo)
-        if mascarado == nome:
-            return nome
-        nome = mascarado
+    # (`<CPF> <9 dígitos>`). Cada volta relê o texto; sem limite, uma repetição longa
+    # custaria o quadrado do tamanho. Passado o limite, oculta tudo.
+    texto = nome
+    origem = [(i, i + 1) for i in range(len(nome))]
+    ocultos: list[Trecho] = []
+    for _ in range(_VOLTAS):
+        antes = texto
+        for regra in regras:
+            trechos = _juntar(regra(texto))
+            novas: list[Trecho] = []
+            inicio = 0
+            for de, ate in trechos:
+                alvo = (origem[de][0], origem[ate - 1][1])
+                ocultos.append(alvo)
+                novas += origem[inicio:de] + [alvo] * len(CPF_MASCARA)
+                inicio = ate
+            origem = novas + origem[inicio:]
+            texto = _substituir(texto, trechos)
+        if texto == antes:
+            return ocultos
+    return [(0, len(nome))]
 
 
-def _digitos_visiveis(texto: str) -> str:
-    return "".join(c for c in texto if c.isdecimal())
-
-
-def _sem_digito_novo(saida: str, referencia: str) -> bool:
-    """Os dígitos que sobram na saída também sobram na referência, na mesma ordem."""
-    resto = iter(_digitos_visiveis(referencia))
-    return all(c in resto for c in _digitos_visiveis(saida))
+# Sem parciais, com os da #470 e com os da #475. O parcial vem antes dos demais: senão a
+# regra de 9 dígitos deixa sobra da ocultação.
+_DEMAIS: tuple[Regra, ...] = (_achados_documentos, _achados_curtos)
+_CONJUNTOS = (_DEMAIS, (_achados_470, *_DEMAIS), (_achados_475, *_DEMAIS))
+# Nome real estabiliza em duas ou três voltas.
+_VOLTAS = 16
 
 
 def mascarar_cpf_no_nome(nome: str) -> str:
     """Protege CPF antes de gravar, exibir, buscar ou contar (#129, #213, #313)."""
-    saida = _estabilizar(nome, parciais=True)
-    # A regra parcial nunca descobre o que as demais regras sozinhas escondem (#475).
-    completo = _estabilizar(nome, parciais=False)
-    if _sem_digito_novo(saida, completo):
-        return saida
-    return _estabilizar(completo, parciais=True)
+    # A segunda aplicação não pode mudar o resultado.
+    for _ in range(_VOLTAS):
+        trechos = [t for regras in _CONJUNTOS for t in _ocultos(nome, regras)]
+        mascarado = _substituir(nome, _juntar(trechos))
+        if mascarado == nome:
+            return nome
+        nome = mascarado
+    return CPF_MASCARA
 
 
 def cpf_valido(numero: str) -> bool:
