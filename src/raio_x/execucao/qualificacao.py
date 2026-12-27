@@ -15,6 +15,7 @@ from typing import Any, NoReturn
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.db.sqlite_analise import AnaliseSqlite
+from raio_x.db.sqlite_em_lote import ArmazenamentoEmLote
 from raio_x.empresas import Alvo, validar_workspace
 from raio_x.evidencias import Evidence, ServicoEvidencias, SituacaoPorPolitica
 from raio_x.execucao import gates, reanalise
@@ -93,6 +94,11 @@ _ACAO_DO_GATE = {
     Gate.CONTATO: "atualizar",
     Gate.ABORDAGEM: "atualizar",
 }
+
+
+def _origem_do_escopo(escopo: str) -> str | None:
+    pedido = reanalise.ler_escopo(escopo)
+    return pedido.origem if pedido else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -289,6 +295,7 @@ class ServicoQualificacao:
         self.arm = arm
         self.ws = validar_workspace(workspace_id)
         self._ofertas = ofertas
+        self._fonte_restrita = fonte_restrita
         self._agora = agora
         self._novo_id = novo_id
         self._frescor = frescor or PoliticaFrescor.ler()
@@ -499,22 +506,59 @@ class ServicoQualificacao:
     def icp_ativo(self) -> bool:
         return self._historico().icp_ativo(self.ws) is not None
 
+    def em_lote(self, alvos: Sequence[Alvo]) -> "ServicoQualificacao":
+        """Este serviço, com o que ele lê destes alvos já na memória (#471).
+
+        Vale para uma leitura só: use dentro de `arm.execucao.leitura()` e descarte.
+        """
+        arm: Any = self.arm
+        if not isinstance(arm, ArmazenamentoEmLote):
+            arm = ArmazenamentoEmLote(arm, self.ws)
+        arm.adiantar(
+            ((a.tipo, a.id) for a in alvos),
+            (o.oferta_id for o in self._ofertas()),
+            preparar=Passo.PREPARAR,
+            claims_do_site=Passo.CLAIMS,
+            origem_de=_origem_do_escopo,
+        )
+        if arm is self.arm:
+            return self
+        servico = ServicoQualificacao(
+            arm,
+            self.ws,
+            ofertas=self._ofertas,
+            fonte_restrita=self._fonte_restrita,
+            agora=self._agora,
+            frescor=self._frescor,
+            novo_id=self._novo_id,
+        )
+        servico._db = arm.analise
+        return servico
+
     def acionaveis(self, prospecting_run_id: str) -> Acionaveis:
         """Alvos distintos e pares alvo e oferta acionáveis agora, ligados à prospecção."""
-        with self.arm.execucao.transacao():
-            bloqueios = self._bloqueios()
+        with self.arm.execucao.leitura():
+            servico = self.em_lote(
+                [
+                    Alvo(tipo, alvo_id)
+                    for tipo, alvo_id in self.arm.qualificacoes.listar_alvos_da_prospeccao(
+                        self.ws, prospecting_run_id
+                    )
+                ]
+            )
+            bloqueios = servico._bloqueios()
             pares = []
-            for lida in self._historico().vigentes_da_prospeccao(
+            for lida in servico._historico().vigentes_da_prospeccao(
                 self.ws, prospecting_run_id
             ):
-                situacao = self._situacao(lida.alvo, lida.oferta_id, bloqueios)
+                situacao = servico._situacao(lida.alvo, lida.oferta_id, bloqueios)
                 if situacao is not None and situacao.estado is Estado.ACTIONABLE:
                     pares.append((lida.alvo, lida.oferta_id))
             return Acionaveis(len({alvo for alvo, _ in pares}), len(pares))
 
     def leitura(self, alvo: Alvo | None) -> dict[str, Any]:
         """O campo `qualificacao` da leitura: só estados e códigos fixos. Nunca grava."""
-        with self.arm.execucao.transacao():
+        with self.arm.execucao.leitura():
             historico = self._historico()
             icp = historico.icp_ativo(self.ws)
             politica = historico.politica_ativa(self.ws)

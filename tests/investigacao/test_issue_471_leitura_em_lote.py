@@ -1,0 +1,109 @@
+"""O número de consultas da leitura não cresce com o número de alvos (#471).
+
+Sem dublê na leitura: conta o que o SQLite de verdade executa. Todos os dados são inventados.
+"""
+
+import pytest
+import test_acionaveis_api as acionaveis_api
+from catalogo_sintetico import cnpj_sintetico
+from duravel_sintetico import WS
+from test_acionaveis_api import (
+    Varios,
+    cliente_com_varios,
+    lidos,
+    ofertas_do_cenario,  # noqa: F401 — fixture
+    prontos,
+)
+from test_investigacao_servico import P
+from test_qualificacao_servico import Cenario
+
+from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+from raio_x.execucao.investigacao import ServicoInvestigacao
+
+pytestmark = pytest.mark.integracao
+
+
+def test_issue_471_o_lote_responde_como_a_leitura_alvo_por_alvo(arm):
+    c = Cenario(arm, icp_antes=True)
+    [p] = arm.tx.execute("SELECT prospecting_run_id FROM prospecting_run").fetchone()
+    ids_ = arm.qualificacoes.listar_vigentes(WS, p)
+    assert ids_
+    with arm.execucao.leitura():
+        um = c.servico._situacao(c.alvo, "oferta", c.servico._bloqueios())
+        lote = c.servico.em_lote([c.alvo])
+        assert lote._situacao(c.alvo, "oferta", lote._bloqueios()) == um
+    assert um.estado.value == "actionable"
+
+
+def muitos(arm, monkeypatch, cenarios, quantos):
+    """`quantos` alvos investigados e analisados de verdade, cada um com o seu site."""
+    monkeypatch.setattr(
+        acionaveis_api,
+        "DOMINIOS",
+        tuple(f"sintetico-{n}.com" for n in range(quantos)),
+    )
+    monkeypatch.setattr(
+        acionaveis_api,
+        "CNPJS",
+        tuple(cnpj_sintetico(374 + n) for n in range(quantos)),
+    )
+    # A sugestão de orçamento é por prospecção e não é o que se mede aqui.
+    monkeypatch.setattr(
+        ServicoInvestigacao,
+        "_abrir",
+        lambda s, chave, _, o: s._livro(chave).abrir({**o.como_dict(), "ms": 1}),
+    )
+    c = Varios(arm, ufs=("RJ",) * quantos)
+    cenarios.append(c)
+    prontos(c)
+    c.servico.ranquear("oferta")
+    return c
+
+
+@pytest.mark.parametrize("rota", ["lista", "meta", "investigacoes"])
+def test_issue_471_10_e_100_alvos_fazem_o_mesmo_numero_de_consultas(
+    tmp_path,
+    monkeypatch,
+    ofertas_do_cenario,  # noqa: F811
+    rota,  # noqa: F811
+):
+    consultas: list[str] = []
+    abrir = ArmazenamentoSqlite.abrir
+
+    def contando_ao_abrir(pasta):
+        armazenamento = abrir(pasta)
+        armazenamento.tx.set_trace_callback(consultas.append)
+        return armazenamento
+
+    medidas, achados = {}, {}
+    for quantos in (10, 100):
+        saida = tmp_path / f"saida-{quantos}"
+        with abrir(pasta_do_banco(saida)) as arm:
+            c = muitos(arm, monkeypatch, ofertas_do_cenario, quantos)
+            if rota == "lista":
+                cliente = cliente_com_varios(saida, c)
+                with monkeypatch.context() as m:
+                    m.setattr(ArmazenamentoSqlite, "abrir", contando_ao_abrir)
+                    consultas.clear()
+                    achados[quantos] = lidos(cliente, limite=1)["total"]
+            elif rota == "investigacoes":
+                servico = ServicoInvestigacao(
+                    arm, WS, analise=c.analisador(), agora=c.agora
+                )
+                arm.tx.set_trace_callback(consultas.append)
+                consultas.clear()
+                pagina = servico.listar(P, depois=None, limite=100)
+                arm.tx.set_trace_callback(None)
+                assert len(pagina.itens) == quantos
+                assert all(i.analise and i.qualificacao for i in pagina.itens)
+                achados[quantos] = pagina.resumo_da_meta.leads_acionaveis
+                um = servico.ler(pagina.itens[0].investigation_run_id)
+                assert um == pagina.itens[0]
+            else:
+                arm.tx.set_trace_callback(consultas.append)
+                consultas.clear()
+                achados[quantos] = c.servico.acionaveis(P).leads_acionaveis
+                arm.tx.set_trace_callback(None)
+            medidas[quantos] = len(consultas)
+    assert achados[10] >= 5 and achados[100] >= 5
+    assert medidas[10] == medidas[100], medidas

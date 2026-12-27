@@ -849,18 +849,24 @@ def _qualificacao_das_listas(
         # Os bloqueios são lidos uma vez por pedido, como `ServicoQualificacao.acionaveis` faz;
         # este armazenamento dura um pedido.
         lidos: list[Any] = []
+        lote = [servico]
 
         def vigente(_ws, alvo, oferta):
-            with arm.execucao.transacao():
+            with arm.execucao.leitura():
                 if not lidos:
                     lidos.append(servico._bloqueios())
-                return servico._situacao(alvo, oferta, lidos[0])
+                return lote[0]._situacao(alvo, oferta, lidos[0])
 
+        def adiantar(_ws, alvos, _oferta):
+            with arm.execucao.leitura():
+                lote[0] = servico.em_lote(alvos)
+
+        vigente.adiantar = adiantar  # type: ignore[attr-defined]
         return vigente, None
 
     class Ordem:
         def __init__(self, arm) -> None:
-            self.lendo = arm.execucao.transacao
+            self.lendo = arm.execucao.leitura
             self._rankings = HistoricoDeRankings(
                 arm.rankings, agora=agora or (lambda: datetime.now(UTC))
             )
