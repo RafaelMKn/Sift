@@ -1090,7 +1090,7 @@
                 "type": "null"
               }
             ],
-            "description": "Nulo quando a fonte é restrita.",
+            "description": "Nulo quando a prova sai como restrita.",
             "title": "Endereco"
           },
           "evidence_id": {
@@ -1119,7 +1119,7 @@
                 "type": "null"
               }
             ],
-            "description": "Nulo quando a fonte é restrita.",
+            "description": "Nulo quando a prova sai como restrita.",
             "title": "Trecho"
           }
         },
