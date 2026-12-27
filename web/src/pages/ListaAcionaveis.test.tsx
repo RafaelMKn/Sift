@@ -1,4 +1,4 @@
-// Leads acionáveis em /listas/:id: filtros, total, cursor vencido e briefing (#330).
+// Leads acionáveis em /listas/:id: filtros, total, cursor vencido e briefing (issue 330).
 import { waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { json, recusa } from "../test/empresas";

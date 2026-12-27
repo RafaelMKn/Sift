@@ -1,4 +1,4 @@
-/** O briefing de um Lead acionável, sem sair da lista. Só leitura (#330). */
+/** O briefing de um Lead acionável, sem sair da lista. Só leitura (issue 330). */
 import { useEffect, useId, useRef } from "react";
 import { Link } from "react-router-dom";
 import { type Briefing, carregarDossie, type Dossie } from "../empresas/dossie";

@@ -1,4 +1,4 @@
-// O painel de briefing em /listas/:id lê o dossiê do Lead aberto (#330).
+// O painel de briefing em /listas/:id lê o dossiê do Lead aberto (issue 330).
 import { waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { json, recusa } from "../test/empresas";

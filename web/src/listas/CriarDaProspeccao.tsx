@@ -1,4 +1,4 @@
-/** Na prospecção concluída: criar a lista com os Leads dela (#330). */
+/** Na prospecção concluída: criar a lista com os Leads dela (issue 330). */
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api as apiGeral } from "../api";

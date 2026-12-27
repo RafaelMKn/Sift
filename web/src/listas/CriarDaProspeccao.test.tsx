@@ -1,4 +1,4 @@
-// Criar lista a partir da prospecção concluída (#330).
+// Criar lista a partir da prospecção concluída (issue 330).
 import { afterEach, expect, it, vi } from "vitest";
 import { json, recusa } from "../test/empresas";
 import { envios, lista, paginaDe, servirListas } from "../test/listas";
