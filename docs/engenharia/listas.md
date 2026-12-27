@@ -96,7 +96,7 @@ As rotas ficam em `raio_x.web.listas` e a `cli` as liga com `ligar_listas`. O Wo
 | --- | --- |
 | `GET`, `POST /api/listas` | Lista as listas; cria uma. Com `list_id` no pedido, repetir não cria outra. |
 | `GET /api/listas/{list_id}` | Uma lista. |
-| `GET /api/listas/{list_id}/pesquisa` | Lista de pesquisa: todos os Leads presentes, com `ja_entregue`. |
+| `GET /api/listas/{list_id}/pesquisa` | Lista de pesquisa: todos os Leads presentes, com `ja_entregue` e `bloqueado`. |
 | `GET /api/listas/{list_id}/acionaveis` | Só os acionáveis, com `ja_entregue` e `nao_conferidos`. |
 | `GET /api/listas/{list_id}/historico` | Entradas e saídas, com o motivo. |
 | `POST /api/listas/{list_id}/leads`, `/retiradas`, `/entregas` | Inclui, retira ou registra a entrega de 1 a 500 Leads: todos ou nenhum. |
@@ -105,14 +105,16 @@ As rotas ficam em `raio_x.web.listas` e a `cli` as liga com `ligar_listas`. O Wo
 
 - **Páginas.** `limite` vai de 1 a 500 (100 se omitido). `proxima` volta no parâmetro `depois`; só vale na mesma leitura. Item que entra antes do ponto já lido não aparece nas páginas seguintes, e nenhum se repete.
 - **Contato.** Telefone bloqueado sai como `***` e os dois últimos dígitos; e-mail, como `***@dominio`. Bloqueio por domínio, empresa ou unidade sai inteiro.
+- **Lead bloqueado.** `bloqueado` segue a regra da lista acionável: bloqueio ativo por empresa, unidade, telefone, e-mail ou domínio, ou contato que não dá para conferir. `motivo_do_bloqueio` separa os dois casos (`bloqueio_ativo` ou `contato_nao_conferido`; nulo quando não há bloqueio). `/entregas` recusa o pedido inteiro com `409 lead_bloqueado` se ele traz entrega nova de Lead bloqueado; `detail.leads` diz quais (`alvo_tipo`, `alvo_id`, `escopo`, `motivo_do_bloqueio`), sem contato nem valor do bloqueio, e nada é gravado. A conferência e a gravação ficam na mesma transação. Entrega já registrada continua no histórico, e repetir o pedido a devolve; desfazer o bloqueio libera entregas novas. Para conferir, a lista lê do banco do Workspace o telefone e o e-mail do Lead (valor original e corrigido, de qualquer estado ou fonte) e os domínios da empresa dona, como a exportação.
+- **Bloquear e desfazer** leem a empresa na mesma transação da mudança: se a leitura falhar, nada muda.
 - **De quem é o Lead.** Cada Lead de `/pesquisa`, `/acionaveis` (nas duas listas) e `/historico` traz `empresa`: `company_id`, `nome`, `municipio` e `uf`, com os tipos e as regras de `/api/empresas`, inclusive a [fonte restrita](base-de-empresas.md). Numa unidade, `company_id` e `nome` são da empresa dona, e `municipio` e `uf`, da unidade. Os bloqueios de empresa ou unidade trazem o mesmo; os de domínio, telefone e e-mail trazem `empresa: null`. A leitura é uma por página.
-- **Qualificação.** A `cli` ainda não liga a qualificação vigente e os contatos, então `raio-x web` responde `503 qualificacao_indisponivel` em `/acionaveis`, e não uma lista vazia.
-- **Erros.** `{"detail": {"codigo", "mensagem"}}`, sem repetir valores do pedido. O que é de outro Workspace responde como inexistente. Nome de lista com caractere nulo é `422 pedido_invalido`.
+- **Qualificação.** A `cli` ainda não liga a qualificação vigente, então `raio-x web` responde `503 qualificacao_indisponivel` em `/acionaveis`, e não uma lista vazia.
+- **Erros.** `{"detail": {"codigo", "mensagem"}}`, sem repetir valores do pedido. O que é de outro Workspace responde como inexistente. Caractere nulo em `nome`, `oferta_id` ou `escopo` é `422 pedido_invalido`.
 - **Log.** A causa de um `500 listas_falharam` vai para o log do servidor só com os tipos das exceções e o lugar no código, sem a mensagem delas.
 
 ## Recusas
 
-`ListaRecusada` (um `ErroSift`) leva um código fixo: `entrada_invalida`, `data_invalida`, `telefone_invalido`, `email_invalido`, `dominio_invalido`, `workspace_divergente`, `lista_divergente`, `oferta_divergente`, `id_repetido`, `vinculo_ausente` e `situacao_divergente`.
+`ListaRecusada` (um `ErroSift`) leva um código fixo: `entrada_invalida`, `data_invalida`, `telefone_invalido`, `email_invalido`, `dominio_invalido`, `workspace_divergente`, `lista_divergente`, `oferta_divergente`, `id_repetido`, `vinculo_ausente`, `situacao_divergente` e `lead_bloqueado`.
 
 ## Telas (#462)
 
