@@ -158,7 +158,9 @@ export function FormularioDePesos({ estrategia, recarregar }: Props) {
         titulo: `Ativar a versão ${versao} dos pesos?`,
         texto: `Hoje valem: ${resumo(emUso)}. A ordem da fila é refeita com os novos pesos.`,
       })}
-      ativar={(versao) => ativarPesos(versao, ativa?.versao ?? null)}
+      ativar={(versao, _autor, vistas) =>
+        ativarPesos(versao, ativa?.versao ?? null, vistas)
+      }
       ativado={(versao) => `Pesos na versão ${versao} ativados.`}
     />
   );

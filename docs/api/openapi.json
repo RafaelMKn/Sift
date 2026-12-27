@@ -1203,6 +1203,28 @@
             "title": "Estado Novo",
             "type": "string"
           },
+          "nome_da_empresa": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome Da Empresa"
+          },
+          "nome_da_oferta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome Da Oferta"
+          },
           "oferta_id": {
             "title": "Oferta Id",
             "type": "string"
@@ -1816,6 +1838,17 @@
           "membership_id": {
             "title": "Membership Id",
             "type": "string"
+          },
+          "posicao": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posicao"
           }
         },
         "required": [
@@ -2122,6 +2155,50 @@
           "resumo_da_meta"
         ],
         "title": "ListaDeInvestigacoes",
+        "type": "object"
+      },
+      "ListaDeProspeccao": {
+        "properties": {
+          "criada": {
+            "title": "Criada",
+            "type": "boolean"
+          },
+          "criada_em": {
+            "format": "date-time",
+            "title": "Criada Em",
+            "type": "string"
+          },
+          "leads": {
+            "title": "Leads",
+            "type": "integer"
+          },
+          "list_id": {
+            "title": "List Id",
+            "type": "string"
+          },
+          "nome": {
+            "title": "Nome",
+            "type": "string"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          },
+          "sem_qualificacao": {
+            "title": "Sem Qualificacao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "list_id",
+          "oferta_id",
+          "nome",
+          "criada_em",
+          "criada",
+          "leads",
+          "sem_qualificacao"
+        ],
+        "title": "ListaDeProspeccao",
         "type": "object"
       },
       "MotivoDoBloqueio": {
@@ -2432,7 +2509,7 @@
         "type": "object"
       },
       "PaginaDeAcionaveis": {
-        "description": "Uma página pode vir com menos acionáveis que o limite e ainda ter `proxima`.",
+        "description": "Os acionáveis na ordem do ranking; depois deles, os não conferidos.",
         "properties": {
           "acionaveis": {
             "items": {
@@ -2458,6 +2535,17 @@
               }
             ],
             "title": "Proxima"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
           }
         },
         "required": [
@@ -2651,6 +2739,16 @@
               }
             ],
             "title": "Versao Ativa"
+          },
+          "versoes_da_previa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersoesVistasNaPrevia"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2678,6 +2776,16 @@
               }
             ],
             "title": "Versao Ativa"
+          },
+          "versoes_da_previa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersoesVistasNaPrevia"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2875,6 +2983,41 @@
           "oferta_id"
         ],
         "title": "PedidoDeLista",
+        "type": "object"
+      },
+      "PedidoDeListaDeProspeccao": {
+        "additionalProperties": false,
+        "properties": {
+          "list_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "List Id",
+            "type": "string"
+          },
+          "nome": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Nome",
+            "type": "string"
+          },
+          "oferta_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Oferta Id",
+            "type": "string"
+          },
+          "prospecting_run_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Prospecting Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "list_id",
+          "nome",
+          "oferta_id",
+          "prospecting_run_id"
+        ],
+        "title": "PedidoDeListaDeProspeccao",
         "type": "object"
       },
       "PedidoDePesos": {
@@ -3118,6 +3261,33 @@
             "title": "Alvo Tipo",
             "type": "string"
           },
+          "bloqueado": {
+            "default": false,
+            "title": "Bloqueado",
+            "type": "boolean"
+          },
+          "nome_da_empresa": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome Da Empresa"
+          },
+          "nome_da_oferta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome Da Oferta"
+          },
           "nota_atual": {
             "anyOf": [
               {
@@ -3359,6 +3529,17 @@
       },
       "RankingNaPrevia": {
         "properties": {
+          "nome_da_oferta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome Da Oferta"
+          },
           "oferta_id": {
             "title": "Oferta Id",
             "type": "string"
@@ -3944,6 +4125,52 @@
           "pesos"
         ],
         "title": "VersoesEmUsoNaPrevia",
+        "type": "object"
+      },
+      "VersoesVistasNaPrevia": {
+        "additionalProperties": false,
+        "description": "As três versões em uso quando a prévia foi gerada; nulo quer dizer nenhuma.",
+        "properties": {
+          "icp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icp"
+          },
+          "pesos": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pesos"
+          },
+          "politica": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Politica"
+          }
+        },
+        "required": [
+          "icp",
+          "politica",
+          "pesos"
+        ],
+        "title": "VersoesVistasNaPrevia",
         "type": "object"
       },
       "_Analise": {
@@ -6320,6 +6547,84 @@
         "summary": "Criar Lista"
       }
     },
+    "/api/listas/de-prospeccao": {
+      "post": {
+        "operationId": "criar_de_prospeccao_api_listas_de_prospeccao_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeListaDeProspeccao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListaDeProspeccao"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "A prospecção não existe (`prospeccao_inexistente`)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`lista_ja_existe`, `prospeccao_nao_concluida` ou `prospeccao_sem_leads`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O código da recusa (`docs/engenharia/listas.md`) ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`listas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Criar De Prospeccao"
+      }
+    },
     "/api/listas/{list_id}": {
       "get": {
         "operationId": "abrir_lista_api_listas__list_id__get",
@@ -6431,6 +6736,56 @@
               ],
               "title": "Depois"
             }
+          },
+          {
+            "in": "query",
+            "name": "uf",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Uf"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ja_entregue",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ja Entregue"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
           }
         ],
         "responses": {
@@ -6453,6 +6808,16 @@
               }
             },
             "description": "A lista não existe (`lista_inexistente`)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`cursor_desatualizado`: a lista, o ranking ou os filtros mudaram."
           },
           "422": {
             "content": {

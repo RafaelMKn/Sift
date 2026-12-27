@@ -887,11 +887,11 @@ def test_issue_440_cria_rascunho_e_ativa_os_pesos_pelo_teclado(
     expect(iniciais).to_be_visible()  # o rascunho não muda o que está em uso
 
     ativar.press("Enter")
-    # A prévia aparece antes de confirmar, com ou sem ranking para comparar.
+    # Sem Lead qualificado, a prévia diz exatamente que não há fila a comparar.
     expect(
         pesos.get_by_text(
-            re.compile("Não há o que comparar|desatualizada|para ordenar|Mudam de")
-        ).first
+            "Não há o que comparar: não há fila ordenada para estes pesos.", exact=True
+        )
     ).to_be_visible()
     confirmar = pagina.get_by_role("button", name="Confirmar ativação")
     expect(confirmar).to_be_focused()
@@ -902,3 +902,65 @@ def test_issue_440_cria_rascunho_e_ativa_os_pesos_pelo_teclado(
     expect(pesos.get_by_text("Em uso: Fit 35")).to_be_visible()
     expect(ativar).to_have_count(0)
     _nada_passa_da_largura(pagina)
+
+
+@pytest.mark.parametrize("app_url", [("--fila",)], indirect=True)
+@pytest.mark.parametrize("largura", [375, 1280])
+def test_issue_486_previa_com_nomes_e_outra_aba_muda_o_cliente_ideal(
+    pagina: Page, app_url: str, largura
+):
+    from playwright.sync_api import expect
+
+    pagina.set_viewport_size({"width": largura, "height": 800})
+    pagina.goto(f"{app_url}/estrategia")
+    aurora = re.compile(
+        r"unidade \w+ de Aurora Sintética, oferta Consultoria Sintética"
+    )
+
+    pesos = pagina.get_by_role("region", name="Pesos da ordem da fila")
+    pesos.get_by_role("spinbutton", name="Fit").fill("35")
+    pesos.get_by_role("spinbutton", name="Cobertura").fill("20")
+    pesos.get_by_role("button", name="Salvar rascunho").press("Enter")
+    pagina.get_by_role("button", name="Ativar a versão 2 dos pesos").press("Enter")
+    mudam = pesos.get_by_role("list", name="Mudam de posição ou nota")
+    expect(mudam).to_contain_text(aurora)
+    expect(pagina.get_by_role("button", name="Confirmar ativação")).to_be_focused()
+    _nada_passa_da_largura(pagina)
+    pesos.get_by_role("button", name="Cancelar").press("Enter")
+
+    limiar = pagina.get_by_role("region", name="Limiar de Fit")
+    limiar.get_by_role("radio", name="10").press("Space")
+    limiar.get_by_role("button", name="Salvar rascunho").press("Enter")
+    ativar = limiar.get_by_role("button", name="Ativar a versão 2 do limiar")
+    ativar.press("Enter")
+    saem = limiar.get_by_role("list", name="Deixam de ser acionáveis")
+    expect(saem).to_contain_text(aurora)
+    nome = limiar.get_by_label("Seu nome")
+    expect(nome).to_be_focused()
+    nome.fill("Pessoa Sintética")
+
+    outra = pagina.context.new_page()
+    outra.goto(f"{app_url}/estrategia")
+    icp = outra.get_by_role("region", name="Cliente ideal")
+    icp.get_by_label("Obrigatórios").fill("uf:um_de:SP")
+    icp.get_by_role("button", name="Salvar rascunho").press("Enter")
+    icp.get_by_role("button", name="Ativar a versão 2 do cliente ideal").press("Enter")
+    # A prévia do cliente ideal também usa os nomes.
+    expect(icp.get_by_role("list", name="Deixam de ser acionáveis")).to_contain_text(
+        aurora
+    )
+    icp.get_by_label("Seu nome").fill("Pessoa Sintética")
+    icp.get_by_label("Seu nome").press("Enter")
+    expect(outra.get_by_text("Cliente ideal na versão 2 ativado.")).to_be_visible()
+    outra.close()
+
+    pagina.bring_to_front()
+    nome.press("Enter")
+    gerar = limiar.get_by_role("button", name="Gerar a prévia de novo")
+    expect(limiar.get_by_text("O que está em uso mudou.")).to_be_visible()
+    expect(limiar.get_by_text("Limiar 10 ativado.")).to_have_count(0)
+    _nada_passa_da_largura(pagina)
+    gerar.press("Enter")
+    expect(gerar).to_have_count(0)
+    expect(nome).to_be_focused()
+    expect(nome).to_have_value("Pessoa Sintética")
