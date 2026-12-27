@@ -247,6 +247,7 @@ def test_a_porta_tem_as_operacoes_do_contrato() -> None:
         "proxima",
         "executar",
         "reanalisar",
+        "a_ler",
     }
 
 

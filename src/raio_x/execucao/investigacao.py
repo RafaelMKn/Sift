@@ -3,9 +3,11 @@
 import json
 import time
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpcore
 import httpx
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
@@ -71,8 +73,9 @@ from raio_x.orquestracao import (
 from raio_x.orquestracao.disjuntor import EVENTO_DE_ADIAMENTO, chave_da_fonte
 from raio_x.pistas import Node, PolicyGate
 from raio_x.site.reuso import Modo
-from raio_x.site.conector import abrir_transporte
+from raio_x.site.conector import ResolvedorNoPrazo, abrir_transporte
 from raio_x.site.manifesto import MANIFESTO
+from raio_x.site.rede import Resolvedor, resolver_sistema
 from raio_x.site.transporte import EstadoPorDominio, Limites, Transporte
 
 
@@ -114,6 +117,10 @@ def _dns_simulado(_host: str, _porta: int = 443) -> list[str]:
     return ["93.184.216.34"]
 
 
+# Por quanto tempo um robots.txt lido e um domínio encerrado valem no servidor (RFC 9309).
+_VALIDADE_DO_ESTADO_S = 24 * 60 * 60
+
+
 class TransporteDeTeste:
     """Até a guarda de páginas, só respostas em memória. O chamador não fornece cliente nem política."""
 
@@ -128,7 +135,7 @@ class TransporteDeTeste:
     def _dormir(self, segundos: float) -> None:
         self._tempo += segundos
 
-    def abrir(self, cliente: httpx.Client, limites: Limites) -> Transporte:
+    def abrir(self, cliente: httpx.Client | None, limites: Limites) -> Transporte:
         return abrir_transporte(
             limites,
             cliente=cliente,
@@ -142,6 +149,51 @@ class TransporteDeTeste:
         return httpx.Client(
             transport=self._rede, trust_env=False, timeout=Limites().tempo_por_pagina_s
         )
+
+    def resolvedor_do_gate(self) -> Callable[[str], list[str]]:
+        return _dns_simulado
+
+
+class TransporteReal:
+    """A rede pública pelo transporte protegido do site (#447).
+
+    Não recebe cliente nem política: o `Transporte` cria o próprio cliente, que só conecta a
+    endereço público. `rede` e `resolvedor_dns` trocam o socket e o DNS, para os testes.
+    """
+
+    def __init__(
+        self,
+        *,
+        rede: httpcore.NetworkBackend | None = None,
+        resolvedor_dns: Resolvedor = resolver_sistema,
+    ) -> None:
+        self._rede = rede
+        self._dns = resolvedor_dns
+        self._renovar_estado()
+
+    def _renovar_estado(self) -> None:
+        self._desde = time.monotonic()
+        self._estado = EstadoPorDominio(time.monotonic, time.sleep)
+
+    def abrir(self, _cliente: httpx.Client | None, limites: Limites) -> Transporte:
+        if time.monotonic() - self._desde >= _VALIDADE_DO_ESTADO_S:
+            self._renovar_estado()
+        return abrir_transporte(
+            limites,
+            resolvedor_dns=self._dns,
+            rede=self._rede,
+            estado=self._estado,
+        )
+
+    def cliente(self) -> nullcontext[None]:
+        return nullcontext()
+
+    def resolvedor_do_gate(self) -> Callable[[str], list[str]]:
+        return ResolvedorNoPrazo(lambda: Limites().tempo_por_pagina_s, self._dns)
+
+
+# Só estes dois: o de teste (em memória) e o real protegido.
+TRANSPORTES_PERMITIDOS: tuple[type, ...] = (TransporteDeTeste, TransporteReal)
 
 
 def _codigo(estado: str, eventos: list[Linha], itens: list[Linha]) -> str | None:
@@ -190,15 +242,13 @@ class ServicoInvestigacao:
         arm: ArmazenamentoSqlite,
         workspace_id: str,
         *,
-        transporte: TransporteDeTeste | None = None,
+        transporte: TransporteDeTeste | TransporteReal | None = None,
         ia_com_limite: bool | Callable[[], bool] = False,
         agora: Callable[[], datetime] = agora_utc,
         analise: PortaDaAnalise | None = None,
     ) -> None:
-        if transporte is not None and type(transporte) is not TransporteDeTeste:
-            raise ValueError(
-                "A investigação só aceita o transporte protegido de teste."
-            )
+        if transporte is not None and type(transporte) not in TRANSPORTES_PERMITIDOS:
+            raise ValueError("A investigação só aceita um transporte protegido.")
         self.arm = arm
         self.ws = workspace_id
         self.agora = agora
@@ -250,8 +300,29 @@ class ServicoInvestigacao:
         n = self._total(prospecting_run_id)
         sugestao, com_teto = self._sugestao(n)
         return ConsultaDaInvestigacao(
-            n, sugestao, com_teto, self._confirmado("prospeccao:" + prospecting_run_id)
+            n,
+            sugestao,
+            com_teto,
+            self._confirmado("prospeccao:" + prospecting_run_id),
+            self.transporte is not None,
         )
+
+    def a_ler(self) -> int:
+        """Investigações confirmadas, com site, que o consumidor vai ler."""
+        with self.eventos.transacao():
+            linhas = self.arm.tx.execute(
+                "SELECT investigation_run_id FROM investigation_run WHERE workspace_id=?"
+                " AND tipo_origem='prospeccao' AND estado IN ('na_fila','rodando')",
+                (self.ws,),
+            ).fetchall()
+            return sum(
+                bool(
+                    (alvo := self._alvo(run))
+                    and self._confirmado(alvo["livro"])
+                    and self._dominios(run)
+                )
+                for (run,) in linhas
+            )
 
     def iniciar(
         self,
@@ -714,7 +785,7 @@ class ServicoInvestigacao:
     def _orquestrador(
         self,
         run: str,
-        cliente: httpx.Client,
+        cliente: httpx.Client | None,
         livro: BudgetLedger,
         extrator: CnpjConfirmadoNoSite,
         *,
@@ -756,7 +827,7 @@ class ServicoInvestigacao:
             alvo=run,
             adaptadores=[leitor],
             avaliador_de_politica=PolicyGate(
-                resolvedor=_dns_simulado, guardrail_url=avaliar_url
+                resolvedor=transporte.resolvedor_do_gate(), guardrail_url=avaliar_url
             ),
             limite_de_acoes=self.limites.acoes_por_candidato,
             objetivo=OBJETIVO,

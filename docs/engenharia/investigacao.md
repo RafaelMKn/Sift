@@ -2,7 +2,14 @@
 
 A seleção da prévia cria uma execução por candidato. A confirmação de orçamento e sites permite usar essas mesmas execuções. A captura é da [#350](https://github.com/RafaelMKn/Sift/issues/350), a ligação ao servidor é da [#383](https://github.com/RafaelMKn/Sift/issues/383) e a tela é da [#357](https://github.com/RafaelMKn/Sift/issues/357).
 
-**A leitura real segue desligada.** O comando `raio-x web` monta a investigação para consultar e confirmar. Sem transporte, as execuções novas ficam na fila. Até a guarda da #353, só a injeção de `TransporteDeTeste` em `cli.ligar_investigacao` ativa o consumidor. Essa injeção fornece respostas HTTP em memória e DNS simulado. O leitor usa `abrir_transporte`, política de fontes e proteção de URL. Não há opção HTTP ou da linha de comando para trocar o transporte.
+**A leitura de sites vem desligada** ([#447](https://github.com/RafaelMKn/Sift/issues/447)). `raio-x web` monta a investigação para consultar e confirmar; sem transporte, as execuções ficam na fila e nenhuma conexão é aberta. `--ler-sites` ou `SIFT_LER_SITES=1` entrega a `cli.ligar_investigacao` um `TransporteReal` e liga o consumidor. Outro valor da variável recusa a subida. A [instalação](../instalacao.md#ligar-a-leitura-de-sites) diz como ligar e desligar.
+
+| Transporte | O que faz |
+| --- | --- |
+| `TransporteReal` | Rede pública por `abrir_transporte`: política de fontes, só endereço público, robots.txt, ritmo e limites. O `Transporte` cria o próprio cliente. O estado por domínio (ritmo, robots.txt, domínios encerrados) vale entre leituras e é renovado a cada 24 horas |
+| `TransporteDeTeste` | Respostas HTTP em memória e DNS simulado |
+
+A ligação aceita só esses dois tipos, sem subclasse. Não há opção HTTP para ligar a leitura nem para trocar o transporte. A retenção de 90 dias roda antes do consumidor; se falhar, o servidor não sobe. Com a leitura ligada, a subida informa só a quantidade de investigações confirmadas na fila (`na_fila` ou `rodando`; as pausadas ficam de fora).
 
 | Módulo em `raio_x.execucao` | O que tem |
 | --- | --- |
@@ -71,7 +78,7 @@ O leitor recebe uma função que abre o transporte e a chama uma vez por leitura
 
 ## Reuso de uma leitura de site
 
-Na [#395](https://github.com/RafaelMKn/Sift/issues/395), `ServicoInvestigacao._orquestrador` injeta `LeiturasSqlite` e `Eventos` no leitor. O roteador avalia a ação pelo [Policy Gate](pistas.md) antes de entregá-la ao leitor. Essa validação chama o resolvedor simulado uma vez, inclusive no reuso. Depois de validar a ação, `LeitorComCaptura.executar` chama `site.reuso.obter` antes de abrir o transporte. Quando a leitura ainda vale, o transporte não faz DNS nem pedidos de robots.txt ou HTTP.
+Na [#395](https://github.com/RafaelMKn/Sift/issues/395), `ServicoInvestigacao._orquestrador` injeta `LeiturasSqlite` e `Eventos` no leitor. O roteador avalia a ação pelo [Policy Gate](pistas.md) antes de entregá-la ao leitor. Essa validação chama o resolvedor do transporte uma vez, inclusive no reuso: o DNS simulado no de teste; no real, o DNS do sistema, com o prazo de uma página. Depois de validar a ação, `LeitorComCaptura.executar` chama `site.reuso.obter` antes de abrir o transporte. Quando a leitura ainda vale, o transporte não faz DNS nem pedidos de robots.txt ou HTTP; no transporte real, resta a consulta de DNS do Policy Gate.
 
 1. A porta `LeiturasGuardadas.ultima` recebe Workspace, domínio pedido, fonte e política. A consulta exige o item `ler_site` concluído para aquele recurso, sem falha registrada, e exclui execuções em cancelamento ou canceladas. A URL final serve para interpretar a página, mesmo se o endereço pedido mudou por redirecionamento.
 2. A consulta escolhe a captura mais recente e desempata pela ordem de gravação. Só entram as páginas da tentativa que concluiu o item, na ordem do checkpoint. Uma falha de página secundária permite aproveitar as demais páginas legíveis dessa tentativa.
@@ -221,7 +228,7 @@ Um CNPJ diferente não reprova o candidato; a execução termina com a meta não
 
 As recusas de prospecção usam `detail.codigo` e `detail.mensagem`. Prospecção ausente ou de outro Workspace devolve 404, conflito de seleção, limites ou início devolve 409, entrada inválida devolve 422 e ligação ausente devolve 503.
 
-`PortaInvestigacao` tem `consultar`, `iniciar`, `atualizar`, `informar_sites`, `listar`, `ler`, `pausar`, `cancelar`, `retomar`, `proxima` e `executar`. O Workspace é o do serviço; nenhuma operação o recebe.
+`PortaInvestigacao` tem `consultar`, `iniciar`, `atualizar`, `informar_sites`, `listar`, `ler`, `pausar`, `cancelar`, `retomar`, `proxima`, `executar` e `a_ler` (quantas confirmadas há para ler). `consultar` devolve também `leitura_ativa`, que diz à tela se confirmar inicia a leitura. O Workspace é o do serviço; nenhuma operação o recebe.
 
 | `codigo` | Quando |
 | --- | --- |
@@ -255,10 +262,12 @@ Nenhum evento, log, erro ou `repr` destes módulos traz domínio, URL, CNPJ ou n
 
 - O charset declarado só em `<meta charset>` não é usado: vale o do cabeçalho ou UTF-8, a mesma regra do conector de site. O trecho e o Snapshot continuam coerentes entre si.
 - Uma falha ao gravar conta no orquestrador como falha da fonte e entra na contagem do disjuntor dela.
-- A guarda de 90 dias do conteúdo é da [#353](https://github.com/RafaelMKn/Sift/issues/353) e precisa existir antes de ler site real.
+- A primeira leitura de um site real é prova manual ([#57](https://github.com/RafaelMKn/Sift/issues/57)): nenhum teste abre rede externa.
 
 ## Testes
 
 Ficam em `tests/investigacao/`, com dados sintéticos, SQLite temporário e um `httpx.MockTransport`; nada abre rede nem chama IA. `test_captura_paginas.py` compara o resultado com o de `ConectorSite` em cada situação de site, e `test_investigacao_fluxo.py` roda o leitor no orquestrador durável.
+
+`test_ler_sites.py` cobre a chave que liga a leitura e, pela ligação de `cli`, as proteções do transporte real contra um servidor local: só o socket e o DNS são trocados, e uma conexão externa reprova o teste.
 
 Os testes de serviço e da API estão em `test_investigacao_servico.py` e `test_investigacao_web.py`. Eles cobrem a disputa entre processos, a queda após captura e o contrato HTTP da tela.

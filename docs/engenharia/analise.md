@@ -16,14 +16,14 @@ A leitura sai no campo `analise` do bloco da investigação (`GET /api/tarefas/{
 
 ## Reanálise quando o Portfólio muda
 
-`POST /api/prospeccoes/{prospecting_run_id}/reanalise` recebe `{"confirmacao_orcamento": {"tokens": N}}`. Entram as oportunidades vigentes, dos alvos já analisados nesta prospecção, cuja oferta ativa mudou. Claim que venceu ou mudou, oferta nova e oferta arquivada não contam.
+`POST /api/prospeccoes/{prospecting_run_id}/reanalise` recebe `{"confirmacao_orcamento": {"tokens": N}}`. Entram as oportunidades vigentes, dos alvos já analisados nesta prospecção, cuja oferta ativa mudou ou cuja análise parou por `sem_orcamento_de_tokens` ou `falha_do_provedor`. Claim que venceu ou mudou, oferta nova, oferta arquivada e pendência por falta de evidência não contam.
 
-- Cada alvo ganha uma execução própria, só com as ofertas mudadas. A execução não relê fonte: usa as páginas e os Claims da última análise encerrada do alvo, sem rede.
+- Cada alvo ganha uma execução própria, só com as ofertas mudadas. A execução não relê fonte: usa as páginas e os Claims da última análise encerrada do alvo que chegou à cobertura, sem rede. A que falhou antes de registrar os Claims não serve de origem.
 - A lista de ofertas é congelada no primeiro passo, que segue para cobertura, Fit e oportunidade.
 - Os tokens saem do orçamento `reanalise:<id do pedido>`, com o limite confirmado no corpo, dividido entre as execuções do pedido. O orçamento da prospecção não muda.
 - A resposta traz `criada` e `execucoes` (`investigation_run_id`, `estado`, `ofertas`): 201 quando o pedido criou alguma, 200 quando não. Repetir devolve as que ainda estão abertas; a lista vazia indica que não há nada a refazer. Pedidos simultâneos são serializados pela transação de escrita.
 - Evidência vencida ou de fonte restrita não sustenta o Fit: a oportunidade é regravada sem ele, sem consultar a IA.
-- Sem saldo, a oportunidade é gravada com a oferta nova e `sem_orcamento_de_tokens`, como na primeira análise; um novo pedido não a lista até a oferta mudar outra vez.
+- Sem saldo, a oportunidade é gravada com a oferta nova e `sem_orcamento_de_tokens`, como na primeira análise; um novo pedido a refaz, com o saldo dele. O mesmo vale para `falha_do_provedor`. O que já concluiu (o Fit gravado e as outras ofertas) não é pedido nem cobrado de novo, e depois do sucesso o pedido repetido não a lista.
 - Prospecção inexistente ou de outro Workspace responde o mesmo 404.
 
 A análise e a reanálise não são tarefas: `/api/tarefas/{id}`, `/itens` e `/eventos` respondem 404 para o id `ana-`. Como no restante da fila, as execuções só andam com o transporte ligado.

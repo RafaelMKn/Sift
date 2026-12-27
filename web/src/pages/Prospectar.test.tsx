@@ -821,7 +821,7 @@ describe("seleção: automática e manual passam pela mesma operação", () => {
     await usuario.click(botao("Selecionar todos os candidatos"));
     await screen.findByRole("heading", { level: 2, name: "Seleção feita" });
     expect(
-      screen.getByText(/confirmar não inicia leituras reais/i),
+      await screen.findByText(/confirmar não inicia leituras reais/i),
     ).toBeVisible();
     expect(screen.getAllByRole("link")).toHaveLength(1);
     expect(

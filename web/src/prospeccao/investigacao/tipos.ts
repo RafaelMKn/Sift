@@ -35,6 +35,8 @@ export interface OrcamentoDaProspeccao {
   ia_com_limite: boolean | null;
   /** Nulo antes da confirmação; "incompleto" se ela existe, mas falta um dos limites. */
   confirmado: LimitesDaInvestigacao | "incompleto" | null;
+  /** O servidor lê os sites: confirmar inicia a leitura deles. */
+  leitura_ativa: boolean;
 }
 
 export interface InicioDaInvestigacao {

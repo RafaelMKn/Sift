@@ -26,6 +26,7 @@ from test_investigacao_web import pedido, selecionar
 from raio_x import cli, proposicao_ia
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.erros import ConteudoVencido
+from raio_x.execucao import reanalise
 from raio_x.execucao.analise import ServicoAnalise
 from raio_x.execucao.analise_passos import IA
 from raio_x.execucao.investigacao import ServicoInvestigacao, TransporteDeTeste
@@ -569,3 +570,191 @@ def test_reanalise_pela_api(tmp_path) -> None:
         alheia = c.post(reanalise, json=corpo)
     assert inexistente.status_code == alheia.status_code == 404
     assert inexistente.json() == alheia.json()
+
+
+# ------------------------------------------------- refazer depois de falha passageira (#447)
+def _codigo_vigente(cena, oferta_id):
+    (vigente,) = [
+        v
+        for v in cena.arm.oportunidades.listar_vigentes(WS)
+        if v["oferta_id"] == oferta_id
+    ]
+    lida = cena.analise()._oportunidades.obter(WS, vigente["oportunidade_id"])
+    return lida.codigo_da_proposicao
+
+
+def _quebrar(cena, chamada):
+    """A IA simulada passa a falhar nesta chamada; devolve como consertar."""
+    boa = cena.ia.ia
+
+    def falhar(*_args, **_kwargs):
+        raise RuntimeError("provedor sintético fora do ar")
+
+    campo = {"fit": "cliente_fit", "proposta": "executar"}[chamada]
+    cena.ia.ia = replace(boa, **{campo: falhar})
+    return lambda: setattr(cena.ia, "ia", boa)
+
+
+@pytest.mark.parametrize("chamada", ["fit", "proposta"])
+def test_falha_do_provedor_entra_no_proximo_pedido_e_conclui(
+    arm: ArmazenamentoSqlite, chamada: str
+) -> None:
+    cena = Cena(arm)
+    boas = vigentes(arm)
+    cena.portfolio.mudar(1, B2)
+    consertar = _quebrar(cena, chamada)
+    cena.reanalisar()
+    cena.correr()
+    assert _codigo_vigente(cena, "b") == "falha_do_provedor"
+    consertar()
+    cena.ia.pedidos.clear()
+    feito = cena.reanalisar()
+    assert feito.criada
+    assert [e.ofertas for e in feito.execucoes] == [("b",)]
+    cena.correr()
+    assert _codigo_vigente(cena, "b") == "proposta"
+    # O Fit que já tinha concluído não é pedido nem cobrado outra vez.
+    esperado = ["fit", "proposta"] if chamada == "fit" else ["proposta"]
+    assert [t for t, _ in cena.ia.pedidos] == esperado
+    assert vigentes(arm)["a"] == boas["a"]
+    cena.ia.pedidos.clear()
+    gasto = livros(arm, "reanalise")
+    assert cena.reanalisar().execucoes == ()
+    cena.correr()
+    assert not cena.ia.pedidos and livros(arm, "reanalise") == gasto
+
+
+def test_sem_saldo_entra_no_proximo_pedido_e_conclui(arm: ArmazenamentoSqlite) -> None:
+    cena = Cena(arm)
+    cena.portfolio.mudar(1, B2)
+    cena.reanalisar(tokens=10)
+    cena.correr()
+    assert _codigo_vigente(cena, "b") == "sem_orcamento_de_tokens"
+    feito = cena.reanalisar()
+    assert feito.criada
+    assert [e.ofertas for e in feito.execucoes] == [("b",)]
+    cena.correr()
+    assert _codigo_vigente(cena, "b") == "proposta"
+    assert cena.ia.pedidos == [("fit", (B2,)), ("proposta", (B2,))]
+    assert cena.reanalisar().execucoes == ()
+
+
+def test_pendente_por_falta_de_evidencia_nao_entra(arm: ArmazenamentoSqlite) -> None:
+    cena = Cena(arm)
+    cena.portfolio.mudar(1, B2)
+    cena.agora.avancar(days=200)
+    cena.reanalisar()
+    cena.correr()
+    assert _codigo_vigente(cena, "b") not in (
+        "falha_do_provedor",
+        "sem_orcamento_de_tokens",
+    )
+    assert cena.reanalisar().execucoes == ()
+
+
+def test_analise_que_falhou_antes_dos_claims_nao_vira_origem(
+    arm: ArmazenamentoSqlite,
+) -> None:
+    cena = Cena(arm)
+    ((boa, investigacao),) = arm.tx.execute(
+        "SELECT investigation_run_id,escopo FROM work_item"
+        " WHERE acao='preparar_analise'"
+    ).fetchall()
+    (plano,) = arm.tx.execute(
+        "SELECT resultado_parcial FROM work_item WHERE investigation_run_id=?"
+        " AND acao='preparar_analise'",
+        (boa,),
+    ).fetchone()
+    # Uma segunda análise do mesmo alvo, que falhou com o plano feito e sem Claims.
+    falha = "ana-falhou-sintetica"
+    s = cena.analise()
+    with arm.execucao.transacao():
+        arm.execucao.inserir_execucao(
+            WS, falha, "prospeccao", P, "2026-01-01T00:00:00Z"
+        )
+        s._enfileirar(falha, "preparar_analise", investigacao + "-outra")
+        arm.tx.execute(
+            "UPDATE work_item SET estado='concluido', resultado_parcial=?"
+            " WHERE investigation_run_id=?",
+            (plano, falha),
+        )
+        for mudanca in (
+            "estado='rodando'",
+            "estado='falhou', terminada_em=criada_em, motivo='erro_interno'",
+        ):
+            arm.tx.execute(
+                f"UPDATE investigation_run SET {mudanca}"  # noqa: S608
+                " WHERE investigation_run_id=?",
+                (falha,),
+            )
+    cena.portfolio.mudar(1, B2)
+    (execucao,) = cena.reanalisar().execucoes
+    (escopo,) = arm.tx.execute(
+        "SELECT escopo FROM work_item WHERE investigation_run_id=?",
+        (execucao.investigation_run_id,),
+    ).fetchone()
+    assert reanalise.ler_escopo(escopo).origem == boa
+    cena.correr()
+    assert _codigo_vigente(cena, "b") == "proposta"
+
+
+def test_analise_de_outra_prospeccao_nao_entra(arm: ArmazenamentoSqlite) -> None:
+    cena = Cena(arm)
+    ((run,),) = arm.tx.execute(
+        "SELECT investigation_run_id FROM work_item WHERE acao='preparar_analise'"
+    ).fetchall()
+    base = cena.analise()._db
+    assert [
+        linha["investigation_run_id"]
+        for linha in base.analises_da_prospeccao(P, "preparar_analise")
+    ] == [run]
+    assert base.analises_da_prospeccao("outra-prospeccao", "preparar_analise") == []
+
+
+def test_execucao_aberta_cobre_so_a_lista_congelada(
+    arm: ArmazenamentoSqlite,
+) -> None:
+    cena = Cena(arm)
+    cena.portfolio.mudar(1, B2)
+    (primeira,) = cena.reanalisar().execucoes
+    run = primeira.investigation_run_id
+    # A oferta muda entre o pedido e o passo 1: o congelado é o texto novo.
+    cena.portfolio.mudar(1, "marca-congelada")
+    s = cena.analise()
+
+    def cair(*_args):
+        raise Queda
+
+    # A reanálise não usa `_fazer` no passo 1: a primeira chamada é a do passo seguinte.
+    s._fazer = cair
+    with pytest.raises(Queda):
+        s.executar(run)
+    item, *_ = arm.execucao.listar_work_items(WS, run)
+    assert item["estado"] == "concluido" and item["resultado_parcial"]
+    repetido = cena.reanalisar()
+    assert not repetido.criada
+    assert [e.investigation_run_id for e in repetido.execucoes] == [run]
+    # Mudou depois do congelamento: a execução aberta não cobre.
+    cena.portfolio.mudar(1, "marca-depois-do-congelamento")
+    assert cena.reanalisar().criada
+
+
+@pytest.mark.parametrize(
+    ("ultima", "entra"),
+    [("proposta", False), ("provedor_sem_teto", True), ("ia_nao_configurada", True)],
+)
+def test_tentativa_posterior_decide_se_a_oferta_ainda_entra(
+    arm: ArmazenamentoSqlite, ultima: str, entra: bool
+) -> None:
+    cena = Cena(arm)
+    cena.portfolio.mudar(1, B2)
+    _quebrar(cena, "proposta")
+    cena.reanalisar()
+    cena.correr()
+    assert _codigo_vigente(cena, "b") == "falha_do_provedor"
+    s = cena.analise()
+    origens, tentativas, _ = s._analises_anteriores(P)
+    (chave,) = [c for c in tentativas if c[1] == "b"]
+    atuais = {o.oferta_id: o for o in cena.portfolio.ofertas}
+    falharam = s._que_falharam(origens, atuais, {**tentativas, chave: ultima})
+    assert (chave in falharam) is entra

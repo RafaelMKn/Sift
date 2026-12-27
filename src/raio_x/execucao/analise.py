@@ -35,6 +35,7 @@ from raio_x.evidencias.servico import FONTES_SITE
 from raio_x.execucao import alvo, analise_passos, cadastro, reanalise
 from raio_x.execucao.analise_modelo import (
     Analise,
+    CodigoDaAnalise,
     CodigoDoSite,
     FitAvaliado,
     Passo,
@@ -93,6 +94,13 @@ _RECURSOS = {
     Passo.OPORTUNIDADE: "oferta",
 }
 _DECISIVOS = (Passo.PREPARAR, Passo.OPORTUNIDADE)
+# Falhas que um novo pedido de reanálise tenta de novo, sem a oferta mudar.
+_PASSAGEIRAS = frozenset(
+    {str(CodigoDaAnalise.SEM_SALDO), str(CodigoDaProposicao.FALHA_DO_PROVEDOR)}
+)
+_SEM_PROVEDOR = frozenset(
+    {str(CodigoDaAnalise.SEM_IA), str(CodigoDaProposicao.PROVEDOR_SEM_TETO)}
+)
 
 LerCadastroAberto = Callable[[], AbstractContextManager[cadastro.LerCadastro]]
 
@@ -289,6 +297,46 @@ class ServicoAnalise:
                 self._enfileirar(run, Passo.PREPARAR, investigation_run_id)
             return run
 
+    def _analises_anteriores(
+        self, prospecting_run_id: str
+    ) -> tuple[
+        dict[Alvo, str],
+        dict[tuple[Alvo, str], str],
+        list[tuple[str, str, Alvo, dict[str, str]]],
+    ]:
+        """Das análises da prospecção: origens, últimas tentativas e reanálises abertas."""
+        origens: dict[Alvo, str] = {}
+        tentativas: dict[tuple[Alvo, str], str] = {}
+        abertas: list[tuple[str, str, Alvo, dict[str, str]]] = []
+        for linha in self._db.analises_da_prospeccao(
+            prospecting_run_id, Passo.PREPARAR
+        ):
+            run, estado = linha["investigation_run_id"], linha["estado"]
+            pedido = reanalise.ler_escopo(linha["escopo"])
+            gravado = linha["resultado_parcial"]
+            plano = (
+                None if gravado is None else _plano_de(json.loads(gravado)["conteudo"])
+            )
+            if pedido and estado in _ABERTAS:
+                # Antes do passo 1, vale o que o pedido anotou; depois, o congelado.
+                cobertas = (
+                    pedido.ofertas
+                    if plano is None
+                    else {o.oferta_id: reanalise.marca(o) for o in plano.ofertas}
+                )
+                abertas.append((run, estado, pedido.alvo, cobertas))
+            elif estado not in _ABERTAS and plano and plano.resolucao.alvo:
+                itens = self._itens(run)
+                # Sem chegar à cobertura, a análise não registrou os Claims da origem.
+                if not pedido and any(i["acao"] == Passo.COBERTURA for i in itens):
+                    origens[plano.resolucao.alvo] = run
+                for i in itens:
+                    if i["acao"] == Passo.OPORTUNIDADE and i["estado"] == "concluido":
+                        tentativas[plano.resolucao.alvo, i["escopo"]] = i[
+                            "resultado_parcial"
+                        ]["oferta"]["codigo_da_ia"]
+        return origens, tentativas, abertas
+
     def reanalisar(
         self, prospecting_run_id: str, *, tokens: int
     ) -> ReanaliseDaProspeccao:
@@ -299,42 +347,22 @@ class ServicoAnalise:
         p = prospecting_run_id
         with self.arm.execucao.transacao():
             atuais = {o.oferta_id: o for o in self._ofertas()}
-            origens: dict[Alvo, str] = {}
-            abertas: list[tuple[str, str, Alvo, dict[str, str]]] = []
-            for linha in self._db.analises_da_prospeccao(p, Passo.PREPARAR):
-                run, estado = linha["investigation_run_id"], linha["estado"]
-                pedido = reanalise.ler_escopo(linha["escopo"])
-                gravado = linha["resultado_parcial"]
-                plano = (
-                    None
-                    if gravado is None
-                    else _plano_de(json.loads(gravado)["conteudo"])
-                )
-                if pedido and estado in _ABERTAS:
-                    # Antes do passo 1, vale o que o pedido anotou; depois, o congelado.
-                    cobertas = (
-                        pedido.ofertas
-                        if plano is None
-                        else {o.oferta_id: reanalise.marca(o) for o in plano.ofertas}
-                    )
-                    abertas.append((run, estado, pedido.alvo, cobertas))
-                elif (
-                    not pedido
-                    and estado not in _ABERTAS
-                    and plano
-                    and plano.resolucao.alvo
-                ):
-                    origens[plano.resolucao.alvo] = run
+            origens, tentativas, abertas = self._analises_anteriores(p)
             faltam: dict[Alvo, dict[str, str]] = {}
             execucoes: dict[str, ExecucaoDaReanalise] = {}
-            for mudada in self._oportunidades.ofertas_mudadas(self.ws, atuais.values()):
-                if mudada.alvo not in origens:
-                    continue
-                marca = reanalise.marca(atuais[mudada.oferta_id])
+            a_refazer = {
+                (m.alvo, m.oferta_id)
+                for m in self._oportunidades.ofertas_mudadas(self.ws, atuais.values())
+                if m.alvo in origens
+            } | self._que_falharam(origens, atuais, tentativas)
+            for alvo_da_oferta, oferta_id in sorted(
+                a_refazer, key=lambda x: (x[0].tipo, x[0].id, x[1])
+            ):
+                marca = reanalise.marca(atuais[oferta_id])
                 cobre = [
                     a
                     for a in abertas
-                    if a[2] == mudada.alvo and a[3].get(mudada.oferta_id) == marca
+                    if a[2] == alvo_da_oferta and a[3].get(oferta_id) == marca
                 ]
                 if cobre:
                     run, estado, _, cobertas = cobre[0]
@@ -342,7 +370,7 @@ class ServicoAnalise:
                         run, estado, tuple(sorted(cobertas))
                     )
                 else:
-                    faltam.setdefault(mudada.alvo, {})[mudada.oferta_id] = marca
+                    faltam.setdefault(alvo_da_oferta, {})[oferta_id] = marca
             if faltam:
                 pedido_id = novo_id()
                 self._orcamento(reanalise.orcamento_id(pedido_id)).abrir(
@@ -362,6 +390,31 @@ class ServicoAnalise:
                         run, "na_fila", tuple(sorted(ofertas))
                     )
         return ReanaliseDaProspeccao(p, bool(faltam), tuple(execucoes.values()))
+
+    def _que_falharam(
+        self,
+        origens: dict[Alvo, str],
+        ofertas: dict[str, OfertaAnalisada],
+        tentativas: dict[tuple[Alvo, str], str],
+    ) -> set[tuple[Alvo, str]]:
+        """Ofertas cuja análise vigente parou por falta de saldo ou por falha do provedor.
+
+        Uma tentativa posterior que concluiu com outro resultado tira a oferta da lista, mesmo
+        quando a análise gravada não muda. Um pedido sem IA disponível não conta como tentativa.
+        """
+        falharam = set()
+        for alvo_da_oferta in origens:
+            for oferta_id in ofertas:
+                vigente = self._oportunidades.vigente(
+                    self.ws, alvo_da_oferta, oferta_id
+                )
+                if vigente is None:
+                    continue
+                codigo = vigente.codigo_da_proposicao
+                ultima = tentativas.get((alvo_da_oferta, oferta_id), codigo)
+                if codigo in _PASSAGEIRAS and ultima in _PASSAGEIRAS | _SEM_PROVEDOR:
+                    falharam.add((alvo_da_oferta, oferta_id))
+        return falharam
 
     def _reanalise_de(self, run: str) -> reanalise.Pedido | None:
         escopo = self._investigacao_de(run)
