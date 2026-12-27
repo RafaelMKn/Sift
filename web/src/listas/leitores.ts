@@ -57,10 +57,17 @@ const camposDoLead = {
   escopo: texto,
   empresa: empresaOpcional,
 };
+/** Campo que um servidor anterior à #481 não manda. */
+const opcional =
+  <T>(ler: (v: unknown) => T) =>
+  (v: unknown) =>
+    v === undefined ? undefined : ler(v);
+
 const lead = objeto<Lead>(camposDoLead);
 const leadComEntrega = objeto<LeadComEntrega>({
   ...camposDoLead,
   ja_entregue: logico,
+  posicao: opcional(ouNulo(inteiro)),
 });
 const motivoDoLead = codigo(MOTIVOS_DO_LEAD_BLOQUEADO);
 const leadDaPesquisa = objeto<LeadDaPesquisa>({
@@ -114,6 +121,7 @@ export const lerAcionaveis = objeto<Acionaveis>({
   acionaveis: lista(leadComEntrega),
   nao_conferidos: lista(lead),
   proxima: ouNulo(texto),
+  total: opcional(ouNulo(inteiro)),
 });
 export const lerBloqueio = bloqueio;
 export const lerAlterados = objeto<{ alterados: number }>({
