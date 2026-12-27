@@ -2448,6 +2448,16 @@
               }
             ],
             "title": "Versao Ativa"
+          },
+          "versoes_da_previa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersoesVistasNaPrevia"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2475,6 +2485,16 @@
               }
             ],
             "title": "Versao Ativa"
+          },
+          "versoes_da_previa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersoesVistasNaPrevia"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3779,6 +3799,52 @@
           "pesos"
         ],
         "title": "VersoesEmUsoNaPrevia",
+        "type": "object"
+      },
+      "VersoesVistasNaPrevia": {
+        "additionalProperties": false,
+        "description": "As três versões em uso quando a prévia foi gerada; nulo quer dizer nenhuma.",
+        "properties": {
+          "icp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icp"
+          },
+          "pesos": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pesos"
+          },
+          "politica": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Politica"
+          }
+        },
+        "required": [
+          "icp",
+          "politica",
+          "pesos"
+        ],
+        "title": "VersoesVistasNaPrevia",
         "type": "object"
       },
       "_Analise": {

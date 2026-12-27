@@ -89,6 +89,8 @@ export function usePrevia(
     erro,
     velha,
     conferir,
+    /** O servidor recusou: a prévia já não vale. */
+    vencer: () => setMudou(true),
     gerar: () => setRodada((n) => n + 1),
   };
 }

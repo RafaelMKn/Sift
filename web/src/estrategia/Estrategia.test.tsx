@@ -170,7 +170,12 @@ describe("limiar de Fit", () => {
     expect(envios()).toEqual([
       [
         "/api/estrategia/politica/ativacao",
-        { versao: 2, versao_ativa: 1, autor: "Pessoa Sintética" },
+        {
+          versao: 2,
+          versao_ativa: 1,
+          autor: "Pessoa Sintética",
+          versoes_da_previa: { icp: 1, politica: 1, pesos: null },
+        },
       ],
     ]);
   });
@@ -189,7 +194,37 @@ describe("limiar de Fit", () => {
     expect(envios()).toEqual([]);
   });
 
-  it("fecha a confirmação quando outra versão entrou em uso", async () => {
+  it("recusada pelo servidor, pede outra prévia sem fechar a confirmação", async () => {
+    const envios = servir(
+      () => COM_RASCUNHO,
+      () => recusa(409, "estrategia_mudou", "Outra versão entrou em uso."),
+    );
+    abrir();
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Ativar a versão 2 do limiar",
+      }),
+    );
+    expect(await screen.findByText(/Não há o que comparar/)).toBeVisible();
+    await userEvent.type(screen.getByLabelText(/Seu nome/), "Pessoa");
+    await userEvent.click(botao("Confirmar ativação"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Outra versão entrou em uso.",
+    );
+    expect(botao("Gerar a prévia de novo")).toHaveFocus();
+    expect(botao("Confirmar ativação")).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    await userEvent.click(botao("Confirmar ativação"));
+    expect(envios()).toHaveLength(1);
+    await userEvent.click(botao("Gerar a prévia de novo"));
+    expect(await screen.findByText(/Não há o que comparar/)).toBeVisible();
+    expect(screen.getByLabelText(/Seu nome/)).toHaveValue("Pessoa");
+  });
+
+  it("sem prévia, fecha a confirmação quando outra versão entrou em uso", async () => {
+    previa = () => recusa(500, "estrategia_falhou", "Falhou.");
     servir(
       () => COM_RASCUNHO,
       () => recusa(409, "estrategia_mudou", "Outra versão entrou em uso."),
@@ -305,7 +340,14 @@ describe("pesos", () => {
       await screen.findByText("Pesos na versão 2 ativados."),
     ).toHaveFocus();
     expect(envios()).toEqual([
-      ["/api/estrategia/pesos/ativacao", { versao: 2, versao_ativa: null }],
+      [
+        "/api/estrategia/pesos/ativacao",
+        {
+          versao: 2,
+          versao_ativa: null,
+          versoes_da_previa: expect.objectContaining({ pesos: null }),
+        },
+      ],
     ]);
   });
 });
@@ -658,7 +700,12 @@ describe("cliente ideal e falhas de leitura", () => {
       ],
       [
         "/api/estrategia/icp/ativacao",
-        { versao: 1, versao_ativa: null, autor: "Pessoa" },
+        {
+          versao: 1,
+          versao_ativa: null,
+          autor: "Pessoa",
+          versoes_da_previa: expect.objectContaining({ icp: null }),
+        },
       ],
     ]);
   });

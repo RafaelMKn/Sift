@@ -1,7 +1,7 @@
 // O que o limiar e o cliente ideal têm em comum: rascunhos, confirmação para ativar e quem ativou.
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Confirmacao } from "./Confirmacao";
-import type { ErroDaEstrategia, TipoDaPrevia } from "./fonte";
+import type { ErroDaEstrategia, TipoDaPrevia, VersoesVistas } from "./fonte";
 import { Previa, usePrevia, VERSAO_ATIVADA } from "./Previa";
 import { useEnvio } from "./useEnvio";
 
@@ -10,6 +10,13 @@ export interface Falha {
   campo: string;
   mensagem: string;
   limpar: () => void;
+}
+
+/** O que a confirmação sabe da prévia aberta. */
+interface DaPrevia {
+  conferir: () => Promise<boolean>;
+  vistas?: VersoesVistas;
+  vencer: () => void;
 }
 
 interface Item {
@@ -35,7 +42,11 @@ interface Props {
   /** Qual prévia a confirmação mostra, e a versão em uso desta tela. */
   previa: { tipo: TipoDaPrevia; ativa: number | null };
   confirmacao: (versao: number) => { titulo: string; texto: string };
-  ativar: (versao: number, autor: string) => Promise<unknown>;
+  ativar: (
+    versao: number,
+    autor: string,
+    vistas?: VersoesVistas,
+  ) => Promise<unknown>;
   ativado: (versao: number) => string;
   recarregar: () => void;
 }
@@ -69,21 +80,20 @@ export function Versionado(props: Props) {
       recarregar();
     });
 
-  const ativar = (
-    versao: number,
-    autor: string,
-    conferir: () => Promise<boolean>,
-  ) =>
+  const ativar = (versao: number, autor: string, daPrevia: DaPrevia) =>
     enviar(async () => {
       setAviso("");
-      if (!(await conferir())) return;
+      if (!(await daPrevia.conferir())) return;
       try {
-        await props.ativar(versao, autor);
+        await props.ativar(versao, autor, daPrevia.vistas);
       } catch (e) {
-        // A tela ficou velha: fecha a confirmação e mostra o que vale agora.
+        // A tela ficou velha: pede outra prévia; sem prévia, fecha a confirmação.
         if ((e as ErroDaEstrategia).codigo === "estrategia_mudou") {
-          focarAlerta.current = true;
-          setConfirmando(null);
+          if (daPrevia.vistas) daPrevia.vencer();
+          else {
+            focarAlerta.current = true;
+            setConfirmando(null);
+          }
           recarregar();
         }
         // Na ativação não há campo digitado: a mensagem fica no aviso geral.
@@ -148,7 +158,7 @@ export function Versionado(props: Props) {
           enviando={enviando}
           semNome={props.semNome}
           recarregar={recarregar}
-          aoConfirmar={(autor, conferir) => ativar(aberta, autor, conferir)}
+          aoConfirmar={(autor, daPrevia) => ativar(aberta, autor, daPrevia)}
           aoCancelar={() => cancelar(aberta)}
         />
       )}
@@ -181,7 +191,7 @@ function Ativacao(props: {
   enviando: boolean;
   semNome?: boolean;
   recarregar: () => void;
-  aoConfirmar: (autor: string, conferir: () => Promise<boolean>) => void;
+  aoConfirmar: (autor: string, daPrevia: DaPrevia) => void;
   aoCancelar: () => void;
 }) {
   const previa = usePrevia(props.tipo, props.versao, props.ativa);
@@ -216,7 +226,16 @@ function Ativacao(props: {
       previa={
         <Previa previa={previa} botaoDeGerar={botaoDeGerar} aoGerar={gerar} />
       }
-      aoConfirmar={(autor) => props.aoConfirmar(autor, conferir)}
+      aoConfirmar={(autor) =>
+        props.aoConfirmar(autor, {
+          conferir,
+          vistas: previa.dados?.versoes,
+          vencer: () => {
+            previa.vencer();
+            setRecusas((n) => n + 1);
+          },
+        })
+      }
       aoCancelar={props.aoCancelar}
     />
   );

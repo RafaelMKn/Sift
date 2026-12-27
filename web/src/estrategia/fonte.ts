@@ -92,6 +92,8 @@ async function pedir<T>(caminho: string, corpo?: unknown): Promise<T> {
 }
 
 export type TipoDaPrevia = "politica" | "icp" | "pesos";
+/** As três versões em uso quando a prévia foi gerada. */
+export type VersoesVistas = Record<TipoDaPrevia, number | null>;
 interface ParNaPrevia {
   alvo_tipo: string;
   alvo_id: string;
@@ -110,7 +112,7 @@ export interface PosicaoNaPrevia extends ParNaPrevia {
 }
 export interface Previa {
   versao: number;
-  versoes: Record<TipoDaPrevia, number | null>;
+  versoes: VersoesVistas;
   total_de_pares: number;
   estados: (ParNaPrevia & { estado_atual: string; estado_novo: string })[];
   posicoes: PosicaoNaPrevia[];
@@ -132,19 +134,26 @@ export const ativarVersao = (
   versao: number,
   versaoAtiva: number | null,
   autor: string,
+  vistas?: VersoesVistas,
 ) =>
   pedir<Estrategia>("/politica/ativacao", {
     versao,
     versao_ativa: versaoAtiva,
     autor,
+    versoes_da_previa: vistas,
   });
 export const salvarRascunhoDosPesos = (pesos: Pesos) =>
   pedir<VersaoDosPesos & { criada: boolean }>("/pesos/rascunho", pesos);
 // O autor da ativação dos pesos é fixo no servidor: nada digitado fica no registro.
-export const ativarPesos = (versao: number, versaoAtiva: number | null) =>
+export const ativarPesos = (
+  versao: number,
+  versaoAtiva: number | null,
+  vistas?: VersoesVistas,
+) =>
   pedir<Estrategia>("/pesos/ativacao", {
     versao,
     versao_ativa: versaoAtiva,
+    versoes_da_previa: vistas,
   });
 export const salvarRascunhoDoIcp = (criterios: Criterios) =>
   pedir<VersaoDoIcp & { criada: boolean }>("/icp/rascunho", criterios);
@@ -152,9 +161,11 @@ export const ativarIcp = (
   versao: number,
   versaoAtiva: number | null,
   autor: string,
+  vistas?: VersoesVistas,
 ) =>
   pedir<Estrategia>("/icp/ativacao", {
     versao,
     versao_ativa: versaoAtiva,
     autor,
+    versoes_da_previa: vistas,
   });

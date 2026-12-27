@@ -199,6 +199,16 @@ class PedidoDeIcp(BaseModel):
     opcionais: list[StrictStr] = _Criterios
 
 
+class VersoesVistasNaPrevia(BaseModel):
+    """As três versões em uso quando a prévia foi gerada; nulo quer dizer nenhuma."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    icp: StrictInt | None
+    politica: StrictInt | None
+    pesos: StrictInt | None
+
+
 class PedidoDeAtivacao(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -206,6 +216,7 @@ class PedidoDeAtivacao(BaseModel):
     # A versão que a tela mostrava como em uso na confirmação; nulo quando não havia nenhuma.
     versao_ativa: StrictInt | None
     autor: StrictStr
+    versoes_da_previa: VersoesVistasNaPrevia | None = None
 
 
 class RascunhoDosPesos(VersaoDosPesos):
@@ -218,6 +229,7 @@ class PedidoDeAtivacaoDosPesos(BaseModel):
 
     versao: StrictInt
     versao_ativa: StrictInt | None
+    versoes_da_previa: VersoesVistasNaPrevia | None = None
 
 
 class PedidoDePesos(BaseModel):
@@ -566,6 +578,34 @@ def _rascunhar_pesos(
         return RascunhoDosPesos(**_versao_dos_pesos(nova).model_dump(), criada=criada)
 
 
+def _mudou() -> ErroDaEstrategia:
+    return ErroDaEstrategia(
+        409,
+        "estrategia_mudou",
+        "Outra versão entrou em uso. Confira a tela e confirme de novo.",
+    )
+
+
+def _conferir_previa(
+    armazens: Armazens, base: Estrategia, vistas: VersoesVistasNaPrevia | None
+) -> None:
+    """Recusa a ativação confirmada sobre uma prévia vencida (#486). Só com `base.trava`."""
+    if vistas is None:
+        return
+    ws = base.workspace_id
+    servico = _servico(armazens.qualificacoes, base)
+    icp = servico.ativacoes_do_icp(ws)
+    politica = servico.ativacoes_da_politica(ws)
+    pesos = _ranking(armazens, base).ativacoes_dos_pesos(ws)
+    em_uso = VersoesVistasNaPrevia(
+        icp=icp[-1].versao if icp else None,
+        politica=politica[-1].versao if politica else None,
+        pesos=pesos[-1].versao if pesos else None,
+    )
+    if vistas != em_uso:
+        raise _mudou()
+
+
 def _ativar_pesos(base: Estrategia, pedido: PedidoDeAtivacaoDosPesos) -> None:
     ws = base.workspace_id
     with base.trava, base.abrir() as arm:
@@ -576,11 +616,8 @@ def _ativar_pesos(base: Estrategia, pedido: PedidoDeAtivacaoDosPesos) -> None:
         if ativa is not None and ativa.versao == pedido.versao:
             return
         if (ativa.versao if ativa else None) != pedido.versao_ativa:
-            raise ErroDaEstrategia(
-                409,
-                "estrategia_mudou",
-                "Outra versão entrou em uso. Confira a tela e confirme de novo.",
-            )
+            raise _mudou()
+        _conferir_previa(arm, base, pedido.versoes_da_previa)
         id_ = ativa.id if ativa else POLITICA_INICIAL
         if pedido.versao not in range(1, len(_versoes_dos_pesos(servico, ws, id_)) + 1):
             raise ErroDaEstrategia(404, "versao_inexistente", "Essa versão não existe.")
@@ -745,11 +782,8 @@ def _ativar(base: Estrategia, tipo: TipoDeVersao, pedido: PedidoDeAtivacao) -> N
         if ativa is not None and ativa.versao == pedido.versao:
             return
         if (ativa.versao if ativa else None) != pedido.versao_ativa:
-            raise ErroDaEstrategia(
-                409,
-                "estrategia_mudou",
-                "Outra versão entrou em uso. Confira a tela e confirme de novo.",
-            )
+            raise _mudou()
+        _conferir_previa(armazens, base, pedido.versoes_da_previa)
         id_ = ativa.id if ativa else (_ICP if tipo == "icp" else _POLITICA)
         versoes = {x["versao"]: x for x in _versoes(arm, ws, tipo, id_)}
         if pedido.versao not in versoes:
