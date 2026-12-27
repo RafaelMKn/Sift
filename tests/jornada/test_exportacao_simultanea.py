@@ -68,7 +68,8 @@ def test_issue_516_duas_geracoes_marcam_cada_entrega_uma_vez(
     contagens = suporte.contagens(saida)
     assert contagens["sift.delivery_history"] == 2
     assert contagens["sift.export_run"] == 2
-    assert contagens["sift.export_member"] == 4  # os dois Leads incluídos, em cada registro
+    # Cada registro leva os dois Leads incluídos.
+    assert contagens["sift.export_member"] == 4
 
 
 def test_issue_516_banco_ocupado_responde_sem_registro_pela_metade(
