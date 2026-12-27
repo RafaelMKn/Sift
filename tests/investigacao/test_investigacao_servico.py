@@ -187,6 +187,7 @@ def test_meta_divergencia_desenvolvedor_e_utf8(
         "orcamento",
         "aguardando",
         "qualificacao",
+        "meta_atingida",
     }
     snap = arm.tx.execute("SELECT snapshot_id FROM snapshot").fetchone()[0]
     assert texto in ServicoObservacoes(arm.observacoes).ler_conteudo(WS, snap).decode()

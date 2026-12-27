@@ -258,7 +258,6 @@ class Aguardando(StrEnum):
 
     SITE = "site"
     CONFIRMACAO = "confirmacao"
-    META_ATINGIDA = "meta_atingida"
 
 
 class NaturezaDaParada(StrEnum):
@@ -422,6 +421,8 @@ class Investigacao:
     analise: "AnaliseDoMonitor | None" = None
     # Estados e códigos fixos (#327); quem monta é `execucao.qualificacao`.
     qualificacao: Mapping[str, Any] | None = field(default=None, repr=False)
+    # A meta da prospecção segura esta investigação na fila (#327).
+    meta_atingida: bool = False
 
     def __post_init__(self) -> None:
         _exigir(
@@ -438,6 +439,7 @@ class Investigacao:
         _exigir(isinstance(self.candidato, CandidatoDaInvestigacao))
         _exigir(isinstance(self.meta, MetaDaInvestigacao))
         _exigir(isinstance(self.aguardando, Aguardando | None))
+        _exigir(isinstance(self.meta_atingida, bool))
         _exigir(isinstance(self.orcamento, UsoDoOrcamento | None))
         _exigir(isinstance(self.parada, ParadaDaInvestigacao | None))
         _exigir(self.analise is None or hasattr(self.analise, "como_dict"))
@@ -454,6 +456,7 @@ class Investigacao:
             "qualificacao": None
             if self.qualificacao is None
             else dict(self.qualificacao),
+            "meta_atingida": self.meta_atingida,
         }
 
 

@@ -12,6 +12,7 @@ from prospeccao_sintetica import CONFIRMACAO, PLANO, identidade, publicar_catalo
 
 from raio_x import cli
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+from raio_x.execucao.investigacao import ServicoInvestigacao
 from raio_x.provedores_ia import ConfigIA
 from raio_x.web.app import criar_app
 
@@ -457,3 +458,28 @@ def test_qualificacao_e_resumo_da_meta_na_rota(cliente, tmp_path):
     com_icp = cliente.get(tarefa).json()["investigacao"]["qualificacao"]
     assert com_icp["icp_ativo"] is True and com_icp["versoes"]["icp"] == 1
     assert cliente.get(rota).json()["resumo_da_meta"] == resumo
+
+
+def test_meta_atingida_e_campo_a_parte_de_aguardando_na_rota(cliente, monkeypatch):
+    base, ids = selecionar(cliente)
+    (i1, run1), (_, run2) = ids.items()
+
+    def lido(run):
+        bloco = cliente.get("/api/tarefas/" + run).json()["investigacao"]
+        return bloco["aguardando"], bloco["meta_atingida"]
+
+    assert lido(run1) == lido(run2) == ("confirmacao", False)
+    rota = base + "/investigacao"
+    limites = cliente.get(rota).json()["sugestao"]
+    atingida = []
+    monkeypatch.setattr(
+        ServicoInvestigacao, "_meta_atingida", lambda _s, _p: bool(atingida)
+    )
+    assert cliente.post(rota, json=pedido(limites)).status_code == 201
+    assert lido(run1) == lido(run2) == ("site", False)
+    atingida.append(True)
+    assert (
+        cliente.post(rota, json=pedido(limites, (i1, "example.com"))).status_code == 200
+    )
+    assert lido(run1) == (None, True)
+    assert lido(run2) == ("site", True)

@@ -293,7 +293,8 @@ def test_meta_alcancada_deixa_as_investigacoes_que_restam_na_fila(arm):
     assert s.proxima() is None
     s.executar(c.outras[0])
     lida = s.ler(c.outras[0])
-    assert lida.estado == "na_fila" and lida.aguardando == "meta_atingida"
+    assert lida.estado == "na_fila" and lida.meta_atingida
+    assert lida.aguardando is None
     assert not rede.pedidos
     pagina_ = s.listar(P, depois=None, limite=10)
     assert pagina_.resumo_da_meta.como_dict() == {
@@ -303,7 +304,7 @@ def test_meta_alcancada_deixa_as_investigacoes_que_restam_na_fila(arm):
         "atingida": True,
     }
     c.bloquear()
-    assert s.ler(c.outras[0]).aguardando != "meta_atingida"
+    assert not s.ler(c.outras[0]).meta_atingida
     s.executar(c.outras[0])
     assert s.ler(c.outras[0]).estado == "concluida"
 

@@ -171,12 +171,13 @@ class _ResumoDaMeta(BaseModel):
 
 class _Monitor(BaseModel):
     candidato: _Candidato
-    aguardando: Literal["site", "confirmacao", "meta_atingida"] | None
+    aguardando: Literal["site", "confirmacao"] | None
     meta: _Meta
     orcamento: _Saldo | None
     parada: _Parada | None
     analise: _Analise | None
     qualificacao: _Qualificacao | None
+    meta_atingida: bool = False
 
 
 class _Resumo(BaseModel):

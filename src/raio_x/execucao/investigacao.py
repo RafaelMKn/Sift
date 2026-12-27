@@ -537,12 +537,13 @@ class ServicoInvestigacao:
         estado = linha["estado"]
         candidato = json.loads(linha["dados"])["candidato"]
         espera = None
+        segurada = False
         if estado == "na_fila":
             if saldo is None:
                 espera = Aguardando.CONFIRMACAO
-            elif meta_atingida and "original" not in linha:
-                espera = Aguardando.META_ATINGIDA
-            elif not self._dominios(run):
+            else:
+                segurada = meta_atingida and "original" not in linha
+            if saldo is not None and not self._dominios(run):
                 espera = Aguardando.SITE
         eventos = self.arm.execucao.listar_eventos(self.ws, "investigation_run", run)
         codigo = _codigo(
@@ -572,6 +573,7 @@ class ServicoInvestigacao:
             linha["terminada_em"],
             None if self.analise is None else self.analise.ler(run),
             None if self.analise is None else self.analise.qualificacao_de(run),
+            segurada,
         )
 
     def ler(self, investigation_run_id: str) -> Investigacao | None:

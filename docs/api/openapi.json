@@ -2678,8 +2678,7 @@
               {
                 "enum": [
                   "site",
-                  "confirmacao",
-                  "meta_atingida"
+                  "confirmacao"
                 ],
                 "type": "string"
               },
@@ -2704,6 +2703,11 @@
           },
           "meta": {
             "$ref": "#/components/schemas/_Meta"
+          },
+          "meta_atingida": {
+            "default": false,
+            "title": "Meta Atingida",
+            "type": "boolean"
           },
           "orcamento": {
             "anyOf": [
