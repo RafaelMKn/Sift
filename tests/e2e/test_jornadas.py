@@ -691,7 +691,7 @@ def _revisar_investigacao(pagina: Page, pasta):
     pagina.get_by_role("button", name="Revisar antes de confirmar").press("Enter")
     expect(pagina.get_by_role("heading", name="Revise e confirme")).to_be_focused()
     expect(
-        pagina.get_by_text(re.compile("confirmar não inicia leituras reais"))
+        pagina.get_by_text(re.compile("A leitura de sites está ligada"))
     ).to_be_visible()
     _registrar(pagina, pasta, "revisao")
 

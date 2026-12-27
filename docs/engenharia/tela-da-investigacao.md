@@ -48,7 +48,7 @@ O cliente fica em `web/src/prospeccao/investigacao/http.ts`; a leitura e os cont
 
 O formato da lista, a sugestão de limite e o site informado depois foram decididos na [#357](https://github.com/RafaelMKn/Sift/issues/357#issuecomment-8001104100). O cliente HTTP da parte C é exercitado contra o servidor em `test_cliente_da_357_usa_o_servidor_real_em_memoria`.
 
-A jornada `test_issue_325_da_previa_a_conclusao`, em `tests/e2e/test_jornadas.py`, usa o app compilado, um catálogo sintético e transporte de teste. Em 375 e 1280 px, verifica o foco, a troca de uma sugestão, a confirmação única, a conclusão sem pistas e a recarga. Repete a seleção e a confirmação para conferir os mesmos identificadores e um único gasto. A segunda empresa fica sem site para testar pausa, retomada e cancelamento.
+A jornada `test_issue_325_da_previa_a_conclusao`, em `tests/e2e/test_jornadas.py`, usa o app compilado, um catálogo sintético e transporte de teste, que conta como leitor ligado. Em 375 e 1280 px, verifica o foco, a troca de uma sugestão, a confirmação única, a conclusão sem pistas e a recarga. Repete a seleção e a confirmação para conferir os mesmos identificadores e um único gasto. A segunda empresa fica sem site para testar pausa, retomada e cancelamento.
 
 ## Sufixos públicos
 
