@@ -1,4 +1,4 @@
-// O que o rascunho mudaria, calculado pelo servidor sem gravar. A tela só separa e mostra (#440).
+// O que o rascunho mudaria, calculado pelo servidor sem gravar. A tela só separa e mostra (issue 440).
 import { useEffect, useState } from "react";
 import {
   type Previa as Dados,

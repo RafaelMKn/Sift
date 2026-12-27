@@ -43,7 +43,12 @@ from raio_x.qualificacao.servico import (
     Registro,
 )
 from raio_x.ranking.erros import RankingRecusado
-from raio_x.ranking.motor import ranquear as reordenar
+from raio_x.ranking.motor import (
+    Colocado,
+    Incompleto,
+    RankingResult,
+    ranquear as reordenar,
+)
 from raio_x.ranking.servico import HistoricoDeRankings, RegistroDoRanking
 from raio_x.ranking.tipos import (
     Candidato,
@@ -219,6 +224,54 @@ def candidato_da_qualificacao(
     )
 
 
+def _posicoes_com_outros_pesos(
+    lido: RankingResult,
+    pesos: RankingPolicy,
+    icp: VersaoDoIcp,
+    qualificacao: VersaoDaQualificacao,
+    oferta_id: str,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Reordena os valores já gravados de um ranking com outros pesos, sem gravar."""
+    itens: tuple[Colocado | Incompleto, ...] = (*lido.ordem, *lido.incompletos)
+    try:
+        novo = reordenar(
+            pesos,
+            [
+                Candidato(
+                    unidade=item.unidade,
+                    estado=EstadoDaQualificacao.ACTIONABLE,
+                    icp=icp,
+                    qualificacao=qualificacao,
+                    **{
+                        c.componente.value: ValorDoComponente(c.valor, c.referencias)
+                        for c in item.contribuicoes
+                    },
+                )
+                for item in itens
+            ],
+        )
+    except RankingRecusado:
+        return "pesos_sem_aplicacao", []
+    antes = {c.unidade.alvo: c for c in lido.ordem}
+    depois = {c.unidade.alvo: c for c in novo.ordem}
+    posicoes = []
+    for item in itens:
+        alvo = item.unidade.alvo
+        a, d = antes.get(alvo), depois.get(alvo)
+        posicoes.append(
+            {
+                "alvo_tipo": alvo.tipo,
+                "alvo_id": alvo.id,
+                "oferta_id": oferta_id,
+                "posicao_atual": a and a.posicao,
+                "nota_atual": a and str(a.nota),
+                "posicao_nova": d and d.posicao,
+                "nota_nova": d and str(d.nota),
+            }
+        )
+    return "comparado", posicoes
+
+
 class ServicoQualificacao:
     """Qualificação e ranking de um Workspace, a partir do que está no banco."""
 
@@ -318,6 +371,40 @@ class ServicoQualificacao:
                 self.ws, oferta_id, candidatos, qualificacoes=qualificacoes
             )
 
+    def _previa_de_pesos(
+        self,
+        previa: dict[str, Any],
+        pesos: RankingPolicy,
+        ofertas: list[str],
+        icp: Icp,
+        politica: QualificationPolicy,
+        pesos_ativos: RankingPolicy | None,
+    ) -> dict[str, Any]:
+        """Posição e nota de cada Lead no ranking gravado, se os pesos fossem usados."""
+        icp_em_uso = VersaoDoIcp(icp.icp_id, icp.versao, bool(icp.opcionais))
+        politica_em_uso = VersaoDaQualificacao(politica.policy_id, politica.versao)
+        posicoes: list[dict[str, Any]] = []
+        for oferta_id in ofertas:
+            vigente = self._rankings.vigente(self.ws, oferta_id)
+            if vigente is None:
+                continue
+            lido = vigente.resultado
+            situacao = "desatualizado"
+            if (lido.politica, lido.icp, lido.qualificacao) == (
+                pesos_ativos,
+                icp_em_uso,
+                politica_em_uso,
+            ):
+                situacao, novas = _posicoes_com_outros_pesos(
+                    lido, pesos, icp_em_uso, politica_em_uso, oferta_id
+                )
+                posicoes.extend(novas)
+            previa["rankings"].append({"oferta_id": oferta_id, "situacao": situacao})
+        posicoes.sort(key=lambda p: (p["alvo_tipo"], p["alvo_id"], p["oferta_id"]))
+        previa["total_de_pares"] = len(posicoes)
+        previa["posicoes"] = posicoes[:TETO_DA_PREVIA]
+        return previa
+
     def previa_de_rascunho(
         self,
         *,
@@ -354,76 +441,9 @@ class ServicoQualificacao:
             if icp_ativo is None or politica_ativa is None:
                 return previa
             if pesos is not None:
-                posicoes: list[dict[str, Any]] = []
-                for oferta_id in ofertas:
-                    vigente = self._rankings.vigente(self.ws, oferta_id)
-                    if vigente is None:
-                        continue
-                    lido = vigente.resultado
-                    situacao_do_ranking = "comparado"
-                    if (
-                        lido.politica != pesos_ativos
-                        or lido.icp
-                        != VersaoDoIcp(
-                            icp_ativo.icp_id,
-                            icp_ativo.versao,
-                            bool(icp_ativo.opcionais),
-                        )
-                        or lido.qualificacao
-                        != VersaoDaQualificacao(
-                            politica_ativa.policy_id, politica_ativa.versao
-                        )
-                    ):
-                        situacao_do_ranking = "desatualizado"
-                    else:
-                        itens = (*lido.ordem, *lido.incompletos)
-                        try:
-                            novo = reordenar(
-                                pesos,
-                                [
-                                    Candidato(
-                                        unidade=item.unidade,
-                                        estado=EstadoDaQualificacao.ACTIONABLE,
-                                        icp=lido.icp,
-                                        qualificacao=lido.qualificacao,
-                                        **{
-                                            c.componente.value: ValorDoComponente(
-                                                c.valor, c.referencias
-                                            )
-                                            for c in item.contribuicoes
-                                        },
-                                    )
-                                    for item in itens
-                                ],
-                            )
-                        except RankingRecusado:
-                            situacao_do_ranking = "pesos_sem_aplicacao"
-                        else:
-                            antes = {c.unidade.alvo: c for c in lido.ordem}
-                            depois = {c.unidade.alvo: c for c in novo.ordem}
-                            for item in itens:
-                                alvo = item.unidade.alvo
-                                a, d = antes.get(alvo), depois.get(alvo)
-                                posicoes.append(
-                                    {
-                                        "alvo_tipo": alvo.tipo,
-                                        "alvo_id": alvo.id,
-                                        "oferta_id": oferta_id,
-                                        "posicao_atual": a and a.posicao,
-                                        "nota_atual": a and str(a.nota),
-                                        "posicao_nova": d and d.posicao,
-                                        "nota_nova": d and str(d.nota),
-                                    }
-                                )
-                    previa["rankings"].append(
-                        {"oferta_id": oferta_id, "situacao": situacao_do_ranking}
-                    )
-                posicoes.sort(
-                    key=lambda p: (p["alvo_tipo"], p["alvo_id"], p["oferta_id"])
+                return self._previa_de_pesos(
+                    previa, pesos, ofertas, icp_ativo, politica_ativa, pesos_ativos
                 )
-                previa["total_de_pares"] = len(posicoes)
-                previa["posicoes"] = posicoes[:TETO_DA_PREVIA]
-                return previa
             pares = sorted(
                 (tipo, alvo_id, oferta_id)
                 for oferta_id in ofertas
