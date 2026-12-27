@@ -14,6 +14,7 @@ export function BloquearDialogo({
   valor,
   destino,
   aoBloquear,
+  aoFalhar,
   aoFechar,
   children,
 }: {
@@ -22,6 +23,7 @@ export function BloquearDialogo({
   valor: string;
   destino: Destino;
   aoBloquear: () => void;
+  aoFalhar?: () => void;
   aoFechar: () => void;
   children: ReactNode;
 }) {
@@ -32,6 +34,7 @@ export function BloquearDialogo({
       confirmar="Bloquear contato"
       perigo
       destino={destino}
+      aoFalhar={aoFalhar}
       aoFechar={aoFechar}
       aoConfirmar={async () => {
         await api.bloquear(tipo, valor, motivo);

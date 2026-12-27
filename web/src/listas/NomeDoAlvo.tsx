@@ -43,9 +43,12 @@ export function NomeDoAlvo({
         {TIPOS_DE_BLOQUEIO[tipo]}
         {tipo === "establishment" && <span className="mono"> {id}</span>}
       </span>
+      {/* Uma linha para cada: separa os dois mesmo quando um deles falta. */}
       <span className="listas-lugar">
         Município:{" "}
-        <ValorDoCampo campo={empresa.municipio} formatar={municipio} resumido />{" "}
+        <ValorDoCampo campo={empresa.municipio} formatar={municipio} resumido />
+      </span>
+      <span className="listas-lugar">
         UF: <ValorDoCampo campo={empresa.uf} resumido />
       </span>
     </span>

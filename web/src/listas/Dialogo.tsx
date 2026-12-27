@@ -23,6 +23,7 @@ export function Dialogo({
   impedido = false,
   destino,
   aoConfirmar,
+  aoFalhar,
   aoFechar,
   children,
 }: {
@@ -33,6 +34,8 @@ export function Dialogo({
   impedido?: boolean;
   destino: Destino;
   aoConfirmar: () => Promise<void>;
+  /** O pedido pode ter sido gravado mesmo com erro: quem chama relê a tela. */
+  aoFalhar?: () => void;
   aoFechar: () => void;
   children: ReactNode;
 }) {
@@ -81,6 +84,7 @@ export function Dialogo({
         texto: (e as Error).message,
         vez: (antes?.vez ?? 0) + 1,
       }));
+      aoFalhar?.();
     } finally {
       emCurso.current = false;
       setEnviando(false);

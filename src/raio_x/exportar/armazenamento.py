@@ -1,6 +1,6 @@
 """Portas da entrega. O adaptador é `raio_x.db.sqlite_exportacoes`."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from typing import Any, Protocol
 
@@ -36,6 +36,15 @@ class ArmazenamentoExportacoes(Protocol):
 
 
 class LeitorDeEmpresas(Protocol):
+    def dominios_para_bloqueio(
+        self,
+        workspace_id: str,
+        company_ids: Sequence[str],
+        de_plataforma: Callable[[str], bool],
+    ) -> dict[str, tuple[str, ...]]:
+        """Por Company pedida, os domínios pelos quais o bloqueio dela vale."""
+        ...
+
     def ler_empresa(
         self, workspace_id: str, company_id: str, campos: Sequence[str]
     ) -> dict[str, list[Linha]] | None: ...

@@ -23,6 +23,9 @@ export interface Pesos {
   forca_da_oportunidade: number;
   cobertura: number;
 }
+export interface VersaoDosPesos extends Pesos {
+  versao: number;
+}
 export interface Estrategia {
   politica: {
     ativa: VersaoDaPolitica | null;
@@ -33,6 +36,11 @@ export interface Estrategia {
     ativa: VersaoDoIcp | null;
     rascunhos: VersaoDoIcp[];
     ativacoes: { versao: number; autor: string; em: string }[];
+  };
+  pesos: {
+    ativa: VersaoDosPesos | null;
+    rascunhos: VersaoDosPesos[];
+    ativacoes: (VersaoDosPesos & { autor: string; em: string })[];
   };
   limiares: number[];
   pesos_iniciais: Pesos;
@@ -83,6 +91,32 @@ async function pedir<T>(caminho: string, corpo?: unknown): Promise<T> {
   return lido as T;
 }
 
+export type TipoDaPrevia = "politica" | "icp" | "pesos";
+interface ParNaPrevia {
+  alvo_tipo: string;
+  alvo_id: string;
+  oferta_id: string;
+}
+export interface PosicaoNaPrevia extends ParNaPrevia {
+  posicao_atual: number | null;
+  nota_atual: string | null;
+  posicao_nova: number | null;
+  nota_nova: string | null;
+}
+export interface Previa {
+  versao: number;
+  versoes: Record<TipoDaPrevia, number | null>;
+  total_de_pares: number;
+  estados: (ParNaPrevia & { estado_atual: string; estado_novo: string })[];
+  posicoes: PosicaoNaPrevia[];
+  rankings: {
+    oferta_id: string;
+    situacao: "comparado" | "desatualizado" | "pesos_sem_aplicacao";
+  }[];
+}
+export const lerPrevia = (tipo: TipoDaPrevia, versao: number) =>
+  pedir<Previa>(`/${tipo}/previa?versao=${versao}`);
+
 export const lerEstrategia = () => pedir<Estrategia>("");
 export const salvarRascunho = (limiar: number) =>
   pedir<VersaoDaPolitica & { criada: boolean }>("/politica/rascunho", {
@@ -98,8 +132,14 @@ export const ativarVersao = (
     versao_ativa: versaoAtiva,
     autor,
   });
-export const conferirPesos = (pesos: Pesos) =>
-  pedir<Pesos>("/pesos/conferencia", pesos);
+export const salvarRascunhoDosPesos = (pesos: Pesos) =>
+  pedir<VersaoDosPesos & { criada: boolean }>("/pesos/rascunho", pesos);
+// O autor da ativação dos pesos é fixo no servidor: nada digitado fica no registro.
+export const ativarPesos = (versao: number, versaoAtiva: number | null) =>
+  pedir<Estrategia>("/pesos/ativacao", {
+    versao,
+    versao_ativa: versaoAtiva,
+  });
 export const salvarRascunhoDoIcp = (criterios: Criterios) =>
   pedir<VersaoDoIcp & { criada: boolean }>("/icp/rascunho", criterios);
 export const ativarIcp = (

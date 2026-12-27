@@ -237,6 +237,50 @@
         "title": "AtivacaoDoIcp",
         "type": "object"
       },
+      "AtivacaoDosPesos": {
+        "properties": {
+          "autor": {
+            "title": "Autor",
+            "type": "string"
+          },
+          "cobertura": {
+            "title": "Cobertura",
+            "type": "integer"
+          },
+          "em": {
+            "format": "date-time",
+            "title": "Em",
+            "type": "string"
+          },
+          "fit": {
+            "title": "Fit",
+            "type": "integer"
+          },
+          "forca_da_oportunidade": {
+            "title": "Forca Da Oportunidade",
+            "type": "integer"
+          },
+          "icp_opcional": {
+            "title": "Icp Opcional",
+            "type": "integer"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fit",
+          "icp_opcional",
+          "forca_da_oportunidade",
+          "cobertura",
+          "versao",
+          "autor",
+          "em"
+        ],
+        "title": "AtivacaoDosPesos",
+        "type": "object"
+      },
       "BloqueioDaLista": {
         "properties": {
           "ativo": {
@@ -991,6 +1035,9 @@
             "title": "Limiares",
             "type": "array"
           },
+          "pesos": {
+            "$ref": "#/components/schemas/PesosDaEstrategia"
+          },
           "pesos_iniciais": {
             "$ref": "#/components/schemas/PesosDoRanking"
           },
@@ -1001,6 +1048,7 @@
         "required": [
           "politica",
           "icp",
+          "pesos",
           "limiares",
           "pesos_iniciais"
         ],
@@ -1016,6 +1064,39 @@
           "cancelado"
         ],
         "type": "string"
+      },
+      "EstadoDoParNaPrevia": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "estado_atual": {
+            "title": "Estado Atual",
+            "type": "string"
+          },
+          "estado_novo": {
+            "title": "Estado Novo",
+            "type": "string"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alvo_tipo",
+          "alvo_id",
+          "oferta_id",
+          "estado_atual",
+          "estado_novo"
+        ],
+        "title": "EstadoDoParNaPrevia",
+        "type": "object"
       },
       "EventoDoDossie": {
         "properties": {
@@ -2421,6 +2502,32 @@
         "title": "PedidoDeAtivacao",
         "type": "object"
       },
+      "PedidoDeAtivacaoDosPesos": {
+        "additionalProperties": false,
+        "properties": {
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          },
+          "versao_ativa": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versao Ativa"
+          }
+        },
+        "required": [
+          "versao",
+          "versao_ativa"
+        ],
+        "title": "PedidoDeAtivacaoDosPesos",
+        "type": "object"
+      },
       "PedidoDeBloqueio": {
         "additionalProperties": false,
         "properties": {
@@ -2778,6 +2885,41 @@
         "title": "PedidoVazio",
         "type": "object"
       },
+      "PesosDaEstrategia": {
+        "properties": {
+          "ativa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersaoDosPesos"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ativacoes": {
+            "items": {
+              "$ref": "#/components/schemas/AtivacaoDosPesos"
+            },
+            "title": "Ativacoes",
+            "type": "array"
+          },
+          "rascunhos": {
+            "items": {
+              "$ref": "#/components/schemas/VersaoDosPesos"
+            },
+            "title": "Rascunhos",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ativa",
+          "rascunhos",
+          "ativacoes"
+        ],
+        "title": "PesosDaEstrategia",
+        "type": "object"
+      },
       "PesosDoRanking": {
         "properties": {
           "cobertura": {
@@ -2839,6 +2981,125 @@
           "ativacoes"
         ],
         "title": "PoliticaDaEstrategia",
+        "type": "object"
+      },
+      "PosicaoDoParNaPrevia": {
+        "description": "Sem posição e nota, o par está incompleto no ranking.",
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "nota_atual": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nota Atual"
+          },
+          "nota_nova": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nota Nova"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          },
+          "posicao_atual": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posicao Atual"
+          },
+          "posicao_nova": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posicao Nova"
+          }
+        },
+        "required": [
+          "alvo_tipo",
+          "alvo_id",
+          "oferta_id",
+          "posicao_atual",
+          "nota_atual",
+          "posicao_nova",
+          "nota_nova"
+        ],
+        "title": "PosicaoDoParNaPrevia",
+        "type": "object"
+      },
+      "PreviaDaEstrategia": {
+        "description": "`total_de_pares` zero quer dizer que não há o que comparar.",
+        "properties": {
+          "estados": {
+            "items": {
+              "$ref": "#/components/schemas/EstadoDoParNaPrevia"
+            },
+            "title": "Estados",
+            "type": "array"
+          },
+          "posicoes": {
+            "items": {
+              "$ref": "#/components/schemas/PosicaoDoParNaPrevia"
+            },
+            "title": "Posicoes",
+            "type": "array"
+          },
+          "rankings": {
+            "items": {
+              "$ref": "#/components/schemas/RankingNaPrevia"
+            },
+            "title": "Rankings",
+            "type": "array"
+          },
+          "total_de_pares": {
+            "title": "Total De Pares",
+            "type": "integer"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          },
+          "versoes": {
+            "$ref": "#/components/schemas/VersoesEmUsoNaPrevia"
+          }
+        },
+        "required": [
+          "versao",
+          "versoes",
+          "total_de_pares",
+          "estados",
+          "posicoes",
+          "rankings"
+        ],
+        "title": "PreviaDaEstrategia",
         "type": "object"
       },
       "ProspeccaoResposta": {
@@ -2972,6 +3233,29 @@
         "title": "ProspeccaoResposta",
         "type": "object"
       },
+      "RankingNaPrevia": {
+        "properties": {
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          },
+          "situacao": {
+            "enum": [
+              "comparado",
+              "desatualizado",
+              "pesos_sem_aplicacao"
+            ],
+            "title": "Situacao",
+            "type": "string"
+          }
+        },
+        "required": [
+          "oferta_id",
+          "situacao"
+        ],
+        "title": "RankingNaPrevia",
+        "type": "object"
+      },
       "RascunhoDaPolitica": {
         "properties": {
           "criada": {
@@ -3035,6 +3319,44 @@
           "criada"
         ],
         "title": "RascunhoDoIcp",
+        "type": "object"
+      },
+      "RascunhoDosPesos": {
+        "properties": {
+          "cobertura": {
+            "title": "Cobertura",
+            "type": "integer"
+          },
+          "criada": {
+            "title": "Criada",
+            "type": "boolean"
+          },
+          "fit": {
+            "title": "Fit",
+            "type": "integer"
+          },
+          "forca_da_oportunidade": {
+            "title": "Forca Da Oportunidade",
+            "type": "integer"
+          },
+          "icp_opcional": {
+            "title": "Icp Opcional",
+            "type": "integer"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fit",
+          "icp_opcional",
+          "forca_da_oportunidade",
+          "cobertura",
+          "versao",
+          "criada"
+        ],
+        "title": "RascunhoDosPesos",
         "type": "object"
       },
       "ReanaliseDaProspeccao": {
@@ -3421,6 +3743,83 @@
           "opcionais"
         ],
         "title": "VersaoDoIcp",
+        "type": "object"
+      },
+      "VersaoDosPesos": {
+        "properties": {
+          "cobertura": {
+            "title": "Cobertura",
+            "type": "integer"
+          },
+          "fit": {
+            "title": "Fit",
+            "type": "integer"
+          },
+          "forca_da_oportunidade": {
+            "title": "Forca Da Oportunidade",
+            "type": "integer"
+          },
+          "icp_opcional": {
+            "title": "Icp Opcional",
+            "type": "integer"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fit",
+          "icp_opcional",
+          "forca_da_oportunidade",
+          "cobertura",
+          "versao"
+        ],
+        "title": "VersaoDosPesos",
+        "type": "object"
+      },
+      "VersoesEmUsoNaPrevia": {
+        "properties": {
+          "icp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icp"
+          },
+          "pesos": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pesos"
+          },
+          "politica": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Politica"
+          }
+        },
+        "required": [
+          "icp",
+          "politica",
+          "pesos"
+        ],
+        "title": "VersoesEmUsoNaPrevia",
         "type": "object"
       },
       "_Analise": {
@@ -4869,6 +5268,75 @@
         "summary": "Ativar Icp"
       }
     },
+    "/api/estrategia/icp/previa": {
+      "get": {
+        "operationId": "prever_icp_api_estrategia_icp_previa_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "versao",
+            "required": true,
+            "schema": {
+              "title": "Versao",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviaDaEstrategia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "A versão não existe (`versao_inexistente`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Prever Icp"
+      }
+    },
     "/api/estrategia/icp/rascunho": {
       "post": {
         "operationId": "rascunhar_icp_api_estrategia_icp_rascunho_post",
@@ -4937,6 +5405,84 @@
         "summary": "Rascunhar Icp"
       }
     },
+    "/api/estrategia/pesos/ativacao": {
+      "post": {
+        "operationId": "ativar_pesos_api_estrategia_pesos_ativacao_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeAtivacaoDosPesos"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoDaEstrategia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "A versão não existe (`versao_inexistente`)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Outra versão entrou em uso (`estrategia_mudou`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Ativar Pesos"
+      }
+    },
     "/api/estrategia/pesos/conferencia": {
       "post": {
         "operationId": "conferir_pesos_api_estrategia_pesos_conferencia_post",
@@ -4973,6 +5519,143 @@
           }
         },
         "summary": "Conferir Pesos"
+      }
+    },
+    "/api/estrategia/pesos/previa": {
+      "get": {
+        "operationId": "prever_pesos_api_estrategia_pesos_previa_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "versao",
+            "required": true,
+            "schema": {
+              "title": "Versao",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviaDaEstrategia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "A versão não existe (`versao_inexistente`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Prever Pesos"
+      }
+    },
+    "/api/estrategia/pesos/rascunho": {
+      "post": {
+        "operationId": "rascunhar_pesos_api_estrategia_pesos_rascunho_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDePesos"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RascunhoDosPesos"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Os pesos já estão em uso (`pesos_ja_em_uso`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`pesos_invalidos` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Rascunhar Pesos"
       }
     },
     "/api/estrategia/politica/ativacao": {
@@ -5051,6 +5734,75 @@
           }
         },
         "summary": "Ativar Politica"
+      }
+    },
+    "/api/estrategia/politica/previa": {
+      "get": {
+        "operationId": "prever_politica_api_estrategia_politica_previa_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "versao",
+            "required": true,
+            "schema": {
+              "title": "Versao",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviaDaEstrategia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "A versão não existe (`versao_inexistente`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Prever Politica"
       }
     },
     "/api/estrategia/politica/rascunho": {

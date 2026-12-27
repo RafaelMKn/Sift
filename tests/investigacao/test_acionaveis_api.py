@@ -77,8 +77,8 @@ def ofertas_do_cenario(monkeypatch):
     """A `cli` passa a ler as ofertas do cenário, no lugar das do Portfólio."""
     cenarios: list[Cenario] = []
     monkeypatch.setattr(
-        "raio_x.cli._ofertas_analisadas",
-        lambda *_: list(cenarios[-1].ofertas),
+        "raio_x.cli._ofertas_do_portfolio",
+        lambda *_: lambda: list(cenarios[-1].ofertas),
     )
     return cenarios
 
@@ -637,7 +637,9 @@ def _cliente_com_prospeccoes(saida, arm, monkeypatch, alvos_por_prospeccao):
         return ProspeccaoCongelada(True, tuple(alvos_por_prospeccao[p]), 0)
 
     monkeypatch.setattr("raio_x.cli._prospeccao_congelada", ler)
-    monkeypatch.setattr("raio_x.cli._ofertas_analisadas", lambda *_: ["oferta"])
+    monkeypatch.setattr(
+        "raio_x.cli._ofertas_do_portfolio", lambda *_: lambda: ["oferta"]
+    )
     base = ligar_listas(saida, WS, **_qualificacao_das_listas(saida, WS))
     return TestClient(criar_app(saida, dist=saida / "dist", listas=base))
 

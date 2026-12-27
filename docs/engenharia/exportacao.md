@@ -12,7 +12,7 @@ O pacote [`raio_x.exportar`](../../src/raio_x/exportar/) tem dois caminhos: o CS
 
 Com bloqueio ativo, célula de texto da linha (inclusive `url_bruta`, `url_final` e `motivo_status`) que escreve um telefone ou e-mail bloqueado também sai vazia e entra na contagem.
 
-O bloqueio de Company ou de unidade vale pelo domínio do site dela. O CSV da fila não exige o gate `contato`.
+O bloqueio de Company ou de unidade vale pelos domínios dela, no CSV da fila e na entrega de lista: os dos recursos ligados à empresa e o do site lido pela fila de investigação. O site lido se liga à empresa pelas afirmações (Claims) gravadas, até a página de origem; rede social, marketplace, agregador de links e fonte de catálogo não viram domínio da empresa. O CSV da fila não exige o gate `contato`.
 
 ## Entrega de uma lista
 

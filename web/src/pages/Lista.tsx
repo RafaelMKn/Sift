@@ -12,9 +12,12 @@ import {
   type Acionaveis,
   type Evento,
   type LeadComEntrega,
+  type LeadDaPesquisa,
   MOTIVOS_DE_ENTRADA,
   MOTIVOS_DE_SAIDA,
+  MOTIVOS_DO_LEAD_BLOQUEADO,
   type MotivoDeSaida,
+  TIPOS_DE_BLOQUEIO,
 } from "../listas/tipos";
 import { juntarItens, type Paginado, usePaginado } from "../listas/usePaginado";
 
@@ -37,12 +40,48 @@ type Pedir = (acao: Acao, lead: LeadComEntrega) => void;
 const nomeDo = (l: LeadComEntrega) =>
   nomeEmTexto(l.alvo_tipo, l.alvo_id, l.empresa);
 
+/** Na recusa, o nome de cada Lead bloqueado; outro erro segue como veio. */
+function emLinguagemComum(erro: unknown, pedidos: LeadComEntrega[]): unknown {
+  if (!(erro instanceof ErroDeListas) || erro.bloqueados.length === 0)
+    return erro;
+  const quais = erro.bloqueados.map((b) => {
+    const lead = pedidos.find(
+      (l) => l.alvo_tipo === b.alvo_tipo && l.alvo_id === b.alvo_id,
+    );
+    const nome = lead
+      ? nomeDo(lead)
+      : `${TIPOS_DE_BLOQUEIO[b.alvo_tipo as LeadComEntrega["alvo_tipo"]]} ${b.alvo_id}`;
+    return `${nome} (${MOTIVOS_DO_LEAD_BLOQUEADO[b.motivo_do_bloqueio]})`;
+  });
+  return new Error(
+    `A entrega não foi registrada. Bloqueado: ${quais.join("; ")}.`,
+  );
+}
+
+/** Só a lista de pesquisa diz quem está bloqueado; os prontos nunca estão. */
+type LeadDaLinha = LeadComEntrega & Partial<LeadDaPesquisa>;
+
+function Bloqueado({ lead }: { lead: LeadDaLinha }) {
+  if (!lead.bloqueado) return null;
+  return (
+    <span className="listas-bloqueado">
+      <span className="tag warn">Bloqueado</span>
+      {lead.motivo_do_bloqueio && (
+        <span className="listas-lugar">
+          Não registre entrega:{" "}
+          {MOTIVOS_DO_LEAD_BLOQUEADO[lead.motivo_do_bloqueio]}.
+        </span>
+      )}
+    </span>
+  );
+}
+
 function Linha({
   lead,
   acoes,
   pedir,
 }: {
-  lead: LeadComEntrega;
+  lead: LeadDaLinha;
   acoes: Acao[];
   pedir: Pedir;
 }) {
@@ -60,8 +99,11 @@ function Linha({
       />
       {lead.ja_entregue && <span className="tag ok">Entregue</span>}
       <span className="listas-acoes">
+        <Bloqueado lead={lead} />
         {acoes
-          .filter((a) => a !== "entregar" || !lead.ja_entregue)
+          .filter(
+            (a) => a !== "entregar" || !(lead.ja_entregue || lead.bloqueado),
+          )
           .map((a) => (
             <button
               key={a}
@@ -155,11 +197,13 @@ function Confirmacoes({
   listId,
   pedida,
   aoConcluir,
+  aoFalhar,
   aoFechar,
 }: {
   listId: string;
   pedida: Pedida;
   aoConcluir: (mensagem: string) => void;
+  aoFalhar: () => void;
   aoFechar: () => void;
 }) {
   const [motivo, setMotivo] = useState<MotivoDeSaida>("retirada_manual");
@@ -173,6 +217,7 @@ function Confirmacoes({
         valor={lead.alvo_id}
         destino={destino}
         aoFechar={aoFechar}
+        aoFalhar={aoFalhar}
         aoBloquear={() => aoConcluir(`Bloqueio registrado: ${nome}.`)}
       >
         <p>
@@ -190,9 +235,15 @@ function Confirmacoes({
         perigo
         destino={destino}
         aoFechar={aoFechar}
+        aoFalhar={aoFalhar}
         aoConfirmar={async () => {
-          await api.retirar(listId, [lead], motivo);
-          aoConcluir(`Retirada da lista: ${nome}.`);
+          const { alterados } = await api.retirar(listId, [lead], motivo);
+          // Outra aba já tinha retirado: o pedido não muda nada.
+          aoConcluir(
+            alterados === 0
+              ? `${nome} já não estava nesta lista. Nada mudou.`
+              : `Retirada da lista: ${nome}.`,
+          );
         }}
       >
         <p>
@@ -213,8 +264,13 @@ function Confirmacoes({
       confirmar="Registrar entrega"
       destino={destino}
       aoFechar={aoFechar}
+      aoFalhar={aoFalhar}
       aoConfirmar={async () => {
-        await api.entregar(listId, [lead]);
+        try {
+          await api.entregar(listId, [lead]);
+        } catch (e) {
+          throw emLinguagemComum(e, [lead]);
+        }
         aoConcluir(`Entrega registrada: ${nome}.`);
       }}
     >
@@ -226,10 +282,21 @@ function Confirmacoes({
   );
 }
 
+/** O evento não tem id: os que coincidem em tudo levam a ordem entre eles. */
+function comChave(eventos: Evento[]): [string, Evento][] {
+  const vistos = new Map<string, number>();
+  return eventos.map((e) => {
+    const base = `${e.membership_id} ${e.em} ${e.presente} ${e.motivo}`;
+    const vez = vistos.get(base) ?? 0;
+    vistos.set(base, vez + 1);
+    return [`${base} ${vez}`, e];
+  });
+}
+
 function Leads({ id }: { id: string }) {
   const pesquisa = usePaginado(
     (depois) => api.pesquisa(id, depois),
-    juntarItens<LeadComEntrega>,
+    juntarItens<LeadDaPesquisa>,
   );
   const prontos = usePaginado(
     (depois) => api.acionaveis(id, depois),
@@ -244,6 +311,12 @@ function Leads({ id }: { id: string }) {
   const tituloHistorico = useRef<HTMLElement>(null);
   const [pedida, setPedida] = useState<Pedida | null>(null);
   const { aviso, avisar } = useAviso();
+
+  const reler = () => {
+    pesquisa.recarregar();
+    prontos.recarregar();
+    historico.recarregar();
+  };
 
   const pedirDe =
     (destino: Pedida["destino"]): Pedir =>
@@ -291,8 +364,8 @@ function Leads({ id }: { id: string }) {
       >
         {(d) => (
           <ul className="listas-linhas">
-            {d.itens.map((e) => (
-              <li key={`${e.membership_id} ${e.em} ${e.presente}`}>
+            {comChave(d.itens).map(([chave, e]) => (
+              <li key={chave}>
                 <NomeDoAlvo
                   tipo={e.alvo_tipo}
                   id={e.alvo_id}
@@ -312,11 +385,10 @@ function Leads({ id }: { id: string }) {
           listId={id}
           pedida={pedida}
           aoFechar={() => setPedida(null)}
+          aoFalhar={reler}
           aoConcluir={(mensagem) => {
             avisar(mensagem);
-            pesquisa.recarregar();
-            prontos.recarregar();
-            historico.recarregar();
+            reler();
           }}
         />
       )}

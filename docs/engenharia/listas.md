@@ -44,7 +44,7 @@ O `valor` e os contatos ficam fora do `repr`, e as recusas têm mensagem fixa. O
 
 Motivos de entrada: `selecao`, `resultado_congelado` e `inclusao_manual`. Motivos de saída: `retirada_manual` e `correcao`.
 
-`registrar_entrega` guarda a primeira entrega de cada chave; repetir não acrescenta.
+`registrar_entrega` guarda a primeira entrega de cada chave; repetir não acrescenta. Entrega nova para Lead bloqueado é recusada e nada é gravado.
 
 ## Projeção acionável
 
@@ -57,14 +57,14 @@ A situação da qualificação chega em `SituacaoDoLead`, com os códigos do con
 `raio_x.listas.servico.ListasGravadas` grava e relê o que está acima pela porta `raio_x.listas.armazenamento`. O adaptador é `raio_x.db.sqlite_listas` (`ArmazenamentoSqlite.listas`) e a migração é a `0014`. Quem chama entrega duas funções:
 
 - `vigente(workspace_id, alvo, oferta_id)`: a qualificação que vale agora, ou nulo. `HistoricoDeQualificacoes.vigente` serve.
-- `contatos(workspace_id, alvo)`: a Company do alvo (obrigatória para uma unidade) e os contatos atuais.
+- `contatos(workspace_id, alvo)`, opcional: a Company do alvo (obrigatória para uma unidade) e os contatos atuais. Sem ela, a leitura vem do banco: os telefones e e-mails das afirmações do alvo e os domínios da empresa, os mesmos do CSV da fila e da entrega, inclusive o do site lido pela fila.
 
 | Método | O que faz |
 | --- | --- |
 | `gravar_lista(LeadList)` | Grava a lista. Repetir igual responde `False`; outro conteúdo no mesmo id é `RegistroImutavel`. |
 | `obter(ws, list_id)` | A lista com vínculos e histórico, ou nulo. |
 | `incluir`, `remover` | Aplicam as regras de `lista` e acrescentam o evento. Repetir não grava. |
-| `registrar_entrega(ws, chave)` | Fica a primeira entrega de cada chave. |
+| `registrar_entrega(ws, chave)` | Fica a primeira entrega de cada chave. Recusa Lead bloqueado. |
 | `bloquear(ws, tipo, valor, motivo, autor=...)` | Guarda o valor normalizado. Se o contato já está bloqueado, devolve o bloqueio ativo, sem mudar o motivo nem o autor. |
 | `desfazer(ws, bloqueio_id, autor=...)` | Grava quem desfez e quando. Desfazer de novo mantém o primeiro. |
 | `historico_de_bloqueios(ws)` | Todos os bloqueios, com quem bloqueou e quem desfez. |
@@ -148,5 +148,7 @@ O código fica em [`web/src/listas/`](../../web/src/listas/). Todo Lead é grava
 | Empresas | Selecionar empresas e incluí-las em uma lista. |
 | Página da empresa | Incluir a empresa ou unidades em uma lista e bloquear empresa ou unidade. |
 | `/listas/:id` | Ver a lista de pesquisa, os prontos para abordar e o histórico; registrar entrega, retirar com motivo e bloquear. |
+
+Na lista de pesquisa, um Lead bloqueado mostra "Bloqueado" e o motivo no lugar de "Registrar entrega"; se o servidor recusar a entrega, a tela diz quais Leads estão bloqueados. Quando registrar entrega, retirar, bloquear ou desfazer responde erro, a tela relê o que mostra, porque o pedido pode ter sido gravado. Se a resposta de "Criar lista" se perde, o envio seguinte usa o mesmo `list_id`: com outro nome ou oferta, a tela mostra a lista que já existe em vez de criar uma segunda.
 
 Sem qualificação ligada, "Prontos para abordar" explica que não dá para responder, em vez de mostrar uma lista vazia. Contatos sem conferência aparecem separados. Telefone e e-mail aparecem mascarados, como a API os devolve.

@@ -1,10 +1,11 @@
 import { waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { json, recusa } from "../test/empresas";
+import { AUSENTE, json, recusa } from "../test/empresas";
 import { adiavel } from "../test/execucoes";
 import {
   acionaveis,
   bloqueio,
+  empresaDoLead,
   envios,
   lead,
   paginaDe,
@@ -268,4 +269,250 @@ describe("ações de um Lead", () => {
       within(pesquisa).getByRole("button", { name: "Carregar mais" }),
     ).toBeVisible();
   });
+});
+
+describe("Lead bloqueado (issue 482)", () => {
+  const BLOQUEADO = lead("c2", "Mercado Sintético Brisa", {
+    bloqueado: true,
+    motivo_do_bloqueio: "bloqueio_ativo",
+  });
+  const recusaDaEntrega = () =>
+    json(
+      {
+        detail: {
+          codigo: "lead_bloqueado",
+          mensagem: "Há Lead bloqueado.",
+          leads: [
+            {
+              alvo_tipo: "company",
+              alvo_id: "c1",
+              escopo: "padrao",
+              motivo_do_bloqueio: "bloqueio_ativo",
+            },
+          ],
+        },
+      },
+      409,
+    );
+  const linhaDe = async (nome: string) => {
+    const pesquisa = await secao("Lista de pesquisa");
+    const link = await within(pesquisa).findByRole("link", { name: nome });
+    return link.closest("li") as HTMLElement;
+  };
+
+  it("mostra `Bloqueado` no lugar da entrega; o Lead livre ao lado a mantém", async () => {
+    servirListas({
+      "GET /api/listas/l1/pesquisa": () => json(paginaDe([AURORA, BLOQUEADO])),
+    });
+    abrir();
+
+    const bloqueada = await linhaDe("Mercado Sintético Brisa");
+    expect(within(bloqueada).getByText("Bloqueado")).toBeVisible();
+    expect(bloqueada).toHaveTextContent("há um bloqueio de contato ativo");
+    expect(
+      within(bloqueada).queryByRole("button", { name: /Registrar entrega/ }),
+    ).toBeNull();
+    const livre = await linhaDe("Padaria Sintética Aurora");
+    expect(within(livre).queryByText("Bloqueado")).toBeNull();
+    expect(
+      within(livre).getByRole("button", { name: /Registrar entrega/ }),
+    ).toBeVisible();
+  });
+
+  it("contato não conferido tem texto próprio; entrega antiga continua marcada", async () => {
+    servirListas({
+      "GET /api/listas/l1/pesquisa": () =>
+        json(
+          paginaDe([
+            {
+              ...BLOQUEADO,
+              ja_entregue: true,
+              motivo_do_bloqueio: "contato_nao_conferido",
+            },
+          ]),
+        ),
+    });
+    abrir();
+
+    const linha = await linhaDe("Mercado Sintético Brisa");
+    expect(linha).toHaveTextContent("Entregue");
+    expect(linha).toHaveTextContent("Bloqueado");
+    expect(linha).toHaveTextContent("não pôde ser conferido");
+  });
+
+  it("recusa da entrega diz quem está bloqueado e a lista é relida, só pelo teclado", async () => {
+    let recusada = false;
+    servirListas({
+      "GET /api/listas/l1/pesquisa": () =>
+        json(
+          paginaDe([
+            recusada
+              ? {
+                  ...AURORA,
+                  bloqueado: true,
+                  motivo_do_bloqueio: "bloqueio_ativo",
+                }
+              : AURORA,
+          ]),
+        ),
+      "POST /api/listas/l1/entregas": () => {
+        recusada = true;
+        return recusaDaEntrega();
+      },
+    });
+    const user = userEvent.setup();
+    abrir();
+    const linha = await linhaDe("Padaria Sintética Aurora");
+    within(linha)
+      .getByRole("button", { name: /Registrar entrega/ })
+      .focus();
+    await user.keyboard("{Enter}");
+    screen.getByRole("button", { name: "Registrar entrega" }).focus();
+    await user.keyboard("{Enter}");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "A entrega não foi registrada. Bloqueado: Padaria Sintética Aurora (há um bloqueio de contato ativo).",
+    );
+    await within(linha).findByText("Bloqueado");
+    await user.keyboard("{Escape}");
+    expect(
+      screen.getByRole("heading", { name: "Lista de pesquisa" }),
+    ).toHaveFocus();
+    await user.tab();
+    expect(
+      screen.getByRole("link", { name: "Padaria Sintética Aurora" }),
+    ).toHaveFocus();
+  });
+
+  it("erro 500 depois de gravar o bloqueio: a tela relê e mostra o Lead bloqueado", async () => {
+    let gravado = false;
+    servirListas({
+      "GET /api/listas/l1/pesquisa": () =>
+        json(
+          paginaDe([
+            gravado
+              ? {
+                  ...AURORA,
+                  bloqueado: true,
+                  motivo_do_bloqueio: "bloqueio_ativo",
+                }
+              : AURORA,
+          ]),
+        ),
+      "POST /api/bloqueios": () => {
+        gravado = true;
+        return recusa(500, "listas_falharam", "Falha sintética.");
+      },
+    });
+    const user = userEvent.setup();
+    abrir();
+    const linha = await linhaDe("Padaria Sintética Aurora");
+    await user.click(within(linha).getByRole("button", { name: /^Bloquear/ }));
+    await user.click(screen.getByRole("button", { name: "Bloquear contato" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Falha sintética.",
+    );
+    await within(linha).findByText("Bloqueado");
+    expect(
+      within(linha).queryByRole("button", { name: /Registrar entrega/ }),
+    ).toBeNull();
+    expect(screen.queryByText(/Bloqueio registrado/)).toBeNull();
+  });
+});
+
+it("retirar o que outra aba já retirou não anuncia uma retirada", async () => {
+  let vez = 0;
+  servirListas({
+    "GET /api/listas/l1/pesquisa": () =>
+      json(paginaDe(++vez === 1 ? [AURORA] : [])),
+    "POST /api/listas/l1/retiradas": () => json({ alterados: 0 }),
+  });
+  const user = userEvent.setup();
+  abrir();
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Retirar: Padaria Sintética Aurora",
+    }),
+  );
+  await user.click(screen.getByRole("button", { name: "Retirar da lista" }));
+
+  await screen.findByText(
+    "Padaria Sintética Aurora já não estava nesta lista. Nada mudou.",
+  );
+  expect(screen.queryByText(/^Retirada da lista:/)).toBeNull();
+});
+
+it("duas unidades da mesma empresa têm botões distintos e cada um age na sua", async () => {
+  const unidadeDe = (id: string) =>
+    lead(id, null, {
+      alvo_tipo: "establishment",
+      empresa: empresaDoLead("c1", "Padaria Sintética Aurora"),
+    });
+  const pedidos = servirListas({
+    "GET /api/listas/l1/pesquisa": () =>
+      json(paginaDe([unidadeDe("u1"), unidadeDe("u2")])),
+    "POST /api/listas/l1/entregas": () => json({ entregas: [] }),
+  });
+  const user = userEvent.setup();
+  abrir();
+  await user.click(
+    await screen.findByRole("button", {
+      name: "Registrar entrega: unidade u2 de Padaria Sintética Aurora",
+    }),
+  );
+  await user.click(screen.getByRole("button", { name: "Registrar entrega" }));
+
+  await screen.findByText(/Entrega registrada: unidade u2/);
+  expect(envios(pedidos, "/api/listas/l1/entregas")[0]?.corpo).toEqual({
+    leads: [{ alvo_tipo: "establishment", alvo_id: "u2", escopo: "padrao" }],
+  });
+});
+
+it("eventos iguais no mesmo instante não repetem a chave da linha", async () => {
+  const erros = vi.spyOn(console, "error");
+  const evento = {
+    ...lead("c1", "Padaria Sintética Aurora"),
+    presente: true,
+    motivo: "inclusao_manual",
+    em: "2026-12-19T12:00:00+00:00",
+  };
+  servirListas({
+    "GET /api/listas/l1/historico": () => json(paginaDe([evento, evento])),
+  });
+  abrir();
+  const historico = await secao("Histórico");
+
+  await waitFor(() =>
+    expect(within(historico).getAllByRole("listitem")).toHaveLength(2),
+  );
+  expect(erros).not.toHaveBeenCalled();
+  erros.mockRestore();
+});
+
+it.each([
+  ["município", { municipio: AUSENTE }, "Município: Não informado", /^UF: SP/],
+  ["UF", { uf: AUSENTE }, "Município: Campinas", /^UF: Não informado$/],
+])("falta %s: cada um fica na sua linha", async (_, falta, municipio, uf) => {
+  servirListas({
+    "GET /api/listas/l1/pesquisa": () =>
+      json(
+        paginaDe([
+          lead("c1", null, {
+            empresa: { ...empresaDoLead("c1", "Aurora Sintética"), ...falta },
+          }),
+        ]),
+      ),
+  });
+  abrir();
+  const pesquisa = await secao("Lista de pesquisa");
+  await within(pesquisa).findByRole("link", { name: "Aurora Sintética" });
+  const linhas = [...pesquisa.querySelectorAll(".listas-nome > span")].map(
+    (no) => no.textContent ?? "",
+  );
+
+  expect(linhas).toHaveLength(3);
+  expect(linhas[1]?.startsWith(municipio)).toBe(true);
+  expect(linhas[1]).not.toContain("UF:");
+  expect(linhas[2]).toMatch(uf);
 });

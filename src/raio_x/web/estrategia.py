@@ -1,26 +1,30 @@
-"""Rotas da estratégia (#329): ICP, limiar de Fit e pesos do ranking.
+"""Rotas da estratégia (#329, #440): ICP, limiar de Fit e pesos do ranking.
 
     GET  /api/estrategia                    o que está em uso, os rascunhos e quem ativou
     POST /api/estrategia/politica/rascunho  grava uma versão nova do limiar, sem pô-la em uso
     POST /api/estrategia/politica/ativacao  põe uma versão em uso, com o nome de quem confirmou
     POST /api/estrategia/icp/rascunho       o mesmo para o ICP, com os critérios conferidos
     POST /api/estrategia/icp/ativacao
-    POST /api/estrategia/pesos/conferencia  confere os pesos; ainda não os grava
+    POST /api/estrategia/pesos/conferencia  confere os pesos, sem gravar
+    POST /api/estrategia/pesos/rascunho     grava uma versão nova dos pesos, sem pô-la em uso
+    POST /api/estrategia/pesos/ativacao     põe uma versão em uso; o autor é fixo (`AUTOR_DOS_PESOS`)
+    GET  /api/estrategia/{politica,icp,pesos}/previa?versao=N  o que o rascunho mudaria, sem gravar
 
 As versões são imutáveis: não há rota que edite uma. O Workspace é do servidor (`Estrategia`, ligada
 pela `cli`), nunca do pedido. A versão e o registro de quem ativou são do serviço da qualificação
-(`docs/engenharia/qualificacao.md`). A forma do critério é a de `criterios_icp.ler`, a mesma dos gates.
+(`docs/engenharia/qualificacao.md`);
+os pesos são do serviço do ranking (`docs/engenharia/ranking.md`). A forma do critério é a de `criterios_icp.ler`, a mesma dos gates.
 Erro sai como `{"detail": {"codigo", "mensagem"}}`, sem repetir valores do pedido. Na recusa de um
 critério, `detail.campo` diz a lista (`obrigatorios`, `impeditivos` ou `opcionais`).
 """
 
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from threading import Lock
-from typing import Any
+from typing import Any, Literal, Protocol
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -38,12 +42,15 @@ from raio_x.qualificacao.servico import (
     HistoricoDeQualificacoes,
 )
 from raio_x.qualificacao.tipos import ESCALA_DO_FIT, Icp, QualificationPolicy
+from raio_x.ranking.armazenamento import ArmazenamentoRankings
 from raio_x.ranking.configuracao import ler_pesos_iniciais
 from raio_x.ranking.erros import RankingRecusado
-from raio_x.ranking.tipos import Pesos
+from raio_x.ranking.servico import POLITICA_INICIAL, HistoricoDeRankings
+from raio_x.ranking.tipos import Pesos, RankingPolicy
 from raio_x.web.formato_dos_criterios import formato_esperado
 
 __all__ = [
+    "AUTOR_DOS_PESOS",
     "PREFIXO",
     "Estrategia",
     "eh_rota_de_estrategia",
@@ -52,6 +59,8 @@ __all__ = [
 ]
 
 PREFIXO = "/api/estrategia"
+# A ativação dos pesos não se apaga: não leva nome nem texto digitado. `sistema` é dos iniciais.
+AUTOR_DOS_PESOS = "operador-local"
 # Ids das versões criadas pela tela quando o Workspace ainda não tem nada em uso.
 _POLITICA = "politica"
 _ICP = "icp"
@@ -68,12 +77,22 @@ def _agora() -> datetime:
     return datetime.now(UTC)
 
 
+class Armazens(Protocol):
+    @property
+    def qualificacoes(self) -> ArmazenamentoQualificacoes: ...
+
+    @property
+    def rankings(self) -> ArmazenamentoRankings: ...
+
+
 @dataclass(frozen=True)
 class Estrategia:
     """O Workspace do servidor e como abrir o armazenamento das versões."""
 
     workspace_id: str
-    abrir: Callable[[], AbstractContextManager[ArmazenamentoQualificacoes]]
+    abrir: Callable[[], AbstractContextManager[Armazens]]
+    # A prévia do serviço de qualificação sobre o armazenamento aberto; o `cli` a liga.
+    previa: Callable[..., Mapping[str, Any]] | None = None
     agora: Callable[[], datetime] = _agora
     # Conferir a versão em uso e ativar outra é um passo só neste processo.
     trava: Lock = field(default_factory=Lock)
@@ -121,9 +140,25 @@ class PesosDoRanking(BaseModel):
     cobertura: int
 
 
+class VersaoDosPesos(PesosDoRanking):
+    versao: int
+
+
+class AtivacaoDosPesos(VersaoDosPesos):
+    autor: str
+    em: datetime
+
+
+class PesosDaEstrategia(BaseModel):
+    ativa: VersaoDosPesos | None
+    rascunhos: list[VersaoDosPesos]
+    ativacoes: list[AtivacaoDosPesos]
+
+
 class EstadoDaEstrategia(BaseModel):
     politica: PoliticaDaEstrategia
     icp: IcpDaEstrategia
+    pesos: PesosDaEstrategia
     limiares: list[int]
     pesos_iniciais: PesosDoRanking
 
@@ -162,6 +197,18 @@ class PedidoDeAtivacao(BaseModel):
     autor: StrictStr
 
 
+class RascunhoDosPesos(VersaoDosPesos):
+    criada: bool
+
+
+class PedidoDeAtivacaoDosPesos(BaseModel):
+    # Sem `autor`: um corpo que o traga é recusado.
+    model_config = ConfigDict(extra="forbid")
+
+    versao: StrictInt
+    versao_ativa: StrictInt | None
+
+
 class PedidoDePesos(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -181,6 +228,48 @@ class ErroDaEstrategia(ErroSift):
         self.status = status
         self.codigo = codigo
         self.campo = campo
+
+
+class EstadoDoParNaPrevia(BaseModel):
+    alvo_tipo: str
+    alvo_id: str
+    oferta_id: str
+    estado_atual: str
+    estado_novo: str
+
+
+class PosicaoDoParNaPrevia(BaseModel):
+    """Sem posição e nota, o par está incompleto no ranking."""
+
+    alvo_tipo: str
+    alvo_id: str
+    oferta_id: str
+    posicao_atual: int | None
+    nota_atual: str | None
+    posicao_nova: int | None
+    nota_nova: str | None
+
+
+class RankingNaPrevia(BaseModel):
+    oferta_id: str
+    situacao: Literal["comparado", "desatualizado", "pesos_sem_aplicacao"]
+
+
+class VersoesEmUsoNaPrevia(BaseModel):
+    icp: int | None
+    politica: int | None
+    pesos: int | None
+
+
+class PreviaDaEstrategia(BaseModel):
+    """`total_de_pares` zero quer dizer que não há o que comparar."""
+
+    versao: int
+    versoes: VersoesEmUsoNaPrevia
+    total_de_pares: int
+    estados: list[EstadoDoParNaPrevia]
+    posicoes: list[PosicaoDoParNaPrevia]
+    rankings: list[RankingNaPrevia]
 
 
 class DetalheDoErroDaEstrategia(BaseModel):
@@ -222,7 +311,13 @@ def _recusas() -> Iterator[None]:
         raise ErroDaEstrategia(
             503, "banco_ocupado", "O banco está ocupado. Tente de novo."
         ) from exc
-    except (ErroPersistencia, KeyError, TypeError, ValueError) as exc:
+    except (
+        ErroPersistencia,
+        RankingRecusado,
+        KeyError,
+        TypeError,
+        ValueError,
+    ) as exc:
         raise ErroDaEstrategia(
             500, "estrategia_falhou", "Não foi possível ler ou gravar a estratégia."
         ) from exc
@@ -306,13 +401,130 @@ def _icp(
     )
 
 
+def _ranking(arm: Armazens, base: Estrategia) -> HistoricoDeRankings:
+    return HistoricoDeRankings(arm.rankings, agora=base.agora)
+
+
+def _versoes_dos_pesos(
+    servico: HistoricoDeRankings, ws: str, id_: str
+) -> list[RankingPolicy]:
+    """Da primeira à última. A numeração não tem buracos."""
+    versoes: list[RankingPolicy] = []
+    while politica := servico.obter_pesos(ws, id_, len(versoes) + 1):
+        versoes.append(politica)
+    return versoes
+
+
+def _versao_dos_pesos(politica: RankingPolicy) -> VersaoDosPesos:
+    numeros = PesosDoRanking.model_validate(politica.pesos, from_attributes=True)
+    return VersaoDosPesos(versao=politica.versao, **numeros.model_dump())
+
+
+def _pesos(servico: HistoricoDeRankings, ws: str, iniciais: Pesos) -> PesosDaEstrategia:
+    ativacoes = servico.ativacoes_dos_pesos(ws)
+    id_ = ativacoes[-1].id if ativacoes else POLITICA_INICIAL
+    versoes = {
+        (id_, p.versao): _versao_dos_pesos(p)
+        for p in _versoes_dos_pesos(servico, ws, id_)
+    }
+
+    def versao_de(id_da_ativacao: str, versao: int) -> VersaoDosPesos:
+        if (id_da_ativacao, versao) not in versoes:
+            politica = servico.obter_pesos(ws, id_da_ativacao, versao)
+            if politica is None:
+                raise ErroPersistencia("Falta a versão ativada.")
+            versoes[id_da_ativacao, versao] = _versao_dos_pesos(politica)
+        return versoes[id_da_ativacao, versao]
+
+    historico = [
+        AtivacaoDosPesos(
+            **versao_de(a.id, a.versao).model_dump(), autor=a.autor, em=a.em
+        )
+        for a in reversed(ativacoes)
+    ]
+    usadas = {a.versao for a in ativacoes if a.id == id_}
+    # Sem ativação, os iniciais já valem: a versão 1 deles não é um rascunho a ativar.
+    if not ativacoes:
+        primeira = servico.obter_pesos(ws, id_, 1)
+        if primeira is not None and primeira.pesos == iniciais:
+            usadas = {1}
+    return PesosDaEstrategia(
+        ativa=versao_de(ativacoes[-1].id, ativacoes[-1].versao) if ativacoes else None,
+        rascunhos=[
+            v
+            for (i, n), v in sorted(versoes.items(), reverse=True)
+            if i == id_ and n not in usadas
+        ],
+        ativacoes=historico,
+    )
+
+
+def _rascunhar_pesos(
+    base: Estrategia, pedido: PedidoDePesos, iniciais: Pesos
+) -> RascunhoDosPesos:
+    try:
+        pesos = Pesos(**pedido.model_dump())
+    except RankingRecusado as exc:
+        raise ErroDaEstrategia(422, "pesos_invalidos", str(exc)) from exc
+    ws = base.workspace_id
+    with base.trava, base.abrir() as arm:
+        servico = _ranking(arm, base)
+        ativacoes = servico.ativacoes_dos_pesos(ws)
+        id_ = ativacoes[-1].id if ativacoes else POLITICA_INICIAL
+        versoes = _versoes_dos_pesos(servico, ws, id_)
+        em_uso = versoes[ativacoes[-1].versao - 1].pesos if ativacoes else iniciais
+        if pesos == em_uso:
+            raise ErroDaEstrategia(
+                409, "pesos_ja_em_uso", "Esses já são os pesos em uso."
+            )
+        usadas = {a.versao for a in ativacoes if a.id == id_}
+        for v in versoes:
+            # Pedir o mesmo rascunho de novo (clique duplo) não cria outra versão.
+            if v.pesos == pesos and v.versao not in usadas:
+                return RascunhoDosPesos(
+                    **_versao_dos_pesos(v).model_dump(), criada=False
+                )
+        if not versoes:
+            # A versão 1 é a dos pesos iniciais: é o que o worker grava e ativa na primeira
+            # ordenação (`garantir_pesos_iniciais`). Um rascunho nela travaria essa gravação.
+            inicial = RankingPolicy(ws, id_, 1, iniciais)
+            servico.gravar_pesos(inicial)
+            versoes = [inicial]
+        nova = RankingPolicy(ws, id_, len(versoes) + 1, pesos)
+        criada = servico.gravar_pesos(nova)
+        return RascunhoDosPesos(**_versao_dos_pesos(nova).model_dump(), criada=criada)
+
+
+def _ativar_pesos(base: Estrategia, pedido: PedidoDeAtivacaoDosPesos) -> None:
+    ws = base.workspace_id
+    with base.trava, base.abrir() as arm:
+        servico = _ranking(arm, base)
+        ativacoes = servico.ativacoes_dos_pesos(ws)
+        ativa = ativacoes[-1] if ativacoes else None
+        # Repetir a confirmação não registra uma segunda ativação.
+        if ativa is not None and ativa.versao == pedido.versao:
+            return
+        if (ativa.versao if ativa else None) != pedido.versao_ativa:
+            raise ErroDaEstrategia(
+                409,
+                "estrategia_mudou",
+                "Outra versão entrou em uso. Confira a tela e confirme de novo.",
+            )
+        id_ = ativa.id if ativa else POLITICA_INICIAL
+        if pedido.versao not in range(1, len(_versoes_dos_pesos(servico, ws, id_)) + 1):
+            raise ErroDaEstrategia(404, "versao_inexistente", "Essa versão não existe.")
+        servico.ativar_pesos(ws, id_, pedido.versao, autor=AUTOR_DOS_PESOS)
+
+
 def _estado(base: Estrategia, pesos: Pesos) -> EstadoDaEstrategia:
     ws = base.workspace_id
     with base.abrir() as arm:
-        servico = _servico(arm, base)
+        versoes = arm.qualificacoes
+        servico = _servico(versoes, base)
         return EstadoDaEstrategia(
-            politica=_politica(arm, ws, servico.ativacoes_da_politica(ws)),
-            icp=_icp(arm, ws, servico.ativacoes_do_icp(ws)),
+            politica=_politica(versoes, ws, servico.ativacoes_da_politica(ws)),
+            icp=_icp(versoes, ws, servico.ativacoes_do_icp(ws)),
+            pesos=_pesos(_ranking(arm, base), ws, pesos),
             limiares=list(_LIMIARES),
             pesos_iniciais=PesosDoRanking.model_validate(pesos, from_attributes=True),
         )
@@ -324,7 +536,8 @@ def _rascunhar(base: Estrategia, limiar: int) -> RascunhoDaPolitica:
             422, "limiar_invalido", "O limiar de Fit precisa ser 1, 3, 7 ou 10."
         )
     ws = base.workspace_id
-    with base.trava, base.abrir() as arm:
+    with base.trava, base.abrir() as armazens:
+        arm = armazens.qualificacoes
         servico = _servico(arm, base)
         ativacoes = servico.ativacoes_da_politica(ws)
         id_ = ativacoes[-1].id if ativacoes else _POLITICA
@@ -408,7 +621,8 @@ def _gravavel(texto: str) -> bool:
 
 def _rascunhar_icp(base: Estrategia, pedido: PedidoDeIcp) -> RascunhoDoIcp:
     ws = base.workspace_id
-    with base.trava, base.abrir() as arm:
+    with base.trava, base.abrir() as armazens:
+        arm = armazens.qualificacoes
         servico = _servico(arm, base)
         ativacoes = servico.ativacoes_do_icp(ws)
         id_ = ativacoes[-1].id if ativacoes else _ICP
@@ -447,7 +661,8 @@ def _ativar(base: Estrategia, tipo: TipoDeVersao, pedido: PedidoDeAtivacao) -> N
     if not autor or len(autor) > MAXIMO_DO_AUTOR:
         raise invalido
     ws = base.workspace_id
-    with base.trava, base.abrir() as arm:
+    with base.trava, base.abrir() as armazens:
+        arm = armazens.qualificacoes
         servico = _servico(arm, base)
         ativacoes = (
             servico.ativacoes_do_icp(ws)
@@ -478,6 +693,89 @@ def _ativar(base: Estrategia, tipo: TipoDeVersao, pedido: PedidoDeAtivacao) -> N
                 servico.ativar_politica(ws, id_, pedido.versao, autor=autor)
         except QualificacaoRecusada as exc:
             raise invalido from exc
+
+
+def _previa(
+    base: Estrategia, tipo: Literal["politica", "icp", "pesos"], versao: int
+) -> PreviaDaEstrategia:
+    if base.previa is None:
+        raise ErroDaEstrategia(
+            503,
+            "estrategia_indisponivel",
+            "A prévia não está ligada nesta instância: inicie com `raio-x web`.",
+        )
+    inexistente = ErroDaEstrategia(404, "versao_inexistente", "Essa versão não existe.")
+    ws = base.workspace_id
+    with base.abrir() as armazens:
+        arm = armazens.qualificacoes
+        rascunho: dict[str, Any] = {}
+        if tipo == "pesos":
+            rankings = _ranking(armazens, base)
+            ativacoes = rankings.ativacoes_dos_pesos(ws)
+            id_ = ativacoes[-1].id if ativacoes else POLITICA_INICIAL
+            if versao not in range(1, len(_versoes_dos_pesos(rankings, ws, id_)) + 1):
+                raise inexistente
+            rascunho["pesos"] = rankings.obter_pesos(ws, id_, versao)
+        else:
+            servico = _servico(arm, base)
+            anteriores = (
+                servico.ativacoes_do_icp(ws)
+                if tipo == "icp"
+                else servico.ativacoes_da_politica(ws)
+            )
+            id_ = (
+                anteriores[-1].id
+                if anteriores
+                else (_ICP if tipo == "icp" else _POLITICA)
+            )
+            versoes = {x["versao"]: x for x in _versoes(arm, ws, tipo, id_)}
+            if versao not in versoes:
+                raise inexistente
+            linha = versoes[versao]
+            if tipo == "icp":
+                listas = _listas(_versao_do_icp(linha))
+                rascunho["icp"] = Icp(ws, id_, versao, **listas)
+            else:
+                rascunho["politica"] = QualificationPolicy(
+                    ws, id_, versao, linha["limiar_de_fit"]
+                )
+        return PreviaDaEstrategia(versao=versao, **base.previa(armazens, **rascunho))
+
+
+def _registrar_previas(app: FastAPI, ligada: Callable[[], Estrategia]) -> None:
+    respostas: dict[int | str, dict[str, Any]] = {
+        404: _erro("A versão não existe (`versao_inexistente`)."),
+        422: _erro("`pedido_invalido`."),
+        500: _FALHA,
+        503: _INDISPONIVEL,
+    }
+
+    @app.get(
+        PREFIXO + "/politica/previa",
+        response_model=PreviaDaEstrategia,
+        responses=respostas,
+    )
+    def prever_politica(versao: int) -> PreviaDaEstrategia:
+        with _recusas():
+            return _previa(ligada(), "politica", versao)
+
+    @app.get(
+        PREFIXO + "/icp/previa",
+        response_model=PreviaDaEstrategia,
+        responses=respostas,
+    )
+    def prever_icp(versao: int) -> PreviaDaEstrategia:
+        with _recusas():
+            return _previa(ligada(), "icp", versao)
+
+    @app.get(
+        PREFIXO + "/pesos/previa",
+        response_model=PreviaDaEstrategia,
+        responses=respostas,
+    )
+    def prever_pesos(versao: int) -> PreviaDaEstrategia:
+        with _recusas():
+            return _previa(ligada(), "pesos", versao)
 
 
 def _erro(descricao: str) -> dict[str, Any]:
@@ -525,6 +823,40 @@ def _registrar_icp(
     def ativar_icp(pedido: PedidoDeAtivacao) -> EstadoDaEstrategia:
         with _recusas():
             _ativar(ligada(), "icp", pedido)
+            return _estado(ligada(), pesos)
+
+
+def _registrar_pesos(
+    app: FastAPI, ligada: Callable[[], Estrategia], pesos: Pesos
+) -> None:
+    @app.post(
+        PREFIXO + "/pesos/rascunho",
+        response_model=RascunhoDosPesos,
+        responses={
+            409: _erro("Os pesos já estão em uso (`pesos_ja_em_uso`)."),
+            422: _erro("`pesos_invalidos` ou `pedido_invalido`."),
+            500: _FALHA,
+            503: _INDISPONIVEL,
+        },
+    )
+    def rascunhar_pesos(pedido: PedidoDePesos) -> RascunhoDosPesos:
+        with _recusas():
+            return _rascunhar_pesos(ligada(), pedido, pesos)
+
+    @app.post(
+        PREFIXO + "/pesos/ativacao",
+        response_model=EstadoDaEstrategia,
+        responses={
+            404: _erro("A versão não existe (`versao_inexistente`)."),
+            409: _erro("Outra versão entrou em uso (`estrategia_mudou`)."),
+            422: _erro("`pedido_invalido`."),
+            500: _FALHA,
+            503: _INDISPONIVEL,
+        },
+    )
+    def ativar_pesos(pedido: PedidoDeAtivacaoDosPesos) -> EstadoDaEstrategia:
+        with _recusas():
+            _ativar_pesos(ligada(), pedido)
             return _estado(ligada(), pesos)
 
 
@@ -586,6 +918,8 @@ def registrar_estrategia(app: FastAPI, base: Estrategia | None) -> None:
             return _estado(ligada(), pesos)
 
     _registrar_icp(app, ligada, pesos)
+    _registrar_pesos(app, ligada, pesos)
+    _registrar_previas(app, ligada)
 
     @app.post(
         PREFIXO + "/pesos/conferencia",

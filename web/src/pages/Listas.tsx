@@ -10,15 +10,16 @@ import type { Lista } from "../listas/tipos";
 import { useNovaLista } from "../listas/useNovaLista";
 import { juntarItens, usePaginado } from "../listas/usePaginado";
 
-function NovaLista() {
+function NovaLista({ aoAchar }: { aoAchar: () => void }) {
   const ofertas = useCarregar(() => apiGeral.listarPortfolio(false));
   const ativas = (ofertas.dados ?? []).filter((o) => o.ativo);
   const [nome, setNome] = useState("");
   const [ofertaEscolhida, setOferta] = useState("");
   const oferta = ativas.find((o) => o.id === ofertaEscolhida) ?? ativas[0];
   const navegar = useNavigate();
-  const { criar, criando, erro } = useNovaLista((lista) =>
-    navegar(`/listas/${encodeURIComponent(lista.list_id)}`),
+  const { criar, criando, erro } = useNovaLista(
+    (lista) => navegar(`/listas/${encodeURIComponent(lista.list_id)}`),
+    aoAchar,
   );
 
   function enviar(evento: FormEvent) {
@@ -80,6 +81,14 @@ function NovaLista() {
       {erro && (
         <p key={erro.vez} className="listas-falha" role="alert">
           {erro.texto}
+          {erro.lista && (
+            <>
+              {" "}
+              <Link to={`/listas/${encodeURIComponent(erro.lista.list_id)}`}>
+                Abrir a lista {erro.lista.nome}
+              </Link>
+            </>
+          )}
         </p>
       )}
       <button
@@ -104,7 +113,7 @@ export default function Listas() {
           <p>Listas de Leads por oferta, entrega e bloqueio de contato.</p>
         </div>
       </header>
-      <NovaLista />
+      <NovaLista aoAchar={listas.recarregar} />
       <Secao
         id="listas-suas"
         titulo="Suas listas"
