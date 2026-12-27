@@ -23,7 +23,7 @@ from test_acionaveis_api import (
     ofertas_do_cenario,  # noqa: F401 — fixture
 )
 from test_investigacao_servico import P
-from test_issue_471_leitura_em_lote import muitos
+from test_issue_471_leitura_em_lote import muitos, telefone
 
 from raio_x.cli import ligar_empresas
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
@@ -33,6 +33,7 @@ from raio_x.web.app import criar_app
 from raio_x.web.empresas_dossie import _ENDERECO
 
 ALVOS = int(os.environ.get("SIFT_MEDIR_ALVOS", "0"))
+SEM_CNPJ = bool(os.environ.get("SIFT_MEDIR_SEM_CNPJ"))
 pytestmark = [
     pytest.mark.integracao,
     pytest.mark.skipif(not ALVOS, reason="medição sob pedido (SIFT_MEDIR_ALVOS)"),
@@ -55,7 +56,7 @@ def test_issue_471_medicao_da_meta_da_listagem_e_dos_acionaveis(
     ofertas_do_cenario,  # noqa: F811
 ):
     saida = tmp_path / "saida"
-    if os.environ.get("SIFT_MEDIR_SEM_CNPJ"):
+    if SEM_CNPJ:
         com_cnpj = acionaveis_api.pagina
         monkeypatch.setattr(
             acionaveis_api,
@@ -64,6 +65,10 @@ def test_issue_471_medicao_da_meta_da_listagem_e_dos_acionaveis(
         )
     with ArmazenamentoSqlite.abrir(pasta_do_banco(saida)) as arm:
         c = muitos(arm, monkeypatch, ofertas_do_cenario, ALVOS)
+        # Poucos acionáveis escondem o trabalho caro: o número é exato e fica no registro.
+        acionaveis = c.servico.acionaveis(P).leads_acionaveis
+        print(f"MEDIDA cenário: {acionaveis} acionáveis de {ALVOS} alvos")
+        assert acionaveis == (0 if SEM_CNPJ else ALVOS)
         servico = ServicoInvestigacao(arm, WS, analise=c.analisador(), agora=c.agora)
         for _ in range(3):
             medir("meta", lambda: c.servico.acionaveis(P))
@@ -75,9 +80,10 @@ def test_issue_471_medicao_da_meta_da_listagem_e_dos_acionaveis(
         medir_o_dossie(saida, arm)
         # A lista aceita até 500 Leads por pedido.
         cliente = cliente_com_varios(saida, c, alvos=c.alvos[:500])
-        medir("acionaveis_api", lambda: lidos(cliente, limite=1))
+        total = medir("acionaveis_api", lambda: lidos(cliente, limite=1))["total"]
+        assert total == (0 if SEM_CNPJ else min(ALVOS, 500))
         # Sem CNPJ no site não há acionável, e não há leitura em que criar o bloqueio.
-        if not os.environ.get("SIFT_MEDIR_SEM_CNPJ"):
+        if not SEM_CNPJ:
             bloquear_no_meio(saida, c, cliente, monkeypatch)
 
 
@@ -130,7 +136,7 @@ def bloquear_no_meio(saida, c, cliente, monkeypatch):
             respostas.append(None)
             bloqueio = {
                 "tipo": "telefone",
-                "valor": "(11) 5555-0199",
+                "valor": telefone(99),
                 "motivo": "pedido_do_contato",
             }
             resposta = medir(

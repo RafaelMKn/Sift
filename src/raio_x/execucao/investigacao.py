@@ -700,11 +700,12 @@ class ServicoInvestigacao:
                 )
             )
             saldo = self._saldo("prospeccao:" + p)
-            resumo = self._resumo_da_meta(p)
-            atingida = resumo is not None and resumo.atingida
             lote = self._em_lote(
                 [linha["investigation_run_id"] for linha in linhas[:limite]]
             )
+            # A meta e os itens saem do mesmo lote: cada alvo é conferido uma vez (#471).
+            resumo = lote._resumo_da_meta(p)
+            atingida = resumo is not None and resumo.atingida
             itens = tuple(
                 lote._monitor(linha, saldo, meta_atingida=atingida)
                 for linha in linhas[:limite]

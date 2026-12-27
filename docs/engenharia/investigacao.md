@@ -275,25 +275,28 @@ Nenhum evento, log, erro ou `repr` destes módulos traz domínio, URL, CNPJ ou n
 
 ## Tempo da leitura (#471)
 
-A meta, a listagem de investigações e a lista de acionáveis leem em lote e não seguram quem grava. O número de consultas ao banco da operação não cresce com o número de alvos. Há uma exceção de custo fora desse banco: quando o site não mostra o CNPJ, a listagem abre a página salva de cada um para oferecer a confirmação.
+A meta, a listagem de investigações e a lista de acionáveis leem em lote e não seguram quem grava. O número de consultas ao banco da operação não cresce com o número de alvos. Dentro de uma leitura, a situação de cada alvo, cada Claim e o ranking de cada oferta são conferidos uma vez só. Há uma exceção de custo fora desse banco: quando o site não mostra o CNPJ, a listagem abre a página salva de cada um para oferecer a confirmação.
 
-Tempos medidos em 27/12/2026 numa máquina de 2 núcleos, com a `main` em `5c14212`, carga média entre 1,1 e 1,8 e todos os sites sintéticos lidos. Comando (troque 100 por 1000; `SIFT_MEDIR_SEM_CNPJ=1` mede sites sem CNPJ):
+Tempos medidos em 27/12/2026 numa máquina de 2 núcleos, sobre a `main` em `71e9db8`, com carga média entre 1,3 e 2,0 e todos os sites sintéticos lidos. Com CNPJ no site, todos os alvos são acionáveis; sem CNPJ, nenhum é. A medição confere esse número antes de medir. Comando (troque 100 por 1000; `SIFT_MEDIR_SEM_CNPJ=1` mede sites sem CNPJ):
 
 ```bash
 SIFT_MEDIR_ALVOS=100 uv run pytest -n0 -s tests/investigacao/test_issue_471_medicao.py
 ```
 
-Faixa de três chamadas seguidas, em segundos:
+Em segundos. Meta, listagem e dossiê: faixa de três chamadas seguidas. Lista de acionáveis: uma chamada.
 
 | Leitura | 100 alvos | 100 sem CNPJ | 1000 alvos | 1000 sem CNPJ |
 | --- | --- | --- | --- | --- |
-| Meta | 0,72 a 0,91 | 0,55 a 0,56 | 9,14 a 10,13 | 7,79 a 11,36 |
-| Listagem, página de 50 (a da tela) | 1,15 a 1,43 | 0,82 a 0,98 | 10,13 a 12,25 | 8,60 a 9,15 |
-| Listagem, página de 1000 | 1,36 a 2,65 | 1,10 a 1,31 | 14,57 a 15,64 | 13,53 a 15,95 |
-| Dossiê de uma empresa | 0,05 a 0,06 | 0,05 a 0,06 | 0,29 a 0,31 | 0,25 a 0,26 |
+| Leads acionáveis no cenário | 100 | 0 | 1000 | 0 |
+| Meta | 0,68 a 0,72 | 0,43 a 0,60 | 9,46 a 10,30 | 6,32 a 6,73 |
+| Listagem, página de 50 (a da tela) | 0,76 a 1,01 | 0,46 a 0,50 | 9,89 a 13,34 | 6,55 a 8,28 |
+| Listagem, página de 1000 | 0,74 a 0,92 | 0,49 a 0,63 | 11,40 a 11,72 | 7,81 a 8,25 |
+| Lista de acionáveis, até 500 Leads | 0,68 | 0,37 | 6,38 | 7,71 |
+| Dossiê de uma empresa | 0,07 a 0,22 | 0,06 a 0,09 | 0,38 a 0,41 | 0,33 a 0,36 |
 
-- O teto de 2 segundos vale para 100 alvos. O valor de 2,65 s é a primeira chamada com página de 1000; as outras duas ficaram em até 1,44 s.
-- Com 1000 alvos a meta e a listagem passam de 2 segundos. Levar 1000 alvos a 2 segundos é a [#500](https://github.com/RafaelMKn/Sift/issues/500), depois do Beta.
+- O teto de 2 segundos vale para 100 alvos. Com os 100 acionáveis, a meta e a listagem ficaram em até 1,01 s.
+- Com 1000 alvos a meta, a listagem e a lista de acionáveis passam de 2 segundos. Levar 1000 alvos a 2 segundos é a [#500](https://github.com/RafaelMKn/Sift/issues/500), depois do Beta.
+- A lista de 1000 alvos sem CNPJ levou 7,71 s de relógio e 3,71 s de CPU: outro processo disputava a máquina.
 - O dossiê ainda lê as observações de endereço do Workspace a cada pedido. As medidas com 1000 alvos foram feitas com 3000 observações.
 
 ## Testes
