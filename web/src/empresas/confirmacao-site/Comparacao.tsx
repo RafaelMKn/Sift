@@ -30,7 +30,7 @@ export function Comparacao({
   return (
     <div className="site-comparacao">
       <div>
-        <h3>Cadastro da empresa</h3>
+        <h4>Cadastro da empresa</h4>
         <strong>{cadastro.nome}</strong>
         <p>
           <span>{cadastro.municipio || "Município não informado"}</span> ·{" "}
@@ -43,7 +43,7 @@ export function Comparacao({
         )}
       </div>
       <div>
-        <h3>Site da empresa</h3>
+        <h4>Site da empresa</h4>
         <strong>{situacao.dominio}</strong>
         <fieldset>
           <legend>Escolha um trecho lido no site</legend>

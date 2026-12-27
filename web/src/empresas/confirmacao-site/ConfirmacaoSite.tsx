@@ -22,8 +22,12 @@ export interface Props {
   /** A unidade (`establishment_id`). */
   alvoId: string;
   cadastro: Cadastro;
+  /** Com mais de uma unidade na tela, qual é esta ("Unidade 2"). */
+  unidade?: string;
   /** O que os outros gates ainda pedem, segundo a página. */
   pendencias?: readonly string[];
+  /** O resultado gravado do gate de identidade desta unidade, por oferta. */
+  identidadeNosGates?: readonly string[];
   /** A situação da empresa mudou: a página deve reler a dela. */
   aoMudar: () => void;
 }
@@ -37,10 +41,10 @@ function Registro({
 }) {
   return (
     <div className="site-registro">
-      <h3>
+      <h4>
         Site confirmado por {dados.confirmado_por} em{" "}
         <time dateTime={dados.em}>{dia(dados.em)}</time>
-      </h3>
+      </h4>
       <strong>{dados.dominio}</strong>
       <p>{dados.motivo}</p>
       {dados.trecho && <blockquote>{dados.trecho}</blockquote>}
@@ -124,9 +128,12 @@ function useSituacao({ alvoId, aoMudar }: Props) {
     }
   }
 
-  async function atualizar() {
+  /** `recusa` é o motivo dado pelo servidor: a releitura nem sempre o explica. */
+  async function atualizar(recusa = "") {
     const nova = await ler();
-    if (nova && atual) avisar(avisoDaMudanca(atual, nova, escolha));
+    const mudanca = nova && atual ? avisoDaMudanca(atual, nova, escolha) : "";
+    const mensagem = [recusa, mudanca].filter(Boolean).join(" ");
+    if (mensagem) avisar(mensagem);
   }
 
   const alvo = atual?.confirmacao?.id ?? escolha?.evidence_id;
@@ -156,10 +163,11 @@ function useSituacao({ alvoId, aoMudar }: Props) {
       await escrever();
     } catch (erro) {
       if (!vivo.current) return;
-      if (!mudouNoServidor(erro)) return avisar(mensagemDaFalha(erro));
+      const mensagem = mensagemDaFalha(erro);
+      if (!mudouNoServidor(erro)) return avisar(mensagem);
       avisar("A situação mudou. Atualizando…");
       aoMudar();
-      return atualizar();
+      return atualizar(mensagem);
     }
     if (!vivo.current) return;
     // Gravado: o rascunho já cumpriu o papel e não pode ser reenviado.
@@ -294,7 +302,7 @@ function Pendencias({ itens }: { itens: readonly string[] }) {
   if (itens.length === 0) return null;
   return (
     <div>
-      <h3>O que ainda falta</h3>
+      <h4>O que ainda falta</h4>
       <ul>
         {itens.map((item) => (
           <li key={item}>{item}</li>
@@ -304,17 +312,48 @@ function Pendencias({ itens }: { itens: readonly string[] }) {
   );
 }
 
+/** Os gates são gravados pela análise, que pode rodar depois da confirmação. */
+function Atraso({
+  atual,
+  identidades,
+}: {
+  atual: SituacaoDoSite;
+  identidades: readonly string[];
+}) {
+  const atrasados = identidades.some((resultado) =>
+    atual.confirmacao
+      ? resultado !== "passou"
+      : atual.pode_confirmar && resultado === "passou",
+  );
+  if (!atrasados) return null;
+  return (
+    <p className="muted">
+      Os gates acima ainda não refletem esta situação do site. Recarregue a
+      página para conferir.
+    </p>
+  );
+}
+
 function Painel(props: Props) {
   const titulo = useId();
   const s = useSituacao(props);
   const { atual } = s;
   const porque = atual && !s.disponivel ? impedimento(atual) : "";
   return (
-    <section className="card site-confirmacao" aria-labelledby={titulo}>
-      <h2 id={titulo}>Identidade do site</h2>
+    <section className="site-confirmacao" aria-labelledby={titulo}>
+      <h3 id={titulo}>
+        {["Identidade do site", props.unidade].filter(Boolean).join(" · ")}
+      </h3>
       {!atual && !s.falha && <p>Carregando a situação do site…</p>}
-      <Pendencias itens={props.pendencias ?? []} />
-      {atual?.confirmacao && <Registro dados={atual.confirmacao} />}
+      {atual?.confirmacao && (
+        <>
+          <Registro dados={atual.confirmacao} />
+          <Pendencias itens={props.pendencias ?? []} />
+        </>
+      )}
+      {atual && (
+        <Atraso atual={atual} identidades={props.identidadeNosGates ?? []} />
+      )}
       <p
         ref={s.status}
         role="status"

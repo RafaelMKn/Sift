@@ -425,6 +425,20 @@ it.each<[SituacaoDoSite, RegExp]>([
   },
 );
 
+it("recusa que a releitura não explica mostra o motivo do servidor", async () => {
+  const { estado } = await montar();
+  estado.escrita = async () =>
+    recusa(409, "Este site não permite confirmação.");
+  preencher();
+  fireEvent.click(enviar());
+  expect(await screen.findByText(/Situação atualizada/)).toHaveTextContent(
+    "Este site não permite confirmação. Situação atualizada. Confira os dados antes de tentar novamente.",
+  );
+  expect(motivo()).toHaveValue("  Conferência local  ");
+  expect(radio()).toBeChecked();
+  expect(enviar()).toBeEnabled();
+});
+
 it("falha ao reler um conflito bloqueia nova gravação até tentar de novo", async () => {
   const { estado, escritas } = await montar(confirmada);
   estado.escrita = async () => recusa(409);

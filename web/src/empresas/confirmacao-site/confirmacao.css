@@ -1,17 +1,18 @@
 .site-confirmacao {
   display: grid;
   gap: var(--ds-space-3);
-  padding: var(--ds-space-5);
+  padding-top: var(--ds-space-4);
+  border-top: 1px solid var(--ds-line-default);
   overflow-wrap: anywhere;
   line-height: 1.5;
   font-size: var(--ds-text-base);
 }
-.site-confirmacao h2,
+.site-confirmacao h3,
 .site-confirmacao legend {
-  font-size: var(--ds-text-lg);
+  font-size: var(--ds-text-base);
   font-weight: 600;
 }
-.site-confirmacao h3,
+.site-confirmacao h4,
 .site-confirmacao label,
 .site-comparacao legend {
   font-size: var(--ds-text-base);
@@ -48,7 +49,7 @@
   padding-block: var(--ds-space-4);
   border-block: 1px solid var(--ds-line-default);
 }
-.site-comparacao h3 {
+.site-comparacao h4 {
   color: var(--ds-text-muted);
   margin-bottom: var(--ds-space-1);
 }
@@ -116,9 +117,6 @@
   color: var(--ds-warning);
 }
 @media (width <= 480px) {
-  .site-confirmacao {
-    padding: var(--ds-space-4);
-  }
   .site-confirmacao .btn {
     width: 100%;
   }

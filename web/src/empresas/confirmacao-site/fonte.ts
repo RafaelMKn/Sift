@@ -55,28 +55,33 @@ export interface SituacaoDoSite {
   trechos_total: number;
 }
 
+const confirmacaoAtual = objeto<NonNullable<SituacaoDoSite["confirmacao"]>>({
+  ...daConfirmacao,
+  trecho: ouNulo(texto),
+  vence_em: ouNulo(texto),
+});
+const trechoDoSite = objeto<TrechoDoSite>({
+  evidence_id: texto,
+  trecho: texto,
+  url: texto,
+  lido_em: texto,
+});
 export const lerSituacao = objeto<SituacaoDoSite>({
   alvo_id: texto,
   dominio: ouNulo(texto),
   pode_confirmar: logico,
   impedimento: ouNulo(texto),
-  confirmacao: ouNulo(
-    objeto<NonNullable<SituacaoDoSite["confirmacao"]>>({
-      ...daConfirmacao,
-      trecho: ouNulo(texto),
-      vence_em: ouNulo(texto),
-    }),
-  ),
-  trechos: lista(
-    objeto<TrechoDoSite>({
-      evidence_id: texto,
-      trecho: texto,
-      url: texto,
-      lido_em: texto,
-    }),
-  ),
+  confirmacao: ouNulo(confirmacaoAtual),
+  trechos: lista(trechoDoSite),
   trechos_total: inteiro,
 });
+
+/** Os campos que a leitura confere, pelo nome do modelo no OpenAPI. */
+export const CAMPOS_DA_SITUACAO = {
+  ConfirmacaoAtual: confirmacaoAtual.campos,
+  SituacaoParaConfirmar: lerSituacao.campos,
+  TrechoParaConfirmar: trechoDoSite.campos,
+};
 
 export class ErroDeConfirmacao extends Error {
   constructor(
