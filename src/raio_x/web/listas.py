@@ -850,46 +850,6 @@ def _registrar_escrita(app: FastAPI, ligada: Callable[[], Listas]) -> None:
                 ) from exc
         return ListaCriada(**_lista(lista).model_dump(), criada=criada)
 
-    @app.post(
-        PREFIXO + "/de-prospeccao",
-        response_model=ListaDeProspeccao,
-        responses=_erros(
-            e404="A prospecção não existe (`prospeccao_inexistente`).",
-            e409="`lista_ja_existe`, `prospeccao_nao_concluida` ou `prospeccao_sem_leads`.",
-            e422=_RECUSA,
-        ),
-    )
-    def criar_de_prospeccao(pedido: PedidoDeListaDeProspeccao) -> ListaDeProspeccao:
-        base = ligada()
-        if not base.qualificada:
-            raise ErroDasListas(
-                503,
-                "qualificacao_indisponivel",
-                "A qualificação não está ligada nesta instância.",
-            )
-        with _recusas(), _pedido_recusado(), base.abrir() as servico:
-            try:
-                lista, criada, leads, fora = servico.criar_de_prospeccao(
-                    base.workspace_id,
-                    pedido.list_id,
-                    pedido.oferta_id,
-                    pedido.nome,
-                    pedido.prospecting_run_id,
-                )
-            except RegistroImutavel as exc:
-                raise ErroDasListas(
-                    409, "lista_ja_existe", "Já existe outra lista com este id."
-                ) from exc
-            except ProspeccaoRecusada as exc:
-                status, mensagem = _PROSPECCAO_RECUSADA[exc.codigo]
-                raise ErroDasListas(status, exc.codigo, mensagem) from exc
-        return ListaDeProspeccao(
-            **_lista(lista).model_dump(),
-            criada=criada,
-            leads=leads,
-            sem_qualificacao=fora,
-        )
-
     def mudar(list_id: str, pedido: PedidoDeLeads, *, entrada: bool) -> LeadsAlterados:
         base = ligada()
         with (
@@ -962,6 +922,48 @@ def _registrar_escrita(app: FastAPI, ligada: Callable[[], Listas]) -> None:
                 )
                 for x in feitas
             ]
+        )
+
+
+def _registrar_de_prospeccao(app: FastAPI, ligada: Callable[[], Listas]) -> None:
+    @app.post(
+        PREFIXO + "/de-prospeccao",
+        response_model=ListaDeProspeccao,
+        responses=_erros(
+            e404="A prospecção não existe (`prospeccao_inexistente`).",
+            e409="`lista_ja_existe`, `prospeccao_nao_concluida` ou `prospeccao_sem_leads`.",
+            e422=_RECUSA,
+        ),
+    )
+    def criar_de_prospeccao(pedido: PedidoDeListaDeProspeccao) -> ListaDeProspeccao:
+        base = ligada()
+        if not base.qualificada:
+            raise ErroDasListas(
+                503,
+                "qualificacao_indisponivel",
+                "A qualificação não está ligada nesta instância.",
+            )
+        with _recusas(), _pedido_recusado(), base.abrir() as servico:
+            try:
+                lista, criada, leads, fora = servico.criar_de_prospeccao(
+                    base.workspace_id,
+                    pedido.list_id,
+                    pedido.oferta_id,
+                    pedido.nome,
+                    pedido.prospecting_run_id,
+                )
+            except RegistroImutavel as exc:
+                raise ErroDasListas(
+                    409, "lista_ja_existe", "Já existe outra lista com este id."
+                ) from exc
+            except ProspeccaoRecusada as exc:
+                status, mensagem = _PROSPECCAO_RECUSADA[exc.codigo]
+                raise ErroDasListas(status, exc.codigo, mensagem) from exc
+        return ListaDeProspeccao(
+            **_lista(lista).model_dump(),
+            criada=criada,
+            leads=leads,
+            sem_qualificacao=fora,
         )
 
 
@@ -1063,4 +1065,5 @@ def registrar_listas(app: FastAPI, base: Listas | None) -> None:
     _registrar_leitura(app, ligada, empresas_de)
     _registrar_acionaveis(app, ligada, empresas_de)
     _registrar_escrita(app, ligada)
+    _registrar_de_prospeccao(app, ligada)
     _registrar_bloqueios(app, ligada, empresas_de)
