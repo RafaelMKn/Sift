@@ -54,7 +54,7 @@ _LOGRADOURO = re.compile(
     re.IGNORECASE,
 )
 # "Est." só antes de palavra: "Est. 1990" é o ano de fundação.
-_EST = re.compile(r"(?<![^\W_])est\.[\W_]*[^\W\d_]{2}", re.IGNORECASE)
+_EST = re.compile(r"(?<![^\W_])est\.[\W_]*[^\W0-9_]{2}", re.IGNORECASE)
 # "R" sem ponto, com qualquer sinal menos "$" (preço) e "&" ("R&S").
 _R = r"(?<![^\W_])r(?:[^\w.$&]|_)+"
 _R_SEM_PONTO = re.compile(rf"{_R}[^\W_]", re.IGNORECASE)
