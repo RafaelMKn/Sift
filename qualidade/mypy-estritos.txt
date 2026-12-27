@@ -23,6 +23,7 @@ raio_x.web.erros
 raio_x.web.estrategia
 raio_x.web.formato_dos_criterios
 raio_x.web.investigacoes
+raio_x.web.listas
 raio_x.web.processamento
 raio_x.web.prospeccoes
 raio_x.web.tarefas
@@ -182,3 +183,10 @@ raio_x.frescor
 raio_x.frescor.erros
 raio_x.frescor.politica
 raio_x.reputacao
+raio_x.db.sqlite_exportacoes
+raio_x.exportar.armazenamento
+raio_x.exportar.colocacoes
+raio_x.exportar.fila
+raio_x.exportar.modelo
+raio_x.exportar.servico
+raio_x.exportar.texto

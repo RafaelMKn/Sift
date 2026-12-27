@@ -103,6 +103,7 @@ def conexao(antiga: sqlite3.Connection) -> sqlite3.Connection:
         "0013_qualificacao",
         "0014_listas",
         "0015_ranking",
+        "0016_exportacoes",
         "0017_chave_de_marca",
     ]
     return antiga
@@ -342,6 +343,7 @@ def test_issue_262_0011_preserva_esquema_e_dados_e_nao_reaplica(antiga) -> None:
         "0013_qualificacao",
         "0014_listas",
         "0015_ranking",
+        "0016_exportacoes",
         "0017_chave_de_marca",
     ]
     assert antes <= set(antiga.iterdump())

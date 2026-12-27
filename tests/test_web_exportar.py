@@ -104,8 +104,8 @@ def test_combina_filtros_da_fila(cliente, tmp_path):
 @pytest.mark.parametrize(
     ("campo", "valor", "detail"),
     [
-        ("filtro", "inventado", "Filtro inválido: 'inventado'"),
-        ("porte", "gigante", "Porte inválido: 'gigante'"),
+        ("filtro", "inventado", "Filtro inválido."),
+        ("porte", "gigante", "Porte inválido."),
     ],
 )
 def test_rejeita_filtro_invalido_mesmo_com_fila_vazia(cliente, campo, valor, detail):
@@ -142,7 +142,7 @@ def test_exporta_lote_ativo_ou_lote_especifico_sem_trocar_o_ativo(cliente, tmp_p
 
     inexistente = cliente.get(ROTA, params={"lote_id": "inexistente"})
     assert inexistente.status_code == 404
-    assert inexistente.json() == {"detail": "Lote não encontrado: inexistente."}
+    assert inexistente.json() == {"detail": "Lote não encontrado."}
 
 
 def test_exporta_detalhes_do_lead_e_sanitiza_celula(cliente, tmp_path):

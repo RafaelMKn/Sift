@@ -100,12 +100,19 @@ def _anterior(tmp_path: Path, ultima: str) -> Path:
                 "0013_qualificacao",
                 "0014_listas",
                 "0015_ranking",
+                "0016_exportacoes",
                 "0017_chave_de_marca",
             ],
         ),
         (
             "0012",
-            ["0013_qualificacao", "0014_listas", "0015_ranking", "0017_chave_de_marca"],
+            [
+                "0013_qualificacao",
+                "0014_listas",
+                "0015_ranking",
+                "0016_exportacoes",
+                "0017_chave_de_marca",
+            ],
         ),
     ],
 )

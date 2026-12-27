@@ -77,6 +77,7 @@ TABELAS_0015 = {
     "ranking_item",
     "ranking_vigencia",
 }
+TABELAS_0016 = {"export_run", "export_member", "export_member_campo"}
 PASTA = Path(banco.__file__).parent / "migrations" / "sqlite" / "transacional"
 
 
@@ -118,6 +119,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             | TABELAS_0013
             | TABELAS_0014
             | TABELAS_0015
+            | TABELAS_0016
             | TABELAS_0017
         )
         versoes = [
@@ -142,6 +144,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             "0013_qualificacao",
             "0014_listas",
             "0015_ranking",
+            "0016_exportacoes",
             "0017_chave_de_marca",
         ]
         assert arm.tx.execute(

@@ -34,7 +34,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, NoReturn, Self
 
 from raio_x.arquivos import (
     VersaoEsquemaInvalida,
@@ -66,8 +66,11 @@ from raio_x.provedores_ia import (
 if TYPE_CHECKING:
     from raio_x.db.sqlite import ArmazenamentoSqlite
     from raio_x.web.empresas_leitura import BaseDeEmpresas
+    from raio_x.listas.servico import ContatosAtuais, Vigente
     from raio_x.web.estrategia import Estrategia
+    from raio_x.web.listas import Listas
     from raio_x.web.prospeccoes import FabricaDeProspeccao
+    from raio_x.web.app import SemBloqueados
     from raio_x.web.tarefas import ExecucaoDuravel
 
 # Arquivo de saída com versão de esquema mais nova que a suportada (#5).
@@ -631,6 +634,102 @@ def ligar_investigacao(
     return FabricaDeInvestigacao(abrir, posse_de, transporte is not None)
 
 
+def _dominios_do_alvo(empresas, ws: str, tipo: str, alvo_id: str) -> list[str]:
+    if tipo == "establishment":
+        unidade = empresas.obter_estabelecimento(ws, alvo_id)
+        alvo_id = unidade["company_id"] if unidade else ""
+    lida = empresas.ler_empresa(ws, alvo_id, ()) if alvo_id else None
+    recursos = lida["recursos"] if lida else []
+    return [r["valor"] for r in recursos if r["tipo"] == "dominio"]
+
+
+def ligar_bloqueios(
+    saida: Path | str, workspace_id: str = WORKSPACE_BETA
+) -> "SemBloqueados":
+    """Tira do CSV da fila o que está bloqueado (#331). Sem banco na saída não há bloqueio.
+
+    A fila só conhece domínios: o bloqueio de uma empresa ou unidade vale pelos domínios dela.
+    Se o banco existe e não abre, a exportação falha, em vez de sair sem conferir.
+    """
+    from dataclasses import replace
+
+    from raio_x.db.backup_sqlite import localizar
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.exportar import aplicar_bloqueios
+    from raio_x.listas.bloqueio import ContatosDoAlvo, TipoDeBloqueio
+    from raio_x.listas.servico import ListasGravadas
+
+    raiz = Path(saida).resolve()
+    dos_alvos = {
+        TipoDeBloqueio.COMPANY: "company",
+        TipoDeBloqueio.ESTABLISHMENT: "establishment",
+    }
+
+    def sem_bloqueados(lojas: list[dict]) -> tuple[list[dict], int]:
+        if not localizar(raiz):
+            return lojas, 0
+        bloqueios = []
+        with ArmazenamentoSqlite.abrir(pasta_do_banco(raiz)) as armazenamento:
+            # Só o histórico de bloqueios é lido: qualificação e contatos não entram.
+            listas = ListasGravadas(
+                armazenamento.listas,
+                vigente=lambda *_: None,
+                contatos=lambda *_: (None, ContatosDoAlvo()),
+            )
+            for gravado in listas.historico_de_bloqueios(workspace_id):
+                bloqueio = gravado.bloqueio
+                if not bloqueio.ativo:
+                    continue
+                alvo = dos_alvos.get(bloqueio.tipo)
+                if alvo is None:
+                    bloqueios.append(bloqueio)
+                    continue
+                for dominio in _dominios_do_alvo(
+                    armazenamento.empresas, workspace_id, alvo, bloqueio.valor
+                ):
+                    bloqueios.append(
+                        replace(bloqueio, tipo=TipoDeBloqueio.DOMINIO, valor=dominio)
+                    )
+        return aplicar_bloqueios(lojas, bloqueios, workspace_id)
+
+    return sem_bloqueados
+
+
+def _sem_qualificacao(*_args: object) -> NoReturn:
+    raise RuntimeError("A qualificação não está ligada nesta instância.")
+
+
+def ligar_listas(
+    saida: Path | str,
+    workspace_id: str = WORKSPACE_BETA,
+    qualificacao: "Callable[[Any], tuple[Vigente, ContatosAtuais]] | None" = None,
+) -> "Listas":
+    """Raiz de composição das listas (#451): uma conexão por uso, no Workspace do servidor.
+
+    `qualificacao` recebe o armazenamento aberto e devolve a qualificação vigente e os contatos
+    atuais. O `web` ainda não a informa, então os acionáveis respondem indisponível.
+    """
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.listas.servico import ListasGravadas
+    from raio_x.web.listas import Listas
+
+    pasta = pasta_do_banco(Path(saida).resolve())
+
+    @contextmanager
+    def abrir() -> Iterator[ListasGravadas]:
+        with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
+            vigente, contatos = (
+                (_sem_qualificacao, _sem_qualificacao)
+                if qualificacao is None
+                else qualificacao(armazenamento)
+            )
+            yield ListasGravadas(
+                armazenamento.listas, vigente=vigente, contatos=contatos
+            )
+
+    return Listas(workspace_id, abrir, qualificada=qualificacao is not None)
+
+
 def _app_da_web(a, execucao):
     """O app que o servidor entrega; com catálogo configurado, a API de prospecção vem ligada."""
     from raio_x.web.app import criar_app
@@ -638,6 +737,7 @@ def _app_da_web(a, execucao):
     raiz = _raiz_do_catalogo(a)
     empresas = ligar_empresas(a.saida)
     investigacao = ligar_investigacao(a.saida, catalogo=raiz)
+    sem_bloqueados = ligar_bloqueios(a.saida)
     if raiz is None:
         return criar_app(
             a.saida,
@@ -645,7 +745,9 @@ def _app_da_web(a, execucao):
             execucao=execucao,
             empresas=empresas,
             estrategia=ligar_estrategia(a.saida),
+            listas=ligar_listas(a.saida),
             investigacao=investigacao,
+            sem_bloqueados=sem_bloqueados,
         )
     from raio_x.db.sqlite import pasta_do_banco
 
@@ -657,6 +759,8 @@ def _app_da_web(a, execucao):
         execucao=execucao,
         empresas=empresas,
         estrategia=ligar_estrategia(a.saida),
+        listas=ligar_listas(a.saida),
+        sem_bloqueados=sem_bloqueados,
     )
 
 

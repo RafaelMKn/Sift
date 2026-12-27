@@ -43,6 +43,7 @@ def test_issue_216_0009_preserva_esquema_e_dados_e_nao_reaplica(conexao) -> None
         "0013_qualificacao",
         "0014_listas",
         "0015_ranking",
+        "0016_exportacoes",
         "0017_chave_de_marca",
     ]
     assert antes <= set(conexao.iterdump())

@@ -41,6 +41,8 @@ Rotas (CSV de importação do portfólio e markdown são texto):
     POST /api/estrategia/politica/rascunho|ativacao  versão nova do limiar e a troca da que está em uso
     POST /api/estrategia/pesos/conferencia  confere os pesos, sem gravar
                                       (rotas em `web/estrategia.py`; 503 sem `estrategia=` ligada)
+    /api/listas e /api/bloqueios      listas de Leads, entrega e bloqueio de contato (#451)
+                                      (rotas em `web/listas.py`; 503 sem `listas=` ligada)
     POST /api/prospeccoes             cria a ProspectingRun: congela o QueryPlan e a prévia (#154)
     GET  /api/prospeccoes/{id}        a prospecção; /previa (?tamanho=&apos=) pagina; /selecao e /duplicar (POST)
                                       (rotas em `web/prospeccoes.py`; só existem com `prospeccao=` ligada)
@@ -85,6 +87,7 @@ from raio_x.web.empresas import registrar_empresas
 from raio_x.web.empresas_leitura import BaseDeEmpresas
 from raio_x.web.erros import registrar_erros
 from raio_x.web.estrategia import Estrategia, registrar_estrategia
+from raio_x.web.listas import Listas, registrar_listas
 from raio_x.web.investigacoes import (
     FabricaDeInvestigacao,
     InvestigacoesDuraveis,
@@ -214,6 +217,27 @@ def _rotas_de_controle(app: FastAPI, tarefas: Tarefas) -> None:
         return tarefas.retomar(id_)
 
 
+# As lojas sem os contatos bloqueados, e quantos saíram; vem de quem monta o app.
+type SemBloqueados = Callable[[list[dict[str, Any]]], tuple[list[dict[str, Any]], int]]
+
+
+def _sem_valor_no_erro(
+    resolver: Callable[[str | None], tuple[Path, dict[str, Any] | None]],
+    lote_id: str | None,
+) -> tuple[Path, dict[str, Any] | None]:
+    """A exportação não repete no erro o valor recebido (#331)."""
+    try:
+        return resolver(lote_id)
+    except LoteNaoEncontrado:
+        raise LoteNaoEncontrado("Lote não encontrado.") from None
+
+
+def _livres(
+    lojas: list[dict[str, Any]], sem_bloqueados: SemBloqueados | None
+) -> tuple[list[dict[str, Any]], int]:
+    return (lojas, 0) if sem_bloqueados is None else sem_bloqueados(lojas)
+
+
 def criar_app(
     saida: Path | str = "saida",
     dist: Path | None = None,
@@ -224,6 +248,8 @@ def criar_app(
     empresas: BaseDeEmpresas | None = None,
     investigacao: FabricaDeInvestigacao | None = None,
     estrategia: Estrategia | None = None,
+    listas: Listas | None = None,
+    sem_bloqueados: SemBloqueados | None = None,
 ) -> FastAPI:
     saida = Path(saida).resolve()
     if tarefas is None:
@@ -312,6 +338,7 @@ def criar_app(
     registrar_investigacoes(app, fila_investigacoes)
     registrar_empresas(app, empresas)
     registrar_estrategia(app, estrategia)
+    registrar_listas(app, listas)
 
     @app.get("/api/fila", response_model=None)
     def fila(lote_id: str | None = None) -> dict[str, Any]:
@@ -327,7 +354,7 @@ def criar_app(
         porte: str | None = None,
         lote_id: str | None = None,
     ) -> Response:
-        pasta, lote = _resolver_lote(lote_id)
+        pasta, lote = _sem_valor_no_erro(_resolver_lote, lote_id)
         registros = dados.ler_resultado(pasta)
         # Completa os contatos legados no próprio registro, antes de ordenar a fila.
         for reg in registros:
@@ -340,6 +367,7 @@ def criar_app(
             segmento=segmento,
             porte=porte,
         )
+        lojas, bloqueados = _livres(lojas, sem_bloqueados)
         conteudo = gerar_csv(lojas)
         identificador = lote["lote_id"] if lote else "resultado"
         data_utc = datetime.now(UTC).strftime("%Y%m%d")
@@ -347,7 +375,8 @@ def criar_app(
             content=conteudo.encode("utf-8"),
             media_type="text/csv; charset=utf-8",
             headers={
-                "Content-Disposition": f'attachment; filename="sift-{identificador}-{data_utc}.csv"'
+                "Content-Disposition": f'attachment; filename="sift-{identificador}-{data_utc}.csv"',
+                "X-Sift-Contatos-Bloqueados": str(bloqueados),
             },
         )
 

@@ -90,12 +90,21 @@ def test_rejeita_filtros_invalidos_mesmo_com_fila_vazia():
             filtrar_lojas([], **parametros)
 
 
+@pytest.mark.parametrize("sinal", ["=", "+", "-", "@"])
+@pytest.mark.parametrize("antes", ["", " ", "\n", "\r\n", "  \n ", "\t"])
+def test_sanitiza_sinal_mesmo_depois_de_espaco_ou_quebra_de_linha(antes, sinal):
+    from raio_x.exportar import sanitizar
+
+    valor = f"{antes}{sinal}texto"
+    assert sanitizar(valor) == "'" + valor
+
+
 def test_sanitiza_apenas_os_prefixos_previstos():
     from raio_x.exportar import sanitizar
 
-    for valor in ("=texto", "+5511912345678", "-texto", "@texto", "\ttexto", "\rtexto"):
+    for valor in ("\ttexto", "\rtexto", "+5511912345678"):
         assert sanitizar(valor) == "'" + valor
-    for valor in ("", "0", "São Paulo", "a=b", " =texto", "'=texto", "\ntexto"):
+    for valor in ("", "0", "São Paulo", "a=b", " texto", "'=texto", "\ntexto"):
         assert sanitizar(valor) == valor
 
 
