@@ -10,7 +10,7 @@ O pacote [`raio_x.exportar`](../../src/raio_x/exportar/) tem dois caminhos: o CS
 - Célula de texto que escreve um telefone ou e-mail, ou que pode ser um, também sai vazia, em qualquer coluna (inclusive `id`, `dominio`, `url_bruta`, `url_final`, `motivo_status`, `pendencias` e `top_fit`). Vale a regra de [`exportar/texto.py`](../../src/raio_x/exportar/texto.py), sem contato permitido e sem CNPJ liberado, porque a linha da fila não tem CNPJ. As exceções são as do texto livre, em [Campo fora de um Lead exportado](#campo-fora-de-um-lead-exportado), menos o telefone liberado e o CNPJ do Lead, que aqui não há. Na dúvida, oculta: saem vazios também um endereço, um intervalo de anos (`2024-2026`) ou um código da planilha com oito dígitos ou mais em sequência, inclusive na coluna `id`.
 - O CSV não consulta bloqueios e não abre o banco.
 - A recusa de filtro, porte ou lote tem mensagem fixa e não repete o valor recebido.
-- A proteção contra fórmula conta o primeiro sinal depois de espaços e quebras de linha.
+- A proteção contra fórmula conta o primeiro sinal depois de espaços e quebras de linha, no valor como está e no texto normalizado (`legivel`, da mesma regra de contato).
 
 O bloqueio de Company ou de unidade vale pelos domínios dela na entrega de lista: os dos recursos ligados à empresa e o do site lido pela fila de investigação. O site lido se liga à empresa pelas afirmações (Claims) gravadas, até a página de origem; rede social, marketplace, agregador de links e fonte de catálogo não viram domínio da empresa.
 
@@ -57,9 +57,27 @@ Hipótese, pergunta e trecho saem juntos, e só se tudo o que a análise cita ai
 
 `evidencia` e `fonte` só saem de Claim de um campo permitido: `cnpj`, `situacao_cadastral`, `cnae_principal`, `uf`, `municipio_codigo`, `municipio_nome`, `canal_de_atendimento`, `meio_de_pagamento` e `planos_publicados`. Campo novo fica fora. Endereço, descrição e perfil social lidos do site não entram em coluna nenhuma (#293). `razao_social` e `nome_empresarial` também não saem em `evidencia` nem em `fonte`: em empresa individual trazem o nome da pessoa. `fonte` é o endereço da página e o horário da coleta: o filtro de contato confere só o endereço, e o horário, gravado pelo Sift, entra depois.
 
-Em texto livre, na dúvida a célula sai vazia: oito dígitos ou mais em sequência contam como contato, salvo CNPJ formatado, CEP escrito depois de `CEP`, data, preço em `R$`, o CNPJ do próprio Lead e o telefone liberado escrito com DDD.
+Em texto livre, na dúvida a célula sai vazia: oito dígitos ou mais em sequência contam como contato, salvo CNPJ, CEP, data e preço na forma abaixo, o CNPJ do próprio Lead e o telefone liberado escrito com DDD.
 
-As colunas de texto livre (`nome`, `segmento`, `hipotese`, `pergunta`, `evidencia` e `fonte`) passam por `parece_endereco`, a mesma função do [dossiê](base-de-empresas.md) (#459), com ou sem a regra da página: a célula que parece trazer endereço sai vazia, com `dado_vedado_no_texto` (ou `contato_no_texto`, conferido antes). A comparação usa o endereço da Company e de cada Unidade dela: o gravado no cadastro, o lido em fonte liberada e o de cada afirmação, com as correções. Endereço de outra Company ou de outro Workspace não entra. Um nome de empresa com logradouro, como "Lanches da Praça Central", também sai vazio. A única diferença entre as colunas está no `nome` (#495): nele, um "R" sozinho, sem ponto, só conta como rua quando há número depois, para não esconder o nome da empresa. As escritas reconhecidas e os limites estão em [base de empresas](base-de-empresas.md). Limite aceito: passa o endereço escrito sem tipo de logradouro, sem CEP e diferente dos guardados. Uma leitura de fonte restrita sem afirmação não entra na comparação; os caminhos de gravação de hoje não produzem esse caso.
+**Contato em texto livre (#463):** a entrega e o CSV da fila usam estas regras, e o contato bloqueado é procurado com a mesma leitura na ficha e no dossiê.
+
+- **Número que pode ser telefone:** data, CEP, CNPJ e preço só contam como tal na forma válida: CNPJ formatado com dígitos verificadores certos; CEP depois de `CEP`, com hífen; data `dd/mm/aaaa` ou `aaaa-mm-dd`, com dia de 01 a 31, mês de 01 a 12 e ano de 1900 a 2099; preço em `R$`. CEP, data e preço deixam de contar quando, por separador de telefone (no preço, também espaço e parêntese), encostam num grupo de dígitos que pode completar um telefone; a data, também quando vem depois de um DDD. Intervalo de anos e código com oito dígitos ou mais em sequência continuam ocultos.
+- **Leitura:** o texto é lido como está e também decodificado (codificação de URL e entidade de HTML, em duas voltas). Basta uma das leituras achar o contato, então decodificar nunca deixa algo mais visível. Também contam o e-mail com domínio acentuado, a arroba e o ponto por extenso e os dígitos em teclas de emoji.
+- **Texto ilegível:** o que não se consegue decodificar conta como contato. A célula sai vazia, sem erro, e o que está gravado não muda.
+- **Limites aceitos:** passam o contato sem forma de e-mail nem de telefone (perfil ou link de rede social, número por extenso), o número partido por sinais que não separam telefone e o número separado de um CEP, data ou preço por mais de um sinal, ou de um CEP ou data por um espaço. Excesso aceito: "at ... dot com", em inglês, conta como e-mail.
+
+As colunas de texto livre (`nome`, `segmento`, `hipotese`, `pergunta`, `evidencia` e `fonte`) passam por `parece_endereco`, a mesma função do [dossiê](base-de-empresas.md) (#459), com ou sem a regra da página: a célula que parece trazer endereço sai vazia, com `dado_vedado_no_texto` (ou `contato_no_texto`, conferido antes). A comparação usa o endereço da Company e de cada Unidade dela: o gravado no cadastro, o lido em fonte liberada e o de cada afirmação, com as correções. Endereço de outra Company ou de outro Workspace não entra. Um nome de empresa com logradouro, como "Lanches da Praça Central", também sai vazio. A única diferença entre as colunas está no `nome` (#495): nele, um "R" sozinho, sem ponto, só conta como rua quando há número até oito palavras depois ou logo antes (#463), para não esconder o nome da empresa. As escritas reconhecidas e os limites estão em [base de empresas](base-de-empresas.md), e o que a #463 acrescenta, logo abaixo. Limite aceito: passa o endereço escrito sem tipo de logradouro, sem CEP e diferente dos guardados. Uma leitura de fonte restrita sem afirmação não entra na comparação; os caminhos de gravação de hoje não produzem esse caso.
+
+**Endereço em texto livre (#463, #518):** além do que a [base de empresas](base-de-empresas.md) lista, parecem endereço:
+
+- **CEP:** depois de `CEP`, também com os dígitos separados por ponto ou espaço.
+- **Sem número:** também `sn`, `S-N` e `s nº`.
+- **Tipos com número:** `jd`, `cond` e `bl`; `ed.` com nome e número; `bl` também com letra maiúscula.
+- **Unidade:** `apto`, `apartamento` ou `sala` seguidos do número, também com "nº"; e "Q 5 L 3" sem ponto.
+- **Rodovia:** `BR` também com "n." ou "km"; a estadual também com barra, ou colada ao número, salvo quando forma um destes nomes de produto: `MS365`, `RS232`, `RS422`, `RS485` e `PE100`.
+- **No `nome`:** depois do "R" sem ponto, contam também o ordinal ("45º") e o número de sete dígitos ou mais.
+- **Texto ilegível:** o que não se consegue decodificar conta como endereço e sai oculto, sem erro.
+- **Limites aceitos:** passam os tipos e as unidades fora das duas listas, o número por extenso e o número depois do fim da frase ou a mais de oito palavras do tipo. Excesso aceito: "sala" seguida de número é ocultada mesmo quando não é endereço.
 
 `fit` sai mesmo quando o que a análise cita é restrito ou venceu: é uma nota, sem texto da fonte.
 
@@ -92,6 +110,7 @@ O Workspace e o autor (`sift-web`) são do servidor. O Lead é `{alvo_tipo, alvo
 | `GET /api/exportacoes?limite=&cursor=` | `{itens, proxima}`, da mais nova para a mais antiga. |
 | `GET /api/exportacoes/{export_id}` | O resumo e os Leads, sem valor exportado. |
 
+- O nome da empresa nas listas, na prévia e no detalhe segue a regra de contato bloqueado da ficha (#463): quando traz um, sai "Texto oculto: contém contato bloqueado.", e a busca por nome da lista de acionáveis não o acha pelo conteúdo. Sem bloqueio, sai.
 - Só saem Leads do pedido. Quem deixou de passar vem em `diferenca.sairam`; quem passou com outro conteúdo sai com o valor de agora e vem em `diferenca.mudaram`. A coluna `data` entra na assinatura, então uma prévia de um dia e uma geração no outro contam como mudança.
 - `arquivo` é nulo quando ninguém passou. A tentativa fica registrada.
 - `marcar_entregue` marca quem saiu no arquivo, em todos os escopos em que está presente na lista. A marcação vem depois do registro: se falhar, a exportação vale e `entrega.falha` traz o código.
