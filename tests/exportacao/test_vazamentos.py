@@ -3,7 +3,14 @@
 from datetime import timedelta
 
 import pytest
-from exportacao_suporte import OFERTA, TELEFONE, VALIDADE, WS_A, Banco
+from exportacao_suporte import (
+    INICIO,
+    OFERTA,
+    TELEFONE,
+    VALIDADE,
+    WS_A,
+    Banco,
+)
 from test_entrega import VEDADA, linhas, omitidos, registro_em_texto
 
 from raio_x.exportar import MotivoDeExclusao, MotivoDoCampo, Unidade
@@ -252,3 +259,21 @@ def test_bloqueio_vale_para_o_valor_original_e_o_corrigido(banco, bloqueado):
     (membro,) = banco.gerar(Unidade(alvo, OFERTA)).previa.excluidos
 
     assert membro.motivo is MotivoDeExclusao.BLOQUEADO
+
+
+@pytest.mark.parametrize("microssegundos", [0, 1, 123456, 999999])
+def test_fonte_sai_com_o_horario_da_coleta(banco, microssegundos):
+    banco.agora = coleta = INICIO.replace(microsecond=microssegundos)
+
+    (linha,) = linhas(_entrega(banco).arquivo)
+
+    assert linha["fonte"] == f"https://example.com/ ({coleta.isoformat()})"
+
+
+def test_fonte_com_contato_na_url_continua_vazia(banco):
+    entrega = _entrega(banco, dominio="11955550199.example.com")
+
+    (membro,) = entrega.previa.incluidos
+    assert "11955550199" not in entrega.arquivo
+    assert membro.celulas.get("fonte") is None
+    assert ("fonte", MotivoDoCampo.CONTATO_NO_TEXTO) in omitidos(membro)

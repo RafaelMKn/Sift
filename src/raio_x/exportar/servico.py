@@ -117,8 +117,13 @@ class _Lead:
         self.celulas: dict[str, str] = {}
         self.campos: list[Campo] = []
 
-    def texto(self, coluna: str, valor: str | None, **origem: Any) -> None:
-        """Texto livre: sai mascarado, e só sem contato que não foi liberado."""
+    def texto(
+        self, coluna: str, valor: str | None, *, do_sistema: str = "", **origem: Any
+    ) -> None:
+        """Texto livre: sai mascarado, e só sem contato que não foi liberado.
+
+        `do_sistema` é o que o próprio Sift gravou, como o horário: entra depois, sem filtro.
+        """
         if not valor:
             return
         if self.contatos.em(valor):
@@ -127,7 +132,7 @@ class _Lead:
         if any(v in _corrido(valor) for v in self.vedados):
             self.omitir(coluna, MotivoDoCampo.DADO_VEDADO_NO_TEXTO, **origem)
             return
-        self.celulas[coluna] = mascarar_cpf_no_nome(valor)
+        self.celulas[coluna] = mascarar_cpf_no_nome(valor) + do_sistema
         self.campos.append(Campo(coluna, **origem))
 
     def valor(self, coluna: str, valor: str | None, **origem: Any) -> None:
@@ -539,7 +544,8 @@ class Exportacoes:
         ultima = max(apoios, key=lambda e: (e.coletada_em, e.evidence_id))
         origem = {"evidence_id": ultima.evidence_id}
         lead.texto("evidencia", ultima.trecho, **origem)
-        lead.texto("fonte", f"{ultima.url_origem} ({ultima.coletada_em})", **origem)
+        coleta = f" ({ultima.coletada_em})"
+        lead.texto("fonte", ultima.url_origem, do_sistema=coleta, **origem)
 
     # ------------------------------------------------------------------ registro
     def _gravar(self, entrega: Entrega) -> None:

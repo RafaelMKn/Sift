@@ -42,7 +42,8 @@ from raio_x.qualificacao import (
 from raio_x.ranking import HistoricoDeRankings
 
 WS_A, WS_B = "ws-a", "ws-b"
-INICIO = datetime(2026, 1, 15, 12, tzinfo=UTC)
+# Com fração, como o relógio de produção grava.
+INICIO = datetime(2026, 1, 15, 12, 0, 0, 123456, tzinfo=UTC)
 PRAZO = timedelta(days=10)
 VALIDADE = timedelta(days=60)
 OFERTA = "oferta-1"
