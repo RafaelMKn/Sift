@@ -426,7 +426,7 @@ class _Bloqueados:
         enderecos = [loja[c] for c in ("url_final", "url_bruta") if loja.get(c)]
         lidos = [(e, _dominio_do_endereco(e)) for e in enderecos]
         presentes = {d for _, d in lidos} | {_dominio_do_endereco(loja.get("dominio"))}
-        for dominio in presentes & self.paginas.keys():
+        for dominio in self.paginas.keys() & presentes:
             achadas = {pagina_do_provedor(e, dominio) for e, d in lidos if d == dominio}
             if (
                 not achadas

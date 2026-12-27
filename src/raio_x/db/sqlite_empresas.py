@@ -473,7 +473,7 @@ class EmpresasSqlite:
 
     def _linhas_de_bloqueio(
         self, workspace_id: str, company_ids: Sequence[str]
-    ) -> list[sqlite3.Row]:
+    ) -> list[Linha]:
         parametros = {
             "ws": workspace_id,
             "companies": json.dumps(list(company_ids)),
