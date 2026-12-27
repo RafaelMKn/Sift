@@ -128,6 +128,8 @@ export const DOSSIE_VAZIO: Dossie = {
   afirmacoes: [],
   ofertas: [],
   linha_do_tempo: [],
+  gates: [],
+  cobertura: [],
 };
 
 /**

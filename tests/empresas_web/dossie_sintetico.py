@@ -100,6 +100,34 @@ class Dossie:
             alvo=Alvo("company", company_id),
         )
 
+    def ler_contato(self, company_id: str, campo: str, valor: str) -> None:
+        """Uma leitura de contato, como a ficha da empresa mostra."""
+        recurso = self.empresas.registrar_recurso(
+            self.ws, "dominio", "example.com"
+        ).entidade
+        ocorrencia = self.observacoes.registrar_ocorrencia(
+            self.ws,
+            recurso,
+            fonte="site",
+            referencia_de_origem=self._id(),
+            execucao=self.investigacao(),
+            politica_fonte=POLITICA,
+        ).entidade
+        snapshot = self.observacoes.registrar_snapshot(
+            self.ws, ocorrencia, f"{valor}".encode(), capturado_em=AGORA
+        ).entidade
+        self.observacoes.registrar_observacao(
+            self.ws,
+            snapshot=snapshot,
+            ocorrencia=ocorrencia,
+            recurso=recurso,
+            campo=campo,
+            valor=valor,
+            versao_extracao="1",
+            lido_em=AGORA,
+            alvo=Alvo("company", company_id),
+        )
+
     def afirmar(
         self,
         company_id: str,

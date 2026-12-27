@@ -12,7 +12,8 @@ import {
   type OfertaDoDossie,
 } from "./dossie";
 import { Evidencias } from "./Evidencias";
-import { dia } from "./rotulos";
+import { Cobertura, ListaDeGates } from "./Gates";
+import { dia, TEXTO_BLOQUEADO } from "./rotulos";
 import {
   ESTADOS_DA_AFIRMACAO,
   GRUPOS,
@@ -59,7 +60,10 @@ function ItemDeAfirmacao({ a, dono }: { a: Afirmacao; dono: string }) {
         <span className="muted">{rotuloDaNatureza(a.natureza)}</span>
       </p>
       {a.valor !== null && <p className="emp-texto">{a.valor}</p>}
-      {estado.frase && <p className="muted">{estado.frase}</p>}
+      {a.contato_bloqueado && <p className="muted">{TEXTO_BLOQUEADO}</p>}
+      {estado.frase && !a.contato_bloqueado && (
+        <p className="muted">{estado.frase}</p>
+      )}
       {a.corrigido && <p className="muted">Valor corrigido por uma pessoa.</p>}
       <Evidencias evidencias={a.evidencias} de={`${rotulo}, ${dono}`} />
     </li>
@@ -68,17 +72,16 @@ function ItemDeAfirmacao({ a, dono }: { a: Afirmacao; dono: string }) {
 
 function Rubricas({
   afirmacoes,
+  cobertura,
   dono,
 }: {
   afirmacoes: readonly Afirmacao[];
+  cobertura: Dossie["cobertura"];
   dono: (id: string | null) => string;
 }) {
   return (
     <Secao id="emp-afirmacoes" titulo="Afirmações por rubrica">
-      <p className="muted">
-        A cobertura de cada rubrica está indisponível: o tipo de negócio ainda
-        não é gravado.
-      </p>
+      <Cobertura cobertura={cobertura} dono={dono} />
       {GRUPOS.map(([grupo, titulo]) => {
         const itens = afirmacoes.filter((a) => a.grupo === grupo);
         const sempre =
@@ -344,13 +347,15 @@ export function DossieDaEmpresa({
         titulo="Reputação"
         texto="O Sift ainda não tem fonte de reputação."
       />
-      <Rubricas afirmacoes={dossie.afirmacoes} dono={dono} />
-      <Oportunidades c={{ id, dossie, dono, aoEditar: setEditado }} />
-      <Indisponivel
-        id="emp-gates"
-        titulo="Gates"
-        texto="O resultado dos oito gates e os motivos ainda não aparecem nesta tela."
+      <Rubricas
+        afirmacoes={dossie.afirmacoes}
+        cobertura={dossie.cobertura}
+        dono={dono}
       />
+      <Oportunidades c={{ id, dossie, dono, aoEditar: setEditado }} />
+      <Secao id="emp-gates" titulo="Gates">
+        <ListaDeGates gates={dossie.gates} dono={dono} />
+      </Secao>
       <LinhaDoTempo eventos={dossie.linha_do_tempo} />
     </>
   );

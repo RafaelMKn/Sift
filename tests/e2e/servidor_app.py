@@ -154,6 +154,38 @@ def ligar_empresas_sinteticas(saida: Path, dossie: bool = False):
     return ligar_empresas(saida, fonte_restrita=lambda _politica: False)
 
 
+def ligar_empresas_com_gates(patch, saida: Path, caso: str):
+    """Uma análise real (site e IA simulados) já qualificada, para os gates do dossiê (#431).
+
+    `aprovado` passa nos oito gates; `desconhecido` usa um ICP fora da forma, e o gate de ICP fica
+    sem avaliação. O relógio das rotas é o da análise, para nada vencer.
+    """
+    sys.path[:0] = [
+        str(TESTES / p)
+        for p in ("", "investigacao", "execucao", "site", "orquestracao")
+    ]
+    from duravel_sintetico import INICIO, WS
+    from test_analise_duravel import OFERTAS
+    from test_qualificacao_servico import Cenario
+
+    from raio_x import cli
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.web import empresas as rotas
+
+    arm = ArmazenamentoSqlite.abrir(pasta_do_banco(saida))
+    try:
+        cenario = Cenario(arm)
+        cenario.ativar_icp(
+            "uf:um_de:RJ" if caso == "aprovado" else "uf:qualquer",
+        )
+        cenario.qualificar()
+    finally:
+        arm.fechar()
+    patch.setattr(cli, "_ofertas_do_portfolio", lambda *_: lambda: list(OFERTAS))
+    patch.setattr(rotas, "_agora", lambda: INICIO)
+    return cli.ligar_empresas(saida, WS)
+
+
 def jornada_investigacao(workspace: Path, saida: Path):
     """Uma empresa com sugestão e outra aguardando site, no catálogo da jornada."""
     sys.path[:0] = [str(TESTES)]
@@ -198,6 +230,11 @@ def main():
     )
     parser.add_argument("--investigacao", action="store_true")
     parser.add_argument("--dossie", action="store_true", help="a empresa com dossiê")
+    parser.add_argument(
+        "--gates",
+        choices=("aprovado", "desconhecido"),
+        help="só a base com uma empresa qualificada",
+    )
     args = parser.parse_args()
     if not (DIST / "index.html").is_file():
         parser.error("web/dist ausente: rode npm run build em web/")
@@ -222,7 +259,11 @@ def main():
             prospeccao, investigacao = jornada_investigacao(args.workspace, saida)
         else:
             prospeccao = ligar_prospeccao_sintetica(args.workspace, saida)
-        empresas = ligar_empresas_sinteticas(saida, args.dossie)
+        empresas = (
+            ligar_empresas_com_gates(patch, saida, args.gates)
+            if args.gates
+            else ligar_empresas_sinteticas(saida, args.dossie)
+        )
         app = criar_app(
             saida,
             dist=DIST,

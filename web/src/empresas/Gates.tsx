@@ -1,0 +1,118 @@
+// Gates e cobertura como o servidor os leu: a tela só traduz, não calcula.
+import type { CoberturaDoAlvo, GatesDaOferta } from "./dossie";
+import { GRUPOS } from "./rotulosDoDossie";
+import {
+  acaoDoGate,
+  estadoDaQualificacao,
+  motivoDeDesatualizacao,
+  motivoDoGate,
+  NOMES_DOS_GATES,
+  resultadoDoGate,
+  rotuloDoTipoDeNegocio,
+} from "./rotulosDosGates";
+
+type Dono = (id: string | null) => string;
+
+function Gate({ g }: { g: GatesDaOferta["gates"][number] }) {
+  const { texto, classe } = resultadoDoGate(g.resultado, g.codigo);
+  return (
+    <li data-gate={g.gate}>
+      <p>
+        <strong>{NOMES_DOS_GATES[g.gate] ?? "Gate não reconhecido"}</strong>{" "}
+        <span className={`tag dot ${classe}`}>{texto}</span>
+      </p>
+      <p className="muted">
+        {motivoDoGate(g.codigo)}
+        {g.acao !== null && ` O que resolve: ${acaoDoGate(g.acao)}.`}
+      </p>
+    </li>
+  );
+}
+
+export function ListaDeGates({
+  gates,
+  dono,
+}: {
+  gates: readonly GatesDaOferta[] | null;
+  dono: Dono;
+}) {
+  if (!gates?.length)
+    return (
+      <p className="muted">Nenhuma qualificação gravada para esta empresa.</p>
+    );
+  return (
+    <ul className="emp-itens">
+      {gates.map((o) => (
+        <li
+          key={JSON.stringify([o.oferta_id, o.establishment_id])}
+          className="emp-analise"
+        >
+          <h3>
+            {o.nome ?? o.oferta_id} · {dono(o.establishment_id)}
+          </h3>
+          <p>
+            Situação: {estadoDaQualificacao(o.estado)}
+            {o.motivos_de_stale.length > 0 &&
+              ` (${o.motivos_de_stale.map(motivoDeDesatualizacao).join("; ")})`}
+          </p>
+          <ul className="emp-itens">
+            {o.gates.map((g) => (
+              <Gate key={g.gate} g={g} />
+            ))}
+          </ul>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const nomeDoGrupo = (grupo: string) =>
+  GRUPOS.find(([id]) => id === grupo)?.[1] ?? "Outro grupo";
+
+const medida = ({ cobertos, aplicaveis }: CoberturaDoAlvo["grupos"][number]) =>
+  cobertos === null || aplicaveis === null
+    ? "sem eixo aplicável"
+    : `${cobertos} de ${aplicaveis} eixos cobertos`;
+
+export function Cobertura({
+  cobertura,
+  dono,
+}: {
+  cobertura: readonly CoberturaDoAlvo[] | null;
+  dono: Dono;
+}) {
+  if (!cobertura?.length)
+    return (
+      <p className="muted">
+        Cobertura indisponível: o tipo de negócio não foi gravado.
+      </p>
+    );
+  return (
+    <>
+      {cobertura.map((c) => (
+        <div key={c.establishment_id ?? ""}>
+          <h3>Cobertura · {dono(c.establishment_id)}</h3>
+          {c.tipo_negocio === null ? (
+            <p className="muted">
+              Indisponível: o tipo de negócio não foi gravado.
+            </p>
+          ) : (
+            <>
+              <p className="muted">
+                Tipo de negócio: {rotuloDoTipoDeNegocio(c.tipo_negocio)}
+              </p>
+              <dl className="emp-campos">
+                {c.grupos.map((g) => (
+                  <div key={g.grupo}>
+                    <dt>{nomeDoGrupo(g.grupo)}</dt>
+                    <dd>{medida(g)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </>
+          )}
+        </div>
+      ))}
+    </>
+  );
+}

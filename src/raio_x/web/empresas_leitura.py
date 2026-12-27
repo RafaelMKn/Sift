@@ -36,6 +36,11 @@ from raio_x.erros import ErroSift
 from raio_x.evidencias.servico import FONTES_SITE
 from raio_x.frescor import FrescorRecusado, PoliticaFrescor, Situacao
 from raio_x.mascara_cpf import CPF_MASCARA, mascarar_cpf_no_nome
+from raio_x.web.empresas_contatos import (
+    CONTATOS,
+    TEXTO_BLOQUEADO,
+    ContatosBloqueados,
+)
 from raio_x.web.empresas_dossie import BaseDoDossie
 
 __all__ = [
@@ -69,7 +74,6 @@ UFS = frozenset((
     "AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA",
     "PB", "PE", "PI", "PR", "RJ", "RN", "RO", "RR", "RS", "SC", "SE", "SP", "TO",
 ))  # fmt: skip
-CONTATOS = ("telefone", "email", "perfil_social", "canal_de_atendimento")
 _NOMES = ("nome", "razao_social", "nome_fantasia")
 UF, MUNICIPIO, SITUACAO = "uf", "municipio", "situacao_cadastral"
 _MUNICIPIO = ("municipio_nome", MUNICIPIO)
@@ -176,7 +180,9 @@ class Estado(StrEnum):
 
 
 class Leitura(BaseModel):
-    valor: str | None = Field(description="`null` só quando a fonte é restrita.")
+    valor: str | None = Field(
+        description="`null` quando a fonte é restrita ou o contato está bloqueado."
+    )
     fonte: str | None = Field(
         description="Código ou endereço da fonte; `null`: o banco não guarda a fonte."
     )
@@ -263,6 +269,9 @@ class ContatoDaEmpresa(BaseModel):
     estado: Estado
     leitura: Leitura
     establishment_id: str | None
+    bloqueado: bool = Field(
+        default=False, description="Há contato bloqueado aqui; o valor não sai."
+    )
 
 
 class DetalheDaEmpresa(ResumoDaEmpresa):
@@ -863,12 +872,76 @@ def _recursos(linhas: Iterable[Linha]) -> list[RecursoDaEmpresa]:
     ]
 
 
+def _sem_bloqueado(
+    campo: Campo, bloqueados: ContatosBloqueados, unidades: tuple[str, ...]
+) -> Campo:
+    leituras = [
+        x.model_copy(update={"valor": TEXTO_BLOQUEADO})
+        if x.valor and bloqueados.no_texto(x.valor, unidades=unidades)
+        else x
+        for x in campo.leituras
+    ]
+    return campo.model_copy(update={"leituras": leituras})
+
+
+def _contatos_livres(
+    contatos: list[ContatoDaEmpresa], bloqueados: ContatosBloqueados
+) -> list[ContatoDaEmpresa]:
+    """O bloqueado sai sem valor nem fonte; um aviso só por campo e alvo."""
+    saida: list[ContatoDaEmpresa] = []
+    avisados: set[tuple[str, str | None]] = set()
+    for c in contatos:
+        valor = c.leitura.valor
+        if valor is None or not bloqueados.contato(c.establishment_id, c.campo, valor):
+            saida.append(c)
+        elif (c.campo, c.establishment_id) not in avisados:
+            avisados.add((c.campo, c.establishment_id))
+            leitura = c.leitura.model_copy(update={"valor": None, "fonte": None})
+            saida.append(c.model_copy(update={"leitura": leitura, "bloqueado": True}))
+    return saida
+
+
+def _ocultar_contatos(
+    detalhe: DetalheDaEmpresa, bloqueados: ContatosBloqueados
+) -> DetalheDaEmpresa:
+    unidades = tuple(u.establishment_id for u in detalhe.unidades)
+
+    def livre(campo: Campo) -> Campo:
+        return _sem_bloqueado(campo, bloqueados, unidades)
+
+    def tem(*textos: str | None) -> bool:
+        return any(
+            bloqueados.no_texto(t, unidades=unidades) for t in textos if t is not None
+        )
+
+    return detalhe.model_copy(
+        update={
+            "nome": detalhe.nome.model_copy(update={"valor": TEXTO_BLOQUEADO})
+            if tem(detalhe.nome.valor)
+            else detalhe.nome,
+            "razao_social": livre(detalhe.razao_social),
+            "nome_fantasia": livre(detalhe.nome_fantasia),
+            "unidades": [
+                u.model_copy(update={"endereco": livre(u.endereco)})
+                for u in detalhe.unidades
+            ],
+            "apelidos": [a for a in detalhe.apelidos if not tem(a.nome, a.origem)],
+            "recursos": [r for r in detalhe.recursos if not tem(r.valor, r.fonte)],
+            "contatos": _contatos_livres(detalhe.contatos, bloqueados),
+        }
+    )
+
+
 def detalhar(
-    linhas: Linhas, *, politica: PoliticaFrescor, agora: datetime
+    linhas: Linhas,
+    *,
+    politica: PoliticaFrescor,
+    agora: datetime,
+    bloqueados: ContatosBloqueados | None = None,
 ) -> DetalheDaEmpresa:
     (empresa,) = _empresas(linhas, _Relogio(agora, politica)).values()
     ocultar_endereco = empresa.oculta_endereco()
-    return DetalheDaEmpresa(
+    detalhe = DetalheDaEmpresa(
         **{nome: valor for nome, valor in empresa.resumo()},
         razao_social=empresa.reunido("razao_social"),
         nome_fantasia=empresa.reunido("nome_fantasia"),
@@ -889,6 +962,7 @@ def detalhar(
         recursos=_recursos(linhas["recursos"]),
         contatos=empresa.contatos(),
     )
+    return detalhe if bloqueados is None else _ocultar_contatos(detalhe, bloqueados)
 
 
 def ler_base(base: BaseDeEmpresas) -> Linhas:
