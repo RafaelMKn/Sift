@@ -482,6 +482,91 @@
         "title": "Campo",
         "type": "object"
       },
+      "ConfirmacaoAtual": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "confirmado_por": {
+            "title": "Confirmado Por",
+            "type": "string"
+          },
+          "desfeita_em": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Desfeita Em"
+          },
+          "desfeita_por": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Desfeita Por"
+          },
+          "dominio": {
+            "title": "Dominio",
+            "type": "string"
+          },
+          "em": {
+            "title": "Em",
+            "type": "string"
+          },
+          "evidence_id": {
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "motivo": {
+            "title": "Motivo",
+            "type": "string"
+          },
+          "trecho": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nulo quando a regra de privacidade do dossiê o esconde.",
+            "title": "Trecho"
+          },
+          "vence_em": {
+            "title": "Vence Em",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "alvo_id",
+          "dominio",
+          "evidence_id",
+          "confirmado_por",
+          "motivo",
+          "em",
+          "desfeita_em",
+          "desfeita_por",
+          "trecho",
+          "vence_em"
+        ],
+        "title": "ConfirmacaoAtual",
+        "type": "object"
+      },
       "ConfirmacaoDeSite": {
         "properties": {
           "alvo_id": {
@@ -3787,6 +3872,86 @@
         "title": "SitesDaEmpresa",
         "type": "object"
       },
+      "SituacaoParaConfirmar": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "confirmacao": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfirmacaoAtual"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dominio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dominio"
+          },
+          "impedimento": {
+            "anyOf": [
+              {
+                "enum": [
+                  "confirmacao_ja_existe",
+                  "empresa_sem_cnpj",
+                  "site_nao_lido",
+                  "site_com_cnpj",
+                  "cnpj_corrigido",
+                  "leitura_vencida",
+                  "sem_trecho"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nulo quando pode confirmar. Com mais de um motivo, sai o primeiro na ordem do enum.",
+            "title": "Impedimento"
+          },
+          "pode_confirmar": {
+            "description": "Verdadeiro só quando o `POST` aceitaria agora um dos `trechos`.",
+            "title": "Pode Confirmar",
+            "type": "boolean"
+          },
+          "trechos": {
+            "description": "Da leitura mais nova para a mais antiga.",
+            "items": {
+              "$ref": "#/components/schemas/TrechoParaConfirmar"
+            },
+            "maxItems": 20,
+            "title": "Trechos",
+            "type": "array"
+          },
+          "trechos_total": {
+            "description": "Quantos há antes do corte.",
+            "title": "Trechos Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "alvo_id",
+          "dominio",
+          "pode_confirmar",
+          "impedimento",
+          "confirmacao",
+          "trechos",
+          "trechos_total"
+        ],
+        "title": "SituacaoParaConfirmar",
+        "type": "object"
+      },
       "TipoDeBloqueio": {
         "enum": [
           "company",
@@ -3812,6 +3977,34 @@
           "tokens"
         ],
         "title": "TokensConfirmados",
+        "type": "object"
+      },
+      "TrechoParaConfirmar": {
+        "properties": {
+          "evidence_id": {
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "lido_em": {
+            "title": "Lido Em",
+            "type": "string"
+          },
+          "trecho": {
+            "title": "Trecho",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "evidence_id",
+          "trecho",
+          "url",
+          "lido_em"
+        ],
+        "title": "TrechoParaConfirmar",
         "type": "object"
       },
       "UnidadeDaEmpresa": {
@@ -5091,6 +5284,75 @@
       }
     },
     "/api/confirmacoes-de-site": {
+      "get": {
+        "description": "Só leitura: o que dá para confirmar agora. A palavra final é do `POST`.",
+        "operationId": "ler_para_confirmar_api_confirmacoes_de_site_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "alvo_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$",
+              "title": "Alvo Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SituacaoParaConfirmar"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "A unidade não existe neste Workspace (`lead_inexistente`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`alvo_id` ausente ou fora da forma esperada (`pedido_invalido`)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`confirmacoes_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Ler Para Confirmar"
+      },
       "post": {
         "operationId": "confirmar_site_api_confirmacoes_de_site_post",
         "requestBody": {

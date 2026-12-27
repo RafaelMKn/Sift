@@ -19,6 +19,8 @@ from raio_x.evidencias.servico import recortes_do_site
 from raio_x.execucao.confirmacao_de_site_modelo import (
     Confirmacao,
     ConfirmacaoRecusada,
+    LeituraParaConfirmar,
+    TrechoAceito,
 )
 from raio_x.execucao.eventos import agora_utc, novo_id as _novo_id
 from raio_x.frescor import PoliticaFrescor
@@ -49,11 +51,11 @@ class _Pagina:
 
 @dataclass(frozen=True, slots=True)
 class SiteLido:
-    """O site do alvo numa análise. `permite`: alvo com CNPJ, site lido sem CNPJ e sem correção."""
+    """O site do alvo numa análise. `motivo`: por que o que foi lido não permite confirmar."""
 
     alvo: Alvo
     dominio: str | None = field(repr=False)
-    permite: bool
+    motivo: str | None
     arm: ArmazenamentoSqlite = field(repr=False)
     workspace_id: str
     snapshot_ids: tuple[str, ...]
@@ -109,16 +111,38 @@ class SiteLido:
             datetime.fromisoformat(snapshot["capturado_em"]),
         )
 
-    def aceita(self, politica: PoliticaFrescor, em: datetime) -> bool:
-        """A regra da rota e do aviso na leitura: pode confirmar e a leitura está no prazo."""
-        if not self.permite:
-            return False
+    @property
+    def permite(self) -> bool:
+        return self.motivo is None
+
+    def impedimento(self, politica: PoliticaFrescor, em: datetime) -> str | None:
+        """A única regra do `POST`, do `GET` e do aviso na leitura; `None` se pode confirmar."""
+        if self.motivo is not None:
+            return self.motivo
         capturas = [
             pagina.capturado_em
             for pagina in map(self._pagina, self.snapshot_ids)
             if pagina is not None
         ]
-        return bool(capturas) and _no_prazo(politica, max(capturas), em) is not None
+        if not capturas:
+            return "site_nao_lido"
+        return (
+            None
+            if _no_prazo(politica, max(capturas), em) is not None
+            else "leitura_vencida"
+        )
+
+    def aceita(self, politica: PoliticaFrescor, em: datetime) -> bool:
+        return self.impedimento(politica, em) is None
+
+    def vence_em(
+        self, evidencia: Evidence, politica: PoliticaFrescor, em: datetime
+    ) -> datetime | None:
+        """Se o trecho vale para confirmar: até quando; `None` se não vale."""
+        # Só um trecho das páginas que esta unidade leu; depois, releituras o mantêm.
+        if evidencia.snapshot_id not in self.snapshot_ids:
+            return None
+        return _vence_em(self, evidencia, politica, em)
 
     def lido_em(self, evidencia: Evidence) -> datetime | None:
         """A leitura mais nova deste site que traz o trecho; `None` se nenhuma traz."""
@@ -173,7 +197,7 @@ def ler_site(
     `corrigido` diz se uma pessoa corrigiu o CNPJ lido naquele domínio.
     """
     site = SiteLido(
-        alvo, None, False, arm, workspace_id, snapshot_ids=tuple(snapshot_ids)
+        alvo, None, None, arm, workspace_id, snapshot_ids=tuple(snapshot_ids)
     )
     dominio = next(
         (d for d in map(site.dominio_do_snapshot, snapshot_ids) if d is not None),
@@ -182,17 +206,20 @@ def ler_site(
     situacoes = frozenset(
         item["conteudo"]["situacao_do_site"] for item in resultados_dos_claims
     )
-    permite = (
-        dominio is not None
-        and alvo.tipo == "establishment"
-        and cnpj is not None
-        and situacoes == {_SEM_CNPJ}
-        and not corrigido(dominio)
-    )
+    # A ordem é a precedência dos impedimentos.
+    motivo: str | None = None
+    if cnpj is None:
+        motivo = "empresa_sem_cnpj"
+    elif dominio is None or not situacoes or alvo.tipo != "establishment":
+        motivo = "site_nao_lido"
+    elif situacoes != {_SEM_CNPJ}:
+        motivo = "site_com_cnpj"
+    elif corrigido(dominio):
+        motivo = "cnpj_corrigido"
     return SiteLido(
         alvo,
         dominio,
-        permite,
+        motivo,
         arm,
         workspace_id,
         tuple(snapshot_ids),
@@ -309,11 +336,9 @@ class ServicoDeConfirmacao:
             ):
                 raise ConfirmacaoRecusada("confirmacao_nao_permitida")
             evidencia = self._evidencias.obter_evidencia(self.ws, evidence_id)
-            # Só um trecho das páginas que esta unidade leu; depois, releituras o mantêm.
             if (
                 evidencia is None
-                or evidencia.snapshot_id not in site.snapshot_ids
-                or _vence_em(site, evidencia, self._frescor, self._agora()) is None
+                or site.vence_em(evidencia, self._frescor, self._agora()) is None
             ):
                 raise ConfirmacaoRecusada("trecho_inexistente")
             atual = vigente(site, self._evidencias, self._frescor, self._agora())
@@ -339,6 +364,49 @@ class ServicoDeConfirmacao:
                 leitura=site.analise,
             )
             return self._obter(confirmacao_id)
+
+    def ler(self, establishment_id: str) -> LeituraParaConfirmar:
+        """O que o `confirmar` faria agora, sem gravar nada."""
+        unidade = self.arm.empresas.obter_estabelecimento(self.ws, establishment_id)
+        if unidade is None:
+            raise ConfirmacaoRecusada("lead_inexistente")
+        company_id = str(unidade["company_id"])
+        site = self._site_lido(Alvo("establishment", establishment_id))
+        if site is None:
+            return LeituraParaConfirmar(company_id, None, "site_nao_lido")
+        em = self._agora()
+        atual = vigente(site, self._evidencias, self._frescor, em)
+        if atual is not None:
+            return LeituraParaConfirmar(
+                company_id,
+                site.dominio,
+                "confirmacao_ja_existe",
+                confirmacao=atual.confirmacao,
+                vence_em=atual.vence_em,
+            )
+        impedimento = site.impedimento(self._frescor, em)
+        trechos = () if impedimento else self._trechos(site, em)
+        return LeituraParaConfirmar(company_id, site.dominio, impedimento, trechos)
+
+    def _trechos(self, site: SiteLido, em: datetime) -> tuple[TrechoAceito, ...]:
+        """Os trechos das afirmações da unidade que o `confirmar` aceita, do mais novo."""
+        ligadas = {
+            v.evidencia.evidence_id: v.evidencia
+            for claim in self.arm.evidencias.listar_claims_do_alvo(
+                self.ws, site.alvo.tipo, site.alvo.id
+            )
+            for v in self._evidencias.evidencias_do_claim(self.ws, claim["claim_id"])
+        }
+        aceitos = [
+            (lido_em, e.coletada_em, eid)
+            for eid, e in ligadas.items()
+            if site.vence_em(e, self._frescor, em) is not None
+            and (lido_em := site.lido_em(e)) is not None
+        ]
+        return tuple(
+            TrechoAceito(eid, lido_em)
+            for lido_em, _, eid in sorted(aceitos, reverse=True)
+        )
 
     def desfazer(self, confirmacao_id: str, *, nome: str, motivo: str) -> Confirmacao:
         """Acrescenta quem desfez e por quê. Desfazer de novo mantém o primeiro."""

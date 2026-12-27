@@ -92,6 +92,7 @@ Quando o site lido não mostra nenhum CNPJ, uma pessoa pode confirmar que ele é
 
 | Rota | Corpo | Resposta |
 | --- | --- | --- |
+| `GET /api/confirmacoes-de-site` | `?alvo_id=` | 200 com o que dá para confirmar |
 | `POST /api/confirmacoes-de-site` | `alvo_id`, `evidence_id`, `nome`, `motivo` | 200 com a confirmação |
 | `POST /api/confirmacoes-de-site/{confirmacao_id}/desfazer` | `nome`, `motivo` | 200 com a confirmação desfeita |
 
@@ -106,6 +107,9 @@ Quando o site lido não mostra nenhum CNPJ, uma pessoa pode confirmar que ele é
 - **Quando a rota aceita:** alvo com CNPJ, site lido dentro da validade, sem nenhum CNPJ nas páginas, sem confirmação vigente, e trecho (não restrito) de uma página da análise atual da unidade.
 - **Vigente:** uma regra só para o gate, a leitura e as rotas. A última confirmação da unidade naquele domínio, não desfeita, enquanto o mesmo trecho continua no site, o trecho está dentro da validade e o site não mostra CNPJ. Uma leitura posterior que mostra CNPJ, não traz o trecho ou é de outro domínio encerra a confirmação, mesmo que a leitura seguinte volte a ser como antes; leitura que não leu o site não encerra. A correção humana de um CNPJ lido naquele domínio, em qualquer leitura, continua contando depois de uma releitura; vale a mais recente. Se ela aponta outro CNPJ, a identidade falha, a confirmação não vale e a rota não aceita. Uma confirmação desfeita, substituída ou encerrada não volta a valer: é preciso confirmar de novo. O prazo vencido é diferente: volta quando o site é lido de novo.
 - **O que muda nos gates:** só o de identidade. O CNPJ do cadastro continua não contando, e os outros sete ficam iguais. Se o site passar a mostrar algum CNPJ, vale a regra normal.
+- **Antes de confirmar (#502):** o `GET` só lê e responde `alvo_id`, `dominio` (o da análise mais nova, ou nulo), `pode_confirmar`, `impedimento`, `confirmacao` (a vigente, no formato do `POST`, mais `trecho` e `vence_em`; ou nula), `trechos` (até 20, da leitura mais nova para a mais antiga, com `evidence_id`, `trecho`, `url` e `lido_em`) e `trechos_total` (antes do corte).
+- **`impedimento`:** nulo quando pode confirmar. Com mais de um motivo, sai o primeiro desta ordem: `confirmacao_ja_existe`, `empresa_sem_cnpj`, `site_nao_lido`, `site_com_cnpj` (o site mostra um CNPJ, da empresa ou de outra), `cnpj_corrigido`, `leitura_vencida`, `sem_trecho`. A função é a mesma que o `POST` usa.
+- **Privacidade no `GET`:** `trecho` e `url` saem como no dossiê, inclusive o `trecho` da confirmação vigente, que fica nulo quando barrado. Evidence restrita, sem trecho ou ausente das afirmações do dossiê (a do Fit, por exemplo) não entra em `trechos` nem em `trechos_total`; sem nenhuma, `sem_trecho`, mesmo que o `POST` a aceitasse. Sem o dossiê ligado, nenhum trecho sai. A permissão e o texto são lidos em momentos diferentes: a palavra final é do `POST`.
 - **Na leitura:** `acao` continua `informar_site`; `acao_adicional` vale `confirmar_site` só quando a rota aceitaria o pedido, inclusive na prévia sem ICP. `confirmacao` traz `id`, `confirmado_por`, `motivo`, `em`, `trecho` e `dominio`, ou é nula quando não há confirmação vigente.
 
 ### Meta
