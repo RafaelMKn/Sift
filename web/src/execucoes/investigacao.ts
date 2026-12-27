@@ -1,7 +1,14 @@
 // O bloco `investigacao` de `GET /api/tarefas/{id}`, do contrato da #325 (parte B).
 // A leitura não falha: campo ausente ou fora do formato vira nulo, que a tela mostra como
 // "não informado", e valor novo vira "desconhecida". Nenhum número é estimado.
-import { contagem, ehObjeto, type Objeto } from "./resposta";
+import { type Analise, lerAnalise } from "./analise";
+import {
+  conhecido,
+  contagem,
+  ehObjeto,
+  type Objeto,
+  textoLimpo,
+} from "./resposta";
 
 const ESPERAS = ["site", "confirmacao"] as const;
 /** O que falta a pessoa informar; `desconhecida` é um valor que a tela não conhece. */
@@ -55,16 +62,12 @@ export interface Investigacao {
   /** Nulo antes da confirmação do orçamento. */
   orcamento: UsoDoOrcamento | null;
   parada: { codigo: string | null; natureza: Natureza } | null;
+  /** Nula enquanto a análise não existe. */
+  analise: Analise | null;
 }
 
 const objetoOuVazio = (valor: unknown): Objeto =>
   ehObjeto(valor) ? valor : {};
-
-const texto = (valor: unknown): string | null =>
-  typeof valor === "string" && valor.trim() ? valor.trim() : null;
-
-const conhecido = <T extends string>(lista: readonly T[], valor: unknown) =>
-  (lista as readonly unknown[]).includes(valor) ? (valor as T) : null;
 
 function lerEspera(valor: unknown): Espera | null {
   if (valor === undefined || valor === null) return null;
@@ -106,7 +109,7 @@ function lerOrcamento(valor: unknown): UsoDoOrcamento | null {
 function lerParada(valor: unknown): Investigacao["parada"] {
   if (!ehObjeto(valor)) return null;
   return {
-    codigo: texto(valor.codigo),
+    codigo: textoLimpo(valor.codigo),
     natureza: conhecido(NATUREZAS, valor.natureza) ?? "desconhecida",
   };
 }
@@ -117,15 +120,16 @@ export function lerInvestigacao(valor: unknown): Investigacao {
   const candidato = objetoOuVazio(bloco.candidato);
   return {
     candidato: {
-      identidade: texto(candidato.identidade),
-      nome: texto(candidato.nome),
-      uf: texto(candidato.uf),
-      municipio: texto(candidato.municipio),
+      identidade: textoLimpo(candidato.identidade),
+      nome: textoLimpo(candidato.nome),
+      uf: textoLimpo(candidato.uf),
+      municipio: textoLimpo(candidato.municipio),
     },
     aguardando: lerEspera(bloco.aguardando),
     meta: lerMeta(bloco.meta),
     orcamento: lerOrcamento(bloco.orcamento),
     parada: lerParada(bloco.parada),
+    analise: lerAnalise(bloco.analise),
   };
 }
 

@@ -19,3 +19,14 @@ export function contagem(valor: unknown): number | null {
     ? valor
     : null;
 }
+
+/** Texto sem espaços nas pontas; ausente, vazio ou de outro tipo é nulo. */
+export const textoLimpo = (valor: unknown): string | null =>
+  typeof valor === "string" && valor.trim() ? valor.trim() : null;
+
+/** O valor, se for um dos da lista; senão, nulo. */
+export const conhecido = <T extends string>(
+  lista: readonly T[],
+  valor: unknown,
+): T | null =>
+  (lista as readonly unknown[]).includes(valor) ? (valor as T) : null;

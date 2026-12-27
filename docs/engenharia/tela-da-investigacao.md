@@ -11,7 +11,7 @@ Abrir ou recarregar a página consulta os dados sem enviar sites, confirmar limi
 | Endereço | O que faz |
 | --- | --- |
 | `/prospectar/{id}/investigacao` | confirma o limite e os sites; depois, lista as empresas |
-| `/prospectar/{id}/investigacao/{execucao}` | situação, meta, gasto e controles de uma empresa |
+| `/prospectar/{id}/investigacao/{execucao}` | situação, meta, análise, gasto e controles de uma empresa |
 
 `/execucoes/{id}` de uma investigação leva ao segundo endereço, porque o monitor de execuções mostra o motivo como o servidor o manda.
 
@@ -24,6 +24,7 @@ Abrir ou recarregar a página consulta os dados sem enviar sites, confirmar limi
 | Confirmar | `POST /api/prospeccoes/{id}/investigacao`, uma vez |
 | Informar um site depois | o mesmo `POST`, com os limites de `confirmado` e só o site novo |
 | Abrir uma empresa | `GET /api/tarefas/{id}` |
+| Empresa concluída e ainda sem análise | `GET /api/prospeccoes/{id}/investigacao`, só por `leitura_ativa`; ligada, não é perguntada de novo |
 | Pausar, retomar, cancelar | `POST /api/tarefas/{id}/pausar`, `/retomar`, `/cancelar` |
 
 O cliente fica em `web/src/prospeccao/investigacao/http.ts`; a leitura e os controles de uma empresa são os de `web/src/execucoes/fonteHttp.ts`.
@@ -41,8 +42,31 @@ O cliente fica em `web/src/prospeccao/investigacao/http.ts`; a leitura e os cont
 - **Parar não é reprovar.** Cada estado e cada código de parada tem uma frase em `web/src/execucoes/investigacaoFrases.ts`. Código, estado ou espera que a tela não conhece tem uma frase própria, sem o código.
 - **Terminada não reabre.** "Retomar" fica oculto em estado terminal ou desconhecido. Se a releitura retirar esse botão com foco, o foco vai para o grupo de controles. Em caso de conflito, o estado atual prevalece sobre o motivo. Por exemplo, `fonte_indisponivel` deixa a execução `pausada`, que pode ser retomada, e `site_nao_respondeu` vem numa `concluida`, em que a frase é "Você pode tentar de novo mais tarde" ([regra](https://github.com/RafaelMKn/Sift/issues/325#issuecomment-8001142291)). O botão de pedir uma atualização é da [#321](https://github.com/RafaelMKn/Sift/issues/321).
 - **Campo ausente é "Não informado".** Nenhum número é estimado, e o tempo aparece como "Não medido". Item da lista sem id não aparece, e a tela diz quantos são.
-- **Lista em páginas.** Cada atualização relê as páginas abertas e troca todas juntas. Se um cursor se repetir, a leitura para com um aviso e mantém a última lista completa até a próxima tentativa. Se o servidor recusa a confirmação porque uma empresa já saiu da fila, a tela relê a lista até o fim e tira essa empresa do pedido. A atualização automática para quando a lista está inteira na tela e todas as empresas terminaram.
+- **Lista em páginas.** Cada atualização relê as páginas abertas e troca todas juntas. Se um cursor se repetir, a leitura para com um aviso e mantém a última lista completa até a próxima tentativa. Se o servidor recusa a confirmação porque uma empresa já saiu da fila, a tela relê a lista até o fim e tira essa empresa do pedido. A atualização automática para quando a lista está inteira na tela e nenhuma análise ainda pode mudar (regra abaixo).
 - **Texto do servidor não aparece.** Cada código de erro tem uma frase em `web/src/prospeccao/investigacao/erros.ts`; um código novo tem a frase de resposta desconhecida.
+
+## Análise depois da leitura ([#512](https://github.com/RafaelMKn/Sift/issues/512))
+
+Terminada a leitura, a análise continua no servidor, em outra execução. Ela vem no campo `analise` do bloco da investigação, na lista e em cada empresa, e é nula enquanto não existe.
+
+- **O bloco "Análise"**, na tela de uma empresa, mostra a situação, os passos já encerrados, a situação do site e, por oportunidade, o estado e os motivos. O servidor não informa o passo que está rodando, então a tela mostra o último encerrado e não adivinha o próximo.
+- **Textos:** cada código fixo do contrato tem uma frase em `web/src/execucoes/analiseFrases.ts`. O que a tela não conhece tem uma frase neutra, sem o código.
+- **Leitor de tela:** só a linha de situação é anunciada, e só quando muda. Se a releitura retira o botão que tinha o foco, o foco vai para o título.
+
+Quando a tela para de consultar:
+
+| Situação | A tela |
+| --- | --- |
+| Investigação em andamento | continua |
+| Falhou ou foi cancelada, sem análise | para |
+| Análise em andamento, inclusive pausada ou em estado desconhecido | continua |
+| Análise concluída, com falha ou cancelada | para |
+| Concluída, sem análise, com a leitura desligada | para, com texto e "Recarregar a análise" |
+| Concluída, sem análise, depois de cerca de 5 minutos | para, com texto e "Recarregar a análise" |
+
+A espera conta a partir do momento em que a tela vê a investigação terminar. Quem a abre já terminada conta também a partir de `terminada_em`, e vale o que vencer primeiro; um relógio do navegador muito adiantado encerra antes, e o botão relê. Se o estado do leitor não puder ser lido, vale a espera.
+
+Na lista, a regra vale para todas as empresas. Quando a atualização para sem alguma análise, a frase da contagem diz quantas faltam, ou que a leitura está desligada, e o botão relê a lista. `web/src/execucoes/analise.test.ts` e `web/src/pages/InvestigacaoAnalise.test.tsx` cobrem os textos e a parada, com relógio simulado.
 
 ## Contrato
 
