@@ -137,7 +137,8 @@ class Banco:
 
     # ------------------------------------------------------------------ semeadura
     def semear(self, ws: str = WS_A, nome: str = "empresa", **trocas) -> Alvo:
-        """Uma Company acionável, com contatos de site e uma análise.
+        """Uma Company acionável, com contatos de site e uma análise. Com `unidade=True`, o alvo de
+        tudo é uma unidade dela.
 
         `trocas`: `dominio` do site, `valores` (campo -> valor), `politicas` (campo -> política de fonte) e
         `proposicao` (hipótese e pergunta), `citar_tudo` (a análise cita todo Claim do alvo) e
@@ -150,6 +151,12 @@ class Banco:
         empresas = ServicoEmpresas(self.arm.empresas, novo_id=lambda: "sem-uso")
         observacoes = ServicoObservacoes(self.arm.observacoes)
         empresas.registrar_company(ws, "Padaria Sintética", company_id=alvo.id)
+        if trocas.get("unidade"):
+            unidade = f"loja-{alvo.id}"
+            self.arm.empresas.inserir_estabelecimento(
+                ws, unidade, alvo.id, None, None, self.agora.isoformat()
+            )
+            alvo = Alvo("establishment", unidade)
         recurso = empresas.registrar_recurso(ws, "dominio", dominio).entidade
         pagina = "".join(f"<p>{v}</p>" for v in valores.values()).encode()
         snapshots, ocorrencias = {}, {}

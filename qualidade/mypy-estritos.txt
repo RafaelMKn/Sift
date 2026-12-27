@@ -186,6 +186,7 @@ raio_x.reputacao
 raio_x.db.sqlite_exportacoes
 raio_x.exportar.armazenamento
 raio_x.exportar.colocacoes
+raio_x.exportar.endereco
 raio_x.exportar.fila
 raio_x.exportar.modelo
 raio_x.exportar.servico
