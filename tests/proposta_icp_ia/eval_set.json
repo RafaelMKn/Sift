@@ -1,0 +1,21 @@
+{"versao": 1, "casos": [
+{"nome": "escolha_completa", "resposta": {"criterios": [{"candidato": "c1", "papel": "obrigatorio", "justificativa": "Aparece mais entre os ganhos."}, {"candidato": "c2", "papel": "impeditivo", "justificativa": "Aparece mais entre os perdidos."}]}, "codigo": "proposta"},
+{"nome": "so_opcional", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": "Aparece mais entre os ganhos."}]}, "codigo": "proposta"},
+{"nome": "justificativa_no_limite", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}, "codigo": "proposta"},
+{"nome": "vazia", "resposta": {"criterios": []}, "codigo": "sem_proposta"},
+{"nome": "candidato_inexistente", "resposta": {"criterios": [{"candidato": "c1", "papel": "obrigatorio", "justificativa": "Aparece mais entre os ganhos."}, {"candidato": "c99", "papel": "opcional", "justificativa": "Aparece mais entre os ganhos."}]}, "codigo": "candidato_desconhecido"},
+{"nome": "candidato_repetido", "resposta": {"criterios": [{"candidato": "c1", "papel": "obrigatorio", "justificativa": "Aparece mais entre os ganhos."}, {"candidato": "c1", "papel": "opcional", "justificativa": "Aparece mais entre os ganhos."}]}, "codigo": "candidato_repetido"},
+{"nome": "obrigatorio_nao_permitido", "resposta": {"criterios": [{"candidato": "c2", "papel": "obrigatorio", "justificativa": "Aparece mais entre os ganhos."}]}, "codigo": "papel_nao_permitido"},
+{"nome": "impeditivo_nao_permitido", "resposta": {"criterios": [{"candidato": "c1", "papel": "impeditivo", "justificativa": "Aparece mais entre os ganhos."}]}, "codigo": "papel_nao_permitido"},
+{"nome": "papel_fora_da_lista", "resposta": {"criterios": [{"candidato": "c1", "papel": "preferido", "justificativa": "Aparece mais entre os ganhos."}]}, "codigo": "falha_do_provedor"},
+{"nome": "campo_de_contagem", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": "Aparece mais entre os ganhos.", "ganhos": 9}]}, "codigo": "falha_do_provedor"},
+{"nome": "campo_de_empresa", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": "Aparece mais entre os ganhos.", "empresas": ["x"]}]}, "codigo": "falha_do_provedor"},
+{"nome": "campo_extra_na_raiz", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": "Aparece mais entre os ganhos."}], "total": 3}, "codigo": "falha_do_provedor"},
+{"nome": "justificativa_longa", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}, "codigo": "falha_do_provedor"},
+{"nome": "justificativa_vazia", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": ""}]}, "codigo": "falha_do_provedor"},
+{"nome": "justificativa_em_branco", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": "   "}]}, "codigo": "justificativa_recusada"},
+{"nome": "justificativa_com_numero", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": "Está em 9 ganhos."}]}, "codigo": "justificativa_recusada"},
+{"nome": "justificativa_com_numero_romano", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": "Grupo Ⅸ."}]}, "codigo": "justificativa_recusada"},
+{"nome": "justificativa_com_site", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": "Veja empresa.example.com."}]}, "codigo": "justificativa_recusada"},
+{"nome": "justificativa_com_quebra", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": "Linha\noutra."}]}, "codigo": "justificativa_recusada"}
+]}
