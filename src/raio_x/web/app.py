@@ -217,6 +217,27 @@ def _rotas_de_controle(app: FastAPI, tarefas: Tarefas) -> None:
         return tarefas.retomar(id_)
 
 
+# As lojas sem os contatos bloqueados, e quantos saíram; vem de quem monta o app.
+type SemBloqueados = Callable[[list[dict[str, Any]]], tuple[list[dict[str, Any]], int]]
+
+
+def _sem_valor_no_erro(
+    resolver: Callable[[str | None], tuple[Path, dict[str, Any] | None]],
+    lote_id: str | None,
+) -> tuple[Path, dict[str, Any] | None]:
+    """A exportação não repete no erro o valor recebido (#331)."""
+    try:
+        return resolver(lote_id)
+    except LoteNaoEncontrado:
+        raise LoteNaoEncontrado("Lote não encontrado.") from None
+
+
+def _livres(
+    lojas: list[dict[str, Any]], sem_bloqueados: SemBloqueados | None
+) -> tuple[list[dict[str, Any]], int]:
+    return (lojas, 0) if sem_bloqueados is None else sem_bloqueados(lojas)
+
+
 def criar_app(
     saida: Path | str = "saida",
     dist: Path | None = None,
@@ -228,6 +249,7 @@ def criar_app(
     investigacao: FabricaDeInvestigacao | None = None,
     estrategia: Estrategia | None = None,
     listas: Listas | None = None,
+    sem_bloqueados: SemBloqueados | None = None,
 ) -> FastAPI:
     saida = Path(saida).resolve()
     if tarefas is None:
@@ -332,7 +354,7 @@ def criar_app(
         porte: str | None = None,
         lote_id: str | None = None,
     ) -> Response:
-        pasta, lote = _resolver_lote(lote_id)
+        pasta, lote = _sem_valor_no_erro(_resolver_lote, lote_id)
         registros = dados.ler_resultado(pasta)
         # Completa os contatos legados no próprio registro, antes de ordenar a fila.
         for reg in registros:
@@ -345,6 +367,7 @@ def criar_app(
             segmento=segmento,
             porte=porte,
         )
+        lojas, bloqueados = _livres(lojas, sem_bloqueados)
         conteudo = gerar_csv(lojas)
         identificador = lote["lote_id"] if lote else "resultado"
         data_utc = datetime.now(UTC).strftime("%Y%m%d")
@@ -352,7 +375,8 @@ def criar_app(
             content=conteudo.encode("utf-8"),
             media_type="text/csv; charset=utf-8",
             headers={
-                "Content-Disposition": f'attachment; filename="sift-{identificador}-{data_utc}.csv"'
+                "Content-Disposition": f'attachment; filename="sift-{identificador}-{data_utc}.csv"',
+                "X-Sift-Contatos-Bloqueados": str(bloqueados),
             },
         )
 
