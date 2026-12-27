@@ -1,11 +1,11 @@
-// As duas escritas de `/api/confirmacoes-de-site`. Nome e motivo vão só no corpo.
+// As rotas de `/api/confirmacoes-de-site`. Nome e motivo vão só no corpo.
 import {
   corpoDoEnvio,
   MSG_FORMATO,
   MSG_SEM_REDE,
   objetoOuVazio,
 } from "../fonte";
-import { objeto, ouNulo, texto } from "../leitores";
+import { inteiro, lista, logico, objeto, ouNulo, texto } from "../leitores";
 
 export interface ConfirmacaoDeSite {
   id: string;
@@ -19,7 +19,7 @@ export interface ConfirmacaoDeSite {
   desfeita_por: string | null;
 }
 
-export const lerConfirmacao = objeto<ConfirmacaoDeSite>({
+const daConfirmacao = {
   id: texto,
   alvo_id: texto,
   dominio: texto,
@@ -29,6 +29,53 @@ export const lerConfirmacao = objeto<ConfirmacaoDeSite>({
   em: texto,
   desfeita_em: ouNulo(texto),
   desfeita_por: ouNulo(texto),
+};
+export const lerConfirmacao = objeto<ConfirmacaoDeSite>(daConfirmacao);
+
+// Formato do `GET` pedido na issue 502.
+export interface TrechoDoSite {
+  evidence_id: string;
+  trecho: string;
+  url: string;
+  lido_em: string;
+}
+
+export interface SituacaoDoSite {
+  alvo_id: string;
+  dominio: string | null;
+  pode_confirmar: boolean;
+  impedimento: string | null;
+  confirmacao:
+    | (ConfirmacaoDeSite & {
+        trecho: string | null;
+        vence_em: string | null;
+      })
+    | null;
+  trechos: TrechoDoSite[];
+  trechos_total: number;
+}
+
+export const lerSituacao = objeto<SituacaoDoSite>({
+  alvo_id: texto,
+  dominio: ouNulo(texto),
+  pode_confirmar: logico,
+  impedimento: ouNulo(texto),
+  confirmacao: ouNulo(
+    objeto<NonNullable<SituacaoDoSite["confirmacao"]>>({
+      ...daConfirmacao,
+      trecho: ouNulo(texto),
+      vence_em: ouNulo(texto),
+    }),
+  ),
+  trechos: lista(
+    objeto<TrechoDoSite>({
+      evidence_id: texto,
+      trecho: texto,
+      url: texto,
+      lido_em: texto,
+    }),
+  ),
+  trechos_total: inteiro,
 });
 
 export class ErroDeConfirmacao extends Error {
@@ -41,15 +88,17 @@ export class ErroDeConfirmacao extends Error {
   }
 }
 
-async function enviar(
+async function pedir<T>(
   caminho: string,
-  envio: unknown,
-): Promise<ConfirmacaoDeSite> {
+  ler: (corpo: unknown) => T,
+  envio?: unknown,
+): Promise<T> {
   let resposta: Response;
   try {
     resposta = await fetch(`/api/confirmacoes-de-site${caminho}`, {
       cache: "no-store",
-      ...corpoDoEnvio(envio),
+      headers: { Accept: "application/json" },
+      ...(envio === undefined ? {} : corpoDoEnvio(envio)),
     });
   } catch {
     throw new ErroDeConfirmacao(MSG_SEM_REDE);
@@ -65,10 +114,19 @@ async function enviar(
     );
   }
   try {
-    return lerConfirmacao(await resposta.json());
+    return ler(await resposta.json());
   } catch {
     throw new ErroDeConfirmacao(MSG_FORMATO);
   }
+}
+
+export async function consultarSite(alvo_id: string) {
+  const situacao = await pedir(
+    `?${new URLSearchParams({ alvo_id })}`,
+    lerSituacao,
+  );
+  if (situacao.alvo_id !== alvo_id) throw new ErroDeConfirmacao(MSG_FORMATO);
+  return situacao;
 }
 
 export const confirmarSite = (pedido: {
@@ -76,9 +134,9 @@ export const confirmarSite = (pedido: {
   evidence_id: string;
   nome: string;
   motivo: string;
-}) => enviar("", pedido);
+}) => pedir("", lerConfirmacao, pedido);
 
 export const desfazerConfirmacao = (
   id: string,
   pedido: { nome: string; motivo: string },
-) => enviar(`/${encodeURIComponent(id)}/desfazer`, pedido);
+) => pedir(`/${encodeURIComponent(id)}/desfazer`, lerConfirmacao, pedido);

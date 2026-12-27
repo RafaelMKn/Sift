@@ -1,31 +1,42 @@
 import { useId } from "react";
-import { rotuloDaFonte } from "../rotulos";
+import { enderecoWeb, rotuloDaFonte } from "../rotulos";
 import { Quando } from "../Valor";
-import { elegiveis, type LeituraSite } from "./identidade";
+import type { SituacaoDoSite, TrechoDoSite } from "./fonte";
+import type { Cadastro } from "./identidade";
 
-type Trecho = LeituraSite["trechos"][number];
+function Fonte({ url }: { url: string }) {
+  if (!enderecoWeb(url)) return <span>Fonte sem endereço web</span>;
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer">
+      {rotuloDaFonte(url)}
+      <span className="sr-only"> (abre em outra aba)</span>
+    </a>
+  );
+}
 
 export function Comparacao({
-  leitura,
+  cadastro,
+  situacao,
   escolha,
   escolher,
 }: {
-  leitura: LeituraSite;
-  escolha: Trecho | null;
-  escolher: (t: Trecho) => void;
+  cadastro: Cadastro;
+  situacao: SituacaoDoSite;
+  escolha: TrechoDoSite | null;
+  escolher: (t: TrechoDoSite) => void;
 }) {
   const grupo = useId();
-  const trechos = elegiveis(leitura);
+  const { trechos, trechos_total: total } = situacao;
   return (
     <div className="site-comparacao">
       <div>
         <h3>Cadastro da empresa</h3>
-        <strong>{leitura.nome}</strong>
+        <strong>{cadastro.nome}</strong>
         <p>
-          <span>{leitura.municipio || "Município não informado"}</span> ·{" "}
-          <span>{leitura.uf || "UF não informada"}</span>
+          <span>{cadastro.municipio || "Município não informado"}</span> ·{" "}
+          <span>{cadastro.uf || "UF não informada"}</span>
         </p>
-        {leitura.enderecoProtegido && (
+        {cadastro.enderecoProtegido && (
           <p className="muted">
             Não mostramos o endereço porque pode ser residencial.
           </p>
@@ -33,11 +44,13 @@ export function Comparacao({
       </div>
       <div>
         <h3>Site da empresa</h3>
-        <strong>{leitura.dominio}</strong>
+        <strong>{situacao.dominio}</strong>
         <fieldset>
           <legend>Escolha um trecho lido no site</legend>
-          {trechos.length === 0 && (
-            <p>Nenhum trecho disponível para esta unidade.</p>
+          {total > trechos.length && (
+            <p className="muted">
+              Mostrando os {trechos.length} mais recentes de {total}.
+            </p>
           )}
           {trechos.map((t) => {
             const id = `${grupo}-${t.evidence_id}`;
@@ -55,10 +68,7 @@ export function Comparacao({
                   {t.trecho}
                 </label>
                 <div id={id} className="muted">
-                  <a href={t.fonte} target="_blank" rel="noopener noreferrer">
-                    {rotuloDaFonte(t.fonte)}
-                    <span className="sr-only"> (abre em outra aba)</span>
-                  </a>
+                  <Fonte url={t.url} />
                   {" · "}
                   <Quando lidoEm={t.lido_em} gravadoEm={t.lido_em} />
                 </div>

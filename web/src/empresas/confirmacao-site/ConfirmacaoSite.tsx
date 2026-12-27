@@ -1,31 +1,39 @@
-import {
-  type FormEvent,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { dia } from "../rotulos";
 import { Campos, type Texto } from "./Campos";
 import { Comparacao } from "./Comparacao";
-import { confirmarSite, desfazerConfirmacao, ErroDeConfirmacao } from "./fonte";
 import {
-  chave,
+  confirmarSite,
+  consultarSite,
+  desfazerConfirmacao,
+  ErroDeConfirmacao,
+  type SituacaoDoSite,
+  type TrechoDoSite,
+} from "./fonte";
+import {
+  type Cadastro,
   impedimento,
-  type LeituraSite,
   mesmaEscolha,
-  type Props,
   permitido,
 } from "./identidade";
 import "./confirmacao.css";
 
-type Trecho = LeituraSite["trechos"][number];
+export interface Props {
+  /** A unidade (`establishment_id`). */
+  alvoId: string;
+  cadastro: Cadastro;
+  /** O que os outros gates ainda pedem, segundo a página. */
+  pendencias?: readonly string[];
+  /** A situação da empresa mudou: a página deve reler a dela. */
+  aoMudar: () => void;
+}
+
 const vazio = { nome: "", motivo: "" };
 
 function Registro({
   dados,
 }: {
-  dados: NonNullable<LeituraSite["confirmacao"]>;
+  dados: NonNullable<SituacaoDoSite["confirmacao"]>;
 }) {
   return (
     <div className="site-registro">
@@ -35,15 +43,15 @@ function Registro({
       </h3>
       <strong>{dados.dominio}</strong>
       <p>{dados.motivo}</p>
-      <blockquote>{dados.trecho}</blockquote>
+      {dados.trecho && <blockquote>{dados.trecho}</blockquote>}
     </div>
   );
 }
 
 function avisoDaMudanca(
-  antes: LeituraSite,
-  depois: LeituraSite,
-  escolha: Trecho | null,
+  antes: SituacaoDoSite,
+  depois: SituacaoDoSite,
+  escolha: TrechoDoSite | null,
 ) {
   const inicio = "Situação atualizada. ";
   if (depois.confirmacao && !antes.confirmacao)
@@ -75,140 +83,127 @@ function mensagemDaFalha(erro: unknown) {
     : "Não foi possível verificar o resultado. Confira a conexão e tente novamente.";
 }
 
-function useSituacao({ leitura, reler }: Props) {
-  const [origem, setOrigem] = useState(leitura);
-  const [atual, setAtual] = useState(leitura);
-  const [escolha, escolher] = useState<Trecho | null>(null);
+function useSituacao({ alvoId, aoMudar }: Props) {
+  const [atual, setAtual] = useState<SituacaoDoSite | null>(null);
+  const [falha, falhar] = useState("");
+  const [escolha, escolher] = useState<TrechoDoSite | null>(null);
   const [texto, editar] = useState<Texto>(vazio);
   const [anterior, guardar] = useState<Texto | null>(null);
   const [aviso, avisar] = useState("");
   const [ocupado, ocupar] = useState(false);
-  const [desatualizado, exigirLeitura] = useState(false);
-  const pedido = useRef<LeituraSite | null>(null);
+  const pedido = useRef(false);
+  const vivo = useRef(false);
   const status = useRef<HTMLParagraphElement>(null);
 
-  function receber(nova: LeituraSite, sucesso = false) {
-    if (sucesso || atual.confirmacao?.id !== nova.confirmacao?.id) {
-      if (sucesso) guardar(null);
-      if (!sucesso && (texto.nome || texto.motivo)) guardar(texto);
+  function receber(nova: SituacaoDoSite, gravou: boolean) {
+    const outra = atual && atual.confirmacao?.id !== nova.confirmacao?.id;
+    if (gravou) guardar(null);
+    else if (outra) {
+      if (texto.nome || texto.motivo) guardar(texto);
       editar(vazio);
     }
     escolher(
-      sucesso || atual.dominio !== nova.dominio
+      gravou || atual?.dominio !== nova.dominio
         ? null
         : mesmaEscolha(nova, escolha),
     );
     setAtual(nova);
-    exigirLeitura(false);
   }
 
-  // A página também pode substituir a leitura enquanto a pessoa escreve.
-  if (origem !== leitura) {
-    setOrigem(leitura);
-    receber(leitura);
-    ocupar(false);
-    avisar(avisoDaMudanca(atual, leitura, escolha));
+  /** Falso quando a leitura falhou ou o bloco já saiu da tela. */
+  async function ler(gravou = false) {
+    try {
+      const nova = await consultarSite(alvoId);
+      if (!vivo.current) return null;
+      falhar("");
+      receber(nova, gravou);
+      return nova;
+    } catch (erro) {
+      if (vivo.current) falhar(mensagemDaFalha(erro));
+      return null;
+    }
   }
-  useLayoutEffect(
-    () => () => {
-      if (pedido.current === leitura) pedido.current = null;
-    },
-    [leitura],
-  );
-  useLayoutEffect(() => {
-    if (aviso && !ocupado) status.current?.focus();
-  }, [aviso, ocupado]);
 
-  const alvo = atual.confirmacao?.id ?? escolha?.evidence_id;
-  const disponivel = Boolean(atual.confirmacao) || !impedimento(atual);
+  async function atualizar() {
+    const nova = await ler();
+    if (nova && atual) avisar(avisoDaMudanca(atual, nova, escolha));
+  }
+
+  const alvo = atual?.confirmacao?.id ?? escolha?.evidence_id;
+  const disponivel = Boolean(atual?.confirmacao || atual?.pode_confirmar);
   const valido = disponivel && permitido(texto.nome, texto.motivo, alvo);
 
-  function gravar() {
+  function escrever() {
     const pessoa = {
       nome: texto.nome.trim(),
       motivo: texto.motivo.trim(),
     };
-    return atual.confirmacao
+    return atual?.confirmacao
       ? desfazerConfirmacao(alvo ?? "", pessoa)
       : confirmarSite({
-          alvo_id: atual.establishment_id,
+          alvo_id: alvoId,
           evidence_id: alvo ?? "",
           ...pessoa,
         });
   }
 
-  async function gravarOuReler(soLeitura: boolean) {
-    if (soLeitura) return { nova: await reler(), releu: true, gravou: false };
+  async function gravar() {
+    const resultado = atual?.confirmacao
+      ? "Confirmação desfeita."
+      : "Confirmação registrada.";
+    avisar("Salvando…");
     try {
-      await gravar();
+      await escrever();
     } catch (erro) {
-      if (!mudouNoServidor(erro) || pedido.current !== leitura) throw erro;
-      exigirLeitura(true);
+      if (!vivo.current) return;
+      if (!mudouNoServidor(erro)) return avisar(mensagemDaFalha(erro));
       avisar("A situação mudou. Atualizando…");
-      return { nova: await reler(), releu: true, gravou: false };
+      aoMudar();
+      return atualizar();
     }
-    if (pedido.current !== leitura) return null;
+    if (!vivo.current) return;
     // Gravado: o rascunho já cumpriu o papel e não pode ser reenviado.
     editar(vazio);
     guardar(null);
-    exigirLeitura(true);
-    avisar(`${resultado()} Atualizando situação…`);
-    try {
-      return { nova: await reler(), releu: false, gravou: true };
-    } catch {
-      throw new ErroDeConfirmacao(
-        `${resultado()} Não foi possível atualizar a situação.`,
-      );
-    }
-  }
-
-  function resultado() {
-    return atual.confirmacao
-      ? "Confirmação desfeita."
-      : "Confirmação registrada.";
-  }
-
-  function concluir(nova: LeituraSite, gravou: boolean) {
-    if (chave(nova) !== chave(atual)) {
-      exigirLeitura(true);
-      avisar(
-        "A resposta pertence a outra empresa ou unidade. Atualize a situação.",
-      );
-      return;
-    }
-    receber(nova, gravou);
+    avisar(`${resultado} Atualizando situação…`);
+    aoMudar();
+    const nova = await ler(true);
     avisar(
-      gravou
-        ? `${resultado()} Situação da empresa: ${nova.situacao}.`
-        : avisoDaMudanca(atual, nova, escolha),
+      nova ? resultado : `${resultado} Não foi possível atualizar a situação.`,
     );
   }
 
-  async function executar(soLeitura: boolean) {
+  /** Um pedido por vez. */
+  async function executar(acao: () => Promise<unknown>) {
     if (pedido.current) return;
-    pedido.current = leitura;
+    pedido.current = true;
     ocupar(true);
-    avisar(soLeitura ? "Atualizando situação…" : "Salvando…");
-    try {
-      const lido = await gravarOuReler(soLeitura);
-      if (lido && pedido.current === leitura) concluir(lido.nova, lido.gravou);
-    } catch (erro) {
-      if (pedido.current === leitura) avisar(mensagemDaFalha(erro));
-    } finally {
-      if (pedido.current === leitura) {
-        pedido.current = null;
-        ocupar(false);
-      }
-    }
+    await acao();
+    pedido.current = false;
+    if (vivo.current) ocupar(false);
   }
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: só na montagem; a troca de unidade remonta o bloco.
+  useEffect(() => {
+    vivo.current = true;
+    void executar(() => ler());
+    return () => {
+      vivo.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (aviso && !ocupado) status.current?.focus();
+  }, [aviso, ocupado]);
 
   function enviar(e: FormEvent) {
     e.preventDefault();
-    if (valido && !desatualizado && !ocupado) void executar(false);
+    if (valido && !falha) void executar(gravar);
   }
 
   return {
     atual,
+    falha,
     escolha,
     escolher,
     texto,
@@ -217,37 +212,109 @@ function useSituacao({ leitura, reler }: Props) {
     aviso,
     status,
     ocupado,
-    desatualizado,
     disponivel,
     valido,
     enviar,
-    atualizar: () => executar(true),
+    tentar: () => executar(atualizar),
   };
+}
+
+type Estado = ReturnType<typeof useSituacao>;
+
+function Rascunho({ texto }: { texto: Texto | null }) {
+  if (!texto || !(texto.nome || texto.motivo)) return null;
+  return (
+    <details>
+      <summary>Texto não enviado</summary>
+      <input
+        className="input"
+        aria-label="Nome anterior"
+        readOnly
+        value={texto.nome}
+      />
+      <textarea
+        className="input"
+        aria-label="Motivo anterior"
+        readOnly
+        value={texto.motivo}
+      />
+    </details>
+  );
+}
+
+function Formulario({
+  s,
+  atual,
+  cadastro,
+}: {
+  s: Estado;
+  atual: SituacaoDoSite;
+  cadastro: Cadastro;
+}) {
+  const registro = atual.confirmacao;
+  return (
+    <form onSubmit={s.enviar} autoComplete="off">
+      <fieldset disabled={s.ocupado || Boolean(s.falha)}>
+        <legend>
+          {registro
+            ? "Desfazer a confirmação do site"
+            : "O site não mostra o CNPJ. Este site é desta empresa?"}
+        </legend>
+        {registro ? (
+          <p className="site-aviso">
+            Ao desfazer, a empresa deixa de estar pronta se dependia desta
+            confirmação.
+          </p>
+        ) : (
+          <Comparacao
+            cadastro={cadastro}
+            situacao={atual}
+            escolha={s.escolha}
+            escolher={s.escolher}
+          />
+        )}
+        <Campos texto={s.texto} editar={s.editar} />
+        <button
+          type="submit"
+          onClick={(evento) => {
+            // A resposta pode chegar antes do segundo clique do mesmo gesto.
+            if (evento.detail > 1) evento.preventDefault();
+          }}
+          disabled={!s.valido}
+          className={registro ? "btn danger" : "btn"}
+        >
+          {registro ? "Desfazer confirmação" : "Confirmar site"}
+        </button>
+      </fieldset>
+    </form>
+  );
+}
+
+function Pendencias({ itens }: { itens: readonly string[] }) {
+  if (itens.length === 0) return null;
+  return (
+    <div>
+      <h3>O que ainda falta</h3>
+      <ul>
+        {itens.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 function Painel(props: Props) {
   const titulo = useId();
   const s = useSituacao(props);
   const { atual } = s;
-  const registro = atual.confirmacao;
-  const rascunho = s.anterior ?? (!s.disponivel ? s.texto : null);
+  const porque = atual && !s.disponivel ? impedimento(atual) : "";
   return (
     <section className="card site-confirmacao" aria-labelledby={titulo}>
       <h2 id={titulo}>Identidade do site</h2>
-      <p>
-        Situação da empresa · <strong>{atual.situacao}</strong>
-      </p>
-      {atual.impedimentos.length > 0 && (
-        <div>
-          <h3>O que ainda falta</h3>
-          <ul>
-            {atual.impedimentos.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {registro && <Registro dados={registro} />}
+      {!atual && !s.falha && <p>Carregando a situação do site…</p>}
+      <Pendencias itens={props.pendencias ?? []} />
+      {atual?.confirmacao && <Registro dados={atual.confirmacao} />}
       <p
         ref={s.status}
         role="status"
@@ -255,76 +322,29 @@ function Painel(props: Props) {
         aria-atomic="true"
         tabIndex={-1}
       >
-        {[s.aviso, !s.disponivel && impedimento(atual)]
-          .filter(Boolean)
-          .join(" ")}
+        {[s.aviso, porque].filter(Boolean).join(" ")}
       </p>
-      {s.desatualizado && (
-        <button
-          type="button"
-          className="btn ghost"
-          disabled={s.ocupado}
-          onClick={s.atualizar}
-        >
-          Atualizar situação
-        </button>
+      {s.falha && (
+        <>
+          <p role="alert">{s.falha}</p>
+          <button
+            type="button"
+            className="btn ghost"
+            disabled={s.ocupado}
+            onClick={s.tentar}
+          >
+            Tentar de novo
+          </button>
+        </>
       )}
-      {rascunho && (rascunho.nome || rascunho.motivo) && (
-        <details>
-          <summary>Texto não enviado</summary>
-          <input
-            className="input"
-            aria-label="Nome anterior"
-            readOnly
-            value={rascunho.nome}
-          />
-          <textarea
-            className="input"
-            aria-label="Motivo anterior"
-            readOnly
-            value={rascunho.motivo}
-          />
-        </details>
-      )}
-      {s.disponivel && (
-        <form onSubmit={s.enviar} autoComplete="off">
-          <fieldset disabled={s.ocupado || s.desatualizado}>
-            <legend>
-              {registro
-                ? "Desfazer a confirmação do site"
-                : "O site não mostra o CNPJ. Este site é desta empresa?"}
-            </legend>
-            {registro ? (
-              <p className="site-aviso">
-                Ao desfazer, a empresa deixa de estar pronta se dependia desta
-                confirmação.
-              </p>
-            ) : (
-              <Comparacao
-                leitura={atual}
-                escolha={s.escolha}
-                escolher={s.escolher}
-              />
-            )}
-            <Campos texto={s.texto} editar={s.editar} />
-            <button
-              type="submit"
-              onClick={(evento) => {
-                // A resposta pode chegar antes do segundo clique do mesmo gesto.
-                if (evento.detail > 1) evento.preventDefault();
-              }}
-              disabled={!s.valido}
-              className={registro ? "btn danger" : "btn"}
-            >
-              {registro ? "Desfazer confirmação" : "Confirmar site"}
-            </button>
-          </fieldset>
-        </form>
+      <Rascunho texto={s.anterior ?? (s.disponivel ? null : s.texto)} />
+      {atual && s.disponivel && (
+        <Formulario s={s} atual={atual} cadastro={props.cadastro} />
       )}
     </section>
   );
 }
 
 export function ConfirmacaoSite(props: Props) {
-  return <Painel key={chave(props.leitura)} {...props} />;
+  return <Painel key={props.alvoId} {...props} />;
 }
