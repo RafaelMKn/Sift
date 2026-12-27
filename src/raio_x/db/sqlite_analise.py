@@ -53,6 +53,21 @@ class AnaliseSqlite:
             )
         ]
 
+    def analises_da_prospeccao(
+        self, prospecting_run_id: str, acao_inicial: str
+    ) -> list[Any]:
+        """As análises de uma prospecção com o item inicial, da mais antiga à mais nova."""
+        return todos(
+            self._c.tx.execute(
+                "SELECT i.investigation_run_id,i.estado,a.escopo,a.resultado_parcial"
+                " FROM investigation_run i JOIN work_item a"
+                " USING(workspace_id,investigation_run_id)"
+                " WHERE i.workspace_id=? AND i.prospecting_run_id=? AND a.acao=?"
+                " ORDER BY a.rowid",
+                (self._ws, prospecting_run_id, acao_inicial),
+            )
+        )
+
     def candidato(self, investigation_run_id: str) -> tuple[str, dict[str, Any]] | None:
         """A prospecção e o candidato de uma investigação concluída."""
         linha = um(
@@ -122,6 +137,7 @@ class AnaliseSqlite:
     def baixar_em_voo(self, work_item_id: str) -> None:
         """Apaga o valor em voo de um item. Quem chama já o cobrou, na mesma transação."""
         self._c.tx.execute(
-            "UPDATE work_item SET checkpoint='{}' WHERE workspace_id=? AND work_item_id=?",
+            "UPDATE work_item SET checkpoint=json_remove(checkpoint,'$.em_voo')"
+            " WHERE workspace_id=? AND work_item_id=?",
             (self._ws, work_item_id),
         )
