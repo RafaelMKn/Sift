@@ -13,7 +13,7 @@ import uvicorn
 from bs4 import BeautifulSoup
 from pytest_socket import socket_allow_hosts
 
-from raio_x import analise, verificacao_evidencia
+from raio_x import analise, cli, verificacao_evidencia
 from raio_x.cli import (
     ligar_estrategia,
     ligar_execucao_web,
@@ -198,6 +198,9 @@ def main():
     )
     parser.add_argument("--investigacao", action="store_true")
     parser.add_argument("--dossie", action="store_true", help="a empresa com dossiê")
+    parser.add_argument(
+        "--fila", action="store_true", help="Leads ordenados para a estratégia"
+    )
     args = parser.parse_args()
     if not (DIST / "index.html").is_file():
         parser.error("web/dist ausente: rode npm run build em web/")
@@ -223,13 +226,20 @@ def main():
         else:
             prospeccao = ligar_prospeccao_sintetica(args.workspace, saida)
         empresas = ligar_empresas_sinteticas(saida, args.dossie)
+        estrategia = ligar_estrategia(saida)
+        if args.fila:
+            from fila_sintetica import semear
+
+            ws, ofertas = semear(saida)
+            patch.setattr(cli, "_ofertas_do_portfolio", lambda *_: lambda: ofertas)
+            estrategia = ligar_estrategia(saida, ws)
         app = criar_app(
             saida,
             dist=DIST,
             tarefas=tarefas,
             prospeccao=prospeccao,
             empresas=empresas,
-            estrategia=ligar_estrategia(saida),
+            estrategia=estrategia,
             investigacao=investigacao,
             listas=ligar_listas(saida),
         )

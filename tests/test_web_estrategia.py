@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import time
 from argparse import Namespace
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
@@ -624,6 +625,27 @@ def test_issue_440_duas_ativacoes_ao_mesmo_tempo_so_uma_vale(cliente):
         respostas = list(fios.map(lambda versao: ativar(cliente, versao, 1), (2, 3)))
     assert sorted(r.status_code for r in respostas) == [200, 409]
     assert len(politica(cliente)["ativacoes"]) == 2
+
+
+def test_issue_486_duas_ativacoes_de_pesos_ao_mesmo_tempo_so_uma_vale(
+    cliente, monkeypatch
+):
+    for fit in (40, 35, 30):
+        rascunhar_pesos(cliente, fit=fit, cobertura=55 - fit)
+    ativar_pesos(cliente, 1)
+    lido = HistoricoDeRankings.pesos_ativos
+
+    def devagar(self, ws):
+        ativos = lido(self, ws)
+        time.sleep(0.2)  # sem a trava, os dois pedidos leem a mesma versão em uso
+        return ativos
+
+    monkeypatch.setattr(HistoricoDeRankings, "pesos_ativos", devagar)
+    with ThreadPoolExecutor(2) as fios:
+        respostas = list(fios.map(lambda v: ativar_pesos(cliente, v, 1), (2, 3)))
+    assert sorted(r.status_code for r in respostas) == [200, 409]
+    monkeypatch.undo()
+    assert len(pesos(cliente)["ativacoes"]) == 2
 
 
 @pytest.mark.parametrize("tipo", ["politica", "icp", "pesos"])

@@ -45,6 +45,28 @@ const COM_RASCUNHO: Dados = {
   },
 };
 
+/** Uma versão em uso e um rascunho de cada tipo. */
+const TODAS = { icp: 1, politica: 1, pesos: 1 };
+const TRES: Dados = {
+  ...COM_RASCUNHO,
+  icp: {
+    ...COM_RASCUNHO.icp,
+    rascunhos: [
+      {
+        versao: 2,
+        obrigatorios: ["uf:um_de:SP"],
+        impeditivos: [],
+        opcionais: [],
+      },
+    ],
+  },
+  pesos: {
+    ativa: { versao: 1, ...PESOS },
+    rascunhos: [{ versao: 2, ...PESOS, fit: 35, cobertura: 20 }],
+    ativacoes: [],
+  },
+};
+
 const json = (corpo: unknown, status = 200) =>
   new Response(JSON.stringify(corpo), { status });
 const recusa = (status: number, codigo: string, mensagem: string) =>
@@ -58,16 +80,30 @@ const SEM_PREVIA: Previa = {
   posicoes: [],
   rankings: [],
 };
-let previa: () => Response = () => json(SEM_PREVIA);
+/** As versões em uso, como o servidor as manda junto da prévia. */
+const versoesDe = (estado: Dados) => ({
+  icp: estado.icp.ativa?.versao ?? null,
+  politica: estado.politica.ativa?.versao ?? null,
+  pesos: estado.pesos.ativa?.versao ?? null,
+});
+/** Só quando o teste precisa de uma prévia diferente da vazia e atual. */
+let previa: (() => Response) | null = null;
 afterEach(() => {
-  previa = () => json(SEM_PREVIA);
+  previa = null;
 });
 
 /** Responde a leitura com o estado atual e cada envio com o próximo da fila. */
 function servir(estado: () => Dados, ...envios: Array<() => Response>) {
   const pedido = vi.fn(async (_url: string, init?: RequestInit) => {
     if (init?.method !== "POST")
-      return _url.includes("/previa") ? previa() : json(estado());
+      return _url.includes("/previa")
+        ? (previa?.() ??
+            json({
+              ...SEM_PREVIA,
+              versao: Number(_url.split("versao=")[1]),
+              versoes: versoesDe(estado()),
+            }))
+        : json(estado());
     const proximo = envios.shift();
     if (!proximo) throw new Error("envio não esperado");
     return proximo();
@@ -276,7 +312,7 @@ describe("pesos", () => {
 
 describe("prévia antes de ativar", () => {
   const par = (alvo_id: string, estado_atual: string, estado_novo: string) => ({
-    alvo_tipo: "empresa",
+    alvo_tipo: "company",
     alvo_id,
     oferta_id: "oferta",
     estado_atual,
@@ -288,6 +324,178 @@ describe("prévia antes de ativar", () => {
     return within(await screen.findByRole("form"));
   };
   const doLimiar = () => abrirConfirmacao("Ativar a versão 2 do limiar");
+
+  it("mostra o nome da empresa e o da oferta, e o identificador só quando faltam", async () => {
+    previa = () =>
+      json({
+        ...SEM_PREVIA,
+        total_de_pares: 2,
+        estados: [
+          {
+            ...par("com-nome", "ineligible", "actionable"),
+            nome_da_empresa: "Aurora Sintética",
+            nome_da_oferta: "Consultoria Sintética",
+          },
+          {
+            ...par("sem-nome", "ineligible", "actionable"),
+            nome_da_empresa: null,
+            nome_da_oferta: null,
+          },
+        ],
+      });
+    servir(() => COM_RASCUNHO);
+    const form = await doLimiar();
+    const lista = await form.findByRole("list", {
+      name: "Passam a ser acionáveis",
+    });
+    expect(
+      within(lista)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "Aurora Sintética, oferta Consultoria Sintética: de não passa para acionável",
+      "Empresa sem-nome, oferta oferta: de não passa para acionável",
+    ]);
+  });
+
+  it("nos pesos marca quem foi bloqueado depois, mudando de lugar ou não", async () => {
+    const posicao = (alvo_id: string, nova: number, bloqueado: boolean) => ({
+      alvo_tipo: "company",
+      alvo_id,
+      oferta_id: "oferta",
+      posicao_atual: 1,
+      nota_atual: "70.00",
+      posicao_nova: nova,
+      nota_nova: "70.00",
+      bloqueado,
+    });
+    previa = () =>
+      json({
+        ...SEM_PREVIA,
+        versoes: TODAS,
+        total_de_pares: 3,
+        posicoes: [
+          posicao("moveu", 2, true),
+          posicao("parada", 1, true),
+          posicao("livre", 1, false),
+        ],
+        rankings: [],
+      });
+    servir(() => TRES);
+    const form = await abrirConfirmacao("Ativar a versão 2 dos pesos");
+    const itens = async (nome: string) =>
+      within(await form.findByRole("list", { name: nome }))
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+    expect(await itens("Mudam de posição ou nota")).toEqual([
+      "Empresa moveu, oferta oferta: de 1º (nota 70,00) para 2º (nota 70,00) · bloqueado",
+    ]);
+    expect(await itens("Bloqueados sem mudar de lugar")).toEqual([
+      "Empresa parada, oferta oferta: 1º (nota 70,00) · bloqueado",
+    ]);
+  });
+
+  const BOTOES = {
+    politica: "Ativar a versão 2 do limiar",
+    icp: "Ativar a versão 2 do cliente ideal",
+    pesos: "Ativar a versão 2 dos pesos",
+  } as const;
+  const TIPOS = ["politica", "icp", "pesos"] as const;
+  const COMBINACOES = TIPOS.flatMap((aberto) =>
+    TIPOS.map((outro) => [aberto, outro] as const),
+  );
+  /** O estado depois que outra aba ativou uma versão de `tipo`. */
+  const comOutraVersao = (tipo: (typeof TIPOS)[number]): Dados => {
+    const novo = structuredClone(TRES);
+    const ativa = novo[tipo].ativa;
+    if (ativa) ativa.versao = 3;
+    return novo;
+  };
+  const confirmar = async (form: ReturnType<typeof within>) => {
+    const nome = form.queryByLabelText(/Seu nome/);
+    if (nome) await userEvent.type(nome, "Pessoa Sintética");
+    await userEvent.click(
+      form.getByRole("button", { name: "Confirmar ativação" }),
+    );
+  };
+
+  it.each(COMBINACOES)(
+    "confirmação de %s aberta: mudança de %s na outra aba invalida a prévia",
+    async (aberto, outro) => {
+      let atual = TRES;
+      const envios = servir(() => atual);
+      const form = await abrirConfirmacao(BOTOES[aberto]);
+      expect(await form.findByText(/Não há o que comparar/)).toBeVisible();
+
+      atual = comOutraVersao(outro);
+      window.dispatchEvent(new Event("focus"));
+
+      expect(await form.findByText(/O que está em uso mudou/)).toBeVisible();
+      expect(
+        form.getByRole("button", { name: "Confirmar ativação" }),
+      ).toHaveAttribute("aria-disabled", "true");
+      await confirmar(form);
+      expect(envios()).toEqual([]);
+
+      await userEvent.click(
+        form.getByRole("button", { name: "Gerar a prévia de novo" }),
+      );
+      expect(await form.findByText(/Não há o que comparar/)).toBeVisible();
+      expect(form.queryByText(/O que está em uso mudou/)).toBeNull();
+    },
+  );
+
+  it.each(TIPOS)(
+    "confirmação de %s aberta: sem mudança a prévia continua valendo",
+    async (aberto) => {
+      previa = () => json({ ...SEM_PREVIA, versoes: TODAS });
+      const envios = servir(
+        () => TRES,
+        () => json(TRES),
+      );
+      const form = await abrirConfirmacao(BOTOES[aberto]);
+      expect(await form.findByText(/Não há o que comparar/)).toBeVisible();
+      window.dispatchEvent(new Event("focus"));
+      await confirmar(form);
+      await screen.findByText(/ativad[oa]s?\.$/);
+      expect(envios()).toHaveLength(1);
+    },
+  );
+
+  it("confere de novo na hora de confirmar, mesmo sem a janela ganhar foco", async () => {
+    let atual = TRES;
+    previa = () => json({ ...SEM_PREVIA, versoes: TODAS });
+    const envios = servir(() => atual);
+    const form = await doLimiar();
+    expect(await form.findByText(/Não há o que comparar/)).toBeVisible();
+    atual = comOutraVersao("icp");
+    await confirmar(form);
+    expect(await form.findByText(/O que está em uso mudou/)).toBeVisible();
+    expect(
+      form.getByRole("button", { name: "Gerar a prévia de novo" }),
+    ).toHaveFocus();
+    expect(envios()).toEqual([]);
+  });
+
+  it("ativar outra configuração na mesma tela também invalida a prévia aberta", async () => {
+    let atual = TRES;
+    previa = () => json({ ...SEM_PREVIA, versoes: TODAS });
+    servir(
+      () => atual,
+      () => {
+        atual = comOutraVersao("pesos");
+        return json(atual);
+      },
+    );
+    const limiar = await doLimiar();
+    expect(await limiar.findByText(/Não há o que comparar/)).toBeVisible();
+    await userEvent.click(botao("Ativar a versão 2 dos pesos"));
+    const pesos = within(
+      screen.getByRole("form", { name: /dos pesos/ }),
+    ).getByRole("button", { name: "Confirmar ativação" });
+    await userEvent.click(pesos);
+    expect(await limiar.findByText(/O que está em uso mudou/)).toBeVisible();
+  });
 
   it("separa quem passa a ser e quem deixa de ser acionável", async () => {
     previa = () =>
@@ -352,7 +560,7 @@ describe("prévia antes de ativar", () => {
         total_de_pares: 1,
         posicoes: [
           {
-            alvo_tipo: "empresa",
+            alvo_tipo: "company",
             alvo_id: "sobe",
             oferta_id: "oferta",
             posicao_atual: 2,

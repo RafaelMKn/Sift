@@ -12,9 +12,10 @@ from duravel_sintetico import WS
 from fastapi.testclient import TestClient
 from test_analise_duravel import OFERTAS, Ia, correr
 from test_qualificacao_execucao import DUAS_OFERTAS, IaDeDuas, analise_de
-from test_qualificacao_servico import Cenario
+from test_qualificacao_servico import CNPJ, TELEFONE, TRECHO, Cenario
 
 from raio_x import cli
+from raio_x.catalogo.rfb import CPF_MASCARA
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.execucao.qualificacao import TETO_DA_PREVIA
 from raio_x.qualificacao import Icp, QualificationPolicy
@@ -264,4 +265,78 @@ def test_issue_440_a_rota_entrega_a_previa_ligada_pelo_cli(tmp_path, monkeypatch
         "oferta_id",
         "estado_atual",
         "estado_novo",
+        "nome_da_empresa",
+        "nome_da_oferta",
     }
+
+
+def rota_da_previa(saida, monkeypatch):
+    monkeypatch.setattr(cli, "_ofertas_do_portfolio", lambda *_: lambda: OFERTAS)
+    estrategia = cli.ligar_estrategia(saida, WS)
+    return TestClient(criar_app(saida, dist=saida / "dist", estrategia=estrategia))
+
+
+def test_issue_486_nome_e_o_da_lista_e_a_resposta_nao_traz_contato_nem_trecho(
+    tmp_path, monkeypatch
+):
+    saida = tmp_path / "saida"
+    # Dígitos verificadores errados de propósito: não é o CPF de ninguém.
+    cpf = "27182800099"
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(saida.resolve())) as arm:
+        c, _ = qualificado(arm)
+        arm.tx.execute("UPDATE company SET nome = ?", (f"Oficina Modelo {cpf}",))
+    cliente = rota_da_previa(saida, monkeypatch)
+    rascunho = cliente.post(
+        "/api/estrategia/politica/rascunho", json={"limiar_de_fit": 10}
+    ).json()
+    resposta = cliente.get(
+        "/api/estrategia/politica/previa", params={"versao": rascunho["versao"]}
+    )
+    [par] = resposta.json()["estados"]
+    assert par["nome_da_oferta"] == OFERTAS[0].nome
+    assert par["nome_da_empresa"] == f"Oficina Modelo {CPF_MASCARA}"
+    for proibido in (cpf, CNPJ, TELEFONE, TRECHO):
+        assert proibido not in resposta.text
+
+
+@pytest.mark.parametrize("bloquear", [False, True])
+def test_issue_486_lead_bloqueado_depois_do_ranking_vem_marcado(
+    tmp_path, monkeypatch, bloquear
+):
+    saida = tmp_path / "saida"
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(saida.resolve())) as arm:
+        c, _ = qualificado(arm)
+        if bloquear:
+            c.bloquear()
+    cliente = rota_da_previa(saida, monkeypatch)
+    rascunho = cliente.post(
+        "/api/estrategia/pesos/rascunho",
+        json={
+            "fit": 100,
+            "icp_opcional": 0,
+            "forca_da_oportunidade": 0,
+            "cobertura": 0,
+        },
+    ).json()
+    resposta = cliente.get(
+        "/api/estrategia/pesos/previa", params={"versao": rascunho["versao"]}
+    )
+    [par] = resposta.json()["posicoes"]
+    assert par["bloqueado"] is bloquear
+    assert par["posicao_atual"] == 1
+    assert TELEFONE not in resposta.text
+
+
+def test_issue_486_previa_com_leads_nao_cria_a_chave_de_marca_que_falta(arm):
+    c, _ = qualificado(arm)
+    arm.tx.execute("DELETE FROM chave_de_marca")
+    antes = retrato(arm)
+    assert antes["chave_de_marca"] == 0
+    for rascunho in (
+        {"politica": limiar(c, 2, 10)},
+        {"icp": Icp(WS, "icp", 2, ("uf:um_de:SP",))},
+    ):
+        antes = retrato(arm)
+        previa = c.servico.previa_de_rascunho(**rascunho)
+        assert previa["total_de_pares"] == 1
+        assert retrato(arm) == antes

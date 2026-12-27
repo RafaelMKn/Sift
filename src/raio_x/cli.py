@@ -511,8 +511,10 @@ def ligar_estrategia(
     saida: Path | str, workspace_id: str = WORKSPACE_BETA
 ) -> "Estrategia":
     """Raiz de composição da estratégia (#329): uma conexão por uso, no Workspace do servidor."""
+    from datetime import UTC, datetime
+
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
-    from raio_x.web.estrategia import Estrategia
+    from raio_x.web.estrategia import Estrategia, completar_previa
 
     pasta = pasta_do_banco(Path(saida).resolve())
 
@@ -525,13 +527,20 @@ def ligar_estrategia(
         from raio_x.execucao.analise import fonte_restrita_por_politica
         from raio_x.execucao.qualificacao import ServicoQualificacao
 
+        ofertas = _ofertas_do_portfolio(Path(saida), workspace_id)
         servico = ServicoQualificacao(
             armazenamento,
             workspace_id,
-            ofertas=_ofertas_do_portfolio(Path(saida), workspace_id),
+            ofertas=ofertas,
             fonte_restrita=fonte_restrita_por_politica,
         )
-        return servico.previa_de_rascunho(**rascunho)
+        return completar_previa(
+            armazenamento,
+            workspace_id,
+            servico.previa_de_rascunho(**rascunho),
+            ofertas=ofertas(),
+            agora=datetime.now(UTC),
+        )
 
     return Estrategia(workspace_id, abrir, previa=previa)
 

@@ -19,7 +19,7 @@ critério, `detail.campo` diz a lista (`obrigatorios`, `impeditivos` ou `opciona
 """
 
 import json
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -30,9 +30,15 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
+from raio_x.empresas import Alvo
 from raio_x.erros import BancoOcupado, ErroPersistencia, ErroSift
 from raio_x.execucao import criterios_icp
+from raio_x.frescor import PoliticaFrescor
+from raio_x.listas.armazenamento import ArmazenamentoListas
+from raio_x.listas.servico import ListasGravadas
 from raio_x.observacoes import Linha
+from raio_x.oportunidades.entrada import OfertaAnalisada
+from raio_x.pistas import fonte_restrita_por_politica
 from raio_x.qualificacao import TipoDeVersao
 from raio_x.qualificacao.armazenamento import ArmazenamentoQualificacoes
 from raio_x.qualificacao.erros import QualificacaoRecusada
@@ -47,12 +53,14 @@ from raio_x.ranking.configuracao import ler_pesos_iniciais
 from raio_x.ranking.erros import RankingRecusado
 from raio_x.ranking.servico import POLITICA_INICIAL, HistoricoDeRankings
 from raio_x.ranking.tipos import Pesos, RankingPolicy
+from raio_x.web.empresas_leitura import CAMPOS_DA_LISTA, empresas_dos_alvos
 from raio_x.web.formato_dos_criterios import formato_esperado
 
 __all__ = [
     "AUTOR_DOS_PESOS",
     "PREFIXO",
     "Estrategia",
+    "completar_previa",
     "eh_rota_de_estrategia",
     "registrar_estrategia",
     "resposta_de_pedido_invalido",
@@ -83,6 +91,9 @@ class Armazens(Protocol):
 
     @property
     def rankings(self) -> ArmazenamentoRankings: ...
+
+    @property
+    def listas(self) -> ArmazenamentoListas: ...
 
 
 @dataclass(frozen=True)
@@ -236,6 +247,8 @@ class EstadoDoParNaPrevia(BaseModel):
     oferta_id: str
     estado_atual: str
     estado_novo: str
+    nome_da_empresa: str | None = None
+    nome_da_oferta: str | None = None
 
 
 class PosicaoDoParNaPrevia(BaseModel):
@@ -248,11 +261,69 @@ class PosicaoDoParNaPrevia(BaseModel):
     nota_atual: str | None
     posicao_nova: int | None
     nota_nova: str | None
+    nome_da_empresa: str | None = None
+    nome_da_oferta: str | None = None
+    # Bloqueado depois que o ranking foi gravado.
+    bloqueado: bool = False
 
 
 class RankingNaPrevia(BaseModel):
     oferta_id: str
     situacao: Literal["comparado", "desatualizado", "pesos_sem_aplicacao"]
+    nome_da_oferta: str | None = None
+
+
+def completar_previa(
+    armazenamento: Armazens,
+    workspace_id: str,
+    previa: Mapping[str, Any],
+    *,
+    ofertas: Iterable[OfertaAnalisada],
+    agora: datetime,
+) -> dict[str, Any]:
+    """Nomes da empresa e da oferta, e quem foi bloqueado depois do ranking gravado (#486).
+
+    O nome é o da lista de empresas, lido de uma vez para todos os pares. Alvo que não é do
+    Workspace e oferta que saiu do Portfólio ficam sem nome.
+    """
+    nomes_das_ofertas = {o.oferta_id: o.nome for o in ofertas}
+    pares = [*previa["estados"], *previa["posicoes"]]
+    alvos = sorted({(p["alvo_tipo"], p["alvo_id"]) for p in pares})
+    empresas = {}
+    if alvos:
+        linhas = armazenamento.listas.ler_empresas_dos_alvos(
+            workspace_id, alvos, CAMPOS_DA_LISTA, fonte_restrita_por_politica
+        )
+        empresas = empresas_dos_alvos(
+            linhas, alvos, politica=PoliticaFrescor.ler(), agora=agora
+        )
+
+    def nomeado(par: Mapping[str, Any]) -> dict[str, Any]:
+        empresa = empresas.get((par["alvo_tipo"], par["alvo_id"]))
+        return {
+            **par,
+            "nome_da_empresa": None if empresa is None else empresa.nome.valor,
+            "nome_da_oferta": nomes_das_ofertas.get(par["oferta_id"]),
+        }
+
+    # A regra e a leitura em lote da lista acionável: vale também para o Lead já desatualizado.
+    listas = ListasGravadas(armazenamento.listas, vigente=lambda *_: None)
+    ordenados = [Alvo(p["alvo_tipo"], p["alvo_id"]) for p in previa["posicoes"]]
+    with armazenamento.listas.lendo():
+        bloqueados = listas._bloqueados(workspace_id, ordenados)
+
+    return {
+        **previa,
+        "estados": [nomeado(p) for p in previa["estados"]],
+        "posicoes": [
+            {**nomeado(p), "bloqueado": alvo in bloqueados}
+            for alvo, p in zip(ordenados, previa["posicoes"], strict=True)
+        ],
+        "rankings": [
+            {**r, "nome_da_oferta": nomes_das_ofertas.get(r["oferta_id"])}
+            for r in previa["rankings"]
+        ],
+    }
 
 
 class VersoesEmUsoNaPrevia(BaseModel):

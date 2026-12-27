@@ -96,12 +96,17 @@ interface ParNaPrevia {
   alvo_tipo: string;
   alvo_id: string;
   oferta_id: string;
+  /** Sem nome, ou com a oferta fora do portfólio, a tela mostra o identificador. */
+  nome_da_empresa?: string | null;
+  nome_da_oferta?: string | null;
 }
 export interface PosicaoNaPrevia extends ParNaPrevia {
   posicao_atual: number | null;
   nota_atual: string | null;
   posicao_nova: number | null;
   nota_nova: string | null;
+  /** Bloqueado depois que a fila gravada foi ordenada. */
+  bloqueado?: boolean;
 }
 export interface Previa {
   versao: number;
@@ -111,6 +116,7 @@ export interface Previa {
   posicoes: PosicaoNaPrevia[];
   rankings: {
     oferta_id: string;
+    nome_da_oferta?: string | null;
     situacao: "comparado" | "desatualizado" | "pesos_sem_aplicacao";
   }[];
 }

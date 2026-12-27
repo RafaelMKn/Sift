@@ -1083,6 +1083,28 @@
             "title": "Estado Novo",
             "type": "string"
           },
+          "nome_da_empresa": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome Da Empresa"
+          },
+          "nome_da_oferta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome Da Oferta"
+          },
           "oferta_id": {
             "title": "Oferta Id",
             "type": "string"
@@ -2893,6 +2915,33 @@
             "title": "Alvo Tipo",
             "type": "string"
           },
+          "bloqueado": {
+            "default": false,
+            "title": "Bloqueado",
+            "type": "boolean"
+          },
+          "nome_da_empresa": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome Da Empresa"
+          },
+          "nome_da_oferta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome Da Oferta"
+          },
           "nota_atual": {
             "anyOf": [
               {
@@ -3134,6 +3183,17 @@
       },
       "RankingNaPrevia": {
         "properties": {
+          "nome_da_oferta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome Da Oferta"
+          },
           "oferta_id": {
             "title": "Oferta Id",
             "type": "string"
