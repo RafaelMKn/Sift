@@ -1,6 +1,6 @@
 # Listas, entrega e bloqueio de contato
 
-O pacote [`raio_x.listas`](../../src/raio_x/listas/) (#317, parte 1 da #48) guarda as regras das listas de Leads, do histórico, da entrega e do bloqueio de contato. São regras puras: sem IA, banco nem rede, e o instante entra como argumento. A [gravação e a leitura](#gravação-e-leitura-320) vêm da #320 e as [rotas](#rotas-451) da #451; a tela fica para depois. Segue a [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md) e o contrato compartilhado da M4 (#63).
+O pacote [`raio_x.listas`](../../src/raio_x/listas/) (#317, parte 1 da #48) guarda as regras das listas de Leads, do histórico, da entrega e do bloqueio de contato. São regras puras: sem IA, banco nem rede, e o instante entra como argumento. A [gravação e a leitura](#gravação-e-leitura-320) vêm da #320 e as [rotas](#rotas-451) da #451; as [telas](#telas-462), da #462. Segue a [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md) e o contrato compartilhado da M4 (#63).
 
 ## Bloqueio de contato
 
@@ -111,3 +111,16 @@ As rotas ficam em `raio_x.web.listas` e a `cli` as liga com `ligar_listas`. O Wo
 ## Recusas
 
 `ListaRecusada` (um `ErroSift`) leva um código fixo: `entrada_invalida`, `data_invalida`, `telefone_invalido`, `email_invalido`, `dominio_invalido`, `workspace_divergente`, `lista_divergente`, `oferta_divergente`, `id_repetido`, `vinculo_ausente` e `situacao_divergente`.
+
+## Telas (#462)
+
+O código fica em [`web/src/listas/`](../../web/src/listas/). Todo Lead é gravado com o escopo `padrao`.
+
+| Onde | O que dá para fazer |
+| --- | --- |
+| `/listas` | Criar lista (nome e oferta ativa do Portfólio), abrir uma lista, bloquear domínio, telefone ou e-mail, ver os bloqueios e desfazer. |
+| Empresas | Selecionar empresas e incluí-las em uma lista. |
+| Página da empresa | Incluir a empresa ou unidades em uma lista e bloquear empresa ou unidade. |
+| `/listas/:id` | Ver a lista de pesquisa, os prontos para abordar e o histórico; registrar entrega, retirar com motivo e bloquear. |
+
+Sem qualificação ligada (o `raio-x web` hoje), "Prontos para abordar" explica que não dá para responder, em vez de mostrar uma lista vazia. Contatos sem conferência aparecem separados. Telefone e e-mail aparecem mascarados, como a API os devolve.

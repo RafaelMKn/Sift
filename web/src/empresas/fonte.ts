@@ -25,7 +25,7 @@ export const MSG_SEM_REDE =
   "Não foi possível falar com o servidor. Confira a conexão e tente de novo.";
 export const MSG_FORMATO = "O servidor respondeu em um formato inesperado.";
 
-function objetoOuVazio(valor: unknown): Record<string, unknown> {
+export function objetoOuVazio(valor: unknown): Record<string, unknown> {
   return typeof valor === "object" && valor !== null
     ? (valor as Record<string, unknown>)
     : {};
@@ -47,7 +47,7 @@ async function erroDaResposta(resposta: Response): Promise<ErroDeEmpresas> {
   );
 }
 
-const corpoDoEnvio = (envio: unknown): RequestInit => ({
+export const corpoDoEnvio = (envio: unknown): RequestInit => ({
   method: "POST",
   headers: {
     Accept: "application/json",

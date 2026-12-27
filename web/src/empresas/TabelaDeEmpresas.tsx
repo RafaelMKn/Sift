@@ -17,12 +17,18 @@ export function TabelaDeEmpresas({
   filtros,
   primeiraNova,
   alvo,
+  selecao,
 }: {
   empresas: readonly ResumoDaEmpresa[];
   /** A consulta do endereço: a página da empresa a usa para voltar à mesma lista. */
   filtros: string;
   primeiraNova: string | null;
   alvo: RefObject<HTMLElement | null>;
+  /** Presente só enquanto a pessoa está escolhendo empresas para uma lista. */
+  selecao?: {
+    marcadas: ReadonlySet<string>;
+    alternar: (id: string) => void;
+  };
 }) {
   return (
     <div className="card emp-tabela">
@@ -41,6 +47,16 @@ export function TabelaDeEmpresas({
           {empresas.map((e) => (
             <tr key={e.company_id}>
               <th scope="row">
+                {selecao && (
+                  <label className="emp-marcar">
+                    <input
+                      type="checkbox"
+                      aria-label={`Selecionar ${e.nome.valor}`}
+                      checked={selecao.marcadas.has(e.company_id)}
+                      onChange={() => selecao.alternar(e.company_id)}
+                    />
+                  </label>
+                )}
                 <Link
                   to={`/empresas/${encodeURIComponent(e.company_id)}`}
                   state={{ filtros }}

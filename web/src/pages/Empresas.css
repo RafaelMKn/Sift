@@ -269,3 +269,12 @@
   display: grid;
   gap: var(--ds-space-1);
 }
+
+/* seleção para uma lista */
+.empresas .emp-marcar {
+  display: inline-grid;
+  place-items: center;
+  min-width: calc(36 * var(--u));
+  min-height: calc(36 * var(--u));
+  vertical-align: middle;
+}
