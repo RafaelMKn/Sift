@@ -23,13 +23,13 @@ Preenchido por:
   - Resultado:
 - [ ] **Jornada completa e bateria adversarial aprovadas.** Quem: QA. Como verificar: [#56](https://github.com/RafaelMKn/Sift/issues/56) e [#323](https://github.com/RafaelMKn/Sift/issues/323) fechadas por PR com a evidência dos testes.
   - Resultado:
-- [ ] **Limites medidos.** Quem: DevOps. Como verificar: [#51](https://github.com/RafaelMKn/Sift/issues/51) fechada, e cada linha dela em [Pendências do Beta](operacao-beta.md#pendências-do-beta) trocada pelo número medido, com a origem.
+- [ ] **Limites medidos.** Quem: DevOps. Como verificar: [#51](https://github.com/RafaelMKn/Sift/issues/51) fechada; em [Pendências do Beta](operacao-beta.md#pendências-do-beta) e nas notas, todo número tem o link da medição de onde saiu. A [medição do orquestrador](../../coleta/medicao-orquestrador.md) usa amostra sintética: não vira recomendação de máquina nem meta, e o que não foi medido continua escrito como não medido.
   - Resultado:
 - [ ] **Commit candidato verde.** Quem: QA. Como verificar: `./verificar.sh tudo` e `./verificar.sh e2e` saem com 0 no commit candidato, sem etapa `PULADO`, e a página `https://github.com/RafaelMKn/Sift/commit/<SHA>/checks` não tem check vermelho.
   - Resultado:
 - [ ] **Versão do pacote igual à tag.** Quem: DevOps, por PR antes da tag; o Tech Lead define o número. Como verificar: `grep -m1 '^version' pyproject.toml` e `grep -m1 '"version"' web/package.json` mostram a versão da tag, sem o `v`. Esse número é gravado como `versao_codigo` em cada rodada; em 23/12/2026 os dois dizem `0.1.0`.
   - Resultado:
-- [ ] **Aviso de IA em dia.** Quem: DevOps, por PR antes da tag. Como verificar: a seção [Configurar a IA](../../instalacao.md#configurar-a-ia) diz se a aplicação gera hipótese de oportunidade, conforme o commit candidato. Rode `git grep -n proposicao_ia -- src ':!src/raio_x/proposicao_ia.py'`: sem nenhuma linha, a aplicação ainda não gera hipótese, e o texto tem de dizer isso; se aparecer a chamada da [#326](https://github.com/RafaelMKn/Sift/issues/326), ela gera, e o aviso de que ainda não gera tem de sair.
+- [ ] **Aviso de IA em dia.** Quem: DevOps, por PR antes da tag. Como verificar: `git grep -n proposicao_ia -- src/raio_x/execucao` mostra a análise chamando o gerador de hipótese, e a seção [Configurar a IA](../../instalacao.md#configurar-a-ia) diz o mesmo que o commit candidato faz: a hipótese é escrita pela análise, só com a Anthropic, depois de uma investigação, que só anda com a leitura de sites ligada.
   - Resultado:
 
 ## Segurança e dados
@@ -49,7 +49,7 @@ Preenchido por:
 
 - [ ] **Texto da licença íntegro.** Quem: DevOps. Como verificar: `curl -fsSL https://www.gnu.org/licenses/agpl-3.0.txt | diff - LICENSE` não mostra diferença, e `grep -n 'AGPL-3.0' README.md` acha a seção Licença.
   - Resultado:
-- [ ] **Licença declarada nos pacotes.** Quem: Tech Lead decide, DevOps aplica por PR. Como verificar: `grep -nE '^license' pyproject.toml` e `grep -n '"license"' web/package.json` mostram `AGPL-3.0-only`, o que o `README.md` declara ("v3.0", sem "ou posterior").
+- [ ] **Licença declarada nos pacotes.** Quem: DevOps. A declaração já está no repositório desde a [#435](https://github.com/RafaelMKn/Sift/issues/435); confira no commit candidato. Como verificar: `grep -nE '^license' pyproject.toml` e `grep -n '"license"' web/package.json` mostram `AGPL-3.0-only`, o que o `README.md` declara ("v3.0", sem "ou posterior").
   - Resultado:
 - [ ] **Código-fonte ao alcance de quem usa.** Quem: DevOps. Como verificar: a página do release oferece o código-fonte da tag. Se alguém servir uma versão **modificada** a outras pessoas pela rede, a seção 13 da AGPL-3.0 exige oferecer a elas o código dessa versão; hoje a interface não tem esse link (`git grep -n 'github.com/RafaelMKn/Sift' -- web/src` não acha nada). O Beta local, em `127.0.0.1`, não é esse caso.
   - Resultado:
@@ -59,7 +59,7 @@ Preenchido por:
   - Resultado:
 - [ ] **Atribuição do OpenStreetMap.** Quem: QA. Como verificar: o mesmo comando mostra, na tabela do OSM, a licença ODbL e "Dados do OpenStreetMap e seus contribuidores, licença ODbL". O texto exato ainda está a confirmar ([pergunta P2](../../coleta/politicas-fontes.md#perguntas-a-confirmar)).
   - Resultado:
-- [ ] **Exportação com atribuição.** Quem: QA. Como verificar: exporte com dados sintéticos e abra a entrega. Se ela leva campo da RFB ou do OSM, a atribuição de cada fonte vai junto, e os campos do OSM saem sob a ODbL ([decisões 3 e 4](../../coleta/politicas-fontes.md#decisões-registradas)). Pendente até a exportação das listas existir ([#331](https://github.com/RafaelMKn/Sift/issues/331) e [#332](https://github.com/RafaelMKn/Sift/issues/332)).
+- [ ] **Exportação com atribuição.** Quem: QA. Como verificar: exporte com dados sintéticos pela tela (abra a lista e use **Exportar CSV**) ou pelas [rotas](../exportacao.md#rotas), e abra o arquivo. As [colunas](../exportacao.md#arquivo) não incluem atribuição, e `fonte` traz o endereço da página e o horário da coleta. Se o arquivo leva campo da RFB ou do OSM, a atribuição de cada fonte tem de ir junto, e os campos do OSM saem sob a ODbL ([decisões 3 e 4](../../coleta/politicas-fontes.md#decisões-registradas)); sem isso, o item fica desmarcado.
   - Resultado:
 - [ ] **Nome e identidade.** Quem: QA. Como verificar: `.venv/bin/pytest -q tests/test_identidade_sift.py` e `(cd web && npx vitest run src/styles/contrato-css.test.ts)` passam (nome Sift no pacote e nenhum nome antigo na interface). O título da página, o cabeçalho e o release dizem Sift.
   - Resultado:
@@ -93,6 +93,8 @@ cd / && rm -rf -- "${ENSAIO:?}"
   - Resultado:
 - [ ] **Implantação que falha não derruba a versão ativa.** Quem: DevOps. Como verificar: `.venv/bin/pytest -q tests/engenharia/test_ef_17_release_rollback.py` passa.
   - Resultado:
+- [ ] **Subida no Windows provada.** Quem: DevOps, num runner do CI, ou na prova manual do piloto. Como verificar: numa máquina Windows, fora do bloco acima, o log de `.\subir.ps1 -SemNavegador` mostra o servidor no ar, `/api/status` responde e nenhum `.env` vazio é criado numa versão instalada (pasta com `.implantacao`).
+  - Resultado:
 - [ ] **Caminho de volta combinado.** Quem: DevOps. Como verificar: a issue do release diz qual versão e qual backup valem se algo der errado. No primeiro release não há versão anterior: o caminho é restaurar o backup e voltar ao clone.
   - Resultado:
 
@@ -100,17 +102,44 @@ cd / && rm -rf -- "${ENSAIO:?}"
 
 Cada item precisa de um comentário ou aprovação da conta `RafaelMKn`, escrito por ele e não por agente. Sem isso, pare aqui.
 
+> **Enviar a tag publica o release na hora, sem rascunho.** Antes de criar ou enviar qualquer tag, feche as seções anteriores, a aprovação da versão e a prova com IA real, que a [#513](https://github.com/RafaelMKn/Sift/issues/513) pede antes da tag.
+
 - [ ] **Aprovar a versão, o commit e as notas.** Quem: Rafael. Como verificar: link do comentário dele citando a tag e o SHA.
+  - Resultado:
+- [ ] **Provar com IA real.** Quem: Rafael, na máquina dele e com a chave dele. Como verificar: siga a [#513](https://github.com/RafaelMKn/Sift/issues/513), que traz o comando dos testes `llm` e a consulta real, e registre lá o resultado. A chave precisa estar no ambiente do terminal: só no `.env` não basta para todos os testes. A consulta que lê um site real espera a [primeira leitura](#primeira-leitura-real-de-um-site).
   - Resultado:
 - [ ] **Criar a tag, o que já publica o release.** Quem: Rafael, ou quem ele autorizar por escrito. O envio da tag dispara o workflow [Release](../../../.github/workflows/release.yml), que cria o release na hora, sem rascunho ([passo a passo](release.md#gerar-o-release)). Como verificar: `git ls-remote --tags origin v1.2.3` mostra o SHA aprovado.
   - Resultado:
 - [ ] **Implantar na máquina de operação (deploy).** Quem: Rafael. Como verificar: `readlink ~/.local/share/sift-local/atual` mostra a tag e `/api/status` responde.
   - Resultado:
-- [ ] **Provar com IA real.** Quem: Rafael, na máquina dele e com a chave dele. Como verificar: os testes `llm` do [guia de testes](../testes.md) passam e uma consulta real termina com evidência literal conferida.
-  - Resultado:
 - [ ] **Fazer a carga real do catálogo.** Quem: Rafael decide. Como verificar: [#313](https://github.com/RafaelMKn/Sift/issues/313) (máscara de CPF) fechada antes; decisão e resultado registrados na [#116](https://github.com/RafaelMKn/Sift/issues/116).
   - Resultado:
 - [ ] **Usar dados reais no piloto.** Quem: Rafael. Como verificar: link do comentário dele. Dado real não entra no repositório, em issue nem neste checklist.
+  - Resultado:
+
+## Leitura real, piloto e dado real
+
+Cada bloco vale no momento do seu título, mesmo que a tag já exista. A leitura de sites vem desligada.
+
+### Primeira leitura real de um site
+
+- [ ] **Pré-requisitos fechados.** Quem: Tech Lead. Como verificar: [#457](https://github.com/RafaelMKn/Sift/issues/457), [#458](https://github.com/RafaelMKn/Sift/issues/458), [#459](https://github.com/RafaelMKn/Sift/issues/459), [#467](https://github.com/RafaelMKn/Sift/issues/467), [#470](https://github.com/RafaelMKn/Sift/issues/470), [#475](https://github.com/RafaelMKn/Sift/issues/475), [#485](https://github.com/RafaelMKn/Sift/issues/485), [#489](https://github.com/RafaelMKn/Sift/issues/489), [#495](https://github.com/RafaelMKn/Sift/issues/495), [#332](https://github.com/RafaelMKn/Sift/issues/332) e [#463](https://github.com/RafaelMKn/Sift/issues/463) fechadas como concluídas, com a correção no commit implantado.
+  - Resultado:
+- [ ] **Ligar a leitura.** Quem: Rafael. Como verificar: siga [Ligar e desligar a leitura de sites](operacao-beta.md#ligar-e-desligar-a-leitura-de-sites) e reinicie.
+  - Resultado:
+- [ ] **Primeira leitura de um site real.** Quem: Rafael, como prova manual, num site que ele pode ler. Como verificar: a investigação termina; anote o que viu, sem endereço, nome ou outro dado do site.
+  - Resultado:
+- [ ] **Desligar a leitura.** Quem: Rafael. Como verificar: siga o mesmo trecho para desligar; depois de reiniciar, uma investigação nova fica na fila.
+  - Resultado:
+
+### Antes do piloto
+
+- [ ] **Lista grande sem travar.** Quem: Tech Lead. Como verificar: [#471](https://github.com/RafaelMKn/Sift/issues/471), [#499](https://github.com/RafaelMKn/Sift/issues/499) e [#509](https://github.com/RafaelMKn/Sift/issues/509) concluídas, e o [runbook de operação](operacao-beta.md#pendências-do-beta) informa os tempos medidos na #471 com cem e com mil empresas numa prospecção, com o link da medição.
+  - Resultado:
+
+### Antes do primeiro dado real
+
+- [ ] **Apagar um contato e os backups antigos.** Quem: QA. Como verificar: [#477](https://github.com/RafaelMKn/Sift/issues/477) fechada, o teste dela passa no commit implantado, e o [runbook de operação](operacao-beta.md#apagar-um-contato) diz como apagar o contato (e a chave da marca) e o que fazer com os backups antigos.
   - Resultado:
 
 ## Depois de publicar

@@ -1,6 +1,6 @@
 # Runbook: operação do Beta
 
-Para quem opera o Sift instalado por tag numa máquina local ([modo B da instalação](../../instalacao.md#modo-b-implantar-uma-tag)). Cobre subir, parar, atualizar, voltar de versão, backup, restauração e erros comuns. No modo A (clone), valem os mesmos comandos do `sift`, com `.venv/bin/sift` e `saida/` do clone; não há reversão automática.
+Para quem opera o Sift instalado por tag numa máquina local ([modo B da instalação](../../instalacao.md#modo-b-implantar-uma-tag)). Cobre subir, parar, atualizar, voltar de versão, leitura de sites, backup, restauração e erros comuns. No modo A (clone), valem os mesmos comandos do `sift`, com `.venv/bin/sift` e `saida/` do clone; não há reversão automática.
 
 O que ainda depende de medição ou da jornada final está em [Pendências do Beta](#pendências-do-beta).
 
@@ -87,6 +87,18 @@ O script restaura o backup feito na última implantação e volta `atual` para a
 
 A reversão volta uma versão só e vale uma vez por implantação. Na primeira implantação não há versão anterior: o caminho de volta é [restaurar um backup](#restaurar) ou voltar ao clone. Mais casos no [runbook de rollback](rollback.md).
 
+## Ligar e desligar a leitura de sites
+
+A leitura vem **desligada**: a investigação confirma o limite e fica na fila, sem abrir conexão com o site. Antes da primeira leitura de um site real, cumpra o [checklist](checklist-release-beta.md#primeira-leitura-real-de-um-site). O que a leitura faz está na [instalação](../../instalacao.md#ligar-a-leitura-de-sites).
+
+**Ligar:** [pare](#parar), ponha a linha `SIFT_LER_SITES=1` no `.env` da raiz (`$SIFT_LOCAL_ROOT/.env`; no modo A, o `.env` do clone) e [suba](#subir). As investigações já confirmadas que estavam na fila começam a ser lidas, e a análise delas pode gastar tokens de IA.
+
+**Desligar:** [pare](#parar), apague a linha do `.env`, rode `unset SIFT_LER_SITES` no terminal em que vai subir e [suba](#subir) sem `--ler-sites`. Só o valor `1` é aceito: `0` ou vazio fazem o servidor recusar a subida.
+
+## Apagar um contato
+
+A `main` ainda não tem comando para apagar um contato nem a chave da marca ([#477](https://github.com/RafaelMKn/Sift/issues/477)). Até essa issue entrar, com o texto sobre os backups antigos, não use dado real.
+
 ## Fazer backup
 
 A implantação faz um backup sozinha; a aplicação em uso não faz. Pare a aplicação e rode:
@@ -125,7 +137,9 @@ Use a mesma versão do Sift que fez o backup, ou uma mais nova.
 
 ## Descartar cópias antigas
 
-Cada `saida.anterior-<UTC>-<id>`, cada arquivo de `$SIFT_LOCAL_ROOT/backups` e cada arquivo de `~/backups-sift` é uma cópia dos dados, sem criptografia, e nenhuma é apagada sozinha. Depois de conferir a versão e os dados, apague à mão as que não vai usar. Mantenha o backup da última implantação: a [reversão](#voltar-de-versão) depende dele.
+Cada `saida.anterior-<UTC>-<id>`, cada arquivo de `$SIFT_LOCAL_ROOT/backups` e cada arquivo de `~/backups-sift` é uma cópia dos dados, sem criptografia, e nenhuma é apagada sozinha. Depois de conferir a versão e os dados, apague à mão as que não vai usar. A [reversão](#voltar-de-versão) depende do backup da última implantação: sem ele, o script recusa.
+
+Cópia com páginas lidas de sites tem prazo: descarte em até sete dias (168 horas) da criação, inclusive o backup da implantação. Antes disso, gere e valide uma cópia mais nova, como manda [Cópias com páginas de site](restore.md#cópias-com-páginas-de-site).
 
 ## Erros comuns
 
@@ -134,6 +148,8 @@ Cada `saida.anterior-<UTC>-<id>`, cada arquivo de `$SIFT_LOCAL_ROOT/backups` e c
 | `.venv não existe. Rode sem --rapido na primeira vez.` | O ambiente da pasta não foi instalado | No clone, rode `./subir.sh`. No modo B, implante a tag de novo |
 | `Node.js 26.x (npm) não encontrado.` | npm fora do `PATH` | Instale o Node da `.nvmrc` ou rode `nvm use` |
 | `address already in use` | A porta está ocupada, talvez por outra janela do Sift | [Pare](#parar) a outra ou suba com outra `PORTA` |
+| A investigação confirmada continua na fila | A leitura de sites está desligada | É o esperado; para ligar, veja [a leitura de sites](#ligar-e-desligar-a-leitura-de-sites) |
+| `SIFT_LER_SITES aceita só o valor 1.` | A variável tem outro valor, inclusive vazio | Apague a variável para desligar, ou use `1` para ligar |
 | `provedor de IA ativo não confirmado` | Falta a chave do provedor ativo | Preencha o `.env` certo ([configurar a IA](../../instalacao.md#configurar-a-ia)) e reinicie. Sem chave, a verificação fica pendente |
 | A chave está no `.env` da raiz e o aviso continua | Há outro `.env` dentro da pasta da versão (versões anteriores o criavam ao subir sem `--rapido`) | Apague `"$SIFT_LOCAL_ROOT/atual/.env"` e reinicie com `--rapido` |
 | A fila aparece vazia depois de subir | `SAIDA` não foi definida ou aponta para outra pasta | Compare `saida` em `/api/status` com a pasta esperada |
@@ -142,7 +158,7 @@ Cada `saida.anterior-<UTC>-<id>`, cada arquivo de `$SIFT_LOCAL_ROOT/backups` e c
 | `usa a versão de esquema …, mais nova que a suportada` | O mesmo, num arquivo JSON | O mesmo |
 | `… já existe. Para voltar a ela use reverter.sh; para reinstalar, mova a pasta.` | A tag já foi implantada | Mova a pasta da versão e implante de novo |
 | `tag … não existe em …` | O clone não tem a tag | `git fetch --tags origin` |
-| `smoke falhou em …; o symlink 'atual' não foi trocado.` | O teste de fumaça da versão nova reprovou. Se a saída tem `FastAPI de teste não ficou pronto`, o servidor de teste demorou demais para subir, o que acontece com a máquina ocupada | A versão ativa segue valendo. No caso da máquina ocupada, feche o que estiver pesando e implante de novo; se a máquina for lenta, aumente a espera com `SIFT_SMOKE_ESPERA_S` ([variáveis](release.md#variáveis)). Com outra mensagem, ou se repetir com a máquina livre, guarde a saída e abra uma issue |
+| `smoke falhou em …; o symlink 'atual' não foi trocado.` | O teste de fumaça da versão nova reprovou. Se a saída tem `FastAPI de teste não ficou pronto`, o servidor de teste demorou demais para subir, o que acontece com a máquina ocupada | A versão ativa segue valendo. No caso da máquina ocupada, feche o que estiver pesando e implante de novo; se a máquina for lenta, aumente a espera com `SIFT_SMOKE_ESPERA_S` ([variáveis](release.md#variáveis); versões sem essa opção esperam 30 s). Com outra mensagem, ou se repetir com a máquina livre, guarde a saída e abra uma issue |
 | `… foi a primeira implantação: não há versão anterior para voltar.` | Não há para onde reverter | [Restaure um backup](#restaurar) |
 | `sem registro de implantação em …; nada para reverter.` | A última implantação já foi revertida | Para outra versão, implante a tag dela |
 | `Backup recusado: Banco incompleto: falta …` | Um dos dois bancos sumiu de `saida/banco/` | Não apague o outro. Restaure o último backup íntegro |
@@ -167,14 +183,15 @@ Quem usou o comando da zona de abertura com `--cnpj` antes da [#271](https://git
 
 ## Pendências do Beta
 
-Não há número aqui porque ainda não há medição. Não use estimativa no lugar.
+Não há recomendação em números aqui. O que foi medido usa [amostra sintética](../../coleta/medicao-orquestrador.md) e não serve de previsão. Não use estimativa no lugar.
 
 | O que falta | Onde sai |
 | --- | --- |
-| Memória, CPU e disco recomendados para a máquina | [#51](https://github.com/RafaelMKn/Sift/issues/51) |
-| Quantas empresas e quantas execuções simultâneas a operação aguenta | [#51](https://github.com/RafaelMKn/Sift/issues/51) |
-| Tempo e custo de IA por Lead | [#51](https://github.com/RafaelMKn/Sift/issues/51) |
-| Limites definitivos de saltos, páginas e ações por investigação | [#51](https://github.com/RafaelMKn/Sift/issues/51) |
-| Hipótese de oportunidade por IA, só com a Anthropic ([aviso](../../instalacao.md#configurar-a-ia)) | [#326](https://github.com/RafaelMKn/Sift/issues/326) |
+| Memória, CPU e disco recomendados para a máquina | Calibração com empresas reais, depois do Beta ([#339](https://github.com/RafaelMKn/Sift/issues/339)); há só a [medição sintética](../../coleta/medicao-orquestrador.md) |
+| Quantas empresas e quantas execuções simultâneas a operação aguenta | [#339](https://github.com/RafaelMKn/Sift/issues/339); há só a [medição sintética](../../coleta/medicao-orquestrador.md) |
+| Tempo de uma prospecção com cem e com mil empresas | [#471](https://github.com/RafaelMKn/Sift/issues/471), ainda sem medição publicada |
+| Tempo e custo de IA por Lead | Não medidos ([lacunas](../../coleta/medicao-orquestrador.md#lacunas)) |
+| Limites definitivos de saltos, páginas e ações por investigação | Os [sugeridos](../investigacao.md#limites-sugeridos) são hipótese; calibração na [#339](https://github.com/RafaelMKn/Sift/issues/339) |
+| Apagar um contato e tratar backups antigos | [#477](https://github.com/RafaelMKn/Sift/issues/477) |
 | Passo a passo da jornada completa, do objetivo ao CSV | [#56](https://github.com/RafaelMKn/Sift/issues/56) |
 | Carga real do catálogo do RJ | [#116](https://github.com/RafaelMKn/Sift/issues/116), com decisão do Rafael |
