@@ -1,15 +1,8 @@
-import {
-  type FormEvent,
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
+import { type Destino, useDialogoModal } from "./useDialogoModal";
 import "./Listas.css";
 
-export type Destino = RefObject<HTMLElement | null>;
+export type { Destino };
 
 /**
  * Confirmação em diálogo nativo. O erro aparece dentro dele, sem apagar o que a
@@ -40,30 +33,10 @@ export function Dialogo({
   children: ReactNode;
 }) {
   const id = useId();
-  const dialogo = useRef<HTMLDialogElement>(null);
-  const cancelar = useRef<HTMLButtonElement>(null);
   const emCurso = useRef(false);
-  const concluiu = useRef(false);
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<{ texto: string; vez: number } | null>(null);
-  const alvo = useRef(destino);
-  alvo.current = destino;
-
-  useEffect(() => {
-    const d = dialogo.current;
-    const abriu = document.activeElement as HTMLElement | null;
-    if (d && !d.open) {
-      if (typeof d.showModal === "function") d.showModal();
-      else d.setAttribute("open", "");
-    }
-    cancelar.current?.focus();
-    return () => {
-      if (d?.open && typeof d.close === "function") d.close();
-      const volta =
-        !concluiu.current && abriu?.isConnected ? abriu : alvo.current.current;
-      volta?.focus({ preventScroll: true });
-    };
-  }, []);
+  const { dialogo, inicial: cancelar, concluiu } = useDialogoModal(destino);
 
   function fechar() {
     if (!emCurso.current) aoFechar();

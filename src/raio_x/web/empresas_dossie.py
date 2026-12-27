@@ -35,9 +35,15 @@ from raio_x.oportunidades import (
     ArmazenamentoOportunidades,
     ServicoOportunidades,
 )
-from raio_x.rubricas import rubrica_padrao
+from raio_x.rubricas import TipoDeNegocio, avaliar_cobertura, rubrica_padrao
+from raio_x.web.empresas_contatos import (
+    CONTATOS,
+    TEXTO_BLOQUEADO,
+    ContatosBloqueados,
+)
 
 __all__ = [
+    "AvaliacaoDoAlvo",
     "BaseDoDossie",
     "Dossie",
     "EdicaoDoBriefing",
@@ -68,12 +74,6 @@ class _Execucoes(Protocol):
     ) -> list[dict[str, Any]]: ...
 
 
-class _Observacoes(LeituraDeObservacoes, Protocol):
-    def listar_observacoes(
-        self, workspace_id: str, campo: str | None
-    ) -> list[dict[str, Any]]: ...
-
-
 class PortasDoDossie(Protocol):
     """O armazenamento aberto para um pedido."""
 
@@ -82,7 +82,7 @@ class PortasDoDossie(Protocol):
     @property
     def evidencias(self) -> ArmazenamentoEvidencias: ...
     @property
-    def observacoes(self) -> _Observacoes: ...
+    def observacoes(self) -> LeituraDeObservacoes: ...
     @property
     def oportunidades(self) -> ArmazenamentoOportunidades: ...
     @property
@@ -97,6 +97,15 @@ def _sem_decisao(
 
 
 @dataclass(frozen=True, slots=True)
+class AvaliacaoDoAlvo:
+    """O que a análise gravou de um alvo: a leitura da qualificação e o tipo de negócio."""
+
+    alvo: Alvo
+    qualificacao: dict[str, Any]
+    tipo_negocio: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class BaseDoDossie:
     """`edicao_habilitada` fica desligada até haver a prova de eliminação do texto livre (#328)."""
 
@@ -106,6 +115,13 @@ class BaseDoDossie:
     edicao_habilitada: bool = False
     #: A regra de endereço da página da empresa (#457); quem liga é `BaseDeEmpresas`.
     oculta_endereco: Callable[[str, PoliticaFrescor, datetime], bool] = _sem_decisao
+    #: A qualificação vigente de cada alvo (#431), lida no armazenamento aberto do pedido.
+    avaliar: (
+        Callable[[PortasDoDossie, str, list[Alvo], datetime], list[AvaliacaoDoAlvo]]
+        | None
+    ) = None
+    #: Os contatos bloqueados da empresa (`workspace_id`, `company_id`); `None`: nenhum.
+    bloqueados: Callable[[str, str], ContatosBloqueados | None] | None = None
 
 
 # ---------------------------------------------------------------------- resposta
@@ -119,6 +135,9 @@ class EvidenciaDoDossie(BaseModel):
     substituida: bool = Field(
         description="Uma coleta mais nova da mesma página tomou o lugar desta prova."
     )
+    contato_bloqueado: bool = Field(
+        default=False, description="Oculta porque traz um contato bloqueado."
+    )
 
 
 class AfirmacaoDoDossie(BaseModel):
@@ -131,6 +150,9 @@ class AfirmacaoDoDossie(BaseModel):
     valor: str | None = Field(description="Nulo quando só fonte restrita o sustenta.")
     corrigido: bool
     evidencias: list[EvidenciaDoDossie]
+    contato_bloqueado: bool = Field(
+        default=False, description="O valor é um contato bloqueado e não sai."
+    )
 
 
 class FatoDoBriefing(BaseModel):
@@ -139,6 +161,7 @@ class FatoDoBriefing(BaseModel):
     valor: str | None
     contraindica: bool
     corrigido_depois: bool
+    contato_bloqueado: bool = False
 
 
 class EdicaoDeBriefing(BaseModel):
@@ -191,11 +214,47 @@ class EventoDoDossie(BaseModel):
     motivo: str | None
 
 
+class GateDoDossie(BaseModel):
+    """Códigos como a qualificação os grava; a tela traduz e tolera um que não conheça."""
+
+    gate: str
+    resultado: str
+    codigo: str
+    acao: str | None
+
+
+class GatesDaOferta(BaseModel):
+    oferta_id: str
+    nome: str | None
+    establishment_id: str | None
+    estado: str
+    motivos_de_stale: list[str]
+    gates: list[GateDoDossie]
+
+
+class CoberturaDoGrupo(BaseModel):
+    grupo: str
+    cobertos: int | None = Field(description="Nulo quando não há o que medir.")
+    aplicaveis: int | None
+
+
+class CoberturaDoAlvo(BaseModel):
+    establishment_id: str | None
+    tipo_negocio: str | None = Field(
+        description="Nulo quando não foi gravado: a cobertura fica indisponível."
+    )
+    grupos: list[CoberturaDoGrupo]
+
+
 class Dossie(BaseModel):
     edicao_habilitada: bool
     afirmacoes: list[AfirmacaoDoDossie]
     ofertas: list[OfertaDoDossie]
     linha_do_tempo: list[EventoDoDossie]
+    gates: list[GatesDaOferta] | None = Field(
+        default=None, description="Nulo quando a qualificação não está ligada."
+    )
+    cobertura: list[CoberturaDoAlvo] | None = None
 
 
 class EdicaoDoBriefing(BaseModel):
@@ -249,6 +308,23 @@ class _Regra:
 
     vale: bool
     enderecos: tuple[str, ...] = field(default=(), repr=False)
+    contatos: ContatosBloqueados | None = None
+    unidades: tuple[str, ...] = ()
+
+    def contato(self, unidade: str | None, campo: str, valor: str) -> bool:
+        """Valor de contato bloqueado, ou texto de outro campo que traz um."""
+        if self.contatos is None:
+            return False
+        if normalizar(campo) in CONTATOS:
+            return self.contatos.contato(unidade, normalizar(campo), valor)
+        return self.contatos.no_texto(valor, unidades=self.unidades)
+
+    def contato_na_prova(self, *textos: str | None) -> bool:
+        return self.contatos is not None and any(
+            self.contatos.no_texto(t, dominios=False, unidades=self.unidades)
+            for t in textos
+            if t
+        )
 
     def veda(self, texto: str | None) -> bool:
         return self.vale and parece_endereco(texto, self.enderecos)
@@ -257,6 +333,10 @@ class _Regra:
         return self.vale and (normalizar(campo) == _ENDERECO or self.veda(valor))
 
     def texto(self, texto: str) -> str:
+        if self.contatos is not None and self.contatos.no_texto(
+            texto, unidades=self.unidades
+        ):
+            return TEXTO_BLOQUEADO
         return _TEXTO_OCULTO if self.veda(texto) else mascarar_cpf_no_nome(texto)
 
 
@@ -276,11 +356,14 @@ def _enderecos(
 ) -> tuple[str, ...]:
     """Todo endereço guardado ou lido da empresa e das unidades. Só serve para comparar."""
     do_alvo = {(a.tipo, a.id) for a in alvos}
-    linhas = portas.empresas.ler_empresa(ws, company_id, ()) or {"unidades": []}
+    linhas = portas.empresas.ler_empresa(ws, company_id, (_ENDERECO,)) or {
+        "unidades": [],
+        "leituras": [],
+    }
     valores = [u["endereco"] for u in linhas["unidades"]]
     valores += [
         o["valor"]
-        for o in portas.observacoes.listar_observacoes(ws, _ENDERECO)
+        for o in linhas["leituras"]
         if (o["alvo_tipo"], o["alvo_id"]) in do_alvo
     ]
     for alvo in alvos:
@@ -322,6 +405,8 @@ def _evidencia(
     e = vinculo.evidencia
     aberta = not oculta and not e.restrita and e.trecho is not None
     aberta = aberta and not regra.veda(e.trecho) and not regra.veda(e.url_origem)
+    bloqueada = regra.contato_na_prova(e.trecho, e.url_origem)
+    aberta = aberta and not bloqueada
     return EvidenciaDoDossie(
         evidence_id=e.evidence_id,
         trecho=mascarar_cpf_no_nome(e.trecho or "") if aberta else None,
@@ -330,6 +415,7 @@ def _evidencia(
         restrita=not aberta,
         sustenta=vinculo.ref.relevancia is Veredito.SUSTENTA,
         substituida=substituida,
+        contato_bloqueado=bloqueada,
     )
 
 
@@ -341,6 +427,8 @@ class _Lidas:
     ocultas: set[str]
     evidencias: dict[str, EvidenciaDoDossie]
     snapshots: set[str]
+    #: As situações de cada alvo, para a cobertura por rubrica.
+    situacoes: dict[Alvo, list[SituacaoDoClaim]] = field(default_factory=dict)
 
 
 def _ler_afirmacoes(
@@ -359,6 +447,7 @@ def _ler_afirmacoes(
         for linha in portas.evidencias.listar_claims_do_alvo(ws, alvo.tipo, alvo.id):
             claim_id = linha["claim_id"]
             situacao = _situacao(servico, ws, claim_id, politica)
+            lidas.situacoes.setdefault(alvo, []).append(situacao)
             vinculos = servico.evidencias_do_claim(ws, claim_id)
             atuais, historico = (
                 [_pela_politica(portas, ws, v, fonte_restrita) for v in grupo]
@@ -416,7 +505,9 @@ def _ler_afirmacao(
     claim = situacao.claim
     vedada = regra.veda_o_valor(claim.campo, situacao.valor_vigente)
     claim_id = claim.claim_id
-    oculta = vedada or _oculta(atuais, vinculos)
+    unidade = _unidade(claim.alvo)
+    bloqueado = regra.contato(unidade, claim.campo, situacao.valor_vigente)
+    oculta = vedada or bloqueado or _oculta(atuais, vinculos)
     estado = EstadoClaim.RESTRITO if vedada else _estado(situacao.estado, atuais)
     if oculta:
         lidas.ocultas.add(claim_id)
@@ -430,7 +521,7 @@ def _ler_afirmacao(
     lidas.afirmacoes.append(
         AfirmacaoDoDossie(
             claim_id=claim_id,
-            establishment_id=_unidade(claim.alvo),
+            establishment_id=unidade,
             campo=claim.campo,
             grupo=grupos.get(normalizar(claim.campo), _OUTROS),
             estado=estado.value,
@@ -438,17 +529,29 @@ def _ler_afirmacao(
             valor=None if oculta else mascarar_cpf_no_nome(situacao.valor_vigente),
             corrigido=situacao.valor_vigente != claim.valor,
             evidencias=evidencias,
+            contato_bloqueado=bloqueado,
         )
     )
 
 
 def _fato(
-    claim_id: str, campo: str, valor: str, lidas: _Lidas, regra: _Regra
-) -> str | None:
+    fato: Any, unidade: str | None, lidas: _Lidas, regra: _Regra
+) -> FatoDoBriefing:
     """O briefing guarda o valor da análise, que pode não ser mais o da afirmação."""
-    if claim_id in lidas.ocultas or regra.veda_o_valor(campo, valor):
-        return None
-    return mascarar_cpf_no_nome(valor)
+    bloqueado = regra.contato(unidade, fato.campo, fato.valor)
+    oculto = (
+        bloqueado
+        or fato.claim_id in lidas.ocultas
+        or regra.veda_o_valor(fato.campo, fato.valor)
+    )
+    return FatoDoBriefing(
+        claim_id=fato.claim_id,
+        campo=fato.campo,
+        valor=None if oculto else mascarar_cpf_no_nome(fato.valor),
+        contraindica=fato.contraindica,
+        corrigido_depois=fato.corrigido_depois,
+        contato_bloqueado=bloqueado,
+    )
 
 
 def _briefing(
@@ -459,14 +562,7 @@ def _briefing(
         versao=b.versao,
         criado_em=b.criado_em,
         fatos=[
-            FatoDoBriefing(
-                claim_id=f.claim_id,
-                campo=f.campo,
-                valor=_fato(f.claim_id, f.campo, f.valor, lidas, regra),
-                contraindica=f.contraindica,
-                corrigido_depois=f.corrigido_depois,
-            )
-            for f in b.fatos
+            _fato(f, _unidade(analise.oportunidade.alvo), lidas, regra) for f in b.fatos
         ],
         hipoteses=[regra.texto(h.texto) for h in b.hipoteses],
         perguntas=[regra.texto(p.texto) for p in b.perguntas],
@@ -517,26 +613,79 @@ def _ofertas(
     lidas: _Lidas,
     regra: _Regra,
 ) -> list[OfertaDoDossie]:
-    do_alvo = {(a.tipo, a.id) for a in alvos}
-    pares = sorted(
-        {
-            (v["alvo_tipo"], v["alvo_id"], v["oferta_id"])
-            for v in portas.oportunidades.listar_vigentes(ws)
-            if (v["alvo_tipo"], v["alvo_id"]) in do_alvo
-        }
-    )
+    """Só o que é desta empresa: um alvo e uma oferta do Portfólio por leitura (#431).
+
+    O Portfólio arquiva e não apaga, então `nomes`, com as arquivadas, cobre toda oferta.
+    """
+    saida = []
+    for alvo in alvos:
+        for oferta_id, nome in sorted(nomes.items()):
+            analises = servico.historico(ws, alvo, oferta_id)
+            if analises:
+                saida.append(
+                    OfertaDoDossie(
+                        oferta_id=oferta_id,
+                        nome=nome,
+                        establishment_id=_unidade(alvo),
+                        analises=[_analise(a, lidas, regra) for a in analises],
+                    )
+                )
+    return saida
+
+
+def _gates(
+    avaliacoes: list[AvaliacaoDoAlvo], nomes: dict[str, str]
+) -> list[GatesDaOferta]:
     return [
-        OfertaDoDossie(
-            oferta_id=oferta_id,
-            nome=nomes.get(oferta_id),
-            establishment_id=_unidade(Alvo(tipo, alvo_id)),
-            analises=[
-                _analise(a, lidas, regra)
-                for a in servico.historico(ws, Alvo(tipo, alvo_id), oferta_id)
-            ],
+        GatesDaOferta(
+            nome=nomes.get(oferta["oferta_id"]),
+            establishment_id=_unidade(a.alvo),
+            **{
+                c: oferta[c]
+                for c in ("oferta_id", "estado", "motivos_de_stale", "gates")
+            },
         )
-        for tipo, alvo_id, oferta_id in pares
+        for a in avaliacoes
+        for oferta in a.qualificacao["ofertas"]
     ]
+
+
+def _tipo_gravado(valor: str | None) -> TipoDeNegocio | None:
+    return next((t for t in TipoDeNegocio if t.value == valor), None)
+
+
+def _cobertura(
+    alvos: list[Alvo], avaliacoes: list[AvaliacaoDoAlvo], lidas: _Lidas
+) -> list[CoberturaDoAlvo]:
+    """Por alvo que tem afirmação ou análise. Sem tipo de negócio, sem número, nunca zero."""
+    tipos = {a.alvo: a.tipo_negocio for a in avaliacoes}
+    saida = []
+    for alvo in alvos:
+        if alvo not in tipos and alvo not in lidas.situacoes:
+            continue
+        tipo = _tipo_gravado(tipos.get(alvo))
+        medidas: dict[str, tuple[int, int] | None] = {}
+        if tipo is not None:
+            avaliada = avaliar_cobertura(tipo, lidas.situacoes.get(alvo, []))
+            medidas = {g.nome: g.cobertura for g in avaliada.grupos}
+        grupos = []
+        for grupo in rubrica_padrao().grupos:
+            medida = medidas.get(grupo.nome)
+            grupos.append(
+                CoberturaDoGrupo(
+                    grupo=grupo.nome,
+                    cobertos=None if medida is None else medida[0],
+                    aplicaveis=None if medida is None else medida[1],
+                )
+            )
+        saida.append(
+            CoberturaDoAlvo(
+                establishment_id=_unidade(alvo),
+                tipo_negocio=None if tipo is None else tipo.value,
+                grupos=grupos,
+            )
+        )
+    return saida
 
 
 def _motivo(evento: dict[str, Any]) -> str | None:
@@ -593,7 +742,9 @@ def montar(
         enderecos = (
             _enderecos(portas, workspace_id, company_id, alvos) if sem_endereco else ()
         )
-        regra = _Regra(sem_endereco, enderecos)
+        bloqueados = base.bloqueados and base.bloqueados(workspace_id, company_id)
+        unidades = tuple(a.id for a in alvos if a.tipo == "establishment")
+        regra = _Regra(sem_endereco, enderecos, bloqueados, unidades)
         lidas = _ler_afirmacoes(
             portas,
             evidencias,
@@ -603,7 +754,12 @@ def montar(
             base.fonte_restrita,
             regra=regra,
         )
+        avaliacoes = base.avaliar and base.avaliar(portas, workspace_id, alvos, agora())
         return Dossie(
+            gates=None if avaliacoes is None else _gates(avaliacoes, nomes),
+            cobertura=None
+            if avaliacoes is None
+            else _cobertura(alvos, avaliacoes, lidas),
             edicao_habilitada=base.edicao_habilitada,
             afirmacoes=lidas.afirmacoes,
             ofertas=_ofertas(

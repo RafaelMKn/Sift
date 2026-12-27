@@ -20,6 +20,7 @@ import {
   type LeadDaPesquisa,
   type LeadRecusado,
   type Lista,
+  type ListaDeProspeccao,
   MOTIVOS_DE_ENTRADA,
   MOTIVOS_DE_SAIDA,
   MOTIVOS_DO_BLOQUEIO,
@@ -97,6 +98,16 @@ export const lerLista = objeto<Lista>({
   criada_em: texto,
 });
 
+export const lerListaDeProspeccao = objeto<ListaDeProspeccao>({
+  list_id: texto,
+  oferta_id: texto,
+  nome: texto,
+  criada_em: texto,
+  criada: logico,
+  leads: inteiro,
+  sem_qualificacao: inteiro,
+});
+
 const bloqueio = objeto<Bloqueio>({
   bloqueio_id: texto,
   tipo: codigo(TIPOS_DE_BLOQUEIO),
@@ -142,4 +153,5 @@ export const CAMPOS_POR_MODELO: Record<string, string[]> = {
   EventoDoHistorico: evento.campos,
   BloqueioDaLista: bloqueio.campos,
   PaginaDeAcionaveis: lerAcionaveis.campos,
+  ListaDeProspeccao: lerListaDeProspeccao.campos,
 };

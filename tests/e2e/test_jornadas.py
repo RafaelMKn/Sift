@@ -156,7 +156,7 @@ def test_base_de_empresas_filtra_e_abre_a_identidade(pagina: Page, app_url: str)
     for secao, texto in (
         ("Afirmações por rubrica", "Nenhuma afirmação gravada."),
         ("Oportunidades e briefing", "Nenhuma oportunidade gravada"),
-        ("Gates", "Indisponível."),
+        ("Gates", "Nenhuma qualificação gravada para esta empresa."),
     ):
         expect(pagina.get_by_role("region", name=secao)).to_contain_text(texto)
 
@@ -290,6 +290,43 @@ def test_dossie_e_lista_com_endereco_longo_a_375_e_1280(pagina: Page, app_url: s
     expect(pagina.get_by_role("button", name="Reanalisar")).to_have_attribute(
         "aria-disabled", "true"
     )
+
+
+@pytest.mark.parametrize(
+    ("app_url", "situacao", "icp", "motivo"),
+    [
+        (
+            ("--gates", "aprovado"),
+            "Pronta para abordagem",
+            "Passou",
+            "O requisito foi atendido.",
+        ),
+        (
+            ("--gates", "desconhecido"),
+            "Pendente",
+            "Pendente",
+            "Um critério do ICP ainda não pôde ser avaliado.",
+        ),
+    ],
+    indirect=["app_url"],
+)
+def test_dossie_mostra_os_oito_gates_com_motivo_a_375_px(
+    pagina: Page, app_url: str, situacao: str, icp: str, motivo: str
+):
+    from playwright.sync_api import expect
+
+    pagina.set_viewport_size({"width": 375, "height": 812})
+    pagina.goto(f"{app_url}/empresas")
+    tabela = pagina.get_by_role("table", name="Empresas da base")
+    tabela.get_by_role("link").first.focus()
+    pagina.keyboard.press("Enter")
+    gates = pagina.get_by_role("region", name="Gates")
+    expect(gates.locator("li[data-gate]")).to_have_count(8)
+    expect(gates.get_by_text(f"Situação: {situacao}", exact=True)).to_be_visible()
+    do_icp = gates.locator('li[data-gate="icp"]')
+    expect(do_icp.get_by_text(icp, exact=True)).to_be_visible()
+    expect(do_icp).to_contain_text(motivo)
+    _nada_passa_da_largura(pagina)
 
 
 def _revisar_plano_de_prospeccao(pagina: Page, app_url: str, manual: bool = False):
@@ -927,3 +964,86 @@ def test_issue_486_previa_com_nomes_e_outra_aba_muda_o_cliente_ideal(
     expect(gerar).to_have_count(0)
     expect(nome).to_be_focused()
     expect(nome).to_have_value("Pessoa Sintética")
+
+
+# Leads acionáveis (#330).
+@pytest.mark.parametrize("app_url", [("--acionaveis",)], indirect=True)
+@pytest.mark.parametrize("largura", [375, 1280])
+def test_issue_330_cria_filtra_le_o_briefing_entrega_e_bloqueia(
+    pagina: Page, app_url: str, tmp_path, largura: int
+):
+    from playwright.sync_api import expect
+
+    pagina.set_viewport_size({"width": largura, "height": 812})
+    pagina.goto(app_url)
+    # A semente qualifica para a oferta de id "oferta", que é o que este nome vira.
+    status = pagina.evaluate(
+        """async (corpo) => (await fetch("/api/portfolio", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify(corpo),
+        })).status""",
+        {
+            "nome": "Oferta",
+            "descricao": "Organiza pedidos de lojas.",
+            "criterio_3": "Loja recebe pedidos.",
+            "criterio_7": "Loja recebe pedidos toda semana.",
+        },
+    )
+    assert status == 201, status
+
+    pagina.goto(f"{app_url}/prospectar/p-1/investigacao")
+    pagina.get_by_role("button", name="Criar lista com estes Leads").click()
+    pagina.get_by_label("Nome da lista").fill("Lojas acionáveis")
+    pagina.get_by_label("Oferta do Portfólio").select_option("oferta")
+    pagina.get_by_role("button", name="Criar lista", exact=True).click()
+    expect(pagina.get_by_text("Lista criada com 1 Lead.")).to_be_visible()
+    _registrar(pagina, tmp_path, f"criada-{largura}")
+    pagina.get_by_role("link", name="Abrir a lista Lojas acionáveis").click()
+
+    secao = pagina.get_by_role("region", name="Leads acionáveis", exact=True)
+    expect(secao.get_by_text("1 Lead acionável.", exact=True)).to_be_visible()
+    secao.get_by_label("UF").select_option("AC")
+    secao.get_by_role("button", name="Filtrar", exact=True).click()
+    expect(
+        secao.get_by_text("Nenhum Lead acionável com estes filtros.")
+    ).to_be_visible()
+    secao.get_by_label("UF").select_option("RJ")
+    secao.get_by_label("Nome da empresa").fill("aurora")
+    secao.get_by_role("button", name="Filtrar", exact=True).click()
+    expect(secao.get_by_text("1 Lead acionável com estes filtros.")).to_be_visible()
+    _registrar(pagina, tmp_path, f"filtrada-{largura}")
+
+    # Briefing pelo teclado, sem corte, com o foco de volta ao Lead.
+    abrir = secao.get_by_role("button", name="Ver briefing:")
+    abrir.focus()
+    pagina.keyboard.press("Enter")
+    painel = pagina.get_by_role(
+        "dialog", name=re.compile("^Briefing: .*Aurora Sintética$")
+    )
+    expect(painel).to_contain_text("Versão 1")
+    expect(painel.get_by_role("button", name="Fechar")).to_be_focused()
+    caixa = painel.bounding_box()
+    assert caixa and caixa["x"] >= 0 and caixa["x"] + caixa["width"] <= largura, caixa
+    assert painel.evaluate("d => d.scrollWidth <= d.clientWidth")
+    pagina.screenshot(path=tmp_path / f"briefing-{largura}.png", animations="disabled")
+    pagina.keyboard.press("Escape")
+    expect(painel).to_be_hidden()
+    expect(abrir).to_be_focused()
+
+    secao.get_by_role("button", name="Registrar entrega:").click()
+    dialogo = pagina.get_by_role("dialog", name="Registrar entrega")
+    dialogo.get_by_role("button", name="Registrar entrega").click()
+    expect(dialogo).to_be_hidden()
+    expect(secao.get_by_text("Entregue", exact=True)).to_be_visible()
+    _registrar(pagina, tmp_path, f"entregue-{largura}")
+
+    secao.get_by_role("button", name="Bloquear:").click()
+    dialogo = pagina.get_by_role("dialog", name="Bloquear contato")
+    dialogo.get_by_role("button", name="Bloquear contato").click()
+    expect(dialogo).to_be_hidden()
+    expect(
+        secao.get_by_text("Nenhum Lead acionável com estes filtros.")
+    ).to_be_visible()
+    expect(secao.get_by_role("listitem")).to_have_count(0)
+    _registrar(pagina, tmp_path, f"bloqueada-{largura}")

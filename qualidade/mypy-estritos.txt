@@ -18,6 +18,7 @@ raio_x.web.app
 raio_x.web.confirmacoes
 raio_x.web.dados
 raio_x.web.empresas
+raio_x.web.empresas_contatos
 raio_x.web.empresas_dossie
 raio_x.web.empresas_leitura
 raio_x.web.erros

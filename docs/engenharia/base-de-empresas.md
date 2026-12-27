@@ -45,7 +45,7 @@ Na identidade, quando a empresa tem mais de um valor de situação, município o
 
 | Rota | O que faz |
 | --- | --- |
-| `GET /api/empresas/{company_id}/dossie` | afirmações com a Evidência de cada uma, oportunidades por oferta com Fit e briefing, e a linha do tempo |
+| `GET /api/empresas/{company_id}/dossie` | afirmações com a Evidência de cada uma, oportunidades por oferta com Fit e briefing, a linha do tempo, os gates por oferta e a cobertura por rubrica |
 | `POST /api/empresas/{company_id}/oportunidades/{oportunidade_id}/briefing` | grava uma versão nova do briefing, com autor e motivo; devolve o dossiê |
 
 A montagem está em [`raio_x.web.empresas_dossie`](../../src/raio_x/web/empresas_dossie.py) e usa os serviços de [Evidência](evidencias.md) e [oportunidades](oportunidades.md). Todo texto gravado (hipótese, pergunta, trecho, edição) é texto simples: a tela não cria elemento nem link a partir dele. Só o endereço de origem da Evidência vira link, e só `http` e `https`.
@@ -62,7 +62,11 @@ A montagem está em [`raio_x.web.empresas_dossie`](../../src/raio_x/web/empresas
 - **Frescor:** política de fonte que a regra não sabe datar não vence a afirmação.
 - **A edição vem desligada** (403 `edicao_indisponivel`): falta a prova de que o texto livre, o autor e o motivo podem ser apagados por registro, inclusive depois de restaurar uma cópia. A `cli` não a liga; só testes com dado sintético.
 - **Linha do tempo:** só as investigações que deixaram Evidência da empresa. Ainda não há ligação gravada entre investigação e empresa, nem descarte de afirmação.
-- **Ainda indisponíveis, e a tela diz:** cobertura por rubrica (o tipo de negócio não é gravado), reputação (sem fonte), gates e motivos (a tela ainda não os lê), Atualizar (usa a rede) e Reanalisar (só o que está guardado).
+- **Gates (#431):** os oito gates de cada oferta, por unidade, como o serviço de qualificação os lê na hora do pedido, com o motivo e a ação que resolve. A tela só traduz o código: "Sem dado", "Pendente" e "Falhou" têm textos diferentes, e código desconhecido sai com texto neutro. Com a situação "Bloqueada" e o gate de bloqueios gravado como "Passou", a tela mostra "Bloqueio novo": o bloqueio veio depois da última avaliação. Sem qualificação gravada, a tela diz isso. Outro Workspace não entra.
+- **Cobertura por rubrica (#431):** sai do `tipo_negocio` gravado pela análise. Sem ele, a cobertura aparece como indisponível (`null`), nunca como zero.
+- **Contato bloqueado (#431):** vale o bloqueio ativo de telefone, e-mail, empresa, unidade ou domínio do Workspace (a mesma leitura do #467 e #468), na página (`/api/empresas/{company_id}`) e no dossiê. O valor, a fonte e a prova não saem; a tela diz "Contato bloqueado". No texto livre, o contato é achado pela regra do CSV da [exportação](exportacao.md); com empresa, unidade ou domínio bloqueado, qualquer telefone ou e-mail conta. Texto livre que traz o contato bloqueado sai inteiro como "Texto oculto: contém contato bloqueado.". Com bloqueio ativo, telefone ou e-mail gravado que não dá para ler também fica oculto. Contato sem bloqueio continua.
+- **Só a empresa aberta:** o dossiê lê as oportunidades e as observações só da empresa pedida; o ranking não é lido.
+- **Ainda indisponíveis, e a tela diz:** reputação (sem fonte), Atualizar (usa a rede) e Reanalisar (só o que está guardado).
 
 ## Estado de cada valor
 
