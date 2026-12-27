@@ -9,6 +9,7 @@ import socket
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from catalogo_sintetico import cnpj_sintetico, estabelecimento
@@ -25,6 +26,7 @@ from raio_x.execucao.analise import ServicoAnalise
 from raio_x.execucao.cadastro import LinhaDoCadastro
 from raio_x.execucao.investigacao_modelo import OrcamentoDaInvestigacao
 from raio_x.execucao.qualificacao import ServicoQualificacao
+from raio_x.frescor import PoliticaFrescor
 from raio_x.listas import MotivoDoBloqueio, TipoDeBloqueio
 from raio_x.listas.servico import ListasGravadas
 from raio_x.oportunidades import OportunidadeRecusada
@@ -34,6 +36,7 @@ from raio_x.ranking.tipos import EstadoDaQualificacao
 
 pytestmark = pytest.mark.integracao
 
+PRAZOS = Path(gates.__file__).parents[1] / "frescor" / "frescor.json"
 CNPJ = cnpj_sintetico(374)
 OUTRO_CNPJ = cnpj_sintetico(373)
 TELEFONE = "(11) 5555-0101"
@@ -401,6 +404,50 @@ def test_vale_no_instante_do_vencimento_e_vence_um_microssegundo_depois(arm):
     assert c.servico.ranquear("oferta")
     c.agora.agora = vence + timedelta(microseconds=1)
     assert c.estado() is Estado.STALE
+    assert c.servico.ranquear("oferta") is None
+
+
+def _contato_restrito(c, monkeypatch):
+    """A fonte do telefone passa a ser restrita: as evidências dele, e só elas."""
+    do_telefone = {
+        r["evidence_id"] for r in c.arm.evidencias.listar_refs(WS, c.claim("telefone"))
+    }
+    assert do_telefone
+    obter = c.arm.evidencias.obter_evidencia
+
+    def restrita(ws, evidence_id):
+        linha = obter(ws, evidence_id)
+        if evidence_id in do_telefone:
+            return {**dict(linha), "restrita": 1, "trecho": None}
+        return linha
+
+    monkeypatch.setattr(c.arm.evidencias, "obter_evidencia", restrita)
+
+
+@pytest.mark.parametrize("caso", ["vencido", "restrito"])
+def test_issue_321_contato_vencido_ou_restrito_nunca_e_actionable(
+    arm, monkeypatch, caso
+):
+    c = Cenario(arm)
+    c.ativar_icp()
+    # Só o telefone vence antes dos outros dados, para o gate que reprova ser o dele.
+    prazos = json.loads(PRAZOS.read_text(encoding="utf-8"))
+    prazos["campos"]["telefone"] = prazos["padrao"] = 3
+    c.servico._frescor = PoliticaFrescor.carregar(prazos)
+    no_prazo = c.qualificar().qualificacao
+    assert no_prazo.estado is Estado.ACTIONABLE
+
+    if caso == "vencido":
+        c.agora.agora = no_prazo.valida_ate + timedelta(microseconds=1)
+    else:
+        _contato_restrito(c, monkeypatch)
+
+    depois = c.qualificar().qualificacao
+    assert depois.estado is not Estado.ACTIONABLE
+    assert c.estado() is not Estado.ACTIONABLE
+    # O par no prazo passa o gate; vencido ou restrito, o contato deixa de valer.
+    assert resultados(no_prazo)["contato"] == "passou"
+    assert resultados(depois)["contato"] == "desconhecido"
     assert c.servico.ranquear("oferta") is None
 
 

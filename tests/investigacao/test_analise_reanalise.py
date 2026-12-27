@@ -601,6 +601,7 @@ def test_falha_do_provedor_entra_no_proximo_pedido_e_conclui(
 ) -> None:
     cena = Cena(arm)
     boas = vigentes(arm)
+    anterior = cena.analise()._oportunidades.obter(WS, boas["b"])
     cena.portfolio.mudar(1, B2)
     consertar = _quebrar(cena, chamada)
     cena.reanalisar()
@@ -617,6 +618,8 @@ def test_falha_do_provedor_entra_no_proximo_pedido_e_conclui(
     esperado = ["fit", "proposta"] if chamada == "fit" else ["proposta"]
     assert [t for t, _ in cena.ia.pedidos] == esperado
     assert vigentes(arm)["a"] == boas["a"]
+    # A hipótese anterior continua legível no histórico (#321).
+    assert cena.analise()._oportunidades.obter(WS, boas["b"]) == anterior
     cena.ia.pedidos.clear()
     gasto = livros(arm, "reanalise")
     assert cena.reanalisar().execucoes == ()
@@ -626,6 +629,8 @@ def test_falha_do_provedor_entra_no_proximo_pedido_e_conclui(
 
 def test_sem_saldo_entra_no_proximo_pedido_e_conclui(arm: ArmazenamentoSqlite) -> None:
     cena = Cena(arm)
+    boas = vigentes(arm)
+    anterior = cena.analise()._oportunidades.obter(WS, boas["b"])
     cena.portfolio.mudar(1, B2)
     cena.reanalisar(tokens=10)
     cena.correr()
@@ -637,6 +642,7 @@ def test_sem_saldo_entra_no_proximo_pedido_e_conclui(arm: ArmazenamentoSqlite) -
     assert _codigo_vigente(cena, "b") == "proposta"
     assert cena.ia.pedidos == [("fit", (B2,)), ("proposta", (B2,))]
     assert cena.reanalisar().execucoes == ()
+    assert cena.analise()._oportunidades.obter(WS, boas["b"]) == anterior
 
 
 def test_pendente_por_falta_de_evidencia_nao_entra(arm: ArmazenamentoSqlite) -> None:
