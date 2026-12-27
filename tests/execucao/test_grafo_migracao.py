@@ -188,6 +188,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
             "0015_ranking",
             "0016_exportacoes",
             "0017_chave_de_marca",
+            "0018_confirmacao_de_site",
         ]
         assert _fotografia(tx) == antes
         objetos_depois = _objetos(tx)
@@ -201,6 +202,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
             # a 0009, da #216, a 0010, da #257, a 0011, da #262, a 0012, da #315, e a 0013, da #319
             and not chave[1].startswith(
                 (
+                    "confirmacao_de_site",  # a 0018, da #372
                     "disjuntor_fonte",
                     "posse_orquestrador",
                     "orcamento_",
@@ -237,7 +239,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
     try:
         assert (
             de_novo.tx.execute("SELECT count(*) FROM schema_migracao").fetchone()[0]
-            == 17
+            == 18
         )
         assert de_novo.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0005_grafo_de_pistas'"

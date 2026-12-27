@@ -71,7 +71,8 @@ class AnaliseSqlite:
     def contexto_da_qualificacao(self) -> list[int]:
         """Contagens que só crescem: mudam quando a qualificação precisa ser refeita.
 
-        Ativações de ICP, política e pesos, bloqueios criados e desfeitos, e correções de Claim.
+        Ativações de ICP, política e pesos, bloqueios e confirmações de site criados e
+        desfeitos, e correções de Claim.
         """
         ws = self._ws
         linha = self._c.tx.execute(
@@ -80,8 +81,11 @@ class AnaliseSqlite:
             " (SELECT count(*) FROM ranking_policy_ativacao WHERE workspace_id=?),"
             " (SELECT count(*) FROM contact_block WHERE workspace_id=?),"
             " (SELECT count(desfeito_em) FROM contact_block WHERE workspace_id=?),"
-            " (SELECT count(*) FROM claim_revision WHERE workspace_id=?)",
-            (ws, ws, ws, ws, ws, ws),
+            " (SELECT count(*) FROM claim_revision WHERE workspace_id=?),"
+            " (SELECT count(*) FROM confirmacao_de_site WHERE workspace_id=?)"
+            " + (SELECT count(*) FROM confirmacao_de_site_desfeita"
+            " WHERE workspace_id=?)",
+            (ws, ws, ws, ws, ws, ws, ws, ws),
         ).fetchone()
         return [int(n) for n in linha]
 

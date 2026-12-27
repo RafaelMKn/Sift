@@ -305,6 +305,7 @@ def test_0008_preserva_esquema_e_dados_da_0007_e_nao_reaplica(conexao_0007):
         "0015_ranking",
         "0016_exportacoes",
         "0017_chave_de_marca",
+        "0018_confirmacao_de_site",
     ]
     assert antes <= set(tx.iterdump())
     assert tx.execute("PRAGMA foreign_key_check").fetchall() == []

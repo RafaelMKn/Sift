@@ -62,6 +62,7 @@ from raio_x.rubricas import TipoDeNegocio
 __all__ = [
     "PROVEDORES_PUBLICOS",
     "CodigoDaMontagem",
+    "ConfirmacaoDoSite",
     "DadosDaMontagem",
     "Montada",
     "MontagemRecusada",
@@ -106,6 +107,15 @@ class MontagemRecusada(ErroSift, ValueError):
         self.codigo = codigo
 
 
+@dataclass(frozen=True, slots=True)
+class ConfirmacaoDoSite:
+    """A confirmação vigente de um site sem CNPJ (#372): o trecho, a marca e o prazo."""
+
+    evidencia: Evidence = field(repr=False)
+    marca: str
+    vence_em: datetime
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DadosDaMontagem:
     """O que se sabe de um alvo para uma oferta.
@@ -133,6 +143,7 @@ class DadosDaMontagem:
     oferta_do_briefing: str | None = None
     sem_site: bool = False
     bloqueios: tuple[Bloqueio, ...] | None = field(default=None, repr=False)
+    confirmacao: ConfirmacaoDoSite | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +169,8 @@ class _Montagem:
         self.politica = politica
         self.em = em
         self.vencimentos: list[datetime] = []
+        # A confirmação que o gate usou: o mesmo trecho no Fit leva a mesma marca.
+        self.confirmada: ConfirmacaoDoSite | None = None
 
     def usaveis(self, *campos: str) -> list[SituacaoPorPolitica]:
         """Os Claims dos campos que valem agora como fato observado."""
@@ -193,7 +206,11 @@ class _Montagem:
 
     def evidencia(self, e: Evidence, vence_em: datetime) -> Referencia:
         self.vencimentos.append(vence_em)
-        return Referencia(TipoDeReferencia.EVIDENCE, e.evidence_id, e.trecho_sha256)
+        marca, usada = e.trecho_sha256, self.confirmada
+        # O motor recusa a mesma referência com duas marcas.
+        if usada is not None and usada.evidencia.evidence_id == e.evidence_id:
+            marca = usada.marca
+        return Referencia(TipoDeReferencia.EVIDENCE, e.evidence_id, marca)
 
     def dado(
         self, atendido: bool | None, referencias: tuple[Referencia, ...] = ()
@@ -223,7 +240,7 @@ def _cnpj(valor: str | None) -> str | None:
 
 
 def _identidade(m: _Montagem) -> Dado:
-    """A célula inteira fica aqui: a confirmação por uma pessoa (#372) entra neste ponto."""
+    """Pelo CNPJ que o site mostra; sem ele, pela confirmação de uma pessoa (#372)."""
     cnpj = _cnpj(m.dados.cnpj)
     if m.dados.alvo.tipo != "establishment" or cnpj is None:
         return m.dado(None)
@@ -238,7 +255,16 @@ def _identidade(m: _Montagem) -> Dado:
     confirmados = [s for s in mostram if _cnpj(s.valor_vigente) == cnpj]
     if confirmados:
         return _por_evidencia(m, True, confirmados[0])
-    return m.dado(None)
+    return _por_confirmacao(m)
+
+
+def _por_confirmacao(m: _Montagem) -> Dado:
+    confirmacao = m.dados.confirmacao
+    if confirmacao is None:
+        return m.dado(None)
+    m.confirmada = confirmacao
+    referencia = m.evidencia(confirmacao.evidencia, confirmacao.vence_em)
+    return m.dado(True, (referencia,))
 
 
 def _por_evidencia(m: _Montagem, atendido: bool, s: SituacaoPorPolitica) -> Dado:
@@ -475,6 +501,8 @@ def _conferir_donos(dados: DadosDaMontagem) -> None:
     workspaces = [x.workspace_id for x in (*com_alvo, *da_oferta)]
     workspaces += [e.workspace_id for e in dados.evidencias_do_fit]
     workspaces += [e.evidencia.workspace_id for s in dados.claims for e in s.evidencias]
+    if dados.confirmacao is not None:
+        workspaces.append(dados.confirmacao.evidencia.workspace_id)
     if dados.icp is not None:
         workspaces.append(dados.icp.workspace_id)
     _exigir(

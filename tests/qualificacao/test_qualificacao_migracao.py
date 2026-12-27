@@ -102,6 +102,7 @@ def _anterior(tmp_path: Path, ultima: str) -> Path:
                 "0015_ranking",
                 "0016_exportacoes",
                 "0017_chave_de_marca",
+                "0018_confirmacao_de_site",
             ],
         ),
         (
@@ -112,6 +113,7 @@ def _anterior(tmp_path: Path, ultima: str) -> Path:
                 "0015_ranking",
                 "0016_exportacoes",
                 "0017_chave_de_marca",
+                "0018_confirmacao_de_site",
             ],
         ),
     ],

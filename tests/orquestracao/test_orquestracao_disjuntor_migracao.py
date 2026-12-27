@@ -45,6 +45,7 @@ def test_issue_216_0009_preserva_esquema_e_dados_e_nao_reaplica(conexao) -> None
         "0015_ranking",
         "0016_exportacoes",
         "0017_chave_de_marca",
+        "0018_confirmacao_de_site",
     ]
     assert antes <= set(conexao.iterdump())
     assert conexao.execute("PRAGMA foreign_key_check").fetchall() == []

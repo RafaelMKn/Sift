@@ -37,6 +37,8 @@ GATILHOS_DE_DELETE = {
     "claim_evidence_ref_imutavel_delete": "claim_evidence_ref",
     "claim_imutavel_delete": "claim",
     "claim_revision_imutavel_delete": "claim_revision",
+    "confirmacao_de_site_desfeita_sem_delete": "confirmacao_de_site_desfeita",
+    "confirmacao_de_site_sem_delete": "confirmacao_de_site",
     "contact_block_imutavel_delete": "contact_block",
     "delivery_history_imutavel_delete": "delivery_history",
     "disjuntor_fonte_sem_delete": "disjuntor_fonte",
@@ -777,6 +779,42 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
         "export_member_campo",
         {"export_id": "x-1", "ordem": 1, "sequencia": 1, "campo": "nome"},
         {"campo": "cnpj"},
+    ),
+    ("company", {"company_id": "emp-1", "nome": "Empresa", "criado_em": AGORA}, None),
+    (
+        "establishment",
+        {
+            "establishment_id": "est-1",
+            "company_id": "emp-1",
+            "cnpj_completo": "11222333000181",
+            "endereco": "Rua Exemplo, 1",
+            "criado_em": AGORA,
+        },
+        None,
+    ),
+    (
+        "confirmacao_de_site",
+        {
+            "establishment_id": "est-1",
+            "dominio": "example.com",
+            "ordem": 1,
+            "confirmacao_id": "conf-1",
+            "evidence_id": "ce-1",
+            "confirmado_por": "pessoa-1",
+            "motivo": "motivo sintético",
+            "criado_em": AGORA,
+        },
+        {"motivo": "outro"},
+    ),
+    (
+        "confirmacao_de_site_desfeita",
+        {
+            "confirmacao_id": "conf-1",
+            "desfeito_por": "pessoa-1",
+            "motivo": "motivo sintético",
+            "criado_em": AGORA,
+        },
+        {"motivo": "outro"},
     ),
 ]
 
