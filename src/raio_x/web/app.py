@@ -223,9 +223,6 @@ def _rotas_de_controle(app: FastAPI, tarefas: Tarefas) -> None:
         return tarefas.retomar(id_)
 
 
-# As lojas sem os contatos bloqueados, e quantos saíram; vem de quem monta o app.
-
-
 def _sem_valor_no_erro(
     resolver: Callable[[str | None], tuple[Path, dict[str, Any] | None]],
     lote_id: str | None,

@@ -1,8 +1,8 @@
 """Contato bloqueado na ficha e no dossiê (#431): o que o bloqueio pega não sai na resposta.
 
 As regras são as que já existem: `raio_x.listas.bloqueio.tipos_bloqueados` para saber o que está
-bloqueado e, no texto livre, a do CSV da fila (#467, #468) e a da exportação, somadas à busca de
-candidatos daqui. Nada daqui vai para log ou erro.
+bloqueado e, no texto livre, `raio_x.exportar.BloqueadosNoTexto` (#467, #468) e a da exportação,
+somadas à busca de candidatos daqui. Nada daqui vai para log ou erro.
 """
 
 import re
@@ -13,7 +13,7 @@ from typing import Any
 
 from raio_x.contatos import extrair_contatos
 from raio_x.empresas import Alvo
-from raio_x.exportar import aplicar_bloqueios
+from raio_x.exportar import BloqueadosNoTexto
 from raio_x.exportar.texto import Contatos
 from raio_x.listas import ContatosDoAlvo, TipoDeBloqueio, tipos_bloqueados
 from raio_x.listas.bloqueio import Bloqueio
@@ -42,6 +42,12 @@ class ContatosBloqueados:
     company_id: str
     bloqueios: tuple[Bloqueio, ...] = field(repr=False)
     dominios: tuple[str, ...] = field(default=(), repr=False)
+    #: Montada uma vez por pedido: uma ficha confere vários textos.
+    _no_texto: BloqueadosNoTexto = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        regra = BloqueadosNoTexto(self.bloqueios, self.workspace_id)
+        object.__setattr__(self, "_no_texto", regra)
 
     def _alvo(self, unidade: str | None) -> Alvo:
         if unidade is None:
@@ -107,7 +113,7 @@ class ContatosBloqueados:
         algum = bool(achados["telefones"] or achados["emails"]) or Contatos().em(texto)
         if algum and any(self.do_alvo(u) for u in (None, *unidades)):
             return True
-        if self._no_csv(texto):
+        if self._no_texto.em(texto):
             return True
         de_contato = tuple(b for b in self.bloqueios if b.tipo in _DE_CONTATO)
         for contato in _dentro(texto, achados, dominios=dominios):
@@ -117,12 +123,6 @@ class ContatosBloqueados:
             except ListaRecusada:
                 continue
         return False
-
-    def _no_csv(self, texto: str) -> bool:
-        """A regra de texto do CSV da fila, pela porta pública dela."""
-        loja = {"pendencias": [{"motivo": texto}]}
-        _, fora = aplicar_bloqueios([loja], self.bloqueios, self.workspace_id)
-        return fora > 0
 
 
 def _dentro(
