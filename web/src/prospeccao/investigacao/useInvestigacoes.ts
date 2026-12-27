@@ -1,5 +1,10 @@
 import { useRef, useState } from "react";
-import { ehTerminal } from "../../execucoes/tipos";
+import {
+  analiseAindaMuda,
+  criarEsperaPelaAnalise,
+  type SituacaoDaAnalise,
+  situacaoDaAnalise,
+} from "../../execucoes/analise";
 import { type Recurso, useRecurso } from "../../execucoes/useRecurso";
 import type { FonteDaInvestigacao } from "./fonte";
 import type {
@@ -16,7 +21,13 @@ interface PaginasLidas extends PaginaDeInvestigacoes {
 /** A lista e o limite da prospecção, lidos juntos: uma falha mantém os dois como estavam. */
 export interface SituacaoLida extends PaginasLidas {
   orcamento: OrcamentoDaProspeccao;
+  /** A situação da análise de cada empresa de `itens`, na mesma ordem. */
+  analises: SituacaoDaAnalise[];
 }
+
+/** A lista não muda mais: está inteira na tela e nenhuma análise ainda pode mudar. */
+export const listaParou = ({ proximo, itens, analises }: SituacaoLida) =>
+  proximo === null && itens.length > 0 && !analises.some(analiseAindaMuda);
 
 /** Lê as `paginas` primeiras páginas, em ordem, e as junta; um id repetido vale uma vez. */
 async function lerPaginas(
@@ -70,20 +81,25 @@ export function useInvestigacoes(
 ): ListaDeInvestigacoes {
   const pedidas = useRef(1);
   const [alvo, setAlvo] = useState(1);
+  const [espera] = useState(criarEsperaPelaAnalise);
   const ler = async (): Promise<SituacaoLida> => {
     const [paginas, orcamento] = await Promise.all([
       lerPaginas(fonte, id, () => pedidas.current),
       fonte.lerOrcamento(id),
     ]);
-    return { ...paginas, orcamento };
+    const analises = paginas.itens.map((item) =>
+      situacaoDaAnalise(item.estado, item.investigacao.analise, {
+        leituraAtiva: orcamento.leitura_ativa,
+        vencida: espera(
+          item.investigation_run_id,
+          item.estado,
+          item.terminada_em,
+        ),
+      }),
+    );
+    return { ...paginas, orcamento, analises };
   };
-  const lista = useRecurso(ler, {
-    intervaloMs,
-    parar: (d) =>
-      d.proximo === null &&
-      d.itens.length > 0 &&
-      d.itens.every((i) => ehTerminal(i.estado)),
-  });
+  const lista = useRecurso(ler, { intervaloMs, parar: listaParou });
   const { dados, erro, recarregar } = lista;
   return {
     ...lista,

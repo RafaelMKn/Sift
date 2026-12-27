@@ -39,10 +39,10 @@ function mensagemDaRecusa(acao: AcaoDeControle, erro: unknown): string {
  * mais novo (vence respostas de polling emitidas antes dele) e logo depois a
  * tela relê detalhe e eventos, sem descartar o que já chegou.
  */
-export function useAcoes(
+export function useAcoes<T extends DetalheDaExecucao>(
   fonte: FonteDeExecucoes,
   id: string,
-  detalhe: Recurso<DetalheDaExecucao>,
+  detalhe: Recurso<T>,
   eventos: Recurso<EventoListado[]> | null,
 ) {
   const [resultado, setResultado] = useState<Resultado>({

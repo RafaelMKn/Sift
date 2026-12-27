@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { resumoDaAnalise } from "../../execucoes/analiseFrases";
+import { RecarregarAnalise } from "../../execucoes/BlocoDaAnalise";
 import { type Investigacao, rotaDaEmpresa } from "../../execucoes/investigacao";
 import {
   lugarDe,
@@ -18,7 +20,11 @@ import type {
   PedidoDeInicio,
   SiteInformado,
 } from "./tipos";
-import type { ListaDeInvestigacoes } from "./useInvestigacoes";
+import {
+  type ListaDeInvestigacoes,
+  listaParou,
+  type SituacaoLida,
+} from "./useInvestigacoes";
 
 const esperaSite = ({ estado, investigacao }: InvestigacaoListada) =>
   estado === "na_fila" && investigacao.aguardando === "site";
@@ -42,6 +48,31 @@ function resumoDasSituacoes(itens: readonly InvestigacaoListada[]): string {
   return [...contagem]
     .map(([texto, n]) => `${texto}: ${n.toLocaleString("pt-BR")}.`)
     .join(" ");
+}
+
+/** Por que a lista parou de ser conferida sem todas as análises; nulo se não há o que dizer. */
+function avisoDaAnalise(dados: SituacaoLida): string | null {
+  if (!listaParou(dados)) return null;
+  const faltam = dados.analises.filter((a) => a === "nao_apareceu").length;
+  if (faltam > 0)
+    return `A análise de ${plural(faltam, "empresa", "empresas")} ainda não apareceu. A tela parou de conferir sozinha.`;
+  return dados.analises.includes("leitura_desligada")
+    ? resumoDaAnalise("leitura_desligada", null)
+    : null;
+}
+
+/** A contagem por situação, anunciada quando muda, e o que fazer quando falta a análise. */
+function ResumoDaLista({ lista }: { lista: ListaDeInvestigacoes }) {
+  const aviso = lista.dados && avisoDaAnalise(lista.dados);
+  return (
+    <>
+      <p role="status" className="muted">
+        {resumoDasSituacoes(lista.dados?.itens ?? [])}
+        {aviso && ` ${aviso}`}
+      </p>
+      {aviso && <RecarregarAnalise aoClicar={lista.recarregar} />}
+    </>
+  );
 }
 
 /** O nome e o lugar da resposta; o que ela não trouxe vem da prévia. */
@@ -281,10 +312,10 @@ export function AcompanharInvestigacao({
     <>
       <LimiteDaInvestigacao orcamento={orcamento} />
       <section aria-labelledby="iv-acompanhar" className="iv-lista">
-        <h2 id="iv-acompanhar">Empresas</h2>
-        <p role="status" className="muted">
-          {resumoDasSituacoes(itens)}
-        </p>
+        <h2 id="iv-acompanhar" tabIndex={-1}>
+          Empresas
+        </h2>
+        <ResumoDaLista lista={lista} />
         {site.aviso && (
           <p ref={mensagem} tabIndex={-1} role="status" className="exec-aviso">
             {site.aviso.texto}
