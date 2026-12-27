@@ -1,5 +1,7 @@
 """O nome da empresa segue a regra de contato bloqueado nas listas (#463). Só dados sintéticos."""
 
+import sys
+
 import pytest
 from base_sintetica import company
 from base_sintetica import unidade as alvo_unidade
@@ -137,3 +139,23 @@ def test_issue_463_nome_sem_contato_continua_visivel_na_empresa_bloqueada(
     bloquear(cliente, "company", dona)
 
     assert nomes(cliente, caminho) == {"Marcador Exemplo 2012"}
+
+
+@pytest.mark.parametrize(
+    ("caminho", "chave"),
+    [
+        ("pesquisa", "itens"),
+        ("historico", "itens"),
+        ("acionaveis", "acionaveis"),
+    ],
+)
+def test_issue_463_nome_que_nao_se_decodifica_nao_derruba_a_lista(
+    base, cliente, mundo, caminho, chave
+):
+    nome = "Loja &#" + "9" * (sys.get_int_max_str_digits() + 1) + "; modelo"
+    incluir(cliente, company(base.empresa(nome)))
+    assert nomes(cliente, caminho, chave) == {nome}  # sem bloqueio, sai
+
+    bloquear(cliente, "telefone", TELEFONE_NO_NOME)
+
+    assert nomes(cliente, caminho, chave) == {TEXTO_BLOQUEADO}

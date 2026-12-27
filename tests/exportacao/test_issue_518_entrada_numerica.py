@@ -34,8 +34,9 @@ _MODOS = pytest.mark.parametrize(
         _entrada("0" * _LIMITE + "65"),
         quote(_LONGA),
         quote(quote(_LONGA), safe=""),
+        _entrada("1" * (_LIMITE * 50)),
     ],
-    ids=["longa-1", "longa-2", "longa-3", "longa-4"],
+    ids=["longa-1", "longa-2", "longa-3", "longa-4", "muito-longa"],
 )
 def test_issue_518_entrada_numerica_longa_conta_como_suspeita(texto, nome_de_empresa):
     assert parece_endereco(texto, nome_de_empresa=nome_de_empresa)
