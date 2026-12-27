@@ -82,3 +82,8 @@ def test_endereco_sem_tipo_sem_cep_e_diferente_do_guardado_passa():
 @pytest.mark.parametrize("curto", ["", "  ", "SP", "s/n", "12"])
 def test_valor_guardado_curto_demais_nao_oculta_texto_comum(curto):
     assert not parece_endereco("Atende 12 cidades de SP s/n", [curto])
+
+
+def test_issue_459_o_guardado_conta_a_partir_de_seis_letras_e_numeros():
+    assert parece_endereco("Sala XY-12-34 aberta", ["xy1234"])
+    assert not parece_endereco("Sala XY-12-3 aberta", ["xy123"])
