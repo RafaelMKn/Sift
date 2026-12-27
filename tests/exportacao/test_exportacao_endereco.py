@@ -174,3 +174,42 @@ def test_issue_459_endereco_de_outra_empresa_ou_workspace_nao_esvazia(banco):
     _, membro = _membro(banco, alvo)
 
     assert membro.celulas["hipotese"] == texto
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "Visitar a Rua, Modelo",
+        "Visitar a RUA (MODELO)",
+        "Visitar a R Modelo",
+        "Visitar a Pç Modelo",
+        "Visitar a Vila Modelo, 45",
+        "Visitar a Tv Modelo 45",
+        "Visitar Qd 5",
+        "Visitar BR-116",
+        "https://example.com/via-modelo-45",
+    ],
+)
+def test_issue_485_grafia_nova_esvazia_a_celula(banco, texto):
+    alvo = _semear(banco, texto, unidade=False)
+
+    entrega, membro = _membro(banco, alvo)
+
+    assert texto not in entrega.arquivo
+    assert _motivos(membro, "hipotese") == [MotivoDoCampo.DADO_VEDADO_NO_TEXTO]
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "Atendimento via WhatsApp.",
+        "Clientes da Vila Modelo.",
+        "Anúncios em TV aberta.",
+    ],
+)
+def test_issue_485_palavra_comum_parecida_sai_na_celula(banco, texto):
+    alvo = _semear(banco, texto, unidade=False)
+
+    _, membro = _membro(banco, alvo)
+
+    assert membro.celulas["hipotese"] == texto
