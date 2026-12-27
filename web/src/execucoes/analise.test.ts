@@ -80,9 +80,13 @@ describe("leitura do campo analise", () => {
     expect(lerInvestigacao({}).analise).toBeNull();
   });
 
-  it.each([undefined, null, "texto", 3, []])("%j é análise nenhuma", (v) => {
-    expect(lerAnalise(v)).toBeNull();
-  });
+  // Cada caso vai dentro de um array: solto, o `[]` seria lido como "sem argumentos".
+  it.each([[undefined], [null], ["texto"], [3], [[]]])(
+    "%j é análise nenhuma",
+    (v) => {
+      expect(lerAnalise(v)).toBeNull();
+    },
+  );
 
   it("um campo fora do formato não derruba a leitura", () => {
     expect(
