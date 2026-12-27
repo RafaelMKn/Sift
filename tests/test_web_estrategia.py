@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import time
 from argparse import Namespace
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
@@ -626,6 +627,27 @@ def test_issue_440_duas_ativacoes_ao_mesmo_tempo_so_uma_vale(cliente):
     assert len(politica(cliente)["ativacoes"]) == 2
 
 
+def test_issue_486_duas_ativacoes_de_pesos_ao_mesmo_tempo_so_uma_vale(
+    cliente, monkeypatch
+):
+    for fit in (40, 35, 30):
+        rascunhar_pesos(cliente, fit=fit, cobertura=55 - fit)
+    ativar_pesos(cliente, 1)
+    lido = HistoricoDeRankings.pesos_ativos
+
+    def devagar(self, ws):
+        ativos = lido(self, ws)
+        time.sleep(0.2)  # sem a trava, os dois pedidos leem a mesma versão em uso
+        return ativos
+
+    monkeypatch.setattr(HistoricoDeRankings, "pesos_ativos", devagar)
+    with ThreadPoolExecutor(2) as fios:
+        respostas = list(fios.map(lambda v: ativar_pesos(cliente, v, 1), (2, 3)))
+    assert sorted(r.status_code for r in respostas) == [200, 409]
+    monkeypatch.undo()
+    assert len(pesos(cliente)["ativacoes"]) == 2
+
+
 @pytest.mark.parametrize("tipo", ["politica", "icp", "pesos"])
 def test_issue_440_previa_recusa_versao_invalida_ou_inexistente(cliente, saida, tipo):
     rota = f"{RAIZ}/{tipo}/previa"
@@ -636,3 +658,84 @@ def test_issue_440_previa_recusa_versao_invalida_ou_inexistente(cliente, saida, 
     base = replace(ligar_estrategia(saida), previa=None)
     sem_servico = cliente_de(saida, base=base).get(rota, params={"versao": 1})
     assert codigo(sem_servico) == (503, "estrategia_indisponivel")
+
+
+TIPOS = ("politica", "icp", "pesos")
+ROTAS = {"politica": ATIVACAO, "icp": ICP_ATIVACAO, "pesos": PESOS_ATIVACAO}
+NADA_EM_USO = dict.fromkeys(TIPOS)
+
+
+def ativar_com_previa(cliente, tipo, versao, versao_ativa, vistas):
+    corpo = {"versao": versao, "versao_ativa": versao_ativa}
+    if tipo != "pesos":
+        corpo["autor"] = "Pessoa Sintética"
+    if vistas is not None:
+        corpo["versoes_da_previa"] = vistas
+    return cliente.post(ROTAS[tipo], json=corpo)
+
+
+def com_as_tres_em_uso(cliente):
+    """A versão 1 em uso e as versões 2 e 3 em rascunho, nos três tipos."""
+    for limiar in (7, 3, 10):
+        rascunhar(cliente, limiar)
+    for uf in ("RJ", "SP", "MG"):
+        rascunhar_icp(cliente, (f"uf:um_de:{uf}",))
+    for fit in (35, 30):
+        rascunhar_pesos(cliente, fit=fit, cobertura=55 - fit)
+    for tipo in TIPOS:
+        assert ativar_com_previa(cliente, tipo, 1, None, None).status_code == 200
+    return dict.fromkeys(TIPOS, 1)
+
+
+@pytest.mark.parametrize("mudou", TIPOS)
+@pytest.mark.parametrize("tipo", TIPOS)
+def test_issue_486_previa_vencida_recusa_a_ativacao_sem_gravar(cliente, tipo, mudou):
+    vistas = com_as_tres_em_uso(cliente)
+    assert ativar_com_previa(cliente, mudou, 3, 1, None).status_code == 200
+    antes = cliente.get(RAIZ).json()
+    # `versao_ativa` em dia: só as versões da prévia estão vencidas.
+    ativa = 3 if tipo == mudou else 1
+    resposta = ativar_com_previa(cliente, tipo, 2, ativa, vistas)
+    assert codigo(resposta) == (409, "estrategia_mudou")
+    assert cliente.get(RAIZ).json() == antes
+
+
+@pytest.mark.parametrize("tipo", TIPOS)
+def test_issue_486_previa_em_dia_ativa_e_repetir_nao_da_erro(cliente, tipo):
+    vistas = com_as_tres_em_uso(cliente)
+    for _ in range(2):
+        resposta = ativar_com_previa(cliente, tipo, 2, 1, vistas)
+        assert resposta.status_code == 200
+    assert len(cliente.get(RAIZ).json()[tipo]["ativacoes"]) == 2
+
+
+@pytest.mark.parametrize("tipo", TIPOS)
+def test_issue_486_sem_versoes_da_previa_ativa_como_antes(cliente, tipo):
+    com_as_tres_em_uso(cliente)
+    outro = TIPOS[TIPOS.index(tipo) - 1]
+    ativar_com_previa(cliente, outro, 3, 1, None)
+    assert ativar_com_previa(cliente, tipo, 2, 1, None).status_code == 200
+
+
+def test_issue_486_nulo_quer_dizer_nenhuma_versao_em_uso(cliente):
+    rascunhar(cliente, 7)
+    rascunhar(cliente, 3)
+    rascunhar_pesos(cliente)
+    resposta = ativar_com_previa(cliente, "politica", 1, None, NADA_EM_USO)
+    assert resposta.status_code == 200
+    # Os pesos entraram em uso depois da prévia (nulo virou 1): recusa.
+    assert ativar_pesos(cliente, 1).status_code == 200
+    vistas = NADA_EM_USO | {"politica": 1}
+    resposta = ativar_com_previa(cliente, "politica", 2, 1, vistas)
+    assert codigo(resposta) == (409, "estrategia_mudou")
+
+
+@pytest.mark.parametrize(
+    "vistas",
+    [{"icp": 1, "politica": 1}, NADA_EM_USO | {"icp": "1"}, NADA_EM_USO | {"x": 1}],
+)
+def test_issue_486_versoes_da_previa_incompletas_sao_recusadas(cliente, vistas):
+    rascunhar(cliente, 7)
+    resposta = ativar_com_previa(cliente, "politica", 1, None, vistas)
+    assert codigo(resposta) == (422, "pedido_invalido")
+    assert politica(cliente)["ativa"] is None
