@@ -80,6 +80,16 @@ export function Versionado(props: Props) {
       recarregar();
     });
 
+  // A tela ficou velha: pede outra prévia; sem prévia, fecha a confirmação.
+  function telaVelha(daPrevia: DaPrevia) {
+    if (daPrevia.vistas) daPrevia.vencer();
+    else {
+      focarAlerta.current = true;
+      setConfirmando(null);
+    }
+    recarregar();
+  }
+
   const ativar = (versao: number, autor: string, daPrevia: DaPrevia) =>
     enviar(async () => {
       setAviso("");
@@ -87,15 +97,8 @@ export function Versionado(props: Props) {
       try {
         await props.ativar(versao, autor, daPrevia.vistas);
       } catch (e) {
-        // A tela ficou velha: pede outra prévia; sem prévia, fecha a confirmação.
-        if ((e as ErroDaEstrategia).codigo === "estrategia_mudou") {
-          if (daPrevia.vistas) daPrevia.vencer();
-          else {
-            focarAlerta.current = true;
-            setConfirmando(null);
-          }
-          recarregar();
-        }
+        if ((e as ErroDaEstrategia).codigo === "estrategia_mudou")
+          telaVelha(daPrevia);
         // Na ativação não há campo digitado: a mensagem fica no aviso geral.
         throw new Error((e as Error).message);
       }
