@@ -192,6 +192,7 @@ raio_x.frescor.politica
 raio_x.reputacao
 raio_x.db.sqlite_exportacoes
 raio_x.exportar.armazenamento
+raio_x.exportar.atribuicao
 raio_x.exportar.bloqueados
 raio_x.exportar.colocacoes
 raio_x.exportar.endereco
