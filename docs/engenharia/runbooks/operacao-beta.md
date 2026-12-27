@@ -87,7 +87,7 @@ O script restaura o backup feito na última implantação e volta `atual` para a
 
 A reversão volta uma versão só e vale uma vez por implantação. Na primeira implantação não há versão anterior: o caminho de volta é [restaurar um backup](#restaurar) ou voltar ao clone. Mais casos no [runbook de rollback](rollback.md).
 
-Este caminho foi ensaiado em 27/12/2026 num `HOME` temporário, com dados sintéticos: de `ebcbdb0` (banco na migração 0014) para `18721a5` (0018) e de volta. A reversão restaurou o backup, e a versão antiga voltou a abrir os dados; sobre o banco já migrado, ela recusa subir. O ensaio completo, com as duas implantações, levou 127 s; o `reverter.sh`, 3 s ([PR #515](https://github.com/RafaelMKn/Sift/pull/515)).
+Este caminho foi ensaiado em 27/12/2026 num `HOME` temporário, com dados sintéticos: de `ebcbdb0` (banco na migração 0014) para `18721a5` (0018) e de volta. A reversão restaurou o backup, e a versão antiga voltou a abrir os dados; sobre o banco já migrado, ela recusa subir. O ensaio completo, com as duas implantações, rodou duas vezes e levou 127 s e 175 s; o `reverter.sh` levou 3 s e 16 s ([PR #515](https://github.com/RafaelMKn/Sift/pull/515)).
 
 ## Ligar e desligar a leitura de sites
 
@@ -113,6 +113,28 @@ Com `--simular`, o comando só conta. A limpeza não alcança a pasta `md/` do l
 ## Apagar um contato
 
 A `main` ainda não tem comando para apagar um contato nem a chave da marca ([#477](https://github.com/RafaelMKn/Sift/issues/477)). Até essa issue entrar, com o texto sobre os backups antigos, não use dado real.
+
+## Durante o piloto
+
+**Comece com até 100 empresas por prospecção.** Com cem, a tela espera cerca de 1 s para mostrar a prospecção; com mil, cerca de 10 s (de 10 a 13 s no relógio). É o tempo de ler o que já foi coletado, não o de coletar.
+
+Medição da [#471](https://github.com/RafaelMKn/Sift/issues/471): dados sintéticos, máquina de 2 núcleos, todas as empresas acionáveis, tempo de processador, o menor de três leituras.
+
+| Leitura | 100 empresas | 1000 empresas |
+| --- | --- | --- |
+| Meta da prospecção | 0,65 s | 10,26 s |
+| Listagem, 50 por página (a da tela) | 0,72 s | 9,53 s |
+| Listagem, 1000 por página | 0,77 s | 10,49 s |
+| Dossiê de uma empresa | 0,07 s | 0,34 s |
+
+A lista de acionáveis levou 0,98 s com 100 Leads e 3,91 s com 500, o máximo por pedido. A tabela completa está em [Tempo da leitura](../investigacao.md#tempo-da-leitura-471). O QA repetiu só o caso de cem, no [laudo do PR #501](https://github.com/RafaelMKn/Sift/pull/501#issuecomment-8130619071).
+
+**Anote as falhas da proteção de contato:**
+
+- texto que saiu oculto sem motivo;
+- contato ou endereço que saiu e não deveria.
+
+Em cada caso, registre a tela ou o arquivo em que apareceu. **Não copie o contato nem o endereço**, nem em captura de tela.
 
 ## Fazer backup
 
@@ -202,16 +224,15 @@ Quem usou o comando da zona de abertura com `--cnpj` antes da [#271](https://git
 
 ## Pendências do Beta
 
-Não há recomendação em números aqui. O que foi medido usa [amostra sintética](../../coleta/medicao-orquestrador.md) e não serve de previsão. Não use estimativa no lugar.
+A única recomendação em números é a de [quantas empresas por prospecção](#durante-o-piloto) no piloto. O que mais foi medido usa [amostra sintética](../../coleta/medicao-orquestrador.md) e não serve de previsão. Não use estimativa no lugar.
 
 | O que falta | Onde sai |
 | --- | --- |
 | Memória, CPU e disco recomendados para a máquina | Calibração com empresas reais, depois do Beta ([#339](https://github.com/RafaelMKn/Sift/issues/339)); há só a [medição sintética](../../coleta/medicao-orquestrador.md) |
 | Quantas empresas e quantas execuções simultâneas a operação aguenta | [#339](https://github.com/RafaelMKn/Sift/issues/339); há só a [medição sintética](../../coleta/medicao-orquestrador.md) |
-| Tempo de uma prospecção com cem e com mil empresas | [#471](https://github.com/RafaelMKn/Sift/issues/471), ainda sem medição publicada |
+| Quanto uma prospecção leva para coletar os sites | Sites e rede reais não foram medidos ([#339](https://github.com/RafaelMKn/Sift/issues/339)) |
 | Tempo e custo de IA por Lead | Não medidos ([lacunas](../../coleta/medicao-orquestrador.md#lacunas)) |
 | Limites definitivos de saltos, páginas e ações por investigação | Os [sugeridos](../investigacao.md#limites-sugeridos) são hipótese; calibração na [#339](https://github.com/RafaelMKn/Sift/issues/339) |
 | Apagar um contato e tratar backups antigos | [#477](https://github.com/RafaelMKn/Sift/issues/477) |
-| Crédito da Receita Federal e do OpenStreetMap no CSV exportado; até lá o arquivo sai sem ele | [#520](https://github.com/RafaelMKn/Sift/issues/520) |
 | Jornada completa, do objetivo ao CSV | [#516](https://github.com/RafaelMKn/Sift/issues/516) (prova pela API) e [#56](https://github.com/RafaelMKn/Sift/issues/56) (prova pela tela) |
 | Carga real do catálogo do RJ | [#116](https://github.com/RafaelMKn/Sift/issues/116), com decisão do Rafael |
