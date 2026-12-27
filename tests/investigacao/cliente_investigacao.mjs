@@ -38,5 +38,7 @@ assert.equal(fim.execucao.estado, "concluida");
 assert.equal(fim.investigacao.parada.codigo, "sem_pistas");
 assert.equal(fim.investigacao.orcamento.acoes.gasto_desta, 1);
 assert.equal(fim.investigacao.candidato.identidade, identidade);
+assert.equal(fim.investigacao.analise.estado, "concluida");
+assert.ok(fim.investigacao.analise.passos.length > 0);
 assert.deepEqual((await api.listar(id, null)).itens[0].investigacao, fim.investigacao);
 process.stdin.destroy();
