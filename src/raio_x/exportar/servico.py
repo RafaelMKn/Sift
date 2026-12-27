@@ -277,8 +277,18 @@ class Exportacoes:
             raise ExportacaoRecusada(CodigoDeRecusa.ALVO_DESCONHECIDO)
         company = lida["companies"][0]
         cnpj = unidade["cnpj_completo"] if unidade else company["cnpj_raiz"]
-        dominios = {r["valor"] for r in lida["recursos"] if r["tipo"] == "dominio"}
-        return _Identidade(company_id, company["nome"], cnpj, tuple(sorted(dominios)))
+        dominios = self._empresas.dominios_para_bloqueio(
+            ws, (company_id,), self.de_plataforma
+        )[company_id]
+        return _Identidade(company_id, company["nome"], cnpj, dominios)
+
+    @staticmethod
+    def de_plataforma(url: str) -> bool:
+        """Rede social, marketplace ou agregador de links: não é domínio da empresa (#467)."""
+        from raio_x.coleta import _e_plataforma
+        from raio_x.site.extracao import _agregador
+
+        return _e_plataforma(url) or _agregador(url)
 
     def _situacoes(
         self, ws: str, alvo: Alvo, campos: Sequence[str], em: datetime
