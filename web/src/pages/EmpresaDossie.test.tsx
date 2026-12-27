@@ -311,7 +311,8 @@ describe("gates e cobertura", () => {
       dossie.gates[0].estado = estado;
       abrir(() => json(dossie));
       const r = await regiao("Gates");
-      const gate = within(r.getByText("Bloqueios").closest("li")!);
+      const item = r.getByText("Bloqueios").closest("li") as HTMLElement;
+      const gate = within(item);
       expect(gate.getByText(rotulo)).toBeInTheDocument();
       expect(
         r.queryByText("Há um bloqueio criado depois da última avaliação.") !==
