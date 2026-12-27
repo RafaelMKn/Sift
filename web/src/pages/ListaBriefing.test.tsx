@@ -46,6 +46,8 @@ const dossie = (...ofertas: unknown[]) =>
     afirmacoes: [],
     ofertas,
     linha_do_tempo: [],
+    gates: null,
+    cobertura: null,
   });
 const DOIS_PARES = () =>
   dossie(
@@ -112,6 +114,7 @@ it("usa a última análise da lista, mesmo com data menor, e marca o restrito", 
               valor: null,
               contraindica: false,
               corrigido_depois: false,
+              contato_bloqueado: false,
             },
           ]),
         ),
@@ -123,6 +126,32 @@ it("usa a última análise da lista, mesmo com data menor, e marca o restrito", 
   expect(within(painel()).queryByText("Hipótese: primeira")).toBeNull();
   expect(painel()).toHaveTextContent("informação restrita");
 });
+
+it.each([
+  ["bloqueado, sem o valor", true, null, "Contato bloqueado"],
+  ["restrito por outro motivo", false, null, "informação restrita"],
+  ["livre, com o valor", false, "+55 11 5555-0142", "+55 11 5555-0142"],
+])(
+  "mostra o fato de contato %s",
+  async (_, contato_bloqueado, valor, texto) => {
+    const fato = {
+      claim_id: "a1",
+      campo: "telefone",
+      valor,
+      contraindica: false,
+      corrigido_depois: false,
+      contato_bloqueado,
+    };
+    const { user, botoes } = await abrir([AURORA], {
+      "GET /api/empresas/c1/dossie": () =>
+        dossie(oferta("oferta-1", null, analise("com contato", EM, [fato]))),
+    });
+    await user.click(botoes[0]);
+
+    await within(painel()).findByText("Hipótese: com contato");
+    expect(within(painel()).getByRole("listitem")).toHaveTextContent(texto);
+  },
+);
 
 it("falha tem texto próprio e nova tentativa", async () => {
   let resposta = () => recusa(500, "falha", "Erro sintético.");
@@ -138,6 +167,29 @@ it("falha tem texto próprio e nova tentativa", async () => {
     within(painel()).getByRole("button", { name: "Tentar de novo" }),
   );
   await within(painel()).findByText("Hipótese: da empresa");
+  // O botão sumiu na releitura: o foco não cai no corpo da página.
+  expect(
+    within(painel()).getByRole("button", { name: "Fechar" }),
+  ).toHaveFocus();
+});
+
+it("textos iguais aparecem duas vezes, sem chave repetida", async () => {
+  const erros = vi.spyOn(console, "error");
+  const repetida = analise("repetida");
+  repetida.briefing.hipoteses.push("repetida");
+  repetida.briefing.perguntas.push("igual?" as never, "igual?" as never);
+  const { user, botoes } = await abrir([AURORA], {
+    "GET /api/empresas/c1/dossie": () =>
+      dossie(oferta("oferta-1", null, repetida)),
+  });
+  await user.click(botoes[0]);
+
+  expect(
+    await within(painel()).findAllByText("Hipótese: repetida"),
+  ).toHaveLength(2);
+  expect(within(painel()).getAllByText("Pergunta: igual?")).toHaveLength(2);
+  expect(erros).not.toHaveBeenCalled();
+  erros.mockRestore();
 });
 
 it("pelo teclado: abre, fecha com Esc e o foco volta ao Lead", async () => {

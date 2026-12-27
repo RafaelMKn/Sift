@@ -1,0 +1,50 @@
+/* Exportação de listas. O resto vem de Listas.css; só tokens de global.css. */
+.exportar-finalidade {
+  border: 1px solid var(--ds-line-default);
+}
+.exportar-repetir {
+  max-width: calc(360 * var(--u));
+}
+.exportar-repetir p {
+  font-size: var(--ds-text-sm);
+}
+.exportar-opcao {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-height: calc(44 * var(--u));
+}
+.exportar-colunas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.exportar-linhas li > details,
+.exportar-omitidos {
+  flex-basis: 100%;
+}
+.exportar-omitidos {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--ds-text-sm);
+  color: var(--ds-warning);
+}
+.exportar-motivo {
+  color: var(--ds-warning);
+}
+.exportar-celulas {
+  display: grid;
+  gap: var(--ds-space-2);
+  margin: var(--ds-space-2) 0 0;
+}
+.exportar-celulas dt {
+  font-size: var(--ds-text-xs);
+  color: var(--ds-text-muted);
+}
+.exportar-celulas dd {
+  margin: 0;
+}

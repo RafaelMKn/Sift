@@ -57,7 +57,7 @@ A situação da qualificação chega em `SituacaoDoLead`, com os códigos do con
 `raio_x.listas.servico.ListasGravadas` grava e relê o que está acima pela porta `raio_x.listas.armazenamento`. O adaptador é `raio_x.db.sqlite_listas` (`ArmazenamentoSqlite.listas`) e a migração é a `0014`. Quem chama entrega duas funções:
 
 - `vigente(workspace_id, alvo, oferta_id)`: a qualificação que vale agora, ou nulo. `HistoricoDeQualificacoes.vigente` serve.
-- `contatos(workspace_id, alvo)`, opcional: a Company do alvo (obrigatória para uma unidade) e os contatos atuais. Sem ela, a leitura vem do banco: os telefones e e-mails das afirmações do alvo e os domínios da empresa, os mesmos do CSV da fila e da entrega, inclusive o do site lido pela fila.
+- `contatos(workspace_id, alvo)`, opcional: a Company do alvo (obrigatória para uma unidade) e os contatos atuais. Sem ela, a leitura vem do banco: os telefones e e-mails das afirmações do alvo e os domínios da empresa, os mesmos da entrega, inclusive o do site lido pela fila.
 
 | Método | O que faz |
 | --- | --- |

@@ -213,3 +213,53 @@ def test_issue_485_palavra_comum_parecida_sai_na_celula(banco, texto):
     _, membro = _membro(banco, alvo)
 
     assert membro.celulas["hipotese"] == texto
+
+
+@pytest.mark.parametrize("nome", ["J R Modelo", "A & R Modelo", "Modelo R S"])
+def test_issue_495_r_isolado_sai_na_coluna_nome(banco, nome):
+    banco.semear(WS_A, "lead", razao=nome)
+
+    _, membro = _membro(banco, banco.alvo(WS_A, "lead"))
+
+    assert membro.celulas["nome"] == nome
+    assert _motivos(membro, "nome") == [None]
+
+
+@pytest.mark.parametrize("nome", ["R Modelo 45", "Lanches Via Modelo n° 45"])
+def test_issue_495_logradouro_com_numero_nao_sai_na_coluna_nome(banco, nome):
+    banco.semear(WS_A, "lead", razao=nome)
+
+    entrega, membro = _membro(banco, banco.alvo(WS_A, "lead"))
+
+    assert nome not in entrega.arquivo
+    assert _motivos(membro, "nome") == [MotivoDoCampo.DADO_VEDADO_NO_TEXTO]
+
+
+def test_issue_495_r_isolado_fora_da_coluna_nome_continua_oculto(banco):
+    alvo = _semear(banco, "Visitar J R Modelo", unidade=False)
+
+    _, membro = _membro(banco, alvo)
+
+    assert _motivos(membro, "hipotese") == [MotivoDoCampo.DADO_VEDADO_NO_TEXTO]
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "Visitar Via Modelo n° 45",
+        "Visitar Vila Modelo s/n",
+        "Visitar Quadra A",
+        "Visitar SP-310",
+        "Visitar o Jardim Modelo, 45",
+        "Visitar Rua<br>Modelo",
+        "BR/230",
+        "https://example.com/r/modelo/45",
+    ],
+)
+def test_issue_495_escrita_usual_esvazia_a_celula(banco, texto):
+    alvo = _semear(banco, texto, unidade=False)
+
+    entrega, membro = _membro(banco, alvo)
+
+    assert texto not in entrega.arquivo
+    assert _motivos(membro, "hipotese") == [MotivoDoCampo.DADO_VEDADO_NO_TEXTO]

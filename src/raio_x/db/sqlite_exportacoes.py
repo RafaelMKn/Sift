@@ -124,6 +124,20 @@ class ExportacoesSqlite:
         )
 
     @traduzindo
+    def listar_execucoes(
+        self, workspace_id: str, limite: int, depois_de: tuple[str, str] | None
+    ) -> list[Linha]:
+        # O `export_id` desempata duas exportações do mesmo instante.
+        corte = "" if depois_de is None else " AND (criado_em, export_id) < (?, ?)"
+        return todos(
+            self._c.tx.execute(
+                f"SELECT * FROM export_run WHERE workspace_id = ?{corte}"  # noqa: S608 — trecho fixo.
+                " ORDER BY criado_em DESC, export_id DESC LIMIT ?",
+                (workspace_id, *(depois_de or ()), limite),
+            )
+        )
+
+    @traduzindo
     def listar_membros(self, workspace_id: str, export_id: str) -> list[Linha]:
         return todos(
             self._c.tx.execute(

@@ -317,6 +317,12 @@ function PaginaDaLista({ id }: { id: string }) {
               </h1>
               <p>Criada em {dia(lista.criada_em)}</p>
             </div>
+            <Link
+              className="btn"
+              to={`/listas/${encodeURIComponent(lista.list_id)}/exportar`}
+            >
+              Exportar CSV
+            </Link>
           </header>
           <Leads id={lista.list_id} ofertaId={lista.oferta_id} />
         </>

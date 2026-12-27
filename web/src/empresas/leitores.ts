@@ -139,6 +139,7 @@ const contato = objeto<Contato>({
   estado,
   leitura,
   establishment_id: ouNulo(texto),
+  bloqueado: logico,
 });
 
 export const lerDetalhe = objeto<DetalheDaEmpresa>({

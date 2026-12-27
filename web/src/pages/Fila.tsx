@@ -480,6 +480,10 @@ function FilaComDados({ fila }: { fila: TFila }) {
               Ver selecionado
             </a>
           </div>
+          <p className="muted fila-nota">
+            O CSV da fila não leva contato. Para isso,{" "}
+            <Link to="/listas">exporte uma lista</Link>.
+          </p>
           {/* biome-ignore lint/a11y/useSemanticElements: trocar por fieldset/section alteraria DOM e estilo; o role já expõe o grupo */}
           <div className="filters" role="group" aria-label="Filtrar por status">
             {FILTROS.filter(
