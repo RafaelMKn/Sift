@@ -123,6 +123,39 @@ class ListasSqlite:
             "lead_list", "workspace_id = ? AND list_id = ?", (workspace_id, list_id)
         )
 
+    def _paginar(
+        self,
+        selecao: str,
+        ordem: str,
+        onde: tuple[str, ...],
+        depois_de: tuple[str | int, ...] | None,
+        limite: int,
+    ) -> list[Linha]:
+        """Continua pela chave, não por posição: item novo entre duas páginas não desloca nada."""
+        filtro = ""
+        valores: tuple[str | int, ...] = ()
+        if depois_de is not None:
+            marcas = ", ".join("?" * len(depois_de))
+            filtro, valores = f" AND ({ordem}) > ({marcas})", depois_de
+        return todos(
+            self._c.tx.execute(
+                f"{selecao}{filtro} ORDER BY {ordem} LIMIT ?",
+                (*onde, *valores, limite),
+            )
+        )
+
+    @traduzindo
+    def paginar_listas(
+        self, workspace_id: str, depois_de: tuple[str, str] | None, limite: int
+    ) -> list[Linha]:
+        return self._paginar(
+            "SELECT * FROM lead_list WHERE workspace_id = ?",
+            "criada_em, list_id",
+            (workspace_id,),
+            depois_de,
+            limite,
+        )
+
     @traduzindo
     def inserir_vinculo(self, workspace_id: str, linha: Linha) -> None:
         self._inserir("list_membership", workspace_id, linha)
@@ -187,6 +220,24 @@ class ListasSqlite:
                 f" ORDER BY e.em, {_POSICAO[1:-1]}, e.sequencia",
                 (workspace_id, list_id, *valores),
             )
+        )
+
+    @traduzindo
+    def paginar_eventos(
+        self,
+        workspace_id: str,
+        list_id: str,
+        depois_de: tuple[str, str, str, str, int] | None,
+        limite: int,
+    ) -> list[Linha]:
+        return self._paginar(
+            "SELECT m.*, e.presente, e.motivo, e.em, e.sequencia FROM list_membership AS m"
+            " JOIN list_membership_evento AS e USING (workspace_id, membership_id)"
+            " WHERE m.workspace_id = ? AND m.list_id = ?",
+            f"e.em, {_POSICAO[1:-1]}, e.sequencia",
+            (workspace_id, list_id),
+            depois_de,
+            limite,
         )
 
     @traduzindo
@@ -270,4 +321,16 @@ class ListasSqlite:
                 " ORDER BY criado_em, bloqueio_id",
                 (workspace_id,),
             )
+        )
+
+    @traduzindo
+    def paginar_bloqueios(
+        self, workspace_id: str, depois_de: tuple[str, str] | None, limite: int
+    ) -> list[Linha]:
+        return self._paginar(
+            "SELECT * FROM contact_block WHERE workspace_id = ?",
+            "criado_em, bloqueio_id",
+            (workspace_id,),
+            depois_de,
+            limite,
         )

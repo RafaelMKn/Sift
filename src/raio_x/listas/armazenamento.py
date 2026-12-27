@@ -27,6 +27,12 @@ class ArmazenamentoListas(Protocol):
 
     def obter_lista(self, workspace_id: str, list_id: str) -> Linha | None: ...
 
+    def paginar_listas(
+        self, workspace_id: str, depois_de: tuple[str, str] | None, limite: int
+    ) -> list[Linha]:
+        """Até `limite` listas por `(criada_em, list_id)`, depois de `depois_de`."""
+        ...
+
     def inserir_vinculo(self, workspace_id: str, linha: Linha) -> None: ...
 
     def inserir_evento(
@@ -51,6 +57,16 @@ class ArmazenamentoListas(Protocol):
         self, workspace_id: str, list_id: str, posicao: Posicao | None = None
     ) -> list[Linha]:
         """Eventos com as colunas do vínculo, na ordem de gravação de cada um."""
+        ...
+
+    def paginar_eventos(
+        self,
+        workspace_id: str,
+        list_id: str,
+        depois_de: tuple[str, str, str, str, int] | None,
+        limite: int,
+    ) -> list[Linha]:
+        """Até `limite` eventos por `(em, posição, sequencia)`, com essa `sequencia`."""
         ...
 
     def listar_presentes(
@@ -81,4 +97,10 @@ class ArmazenamentoListas(Protocol):
         self, workspace_id: str, *, so_ativos: bool = False
     ) -> list[Linha]:
         """Por data de criação."""
+        ...
+
+    def paginar_bloqueios(
+        self, workspace_id: str, depois_de: tuple[str, str] | None, limite: int
+    ) -> list[Linha]:
+        """Até `limite` bloqueios por `(criado_em, bloqueio_id)`, depois de `depois_de`."""
         ...

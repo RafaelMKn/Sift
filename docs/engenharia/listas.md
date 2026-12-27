@@ -1,6 +1,6 @@
 # Listas, entrega e bloqueio de contato
 
-O pacote [`raio_x.listas`](../../src/raio_x/listas/) (#317, parte 1 da #48) guarda as regras das listas de Leads, do histórico, da entrega e do bloqueio de contato. São regras puras: sem IA, banco nem rede, e o instante entra como argumento. A [gravação e a leitura](#gravação-e-leitura-320) vêm da #320; rotas e tela ficam para depois. Segue a [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md) e o contrato compartilhado da M4 (#63).
+O pacote [`raio_x.listas`](../../src/raio_x/listas/) (#317, parte 1 da #48) guarda as regras das listas de Leads, do histórico, da entrega e do bloqueio de contato. São regras puras: sem IA, banco nem rede, e o instante entra como argumento. A [gravação e a leitura](#gravação-e-leitura-320) vêm da #320 e as [rotas](#rotas-451) da #451; a tela fica para depois. Segue a [ADR 0010](../adr/0010-glossario-e-fronteiras-de-dominio.md) e o contrato compartilhado da M4 (#63).
 
 ## Bloqueio de contato
 
@@ -69,6 +69,10 @@ A situação da qualificação chega em `SituacaoDoLead`, com os códigos do con
 | `desfazer(ws, bloqueio_id, autor=...)` | Grava quem desfez e quando. Desfazer de novo mantém o primeiro. |
 | `historico_de_bloqueios(ws)` | Todos os bloqueios, com quem bloqueou e quem desfez. |
 | `projetar(ws, list_id, limite=500, depois_de=None)` | Uma página da projeção acionável. |
+| `criar_lista(ws, list_id, oferta_id, nome)` | Cria com o instante de agora; repetir o mesmo id, oferta e nome não cria outra. |
+| `cabecalho(ws, list_id)`, `bloqueio(ws, bloqueio_id)` | Uma lista ou um bloqueio, sem o resto. |
+| `listas`, `pesquisa`, `historico_da_lista`, `pagina_de_bloqueios` | Uma página de cada leitura que cresce. A seguinte continua pela chave do último item. |
+| `incluir_varios`, `remover_varios`, `registrar_entregas` | Vários Leads numa transação: grava todos ou nenhum. A entrega exige que o Lead esteja ou já tenha estado na lista. |
 
 O que o banco garante, também por SQL direto:
 
@@ -83,6 +87,26 @@ A normalização e o limite de 200 caracteres para nome, escopo e autor são con
 `projetar` lê a lista, os bloqueios ativos e a qualificação vigente na mesma transação de leitura, então um bloqueio ou uma mudança de gate vale na leitura seguinte, sem reprocessar. Os bloqueios são montados uma vez por leitura. A página examina até `limite` Leads presentes (de 1 a 2.000), em ordem de alvo e escopo, e `proxima` é o `depois_de` da página seguinte; uma página pode vir com menos acionáveis que o limite. Quem passaria, mas tem contato que não dá para normalizar, sai dos `acionaveis` e aparece em `nao_conferidos`, sem o valor. Quem já está bloqueado pelo id só sai.
 
 **Caminho de volta:** a `0014` só acrescenta tabelas e não tem `down`; volte restaurando o backup tirado antes (`sift backup`), o que perde o que foi gravado depois. Restaurar qualquer backup SQLite avisa no erro padrão que os bloqueios criados ou desfeitos depois dele precisam ser refeitos.
+
+## Rotas (#451)
+
+As rotas ficam em `raio_x.web.listas` e a `cli` as liga com `ligar_listas`. O Workspace é o do servidor, e quem bloqueia ou desfaz é sempre `sift-web`: corpo com `autor`, ou outro campo a mais, é recusado. Os tipos de entrada e saída estão em [`openapi.json`](../api/openapi.json).
+
+| Rota | O que faz |
+| --- | --- |
+| `GET`, `POST /api/listas` | Lista as listas; cria uma. Com `list_id` no pedido, repetir não cria outra. |
+| `GET /api/listas/{list_id}` | Uma lista. |
+| `GET /api/listas/{list_id}/pesquisa` | Lista de pesquisa: todos os Leads presentes, com `ja_entregue`. |
+| `GET /api/listas/{list_id}/acionaveis` | Só os acionáveis, com `ja_entregue` e `nao_conferidos`. |
+| `GET /api/listas/{list_id}/historico` | Entradas e saídas, com o motivo. |
+| `POST /api/listas/{list_id}/leads`, `/retiradas`, `/entregas` | Inclui, retira ou registra a entrega de 1 a 500 Leads: todos ou nenhum. |
+| `GET`, `POST /api/bloqueios` | Histórico de bloqueios; cria um. |
+| `POST /api/bloqueios/{bloqueio_id}/desfazer` | Desfaz um bloqueio. |
+
+- **Páginas.** `limite` vai de 1 a 500 (100 se omitido). `proxima` volta no parâmetro `depois`; só vale na mesma leitura. Item que entra antes do ponto já lido não aparece nas páginas seguintes, e nenhum se repete.
+- **Contato.** Telefone bloqueado sai como `***` e os dois últimos dígitos; e-mail, como `***@dominio`. Bloqueio por domínio, empresa ou unidade sai inteiro.
+- **Qualificação.** A `cli` ainda não liga a qualificação vigente e os contatos, então `raio-x web` responde `503 qualificacao_indisponivel` em `/acionaveis`, e não uma lista vazia.
+- **Erros.** `{"detail": {"codigo", "mensagem"}}`, sem repetir valores do pedido. O que é de outro Workspace responde como inexistente.
 
 ## Recusas
 
