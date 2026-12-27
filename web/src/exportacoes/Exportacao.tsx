@@ -1,9 +1,9 @@
 /** Uma exportação do histórico, sem os valores, e o "baixar de novo". */
 import { useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { dia } from "../empresas/rotulos";
 import { useCarregar } from "../hooks";
 import { Dialogo } from "../listas/Dialogo";
+import { dataHora } from "../pages/loja/formato";
 import { baixar } from "./baixar";
 import { api } from "./fonte";
 import { contagens } from "./Historico";
@@ -37,8 +37,9 @@ function Registro({ id }: { id: string }) {
           </h1>
           {dados && (
             <p>
-              {FINALIDADES[dados.finalidade]} · {dia(dados.criado_em)} ·{" "}
-              {contagens(dados)}
+              {FINALIDADES[dados.finalidade]} · {dataHora(dados.criado_em)} ·{" "}
+              {contagens(dados)} · Versão das colunas:{" "}
+              {dados.versao_das_colunas}
             </p>
           )}
         </div>

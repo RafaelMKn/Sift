@@ -1,4 +1,4 @@
-/** Da lista ao CSV: finalidade, prévia, confirmação e resultado (issue 332). */
+/** Da lista ao CSV: finalidade, prévia, confirmação e resultado (issues 332 e 514). */
 import { useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useCarregar } from "../hooks";
@@ -24,7 +24,6 @@ import "./Exportacoes.css";
 interface Feito {
   resultado: Resultado;
   nomes: Item[];
-  vez: number;
 }
 
 /** Cada abertura começa com a marcação de entrega desligada. */
@@ -52,24 +51,17 @@ function Confirmar({
       destino={destino}
       aoFechar={aoFechar}
       aoConfirmar={async () => {
-        const resultado = await api
-          .gerar({
-            list_id: lista.list_id,
-            finalidade,
-            marcar_entregue: marcar,
-            leads: incluidos.map((i) => ({
-              alvo_tipo: i.alvo_tipo,
-              alvo_id: i.alvo_id,
-              oferta_id: lista.oferta_id,
-              assinatura: i.assinatura as string,
-            })),
-          })
-          .catch((e) => {
-            if (e.codigo !== "falha") throw e;
-            throw new Error(
-              `${e.message} A exportação pode ter sido gravada: confira o histórico antes de gerar de novo.`,
-            );
-          });
+        const resultado = await api.gerar({
+          list_id: lista.list_id,
+          finalidade,
+          marcar_entregue: marcar,
+          leads: incluidos.map((i) => ({
+            alvo_tipo: i.alvo_tipo,
+            alvo_id: i.alvo_id,
+            oferta_id: lista.oferta_id,
+            assinatura: i.assinatura as string,
+          })),
+        });
         if (resultado.arquivo) baixar(resultado.arquivo);
         aoGerar(resultado);
       }}
@@ -164,6 +156,11 @@ function Exportar({ id }: { id: string }) {
   const pronto = !carregando && !erro ? dados : null;
   const previa = pronto?.previa ?? null;
   const falta = previa && impedimento(finalidade, previa);
+  const novaPrevia = () => {
+    titulo.current?.focus();
+    setFeito(null);
+    recarregar();
+  };
 
   return (
     <div className="page listas">
@@ -204,18 +201,19 @@ function Exportar({ id }: { id: string }) {
         </div>
       )}
       {feito && (
-        <ResultadoDaGeracao
-          key={feito.vez}
-          resultado={feito.resultado}
-          nomes={feito.nomes}
-        />
+        <ResultadoDaGeracao resultado={feito.resultado} nomes={feito.nomes}>
+          <button type="button" className="btn ghost" onClick={novaPrevia}>
+            Fazer nova prévia
+          </button>
+        </ResultadoDaGeracao>
       )}
       {pronto && !previa && (
         <p className="card listas-secao" role="status">
           Esta lista não tem Leads para exportar.
         </p>
       )}
-      {pronto && previa && (
+      {/* A prévia usada num pedido sai da tela: gerar de novo pede outra. */}
+      {pronto && previa && !feito && (
         <>
           <EscolhaDaFinalidade valor={finalidade} aoMudar={setFinalidade} />
           <section
@@ -232,15 +230,7 @@ function Exportar({ id }: { id: string }) {
               >
                 Gerar CSV
               </button>
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={() => {
-                  titulo.current?.focus();
-                  setFeito(null);
-                  recarregar();
-                }}
-              >
+              <button type="button" className="btn ghost" onClick={novaPrevia}>
                 Atualizar prévia
               </button>
             </span>
@@ -256,13 +246,7 @@ function Exportar({ id }: { id: string }) {
           finalidade={finalidade}
           destino={titulo}
           aoFechar={() => setConfirmando(false)}
-          aoGerar={(resultado) =>
-            setFeito((antes) => ({
-              resultado,
-              nomes: previa.itens,
-              vez: (antes?.vez ?? 0) + 1,
-            }))
-          }
+          aoGerar={(resultado) => setFeito({ resultado, nomes: previa.itens })}
         />
       )}
     </div>
