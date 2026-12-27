@@ -4,8 +4,10 @@ import argparse
 import socket
 import sys
 from contextlib import nullcontext
+from datetime import UTC, datetime, timedelta
 from http.client import HTTPConnection
 from pathlib import Path
+from threading import Event
 
 import httpx
 import pytest
@@ -187,6 +189,55 @@ def ligar_empresas_com_gates(patch, saida: Path, caso: str):
     return cli.ligar_empresas(saida, WS)
 
 
+def ligar_site_a_confirmar(patch, saida: Path):
+    """Uma empresa cujo site não mostra o CNPJ, para confirmar pela página (#373).
+
+    A análise é real, com site e IA simulados, lida há uma hora para nada vencer. Quem requalifica
+    depois de confirmar ou desfazer é o consumidor do servidor, como com `--ler-sites`; a jornada
+    só encurta o intervalo entre as voltas dele.
+    """
+    sys.path[:0] = [
+        str(TESTES / p)
+        for p in ("", "investigacao", "execucao", "site", "orquestracao")
+    ]
+    import test_qualificacao_servico as sintetico
+    from duravel_sintetico import WS, Relogio
+    from test_analise_duravel import OFERTAS
+
+    from raio_x import cli
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.web import investigacoes
+
+    lido = datetime.now(UTC) - timedelta(hours=1)
+    patch.setattr(sintetico, "relogio", lambda: Relogio(lido, passo=timedelta()))
+    arm = ArmazenamentoSqlite.abrir(pasta_do_banco(saida))
+    try:
+        sintetico.Cenario(
+            arm,
+            pag=sintetico.pagina(taxID=None),
+            icp_antes=True,
+            fonte=f"{lido:%Y-%m}",
+        ).qualificar()
+    finally:
+        arm.fechar()
+    concluir_prospeccao(saida)  # ao consumidor só sobra requalificar
+
+    class Voltas(Event):
+        def wait(self, timeout=None):
+            return super().wait(min(timeout or 0.2, 0.2))
+
+    def sem_leitura(pedido):
+        raise AssertionError(f"A jornada não lê sites: {pedido.url.host}")
+
+    patch.setattr(investigacoes, "Event", Voltas)
+    patch.setattr(cli, "_ofertas_do_portfolio", lambda *_: lambda: list(OFERTAS))
+    return (
+        cli.ligar_empresas(saida, WS),
+        cli.ligar_confirmacoes(saida, WS),
+        ligar_investigacao(saida, WS, transporte=TransporteDeTeste(sem_leitura)),
+    )
+
+
 def concluir_prospeccao(saida: Path):
     """A semente deixa candidatos na fila, e lista só sai de prospecção terminada: cancele-os."""
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
@@ -251,6 +302,11 @@ def main():
         help="só a base com uma empresa qualificada",
     )
     parser.add_argument(
+        "--confirmacao",
+        action="store_true",
+        help="só a base com uma empresa de site sem CNPJ, para confirmar (#373)",
+    )
+    parser.add_argument(
         "--fila", action="store_true", help="Leads ordenados para a estratégia"
     )
     parser.add_argument(
@@ -282,11 +338,13 @@ def main():
             prospeccao, investigacao = jornada_investigacao(args.workspace, saida)
         else:
             prospeccao = ligar_prospeccao_sintetica(args.workspace, saida)
-        empresas = (
-            ligar_empresas_com_gates(patch, saida, args.gates)
-            if args.gates
-            else ligar_empresas_sinteticas(saida, args.dossie)
-        )
+        confirmacoes = None
+        if args.confirmacao:
+            empresas, confirmacoes, investigacao = ligar_site_a_confirmar(patch, saida)
+        elif args.gates:
+            empresas = ligar_empresas_com_gates(patch, saida, args.gates)
+        else:
+            empresas = ligar_empresas_sinteticas(saida, args.dossie)
         estrategia = ligar_estrategia(saida)
         if args.fila:
             from fila_sintetica import semear
@@ -322,6 +380,7 @@ def main():
             investigacao=investigacao,
             listas=listas,
             exportacoes=exportacoes,
+            confirmacoes=confirmacoes,
         )
         servidor = uvicorn.Server(
             uvicorn.Config(app, ws="none", timeout_graceful_shutdown=3)
