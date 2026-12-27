@@ -251,8 +251,14 @@ class ServicoQualificacao:
         )
 
     # ------------------------------------------------------------------ operações
-    def qualificar(self, alvo: Alvo, oferta_id: str) -> Registro | None:
+    def qualificar(
+        self, alvo: Alvo, oferta_id: str, *, escopo: str | None = None
+    ) -> Registro | None:
         """Grava a qualificação do alvo para a oferta.
+
+        `escopo` é o da preparação da análise de quem pede: a qualificação fica ligada à
+        investigação dele, e conta na meta da prospecção dela. Sem ele, fica ligada à da análise
+        mais nova do alvo, de onde vêm os dados.
 
         `None`, sem gravar nada, quando não há ICP ativo ou o alvo não tem análise.
         """
@@ -274,7 +280,9 @@ class ServicoQualificacao:
                 icp,
                 politica,
                 valida_ate=montada.valida_ate or self._validade_sem_referencia(coleta),
-                investigation_run_id=coleta.investigacao,
+                investigation_run_id=(
+                    coleta.investigacao if escopo is None else self._origem(escopo)[0]
+                ),
             )
 
     def situacao_vigente(self, alvo: Alvo, oferta_id: str) -> Situacao | None:
@@ -550,15 +558,11 @@ class ServicoQualificacao:
         preparada = self._db.ultima_preparacao(Passo.PREPARAR, alvo.tipo, alvo.id)
         if preparada is None:
             return None
-        analise, investigacao, criada_em, resultado = preparada
+        analise, escopo, criada_em, resultado = preparada
         plano = resultado["conteudo"]
-        analises = [analise]
-        # A análise refeita (#326) não tem investigação nem Claims próprios: vêm da origem.
-        while pedido := reanalise.ler_escopo(investigacao):
-            analises.append(pedido.origem)
-            origem = self._db.escopo_da_preparacao(pedido.origem, Passo.PREPARAR)
-            assert origem is not None  # noqa: S101 — a reanálise só nasce de uma concluída
-            investigacao, criada_em = origem
+        investigacao, criada_na_origem, origens = self._origem(escopo)
+        analises = [analise, *origens]
+        criada_em = criada_na_origem or criada_em
         do_site = frozenset(
             r["claim_id"]
             for run in analises
@@ -611,6 +615,20 @@ class ServicoQualificacao:
             bloqueios=tuple(b.bloqueio for b in bloqueios if b.bloqueio.ativo),
         )
         return _Coleta(dados, investigacao, datetime.fromisoformat(criada_em), gravada)
+
+    def _origem(self, escopo: str) -> tuple[str, str | None, list[str]]:
+        """A investigação por trás do escopo de uma preparação.
+
+        A análise refeita (#326) não tem investigação nem Claims próprios: vêm da origem. Devolve
+        também o instante da preparação de origem e as análises percorridas até ela.
+        """
+        criada_em, analises = None, []
+        while pedido := reanalise.ler_escopo(escopo):
+            analises.append(pedido.origem)
+            origem = self._db.escopo_da_preparacao(pedido.origem, Passo.PREPARAR)
+            assert origem is not None  # noqa: S101 — a reanálise só nasce de uma concluída
+            escopo, criada_em = origem
+        return escopo, criada_em, analises
 
     def _dominio(
         self,

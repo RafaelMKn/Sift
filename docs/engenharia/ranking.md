@@ -1,6 +1,6 @@
 # Ranking explicável (#316)
 
-Parte 1 da [#47](https://github.com/RafaelMKn/Sift/issues/47). O pacote [`raio_x.ranking`](../../src/raio_x/ranking/__init__.py) ordena os candidatos que já passaram nos oito gates e mostra de onde vem cada nota. O cálculo é feito de regras puras: sem IA, banco, rede nem relógio. A [gravação](#gravação-e-leitura-433) guarda pesos e rankings com histórico. Fora o [serviço de qualificação](gates-da-qualificacao.md#serviço-de-qualificação), que também ainda não é chamado, nada no produto usa o pacote; ligação ao pipeline e tela ficam para as próximas partes. Os códigos são os do contrato compartilhado da M4 ([#63](https://github.com/RafaelMKn/Sift/issues/63)).
+Parte 1 da [#47](https://github.com/RafaelMKn/Sift/issues/47). O pacote [`raio_x.ranking`](../../src/raio_x/ranking/__init__.py) ordena os candidatos que já passaram nos oito gates e mostra de onde vem cada nota. O cálculo é feito de regras puras: sem IA, banco, rede nem relógio. A [gravação](#gravação-e-leitura-433) guarda pesos e rankings com histórico. No produto, quem usa o pacote é o [serviço de qualificação](gates-da-qualificacao.md#serviço-de-qualificação), chamado pela análise; a tela fica para uma próxima parte. Os códigos são os do contrato compartilhado da M4 ([#63](https://github.com/RafaelMKn/Sift/issues/63)).
 
 ## O que a nota diz
 

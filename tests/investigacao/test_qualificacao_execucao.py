@@ -7,6 +7,7 @@ import json
 import socket
 from contextlib import nullcontext
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from catalogo_sintetico import estabelecimento
@@ -18,7 +19,7 @@ from prospeccao_sintetica import (
     gravar_prospeccao,
     novo_servico,
 )
-from test_analise_duravel import OFERTAS, Ia, contar, correr
+from test_analise_duravel import OFERTAS, Ia, contar, correr, relogio
 from test_investigacao_servico import A, B, C, P, Servidor, servico, site
 from test_qualificacao_servico import (
     CNPJ,
@@ -33,6 +34,7 @@ from raio_x.catalogo import Estabelecimento, fonte_rfb
 from raio_x.empresas import Alvo, ServicoEmpresas
 from raio_x.execucao.analise import ServicoAnalise
 from raio_x.execucao.cadastro import LinhaDoCadastro
+from raio_x.execucao.investigacao_modelo import OrcamentoDaInvestigacao
 from raio_x.execucao.qualificacao import planejar_complemento
 from raio_x.qualificacao import Gate, QualificationPolicy
 from raio_x.ranking.servico import HistoricoDeRankings
@@ -261,8 +263,8 @@ def correr_todas(analise):
     raise AssertionError("a análise não termina")
 
 
-def test_duas_prospeccoes_com_o_mesmo_alvo_contam_um_nas_duas(arm):
-    c = Cenario(arm, icp_antes=True)
+def segunda_prospeccao(arm, c):
+    """Outra prospecção, `p-2`, que investiga o mesmo alvo do cenário."""
     candidato = dados_do_candidato(1)
     candidato["candidato"].update(cnpj=CNPJ, dominio=A)
     gravar_prospeccao(
@@ -276,8 +278,63 @@ def test_duas_prospeccoes_com_o_mesmo_alvo_contam_um_nas_duas(arm):
     s = servico(arm, Servidor(**{A: pagina()}), agora=c.agora, ia_com_limite=True)
     s.iniciar("p-2", orcamento=s.consultar("p-2").sugestao, sites=[site(1, A)])
     s.executar(run)
+    return run
+
+
+@pytest.mark.parametrize("ativacao", ["antes", "entre", "depois"])
+def test_issue_327_duas_prospeccoes_com_o_mesmo_alvo_contam_um_nas_duas(arm, ativacao):
+    plano = {**json.loads(PLANO_JSON), "meta": 1}
+    c = Cenario(arm, icp_antes=ativacao == "antes", prospeccao={"plano": plano})
     analise = analise_de(c)
-    correr(analise)
+    if ativacao == "entre":
+        # A primeira já foi analisada; o worker ainda não a requalificou.
+        c.ativar_icp()
+    segunda_prospeccao(arm, c)
+    correr_todas(analise)
+    if ativacao == "depois":
+        c.ativar_icp()
+        correr_todas(analise)
+    assert analise.acionaveis(P) == (1, 1)
+    assert analise.acionaveis("p-2") == (1, 1)
+    rede = Servidor()
+    s = servico(arm, rede, analise=analise, agora=c.agora)
+    s.informar_sites(P, [site(2, A), site(3, A)])
+    assert s.proxima() is None
+    assert not rede.pedidos
+
+
+class IaQueIntercala(Ia):
+    """Roda `antes_de_pontuar` uma vez, entre a preparação e a qualificação."""
+
+    antes_de_pontuar = None
+
+    def fit(self, *args):
+        if (intercalar := self.antes_de_pontuar) is not None:
+            self.antes_de_pontuar = None
+            intercalar()
+        return super().fit(*args)
+
+
+def test_issue_327_passo_da_analise_liga_a_qualificacao_a_propria_prospeccao(arm):
+    outro = SimpleNamespace(arm=arm, agora=relogio(), ofertas=OFERTAS, ia=Ia())
+
+    def analisar_a_segunda():
+        analise_de(outro).executar(segunda_prospeccao(arm, outro))
+
+    ia = IaQueIntercala()
+    ia.antes_de_pontuar = analisar_a_segunda
+    c = Cenario(arm, icp_antes=True, ia=ia)
+    assert ia.antes_de_pontuar is None, "a segunda análise precisa ter rodado no meio"
+    analise = analise_de(c)
+    ordem = [
+        linha[0]
+        for linha in arm.tx.execute(
+            "SELECT acao FROM work_item WHERE acao IN ('preparar_analise','qualificar')"
+            " ORDER BY rowid"
+        )
+    ]
+    assert ordem == ["preparar_analise", "preparar_analise", "qualificar", "qualificar"]
+    # Sem requalificação: o vínculo vem do passo da própria análise.
     assert analise.acionaveis(P) == (1, 1)
     assert analise.acionaveis("p-2") == (1, 1)
 
@@ -307,6 +364,48 @@ def test_meta_alcancada_deixa_as_investigacoes_que_restam_na_fila(arm):
     assert not s.ler(c.outras[0]).meta_atingida
     s.executar(c.outras[0])
     assert s.ler(c.outras[0]).estado == "concluida"
+
+
+def test_corrigir_claim_requalifica_pelo_worker(arm):
+    c = Cenario(arm, icp_antes=True)
+    analise = analise_de(c)
+    correr(analise)
+    assert analise.pendente() is None
+    antes = contar(arm, "qualification")
+    c.corrigir(c.claim("telefone"), "(11) 5555-0199")
+    correr(analise)
+    assert contar(arm, "qualification") > antes
+
+
+def _meta_ja_alcancada(arm):
+    plano = {**json.loads(PLANO_JSON), "meta": 1}
+    c = Cenario(arm, icp_antes=True, prospeccao={"plano": plano})
+    analise = analise_de(c)
+    correr(analise)
+    s = servico(arm, Servidor(**{A: pagina()}), analise=analise, agora=c.agora)
+    assert s.listar(P, depois=None, limite=10).resumo_da_meta.como_dict()["atingida"]
+    return c, s
+
+
+def test_meta_alcancada_nao_para_a_investigacao_que_ja_roda(arm):
+    c, s = _meta_ja_alcancada(arm)
+    s.informar_sites(P, [site(2, A), site(3, A)])
+    s.ciclo.iniciar(WS, c.outras[0])
+    assert not s.ler(c.outras[0]).meta_atingida
+    s.executar(c.outras[0])
+    assert s.ler(c.outras[0]).estado == "concluida"
+
+
+def test_meta_alcancada_nao_segura_a_atualizacao_pedida(arm):
+    c, s = _meta_ja_alcancada(arm)
+    nova = s.atualizar(
+        P, c.run, orcamento=OrcamentoDaInvestigacao(8, 10 * 1024**2, 0)
+    ).investigation_run_id
+    lida = s.ler(nova)
+    assert lida.estado == "na_fila" and not lida.meta_atingida
+    assert s.proxima() == nova
+    s.executar(nova)
+    assert s.ler(nova).estado == "concluida"
 
 
 def test_leitura_da_investigacao_nunca_grava_nem_mostra_contato(arm):

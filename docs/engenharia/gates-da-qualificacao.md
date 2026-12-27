@@ -88,7 +88,7 @@ Sem ICP ativo, os gates são calculados na hora, com o do ICP `desconhecido`.
 
 ### Meta
 
-A meta conta alvos distintos com ao menos uma oferta `actionable`, entre os que a prospecção qualificou. A lista mostra `resumo_da_meta`: `meta`, `unidades_acionaveis`, `leads_acionaveis` e `atingida`. Alcançada, as investigações na fila não começam e mostram `aguardando: "meta_atingida"`; atualização pedida por pessoa continua valendo.
+A meta conta alvos distintos com ao menos uma oferta `actionable`, entre os que a prospecção qualificou. Cada qualificação fica ligada à investigação da prospecção que a pediu, no passo da análise e na requalificação, mesmo que os dados venham de uma análise mais nova de outra. A lista mostra `resumo_da_meta`: `meta`, `unidades_acionaveis`, `leads_acionaveis` e `atingida`. Alcançada, as investigações na fila não começam e mostram o campo `meta_atingida: true`; atualização pedida por pessoa continua valendo.
 
 ### Investigação complementar
 

@@ -404,6 +404,50 @@ def test_vale_no_instante_do_vencimento_e_vence_um_microssegundo_depois(arm):
     assert c.servico.ranquear("oferta") is None
 
 
+def test_contato_que_fica_ilegivel_vence_a_leitura(arm):
+    c = Cenario(arm)
+    c.ativar_icp()
+    c.qualificar()
+    # Nenhuma referência gravada muda; só a lista de contatos deixa de ser conferível.
+    _contato_ilegivel(c)
+    assert c.estado() is Estado.STALE
+
+
+def test_identidade_que_deixa_de_valer_vence_a_leitura(arm, monkeypatch):
+    c = Cenario(arm)
+    c.ativar_icp()
+    c.qualificar()
+    original = c.servico._montar
+
+    def sem_identidade(*args):
+        montada = original(*args)
+        entrada = replace(montada.entrada, identidade=None)
+        return replace(montada, entrada=entrada)
+
+    monkeypatch.setattr(c.servico, "_montar", sem_identidade)
+    assert c.estado() is Estado.STALE
+
+
+def test_o_fit_vale_no_instante_do_vencimento_dele(arm):
+    c = Cenario(arm)
+    c.ativar_icp()
+    qualificacao = c.qualificar().qualificacao
+    coleta = c.servico._coletar(c.alvo, "oferta", qualificacao.icp, ())
+    vence = min(
+        c.servico._frescor.avaliar(
+            "evidencia_de_fit",
+            "site",
+            coletado_em=datetime.fromisoformat(e.coletada_em),
+            agora=c.agora(),
+        ).vence_em
+        for e in coleta.dados.evidencias_do_fit
+    )
+    c.agora.agora = vence
+    assert c.servico._montar(coleta.dados, b"k" * 32).entrada.fit.nota is not None
+    c.agora.agora = vence + timedelta(microseconds=1)
+    assert c.servico._montar(coleta.dados, b"k" * 32).entrada.fit.nota is None
+
+
 def test_chave_descartada_vence_a_marca_e_requalificar_cria_outra(arm):
     c = Cenario(arm)
     c.ativar_icp()

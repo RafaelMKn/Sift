@@ -336,20 +336,21 @@ class ServicoAnalise:
         self, prospeccao: str, run: str, posse: PosseSqlite, geracao: int
     ) -> bool:
         """`False` quando a posse se perdeu no meio: outro condutor recomeça."""
-        alvos: dict[Alvo, None] = {}
+        # O escopo da análise mais nova de cada alvo nesta prospecção: a ligação é dela.
+        alvos: dict[Alvo, str] = {}
         for analise in self._db.analises_da_prospeccao(prospeccao, Passo.PREPARAR):
             gravado = analise["resultado_parcial"]
             if gravado is None:
                 continue
             alvo_lido = _plano_de(json.loads(gravado)["conteudo"]).resolucao.alvo
             if alvo_lido is not None:
-                alvos[alvo_lido] = None
+                alvos[alvo_lido] = str(analise["escopo"])
         ofertas = [o.oferta_id for o in self._ofertas()]
-        for alvo_da_vez in alvos:
+        for alvo_da_vez, escopo in alvos.items():
             if not posse.renovar(run, geracao, _LEASE_S):
                 return False
             for oferta_id in ofertas:
-                self._qualificacao.qualificar(alvo_da_vez, oferta_id)
+                self._qualificacao.qualificar(alvo_da_vez, oferta_id, escopo=escopo)
         for oferta_id in ofertas:
             self._qualificacao.ranquear(oferta_id)
         return True
@@ -363,7 +364,11 @@ class ServicoAnalise:
                 else:
                     alvo_do_plano = self._plano(run).resolucao.alvo
                     assert alvo_do_plano is not None  # noqa: S101 — sem alvo não há passo
-                    self._qualificacao.qualificar(alvo_do_plano, item.escopo)
+                    self._qualificacao.qualificar(
+                        alvo_do_plano,
+                        item.escopo,
+                        escopo=self._investigacao_de(run),
+                    )
                 self._fila.concluir(item, resultado={"conteudo": None})
                 self._enfileirar_seguinte(run)
         except Exception:  # noqa: BLE001 — nem a exceção nem a entrada saem do passo.
