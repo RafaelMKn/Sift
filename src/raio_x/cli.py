@@ -9,9 +9,11 @@
     raio-x db seed [--dados data/]          # kit, produtos, revisores e HIL (idempotente)
     raio-x db importar saida/ [--lote planilha_kit:urls_exemplo.csv]
     raio-x evidencias claim ID --saida saida/ [--prazo-dias N] [--workspace W]   # claim, situação, evidências e revisões (JSON)
+    raio-x retencao-paginas --saida saida/ [--workspace W] [--simular]
     raio-x backup saida/ destino/           # saida/ -> .tar.gz verificável (feche o app antes)
     raio-x restaurar arquivo.tar.gz saida/ [--substituir]
-    raio-x web [--saida saida/] [--host 127.0.0.1] [--porta 8000] [--catalogo RAIZ]   # API + front (extra [web])
+    raio-x web [--saida saida/] [--host 127.0.0.1] [--porta 8000] [--catalogo RAIZ] [--ler-sites]
+                                                           # API + front (extra [web])
     raio-x catalogo importar --raiz R --rfb pasta/ --osm extrato.osm.pbf --versao-rfb V --versao-osm V
     raio-x catalogo reverter|situacao --raiz R
     raio-x catalogo consultar --raiz R [--uf UF] [--municipio COD] [--cnae C] [--tipo-negocio T]
@@ -22,17 +24,19 @@ O Fit usa o portfólio ativo da saída, lido uma vez no início da execução de
 """
 
 import argparse
+import hashlib
 import json
 import os
 import runpy
 import sys
+from threading import Event, Thread
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, NoReturn, Self
 
 from raio_x.arquivos import (
     VersaoEsquemaInvalida,
@@ -41,7 +45,7 @@ from raio_x.arquivos import (
     ler_json_resultado,
     motivo_versao_recusada,
 )
-from raio_x.empresas import ServicoEmpresas
+from raio_x.empresas import ServicoEmpresas, validar_workspace
 from raio_x.erros import ErroSift, ReferenciaInexistente
 from raio_x.migracao_beta import WORKSPACE_BETA
 from raio_x.observacoes import ServicoObservacoes
@@ -50,6 +54,7 @@ from raio_x.pipeline import analisar_pasta, coletar_csv, verificar_pasta
 from raio_x.observabilidade import configurar_logging
 from raio_x.portfolio import (
     VERSAO_ESQUEMA_PORTFOLIO,
+    Portfolio,
     PortfolioVersaoInvalida,
     PortfolioVersaoNaoSuportada,
 )
@@ -61,9 +66,20 @@ from raio_x.provedores_ia import (
 )
 
 if TYPE_CHECKING:
+    from datetime import datetime
+    from raio_x.web.confirmacoes import Confirmacoes
     from raio_x.db.sqlite import ArmazenamentoSqlite
     from raio_x.web.empresas_leitura import BaseDeEmpresas
+    from raio_x.listas.servico import (
+        ContatosAtuais,
+        OrdemDosLeads,
+        Prospeccoes,
+        Vigente,
+    )
+    from raio_x.web.estrategia import Estrategia
+    from raio_x.web.listas import Listas
     from raio_x.web.prospeccoes import FabricaDeProspeccao
+    from raio_x.web.app import SemBloqueados
     from raio_x.web.tarefas import ExecucaoDuravel
 
 # Arquivo de saída com versão de esquema mais nova que a suportada (#5).
@@ -464,7 +480,10 @@ def ligar_execucao_web(saida: Path | str) -> "ExecucaoDuravel":
 
 
 def ligar_empresas(
-    saida: Path | str, workspace_id: str = WORKSPACE_BETA
+    saida: Path | str,
+    workspace_id: str = WORKSPACE_BETA,
+    *,
+    fonte_restrita: Callable[[str], bool] | None = None,
 ) -> "BaseDeEmpresas":
     """Raiz de composição da base de empresas (#322): um leitor novo por pedido, no Workspace do servidor.
 
@@ -472,16 +491,88 @@ def ligar_empresas(
     uma thread para outra.
     """
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.db.sqlite_empresas import EmpresasSqlite
+    from raio_x.execucao.analise import fonte_restrita_por_politica
+    from raio_x.web.empresas_dossie import BaseDoDossie
     from raio_x.web.empresas_leitura import BaseDeEmpresas
+
+    raiz = Path(saida).resolve()
+    pasta = pasta_do_banco(raiz)
+    restrita = fonte_restrita or fonte_restrita_por_politica
+
+    @contextmanager
+    def abrir() -> Iterator[Any]:
+        with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
+            yield EmpresasSqlite(armazenamento, restrita)
+
+    @contextmanager
+    def abrir_dossie() -> Iterator[Any]:
+        with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
+            yield armazenamento
+
+    # A edição do briefing fica desligada até a prova de eliminação do texto livre (#328).
+    dossie = BaseDoDossie(abrir_dossie, lambda: Portfolio(raiz).listar(True), restrita)
+    return BaseDeEmpresas(workspace_id, abrir, dossie)
+
+
+def ligar_estrategia(
+    saida: Path | str, workspace_id: str = WORKSPACE_BETA
+) -> "Estrategia":
+    """Raiz de composição da estratégia (#329): uma conexão por uso, no Workspace do servidor."""
+    from datetime import UTC, datetime
+
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.web.estrategia import Estrategia, completar_previa
 
     pasta = pasta_do_banco(Path(saida).resolve())
 
     @contextmanager
     def abrir() -> Iterator[Any]:
         with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
-            yield armazenamento.empresas
+            yield armazenamento
 
-    return BaseDeEmpresas(workspace_id, abrir)
+    def previa(armazenamento, **rascunho):
+        from raio_x.execucao.analise import fonte_restrita_por_politica
+        from raio_x.execucao.qualificacao import ServicoQualificacao
+
+        ofertas = _ofertas_do_portfolio(Path(saida), workspace_id)
+        servico = ServicoQualificacao(
+            armazenamento,
+            workspace_id,
+            ofertas=ofertas,
+            fonte_restrita=fonte_restrita_por_politica,
+        )
+        return completar_previa(
+            armazenamento,
+            workspace_id,
+            servico.previa_de_rascunho(**rascunho),
+            ofertas=ofertas(),
+            agora=datetime.now(UTC),
+        )
+
+    return Estrategia(workspace_id, abrir, previa=previa)
+
+
+def _ofertas_do_portfolio(saida: Path, workspace_id: str):
+    """As ofertas do Portfólio, na forma que a análise e a qualificação leem."""
+    from raio_x.oportunidades import OfertaAnalisada
+
+    def ofertas():
+        return [
+            OfertaAnalisada(
+                workspace_id,
+                o["id"],
+                o["nome"],
+                o["categoria"],
+                o["descricao"],
+                o["criterio_3"],
+                o["criterio_7"],
+                o["versao_matriz"],
+            )
+            for o in Portfolio(saida).listar()
+        ]
+
+    return ofertas
 
 
 def _raiz_do_catalogo(a) -> str | None:
@@ -489,18 +580,80 @@ def _raiz_do_catalogo(a) -> str | None:
     return a.catalogo or os.environ.get("SIFT_CATALOGO_RAIZ") or None
 
 
+def _analise_de(saida: Path, catalogo: str | None, workspace_id: str):
+    """O que a análise durável precisa da composição: ofertas, cadastro e IA (#414)."""
+    from raio_x.execucao.analise import ServicoAnalise, fonte_restrita_por_politica
+
+    ofertas = _ofertas_do_portfolio(saida, workspace_id)
+
+    def ia():
+        from raio_x.analise import cliente_anthropic
+        from raio_x.execucao.analise_passos import IA
+        from raio_x.provedores_ia import executar_estruturado
+
+        ajustes = ConfigIA(saida)
+        config = ajustes.ler()
+        if config["provedor_ativo"] != "anthropic":
+            return None  # só a Anthropic tem teto de tokens na análise
+        if not ajustes.status_ia()["configurado"]:
+            return None
+        modelo = config["modelos"]["anthropic"]["analise"]
+        return IA("anthropic", modelo, cliente_anthropic(), executar_estruturado)
+
+    @contextmanager
+    def cadastro():
+        from raio_x.catalogo import abrir as abrir_catalogo
+        from raio_x.execucao.cadastro import leitura_do_catalogo
+
+        if catalogo is None:
+            yield lambda _cnpj: None
+            return
+        try:
+            versao = abrir_catalogo(catalogo)
+        except ErroSift as erro:
+            falha = erro
+
+            def indisponivel(_cnpj):
+                raise falha  # o passo falha; sem catálogo não é "não encontrado"
+
+            yield indisponivel
+            return
+        with versao:
+            yield leitura_do_catalogo(versao)
+
+    def montar(arm):
+        return ServicoAnalise(
+            arm,
+            workspace_id,
+            ofertas=ofertas,
+            fonte_restrita=fonte_restrita_por_politica,
+            ler_cadastro=cadastro,
+            ia=ia,
+        )
+
+    return montar
+
+
 def ligar_investigacao(
-    saida: Path | str, workspace_id: str = WORKSPACE_BETA, *, transporte=None
+    saida: Path | str,
+    workspace_id: str = WORKSPACE_BETA,
+    *,
+    transporte=None,
+    catalogo: str | None = None,
 ):
-    """Uma conexão por uso. A CLI não instala transporte de rede na investigação."""
+    """Uma conexão por uso. Sem `transporte`, nenhuma investigação é lida."""
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
     from raio_x.db.sqlite_posse import PosseSqlite
-    from raio_x.execucao.investigacao import ServicoInvestigacao, TransporteDeTeste
+    from raio_x.execucao.investigacao import (
+        TRANSPORTES_PERMITIDOS,
+        ServicoInvestigacao,
+    )
     from raio_x.web.investigacoes import FabricaDeInvestigacao
 
-    if transporte is not None and type(transporte) is not TransporteDeTeste:
+    if transporte is not None and type(transporte) not in TRANSPORTES_PERMITIDOS:
         raise ValueError("Transporte de investigação não permitido.")
     pasta = pasta_do_banco(Path(saida).resolve())
+    analise = _analise_de(Path(saida), catalogo, workspace_id)
 
     def com_teto():
         return ConfigIA(Path(saida)).ler()["provedor_ativo"] == "anthropic"
@@ -509,7 +662,11 @@ def ligar_investigacao(
     def abrir():
         with ArmazenamentoSqlite.abrir(pasta) as arm:
             yield ServicoInvestigacao(
-                arm, workspace_id, transporte=transporte, ia_com_limite=com_teto
+                arm,
+                workspace_id,
+                transporte=transporte,
+                ia_com_limite=com_teto,
+                analise=analise(arm),
             )
 
     def posse_de(porta, ws):
@@ -518,20 +675,349 @@ def ligar_investigacao(
     return FabricaDeInvestigacao(abrir, posse_de, transporte is not None)
 
 
+def _ler_sites(a) -> bool:
+    """`--ler-sites` ou `SIFT_LER_SITES=1`; outro valor da variável recusa a subida (#447)."""
+    valor = os.environ.get("SIFT_LER_SITES")
+    if valor not in (None, "1"):
+        raise ErroSift(
+            "SIFT_LER_SITES aceita só o valor 1. "
+            "Apague a variável para deixar a leitura de sites desligada."
+        )
+    return valor == "1" or getattr(a, "ler_sites", False)
+
+
+def _transporte_de_leitura(a):
+    if not _ler_sites(a):
+        return None
+    from raio_x.execucao.investigacao import TransporteReal
+
+    return TransporteReal()
+
+
+def _avisar_fila_de_leitura(saida) -> None:
+    """Só a contagem: nem domínio nem empresa."""
+    with ligar_investigacao(saida).abrir() as porta:
+        n = porta.a_ler()
+    print(
+        "Leitura de sites ligada. "
+        f"Investigações confirmadas na fila que serão lidas: {n}.",
+        flush=True,
+    )
+
+
+def _dominios_dos_alvos(
+    empresas, ws: str, alvos: list[tuple[str, str]]
+) -> list[tuple[str, ...]]:
+    """Os domínios de cada alvo `(tipo, id)`, na ordem; a unidade usa os da empresa dona."""
+    from raio_x.exportar import Exportacoes
+
+    donas = []
+    for tipo, alvo_id in alvos:
+        if tipo == "establishment":
+            unidade = empresas.obter_estabelecimento(ws, alvo_id)
+            alvo_id = unidade["company_id"] if unidade else ""
+        donas.append(alvo_id)
+    dominios = empresas.dominios_para_bloqueio(ws, donas, Exportacoes.de_plataforma)
+    return [dominios[i] for i in donas]
+
+
+def ligar_bloqueios(
+    saida: Path | str, workspace_id: str = WORKSPACE_BETA
+) -> "SemBloqueados":
+    """Tira do CSV da fila o que está bloqueado (#331). Sem banco na saída não há bloqueio.
+
+    A fila só conhece domínios: o bloqueio de uma empresa ou unidade vale pelos domínios dela.
+    Se o banco existe e não abre, a exportação falha, em vez de sair sem conferir.
+    """
+    from dataclasses import replace
+
+    from raio_x.db.backup_sqlite import localizar
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.exportar import aplicar_bloqueios
+    from raio_x.listas.bloqueio import ContatosDoAlvo, TipoDeBloqueio
+    from raio_x.listas.servico import ListasGravadas
+
+    raiz = Path(saida).resolve()
+    dos_alvos = {
+        TipoDeBloqueio.COMPANY: "company",
+        TipoDeBloqueio.ESTABLISHMENT: "establishment",
+    }
+
+    def sem_bloqueados(lojas: list[dict]) -> tuple[list[dict], int]:
+        if not localizar(raiz):
+            return lojas, 0
+        bloqueios = []
+        with ArmazenamentoSqlite.abrir(pasta_do_banco(raiz)) as armazenamento:
+            # Só o histórico de bloqueios é lido: qualificação e contatos não entram.
+            listas = ListasGravadas(
+                armazenamento.listas,
+                vigente=lambda *_: None,
+                contatos=lambda *_: (None, ContatosDoAlvo()),
+            )
+            de_empresa = []
+            for gravado in listas.historico_de_bloqueios(workspace_id):
+                bloqueio = gravado.bloqueio
+                if not bloqueio.ativo:
+                    continue
+                if bloqueio.tipo in dos_alvos:
+                    de_empresa.append(bloqueio)
+                else:
+                    bloqueios.append(bloqueio)
+            por_alvo = _dominios_dos_alvos(
+                armazenamento.empresas,
+                workspace_id,
+                [(dos_alvos[b.tipo], b.valor) for b in de_empresa],
+            )
+            for bloqueio, dominios in zip(de_empresa, por_alvo, strict=True):
+                bloqueios += [
+                    replace(bloqueio, tipo=TipoDeBloqueio.DOMINIO, valor=dominio)
+                    for dominio in dominios
+                ]
+        return aplicar_bloqueios(lojas, bloqueios, workspace_id)
+
+    return sem_bloqueados
+
+
+def _sem_qualificacao(*_args: object) -> NoReturn:
+    raise RuntimeError("A qualificação não está ligada nesta instância.")
+
+
+def ligar_listas(
+    saida: Path | str,
+    workspace_id: str = WORKSPACE_BETA,
+    qualificacao: "Callable[[Any], tuple[Vigente, ContatosAtuais | None]] | None" = None,
+    ordem: "Callable[[Any], OrdemDosLeads] | None" = None,
+    prospeccoes: "Callable[[Any], Prospeccoes] | None" = None,
+) -> "Listas":
+    """Raiz de composição das listas (#451): uma conexão por uso, no Workspace do servidor.
+
+    `qualificacao` recebe o armazenamento aberto e devolve a qualificação vigente e os contatos
+    atuais; sem contatos, as listas os leem do próprio banco, a mesma regra da pesquisa. `ordem`
+    dá a posição de cada alvo no ranking. O `web` informa os dois (`_qualificacao_das_listas`).
+    """
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.exportar import Exportacoes
+    from raio_x.listas.servico import ListasGravadas
+    from raio_x.web.listas import Listas
+
+    pasta = pasta_do_banco(Path(saida).resolve())
+
+    @contextmanager
+    def abrir() -> Iterator[ListasGravadas]:
+        with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
+            vigente, contatos = (
+                (_sem_qualificacao, None)
+                if qualificacao is None
+                else qualificacao(armazenamento)
+            )
+            yield ListasGravadas(
+                armazenamento.listas.para_bloqueio(Exportacoes.de_plataforma),
+                vigente=vigente,
+                contatos=contatos,
+                ordem=None if ordem is None else ordem(armazenamento),
+                prospeccoes=None if prospeccoes is None else prospeccoes(armazenamento),
+            )
+
+    return Listas(workspace_id, abrir, qualificada=qualificacao is not None)
+
+
+def ligar_confirmacoes(
+    saida: Path | str, workspace_id: str = WORKSPACE_BETA
+) -> "Confirmacoes":
+    """Raiz de composição das confirmações de site (#372): uma conexão por uso."""
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.execucao.analise import fonte_restrita_por_politica
+    from raio_x.execucao.confirmacao_de_site import ServicoDeConfirmacao
+    from raio_x.execucao.qualificacao import ServicoQualificacao
+    from raio_x.web.confirmacoes import Confirmacoes
+
+    pasta = pasta_do_banco(Path(saida).resolve())
+
+    @contextmanager
+    def abrir() -> Iterator[ServicoDeConfirmacao]:
+        with ArmazenamentoSqlite.abrir(pasta) as arm:
+            qualificacao = ServicoQualificacao(
+                arm,
+                workspace_id,
+                ofertas=lambda: (),
+                fonte_restrita=fonte_restrita_por_politica,
+            )
+            yield ServicoDeConfirmacao(
+                arm,
+                workspace_id,
+                site_lido=qualificacao.site_lido,
+                fonte_restrita=fonte_restrita_por_politica,
+            )
+
+    return Confirmacoes(abrir)
+
+
+def _qualificacao_das_listas(
+    saida: Path | str,
+    workspace_id: str = WORKSPACE_BETA,
+    *,
+    agora: "Callable[[], datetime] | None" = None,
+) -> dict[str, Any]:
+    """O que liga os acionáveis (#481): a qualificação vigente e a ordem do ranking."""
+    from datetime import UTC, datetime
+
+    from raio_x.execucao.analise import fonte_restrita_por_politica
+    from raio_x.execucao.qualificacao import ServicoQualificacao
+    from raio_x.ranking.servico import HistoricoDeRankings
+
+    relogio = {} if agora is None else {"agora": agora}
+
+    def qualificacao(arm):
+        # Lido uma vez por pedido: oferta que mudou vence a oportunidade.
+        ofertas = _ofertas_do_portfolio(Path(saida), workspace_id)()
+        servico = ServicoQualificacao(
+            arm,
+            workspace_id,
+            ofertas=lambda: ofertas,
+            fonte_restrita=fonte_restrita_por_politica,
+            **relogio,
+        )
+        # Os bloqueios são lidos uma vez por pedido, como `ServicoQualificacao.acionaveis` faz;
+        # este armazenamento dura um pedido.
+        lidos: list[Any] = []
+
+        def vigente(_ws, alvo, oferta):
+            with arm.execucao.transacao():
+                if not lidos:
+                    lidos.append(servico._bloqueios())
+                return servico._situacao(alvo, oferta, lidos[0])
+
+        return vigente, None
+
+    class Ordem:
+        def __init__(self, arm) -> None:
+            self.lendo = arm.execucao.transacao
+            self._rankings = HistoricoDeRankings(
+                arm.rankings, agora=agora or (lambda: datetime.now(UTC))
+            )
+
+        def posicoes(self, ws, oferta_id, vigentes):
+            ranking = self._rankings.vigente(ws, oferta_id)
+            if ranking is None:
+                return {}
+            # Posição de uma qualificação que já não é a vigente não vale.
+            return {
+                c.unidade.alvo: c.posicao
+                for c in ranking.resultado.ordem
+                if (lida := vigentes.get(c.unidade.alvo)) is not None
+                and ranking.qualificacoes.get(c.unidade.alvo)
+                == lida.qualificacao.qualification_id
+            }
+
+    class Congeladas:
+        def __init__(self, arm) -> None:
+            self.transacao = arm.execucao.transacao
+            self._arm = arm
+
+        def ler(self, ws, prospecting_run_id, oferta_id):
+            return _prospeccao_congelada(
+                self._arm,
+                ws,
+                prospecting_run_id,
+                oferta_id,
+                agora or (lambda: datetime.now(UTC)),
+            )
+
+    return {"qualificacao": qualificacao, "ordem": Ordem, "prospeccoes": Congeladas}
+
+
+def _prospeccao_congelada(arm, ws, p, oferta_id, agora):
+    """A prospecção vista pela lista (#481). Só lê; `None` se ela não existe.
+
+    Concluída é: seleção feita e nenhuma investigação, análise ou requalificação por fazer.
+    """
+    from raio_x.db.sqlite_analise import AnaliseSqlite
+    from raio_x.execucao.analise import _REQUALIFICACAO, _plano_de
+    from raio_x.execucao.analise_modelo import Passo
+    from raio_x.execucao.modelo import ESTADOS_TERMINAIS
+    from raio_x.listas.servico import ProspeccaoCongelada
+    from raio_x.qualificacao.servico import HistoricoDeQualificacoes
+
+    prospeccao = arm.prospeccao.obter_prospeccao(ws, p)
+    if prospeccao is None:
+        return None
+    db = AnaliseSqlite(arm, ws)
+    historico = HistoricoDeQualificacoes(
+        arm.qualificacoes, lambda _ws, r: r, agora=agora
+    )
+    selecionados = {
+        str(x["investigation_run_id"])
+        for x in arm.prospeccao.listar_selecionados(ws, p)
+    }
+    abertas = not selecionados.isdisjoint(db.investigacoes_sem_analise(Passo.PREPARAR))
+    antes_de = None
+    while not abertas:
+        pagina = arm.execucao.listar_execucoes(
+            ws, tipo_origem="prospeccao", antes_de=antes_de
+        )
+        if not pagina:
+            break
+        abertas = any(
+            x["prospecting_run_id"] == p and x["estado"] not in ESTADOS_TERMINAIS
+            for x in pagina
+        )
+        antes_de = (pagina[-1]["criada_em"], pagina[-1]["investigation_run_id"])
+    # A requalificação que o worker ainda vai criar: o mesmo id que `ServicoAnalise` usa.
+    if (
+        not abertas
+        and historico.icp_ativo(ws) is not None
+        and p in db.prospeccoes_analisadas(Passo.PREPARAR)
+    ):
+        partes = json.dumps([ws, p, db.contexto_da_qualificacao()])
+        run = _REQUALIFICACAO + hashlib.sha256(partes.encode()).hexdigest()
+        abertas = arm.execucao.obter_execucao(ws, run) is None
+
+    alvos = tuple(
+        dict.fromkeys(
+            q.alvo
+            for q in historico.vigentes_da_prospeccao(ws, p)
+            if q.oferta_id == oferta_id
+        )
+    )
+    # O alvo de cada análise, lido como a requalificação o lê.
+    analisados: set[Any] = set()
+    com_alvo: set[str] = set()
+    for analise in db.analises_da_prospeccao(p, Passo.PREPARAR):
+        if analise["resultado_parcial"] is None:
+            continue
+        conteudo = json.loads(analise["resultado_parcial"])["conteudo"]
+        alvo = _plano_de(conteudo).resolucao.alvo
+        if alvo is not None:
+            analisados.add(alvo)
+            com_alvo.add(str(analise["escopo"]))
+    return ProspeccaoCongelada(
+        concluida=prospeccao["estado"] == "selecionada" and not abertas,
+        alvos=alvos,
+        sem_qualificacao=len(analisados - set(alvos)) + len(selecionados - com_alvo),
+    )
+
+
 def _app_da_web(a, execucao):
     """O app que o servidor entrega; com catálogo configurado, a API de prospecção vem ligada."""
     from raio_x.web.app import criar_app
 
     raiz = _raiz_do_catalogo(a)
     empresas = ligar_empresas(a.saida)
-    investigacao = ligar_investigacao(a.saida)
+    investigacao = ligar_investigacao(
+        a.saida, catalogo=raiz, transporte=_transporte_de_leitura(a)
+    )
+    sem_bloqueados = ligar_bloqueios(a.saida)
     if raiz is None:
         return criar_app(
             a.saida,
             host=a.host,
             execucao=execucao,
             empresas=empresas,
+            estrategia=ligar_estrategia(a.saida),
+            listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
+            confirmacoes=ligar_confirmacoes(a.saida),
             investigacao=investigacao,
+            sem_bloqueados=sem_bloqueados,
         )
     from raio_x.db.sqlite import pasta_do_banco
 
@@ -542,23 +1028,76 @@ def _app_da_web(a, execucao):
         investigacao=investigacao,
         execucao=execucao,
         empresas=empresas,
+        estrategia=ligar_estrategia(a.saida),
+        listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
+        confirmacoes=ligar_confirmacoes(a.saida),
+        sem_bloqueados=sem_bloqueados,
     )
+
+
+def _reter_paginas(saida: Path | str, ws: str, *, simular: bool) -> int:
+    from raio_x.db.backup_sqlite import localizar
+    from raio_x.db.sqlite import pasta_do_banco
+    from raio_x.db.sqlite_observacoes import simular_retencao
+
+    validar_workspace(ws)
+    pasta = Path(saida).resolve()
+    bancos = localizar(pasta)
+    if not bancos:
+        raise ErroSift("Banco ausente na saída.")
+    if simular:
+        return simular_retencao(pasta / bancos[0], pasta / bancos[1], ws)
+    with ligar_persistencia(pasta_do_banco(pasta)) as p:
+        return p.observacoes.expirar_paginas(ws, simular=False)
+
+
+def _retencao(a: argparse.Namespace) -> int:
+    try:
+        n = _reter_paginas(a.saida, a.workspace, simular=a.simular)
+    except ErroSift as exc:
+        print(f"Retenção recusada: {exc}", file=sys.stderr)
+        return 1
+    print(f"elegiveis={n} removidos={0 if a.simular else n}")
+    return 0
+
+
+def _retencao_diaria(saida, esperar) -> None:
+    while not esperar(24 * 60 * 60):
+        try:
+            _reter_paginas(saida, WORKSPACE_BETA, simular=False)
+        except (ErroSift, OSError):
+            print(
+                "Falha na retenção diária de páginas. Confira o banco.", file=sys.stderr
+            )
 
 
 def _web(a) -> int:
     import uvicorn
 
     try:
+        ler = _ler_sites(a)
         execucao = ligar_execucao_web(a.saida)
+        _reter_paginas(a.saida, WORKSPACE_BETA, simular=False)
     except ErroSift as exc:
         print(f"Servidor recusado: {exc}", file=sys.stderr)
         return 1
     app = _app_da_web(a, execucao)
+    if ler:
+        _avisar_fila_de_leitura(a.saida)
     print(
         f"Sift em http://{a.host}:{a.porta}  (saída: {Path(a.saida).resolve()})",
         flush=True,
     )
-    uvicorn.run(app, host=a.host, port=a.porta, log_level="warning")
+    parar = Event()
+    rotina = Thread(
+        target=_retencao_diaria, args=(a.saida, parar.wait), name="retencao-paginas"
+    )
+    rotina.start()
+    try:
+        uvicorn.run(app, host=a.host, port=a.porta, log_level="warning")
+    finally:
+        parar.set()
+        rotina.join()
     return 0
 
 
@@ -598,6 +1137,7 @@ def _resumo_analise(resultados):
 _COMANDOS_DIRETOS = {
     "db": _db,
     "web": _web,
+    "retencao-paginas": _retencao,
     "backup": _backup,
     "restaurar": _restaurar,
     "evidencias": _evidencias,
@@ -697,6 +1237,12 @@ def main(argv=None) -> int:
         "catalogo", help="catálogo regional: importar, reverter, situacao, consultar"
     )
     cg.add_argument("args", nargs=argparse.REMAINDER)  # `main` o atende antes do parse
+    rp = sub.add_parser(
+        "retencao-paginas", help="Remove páginas após 90 dias da última coleta"
+    )
+    rp.add_argument("--saida", required=True, help="pasta de saída com o banco")
+    rp.add_argument("--workspace", default=WORKSPACE_BETA)
+    rp.add_argument("--simular", action="store_true", help="só conta, sem apagar")
     w = sub.add_parser("web", help="API e front do Sift")
     w.add_argument("--saida", default="saida")
     w.add_argument("--host", default="127.0.0.1")
@@ -707,6 +1253,12 @@ def main(argv=None) -> int:
         metavar="RAIZ",
         help="raiz do catálogo regional que a prospecção (/api/prospeccoes) lê; "
         "sem ela a variável SIFT_CATALOGO_RAIZ; sem nenhuma, a API responde 503",
+    )
+    w.add_argument(
+        "--ler-sites",
+        action="store_true",
+        help="liga a leitura dos sites na investigação (desligada por padrão); "
+        "o mesmo que SIFT_LER_SITES=1",
     )
 
     a = p.parse_args(argv)

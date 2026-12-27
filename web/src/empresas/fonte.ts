@@ -25,7 +25,7 @@ export const MSG_SEM_REDE =
   "Não foi possível falar com o servidor. Confira a conexão e tente de novo.";
 export const MSG_FORMATO = "O servidor respondeu em um formato inesperado.";
 
-function objetoOuVazio(valor: unknown): Record<string, unknown> {
+export function objetoOuVazio(valor: unknown): Record<string, unknown> {
   return typeof valor === "object" && valor !== null
     ? (valor as Record<string, unknown>)
     : {};
@@ -47,15 +47,26 @@ async function erroDaResposta(resposta: Response): Promise<ErroDeEmpresas> {
   );
 }
 
-async function pedir<T>(
+export const corpoDoEnvio = (envio: unknown): RequestInit => ({
+  method: "POST",
+  headers: {
+    Accept: "application/json",
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify(envio),
+});
+
+export async function pedir<T>(
   caminho: string,
   ler: (corpo: unknown) => T,
+  envio?: unknown,
 ): Promise<T> {
   let resposta: Response;
   try {
     resposta = await fetch(`/api/empresas${caminho}`, {
       cache: "no-store",
       headers: { Accept: "application/json" },
+      ...(envio === undefined ? {} : corpoDoEnvio(envio)),
     });
   } catch {
     throw new ErroDeEmpresas(MSG_SEM_REDE);

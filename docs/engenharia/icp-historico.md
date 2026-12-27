@@ -2,8 +2,11 @@
 
 O pacote [`icp_historico`](../../src/raio_x/icp_historico/) lê o CSV de um
 Workspace e compara critérios entre clientes ganhos e perdidos. A [#318](https://github.com/RafaelMKn/Sift/issues/318)
-cobre as contas em memória. A investigação dos clientes, a proposta por IA,
-a aprovação e a validação do ranking são etapas distintas da
+cobre as contas em memória, e a
+[#443](https://github.com/RafaelMKn/Sift/issues/443), a
+[proposta de critérios por IA](#proposta-de-critérios-por-ia-443), também em memória.
+A investigação dos clientes, a gravação, a aprovação e a validação do ranking são
+etapas distintas da
 [ADR 0009, seção 4](../adr/0009-escopo-de-produto-do-beta.md#4-icp-proposto-pela-ia-a-partir-de-clientes-ganhos-e-perdidos).
 
 ## Leitura
@@ -123,3 +126,82 @@ nos ganhos habilita a primeira opção e maior nos perdidos habilita a segunda.
 O cálculo não ativa nem grava um ICP.
 
 Os [testes do histórico](../../tests/icp_historico/test_icp_historico.py) usam dados sintéticos.
+
+## Proposta de critérios por IA (#443)
+
+`propor_icp`, em [`raio_x.proposta_icp_ia`](../../src/raio_x/proposta_icp_ia.py), recebe o
+`Historico`, os valores observados por `Alvo` e campo, a oferta (`None` são as linhas sem
+oferta), o `workspace_id` e o mínimo de amostra. A leitura do critério é injetada:
+`atendido(criterio, valores)` devolve `True`, `False` ou `None`. Os testes usam
+`criterios_icp.ler` e `criterios_icp.avaliar`. Nada é gravado nem ativado. Não há rota nem
+tela. No servidor a IA é só simulada; a rodada com IA real é prova manual, e o custo não foi
+medido.
+
+### Candidatos
+
+A regra monta os candidatos só com valores observados nas empresas da oferta:
+
+| Campo | Candidato | Valor aceito no texto |
+| --- | --- | --- |
+| `uf` | `um_de` | duas letras maiúsculas |
+| `municipio_codigo` | `um_de` | 4 ou 7 dígitos |
+| `cnae_principal` | `um_de` e `comeca_com` (2 primeiros dígitos) | 7 dígitos |
+| `tipo_negocio` | `um_de` | `ecommerce`, `b2b_servicos`, `clinica`, `saas` ou `outro` |
+| `telefone`, `email`, `perfil_social` | `presente` | o valor nunca é escrito |
+
+Cada critério `um_de` leva um valor. Um valor fora do formato não vira candidato, mas segue
+contando como valor observado: a empresa conta como ausência nos outros valores do campo.
+Campo fora da tabela é ignorado. A contagem é a de `avaliar_criterios`, por registro do
+histórico: a mesma empresa em duas linhas conta duas vezes e aparece duas vezes em
+`apoiadores`. Como `presente` sem
+valor é desconhecido, e não ausência, a regra só permite o papel opcional nesses candidatos.
+
+São no máximo 40 candidatos (`MAXIMO_DE_CANDIDATOS`). A ordem é: com amostra antes dos
+insuficientes, depois os presentes em mais empresas e, no empate, o texto. Os que passam do
+limite são contados em `candidatos_omitidos`.
+
+### Consulta e conferência
+
+A IA recebe, num bloco delimitado, o total de ganhos e perdidos e, por candidato com amostra,
+o identificador, o critério, as contagens e os papéis que a regra permite. Não recebe `Alvo`,
+Workspace, oferta, número de linha nem valor de contato ou perfil. O
+[prompt](../../src/raio_x/prompts/proposta_icp.md) manda tratar o bloco como dado.
+
+A resposta traz, por critério, `candidato`, `papel` (`obrigatorio`, `impeditivo` ou
+`opcional`) e `justificativa`. Não há campo de contagem nem de empresa. A justificativa tem até
+300 caracteres, passa pelo [filtro de texto da proposta de oportunidade](oportunidades.md#resultado)
+e não pode ter caractere numérico. Número escrito por extenso passa. Dois critérios
+obrigatórios do mesmo campo com valores diferentes também passam: a pessoa revisa antes de
+qualquer ativação.
+
+Os limites de tokens, tentativas e prazo e o provedor aceito são os da
+[proposta de oportunidade](oportunidades.md#limites).
+
+### Resultado
+
+`proposta` só existe com o código `proposta`. Ela traz a oferta, o tamanho dos grupos e, para
+cada critério escolhido, o papel, a justificativa, as contagens e as empresas de origem
+(`apoiadores`). Os critérios com pouca amostra entram no fim, com `insuficiente` e sem papel.
+Os candidatos com amostra que a IA não escolheu ficam só em `contagens`.
+
+| Código | Quando | Nova tentativa |
+| --- | --- | --- |
+| `proposta` | resposta aceita | não |
+| `sem_candidato` | nenhum valor observado vira candidato; sem chamada e sem contagens | não |
+| `amostra_insuficiente` | nenhum candidato tem amostra; sem chamada | não |
+| `sem_proposta` | resposta válida e sem critério | não |
+| `provedor_sem_teto` | provedor sem teto de saída; sem chamada | não |
+| `limite_de_tokens` | o limite não cobre uma tentativa; sem chamada | não |
+| `prazo_esgotado` | o prazo acabou | não |
+| `falha_do_provedor` | exceção do provedor, inclusive recusa e saída fora do esquema | sim |
+| `resposta_invalida` | o executor devolveu outro tipo ou uma instância que não passa no esquema | sim |
+| `candidato_desconhecido` | identificador que não está na consulta | sim |
+| `candidato_repetido` | o mesmo identificador duas vezes | sim |
+| `papel_nao_permitido` | obrigatório ou impeditivo que a regra não permite | sim |
+| `justificativa_recusada` | texto em branco, com número ou recusado pelo filtro | sim |
+
+Qualquer defeito recusa a resposta inteira. O log leva só o código e as tentativas. Entrada
+fora do contrato levanta `ErroHistorico` (limite inválido, `ValueError`) antes de qualquer
+chamada. O conjunto de avaliação está em
+[`eval_set.json`](../../tests/proposta_icp_ia/eval_set.json), junto dos
+[testes](../../tests/proposta_icp_ia/test_proposta_icp_ia.py).

@@ -24,23 +24,25 @@ function recusar(): never {
   throw new FormatoInesperado("Formato inesperado.");
 }
 
-const texto: Leitor<string> = (v) => (typeof v === "string" ? v : recusar());
-const logico: Leitor<boolean> = (v) => (typeof v === "boolean" ? v : recusar());
-const inteiro: Leitor<number> = (v) =>
+export const texto: Leitor<string> = (v) =>
+  typeof v === "string" ? v : recusar();
+export const logico: Leitor<boolean> = (v) =>
+  typeof v === "boolean" ? v : recusar();
+export const inteiro: Leitor<number> = (v) =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : recusar();
 
-const ouNulo =
+export const ouNulo =
   <T>(ler: Leitor<T>): Leitor<T | null> =>
   (v) =>
     v === null ? null : ler(v);
 
-const lista =
+export const lista =
   <T>(ler: Leitor<T>): Leitor<T[]> =>
   (v) =>
     Array.isArray(v) ? v.map(ler) : recusar();
 
 /** Um objeto com estes campos; o que a API trouxer a mais é ignorado. */
-function objeto<T extends object>(
+export function objeto<T extends object>(
   campos: Campos<T>,
 ): Leitor<T> & { campos: string[] } {
   const nomes = Object.keys(campos) as (keyof T & string)[];
@@ -64,12 +66,15 @@ const procedencia = {
   desatualizada: logico,
 };
 const leitura = objeto<Leitura>({ valor: ouNulo(texto), ...procedencia });
-const comValor = objeto<LeituraComValor>({ valor: texto, ...procedencia });
+export const comValor = objeto<LeituraComValor>({
+  valor: texto,
+  ...procedencia,
+});
 
 const formaDoCampo = objeto<Campo>({ estado, leituras: lista(leitura) });
 
 /** Só `ausente` vem sem leitura, e só `restrito` vem sem valor. */
-const campo: Leitor<Campo> = (v) => {
+export const campo: Leitor<Campo> = (v) => {
   const lido = formaDoCampo(v);
   const semLeitura = lido.leituras.length === 0;
   const semValor = lido.leituras.some((l) => l.valor === null);

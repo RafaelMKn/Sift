@@ -1,0 +1,734 @@
+"""Prévia e geração da entrega de uma lista (#331).
+
+As duas passam pela mesma avaliação, feita no instante do pedido. A geração avalia e grava numa
+só transação de escrita e só devolve o arquivo depois de confirmada. O registro guarda códigos,
+`claim_id` e versão, nunca o valor de um contato. O texto livre que pareça trazer endereço fica de
+fora pela mesma função do dossiê (#459).
+"""
+
+import csv
+import io
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+from raio_x.empresas import Alvo, validar_workspace
+from raio_x.exportar.armazenamento import ArmazenamentoExportacoes, LeitorDeEmpresas
+from raio_x.exportar.endereco import parece_endereco
+from raio_x.exportar.fila import sanitizar
+from raio_x.exportar.modelo import (
+    COLUNAS_DA_ENTREGA,
+    DIREITOS,
+    VERSAO_DAS_COLUNAS,
+    Campo,
+    CodigoDeRecusa,
+    Colocacao,
+    Entrega,
+    ExportacaoRecusada,
+    Finalidade,
+    Membro,
+    MotivoDeExclusao,
+    MotivoDoCampo,
+    Previa,
+    Unidade,
+)
+from raio_x.exportar.texto import Contatos, legivel
+from raio_x.frescor import FrescorRecusado
+from raio_x.listas.bloqueio import (
+    Bloqueio,
+    ContatosDoAlvo,
+    TipoDeBloqueio,
+    tipos_bloqueados,
+)
+from raio_x.listas.erros import ListaRecusada
+from raio_x.listas.normalizacao import (
+    normalizar_dominio,
+    normalizar_email,
+    normalizar_telefone,
+)
+from raio_x.mascara_cpf import mascarar_cpf_no_nome
+
+if TYPE_CHECKING:
+    from raio_x.evidencias import ServicoEvidencias
+    from raio_x.evidencias.tipos import EvidenciaDoClaim
+    from raio_x.frescor import PoliticaFrescor
+    from raio_x.oportunidades.servico import AnaliseGravada
+    from raio_x.qualificacao import Qualification
+
+LIMITE = 2000
+_SEPARADOR = " | "
+_NORMALIZAR = {"telefone": normalizar_telefone, "email": normalizar_email}
+
+
+@dataclass(frozen=True, slots=True)
+class _Situacao:
+    """O Claim no instante do pedido. `vale`: observado e dentro do prazo."""
+
+    campo: str
+    original: str = field(repr=False)
+    vigente: str = field(repr=False)
+    vale: bool = False
+    evidencias: "tuple[EvidenciaDoClaim, ...]" = field(default=(), repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class _Identidade:
+    company_id: str
+    nome: str
+    cnpj: str | None
+    dominios: tuple[str, ...]
+
+
+def _normalizado(normalizar: Callable[[object], str], valor: object) -> str | None:
+    try:
+        return normalizar(valor)
+    except ListaRecusada:
+        return None
+
+
+# Campos cujo trecho pode sair nas colunas `evidencia` e `fonte`. Campo novo fica fora.
+_CAMPOS_DE_EVIDENCIA = frozenset(
+    {
+        "cnpj",
+        "situacao_cadastral",
+        "cnae_principal",
+        "uf",
+        "municipio_codigo",
+        "municipio_nome",
+        "canal_de_atendimento",
+        "meio_de_pagamento",
+        "planos_publicados",
+    }
+)
+# Lidos do site e que nem o texto livre pode repetir (#293).
+_CAMPOS_VEDADOS = ("endereco", "descricao_institucional", "perfil_social")
+
+
+def _corrido(texto: str) -> str:
+    return " ".join(legivel(texto).split()).casefold()
+
+
+class _Lead:
+    """Junta as células e o registro de um Lead que passou."""
+
+    def __init__(
+        self,
+        contatos: Contatos,
+        vedados: Collection[str],
+        enderecos: Collection[str],
+    ) -> None:
+        self.contatos = contatos
+        self.enderecos = tuple(enderecos)
+        self.vedados = {_corrido(v) for v in vedados if _corrido(v)}
+        self.celulas: dict[str, str] = {}
+        self.campos: list[Campo] = []
+
+    def texto(
+        self, coluna: str, valor: str | None, *, do_sistema: str = "", **origem: Any
+    ) -> None:
+        """Texto livre: sai mascarado, sem contato que não foi liberado e sem endereço.
+
+        `do_sistema` é o que o próprio Sift gravou, como o horário: entra depois, sem filtro.
+        """
+        if not valor:
+            return
+        if self.contatos.em(valor):
+            self.omitir(coluna, MotivoDoCampo.CONTATO_NO_TEXTO, **origem)
+            return
+        vedado = any(v in _corrido(valor) for v in self.vedados)
+        if vedado or parece_endereco(valor, self.enderecos):
+            self.omitir(coluna, MotivoDoCampo.DADO_VEDADO_NO_TEXTO, **origem)
+            return
+        self.celulas[coluna] = mascarar_cpf_no_nome(valor) + do_sistema
+        self.campos.append(Campo(coluna, **origem))
+
+    def valor(self, coluna: str, valor: str | None, **origem: Any) -> None:
+        if valor:
+            self.celulas[coluna] = valor
+            self.campos.append(Campo(coluna, **origem))
+
+    def omitir(self, coluna: str, motivo: MotivoDoCampo, **origem: Any) -> None:
+        self.campos.append(Campo(coluna, motivo=motivo, **origem))
+
+
+class Exportacoes:
+    """Entregas de um banco. Qualificação, análise, ranking e bloqueios vêm de quem chama.
+
+    `fonte_restrita` é `raio_x.execucao.analise.fonte_restrita_por_politica`: só um `False`
+    explícito libera o valor.
+    """
+
+    def __init__(
+        self,
+        armazenamento: ArmazenamentoExportacoes,
+        *,
+        empresas: LeitorDeEmpresas,
+        evidencias: "ServicoEvidencias",
+        frescor: "PoliticaFrescor",
+        fonte_restrita: Callable[[str], bool],
+        vigente: "Callable[[str, Alvo, str], Qualification | None]",
+        analise: "Callable[[str, Alvo, str], AnaliseGravada | None]",
+        bloqueios: Callable[[str], Iterable[Bloqueio]],
+        colocacoes: Callable[[str, str], Mapping[Alvo, Colocacao]] | None = None,
+        agora: Callable[[], datetime] = lambda: datetime.now(UTC),
+        novo_id: Callable[[], str] = lambda: uuid4().hex,
+    ) -> None:
+        self._arm = armazenamento
+        self._empresas = empresas
+        self._evidencias = evidencias
+        self._frescor = frescor
+        self._fonte_restrita = fonte_restrita
+        self._vigente = vigente
+        self._analise = analise
+        self._bloqueios = bloqueios
+        self._colocacoes = colocacoes
+        self._agora = agora
+        self._novo_id = novo_id
+
+    # ------------------------------------------------------------------ usos
+    def previa(self, workspace_id: str, unidades: Sequence[Unidade]) -> Previa:
+        """O que sai, o que fica fora e o motivo. Nada é gravado."""
+        ws = validar_workspace(workspace_id)
+        pedidas = _conferir(unidades)
+        with self._arm.lendo():
+            return self._avaliar(ws, pedidas, self._instante())
+
+    def gerar(
+        self,
+        workspace_id: str,
+        unidades: Sequence[Unidade],
+        *,
+        finalidade: Finalidade,
+        autor: str,
+    ) -> Entrega:
+        ws = validar_workspace(workspace_id)
+        pedidas = _conferir(unidades)
+        if not isinstance(finalidade, Finalidade) or not _e_texto(autor):
+            raise ExportacaoRecusada(CodigoDeRecusa.ENTRADA_INVALIDA)
+        with self._arm.escrevendo():
+            em = self._instante()
+            previa = self._avaliar(ws, pedidas, em)
+            entrega = Entrega(
+                self._novo_id(), ws, finalidade, em, autor, previa, _arquivo(previa)
+            )
+            self._gravar(entrega)
+        return entrega
+
+    def repetir(self, workspace_id: str, export_id: str, *, autor: str) -> Entrega:
+        """Gera de novo a mesma seleção, conferindo tudo outra vez."""
+        antiga = self.obter(workspace_id, export_id)
+        return self.gerar(
+            workspace_id,
+            [m.unidade for m in antiga.previa.membros],
+            finalidade=antiga.finalidade,
+            autor=autor,
+        )
+
+    def obter(self, workspace_id: str, export_id: str) -> Entrega:
+        """O registro do que saiu, sem valores e sem arquivo."""
+        ws = validar_workspace(workspace_id)
+        with self._arm.lendo():
+            execucao = self._arm.obter_execucao(ws, export_id)
+            if execucao is None:
+                raise ExportacaoRecusada(CodigoDeRecusa.EXPORTACAO_DESCONHECIDA)
+            campos: dict[int, list[Campo]] = {}
+            for x in self._arm.listar_campos(ws, export_id):
+                campos.setdefault(x["ordem"], []).append(_campo(x))
+            membros = tuple(
+                _membro(x, tuple(campos.get(x["ordem"], ())))
+                for x in self._arm.listar_membros(ws, export_id)
+            )
+        return Entrega(
+            export_id,
+            ws,
+            Finalidade(execucao["finalidade"]),
+            datetime.fromisoformat(execucao["criado_em"]),
+            execucao["criado_por"],
+            Previa(membros),
+        )
+
+    # ------------------------------------------------------------------ avaliação
+    def _instante(self) -> datetime:
+        return self._agora().astimezone(UTC)
+
+    def _avaliar(self, ws: str, unidades: tuple[Unidade, ...], em: datetime) -> Previa:
+        bloqueios = tuple(self._bloqueios(ws))
+        restritas = frozenset(self._arm.politicas_com_evidencia_restrita(ws))
+        colocacoes: dict[str, Mapping[Alvo, Colocacao]] = {}
+        if self._colocacoes is not None:
+            for oferta in {u.oferta_id for u in unidades}:
+                colocacoes[oferta] = self._colocacoes(ws, oferta)
+        return Previa(
+            tuple(
+                self._membro(
+                    ws,
+                    u,
+                    em,
+                    bloqueios,
+                    restritas,
+                    colocacoes.get(u.oferta_id, {}).get(u.alvo),
+                )
+                for u in unidades
+            )
+        )
+
+    def _identidade(self, ws: str, alvo: Alvo) -> _Identidade:
+        """De outro Workspace ou inexistente dá a mesma recusa."""
+        company_id: str | None = alvo.id
+        unidade = None
+        if alvo.tipo == "establishment":
+            unidade = self._empresas.obter_estabelecimento(ws, alvo.id)
+            company_id = unidade["company_id"] if unidade else None
+        lida = self._empresas.ler_empresa(ws, company_id, ()) if company_id else None
+        if lida is None or company_id is None:
+            raise ExportacaoRecusada(CodigoDeRecusa.ALVO_DESCONHECIDO)
+        company = lida["companies"][0]
+        cnpj = unidade["cnpj_completo"] if unidade else company["cnpj_raiz"]
+        dominios = self._empresas.dominios_para_bloqueio(
+            ws, (company_id,), self.de_plataforma
+        )[company_id]
+        return _Identidade(company_id, company["nome"], cnpj, dominios)
+
+    @staticmethod
+    def de_plataforma(url: str) -> bool:
+        """Rede social, marketplace ou agregador de links: não é domínio da empresa (#467)."""
+        from raio_x.coleta import _e_plataforma
+        from raio_x.site.extracao import _agregador
+
+        return _e_plataforma(url) or _agregador(url)
+
+    def _enderecos(self, ws: str, company_id: str) -> list[str]:
+        """Endereços da Company e das unidades, de qualquer política. Só servem para comparar."""
+        lida = self._empresas.ler_empresa(ws, company_id, ("endereco",))
+        if lida is None:
+            raise ExportacaoRecusada(CodigoDeRecusa.ALVO_DESCONHECIDO)
+        valores = [x["endereco"] for x in lida["unidades"]]
+        valores += [x["valor"] for x in lida["leituras"]]
+        alvos = [("company", company_id)]
+        alvos += [("establishment", x["establishment_id"]) for x in lida["unidades"]]
+        for tipo, id_ in alvos:
+            for claim_id in self._arm.claims_do_alvo(ws, tipo, id_, ("endereco",)):
+                valores += [v.valor for v in self._evidencias.historico(ws, claim_id)]
+        return [v for v in valores if v]
+
+    def _situacoes(
+        self, ws: str, alvo: Alvo, campos: Sequence[str], em: datetime
+    ) -> dict[str, _Situacao]:
+        ids = self._arm.claims_do_alvo(ws, alvo.tipo, alvo.id, campos)
+        return {i: self._situacao(ws, i, em) for i in ids}
+
+    def _situacao(self, ws: str, claim_id: str, em: datetime) -> _Situacao:
+        try:
+            s = self._evidencias.situacao_por_politica(
+                ws, claim_id, politica=self._frescor
+            )
+        except FrescorRecusado:
+            # Sem prazo calculável o Claim não vale, mas o valor ainda confere o bloqueio.
+            claim = self._evidencias.obter_claim(ws, claim_id)
+            if claim is None:
+                raise ExportacaoRecusada(CodigoDeRecusa.ALVO_DESCONHECIDO) from None
+            vigente = self._evidencias.valor_vigente(ws, claim_id)
+            return _Situacao(claim.campo, claim.valor, vigente)
+        vale = (
+            s.estado.value == "observado"
+            and s.vence_em is not None
+            and em <= s.vence_em
+        )
+        return _Situacao(
+            s.claim.campo, s.claim.valor, s.valor_vigente, vale, s.evidencias
+        )
+
+    def _restrito(self, ws: str, claim_id: str, restritas: frozenset[str]) -> bool:
+        linhas = self._arm.politicas_do_claim(ws, claim_id)
+        # Sem origem conhecida, conta como restrito.
+        return not linhas or any(
+            x["restrita"]
+            or x["politica_fonte"] in restritas
+            or self._fonte_restrita(x["politica_fonte"]) is not False
+            for x in linhas
+        )
+
+    def _membro(
+        self,
+        ws: str,
+        unidade: Unidade,
+        em: datetime,
+        bloqueios: tuple[Bloqueio, ...],
+        restritas: frozenset[str],
+        colocacao: Colocacao | None,
+    ) -> Membro:
+        alvo, oferta = unidade.alvo, unidade.oferta_id
+        identidade = self._identidade(ws, alvo)
+        contatos = self._situacoes(ws, alvo, tuple(_NORMALIZAR), em)
+        qualificacao = self._vigente(ws, alvo, oferta)
+        id_ = qualificacao.qualification_id if qualificacao else None
+
+        def fora(motivo: MotivoDeExclusao, detalhe: str | None = None) -> Membro:
+            return Membro(unidade, motivo, detalhe, id_)
+
+        # O bloqueio vem primeiro: vale mesmo para quem também deixou de passar.
+        try:
+            achados = tipos_bloqueados(
+                bloqueios,
+                ws,
+                alvo,
+                company_id=identidade.company_id,
+                contatos=_contatos_conhecidos(contatos.values(), identidade),
+            )
+        except ListaRecusada:
+            return fora(MotivoDeExclusao.NAO_CONFERIDO)
+        if achados:
+            return fora(MotivoDeExclusao.BLOQUEADO, achados[0].value)
+        if qualificacao is None:
+            return fora(MotivoDeExclusao.SEM_QUALIFICACAO)
+        recusa = _recusa_da_qualificacao(qualificacao, em)
+        if recusa is not None:
+            return fora(*recusa)
+        lead = self._montar(
+            ws, unidade, em, qualificacao, identidade, contatos, bloqueios, restritas
+        )
+        if colocacao is not None and colocacao.qualification_id == id_:
+            lead.valor("posicao", str(colocacao.posicao))
+            lead.celulas["versao_do_ranking"] = str(colocacao.versao)
+        else:
+            lead.omitir(
+                "posicao",
+                MotivoDoCampo.SEM_POSICAO
+                if colocacao is None
+                else MotivoDoCampo.RANKING_DE_OUTRA_QUALIFICACAO,
+            )
+            colocacao = None
+        return Membro(
+            unidade,
+            qualification_id=id_,
+            colocacao=colocacao,
+            campos=tuple(lead.campos),
+            celulas=lead.celulas,
+        )
+
+    def _montar(
+        self,
+        ws: str,
+        unidade: Unidade,
+        em: datetime,
+        qualificacao: "Qualification",
+        identidade: _Identidade,
+        contatos: "dict[str, _Situacao]",
+        bloqueios: tuple[Bloqueio, ...],
+        restritas: frozenset[str],
+    ) -> _Lead:
+        confirmados = {
+            r.id
+            for g in qualificacao.gates
+            if g.gate.value == "contato"
+            for r in g.referencias
+        }
+        liberados, omitidos = self._contatos_do_lead(
+            ws, em, contatos, confirmados, restritas
+        )
+        permitidos = {chave for _, chave, _, _ in liberados}
+        todos = {
+            chave
+            for s in contatos.values()
+            for bruto in (s.original, s.vigente)
+            if (chave := _normalizado(_NORMALIZAR[s.campo], bruto))
+        }
+        bloqueados = {
+            b.valor
+            for b in bloqueios
+            if b.ativo
+            and b.tipo
+            in (TipoDeBloqueio.TELEFONE, TipoDeBloqueio.EMAIL, TipoDeBloqueio.DOMINIO)
+        }
+        lead = _Lead(
+            Contatos(permitidos, (todos - permitidos) | bloqueados, identidade.cnpj),
+            [
+                valor
+                for s in self._situacoes(ws, unidade.alvo, _CAMPOS_VEDADOS, em).values()
+                for valor in (s.original, s.vigente)
+            ],
+            self._enderecos(ws, identidade.company_id),
+        )
+        lead.celulas.update(
+            alvo_tipo=unidade.alvo.tipo,
+            alvo_id=unidade.alvo.id,
+            oferta_id=unidade.oferta_id,
+            data=em.date().isoformat(),
+        )
+        lead.texto("nome", identidade.nome)
+        lead.valor("cnpj", identidade.cnpj)
+        for coluna, campo_do_claim in (("telefones", "telefone"), ("emails", "email")):
+            do_tipo = [x for x in liberados if x[0] == campo_do_claim]
+            if do_tipo:
+                lead.celulas[coluna] = _SEPARADOR.join(x[2] for x in do_tipo)
+                lead.campos.extend(x[3] for x in do_tipo)
+        lead.campos.extend(omitidos)
+        self._segmento(ws, unidade.alvo, em, restritas, lead)
+        self._da_analise(ws, unidade, em, restritas, lead)
+        return lead
+
+    def _contatos_do_lead(
+        self,
+        ws: str,
+        em: datetime,
+        contatos: "dict[str, _Situacao]",
+        confirmados: set[str],
+        restritas: frozenset[str],
+    ) -> tuple[list[tuple[str, str, str, Campo]], list[Campo]]:
+        """Só sai contato que passou no gate `contato`, ainda vale e é de fonte liberada."""
+        liberados: list[tuple[str, str, str, Campo]] = []
+        omitidos: list[Campo] = []
+        for claim_id, s in contatos.items():
+            tipo = s.campo
+            chave = _normalizado(_NORMALIZAR[tipo], s.vigente)
+            if claim_id not in confirmados or chave is None:
+                motivo = MotivoDoCampo.SEM_ORIGEM_CONFIRMADA
+            elif self._restrito(ws, claim_id, restritas):
+                motivo = MotivoDoCampo.FONTE_RESTRITA
+            elif not s.vale:
+                motivo = MotivoDoCampo.DESATUALIZADO
+            else:
+                campo = self._origem(ws, tipo, claim_id)
+                liberados.append((tipo, chave, s.vigente, campo))
+                continue
+            omitidos.append(Campo(tipo, claim_id=claim_id, motivo=motivo))
+        return liberados, omitidos
+
+    def _origem(self, ws: str, campo: str, claim_id: str) -> Campo:
+        linhas = self._arm.politicas_do_claim(ws, claim_id)
+        return Campo(
+            campo,
+            claim_id=claim_id,
+            claim_versao=len(self._evidencias.historico(ws, claim_id)),
+            politica_fonte=linhas[0]["politica_fonte"] if linhas else None,
+        )
+
+    def _segmento(
+        self,
+        ws: str,
+        alvo: Alvo,
+        em: datetime,
+        restritas: frozenset[str],
+        lead: _Lead,
+    ) -> None:
+        """O CNAE principal, quando há um só valor vigente e de fonte liberada."""
+        usaveis = []
+        for claim_id, s in self._situacoes(ws, alvo, ("cnae_principal",), em).items():
+            if self._restrito(ws, claim_id, restritas):
+                lead.omitir("segmento", MotivoDoCampo.FONTE_RESTRITA, claim_id=claim_id)
+            elif s.vale:
+                usaveis.append((claim_id, s.vigente))
+        if len({valor for _, valor in usaveis}) == 1:
+            claim_id, valor = usaveis[0]
+            origem = self._origem(ws, "segmento", claim_id)
+            lead.texto(
+                "segmento",
+                valor,
+                claim_id=claim_id,
+                claim_versao=origem.claim_versao,
+                politica_fonte=origem.politica_fonte,
+            )
+
+    def _da_analise(
+        self,
+        ws: str,
+        unidade: Unidade,
+        em: datetime,
+        restritas: frozenset[str],
+        lead: _Lead,
+    ) -> None:
+        """Fit, hipótese, pergunta e Evidência vêm da análise, se o que ela cita ainda vale."""
+        analise = self._analise(ws, unidade.alvo, unidade.oferta_id)
+        if analise is None:
+            return
+        oportunidade = analise.oportunidade
+        if oportunidade.fit_nota is not None:
+            lead.valor("fit", str(oportunidade.fit_nota))
+        citados = {
+            c.claim_id: self._situacao(ws, c.claim_id, em)
+            for c in oportunidade.citacoes()
+        }
+        motivo = None
+        if any(self._restrito(ws, i, restritas) for i in citados):
+            motivo = MotivoDoCampo.FONTE_RESTRITA
+        elif not citados or not all(s.vale for s in citados.values()):
+            motivo = MotivoDoCampo.DESATUALIZADO
+        if motivo is not None:
+            for coluna in ("hipotese", "pergunta", "evidencia"):
+                lead.omitir(coluna, motivo)
+            return
+        briefing = analise.briefing
+        lead.texto("hipotese", _SEPARADOR.join(h.enunciado for h in briefing.hipoteses))
+        lead.texto("pergunta", _SEPARADOR.join(p.texto for p in briefing.perguntas))
+        self._evidencia(citados, lead)
+
+    def _evidencia(self, citados: dict[str, _Situacao], lead: _Lead) -> None:
+        """O trecho mais recente que sustenta um Claim citado de um campo permitido."""
+        apoios = [
+            e.evidencia
+            for s in citados.values()
+            if s.campo in _CAMPOS_DE_EVIDENCIA
+            for e in s.evidencias
+            if e.ref.relevancia.value == "sustenta" and not e.evidencia.restrita
+        ]
+        if not apoios:
+            return
+        ultima = max(apoios, key=lambda e: (e.coletada_em, e.evidence_id))
+        origem = {"evidence_id": ultima.evidence_id}
+        lead.texto("evidencia", ultima.trecho, **origem)
+        coleta = f" ({ultima.coletada_em})"
+        lead.texto("fonte", ultima.url_origem, do_sistema=coleta, **origem)
+
+    # ------------------------------------------------------------------ registro
+    def _gravar(self, entrega: Entrega) -> None:
+        ws, previa = entrega.workspace_id, entrega.previa
+        self._arm.inserir_execucao(
+            ws,
+            {
+                "export_id": entrega.export_id,
+                "finalidade": entrega.finalidade.value,
+                "direitos": DIREITOS,
+                "versao_das_colunas": VERSAO_DAS_COLUNAS,
+                "incluidos": len(previa.incluidos),
+                "excluidos": len(previa.excluidos),
+                "campos_omitidos": previa.campos_omitidos,
+                "criado_em": entrega.criado_em.isoformat(),
+                "criado_por": entrega.criado_por,
+            },
+        )
+        for ordem, m in enumerate(previa.membros, 1):
+            colocacao = m.colocacao
+            self._arm.inserir_membro(
+                ws,
+                {
+                    "export_id": entrega.export_id,
+                    "ordem": ordem,
+                    "alvo_tipo": m.unidade.alvo.tipo,
+                    "alvo_id": m.unidade.alvo.id,
+                    "oferta_id": m.unidade.oferta_id,
+                    "motivo": None if m.motivo is None else m.motivo.value,
+                    "detalhe": m.detalhe,
+                    "qualification_id": m.qualification_id,
+                    "ranking_id": colocacao.ranking_id if colocacao else None,
+                    "posicao": colocacao.posicao if colocacao else None,
+                    "ranking_versao": colocacao.versao if colocacao else None,
+                },
+            )
+            for sequencia, c in enumerate(m.campos, 1):
+                self._arm.inserir_campo(
+                    ws,
+                    {
+                        "export_id": entrega.export_id,
+                        "ordem": ordem,
+                        "sequencia": sequencia,
+                        "campo": c.campo,
+                        "claim_id": c.claim_id,
+                        "claim_versao": c.claim_versao,
+                        "evidence_id": c.evidence_id,
+                        "politica_fonte": c.politica_fonte,
+                        "motivo": None if c.motivo is None else c.motivo.value,
+                    },
+                )
+
+
+def _e_texto(valor: object) -> bool:
+    return isinstance(valor, str) and bool(valor.strip()) and len(valor) <= 200
+
+
+def _conferir(unidades: Sequence[Unidade]) -> tuple[Unidade, ...]:
+    pedidas = tuple(unidades)
+    if not pedidas or not all(
+        isinstance(u, Unidade) and isinstance(u.alvo, Alvo) and _e_texto(u.oferta_id)
+        for u in pedidas
+    ):
+        raise ExportacaoRecusada(CodigoDeRecusa.ENTRADA_INVALIDA)
+    if len(pedidas) > LIMITE:
+        raise ExportacaoRecusada(CodigoDeRecusa.LIMITE_EXCEDIDO)
+    if len(set(pedidas)) != len(pedidas):
+        raise ExportacaoRecusada(CodigoDeRecusa.UNIDADE_REPETIDA)
+    return pedidas
+
+
+def _contatos_conhecidos(
+    situacoes: Iterable[_Situacao], identidade: _Identidade
+) -> ContatosDoAlvo:
+    """Valor original e vigente de cada contato: a correção não libera um bloqueado."""
+    valores: dict[str, set[str]] = {"telefone": set(), "email": set()}
+    for s in situacoes:
+        for bruto in (s.original, s.vigente):
+            # O que não normaliza não sai nem casaria com um bloqueio.
+            chave = _normalizado(_NORMALIZAR[s.campo], bruto)
+            if chave is not None:
+                valores[s.campo].add(chave)
+    dominios = {_normalizado(normalizar_dominio, d) for d in identidade.dominios}
+    return ContatosDoAlvo(
+        tuple(sorted(d for d in dominios if d)),
+        tuple(sorted(valores["telefone"])),
+        tuple(sorted(valores["email"])),
+    )
+
+
+def _recusa_da_qualificacao(
+    qualificacao: "Qualification", em: datetime
+) -> tuple[MotivoDeExclusao, str | None] | None:
+    estado = qualificacao.estado.value
+    vencida = qualificacao.valida_ate is not None and em > qualificacao.valida_ate
+    if estado == "stale" or vencida:
+        motivos = getattr(qualificacao, "motivos_de_stale", ())
+        detalhe = motivos[0].value if motivos else "vencida"
+        return MotivoDeExclusao.QUALIFICACAO_DESATUALIZADA, detalhe
+    if estado == "actionable":
+        return None
+    detalhe = next(
+        (g.gate.value for g in qualificacao.gates if g.resultado.value != "passou"),
+        None,
+    )
+    if estado == "blocked":
+        return MotivoDeExclusao.BLOQUEADO, detalhe
+    return MotivoDeExclusao.NAO_ACIONAVEL, detalhe
+
+
+def _arquivo(previa: Previa) -> str:
+    """CSV pt-BR em memória, com BOM, `;` e CRLF."""
+    saida = io.StringIO(newline="")
+    saida.write("\ufeff")
+    escritor = csv.writer(
+        saida, delimiter=";", lineterminator="\r\n", quoting=csv.QUOTE_MINIMAL
+    )
+    escritor.writerow(COLUNAS_DA_ENTREGA)
+    for membro in previa.incluidos:
+        escritor.writerow(
+            sanitizar(membro.celulas.get(coluna, "")) for coluna in COLUNAS_DA_ENTREGA
+        )
+    return saida.getvalue()
+
+
+def _campo(x: Mapping[str, Any]) -> Campo:
+    return Campo(
+        x["campo"],
+        x["claim_id"],
+        x["claim_versao"],
+        x["evidence_id"],
+        x["politica_fonte"],
+        None if x["motivo"] is None else MotivoDoCampo(x["motivo"]),
+    )
+
+
+def _membro(x: Mapping[str, Any], campos: tuple[Campo, ...]) -> Membro:
+    colocacao = (
+        None
+        if x["ranking_id"] is None
+        else Colocacao(
+            x["ranking_id"], x["posicao"], x["ranking_versao"], x["qualification_id"]
+        )
+    )
+    return Membro(
+        Unidade(Alvo(x["alvo_tipo"], x["alvo_id"]), x["oferta_id"]),
+        None if x["motivo"] is None else MotivoDeExclusao(x["motivo"]),
+        x["detalhe"],
+        x["qualification_id"],
+        colocacao,
+        campos,
+    )

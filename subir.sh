@@ -48,7 +48,13 @@ if [ "$RAPIDO" = 0 ]; then
   fi
   if [ -x .venv/bin/python ]; then PY=.venv/bin/python; else PY=.venv/Scripts/python.exe; fi
 
-  [ -f .env ] || { passo "Criando .env a partir de .env.example"; cp .env.example .env; }
+  # Versão instalada por scripts/implantar.sh (tem .implantacao): o .env vale o da raiz da instalação, e
+  # um .env criado aqui, sem chaves, passaria na frente dele (#435).
+  if [ -f .implantacao ]; then
+    passo "Versão instalada: o .env não é criado aqui; use o da raiz da instalação"
+  elif [ ! -f .env ]; then
+    passo "Criando .env a partir de .env.example"; cp .env.example .env
+  fi
 
   passo "Instalando dependências do front"
   (cd web && if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi)

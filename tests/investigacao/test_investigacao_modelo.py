@@ -35,6 +35,8 @@ from raio_x.execucao.investigacao_modelo import (
 from raio_x.orquestracao import CodigoDeParada
 
 CODIGOS = {
+    "investigacao_inexistente",
+    "conflito_atualizacao",
     "prospeccao_nao_selecionada",
     "orcamento_ja_confirmado",
     "orcamento_invalido",
@@ -199,6 +201,9 @@ def test_o_bloco_do_monitor_segue_o_contrato() -> None:
             "fechado": False,
         },
         "parada": {"codigo": "meta_atingida", "natureza": "fim_normal"},
+        "analise": None,
+        "qualificacao": None,
+        "meta_atingida": False,
     }
 
 
@@ -232,6 +237,7 @@ def test_o_repr_nao_traz_dominio_identidade_nem_nome() -> None:
 def test_a_porta_tem_as_operacoes_do_contrato() -> None:
     operacoes = {n for n in vars(PortaInvestigacao) if not n.startswith("_")}
     assert operacoes == {
+        "atualizar",
         "consultar",
         "iniciar",
         "informar_sites",
@@ -242,6 +248,8 @@ def test_a_porta_tem_as_operacoes_do_contrato() -> None:
         "retomar",
         "proxima",
         "executar",
+        "reanalisar",
+        "a_ler",
     }
 
 
@@ -308,6 +316,7 @@ def test_natureza_de_cada_parada(natureza, codigos):
         lambda: MetaDaInvestigacao("cnpj", False),
         lambda: ParadaDaInvestigacao(None),
         lambda: _investigacao(aguardando="site"),
+        lambda: _investigacao(meta_atingida=1),
         lambda: _investigacao(meta={}),
         lambda: _investigacao(estado=1),
         lambda: PaginaDeInvestigacoes(("item",), None, 1),

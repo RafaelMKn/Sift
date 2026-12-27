@@ -18,12 +18,12 @@ import re
 import shutil
 import sqlite3
 import tempfile
-import zlib
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from raio_x.erros import ErroBackup
+from raio_x.db.sqlite_observacoes import validar_descartes, descomprimir_pagina
+from raio_x.erros import ErroBackup, ErroPersistencia
 
 PASTA_BANCO = "banco"
 # Os mesmos nomes de `raio_x.db.sqlite` (`ARQUIVO_TRANSACIONAL`, `ARQUIVO_SNAPSHOTS`); um teste confere.
@@ -176,7 +176,7 @@ def conferir_banco(caminho: Path) -> dict[str, Any]:
 
 
 def conferir_referencias(transacional: Path, snapshots: Path) -> None:
-    """Todo Snapshot referenciado tem conteúdo, e o conteúdo bate com o SHA-256 e o tamanho."""
+    """Exige conteúdo íntegro ou descarte comprovado para todas as referências."""
     try:
         con = sqlite3.connect(_uri(transacional, "mode=ro&immutable=1"), uri=True)
     except sqlite3.Error as exc:
@@ -185,24 +185,19 @@ def conferir_referencias(transacional: Path, snapshots: Path) -> None:
         ) from exc
     try:
         con.execute("ATTACH DATABASE ? AS s", (_uri(snapshots, "mode=ro&immutable=1"),))
-        sem_conteudo = con.execute(
-            "SELECT count(*) FROM main.snapshot r WHERE NOT EXISTS ("
-            "SELECT 1 FROM s.conteudo c WHERE c.workspace_id = r.workspace_id "
-            "AND c.sha256 = r.sha256 AND c.tamanho = r.tamanho)"
-        ).fetchone()[0]
-        if sem_conteudo:
+        if not validar_descartes(con):
             raise ErroBackup(
-                f"{sem_conteudo} Snapshot(s) sem conteúdo no banco de snapshots: backup incompleto."
+                "Snapshot(s) sem conteúdo ou com descarte inconsistente: backup incompleto."
             )
         for sha, tamanho, dados in con.execute(
-            "SELECT sha256, tamanho, dados FROM s.conteudo"
+            "SELECT sha256,tamanho,dados FROM s.conteudo"
         ):
-            conteudo = zlib.decompress(dados)
-            if len(conteudo) != tamanho or hashlib.sha256(conteudo).hexdigest() != sha:
-                raise ErroBackup(
-                    "Conteúdo de Snapshot não confere com o SHA-256 ou o tamanho gravados."
-                )
-    except (sqlite3.Error, zlib.error) as exc:
+            descomprimir_pagina(sha, tamanho, dados)
+    except ErroPersistencia:
+        raise ErroBackup(
+            "Conteúdo de Snapshot não confere com o SHA-256 ou o tamanho gravados."
+        ) from None
+    except sqlite3.Error as exc:
         raise ErroBackup(
             f"Bancos de snapshots ilegíveis ({type(exc).__name__})."
         ) from exc

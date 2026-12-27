@@ -18,29 +18,74 @@ from raio_x.erros import ErroPersistencia
 WS = "ws-sintetico"
 AGORA = "2026-01-15T12:00:00+00:00"
 SHA = "a" * 64
+GATES = (
+    "identidade",
+    "cadastro_ativo",
+    "icp",
+    "fit",
+    "oportunidade",
+    "contato",
+    "abordagem",
+    "bloqueios",
+)
 
 
 # Gatilho `BEFORE DELETE` -> tabela, nos dois arquivos.
 GATILHOS_DE_DELETE = {
+    "briefing_versao_imutavel_delete": "briefing_versao",
     "claim_evidence_imutavel_delete": "claim_evidence",
     "claim_evidence_ref_imutavel_delete": "claim_evidence_ref",
     "claim_imutavel_delete": "claim",
     "claim_revision_imutavel_delete": "claim_revision",
+    "confirmacao_de_site_desfeita_sem_delete": "confirmacao_de_site_desfeita",
+    "confirmacao_de_site_sem_delete": "confirmacao_de_site",
+    "contact_block_imutavel_delete": "contact_block",
+    "delivery_history_imutavel_delete": "delivery_history",
     "disjuntor_fonte_sem_delete": "disjuntor_fonte",
     "evidence_imutavel_delete": "evidence",
+    "export_member_campo_imutavel_delete": "export_member_campo",
+    "export_member_imutavel_delete": "export_member",
+    "export_run_imutavel_delete": "export_run",
     "field_observation_imutavel_delete": "field_observation",
+    "gate_result_claim_imutavel_delete": "gate_result_claim",
+    "gate_result_evidencia_imutavel_delete": "gate_result_evidencia",
+    "gate_result_imutavel_delete": "gate_result",
     "grafo_acao_imutavel_delete": "grafo_acao",
     "grafo_aresta_imutavel_delete": "grafo_aresta",
     "grafo_descarte_imutavel_delete": "grafo_descarte",
     "grafo_no_imutavel_delete": "grafo_no",
+    "icp_ativacao_imutavel_delete": "icp_ativacao",
+    "icp_imutavel_delete": "icp",
     "investigation_run_sem_delete": "investigation_run",
+    "lead_list_imutavel_delete": "lead_list",
+    "list_membership_evento_imutavel_delete": "list_membership_evento",
+    "list_membership_imutavel_delete": "list_membership",
     "migracao_lead_imutavel_delete": "migracao_lead",
+    "oportunidade_claim_evidencia_imutavel_delete": "oportunidade_claim_evidencia",
+    "oportunidade_claim_imutavel_delete": "oportunidade_claim",
+    "oportunidade_contraindicacao_claim_imutavel_delete": "oportunidade_contraindicacao_claim",
+    "oportunidade_contraindicacao_imutavel_delete": "oportunidade_contraindicacao",
+    "oportunidade_fit_evidencia_imutavel_delete": "oportunidade_fit_evidencia",
+    "oportunidade_fit_imutavel_delete": "oportunidade_fit",
+    "oportunidade_imutavel_delete": "oportunidade",
+    "oportunidade_proposicao_imutavel_delete": "oportunidade_proposicao",
+    "oportunidade_vigencia_imutavel_delete": "oportunidade_vigencia",
     "orcamento_gasto_imutavel_delete": "orcamento_gasto",
     "orcamento_sem_delete": "orcamento",
     "orcamento_violacao_imutavel_delete": "orcamento_violacao",
     "posse_orquestrador_sem_delete": "posse_orquestrador",
     "prospecting_candidate_nao_apaga": "prospecting_candidate",
     "prospecting_run_nao_apaga": "prospecting_run",
+    "qualification_execucao_imutavel_delete": "qualification_execucao",
+    "qualification_imutavel_delete": "qualification",
+    "qualification_policy_ativacao_imutavel_delete": "qualification_policy_ativacao",
+    "qualification_policy_imutavel_delete": "qualification_policy",
+    "qualification_vigencia_imutavel_delete": "qualification_vigencia",
+    "ranking_policy_imutavel_delete": "ranking_policy",
+    "ranking_policy_ativacao_imutavel_delete": "ranking_policy_ativacao",
+    "ranking_result_imutavel_delete": "ranking_result",
+    "ranking_item_imutavel_delete": "ranking_item",
+    "ranking_vigencia_imutavel_delete": "ranking_vigencia",
     "registro_legado_imutavel_delete": "registro_legado",
     "run_event_imutavel_delete": "run_event",
     "snapshot_imutavel_delete": "snapshot",
@@ -80,6 +125,10 @@ def _conferir_gatilhos(conexoes: list[sqlite3.Connection]) -> None:
 
 _RECURSO = {"recurso_tipo": "dominio", "recurso_valor": "example.com"}
 _EXECUCAO = {"investigation_run_id": "run-1"}
+_ANALISE = {"oportunidade_id": "op-1"}
+_ICP = {"icp_id": "icp-1", "versao": 1}
+_POLITICA = {"policy_id": "pol-1", "versao": 1}
+_QUALIFICACAO = {"qualification_id": "q-1"}
 _NO = {"tipo": "dominio", "valor": "example.com", "criado_em": AGORA}
 
 # Na ordem das chaves estrangeiras. `None` no lugar da troca: tabela que só serve de apoio.
@@ -385,6 +434,389 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
         {"investigation_run_id": "run-1", "geracao": 2, "expira_us": 0},
         {"geracao": 1},
     ),
+    (
+        "oportunidade",
+        {
+            **_ANALISE,
+            "alvo_tipo": "company",
+            "alvo_id": "c-1",
+            "oferta_id": "o-1",
+            "oferta_sha256": SHA,
+            "chave_de_entrada": SHA,
+            "chave_da_ia": "sem_ia",
+            "versao_regras": "1",
+            "estado": "contraindicada",
+            "motivos": "[]",
+            "criada_em": AGORA,
+            "conteudo_sha256": SHA,
+        },
+        {"estado": "pendente"},
+    ),
+    (
+        "oportunidade_fit",
+        {
+            **_ANALISE,
+            "estado": "pontuado",
+            "nota": 7,
+            "chave_do_fit": SHA,
+            "codigo": "calculado",
+        },
+        {"nota": 10},
+    ),
+    ("oportunidade_fit_evidencia", {**_ANALISE, "evidence_id": "ce-1"}, {}),
+    (
+        "oportunidade_proposicao",
+        {**_ANALISE, "codigo": "proposta", "condicoes": "[]"},
+        {"hipotese": "Outra."},
+    ),
+    (
+        "oportunidade_claim",
+        {
+            **_ANALISE,
+            "claim_id": "cl-1",
+            "papel": "contraindicacao",
+            "marca": SHA,
+            "citado": 1,
+        },
+        {"citado": 0},
+    ),
+    (
+        "oportunidade_claim_evidencia",
+        {**_ANALISE, "claim_id": "cl-1", "evidence_id": "ce-1"},
+        {},
+    ),
+    (
+        "oportunidade_contraindicacao",
+        {**_ANALISE, "posicao": 0, "descricao": "Já resolvido."},
+        {"descricao": "Outra."},
+    ),
+    (
+        "oportunidade_contraindicacao_claim",
+        {**_ANALISE, "posicao": 0, "claim_id": "cl-1"},
+        {},
+    ),
+    (
+        "oportunidade_vigencia",
+        {**_ANALISE, "sequencia": 1, "em": AGORA},
+        {"em": "outra"},
+    ),
+    (
+        "briefing_versao",
+        {
+            **_ANALISE,
+            "versao": 2,
+            "autor": "revisora-1",
+            "motivo": "ajuste",
+            "texto_da_pessoa": "Texto sintético.",
+            "em": AGORA,
+            "conteudo_sha256": SHA,
+        },
+        {"texto_da_pessoa": "Outro."},
+    ),
+    (
+        "icp",
+        {
+            **_ICP,
+            "obrigatorios": '["a"]',
+            "impeditivos": "[]",
+            "opcionais": "[]",
+            "criado_em": AGORA,
+        },
+        {"obrigatorios": '["b"]'},
+    ),
+    (
+        "qualification_policy",
+        {**_POLITICA, "limiar_de_fit": 7, "criado_em": AGORA},
+        {"limiar_de_fit": 1},
+    ),
+    (
+        "icp_ativacao",
+        {**_ICP, "sequencia": 1, "autor": "revisora-1", "em": AGORA},
+        {"autor": "outra"},
+    ),
+    (
+        "qualification_policy_ativacao",
+        {**_POLITICA, "sequencia": 1, "autor": "revisora-1", "em": AGORA},
+        {"autor": "outra"},
+    ),
+    *(
+        (
+            "gate_result",
+            {
+                **_QUALIFICACAO,
+                "gate_result_id": f"g-{gate}",
+                "gate": gate,
+                "resultado": "desconhecido",
+                "codigo": "sem_dado",
+            },
+            {"resultado": "passou", "codigo": "atendido"},
+        )
+        for gate in GATES
+    ),
+    (
+        "gate_result_claim",
+        {"gate_result_id": "g-contato", "claim_id": "cl-1", "marca": SHA},
+        {"marca": "b" * 64},
+    ),
+    (
+        "gate_result_evidencia",
+        {"gate_result_id": "g-fit", "evidence_id": "ce-1", "marca": SHA},
+        {"marca": "b" * 64},
+    ),
+    (
+        "qualification",
+        {
+            **_QUALIFICACAO,
+            "alvo_tipo": "company",
+            "alvo_id": "c-1",
+            "oferta_id": "o-1",
+            "icp_id": "icp-1",
+            "icp_versao": 1,
+            "policy_id": "pol-1",
+            "policy_versao": 1,
+            "chave_da_entrada": SHA,
+            "estado": "pending",
+            "criada_em": AGORA,
+            "valida_ate": AGORA,
+            "conteudo_sha256": SHA,
+        },
+        {"estado": "actionable"},
+    ),
+    (
+        "qualification_vigencia",
+        {**_QUALIFICACAO, "sequencia": 1, "em": AGORA},
+        {"em": "2026-01-02T00:00:00+00:00"},
+    ),
+    (
+        "qualification_execucao",
+        {**_QUALIFICACAO, "investigation_run_id": "run-1", "em": AGORA},
+        {"em": "2026-01-02T00:00:00+00:00"},
+    ),
+    (
+        "lead_list",
+        {"list_id": "l-1", "oferta_id": "o-1", "nome": "Lista", "criada_em": AGORA},
+        {"nome": "Outra"},
+    ),
+    (
+        "list_membership",
+        {
+            "membership_id": "m-1",
+            "list_id": "l-1",
+            "alvo_tipo": "company",
+            "alvo_id": "c-1",
+            "oferta_id": "o-1",
+            "escopo": "geral",
+        },
+        {"membership_id": "m-2"},
+    ),
+    (
+        "list_membership_evento",
+        {
+            "membership_id": "m-1",
+            "sequencia": 1,
+            "presente": 1,
+            "motivo": "selecao",
+            "em": AGORA,
+        },
+        {"motivo": "inclusao_manual"},
+    ),
+    (
+        "delivery_history",
+        {
+            "alvo_tipo": "company",
+            "alvo_id": "c-1",
+            "oferta_id": "o-1",
+            "escopo": "geral",
+            "entregue_em": AGORA,
+        },
+        {"entregue_em": "2026-01-16T12:00:00+00:00"},
+    ),
+    (
+        "contact_block",
+        {
+            "bloqueio_id": "b-1",
+            "tipo": "dominio",
+            "valor": "example.com",
+            "motivo": "reclamacao",
+            "criado_em": AGORA,
+            "criado_por": "revisora-1",
+        },
+        {"motivo": "contato_errado"},
+    ),
+    # Uma segunda qualificação, `actionable`, para o item do ranking (0015).
+    *(
+        (
+            "gate_result",
+            {
+                "qualification_id": "q-2",
+                "gate_result_id": f"g2-{gate}",
+                "gate": gate,
+                "resultado": "passou",
+                "codigo": "atendido",
+            },
+            None,
+        )
+        for gate in GATES
+    ),
+    # Gate `passou` precisa de referência, menos o de bloqueios.
+    *(
+        (
+            "gate_result_claim",
+            {"gate_result_id": f"g2-{gate}", "claim_id": "cl-1", "marca": SHA},
+            None,
+        )
+        for gate in GATES
+        if gate != "bloqueios"
+    ),
+    (
+        "qualification",
+        {
+            "qualification_id": "q-2",
+            "alvo_tipo": "company",
+            "alvo_id": "c-1",
+            "oferta_id": "o-1",
+            "icp_id": "icp-1",
+            "icp_versao": 1,
+            "policy_id": "pol-1",
+            "policy_versao": 1,
+            "chave_da_entrada": "b" * 64,
+            "estado": "actionable",
+            "criada_em": AGORA,
+            "valida_ate": AGORA,
+            "conteudo_sha256": SHA,
+        },
+        None,
+    ),
+    (
+        "ranking_policy",
+        {
+            "policy_id": "pesos",
+            "versao": 1,
+            "fit": 40,
+            "icp_opcional": 25,
+            "forca_da_oportunidade": 20,
+            "cobertura": 15,
+            "criado_em": AGORA,
+        },
+        {"fit": 41, "cobertura": 14},
+    ),
+    (
+        "ranking_policy_ativacao",
+        {
+            "sequencia": 1,
+            "policy_id": "pesos",
+            "versao": 1,
+            "autor": "sistema",
+            "em": AGORA,
+        },
+        {"autor": "outra"},
+    ),
+    (
+        "ranking_item",
+        {
+            "ranking_id": "rk-1",
+            "alvo_tipo": "company",
+            "alvo_id": "c-1",
+            "qualification_id": "q-2",
+            "posicao": 1,
+            "incompleto": 0,
+            "pontos": "1.0000",
+            "nota": "1.00",
+            "contribuicoes": "[]",
+        },
+        {"nota": "2.00"},
+    ),
+    (
+        "ranking_result",
+        {
+            "ranking_id": "rk-1",
+            "oferta_id": "o-1",
+            "chave_da_coorte": SHA,
+            "policy_id": "pesos",
+            "versao": 1,
+            "icp_id": "icp-1",
+            "icp_versao": 1,
+            "icp_tem_opcional": 0,
+            "qualificacao_policy_id": "pol-1",
+            "qualificacao_policy_versao": 1,
+            "criado_em": AGORA,
+            "conteudo_sha256": SHA,
+        },
+        {"chave_da_coorte": "b" * 64},
+    ),
+    (
+        "ranking_vigencia",
+        {"sequencia": 1, "ranking_id": "rk-1", "em": AGORA},
+        {"em": "2026-01-02T00:00:00+00:00"},
+    ),
+    (
+        "export_run",
+        {
+            "export_id": "x-1",
+            "finalidade": "revisao_interna",
+            "direitos": "contato_institucional",
+            "versao_das_colunas": 1,
+            "incluidos": 1,
+            "excluidos": 0,
+            "campos_omitidos": 0,
+            "criado_em": AGORA,
+            "criado_por": "revisora-1",
+        },
+        {"criado_por": "revisora-2"},
+    ),
+    (
+        "export_member",
+        {
+            "export_id": "x-1",
+            "ordem": 1,
+            "alvo_tipo": "company",
+            "alvo_id": "c-1",
+            "oferta_id": "o-1",
+        },
+        {"oferta_id": "o-2"},
+    ),
+    (
+        "export_member_campo",
+        {"export_id": "x-1", "ordem": 1, "sequencia": 1, "campo": "nome"},
+        {"campo": "cnpj"},
+    ),
+    ("company", {"company_id": "emp-1", "nome": "Empresa", "criado_em": AGORA}, None),
+    (
+        "establishment",
+        {
+            "establishment_id": "est-1",
+            "company_id": "emp-1",
+            "cnpj_completo": "11222333000181",
+            "endereco": "Rua Exemplo, 1",
+            "criado_em": AGORA,
+        },
+        None,
+    ),
+    (
+        "confirmacao_de_site",
+        {
+            "establishment_id": "est-1",
+            "dominio": "example.com",
+            "ordem": 1,
+            "confirmacao_id": "conf-1",
+            "evidence_id": "ce-1",
+            "confirmado_por": "pessoa-1",
+            "motivo": "motivo sintético",
+            "criado_em": AGORA,
+            "leitura": "inv-1",
+        },
+        {"motivo": "outro"},
+    ),
+    (
+        "confirmacao_de_site_desfeita",
+        {
+            "confirmacao_id": "conf-1",
+            "desfeito_por": "pessoa-1",
+            "motivo": "motivo sintético",
+            "criado_em": AGORA,
+        },
+        {"motivo": "outro"},
+    ),
 ]
 
 
@@ -408,7 +840,8 @@ def _todas(conexao: sqlite3.Connection, tabela: str) -> list[tuple[object, ...]]
 
 @pytest.fixture
 def pasta(tmp_path):
-    with ArmazenamentoSqlite.abrir(tmp_path) as arm:
+    # Uma transação só: os gates entram antes da qualificação que os fecha (0013).
+    with ArmazenamentoSqlite.abrir(tmp_path) as arm, arm.transacao_unica():
         for tabela, linha, _ in LINHAS:
             _inserir(arm.tx, tabela, {"workspace_id": WS, **linha})
     return tmp_path

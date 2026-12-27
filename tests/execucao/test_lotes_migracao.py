@@ -113,12 +113,36 @@ def test_a_0006_aplica_sobre_a_0005_sem_alterar_nenhum_objeto_nem_dado_existente
         objetos_depois = _objetos(tx)
         # Todo objeto que já existia continua idêntico, byte a byte; só há os três novos.
         assert all(objetos_depois[chave] == sql for chave, sql in objetos_antes.items())
-        # As migrações 0007 (claim), 0008 (orcamento), 0009 (disjuntor), 0010 (posse) e 0011 (gatilhos) ficam fora.
+        # As migrações 0007 (claim), 0008 (orcamento), 0009 (disjuntor), 0010 (posse), 0011 (gatilhos)
+        # e 0012 (oportunidades) ficam fora.
         assert {
             c
             for c in objetos_depois
             if c not in objetos_antes
-            and not c[1].startswith(("claim", "orcamento", "disjuntor", "posse"))
+            and not c[1].startswith(
+                (
+                    "claim",
+                    "orcamento",
+                    "disjuntor",
+                    "posse",
+                    "oportunidade",
+                    "briefing_versao",
+                    # a 0013, da #319
+                    "icp",
+                    "qualification",
+                    "gate_result",
+                    # a 0014, da #320
+                    "lead_list",
+                    "list_membership",
+                    "delivery_history",
+                    "contact_block",
+                    "ranking_",  # a 0015, da #433
+                    # a 0016, da #331
+                    "export_",
+                    "chave_de_marca",  # a 0017, da #327
+                    "confirmacao_de_site",  # a 0018, da #372
+                )
+            )
             and c[1] not in {"investigation_run_sem_delete", "work_item_sem_delete"}
         } == OBJETOS_NOVOS
         for tabela in TABELAS_0006:
@@ -132,7 +156,7 @@ def test_a_0006_aplica_sobre_a_0005_sem_alterar_nenhum_objeto_nem_dado_existente
     try:
         assert (
             de_novo.tx.execute("SELECT count(*) FROM schema_migracao").fetchone()[0]
-            == 11
+            == 18
         )
         assert de_novo.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0006_lotes'"

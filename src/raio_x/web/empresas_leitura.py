@@ -14,14 +14,16 @@ Estado de um valor (`Estado`), na ordem em que é decidido:
 5. o resto: `presente`.
 
 O nome sai sempre por `mascarar_cpf_no_nome`, e a ordem e a busca usam o nome já mascarado: procurar um
-CPF não confirma que ele está num nome. Com a máscara no nome ou na razão social, o endereço de
-cada unidade sai ausente. A regra também protege textos de contato, fontes e recursos (#313).
+CPF não confirma que ele está num nome. Com a máscara no nome ou na razão social, ou com uma leitura
+restrita vigente de razão social, o endereço de cada unidade sai ausente (#313, #449). O mesmo vale
+para o Claim de razão social, que é onde a leitura de site grava (#458). A máscara também protege
+textos de contato, fontes e recursos.
 """
 
 import re
 from collections.abc import Callable, Iterable, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Protocol
@@ -31,13 +33,17 @@ from pydantic import BaseModel, Field
 from raio_x.contatos import telefone_comercial
 from raio_x.empresas import IdentidadeInvalida, normalizar_nome
 from raio_x.erros import ErroSift
+from raio_x.evidencias.servico import FONTES_SITE
 from raio_x.frescor import FrescorRecusado, PoliticaFrescor, Situacao
 from raio_x.mascara_cpf import CPF_MASCARA, mascarar_cpf_no_nome
+from raio_x.web.empresas_dossie import BaseDoDossie
 
 __all__ = [
     "BaseDeEmpresas",
+    "CAMPOS_DA_LISTA",
     "CursorInvalido",
     "DetalheDaEmpresa",
+    "EmpresaDaLista",
     "Estado",
     "FiltroDeEmpresasInvalido",
     "Filtros",
@@ -46,6 +52,7 @@ __all__ = [
     "TAMANHO_DA_PAGINA",
     "TAMANHO_MAXIMO_DA_PAGINA",
     "detalhar",
+    "empresas_dos_alvos",
     "ler_base",
     "ler_empresa",
     "listar",
@@ -79,6 +86,9 @@ CAMPOS = (
     *CONTATOS,
 )
 
+# O que o resumo de um Lead das listas lê: nome, município e UF (#461).
+CAMPOS_DA_LISTA = (*_NOMES, UF, *_MUNICIPIO, _MUNICIPIO_CODIGO)
+
 ORIGEM_MIGRACAO = "migracao_beta"
 ORIGEM_SITE = "site"
 # A página do CNPJ no dados.gov.br, de onde vem o cadastro. É a mesma para todas as empresas, então não
@@ -106,6 +116,22 @@ class BaseDeEmpresas:
 
     workspace_id: str
     abrir: Callable[[], AbstractContextManager[LeitorDeEmpresas]]
+    dossie: BaseDoDossie | None = None
+
+    def __post_init__(self) -> None:
+        """O dossiê decide o endereço com o mesmo leitor e a mesma regra da página (#457)."""
+        if self.dossie is not None:
+            ligado = replace(self.dossie, oculta_endereco=self._oculta_endereco)
+            object.__setattr__(self, "dossie", ligado)
+
+    def _oculta_endereco(
+        self, company_id: str, politica: PoliticaFrescor, agora: datetime
+    ) -> bool:
+        linhas = ler_empresa(self, company_id)
+        if linhas is None:
+            return True
+        (empresa,) = _empresas(linhas, _Relogio(agora, politica)).values()
+        return empresa.oculta_endereco()
 
 
 class FiltroDeEmpresasInvalido(ErroSift, ValueError):
@@ -177,6 +203,18 @@ class ResumoDaEmpresa(BaseModel):
     situacao: Campo
     origens: list[str]
     total_de_unidades: int
+
+
+class EmpresaDaLista(BaseModel):
+    """De quem é um Lead ou um bloqueio (#461), com as regras de `ResumoDaEmpresa`.
+
+    Numa unidade, `company_id` e `nome` são da empresa dona; `municipio` e `uf`, da unidade.
+    """
+
+    company_id: str
+    nome: Leitura
+    municipio: Campo
+    uf: Campo
 
 
 class OpcoesDeFiltro(BaseModel):
@@ -331,6 +369,49 @@ def _um_por_valor(linhas: Iterable[Linha]) -> list[Linha]:
     return list(unicas.values())
 
 
+def _mesma_origem(livre: Linha, restrita: Linha) -> bool:
+    """Nas fontes de site vale a página; nas outras, ou sem a página, a fonte."""
+    paginas = livre["pagina"], restrita["pagina"]
+    fontes = livre["fonte"], restrita["fonte"]
+    if all(paginas) and all(x in FONTES_SITE for x in fontes):
+        return bool(paginas[0] == paginas[1])
+    return bool(fontes[0] == fontes[1])
+
+
+def _vigentes(linhas: Sequence[Linha]) -> list[Linha]:
+    """As leituras de **um** alvo e campo que ainda valem (#442).
+
+    A leitura livre sai quando há uma restrita da mesma origem, com data igual ou mais nova. É a
+    única regra: contatos, campos, filtros, opções e a fonte do nome partem daqui.
+    """
+    restritas = [x for x in linhas if x["restrita"]]
+    return [
+        x
+        for x in linhas
+        if x["restrita"]
+        or not any(
+            _mesma_origem(x, r) and _instante(r["lido_em"]) >= _instante(x["lido_em"])
+            for r in restritas
+        )
+    ]
+
+
+def _tem_restrita_vigente(linhas: Sequence[Linha]) -> bool:
+    """Se há uma restrita que nenhuma aberta mais nova da mesma origem substituiu (#449).
+
+    `linhas` já passaram por `_vigentes`: a aberta que sobra é mais nova que as restritas da origem
+    dela. O valor restrito não sai do banco, então decide a existência da leitura.
+    """
+    abertas = [x for x in linhas if not x["restrita"]]
+    return any(
+        r["restrita"] and not any(_mesma_origem(x, r) for x in abertas) for r in linhas
+    )
+
+
+def _tem_cpf(linha: Linha) -> bool:
+    return CPF_MASCARA in mascarar_cpf_no_nome(linha["valor"] or "")
+
+
 def _visiveis(linhas: Iterable[Linha]) -> list[Linha]:
     """O que se mostra de **um** alvo: os valores atuais de cada fonte, sem os restritos."""
     livres = [x for x in linhas if not x["restrita"]]
@@ -356,12 +437,14 @@ def _campo(
     """O campo de **um** alvo. `coluna` é `(campo, valor, gravado_em)` do que está na própria entidade.
 
     O valor da entidade não tem fonte gravada. Se uma leitura mostra o mesmo valor, vale a fonte e a
-    data dela.
+    data dela. O endereço gravado não aparece quando o alvo só tem leitura restrita de endereço
+    (#449): pode ser o mesmo que a fonte fechou.
     """
     visiveis = _visiveis(linhas)
     leituras = [relogio.leitura(x) for x in visiveis]
     nome, valor, gravado_em = coluna or ("", None, "")
-    if valor is not None:
+    so_restritas = bool(linhas) and not visiveis
+    if valor is not None and not (nome == "endereco" and so_restritas):
         igual = _comparavel(nome, valor)
         if all(_comparavel(x["campo"], x["valor"]) != igual for x in visiveis):
             leituras.append(_sem_fonte(nome, valor, gravado_em))
@@ -420,6 +503,8 @@ class _Empresa:
         self.unidades: list[Linha] = []
         self.apelidos: list[Linha] = []
         self.leituras: list[Linha] = []
+        #: Claims dos campos pedidos, com a prova; só a decisão de endereço os usa (#458).
+        self.claims: list[Linha] = []
         self._relogio = relogio
         self._por_alvo: dict[tuple[str | None, str], list[Linha]] | None = None
         self.nome = mascarar_cpf_no_nome(company["nome"])
@@ -427,9 +512,10 @@ class _Empresa:
 
     def linhas(self, unidade: str | None, *campos: str) -> list[Linha]:
         if self._por_alvo is None:
-            self._por_alvo = {}
+            gravadas: dict[tuple[str | None, str], list[Linha]] = {}
             for x in self.leituras:
-                self._por_alvo.setdefault((_unidade_de(x), x["campo"]), []).append(x)
+                gravadas.setdefault((_unidade_de(x), x["campo"]), []).append(x)
+            self._por_alvo = {k: _vigentes(v) for k, v in gravadas.items()}
         return [x for c in campos for x in self._por_alvo.get((unidade, c), ())]
 
     def _do_campo(self, unidade: str | None, campo: str) -> list[Linha]:
@@ -463,6 +549,65 @@ class _Empresa:
         fontes = {mascarar_cpf_no_nome(_origem(x["fonte"])) for x in self.leituras}
         return sorted(
             fontes | ({ORIGEM_MIGRACAO} if self.company["migrada"] else set())
+        )
+
+    def apelidos_visiveis(self) -> list[Linha]:
+        """Sem o apelido cuja fonte, na leitura de nome mais nova do mesmo alvo, é restrita (#449)."""
+        return [x for x in self.apelidos if not self._fechou(x)]
+
+    def _fechou(self, apelido: Linha) -> bool:
+        # O apelido não tem página: vale a fonte, juntando os campos de nome.
+        nomes = [
+            {**x, "pagina": None}
+            for x in self.linhas(_unidade_de(apelido), *_NOMES)
+            if x["fonte"] == apelido["origem"]
+        ]
+        return bool(nomes) and all(x["restrita"] for x in _vigentes(nomes))
+
+    def razao_social_fechada(self) -> bool:
+        """A empresa ou uma unidade tem leitura restrita vigente de razão social (#449)."""
+        return any(
+            _tem_restrita_vigente(self.linhas(alvo, "razao_social"))
+            for alvo in self._alvos()
+        )
+
+    def razao_social_do_claim_fechada(self) -> bool:
+        """Um Claim de razão social de prova restrita, ou com CPF, ainda vale (#458).
+
+        A leitura de site só liga a empresa ao Claim. Para a vigência da #449, o valor com CPF
+        conta como restrito, e só uma leitura aberta, sem CPF, da mesma origem o substitui. Aberta
+        que não sustenta o Claim não substitui nada.
+        """
+        for alvo in self._alvos():
+            claims = [
+                {**x, "restrita": bool(x["restrita"]) or _tem_cpf(x)}
+                for x in self.claims
+                if x["campo"] == "razao_social" and _unidade_de(x) == alvo
+            ]
+            claims = [x for x in claims if x["restrita"] or x["sustenta"]]
+            if not claims:
+                continue
+            abertas = [
+                x
+                for x in self.linhas(alvo, "razao_social")
+                if not x["restrita"] and not _tem_cpf(x)
+            ]
+            if _tem_restrita_vigente(_vigentes([*claims, *abertas])):
+                return True
+        return False
+
+    def oculta_endereco(self) -> bool:
+        """Se o endereço de todas as unidades some: a página e o dossiê decidem por aqui.
+
+        CPF mascarado no nome ou na razão social exibida (#313), razão social restrita
+        vigente (#449), ou Claim de razão social restrito ou com CPF (#458).
+        """
+        razao = self.reunido("razao_social").leituras
+        return (
+            CPF_MASCARA in self.nome
+            or any(CPF_MASCARA in (x.valor or "") for x in razao)
+            or self.razao_social_fechada()
+            or self.razao_social_do_claim_fechada()
         )
 
     def nome_com_fonte(self) -> Leitura:
@@ -552,7 +697,42 @@ def _empresas(linhas: Linhas, relogio: _Relogio) -> dict[str, _Empresa]:
         empresas[x["company_id"]].apelidos.append(x)
     for x in linhas["leituras"]:
         empresas[x["company_id"]].leituras.append(x)
+    for x in linhas["claims"]:
+        # O Claim de um alvo que não existe não tem Company (#459): fica fora.
+        if x["company_id"] in empresas:
+            empresas[x["company_id"]].claims.append(x)
     return empresas
+
+
+def empresas_dos_alvos(
+    linhas: Linhas,
+    alvos: Iterable[tuple[str, str]],
+    *,
+    politica: PoliticaFrescor,
+    agora: datetime,
+) -> dict[tuple[str, str], EmpresaDaLista]:
+    """A empresa de cada alvo `(tipo, id)`; o alvo que não é do Workspace não entra."""
+    empresas = _empresas(linhas, _Relogio(agora, politica))
+    donas = {x["establishment_id"]: x["company_id"] for x in linhas["unidades"]}
+    saida: dict[tuple[str, str], EmpresaDaLista] = {}
+    for tipo, id_ in set(alvos):
+        unidade = id_ if tipo == "establishment" else None
+        empresa = empresas.get(donas.get(id_, "") if unidade else id_)
+        if empresa is None:
+            continue
+        # A empresa junta o dela e o das unidades; a unidade mostra só o dela.
+        municipio, uf = (
+            (empresa.reunido(MUNICIPIO), empresa.reunido(UF))
+            if unidade is None
+            else (empresa.campo(unidade, MUNICIPIO), empresa.campo(unidade, UF))
+        )
+        saida[tipo, id_] = EmpresaDaLista(
+            company_id=empresa.company["company_id"],
+            nome=empresa.nome_com_fonte(),
+            municipio=municipio,
+            uf=uf,
+        )
+    return saida
 
 
 # ---------------------------------------------------------------------- listagem
@@ -560,7 +740,9 @@ def _tem_texto(empresa: _Empresa, q: str) -> bool:
     """Todas as palavras no nome ou num mesmo apelido; só dígitos também procura o começo do CNPJ."""
     palavras = _texto(q).split()
     nomes = [empresa.chave[0]]
-    nomes += [_texto(mascarar_cpf_no_nome(x["nome"])) for x in empresa.apelidos]
+    nomes += [
+        _texto(mascarar_cpf_no_nome(x["nome"])) for x in empresa.apelidos_visiveis()
+    ]
     if palavras and any(all(p in nome for p in palavras) for nome in nomes):
         return True
     digitos = _so_digitos(q) if _SO_CNPJ.fullmatch(q) else ""
@@ -685,13 +867,10 @@ def detalhar(
     linhas: Linhas, *, politica: PoliticaFrescor, agora: datetime
 ) -> DetalheDaEmpresa:
     (empresa,) = _empresas(linhas, _Relogio(agora, politica)).values()
-    razao = empresa.reunido("razao_social")
-    ocultar_endereco = CPF_MASCARA in empresa.nome or any(
-        CPF_MASCARA in (x.valor or "") for x in razao.leituras
-    )
+    ocultar_endereco = empresa.oculta_endereco()
     return DetalheDaEmpresa(
         **{nome: valor for nome, valor in empresa.resumo()},
-        razao_social=razao,
+        razao_social=empresa.reunido("razao_social"),
         nome_fantasia=empresa.reunido("nome_fantasia"),
         cnae_principal=empresa.reunido("cnae_principal"),
         unidades=[
@@ -705,7 +884,7 @@ def detalhar(
                 gravado_em=x["criado_em"],
                 establishment_id=_unidade_de(x),
             )
-            for x in empresa.apelidos
+            for x in empresa.apelidos_visiveis()
         ],
         recursos=_recursos(linhas["recursos"]),
         contatos=empresa.contatos(),

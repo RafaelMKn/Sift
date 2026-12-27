@@ -100,7 +100,8 @@ describe("entrada só pela seleção com execuções", () => {
     expect(link).toHaveAttribute("href", `/prospectar/${id}/investigacao`);
     await usuario.tab();
     expect(link).toHaveFocus();
-    expect(servidor.chamadas).toEqual([]);
+    // A tela só lê se a leitura de sites está ligada; nada é enviado.
+    expect(servidor.chamadas.map((c) => c.metodo)).toEqual(["GET"]);
   });
 
   it("resultado sem execuções mantém só as ações de prospecção", async () => {

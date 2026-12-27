@@ -1,6 +1,6 @@
 # Base de empresas e página de identidade (#322)
 
-Parte 1 da [#45](https://github.com/RafaelMKn/Sift/issues/45). Mostra o que está gravado sobre cada Empresa do Workspace, com a fonte e a data de cada valor. Afirmações, oportunidades e gates ficam para o dossiê ([#328](https://github.com/RafaelMKn/Sift/issues/328)): a página reserva as três seções e diz que ainda não há análise.
+Parte 1 da [#45](https://github.com/RafaelMKn/Sift/issues/45). Mostra o que está gravado sobre cada Empresa do Workspace, com a fonte e a data de cada valor. As afirmações, as oportunidades e a linha do tempo são o [dossiê](#dossiê-328) ([#328](https://github.com/RafaelMKn/Sift/issues/328)).
 
 | Peça | Onde |
 | --- | --- |
@@ -10,7 +10,7 @@ Parte 1 da [#45](https://github.com/RafaelMKn/Sift/issues/45). Mostra o que est�
 | Ligação | `raio_x.cli.ligar_empresas`: a `web` não importa `db` |
 | Telas | `/empresas` e `/empresas/:id`, em `web/src/empresas/`, `web/src/pages/Empresas.tsx` e `web/src/pages/Empresa.tsx` |
 
-As duas rotas fazem apenas `SELECT`. Abrir o banco cria os arquivos e aplica as migrações pendentes, como nas outras ligações do `raio-x web`. Não há índice nem migração nova.
+As duas rotas da identidade e a de leitura do dossiê fazem apenas `SELECT`. Abrir o banco cria os arquivos e aplica as migrações pendentes, como nas outras ligações do `raio-x web`. Não há índice nem migração nova.
 
 ## O que chega à base hoje
 
@@ -39,6 +39,31 @@ Até essa ligação existir, a tela de uma instalação nova abre com "Nenhuma e
 - O Workspace é do servidor. A empresa de outro Workspace responde o mesmo 404 de uma que não existe.
 - Erro sai como `{"detail": {"codigo", "mensagem"}}`, sem repetir o pedido: 422 `filtro_invalido`, `cursor_invalido` ou `parametro_invalido`; 404 `empresa_inexistente`; 503 `empresas_indisponiveis` (app sem a ligação) ou `banco_ocupado`; 500 `leitura_falhou`.
 
+Na identidade, quando a empresa tem mais de um valor de situação, município ou UF, a tela diz de qual unidade é cada um; o valor que nenhuma unidade tem aparece como "Empresa". Ao abrir a empresa, o foco vai para o título e o título da aba traz o nome já mascarado.
+
+## Dossiê (#328)
+
+| Rota | O que faz |
+| --- | --- |
+| `GET /api/empresas/{company_id}/dossie` | afirmações com a Evidência de cada uma, oportunidades por oferta com Fit e briefing, e a linha do tempo |
+| `POST /api/empresas/{company_id}/oportunidades/{oportunidade_id}/briefing` | grava uma versão nova do briefing, com autor e motivo; devolve o dossiê |
+
+A montagem está em [`raio_x.web.empresas_dossie`](../../src/raio_x/web/empresas_dossie.py) e usa os serviços de [Evidência](evidencias.md) e [oportunidades](oportunidades.md). Todo texto gravado (hipótese, pergunta, trecho, edição) é texto simples: a tela não cria elemento nem link a partir dele. Só o endereço de origem da Evidência vira link, e só `http` e `https`.
+
+- **Evidência restrita** (marcada no banco, ou de política que `fonte_restrita_por_politica` não libera) sai sem trecho e sem endereço. Afirmação apoiada só por fonte restrita sai sem valor, também nos fatos do briefing, e nenhuma Evidência dela sai com trecho ou endereço. Vale o apoio atual, o mesmo que dá o estado: página aberta que virou restrita oculta o valor, e a que voltou a ser aberta o mostra. Sem apoio atual, qualquer leitura restrita no histórico oculta. A Evidência oculta numa afirmação não sai com trecho nem endereço em outra que ela também apoie. A prova que uma coleta mais nova da mesma página substituiu sai com `substituida: true` (`sustenta` continua dizendo se o trecho apoia a afirmação), e a tela escreve isso ao lado dela.
+- **Endereço (#457):** o dossiê segue a mesma regra da página (abaixo, em "Estado de cada valor"), pela mesma função e com o mesmo leitor. Quando ela oculta o endereço, toda afirmação de `endereco`, da Empresa ou de uma Unidade, sai como `restrito`, sem valor, com as provas sem trecho nem link, e o fato do briefing que a cita sai sem valor. O estado é `restrito` mesmo quando o motivo é o CPF mascarado. Uma Evidence que também apoia outra afirmação perde o trecho e o link nas duas; o valor da outra continua. Município, UF e as demais afirmações não mudam. A regra também lê os Claims de razão social, inclusive os da leitura de site (#458, abaixo), na hora de cada pedido. Quando a regra oculta o endereço, o texto que pareça trazê-lo também sai da resposta (#459, abaixo).
+- **Endereço em texto livre (#459):** a função `raio_x.exportar.endereco.parece_endereco` decide, a mesma da [exportação](exportacao.md). Parece endereço o texto que traz um CEP, um logradouro (lista abaixo) ou um endereço guardado ou lido da Empresa ou de uma Unidade, inclusive de fonte restrita, comparado só por letras e números, sem caixa nem acento. Município, UF e bairro sozinhos não contam. No dossiê, e só quando a regra oculta o endereço, a afirmação cujo valor parece endereço sai como `restrito`, sem valor, com as provas sem trecho nem link; a prova cujo trecho ou link parece endereço sai sem os dois, em toda afirmação que ela apoia; hipótese, pergunta, autor, motivo e texto de edição, condição e contraindicação saem com o texto fixo "Texto oculto: pode conter o endereço.". O texto sai inteiro, sem recorte, e o que está gravado não muda. **Limite aceito:** passa o endereço escrito sem tipo de logradouro, sem CEP e diferente dos guardados; um endereço guardado com menos de 6 letras e números não entra na comparação.
+  Maiúsculas, minúsculas e acentos não mudam a decisão, e vale também para link. O que conta como logradouro (#459, #485):
+  - **Tipo seguido de nome:** rua, avenida, travessa, alameda, praça, estrada, rodovia, largo, ladeira, viela, beco, servidão, bulevar ou esplanada, as abreviações `av`, `avda`, `trav`, `estr`, `rod`, `rodov`, `pça`, `pç` e `lgo`, e `r.`, `al.`, `tv.`, `pc.` e `tr.` com o ponto. `r` sem ponto também conta, quando o nome vem depois de espaço (ou de `-`, `_` e `+`, como em link). A palavra seguinte conta como nome, qualquer que seja: "loja de rua e site" também é ocultado.
+  - **Separadores entre o tipo e o nome:** espaço e `. , ; : - _ / + = | · • * #`, aspas, parênteses, colchetes e chaves, também quando chegam como `&nbsp;`, `%2520` ou caractere invisível.
+  - **Tipo que só conta com número:** via, vila, passagem, acesso, marginal, quadra, conjunto, `vl`, `conj`, `cj` e `qd`, com o número logo depois ou até oito palavras adiante. O ponto interrompe essa busca, salvo depois de palavra de até quatro letras, como "Dr.". Número colado a outras letras não conta ("24h", "4K"); com a letra a, b ou c, como "5A", conta. Por isso "Vila Mariana" e "via WhatsApp" continuam visíveis, e "acesso por 30 dias" é ocultado.
+  - **`al`, `tv`, `tr` e `pc` sem ponto:** pedem uma palavra e depois o número, na mesma distância. "TV aberta" e "TV 50" continuam visíveis.
+  - **Rodovia federal:** `BR` seguido de três dígitos.
+- **Frescor:** política de fonte que a regra não sabe datar não vence a afirmação.
+- **A edição vem desligada** (403 `edicao_indisponivel`): falta a prova de que o texto livre, o autor e o motivo podem ser apagados por registro, inclusive depois de restaurar uma cópia. A `cli` não a liga; só testes com dado sintético.
+- **Linha do tempo:** só as investigações que deixaram Evidência da empresa. Ainda não há ligação gravada entre investigação e empresa, nem descarte de afirmação.
+- **Ainda indisponíveis, e a tela diz:** cobertura por rubrica (o tipo de negócio não é gravado), reputação (sem fonte), gates e motivos (a tela ainda não os lê), Atualizar (usa a rede) e Reanalisar (só o que está guardado).
+
 ## Estado de cada valor
 
 | Estado | Quando | Na tela |
@@ -50,12 +75,17 @@ Até essa ligação existir, a tela de uma instalação nova abre com "Nenhuma e
 | `presente` | o resto | o valor |
 
 - A leitura nova de uma fonte substitui a anterior da mesma fonte: mudança ao longo do tempo não é conflito. Unidades com valores diferentes também não são.
-- A fonte é restrita quando o banco tem uma Evidence restrita sob a mesma política de fonte (`claim_evidence.restrita`).
+- Uma leitura livre sai da resposta quando há uma leitura **restrita** da mesma origem, do mesmo alvo e do mesmo campo, com data igual ou mais nova (#442). Vale para a lista, a página, os filtros, as opções, os contatos e a fonte do nome. Mesma origem: nas fontes de site, a mesma página; nas outras, ou sem a página, a mesma fonte. O mesmo valor lido por outra origem aberta continua, assim como a leitura aberta mais nova que a restrita. Nada é apagado do banco.
+- A fonte é restrita quando o banco tem uma Evidence restrita sob a mesma política de fonte (`claim_evidence.restrita`), ou quando a política não permite repassar o dado ou é desconhecida (`fonte_restrita_por_politica`, #414). Os dados migrados do Beta (`legado-beta`) não são restritos.
 - UF, município e situação vêm de leituras com alvo; nada é deduzido do endereço. Sem o nome do município, sai o código da fonte.
-- O CNPJ e o endereço gravados na própria Empresa ou Unidade não têm fonte no banco. Se uma leitura mostra o mesmo valor, valem a fonte e a data dela; se não, a tela diz "Fonte não registrada" e a data de gravação. O mesmo vale para o nome.
+- O CNPJ e o endereço gravados na própria Empresa ou Unidade não têm fonte no banco. Se uma leitura mostra o mesmo valor, valem a fonte e a data dela; se não, a tela diz "Fonte não registrada" e a data de gravação (a exceção do endereço só com leitura restrita está abaixo). O mesmo vale para o nome.
 - As datas da tela são o dia em UTC.
 - O [mascaramento de CPF](mascara-cpf.md) protege os textos de nome, razão social, nome fantasia, apelido, endereço, contatos, fontes, recursos e opções de filtro. A busca usa nome e apelido já mascarados. O filtro de município compara o texto publicado. A busca pelo CNPJ continua disponível.
-- Quando o nome da empresa ou qualquer razão social exibida contém a máscara fixa, o endereço de todas as unidades sai como `ausente`, com `leituras` vazias, mesmo que exista em mais de uma fonte. Município e UF continuam visíveis. Uma máscara apenas no nome fantasia ou em um apelido não aciona essa regra. Sem CPF no nome ou na razão social, a regra não identifica o empresário individual.
+- Quando o nome da empresa ou qualquer razão social exibida contém a máscara fixa, o endereço de todas as unidades sai como `ausente`, com `leituras` vazias, mesmo que exista em mais de uma fonte. Município e UF continuam visíveis. Uma máscara apenas no nome fantasia ou em um apelido não aciona essa regra. Sem CPF no nome ou na razão social, e sem razão social restrita (abaixo), a regra não identifica o empresário individual.
+- O endereço de todas as unidades também sai como `ausente` quando a Empresa ou uma Unidade tem leitura **restrita vigente** de razão social, mesmo que ela não apareça na resposta (#449). Vigente é a restrita sem leitura aberta mais nova da mesma origem. A razão social pode conter o CPF de uma pessoa e o valor restrito não sai do banco, então decide a existência da leitura. Município e UF continuam visíveis.
+- O mesmo vale quando um Claim de razão social da Empresa ou de uma Unidade tem prova restrita vigente ou CPF no valor ou numa correção dele (#458). É onde a leitura de site grava a razão social: a observação dela não tem alvo, e a razão social não aparece na resposta. Basta uma prova restrita vigente, mesmo com outra aberta de outra página. Ela deixa de contar quando a mesma página (mesma origem) tem uma leitura aberta mais nova, sem CPF, que sustenta um Claim de razão social do mesmo alvo; o mesmo vale para o CPF, e no empate de data a regra oculta. Claim com CPF e sem prova oculta. A avaliação é na leitura, então a fonte que passa a restrita depois da coleta também conta. A regra só oculta: telefone, e-mail e endereço da leitura de site continuam fora da página.
+- O apelido sai da página e da busca quando a leitura de nome, razão social ou nome fantasia mais nova da mesma fonte, para o mesmo alvo, é restrita; no empate de data vale a restrita (#449). A comparação é pela fonte, sem a página, porque o apelido não tem página. O nome principal da Empresa não muda por esta regra. Nada é apagado do banco.
+- O endereço gravado na própria Unidade não aparece quando as leituras de endereço dela são só restritas: o campo sai `restrito`, com a fonte e a data (#449). Sem nenhuma leitura, continua como "Fonte não registrada".
 - O campo de telefone preserva o número comercial reconhecido, mesmo que os verificadores coincidam com os de um CPF. Rótulo de CPF ou grafia de documento exige a máscara.
 
 ## Limites

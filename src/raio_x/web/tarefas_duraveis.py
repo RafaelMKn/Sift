@@ -898,12 +898,15 @@ class TarefasDuraveis:
         """A porta aberta para ler uma tarefa da web deste Workspace (as rotas de detalhe, #211).
 
         Id que não existe aqui, inclusive o de outro Workspace, e execução que não é tarefa da web
-        são `TarefaNaoEncontrada`: nenhuma leitura chega a rodar.
+        são `TarefaNaoEncontrada`: nenhuma leitura chega a rodar. A análise (`ana-`) também é:
+        ela não é tarefa, e o detalhe dela já respondia 404.
         """
         with self._abrir() as porta:
             linha = porta.obter_execucao(self.ws, id_)
-            if not linha or (
-                linha["tipo_origem"] != "prospeccao"
+            if (
+                not linha
+                or id_.startswith("ana-")
+                or linha["tipo_origem"] != "prospeccao"
                 and self._plano_de(porta, id_) is None
             ):
                 raise TarefaNaoEncontrada(MENSAGEM_NAO_ENCONTRADA)

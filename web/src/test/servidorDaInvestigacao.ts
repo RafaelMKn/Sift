@@ -95,6 +95,8 @@ interface Opcoes {
   estado?: string;
   /** Falso imita o provedor de IA sem teto de saída: a sugestão vem com zero tokens. */
   ia?: boolean;
+  /** O leitor de sites do servidor está ligado. */
+  leituraAtiva?: boolean;
   /** Tira a `identidade` dos itens da lista, como antes da parte B. */
   semIdentidade?: boolean;
   /** Itens por página da lista, para testar a paginação sem criar centenas deles. */
@@ -108,6 +110,7 @@ export function criarServidorDaInvestigacao(
     fechado = false,
     estado,
     ia = true,
+    leituraAtiva = false,
     semIdentidade = false,
     pagina = 50,
   }: Opcoes = {},
@@ -241,6 +244,7 @@ export function criarServidorDaInvestigacao(
     sugestao: sugestaoPara(base.length, ia),
     ia_com_limite: ia,
     confirmado: gravado.limites,
+    leitura_ativa: leituraAtiva,
   });
 
   function iniciar(corpo: unknown): Response {

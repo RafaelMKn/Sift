@@ -2,7 +2,14 @@
 
 A seleção da prévia cria uma execução por candidato. A confirmação de orçamento e sites permite usar essas mesmas execuções. A captura é da [#350](https://github.com/RafaelMKn/Sift/issues/350), a ligação ao servidor é da [#383](https://github.com/RafaelMKn/Sift/issues/383) e a tela é da [#357](https://github.com/RafaelMKn/Sift/issues/357).
 
-**A leitura real segue desligada.** O comando `raio-x web` monta a investigação para consultar e confirmar. Sem transporte, as execuções novas ficam na fila. Até a guarda da #353, só a injeção de `TransporteDeTeste` em `cli.ligar_investigacao` ativa o consumidor. Essa injeção fornece respostas HTTP em memória e DNS simulado. O leitor usa `abrir_transporte`, política de fontes e proteção de URL. Não há opção HTTP ou da linha de comando para trocar o transporte.
+**A leitura de sites vem desligada** ([#447](https://github.com/RafaelMKn/Sift/issues/447)). `raio-x web` monta a investigação para consultar e confirmar; sem transporte, as execuções ficam na fila e nenhuma conexão é aberta. `--ler-sites` ou `SIFT_LER_SITES=1` entrega a `cli.ligar_investigacao` um `TransporteReal` e liga o consumidor. Outro valor da variável recusa a subida. A [instalação](../instalacao.md#ligar-a-leitura-de-sites) diz como ligar e desligar.
+
+| Transporte | O que faz |
+| --- | --- |
+| `TransporteReal` | Rede pública por `abrir_transporte`: política de fontes, só endereço público, robots.txt, ritmo e limites. O `Transporte` cria o próprio cliente. O estado por domínio (ritmo, robots.txt, domínios encerrados) vale entre leituras e é renovado a cada 24 horas |
+| `TransporteDeTeste` | Respostas HTTP em memória e DNS simulado |
+
+A ligação aceita só esses dois tipos, sem subclasse. Não há opção HTTP para ligar a leitura nem para trocar o transporte. A retenção de 90 dias roda antes do consumidor; se falhar, o servidor não sobe. Com a leitura ligada, a subida informa só a quantidade de investigações confirmadas na fila (`na_fila` ou `rodando`; as pausadas ficam de fora).
 
 | Módulo em `raio_x.execucao` | O que tem |
 | --- | --- |
@@ -20,7 +27,8 @@ As rotas usam o Workspace da CLI. O [OpenAPI](../api/openapi.json) descreve os c
 2. `POST /api/prospeccoes/{id}/investigacao` recebe `confirmacao_orcamento` com inteiros `acoes`, `bytes` e `tokens`, até a sugestão vigente, e `sites`, uma lista que pode ficar vazia. Cada entrada traz `identidade` da prévia e `dominios`, de um a três. Domínio sugerido pelo catálogo só entra após confirmação. O servidor normaliza e deduplica por empresa. O teto de três vale também ao somar pedidos.
 3. A primeira confirmação retorna 201 e `criada` verdadeiro. Com os mesmos limites retorna 200 e `criada` falso, inclusive se gravou novos sites. `sites_gravados` conta domínios novos. Repetição do mesmo site é aceita depois de começar. Site novo exige execução na fila que ainda não começou. Uma recusa desfaz o pedido inteiro, inclusive a abertura do orçamento e os eventos.
 4. `GET /api/prospeccoes/{id}/investigacoes?limite=100` devolve `itens`, `total` e `proximo`. Passe o cursor em `depois` até receber nulo. A página aceita de 1 a 1.000 itens, na ordem da prévia. O detalhe em `GET /api/tarefas/{id}` traz os mesmos campos, inclusive datas, `estado_execucao` e `investigacao.candidato.identidade`. A lista geral de tarefas mantém as avulsas.
-5. Falta de confirmação ou de domínio aparece como `aguardando` igual a `confirmacao` ou `site`. O orçamento é nulo antes da confirmação e a meta é nula antes da execução. O saldo de cada dimensão desconta gasto e reservas vigentes, com `gasto_desta` separado por execução.
+5. Falta de confirmação ou de domínio aparece como `aguardando` igual a `confirmacao` ou `site`. Com a meta de Leads alcançada, as que restam ficam na fila com `investigacao.meta_atingida` verdadeiro (falso nos demais casos); `aguardando` continua com `site`, se faltar domínio, ou nulo. O orçamento é nulo antes da confirmação e a meta é nula antes da execução. O saldo de cada dimensão desconta gasto e reservas vigentes, com `gasto_desta` separado por execução.
+   O campo `investigacao.qualificacao` traz o que o [serviço de qualificação](gates-da-qualificacao.md#serviço-de-qualificação) lê do alvo, e a lista traz `resumo_da_meta`.
 6. Os pedidos `pausar`, `retomar` e `cancelar` em `POST /api/tarefas/{id}/{pedido}` devolvem 200 se o estado já foi alcançado, sem repetir a transição. A execução concluída não reabre. Transição incompatível ou duplicação devolve 409.
 
 A investigação consulta a configuração de IA ao calcular a sugestão e ao validar a primeira confirmação. Depois de confirmado o orçamento, o envio de novos sites usa os limites gravados. Uma configuração de IA inválida não impede consultar ou controlar tarefas. Se uma consulta avulsa falhar por esse motivo, o detalhe continua a responder com HTTP 200 e estado `falhou`.
@@ -30,6 +38,39 @@ A confirmação grava orçamento, sementes e o evento `investigacao_iniciada` em
 Cada site tem seu disjuntor. Se todos os sites estiverem em pausa, a execução espera na fila. Basta um livre para começar. A única ação ligada é a leitura do domínio informado, com até um salto para CNPJ. Não há consulta de CNPJ nem busca web. Encontrar o CNPJ é meta de leitura e não confirma identidade, contato ou qualificação. Um rodapé pode citar quem desenvolveu o site. A análise posterior cabe a outra execução.
 
 Se a parada gravada for `sem_pistas`, uma falha de item concluído aparece no monitor como `site_nao_respondeu`. Sem essa falha, um adiamento aparece como `fonte_indisponivel`. O evento permanece como foi gravado. Falta de pista não reprova a empresa.
+
+## Atualizar um candidato
+
+Conforme a [decisão da #407](https://github.com/RafaelMKn/Sift/issues/407#issuecomment-8084623380), `POST /api/prospeccoes/{prospecting_run_id}/atualizacao` recebe dois campos. Exemplo sintético com o teto de um candidato sem tokens de IA:
+
+```json
+{
+  "investigation_run_id": "original-1",
+  "confirmacao_orcamento": {"acoes": 8, "bytes": 10485760, "tokens": 0}
+}
+```
+
+A execução original deve pertencer ao candidato selecionado na mesma prospecção e no Workspace do servidor. Ela precisa estar `concluida`, `cancelada` ou em `falhou`. A atualização copia de um a três domínios iniciais normalizados do grafo original, excluindo destinos de arestas. O corpo não aceita sites, transporte ou Workspace. Uma atualização anterior não serve de origem.
+
+A resposta traz `prospecting_run_id`, o **novo** `investigation_run_id`, `orcamento` e `criada`. A criação devolve 201 e `true`. Enquanto o pedido não terminar, mesmo em pausa, a repetição com os mesmos limites devolve 200, o mesmo id e `false`. Limites diferentes geram 409. Após o término, use o id original para pedir outra leitura. O detalhe e os controles em `/api/tarefas/{id}` usam o novo id. A prévia, a lista paginada e o orçamento da prospecção continuam vinculados à investigação inicial.
+
+### Vínculo e recuperação
+
+O serviço serializa a escolha de `n` com `BEGIN IMMEDIATE`. Desde 1, consulta por chave os pedidos da origem até o primeiro ativo ou número livre. O id do pedido e da execução é `atu-` seguido do SHA-256 hexadecimal de `[workspace_id, investigation_run_id original, n]` em JSON compacto, com `ensure_ascii=True`, separadores vírgula e dois-pontos, sem espaços e codificado em UTF-8. A transação valida o teto de um candidato e grava o orçamento `atualizacao:<id do pedido>`, a execução de origem `prospeccao`, o evento inicial e as sementes. Uma falha desfaz o conjunto.
+
+O evento imutável `execucao_criada` de sequência 1 contém o complemento privado `atualizacao` com dois inteiros, `posicao` a partir de zero e `n` a partir de um. O filtro de eventos públicos omite esse complemento. A posição no grupo `candidato`, a prospecção e o Workspace identificam a seleção imutável. Na retomada, na análise, no detalhe e nos controles, o serviço confere a seleção, o estado da origem, o id recalculado, as sementes e o orçamento próprio. Se o vínculo falhar, o consumidor pula esse pedido e segue para o próximo. A execução nova é dona das reservas. Ela mantém o mesmo id após queda, com as mesmas regras de posse, tentativa e confirmação do gasto por item.
+
+A leitura ocorre fora da transação de criação. Após autorização do roteador, o modo `atualizar` ignora a captura guardada. No sucesso, uma nova ocorrência guarda a leitura e preserva a anterior. Se o site não responde, o evento registra a falha e os valores, datas e evidências anteriores permanecem. A validação simulada de política é contada à parte das chamadas do transporte.
+
+### Análise depois da atualização
+
+A atualização `concluida` que leu o site gera análise e qualificação sozinha, pelo mesmo caminho da [análise normal](analise.md) e com a conferência de vínculo acima ([decisão da #321](https://github.com/RafaelMKn/Sift/issues/321#issuecomment-8117889405)). Vínculo inválido: a fila pula a execução e segue para a próxima. A atualização que falhou, foi cancelada, está pausada ou não leu o site não gera análise, mesmo quando a página chegou a ser lida antes da interrupção: dados, datas e qualificação ficam como estavam.
+
+É uma nova leitura do mesmo Lead: lista, contagem de acionáveis, ranking e lista criada da prospecção continuam com um Lead por unidade e oferta. O que sumiu do site passa a `desatualizado` e o que continua ganha data nova.
+
+A análise da atualização gasta o orçamento `atualizacao:<id do pedido>`; o da prospecção não muda. Sem tokens de IA suficientes, o que é por regra (contato, razão social e gates) é atualizado mesmo assim, mas os critérios que dependem de IA ficam desconhecidos e o Lead pode sair dos acionáveis até uma nova atualização com tokens. A [reanálise](analise.md#reanálise-quando-o-portfólio-muda) não cobre esse caso. O cálculo do Fit depende do Snapshot e das evidências da [leitura](analise.md#evidência-e-orçamento), então o da leitura anterior não é reaproveitado.
+
+Para desativar novos pedidos, retire a rota e a criação de atualizações. Preserve a resolução do vínculo e os controles para concluir com segurança os pedidos já gravados.
 
 ## Captura
 
@@ -46,14 +87,14 @@ O leitor recebe uma função que abre o transporte e a chama uma vez por leitura
 
 ## Reuso de uma leitura de site
 
-Na [#395](https://github.com/RafaelMKn/Sift/issues/395), `ServicoInvestigacao._orquestrador` injeta `LeiturasSqlite` e `Eventos` no leitor. O roteador avalia a ação pelo [Policy Gate](pistas.md) antes de entregá-la ao leitor. Essa validação chama o resolvedor simulado uma vez, inclusive no reuso. Depois de validar a ação, `LeitorComCaptura.executar` chama `site.reuso.obter` antes de abrir o transporte. Quando a leitura ainda vale, o transporte não faz DNS nem pedidos de robots.txt ou HTTP.
+Na [#395](https://github.com/RafaelMKn/Sift/issues/395), `ServicoInvestigacao._orquestrador` injeta `LeiturasSqlite` e `Eventos` no leitor. O roteador avalia a ação pelo [Policy Gate](pistas.md) antes de entregá-la ao leitor. Essa validação chama o resolvedor do transporte uma vez, inclusive no reuso: o DNS simulado no de teste; no real, o DNS do sistema, com o prazo de uma página. Depois de validar a ação, `LeitorComCaptura.executar` chama `site.reuso.obter` antes de abrir o transporte. Quando a leitura ainda vale, o transporte não faz DNS nem pedidos de robots.txt ou HTTP; no transporte real, resta a consulta de DNS do Policy Gate.
 
 1. A porta `LeiturasGuardadas.ultima` recebe Workspace, domínio pedido, fonte e política. A consulta exige o item `ler_site` concluído para aquele recurso, sem falha registrada, e exclui execuções em cancelamento ou canceladas. A URL final serve para interpretar a página, mesmo se o endereço pedido mudou por redirecionamento.
 2. A consulta escolhe a captura mais recente e desempata pela ordem de gravação. Só entram as páginas da tentativa que concluiu o item, na ordem do checkpoint. Uma falha de página secundária permite aproveitar as demais páginas legíveis dessa tentativa.
 3. A página mais antiga inicia a contagem. Vale o menor prazo da [política de frescor](frescor.md) para a fonte `site` e os campos de `claims_site.CAMPOS_PROPOSTOS`, inclusive no instante do vencimento. Se qualquer captura estiver no futuro, o leitor vai à rede.
 4. `ServicoObservacoes.ler_conteudo` lê o conteúdo de cada Snapshot. O leitor exige UTF-8 válido e recompõe a `LeituraDoSite` com `pagina_do_site`. Conteúdo ausente, adulterado ou ilegível em uma página impede aproveitar todo o conjunto. O leitor volta ao fluxo normal, preservando o histórico e as datas originais.
 
-O reuso reconstrói as arestas, custa uma ação e zero bytes e não cria Ocorrência de fonte, Snapshot, Observação de campo ou Evidência. A reserva prévia continua sendo o teto de bytes. O modo interno `atualizar` ignora a leitura guardada. A seleção desse modo pela pessoa e a reanálise ficam na [#321](https://github.com/RafaelMKn/Sift/issues/321).
+O reuso reconstrói as arestas, custa uma ação e zero bytes e não cria Ocorrência de fonte, Snapshot, Observação de campo ou Evidência. A reserva prévia continua sendo o teto de bytes. O modo interno `atualizar` ignora a leitura guardada. A [atualização explícita](#atualizar-um-candidato) seleciona esse modo. A reanálise é outra operação.
 
 A carga de `leitura_do_site` traz somente `codigo` (`nova`, `reaproveitada` ou `falhou`), `motivo` da leitura nova (`sem_leitura`, `vencida`, `pedido_de_atualizacao`, `ilegivel` ou `relogio_anterior`, nulo no reuso), `paginas_lidas`, `paginas_com_falha` e `capturado_em` (UTC da captura mais antiga reaproveitada, início da nova leitura ou nulo se nenhuma página foi capturada). A carga omite domínio, URL e identificadores de contexto.
 
@@ -196,7 +237,7 @@ Um CNPJ diferente não reprova o candidato; a execução termina com a meta não
 
 As recusas de prospecção usam `detail.codigo` e `detail.mensagem`. Prospecção ausente ou de outro Workspace devolve 404, conflito de seleção, limites ou início devolve 409, entrada inválida devolve 422 e ligação ausente devolve 503.
 
-`PortaInvestigacao` tem `consultar`, `iniciar`, `informar_sites`, `listar`, `ler`, `pausar`, `cancelar`, `retomar`, `proxima` e `executar`. O Workspace é o do serviço; nenhuma operação o recebe.
+`PortaInvestigacao` tem `consultar`, `iniciar`, `atualizar`, `informar_sites`, `listar`, `ler`, `pausar`, `cancelar`, `retomar`, `proxima`, `executar` e `a_ler` (quantas confirmadas há para ler). `consultar` devolve também `leitura_ativa`, que diz à tela se confirmar inicia a leitura. O Workspace é o do serviço; nenhuma operação o recebe.
 
 | `codigo` | Quando |
 | --- | --- |
@@ -206,6 +247,9 @@ As recusas de prospecção usam `detail.codigo` e `detail.mensagem`. Prospecçã
 | `site_invalido` | Falta a empresa, há domínio inválido ou não são de 1 a 3 domínios |
 | `candidato_nao_selecionado` | O site é de uma empresa que não foi escolhida |
 | `investigacao_ja_iniciada` | O site foi informado depois de a execução sair de `na_fila` |
+| `investigacao_inexistente` | 404 para origem ausente ou inacessível na seleção |
+| `conflito_atualizacao` | 409 para origem em curso, sem sementes válidas, vínculo inconsistente ou divergência de limites durante uma atualização |
+| `corpo_invalido` | 422 para formato inválido do pedido de atualização, inclusive campo extra |
 | `investigacao_indisponivel` | A instalação não tem a investigação ligada |
 
 Cada parada tem um código do orquestrador e uma natureza, que a tela usa para explicar o fim:
@@ -227,10 +271,12 @@ Nenhum evento, log, erro ou `repr` destes módulos traz domínio, URL, CNPJ ou n
 
 - O charset declarado só em `<meta charset>` não é usado: vale o do cabeçalho ou UTF-8, a mesma regra do conector de site. O trecho e o Snapshot continuam coerentes entre si.
 - Uma falha ao gravar conta no orquestrador como falha da fonte e entra na contagem do disjuntor dela.
-- A guarda de 90 dias do conteúdo é da [#353](https://github.com/RafaelMKn/Sift/issues/353) e precisa existir antes de ler site real.
+- A primeira leitura de um site real é prova manual ([#57](https://github.com/RafaelMKn/Sift/issues/57)): nenhum teste abre rede externa.
 
 ## Testes
 
 Ficam em `tests/investigacao/`, com dados sintéticos, SQLite temporário e um `httpx.MockTransport`; nada abre rede nem chama IA. `test_captura_paginas.py` compara o resultado com o de `ConectorSite` em cada situação de site, e `test_investigacao_fluxo.py` roda o leitor no orquestrador durável.
+
+`test_ler_sites.py` cobre a chave que liga a leitura e, pela ligação de `cli`, as proteções do transporte real contra um servidor local: só o socket e o DNS são trocados, e uma conexão externa reprova o teste.
 
 Os testes de serviço e da API estão em `test_investigacao_servico.py` e `test_investigacao_web.py`. Eles cobrem a disputa entre processos, a queda após captura e o contrato HTTP da tela.

@@ -42,7 +42,7 @@ Feche a aplicação antes: o backup não é uma fotografia atômica de `saida/` 
 2. extrai a tag em `<raiz>/<tag>`; recusa se a pasta já existe;
 3. prepara a versão: `uv sync --frozen`, `web/dist` e o Chromium do Playwright. Com `WEB_DIST_TAR=web-dist.tar.gz` (baixado do release) o front não é recompilado; sem ele, usa `npm ci` e `npm run build`;
 4. faz o backup de `saida/` com `sift backup`;
-5. roda o smoke: as jornadas E2E de URL avulsa e CSV do [harness](../e2e.md), com armazenamento temporário (não mexem em `saida/`);
+5. roda o smoke: as jornadas E2E de URL avulsa e CSV do [harness](../e2e.md), com armazenamento temporário (não mexem em `saida/`). O smoke espera o servidor de teste responder por até `SIFT_SMOKE_ESPERA_S` segundos e segue assim que ele responde;
 6. só com o smoke verde troca `atual` por `rename` atômico.
 
 Smoke ou preparo com falha: `atual` e `saida/` ficam como estavam, e a pasta da tentativa vira `<tag>.falhou-<UTC>` para diagnóstico (apague à mão). Depois de implantar, suba a versão ativa (sem `SAIDA`, o `subir.sh` usaria `saida/` dentro da pasta da versão):
@@ -77,6 +77,7 @@ Se o staging ficar bom, rode `scripts/implantar.sh v1.3.0` sem essas variáveis.
 | `PORTA` | `8000` | repassada ao smoke e ao `subir.sh` |
 | `SIFT_REPO` | repositório do script | de onde a tag é extraída |
 | `SIFT_PY` | `<versão>/.venv/bin/python` | interpretador do backup e do restore |
+| `SIFT_SMOKE_ESPERA_S` | `180` | segundos, de 1 a 3600, que o smoke espera o servidor; valor vazio ou fora da faixa é recusado antes de qualquer mudança. Só vale em versão que já traz esta opção; as anteriores esperam 30 s |
 | `WEB_DIST_TAR` | vazio | usa o artefato do release em vez de compilar |
 | `PREPARAR_CMD`, `SMOKE_CMD` | passos acima | substituem preparo e smoke (testes e diagnóstico); rodam na pasta da versão |
 

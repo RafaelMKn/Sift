@@ -107,6 +107,32 @@ forbidden_modules =
     raio_x.coleta
     raio_x.catalogo
 
+[importlinter:contract:proposta-icp-ia-sem-gravacao]
+name = Proposta de ICP por IA não alcança nada que grave ou ative
+type = forbidden
+source_modules = raio_x.proposta_icp_ia
+forbidden_modules =
+    raio_x.db
+    raio_x.web
+    raio_x.coleta
+    raio_x.catalogo
+    raio_x.execucao
+    raio_x.qualificacao
+    raio_x.ranking
+    raio_x.listas
+
+[importlinter:contract:listas-sem-infraestrutura]
+name = Listas não dependem de db, web, coleta, catálogo nem IA
+type = forbidden
+source_modules = raio_x.listas
+forbidden_modules =
+    raio_x.db
+    raio_x.web
+    raio_x.coleta
+    raio_x.catalogo
+    raio_x.provedores_ia
+    raio_x.validador_ia
+
 [importlinter:contract:qualificacao-sem-infraestrutura]
 name = Qualificação não depende de db, web, coleta nem catálogo
 type = forbidden
@@ -194,10 +220,11 @@ layers =
     cli : zona_abertura
     web
     migracao_beta
-    pipeline : lotes : exportar : execucao
+    pipeline : lotes : exportar : execucao : listas
     validador_ia
     rubricas : claims_site
     qualificacao | ranking
+    proposta_icp_ia
     proposicao_ia
     oportunidades
     evidencias

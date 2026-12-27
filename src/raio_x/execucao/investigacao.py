@@ -3,9 +3,11 @@
 import json
 import time
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import httpcore
 import httpx
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
@@ -27,7 +29,12 @@ from raio_x.execucao.investigacao_modelo import (
     Aguardando,
     CandidatoDaInvestigacao,
     CandidatoNaoSelecionado,
+    ConflitoAtualizacao,
     ConsultaDaInvestigacao,
+    InicioDaAtualizacao,
+    InvestigacaoIndisponivel,
+    InvestigacaoInexistente,
+    id_da_atualizacao,
     InicioDaInvestigacao,
     Investigacao,
     InvestigacaoJaIniciada,
@@ -37,14 +44,17 @@ from raio_x.execucao.investigacao_modelo import (
     OrcamentoJaConfirmado,
     PaginaDeInvestigacoes,
     ParadaDaInvestigacao,
+    PortaDaAnalise,
     ProspeccaoNaoSelecionada,
+    ReanaliseDaProspeccao,
+    ResumoDaMeta,
     SiteInformado,
     SiteInvalido,
     UsoDaDimensao,
     UsoDoOrcamento,
 )
 from raio_x.execucao.investigacao_objetivo import OBJETIVO, CnpjConfirmadoNoSite
-from raio_x.execucao.modelo import WorkItem
+from raio_x.execucao.modelo import ESTADOS_TERMINAIS, WorkItem
 from raio_x.execucao.prospeccao_modelo import (
     CursorInvalidoNaPrevia,
     ProspeccaoInexistente,
@@ -58,12 +68,15 @@ from raio_x.orquestracao import (
     Disjuntor,
     ExecucaoComOrquestrador,
     OrquestradorDuravel,
+    PartidaRecusada,
     PosseDoOrquestradorPerdida,
 )
 from raio_x.orquestracao.disjuntor import EVENTO_DE_ADIAMENTO, chave_da_fonte
 from raio_x.pistas import Node, PolicyGate
-from raio_x.site.conector import abrir_transporte
+from raio_x.site.reuso import Modo
+from raio_x.site.conector import ResolvedorNoPrazo, abrir_transporte
 from raio_x.site.manifesto import MANIFESTO
+from raio_x.site.rede import Resolvedor, resolver_sistema
 from raio_x.site.transporte import EstadoPorDominio, Limites, Transporte
 
 
@@ -105,6 +118,10 @@ def _dns_simulado(_host: str, _porta: int = 443) -> list[str]:
     return ["93.184.216.34"]
 
 
+# Por quanto tempo um robots.txt lido e um domínio encerrado valem no servidor (RFC 9309).
+_VALIDADE_DO_ESTADO_S = 24 * 60 * 60
+
+
 class TransporteDeTeste:
     """Até a guarda de páginas, só respostas em memória. O chamador não fornece cliente nem política."""
 
@@ -119,7 +136,7 @@ class TransporteDeTeste:
     def _dormir(self, segundos: float) -> None:
         self._tempo += segundos
 
-    def abrir(self, cliente: httpx.Client, limites: Limites) -> Transporte:
+    def abrir(self, cliente: httpx.Client | None, limites: Limites) -> Transporte:
         return abrir_transporte(
             limites,
             cliente=cliente,
@@ -133,6 +150,51 @@ class TransporteDeTeste:
         return httpx.Client(
             transport=self._rede, trust_env=False, timeout=Limites().tempo_por_pagina_s
         )
+
+    def resolvedor_do_gate(self) -> Callable[[str], list[str]]:
+        return _dns_simulado
+
+
+class TransporteReal:
+    """A rede pública pelo transporte protegido do site (#447).
+
+    Não recebe cliente nem política: o `Transporte` cria o próprio cliente, que só conecta a
+    endereço público. `rede` e `resolvedor_dns` trocam o socket e o DNS, para os testes.
+    """
+
+    def __init__(
+        self,
+        *,
+        rede: httpcore.NetworkBackend | None = None,
+        resolvedor_dns: Resolvedor = resolver_sistema,
+    ) -> None:
+        self._rede = rede
+        self._dns = resolvedor_dns
+        self._renovar_estado()
+
+    def _renovar_estado(self) -> None:
+        self._desde = time.monotonic()
+        self._estado = EstadoPorDominio(time.monotonic, time.sleep)
+
+    def abrir(self, _cliente: httpx.Client | None, limites: Limites) -> Transporte:
+        if time.monotonic() - self._desde >= _VALIDADE_DO_ESTADO_S:
+            self._renovar_estado()
+        return abrir_transporte(
+            limites,
+            resolvedor_dns=self._dns,
+            rede=self._rede,
+            estado=self._estado,
+        )
+
+    def cliente(self) -> nullcontext[None]:
+        return nullcontext()
+
+    def resolvedor_do_gate(self) -> Callable[[str], list[str]]:
+        return ResolvedorNoPrazo(lambda: Limites().tempo_por_pagina_s, self._dns)
+
+
+# Só estes dois: o de teste (em memória) e o real protegido.
+TRANSPORTES_PERMITIDOS: tuple[type, ...] = (TransporteDeTeste, TransporteReal)
 
 
 def _codigo(estado: str, eventos: list[Linha], itens: list[Linha]) -> str | None:
@@ -181,19 +243,19 @@ class ServicoInvestigacao:
         arm: ArmazenamentoSqlite,
         workspace_id: str,
         *,
-        transporte: TransporteDeTeste | None = None,
+        transporte: TransporteDeTeste | TransporteReal | None = None,
         ia_com_limite: bool | Callable[[], bool] = False,
         agora: Callable[[], datetime] = agora_utc,
+        analise: PortaDaAnalise | None = None,
     ) -> None:
-        if transporte is not None and type(transporte) is not TransporteDeTeste:
-            raise ValueError(
-                "A investigação só aceita o transporte protegido de teste."
-            )
+        if transporte is not None and type(transporte) not in TRANSPORTES_PERMITIDOS:
+            raise ValueError("A investigação só aceita um transporte protegido.")
         self.arm = arm
         self.ws = workspace_id
         self.agora = agora
         self.transporte = transporte
         self.ia_com_limite = ia_com_limite
+        self.analise = analise
         self.limites = LimitesDaInvestigacao.ler()
         self.calibracao = Calibracao.ler()
         self.ciclo = Ciclo(
@@ -207,11 +269,11 @@ class ServicoInvestigacao:
             self.calibracao.disjuntor,
         )
 
-    def _livro(self, p: str) -> OrcamentoSqlite:
+    def _livro(self, chave: str) -> OrcamentoSqlite:
         return OrcamentoSqlite(
             self.arm,
             workspace_id=self.ws,
-            orcamento_id="prospeccao:" + p,
+            orcamento_id=chave,
             relogio=self.agora,
         )
 
@@ -223,10 +285,21 @@ class ServicoInvestigacao:
             raise ProspeccaoNaoSelecionada
         return int(pro["total_selecionados"])
 
-    def _confirmado(self, p: str) -> OrcamentoDaInvestigacao | None:
+    def _resumo_da_meta(self, p: str) -> ResumoDaMeta | None:
+        pro = self.arm.prospeccao.obter_prospeccao(self.ws, p)
+        meta = None if not pro else pro["plano"].get("meta")
+        if self.analise is None or type(meta) is not int:
+            return None
+        return ResumoDaMeta(meta, *self.analise.acionaveis(p))
+
+    def _meta_atingida(self, p: str) -> bool:
+        resumo = self._resumo_da_meta(p)
+        return resumo is not None and resumo.atingida
+
+    def _confirmado(self, chave: str) -> OrcamentoDaInvestigacao | None:
         linha = self.arm.tx.execute(
             "SELECT limite_acoes,limite_bytes,limite_tokens FROM orcamento WHERE workspace_id=? AND orcamento_id=?",
-            (self.ws, "prospeccao:" + p),
+            (self.ws, chave),
         ).fetchone()
         return OrcamentoDaInvestigacao(*linha) if linha else None
 
@@ -239,8 +312,29 @@ class ServicoInvestigacao:
         n = self._total(prospecting_run_id)
         sugestao, com_teto = self._sugestao(n)
         return ConsultaDaInvestigacao(
-            n, sugestao, com_teto, self._confirmado(prospecting_run_id)
+            n,
+            sugestao,
+            com_teto,
+            self._confirmado("prospeccao:" + prospecting_run_id),
+            self.transporte is not None,
         )
+
+    def a_ler(self) -> int:
+        """Investigações confirmadas, com site, que o consumidor vai ler."""
+        with self.eventos.transacao():
+            linhas = self.arm.tx.execute(
+                "SELECT investigation_run_id FROM investigation_run WHERE workspace_id=?"
+                " AND tipo_origem='prospeccao' AND estado IN ('na_fila','rodando')",
+                (self.ws,),
+            ).fetchall()
+            return sum(
+                bool(
+                    (alvo := self._alvo(run))
+                    and self._confirmado(alvo["livro"])
+                    and self._dominios(run)
+                )
+                for (run,) in linhas
+            )
 
     def iniciar(
         self,
@@ -252,14 +346,11 @@ class ServicoInvestigacao:
         p = prospecting_run_id
         with self.eventos.transacao():
             candidatos = self._total(p)
-            confirmado = self._confirmado(p)
+            chave = "prospeccao:" + p
+            confirmado = self._confirmado(chave)
             criada = confirmado is None
             if criada:
-                sugestao, _ = self._sugestao(candidatos)
-                teto = sugestao.como_dict()
-                if any(v > teto[k] for k, v in orcamento.como_dict().items()):
-                    raise OrcamentoInvalido
-                self._livro(p).abrir({**orcamento.como_dict(), "ms": 1})
+                self._abrir(chave, candidatos, orcamento)
             elif confirmado != orcamento:
                 raise OrcamentoJaConfirmado
             novos = self._gravar(p, sites)
@@ -277,12 +368,78 @@ class ServicoInvestigacao:
                 )
             return InicioDaInvestigacao(p, orcamento, criada, novos)
 
+    def _abrir(
+        self, chave: str, candidatos: int, orcamento: OrcamentoDaInvestigacao
+    ) -> None:
+        sugestao, _ = self._sugestao(candidatos)
+        teto = sugestao.como_dict()
+        if any(v > teto[k] for k, v in orcamento.como_dict().items()):
+            raise OrcamentoInvalido
+        self._livro(chave).abrir({**orcamento.como_dict(), "ms": 1})
+
+    def reanalisar(
+        self, prospecting_run_id: str, *, tokens: int
+    ) -> ReanaliseDaProspeccao:
+        p = prospecting_run_id
+        if not self.arm.prospeccao.obter_prospeccao(self.ws, p):
+            raise ProspeccaoInexistente("Prospecção não encontrada.")
+        if self.analise is None:
+            raise InvestigacaoIndisponivel
+        return self.analise.reanalisar(p, tokens=tokens)
+
+    def atualizar(
+        self,
+        prospecting_run_id: str,
+        investigation_run_id: str,
+        *,
+        orcamento: OrcamentoDaInvestigacao,
+    ) -> InicioDaAtualizacao:
+        p, original = prospecting_run_id, investigation_run_id
+        with self.eventos.transacao():
+            origem = self._original(original)
+            if not origem or origem["prospecting_run_id"] != p:
+                raise InvestigacaoInexistente
+            sementes = self._sementes(origem)
+            if not sementes:
+                raise ConflitoAtualizacao
+            # A trava de escrita serializa também a escolha do primeiro número livre.
+            n = 1
+            while True:
+                run = id_da_atualizacao(self.ws, original, n)
+                linha = self.arm.execucao.obter_execucao(self.ws, run)
+                if linha is None:
+                    break
+                alvo = self._atualizacao(linha)
+                if not alvo or alvo["original"] != original:
+                    raise ConflitoAtualizacao
+                if linha["estado"] not in ESTADOS_TERMINAIS:
+                    if self._confirmado(alvo["livro"]) != orcamento:
+                        raise ConflitoAtualizacao
+                    return InicioDaAtualizacao(p, run, orcamento, False)
+                n += 1
+            chave = "atualizacao:" + run
+            if self.arm.tx.execute(
+                "SELECT 1 FROM orcamento WHERE workspace_id=? AND orcamento_id=?",
+                (self.ws, chave),
+            ).fetchone():
+                raise ConflitoAtualizacao
+            self._abrir(chave, 1, orcamento)
+            em = instante_iso(self.agora())
+            self.arm.execucao.inserir_execucao(self.ws, run, "prospeccao", p, em)
+            self.eventos.registrar_criacao(
+                self.ws, run, {"atualizacao": {"posicao": origem["posicao"], "n": n}}
+            )
+            self.arm.grafo.gravar_nos(
+                self.ws, run, [("dominio", d) for d in sementes], em=em
+            )
+            return InicioDaAtualizacao(p, run, orcamento, True)
+
     def informar_sites(
         self, prospecting_run_id: str, sites: Sequence[SiteInformado]
     ) -> int:
         with self.eventos.transacao():
             self._total(prospecting_run_id)
-            if self._confirmado(prospecting_run_id) is None:
+            if self._confirmado("prospeccao:" + prospecting_run_id) is None:
                 raise OrcamentoInvalido
             return self._gravar(prospecting_run_id, sites)
 
@@ -322,9 +479,9 @@ class ServicoInvestigacao:
             if tipo == "dominio" and d not in destinos
         ]
 
-    def _saldo(self, p: str) -> Linha | None:
+    def _saldo(self, livro: str) -> Linha | None:
         # estado() limpa reservas expiradas. No monitor aplicar a mesma regra sem a limpeza.
-        chave = (self.ws, "prospeccao:" + p)
+        chave = (self.ws, livro)
         tx = self.arm.tx
         saldo = um(
             tx.execute(
@@ -335,7 +492,7 @@ class ServicoInvestigacao:
             return None
         agora = self.agora()
         saldo["reservas"] = [
-            r for r in self._livro(p)._reservas(tx) if _reserva_vale(r, agora)
+            r for r in self._livro(livro)._reservas(tx) if _reserva_vale(r, agora)
         ]
         saldo["fechado"] = (
             tx.execute(
@@ -353,23 +510,116 @@ class ServicoInvestigacao:
         saldo["gastos"] = {g["dono"]: g for g in gastos}
         return saldo
 
-    def _alvo(self, run: str) -> Linha | None:
+    def _original(self, run: str) -> Linha | None:
         return um(
             self.arm.tx.execute(
-                "SELECT i.*,c.identidade,c.dados FROM investigation_run i JOIN prospecting_candidate c USING(workspace_id,prospecting_run_id,investigation_run_id) WHERE i.workspace_id=? AND i.investigation_run_id=? AND i.tipo_origem='prospeccao' AND c.selecionado=1",
+                """SELECT i.*, c.identidade, c.dados, c.posicao,
+                      'prospeccao:' || i.prospecting_run_id AS livro
+               FROM investigation_run i JOIN prospecting_candidate c
+                 USING(workspace_id,prospecting_run_id,investigation_run_id)
+               WHERE i.workspace_id=? AND i.investigation_run_id=?
+                 AND i.tipo_origem='prospeccao' AND c.grupo='candidato' AND c.selecionado=1""",
                 (self.ws, run),
             )
         )
 
-    def _monitor(self, linha: Linha, saldo: Linha | None) -> Investigacao:
+    def _sementes(self, origem: Linha) -> list[str]:
+        if origem["estado"] not in ESTADOS_TERMINAIS:
+            return []
+        dominios = self._dominios(origem["investigation_run_id"])
+        try:
+            site = SiteInformado(origem["identidade"], tuple(dominios))
+        except SiteInvalido:
+            return []
+        return dominios if tuple(dominios) == site.dominios else []
+
+    def _vinculo(self, run: str) -> tuple[int, int] | None:
+        eventos = self.arm.execucao.listar_eventos(
+            self.ws, "investigation_run", run, limite=1
+        )
+        if (
+            not eventos
+            or eventos[0]["sequencia"] != 1
+            or eventos[0]["evento"] != "execucao_criada"
+        ):
+            return None
+        carga = eventos[0]["carga"]
+        dados = carga.get("atualizacao")
+        if (
+            carga.get("estado_novo") != "na_fila"
+            or not isinstance(dados, dict)
+            or dados.keys() != {"posicao", "n"}
+        ):
+            return None
+        posicao, n = dados["posicao"], dados["n"]
+        if (
+            type(posicao) is not int
+            or not 0 <= posicao < 2**63
+            or type(n) is not int
+            or n < 1
+        ):
+            return None
+        return posicao, n
+
+    def _atualizacao(self, linha: Linha) -> Linha | None:
+        """Reconstitui a seleção pela chave imutável da prévia, inclusive após reinício."""
+        run = linha["investigation_run_id"]
+        vinculo = self._vinculo(run)
+        if not vinculo or linha["tipo_origem"] != "prospeccao":
+            return None
+        posicao, n = vinculo
+        candidato = self.arm.tx.execute(
+            """SELECT investigation_run_id FROM prospecting_candidate
+               WHERE workspace_id=? AND prospecting_run_id=? AND grupo='candidato'
+                 AND posicao=? AND selecionado=1""",
+            (self.ws, linha["prospecting_run_id"], posicao),
+        ).fetchone()
+        if not candidato or id_da_atualizacao(self.ws, candidato[0], n) != run:
+            return None
+        origem = self._original(candidato[0])
+        livro = "atualizacao:" + run
+        try:
+            confirmado = self._confirmado(livro)
+        except OrcamentoInvalido:
+            return None
+        if not origem or confirmado is None:
+            return None
+        sementes = self._sementes(origem)
+        if not sementes or self._dominios(run) != sementes:
+            return None
+        return dict(
+            linha,
+            original=candidato[0],
+            livro=livro,
+            identidade=origem["identidade"],
+            dados=origem["dados"],
+        )
+
+    def atualizacao_vinculada(self, investigation_run_id: str) -> Linha | None:
+        """A atualização com o candidato, pela mesma conferência do detalhe e dos controles."""
+        linha = self.arm.execucao.obter_execucao(self.ws, investigation_run_id)
+        return self._atualizacao(linha) if linha else None
+
+    def _alvo(self, run: str) -> Linha | None:
+        if not run.startswith("atu-"):
+            return self._original(run)
+        linha = self.arm.execucao.obter_execucao(self.ws, run)
+        return self._atualizacao(linha) if linha else None
+
+    def _monitor(
+        self, linha: Linha, saldo: Linha | None, *, meta_atingida: bool
+    ) -> Investigacao:
         run = linha["investigation_run_id"]
         estado = linha["estado"]
         candidato = json.loads(linha["dados"])["candidato"]
         espera = None
+        segurada = False
         if estado == "na_fila":
             if saldo is None:
                 espera = Aguardando.CONFIRMACAO
-            elif not self._dominios(run):
+            else:
+                segurada = meta_atingida and "original" not in linha
+            if saldo is not None and not self._dominios(run):
                 espera = Aguardando.SITE
         eventos = self.arm.execucao.listar_eventos(self.ws, "investigation_run", run)
         codigo = _codigo(
@@ -397,15 +647,20 @@ class ServicoInvestigacao:
             linha["criada_em"],
             linha["iniciada_em"],
             linha["terminada_em"],
+            None if self.analise is None else self.analise.ler(run),
+            None if self.analise is None else self.analise.qualificacao_de(run),
+            segurada,
         )
 
     def ler(self, investigation_run_id: str) -> Investigacao | None:
         with self.eventos.transacao():
             linha = self._alvo(investigation_run_id)
-            return (
-                self._monitor(linha, self._saldo(linha["prospecting_run_id"]))
-                if linha
-                else None
+            if not linha:
+                return None
+            return self._monitor(
+                linha,
+                self._saldo(linha["livro"]),
+                meta_atingida=self._meta_atingida(linha["prospecting_run_id"]),
             )
 
     def listar(
@@ -431,12 +686,18 @@ class ServicoInvestigacao:
                     (self.ws, p, pos, limite + 1),
                 )
             )
-            saldo = self._saldo(p)
-            itens = tuple(self._monitor(linha, saldo) for linha in linhas[:limite])
+            saldo = self._saldo("prospeccao:" + p)
+            resumo = self._resumo_da_meta(p)
+            atingida = resumo is not None and resumo.atingida
+            itens = tuple(
+                self._monitor(linha, saldo, meta_atingida=atingida)
+                for linha in linhas[:limite]
+            )
             return PaginaDeInvestigacoes(
                 itens,
                 itens[-1].investigation_run_id if len(linhas) > limite else None,
                 total,
+                resumo,
             )
 
     def _pedido(
@@ -481,10 +742,11 @@ class ServicoInvestigacao:
             return None
         agora = self.agora()
         micros = (agora - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
+        # A leitura termina antes do laço: `_livre` grava nesta conexão, e com o cursor aberto
+        # uma escrita de outra conexão vira `BancoOcupado` sem esperar o `busy_timeout` (#416).
         linhas = self.arm.tx.execute(
             """
             SELECT i.investigation_run_id FROM investigation_run i
-            JOIN orcamento o ON o.workspace_id=i.workspace_id AND o.orcamento_id='prospeccao:'||i.prospecting_run_id
             LEFT JOIN posse_orquestrador p USING(workspace_id,investigation_run_id)
             WHERE i.workspace_id=? AND i.tipo_origem='prospeccao'
               AND i.estado IN ('na_fila','rodando','pausando','cancelando')
@@ -496,16 +758,41 @@ class ServicoInvestigacao:
                   AND w.lease_expira_em>?)
             ORDER BY i.criada_em,i.rowid""",
             (self.ws, micros, instante_iso(agora)),
-        )
+        ).fetchall()
+        atingidas: dict[str, bool] = {}
         for (run,) in linhas:
-            if self._livre(self._dominios(run)):
+            alvo = self._alvo(run)
+            if alvo and self._espera_pela_meta(alvo, atingidas):
+                continue
+            if (
+                alvo
+                and self._confirmado(alvo["livro"])
+                and self._livre(self._dominios(run))
+            ):
                 return str(run)
-        return None
+        return None if self.analise is None else self.analise.pendente()
+
+    def _espera_pela_meta(self, linha: Linha, lidas: dict[str, bool]) -> bool:
+        """Com a meta alcançada, a que ainda não começou fica na fila.
+
+        A atualização é pedido explícito da pessoa e roda mesmo assim.
+        """
+        if linha["estado"] != "na_fila" or "original" in linha:
+            return False
+        p = linha["prospecting_run_id"]
+        if p not in lidas:
+            lidas[p] = self._meta_atingida(p)
+        return lidas[p]
 
     def executar(self, investigation_run_id: str) -> None:
         run = investigation_run_id
         if self.transporte is None:
             return
+        if self.analise is not None:
+            origem = self._alvo(run)
+            if not origem or origem["estado"] == "concluida":
+                self.analise.executar(run)
+                return
         with self.eventos.transacao():
             linha = self._alvo(run)
             if not linha or linha["estado"] not in {
@@ -515,8 +802,10 @@ class ServicoInvestigacao:
                 "cancelando",
             }:
                 return
-            p = linha["prospecting_run_id"]
-            confirmado = self._confirmado(p)
+            if self._espera_pela_meta(linha, {}):
+                return
+            chave = linha["livro"]
+            confirmado = self._confirmado(chave)
             dominios = self._dominios(run)
             if not confirmado or not self._livre(dominios):
                 return
@@ -524,31 +813,42 @@ class ServicoInvestigacao:
                 self.ciclo.iniciar(self.ws, run)
         livro = BudgetLedger(
             Dimensoes(ms=1, **confirmado.como_dict()),
-            armazenamento=self._livro(p),
+            armazenamento=self._livro(chave),
             dono=run,
             compartilhamento=self.calibracao.duravel.compartilhamento,
         )
         cnpj = json.loads(linha["dados"])["candidato"].get("cnpj")
         with self.transporte.cliente() as cliente:
             orq = self._orquestrador(
-                run, cliente, livro, CnpjConfirmadoNoSite(dominios, cnpj)
+                run,
+                cliente,
+                livro,
+                CnpjConfirmadoNoSite(dominios, cnpj),
+                modo="atualizar" if "original" in linha else "normal",
             )
             try:
                 orq.executar([Node("dominio", d) for d in dominios])
-            except (ExecucaoComOrquestrador, PosseDoOrquestradorPerdida):
+            except (
+                ExecucaoComOrquestrador,
+                PosseDoOrquestradorPerdida,
+                PartidaRecusada,
+            ):
                 return
 
     def _orquestrador(
         self,
         run: str,
-        cliente: httpx.Client,
+        cliente: httpx.Client | None,
         livro: BudgetLedger,
         extrator: CnpjConfirmadoNoSite,
+        *,
+        modo: Modo,
     ) -> OrquestradorDuravel[Any]:
         transporte = self.transporte
         if transporte is None:
             raise ValueError("Transporte não configurado.")
         leitor = LeitorComCaptura(
+            modo=modo,
             leituras=LeiturasSqlite(self.arm),
             eventos=self.eventos,
             workspace_id=self.ws,
@@ -580,7 +880,7 @@ class ServicoInvestigacao:
             alvo=run,
             adaptadores=[leitor],
             avaliador_de_politica=PolicyGate(
-                resolvedor=_dns_simulado, guardrail_url=avaliar_url
+                resolvedor=transporte.resolvedor_do_gate(), guardrail_url=avaliar_url
             ),
             limite_de_acoes=self.limites.acoes_por_candidato,
             objetivo=OBJETIVO,

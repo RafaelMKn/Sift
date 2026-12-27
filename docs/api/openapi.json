@@ -1,6 +1,154 @@
 {
   "components": {
     "schemas": {
+      "AfirmacaoDoDossie": {
+        "properties": {
+          "campo": {
+            "title": "Campo",
+            "type": "string"
+          },
+          "claim_id": {
+            "title": "Claim Id",
+            "type": "string"
+          },
+          "corrigido": {
+            "title": "Corrigido",
+            "type": "boolean"
+          },
+          "establishment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Establishment Id"
+          },
+          "estado": {
+            "title": "Estado",
+            "type": "string"
+          },
+          "evidencias": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenciaDoDossie"
+            },
+            "title": "Evidencias",
+            "type": "array"
+          },
+          "grupo": {
+            "description": "Grupo da rubrica em que o campo está, ou `outros`.",
+            "title": "Grupo",
+            "type": "string"
+          },
+          "natureza": {
+            "title": "Natureza",
+            "type": "string"
+          },
+          "valor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nulo quando só fonte restrita o sustenta.",
+            "title": "Valor"
+          }
+        },
+        "required": [
+          "claim_id",
+          "establishment_id",
+          "campo",
+          "grupo",
+          "estado",
+          "natureza",
+          "valor",
+          "corrigido",
+          "evidencias"
+        ],
+        "title": "AfirmacaoDoDossie",
+        "type": "object"
+      },
+      "AnaliseDoDossie": {
+        "properties": {
+          "briefing": {
+            "$ref": "#/components/schemas/BriefingDoDossie"
+          },
+          "condicoes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Condicoes",
+            "type": "array"
+          },
+          "contraindicacoes": {
+            "items": {
+              "$ref": "#/components/schemas/ContraindicacaoDoDossie"
+            },
+            "title": "Contraindicacoes",
+            "type": "array"
+          },
+          "criada_em": {
+            "title": "Criada Em",
+            "type": "string"
+          },
+          "estado": {
+            "title": "Estado",
+            "type": "string"
+          },
+          "fit_estado": {
+            "title": "Fit Estado",
+            "type": "string"
+          },
+          "fit_evidencias": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenciaDoDossie"
+            },
+            "title": "Fit Evidencias",
+            "type": "array"
+          },
+          "fit_nota": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fit Nota"
+          },
+          "motivos": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Motivos",
+            "type": "array"
+          },
+          "oportunidade_id": {
+            "title": "Oportunidade Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "oportunidade_id",
+          "criada_em",
+          "estado",
+          "motivos",
+          "fit_estado",
+          "fit_nota",
+          "fit_evidencias",
+          "condicoes",
+          "contraindicacoes",
+          "briefing"
+        ],
+        "title": "AnaliseDoDossie",
+        "type": "object"
+      },
       "ApelidoDaEmpresa": {
         "properties": {
           "establishment_id": {
@@ -34,6 +182,181 @@
           "establishment_id"
         ],
         "title": "ApelidoDaEmpresa",
+        "type": "object"
+      },
+      "AtivacaoDaPolitica": {
+        "properties": {
+          "autor": {
+            "title": "Autor",
+            "type": "string"
+          },
+          "em": {
+            "format": "date-time",
+            "title": "Em",
+            "type": "string"
+          },
+          "limiar_de_fit": {
+            "title": "Limiar De Fit",
+            "type": "integer"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "versao",
+          "limiar_de_fit",
+          "autor",
+          "em"
+        ],
+        "title": "AtivacaoDaPolitica",
+        "type": "object"
+      },
+      "AtivacaoDoIcp": {
+        "properties": {
+          "autor": {
+            "title": "Autor",
+            "type": "string"
+          },
+          "em": {
+            "format": "date-time",
+            "title": "Em",
+            "type": "string"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "versao",
+          "autor",
+          "em"
+        ],
+        "title": "AtivacaoDoIcp",
+        "type": "object"
+      },
+      "AtivacaoDosPesos": {
+        "properties": {
+          "autor": {
+            "title": "Autor",
+            "type": "string"
+          },
+          "cobertura": {
+            "title": "Cobertura",
+            "type": "integer"
+          },
+          "em": {
+            "format": "date-time",
+            "title": "Em",
+            "type": "string"
+          },
+          "fit": {
+            "title": "Fit",
+            "type": "integer"
+          },
+          "forca_da_oportunidade": {
+            "title": "Forca Da Oportunidade",
+            "type": "integer"
+          },
+          "icp_opcional": {
+            "title": "Icp Opcional",
+            "type": "integer"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fit",
+          "icp_opcional",
+          "forca_da_oportunidade",
+          "cobertura",
+          "versao",
+          "autor",
+          "em"
+        ],
+        "title": "AtivacaoDosPesos",
+        "type": "object"
+      },
+      "BloqueioDaLista": {
+        "properties": {
+          "ativo": {
+            "title": "Ativo",
+            "type": "boolean"
+          },
+          "bloqueio_id": {
+            "title": "Bloqueio Id",
+            "type": "string"
+          },
+          "criado_em": {
+            "format": "date-time",
+            "title": "Criado Em",
+            "type": "string"
+          },
+          "criado_por": {
+            "title": "Criado Por",
+            "type": "string"
+          },
+          "desfeito_em": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Desfeito Em"
+          },
+          "desfeito_por": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Desfeito Por"
+          },
+          "empresa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmpresaDaLista"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "motivo": {
+            "$ref": "#/components/schemas/MotivoDoBloqueio"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoDeBloqueio"
+          },
+          "valor": {
+            "title": "Valor",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bloqueio_id",
+          "tipo",
+          "valor",
+          "motivo",
+          "criado_em",
+          "criado_por",
+          "desfeito_em",
+          "desfeito_por",
+          "ativo",
+          "empresa"
+        ],
+        "title": "BloqueioDaLista",
         "type": "object"
       },
       "Body_previa_lote_api_tarefas_lote_previa_post": {
@@ -88,6 +411,56 @@
         "title": "Body_upload_lote_api_tarefas_lote_upload_post",
         "type": "object"
       },
+      "BriefingDoDossie": {
+        "properties": {
+          "criado_em": {
+            "title": "Criado Em",
+            "type": "string"
+          },
+          "edicoes": {
+            "items": {
+              "$ref": "#/components/schemas/EdicaoDeBriefing"
+            },
+            "title": "Edicoes",
+            "type": "array"
+          },
+          "fatos": {
+            "items": {
+              "$ref": "#/components/schemas/FatoDoBriefing"
+            },
+            "title": "Fatos",
+            "type": "array"
+          },
+          "hipoteses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hipoteses",
+            "type": "array"
+          },
+          "perguntas": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Perguntas",
+            "type": "array"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "versao",
+          "criado_em",
+          "fatos",
+          "hipoteses",
+          "perguntas",
+          "edicoes"
+        ],
+        "title": "BriefingDoDossie",
+        "type": "object"
+      },
       "Campo": {
         "properties": {
           "estado": {
@@ -107,6 +480,73 @@
           "leituras"
         ],
         "title": "Campo",
+        "type": "object"
+      },
+      "ConfirmacaoDeSite": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "confirmado_por": {
+            "title": "Confirmado Por",
+            "type": "string"
+          },
+          "desfeita_em": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Desfeita Em"
+          },
+          "desfeita_por": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Desfeita Por"
+          },
+          "dominio": {
+            "title": "Dominio",
+            "type": "string"
+          },
+          "em": {
+            "title": "Em",
+            "type": "string"
+          },
+          "evidence_id": {
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "motivo": {
+            "title": "Motivo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "alvo_id",
+          "dominio",
+          "evidence_id",
+          "confirmado_por",
+          "motivo",
+          "em",
+          "desfeita_em",
+          "desfeita_por"
+        ],
+        "title": "ConfirmacaoDeSite",
         "type": "object"
       },
       "ConsultaDaInvestigacao": {
@@ -129,6 +569,10 @@
             "title": "Ia Com Limite",
             "type": "boolean"
           },
+          "leitura_ativa": {
+            "title": "Leitura Ativa",
+            "type": "boolean"
+          },
           "sugestao": {
             "$ref": "#/components/schemas/OrcamentoDaInvestigacao"
           }
@@ -137,7 +581,8 @@
           "candidatos",
           "sugestao",
           "ia_com_limite",
-          "confirmado"
+          "confirmado",
+          "leitura_ativa"
         ],
         "title": "ConsultaDaInvestigacao",
         "type": "object"
@@ -173,6 +618,27 @@
           "establishment_id"
         ],
         "title": "ContatoDaEmpresa",
+        "type": "object"
+      },
+      "ContraindicacaoDoDossie": {
+        "properties": {
+          "claim_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Claim Ids",
+            "type": "array"
+          },
+          "descricao": {
+            "title": "Descricao",
+            "type": "string"
+          }
+        },
+        "required": [
+          "descricao",
+          "claim_ids"
+        ],
+        "title": "ContraindicacaoDoDossie",
         "type": "object"
       },
       "DetalheDaEmpresa": {
@@ -265,6 +731,31 @@
         "title": "DetalheDaEmpresa",
         "type": "object"
       },
+      "DetalheDaEntregaRecusada": {
+        "properties": {
+          "codigo": {
+            "title": "Codigo",
+            "type": "string"
+          },
+          "leads": {
+            "items": {
+              "$ref": "#/components/schemas/LeadRecusado"
+            },
+            "title": "Leads",
+            "type": "array"
+          },
+          "mensagem": {
+            "title": "Mensagem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "codigo",
+          "mensagem"
+        ],
+        "title": "DetalheDaEntregaRecusada",
+        "type": "object"
+      },
       "DetalheDoErro": {
         "properties": {
           "codigo": {
@@ -283,6 +774,53 @@
         "title": "DetalheDoErro",
         "type": "object"
       },
+      "DetalheDoErroDaEstrategia": {
+        "properties": {
+          "campo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campo"
+          },
+          "codigo": {
+            "title": "Codigo",
+            "type": "string"
+          },
+          "mensagem": {
+            "title": "Mensagem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "codigo",
+          "mensagem"
+        ],
+        "title": "DetalheDoErroDaEstrategia",
+        "type": "object"
+      },
+      "DetalheDoErroDasListas": {
+        "properties": {
+          "codigo": {
+            "title": "Codigo",
+            "type": "string"
+          },
+          "mensagem": {
+            "title": "Mensagem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "codigo",
+          "mensagem"
+        ],
+        "title": "DetalheDoErroDasListas",
+        "type": "object"
+      },
       "DetalheDoErroDeEmpresas": {
         "properties": {
           "codigo": {
@@ -299,6 +837,43 @@
           "mensagem"
         ],
         "title": "DetalheDoErroDeEmpresas",
+        "type": "object"
+      },
+      "Dossie": {
+        "properties": {
+          "afirmacoes": {
+            "items": {
+              "$ref": "#/components/schemas/AfirmacaoDoDossie"
+            },
+            "title": "Afirmacoes",
+            "type": "array"
+          },
+          "edicao_habilitada": {
+            "title": "Edicao Habilitada",
+            "type": "boolean"
+          },
+          "linha_do_tempo": {
+            "items": {
+              "$ref": "#/components/schemas/EventoDoDossie"
+            },
+            "title": "Linha Do Tempo",
+            "type": "array"
+          },
+          "ofertas": {
+            "items": {
+              "$ref": "#/components/schemas/OfertaDoDossie"
+            },
+            "title": "Ofertas",
+            "type": "array"
+          }
+        },
+        "required": [
+          "edicao_habilitada",
+          "afirmacoes",
+          "ofertas",
+          "linha_do_tempo"
+        ],
+        "title": "Dossie",
         "type": "object"
       },
       "EdicaoConfigIA": {
@@ -332,6 +907,57 @@
           }
         },
         "title": "EdicaoConfigIA",
+        "type": "object"
+      },
+      "EdicaoDeBriefing": {
+        "properties": {
+          "autor": {
+            "title": "Autor",
+            "type": "string"
+          },
+          "em": {
+            "title": "Em",
+            "type": "string"
+          },
+          "motivo": {
+            "title": "Motivo",
+            "type": "string"
+          },
+          "texto": {
+            "title": "Texto",
+            "type": "string"
+          }
+        },
+        "required": [
+          "autor",
+          "motivo",
+          "em",
+          "texto"
+        ],
+        "title": "EdicaoDeBriefing",
+        "type": "object"
+      },
+      "EdicaoDoBriefing": {
+        "properties": {
+          "autor": {
+            "title": "Autor",
+            "type": "string"
+          },
+          "motivo": {
+            "title": "Motivo",
+            "type": "string"
+          },
+          "texto": {
+            "title": "Texto",
+            "type": "string"
+          }
+        },
+        "required": [
+          "autor",
+          "motivo",
+          "texto"
+        ],
+        "title": "EdicaoDoBriefing",
         "type": "object"
       },
       "EdicaoOferta": {
@@ -369,6 +995,77 @@
         "title": "EdicaoOferta",
         "type": "object"
       },
+      "EmpresaDaLista": {
+        "description": "De quem é um Lead ou um bloqueio (#461), com as regras de `ResumoDaEmpresa`.\n\nNuma unidade, `company_id` e `nome` são da empresa dona; `municipio` e `uf`, da unidade.",
+        "properties": {
+          "company_id": {
+            "title": "Company Id",
+            "type": "string"
+          },
+          "municipio": {
+            "$ref": "#/components/schemas/Campo"
+          },
+          "nome": {
+            "$ref": "#/components/schemas/Leitura"
+          },
+          "uf": {
+            "$ref": "#/components/schemas/Campo"
+          }
+        },
+        "required": [
+          "company_id",
+          "nome",
+          "municipio",
+          "uf"
+        ],
+        "title": "EmpresaDaLista",
+        "type": "object"
+      },
+      "Entrega": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "entregue_em": {
+            "format": "date-time",
+            "title": "Entregue Em",
+            "type": "string"
+          },
+          "escopo": {
+            "title": "Escopo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alvo_tipo",
+          "alvo_id",
+          "escopo",
+          "entregue_em"
+        ],
+        "title": "Entrega",
+        "type": "object"
+      },
+      "Entregas": {
+        "properties": {
+          "entregas": {
+            "items": {
+              "$ref": "#/components/schemas/Entrega"
+            },
+            "title": "Entregas",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entregas"
+        ],
+        "title": "Entregas",
+        "type": "object"
+      },
       "ErroDeProspeccao": {
         "description": "O corpo de todo erro das rotas de prospecção (não é a lista de validação do FastAPI).",
         "properties": {
@@ -393,6 +1090,38 @@
         "title": "Estado",
         "type": "string"
       },
+      "EstadoDaEstrategia": {
+        "properties": {
+          "icp": {
+            "$ref": "#/components/schemas/IcpDaEstrategia"
+          },
+          "limiares": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Limiares",
+            "type": "array"
+          },
+          "pesos": {
+            "$ref": "#/components/schemas/PesosDaEstrategia"
+          },
+          "pesos_iniciais": {
+            "$ref": "#/components/schemas/PesosDoRanking"
+          },
+          "politica": {
+            "$ref": "#/components/schemas/PoliticaDaEstrategia"
+          }
+        },
+        "required": [
+          "politica",
+          "icp",
+          "pesos",
+          "limiares",
+          "pesos_iniciais"
+        ],
+        "title": "EstadoDaEstrategia",
+        "type": "object"
+      },
       "EstadoDoItem": {
         "enum": [
           "pendente",
@@ -402,6 +1131,204 @@
           "cancelado"
         ],
         "type": "string"
+      },
+      "EstadoDoParNaPrevia": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "estado_atual": {
+            "title": "Estado Atual",
+            "type": "string"
+          },
+          "estado_novo": {
+            "title": "Estado Novo",
+            "type": "string"
+          },
+          "nome_da_empresa": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome Da Empresa"
+          },
+          "nome_da_oferta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome Da Oferta"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alvo_tipo",
+          "alvo_id",
+          "oferta_id",
+          "estado_atual",
+          "estado_novo"
+        ],
+        "title": "EstadoDoParNaPrevia",
+        "type": "object"
+      },
+      "EventoDoDossie": {
+        "properties": {
+          "evento": {
+            "title": "Evento",
+            "type": "string"
+          },
+          "investigacao": {
+            "description": "Ordinal da investigação nesta empresa.",
+            "title": "Investigacao",
+            "type": "integer"
+          },
+          "motivo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Motivo"
+          },
+          "quando": {
+            "title": "Quando",
+            "type": "string"
+          }
+        },
+        "required": [
+          "investigacao",
+          "quando",
+          "evento",
+          "motivo"
+        ],
+        "title": "EventoDoDossie",
+        "type": "object"
+      },
+      "EventoDoHistorico": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "em": {
+            "format": "date-time",
+            "title": "Em",
+            "type": "string"
+          },
+          "empresa": {
+            "$ref": "#/components/schemas/EmpresaDaLista"
+          },
+          "escopo": {
+            "title": "Escopo",
+            "type": "string"
+          },
+          "membership_id": {
+            "title": "Membership Id",
+            "type": "string"
+          },
+          "motivo": {
+            "$ref": "#/components/schemas/MotivoDoHistorico"
+          },
+          "presente": {
+            "title": "Presente",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "membership_id",
+          "alvo_tipo",
+          "alvo_id",
+          "escopo",
+          "empresa",
+          "presente",
+          "motivo",
+          "em"
+        ],
+        "title": "EventoDoHistorico",
+        "type": "object"
+      },
+      "EvidenciaDoDossie": {
+        "properties": {
+          "coletada_em": {
+            "title": "Coletada Em",
+            "type": "string"
+          },
+          "endereco": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nulo quando a prova sai como restrita.",
+            "title": "Endereco"
+          },
+          "evidence_id": {
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "restrita": {
+            "title": "Restrita",
+            "type": "boolean"
+          },
+          "substituida": {
+            "description": "Uma coleta mais nova da mesma página tomou o lugar desta prova.",
+            "title": "Substituida",
+            "type": "boolean"
+          },
+          "sustenta": {
+            "title": "Sustenta",
+            "type": "boolean"
+          },
+          "trecho": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nulo quando a prova sai como restrita.",
+            "title": "Trecho"
+          }
+        },
+        "required": [
+          "evidence_id",
+          "trecho",
+          "endereco",
+          "coletada_em",
+          "restrita",
+          "sustenta",
+          "substituida"
+        ],
+        "title": "EvidenciaDoDossie",
+        "type": "object"
       },
       "ExecucaoCriada": {
         "properties": {
@@ -421,6 +1348,72 @@
         "title": "ExecucaoCriada",
         "type": "object"
       },
+      "ExecucaoDaReanalise": {
+        "properties": {
+          "estado": {
+            "title": "Estado",
+            "type": "string"
+          },
+          "investigation_run_id": {
+            "title": "Investigation Run Id",
+            "type": "string"
+          },
+          "ofertas": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ofertas",
+            "type": "array"
+          }
+        },
+        "required": [
+          "investigation_run_id",
+          "estado",
+          "ofertas"
+        ],
+        "title": "ExecucaoDaReanalise",
+        "type": "object"
+      },
+      "FatoDoBriefing": {
+        "properties": {
+          "campo": {
+            "title": "Campo",
+            "type": "string"
+          },
+          "claim_id": {
+            "title": "Claim Id",
+            "type": "string"
+          },
+          "contraindica": {
+            "title": "Contraindica",
+            "type": "boolean"
+          },
+          "corrigido_depois": {
+            "title": "Corrigido Depois",
+            "type": "boolean"
+          },
+          "valor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valor"
+          }
+        },
+        "required": [
+          "claim_id",
+          "campo",
+          "valor",
+          "contraindica",
+          "corrigido_depois"
+        ],
+        "title": "FatoDoBriefing",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -432,6 +1425,68 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "IcpDaEstrategia": {
+        "properties": {
+          "ativa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersaoDoIcp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ativacoes": {
+            "items": {
+              "$ref": "#/components/schemas/AtivacaoDoIcp"
+            },
+            "title": "Ativacoes",
+            "type": "array"
+          },
+          "rascunhos": {
+            "items": {
+              "$ref": "#/components/schemas/VersaoDoIcp"
+            },
+            "title": "Rascunhos",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ativa",
+          "rascunhos",
+          "ativacoes"
+        ],
+        "title": "IcpDaEstrategia",
+        "type": "object"
+      },
+      "InicioDaAtualizacao": {
+        "properties": {
+          "criada": {
+            "title": "Criada",
+            "type": "boolean"
+          },
+          "investigation_run_id": {
+            "title": "Investigation Run Id",
+            "type": "string"
+          },
+          "orcamento": {
+            "$ref": "#/components/schemas/OrcamentoDaInvestigacao"
+          },
+          "prospecting_run_id": {
+            "title": "Prospecting Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prospecting_run_id",
+          "investigation_run_id",
+          "orcamento",
+          "criada"
+        ],
+        "title": "InicioDaAtualizacao",
         "type": "object"
       },
       "InicioDaInvestigacao": {
@@ -502,6 +1557,252 @@
           "investigation_run_id"
         ],
         "title": "ItemDaPreviaResposta",
+        "type": "object"
+      },
+      "Lead": {
+        "additionalProperties": false,
+        "properties": {
+          "alvo_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "enum": [
+              "company",
+              "establishment"
+            ],
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "escopo": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Escopo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alvo_tipo",
+          "alvo_id",
+          "escopo"
+        ],
+        "title": "Lead",
+        "type": "object"
+      },
+      "LeadAlterado": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "escopo": {
+            "title": "Escopo",
+            "type": "string"
+          },
+          "membership_id": {
+            "title": "Membership Id",
+            "type": "string"
+          },
+          "presente": {
+            "title": "Presente",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "membership_id",
+          "alvo_tipo",
+          "alvo_id",
+          "escopo",
+          "presente"
+        ],
+        "title": "LeadAlterado",
+        "type": "object"
+      },
+      "LeadComEmpresa": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "empresa": {
+            "$ref": "#/components/schemas/EmpresaDaLista"
+          },
+          "escopo": {
+            "title": "Escopo",
+            "type": "string"
+          },
+          "membership_id": {
+            "title": "Membership Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "membership_id",
+          "alvo_tipo",
+          "alvo_id",
+          "escopo",
+          "empresa"
+        ],
+        "title": "LeadComEmpresa",
+        "type": "object"
+      },
+      "LeadComEntrega": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "empresa": {
+            "$ref": "#/components/schemas/EmpresaDaLista"
+          },
+          "escopo": {
+            "title": "Escopo",
+            "type": "string"
+          },
+          "ja_entregue": {
+            "title": "Ja Entregue",
+            "type": "boolean"
+          },
+          "membership_id": {
+            "title": "Membership Id",
+            "type": "string"
+          },
+          "posicao": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posicao"
+          }
+        },
+        "required": [
+          "membership_id",
+          "alvo_tipo",
+          "alvo_id",
+          "escopo",
+          "empresa",
+          "ja_entregue"
+        ],
+        "title": "LeadComEntrega",
+        "type": "object"
+      },
+      "LeadDaListaDePesquisa": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "bloqueado": {
+            "title": "Bloqueado",
+            "type": "boolean"
+          },
+          "empresa": {
+            "$ref": "#/components/schemas/EmpresaDaLista"
+          },
+          "escopo": {
+            "title": "Escopo",
+            "type": "string"
+          },
+          "ja_entregue": {
+            "title": "Ja Entregue",
+            "type": "boolean"
+          },
+          "membership_id": {
+            "title": "Membership Id",
+            "type": "string"
+          },
+          "motivo_do_bloqueio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MotivoDoLeadBloqueado"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "membership_id",
+          "alvo_tipo",
+          "alvo_id",
+          "escopo",
+          "empresa",
+          "ja_entregue",
+          "bloqueado",
+          "motivo_do_bloqueio"
+        ],
+        "title": "LeadDaListaDePesquisa",
+        "type": "object"
+      },
+      "LeadRecusado": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "escopo": {
+            "title": "Escopo",
+            "type": "string"
+          },
+          "motivo_do_bloqueio": {
+            "$ref": "#/components/schemas/MotivoDoLeadBloqueado"
+          }
+        },
+        "required": [
+          "alvo_tipo",
+          "alvo_id",
+          "escopo",
+          "motivo_do_bloqueio"
+        ],
+        "title": "LeadRecusado",
+        "type": "object"
+      },
+      "LeadsAlterados": {
+        "properties": {
+          "alterados": {
+            "title": "Alterados",
+            "type": "integer"
+          },
+          "leads": {
+            "items": {
+              "$ref": "#/components/schemas/LeadAlterado"
+            },
+            "title": "Leads",
+            "type": "array"
+          }
+        },
+        "required": [
+          "leads",
+          "alterados"
+        ],
+        "title": "LeadsAlterados",
         "type": "object"
       },
       "Leitura": {
@@ -591,6 +1892,69 @@
         "title": "LimitesConfirmados",
         "type": "object"
       },
+      "Lista": {
+        "properties": {
+          "criada_em": {
+            "format": "date-time",
+            "title": "Criada Em",
+            "type": "string"
+          },
+          "list_id": {
+            "title": "List Id",
+            "type": "string"
+          },
+          "nome": {
+            "title": "Nome",
+            "type": "string"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "list_id",
+          "oferta_id",
+          "nome",
+          "criada_em"
+        ],
+        "title": "Lista",
+        "type": "object"
+      },
+      "ListaCriada": {
+        "properties": {
+          "criada": {
+            "title": "Criada",
+            "type": "boolean"
+          },
+          "criada_em": {
+            "format": "date-time",
+            "title": "Criada Em",
+            "type": "string"
+          },
+          "list_id": {
+            "title": "List Id",
+            "type": "string"
+          },
+          "nome": {
+            "title": "Nome",
+            "type": "string"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "list_id",
+          "oferta_id",
+          "nome",
+          "criada_em",
+          "criada"
+        ],
+        "title": "ListaCriada",
+        "type": "object"
+      },
       "ListaDeInvestigacoes": {
         "properties": {
           "itens": {
@@ -611,6 +1975,16 @@
             ],
             "title": "Proximo"
           },
+          "resumo_da_meta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_ResumoDaMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -619,10 +1993,85 @@
         "required": [
           "itens",
           "proximo",
-          "total"
+          "total",
+          "resumo_da_meta"
         ],
         "title": "ListaDeInvestigacoes",
         "type": "object"
+      },
+      "ListaDeProspeccao": {
+        "properties": {
+          "criada": {
+            "title": "Criada",
+            "type": "boolean"
+          },
+          "criada_em": {
+            "format": "date-time",
+            "title": "Criada Em",
+            "type": "string"
+          },
+          "leads": {
+            "title": "Leads",
+            "type": "integer"
+          },
+          "list_id": {
+            "title": "List Id",
+            "type": "string"
+          },
+          "nome": {
+            "title": "Nome",
+            "type": "string"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          },
+          "sem_qualificacao": {
+            "title": "Sem Qualificacao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "list_id",
+          "oferta_id",
+          "nome",
+          "criada_em",
+          "criada",
+          "leads",
+          "sem_qualificacao"
+        ],
+        "title": "ListaDeProspeccao",
+        "type": "object"
+      },
+      "MotivoDoBloqueio": {
+        "enum": [
+          "pedido_do_contato",
+          "reclamacao",
+          "exigencia_legal",
+          "contato_errado",
+          "decisao_do_operador"
+        ],
+        "title": "MotivoDoBloqueio",
+        "type": "string"
+      },
+      "MotivoDoHistorico": {
+        "enum": [
+          "selecao",
+          "resultado_congelado",
+          "inclusao_manual",
+          "retirada_manual",
+          "correcao"
+        ],
+        "title": "MotivoDoHistorico",
+        "type": "string"
+      },
+      "MotivoDoLeadBloqueado": {
+        "enum": [
+          "bloqueio_ativo",
+          "contato_nao_conferido"
+        ],
+        "title": "MotivoDoLeadBloqueado",
+        "type": "string"
       },
       "NovaOferta": {
         "additionalProperties": false,
@@ -659,6 +2108,53 @@
           "criterio_7"
         ],
         "title": "NovaOferta",
+        "type": "object"
+      },
+      "OfertaDoDossie": {
+        "properties": {
+          "analises": {
+            "description": "Na ordem de gravação; a última é a vigente.",
+            "items": {
+              "$ref": "#/components/schemas/AnaliseDoDossie"
+            },
+            "title": "Analises",
+            "type": "array"
+          },
+          "establishment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Establishment Id"
+          },
+          "nome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nulo quando a oferta saiu do Portfólio.",
+            "title": "Nome"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "oferta_id",
+          "nome",
+          "establishment_id",
+          "analises"
+        ],
+        "title": "OfertaDoDossie",
         "type": "object"
       },
       "OpcoesDeFiltro": {
@@ -724,6 +2220,34 @@
           "tokens"
         ],
         "title": "OrcamentoDaInvestigacao",
+        "type": "object"
+      },
+      "PaginaDaPesquisa": {
+        "properties": {
+          "itens": {
+            "items": {
+              "$ref": "#/components/schemas/LeadDaListaDePesquisa"
+            },
+            "title": "Itens",
+            "type": "array"
+          },
+          "proxima": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxima"
+          }
+        },
+        "required": [
+          "itens",
+          "proxima"
+        ],
+        "title": "PaginaDaPesquisa",
         "type": "object"
       },
       "PaginaDaPreviaResposta": {
@@ -826,6 +2350,82 @@
         "title": "PaginaDaPreviaResposta",
         "type": "object"
       },
+      "PaginaDeAcionaveis": {
+        "description": "Os acionáveis na ordem do ranking; depois deles, os não conferidos.",
+        "properties": {
+          "acionaveis": {
+            "items": {
+              "$ref": "#/components/schemas/LeadComEntrega"
+            },
+            "title": "Acionaveis",
+            "type": "array"
+          },
+          "nao_conferidos": {
+            "items": {
+              "$ref": "#/components/schemas/LeadComEmpresa"
+            },
+            "title": "Nao Conferidos",
+            "type": "array"
+          },
+          "proxima": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxima"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "acionaveis",
+          "nao_conferidos",
+          "proxima"
+        ],
+        "title": "PaginaDeAcionaveis",
+        "type": "object"
+      },
+      "PaginaDeBloqueios": {
+        "properties": {
+          "itens": {
+            "items": {
+              "$ref": "#/components/schemas/BloqueioDaLista"
+            },
+            "title": "Itens",
+            "type": "array"
+          },
+          "proxima": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxima"
+          }
+        },
+        "required": [
+          "itens",
+          "proxima"
+        ],
+        "title": "PaginaDeBloqueios",
+        "type": "object"
+      },
       "PaginaDeEmpresas": {
         "properties": {
           "itens": {
@@ -870,6 +2470,83 @@
         "title": "PaginaDeEmpresas",
         "type": "object"
       },
+      "PaginaDeListas": {
+        "properties": {
+          "itens": {
+            "items": {
+              "$ref": "#/components/schemas/Lista"
+            },
+            "title": "Itens",
+            "type": "array"
+          },
+          "proxima": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxima"
+          }
+        },
+        "required": [
+          "itens",
+          "proxima"
+        ],
+        "title": "PaginaDeListas",
+        "type": "object"
+      },
+      "PaginaDoHistorico": {
+        "properties": {
+          "itens": {
+            "items": {
+              "$ref": "#/components/schemas/EventoDoHistorico"
+            },
+            "title": "Itens",
+            "type": "array"
+          },
+          "proxima": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxima"
+          }
+        },
+        "required": [
+          "itens",
+          "proxima"
+        ],
+        "title": "PaginaDoHistorico",
+        "type": "object"
+      },
+      "PedidoAtualizacao": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmacao_orcamento": {
+            "$ref": "#/components/schemas/LimitesConfirmados"
+          },
+          "investigation_run_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^\\S+$",
+            "title": "Investigation Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "investigation_run_id",
+          "confirmacao_orcamento"
+        ],
+        "title": "PedidoAtualizacao",
+        "type": "object"
+      },
       "PedidoConsulta": {
         "properties": {
           "url": {
@@ -881,6 +2558,157 @@
           "url"
         ],
         "title": "PedidoConsulta",
+        "type": "object"
+      },
+      "PedidoDeAnulacao": {
+        "additionalProperties": false,
+        "properties": {
+          "motivo": {
+            "title": "Motivo",
+            "type": "string"
+          },
+          "nome": {
+            "title": "Nome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nome",
+          "motivo"
+        ],
+        "title": "PedidoDeAnulacao",
+        "type": "object"
+      },
+      "PedidoDeAtivacao": {
+        "additionalProperties": false,
+        "properties": {
+          "autor": {
+            "title": "Autor",
+            "type": "string"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          },
+          "versao_ativa": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versao Ativa"
+          },
+          "versoes_da_previa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersoesVistasNaPrevia"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "versao",
+          "versao_ativa",
+          "autor"
+        ],
+        "title": "PedidoDeAtivacao",
+        "type": "object"
+      },
+      "PedidoDeAtivacaoDosPesos": {
+        "additionalProperties": false,
+        "properties": {
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          },
+          "versao_ativa": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versao Ativa"
+          },
+          "versoes_da_previa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersoesVistasNaPrevia"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "versao",
+          "versao_ativa"
+        ],
+        "title": "PedidoDeAtivacaoDosPesos",
+        "type": "object"
+      },
+      "PedidoDeBloqueio": {
+        "additionalProperties": false,
+        "properties": {
+          "motivo": {
+            "$ref": "#/components/schemas/MotivoDoBloqueio"
+          },
+          "tipo": {
+            "$ref": "#/components/schemas/TipoDeBloqueio"
+          },
+          "valor": {
+            "maxLength": 320,
+            "minLength": 1,
+            "title": "Valor",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tipo",
+          "valor",
+          "motivo"
+        ],
+        "title": "PedidoDeBloqueio",
+        "type": "object"
+      },
+      "PedidoDeConfirmacao": {
+        "additionalProperties": false,
+        "properties": {
+          "alvo_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$",
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "evidence_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$",
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "motivo": {
+            "title": "Motivo",
+            "type": "string"
+          },
+          "nome": {
+            "title": "Nome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alvo_id",
+          "evidence_id",
+          "nome",
+          "motivo"
+        ],
+        "title": "PedidoDeConfirmacao",
         "type": "object"
       },
       "PedidoDeCriacao": {
@@ -934,6 +2762,197 @@
           }
         },
         "title": "PedidoDeDuplicacao",
+        "type": "object"
+      },
+      "PedidoDeEntrega": {
+        "additionalProperties": false,
+        "properties": {
+          "leads": {
+            "items": {
+              "$ref": "#/components/schemas/Lead"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Leads",
+            "type": "array"
+          }
+        },
+        "required": [
+          "leads"
+        ],
+        "title": "PedidoDeEntrega",
+        "type": "object"
+      },
+      "PedidoDeIcp": {
+        "additionalProperties": false,
+        "properties": {
+          "impeditivos": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Impeditivos",
+            "type": "array"
+          },
+          "obrigatorios": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Obrigatorios",
+            "type": "array"
+          },
+          "opcionais": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Opcionais",
+            "type": "array"
+          }
+        },
+        "required": [
+          "obrigatorios",
+          "impeditivos",
+          "opcionais"
+        ],
+        "title": "PedidoDeIcp",
+        "type": "object"
+      },
+      "PedidoDeLeads": {
+        "additionalProperties": false,
+        "properties": {
+          "leads": {
+            "items": {
+              "$ref": "#/components/schemas/Lead"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Leads",
+            "type": "array"
+          },
+          "motivo": {
+            "$ref": "#/components/schemas/MotivoDoHistorico"
+          }
+        },
+        "required": [
+          "motivo",
+          "leads"
+        ],
+        "title": "PedidoDeLeads",
+        "type": "object"
+      },
+      "PedidoDeLista": {
+        "additionalProperties": false,
+        "properties": {
+          "list_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Id"
+          },
+          "nome": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Nome",
+            "type": "string"
+          },
+          "oferta_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Oferta Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nome",
+          "oferta_id"
+        ],
+        "title": "PedidoDeLista",
+        "type": "object"
+      },
+      "PedidoDeListaDeProspeccao": {
+        "additionalProperties": false,
+        "properties": {
+          "list_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "List Id",
+            "type": "string"
+          },
+          "nome": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Nome",
+            "type": "string"
+          },
+          "oferta_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Oferta Id",
+            "type": "string"
+          },
+          "prospecting_run_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Prospecting Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "list_id",
+          "nome",
+          "oferta_id",
+          "prospecting_run_id"
+        ],
+        "title": "PedidoDeListaDeProspeccao",
+        "type": "object"
+      },
+      "PedidoDePesos": {
+        "additionalProperties": false,
+        "properties": {
+          "cobertura": {
+            "title": "Cobertura",
+            "type": "integer"
+          },
+          "fit": {
+            "title": "Fit",
+            "type": "integer"
+          },
+          "forca_da_oportunidade": {
+            "title": "Forca Da Oportunidade",
+            "type": "integer"
+          },
+          "icp_opcional": {
+            "title": "Icp Opcional",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fit",
+          "icp_opcional",
+          "forca_da_oportunidade",
+          "cobertura"
+        ],
+        "title": "PedidoDePesos",
+        "type": "object"
+      },
+      "PedidoDeRascunho": {
+        "additionalProperties": false,
+        "properties": {
+          "limiar_de_fit": {
+            "title": "Limiar De Fit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limiar_de_fit"
+        ],
+        "title": "PedidoDeRascunho",
         "type": "object"
       },
       "PedidoDeSelecao": {
@@ -1003,6 +3022,270 @@
           }
         },
         "title": "PedidoLote",
+        "type": "object"
+      },
+      "PedidoReanalise": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmacao_orcamento": {
+            "$ref": "#/components/schemas/TokensConfirmados"
+          }
+        },
+        "required": [
+          "confirmacao_orcamento"
+        ],
+        "title": "PedidoReanalise",
+        "type": "object"
+      },
+      "PedidoVazio": {
+        "additionalProperties": false,
+        "description": "Desfazer não recebe nada; corpo com qualquer campo é recusado.",
+        "properties": {},
+        "title": "PedidoVazio",
+        "type": "object"
+      },
+      "PesosDaEstrategia": {
+        "properties": {
+          "ativa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersaoDosPesos"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ativacoes": {
+            "items": {
+              "$ref": "#/components/schemas/AtivacaoDosPesos"
+            },
+            "title": "Ativacoes",
+            "type": "array"
+          },
+          "rascunhos": {
+            "items": {
+              "$ref": "#/components/schemas/VersaoDosPesos"
+            },
+            "title": "Rascunhos",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ativa",
+          "rascunhos",
+          "ativacoes"
+        ],
+        "title": "PesosDaEstrategia",
+        "type": "object"
+      },
+      "PesosDoRanking": {
+        "properties": {
+          "cobertura": {
+            "title": "Cobertura",
+            "type": "integer"
+          },
+          "fit": {
+            "title": "Fit",
+            "type": "integer"
+          },
+          "forca_da_oportunidade": {
+            "title": "Forca Da Oportunidade",
+            "type": "integer"
+          },
+          "icp_opcional": {
+            "title": "Icp Opcional",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fit",
+          "icp_opcional",
+          "forca_da_oportunidade",
+          "cobertura"
+        ],
+        "title": "PesosDoRanking",
+        "type": "object"
+      },
+      "PoliticaDaEstrategia": {
+        "properties": {
+          "ativa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersaoDaPolitica"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ativacoes": {
+            "items": {
+              "$ref": "#/components/schemas/AtivacaoDaPolitica"
+            },
+            "title": "Ativacoes",
+            "type": "array"
+          },
+          "rascunhos": {
+            "items": {
+              "$ref": "#/components/schemas/VersaoDaPolitica"
+            },
+            "title": "Rascunhos",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ativa",
+          "rascunhos",
+          "ativacoes"
+        ],
+        "title": "PoliticaDaEstrategia",
+        "type": "object"
+      },
+      "PosicaoDoParNaPrevia": {
+        "description": "Sem posição e nota, o par está incompleto no ranking.",
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "bloqueado": {
+            "default": false,
+            "title": "Bloqueado",
+            "type": "boolean"
+          },
+          "nome_da_empresa": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome Da Empresa"
+          },
+          "nome_da_oferta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome Da Oferta"
+          },
+          "nota_atual": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nota Atual"
+          },
+          "nota_nova": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nota Nova"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          },
+          "posicao_atual": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posicao Atual"
+          },
+          "posicao_nova": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posicao Nova"
+          }
+        },
+        "required": [
+          "alvo_tipo",
+          "alvo_id",
+          "oferta_id",
+          "posicao_atual",
+          "nota_atual",
+          "posicao_nova",
+          "nota_nova"
+        ],
+        "title": "PosicaoDoParNaPrevia",
+        "type": "object"
+      },
+      "PreviaDaEstrategia": {
+        "description": "`total_de_pares` zero quer dizer que não há o que comparar.",
+        "properties": {
+          "estados": {
+            "items": {
+              "$ref": "#/components/schemas/EstadoDoParNaPrevia"
+            },
+            "title": "Estados",
+            "type": "array"
+          },
+          "posicoes": {
+            "items": {
+              "$ref": "#/components/schemas/PosicaoDoParNaPrevia"
+            },
+            "title": "Posicoes",
+            "type": "array"
+          },
+          "rankings": {
+            "items": {
+              "$ref": "#/components/schemas/RankingNaPrevia"
+            },
+            "title": "Rankings",
+            "type": "array"
+          },
+          "total_de_pares": {
+            "title": "Total De Pares",
+            "type": "integer"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          },
+          "versoes": {
+            "$ref": "#/components/schemas/VersoesEmUsoNaPrevia"
+          }
+        },
+        "required": [
+          "versao",
+          "versoes",
+          "total_de_pares",
+          "estados",
+          "posicoes",
+          "rankings"
+        ],
+        "title": "PreviaDaEstrategia",
         "type": "object"
       },
       "ProspeccaoResposta": {
@@ -1136,6 +3419,170 @@
         "title": "ProspeccaoResposta",
         "type": "object"
       },
+      "RankingNaPrevia": {
+        "properties": {
+          "nome_da_oferta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome Da Oferta"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          },
+          "situacao": {
+            "enum": [
+              "comparado",
+              "desatualizado",
+              "pesos_sem_aplicacao"
+            ],
+            "title": "Situacao",
+            "type": "string"
+          }
+        },
+        "required": [
+          "oferta_id",
+          "situacao"
+        ],
+        "title": "RankingNaPrevia",
+        "type": "object"
+      },
+      "RascunhoDaPolitica": {
+        "properties": {
+          "criada": {
+            "title": "Criada",
+            "type": "boolean"
+          },
+          "limiar_de_fit": {
+            "title": "Limiar De Fit",
+            "type": "integer"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "versao",
+          "limiar_de_fit",
+          "criada"
+        ],
+        "title": "RascunhoDaPolitica",
+        "type": "object"
+      },
+      "RascunhoDoIcp": {
+        "properties": {
+          "criada": {
+            "title": "Criada",
+            "type": "boolean"
+          },
+          "impeditivos": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Impeditivos",
+            "type": "array"
+          },
+          "obrigatorios": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Obrigatorios",
+            "type": "array"
+          },
+          "opcionais": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Opcionais",
+            "type": "array"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "versao",
+          "obrigatorios",
+          "impeditivos",
+          "opcionais",
+          "criada"
+        ],
+        "title": "RascunhoDoIcp",
+        "type": "object"
+      },
+      "RascunhoDosPesos": {
+        "properties": {
+          "cobertura": {
+            "title": "Cobertura",
+            "type": "integer"
+          },
+          "criada": {
+            "title": "Criada",
+            "type": "boolean"
+          },
+          "fit": {
+            "title": "Fit",
+            "type": "integer"
+          },
+          "forca_da_oportunidade": {
+            "title": "Forca Da Oportunidade",
+            "type": "integer"
+          },
+          "icp_opcional": {
+            "title": "Icp Opcional",
+            "type": "integer"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fit",
+          "icp_opcional",
+          "forca_da_oportunidade",
+          "cobertura",
+          "versao",
+          "criada"
+        ],
+        "title": "RascunhoDosPesos",
+        "type": "object"
+      },
+      "ReanaliseDaProspeccao": {
+        "description": "`criada` diz se este pedido criou execução; as já abertas voltam na lista (#326).",
+        "properties": {
+          "criada": {
+            "title": "Criada",
+            "type": "boolean"
+          },
+          "execucoes": {
+            "items": {
+              "$ref": "#/components/schemas/ExecucaoDaReanalise"
+            },
+            "title": "Execucoes",
+            "type": "array"
+          },
+          "prospecting_run_id": {
+            "title": "Prospecting Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prospecting_run_id",
+          "criada",
+          "execucoes"
+        ],
+        "title": "ReanaliseDaProspeccao",
+        "type": "object"
+      },
       "RecursoDaEmpresa": {
         "properties": {
           "fonte": {
@@ -1174,6 +3621,42 @@
           "gravado_em"
         ],
         "title": "RecursoDaEmpresa",
+        "type": "object"
+      },
+      "RespostaDeEntregaRecusada": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/DetalheDaEntregaRecusada"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "RespostaDeEntregaRecusada",
+        "type": "object"
+      },
+      "RespostaDeErroDaEstrategia": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/DetalheDoErroDaEstrategia"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "RespostaDeErroDaEstrategia",
+        "type": "object"
+      },
+      "RespostaDeErroDasListas": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/DetalheDoErroDasListas"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "RespostaDeErroDasListas",
         "type": "object"
       },
       "RespostaDeErroDeEmpresas": {
@@ -1304,6 +3787,33 @@
         "title": "SitesDaEmpresa",
         "type": "object"
       },
+      "TipoDeBloqueio": {
+        "enum": [
+          "company",
+          "establishment",
+          "dominio",
+          "telefone",
+          "email"
+        ],
+        "title": "TipoDeBloqueio",
+        "type": "string"
+      },
+      "TokensConfirmados": {
+        "additionalProperties": false,
+        "properties": {
+          "tokens": {
+            "maximum": 9.223372036854776e+18,
+            "minimum": 0.0,
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tokens"
+        ],
+        "title": "TokensConfirmados",
+        "type": "object"
+      },
       "UnidadeDaEmpresa": {
         "properties": {
           "cnpj": {
@@ -1377,6 +3887,247 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VersaoDaPolitica": {
+        "properties": {
+          "limiar_de_fit": {
+            "title": "Limiar De Fit",
+            "type": "integer"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "versao",
+          "limiar_de_fit"
+        ],
+        "title": "VersaoDaPolitica",
+        "type": "object"
+      },
+      "VersaoDoIcp": {
+        "properties": {
+          "impeditivos": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Impeditivos",
+            "type": "array"
+          },
+          "obrigatorios": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Obrigatorios",
+            "type": "array"
+          },
+          "opcionais": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Opcionais",
+            "type": "array"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "versao",
+          "obrigatorios",
+          "impeditivos",
+          "opcionais"
+        ],
+        "title": "VersaoDoIcp",
+        "type": "object"
+      },
+      "VersaoDosPesos": {
+        "properties": {
+          "cobertura": {
+            "title": "Cobertura",
+            "type": "integer"
+          },
+          "fit": {
+            "title": "Fit",
+            "type": "integer"
+          },
+          "forca_da_oportunidade": {
+            "title": "Forca Da Oportunidade",
+            "type": "integer"
+          },
+          "icp_opcional": {
+            "title": "Icp Opcional",
+            "type": "integer"
+          },
+          "versao": {
+            "title": "Versao",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fit",
+          "icp_opcional",
+          "forca_da_oportunidade",
+          "cobertura",
+          "versao"
+        ],
+        "title": "VersaoDosPesos",
+        "type": "object"
+      },
+      "VersoesEmUsoNaPrevia": {
+        "properties": {
+          "icp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icp"
+          },
+          "pesos": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pesos"
+          },
+          "politica": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Politica"
+          }
+        },
+        "required": [
+          "icp",
+          "politica",
+          "pesos"
+        ],
+        "title": "VersoesEmUsoNaPrevia",
+        "type": "object"
+      },
+      "VersoesVistasNaPrevia": {
+        "additionalProperties": false,
+        "description": "As três versões em uso quando a prévia foi gerada; nulo quer dizer nenhuma.",
+        "properties": {
+          "icp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icp"
+          },
+          "pesos": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pesos"
+          },
+          "politica": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Politica"
+          }
+        },
+        "required": [
+          "icp",
+          "politica",
+          "pesos"
+        ],
+        "title": "VersoesVistasNaPrevia",
+        "type": "object"
+      },
+      "_Analise": {
+        "description": "A análise da investigação concluída (#414): só estados e códigos fixos.",
+        "properties": {
+          "estado": {
+            "title": "Estado",
+            "type": "string"
+          },
+          "investigation_run_id": {
+            "title": "Investigation Run Id",
+            "type": "string"
+          },
+          "ofertas": {
+            "items": {
+              "$ref": "#/components/schemas/_OfertaDaAnalise"
+            },
+            "title": "Ofertas",
+            "type": "array"
+          },
+          "passos": {
+            "items": {
+              "$ref": "#/components/schemas/_PassoDaAnalise"
+            },
+            "title": "Passos",
+            "type": "array"
+          },
+          "situacao_do_alvo": {
+            "anyOf": [
+              {
+                "enum": [
+                  "resolvido",
+                  "ambiguo"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Situacao Do Alvo"
+          },
+          "situacao_do_site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Situacao Do Site"
+          }
+        },
+        "required": [
+          "investigation_run_id",
+          "estado",
+          "situacao_do_alvo",
+          "situacao_do_site",
+          "passos",
+          "ofertas"
+        ],
+        "title": "_Analise",
+        "type": "object"
+      },
       "_Candidato": {
         "properties": {
           "identidade": {
@@ -1424,6 +4175,97 @@
           "municipio"
         ],
         "title": "_Candidato",
+        "type": "object"
+      },
+      "_Confirmacao": {
+        "description": "A confirmação vigente do site (#372): a tela não pode dizer que o CNPJ foi achado.",
+        "properties": {
+          "confirmado_por": {
+            "title": "Confirmado Por",
+            "type": "string"
+          },
+          "dominio": {
+            "title": "Dominio",
+            "type": "string"
+          },
+          "em": {
+            "title": "Em",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "motivo": {
+            "title": "Motivo",
+            "type": "string"
+          },
+          "trecho": {
+            "title": "Trecho",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "confirmado_por",
+          "motivo",
+          "em",
+          "trecho",
+          "dominio"
+        ],
+        "title": "_Confirmacao",
+        "type": "object"
+      },
+      "_Gate": {
+        "properties": {
+          "acao": {
+            "anyOf": [
+              {
+                "enum": [
+                  "informar_site",
+                  "atualizar",
+                  "ativar_icp"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acao"
+          },
+          "acao_adicional": {
+            "anyOf": [
+              {
+                "const": "confirmar_site",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acao Adicional"
+          },
+          "codigo": {
+            "title": "Codigo",
+            "type": "string"
+          },
+          "gate": {
+            "title": "Gate",
+            "type": "string"
+          },
+          "resultado": {
+            "title": "Resultado",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gate",
+          "resultado",
+          "codigo",
+          "acao"
+        ],
+        "title": "_Gate",
         "type": "object"
       },
       "_Medida": {
@@ -1504,11 +4346,26 @@
             ],
             "title": "Aguardando"
           },
+          "analise": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_Analise"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "candidato": {
             "$ref": "#/components/schemas/_Candidato"
           },
           "meta": {
             "$ref": "#/components/schemas/_Meta"
+          },
+          "meta_atingida": {
+            "default": false,
+            "title": "Meta Atingida",
+            "type": "boolean"
           },
           "orcamento": {
             "anyOf": [
@@ -1529,6 +4386,16 @@
                 "type": "null"
               }
             ]
+          },
+          "qualificacao": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_Qualificacao"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1536,9 +4403,94 @@
           "aguardando",
           "meta",
           "orcamento",
-          "parada"
+          "parada",
+          "analise",
+          "qualificacao"
         ],
         "title": "_Monitor",
+        "type": "object"
+      },
+      "_OfertaDaAnalise": {
+        "properties": {
+          "codigo_da_ia": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codigo Da Ia"
+          },
+          "estado": {
+            "title": "Estado",
+            "type": "string"
+          },
+          "motivos": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Motivos",
+            "type": "array"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "oferta_id",
+          "estado",
+          "motivos",
+          "codigo_da_ia"
+        ],
+        "title": "_OfertaDaAnalise",
+        "type": "object"
+      },
+      "_OfertaQualificada": {
+        "properties": {
+          "estado": {
+            "title": "Estado",
+            "type": "string"
+          },
+          "gates": {
+            "items": {
+              "$ref": "#/components/schemas/_Gate"
+            },
+            "title": "Gates",
+            "type": "array"
+          },
+          "motivos_de_stale": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Motivos De Stale",
+            "type": "array"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          },
+          "ranking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_Posicao"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "oferta_id",
+          "estado",
+          "motivos_de_stale",
+          "gates",
+          "ranking"
+        ],
+        "title": "_OfertaQualificada",
         "type": "object"
       },
       "_Parada": {
@@ -1557,6 +4509,104 @@
           "natureza"
         ],
         "title": "_Parada",
+        "type": "object"
+      },
+      "_PassoDaAnalise": {
+        "properties": {
+          "codigo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Codigo"
+          },
+          "estado": {
+            "title": "Estado",
+            "type": "string"
+          },
+          "passo": {
+            "title": "Passo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "passo",
+          "estado",
+          "codigo"
+        ],
+        "title": "_PassoDaAnalise",
+        "type": "object"
+      },
+      "_Posicao": {
+        "properties": {
+          "nota": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nota"
+          },
+          "posicao": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posicao"
+          }
+        },
+        "required": [
+          "posicao",
+          "nota"
+        ],
+        "title": "_Posicao",
+        "type": "object"
+      },
+      "_Qualificacao": {
+        "description": "Qualificação e ranking do alvo (#327) e a confirmação do site (#372).",
+        "properties": {
+          "confirmacao": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_Confirmacao"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "icp_ativo": {
+            "title": "Icp Ativo",
+            "type": "boolean"
+          },
+          "ofertas": {
+            "items": {
+              "$ref": "#/components/schemas/_OfertaQualificada"
+            },
+            "title": "Ofertas",
+            "type": "array"
+          },
+          "versoes": {
+            "$ref": "#/components/schemas/_Versoes"
+          }
+        },
+        "required": [
+          "icp_ativo",
+          "versoes",
+          "ofertas"
+        ],
+        "title": "_Qualificacao",
         "type": "object"
       },
       "_Resumo": {
@@ -1639,6 +4689,34 @@
         "title": "_Resumo",
         "type": "object"
       },
+      "_ResumoDaMeta": {
+        "properties": {
+          "atingida": {
+            "title": "Atingida",
+            "type": "boolean"
+          },
+          "leads_acionaveis": {
+            "title": "Leads Acionaveis",
+            "type": "integer"
+          },
+          "meta": {
+            "title": "Meta",
+            "type": "integer"
+          },
+          "unidades_acionaveis": {
+            "title": "Unidades Acionaveis",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "meta",
+          "unidades_acionaveis",
+          "leads_acionaveis",
+          "atingida"
+        ],
+        "title": "_ResumoDaMeta",
+        "type": "object"
+      },
       "_Saldo": {
         "properties": {
           "acoes": {
@@ -1668,6 +4746,50 @@
         ],
         "title": "_Saldo",
         "type": "object"
+      },
+      "_Versoes": {
+        "properties": {
+          "icp": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icp"
+          },
+          "politica": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Politica"
+          },
+          "ranking": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ranking"
+          }
+        },
+        "required": [
+          "icp",
+          "politica",
+          "ranking"
+        ],
+        "title": "_Versoes",
+        "type": "object"
       }
     }
   },
@@ -1677,6 +4799,247 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/bloqueios": {
+      "get": {
+        "operationId": "listar_bloqueios_api_bloqueios_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limite",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limite",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "depois",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Depois"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginaDeBloqueios"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`cursor_invalido` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`listas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Listar Bloqueios"
+      },
+      "post": {
+        "operationId": "criar_bloqueio_api_bloqueios_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeBloqueio"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BloqueioDaLista"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "A empresa ou unidade não existe (`lead_inexistente`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O código da recusa (`docs/engenharia/listas.md`) ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`listas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Criar Bloqueio"
+      }
+    },
+    "/api/bloqueios/{bloqueio_id}/desfazer": {
+      "post": {
+        "operationId": "desfazer_bloqueio_api_bloqueios__bloqueio_id__desfazer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "bloqueio_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Bloqueio Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PedidoVazio"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Pedido"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BloqueioDaLista"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O bloqueio não existe (`bloqueio_inexistente`)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O instante é anterior ao do bloqueio (`data_invalida`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O código da recusa (`docs/engenharia/listas.md`) ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`listas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Desfazer Bloqueio"
+      }
+    },
     "/api/config/ia": {
       "get": {
         "operationId": "obter_config_ia_api_config_ia_get",
@@ -1725,6 +5088,164 @@
           }
         },
         "summary": "Atualizar Config Ia"
+      }
+    },
+    "/api/confirmacoes-de-site": {
+      "post": {
+        "operationId": "confirmar_site_api_confirmacoes_de_site_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeConfirmacao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmacaoDeSite"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "A unidade ou o trecho não existe (`lead_inexistente`, `trecho_inexistente`)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`confirmacao_nao_permitida` ou `confirmacao_ja_existe`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O pedido não tem a forma esperada (`pedido_invalido`)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`confirmacoes_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Confirmar Site"
+      }
+    },
+    "/api/confirmacoes-de-site/{confirmacao_id}/desfazer": {
+      "post": {
+        "operationId": "desfazer_confirmacao_api_confirmacoes_de_site__confirmacao_id__desfazer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "confirmacao_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$",
+              "title": "Confirmacao Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeAnulacao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmacaoDeSite"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "A confirmação não existe (`confirmacao_inexistente`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O pedido não tem a forma esperada (`pedido_invalido`)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`confirmacoes_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Desfazer Confirmacao"
       }
     },
     "/api/empresas": {
@@ -1926,6 +5447,894 @@
         "summary": "Obter Empresa"
       }
     },
+    "/api/empresas/{company_id}/dossie": {
+      "get": {
+        "operationId": "obter_dossie_api_empresas__company_id__dossie_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "title": "Company Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dossie"
+                }
+              }
+            },
+            "description": "Afirmações, análises e linha do tempo gravadas."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Não há empresa com esse id neste Workspace (`empresa_inexistente`)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido (`leitura_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`empresas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Obter Dossie"
+      }
+    },
+    "/api/empresas/{company_id}/oportunidades/{oportunidade_id}/briefing": {
+      "post": {
+        "operationId": "editar_briefing_api_empresas__company_id__oportunidades__oportunidade_id__briefing_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "oportunidade_id",
+            "required": true,
+            "schema": {
+              "title": "Oportunidade Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EdicaoDoBriefing"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dossie"
+                }
+              }
+            },
+            "description": "O dossiê com a versão nova do briefing."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "A edição está desligada (`edicao_indisponivel`)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Empresa ou análise inexistente neste Workspace (`empresa_inexistente`, `oportunidade_inexistente`)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Outra edição chegou antes (`edicao_concorrente`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "`edicao_invalida` ou `parametro_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido (`leitura_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`empresas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Editar Briefing"
+      }
+    },
+    "/api/estrategia": {
+      "get": {
+        "operationId": "obter_estrategia_api_estrategia_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoDaEstrategia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Obter Estrategia"
+      }
+    },
+    "/api/estrategia/icp/ativacao": {
+      "post": {
+        "operationId": "ativar_icp_api_estrategia_icp_ativacao_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeAtivacao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoDaEstrategia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "A versão não existe (`versao_inexistente`)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Outra versão entrou em uso (`estrategia_mudou`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`autor_invalido`, `criterio_invalido`, `tipo_negocio_obrigatorio` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Ativar Icp"
+      }
+    },
+    "/api/estrategia/icp/previa": {
+      "get": {
+        "operationId": "prever_icp_api_estrategia_icp_previa_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "versao",
+            "required": true,
+            "schema": {
+              "title": "Versao",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviaDaEstrategia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "A versão não existe (`versao_inexistente`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Prever Icp"
+      }
+    },
+    "/api/estrategia/icp/rascunho": {
+      "post": {
+        "operationId": "rascunhar_icp_api_estrategia_icp_rascunho_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeIcp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RascunhoDoIcp"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Os critérios já estão em uso (`icp_ja_em_uso`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`criterio_invalido`, `tipo_negocio_obrigatorio`, `icp_invalido` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Rascunhar Icp"
+      }
+    },
+    "/api/estrategia/pesos/ativacao": {
+      "post": {
+        "operationId": "ativar_pesos_api_estrategia_pesos_ativacao_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeAtivacaoDosPesos"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoDaEstrategia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "A versão não existe (`versao_inexistente`)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Outra versão entrou em uso (`estrategia_mudou`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Ativar Pesos"
+      }
+    },
+    "/api/estrategia/pesos/conferencia": {
+      "post": {
+        "operationId": "conferir_pesos_api_estrategia_pesos_conferencia_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDePesos"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PesosDoRanking"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`pesos_invalidos` ou `pedido_invalido`."
+          }
+        },
+        "summary": "Conferir Pesos"
+      }
+    },
+    "/api/estrategia/pesos/previa": {
+      "get": {
+        "operationId": "prever_pesos_api_estrategia_pesos_previa_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "versao",
+            "required": true,
+            "schema": {
+              "title": "Versao",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviaDaEstrategia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "A versão não existe (`versao_inexistente`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Prever Pesos"
+      }
+    },
+    "/api/estrategia/pesos/rascunho": {
+      "post": {
+        "operationId": "rascunhar_pesos_api_estrategia_pesos_rascunho_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDePesos"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RascunhoDosPesos"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Os pesos já estão em uso (`pesos_ja_em_uso`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`pesos_invalidos` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Rascunhar Pesos"
+      }
+    },
+    "/api/estrategia/politica/ativacao": {
+      "post": {
+        "operationId": "ativar_politica_api_estrategia_politica_ativacao_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeAtivacao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EstadoDaEstrategia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "A versão não existe (`versao_inexistente`)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Outra versão entrou em uso (`estrategia_mudou`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`autor_invalido` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Ativar Politica"
+      }
+    },
+    "/api/estrategia/politica/previa": {
+      "get": {
+        "operationId": "prever_politica_api_estrategia_politica_previa_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "versao",
+            "required": true,
+            "schema": {
+              "title": "Versao",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviaDaEstrategia"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "A versão não existe (`versao_inexistente`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Prever Politica"
+      }
+    },
+    "/api/estrategia/politica/rascunho": {
+      "post": {
+        "operationId": "rascunhar_politica_api_estrategia_politica_rascunho_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeRascunho"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RascunhoDaPolitica"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O limiar já está em uso (`limiar_ja_em_uso`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "`limiar_invalido` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`estrategia_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDaEstrategia"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`estrategia_indisponivel`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Rascunhar Politica"
+      }
+    },
     "/api/fila": {
       "get": {
         "operationId": "fila_api_fila_get",
@@ -2103,6 +6512,922 @@
           }
         },
         "summary": "Fit"
+      }
+    },
+    "/api/listas": {
+      "get": {
+        "operationId": "listar_listas_api_listas_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limite",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limite",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "depois",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Depois"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginaDeListas"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`cursor_invalido` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`listas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Listar Listas"
+      },
+      "post": {
+        "operationId": "criar_lista_api_listas_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeLista"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListaCriada"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Já há outra lista com este id (`lista_ja_existe`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O código da recusa (`docs/engenharia/listas.md`) ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`listas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Criar Lista"
+      }
+    },
+    "/api/listas/de-prospeccao": {
+      "post": {
+        "operationId": "criar_de_prospeccao_api_listas_de_prospeccao_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeListaDeProspeccao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListaDeProspeccao"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "A prospecção não existe (`prospeccao_inexistente`)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`lista_ja_existe`, `prospeccao_nao_concluida` ou `prospeccao_sem_leads`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O código da recusa (`docs/engenharia/listas.md`) ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`listas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Criar De Prospeccao"
+      }
+    },
+    "/api/listas/{list_id}": {
+      "get": {
+        "operationId": "abrir_lista_api_listas__list_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "list_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "List Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Lista"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "A lista não existe (`lista_inexistente`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`listas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Abrir Lista"
+      }
+    },
+    "/api/listas/{list_id}/acionaveis": {
+      "get": {
+        "operationId": "ler_acionaveis_api_listas__list_id__acionaveis_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "list_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "List Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limite",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limite",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "depois",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Depois"
+            }
+          },
+          {
+            "in": "query",
+            "name": "uf",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Uf"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ja_entregue",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ja Entregue"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginaDeAcionaveis"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "A lista não existe (`lista_inexistente`)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`cursor_desatualizado`: a lista, o ranking ou os filtros mudaram."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`cursor_invalido` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`qualificacao_indisponivel`, `listas_indisponiveis` ou `banco_ocupado`."
+          }
+        },
+        "summary": "Ler Acionaveis"
+      }
+    },
+    "/api/listas/{list_id}/entregas": {
+      "post": {
+        "operationId": "registrar_entregas_api_listas__list_id__entregas_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "list_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "List Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeEntrega"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Entregas"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`lista_inexistente`, `lead_inexistente` ou `vinculo_ausente`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeEntregaRecusada"
+                }
+              }
+            },
+            "description": "Há Lead bloqueado (`lead_bloqueado`, com `leads`) ou o instante é anterior ao do último evento (`data_invalida`). Nada é gravado."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O código da recusa (`docs/engenharia/listas.md`) ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`listas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Registrar Entregas"
+      }
+    },
+    "/api/listas/{list_id}/historico": {
+      "get": {
+        "operationId": "ler_historico_api_listas__list_id__historico_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "list_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "List Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limite",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limite",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "depois",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Depois"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginaDoHistorico"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "A lista não existe (`lista_inexistente`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`cursor_invalido` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`listas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Ler Historico"
+      }
+    },
+    "/api/listas/{list_id}/leads": {
+      "post": {
+        "operationId": "incluir_leads_api_listas__list_id__leads_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "list_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "List Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeLeads"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadsAlterados"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`lista_inexistente`, `lead_inexistente` ou `vinculo_ausente`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O instante é anterior ao do último evento (`data_invalida`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O código da recusa (`docs/engenharia/listas.md`) ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`listas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Incluir Leads"
+      }
+    },
+    "/api/listas/{list_id}/pesquisa": {
+      "get": {
+        "operationId": "ler_pesquisa_api_listas__list_id__pesquisa_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "list_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "List Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limite",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limite",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "depois",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Depois"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginaDaPesquisa"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "A lista não existe (`lista_inexistente`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`cursor_invalido` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`listas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Ler Pesquisa"
+      }
+    },
+    "/api/listas/{list_id}/retiradas": {
+      "post": {
+        "operationId": "retirar_leads_api_listas__list_id__retiradas_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "list_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "List Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeLeads"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadsAlterados"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`lista_inexistente`, `lead_inexistente` ou `vinculo_ausente`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O instante é anterior ao do último evento (`data_invalida`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O código da recusa (`docs/engenharia/listas.md`) ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`listas_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Retirar Leads"
       }
     },
     "/api/lojas/{id_}": {
@@ -2559,6 +7884,96 @@
         "summary": "Obter"
       }
     },
+    "/api/prospeccoes/{prospecting_run_id}/atualizacao": {
+      "post": {
+        "operationId": "atualizar_investigacao_api_prospeccoes__prospecting_run_id__atualizacao_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prospecting_run_id",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "title": "Prospecting Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoAtualizacao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InicioDaAtualizacao"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InicioDaAtualizacao"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Atualizar Investigacao"
+      }
+    },
     "/api/prospeccoes/{prospecting_run_id}/duplicar": {
       "post": {
         "operationId": "duplicar_api_prospeccoes__prospecting_run_id__duplicar_post",
@@ -2972,6 +8387,96 @@
           }
         },
         "summary": "Previa"
+      }
+    },
+    "/api/prospeccoes/{prospecting_run_id}/reanalise": {
+      "post": {
+        "operationId": "reanalisar_prospeccao_api_prospeccoes__prospecting_run_id__reanalise_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "prospecting_run_id",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "title": "Prospecting Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoReanalise"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReanaliseDaProspeccao"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReanaliseDaProspeccao"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErroDeProspeccao"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Reanalisar Prospeccao"
       }
     },
     "/api/prospeccoes/{prospecting_run_id}/selecao": {

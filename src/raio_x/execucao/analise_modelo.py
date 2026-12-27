@@ -26,6 +26,8 @@ class Passo(StrEnum):
     COBERTURA = "avaliar_cobertura"
     FIT = "avaliar_fit"
     OPORTUNIDADE = "montar_oportunidade"
+    QUALIFICAR = "qualificar"
+    ORDENAR = "ordenar"
 
 
 class CodigoDoSite(StrEnum):
@@ -56,7 +58,7 @@ type CodigoIA = CodigoDaAnalise | CodigoDaProposicao
 @dataclass(frozen=True, slots=True)
 class ResultadoDoPasso:
     passo: Passo
-    estado: Literal["concluido", "falhou"] = "concluido"
+    estado: Literal["concluido", "falhou", "precisa_nova_leitura"] = "concluido"
     codigo: str | None = field(default=None, repr=False)
 
     @classmethod
@@ -65,6 +67,8 @@ class ResultadoDoPasso:
 
     @property
     def encerra(self) -> bool:
+        if self.estado == "precisa_nova_leitura":
+            return True
         return self.estado == "falhou" and self.passo in (
             Passo.PREPARAR,
             Passo.OPORTUNIDADE,

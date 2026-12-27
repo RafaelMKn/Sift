@@ -23,6 +23,18 @@ DA_BIBLIOTECA_PADRAO = {
     "typing",
 }
 DO_SIFT = {"raio_x.empresas", "raio_x.erros"}
+# A porta e o serviço de gravação (#433) identificam e datam o que gravam; o relógio vem de quem
+# chama. O cálculo continua sem isso, e `float` segue proibido em todo o pacote.
+DA_GRAVACAO = {
+    "armazenamento.py": {"raio_x.observacoes"},
+    "servico.py": {
+        "contextlib",
+        "datetime",
+        "hashlib",
+        "uuid",
+        "raio_x.observacoes",
+    },
+}
 
 
 def _importados(arvore: ast.AST) -> set[str]:
@@ -38,9 +50,11 @@ def _importados(arvore: ast.AST) -> set[str]:
 @pytest.mark.parametrize("arquivo", ARQUIVOS, ids=lambda a: a.name)
 def test_issue_316_so_importa_o_permitido_e_nao_usa_float(arquivo: Path) -> None:
     arvore = ast.parse(arquivo.read_text(encoding="utf-8"))
+    extra = DA_GRAVACAO.get(arquivo.name, set())
     for nome in _importados(arvore):
         assert (
-            nome.split(".")[0] in DA_BIBLIOTECA_PADRAO
+            nome in extra
+            or nome.split(".")[0] in DA_BIBLIOTECA_PADRAO
             or nome in DO_SIFT
             or nome.startswith("raio_x.ranking.")
         ), nome

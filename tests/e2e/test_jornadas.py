@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import re
+from urllib.parse import urlsplit
 from typing import TYPE_CHECKING
 
 import pytest
@@ -152,10 +153,12 @@ def test_base_de_empresas_filtra_e_abre_a_identidade(pagina: Page, app_url: str)
     expect(unidades.get_by_text("15.740.317/0001-31")).to_be_visible()
     contatos = pagina.get_by_role("region", name="Contatos (2)")
     expect(contatos.get_by_text("(11) 5555-0101")).to_be_visible()
-    for secao in ("Afirmações", "Oportunidades", "Gates"):
-        expect(pagina.get_by_role("region", name=secao)).to_contain_text(
-            "Ainda não há análise."
-        )
+    for secao, texto in (
+        ("Afirmações por rubrica", "Nenhuma afirmação gravada."),
+        ("Oportunidades e briefing", "Nenhuma oportunidade gravada"),
+        ("Gates", "Indisponível."),
+    ):
+        expect(pagina.get_by_role("region", name=secao)).to_contain_text(texto)
 
     pagina.get_by_role("navigation", name="Localização").get_by_role(
         "link", name="Empresas"
@@ -194,6 +197,99 @@ def test_base_de_empresas_em_375_px_pelo_teclado(pagina: Page, app_url: str):
 
     pagina.goto(f"{app_url}/empresas/nao-existe")
     expect(pagina.get_by_role("heading", name="Empresa não encontrada")).to_be_visible()
+
+
+def _abrir_e_conferir_evidencias(escopo, evidencias: list[dict]) -> None:
+    """Abre o que o escopo guarda e confere trecho e endereço, um a um."""
+    from playwright.sync_api import expect
+
+    if not evidencias:
+        expect(escopo.locator("details")).to_have_count(0)
+        return
+    escopo.locator("summary").first.click()
+    for i, evidencia in enumerate(evidencias):
+        item = escopo.locator("details li").nth(i)
+        if evidencia["restrita"]:
+            expect(item.locator("blockquote, a")).to_have_count(0)
+            continue
+        expect(item.locator("blockquote")).to_have_text(evidencia["trecho"])
+        expect(item.get_by_role("link")).to_have_attribute(
+            "href", evidencia["endereco"]
+        )
+        expect(item.locator("time")).to_be_visible()
+
+
+@pytest.mark.parametrize("app_url", [("--dossie",)], indirect=True)
+def test_dossie_abre_toda_evidencia_sem_pedido_externo(pagina: Page, app_url: str):
+    from playwright.sync_api import expect
+
+    pedidos: list[str] = []
+    pagina.on("request", lambda pedido: pedidos.append(pedido.url))
+    pagina.goto(f"{app_url}/empresas/empresa-dossie")
+    afirmacoes = pagina.get_by_role("region", name="Afirmações por rubrica")
+    expect(afirmacoes).to_be_visible()
+    api = pagina.evaluate(
+        "() => fetch('/api/empresas/empresa-dossie/dossie').then((r) => r.json())"
+    )
+
+    assert len(api["afirmacoes"]) == 8
+    for afirmacao in api["afirmacoes"]:
+        item = afirmacoes.locator(f'li[data-claim="{afirmacao["claim_id"]}"]')
+        _abrir_e_conferir_evidencias(item, afirmacao["evidencias"])
+    (analise,) = api["ofertas"][0]["analises"]
+    oportunidades = pagina.get_by_role("region", name="Oportunidades e briefing")
+    por_claim = {a["claim_id"]: a["evidencias"] for a in api["afirmacoes"]}
+    assert analise["briefing"]["fatos"]
+    for fato in analise["briefing"]["fatos"]:
+        item = oportunidades.locator(f'li[data-claim="{fato["claim_id"]}"]')
+        _abrir_e_conferir_evidencias(item, por_claim[fato["claim_id"]])
+    fit = oportunidades.locator("div").filter(
+        has=pagina.get_by_role("heading", name="Fit com a oferta")
+    )
+    _abrir_e_conferir_evidencias(fit.last, analise["fit_evidencias"])
+
+    # Marcação e endereços gravados são só texto; acentos, pontuação e valores ficam.
+    briefing = analise["briefing"]
+    for texto in (*briefing["hipoteses"], f"Pergunta: {briefing['perguntas'][0]}"):
+        expect(oportunidades.get_by_text(texto, exact=True)).to_be_visible()
+    assert "R$ 1.200,50 por mês?" in briefing["hipoteses"][0]
+    assert briefing["hipoteses"][0].startswith("Hipótese: ")
+    expect(pagina.locator("main img, main b")).to_have_count(0)
+    expect(
+        pagina.locator('a[href*="link.example"], a[href*="solto.example"]')
+    ).to_have_count(0)
+    # Fora do app, só a fonte do CSS (abortada pelo harness); nada do texto gravado.
+    fora = {urlsplit(u).hostname for u in pedidos if not u.startswith(app_url)}
+    assert all(host.startswith("fonts.") for host in fora), fora
+    assert "5555-0199" not in pagina.content()
+
+
+@pytest.mark.parametrize("app_url", [("--dossie",)], indirect=True)
+def test_dossie_e_lista_com_endereco_longo_a_375_e_1280(pagina: Page, app_url: str):
+    from playwright.sync_api import expect
+
+    for largura in (375, 1280):
+        pagina.set_viewport_size({"width": largura, "height": 900})
+        pagina.goto(f"{app_url}/empresas")
+        tabela = pagina.get_by_role("table", name="Empresas da base")
+        expect(tabela).to_contain_text("caminhomuitocomprido")
+        expect(tabela).to_contain_text("Receita Federal")  # o rótulo curto segue
+        _nada_passa_da_largura(pagina)
+        tabela.get_by_role("link", name="Dossiê Exemplo").focus()
+        pagina.keyboard.press("Enter")
+        titulo = pagina.get_by_role("heading", level=1, name="Dossiê Exemplo")
+        expect(titulo).to_be_focused()
+        expect(pagina).to_have_title("Dossiê Exemplo · Sift")
+        regiao = pagina.get_by_role("region", name="Afirmações por rubrica")
+        expect(regiao.locator("summary")).to_have_count(7)
+        for resumo in regiao.locator("summary").all():
+            resumo.focus()
+            pagina.keyboard.press("Enter")
+        expect(regiao.locator("details[open]")).to_have_count(7)
+        _nada_passa_da_largura(pagina)
+    expect(pagina.get_by_role("button", name="Reanalisar")).to_have_attribute(
+        "aria-disabled", "true"
+    )
 
 
 def _revisar_plano_de_prospeccao(pagina: Page, app_url: str, manual: bool = False):
@@ -595,7 +691,7 @@ def _revisar_investigacao(pagina: Page, pasta):
     pagina.get_by_role("button", name="Revisar antes de confirmar").press("Enter")
     expect(pagina.get_by_role("heading", name="Revise e confirme")).to_be_focused()
     expect(
-        pagina.get_by_text(re.compile("confirmar não inicia leituras reais"))
+        pagina.get_by_text(re.compile("A leitura de sites está ligada"))
     ).to_be_visible()
     _registrar(pagina, pasta, "revisao")
 
@@ -606,6 +702,7 @@ def _conferir_banco(pasta, confirmada: bool):
     with ArmazenamentoSqlite.abrir(pasta_do_banco(pasta / "saida")) as arm:
         assert arm.tx.execute(
             "SELECT count(*) FROM investigation_run WHERE tipo_origem='prospeccao'"
+            " AND investigation_run_id NOT LIKE 'ana-%'"  # a análise é execução própria
         ).fetchone() == (2,)
         assert arm.tx.execute("SELECT confirmado_acoes FROM orcamento").fetchall() == (
             [(1,)] if confirmada else []
@@ -687,3 +784,146 @@ def test_issue_325_da_previa_a_conclusao(pagina: Page, app_url: str, tmp_path, l
     assert _repetir(pagina, resposta.value)["sites_gravados"] == 0
     _controlar_sem_site(pagina, tmp_path)
     _conferir_banco(tmp_path, True)
+
+
+@pytest.mark.parametrize("largura", [375, 1280])
+def test_issue_329_cria_rascunho_e_ativa_o_limiar_pelo_teclado(
+    pagina: Page, app_url: str, largura
+):
+    from playwright.sync_api import expect
+
+    pagina.set_viewport_size({"width": largura, "height": 800})
+    pagina.goto(f"{app_url}/estrategia")
+    sem_limiar = pagina.get_by_text("Nenhum limiar ativado ainda.")
+    expect(sem_limiar).to_be_visible()
+    pagina.get_by_role("radio", name="3").press("Space")
+    limiar = pagina.get_by_role("region", name="Limiar de Fit")
+    limiar.get_by_role("button", name="Salvar rascunho").press("Enter")
+    ativar = pagina.get_by_role("button", name="Ativar a versão 1 do limiar")
+    expect(ativar).to_be_visible()
+    expect(sem_limiar).to_be_visible()  # o rascunho não muda o que está em uso
+
+    ativar.press("Enter")
+    nome = pagina.get_by_label("Seu nome")
+    expect(nome).to_be_focused()
+    nome.fill("Pessoa Sintética")
+    nome.press("Enter")
+    expect(pagina.get_by_text("Limiar 3 ativado.")).to_be_focused()
+    pagina.reload()
+    expect(pagina.get_by_text("Em uso: 3")).to_be_visible()
+    expect(limiar.get_by_text("por Pessoa Sintética")).to_be_visible()
+    expect(ativar).to_have_count(0)  # versão ativa não volta a ser rascunho
+
+    icp = pagina.get_by_role("region", name="Cliente ideal")
+    obrigatorios = icp.get_by_label("Obrigatórios")
+    salvar = icp.get_by_role("button", name="Salvar rascunho")
+    obrigatorios.fill("tipo_negocio:presente")
+    salvar.press("Enter")
+    expect(icp.get_by_role("alert")).to_contain_text("cnae_principal")
+    obrigatorios.fill("uf:um_de:RJ")
+    salvar.press("Enter")
+    icp.get_by_role("button", name="Ativar a versão 1 do cliente ideal").press("Enter")
+    nome = pagina.get_by_label("Seu nome")
+    expect(nome).to_be_focused()
+    nome.fill("Pessoa Sintética")
+    nome.press("Enter")
+    expect(pagina.get_by_text("Cliente ideal na versão 1 ativado.")).to_be_focused()
+    _nada_passa_da_largura(pagina)
+
+
+@pytest.mark.parametrize("largura", [375, 1280])
+def test_issue_440_cria_rascunho_e_ativa_os_pesos_pelo_teclado(
+    pagina: Page, app_url: str, largura
+):
+    from playwright.sync_api import expect
+
+    pagina.set_viewport_size({"width": largura, "height": 800})
+    pagina.goto(f"{app_url}/estrategia")
+    pesos = pagina.get_by_role("region", name="Pesos da ordem da fila")
+    iniciais = pesos.get_by_text("(iniciais)")
+    expect(iniciais).to_be_visible()
+    pesos.get_by_role("spinbutton", name="Fit").fill("35")
+    pesos.get_by_role("spinbutton", name="Cobertura").fill("20")
+    pesos.get_by_role("button", name="Salvar rascunho").press("Enter")
+    ativar = pagina.get_by_role("button", name="Ativar a versão 2 dos pesos")
+    expect(ativar).to_be_visible()
+    expect(iniciais).to_be_visible()  # o rascunho não muda o que está em uso
+
+    ativar.press("Enter")
+    # Sem Lead qualificado, a prévia diz exatamente que não há fila a comparar.
+    expect(
+        pesos.get_by_text(
+            "Não há o que comparar: não há fila ordenada para estes pesos.", exact=True
+        )
+    ).to_be_visible()
+    confirmar = pagina.get_by_role("button", name="Confirmar ativação")
+    expect(confirmar).to_be_focused()
+    expect(pagina.get_by_label("Seu nome")).to_have_count(0)
+    confirmar.press("Enter")
+    expect(pagina.get_by_text("Pesos na versão 2 ativados.")).to_be_focused()
+    pagina.reload()
+    expect(pesos.get_by_text("Em uso: Fit 35")).to_be_visible()
+    expect(ativar).to_have_count(0)
+    _nada_passa_da_largura(pagina)
+
+
+@pytest.mark.parametrize("app_url", [("--fila",)], indirect=True)
+@pytest.mark.parametrize("largura", [375, 1280])
+def test_issue_486_previa_com_nomes_e_outra_aba_muda_o_cliente_ideal(
+    pagina: Page, app_url: str, largura
+):
+    from playwright.sync_api import expect
+
+    pagina.set_viewport_size({"width": largura, "height": 800})
+    pagina.goto(f"{app_url}/estrategia")
+    aurora = re.compile(
+        r"unidade \w+ de Aurora Sintética, oferta Consultoria Sintética"
+    )
+
+    pesos = pagina.get_by_role("region", name="Pesos da ordem da fila")
+    pesos.get_by_role("spinbutton", name="Fit").fill("35")
+    pesos.get_by_role("spinbutton", name="Cobertura").fill("20")
+    pesos.get_by_role("button", name="Salvar rascunho").press("Enter")
+    pagina.get_by_role("button", name="Ativar a versão 2 dos pesos").press("Enter")
+    mudam = pesos.get_by_role("list", name="Mudam de posição ou nota")
+    expect(mudam).to_contain_text(aurora)
+    expect(pagina.get_by_role("button", name="Confirmar ativação")).to_be_focused()
+    _nada_passa_da_largura(pagina)
+    pesos.get_by_role("button", name="Cancelar").press("Enter")
+
+    limiar = pagina.get_by_role("region", name="Limiar de Fit")
+    limiar.get_by_role("radio", name="10").press("Space")
+    limiar.get_by_role("button", name="Salvar rascunho").press("Enter")
+    ativar = limiar.get_by_role("button", name="Ativar a versão 2 do limiar")
+    ativar.press("Enter")
+    saem = limiar.get_by_role("list", name="Deixam de ser acionáveis")
+    expect(saem).to_contain_text(aurora)
+    nome = limiar.get_by_label("Seu nome")
+    expect(nome).to_be_focused()
+    nome.fill("Pessoa Sintética")
+
+    outra = pagina.context.new_page()
+    outra.goto(f"{app_url}/estrategia")
+    icp = outra.get_by_role("region", name="Cliente ideal")
+    icp.get_by_label("Obrigatórios").fill("uf:um_de:SP")
+    icp.get_by_role("button", name="Salvar rascunho").press("Enter")
+    icp.get_by_role("button", name="Ativar a versão 2 do cliente ideal").press("Enter")
+    # A prévia do cliente ideal também usa os nomes.
+    expect(icp.get_by_role("list", name="Deixam de ser acionáveis")).to_contain_text(
+        aurora
+    )
+    icp.get_by_label("Seu nome").fill("Pessoa Sintética")
+    icp.get_by_label("Seu nome").press("Enter")
+    expect(outra.get_by_text("Cliente ideal na versão 2 ativado.")).to_be_visible()
+    outra.close()
+
+    pagina.bring_to_front()
+    nome.press("Enter")
+    gerar = limiar.get_by_role("button", name="Gerar a prévia de novo")
+    expect(limiar.get_by_text("O que está em uso mudou.")).to_be_visible()
+    expect(limiar.get_by_text("Limiar 10 ativado.")).to_have_count(0)
+    _nada_passa_da_largura(pagina)
+    gerar.press("Enter")
+    expect(gerar).to_have_count(0)
+    expect(nome).to_be_focused()
+    expect(nome).to_have_value("Pessoa Sintética")

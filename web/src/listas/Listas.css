@@ -1,0 +1,123 @@
+/* Listas, diálogos e ações na empresa. Só tokens de global.css. */
+.listas,
+.listas-secao,
+.listas-dialogo {
+  overflow-wrap: anywhere;
+}
+.listas-secao {
+  display: grid;
+  justify-items: start;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-4);
+  margin-bottom: var(--ds-space-4);
+}
+.listas-campo {
+  display: grid;
+  gap: var(--ds-space-1);
+  min-width: 0;
+  font-size: var(--ds-text-sm);
+  color: var(--ds-text-secondary);
+}
+.listas-campo .input {
+  width: 100%;
+}
+.listas-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+.listas [aria-disabled="true"].btn,
+.listas-dialogo [aria-disabled="true"].btn {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+.listas-linhas {
+  display: grid;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.listas-linhas li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2) var(--ds-space-4);
+  padding: var(--ds-space-3) 0;
+  border-bottom: 1px solid var(--ds-line-default);
+}
+.listas-nome {
+  display: grid;
+  justify-items: start;
+  flex: 1 1 calc(220 * var(--u));
+  min-width: 0;
+}
+.listas-lugar {
+  font-size: var(--ds-text-xs);
+  color: var(--ds-text-muted);
+}
+.listas-lugar .emp-valor,
+.listas-lugar .emp-leitura {
+  display: inline-flex;
+  flex-wrap: wrap;
+  column-gap: var(--ds-space-2);
+}
+.listas-bloqueado {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+.listas-falha {
+  color: var(--ds-danger);
+}
+.listas-aviso:empty {
+  margin: 0;
+}
+.listas-voltar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+  margin-bottom: var(--ds-space-3);
+  color: var(--ds-text-muted);
+}
+.listas-dialogo {
+  margin: auto;
+  width: min(calc(100% - var(--ds-space-4) * 2), calc(520 * var(--u)));
+  max-height: calc(100dvh - var(--ds-space-4) * 2);
+  padding: var(--ds-space-4);
+  background: var(--ds-bg-surface);
+  border: 1px solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-md);
+  color: var(--ds-text-primary);
+}
+.listas-dialogo::backdrop {
+  background: var(--ds-shade);
+}
+.listas-dialogo form {
+  display: grid;
+  gap: var(--ds-space-3);
+}
+.listas-opcoes {
+  display: grid;
+  gap: var(--ds-space-2);
+  border: 1px solid var(--ds-line-default);
+  border-radius: var(--ds-radius-md);
+}
+.listas-opcoes label {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-height: calc(36 * var(--u));
+}
+.listas-indisponivel {
+  padding: var(--ds-space-3);
+  background: var(--ds-bg-input);
+  border-left: 3px solid var(--ds-line-strong);
+}
+
+.listas-form .listas-campo {
+  width: min(100%, calc(420 * var(--u)));
+}

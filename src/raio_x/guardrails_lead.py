@@ -38,6 +38,11 @@ import urllib.request
 from urllib.parse import urlsplit
 
 from raio_x.empresas import IdentidadeInvalida
+from raio_x.guardrails_url import (
+    MOTIVO_URL_ILEGIVEL,
+    interpretar_url,
+    url_para_registro,
+)
 from raio_x.site.consulta_brasilapi import SITUACOES, consultar_situacao
 
 # =========================================================== CONFIGURAÇÃO
@@ -256,7 +261,7 @@ def etapa1_offline(bruta):
     """Regras que não precisam de internet. Retorna dict com url_limpa, dominio e achados."""
     achados = []  # (gravidade, guardrail, mensagem)  gravidade: BLOQUEIO | HITL | INFO
     r = {
-        "url_bruta": (bruta or "").strip(),
+        "url_bruta": url_para_registro((bruta or "").strip()),
         "url_limpa": "",
         "dominio": "",
         "achados": achados,
@@ -275,10 +280,13 @@ def etapa1_offline(bruta):
         return r
 
     # G2 — protocolo
-    if not re.match(r"^[a-z][a-z0-9+.-]*://", t, re.I):
-        t = "https://" + t
-        achados.append(("INFO", "G2", "Sem protocolo: assumido https"))
-    p = urlsplit(t)
+    info = []
+    interpretada = interpretar_url(t, info)
+    if interpretada is None:
+        achados.append(("BLOQUEIO", "G2", MOTIVO_URL_ILEGIVEL))
+        return r
+    p, porta = interpretada
+    achados.extend(("INFO", "G2", ajuste) for ajuste in info)
     if p.scheme.lower() not in ("http", "https"):
         achados.append(("BLOQUEIO", "G2", f"Protocolo não permitido: {p.scheme}"))
         return r
@@ -291,8 +299,8 @@ def etapa1_offline(bruta):
         achados.append(
             ("BLOQUEIO", "G3", "Usuário/senha antes do domínio (técnica de phishing)")
         )
-    if p.port and p.port != 443:
-        achados.append(("BLOQUEIO", "G3", f"Porta incomum: {p.port}"))
+    if porta and porta != 443:
+        achados.append(("BLOQUEIO", "G3", f"Porta incomum: {porta}"))
     try:
         ipaddress.ip_address(host)
         achados.append(("BLOQUEIO", "G3", "Domínio é um endereço IP"))

@@ -46,6 +46,7 @@ from raio_x.orquestracao.erros import (
     AguardandoVez,
     ExecucaoComOrquestrador,
     OrquestracaoInvalida,
+    PartidaRecusada,
     PosseDoOrquestradorPerdida,
     ReservaInvalida,
     RetomadaDivergente,
@@ -510,7 +511,7 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
         """Roda a execução até uma parada e grava a última transição com `orquestracao_parada`.
 
         A execução precisa estar `na_fila` (é iniciada aqui), `rodando`, `pausando` ou `cancelando`;
-        em qualquer outro estado nada é gravado. Com outro orquestrador ativo nela, ou com um item
+        em qualquer outro estado levanta `PartidaRecusada` sem gravar nada. Com outro orquestrador ativo nela, ou com um item
         sob lease válido, levanta `ExecucaoComOrquestrador` sem gravar nada. Um erro no laço grava
         a falha e é levantado de novo.
         """
@@ -545,9 +546,7 @@ class OrquestradorDuravel[I: ItemDaFila](Orquestrador):
         """
         with self._eventos.transacao():
             if self._estado() not in _ESTADOS_DE_PARTIDA:
-                raise OrquestracaoInvalida(
-                    "A execução terminou ou está pausada; nada foi executado."
-                )
+                raise PartidaRecusada
             geracao = self._posse.assumir(self._run, self._validade_da_posse_s)
             if geracao is None or self._ha_lease_valido():
                 raise ExecucaoComOrquestrador

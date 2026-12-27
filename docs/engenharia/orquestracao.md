@@ -20,7 +20,7 @@ O orquestrador usa os passos do roteador: `iniciar`, `receber`, `instantaneo` e,
 | `duravel` | Execução durável (#215): `OrquestradorDuravel`, `CodigoDeParada`, `CalibracaoDuravel`, `EVENTO_DE_PARADA` e as portas (Protocols) `FilaDuravel`, `ItemDaFila`, `GrafoPersistido`, `RegistroDeEventos`, `CicloDaExecucao` e `LeitorDeExecucao` |
 | `posse` | A porta `ArmazenamentoPosse` (#257): um orquestrador por execução |
 | `calibracao` | `Calibracao`: leitura validada de `calibracao.json` |
-| `erros` | `ConfiguracaoInvalida`, `OrquestracaoInvalida`, `ReservaInvalida`, `OrcamentoExcedido`, `AdmissaoFechada`, `AguardandoVez`, `ExecucaoComOrquestrador`, `PosseDoOrquestradorPerdida`, `RetomadaDivergente` |
+| `erros` | `ConfiguracaoInvalida`, `OrquestracaoInvalida`, `ReservaInvalida`, `OrcamentoExcedido`, `AdmissaoFechada`, `AguardandoVez`, `PartidaRecusada`, `ExecucaoComOrquestrador`, `PosseDoOrquestradorPerdida`, `RetomadaDivergente` |
 
 Tudo é reexportado por `raio_x.orquestracao`, menos `validar` e `RegistroDePistas`, que ficam em `raio_x.orquestracao.planejamento`.
 
@@ -225,7 +225,7 @@ Todas as peças ficam sobre o mesmo armazenamento (a mesma conexão), para que a
 
 ### O passo
 
-1. **Partida.** A execução precisa estar `na_fila` (o orquestrador a inicia), `rodando`, `pausando` ou `cancelando`. Em outro estado (`concluida`, `falhou`, `cancelada`, `pausada`), `executar` levanta `OrquestracaoInvalida` e nada é gravado. Depois vêm a posse e, se a execução já tem itens, a retomada.
+1. **Partida.** A execução precisa estar `na_fila` (o orquestrador a inicia), `rodando`, `pausando` ou `cancelando`. Em outro estado (`concluida`, `falhou`, `cancelada`, `pausada`), `executar` levanta `PartidaRecusada` (`codigo` `partida_recusada`, subtipo de `OrquestracaoInvalida`) e nada é gravado. A investigação de um alvo trata essa recusa como a de posse: se outro processo concluiu, falhou, pausou ou cancelou a execução depois da leitura do estado, volta sem erro. Depois vêm a posse e, se a execução já tem itens, a retomada.
 2. **Cancelamento.** O sinal `cancelada` da parte 1 é "a execução não está `rodando`", lido do banco. Pedir cancelamento ou pausa pelo `Ciclo` faz o laço parar antes de admitir a próxima Action.
 3. **Reserva.** Como na parte 1, mas no orçamento compartilhado. `AguardandoVez` (o rodízio deu a vez a outra execução) faz o laço chamar `esperar` e pedir de novo; o cancelamento é conferido a cada volta.
 4. **Item.** Numa transação só, o orquestrador confere a posse e que a execução ainda está `rodando`, grava pelo `ServicoGrafo` o retrato do roteador com só a Action escolhida (que vira um WorkItem pendente), toma o lease dele pela fila (`duracao_do_lease_s`) e vincula a reserva a esse lease. Se a execução não está `rodando`, a reserva é liberada e a Action volta às pendentes. Outro processo não grava no meio desse passo: a trava de escrita é uma só. Queda do processo ou erro inesperado no meio desfaz o passo inteiro. Se o vínculo é recusado, vale a seção "Vínculo recusado".

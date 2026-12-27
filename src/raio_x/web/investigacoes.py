@@ -17,11 +17,13 @@ from raio_x.execucao.investigacao_modelo import (
     MAIOR_LIMITE,
     ConsultaDaInvestigacao,
     ErroInvestigacao,
+    InicioDaAtualizacao,
     InicioDaInvestigacao,
     Investigacao,
     InvestigacaoIndisponivel,
     OrcamentoDaInvestigacao,
     PortaInvestigacao,
+    ReanaliseDaProspeccao,
     SiteInformado,
 )
 from raio_x.execucao.prospeccao_modelo import MAX_SELECIONADOS
@@ -54,6 +56,19 @@ class SitesDaEmpresa(_Corpo):
 class PedidoInvestigacao(_Corpo):
     confirmacao_orcamento: LimitesConfirmados
     sites: list[SitesDaEmpresa] = Field(max_length=MAX_SELECIONADOS)
+
+
+class PedidoAtualizacao(_Corpo):
+    investigation_run_id: str = Field(min_length=1, max_length=200, pattern=r"^\S+$")
+    confirmacao_orcamento: LimitesConfirmados
+
+
+class TokensConfirmados(_Corpo):
+    tokens: int = Field(ge=0, le=MAIOR_LIMITE)
+
+
+class PedidoReanalise(_Corpo):
+    confirmacao_orcamento: TokensConfirmados
 
 
 class _Medida(BaseModel):
@@ -89,12 +104,94 @@ class _Parada(BaseModel):
     natureza: str
 
 
+class _PassoDaAnalise(BaseModel):
+    passo: str
+    estado: str
+    codigo: str | None
+
+
+class _OfertaDaAnalise(BaseModel):
+    oferta_id: str
+    estado: str
+    motivos: list[str]
+    codigo_da_ia: str | None
+
+
+class _Analise(BaseModel):
+    """A análise da investigação concluída (#414): só estados e códigos fixos."""
+
+    investigation_run_id: str
+    estado: str
+    situacao_do_alvo: Literal["resolvido", "ambiguo"] | None
+    situacao_do_site: str | None
+    passos: list[_PassoDaAnalise]
+    ofertas: list[_OfertaDaAnalise]
+
+
+class _Gate(BaseModel):
+    gate: str
+    resultado: str
+    codigo: str
+    acao: Literal["informar_site", "atualizar", "ativar_icp"] | None
+    # Só o gate `identidade`, quando a rota de confirmar aceitaria o pedido (#372).
+    acao_adicional: Literal["confirmar_site"] | None = None
+
+
+class _Posicao(BaseModel):
+    posicao: int | None
+    nota: str | None
+
+
+class _OfertaQualificada(BaseModel):
+    oferta_id: str
+    estado: str
+    motivos_de_stale: list[str]
+    gates: list[_Gate]
+    ranking: _Posicao | None
+
+
+class _Versoes(BaseModel):
+    icp: int | None
+    politica: int | None
+    ranking: int | None
+
+
+class _Confirmacao(BaseModel):
+    """A confirmação vigente do site (#372): a tela não pode dizer que o CNPJ foi achado."""
+
+    id: str
+    confirmado_por: str
+    motivo: str
+    em: str
+    trecho: str
+    dominio: str
+
+
+class _Qualificacao(BaseModel):
+    """Qualificação e ranking do alvo (#327) e a confirmação do site (#372)."""
+
+    icp_ativo: bool
+    versoes: _Versoes
+    ofertas: list[_OfertaQualificada]
+    confirmacao: _Confirmacao | None = None
+
+
+class _ResumoDaMeta(BaseModel):
+    meta: int
+    unidades_acionaveis: int
+    leads_acionaveis: int
+    atingida: bool
+
+
 class _Monitor(BaseModel):
     candidato: _Candidato
     aguardando: Literal["site", "confirmacao"] | None
     meta: _Meta
     orcamento: _Saldo | None
     parada: _Parada | None
+    analise: _Analise | None
+    qualificacao: _Qualificacao | None
+    meta_atingida: bool = False
 
 
 class _Resumo(BaseModel):
@@ -114,6 +211,7 @@ class ListaDeInvestigacoes(BaseModel):
     itens: list[_Resumo]
     proximo: str | None
     total: int
+    resumo_da_meta: _ResumoDaMeta | None
 
 
 def _resumo(i: Investigacao) -> dict[str, Any]:
@@ -211,6 +309,8 @@ def registrar_investigacoes(app: FastAPI, fila: InvestigacoesDuraveis) -> None:
             "orcamento_ja_confirmado": 409,
             "investigacao_ja_iniciada": 409,
             "investigacao_indisponivel": 503,
+            "investigacao_inexistente": 404,
+            "conflito_atualizacao": 409,
         }.get(exc.codigo, 422)
         return JSONResponse(
             {"detail": {"codigo": exc.codigo, "mensagem": exc.mensagem}},
@@ -240,10 +340,51 @@ def registrar_investigacoes(app: FastAPI, fila: InvestigacoesDuraveis) -> None:
         fila.acordar()
         return inicio
 
+    @app.post(
+        "/api/prospeccoes/{prospecting_run_id}/atualizacao",
+        status_code=201,
+        responses={**_ERROS, 200: {"model": InicioDaAtualizacao}},
+    )
+    def atualizar_investigacao(
+        prospecting_run_id: Annotated[str, Path(max_length=200)],
+        pedido: PedidoAtualizacao,
+        response: Response,
+    ) -> InicioDaAtualizacao:
+        limites = OrcamentoDaInvestigacao(**pedido.confirmacao_orcamento.model_dump())
+        with fila.abrir() as porta:
+            inicio = porta.atualizar(
+                prospecting_run_id, pedido.investigation_run_id, orcamento=limites
+            )
+        response.status_code = 201 if inicio.criada else 200
+        if inicio.criada:
+            fila.acordar()
+        return inicio
+
+    @app.post(
+        "/api/prospeccoes/{prospecting_run_id}/reanalise",
+        status_code=201,
+        responses={**_ERROS, 200: {"model": ReanaliseDaProspeccao}},
+    )
+    def reanalisar_prospeccao(
+        prospecting_run_id: Annotated[str, Path(max_length=200)],
+        pedido: PedidoReanalise,
+        response: Response,
+    ) -> ReanaliseDaProspeccao:
+        with fila.abrir() as porta:
+            feito = porta.reanalisar(
+                prospecting_run_id, tokens=pedido.confirmacao_orcamento.tokens
+            )
+        response.status_code = 201 if feito.criada else 200
+        if feito.criada:
+            fila.acordar()
+        return feito
+
     @app.get(
         "/api/prospeccoes/{prospecting_run_id}/investigacoes",
         responses=_ERROS,
         response_model=ListaDeInvestigacoes,
+        # Campo opcional ausente fica ausente, como em `/api/tarefas/<id>` (#372).
+        response_model_exclude_unset=True,
     )
     def listar_investigacoes(
         prospecting_run_id: str,
@@ -256,4 +397,7 @@ def registrar_investigacoes(app: FastAPI, fila: InvestigacoesDuraveis) -> None:
             "itens": [_resumo(i) for i in pagina.itens],
             "proximo": pagina.proximo,
             "total": pagina.total,
+            "resumo_da_meta": None
+            if pagina.resumo_da_meta is None
+            else pagina.resumo_da_meta.como_dict(),
         }

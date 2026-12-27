@@ -16,6 +16,7 @@ arquivos comuns. Cada um é copiado pela API de backup online do SQLite, conferi
 a seção `bancos` do manifesto guarda a conferência. A restauração a refaz antes de aceitar.
 """
 
+import contextlib
 import gzip
 import hashlib
 import io
@@ -23,22 +24,29 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import stat
+import sys
 import tarfile
 import zlib
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
 from uuid import uuid4
 
 from raio_x.db import backup_sqlite
-from raio_x.erros import ErroBackup
+from raio_x.erros import ErroBackup, ErroPersistencia
 
 VERSAO_BACKUP = 1
 MANIFESTO = "MANIFESTO.json"
 RAIZ = "dados"
 SUFIXO = ".tar.gz"
 _LIMITE_MANIFESTO = 64 * 1024 * 1024
+AVISO_DE_BLOQUEIOS = (
+    "Atenção: bloqueios de contato criados ou desfeitos depois deste backup não estão "
+    "na cópia e precisam ser refeitos."
+)
 _TEMPORARIO_ATOMICO = re.compile(r"^\..+\.[0-9a-f]{32}\.tmp$")  # arquivos.gravar_*
 
 
@@ -313,6 +321,48 @@ def _trocar(preparo: Path, saida: Path) -> None:
         ) from exc
 
 
+def _reter_no_preparo(preparo: Path) -> None:
+    """Só o arquivo com páginas vencidas pode mudar na cópia privada já conferida."""
+    from raio_x.db.sqlite import (
+        BUSY_TIMEOUT_MS,
+        PASTA_MIGRACOES,
+        abrir_conexao,
+        aplicar_migracoes,
+    )
+    from raio_x.db.sqlite_observacoes import (
+        ConexoesRetencao,
+        ObservacoesSqlite,
+        abrir_para_leitura,
+    )
+
+    transacional, conteudo = (preparo / rel for rel in backup_sqlite.RELATIVOS)
+    agora = datetime.now(UTC)
+    try:
+        # A abertura normal migraria também o transacional, impedindo a reversão.
+        with closing(abrir_para_leitura(transacional)) as tx:
+            with closing(abrir_para_leitura(conteudo)) as leitura:
+                obs = ObservacoesSqlite(ConexoesRetencao(tx, leitura))
+                pendentes = [
+                    ws
+                    for (ws,) in tx.execute(
+                        "SELECT DISTINCT workspace_id FROM snapshot"
+                    )
+                    if obs.expirar_paginas(ws, agora, simular=True)
+                ]
+            if not pendentes:
+                return
+            with closing(abrir_conexao(conteudo, BUSY_TIMEOUT_MS)) as snap:
+                if aplicar_migracoes(snap, PASTA_MIGRACOES / "snapshots"):
+                    snap.execute("PRAGMA optimize")
+                obs = ObservacoesSqlite(ConexoesRetencao(tx, snap))
+                for ws in pendentes:
+                    obs.expirar_paginas(ws, agora, simular=False)
+    except (ErroPersistencia, sqlite3.Error):
+        raise ErroBackup(
+            "Não foi possível reaplicar a retenção na restauração."
+        ) from None
+
+
 def _restaurar_aberto(bruto: IO[bytes], saida: Path) -> Path:
     saida.parent.mkdir(parents=True, exist_ok=True)
     preparo = saida.with_name(f".{saida.name}.restaurando-{uuid4().hex[:8]}")
@@ -322,6 +372,8 @@ def _restaurar_aberto(bruto: IO[bytes], saida: Path) -> Path:
             manifesto, extraidos, pastas = _extrair_tudo(tar, preparo)
             _conferir(manifesto, extraidos, set(pastas) - {""})
             backup_sqlite.conferir_bancos(manifesto, extraidos, preparo)
+        if "bancos" in manifesto:
+            _reter_no_preparo(preparo)
         # Filhas antes das mães: um modo restritivo não pode impedir a extração.
         for rel in sorted(pastas, reverse=True):
             (preparo / rel).chmod(pastas[rel])
@@ -331,6 +383,14 @@ def _restaurar_aberto(bruto: IO[bytes], saida: Path) -> Path:
     finally:
         shutil.rmtree(preparo, ignore_errors=True)
     return saida
+
+
+def _avisar(texto: str) -> None:
+    """A restauração já terminou: um aviso que não sai não a transforma em erro."""
+    if sys.stderr is None:  # processo sem console
+        return
+    with contextlib.suppress(OSError, ValueError):
+        sys.stderr.write(f"{texto}\n")
 
 
 def restaurar_backup(
@@ -350,6 +410,8 @@ def restaurar_backup(
         with arquivo.open("rb") as bruto:
             _conferir_gzip(bruto)
             bruto.seek(0)
-            return _restaurar_aberto(bruto, saida)
+            restaurada = _restaurar_aberto(bruto, saida)
     except OSError as exc:
         raise ErroBackup(f"Backup ilegível ou corrompido: {exc}") from exc
+    _avisar(AVISO_DE_BLOQUEIOS)
+    return restaurada

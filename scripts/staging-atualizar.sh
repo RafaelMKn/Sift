@@ -43,7 +43,8 @@ ref=$1
 repassar=(PATH HOME LC_ALL TERM TMPDIR XDG_CACHE_HOME XDG_DATA_HOME XDG_CONFIG_HOME
   UV_CACHE_DIR UV_PYTHON_INSTALL_DIR npm_config_cache NPM_CONFIG_CACHE
   http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY SSL_CERT_FILE SSL_CERT_DIR
-  SIFT_LOCAL_ROOT SAIDA PORTA SIFT_PY PREPARAR_CMD SMOKE_CMD WEB_DIST_TAR)
+  SIFT_LOCAL_ROOT SAIDA PORTA SIFT_PY PREPARAR_CMD SMOKE_CMD WEB_DIST_TAR
+  SIFT_SMOKE_ESPERA_S)
 # STAGING_DEPLOY_ENV: bloqueio por padrão. Nome reservado (IA, provedor, segredo, interpretador,
 # carregador, git, configuração do Sift ou já fixado abaixo) é recusado; os demais só passam se
 # estiverem na lista permitida. Nada é ignorado em silêncio: o script para antes de tocar em algo.
@@ -103,6 +104,13 @@ for nome in "${repassar[@]}"; do
   valor_aceito "$nome" "${!nome}" ||
     falhar "variável '$nome': valor recusado (URL com usuário, senha, consulta ou fragmento, ou proxy fora de [esquema://]host[:porta]); o valor não é mostrado. O serviço não foi tocado."
 done
+
+# A mesma faixa do implantar.sh, conferida aqui para a recusa não chegar a parar o serviço.
+if [[ -n ${SIFT_SMOKE_ESPERA_S+x} ]]; then
+  [[ $SIFT_SMOKE_ESPERA_S =~ ^[0-9]{1,4}$ ]] &&
+    (( 10#$SIFT_SMOKE_ESPERA_S >= 1 && 10#$SIFT_SMOKE_ESPERA_S <= 3600 )) ||
+    falhar "SIFT_SMOKE_ESPERA_S inválida (use um número inteiro de segundos, de 1 a 3600). O serviço não foi tocado."
+fi
 
 aqui=$(cd -- "$(dirname -- "$0")" && pwd)
 fonte=${SIFT_STAGING_FONTE:-$(cd -- "$aqui/.." && pwd)}

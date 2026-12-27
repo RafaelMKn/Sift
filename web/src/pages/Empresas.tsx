@@ -13,6 +13,7 @@ import {
   type Pedido,
   useListaDeEmpresas,
 } from "../empresas/useListaDeEmpresas";
+import { SelecaoParaLista, useSelecao } from "../listas/SelecaoParaLista";
 import "./Empresas.css";
 
 type Alvo = RefObject<HTMLElement | null>;
@@ -159,6 +160,7 @@ export default function Empresas() {
   const aplicados = useMemo(() => filtrosDaConsulta(chave), [chave]);
   const { lista, opcoes, erro, pedindo, buscar } = useListaDeEmpresas(chave);
   const { alvo, marcar } = useDevolverFoco(pedindo !== null);
+  const selecao = useSelecao(chave);
 
   function pedir(pedido: Pedido) {
     marcar();
@@ -182,6 +184,14 @@ export default function Empresas() {
             valor.
           </p>
         </div>
+        <button
+          type="button"
+          className="btn ghost"
+          aria-pressed={selecao.ativa}
+          onClick={selecao.ligar}
+        >
+          Selecionar para uma lista
+        </button>
       </header>
       <FormularioDeFiltros
         aplicados={aplicados}
@@ -204,11 +214,13 @@ export default function Empresas() {
       )}
       {lista && lista.itens.length > 0 && (
         <>
+          {selecao.ativa && <SelecaoParaLista selecao={selecao} />}
           <TabelaDeEmpresas
             empresas={lista.itens}
             filtros={chave}
             primeiraNova={lista.primeiraNova}
             alvo={alvo}
+            selecao={selecao.ativa ? selecao : undefined}
           />
           <div className="emp-acoes">
             <FimDaLista

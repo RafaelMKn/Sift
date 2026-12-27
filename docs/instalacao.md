@@ -72,7 +72,7 @@ SAIDA=~/.local/share/sift-local/saida PORTA=8000 ~/.local/share/sift-local/atual
 
 No modo B, use sempre `--rapido` e sempre `SAIDA`:
 
-- sem `--rapido`, o `subir.sh` copia o `.env.example`, sem chaves, para dentro da pasta da versão, e esse arquivo passa na frente do `.env` da raiz;
+- sem `--rapido`, o `subir.sh` instala as dependências e compila o front de novo dentro da pasta da versão. Ele não cria `.env` ali: vale o da raiz;
 - sem `SAIDA`, os dados iriam para dentro da pasta da versão, fora do backup automático.
 
 ## Configurar a IA
@@ -81,7 +81,24 @@ Preencha no `.env` a chave de um provedor (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`
 
 **Hipótese de oportunidade: só com a Anthropic.** Ela exige limite de tokens de saída, e só a chamada à Anthropic, que é o provedor padrão, leva esse limite. Pela [decisão da #314](https://github.com/RafaelMKn/Sift/issues/314#issuecomment-7995872032), o Beta não chama outro provedor para isso: com OpenAI, OpenRouter ou o `claude` CLI, a oportunidade fica `pendente`. OpenAI e OpenRouter ficam para depois do Beta ([#349](https://github.com/RafaelMKn/Sift/issues/349)). A verificação e a análise não têm essa restrição.
 
-Em 23/12/2026 a aplicação ainda não gera hipótese com nenhum provedor: falta ligar essa etapa à investigação ([#326](https://github.com/RafaelMKn/Sift/issues/326)).
+A hipótese é escrita pela [análise](engenharia/analise.md) que roda depois de uma investigação. A investigação só anda com a [leitura de sites](#ligar-a-leitura-de-sites) ligada: sem ela, as investigações ficam na fila, a análise não começa e nenhuma hipótese é gerada. Quando a análise roda, um provedor sem limite de tokens de saída não é consultado.
+
+## Ligar a leitura de sites
+
+A leitura dos sites na investigação vem **desligada**. Sem ela, a aplicação deixa confirmar o limite e os sites, mas não abre conexão com nenhum deles.
+
+**Para ligar**, escolha um dos dois e reinicie a aplicação:
+
+- ponha `SIFT_LER_SITES=1` no `.env` (o mesmo arquivo da chave de IA) ou no ambiente. É o caminho para quem sobe pelo `subir.sh`;
+- ou rode `raio-x web --ler-sites`.
+
+A variável aceita só o valor `1`. Qualquer outro, inclusive vazio, faz o servidor recusar a subida com uma mensagem. **Para desligar**, apague a variável, não use a opção e reinicie.
+
+Ao subir com a leitura ligada, o servidor diz quantas investigações já confirmadas estão na fila, e elas começam a ser lidas. A análise de cada uma roda em seguida e pode gastar tokens de IA, dentro do limite confirmado.
+
+A leitura usa o transporte protegido do [conector de site](engenharia/site.md): política de fontes, recusa de endereços internos, robots.txt, ritmo por domínio e limites por site. O conteúdo das páginas é guardado por 90 dias; se essa limpeza falhar, o servidor não sobe.
+
+**A responsabilidade de respeitar os termos de cada site é de quem opera a instalação** ([#189](https://github.com/RafaelMKn/Sift/issues/189)). Informe só sites que você pode ler.
 
 ## Conferir a instalação
 

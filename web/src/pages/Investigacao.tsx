@@ -161,6 +161,7 @@ function Confirmacao({
           empresas={porComecar(empresas, itens)}
           proposta={proposta}
           atual={atual !== null}
+          leituraAtiva={orcamento.leitura_ativa}
           enviar={enviar}
         />
       )}

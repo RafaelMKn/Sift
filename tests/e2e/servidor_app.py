@@ -13,8 +13,13 @@ import uvicorn
 from bs4 import BeautifulSoup
 from pytest_socket import socket_allow_hosts
 
-from raio_x import analise, verificacao_evidencia
-from raio_x.cli import ligar_execucao_web, ligar_investigacao
+from raio_x import analise, cli, verificacao_evidencia
+from raio_x.cli import (
+    ligar_estrategia,
+    ligar_execucao_web,
+    ligar_investigacao,
+    ligar_listas,
+)
 from raio_x.execucao.investigacao import TransporteDeTeste
 from raio_x.provedores_ia import ConfigIA
 from raio_x.web.app import criar_app
@@ -132,7 +137,7 @@ def ligar_prospeccao_sintetica(workspace: Path, saida: Path):
     return ligar_prospeccao(banco, catalogo)
 
 
-def ligar_empresas_sinteticas(saida: Path):
+def ligar_empresas_sinteticas(saida: Path, dossie: bool = False):
     """A base de empresas (#322) sobre o mesmo banco: 4 empresas sintéticas e as 3 da prospecção."""
     sys.path[:0] = [str(TESTES / "empresas_web")]
     from demonstracao import semear
@@ -140,7 +145,13 @@ def ligar_empresas_sinteticas(saida: Path):
     from raio_x.cli import ligar_empresas
 
     semear(saida)
-    return ligar_empresas(saida)
+    if dossie:
+        from dossie_sintetico import semear_completa, semear_fonte_longa
+
+        ids = semear_completa(saida)
+        semear_fonte_longa(saida, ids["company"], "Dossiê Exemplo")
+    # Políticas sintéticas: só a Evidence restrita restringe.
+    return ligar_empresas(saida, fonte_restrita=lambda _politica: False)
 
 
 def jornada_investigacao(workspace: Path, saida: Path):
@@ -186,6 +197,10 @@ def main():
         help="tarefas sobre o banco, como no `sift web` (o monitor precisa dele)",
     )
     parser.add_argument("--investigacao", action="store_true")
+    parser.add_argument("--dossie", action="store_true", help="a empresa com dossiê")
+    parser.add_argument(
+        "--fila", action="store_true", help="Leads ordenados para a estratégia"
+    )
     args = parser.parse_args()
     if not (DIST / "index.html").is_file():
         parser.error("web/dist ausente: rode npm run build em web/")
@@ -210,14 +225,23 @@ def main():
             prospeccao, investigacao = jornada_investigacao(args.workspace, saida)
         else:
             prospeccao = ligar_prospeccao_sintetica(args.workspace, saida)
-        empresas = ligar_empresas_sinteticas(saida)
+        empresas = ligar_empresas_sinteticas(saida, args.dossie)
+        estrategia = ligar_estrategia(saida)
+        if args.fila:
+            from fila_sintetica import semear
+
+            ws, ofertas = semear(saida)
+            patch.setattr(cli, "_ofertas_do_portfolio", lambda *_: lambda: ofertas)
+            estrategia = ligar_estrategia(saida, ws)
         app = criar_app(
             saida,
             dist=DIST,
             tarefas=tarefas,
             prospeccao=prospeccao,
             empresas=empresas,
+            estrategia=estrategia,
             investigacao=investigacao,
+            listas=ligar_listas(saida),
         )
         servidor = uvicorn.Server(
             uvicorn.Config(app, ws="none", timeout_graceful_shutdown=3)

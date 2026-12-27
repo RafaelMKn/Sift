@@ -19,6 +19,16 @@ ao resultado mantém o texto.
   para cobrir inclusive documentos sobrepostos. Sem esses sinais, mantém a série.
   O espaço entre números independentes e o sufixo histórico de hífen com um
   dígito isolado continuam separando o CPF do vizinho.
+- A [#470](https://github.com/RafaelMKn/Sift/issues/470) cobre as grafias que
+  faltavam. Na dúvida, mascara. Os casos e os pares que não mudam estão em
+  `tests/test_catalogo_rfb_cpf_470.py`.
+- A [#475](https://github.com/RafaelMKn/Sift/issues/475) completa o
+  reconhecimento de número parcial em escritas e vizinhanças incomuns. Os casos
+  e os pares que não mudam estão em `tests/test_catalogo_rfb_cpf_475.py`.
+  O que as regras anteriores já ocultavam continua oculto. Texto repetitivo que
+  não estabiliza em poucas voltas é ocultado inteiro.
+  Limite conhecido: quando a escrita não se distingue da de um telefone ou de
+  outro código, o texto não muda.
 
 ## Conferência da carga
 

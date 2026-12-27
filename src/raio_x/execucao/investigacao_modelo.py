@@ -8,6 +8,8 @@ O domínio, a identidade e o nome da empresa ficam fora do `repr`. Cada erro tem
 e uma mensagem fixa da classe: o construtor não recebe texto, então não há como repetir um valor.
 """
 
+import hashlib
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -24,11 +26,17 @@ __all__ = [
     "Aguardando",
     "CandidatoDaInvestigacao",
     "CandidatoNaoSelecionado",
+    "ConflitoAtualizacao",
     "ConsultaDaInvestigacao",
+    "ExecucaoDaReanalise",
+    "ReanaliseDaProspeccao",
+    "ResumoDaMeta",
     "ErroInvestigacao",
+    "InicioDaAtualizacao",
     "InicioDaInvestigacao",
     "Investigacao",
     "InvestigacaoIndisponivel",
+    "InvestigacaoInexistente",
     "InvestigacaoJaIniciada",
     "MetaDaInvestigacao",
     "NaturezaDaParada",
@@ -43,6 +51,7 @@ __all__ = [
     "SiteInvalido",
     "UsoDaDimensao",
     "UsoDoOrcamento",
+    "id_da_atualizacao",
 ]
 
 LIMITE_DE_DOMINIOS: Final = 3
@@ -62,6 +71,16 @@ class ErroInvestigacao(ErroSift):
 
     def __init__(self) -> None:
         super().__init__(self.mensagem)
+
+
+class InvestigacaoInexistente(ErroInvestigacao):
+    codigo = "investigacao_inexistente"
+    mensagem = "Investigação original não encontrada."
+
+
+class ConflitoAtualizacao(ErroInvestigacao):
+    codigo = "conflito_atualizacao"
+    mensagem = "A investigação não permite esta atualização com os limites informados."
 
 
 class ProspeccaoNaoSelecionada(ErroInvestigacao):
@@ -185,12 +204,44 @@ class InicioDaInvestigacao:
     sites_gravados: int = 0
 
 
+def id_da_atualizacao(workspace_id: str, original: str, n: int) -> str:
+    partes = json.dumps(
+        [workspace_id, original, n], separators=(",", ":"), ensure_ascii=True
+    )
+    return "atu-" + hashlib.sha256(partes.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class InicioDaAtualizacao:
+    prospecting_run_id: str
+    investigation_run_id: str
+    orcamento: OrcamentoDaInvestigacao
+    criada: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ExecucaoDaReanalise:
+    investigation_run_id: str
+    estado: str
+    ofertas: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ReanaliseDaProspeccao:
+    """`criada` diz se este pedido criou execução; as já abertas voltam na lista (#326)."""
+
+    prospecting_run_id: str
+    criada: bool
+    execucoes: tuple[ExecucaoDaReanalise, ...]
+
+
 @dataclass(frozen=True, slots=True)
 class ConsultaDaInvestigacao:
     candidatos: int
     sugestao: OrcamentoDaInvestigacao
     ia_com_limite: bool
     confirmado: OrcamentoDaInvestigacao | None
+    leitura_ativa: bool
 
 
 def _exigir(condicao: bool) -> None:
@@ -204,7 +255,7 @@ def _textos(*valores: object) -> bool:
 
 # ----------------------------------------------------------------------------- o monitor
 class Aguardando(StrEnum):
-    """O que falta a pessoa informar para a execução poder rodar."""
+    """Por que a execução na fila não roda."""
 
     SITE = "site"
     CONFIRMACAO = "confirmacao"
@@ -368,6 +419,11 @@ class Investigacao:
     criada_em: str | None = None
     iniciada_em: str | None = None
     terminada_em: str | None = None
+    analise: "AnaliseDoMonitor | None" = None
+    # Estados e códigos fixos (#327); quem monta é `execucao.qualificacao`.
+    qualificacao: Mapping[str, Any] | None = field(default=None, repr=False)
+    # A meta da prospecção segura esta investigação na fila (#327).
+    meta_atingida: bool = False
 
     def __post_init__(self) -> None:
         _exigir(
@@ -384,8 +440,10 @@ class Investigacao:
         _exigir(isinstance(self.candidato, CandidatoDaInvestigacao))
         _exigir(isinstance(self.meta, MetaDaInvestigacao))
         _exigir(isinstance(self.aguardando, Aguardando | None))
+        _exigir(isinstance(self.meta_atingida, bool))
         _exigir(isinstance(self.orcamento, UsoDoOrcamento | None))
         _exigir(isinstance(self.parada, ParadaDaInvestigacao | None))
+        _exigir(self.analise is None or hasattr(self.analise, "como_dict"))
 
     def como_dict(self) -> dict[str, Any]:
         """O bloco `investigacao` do contrato da #325; o id e o estado vão fora dele."""
@@ -395,6 +453,32 @@ class Investigacao:
             "meta": self.meta.como_dict(),
             "orcamento": None if self.orcamento is None else self.orcamento.como_dict(),
             "parada": None if self.parada is None else self.parada.como_dict(),
+            "analise": None if self.analise is None else self.analise.como_dict(),
+            "qualificacao": None
+            if self.qualificacao is None
+            else dict(self.qualificacao),
+            "meta_atingida": self.meta_atingida,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ResumoDaMeta:
+    """A meta da prospecção contra o que está acionável agora (#327)."""
+
+    meta: int
+    unidades_acionaveis: int
+    leads_acionaveis: int
+
+    @property
+    def atingida(self) -> bool:
+        return self.unidades_acionaveis >= self.meta
+
+    def como_dict(self) -> dict[str, Any]:
+        return {
+            "meta": self.meta,
+            "unidades_acionaveis": self.unidades_acionaveis,
+            "leads_acionaveis": self.leads_acionaveis,
+            "atingida": self.atingida,
         }
 
 
@@ -405,6 +489,7 @@ class PaginaDeInvestigacoes:
     itens: tuple[Investigacao, ...]
     proximo: str | None
     total: int
+    resumo_da_meta: ResumoDaMeta | None = None
 
     def __post_init__(self) -> None:
         _exigir(
@@ -419,8 +504,36 @@ class PaginaDeInvestigacoes:
 
 
 # -------------------------------------------------------------------------------- porta
+class AnaliseDoMonitor(Protocol):
+    """A projeção pública da análise (`analise_modelo.Analise`); este modelo só importa o núcleo."""
+
+    def como_dict(self) -> dict[str, object]: ...
+
+
+class PortaDaAnalise(Protocol):
+    """A análise que a investigação concluída ganha (#414), conduzida pelo mesmo executor."""
+
+    def pendente(self) -> str | None: ...
+
+    def executar(self, run_id: str) -> None: ...
+
+    def ler(self, investigation_run_id: str) -> AnaliseDoMonitor | None: ...
+
+    def qualificacao_de(self, investigation_run_id: str) -> Mapping[str, Any]: ...
+
+    def acionaveis(self, prospecting_run_id: str) -> tuple[int, int]: ...
+
+    def reanalisar(
+        self, prospecting_run_id: str, *, tokens: int
+    ) -> ReanaliseDaProspeccao: ...
+
+
 class PortaInvestigacao(Protocol):
     """O que a borda HTTP e o executor usam do serviço. Tudo vale para o Workspace do serviço."""
+
+    def a_ler(self) -> int:
+        """Investigações confirmadas, com site, que o consumidor vai ler."""
+        ...
 
     def consultar(self, prospecting_run_id: str) -> ConsultaDaInvestigacao: ...
 
@@ -433,6 +546,20 @@ class PortaInvestigacao(Protocol):
     ) -> InicioDaInvestigacao:
         """Confirma o orçamento e grava os sites; repetir com os mesmos limites não cria nada."""
         ...
+
+    def reanalisar(
+        self, prospecting_run_id: str, *, tokens: int
+    ) -> ReanaliseDaProspeccao:
+        """Cria a análise só das ofertas mudadas, sem rede; repetir não cria nada."""
+        ...
+
+    def atualizar(
+        self,
+        prospecting_run_id: str,
+        investigation_run_id: str,
+        *,
+        orcamento: OrcamentoDaInvestigacao,
+    ) -> InicioDaAtualizacao: ...
 
     def informar_sites(
         self, prospecting_run_id: str, sites: Sequence[SiteInformado]

@@ -1,0 +1,119 @@
+/* Tela de estratégia. Só tokens de global.css; escopo em .estrategia. */
+.estrategia {
+  overflow-wrap: anywhere;
+}
+.estrategia .est-grade {
+  display: grid;
+  grid-template-columns: repeat(
+      auto-fit,
+      minmax(min(100%, calc(360 * var(--u))), 1fr)
+    );
+  align-items: start;
+  gap: var(--ds-space-4);
+}
+.estrategia .est-bloco {
+  display: grid;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-4);
+}
+.estrategia h2 {
+  font-size: var(--ds-text-lg);
+}
+.estrategia h3 {
+  font-size: var(--ds-text-base);
+}
+.estrategia .est-form,
+.estrategia .est-acoes,
+.estrategia .est-lista li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+}
+.estrategia .est-acoes {
+  justify-content: flex-start;
+}
+.estrategia .est-opcoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.estrategia .est-opcoes label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-2);
+  min-width: calc(56 * var(--u));
+  min-height: calc(44 * var(--u));
+  border: 1px solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-sm);
+  cursor: pointer;
+}
+.estrategia .est-lista,
+.estrategia .est-historico {
+  display: grid;
+  gap: var(--ds-space-2);
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.estrategia .est-historico {
+  font-size: var(--ds-text-sm);
+  color: var(--ds-text-muted);
+}
+.estrategia .est-confirmacao,
+.estrategia .est-pesos,
+.estrategia .est-campo,
+.estrategia .est-peso,
+.estrategia .est-criterios,
+.estrategia .est-grupo {
+  display: grid;
+  gap: var(--ds-space-2);
+}
+.estrategia .est-confirmacao {
+  border: 1px solid var(--ds-line-strong);
+  border-radius: var(--ds-radius-sm);
+  padding: var(--ds-space-3);
+}
+.estrategia .est-peso p {
+  font-size: var(--ds-text-sm);
+}
+.estrategia textarea {
+  width: 100%;
+  resize: vertical;
+}
+.estrategia textarea[aria-invalid="true"] {
+  border-color: var(--ds-danger);
+}
+.estrategia .est-criterios dd {
+  margin: 0;
+}
+.estrategia [aria-disabled="true"] {
+  cursor: progress;
+  opacity: 0.55;
+}
+.estrategia .est-erro {
+  color: var(--ds-danger);
+}
+/* Vazio não ocupa espaço, mas continua focável e anunciado (display: none não). */
+.estrategia [role="status"]:empty {
+  position: absolute;
+}
+.estrategia .est-previa {
+  display: grid;
+  gap: var(--ds-space-2);
+}
+.estrategia .est-previa h4 {
+  font-size: var(--ds-text-sm);
+}
+/* Cabem os 50 pares sem empurrar o botão de confirmar para longe. */
+.estrategia .est-previa-lista {
+  max-height: calc(220 * var(--u));
+  overflow-y: auto;
+  margin: 0;
+  font-size: var(--ds-text-sm);
+}
