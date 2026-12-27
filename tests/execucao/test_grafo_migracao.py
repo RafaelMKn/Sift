@@ -186,6 +186,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
             "0013_qualificacao",  # a 0013 é da #319 e só acrescenta
             "0014_listas",
             "0015_ranking",
+            "0017_chave_de_marca",
         ]
         assert _fotografia(tx) == antes
         objetos_depois = _objetos(tx)
@@ -220,7 +221,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
         # A pasta atual traz também a 0007 (evidências): só as tabelas dela vêm além das do grafo.
         assert {n for t, n in novos if t == "table"} == set(
             TABELAS_NOVAS
-        ) | TABELAS_0007
+        ) | TABELAS_0007 | {"chave_de_marca"}
         assert {t for t, _ in novos} == {"table", "index", "trigger"}
         for tabela in TABELAS_NOVAS:
             assert tx.execute(f"SELECT count(*) FROM {tabela}").fetchone()[0] == 0  # noqa: S608
@@ -233,7 +234,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
     try:
         assert (
             de_novo.tx.execute("SELECT count(*) FROM schema_migracao").fetchone()[0]
-            == 15
+            == 16
         )
         assert de_novo.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0005_grafo_de_pistas'"

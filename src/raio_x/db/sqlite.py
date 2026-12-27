@@ -31,6 +31,7 @@ from typing import Any, Self
 from raio_x.db import migracoes
 from raio_x.db.backup_sqlite import PASTA_BANCO
 from raio_x.db.sqlite_base import traduzindo, traduzir_erro
+from raio_x.db.sqlite_chaves import ChavesDeMarcaSqlite
 from raio_x.db.sqlite_empresas import EmpresasSqlite
 from raio_x.db.sqlite_evidencias import EvidenciasSqlite
 from raio_x.db.sqlite_execucao import ExecucaoSqlite
@@ -384,6 +385,7 @@ class ArmazenamentoSqlite:
         self.qualificacoes = QualificacoesSqlite(self)
         self.listas = ListasSqlite(self)
         self.rankings = RankingsSqlite(self)
+        self.chaves_de_marca = ChavesDeMarcaSqlite(self)
 
     @classmethod
     def abrir(

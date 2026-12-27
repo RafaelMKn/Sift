@@ -119,6 +119,8 @@ raio_x.validador_ia
 raio_x.db.sqlite
 raio_x.db.sqlite_analise
 raio_x.db.sqlite_base
+raio_x.db.sqlite_chaves
+raio_x.execucao.qualificacao
 raio_x.db.sqlite_empresas
 raio_x.db.sqlite_observacoes
 raio_x.db.sqlite_leituras

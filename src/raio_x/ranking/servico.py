@@ -360,7 +360,22 @@ class HistoricoDeRankings:
                 for c in coorte
             )
         )
-        politica = self.garantir_pesos_iniciais(ws)
+        while True:
+            feito = self._gravar_com(
+                self.garantir_pesos_iniciais(ws), oferta, coorte, qualificacoes
+            )
+            # `None`: ativaram outros pesos no meio da gravação. Ordena de novo com eles.
+            if feito is not None:
+                return RegistroDoRanking(self._existente(ws, feito[0]), feito[1])
+
+    def _gravar_com(
+        self,
+        politica: RankingPolicy,
+        oferta: str,
+        coorte: tuple[Candidato, ...],
+        qualificacoes: Mapping[Alvo, str],
+    ) -> tuple[str, bool] | None:
+        ws = politica.workspace_id
         resultado = ranquear(politica, coorte)
         icp, qualificacao = resultado.icp, resultado.qualificacao
         if icp is None or qualificacao is None:
@@ -382,8 +397,7 @@ class HistoricoDeRankings:
         }
         linha["chave_da_coorte"] = _chave_da_coorte(politica, linha, itens)
         linha["conteudo_sha256"] = _impressao(politica, linha, itens)
-        gravado, criado = self._arm.gravar_ranking(ws, linha, itens)
-        return RegistroDoRanking(self._existente(ws, gravado), criado)
+        return self._arm.gravar_ranking(ws, linha, itens)
 
     def obter(self, workspace_id: str, ranking_id: str) -> RankingGravado | None:
         return self._ler(validar_workspace(workspace_id), _texto(ranking_id))

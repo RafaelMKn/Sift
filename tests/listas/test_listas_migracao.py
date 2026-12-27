@@ -88,7 +88,11 @@ def test_issue_320_banco_anterior_chega_ao_esquema_do_banco_novo(tmp_path):
         (WS_A,),
     )
     antes = set(antigo.iterdump())
-    assert sqlite_db.aplicar_migracoes(antigo, PASTA) == ["0014_listas", "0015_ranking"]
+    assert sqlite_db.aplicar_migracoes(antigo, PASTA) == [
+        "0014_listas",
+        "0015_ranking",
+        "0017_chave_de_marca",
+    ]
     sqlite_db.aplicar_migracoes(novo, PASTA)
     consulta = "SELECT type, name, tbl_name, sql FROM sqlite_master"
     assert set(antigo.execute(consulta)) == set(novo.execute(consulta))

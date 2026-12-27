@@ -100,9 +100,13 @@ def _anterior(tmp_path: Path, ultima: str) -> Path:
                 "0013_qualificacao",
                 "0014_listas",
                 "0015_ranking",
+                "0017_chave_de_marca",
             ],
         ),
-        ("0012", ["0013_qualificacao", "0014_listas", "0015_ranking"]),
+        (
+            "0012",
+            ["0013_qualificacao", "0014_listas", "0015_ranking", "0017_chave_de_marca"],
+        ),
     ],
 )
 def test_issue_319_banco_anterior_chega_ao_esquema_do_banco_novo(

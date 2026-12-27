@@ -1,6 +1,6 @@
 # Ranking explicável (#316)
 
-Parte 1 da [#47](https://github.com/RafaelMKn/Sift/issues/47). O pacote [`raio_x.ranking`](../../src/raio_x/ranking/__init__.py) ordena os candidatos que já passaram nos oito gates e mostra de onde vem cada nota. O cálculo é feito de regras puras: sem IA, banco, rede nem relógio. A [gravação](#gravação-e-leitura-433) guarda pesos e rankings com histórico. Nada no produto chama o pacote ainda; ligação ao pipeline e tela ficam para as próximas partes. Os códigos são os do contrato compartilhado da M4 ([#63](https://github.com/RafaelMKn/Sift/issues/63)).
+Parte 1 da [#47](https://github.com/RafaelMKn/Sift/issues/47). O pacote [`raio_x.ranking`](../../src/raio_x/ranking/__init__.py) ordena os candidatos que já passaram nos oito gates e mostra de onde vem cada nota. O cálculo é feito de regras puras: sem IA, banco, rede nem relógio. A [gravação](#gravação-e-leitura-433) guarda pesos e rankings com histórico. Fora o [serviço de qualificação](gates-da-qualificacao.md#serviço-de-qualificação), que também ainda não é chamado, nada no produto usa o pacote; ligação ao pipeline e tela ficam para as próximas partes. Os códigos são os do contrato compartilhado da M4 ([#63](https://github.com/RafaelMKn/Sift/issues/63)).
 
 ## O que a nota diz
 
@@ -104,6 +104,10 @@ A conferência de versão vale para todos os candidatos, inclusive os que ficari
 Ler nunca grava.
 
 A migração `0015` cria cinco tabelas só de acréscimo: `ranking_policy`, `ranking_policy_ativacao`, `ranking_result`, `ranking_item` e `ranking_vigencia`. O banco repete as regras para quem escreve SQL direto: pesos inteiros que somam 100, item só de qualificação `actionable` do mesmo alvo e oferta, referências do mesmo Workspace, posição nula só em incompleto e nenhuma alteração ou exclusão. Nenhum valor de Claim, trecho ou contato é copiado.
+
+**O que o banco não confere:** ranking sem nenhum item, nota acima de 100 e campos a mais em `contribuicoes`. Só o serviço garante isso.
+
+Se outra versão dos pesos for ativada durante a gravação, o resultado com os pesos antigos não é gravado: `gravar` recalcula com a versão nova.
 
 **Coorte.** `chave_da_coorte` é o SHA-256 da versão das regras, da oferta, dos pesos, do ICP, da política de qualificação e, por alvo, da qualificação, das contribuições e das referências. Gravar a mesma coorte de novo, mesmo ao mesmo tempo, devolve o mesmo resultado. Uma coorte que volta a valer (pesos antigos reativados, por exemplo) passa a ser a vigente sem criar outro resultado.
 

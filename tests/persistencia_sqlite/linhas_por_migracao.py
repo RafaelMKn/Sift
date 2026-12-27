@@ -779,6 +779,13 @@ _REFERENCIA_DESCARTADA: Linha = (
     },
 )
 
+_CHAVES_DE_MARCA: list[Linha] = [
+    (
+        "chave_de_marca",
+        {"alvo_tipo": "company", "alvo_id": "co-1", "chave": b"k" * 32},
+    )
+]
+
 LINHAS: dict[str, list[Linha]] = {
     "0001_fundacao": _FUNDACAO,
     "0002_migracao_beta": _MIGRACAO_BETA,
@@ -813,6 +820,7 @@ LINHAS: dict[str, list[Linha]] = {
     "0013_qualificacao": _QUALIFICACOES,
     "0014_listas": _LISTAS,
     "0015_ranking": _RANKINGS,
+    "0017_chave_de_marca": _CHAVES_DE_MARCA,
 }
 LINHAS_DE_SNAPSHOTS: dict[str, list[Linha]] = {
     "0001_conteudo": [
