@@ -879,7 +879,11 @@ def test_acao_adicional_e_a_rota_concordam_em_cada_situacao(
         def ler():
             resposta = cliente.get("/api/tarefas/" + run)
             assert resposta.status_code == 200, resposta.text
-            return resposta.json()["investigacao"]["qualificacao"]
+            tarefa = resposta.json()
+            lista = f"/api/prospeccoes/{tarefa['prospecting_run_id']}/investigacoes"
+            # A lista e o detalhe mandam os mesmos campos, com e sem confirmação.
+            assert tarefa in cliente.get(lista).json()["itens"]
+            return tarefa["investigacao"]["qualificacao"]
 
         def oferecida():
             return any(

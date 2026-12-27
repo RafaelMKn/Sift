@@ -383,6 +383,8 @@ def registrar_investigacoes(app: FastAPI, fila: InvestigacoesDuraveis) -> None:
         "/api/prospeccoes/{prospecting_run_id}/investigacoes",
         responses=_ERROS,
         response_model=ListaDeInvestigacoes,
+        # Campo opcional ausente fica ausente, como em `/api/tarefas/<id>` (#372).
+        response_model_exclude_unset=True,
     )
     def listar_investigacoes(
         prospecting_run_id: str,
