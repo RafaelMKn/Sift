@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 from prospeccao_sintetica import dados_do_candidato, gravar_prospeccao, novo_servico
 from test_analise_duravel import OFERTAS, contar, correr
 from test_investigacao_servico import A, B, P, Servidor, servico, site
+from test_issue_480_requalificacao import _por_prospeccao, _requalificar_tudo
 from test_qualificacao_execucao import analise_de
 from test_qualificacao_servico import (
     CASOS,
@@ -734,6 +735,40 @@ def test_desfazer_durante_a_qualificacao_de_outro_processo_nao_fica_acionavel(
     terminar()
     assert c.estado() is not Estado.ACTIONABLE
     assert c.servico.ranquear("oferta") is None
+
+
+def test_confirmar_e_desfazer_requalificam_as_duas_prospeccoes(arm):
+    c = cenario(arm)
+    correr(analise_de(c))
+    reler(c, SEM_CNPJ)
+    analise = analise_de(c)
+    _requalificar_tudo(c, analise)
+    uma_cada = [(P, "concluida"), ("p-2", "concluida")]
+    assert oferta(c)["estado"] != "actionable"
+
+    # O trecho é o da releitura, a leitura atual da unidade.
+    [atual] = arm.tx.execute(
+        "SELECT evidence_id FROM claim_evidence WHERE workspace_id=?"
+        " AND url_origem LIKE 'https://example.com%' AND instr(trecho, ?) > 0"
+        " ORDER BY rowid DESC LIMIT 1",
+        (WS, TRECHO),
+    ).fetchone()
+    feita = confirmar(c, atual)
+    depois_de_confirmar = _requalificar_tudo(c, analise)
+    # A primeira oferta acionável ativa a política de ranking, que faz parte do contexto:
+    # a primeira prospecção é refeita uma vez mais e a fila se esgota.
+    assert _por_prospeccao(arm, depois_de_confirmar) == [(P, "concluida"), *uma_cada]
+    assert oferta(c)["estado"] == "actionable"
+    c.agora.avancar(seconds=1)
+    assert analise.pendente() is None
+
+    confirmacoes(c).desfazer(feita.confirmacao_id, nome="a", motivo="b")
+    depois_de_desfazer = _requalificar_tudo(c, analise)
+    assert _por_prospeccao(arm, depois_de_desfazer) == uma_cada
+    assert not set(depois_de_confirmar) & set(depois_de_desfazer)
+    assert oferta(c)["estado"] != "actionable"
+    c.agora.avancar(seconds=1)
+    assert analise.pendente() is None
 
 
 # ------------------------------------------------- banco antigo e exportação
