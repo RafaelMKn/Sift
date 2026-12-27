@@ -18,6 +18,7 @@ export function Secao<P extends { proxima: string | null }>({
   quantos,
   vazio,
   substituto,
+  topo,
   children,
 }: {
   id: string;
@@ -29,6 +30,8 @@ export function Secao<P extends { proxima: string | null }>({
   vazio: string;
   /** Ocupa o lugar do erro quando ele é um estado esperado da seção. */
   substituto?: ReactNode;
+  /** Fica entre o título e os itens, mesmo sem nenhum. */
+  topo?: ReactNode;
   children: (dados: P) => ReactNode;
 }) {
   const { dados, erro, pedindo } = leitura;
@@ -48,6 +51,7 @@ export function Secao<P extends { proxima: string | null }>({
         {titulo}
       </h2>
       {explicacao && <p className="muted">{explicacao}</p>}
+      {topo}
       {pedindo === "inicio" && (
         <p className="muted" role="status">
           Carregando…
@@ -68,7 +72,9 @@ export function Secao<P extends { proxima: string | null }>({
               className="btn ghost sm"
               onClick={() => {
                 marcar();
-                if (dados === null) leitura.recarregar();
+                // Cursor vencido (a lista mudou) só se resolve do começo.
+                if (dados === null || erro.codigo === "cursor_desatualizado")
+                  leitura.recarregar();
                 else leitura.carregarMais();
               }}
             >

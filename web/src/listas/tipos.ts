@@ -110,6 +110,23 @@ export interface Acionaveis {
   total?: number | null;
 }
 
+/** Os três filtros dos acionáveis; vazio quer dizer "sem filtro". */
+export interface Filtros {
+  uf: string;
+  ja_entregue: "" | "true" | "false";
+  q: string;
+}
+
+export const SEM_FILTRO: Filtros = { uf: "", ja_entregue: "", q: "" };
+
+export interface ListaDeProspeccao extends Lista {
+  /** Falso quando o mesmo pedido já tinha criado a lista. */
+  criada: boolean;
+  leads: number;
+  /** Alvos da prospecção que ficaram de fora por não ter qualificação. */
+  sem_qualificacao: number;
+}
+
 export interface Bloqueio {
   bloqueio_id: string;
   tipo: TipoDeBloqueio;

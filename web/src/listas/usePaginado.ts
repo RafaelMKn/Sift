@@ -17,6 +17,8 @@ export interface Paginado<P> {
 export function usePaginado<P extends { proxima: string | null }>(
   ler: (depois: string | null) => Promise<P>,
   juntar: (antes: P, mais: P) => P,
+  /** Muda quando a pergunta muda (filtros): o que estava na tela sai na hora. */
+  chave = "",
 ): Paginado<P> {
   const funcoes = useRef({ ler, juntar });
   funcoes.current = { ler, juntar };
@@ -50,12 +52,14 @@ export function usePaginado<P extends { proxima: string | null }>(
   }, []);
 
   const recarregar = useCallback(() => pedir(null), [pedir]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a chave nova pede a leitura de novo.
   useEffect(() => {
+    setDados(null);
     recarregar();
     return () => {
       versao.current += 1;
     };
-  }, [recarregar]);
+  }, [recarregar, chave]);
 
   const proxima = dados?.proxima ?? null;
   return {
