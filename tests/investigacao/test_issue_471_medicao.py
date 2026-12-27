@@ -6,7 +6,8 @@ Com `SIFT_MEDIR_SEM_CNPJ=1`, nenhum site mostra o CNPJ: a listagem abre a págin
 para oferecer a confirmação (#372).
 
 Mede a meta, a listagem com página de 50 (a da tela) e de 1000, o dossiê e os acionáveis com
-até 500 Leads e um bloqueio criado no meio da leitura.
+até 500 Leads e um bloqueio criado no meio da leitura. Vale o menor tempo de CPU de três
+rodadas, com o relógio das três ao lado.
 """
 
 import os
@@ -40,14 +41,27 @@ pytestmark = [
 ]
 
 
-def medir(nome, operacao):
-    relogio, cpu = time.perf_counter(), time.process_time()
-    resultado = operacao()
+def medir(nome, operacao, rodadas=3):
+    """O menor tempo de CPU das rodadas, com o relógio de cada uma ao lado."""
+    relogios, cpus = [], []
+    for _ in range(rodadas):
+        relogio, cpu = time.perf_counter(), time.process_time()
+        resultado = operacao()
+        relogios.append(time.perf_counter() - relogio)
+        cpus.append(time.process_time() - cpu)
     print(
-        f"MEDIDA {nome}: {time.perf_counter() - relogio:.2f}s,"
-        f" CPU {time.process_time() - cpu:.2f}s, carga {os.getloadavg()[0]:.2f}"
+        f"MEDIDA {nome}: CPU {min(cpus):.2f}s (menor de {rodadas}), relógio "
+        + " ".join(f"{t:.2f}s" for t in relogios)
+        + f", carga {os.getloadavg()[0]:.2f}"
     )
     return resultado
+
+
+def acionaveis_na_pagina(pagina):
+    return sum(
+        any(o["estado"] == "actionable" for o in i.qualificacao["ofertas"])
+        for i in pagina.itens
+    )
 
 
 def test_issue_471_medicao_da_meta_da_listagem_e_dos_acionaveis(
@@ -65,22 +79,29 @@ def test_issue_471_medicao_da_meta_da_listagem_e_dos_acionaveis(
         )
     with ArmazenamentoSqlite.abrir(pasta_do_banco(saida)) as arm:
         c = muitos(arm, monkeypatch, ofertas_do_cenario, ALVOS)
-        # Poucos acionáveis escondem o trabalho caro: o número é exato e fica no registro.
-        acionaveis = c.servico.acionaveis(P).leads_acionaveis
-        print(f"MEDIDA cenário: {acionaveis} acionáveis de {ALVOS} alvos")
-        assert acionaveis == (0 if SEM_CNPJ else ALVOS)
         servico = ServicoInvestigacao(arm, WS, analise=c.analisador(), agora=c.agora)
-        for _ in range(3):
-            medir("meta", lambda: c.servico.acionaveis(P))
-            for limite in (50, 1000):
-                medir(
-                    f"listagem de {limite}",
-                    lambda n=limite: servico.listar(P, depois=None, limite=n),
-                )
+        # Poucos acionáveis escondem o trabalho caro: cada número é exato e fica no registro.
+        esperados = 0 if SEM_CNPJ else ALVOS
+        meta = medir("meta", lambda: c.servico.acionaveis(P))
+        print(f"MEDIDA meta: {meta.leads_acionaveis} acionáveis de {ALVOS} alvos")
+        assert meta.leads_acionaveis == esperados
+        for limite in (50, 1000):
+            pagina = medir(
+                f"listagem de {limite}",
+                lambda n=limite: servico.listar(P, depois=None, limite=n),
+            )
+            acionaveis = acionaveis_na_pagina(pagina)
+            print(
+                f"MEDIDA listagem de {limite}: {acionaveis} acionáveis"
+                f" de {len(pagina.itens)} itens"
+            )
+            assert len(pagina.itens) == min(limite, ALVOS)
+            assert acionaveis == min(limite, esperados)
         medir_o_dossie(saida, arm)
         # A lista aceita até 500 Leads por pedido.
         cliente = cliente_com_varios(saida, c, alvos=c.alvos[:500])
         total = medir("acionaveis_api", lambda: lidos(cliente, limite=1))["total"]
+        print(f"MEDIDA acionaveis_api: {total} acionáveis de {min(ALVOS, 500)} Leads")
         assert total == (0 if SEM_CNPJ else min(ALVOS, 500))
         # Sem CNPJ no site não há acionável, e não há leitura em que criar o bloqueio.
         if not SEM_CNPJ:
@@ -118,12 +139,11 @@ def medir_o_dossie(saida, arm):
     lista = cliente.get("/api/empresas")
     assert lista.status_code == 200, lista.text
     company_id = lista.json()["itens"][0]["company_id"]
-    for _ in range(3):
-        resposta = medir(
-            f"dossie ({len(linhas)} observações de endereço)",
-            lambda: cliente.get(f"/api/empresas/{company_id}/dossie"),
-        )
-        assert resposta.status_code == 200, resposta.text
+    resposta = medir(
+        f"dossie ({len(linhas)} observações de endereço)",
+        lambda: cliente.get(f"/api/empresas/{company_id}/dossie"),
+    )
+    assert resposta.status_code == 200, resposta.text
 
 
 def bloquear_no_meio(saida, c, cliente, monkeypatch):
@@ -142,6 +162,7 @@ def bloquear_no_meio(saida, c, cliente, monkeypatch):
             resposta = medir(
                 "bloqueio no meio da leitura",
                 lambda: outro.post("/api/bloqueios", json=bloqueio),
+                rodadas=1,
             )
             respostas[0] = resposta.status_code
         return original(*args)

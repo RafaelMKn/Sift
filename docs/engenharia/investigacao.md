@@ -275,28 +275,31 @@ Nenhum evento, log, erro ou `repr` destes módulos traz domínio, URL, CNPJ ou n
 
 ## Tempo da leitura (#471)
 
-A meta, a listagem de investigações e a lista de acionáveis leem em lote e não seguram quem grava. O número de consultas ao banco da operação não cresce com o número de alvos. Dentro de uma leitura, a situação de cada alvo, cada Claim e o ranking de cada oferta são conferidos uma vez só. Há uma exceção de custo fora desse banco: quando o site não mostra o CNPJ, a listagem abre a página salva de cada um para oferecer a confirmação.
+A meta, a listagem de investigações e a lista de acionáveis leem em lote e não seguram quem grava. O número de consultas ao banco da operação não cresce com o número de alvos. Quando a página não traz todos, a listagem lê um segundo lote, o da meta: são mais consultas, mas sempre o mesmo número. Dentro de uma leitura, a situação de cada alvo, cada Claim e o ranking de cada oferta são conferidos uma vez só. Há uma exceção de custo fora desse banco: quando o site não mostra o CNPJ, a listagem abre a página salva de cada um para oferecer a confirmação.
 
-Tempos medidos em 27/12/2026 numa máquina de 2 núcleos, sobre a `main` em `71e9db8`, com carga média entre 1,3 e 2,0 e todos os sites sintéticos lidos. Com CNPJ no site, todos os alvos são acionáveis; sem CNPJ, nenhum é. A medição confere esse número antes de medir. Comando (troque 100 por 1000; `SIFT_MEDIR_SEM_CNPJ=1` mede sites sem CNPJ):
+Tempos medidos em 27/12/2026 numa máquina de 2 núcleos, sobre a `main` em `18721a5`, com carga média entre 1,3 e 3,0 e todos os sites sintéticos lidos. Com CNPJ no site, todos os alvos são acionáveis; sem CNPJ, nenhum é. A medição confere esse número em cada leitura. Comando (troque 100 por 1000; `SIFT_MEDIR_SEM_CNPJ=1` mede sites sem CNPJ):
 
 ```bash
 SIFT_MEDIR_ALVOS=100 uv run pytest -n0 -s tests/investigacao/test_issue_471_medicao.py
 ```
 
-Em segundos. Meta, listagem e dossiê: faixa de três chamadas seguidas. Lista de acionáveis: uma chamada.
+Em segundos. CPU é o menor tempo de processador de três chamadas seguidas; ao lado vai o relógio das três. O teto é de tempo de CPU, porque o relógio sobe quando outro processo disputa a máquina.
 
-| Leitura | 100 alvos | 100 sem CNPJ | 1000 alvos | 1000 sem CNPJ |
-| --- | --- | --- | --- | --- |
-| Leads acionáveis no cenário | 100 | 0 | 1000 | 0 |
-| Meta | 0,68 a 0,72 | 0,43 a 0,60 | 9,46 a 10,30 | 6,32 a 6,73 |
-| Listagem, página de 50 (a da tela) | 0,76 a 1,01 | 0,46 a 0,50 | 9,89 a 13,34 | 6,55 a 8,28 |
-| Listagem, página de 1000 | 0,74 a 0,92 | 0,49 a 0,63 | 11,40 a 11,72 | 7,81 a 8,25 |
-| Lista de acionáveis, até 500 Leads | 0,68 | 0,37 | 6,38 | 7,71 |
-| Dossiê de uma empresa | 0,07 a 0,22 | 0,06 a 0,09 | 0,38 a 0,41 | 0,33 a 0,36 |
+| Leitura | Tamanho | Acionáveis na resposta | CPU | Relógio das três | Sem CNPJ (0 acionáveis): CPU (relógio) |
+| --- | --- | --- | --- | --- | --- |
+| Meta | 100 alvos | 100 | 0,65 | 0,92 / 0,73 / 0,65 | 0,44 (0,62 / 0,45 / 0,44) |
+| Meta | 1000 alvos | 1000 | 10,26 | 12,43 / 12,94 / 11,04 | 6,40 (7,21 / 6,41 / 6,45) |
+| Listagem, página de 50 (a da tela) | 100 alvos | 50 | 0,72 | 0,87 / 0,72 / 0,89 | 0,48 (0,49 / 0,66 / 0,48) |
+| Listagem, página de 50 (a da tela) | 1000 alvos | 50 | 9,53 | 10,50 / 10,03 / 9,70 | 6,47 (6,51 / 6,91 / 6,61) |
+| Listagem, página de 1000 | 100 alvos | 100 | 0,77 | 0,77 / 0,91 / 0,77 | 0,54 (0,55 / 0,73 / 0,54) |
+| Listagem, página de 1000 | 1000 alvos | 1000 | 10,49 | 10,78 / 12,87 / 12,27 | 7,67 (7,70 / 11,69 / 8,97) |
+| Lista de acionáveis | 100 Leads | 100 | 0,98 | 1,41 / 1,70 / 0,98 | 0,40 (0,42 / 0,42 / 0,42) |
+| Lista de acionáveis | 500 Leads | 500 | 3,91 | 5,14 / 5,00 / 4,67 | 2,19 (2,50 / 2,20 / 2,45) |
+| Dossiê de uma empresa | 100 alvos | — | 0,07 | 0,08 / 0,07 / 0,08 | 0,07 (0,09 / 0,08 / 0,08) |
+| Dossiê de uma empresa | 1000 alvos | — | 0,34 | 0,38 / 0,61 / 0,37 | 0,34 (0,37 / 0,37 / 0,35) |
 
-- O teto de 2 segundos vale para 100 alvos. Com os 100 acionáveis, a meta e a listagem ficaram em até 1,01 s.
-- Com 1000 alvos a meta, a listagem e a lista de acionáveis passam de 2 segundos. Levar 1000 alvos a 2 segundos é a [#500](https://github.com/RafaelMKn/Sift/issues/500), depois do Beta.
-- A lista de 1000 alvos sem CNPJ levou 7,71 s de relógio e 3,71 s de CPU: outro processo disputava a máquina.
+- O teto de 2 segundos vale para 100 alvos. Com os 100 acionáveis, a meta ficou em 0,65 s de CPU e a listagem em até 0,77 s.
+- Com 1000 alvos a meta e a listagem passam de 2 segundos, e a lista de acionáveis também, com 500 Leads (o máximo por pedido). Levar 1000 alvos a 2 segundos é a [#500](https://github.com/RafaelMKn/Sift/issues/500), depois do Beta.
 - O dossiê ainda lê as observações de endereço do Workspace a cada pedido. As medidas com 1000 alvos foram feitas com 3000 observações.
 
 ## Testes

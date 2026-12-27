@@ -22,8 +22,10 @@ from test_acionaveis_api import (
 from test_investigacao_servico import P
 from test_qualificacao_servico import Cenario
 
+from raio_x.db import sqlite_grafo
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.db.sqlite_em_lote import ArmazenamentoEmLote, _Memoria
+from raio_x.erros import ErroPersistencia
 from raio_x.evidencias.servico import ServicoEvidencias
 from raio_x.execucao.analise import ServicoAnalise
 from raio_x.execucao.analise_modelo import Passo
@@ -425,6 +427,51 @@ def test_issue_471_o_lote_nao_le_claim_de_outro_workspace(arm):
         assert lote.arm.evidencias.listar_claims_do_alvo(*alvo) == so_deste
 
 
+def test_issue_471_o_teto_do_grafo_vale_na_leitura_em_lote(
+    arm,
+    monkeypatch,
+    ofertas_do_cenario,  # noqa: F811
+):
+    """O lote não passa do teto de linhas de uma leitura: nem devolve o que a leitura sem lote
+    recusaria, nem recusa o que ela devolveria."""
+    c = Varios(arm)
+    ofertas_do_cenario.append(c)
+    sem_lote = {
+        (operacao, tabela): [getattr(arm.grafo, operacao)(WS, run) for run in c.runs]
+        for operacao, tabela in (
+            ("listar_nos", "grafo_no"),
+            ("listar_arestas", "grafo_aresta"),
+        )
+    }
+    consultas: list[str] = []
+    arm.tx.set_trace_callback(consultas.append)
+
+    def adiantado(teto):
+        monkeypatch.setattr(sqlite_grafo, "LIMITE_DA_LEITURA", teto)
+        lote = ArmazenamentoEmLote(arm, WS)
+        consultas.clear()
+        lote.adiantar_monitor(c.runs, [])
+        return lote.grafo
+
+    for (operacao, tabela), esperado in sem_lote.items():
+        maior, total = max(map(len, esperado)), sum(map(len, esperado))
+        assert 0 < maior < total, (tabela, maior, total)
+        # No teto da página inteira, adiantado; um abaixo, lido por investigação.
+        for teto, leituras in ((total, 0), (total - 1, len(c.runs))):
+            grafo = adiantado(teto)
+            assert any(
+                f"FROM {tabela} " in x and x.endswith(f"LIMIT {teto + 1}")
+                for x in consultas
+            )
+            consultas.clear()
+            assert [getattr(grafo, operacao)(WS, run) for run in c.runs] == esperado
+            assert len(consultas) == leituras
+        # Uma investigação que sozinha passa do teto é recusada, com ou sem o lote.
+        grafo = adiantado(maior - 1)
+        with pytest.raises(ErroPersistencia):
+            [getattr(grafo, operacao)(WS, run) for run in c.runs]
+
+
 def conferencias(monkeypatch):
     """Quantas vezes cada Claim e cada ranking são conferidos."""
     vezes: Counter[tuple[str, str]] = Counter()
@@ -452,7 +499,8 @@ def test_issue_471_10_e_100_alvos_fazem_o_mesmo_numero_de_consultas(
     """Um cenário por tamanho serve às três leituras: montá-lo é o que custa (L-042).
 
     Todos os alvos são acionáveis, o estado que mais custa, e a listagem confere cada Claim e
-    o ranking uma vez só.
+    o ranking uma vez só. A página com parte dos alvos lê um segundo lote, o da meta: por isso
+    meia página se compara com meia página (com 100 alvos, a de 50 da tela).
     """
     consultas: list[str] = []
     abrir = ArmazenamentoSqlite.abrir
@@ -475,20 +523,23 @@ def test_issue_471_10_e_100_alvos_fazem_o_mesmo_numero_de_consultas(
             servico = ServicoInvestigacao(
                 arm, WS, analise=c.analisador(), agora=c.agora
             )
-            with monkeypatch.context() as m:
-                vezes = conferencias(m)
-                consultas.clear()
-                pagina = servico.listar(P, depois=None, limite=100)
-                medidas["investigacoes", quantos] = len(consultas)
+            na_pagina = {}
+            for recorte, limite in (("meia página", quantos // 2), ("tudo", 1000)):
+                with monkeypatch.context() as m:
+                    vezes = conferencias(m)
+                    consultas.clear()
+                    pagina = servico.listar(P, depois=None, limite=limite)
+                    medidas[recorte, quantos] = len(consultas)
+                na_pagina[recorte] = len(pagina.itens)
+                assert all(i.analise and i.qualificacao for i in pagina.itens)
+                estados = Counter(
+                    o["estado"] for i in pagina.itens for o in i.qualificacao["ofertas"]
+                )
+                assert estados == {"actionable": len(pagina.itens)}
+                assert pagina.resumo_da_meta.leads_acionaveis == quantos
+                assert vezes["ranking", "oferta"] == 1
+                assert set(vezes.values()) == {1}, vezes.most_common(3)
             arm.tx.set_trace_callback(None)
-            assert len(pagina.itens) == quantos
-            assert all(i.analise and i.qualificacao for i in pagina.itens)
-            estados = Counter(
-                o["estado"] for i in pagina.itens for o in i.qualificacao["ofertas"]
-            )
-            assert estados == {"actionable": quantos}
-            assert vezes["ranking", "oferta"] == 1
-            assert set(vezes.values()) == {1}, vezes.most_common(3)
             assert servico.ler(pagina.itens[0].investigation_run_id) == pagina.itens[0]
 
             cliente = cliente_com_varios(saida, c)
@@ -497,9 +548,10 @@ def test_issue_471_10_e_100_alvos_fazem_o_mesmo_numero_de_consultas(
                 consultas.clear()
                 lista = lidos(cliente, limite=1)["total"]
                 medidas["lista", quantos] = len(consultas)
-            achados[quantos] = (meta, pagina.resumo_da_meta.leads_acionaveis, lista)
-    assert achados == {10: (10, 10, 10), 100: (100, 100, 100)}
-    for rota in ("meta", "investigacoes", "lista"):
+            achados[quantos] = (meta, *na_pagina.values(), lista)
+    # Acionáveis na meta, na meia página, na página com todos e na lista.
+    assert achados == {10: (10, 5, 10, 10), 100: (100, 50, 100, 100)}
+    for rota in ("meta", "meia página", "tudo", "lista"):
         assert medidas[rota, 10] == medidas[rota, 100], medidas
 
 

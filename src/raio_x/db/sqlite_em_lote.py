@@ -10,6 +10,7 @@ import json
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
+from raio_x.db import sqlite_grafo
 from raio_x.db.sqlite_analise import AnaliseSqlite
 from raio_x.db.sqlite_base import Linha, todos
 from raio_x.db.sqlite_confirmacoes import _LEITURA as _CONFIRMACAO
@@ -598,22 +599,36 @@ class ArmazenamentoEmLote:
             self.execucao.semear(
                 "listar_eventos", (self.ws, "investigation_run", run), lidos[:1000]
             )
-        nos: dict[str, list[tuple[str, str]]] = {r: [] for r in runs}
-        for x in self._linhas(
+        self._adiantar_grafo(runs)
+
+    def _adiantar_grafo(self, runs: Sequence[str]) -> None:
+        """O grafo das investigações, sem passar do teto de linhas de uma leitura (#152).
+
+        Se a página inteira passa do teto, nada é adiantado: cada investigação é lida, e
+        recusada se passar sozinha, como sem o lote.
+        """
+        teto = sqlite_grafo.LIMITE_DA_LEITURA
+        lidos = self._linhas(
             "SELECT investigation_run_id, tipo, valor FROM grafo_no"  # noqa: S608
             f" WHERE workspace_id = ? AND investigation_run_id IN {_NA}"
-            " ORDER BY tipo, valor",
+            f" ORDER BY tipo, valor LIMIT {teto + 1}",
             runs,
-        ):
-            nos[x["investigation_run_id"]].append((x["tipo"], x["valor"]))
-        arestas: dict[str, list[Linha]] = {r: [] for r in runs}
-        for x in self._linhas(
+        )
+        if len(lidos) <= teto:
+            nos: dict[str, list[tuple[str, str]]] = {r: [] for r in runs}
+            for x in lidos:
+                nos[x["investigation_run_id"]].append((x["tipo"], x["valor"]))
+            for run in runs:
+                self.grafo.semear("listar_nos", (self.ws, run), nos[run])
+        lidas = self._linhas(
             f"SELECT {_ARESTA}, investigation_run_id AS de FROM grafo_aresta"  # noqa: S608
-            f" WHERE workspace_id = ? AND investigation_run_id IN {_NA}",
+            f" WHERE workspace_id = ? AND investigation_run_id IN {_NA} LIMIT {teto + 1}",
             runs,
-        ):
-            x["identidades"] = json.loads(x["identidades"])
-            arestas[x.pop("de")].append(x)
-        for run in runs:
-            self.grafo.semear("listar_nos", (self.ws, run), nos[run])
-            self.grafo.semear("listar_arestas", (self.ws, run), arestas[run])
+        )
+        if len(lidas) <= teto:
+            arestas: dict[str, list[Linha]] = {r: [] for r in runs}
+            for x in lidas:
+                x["identidades"] = json.loads(x["identidades"])
+                arestas[x.pop("de")].append(x)
+            for run in runs:
+                self.grafo.semear("listar_arestas", (self.ws, run), arestas[run])
