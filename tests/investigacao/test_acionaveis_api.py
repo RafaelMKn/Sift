@@ -211,6 +211,19 @@ def test_issue_481_o_app_da_web_responde_os_acionaveis(
     assert lidos(cliente)["total"] == 0
 
 
+def test_issue_481_os_erros_da_lista_de_prospeccao_usam_o_corpo_das_listas(
+    saida, montar
+):
+    esquema = app_ligada(saida, montar()).openapi()
+    respostas = esquema["paths"]["/api/listas/de-prospeccao"]["post"]["responses"]
+    assert set(respostas) == {"200", "404", "409", "422", "500", "503"}
+    for status, resposta in respostas.items():
+        if status == "200":
+            continue
+        corpo = resposta["content"]["application/json"]["schema"]
+        assert corpo == {"$ref": "#/components/schemas/RespostaDeErroDasListas"}
+
+
 DOMINIOS = (A, B, C)
 CNPJS = tuple(cnpj_sintetico(n) for n in (374, 375, 376))
 
