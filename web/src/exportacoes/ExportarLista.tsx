@@ -120,8 +120,6 @@ function EscolhaDaFinalidade({
 }
 
 function impedimento(finalidade: Finalidade | null, previa: Previa) {
-  if (previa.itens.length === 0)
-    return "Esta lista não tem Leads para exportar.";
   if (previa.itens.every((i) => !i.incluido))
     return "Nenhum Lead desta lista pode sair agora. Os motivos estão abaixo.";
   return finalidade === null ? "Escolha a finalidade para gerar." : null;
@@ -151,7 +149,11 @@ function Exportar({ id }: { id: string }) {
   const { dados, erro, carregando, recarregar } = useCarregar(async () => {
     const [lista, previa] = await Promise.all([
       listas.lista(id),
-      api.previa(id),
+      // Lista sem Lead não tem prévia: o servidor a recusa com `pedido_invalido`.
+      api.previa(id).catch((e) => {
+        if (e.codigo === "pedido_invalido") return null;
+        throw e;
+      }),
     ]);
     return { lista, previa };
   }, [id]);
@@ -160,7 +162,8 @@ function Exportar({ id }: { id: string }) {
   const [feito, setFeito] = useState<Feito | null>(null);
   const titulo = useRef<HTMLHeadingElement>(null);
   const pronto = !carregando && !erro ? dados : null;
-  const falta = pronto && impedimento(finalidade, pronto.previa);
+  const previa = pronto?.previa ?? null;
+  const falta = previa && impedimento(finalidade, previa);
 
   return (
     <div className="page listas">
@@ -207,7 +210,12 @@ function Exportar({ id }: { id: string }) {
           nomes={feito.nomes}
         />
       )}
-      {pronto && (
+      {pronto && !previa && (
+        <p className="card listas-secao" role="status">
+          Esta lista não tem Leads para exportar.
+        </p>
+      )}
+      {pronto && previa && (
         <>
           <EscolhaDaFinalidade valor={finalidade} aoMudar={setFinalidade} />
           <section
@@ -237,21 +245,21 @@ function Exportar({ id }: { id: string }) {
               </button>
             </span>
             {falta && <p role="status">{falta}</p>}
-            <Conteudo lista={pronto.lista} previa={pronto.previa} />
+            <Conteudo lista={pronto.lista} previa={previa} />
           </section>
         </>
       )}
-      {pronto && confirmando && finalidade && (
+      {pronto && previa && confirmando && finalidade && (
         <Confirmar
           lista={pronto.lista}
-          previa={pronto.previa}
+          previa={previa}
           finalidade={finalidade}
           destino={titulo}
           aoFechar={() => setConfirmando(false)}
           aoGerar={(resultado) =>
             setFeito((antes) => ({
               resultado,
-              nomes: pronto.previa.itens,
+              nomes: previa.itens,
               vez: (antes?.vez ?? 0) + 1,
             }))
           }

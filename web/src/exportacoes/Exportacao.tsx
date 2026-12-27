@@ -43,13 +43,21 @@ function Registro({ id }: { id: string }) {
           )}
         </div>
         {dados && (
-          <button
-            type="button"
-            className="btn"
-            onClick={() => setConfirmando(true)}
-          >
-            Baixar de novo
-          </button>
+          <div className="exportar-repetir">
+            <button
+              type="button"
+              className="btn"
+              aria-describedby="exportar-repetir-nota"
+              onClick={() => setConfirmando(true)}
+            >
+              Baixar de novo
+            </button>
+            <p id="exportar-repetir-nota">
+              A repetição usa os mesmos Leads desta exportação, inclusive quem
+              saiu da lista depois. Quem perdeu a qualificação ou foi bloqueado
+              fica de fora.
+            </p>
+          </div>
         )}
       </header>
       {carregando && <p role="status">Carregando a exportação…</p>}

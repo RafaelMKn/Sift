@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { NomeDoAlvo } from "../listas/NomeDoAlvo";
 import {
   chaveDo,
+  FALHAS_DA_MARCACAO,
   type ItemGravado,
   type Lead,
   MOTIVOS_DE_EXCLUSAO,
@@ -52,12 +53,13 @@ function Diferenca({
 function Entrega({ resultado }: { resultado: Resultado }) {
   const { pedida, marcados, falha } = resultado.entrega;
   if (!pedida) return null;
+  // A marcação é uma gravação só: quando falha, nenhum Lead fica marcado.
   if (falha !== null)
     return (
       <p className="listas-falha" role="alert">
-        {resultado.arquivo ? "O arquivo foi gerado, mas " : ""}
-        não foi possível marcar os Leads como entregues ({falha}). Confira na
-        lista e registre a entrega por lá.
+        {resultado.arquivo ? "O arquivo foi gerado, mas nenhum" : "Nenhum"} Lead
+        foi marcado como entregue: {rotulo(FALHAS_DA_MARCACAO, falha)}. Dá para
+        marcar pela lista, em “Registrar entrega”.
       </p>
     );
   return <p>Marcados como entregues: {leads(marcados)}.</p>;

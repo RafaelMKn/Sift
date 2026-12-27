@@ -2,6 +2,12 @@
 .exportar-finalidade {
   border: 1px solid var(--ds-line-default);
 }
+.exportar-repetir {
+  max-width: calc(360 * var(--u));
+}
+.exportar-repetir p {
+  font-size: var(--ds-text-sm);
+}
 .exportar-opcao {
   display: flex;
   align-items: center;

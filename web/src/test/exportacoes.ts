@@ -1,6 +1,37 @@
-// Respostas sintéticas de `/api/exportacoes`, no formato do contrato (issue 504).
+// Respostas sintéticas de `/api/exportacoes`, nos modelos de `docs/api/openapi.json`.
 import { vi } from "vitest";
 import { EM, empresaDoLead } from "./listas";
+
+/** As colunas fixas da versão 1 do arquivo. */
+const COLUNAS_DO_ARQUIVO = [
+  "alvo_tipo",
+  "alvo_id",
+  "oferta_id",
+  "nome",
+  "cnpj",
+  "segmento",
+  "telefones",
+  "emails",
+  "fit",
+  "posicao",
+  "versao_do_ranking",
+  "hipotese",
+  "pergunta",
+  "data",
+  "evidencia",
+  "fonte",
+];
+
+const celulasDe = (preenchidas: Record<string, string>) =>
+  Object.fromEntries(
+    COLUNAS_DO_ARQUIVO.map((coluna) => [coluna, preenchidas[coluna] ?? ""]),
+  );
+
+/** Do tamanho e do alfabeto da assinatura do servidor: 64 hexadecimais. */
+export const assinaturaDe = (id: string) =>
+  Array.from(id, (c) => c.charCodeAt(0).toString(16))
+    .join("")
+    .padEnd(64, "0");
 
 export const item = (
   id: string,
@@ -14,8 +45,13 @@ export const item = (
   incluido: true,
   motivo: null,
   campos_omitidos: [],
-  celulas: { nome, telefones: "" },
-  assinatura: `assinatura-${id}`,
+  celulas: celulasDe({
+    alvo_tipo: "company",
+    alvo_id: id,
+    oferta_id: "oferta-1",
+    nome,
+  }),
+  assinatura: assinaturaDe(id),
   ...mudancas,
 });
 
@@ -29,7 +65,7 @@ export const fora = (id: string, nome: string, motivo: string) =>
 
 export const previa = (itens: ReturnType<typeof item>[]) => ({
   list_id: "l1",
-  colunas: ["nome", "telefones"],
+  colunas: COLUNAS_DO_ARQUIVO,
   incluidos: itens.filter((i) => i.incluido).length,
   excluidos: itens.filter((i) => !i.incluido).length,
   campos_omitidos: itens.reduce((n, i) => n + i.campos_omitidos.length, 0),
@@ -48,11 +84,19 @@ export const resumo = (mudancas: Record<string, unknown> = {}) => ({
   ...mudancas,
 });
 
-export const CSV = "\uFEFFnome;telefones\r\nPadaria Sintética;\r\n";
+const LINHA_DO_CSV = Object.values(
+  celulasDe({
+    alvo_tipo: "company",
+    alvo_id: "c1",
+    oferta_id: "oferta-1",
+    nome: "Padaria Sintética",
+  }),
+);
+export const CSV = `\uFEFF${COLUNAS_DO_ARQUIVO.join(";")}\r\n${LINHA_DO_CSV.join(";")}\r\n`;
 
 export const resultado = (mudancas: Record<string, unknown> = {}) => ({
   exportacao: resumo(),
-  arquivo: { nome: "sift-exportacao.csv", conteudo: CSV },
+  arquivo: { nome: "exportacao-x1.csv", conteudo: CSV },
   diferenca: { sairam: [], mudaram: [] },
   entrega: { pedida: false, marcados: 0, falha: null },
   ...mudancas,

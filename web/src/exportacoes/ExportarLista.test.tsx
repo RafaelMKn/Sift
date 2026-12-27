@@ -1,4 +1,6 @@
 // Da lista ao CSV: finalidade, prévia, confirmação e resultado (issue 332).
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { waitFor } from "@testing-library/react";
 import { Link } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +8,7 @@ import Lista from "../pages/Lista";
 import { json, recusa } from "../test/empresas";
 import { adiavel } from "../test/execucoes";
 import {
+  assinaturaDe,
   bytes,
   CSV,
   espiarDownloads,
@@ -30,6 +33,14 @@ const AURORA = item("c1", "Padaria Sintética Aurora", {
 const BRISA = fora("c2", "Mercado Sintético Brisa", "bloqueado");
 const PREVIA = "POST /api/exportacoes/previa";
 const GERAR = "POST /api/exportacoes";
+
+const { components } = JSON.parse(
+  readFileSync(resolve("..", "docs", "api", "openapi.json"), "utf8"),
+);
+/** Os modelos de pedido recusam campo a mais: as chaves têm de ser exatamente estas. */
+const camposDe = (modelo: string) =>
+  Object.keys(components.schemas[modelo].properties).sort();
+const chaves = (o: unknown) => Object.keys(o as object).sort();
 
 function abrir(
   rotas: Parameters<typeof servirListas>[0] = {},
@@ -77,24 +88,37 @@ describe("prévia", () => {
     expect(regiao).toHaveTextContent(
       "Fica fora: Telefones (a fonte é restrita)",
     );
-    expect(envios(pedidos, "/api/exportacoes/previa")[0]?.corpo).toEqual({
-      list_id: "l1",
-      leads: null,
-    });
+    const pedido = envios(pedidos, "/api/exportacoes/previa")[0]?.corpo;
+    expect(pedido).toEqual({ list_id: "l1", leads: null });
+    expect(chaves(pedido)).toEqual(camposDe("PedidoDePrevia"));
   });
 
-  it.each([
-    [[], "Esta lista não tem Leads para exportar."],
-    [[BRISA], "Nenhum Lead desta lista pode sair agora."],
-  ])("sem quem exportar, não gera (%#)", async (itens, texto) => {
-    const { user } = abrir({}, itens);
+  it("ninguém pode sair: diz por quê e não gera", async () => {
+    const { user } = abrir({}, [BRISA]);
     await user.click(
       await screen.findByRole("radio", { name: "Revisão interna" }),
     );
 
-    expect(screen.getByRole("status")).toHaveTextContent(texto);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Nenhum Lead desta lista pode sair agora.",
+    );
     await user.click(gerar());
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("lista sem Lead: o servidor recusa a prévia, e a tela diz que não há o que exportar", async () => {
+    // A resposta real do servidor para uma lista vazia.
+    abrir({
+      [PREVIA]: () =>
+        recusa(422, "pedido_invalido", "Não há Lead para exportar."),
+    });
+
+    expect(
+      await screen.findByText("Esta lista não tem Leads para exportar."),
+    ).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Gerar CSV" })).toBeNull();
   });
 
   it("a finalidade escolhida não passa de uma lista para outra", async () => {
@@ -141,8 +165,11 @@ describe("prévia", () => {
     expect(document.body).not.toHaveFocus();
   });
 
-  it("Lead incluído sem assinatura é formato inesperado", async () => {
-    abrir({}, [item("c1", "Sem assinatura", { assinatura: null })]);
+  it.each([
+    ["Lead incluído sem assinatura", { assinatura: null }],
+    ["Lead sem a empresa, que o contrato sempre traz", { empresa: null }],
+  ])("%s é formato inesperado", async (_caso, falta) => {
+    abrir({}, [item("c1", "Lead sintético", falta)]);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "formato inesperado",
@@ -277,44 +304,69 @@ describe("geração", () => {
     expect(secao).toHaveTextContent("Açougue Sintético Cedro");
     expect(secao).toHaveTextContent("Mudaram (1)");
     expect(secao).toHaveTextContent("Padaria Sintética Aurora");
-    expect(envios(pedidos, "/api/exportacoes")[0]?.corpo).toEqual({
+    const pedido = envios(pedidos, "/api/exportacoes")[0]?.corpo as {
+      leads: unknown[];
+    };
+    expect(pedido).toEqual({
       list_id: "l1",
       finalidade: "prospeccao_comercial",
       confirmado: true,
       marcar_entregue: false,
       leads: [
-        { ...lead, assinatura: "assinatura-c1" },
-        { ...outro, assinatura: "assinatura-c3" },
+        { ...lead, assinatura: assinaturaDe("c1") },
+        { ...outro, assinatura: assinaturaDe("c3") },
       ],
     });
-    expect(baixados.map((b) => b.nome)).toEqual(["sift-exportacao.csv"]);
+    expect(chaves(pedido)).toEqual(camposDe("PedidoDeExportacao"));
+    expect(chaves(pedido.leads[0])).toEqual(camposDe("LeadConfirmado"));
+    expect(baixados.map((b) => b.nome)).toEqual(["exportacao-x1.csv"]);
     const recebido = await bytes(baixados[0]?.blob as Blob);
     expect(recebido.slice(0, 3)).toEqual([0xef, 0xbb, 0xbf]);
     expect(recebido).toEqual(Array.from(new TextEncoder().encode(CSV)));
   });
 
-  it.each([
-    [null, "Marcados como entregues: 1 Lead."],
-    [
-      "banco_ocupado",
-      "O arquivo foi gerado, mas não foi possível marcar os Leads como entregues (banco_ocupado).",
-    ],
-  ])("marcar como entregue (falha: %s)", async (falha, texto) => {
-    espiarDownloads();
-    const marcados = falha === null ? 1 : 0;
+  async function pedirMarcando(marcados: number, falha: string | null) {
+    const baixados = espiarDownloads();
     const { pedidos, user } = await pedirArquivo({
       [GERAR]: () =>
         json(resultado({ entrega: { pedida: true, marcados, falha } })),
     });
     await user.click(marcar());
     await user.click(confirmar());
-
     await screen.findByRole("heading", { name: "Arquivo gerado" });
-    expect(document.body).toHaveTextContent(texto);
     expect(envios(pedidos, "/api/exportacoes")[0]?.corpo).toMatchObject({
       marcar_entregue: true,
     });
+    return baixados;
+  }
+
+  it("marcação que deu certo: diz quantos e não avisa de falha", async () => {
+    await pedirMarcando(1, null);
+
+    expect(document.body).toHaveTextContent("Marcados como entregues: 1 Lead.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.body).not.toHaveTextContent("Registrar entrega");
   });
+
+  it.each([
+    ["lead_bloqueado", "um dos Leads do arquivo foi bloqueado"],
+    ["banco_ocupado", "o Sift estava ocupado"],
+    ["vinculo_ausente", "um dos Leads do arquivo já não está na lista"],
+    ["lista_inexistente", "o Sift não encontrou a lista"],
+    ["listas_falharam", "o Sift não conseguiu gravar a entrega"],
+    ["codigo_novo", "codigo_novo"],
+  ])(
+    "marcação recusada (%s): há arquivo, ninguém marcado, dá para marcar pela lista",
+    async (falha, motivo) => {
+      const baixados = await pedirMarcando(0, falha);
+
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        `O arquivo foi gerado, mas nenhum Lead foi marcado como entregue: ${motivo}. Dá para marcar pela lista, em “Registrar entrega”.`,
+      );
+      expect(document.body).not.toHaveTextContent("Marcados como entregues");
+      expect(baixados).toHaveLength(1);
+    },
+  );
 
   it("arquivo nulo: diz que ninguém passou e não baixa nada", async () => {
     const baixados = espiarDownloads();

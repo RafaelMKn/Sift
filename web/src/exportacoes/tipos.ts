@@ -1,4 +1,4 @@
-/** O contrato das rotas `/api/exportacoes`, como está na issue 504. */
+/** O contrato das rotas `/api/exportacoes`, como está em `docs/api/openapi.json`. */
 import type { EmpresaDoLead, TipoDeAlvo } from "../listas/tipos";
 
 export const FINALIDADES = {
@@ -13,6 +13,15 @@ export const MOTIVOS_DE_EXCLUSAO: Record<string, string> = {
   sem_qualificacao: "Sem qualificação para a oferta desta lista",
   qualificacao_desatualizada: "A qualificação venceu ou está desatualizada",
   nao_acionavel: "Não passou em um dos critérios de abordagem",
+};
+
+/** Por que a marcação não foi feita, pelos códigos que vêm em `entrega.falha`. */
+export const FALHAS_DA_MARCACAO: Record<string, string> = {
+  lead_bloqueado: "um dos Leads do arquivo foi bloqueado",
+  banco_ocupado: "o Sift estava ocupado",
+  vinculo_ausente: "um dos Leads do arquivo já não está na lista",
+  lista_inexistente: "o Sift não encontrou a lista",
+  listas_falharam: "o Sift não conseguiu gravar a entrega",
 };
 
 export const MOTIVOS_DE_OMISSAO: Record<string, string> = {
@@ -63,7 +72,7 @@ export interface CampoOmitido {
 }
 
 export interface ItemGravado extends Lead {
-  empresa: EmpresaDoLead | null;
+  empresa: EmpresaDoLead;
   incluido: boolean;
   motivo: string | null;
   campos_omitidos: CampoOmitido[];

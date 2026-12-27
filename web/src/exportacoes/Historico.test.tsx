@@ -111,6 +111,20 @@ it("o registro lista quem saiu e quem ficou fora, e só pede ao confirmar", asyn
   expect(envios(pedidos, "/api/exportacoes/x1/repetir")).toHaveLength(0);
 });
 
+it("ao lado do botão, diz com quais Leads a repetição é feita", async () => {
+  servirListas({ [DETALHE]: () => json(registro) });
+  renderComRota(<Exportacao />, {
+    rota: "/exportacoes/x1",
+    caminho: "/exportacoes/:id",
+  });
+
+  expect(
+    await screen.findByRole("button", { name: "Baixar de novo" }),
+  ).toHaveAccessibleDescription(
+    "A repetição usa os mesmos Leads desta exportação, inclusive quem saiu da lista depois. Quem perdeu a qualificação ou foi bloqueado fica de fora.",
+  );
+});
+
 it("baixar de novo confere outra vez, baixa e diz quem saiu", async () => {
   const baixados = espiarDownloads();
   const { pedidos, user, confirmar } = await baixarDeNovo(() =>

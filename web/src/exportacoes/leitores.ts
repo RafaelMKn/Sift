@@ -40,20 +40,24 @@ const camposDoLead = {
   oferta_id: texto,
 };
 
+const empresa = objeto<EmpresaDoLead>({
+  company_id: texto,
+  nome: comValor,
+  municipio: campo,
+  uf: campo,
+});
+
+const campoOmitido = objeto<CampoOmitido>({ campo: texto, motivo: texto });
+
 const camposDoItem = {
   ...camposDoLead,
-  empresa: ouNulo(
-    objeto<EmpresaDoLead>({
-      company_id: texto,
-      nome: comValor,
-      municipio: campo,
-      uf: campo,
-    }),
-  ),
+  empresa,
   incluido: logico,
   motivo: ouNulo(texto),
-  campos_omitidos: lista(objeto<CampoOmitido>({ campo: texto, motivo: texto })),
+  campos_omitidos: lista(campoOmitido),
 };
+
+const itemGravado = objeto<ItemGravado>(camposDoItem);
 
 const celulas = (v: unknown): Record<string, string> => {
   if (typeof v !== "object" || v === null)
@@ -97,28 +101,55 @@ const camposDoResumo = {
   campos_omitidos: inteiro,
 };
 
+const resumo = objeto<Resumo>(camposDoResumo);
+
 export const lerDetalhe = objeto<Detalhe>({
   ...camposDoResumo,
-  itens: lista(objeto<ItemGravado>(camposDoItem)),
+  itens: lista(itemGravado),
 });
 
 export const lerPagina = objeto<PaginaDeExportacoes>({
-  itens: lista(objeto<Resumo>(camposDoResumo)),
+  itens: lista(resumo),
   proxima: ouNulo(texto),
 });
 
-export const lerResultado = objeto<Resultado>({
-  exportacao: objeto<Resumo>(camposDoResumo),
-  arquivo: ouNulo(objeto<Arquivo>({ nome: texto, conteudo: texto })),
-  diferenca: objeto<Resultado["diferenca"]>({
-    sairam: lista(
-      objeto<Lead & { motivo: string }>({ ...camposDoLead, motivo: texto }),
-    ),
-    mudaram: lista(objeto<Lead>(camposDoLead)),
-  }),
-  entrega: objeto<Resultado["entrega"]>({
-    pedida: logico,
-    marcados: inteiro,
-    falha: ouNulo(texto),
-  }),
+const arquivo = objeto<Arquivo>({ nome: texto, conteudo: texto });
+const leadQueSaiu = objeto<Lead & { motivo: string }>({
+  ...camposDoLead,
+  motivo: texto,
 });
+const leadExportado = objeto<Lead>(camposDoLead);
+const diferenca = objeto<Resultado["diferenca"]>({
+  sairam: lista(leadQueSaiu),
+  mudaram: lista(leadExportado),
+});
+const marcacao = objeto<Resultado["entrega"]>({
+  pedida: logico,
+  marcados: inteiro,
+  falha: ouNulo(texto),
+});
+
+export const lerResultado = objeto<Resultado>({
+  exportacao: resumo,
+  arquivo: ouNulo(arquivo),
+  diferenca,
+  entrega: marcacao,
+});
+
+/** Os campos que cada leitor confere, pelo nome do modelo no OpenAPI. */
+export const CAMPOS_POR_MODELO: Record<string, string[]> = {
+  Arquivo: arquivo.campos,
+  CampoOmitido: campoOmitido.campos,
+  DetalheDaExportacao: lerDetalhe.campos,
+  Diferenca: diferenca.campos,
+  EmpresaDaLista: empresa.campos,
+  ExportacaoGerada: lerResultado.campos,
+  ItemDaExportacao: itemGravado.campos,
+  ItemDaPrevia: item.campos,
+  LeadExportado: leadExportado.campos,
+  LeadQueSaiu: leadQueSaiu.campos,
+  MarcacaoDeEntrega: marcacao.campos,
+  PaginaDeExportacoes: lerPagina.campos,
+  PreviaDaExportacao: formaDaPrevia.campos,
+  Resumo: resumo.campos,
+};
