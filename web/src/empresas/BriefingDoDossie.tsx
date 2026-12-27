@@ -7,7 +7,7 @@ import {
   type Briefing as Versao,
 } from "./dossie";
 import { Evidencias } from "./Evidencias";
-import { dia } from "./rotulos";
+import { dia, TEXTO_BLOQUEADO } from "./rotulos";
 import { rotuloDoCampo } from "./rotulosDoDossie";
 
 /** O servidor já escreve "Hipótese: …"; a tela não depende disso para marcar. */
@@ -28,7 +28,10 @@ function Conteudo({
           {versao.fatos.map((f) => (
             <li key={f.claim_id} data-claim={f.claim_id}>
               <p className="emp-texto">
-                {rotuloDoCampo(f.campo)}: {f.valor ?? "valor restrito"}
+                {rotuloDoCampo(f.campo)}:{" "}
+                {f.contato_bloqueado
+                  ? TEXTO_BLOQUEADO
+                  : (f.valor ?? "valor restrito")}
               </p>
               {f.contraindica && (
                 <p className="muted">Contraindica a oferta.</p>

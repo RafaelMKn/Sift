@@ -280,7 +280,16 @@ def registrar_empresas(app: FastAPI, base: BaseDeEmpresas | None) -> None:
                 raise ErroDeEmpresas(
                     404, "empresa_inexistente", "Empresa não encontrada."
                 )
-            return leitura.detalhar(linhas, politica=politica, agora=_agora())
+            base_ligada = ligada()
+            ler = None if base_ligada.dossie is None else base_ligada.dossie.bloqueados
+            return leitura.detalhar(
+                linhas,
+                politica=politica,
+                agora=_agora(),
+                bloqueados=None
+                if ler is None
+                else ler(base_ligada.workspace_id, company_id),
+            )
 
     _registrar_dossie(app, ligada, politica)
     _sem_422_no_detalhe(app)

@@ -1,5 +1,5 @@
 import type { EvidenciaDoDossie } from "./dossie";
-import { dia, enderecoWeb, TEXTO_RESTRITO } from "./rotulos";
+import { dia, enderecoWeb, TEXTO_BLOQUEADO, TEXTO_RESTRITO } from "./rotulos";
 
 /** O endereço de origem inteiro; só `http` e `https` viram link. */
 function Endereco({ valor }: { valor: string }) {
@@ -15,7 +15,9 @@ function Endereco({ valor }: { valor: string }) {
 function Item({ e }: { e: EvidenciaDoDossie }) {
   return (
     <li>
-      {e.restrita ? (
+      {e.contato_bloqueado ? (
+        <p className="muted">{TEXTO_BLOQUEADO}</p>
+      ) : e.restrita ? (
         <p className="muted">{TEXTO_RESTRITO}</p>
       ) : (
         <blockquote className="emp-trecho">{e.trecho}</blockquote>

@@ -36,7 +36,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, NoReturn, Self
+from typing import TYPE_CHECKING, Any, NoReturn, Self, cast
 
 from raio_x.arquivos import (
     VersaoEsquemaInvalida,
@@ -69,6 +69,9 @@ if TYPE_CHECKING:
     from datetime import datetime
     from raio_x.web.confirmacoes import Confirmacoes
     from raio_x.db.sqlite import ArmazenamentoSqlite
+    from raio_x.empresas import Alvo
+    from raio_x.web.empresas_contatos import ContatosBloqueados
+    from raio_x.web.empresas_dossie import AvaliacaoDoAlvo, PortasDoDossie
     from raio_x.web.empresas_leitura import BaseDeEmpresas
     from raio_x.listas.servico import (
         ContatosAtuais,
@@ -510,8 +513,140 @@ def ligar_empresas(
             yield armazenamento
 
     # A edição do briefing fica desligada até a prova de eliminação do texto livre (#328).
-    dossie = BaseDoDossie(abrir_dossie, lambda: Portfolio(raiz).listar(True), restrita)
+    dossie = BaseDoDossie(
+        abrir_dossie,
+        lambda: Portfolio(raiz).listar(True),
+        restrita,
+        avaliar=_avaliacao_do_dossie(raiz, workspace_id, restrita),
+        bloqueados=_bloqueados_da_empresa(abrir_dossie),
+    )
     return BaseDeEmpresas(workspace_id, abrir, dossie)
+
+
+class _SoDaEmpresa:
+    """O armazenamento do pedido sem as leituras do Workspace inteiro (#431).
+
+    A qualificação lê as análises vigentes, para saber se a oferta mudou, e o ranking da oferta.
+    O dossiê recebe só as vigentes dos alvos abertos e nenhum ranking, que ele não mostra.
+    """
+
+    def __init__(self, armazenamento: Any, alvos: "list[Alvo]", ofertas: list[str]):
+        self._armazenamento = armazenamento
+        self.oportunidades = _VigentesDosAlvos(
+            armazenamento.oportunidades, alvos, ofertas
+        )
+        self.rankings = _SemRanking(armazenamento.rankings)
+
+    def __getattr__(self, nome: str) -> Any:
+        return getattr(self._armazenamento, nome)
+
+
+class _VigentesDosAlvos:
+    def __init__(self, porta: Any, alvos: "list[Alvo]", ofertas: list[str]):
+        self._porta = porta
+        self._alvos = alvos
+        self._ofertas = ofertas
+
+    def __getattr__(self, nome: str) -> Any:
+        return getattr(self._porta, nome)
+
+    def listar_vigentes(self, workspace_id: str) -> list[dict[str, Any]]:
+        saida = []
+        for alvo in self._alvos:
+            for oferta_id in self._ofertas:
+                ids = self._porta.listar_analises(
+                    workspace_id, alvo.tipo, alvo.id, oferta_id
+                )
+                if ids:
+                    linhas = self._porta.obter_analise(workspace_id, ids[-1])
+                    saida.append(linhas["oportunidade"][0])
+        return saida
+
+
+class _SemRanking:
+    def __init__(self, porta: Any):
+        self._porta = porta
+
+    def __getattr__(self, nome: str) -> Any:
+        return getattr(self._porta, nome)
+
+    def listar_rankings(self, workspace_id: str, oferta_id: str) -> list[str]:
+        return []
+
+
+def _avaliacao_do_dossie(
+    saida: Path, workspace_id: str, restrita: Callable[[str], bool]
+) -> "Callable[[PortasDoDossie, str, list[Alvo], datetime], list[AvaliacaoDoAlvo]]":
+    """Os gates vigentes e o tipo de negócio gravado de cada alvo (#431). Não grava."""
+    from raio_x.db.sqlite_analise import AnaliseSqlite
+    from raio_x.execucao.analise_modelo import Passo
+    from raio_x.execucao.qualificacao import ServicoQualificacao
+    from raio_x.web.empresas_dossie import AvaliacaoDoAlvo
+
+    def avaliar(
+        armazenamento: "PortasDoDossie",
+        ws: str,
+        alvos: "list[Alvo]",
+        agora: "datetime",
+    ) -> "list[AvaliacaoDoAlvo]":
+        arm = cast("ArmazenamentoSqlite", armazenamento)
+        ofertas = _ofertas_do_portfolio(saida, workspace_id)()
+        servico = ServicoQualificacao(
+            cast(
+                "ArmazenamentoSqlite",
+                _SoDaEmpresa(arm, alvos, [o.oferta_id for o in ofertas]),
+            ),
+            ws,
+            ofertas=lambda: ofertas,
+            fonte_restrita=restrita,
+            agora=lambda: agora,
+        )
+        preparacoes = AnaliseSqlite(arm, ws)
+        lidas = []
+        for alvo in alvos:
+            preparada = preparacoes.ultima_preparacao(
+                Passo.PREPARAR, alvo.tipo, alvo.id
+            )
+            if preparada is not None:
+                tipo = preparada[3]["conteudo"].get("tipo_negocio")
+                lidas.append(AvaliacaoDoAlvo(alvo, servico.leitura(alvo), tipo))
+        return lidas
+
+    return avaliar
+
+
+def _bloqueados_da_empresa(
+    abrir: Callable[[], Any],
+) -> "Callable[[str, str], ContatosBloqueados | None]":
+    """Os bloqueios ativos e os domínios que valem para a empresa aberta (#431)."""
+    from raio_x.exportar import Exportacoes
+    from raio_x.listas.servico import ListasGravadas
+    from raio_x.web.empresas_contatos import ContatosBloqueados
+
+    def bloqueados(ws: str, company_id: str) -> "ContatosBloqueados | None":
+        with abrir() as armazenamento:
+            listas = ListasGravadas(armazenamento.listas, vigente=_sem_qualificacao)
+            ativos = tuple(
+                g.bloqueio
+                for g in listas.historico_de_bloqueios(ws)
+                if g.bloqueio.ativo
+            )
+            if not ativos:
+                return None
+            linhas = armazenamento.empresas.ler_empresa(ws, company_id, ())
+            if linhas is None:
+                return None
+            alvos = [("company", company_id)]
+            alvos += [
+                ("establishment", u["establishment_id"]) for u in linhas["unidades"]
+            ]
+            portas = armazenamento.listas.para_bloqueio(Exportacoes.de_plataforma)
+            dominios = portas.ler_contatos_dos_alvos(ws, alvos)["dominios"]
+            return ContatosBloqueados(
+                ws, company_id, ativos, tuple(d["valor"] for d in dominios)
+            )
+
+    return bloqueados
 
 
 def ligar_estrategia(

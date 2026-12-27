@@ -11,7 +11,7 @@ export const ESTADOS = [
 export type Estado = (typeof ESTADOS)[number];
 
 export interface Leitura {
-  /** Nulo só quando a fonte é restrita. */
+  /** Nulo quando a fonte é restrita ou o contato está bloqueado. */
   valor: string | null;
   /** Código ou endereço da fonte; nulo quando o banco não a registra. */
   fonte: string | null;
@@ -86,6 +86,8 @@ export interface Contato {
   estado: Estado;
   leitura: Leitura;
   establishment_id: string | null;
+  /** Há contato bloqueado aqui; o valor não vem. */
+  bloqueado: boolean;
 }
 
 export interface DetalheDaEmpresa extends ResumoDaEmpresa {

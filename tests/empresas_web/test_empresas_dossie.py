@@ -416,6 +416,8 @@ def test_empresa_sem_nada_gravado(api, tmp_path):
         "afirmacoes": [],
         "ofertas": [],
         "linha_do_tempo": [],
+        "gates": [],
+        "cobertura": [],
     }
 
 

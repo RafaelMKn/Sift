@@ -18,6 +18,7 @@ const evidencia = (id: string, restrita = false) => ({
   restrita,
   sustenta: true,
   substituida: false,
+  contato_bloqueado: false,
 });
 
 const afirmacao = (
@@ -32,6 +33,7 @@ const afirmacao = (
   natureza: "fato",
   valor: estado === "restrito" ? null : `Valor ${estado}`,
   corrigido: false,
+  contato_bloqueado: false,
   evidencias:
     estado === "desconhecido" ? [] : [evidencia(estado, estado === "restrito")],
   ...mudancas,
@@ -72,6 +74,7 @@ const DOSSIE: Dossie = {
                 valor: "Valor observado",
                 contraindica: false,
                 corrigido_depois: false,
+                contato_bloqueado: false,
               },
             ],
             hipoteses: [MARCADO],
@@ -90,6 +93,8 @@ const DOSSIE: Dossie = {
       motivo: null,
     },
   ],
+  gates: [],
+  cobertura: [],
 };
 
 function abrir(
@@ -235,5 +240,211 @@ describe("dossiê", () => {
     expect(await screen.findByText("Briefing · versão 2")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(envios).toHaveLength(2);
+  });
+});
+
+const comGates = (
+  gates: [gate: string, resultado: string, codigo: string][],
+) => ({
+  ...DOSSIE,
+  gates: [
+    {
+      oferta_id: "oferta-exemplo",
+      nome: "Oferta Exemplo",
+      establishment_id: null,
+      estado: "pending",
+      motivos_de_stale: [],
+      gates: gates.map(([gate, resultado, codigo]) => ({
+        gate,
+        resultado,
+        codigo,
+        acao: null,
+      })),
+    },
+  ],
+});
+
+describe("gates e cobertura", () => {
+  it.each([
+    ["falhou", "nao_atendido", "Falhou", "O requisito não foi atendido."],
+    [
+      "desconhecido",
+      "sem_dado",
+      "Sem dado",
+      "Falta a informação para avaliar.",
+    ],
+    [
+      "desconhecido",
+      "criterio_sem_avaliacao",
+      "Pendente",
+      "Um critério do ICP ainda não pôde ser avaliado.",
+    ],
+    ["passou", "atendido", "Passou", "O requisito foi atendido."],
+    ["bloqueado", "bloqueado", "Bloqueado", "Há um bloqueio ativo."],
+    [
+      "resultado_novo",
+      "codigo_novo",
+      "Situação não reconhecida",
+      "Motivo que esta tela ainda não reconhece.",
+    ],
+  ])(
+    "diz %s por %s com texto próprio",
+    async (resultado, codigo, rotulo, motivo) => {
+      abrir(() => json(comGates([["fit", resultado, codigo]])));
+      const r = await regiao("Gates");
+      expect(r.getByText(rotulo)).toBeInTheDocument();
+      expect(r.getByText(motivo)).toBeInTheDocument();
+      expect(
+        r.queryByText(/resultado_novo|codigo_novo/),
+      ).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    ["blocked", "passou", "Bloqueio novo"],
+    ["actionable", "passou", "Passou"],
+    ["blocked", "bloqueado", "Bloqueado"],
+  ])(
+    "com situação %s e gate de bloqueios %s, o gate diz %s",
+    async (estado, resultado, rotulo) => {
+      const dossie = comGates([["bloqueios", resultado, "atendido"]]);
+      dossie.gates[0].estado = estado;
+      abrir(() => json(dossie));
+      const r = await regiao("Gates");
+      const item = r.getByText("Bloqueios").closest("li") as HTMLElement;
+      const gate = within(item);
+      expect(gate.getByText(rotulo)).toBeInTheDocument();
+      expect(
+        r.queryByText("Há um bloqueio criado depois da última avaliação.") !==
+          null,
+      ).toBe(rotulo === "Bloqueio novo");
+    },
+  );
+
+  it("diz a ação que resolve e que não há qualificação", async () => {
+    const dossie = comGates([["contato", "desconhecido", "sem_dado"]]);
+    dossie.gates[0].gates[0] = {
+      ...dossie.gates[0].gates[0],
+      acao: "informar_site" as never,
+    };
+    abrir(() => json(dossie));
+    const r = await regiao("Gates");
+    expect(
+      r.getByText(/O que resolve: informar o site da empresa\./),
+    ).toBeInTheDocument();
+  });
+
+  it("sem qualificação gravada, diz isso", async () => {
+    abrir(() => json({ ...DOSSIE, gates: null, cobertura: null }));
+    const r = await regiao("Gates");
+    expect(
+      r.getByText("Nenhuma qualificação gravada para esta empresa."),
+    ).toBeInTheDocument();
+  });
+
+  it("sem tipo de negócio a cobertura é indisponível, nunca zero", async () => {
+    abrir(() =>
+      json({
+        ...DOSSIE,
+        cobertura: [
+          {
+            establishment_id: null,
+            tipo_negocio: null,
+            grupos: [{ grupo: "porte", cobertos: null, aplicaveis: null }],
+          },
+        ],
+      }),
+    );
+    const r = await regiao("Afirmações por rubrica");
+    expect(
+      r.getByText("Indisponível: o tipo de negócio não foi gravado."),
+    ).toBeInTheDocument();
+    expect(r.queryByText(/0 de/)).not.toBeInTheDocument();
+  });
+
+  it("mostra a cobertura gravada e o grupo sem eixo aplicável", async () => {
+    abrir(() =>
+      json({
+        ...DOSSIE,
+        cobertura: [
+          {
+            establishment_id: null,
+            tipo_negocio: "clinica",
+            grupos: [
+              { grupo: "porte", cobertos: 1, aplicaveis: 2 },
+              {
+                grupo: "maturidade_digital",
+                cobertos: null,
+                aplicaveis: null,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const r = await regiao("Afirmações por rubrica");
+    expect(r.getByText("Tipo de negócio: Clínica")).toBeInTheDocument();
+    expect(r.getByText("1 de 2 eixos cobertos")).toBeInTheDocument();
+    expect(r.getByText("sem eixo aplicável")).toBeInTheDocument();
+  });
+
+  it("no lugar do contato bloqueado, diz que há um, na afirmação e na prova", async () => {
+    abrir(() =>
+      json({
+        ...DOSSIE,
+        ofertas: [],
+        afirmacoes: [
+          afirmacao("restrito", {
+            contato_bloqueado: true,
+            evidencias: [{ ...evidencia("x", true), contato_bloqueado: true }],
+          }),
+        ],
+      }),
+    );
+    const r = await regiao("Afirmações por rubrica");
+    expect(r.getAllByText("Contato bloqueado")).toHaveLength(2);
+    expect(r.queryByText(/fonte é restrita/)).not.toBeInTheDocument();
+  });
+});
+
+describe("contatos da ficha", () => {
+  it("troca o valor bloqueado pelo aviso e mantém o livre", async () => {
+    const leitura = {
+      fonte: null,
+      lido_em: null,
+      gravado_em: QUANDO,
+      desatualizada: false,
+    };
+    servir(
+      () =>
+        json(
+          detalhe("a", "Exemplo", {
+            contatos: [
+              {
+                campo: "telefone",
+                estado: "presente",
+                leitura: { ...leitura, valor: null },
+                establishment_id: null,
+                bloqueado: true,
+              },
+              {
+                campo: "email",
+                estado: "presente",
+                leitura: { ...leitura, valor: "livre@example.com" },
+                establishment_id: null,
+                bloqueado: false,
+              },
+            ],
+          }),
+        ),
+      () => json(DOSSIE),
+    );
+    renderComRota(<Empresa />, {
+      rota: "/empresas/a",
+      caminho: "/empresas/:id",
+    });
+    const r = await regiao("Contatos (2)");
+    expect(r.getByText("Contato bloqueado")).toBeInTheDocument();
+    expect(r.getByText("livre@example.com")).toBeInTheDocument();
   });
 });
