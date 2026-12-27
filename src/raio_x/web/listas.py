@@ -79,7 +79,7 @@ _QUADROS_NO_LOG = 6
 # Bloqueios cujo valor é o id de um alvo.
 _TIPOS_COM_EMPRESA = (TipoDeBloqueio.COMPANY, TipoDeBloqueio.ESTABLISHMENT)
 
-_log = logging.getLogger(__name__)
+_log = logging.getLogger("sift.listas")
 
 
 @dataclass(frozen=True)

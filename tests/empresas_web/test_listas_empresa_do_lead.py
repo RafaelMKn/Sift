@@ -307,7 +307,7 @@ def test_issue_461_a_causa_do_500_vai_para_o_log_sem_o_valor(
 
     monkeypatch.setattr(ListasSqlite, quebrado, falhar)
     corpo = {"tipo": "telefone", "valor": TELEFONE, "motivo": "pedido_do_contato"}
-    with caplog.at_level(logging.ERROR, logger="raio_x.web.listas"):
+    with caplog.at_level(logging.ERROR, logger="sift.listas"):
         resposta = (
             cliente.post(caminho, json=corpo)
             if metodo == "post"
