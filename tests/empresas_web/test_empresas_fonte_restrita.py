@@ -215,3 +215,137 @@ def test_issue_442_sem_a_pagina_vale_a_fonte(fonte_fechada, pagina_fechada, sobr
     aberta = linha("site", PAGINA, restrita=0, dia=1)
     fechada = linha(fonte_fechada, pagina_fechada, restrita=1, dia=2)
     assert (aberta in _vigentes([aberta, fechada])) is sobra
+
+
+# ------------------------------------------- endereço e apelido de fonte que ficou restrita (#449)
+RUA = "Rua Sintetica Alfa"
+RAZAO = "Comercio Exemplo Ltda"
+APELIDO = "Padaria Marcador"
+
+
+def empresa_com_endereco(base, *, gravado=None):
+    id_ = base.empresa("Endereco Exemplo")
+    loja = base.unidade(id_, endereco=gravado)
+    return id_, loja
+
+
+def alvo_de_razao(id_, loja, tipo):
+    return company(id_) if tipo == "company" else unidade(loja)
+
+
+def enderecos(cliente, id_):
+    resposta = cliente.get(f"/api/empresas/{id_}")
+    assert resposta.status_code == 200
+    return resposta, [u["endereco"] for u in resposta.json()["unidades"]]
+
+
+@pytest.mark.parametrize("tipo", ["company", "establishment"])
+def test_issue_449_razao_social_restrita_oculta_o_endereco(
+    base, cliente_com_a_politica, tipo
+):
+    id_, loja = empresa_com_endereco(base, gravado=RUA)
+    ler_aberta(base, unidade(loja), "osm", 3, endereco=RUA)
+    ler_fechada(base, alvo_de_razao(id_, loja, tipo), "rfb", 1, razao_social=RAZAO)
+    base.unidade(id_, endereco="Rua Sintetica Beta")
+    resposta, campos = enderecos(cliente_com_a_politica, id_)
+    assert campos == [{"estado": "ausente", "leituras": []}] * 2
+    assert "Rua Sintetica" not in resposta.text
+    assert RAZAO not in resposta.text
+
+
+@pytest.mark.parametrize("tipo", ["company", "establishment"])
+@pytest.mark.parametrize(
+    ("aberta_ha", "restrita_ha", "fonte_aberta", "visivel"),
+    [
+        (1, None, "rfb", True),  # razão social só aberta
+        (1, 5, "rfb", True),  # reabriu na mesma origem
+        (3, 3, "rfb", False),  # mesma data: vale a restrita
+        (5, 1, "rfb", False),  # fechou depois
+        (1, 5, "osm", False),  # aberta mais nova de outra origem não reabre
+    ],
+    ids=["so-aberta", "reabriu", "mesma-data", "fechou", "outra-origem"],
+)
+def test_issue_449_so_a_restrita_vigente_oculta(
+    base, cliente_com_a_politica, tipo, aberta_ha, restrita_ha, fonte_aberta, visivel
+):
+    id_, loja = empresa_com_endereco(base)
+    alvo = alvo_de_razao(id_, loja, tipo)
+    ler_aberta(base, unidade(loja), "osm", 3, endereco=RUA, uf="SC")
+    ler_aberta(base, alvo, fonte_aberta, aberta_ha, razao_social=RAZAO)
+    if restrita_ha is not None:
+        ler_fechada(base, alvo, "rfb", restrita_ha, razao_social=RAZAO)
+    resposta, _ = enderecos(cliente_com_a_politica, id_)
+    assert (RUA in resposta.text) is visivel
+    assert resposta.json()["uf"]["leituras"][0]["valor"] == "SC"
+
+
+def apelido_visivel(cliente, id_):
+    """Se o apelido sai no detalhe e se a busca o encontra: os dois andam juntos."""
+    detalhe = cliente.get(f"/api/empresas/{id_}").json()
+    no_detalhe = [x["nome"] for x in detalhe["apelidos"]] == [APELIDO]
+    na_busca = cliente.get("/api/empresas", params={"q": APELIDO}).json()["total"] == 1
+    assert no_detalhe is na_busca
+    return no_detalhe
+
+
+@pytest.mark.parametrize("tipo", ["company", "establishment"])
+@pytest.mark.parametrize("campo", ["nome", "razao_social", "nome_fantasia"])
+@pytest.mark.parametrize(
+    ("aberta_ha", "restrita_ha", "visivel"),
+    [(5, 1, False), (3, 3, False), (1, 5, True), (None, 1, False), (1, None, True)],
+    ids=["fechou", "mesma-data", "reabriu", "so-restrita", "so-aberta"],
+)
+def test_issue_449_apelido_segue_a_leitura_mais_nova_da_fonte(
+    base, cliente_com_a_politica, tipo, campo, aberta_ha, restrita_ha, visivel
+):
+    id_, loja = empresa_com_endereco(base)
+    alvo = alvo_de_razao(id_, loja, tipo)
+    base.empresas.registrar_alias(base.ws, alvo, APELIDO, "osm")
+    if aberta_ha is not None:
+        ler_aberta(base, alvo, "osm", aberta_ha, nome_fantasia=APELIDO)
+    if restrita_ha is not None:
+        ler_fechada(base, alvo, "osm", restrita_ha, **{campo: APELIDO})
+    # A leitura aberta do nome fantasia também aparece como campo, fora da lista de apelidos.
+    assert apelido_visivel(cliente_com_a_politica, id_) is visivel
+
+
+@pytest.mark.parametrize(
+    "onde", ["outra-fonte", "outro-alvo", "outro-campo", "sem-leitura"]
+)
+def test_issue_449_apelido_fica_quando_a_restrita_nao_e_da_fonte_dele(
+    base, cliente_com_a_politica, onde
+):
+    id_, loja = empresa_com_endereco(base)
+    base.empresas.registrar_alias(base.ws, company(id_), APELIDO, "osm")
+    if onde == "outra-fonte":
+        ler_fechada(base, company(id_), "rfb", 1, nome=APELIDO)
+    elif onde == "outro-alvo":
+        ler_fechada(base, unidade(loja), "osm", 1, nome=APELIDO)
+    elif onde == "outro-campo":
+        ler_fechada(base, company(id_), "osm", 1, telefone=TELEFONE)
+    assert apelido_visivel(cliente_com_a_politica, id_)
+
+
+@pytest.mark.parametrize(
+    ("leituras", "estado", "visivel"),
+    [
+        ([("fechada", "osm", 1)], "restrito", False),
+        ([("aberta", "osm", 5), ("fechada", "osm", 1)], "restrito", False),
+        ([("fechada", "osm", 5), ("aberta", "osm", 1)], "presente", True),
+        ([("fechada", "osm", 1), ("aberta", "rfb", 5)], "presente", True),
+        ([], "presente", True),
+    ],
+    ids=["so-restrita", "fechou", "reabriu", "outra-aberta", "sem-leitura"],
+)
+def test_issue_449_endereco_gravado_com_leitura_so_restrita(
+    base, cliente_com_a_politica, leituras, estado, visivel
+):
+    id_, loja = empresa_com_endereco(base, gravado=RUA)
+    for tipo, fonte, ha_dias in leituras:
+        ler = ler_aberta if tipo == "aberta" else ler_fechada
+        ler(base, unidade(loja), fonte, ha_dias, endereco=RUA)
+    resposta, (campo,) = enderecos(cliente_com_a_politica, id_)
+    assert campo["estado"] == estado
+    assert (RUA in resposta.text) is visivel
+    if not leituras:
+        assert [(x["valor"], x["fonte"]) for x in campo["leituras"]] == [(RUA, None)]
