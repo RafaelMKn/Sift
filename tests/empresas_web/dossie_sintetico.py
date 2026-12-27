@@ -112,10 +112,11 @@ class Dossie:
         endereco: str = ENDERECO,
         claim_id: str | None = None,
         sem_evidencia: bool = False,
+        alvo: Alvo | None = None,
     ) -> str:
         claim = self.evidencias.registrar_claim(
             self.ws,
-            alvo=Alvo("company", company_id),
+            alvo=alvo or Alvo("company", company_id),
             campo=campo,
             valor=valor,
             dimensao=Dimensao.COMERCIAL,
@@ -132,6 +133,7 @@ class Dossie:
                 politica=politica,
                 ha_dias=ha_dias,
                 endereco=endereco,
+                alvo=alvo,
             )
         return claim
 
@@ -147,6 +149,7 @@ class Dossie:
         ha_dias: int = 1,
         endereco: str = ENDERECO,
         pagina: str | None = None,
+        alvo: Alvo | None = None,
     ) -> None:
         """Uma leitura que apoia o Claim; com `pagina`, a coleta seguinte dela substitui esta."""
         endereco = pagina or endereco
@@ -178,7 +181,7 @@ class Dossie:
             valor=valor,
             versao_extracao="1",
             lido_em=quando,
-            alvo=Alvo("company", company_id),
+            alvo=alvo or Alvo("company", company_id),
         ).entidade
         evidencia = self.evidencias.registrar_evidencia(
             self.ws,
