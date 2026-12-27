@@ -121,7 +121,7 @@ def test_issue_467_dominio_bloqueado_aparece_bloqueado_na_previa_e_na_entrega(li
 
 
 @pytest.mark.parametrize("com_catalogo", [False, True], ids=["sem", "com"])
-def test_issue_467_empresa_bloqueada_sai_sem_contato_no_csv_do_app(lido, com_catalogo):
+def test_issue_489_csv_do_app_montado_na_cli_nao_leva_contato(lido, com_catalogo):
     saida, company_id = lido
     args = argumentos(saida, ler_sites=False)
     if com_catalogo:
@@ -134,13 +134,13 @@ def test_issue_467_empresa_bloqueada_sai_sem_contato_no_csv_do_app(lido, com_cat
             return c.get("/api/fila/exportar.csv")
 
     antes = baixar()
-    assert EMAIL in antes.text and antes.headers["X-Sift-Contatos-Bloqueados"] == "0"
-
     bloquear(saida, TipoDeBloqueio.COMPANY, company_id)
-
     depois = baixar()
-    assert EMAIL not in depois.text and OUTRO_EMAIL in depois.text
-    assert depois.headers["X-Sift-Contatos-Bloqueados"] == "1"
+
+    for resposta in (antes, depois):
+        assert resposta.status_code == 200
+        assert EMAIL not in resposta.text and OUTRO_EMAIL not in resposta.text
+    assert depois.text == antes.text
 
 
 def test_issue_467_o_dominio_lido_nao_aparece_na_pagina_na_lista_nem_no_dossie(lido):

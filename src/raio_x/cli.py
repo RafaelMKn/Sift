@@ -80,9 +80,9 @@ if TYPE_CHECKING:
         Vigente,
     )
     from raio_x.web.estrategia import Estrategia
+    from raio_x.web.exportacoes import ExportacoesDaWeb
     from raio_x.web.listas import Listas
     from raio_x.web.prospeccoes import FabricaDeProspeccao
-    from raio_x.web.app import SemBloqueados
     from raio_x.web.tarefas import ExecucaoDuravel
 
 # Arquivo de saída com versão de esquema mais nova que a suportada (#5).
@@ -840,79 +840,6 @@ def _avisar_fila_de_leitura(saida) -> None:
     )
 
 
-def _dominios_dos_alvos(
-    empresas, ws: str, alvos: list[tuple[str, str]]
-) -> list[tuple[str, ...]]:
-    """Os domínios de cada alvo `(tipo, id)`, na ordem; a unidade usa os da empresa dona."""
-    from raio_x.exportar import Exportacoes
-
-    donas = []
-    for tipo, alvo_id in alvos:
-        if tipo == "establishment":
-            unidade = empresas.obter_estabelecimento(ws, alvo_id)
-            alvo_id = unidade["company_id"] if unidade else ""
-        donas.append(alvo_id)
-    dominios = empresas.dominios_para_bloqueio(ws, donas, Exportacoes.de_plataforma)
-    return [dominios[i] for i in donas]
-
-
-def ligar_bloqueios(
-    saida: Path | str, workspace_id: str = WORKSPACE_BETA
-) -> "SemBloqueados":
-    """Tira do CSV da fila o que está bloqueado (#331). Sem banco na saída não há bloqueio.
-
-    A fila só conhece domínios: o bloqueio de uma empresa ou unidade vale pelos domínios dela.
-    Se o banco existe e não abre, a exportação falha, em vez de sair sem conferir.
-    """
-    from dataclasses import replace
-
-    from raio_x.db.backup_sqlite import localizar
-    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
-    from raio_x.exportar import aplicar_bloqueios
-    from raio_x.listas.bloqueio import ContatosDoAlvo, TipoDeBloqueio
-    from raio_x.listas.servico import ListasGravadas
-
-    raiz = Path(saida).resolve()
-    dos_alvos = {
-        TipoDeBloqueio.COMPANY: "company",
-        TipoDeBloqueio.ESTABLISHMENT: "establishment",
-    }
-
-    def sem_bloqueados(lojas: list[dict]) -> tuple[list[dict], int]:
-        if not localizar(raiz):
-            return lojas, 0
-        bloqueios = []
-        with ArmazenamentoSqlite.abrir(pasta_do_banco(raiz)) as armazenamento:
-            # Só o histórico de bloqueios é lido: qualificação e contatos não entram.
-            listas = ListasGravadas(
-                armazenamento.listas,
-                vigente=lambda *_: None,
-                contatos=lambda *_: (None, ContatosDoAlvo()),
-            )
-            de_empresa = []
-            for gravado in listas.historico_de_bloqueios(workspace_id):
-                bloqueio = gravado.bloqueio
-                if not bloqueio.ativo:
-                    continue
-                if bloqueio.tipo in dos_alvos:
-                    de_empresa.append(bloqueio)
-                else:
-                    bloqueios.append(bloqueio)
-            por_alvo = _dominios_dos_alvos(
-                armazenamento.empresas,
-                workspace_id,
-                [(dos_alvos[b.tipo], b.valor) for b in de_empresa],
-            )
-            for bloqueio, dominios in zip(de_empresa, por_alvo, strict=True):
-                bloqueios += [
-                    replace(bloqueio, tipo=TipoDeBloqueio.DOMINIO, valor=dominio)
-                    for dominio in dominios
-                ]
-        return aplicar_bloqueios(lojas, bloqueios, workspace_id)
-
-    return sem_bloqueados
-
-
 def _sem_qualificacao(*_args: object) -> NoReturn:
     raise RuntimeError("A qualificação não está ligada nesta instância.")
 
@@ -954,6 +881,100 @@ def ligar_listas(
             )
 
     return Listas(workspace_id, abrir, qualificada=qualificacao is not None)
+
+
+def ligar_exportacoes(
+    saida: Path | str,
+    workspace_id: str = WORKSPACE_BETA,
+    *,
+    agora: "Callable[[], datetime] | None" = None,
+) -> "ExportacoesDaWeb":
+    """Raiz de composição das exportações (#504): uma conexão por uso.
+
+    A qualificação é a mesma dos acionáveis, com `stale` e bloqueio conferidos no instante.
+    """
+    from dataclasses import fields
+    from datetime import UTC, datetime
+
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.evidencias import ServicoEvidencias
+    from raio_x.execucao.analise import fonte_restrita_por_politica
+    from raio_x.execucao.qualificacao import ServicoQualificacao
+    from raio_x.exportar import Exportacoes, colocacoes_do_ranking
+    from raio_x.frescor import PoliticaFrescor
+    from raio_x.listas.servico import ListasGravadas
+    from raio_x.oportunidades import ServicoOportunidades
+    from raio_x.qualificacao import (
+        MotivoDeStale,
+        Qualification,
+        StaleQualification,
+    )
+    from raio_x.ranking.servico import HistoricoDeRankings
+    from raio_x.web.exportacoes import ExportacoesDaWeb
+
+    pasta = pasta_do_banco(Path(saida).resolve())
+    frescor = PoliticaFrescor.ler()
+    relogio = agora or (lambda: datetime.now(UTC))
+
+    @contextmanager
+    def abrir() -> Iterator[Exportacoes]:
+        with ArmazenamentoSqlite.abrir(pasta) as arm:
+            # Lidos uma vez por pedido, como nos acionáveis.
+            ofertas = _ofertas_do_portfolio(Path(saida), workspace_id)()
+            qualificacao = ServicoQualificacao(
+                arm,
+                workspace_id,
+                ofertas=lambda: ofertas,
+                fonte_restrita=fonte_restrita_por_politica,
+                agora=relogio,
+            )
+            lidos: list[Any] = []
+            evidencias = ServicoEvidencias(
+                arm.evidencias,
+                arm.observacoes,
+                fonte_restrita=fonte_restrita_por_politica,
+            )
+            listas = ListasGravadas(
+                arm.listas.para_bloqueio(Exportacoes.de_plataforma),
+                vigente=_sem_qualificacao,
+            )
+
+            def vigente(ws, alvo, oferta):
+                # A regra dos acionáveis, dentro da transação da própria exportação: a prévia
+                # só lê, sem tomar a trava de escrita.
+                if not lidos:
+                    lidos.append(qualificacao._bloqueios())
+                lida = qualificacao._situacao(alvo, oferta, lidos[0])
+                if lida is None:
+                    return None
+                gravada = lida.qualificacao
+                if lida.estado is gravada.estado:
+                    return gravada
+                # O que se vê agora não é o que foi qualificado: não sai como acionável.
+                # Contato e Lead bloqueados a exportação já recusa antes, por conta própria.
+                return StaleQualification(
+                    **{f.name: getattr(gravada, f.name) for f in fields(Qualification)},
+                    motivos_de_stale=(MotivoDeStale.REFERENCIA_MUDOU,),
+                )
+
+            yield Exportacoes(
+                arm.exportacoes,
+                empresas=arm.empresas,
+                evidencias=evidencias,
+                frescor=frescor,
+                fonte_restrita=fonte_restrita_por_politica,
+                vigente=vigente,
+                analise=ServicoOportunidades(arm.oportunidades, evidencias).vigente,
+                bloqueios=lambda ws: [
+                    g.bloqueio for g in listas.historico_de_bloqueios(ws)
+                ],
+                colocacoes=colocacoes_do_ranking(
+                    HistoricoDeRankings(arm.rankings, agora=relogio)
+                ),
+                agora=relogio,
+            )
+
+    return ExportacoesDaWeb(ligar_listas(saida, workspace_id), abrir)
 
 
 def ligar_confirmacoes(
@@ -1141,7 +1162,6 @@ def _app_da_web(a, execucao):
     investigacao = ligar_investigacao(
         a.saida, catalogo=raiz, transporte=_transporte_de_leitura(a)
     )
-    sem_bloqueados = ligar_bloqueios(a.saida)
     if raiz is None:
         return criar_app(
             a.saida,
@@ -1150,9 +1170,9 @@ def _app_da_web(a, execucao):
             empresas=empresas,
             estrategia=ligar_estrategia(a.saida),
             listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
+            exportacoes=ligar_exportacoes(a.saida),
             confirmacoes=ligar_confirmacoes(a.saida),
             investigacao=investigacao,
-            sem_bloqueados=sem_bloqueados,
         )
     from raio_x.db.sqlite import pasta_do_banco
 
@@ -1165,8 +1185,8 @@ def _app_da_web(a, execucao):
         empresas=empresas,
         estrategia=ligar_estrategia(a.saida),
         listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
+        exportacoes=ligar_exportacoes(a.saida),
         confirmacoes=ligar_confirmacoes(a.saida),
-        sem_bloqueados=sem_bloqueados,
     )
 
 

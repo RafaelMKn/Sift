@@ -188,11 +188,9 @@ def test_exporta_detalhes_do_lead_e_sanitiza_celula(cliente, tmp_path):
     assert legado["dimensoes_liberadas"] == "comercial | suporte"
     assert legado["top_fit"] == "Integração (7)"
     assert legado["pendencias"] == "cs: Sem política; revisar"
-    assert legado["telefones"] == "(11) 3333-4444"
-    assert legado["whatsapps"] == "551133334444"
-    assert legado["emails"] == "vendas@loja-a.example"
+    for linha in (legado, gravado):
+        assert linha["telefones"] == linha["whatsapps"] == linha["emails"] == ""
     assert gravado["id"] == "2"
-    assert gravado["emails"] == "sac@loja-b.example"
 
 
 def test_exporta_apenas_cabecalho_com_fila_vazia(cliente):
