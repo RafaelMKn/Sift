@@ -145,7 +145,7 @@ grep -oE 'tests/[^`]+\.py::test_\w+' docs/engenharia/bateria-adversarial.md | so
 - `tests/engenharia/test_ef_13_contratos.py::test_oasdiff_aceita_campo_opcional_e_bloqueia_remocao`: tirar um campo da resposta é apontado e só passa com aprovação declarada.
 - `tests/tarefas_duraveis/test_contrato_legado.py::test_rotas_de_sempre_so_trazem_estados_que_o_cliente_conhece`: o cliente atual continua entendendo as tarefas.
 - `tests/persistencia_sqlite/test_migracao_beta.py::test_rotas_respondem_igual_antes_e_depois_e_cada_id_resolve_na_correspondencia`: migrar os dados não muda as respostas.
-- `tests/jornada/test_jornada_completa_api.py::test_issue_516_rotas_antigas_respondem_sem_contato_bloqueado`: as rotas antigas respondem na pasta da jornada, sem o contato bloqueado.
+- `tests/jornada/test_jornada_completa_api.py::test_issue_516_rotas_antigas_respondem_com_o_lote_sintetico`: com um Lote sintético na pasta da jornada, a fila, o CSV da fila, as lojas e as tarefas respondem com itens.
 
 ### Backup, restauração e volta de versão
 

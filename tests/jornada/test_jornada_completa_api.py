@@ -135,6 +135,8 @@ def test_issue_516_objetivo_ate_csv_so_leva_quem_passou(
     boa, reprovada, hostil = (empresa_de(jornada, n) for n in suporte.EMPRESAS)
 
     # Grafo: três empresas, uma ligação empresa-site e uma ação de leitura em cada uma.
+    # A API não lista ligações: a contagem delas vem do banco, só leitura.
+    assert jornada.etapas["investigacao"][1].linhas["sift.grafo_aresta"] == 3
     assert len(visto["empresas"]) == 3
     assert [e["total_de_unidades"] for e in visto["empresas"]] == [1, 1, 1]
     assert [
@@ -382,27 +384,33 @@ def test_issue_516_paginas_vencidas_nao_mudam_dossie_lista_nem_csv(
     assert csv_depois == csv_antes and len(csv_antes) == 1
 
 
-def test_issue_516_rotas_antigas_respondem_sem_contato_bloqueado(
-    jornada: suporte.Jornada, tmp_path: Path
+def test_issue_516_rotas_antigas_respondem_com_o_lote_sintetico(
+    jornada: suporte.Jornada, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    with (
-        variante(jornada, tmp_path, "final") as (fora, saida),
-        suporte.app(fora, saida) as c,
-    ):
-        respostas = [
-            c.get(r) for r in ("/api/fila", "/api/fila/exportar.csv", "/api/tarefas")
-        ]
-        lojas = [
-            c.get(f"/api/lojas/{e['company_id']}").status_code
-            for e in jornada.visto["empresas"]
-        ]
+    lote = [("loja-1", BOA), ("loja-2", REPROVADA), ("loja-3", HOSTIL)]
+    ids = [id_ for id_, _ in lote]
+    with variante(jornada, tmp_path, "final") as (fora, saida):
+        # Sem chave, o Lote para depois da coleta: nada pede IA.
+        monkeypatch.delenv("ANTHROPIC_API_KEY")
+        with suporte.app(fora, saida) as c:
+            tarefa = suporte.criar_lote(c, lote)
+            fila = suporte.pedir(c, "GET", "/api/fila")["lojas"]
+            exportada = c.get("/api/fila/exportar.csv")
+            lojas = [suporte.pedir(c, "GET", f"/api/lojas/{i}") for i in ids]
+            tarefas = suporte.pedir(c, "GET", "/api/tarefas")
+        assert (fora.ia.pedidos, fora.externas) == ([], [])
 
-    assert [r.status_code for r in respostas] == [200, 200, 200]
-    assert lojas == [404, 404, 404]
-    fila, exportada, tarefas = respostas
-    # A jornada não cria Lote: as rotas antigas não têm o que mostrar.
-    assert fila.json()["lojas"] == []
-    assert len(exportada.text.splitlines()) == 1
-    assert tarefas.json() == []
-    for resposta in respostas:
-        assert "55550105" not in resposta.text.replace("-", "")
+    dominios = [suporte.DOMINIO[n] for _, n in lote]
+    assert sorted((x["id"], x["dominio"]) for x in fila) == list(
+        zip(ids, dominios, strict=True)
+    )
+    assert exportada.status_code == 200
+    texto = exportada.text.removeprefix("\ufeff")
+    linhas = list(csv.DictReader(io.StringIO(texto, newline=""), delimiter=";"))
+    assert sorted(x["id"] for x in linhas) == ids
+    assert [(x["id"], x["dominio"]) for x in lojas] == list(
+        zip(ids, dominios, strict=True)
+    )
+    assert [(t["id"], t["tipo"], t["estado"]) for t in tarefas] == [
+        (tarefa, "lote", "concluida")
+    ]

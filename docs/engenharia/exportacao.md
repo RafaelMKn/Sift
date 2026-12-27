@@ -83,12 +83,33 @@ As colunas de texto livre (`nome`, `segmento`, `hipotese`, `pergunta`, `evidenci
 
 ### Arquivo
 
-CSV com BOM, `;` e CRLF. Colunas, na ordem: `alvo_tipo`, `alvo_id`, `oferta_id`, `nome`, `cnpj`, `segmento`, `telefones`, `emails`, `fit`, `posicao`, `versao_do_ranking`, `hipotese`, `pergunta`, `data`, `evidencia` e `fonte`. Toda célula passa pela proteção contra fórmula.
+CSV com BOM, `;` e CRLF. Colunas, na ordem: `alvo_tipo`, `alvo_id`, `oferta_id`, `nome`, `cnpj`, `segmento`, `telefones`, `emails`, `fit`, `posicao`, `versao_do_ranking`, `hipotese`, `pergunta`, `data`, `evidencia`, `fonte` e [`atribuicao`](#atribuição-das-fontes). Toda célula passa pela proteção contra fórmula.
 
 A porta das posições é `colocacoes_do_ranking(HistoricoDeRankings(...))`, que lê o [ranking](ranking.md) vigente da oferta. A posição e a versão dos pesos só saem quando o item do ranking é da mesma qualificação vigente. Caso contrário, as duas colunas saem vazias e o campo `posicao` é registrado com o motivo:
 
 - `ranking_de_outra_qualificacao`: o item do ranking foi calculado sobre outra qualificação;
 - `sem_posicao`: não há ranking, o alvo não está nele ou ficou sem posição por falta de componente.
+
+### Atribuição das fontes
+
+A Receita Federal e o OpenStreetMap exigem crédito junto do dado (#520). `atribuicao`, a última coluna, credita em cada linha a fonte que deu alguma coluna com valor e diz quais, entre parênteses, na ordem do arquivo. Os textos são os das duas fontes no catálogo. Com as duas, a Receita vem primeiro, separada da outra por ` | `.
+
+| Coluna | Quem é creditado |
+| --- | --- |
+| `nome` | A origem de cada apelido gravado com esse nome na Company ou em uma unidade dela, sem olhar acento, caixa ou espaços: as duas fontes, se as duas gravaram. Sem apelido igual, a Receita, se a Company ou a unidade tem CNPJ. |
+| `cnpj` | A Receita. |
+| `segmento`, `telefones` e `emails` | A política de origem dos trechos que sustentam os Claims de onde o valor saiu. |
+| `evidencia` e `fonte` | A política de origem do trecho que saiu. |
+
+As outras colunas não entram. Coluna que saiu vazia não é citada, linha sem dado das duas fontes fica com a célula vazia, e fonte desconhecida não é creditada nem dá erro.
+
+Exemplo sintético, com o nome gravado pelo OpenStreetMap, o CNPJ da Receita e os contatos lidos do site:
+
+```text
+Fonte: Receita Federal do Brasil, dados abertos do CNPJ (cnpj) | Dados do OpenStreetMap e seus contribuidores, licença ODbL (nome)
+```
+
+O mesmo texto sai na prévia, no arquivo e ao repetir a exportação, e entra na `assinatura` da prévia. Nada novo é gravado: o registro guarda a versão das colunas, que é 2 desde esta coluna; a exportação antiga continua legível, com a 1.
 
 ### Registro
 

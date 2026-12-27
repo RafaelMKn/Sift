@@ -6,6 +6,7 @@ reservado fica no checkpoint do item; quem retoma cobra esse valor antes de tent
 """
 
 import hashlib
+import copy
 import json
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
@@ -16,6 +17,7 @@ from typing import Any
 from raio_x import claims_site, proposicao_ia
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.db.sqlite_analise import AnaliseSqlite
+from raio_x.db.sqlite_em_lote import ArmazenamentoEmLote
 from raio_x.db.sqlite_leituras import LeiturasSqlite
 from raio_x.db.sqlite_orcamento import OrcamentoSqlite
 from raio_x.db.sqlite_posse import PosseSqlite
@@ -381,6 +383,33 @@ class ServicoAnalise:
         return ResultadoDoPasso(passo)
 
     # ------------------------------------------------------------------ qualificação
+    def em_lote(self, investigacoes: Sequence[str]) -> "ServicoAnalise":
+        """Este serviço, com as análises destas investigações já na memória (#471).
+
+        Vale para uma leitura só: use dentro de `arm.execucao.leitura()` e descarte.
+        """
+        analises = [id_da_analise(self.ws, i) for i in investigacoes]
+        arm: Any = ArmazenamentoEmLote(self.arm, self.ws)
+        arm.adiantar_monitor(investigacoes, analises)
+        servico = copy.copy(self)
+        servico.arm = arm
+        alvos = [
+            alvo
+            for run in analises
+            for i in arm.execucao.listar_work_items(self.ws, run)
+            if i["acao"] == Passo.PREPARAR and i["estado"] == "concluido"
+            if (alvo := _plano_de(i["resultado_parcial"]["conteudo"]).resolucao.alvo)
+        ]
+        servico._qualificacao = ServicoQualificacao(
+            arm,
+            self.ws,
+            ofertas=self._ofertas,
+            fonte_restrita=self._fonte_restrita,
+            agora=self.agora,
+            frescor=self._politica,
+        ).em_lote(alvos)
+        return servico
+
     def qualificacao_de(self, investigation_run_id: str) -> dict[str, Any]:
         """O campo `qualificacao` da investigação. Sem análise do alvo, sem ofertas."""
         run = id_da_analise(self.ws, investigation_run_id)

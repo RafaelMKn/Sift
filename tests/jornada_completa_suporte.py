@@ -39,6 +39,7 @@ from raio_x.execucao.investigacao import (  # noqa: E402
     ServicoInvestigacao,
     TransporteReal,
 )
+from raio_x.site.conector import BuscadorSite  # noqa: E402
 
 BOA, REPROVADA, HOSTIL = 3, 4, 5
 EMPRESAS = (BOA, REPROVADA, HOSTIL)
@@ -160,6 +161,10 @@ class Mundo:
         padroes = dict(TransporteReal.__init__.__kwdefaults__ or {})
         padroes |= {"rede": self.rede, "resolvedor_dns": self.resolver}
         mp.setattr(TransporteReal.__init__, "__kwdefaults__", padroes)
+        # O Lote das rotas antigas lê pelo `BuscadorSite`: a mesma rede e o mesmo DNS.
+        lote = dict(BuscadorSite.__init__.__kwdefaults__ or {})
+        lote |= {"rede": self.rede, "resolvedor_dns": self.resolver}
+        mp.setattr(BuscadorSite.__init__, "__kwdefaults__", lote)
         mp.setenv("ANTHROPIC_API_KEY", "chave-falsa")
         mp.delenv("SIFT_CATALOGO_RAIZ", raising=False)
         mp.setattr("dotenv.load_dotenv", lambda *a, **k: False)
@@ -356,6 +361,23 @@ def pedido_de_exportacao(
 def exportar(c: TestClient, list_id: str = "lista-1") -> dict[str, Any]:
     corpo = pedido_de_exportacao(previa(c, list_id), list_id)
     return pedir(c, "POST", "/api/exportacoes", json=corpo)
+
+
+def criar_lote(c: TestClient, linhas: list[tuple[str, int]]) -> str:
+    """Um Lote sintético, pela rota de envio de planilha, até a tarefa terminar."""
+    planilha = "id,url\n" + "".join(
+        f"{id_},https://{DOMINIO[n]}/\n" for id_, n in linhas
+    )
+    arquivo = {"arquivo": ("lote.csv", planilha.encode())}
+    tarefa = pedir(
+        c, "POST", "/api/tarefas/lote/upload", esperado=(202,), files=arquivo
+    )
+    rota = f"/api/tarefas/{tarefa['id']}"
+    _esperar(
+        lambda: pedir(c, "GET", rota)["estado"] in ("concluida", "falhou"),
+        lambda: pedir(c, "GET", rota),
+    )
+    return tarefa["id"]
 
 
 # ---------------------------------------------------------------------- leitura do estado

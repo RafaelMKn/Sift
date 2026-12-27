@@ -305,6 +305,21 @@ class QualificacoesSqlite:
         return [str(linha[0]) for linha in cursor.fetchall()]
 
     @traduzindo
+    def listar_alvos_da_prospeccao(
+        self, workspace_id: str, prospecting_run_id: str
+    ) -> list[tuple[str, str]]:
+        """Os alvos que a prospecção qualificou, para a leitura em lote (#471)."""
+        cursor = self._c.tx.execute(
+            "SELECT DISTINCT alvo_tipo, alvo_id FROM investigation_run"
+            " JOIN qualification_execucao USING (workspace_id, investigation_run_id)"
+            " JOIN qualification USING (workspace_id, qualification_id)"
+            " WHERE workspace_id = ? AND prospecting_run_id = ?"
+            " ORDER BY alvo_tipo, alvo_id",
+            (workspace_id, prospecting_run_id),
+        )
+        return [(str(x[0]), str(x[1])) for x in cursor.fetchall()]
+
+    @traduzindo
     def listar_alvos_da_oferta(
         self, workspace_id: str, oferta_id: str
     ) -> list[tuple[str, str]]:

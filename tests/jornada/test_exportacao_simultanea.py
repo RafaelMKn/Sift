@@ -60,6 +60,9 @@ def test_issue_516_duas_geracoes_marcam_cada_entrega_uma_vez(
 
     assert primeira["exportacao"]["export_id"] != segunda["exportacao"]["export_id"]
     assert primeira["arquivo"]["conteudo"] == segunda["arquivo"]["conteudo"]
+    # As duas terminam sem falha na entrega; o histórico, abaixo, tem uma linha por Lead.
+    sem_falha = {"pedida": True, "marcados": 2, "falha": None}
+    assert [primeira["entrega"], segunda["entrega"]] == [sem_falha, sem_falha]
     proprios = ("export_id", "criado_em")
     iguais = [{k: v for k, v in r.items() if k not in proprios} for r in registros]
     assert iguais[0] == iguais[1]

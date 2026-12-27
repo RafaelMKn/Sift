@@ -67,6 +67,12 @@ async function chamar<T>(
   }
 }
 
+/** Nos pedidos que gravam: sem resposta, diz o que conferir antes de repetir. */
+const talvezGravado = (aviso: string) => (e: ErroDeListas) => {
+  if (e.codigo !== "falha") throw e;
+  throw new ErroDeListas(`${e.message} ${aviso}`);
+};
+
 const uma = (id: string) => `/exportacoes/${encodeURIComponent(id)}`;
 
 export const api = {
@@ -86,9 +92,17 @@ export const api = {
       "/exportacoes",
       lerResultado,
       corpoDoEnvio({ ...pedido, confirmado: true }),
+    ).catch(
+      talvezGravado(
+        "A exportação pode ter sido gravada: confira o histórico antes de gerar de novo.",
+      ),
     ),
   repetir: (id: string) =>
-    chamar(`${uma(id)}/repetir`, lerResultado, { method: "POST" }),
+    chamar(`${uma(id)}/repetir`, lerResultado, { method: "POST" }).catch(
+      talvezGravado(
+        "A nova exportação pode já estar no histórico: confira antes de repetir.",
+      ),
+    ),
   obter: (id: string) => chamar(uma(id), lerDetalhe),
   historico: (cursor: string | null) =>
     chamar(

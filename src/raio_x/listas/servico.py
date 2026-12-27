@@ -905,6 +905,12 @@ class ListasGravadas:
         entregas: list[DeliveryHistory] = []
         nao_conferidos: list[ListMembership] = []
         aptos: list[ListMembership] = []
+        # Quem sabe ler a qualificação em lote recebe antes todos os alvos (#471).
+        adiantar = getattr(self._vigente, "adiantar", None)
+        if adiantar is not None:
+            with _lendo():
+                alvos = [_chave(x).alvo for x in linhas]
+            adiantar(ws, alvos, lista.oferta_id)
         for linha in linhas:
             with _lendo():
                 vinculo = _vinculo(linha | {"presente": True})

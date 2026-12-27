@@ -125,6 +125,7 @@ raio_x.db.sqlite_analise
 raio_x.db.sqlite_base
 raio_x.db.sqlite_chaves
 raio_x.db.sqlite_confirmacoes
+raio_x.db.sqlite_em_lote
 raio_x.execucao.qualificacao
 raio_x.db.sqlite_empresas
 raio_x.db.sqlite_observacoes
@@ -191,6 +192,7 @@ raio_x.frescor.politica
 raio_x.reputacao
 raio_x.db.sqlite_exportacoes
 raio_x.exportar.armazenamento
+raio_x.exportar.atribuicao
 raio_x.exportar.bloqueados
 raio_x.exportar.colocacoes
 raio_x.exportar.endereco
