@@ -301,6 +301,18 @@ def aguardar(c, tarefa, estado="concluida"):
     raise AssertionError(dados)
 
 
+def aguardar_analise(c, tarefa):
+    # A análise continua depois de a investigação concluir: quem a compara espera o fim dela.
+    fim = time.monotonic() + 6
+    analise = None
+    while time.monotonic() < fim:
+        analise = c.get(tarefa).json()["investigacao"]["analise"]
+        if analise and analise["estado"] == "concluida":
+            return
+        time.sleep(0.02)
+    raise AssertionError(analise)
+
+
 def test_respostas_openapi_da_investigacao(cliente, tmp_path):
     from test_prospeccao_openapi import Observador
 
@@ -415,7 +427,9 @@ def test_cliente_da_357_usa_o_servidor_real_em_memoria(tmp_path):
                         headers={"content-type": "application/json"},
                     )
                     if r.status_code == 201:
-                        aguardar(c, "/api/tarefas/" + next(iter(ids.values())))
+                        tarefa = "/api/tarefas/" + next(iter(ids.values()))
+                        aguardar(c, tarefa)
+                        aguardar_analise(c, tarefa)
                     print(
                         json.dumps({"status": r.status_code, "resposta": r.json()}),
                         file=cliente_js.stdin,

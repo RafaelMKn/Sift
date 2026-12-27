@@ -220,6 +220,7 @@ describe("critério 4: a leitura não falha", () => {
         meta: { campos: [], atingida: undefined },
         orcamento: null,
         parada: null,
+        analise: null,
       });
     },
   );
@@ -263,6 +264,7 @@ describe("critério 4: a leitura não falha", () => {
       meta: { campos: ["cnpj"], atingida: false },
       orcamento: { acoes: uso, bytes: uso, tokens: uso, fechado: true },
       parada: { codigo: "sem_pistas", natureza: "fim_normal" },
+      analise: null,
     };
     expect(
       lerInvestigacao({
