@@ -279,6 +279,16 @@
             ],
             "title": "Desfeito Por"
           },
+          "empresa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmpresaDaLista"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "motivo": {
             "$ref": "#/components/schemas/MotivoDoBloqueio"
           },
@@ -299,7 +309,8 @@
           "criado_por",
           "desfeito_em",
           "desfeito_por",
-          "ativo"
+          "ativo",
+          "empresa"
         ],
         "title": "BloqueioDaLista",
         "type": "object"
@@ -843,6 +854,32 @@
         "title": "EdicaoOferta",
         "type": "object"
       },
+      "EmpresaDaLista": {
+        "description": "De quem é um Lead ou um bloqueio (#461), com as regras de `ResumoDaEmpresa`.\n\nNuma unidade, `company_id` e `nome` são da empresa dona; `municipio` e `uf`, da unidade.",
+        "properties": {
+          "company_id": {
+            "title": "Company Id",
+            "type": "string"
+          },
+          "municipio": {
+            "$ref": "#/components/schemas/Campo"
+          },
+          "nome": {
+            "$ref": "#/components/schemas/Leitura"
+          },
+          "uf": {
+            "$ref": "#/components/schemas/Campo"
+          }
+        },
+        "required": [
+          "company_id",
+          "nome",
+          "municipio",
+          "uf"
+        ],
+        "title": "EmpresaDaLista",
+        "type": "object"
+      },
       "Entrega": {
         "properties": {
           "alvo_id": {
@@ -1001,6 +1038,9 @@
             "title": "Em",
             "type": "string"
           },
+          "empresa": {
+            "$ref": "#/components/schemas/EmpresaDaLista"
+          },
           "escopo": {
             "title": "Escopo",
             "type": "string"
@@ -1022,6 +1062,7 @@
           "alvo_tipo",
           "alvo_id",
           "escopo",
+          "empresa",
           "presente",
           "motivo",
           "em"
@@ -1383,6 +1424,38 @@
         "title": "LeadAlterado",
         "type": "object"
       },
+      "LeadComEmpresa": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "empresa": {
+            "$ref": "#/components/schemas/EmpresaDaLista"
+          },
+          "escopo": {
+            "title": "Escopo",
+            "type": "string"
+          },
+          "membership_id": {
+            "title": "Membership Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "membership_id",
+          "alvo_tipo",
+          "alvo_id",
+          "escopo",
+          "empresa"
+        ],
+        "title": "LeadComEmpresa",
+        "type": "object"
+      },
       "LeadComEntrega": {
         "properties": {
           "alvo_id": {
@@ -1392,6 +1465,9 @@
           "alvo_tipo": {
             "title": "Alvo Tipo",
             "type": "string"
+          },
+          "empresa": {
+            "$ref": "#/components/schemas/EmpresaDaLista"
           },
           "escopo": {
             "title": "Escopo",
@@ -1411,37 +1487,10 @@
           "alvo_tipo",
           "alvo_id",
           "escopo",
+          "empresa",
           "ja_entregue"
         ],
         "title": "LeadComEntrega",
-        "type": "object"
-      },
-      "LeadDaLista": {
-        "properties": {
-          "alvo_id": {
-            "title": "Alvo Id",
-            "type": "string"
-          },
-          "alvo_tipo": {
-            "title": "Alvo Tipo",
-            "type": "string"
-          },
-          "escopo": {
-            "title": "Escopo",
-            "type": "string"
-          },
-          "membership_id": {
-            "title": "Membership Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "membership_id",
-          "alvo_tipo",
-          "alvo_id",
-          "escopo"
-        ],
-        "title": "LeadDaLista",
         "type": "object"
       },
       "LeadsAlterados": {
@@ -1959,7 +2008,7 @@
           },
           "nao_conferidos": {
             "items": {
-              "$ref": "#/components/schemas/LeadDaLista"
+              "$ref": "#/components/schemas/LeadComEmpresa"
             },
             "title": "Nao Conferidos",
             "type": "array"

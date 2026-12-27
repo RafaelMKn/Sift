@@ -5,6 +5,7 @@ Todo método recebe o `workspace_id` e só enxerga o que é dele. A linha de um 
 contato: quem a recebe não a leva a log, evento nem mensagem de erro.
 """
 
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from typing import Any, Protocol
 
@@ -86,6 +87,19 @@ class ArmazenamentoListas(Protocol):
     def desfazer_bloqueio(
         self, workspace_id: str, bloqueio_id: str, *, em: str, por: str
     ) -> None: ...
+
+    def ler_empresas_dos_alvos(
+        self,
+        workspace_id: str,
+        alvos: Sequence[tuple[str, str]],
+        campos: Sequence[str],
+        fonte_restrita: Callable[[str], bool],
+    ) -> dict[str, list[Linha]]:
+        """Companies, unidades, apelidos e leituras das donas dos alvos, em consultas em número fixo.
+
+        O valor de uma leitura de fonte restrita não vem.
+        """
+        ...
 
     def obter_bloqueio(self, workspace_id: str, bloqueio_id: str) -> Linha | None: ...
 

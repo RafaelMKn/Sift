@@ -122,6 +122,18 @@ DIREITOS_PADRAO: Mapping[str, Direitos] = MappingProxyType(
     }
 )
 
+# Cópia de `raio_x.db.sqlite_empresas.POLITICA_DA_MIGRACAO`, que o domínio não importa; um teste
+# compara as duas.
+POLITICA_DA_MIGRACAO = "legado-beta"
+
+
+def fonte_restrita_por_politica(politica: str) -> bool:
+    """A resposta única sobre fonte restrita: a da política; a desconhecida é restrita."""
+    if politica == POLITICA_DA_MIGRACAO:
+        return False  # os dados do Beta migrados são nossos, fora do catálogo de fontes
+    direitos = DIREITOS_PADRAO.get(politica)
+    return direitos is None or not direitos.repassar
+
 
 def _tabela(direitos: object) -> Mapping[str, Direitos]:
     if (

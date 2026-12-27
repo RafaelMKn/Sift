@@ -315,7 +315,7 @@ class EmpresasSqlite:
     ) -> dict[str, list[Linha]] | None:
         """O mesmo de `ler_base`, de uma Company só, com os recursos; `None` se ela não é do Workspace."""
         with _leitura(self._c.tx) as tx:
-            linhas = self._linhas(tx, workspace_id, campos, company_id)
+            linhas = self._linhas(tx, workspace_id, campos, [company_id])
             if not linhas["companies"]:
                 return None
             parametros = {
@@ -325,6 +325,30 @@ class EmpresasSqlite:
             }
             linhas["recursos"] = todos(tx.execute(_RECURSOS_DA_COMPANY, parametros))
             return linhas
+
+    @traduzindo
+    def ler_dos_alvos(
+        self,
+        workspace_id: str,
+        alvos: Sequence[tuple[str, str]],
+        campos: Sequence[str],
+    ) -> dict[str, list[Linha]]:
+        """O mesmo de `ler_base`, só das Companies dos alvos `(tipo, id)` e das donas das unidades.
+
+        O número de consultas não depende de quantos alvos vêm (#461).
+        """
+        companies = [id_ for tipo, id_ in alvos if tipo == "company"]
+        unidades = [id_ for tipo, id_ in alvos if tipo == "establishment"]
+        with _leitura(self._c.tx) as tx:
+            donas = todos(
+                tx.execute(
+                    "SELECT company_id FROM establishment WHERE workspace_id = ?"
+                    " AND establishment_id IN (SELECT value FROM json_each(?))",
+                    (workspace_id, json.dumps(unidades)),
+                )
+            )
+            companies += [str(x["company_id"]) for x in donas]
+            return self._linhas(tx, workspace_id, campos, companies)
 
     def _vedadas(self, tx: sqlite3.Connection, workspace_id: str) -> list[str]:
         if self._fonte_restrita is None:
@@ -345,8 +369,9 @@ class EmpresasSqlite:
         tx: sqlite3.Connection,
         workspace_id: str,
         campos: Sequence[str],
-        company_id: str | None,
+        company_ids: Sequence[str] | None,
     ) -> dict[str, list[Linha]]:
+        """`company_ids` limita a leitura a essas Companies; `None` é o Workspace inteiro."""
         consultas = {
             "companies": (_BASE_COMPANIES, "c.company_id", "c.rowid"),
             "unidades": (_BASE_UNIDADES, "company_id", "rowid"),
@@ -356,14 +381,15 @@ class EmpresasSqlite:
         parametros = {
             "ws": workspace_id,
             "campos": json.dumps(list(campos)),
-            "company": company_id,
+            "companies": json.dumps(None if company_ids is None else list(company_ids)),
             "vedadas": json.dumps(self._vedadas(tx, workspace_id)),
         }
+        so_estas = " AND {} IN (SELECT value FROM json_each(:companies))"
         return {
             nome: todos(
                 tx.execute(
                     sql
-                    + (f" AND {coluna} = :company" if company_id is not None else "")
+                    + ("" if company_ids is None else so_estas.format(coluna))
                     + f" ORDER BY {ordem}",
                     parametros,
                 )

@@ -586,6 +586,18 @@ class ListasGravadas:
         linhas = self._arm.paginar_bloqueios(ws, depois_de, _limite(limite) + 1)
         return _pagina(linhas, limite, _gravado, ("criado_em", "bloqueio_id"))
 
+    # ------------------------------------------------------------------ empresa do Lead
+    def linhas_das_empresas(
+        self,
+        workspace_id: str,
+        alvos: Sequence[tuple[str, str]],
+        campos: Sequence[str],
+        fonte_restrita: Callable[[str], bool],
+    ) -> dict[str, list[Linha]]:
+        """O que está gravado sobre as donas dos alvos `(tipo, id)`, numa leitura só por página."""
+        ws = validar_workspace(workspace_id)
+        return self._arm.ler_empresas_dos_alvos(ws, alvos, campos, fonte_restrita)
+
     # ------------------------------------------------------------------ projeção
     def projetar(
         self,
