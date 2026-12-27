@@ -48,7 +48,12 @@ from raio_x.erros import (
 )
 from raio_x.frescor import PoliticaFrescor
 from raio_x.listas.bloqueio import MotivoDoBloqueio, TipoDeBloqueio
-from raio_x.listas.erros import CodigoDeRecusa, ListaRecusada
+from raio_x.listas.erros import (
+    CodigoDeRecusa,
+    LeadsBloqueados,
+    ListaRecusada,
+    MotivoDoLeadBloqueado,
+)
 from raio_x.listas.lista import Chave, LeadList, ListMembership, MotivoDoHistorico
 from raio_x.listas.servico import BloqueioGravado, ListasGravadas
 from raio_x.pistas import fonte_restrita_por_politica
@@ -125,8 +130,15 @@ class LeadComEntrega(LeadComEmpresa):
     ja_entregue: bool
 
 
+class LeadDaListaDePesquisa(LeadComEntrega):
+    # Bloqueado: um bloqueio ativo pega o Lead, ou um contato dele não dá para conferir.
+    bloqueado: bool
+    # `None` só quando `bloqueado` é falso.
+    motivo_do_bloqueio: MotivoDoLeadBloqueado | None
+
+
 class PaginaDaPesquisa(BaseModel):
-    itens: list[LeadComEntrega]
+    itens: list[LeadDaListaDePesquisa]
     proxima: str | None
 
 
@@ -191,6 +203,13 @@ class PaginaDeBloqueios(BaseModel):
     proxima: str | None
 
 
+def _sem_caractere_nulo(texto: str) -> str:
+    """O SQLite aceita gravar o nulo, mas `length` e outras funções de texto param nele."""
+    if "\x00" in texto:
+        raise ValueError("O texto não pode ter caractere nulo.")
+    return texto
+
+
 class PedidoDeLista(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -199,13 +218,7 @@ class PedidoDeLista(BaseModel):
     nome: StrictStr = Field(min_length=1, max_length=200)
     oferta_id: StrictStr = Field(min_length=1, max_length=200)
 
-    @field_validator("nome")
-    @classmethod
-    def _sem_caractere_nulo(cls, nome: str) -> str:
-        """O SQLite mede o texto até o primeiro nulo: o nome não passaria na gravação."""
-        if "\x00" in nome:
-            raise ValueError("O nome não pode ter caractere nulo.")
-        return nome
+    _sem_nulo = field_validator("nome", "oferta_id")(_sem_caractere_nulo)
 
 
 class Lead(BaseModel):
@@ -214,6 +227,8 @@ class Lead(BaseModel):
     alvo_tipo: Literal["company", "establishment"]
     alvo_id: StrictStr = Field(min_length=1, max_length=200)
     escopo: StrictStr = Field(min_length=1, max_length=200)
+
+    _sem_nulo = field_validator("escopo")(_sem_caractere_nulo)
 
 
 _Leads = Field(min_length=1, max_length=MAXIMO_DE_LEADS)
@@ -249,10 +264,17 @@ class PedidoVazio(BaseModel):
 class ErroDasListas(ErroSift):
     """Recusa das rotas de listas e bloqueios; `codigo` faz parte do contrato."""
 
-    def __init__(self, status: int, codigo: str, mensagem: str) -> None:
+    def __init__(
+        self,
+        status: int,
+        codigo: str,
+        mensagem: str,
+        leads: tuple[tuple[str, str, str, MotivoDoLeadBloqueado], ...] = (),
+    ) -> None:
         super().__init__(mensagem)
         self.status = status
         self.codigo = codigo
+        self.leads = leads
 
 
 class DetalheDoErroDasListas(BaseModel):
@@ -264,6 +286,22 @@ class RespostaDeErroDasListas(BaseModel):
     detail: DetalheDoErroDasListas
 
 
+class LeadRecusado(BaseModel):
+    alvo_tipo: str
+    alvo_id: str
+    escopo: str
+    motivo_do_bloqueio: MotivoDoLeadBloqueado
+
+
+class DetalheDaEntregaRecusada(DetalheDoErroDasListas):
+    # Só em `lead_bloqueado`: todos os Leads do pedido que estão bloqueados.
+    leads: list[LeadRecusado] = Field(default_factory=list)
+
+
+class RespostaDeEntregaRecusada(BaseModel):
+    detail: DetalheDaEntregaRecusada
+
+
 def eh_rota_de_listas(caminho: str) -> bool:
     return any(
         caminho == p or caminho.startswith(p + "/") for p in (PREFIXO, BLOQUEIOS)
@@ -271,10 +309,18 @@ def eh_rota_de_listas(caminho: str) -> bool:
 
 
 def _resposta(exc: ErroDasListas) -> JSONResponse:
-    return JSONResponse(
-        {"detail": {"codigo": exc.codigo, "mensagem": str(exc)}},
-        status_code=exc.status,
-    )
+    detalhe: dict[str, Any] = {"codigo": exc.codigo, "mensagem": str(exc)}
+    if exc.leads:
+        detalhe["leads"] = [
+            {
+                "alvo_tipo": tipo,
+                "alvo_id": id_,
+                "escopo": escopo,
+                "motivo_do_bloqueio": motivo.value,
+            }
+            for tipo, id_, escopo, motivo in exc.leads
+        ]
+    return JSONResponse({"detail": detalhe}, status_code=exc.status)
 
 
 def resposta_de_pedido_invalido() -> JSONResponse:
@@ -335,6 +381,8 @@ def _pedido_recusado() -> Iterator[None]:
     """A recusa das regras de lista, só nas escritas: numa leitura ela é linha ruim no banco."""
     try:
         yield
+    except LeadsBloqueados as exc:
+        raise ErroDasListas(409, exc.codigo.value, str(exc), exc.leads) from exc
     except ListaRecusada as exc:
         status = {
             CodigoDeRecusa.VINCULO_AUSENTE: 404,
@@ -547,9 +595,11 @@ def _registrar_leitura(
                 base, servico, (_alvo(x.vinculo) for x in pagina.itens)
             )
             itens = [
-                LeadComEntrega(
+                LeadDaListaDePesquisa(
                     **_lead(x.vinculo),
                     ja_entregue=x.ja_entregue,
+                    bloqueado=x.motivo_do_bloqueio is not None,
+                    motivo_do_bloqueio=x.motivo_do_bloqueio,
                     empresa=empresas[_alvo(x.vinculo)],
                 )
                 for x in pagina.itens
@@ -734,7 +784,15 @@ def _registrar_escrita(app: FastAPI, ligada: Callable[[], Listas]) -> None:
         return mudar(list_id, pedido, entrada=False)
 
     @app.post(
-        PREFIXO + "/{list_id}/entregas", response_model=Entregas, responses=respostas
+        PREFIXO + "/{list_id}/entregas",
+        response_model=Entregas,
+        responses=respostas
+        | {
+            409: {
+                "model": RespostaDeEntregaRecusada,
+                "description": "Há Lead bloqueado (`lead_bloqueado`, com `leads`) ou o instante é anterior ao do último evento (`data_invalida`). Nada é gravado.",
+            }
+        },
     )
     def registrar_entregas(list_id: _IdDaLista, pedido: PedidoDeEntrega) -> Entregas:
         base = ligada()
@@ -762,12 +820,6 @@ def _registrar_escrita(app: FastAPI, ligada: Callable[[], Listas]) -> None:
 def _registrar_bloqueios(
     app: FastAPI, ligada: Callable[[], Listas], empresas_de: _LerEmpresas
 ) -> None:
-    def um_bloqueio(
-        base: Listas, servico: ListasGravadas, bloqueio_id: str
-    ) -> BloqueioDaLista:
-        x = servico.bloqueio(base.workspace_id, bloqueio_id)
-        return _bloqueio(x, empresas_de(base, servico, _alvos_bloqueados([x])))
-
     @app.get(
         BLOQUEIOS,
         response_model=PaginaDeBloqueios,
@@ -803,11 +855,19 @@ def _registrar_bloqueios(
             _recusas(ausente=_LEAD_AUSENTE),
             _pedido_recusado(),
             base.abrir() as servico,
+            # Uma transação só: falha em qualquer leitura não deixa o bloqueio gravado.
+            servico.escrevendo(),
         ):
+            alvos = (
+                [(pedido.tipo.value, pedido.valor)]
+                if pedido.tipo in _TIPOS_COM_EMPRESA
+                else []
+            )
+            empresas = empresas_de(base, servico, alvos)
             novo = servico.bloquear(
                 ws, pedido.tipo, pedido.valor, pedido.motivo, autor=AUTOR
             )
-            return um_bloqueio(base, servico, novo.bloqueio_id)
+            return _bloqueio(servico.bloqueio(ws, novo.bloqueio_id), empresas)
 
     @app.post(
         BLOQUEIOS + "/{bloqueio_id}/desfazer",
@@ -825,9 +885,16 @@ def _registrar_bloqueios(
         base = ligada()
         ws = base.workspace_id
         ausente = ("bloqueio_inexistente", "O bloqueio não existe.")
-        with _recusas(ausente=ausente), _pedido_recusado(), base.abrir() as servico:
+        with (
+            _recusas(ausente=ausente),
+            _pedido_recusado(),
+            base.abrir() as servico,
+            servico.escrevendo(),
+        ):
+            antes = servico.bloqueio(ws, bloqueio_id)
+            empresas = empresas_de(base, servico, _alvos_bloqueados([antes]))
             servico.desfazer(ws, bloqueio_id, autor=AUTOR)
-            return um_bloqueio(base, servico, bloqueio_id)
+            return _bloqueio(servico.bloqueio(ws, bloqueio_id), empresas)
 
 
 def registrar_listas(app: FastAPI, base: Listas | None) -> None:

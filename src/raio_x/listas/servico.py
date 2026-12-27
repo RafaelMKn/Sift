@@ -5,8 +5,8 @@ na mesma transação em que a qualificação vigente é consultada; nada dela é
 Contrato: `docs/engenharia/listas.md`.
 """
 
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
@@ -24,7 +24,12 @@ from raio_x.listas.bloqueio import (
     desfazer_bloqueio,
     tipos_bloqueados,
 )
-from raio_x.listas.erros import CodigoDeRecusa, ListaRecusada
+from raio_x.listas.erros import (
+    CodigoDeRecusa,
+    LeadsBloqueados,
+    ListaRecusada,
+    MotivoDoLeadBloqueado,
+)
 from raio_x.listas.lista import (
     Chave,
     DeliveryHistory,
@@ -85,6 +90,7 @@ class LeadDaPesquisa:
 
     vinculo: ListMembership
     ja_entregue: bool
+    motivo_do_bloqueio: MotivoDoLeadBloqueado | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,6 +202,45 @@ def _gravado(x: Linha) -> BloqueioGravado:
         )
 
 
+def _um_a_um(contatos: ContatosDoAlvo) -> Iterator[ContatosDoAlvo]:
+    yield from (ContatosDoAlvo(dominios=(x,)) for x in contatos.dominios)
+    yield from (ContatosDoAlvo(telefones=(x,)) for x in contatos.telefones)
+    yield from (ContatosDoAlvo(emails=(x,)) for x in contatos.emails)
+
+
+def _motivo_do_bloqueio(
+    bloqueios: tuple[Bloqueio, ...],
+    ws: str,
+    alvo: Alvo,
+    company_id: str | None,
+    contatos: ContatosDoAlvo,
+) -> MotivoDoLeadBloqueado | None:
+    """A regra da lista acionável. `None`: o Lead está livre."""
+
+    def pega(conferidos: ContatosDoAlvo | None) -> bool:
+        return bool(
+            tipos_bloqueados(
+                bloqueios, ws, alvo, company_id=company_id, contatos=conferidos
+            )
+        )
+
+    try:
+        # Pelo id primeiro: quem já está bloqueado não precisa ter o contato conferido.
+        if pega(None) or pega(contatos):
+            return MotivoDoLeadBloqueado.BLOQUEIO_ATIVO
+        return None
+    except ListaRecusada:
+        pass
+    # Um contato ilegível não esconde o bloqueio que pega outro.
+    for contato in _um_a_um(contatos):
+        try:
+            if pega(contato):
+                return MotivoDoLeadBloqueado.BLOQUEIO_ATIVO
+        except ListaRecusada:
+            continue
+    return MotivoDoLeadBloqueado.CONTATO_NAO_CONFERIDO
+
+
 class ListasGravadas:
     """Listas, entregas e bloqueios de um banco. A qualificação e os contatos vêm de quem chama."""
 
@@ -204,7 +249,7 @@ class ListasGravadas:
         armazenamento: ArmazenamentoListas,
         *,
         vigente: Vigente,
-        contatos: ContatosAtuais,
+        contatos: ContatosAtuais | None = None,
         agora: Callable[[], datetime] = _agora,
         novo_id: Callable[[], str] = _novo_id,
     ) -> None:
@@ -398,16 +443,23 @@ class ListasGravadas:
         """Todos os Leads presentes na lista, qualificados ou não, em ordem de alvo e escopo."""
         ws = validar_workspace(workspace_id)
 
-        def montar(x: Linha) -> LeadDaPesquisa:
-            return LeadDaPesquisa(
-                _vinculo(x | {"presente": True}), x["entregue_em"] is not None
-            )
-
         with self._arm.lendo():
             lista = self._lista(ws, _texto(list_id))
             linhas = self._arm.listar_presentes(
                 ws, lista.list_id, depois_de, _limite(limite) + 1
             )
+            with _lendo():
+                alvos = [_chave(x).alvo for x in linhas[:limite]]
+            motivos = self._bloqueados(ws, alvos)
+
+            def montar(x: Linha) -> LeadDaPesquisa:
+                vinculo = _vinculo(x | {"presente": True})
+                return LeadDaPesquisa(
+                    vinculo,
+                    x["entregue_em"] is not None,
+                    motivos.get(vinculo.chave.alvo),
+                )
+
             return _pagina(linhas, limite, montar, ("alvo_tipo", "alvo_id", "escopo"))
 
     def historico_da_lista(
@@ -475,18 +527,22 @@ class ListasGravadas:
     def registrar_entregas(
         self, workspace_id: str, list_id: str, leads: Sequence[tuple[Alvo, str]]
     ) -> tuple[DeliveryHistory, ...]:
-        """Todas ou nenhuma, de Leads que estão ou já estiveram na lista."""
+        """Todas ou nenhuma, de Leads que estão ou já estiveram na lista.
+
+        Entrega nova de Lead bloqueado recusa o pedido inteiro (`LeadsBloqueados`).
+        """
         ws = validar_workspace(workspace_id)
+        # A conferência do bloqueio e a gravação ficam na mesma transação de escrita.
         with self._arm.escrevendo():
             oferta = self._lista(ws, _texto(list_id)).oferta_id
-            feitas = []
-            for alvo, escopo in dict.fromkeys(leads):
-                chave = Chave(alvo, oferta, escopo)
+            chaves = [
+                Chave(alvo, oferta, escopo) for alvo, escopo in dict.fromkeys(leads)
+            ]
+            for chave in chaves:
                 self._conferir_chave(chave)
                 if not self._arm.listar_vinculos(ws, list_id, _posicao(chave)):
                     raise recusar(CodigoDeRecusa.VINCULO_AUSENTE)
-                feitas.append(self.registrar_entrega(ws, chave))
-            return tuple(feitas)
+            return self._entregar(ws, chaves)
 
     # ------------------------------------------------------------------ entrega
     def registrar_entrega(self, workspace_id: str, chave: Chave) -> DeliveryHistory:
@@ -494,26 +550,95 @@ class ListasGravadas:
         ws = validar_workspace(workspace_id)
         self._conferir_chave(chave)
         with self._arm.escrevendo():
-            linha = self._arm.obter_entrega(ws, chave.oferta_id, _posicao(chave))
-            if linha is not None:
-                with _lendo():
-                    return DeliveryHistory(
-                        ws, chave, datetime.fromisoformat(linha["entregue_em"])
-                    )
-            nova = DeliveryHistory(ws, chave, self._instante())
-            self._arm.inserir_entrega(
-                ws,
-                {
-                    "alvo_tipo": chave.alvo.tipo,
-                    "alvo_id": chave.alvo.id,
-                    "oferta_id": chave.oferta_id,
-                    "escopo": chave.escopo,
-                    "entregue_em": nova.entregue_em.isoformat(),
-                },
-            )
-            return nova
+            return self._entregar(ws, [chave])[0]
+
+    def _entregar(self, ws: str, chaves: list[Chave]) -> tuple[DeliveryHistory, ...]:
+        """Dentro da transação de escrita. Só a entrega nova é conferida contra os bloqueios."""
+        linhas = [self._arm.obter_entrega(ws, c.oferta_id, _posicao(c)) for c in chaves]
+        novas = [c for c, linha in zip(chaves, linhas, strict=True) if linha is None]
+        motivos = self._bloqueados(ws, [c.alvo for c in novas])
+        recusadas = tuple(
+            (*_posicao(c), motivos[c.alvo]) for c in novas if c.alvo in motivos
+        )
+        if recusadas:
+            raise LeadsBloqueados(recusadas)
+        return tuple(
+            self._entrega_gravada(ws, c, linha)
+            for c, linha in zip(chaves, linhas, strict=True)
+        )
+
+    def _entrega_gravada(
+        self, ws: str, chave: Chave, linha: Linha | None
+    ) -> DeliveryHistory:
+        if linha is not None:
+            with _lendo():
+                return DeliveryHistory(
+                    ws, chave, datetime.fromisoformat(linha["entregue_em"])
+                )
+        nova = DeliveryHistory(ws, chave, self._instante())
+        self._arm.inserir_entrega(
+            ws,
+            {
+                "alvo_tipo": chave.alvo.tipo,
+                "alvo_id": chave.alvo.id,
+                "oferta_id": chave.oferta_id,
+                "escopo": chave.escopo,
+                "entregue_em": nova.entregue_em.isoformat(),
+            },
+        )
+        return nova
 
     # ------------------------------------------------------------------ bloqueio
+    def escrevendo(self) -> AbstractContextManager[object]:
+        """Junta leituras e mudanças de quem chama numa transação: falha desfaz tudo."""
+        return self._arm.escrevendo()
+
+    def _bloqueios_ativos(self, ws: str) -> tuple[Bloqueio, ...]:
+        return tuple(
+            _gravado(x).bloqueio for x in self._arm.listar_bloqueios(ws, so_ativos=True)
+        )
+
+    def _contatos_dos(
+        self, ws: str, alvos: Sequence[Alvo]
+    ) -> Mapping[Alvo, tuple[str | None, ContatosDoAlvo]]:
+        """A empresa dona e os contatos de cada alvo; sem porta injetada, lidos por página."""
+        unicos = tuple(dict.fromkeys(alvos))
+        if self._contatos is not None:
+            return {alvo: self._contatos(ws, alvo) for alvo in unicos}
+        linhas = self._arm.ler_contatos_dos_alvos(ws, [(a.tipo, a.id) for a in unicos])
+        with _lendo():
+            donas = {x["establishment_id"]: x["company_id"] for x in linhas["donas"]}
+            valores: dict[tuple[str, str, str], list[str]] = {}
+            for x in linhas["contatos"]:
+                chave = (x["alvo_tipo"], x["alvo_id"], x["campo"])
+                valores.setdefault(chave, []).append(x["valor"])
+            dominios: dict[str, list[str]] = {}
+            for x in linhas["dominios"]:
+                dominios.setdefault(x["company_id"], []).append(x["valor"])
+
+            def de(alvo: Alvo) -> tuple[str | None, ContatosDoAlvo]:
+                dona = alvo.id if alvo.tipo == "company" else donas.get(alvo.id)
+                return dona, ContatosDoAlvo(
+                    dominios=tuple(dominios.get(dona or "", ())),
+                    telefones=tuple(valores.get((alvo.tipo, alvo.id, "telefone"), ())),
+                    emails=tuple(valores.get((alvo.tipo, alvo.id, "email"), ())),
+                )
+
+            return {alvo: de(alvo) for alvo in unicos}
+
+    def _bloqueados(
+        self, ws: str, alvos: Sequence[Alvo]
+    ) -> dict[Alvo, MotivoDoLeadBloqueado]:
+        """Só os alvos bloqueados, com o motivo. Contato que não dá para conferir bloqueia."""
+        if not alvos:
+            return {}
+        bloqueios = self._bloqueios_ativos(ws)
+        motivos = {
+            alvo: _motivo_do_bloqueio(bloqueios, ws, alvo, *lido)
+            for alvo, lido in self._contatos_dos(ws, alvos).items()
+        }
+        return {alvo: motivo for alvo, motivo in motivos.items() if motivo}
+
     def bloquear(
         self,
         workspace_id: str,
@@ -629,34 +754,32 @@ class ListasGravadas:
         self, ws: str, lista: LeadList, linhas: list[Linha], ha_mais: bool
     ) -> Projecao:
         # Montados uma vez por leitura, e não por Lead.
-        bloqueios = tuple(
-            _gravado(x).bloqueio for x in self._arm.listar_bloqueios(ws, so_ativos=True)
-        )
+        bloqueios = self._bloqueios_ativos(ws)
         membros: list[ListMembership] = []
         situacoes: dict[Alvo, SituacaoDoLead] = {}
         entregas: list[DeliveryHistory] = []
         nao_conferidos: list[ListMembership] = []
+        aptos: list[ListMembership] = []
         for linha in linhas:
             with _lendo():
                 vinculo = _vinculo(linha | {"presente": True})
                 if linha["entregue_em"] is not None:
                     entregue = datetime.fromisoformat(linha["entregue_em"])
                     entregas.append(DeliveryHistory(ws, vinculo.chave, entregue))
-            alvo = vinculo.chave.alvo
-            qualificacao = self._vigente(ws, alvo, lista.oferta_id)
+            qualificacao = self._vigente(ws, vinculo.chave.alvo, lista.oferta_id)
             if (
-                qualificacao is None
-                or qualificacao.estado != EstadoDaQualificacao.ACTIONABLE
+                qualificacao is not None
+                and qualificacao.estado == EstadoDaQualificacao.ACTIONABLE
             ):
-                continue
-            company_id, contatos = self._contatos(ws, alvo)
-            try:
-                # Pelo id primeiro: quem já está bloqueado não precisa ter o contato conferido.
-                if tipos_bloqueados(bloqueios, ws, alvo, company_id=company_id):
-                    continue
-                tipos_bloqueados((), ws, alvo, company_id=company_id, contatos=contatos)
-            except ListaRecusada:
+                aptos.append(vinculo)
+        lidos = self._contatos_dos(ws, [v.chave.alvo for v in aptos])
+        for vinculo in aptos:
+            alvo = vinculo.chave.alvo
+            company_id, contatos = lidos[alvo]
+            motivo = _motivo_do_bloqueio(bloqueios, ws, alvo, company_id, contatos)
+            if motivo is MotivoDoLeadBloqueado.CONTATO_NAO_CONFERIDO:
                 nao_conferidos.append(vinculo)
+            if motivo is not None:
                 continue
             membros.append(vinculo)
             situacoes[alvo] = SituacaoDoLead(

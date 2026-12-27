@@ -252,10 +252,15 @@ def test_issue_461_nada_vem_de_outro_workspace(tmp_path, base, cliente):
     ],
 )
 def test_issue_461_consultas_nao_crescem_com_os_leads_da_pagina(
-    tmp_path, base, cliente, monkeypatch, caminho, chave
+    tmp_path, base, cliente, mundo, monkeypatch, caminho, chave
 ):
     url = BLOQUEIOS if caminho == "bloqueios" else f"{LISTA}/{caminho}"
-    ids = [base.empresa(f"Exemplo {n:03d}") for n in range(100)]
+    alvos = []
+    for n in range(50):
+        dona = base.empresa(f"Exemplo {n:03d}")
+        unidade = base.unidade(dona)
+        mundo.donas[unidade] = dona
+        alvos += [company(dona), alvo_unidade(unidade)]
     consultas: list[str] = []
     abrir = ArmazenamentoSqlite.abrir
 
@@ -274,15 +279,15 @@ def test_issue_461_consultas_nao_crescem_com_os_leads_da_pagina(
         assert all(x["empresa"] for x in resposta.json()[chave])
         return len(consultas)
 
-    def povoar(alvos):
-        incluir(cliente, *(company(i) for i in alvos))
+    def povoar(novos):
+        incluir(cliente, *novos)
         if caminho == "bloqueios":
-            for id_ in alvos:
-                bloquear(cliente, "company", id_)
+            for alvo in novos:
+                bloquear(cliente, alvo.tipo, alvo.id)
 
-    povoar(ids[:2])
+    povoar(alvos[:2])
     com_dois = medir(2)
-    povoar(ids[2:])
+    povoar(alvos[2:])
     assert medir(100) == com_dois > 0
 
 
