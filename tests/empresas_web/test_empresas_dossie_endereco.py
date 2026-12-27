@@ -2,6 +2,7 @@
 
 import json
 from datetime import timedelta
+from urllib.parse import quote
 
 import pytest
 from base_sintetica import AGORA, CPF_SINTETICO, Base, company, unidade
@@ -205,3 +206,94 @@ def test_issue_457_prova_compartilhada_perde_o_trecho_e_a_outra_mantem_o_valor(
     assert outra["valor"] == "pequeno"
     assert [(e["trecho"], e["endereco"]) for e in outra["evidencias"]] == [(None, None)]
     assert RUA not in dossie.text
+
+
+GRAFIAS_485 = (
+    "Rua, Sintetica",
+    "RUA | SINTÉTICA",
+    "R Sintetica",
+    "Pç Sintética",
+    "Vila Sintetica, 45",
+    "Qd 5",
+    "BR-116",
+)
+
+
+def semear_485(saida, grafia, *, fechada):
+    """Uma afirmação que não é de endereço, com `grafia` no valor, no link e na análise."""
+    d = Dossie(saida)
+    try:
+        d.empresa("Endereco Exemplo", ID)
+        run = d.investigacao()
+        link = f"https://example.com/?onde={quote(grafia)}"
+        claim = d.afirmar(
+            ID, "canal_de_atendimento", f"balcao: {grafia}", run=run, endereco=link
+        )
+        d.analisar(
+            ID,
+            [claim],
+            hipotese=f"Atendem em {grafia}",
+            pergunta=f"Entregam em {grafia}?",
+        )
+    finally:
+        d.fechar()
+    if fechada:
+        with Base(saida, _ids=iter(range(9000, 9999))) as base:
+            base.ler(
+                company(ID),
+                "rfb",
+                ha_dias=1,
+                politica=FECHADA,
+                pagina=PAGINA,
+                razao_social=RAZAO,
+            )
+    return claim
+
+
+@pytest.mark.parametrize("grafia", GRAFIAS_485)
+def test_issue_485_dossie_oculta_a_grafia_nova(tmp_path, cliente, grafia):
+    claim = semear_485(tmp_path / "saida", grafia, fechada=True)
+
+    _, dossie = respostas(cliente)
+
+    assert grafia not in dossie.text
+    assert quote(grafia) not in dossie.text
+    afirmacao = afirmacoes(dossie)[claim]
+    assert (afirmacao["valor"], afirmacao["estado"]) == (None, "restrito")
+    assert [(e["trecho"], e["endereco"]) for e in afirmacao["evidencias"]] == [
+        (None, None)
+    ]
+
+
+@pytest.mark.parametrize("grafia", GRAFIAS_485)
+def test_issue_485_dossie_sem_a_regra_mantem_o_texto(tmp_path, cliente, grafia):
+    claim = semear_485(tmp_path / "saida", grafia, fechada=False)
+
+    _, dossie = respostas(cliente)
+
+    assert afirmacoes(dossie)[claim]["valor"] == f"balcao: {grafia}"
+    (hipotese,) = briefing_de(dossie)["hipoteses"]
+    assert hipotese.endswith(f"Atendem em {grafia}")
+
+
+@pytest.mark.parametrize("fechada", [True, False], ids=["regra", "sem_regra"])
+def test_issue_485_fato_do_briefing_diferente_da_afirmacao(tmp_path, cliente, fechada):
+    grafia = "Vila Sintetica, 45"
+    claim = semear_485(tmp_path / "saida", grafia, fechada=fechada)
+    d = Dossie(tmp_path / "saida", prefixo="r")
+    try:
+        d.evidencias.registrar_revisao(
+            d.ws,
+            claim,
+            revisor="Pessoa",
+            motivo="m",
+            valor_corrigido="somente por telefone",
+        )
+    finally:
+        d.fechar()
+
+    _, dossie = respostas(cliente)
+
+    assert afirmacoes(dossie)[claim]["valor"] == "somente por telefone"
+    (fato,) = briefing_de(dossie)["fatos"]
+    assert fato["valor"] == (None if fechada else f"balcao: {grafia}")
