@@ -110,6 +110,42 @@ def _corrido(texto: str) -> str:
     return " ".join(legivel(texto).split()).casefold()
 
 
+@dataclass(frozen=True, slots=True)
+class ResumoDaExportacao:
+    """Uma linha do histórico: só o que a exportação contou, sem Leads e sem valores."""
+
+    export_id: str
+    finalidade: Finalidade
+    criado_em: datetime
+    criado_por: str
+    versao_das_colunas: int
+    incluidos: int
+    excluidos: int
+    campos_omitidos: int
+
+    @classmethod
+    def de(cls, entrega: Entrega) -> "ResumoDaExportacao":
+        previa = entrega.previa
+        return cls(
+            entrega.export_id,
+            entrega.finalidade,
+            entrega.criado_em,
+            entrega.criado_por,
+            VERSAO_DAS_COLUNAS,
+            len(previa.incluidos),
+            len(previa.excluidos),
+            previa.campos_omitidos,
+        )
+
+
+def celulas_do_arquivo(membro: Membro) -> dict[str, str]:
+    """As células de um Lead como saem no CSV, na ordem das colunas."""
+    return {
+        coluna: sanitizar(membro.celulas.get(coluna, ""))
+        for coluna in COLUNAS_DA_ENTREGA
+    }
+
+
 class _Lead:
     """Junta as células e o registro de um Lead que passou."""
 
@@ -248,6 +284,36 @@ class Exportacoes:
             execucao["criado_por"],
             Previa(membros),
         )
+
+    def resumo(self, workspace_id: str, export_id: str) -> ResumoDaExportacao:
+        ws = validar_workspace(workspace_id)
+        with self._arm.lendo():
+            execucao = self._arm.obter_execucao(ws, export_id)
+        if execucao is None:
+            raise ExportacaoRecusada(CodigoDeRecusa.EXPORTACAO_DESCONHECIDA)
+        return _resumo(execucao)
+
+    def historico(
+        self,
+        workspace_id: str,
+        *,
+        limite: int,
+        depois_de: tuple[str, str] | None = None,
+    ) -> tuple[tuple[ResumoDaExportacao, ...], tuple[str, str] | None]:
+        """Da mais nova para a mais antiga.
+
+        O segundo valor é o `depois_de` da página seguinte, ou nulo no fim.
+        """
+        ws = validar_workspace(workspace_id)
+        if type(limite) is not int or not 1 <= limite <= LIMITE:
+            raise ExportacaoRecusada(CodigoDeRecusa.ENTRADA_INVALIDA)
+        with self._arm.lendo():
+            linhas = self._arm.listar_execucoes(ws, limite + 1, depois_de)
+        dentro = linhas[:limite]
+        proxima = None
+        if len(linhas) > limite:
+            proxima = (dentro[-1]["criado_em"], dentro[-1]["export_id"])
+        return tuple(map(_resumo, dentro)), proxima
 
     # ------------------------------------------------------------------ avaliação
     def _instante(self) -> datetime:
@@ -699,10 +765,21 @@ def _arquivo(previa: Previa) -> str:
     )
     escritor.writerow(COLUNAS_DA_ENTREGA)
     for membro in previa.incluidos:
-        escritor.writerow(
-            sanitizar(membro.celulas.get(coluna, "")) for coluna in COLUNAS_DA_ENTREGA
-        )
+        escritor.writerow(celulas_do_arquivo(membro).values())
     return saida.getvalue()
+
+
+def _resumo(x: Mapping[str, Any]) -> ResumoDaExportacao:
+    return ResumoDaExportacao(
+        x["export_id"],
+        Finalidade(x["finalidade"]),
+        datetime.fromisoformat(x["criado_em"]),
+        x["criado_por"],
+        x["versao_das_colunas"],
+        x["incluidos"],
+        x["excluidos"],
+        x["campos_omitidos"],
+    )
 
 
 def _campo(x: Mapping[str, Any]) -> Campo:

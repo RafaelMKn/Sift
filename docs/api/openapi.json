@@ -190,6 +190,24 @@
         "title": "ApelidoDaEmpresa",
         "type": "object"
       },
+      "Arquivo": {
+        "properties": {
+          "conteudo": {
+            "title": "Conteudo",
+            "type": "string"
+          },
+          "nome": {
+            "title": "Nome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nome",
+          "conteudo"
+        ],
+        "title": "Arquivo",
+        "type": "object"
+      },
       "AtivacaoDaPolitica": {
         "properties": {
           "autor": {
@@ -486,6 +504,23 @@
           "leituras"
         ],
         "title": "Campo",
+        "type": "object"
+      },
+      "CampoOmitido": {
+        "properties": {
+          "campo": {
+            "title": "Campo",
+            "type": "string"
+          },
+          "motivo": {
+            "$ref": "#/components/schemas/MotivoDoCampo"
+          }
+        },
+        "required": [
+          "campo",
+          "motivo"
+        ],
+        "title": "CampoOmitido",
         "type": "object"
       },
       "CoberturaDoAlvo": {
@@ -847,6 +882,62 @@
         "title": "DetalheDaEntregaRecusada",
         "type": "object"
       },
+      "DetalheDaExportacao": {
+        "properties": {
+          "campos_omitidos": {
+            "title": "Campos Omitidos",
+            "type": "integer"
+          },
+          "criado_em": {
+            "format": "date-time",
+            "title": "Criado Em",
+            "type": "string"
+          },
+          "criado_por": {
+            "title": "Criado Por",
+            "type": "string"
+          },
+          "excluidos": {
+            "title": "Excluidos",
+            "type": "integer"
+          },
+          "export_id": {
+            "title": "Export Id",
+            "type": "string"
+          },
+          "finalidade": {
+            "$ref": "#/components/schemas/Finalidade"
+          },
+          "incluidos": {
+            "title": "Incluidos",
+            "type": "integer"
+          },
+          "itens": {
+            "items": {
+              "$ref": "#/components/schemas/ItemDaExportacao"
+            },
+            "title": "Itens",
+            "type": "array"
+          },
+          "versao_das_colunas": {
+            "title": "Versao Das Colunas",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "export_id",
+          "criado_em",
+          "criado_por",
+          "finalidade",
+          "versao_das_colunas",
+          "incluidos",
+          "excluidos",
+          "campos_omitidos",
+          "itens"
+        ],
+        "title": "DetalheDaExportacao",
+        "type": "object"
+      },
       "DetalheDoErro": {
         "properties": {
           "codigo": {
@@ -928,6 +1019,30 @@
           "mensagem"
         ],
         "title": "DetalheDoErroDeEmpresas",
+        "type": "object"
+      },
+      "Diferenca": {
+        "properties": {
+          "mudaram": {
+            "items": {
+              "$ref": "#/components/schemas/LeadExportado"
+            },
+            "title": "Mudaram",
+            "type": "array"
+          },
+          "sairam": {
+            "items": {
+              "$ref": "#/components/schemas/LeadQueSaiu"
+            },
+            "title": "Sairam",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sairam",
+          "mudaram"
+        ],
+        "title": "Diferenca",
         "type": "object"
       },
       "Dossie": {
@@ -1500,6 +1615,37 @@
         "title": "ExecucaoDaReanalise",
         "type": "object"
       },
+      "ExportacaoGerada": {
+        "properties": {
+          "arquivo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Arquivo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "diferenca": {
+            "$ref": "#/components/schemas/Diferenca"
+          },
+          "entrega": {
+            "$ref": "#/components/schemas/MarcacaoDeEntrega"
+          },
+          "exportacao": {
+            "$ref": "#/components/schemas/Resumo"
+          }
+        },
+        "required": [
+          "exportacao",
+          "arquivo",
+          "diferenca",
+          "entrega"
+        ],
+        "title": "ExportacaoGerada",
+        "type": "object"
+      },
       "FatoDoBriefing": {
         "properties": {
           "campo": {
@@ -1544,6 +1690,14 @@
         ],
         "title": "FatoDoBriefing",
         "type": "object"
+      },
+      "Finalidade": {
+        "enum": [
+          "prospeccao_comercial",
+          "revisao_interna"
+        ],
+        "title": "Finalidade",
+        "type": "string"
       },
       "GateDoDossie": {
         "description": "Códigos como a qualificação os grava; a tela traduz e tolera um que não conheça.",
@@ -1742,6 +1896,135 @@
         "title": "InicioDaInvestigacao",
         "type": "object"
       },
+      "ItemDaExportacao": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "campos_omitidos": {
+            "items": {
+              "$ref": "#/components/schemas/CampoOmitido"
+            },
+            "title": "Campos Omitidos",
+            "type": "array"
+          },
+          "empresa": {
+            "$ref": "#/components/schemas/EmpresaDaLista"
+          },
+          "incluido": {
+            "title": "Incluido",
+            "type": "boolean"
+          },
+          "motivo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MotivoDeExclusao"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alvo_tipo",
+          "alvo_id",
+          "oferta_id",
+          "empresa",
+          "incluido",
+          "motivo",
+          "campos_omitidos"
+        ],
+        "title": "ItemDaExportacao",
+        "type": "object"
+      },
+      "ItemDaPrevia": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "assinatura": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assinatura"
+          },
+          "campos_omitidos": {
+            "items": {
+              "$ref": "#/components/schemas/CampoOmitido"
+            },
+            "title": "Campos Omitidos",
+            "type": "array"
+          },
+          "celulas": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Celulas"
+          },
+          "empresa": {
+            "$ref": "#/components/schemas/EmpresaDaLista"
+          },
+          "incluido": {
+            "title": "Incluido",
+            "type": "boolean"
+          },
+          "motivo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MotivoDeExclusao"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alvo_tipo",
+          "alvo_id",
+          "oferta_id",
+          "empresa",
+          "incluido",
+          "motivo",
+          "campos_omitidos",
+          "celulas",
+          "assinatura"
+        ],
+        "title": "ItemDaPrevia",
+        "type": "object"
+      },
       "ItemDaPreviaResposta": {
         "properties": {
           "candidato": {
@@ -1929,6 +2212,76 @@
         "title": "LeadComEntrega",
         "type": "object"
       },
+      "LeadConfirmado": {
+        "additionalProperties": false,
+        "properties": {
+          "alvo_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "enum": [
+              "company",
+              "establishment"
+            ],
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "assinatura": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Assinatura",
+            "type": "string"
+          },
+          "oferta_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Oferta Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alvo_tipo",
+          "alvo_id",
+          "oferta_id",
+          "assinatura"
+        ],
+        "title": "LeadConfirmado",
+        "type": "object"
+      },
+      "LeadDaExportacao": {
+        "additionalProperties": false,
+        "properties": {
+          "alvo_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "enum": [
+              "company",
+              "establishment"
+            ],
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "oferta_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Oferta Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alvo_tipo",
+          "alvo_id",
+          "oferta_id"
+        ],
+        "title": "LeadDaExportacao",
+        "type": "object"
+      },
       "LeadDaListaDePesquisa": {
         "properties": {
           "alvo_id": {
@@ -1980,6 +2333,56 @@
           "motivo_do_bloqueio"
         ],
         "title": "LeadDaListaDePesquisa",
+        "type": "object"
+      },
+      "LeadExportado": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alvo_tipo",
+          "alvo_id",
+          "oferta_id"
+        ],
+        "title": "LeadExportado",
+        "type": "object"
+      },
+      "LeadQueSaiu": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "motivo": {
+            "$ref": "#/components/schemas/MotivoDeExclusao"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alvo_tipo",
+          "alvo_id",
+          "oferta_id",
+          "motivo"
+        ],
+        "title": "LeadQueSaiu",
         "type": "object"
       },
       "LeadRecusado": {
@@ -2268,6 +2671,48 @@
         "title": "ListaDeProspeccao",
         "type": "object"
       },
+      "MarcacaoDeEntrega": {
+        "properties": {
+          "falha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Falha"
+          },
+          "marcados": {
+            "title": "Marcados",
+            "type": "integer"
+          },
+          "pedida": {
+            "title": "Pedida",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pedida",
+          "marcados",
+          "falha"
+        ],
+        "title": "MarcacaoDeEntrega",
+        "type": "object"
+      },
+      "MotivoDeExclusao": {
+        "description": "Por que o Lead inteiro ficou fora.",
+        "enum": [
+          "sem_qualificacao",
+          "nao_acionavel",
+          "qualificacao_desatualizada",
+          "bloqueado",
+          "nao_conferido"
+        ],
+        "title": "MotivoDeExclusao",
+        "type": "string"
+      },
       "MotivoDoBloqueio": {
         "enum": [
           "pedido_do_contato",
@@ -2277,6 +2722,20 @@
           "decisao_do_operador"
         ],
         "title": "MotivoDoBloqueio",
+        "type": "string"
+      },
+      "MotivoDoCampo": {
+        "description": "Por que um campo de um Lead exportado ficou fora.",
+        "enum": [
+          "fonte_restrita",
+          "sem_origem_confirmada",
+          "desatualizado",
+          "contato_no_texto",
+          "dado_vedado_no_texto",
+          "sem_posicao",
+          "ranking_de_outra_qualificacao"
+        ],
+        "title": "MotivoDoCampo",
         "type": "string"
       },
       "MotivoDoHistorico": {
@@ -2695,6 +3154,34 @@
         "title": "PaginaDeEmpresas",
         "type": "object"
       },
+      "PaginaDeExportacoes": {
+        "properties": {
+          "itens": {
+            "items": {
+              "$ref": "#/components/schemas/Resumo"
+            },
+            "title": "Itens",
+            "type": "array"
+          },
+          "proxima": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxima"
+          }
+        },
+        "required": [
+          "itens",
+          "proxima"
+        ],
+        "title": "PaginaDeExportacoes",
+        "type": "object"
+      },
       "PaginaDeListas": {
         "properties": {
           "itens": {
@@ -3008,6 +3495,44 @@
         "title": "PedidoDeEntrega",
         "type": "object"
       },
+      "PedidoDeExportacao": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmado": {
+            "const": true,
+            "title": "Confirmado",
+            "type": "boolean"
+          },
+          "finalidade": {
+            "$ref": "#/components/schemas/Finalidade"
+          },
+          "leads": {
+            "items": {
+              "$ref": "#/components/schemas/LeadConfirmado"
+            },
+            "title": "Leads",
+            "type": "array"
+          },
+          "list_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "List Id",
+            "type": "string"
+          },
+          "marcar_entregue": {
+            "title": "Marcar Entregue",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "list_id",
+          "finalidade",
+          "confirmado",
+          "leads",
+          "marcar_entregue"
+        ],
+        "title": "PedidoDeExportacao",
+        "type": "object"
+      },
       "PedidoDeIcp": {
         "additionalProperties": false,
         "properties": {
@@ -3164,6 +3689,36 @@
           "cobertura"
         ],
         "title": "PedidoDePesos",
+        "type": "object"
+      },
+      "PedidoDePrevia": {
+        "additionalProperties": false,
+        "properties": {
+          "leads": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LeadDaExportacao"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leads"
+          },
+          "list_id": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "List Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "list_id",
+          "leads"
+        ],
+        "title": "PedidoDePrevia",
         "type": "object"
       },
       "PedidoDeRascunho": {
@@ -3511,6 +4066,50 @@
           "rankings"
         ],
         "title": "PreviaDaEstrategia",
+        "type": "object"
+      },
+      "PreviaDaExportacao": {
+        "properties": {
+          "campos_omitidos": {
+            "title": "Campos Omitidos",
+            "type": "integer"
+          },
+          "colunas": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Colunas",
+            "type": "array"
+          },
+          "excluidos": {
+            "title": "Excluidos",
+            "type": "integer"
+          },
+          "incluidos": {
+            "title": "Incluidos",
+            "type": "integer"
+          },
+          "itens": {
+            "items": {
+              "$ref": "#/components/schemas/ItemDaPrevia"
+            },
+            "title": "Itens",
+            "type": "array"
+          },
+          "list_id": {
+            "title": "List Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "list_id",
+          "colunas",
+          "incluidos",
+          "excluidos",
+          "campos_omitidos",
+          "itens"
+        ],
+        "title": "PreviaDaExportacao",
         "type": "object"
       },
       "ProspeccaoResposta": {
@@ -3894,6 +4493,54 @@
           "detail"
         ],
         "title": "RespostaDeErroDeEmpresas",
+        "type": "object"
+      },
+      "Resumo": {
+        "properties": {
+          "campos_omitidos": {
+            "title": "Campos Omitidos",
+            "type": "integer"
+          },
+          "criado_em": {
+            "format": "date-time",
+            "title": "Criado Em",
+            "type": "string"
+          },
+          "criado_por": {
+            "title": "Criado Por",
+            "type": "string"
+          },
+          "excluidos": {
+            "title": "Excluidos",
+            "type": "integer"
+          },
+          "export_id": {
+            "title": "Export Id",
+            "type": "string"
+          },
+          "finalidade": {
+            "$ref": "#/components/schemas/Finalidade"
+          },
+          "incluidos": {
+            "title": "Incluidos",
+            "type": "integer"
+          },
+          "versao_das_colunas": {
+            "title": "Versao Das Colunas",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "export_id",
+          "criado_em",
+          "criado_por",
+          "finalidade",
+          "versao_das_colunas",
+          "incluidos",
+          "excluidos",
+          "campos_omitidos"
+        ],
+        "title": "Resumo",
         "type": "object"
       },
       "ResumoDaEmpresa": {
@@ -6558,6 +7205,375 @@
           }
         },
         "summary": "Rascunhar Politica"
+      }
+    },
+    "/api/exportacoes": {
+      "get": {
+        "operationId": "historico_api_exportacoes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limite",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limite",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginaDeExportacoes"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`cursor_invalido` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`exportacoes_falharam`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`exportacoes_indisponiveis` ou `banco_ocupado`."
+          }
+        },
+        "summary": "Historico"
+      },
+      "post": {
+        "operationId": "gerar_api_exportacoes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeExportacao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportacaoGerada"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`lista_inexistente`, `vinculo_ausente` ou `lead_inexistente`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`pedido_invalido`, `oferta_divergente`, `unidade_repetida` ou `limite_excedido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`exportacoes_falharam`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`exportacoes_indisponiveis` ou `banco_ocupado`."
+          }
+        },
+        "summary": "Gerar"
+      }
+    },
+    "/api/exportacoes/previa": {
+      "post": {
+        "operationId": "previa_api_exportacoes_previa_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDePrevia"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviaDaExportacao"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`lista_inexistente`, `vinculo_ausente` ou `lead_inexistente`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`pedido_invalido`, `oferta_divergente`, `unidade_repetida` ou `limite_excedido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`exportacoes_falharam`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`exportacoes_indisponiveis` ou `banco_ocupado`."
+          }
+        },
+        "summary": "Previa"
+      }
+    },
+    "/api/exportacoes/{export_id}": {
+      "get": {
+        "operationId": "detalhe_api_exportacoes__export_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetalheDaExportacao"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`exportacao_desconhecida`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`exportacoes_falharam`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`exportacoes_indisponiveis` ou `banco_ocupado`."
+          }
+        },
+        "summary": "Detalhe"
+      }
+    },
+    "/api/exportacoes/{export_id}/repetir": {
+      "post": {
+        "operationId": "repetir_api_exportacoes__export_id__repetir_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PedidoVazio"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Pedido"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportacaoGerada"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`exportacao_desconhecida` ou `lead_inexistente`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`pedido_invalido`, `oferta_divergente`, `unidade_repetida` ou `limite_excedido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`exportacoes_falharam`."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`exportacoes_indisponiveis` ou `banco_ocupado`."
+          }
+        },
+        "summary": "Repetir"
       }
     },
     "/api/fila": {

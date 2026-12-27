@@ -23,6 +23,7 @@ raio_x.web.empresas_dossie
 raio_x.web.empresas_leitura
 raio_x.web.erros
 raio_x.web.estrategia
+raio_x.web.exportacoes
 raio_x.web.formato_dos_criterios
 raio_x.web.investigacoes
 raio_x.web.listas

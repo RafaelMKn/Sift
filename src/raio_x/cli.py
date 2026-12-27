@@ -80,6 +80,7 @@ if TYPE_CHECKING:
         Vigente,
     )
     from raio_x.web.estrategia import Estrategia
+    from raio_x.web.exportacoes import ExportacoesDaWeb
     from raio_x.web.listas import Listas
     from raio_x.web.prospeccoes import FabricaDeProspeccao
     from raio_x.web.tarefas import ExecucaoDuravel
@@ -882,6 +883,100 @@ def ligar_listas(
     return Listas(workspace_id, abrir, qualificada=qualificacao is not None)
 
 
+def ligar_exportacoes(
+    saida: Path | str,
+    workspace_id: str = WORKSPACE_BETA,
+    *,
+    agora: "Callable[[], datetime] | None" = None,
+) -> "ExportacoesDaWeb":
+    """Raiz de composição das exportações (#504): uma conexão por uso.
+
+    A qualificação é a mesma dos acionáveis, com `stale` e bloqueio conferidos no instante.
+    """
+    from dataclasses import fields
+    from datetime import UTC, datetime
+
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.evidencias import ServicoEvidencias
+    from raio_x.execucao.analise import fonte_restrita_por_politica
+    from raio_x.execucao.qualificacao import ServicoQualificacao
+    from raio_x.exportar import Exportacoes, colocacoes_do_ranking
+    from raio_x.frescor import PoliticaFrescor
+    from raio_x.listas.servico import ListasGravadas
+    from raio_x.oportunidades import ServicoOportunidades
+    from raio_x.qualificacao import (
+        MotivoDeStale,
+        Qualification,
+        StaleQualification,
+    )
+    from raio_x.ranking.servico import HistoricoDeRankings
+    from raio_x.web.exportacoes import ExportacoesDaWeb
+
+    pasta = pasta_do_banco(Path(saida).resolve())
+    frescor = PoliticaFrescor.ler()
+    relogio = agora or (lambda: datetime.now(UTC))
+
+    @contextmanager
+    def abrir() -> Iterator[Exportacoes]:
+        with ArmazenamentoSqlite.abrir(pasta) as arm:
+            # Lidos uma vez por pedido, como nos acionáveis.
+            ofertas = _ofertas_do_portfolio(Path(saida), workspace_id)()
+            qualificacao = ServicoQualificacao(
+                arm,
+                workspace_id,
+                ofertas=lambda: ofertas,
+                fonte_restrita=fonte_restrita_por_politica,
+                agora=relogio,
+            )
+            lidos: list[Any] = []
+            evidencias = ServicoEvidencias(
+                arm.evidencias,
+                arm.observacoes,
+                fonte_restrita=fonte_restrita_por_politica,
+            )
+            listas = ListasGravadas(
+                arm.listas.para_bloqueio(Exportacoes.de_plataforma),
+                vigente=_sem_qualificacao,
+            )
+
+            def vigente(ws, alvo, oferta):
+                # A regra dos acionáveis, dentro da transação da própria exportação: a prévia
+                # só lê, sem tomar a trava de escrita.
+                if not lidos:
+                    lidos.append(qualificacao._bloqueios())
+                lida = qualificacao._situacao(alvo, oferta, lidos[0])
+                if lida is None:
+                    return None
+                gravada = lida.qualificacao
+                if lida.estado is gravada.estado:
+                    return gravada
+                # O que se vê agora não é o que foi qualificado: não sai como acionável.
+                # Contato e Lead bloqueados a exportação já recusa antes, por conta própria.
+                return StaleQualification(
+                    **{f.name: getattr(gravada, f.name) for f in fields(Qualification)},
+                    motivos_de_stale=(MotivoDeStale.REFERENCIA_MUDOU,),
+                )
+
+            yield Exportacoes(
+                arm.exportacoes,
+                empresas=arm.empresas,
+                evidencias=evidencias,
+                frescor=frescor,
+                fonte_restrita=fonte_restrita_por_politica,
+                vigente=vigente,
+                analise=ServicoOportunidades(arm.oportunidades, evidencias).vigente,
+                bloqueios=lambda ws: [
+                    g.bloqueio for g in listas.historico_de_bloqueios(ws)
+                ],
+                colocacoes=colocacoes_do_ranking(
+                    HistoricoDeRankings(arm.rankings, agora=relogio)
+                ),
+                agora=relogio,
+            )
+
+    return ExportacoesDaWeb(ligar_listas(saida, workspace_id), abrir)
+
+
 def ligar_confirmacoes(
     saida: Path | str, workspace_id: str = WORKSPACE_BETA
 ) -> "Confirmacoes":
@@ -1075,6 +1170,7 @@ def _app_da_web(a, execucao):
             empresas=empresas,
             estrategia=ligar_estrategia(a.saida),
             listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
+            exportacoes=ligar_exportacoes(a.saida),
             confirmacoes=ligar_confirmacoes(a.saida),
             investigacao=investigacao,
         )
@@ -1089,6 +1185,7 @@ def _app_da_web(a, execucao):
         empresas=empresas,
         estrategia=ligar_estrategia(a.saida),
         listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
+        exportacoes=ligar_exportacoes(a.saida),
         confirmacoes=ligar_confirmacoes(a.saida),
     )
 

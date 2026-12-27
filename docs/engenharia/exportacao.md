@@ -1,6 +1,6 @@
 # Exportação
 
-O pacote [`raio_x.exportar`](../../src/raio_x/exportar/) tem dois caminhos: o CSV da fila, que já existia, e a entrega de uma lista (#331, parte 1 da #49). A exportação é onde o dado sai do Sift, então tudo é conferido de novo no instante do pedido. Não há IA nem rede. A rota e a tela da entrega são da #332.
+O pacote [`raio_x.exportar`](../../src/raio_x/exportar/) tem dois caminhos: o CSV da fila, que já existia, e a entrega de uma lista (#331, parte 1 da #49). A exportação é onde o dado sai do Sift, então tudo é conferido de novo no instante do pedido. Não há IA nem rede. As [rotas](#rotas) da entrega são da #504, e a tela, da #332.
 
 ## CSV da fila
 
@@ -24,6 +24,8 @@ O bloqueio de Company ou de unidade vale pelos domínios dela na entrega de list
 | `gerar(workspace_id, unidades, finalidade=, autor=)` | Confere tudo outra vez, grava o registro e devolve o arquivo. |
 | `repetir(workspace_id, export_id, autor=)` | Gera de novo a mesma seleção, com as regras de agora. |
 | `obter(workspace_id, export_id)` | Lê o registro, sem valores e sem arquivo. |
+| `resumo(workspace_id, export_id)` | Lê só a finalidade, as contagens, o autor e o instante. |
+| `historico(workspace_id, limite=, depois_de=)` | Pagina as exportações, da mais nova para a mais antiga. |
 
 `Unidade` é o alvo (Company ou Establishment) e a oferta. A seleção vai de 1 a 2000 unidades, sem repetição. Gerar avalia e grava numa só transação: falha no meio não deixa registro nem arquivo.
 
@@ -77,3 +79,29 @@ A migração `0016` cria `export_run` (finalidade, direitos, versão das colunas
 Não há `down`: o caminho de volta é o backup tirado antes da migração (`sift backup`). Restaurá-lo perde o que foi gravado depois.
 
 O direito `contato_institucional` é a resposta da [P4](../coleta/politicas-fontes.md#perguntas-a-confirmar): exportar só dados de contato institucional.
+
+## Rotas
+
+O Workspace e o autor (`sift-web`) são do servidor. O Lead é `{alvo_tipo, alvo_id, oferta_id}`, com a oferta da lista pedida. O `escopo` de `/api/listas` não entra: a empresa com dois escopos na lista é uma linha só. Corpo com campo a mais é recusado e toda resposta leva `Cache-Control: no-store`. Os tipos estão em [openapi.json](../api/openapi.json).
+
+| Rota | O que faz |
+| --- | --- |
+| `POST /api/exportacoes/previa` | `{list_id, leads}`; `leads: null` são todos os presentes. Não grava. Cada item incluído traz as `celulas` do arquivo e a `assinatura`, o SHA-256 delas. |
+| `POST /api/exportacoes` | `{list_id, finalidade, confirmado: true, leads, marcar_entregue}`, com a `assinatura` de cada Lead. |
+| `POST /api/exportacoes/{export_id}/repetir` | Sem corpo. Confere de novo a mesma seleção. Não marca entrega. |
+| `GET /api/exportacoes?limite=&cursor=` | `{itens, proxima}`, da mais nova para a mais antiga. |
+| `GET /api/exportacoes/{export_id}` | O resumo e os Leads, sem valor exportado. |
+
+- Só saem Leads do pedido. Quem deixou de passar vem em `diferenca.sairam`; quem passou com outro conteúdo sai com o valor de agora e vem em `diferenca.mudaram`. A coluna `data` entra na assinatura, então uma prévia de um dia e uma geração no outro contam como mudança.
+- `arquivo` é nulo quando ninguém passou. A tentativa fica registrada.
+- `marcar_entregue` marca quem saiu no arquivo, em todos os escopos em que está presente na lista. A marcação vem depois do registro: se falhar, a exportação vale e `entrega.falha` traz o código.
+- Em `repetir`, `diferenca.sairam` compara com o que saiu na original e `mudaram` vem vazia, porque o registro não guarda valores.
+
+Erros saem como `{"detail": {"codigo", "mensagem"}}`, sem repetir o pedido:
+
+| Código | HTTP |
+| --- | --- |
+| `pedido_invalido`, `cursor_invalido`, `oferta_divergente`, `unidade_repetida`, `limite_excedido` | 422 |
+| `lead_inexistente`, `exportacao_desconhecida`, `lista_inexistente`, `vinculo_ausente` | 404 |
+| `exportacoes_falharam` | 500 |
+| `exportacoes_indisponiveis`, `banco_ocupado` | 503 |
