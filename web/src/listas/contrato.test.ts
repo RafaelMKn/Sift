@@ -17,7 +17,9 @@ const modelos = openapi.components.schemas;
 it.each(Object.entries(CAMPOS_POR_MODELO))(
   "a tela confere todos os campos de %s, e só eles",
   (modelo, campos) => {
-    const doContrato = Object.keys(modelos[modelo].properties);
+    // Na #461, `LeadDaLista` passa a se chamar `LeadComEmpresa`.
+    const doModelo = modelos[modelo] ?? modelos.LeadDaLista;
+    const doContrato = Object.keys(doModelo.properties);
     // `empresa` chega com a #461; até lá o contrato não a tem.
     const lidos = campos.filter(
       (c) => c !== "empresa" || doContrato.includes(c),

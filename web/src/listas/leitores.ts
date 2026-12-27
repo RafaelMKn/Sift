@@ -110,7 +110,7 @@ export const lerEntregas = objeto<{ entregas: unknown[] }>({
 /** Os campos que cada leitor confere, pelo nome do modelo no OpenAPI. */
 export const CAMPOS_POR_MODELO: Record<string, string[]> = {
   Lista: lerLista.campos,
-  LeadDaLista: lead.campos,
+  LeadComEmpresa: lead.campos,
   LeadComEntrega: leadComEntrega.campos,
   EventoDoHistorico: evento.campos,
   BloqueioDaLista: bloqueio.campos,
