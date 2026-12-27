@@ -1,7 +1,10 @@
 """Rotas da estratégia (#329): limiar de Fit, pesos e ICP em uso. Só dados sintéticos, sem rede."""
 
 import json
+import sqlite3
 from argparse import Namespace
+from dataclasses import replace
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 import pytest
@@ -14,6 +17,7 @@ from raio_x.erros import BancoOcupado, ErroPersistencia
 from raio_x.migracao_beta import WORKSPACE_BETA
 from raio_x.qualificacao.servico import HistoricoDeQualificacoes
 from raio_x.qualificacao.tipos import Icp, QualificationPolicy
+from raio_x.ranking.servico import HistoricoDeRankings
 from raio_x.web.app import criar_app
 from raio_x.web.estrategia import Estrategia, _agora
 
@@ -24,12 +28,15 @@ ATIVACAO = RAIZ + "/politica/ativacao"
 PESOS = RAIZ + "/pesos/conferencia"
 ICP = RAIZ + "/icp/rascunho"
 ICP_ATIVACAO = RAIZ + "/icp/ativacao"
+PESOS_RASCUNHO = RAIZ + "/pesos/rascunho"
+PESOS_ATIVACAO = RAIZ + "/pesos/ativacao"
 VALIDOS = {
     "fit": 40,
     "icp_opcional": 25,
     "forca_da_oportunidade": 20,
     "cobertura": 15,
 }
+OUTROS = VALIDOS | {"fit": 35, "cobertura": 20}
 
 
 @pytest.fixture
@@ -71,6 +78,7 @@ def test_issue_329_workspace_novo_nao_tem_nada_em_uso(cliente):
     assert corpo == {
         "politica": {"ativa": None, "rascunhos": [], "ativacoes": []},
         "icp": {"ativa": None, "rascunhos": [], "ativacoes": []},
+        "pesos": {"ativa": None, "rascunhos": [], "ativacoes": []},
         "limiares": [1, 3, 7, 10],
         "pesos_iniciais": VALIDOS,
     }
@@ -266,6 +274,11 @@ def test_issue_329_openapi_declara_as_respostas_das_rotas(cliente):
         (PESOS, "post"): {"200", "422"},
         (ICP, "post"): {"200", "409", "422", "500", "503"},
         (ICP_ATIVACAO, "post"): {"200", "404", "409", "422", "500", "503"},
+        (PESOS_RASCUNHO, "post"): {"200", "409", "422", "500", "503"},
+        (PESOS_ATIVACAO, "post"): {"200", "404", "409", "422", "500", "503"},
+        (RAIZ + "/politica/previa", "get"): {"200", "404", "422", "500", "503"},
+        (RAIZ + "/icp/previa", "get"): {"200", "404", "422", "500", "503"},
+        (RAIZ + "/pesos/previa", "get"): {"200", "404", "422", "500", "503"},
     }
 
 
@@ -461,3 +474,165 @@ def test_issue_329_ativar_icp_gravado_por_fora_confere_o_formato(saida, cliente)
         servico.gravar_icp(Icp(WORKSPACE_BETA, "icp", 1, ("uf:um_de:sp",)))
     assert codigo(ativar_icp(cliente, 1)) == (422, "criterio_invalido")
     assert icp(cliente)["ativa"] is None
+
+
+def rascunhar_pesos(cliente, **mudanca):
+    return cliente.post(PESOS_RASCUNHO, json=OUTROS | mudanca)
+
+
+def ativar_pesos(cliente, versao, versao_ativa=None):
+    return cliente.post(
+        PESOS_ATIVACAO, json={"versao": versao, "versao_ativa": versao_ativa}
+    )
+
+
+def pesos(cliente):
+    return cliente.get(RAIZ).json()["pesos"]
+
+
+@contextmanager
+def rankings_de(saida):
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(saida.resolve())) as arm:
+        yield HistoricoDeRankings(arm.rankings, agora=_agora)
+
+
+def test_issue_440_rascunho_de_pesos_nao_muda_o_que_esta_em_uso_e_ativar_muda(
+    saida, cliente
+):
+    assert rascunhar_pesos(cliente).json() == {**OUTROS, "versao": 2, "criada": True}
+    antes = pesos(cliente)
+    assert antes == {
+        "ativa": None,
+        "rascunhos": [{**OUTROS, "versao": 2}],
+        "ativacoes": [],
+    }
+    with rankings_de(saida) as servico:
+        # Nada em uso mudou: o worker continua criando os iniciais na primeira ordenação.
+        assert servico.pesos_ativos(WORKSPACE_BETA) is None
+        assert servico.garantir_pesos_iniciais(WORKSPACE_BETA).versao == 1
+    assert ativar_pesos(cliente, 2, 1).status_code == 200
+    depois = pesos(cliente)
+    assert depois["ativa"] == {**OUTROS, "versao": 2}
+    assert depois["rascunhos"] == []
+    assert [a["versao"] for a in depois["ativacoes"]] == [2, 1]
+
+
+def test_issue_440_autor_dos_pesos_e_fixo_e_o_corpo_com_autor_e_recusado(
+    saida, cliente
+):
+    rascunhar_pesos(cliente)
+    corpo = {"versao": 2, "versao_ativa": None, "autor": "nome-sintetico"}
+    resposta = cliente.post(PESOS_ATIVACAO, json=corpo)
+    assert codigo(resposta) == (422, "pedido_invalido")
+    assert "nome-sintetico" not in resposta.text
+    assert pesos(cliente)["ativacoes"] == []
+    assert ativar_pesos(cliente, 2).status_code == 200
+    with rankings_de(saida) as servico:
+        (registro,) = servico.ativacoes_dos_pesos(WORKSPACE_BETA)
+    assert registro.autor == "operador-local"
+
+
+@pytest.mark.parametrize(
+    "mudanca",
+    [{"fit": 34}, {"fit": 36}, {"fit": -10, "icp_opcional": 70}],
+)
+def test_issue_440_pesos_que_nao_somam_100_nao_sao_gravados(cliente, mudanca):
+    assert codigo(rascunhar_pesos(cliente, **mudanca)) == (422, "pesos_invalidos")
+    assert pesos(cliente)["rascunhos"] == []
+
+
+def test_issue_440_par_oposto_que_soma_100_e_gravado(cliente):
+    extremos = {
+        "fit": 100,
+        "icp_opcional": 0,
+        "forca_da_oportunidade": 0,
+        "cobertura": 0,
+    }
+    assert cliente.post(PESOS_RASCUNHO, json=extremos).json()["criada"] is True
+
+
+def test_issue_440_pedido_repetido_de_pesos_nao_duplica(cliente):
+    assert codigo(cliente.post(PESOS_RASCUNHO, json=VALIDOS)) == (
+        409,
+        "pesos_ja_em_uso",
+    )
+    rascunhar_pesos(cliente)
+    repetido = rascunhar_pesos(cliente).json()
+    assert (repetido["versao"], repetido["criada"]) == (2, False)
+    assert ativar_pesos(cliente, 2).status_code == 200
+    assert ativar_pesos(cliente, 2).status_code == 200
+    assert len(pesos(cliente)["ativacoes"]) == 1
+    assert codigo(rascunhar_pesos(cliente)) == (409, "pesos_ja_em_uso")
+
+
+def test_issue_440_confirmacao_velha_dos_pesos_e_versao_inexistente(cliente):
+    assert codigo(ativar_pesos(cliente, 9)) == (404, "versao_inexistente")
+    rascunhar_pesos(cliente)
+    rascunhar_pesos(cliente, fit=30, cobertura=25)
+    ativar_pesos(cliente, 2)
+    assert codigo(ativar_pesos(cliente, 3)) == (409, "estrategia_mudou")
+    assert pesos(cliente)["ativa"]["versao"] == 2
+
+
+def test_issue_440_falha_no_meio_da_ativacao_nao_deixa_nada_pela_metade(saida, cliente):
+    rascunhar_pesos(cliente)
+    banco = pasta_do_banco(saida.resolve())
+    (arquivo,) = [
+        a
+        for a in banco.rglob("*")
+        if a.is_file()
+        and a.read_bytes()[:15] == b"SQLite format 3"
+        and _tem_tabela(a, "ranking_policy_ativacao")
+    ]
+    with sqlite3.connect(arquivo) as con:
+        con.execute(
+            "CREATE TRIGGER falha_sintetica AFTER INSERT ON ranking_policy_ativacao"
+            " BEGIN SELECT RAISE(ABORT, 'falha sintetica'); END"
+        )
+    resposta = ativar_pesos(cliente, 2)
+    assert codigo(resposta) == (500, "estrategia_falhou")
+    assert "sintetica" not in resposta.text
+    assert pesos(cliente)["ativacoes"] == []
+    assert pesos(cliente)["rascunhos"] == [{**OUTROS, "versao": 2}]
+
+
+def _tem_tabela(arquivo, tabela):
+    with sqlite3.connect(arquivo) as con:
+        return bool(
+            con.execute(
+                "SELECT 1 FROM sqlite_master WHERE name = ?", (tabela,)
+            ).fetchone()
+        )
+
+
+def test_issue_440_icp_de_um_workspace_nao_muda_o_do_outro(saida, cliente):
+    outro = cliente_de(saida, base=ligar_estrategia(saida, "outro-workspace"))
+    rascunhar_icp(outro, ["uf:um_de:SP"])
+    ativar_icp(outro, 1)
+    assert icp(cliente) == {"ativa": None, "rascunhos": [], "ativacoes": []}
+    rascunhar_icp(cliente)
+    assert ativar_icp(cliente, 1).status_code == 200
+    assert icp(cliente)["ativa"]["obrigatorios"] == ["uf:um_de:RJ"]
+    assert icp(outro)["ativa"]["obrigatorios"] == ["uf:um_de:SP"]
+
+
+def test_issue_440_duas_ativacoes_ao_mesmo_tempo_so_uma_vale(cliente):
+    for limiar in (7, 3, 10):
+        rascunhar(cliente, limiar)
+    ativar(cliente, 1)
+    with ThreadPoolExecutor(2) as fios:
+        respostas = list(fios.map(lambda versao: ativar(cliente, versao, 1), (2, 3)))
+    assert sorted(r.status_code for r in respostas) == [200, 409]
+    assert len(politica(cliente)["ativacoes"]) == 2
+
+
+@pytest.mark.parametrize("tipo", ["politica", "icp", "pesos"])
+def test_issue_440_previa_recusa_versao_invalida_ou_inexistente(cliente, saida, tipo):
+    rota = f"{RAIZ}/{tipo}/previa"
+    assert cliente.get(rota).status_code == 422
+    inexistente = cliente.get(rota, params={"versao": 99})
+    assert codigo(inexistente) == (404, "versao_inexistente")
+
+    base = replace(ligar_estrategia(saida), previa=None)
+    sem_servico = cliente_de(saida, base=base).get(rota, params={"versao": 1})
+    assert codigo(sem_servico) == (503, "estrategia_indisponivel")

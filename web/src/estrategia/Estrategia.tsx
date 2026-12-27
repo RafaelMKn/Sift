@@ -31,7 +31,7 @@ export default function Estrategia() {
       {dados && (
         <div className="est-grade">
           <Limiar estrategia={dados} recarregar={recarregar} />
-          <FormularioDePesos iniciais={dados.pesos_iniciais} />
+          <FormularioDePesos estrategia={dados} recarregar={recarregar} />
           <ClienteIdeal icp={dados.icp} recarregar={recarregar} />
         </div>
       )}

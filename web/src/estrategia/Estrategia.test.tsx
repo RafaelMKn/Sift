@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MSG_FORMATO, MSG_SEM_REDE } from "../empresas/fonte";
 import { renderComRota, screen, userEvent, within } from "../test/render";
 import Estrategia from "./Estrategia";
-import type { Estrategia as Dados } from "./fonte";
+import type { Estrategia as Dados, Previa } from "./fonte";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -15,6 +15,7 @@ const PESOS = {
 const VAZIA: Dados = {
   politica: { ativa: null, rascunhos: [], ativacoes: [] },
   icp: { ativa: null, rascunhos: [], ativacoes: [] },
+  pesos: { ativa: null, rascunhos: [], ativacoes: [] },
   limiares: [1, 3, 7, 10],
   pesos_iniciais: PESOS,
 };
@@ -49,10 +50,24 @@ const json = (corpo: unknown, status = 200) =>
 const recusa = (status: number, codigo: string, mensagem: string) =>
   json({ detail: { codigo, mensagem } }, status);
 
+const SEM_PREVIA: Previa = {
+  versao: 2,
+  versoes: { icp: 1, politica: 1, pesos: null },
+  total_de_pares: 0,
+  estados: [],
+  posicoes: [],
+  rankings: [],
+};
+let previa: () => Response = () => json(SEM_PREVIA);
+afterEach(() => {
+  previa = () => json(SEM_PREVIA);
+});
+
 /** Responde a leitura com o estado atual e cada envio com o próximo da fila. */
 function servir(estado: () => Dados, ...envios: Array<() => Response>) {
   const pedido = vi.fn(async (_url: string, init?: RequestInit) => {
-    if (init?.method !== "POST") return json(estado());
+    if (init?.method !== "POST")
+      return _url.includes("/previa") ? previa() : json(estado());
     const proximo = envios.shift();
     if (!proximo) throw new Error("envio não esperado");
     return proximo();
@@ -155,6 +170,10 @@ describe("limiar de Fit", () => {
       "Outra versão entrou em uso.",
     );
     expect(screen.queryByLabelText(/Seu nome/)).toBeNull();
+    // A confirmação saiu da tela: o foco vai para o aviso, e o Tab segue dali (L-127).
+    expect(screen.getByRole("alert")).toHaveFocus();
+    await userEvent.tab();
+    expect(botao("Ativar a versão 2 do limiar")).toHaveFocus();
   });
 
   it("mantém a confirmação quando a gravação falha", async () => {
@@ -176,35 +195,189 @@ describe("limiar de Fit", () => {
 });
 
 describe("pesos", () => {
+  const salvarPesos = () =>
+    regiao("Pesos da ordem da fila").getByRole("button", {
+      name: "Salvar rascunho",
+    });
+  const OUTROS = { ...PESOS, fit: 35, cobertura: 20 };
+  const COM_PESOS: Dados = {
+    ...VAZIA,
+    pesos: {
+      ativa: null,
+      rascunhos: [{ versao: 2, ...OUTROS }],
+      ativacoes: [],
+    },
+  };
+
   it("recusa na tela o que não soma 100, sem enviar", async () => {
     const envios = servir(() => VAZIA);
     abrir();
     await userEvent.clear(
       await screen.findByRole("spinbutton", { name: "Fit" }),
     );
-    await userEvent.click(botao("Conferir pesos"));
+    await userEvent.click(salvarPesos());
     expect(screen.getByRole("alert")).toHaveTextContent("somar 100");
     await userEvent.type(peso("Fit"), "39");
     expect(screen.getByText("Soma: 99 de 100")).toBeVisible();
-    await userEvent.click(botao("Conferir pesos"));
+    await userEvent.click(salvarPesos());
     expect(screen.getByRole("alert")).toHaveTextContent("somar 100");
     expect(envios()).toEqual([]);
+    expect(screen.getByText(/não é\s+chance de compra/)).toBeVisible();
   });
 
-  it("confere no servidor e avisa que ainda não salva", async () => {
+  it("salva o rascunho sem ativar nada", async () => {
+    let atual = VAZIA;
     const envios = servir(
-      () => VAZIA,
-      () => json(PESOS),
+      () => atual,
+      () => {
+        atual = COM_PESOS;
+        return json({ versao: 2, ...OUTROS, criada: true });
+      },
+    );
+    abrir();
+    await userEvent.clear(
+      await screen.findByRole("spinbutton", { name: "Fit" }),
+    );
+    await userEvent.type(peso("Fit"), "35");
+    await userEvent.clear(peso("Cobertura"));
+    await userEvent.type(peso("Cobertura"), "20");
+    await userEvent.click(salvarPesos());
+    expect(
+      await screen.findByRole("button", {
+        name: "Ativar a versão 2 dos pesos",
+      }),
+    ).toBeVisible();
+    expect(envios()).toEqual([["/api/estrategia/pesos/rascunho", OUTROS]]);
+  });
+
+  it("ativa depois da confirmação, sem pedir nem enviar nome", async () => {
+    const envios = servir(
+      () => COM_PESOS,
+      () => json(COM_PESOS),
     );
     abrir();
     await userEvent.click(
-      await screen.findByRole("button", { name: "Conferir pesos" }),
+      await screen.findByRole("button", {
+        name: "Ativar a versão 2 dos pesos",
+      }),
     );
+    expect(envios()).toEqual([]);
+    expect(screen.queryByLabelText(/Seu nome/)).toBeNull();
+    expect(botao("Confirmar ativação")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
     expect(
-      await screen.findByText(/Ainda não é possível salvar/),
+      await screen.findByText("Pesos na versão 2 ativados."),
+    ).toHaveFocus();
+    expect(envios()).toEqual([
+      ["/api/estrategia/pesos/ativacao", { versao: 2, versao_ativa: null }],
+    ]);
+  });
+});
+
+describe("prévia antes de ativar", () => {
+  const par = (alvo_id: string, estado_atual: string, estado_novo: string) => ({
+    alvo_tipo: "empresa",
+    alvo_id,
+    oferta_id: "oferta",
+    estado_atual,
+    estado_novo,
+  });
+  const abrirConfirmacao = async (nome: string) => {
+    abrir();
+    await userEvent.click(await screen.findByRole("button", { name: nome }));
+    return within(await screen.findByRole("form"));
+  };
+  const doLimiar = () => abrirConfirmacao("Ativar a versão 2 do limiar");
+
+  it("separa quem passa a ser e quem deixa de ser acionável", async () => {
+    previa = () =>
+      json({
+        ...SEM_PREVIA,
+        total_de_pares: 51,
+        estados: [
+          par("entra", "ineligible", "actionable"),
+          par("sai", "actionable", "ineligible"),
+          par("fica", "actionable", "actionable"),
+        ],
+      });
+    servir(() => COM_RASCUNHO);
+    const form = await doLimiar();
+    expect(await form.findByText(/Comparadas 3 de 51/)).toBeVisible();
+    const itens = (nome: string) =>
+      within(form.getByRole("list", { name: nome }))
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+    expect(itens("Passam a ser acionáveis")).toEqual([
+      "Empresa entra, oferta oferta: de não passa para acionável",
+    ]);
+    expect(itens("Deixam de ser acionáveis")).toEqual([
+      "Empresa sai, oferta oferta: de acionável para não passa",
+    ]);
+  });
+
+  it("sem empresa qualificada diz que não há o que comparar, sem zero", async () => {
+    servir(() => COM_RASCUNHO);
+    const form = await doLimiar();
+    expect(await form.findByText(/Não há o que comparar/)).toBeVisible();
+    expect(form.queryByText(/acionáveis/)).toBeNull();
+  });
+
+  it("não mostra a prévia de outra versão em uso", async () => {
+    previa = () =>
+      json({
+        ...SEM_PREVIA,
+        versoes: { icp: 1, politica: 3, pesos: null },
+        total_de_pares: 1,
+        estados: [par("entra", "ineligible", "actionable")],
+      });
+    servir(() => COM_RASCUNHO);
+    const form = await doLimiar();
+    expect(await form.findByText(/O que está em uso mudou/)).toBeVisible();
+    expect(form.queryByRole("list")).toBeNull();
+  });
+
+  it("diz quando a prévia não pôde ser calculada", async () => {
+    previa = () => recusa(503, "banco_ocupado", "O banco está ocupado.");
+    servir(() => COM_RASCUNHO);
+    const form = await doLimiar();
+    expect(
+      await form.findByText(/Não foi possível calcular a prévia/),
+    ).toHaveTextContent("O banco está ocupado.");
+  });
+
+  it("nos pesos mostra posição e nota que mudam", async () => {
+    previa = () =>
+      json({
+        ...SEM_PREVIA,
+        total_de_pares: 1,
+        posicoes: [
+          {
+            alvo_tipo: "empresa",
+            alvo_id: "sobe",
+            oferta_id: "oferta",
+            posicao_atual: 2,
+            nota_atual: "70.00",
+            posicao_nova: 1,
+            nota_nova: "82.50",
+          },
+        ],
+        rankings: [{ oferta_id: "outra", situacao: "desatualizado" }],
+      });
+    servir(() => ({
+      ...VAZIA,
+      pesos: {
+        ativa: null,
+        rascunhos: [{ versao: 2, ...PESOS, fit: 35, cobertura: 20 }],
+        ativacoes: [],
+      },
+    }));
+    const form = await abrirConfirmacao("Ativar a versão 2 dos pesos");
+    expect(
+      await form.findByText(
+        "Empresa sobe, oferta oferta: de 2º (nota 70,00) para 1º (nota 82,50)",
+      ),
     ).toBeVisible();
-    expect(envios()).toEqual([["/api/estrategia/pesos/conferencia", PESOS]]);
-    expect(screen.getByText(/não é\s+chance de compra/)).toBeVisible();
+    expect(form.getByText(/desatualizada na oferta outra/)).toBeVisible();
   });
 });
 
