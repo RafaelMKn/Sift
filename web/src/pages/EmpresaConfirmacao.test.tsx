@@ -95,6 +95,7 @@ const daOferta = (
   estado,
   motivos_de_stale: [],
   gates,
+  bloqueio_ativo: false,
 });
 
 const comGates = (...gates: GatesDaOferta[]): Dossie => ({

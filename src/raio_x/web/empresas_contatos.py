@@ -7,7 +7,7 @@ somadas à busca de candidatos daqui. Nada daqui vai para log ou erro.
 
 import re
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -77,6 +77,34 @@ class ContatosBloqueados:
         for dominio in self.dominios:
             try:
                 contato = ContatosDoAlvo(dominios=(dominio,))
+                if self._pega(unidade, contato, self.bloqueios):
+                    return True
+            except ListaRecusada:
+                continue
+        return False
+
+    def no_gate(
+        self,
+        unidade: str | None,
+        contatos: Iterable[tuple[str, str]],
+        dominios: Iterable[str],
+    ) -> bool:
+        """A conferência do gate de bloqueios (`execucao/gates.py`) com os bloqueios de agora.
+
+        `contatos` são pares `(campo, valor)` de telefone e e-mail do alvo, o valor lido e o
+        vigente; `dominios`, os do site da análise. Diferente de `contato`, o ilegível não conta.
+        """
+        if self.do_alvo(unidade):
+            return True
+        candidatos = [ContatosDoAlvo(dominios=(d,)) for d in dominios]
+        candidatos += [
+            ContatosDoAlvo(telefones=(valor,))
+            if campo == "telefone"
+            else ContatosDoAlvo(emails=(valor,))
+            for campo, valor in contatos
+        ]
+        for contato in candidatos:
+            try:
                 if self._pega(unidade, contato, self.bloqueios):
                     return True
             except ListaRecusada:

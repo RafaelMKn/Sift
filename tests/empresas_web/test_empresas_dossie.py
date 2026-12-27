@@ -415,6 +415,8 @@ def test_empresa_sem_nada_gravado(api, tmp_path):
         "edicao_habilitada": False,
         "afirmacoes": [],
         "ofertas": [],
+        "investigacoes": [],
+        "investigacoes_total": 0,
         "linha_do_tempo": [],
         "gates": [],
         "cobertura": [],

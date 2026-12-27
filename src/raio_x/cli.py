@@ -520,6 +520,7 @@ def ligar_empresas(
         restrita,
         avaliar=_avaliacao_do_dossie(raiz, workspace_id, restrita),
         bloqueados=_bloqueados_da_empresa(abrir_dossie),
+        investigacoes=_investigacoes_do_dossie(),
     )
     return BaseDeEmpresas(workspace_id, abrir, dossie)
 
@@ -609,11 +610,45 @@ def _avaliacao_do_dossie(
                 Passo.PREPARAR, alvo.tipo, alvo.id
             )
             if preparada is not None:
-                tipo = preparada[3]["conteudo"].get("tipo_negocio")
-                lidas.append(AvaliacaoDoAlvo(alvo, servico.leitura(alvo), tipo))
+                conteudo = preparada[3]["conteudo"]
+                dominios = preparacoes.dominios_dos_snapshots(
+                    conteudo.get("snapshot_ids") or []
+                )
+                lidas.append(
+                    AvaliacaoDoAlvo(
+                        alvo,
+                        servico.leitura(alvo),
+                        conteudo.get("tipo_negocio"),
+                        tuple(dominios),
+                    )
+                )
         return lidas
 
     return avaliar
+
+
+def _investigacoes_do_dossie() -> (
+    "Callable[[PortasDoDossie, str, str, list[str]], tuple[int, list[dict[str, Any]]]]"
+):
+    """As investigações da empresa, no armazenamento aberto do pedido (#511)."""
+    from raio_x.db.sqlite_dossie_investigacoes import investigacoes_da_empresa
+    from raio_x.execucao.investigacao_modelo import id_da_atualizacao
+
+    def investigacoes(
+        armazenamento: "PortasDoDossie",
+        ws: str,
+        company_id: str,
+        snapshot_ids: list[str],
+    ) -> tuple[int, list[dict[str, Any]]]:
+        return investigacoes_da_empresa(
+            cast("ArmazenamentoSqlite", armazenamento),
+            ws,
+            company_id,
+            snapshot_ids,
+            id_da_atualizacao=id_da_atualizacao,
+        )
+
+    return investigacoes
 
 
 def _bloqueados_da_empresa(

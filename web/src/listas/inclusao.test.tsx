@@ -65,6 +65,8 @@ it("na página da empresa: inclui a unidade como `inclusao_manual`", async () =>
         afirmacoes: [],
         ofertas: [],
         linha_do_tempo: [],
+        investigacoes: [],
+        investigacoes_total: 0,
       }),
     "POST /api/listas/l1/leads": () => json({ alterados: 0 }),
   });
