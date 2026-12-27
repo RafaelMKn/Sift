@@ -22,6 +22,11 @@ ao resultado mantém o texto.
 - A [#470](https://github.com/RafaelMKn/Sift/issues/470) cobre as grafias que
   faltavam. Na dúvida, mascara. Os casos e os pares que não mudam estão em
   `tests/test_catalogo_rfb_cpf_470.py`.
+- A [#475](https://github.com/RafaelMKn/Sift/issues/475) completa o
+  reconhecimento de número parcial em escritas e vizinhanças incomuns. Os casos
+  e os pares que não mudam estão em `tests/test_catalogo_rfb_cpf_475.py`.
+  Limite conhecido: quando a escrita não se distingue da de um telefone ou de
+  outro código, o texto não muda.
 
 ## Conferência da carga
 

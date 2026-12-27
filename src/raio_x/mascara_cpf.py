@@ -1,11 +1,15 @@
-"""Máscara de CPF em texto livre (#129, #213, #313, #470).
+"""Máscara de CPF em texto livre (#129, #213, #313, #470, #475).
 
 Regra comum ao catálogo, ao verificador de resíduos, ao site e à base de empresas.
 """
 
 from __future__ import annotations
 
+import html
 import re
+import unicodedata
+from collections.abc import Callable, Iterator
+from urllib.parse import unquote
 
 # Máscara fixa do CPF no nome empresarial (#129): nenhum dígito, então nada do número
 # original sobrevive nem somado a outro campo.
@@ -41,20 +45,54 @@ _NUMERO_CURTO = re.compile(
     rf"(?<![0-9])(?<![0-9]{_SEPARADOR})(?:[0-9]{_SEPARADOR}?){{8,10}}[0-9]{_FIM_DA_CADEIA}"
 )
 
-# Grafias da #470: posições 3-3-3-2, com dígito ou sinal de ocultação.
-# Os tamanhos são limitados, então o custo cresce só com o tamanho do texto.
-_SINAIS_FORTES = "*＊∗✱✳•●◦∙·⋅"
-_SINAIS = _SINAIS_FORTES + "#_xXｘＸ×"
+# Grafias da #470 e da #475: posições 3-3-3-2, com dígito ou sinal de ocultação. A busca
+# roda numa cópia legível do texto, e só o trecho achado muda no original.
+_SINAIS = "*∗✱✳•●◦∙·⋅#_xX×"
+# Sinais que a cópia legível troca por um dos de cima.
+_EQUIVALENTES = str.maketrans("○■█□Хх", "****Xx")
 _OCULTO = f"[{_SINAIS}]"
 _POSICAO = f"[0-9{_SINAIS}]"
-_ENTRE = r"[\s./\\\-‐-―]{0,3}"
+_ENTRE = r"[\s./\\\-‐-―,:;|'_·•]{0,3}"
+# Uma sequência de sinais é lida desde o começo, então o custo cresce com o tamanho do texto.
+# Dígito colado só impede quando o trecho também começa ou termina em dígito.
+_INICIO = rf"(?<!{_OCULTO}(?={_OCULTO}))(?<![0-9](?=[0-9]))"
 _PARCIAL = re.compile(
-    rf"(?<![0-9{_SINAIS_FORTES}])(?<!{_POSICAO}[./-])"
-    rf"(?P<a>{_OCULTO}{{3,5}}|{_POSICAO}{{3}})(?P<s1>{_ENTRE})"
+    rf"{_INICIO}"
+    rf"(?P<a>{_OCULTO}+|{_POSICAO}{{3}})(?P<s1>{_ENTRE})"
     rf"(?P<b>{_POSICAO}{{3}})(?P<s2>{_ENTRE})"
-    rf"(?P<c>{_POSICAO}{{3}}){_ENTRE}"
-    rf"(?P<d>{_OCULTO}{{2,4}}|{_POSICAO}{{2}})"
-    rf"(?![0-9{_SINAIS_FORTES}])(?![./-]{_POSICAO})"
+    rf"(?P<c>{_POSICAO}{{3}})"
+    rf"(?P<s3>{_ENTRE})"
+    # Sinais seguidos de ".000" já são o começo do número vizinho.
+    rf"(?P<d>{_POSICAO}{{2}}(?![0-9{_SINAIS}])|{_OCULTO}+(?![{_SINAIS}])(?![./][0-9]{{3}}))"
+)
+# Sem os dois últimos: três sinais ou mais, dois blocos de dígitos e nenhum número depois.
+_SEM_FINAL = re.compile(
+    rf"(?<!R\$)(?<!R\$ ){_INICIO}{_OCULTO}{{3,}}{_ENTRE}"
+    rf"[0-9]{{3}}{_ENTRE}[0-9]{{3}}(?!{_ENTRE}[0-9{_SINAIS}])"
+)
+# Os 11 caracteres juntos, com sinais só nas pontas.
+_COLADO = re.compile(
+    rf"(?<![^\W\d_])(?<![0-9{_SINAIS}])(?=[0-9{_SINAIS}]{{11}}(?![0-9{_SINAIS}]))"
+    rf"{_OCULTO}*[0-9]{{6,}}{_OCULTO}*(?![0-9{_SINAIS}])"
+)
+_CELULAR = re.compile(r"[1-9]{2}9")
+# Sinais que também são texto comum: só valem no desenho 3.3.3-2 com os pontos e o hífen.
+_AMBIGUOS = r"\-.?+~$@NAZnaz"
+_PONTUADO = re.compile(
+    rf"(?<![0-9])[{_AMBIGUOS}{_SINAIS}]{{3}}\.?[0-9]{{3}}\.[0-9]{{3}}-"
+    rf"[{_AMBIGUOS}{_SINAIS}]{{1,2}}(?![0-9])"
+)
+# Escapes de URL (um caractere UTF-8), entidades e marcas HTML, espaços seguidos.
+# A máscara já posta não volta a contar como sinal: senão ela come o número vizinho.
+_ESCAPE = re.compile(
+    rf"(?P<mascara>{re.escape(CPF_MASCARA)})|"
+    r"(?P<url>%[0-7][0-9A-Fa-f]|%[CDcd][0-9A-Fa-f]%[89ABab][0-9A-Fa-f]"
+    r"|%[Ee][0-9A-Fa-f](?:%[89ABab][0-9A-Fa-f]){2})"
+    r"|(?P<entidade>&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z]{2,8});)"
+    r"|(?P<marca></?[A-Za-z][^<>]{0,40}>)"
+    r"|(?P<espaco>\s+)"
+    r"|(?P<outro>.)",
+    re.S,
 )
 
 
@@ -66,6 +104,46 @@ def _copia_de_busca(nome: str) -> str:
     return "".join(str(int(c)) if c.isdecimal() else c for c in nome)
 
 
+def _ler(achado: re.Match[str]) -> str:
+    """O trecho como se lê: sem escape, largura cheia nem caractere invisível."""
+    trecho = achado.group()
+    if achado.lastgroup == "mascara":
+        return "¤"
+    if achado.lastgroup == "marca":
+        return ""
+    if achado.lastgroup == "espaco":
+        return " "
+    if achado.lastgroup == "url":
+        trecho = unquote(trecho)
+    elif achado.lastgroup == "entidade":
+        trecho = html.unescape(trecho)
+    return "".join(_ler_caractere(c) for c in trecho)
+
+
+def _ler_caractere(c: str) -> str:
+    # Sobrescritos e afins continuam como estão: não são decimais.
+    if unicodedata.category(c) != "No":
+        c = unicodedata.normalize("NFKC", c)
+    return "".join(
+        str(unicodedata.decimal(x)) if x.isdecimal() else " " if x.isspace() else x
+        for x in c.translate(_EQUIVALENTES).replace("\u2212", "-")
+        if unicodedata.category(x) != "Cf"
+    )
+
+
+def _copia_legivel(nome: str) -> tuple[str, list[int], list[int]]:
+    """A cópia e, para cada caractere dela, onde começa e termina no original."""
+    partes: list[str] = []
+    inicios: list[int] = []
+    fins: list[int] = []
+    for achado in _ESCAPE.finditer(nome):
+        lido = _ler(achado)
+        partes.append(lido)
+        inicios.extend([achado.start()] * len(lido))
+        fins.extend([achado.end()] * len(lido))
+    return "".join(partes), inicios, fins
+
+
 def _cpf_parcial(achado: re.Match[str]) -> bool:
     """Exige dígito e ocultação. Bloco misturado só vale com os pontos do CPF."""
     blocos = achado.group("a", "b", "c", "d")
@@ -74,18 +152,65 @@ def _cpf_parcial(achado: re.Match[str]) -> bool:
         c in "0123456789" for c in texto
     ):
         return False
+    if not (_inicio_plausivel(achado) and _final_plausivel(achado)):
+        return False
     inteiros = all(b.isdecimal() or all(c in _SINAIS for c in b) for b in blocos)
     return inteiros or ("." in achado["s1"] and "." in achado["s2"])
 
 
+def _inicio_plausivel(achado: re.Match[str]) -> bool:
+    """Um ou dois sinais no começo não podem ser o fim de uma palavra ou de um código."""
+    a, b, c = achado.group("a", "b", "c")
+    if len(a) >= 3 or not all(x in _SINAIS for x in a):
+        return True
+    antes = achado.string[max(0, achado.start() - 1) : achado.start()]
+    return (b + c).isdecimal() and not antes.isalpha()
+
+
+def _final_plausivel(achado: re.Match[str]) -> bool:
+    """Vírgula em valor é centavo; um sinal colado ao terceiro bloco é texto."""
+    s3, d = achado.group("s3", "d")
+    antes = achado.string[max(0, achado.start() - 3) : achado.start()]
+    if "," in s3 and (any(x.isdecimal() for x in d) or "R$" in antes):
+        return False
+    return not (len(d) == 1 and not s3 and d in _SINAIS)
+
+
+def _aceitos(
+    padrao: re.Pattern[str], copia: str, aceita: Callable[[re.Match[str]], bool]
+) -> Iterator[tuple[int, int]]:
+    """Um achado recusado não esconde outro que começa dentro dele."""
+    posicao = 0
+    while achado := padrao.search(copia, posicao):
+        if aceita(achado):
+            yield achado.span()
+            posicao = achado.end()
+        else:
+            posicao = achado.start() + 1
+
+
+def _colado_sensivel(achado: re.Match[str]) -> bool:
+    texto = achado.group()
+    return any(c in _SINAIS for c in texto) and not _CELULAR.match(texto)
+
+
+def _achados_parciais(copia: str) -> Iterator[tuple[int, int]]:
+    yield from _aceitos(_PARCIAL, copia, _cpf_parcial)
+    yield from _aceitos(_COLADO, copia, _colado_sensivel)
+    for padrao in (_SEM_FINAL, _PONTUADO):
+        yield from (achado.span() for achado in padrao.finditer(copia))
+
+
 def _mascarar_parciais(nome: str) -> str:
+    copia, inicios, fins = _copia_legivel(nome)
     partes: list[str] = []
     inicio = 0
-    for achado in _PARCIAL.finditer(_copia_de_busca(nome)):
-        if not _cpf_parcial(achado):
+    for de, ate in sorted(_achados_parciais(copia)):
+        if inicios[de] < inicio:
+            inicio = max(inicio, fins[ate - 1])
             continue
-        partes.extend((nome[inicio : achado.start()], CPF_MASCARA))
-        inicio = achado.end()
+        partes.extend((nome[inicio : inicios[de]], CPF_MASCARA))
+        inicio = fins[ate - 1]
     partes.append(nome[inicio:])
     return "".join(partes)
 
@@ -105,18 +230,37 @@ def _mascarar_documentos(nome: str) -> str:
     return "".join(partes)
 
 
-def mascarar_cpf_no_nome(nome: str) -> str:
-    """Protege CPF antes de gravar, exibir, buscar ou contar (#129, #213, #313)."""
+def _estabilizar(nome: str, parciais: bool) -> str:
     # Repete até estabilizar: trocar uma sequência pode deixar a vizinha como cadeia própria
     # (`<CPF> <9 dígitos>`), e a segunda aplicação da máscara não pode mudar o resultado.
-    # Cada volta troca dígitos por `*`, então o laço termina.
+    # Cada volta troca dígitos ou sinais pela máscara inteira, até nada mais mudar.
     while True:
         # O parcial vem antes: senão a regra de 9 dígitos deixa sobra da ocultação.
-        completo = _mascarar_documentos(_mascarar_parciais(nome))
+        completo = _mascarar_documentos(_mascarar_parciais(nome) if parciais else nome)
         mascarado = _NUMERO_CURTO.sub(CPF_MASCARA, completo)
         if mascarado == nome:
             return nome
         nome = mascarado
+
+
+def _digitos_visiveis(texto: str) -> str:
+    return "".join(c for c in texto if c.isdecimal())
+
+
+def _sem_digito_novo(saida: str, referencia: str) -> bool:
+    """Os dígitos que sobram na saída também sobram na referência, na mesma ordem."""
+    resto = iter(_digitos_visiveis(referencia))
+    return all(c in resto for c in _digitos_visiveis(saida))
+
+
+def mascarar_cpf_no_nome(nome: str) -> str:
+    """Protege CPF antes de gravar, exibir, buscar ou contar (#129, #213, #313)."""
+    saida = _estabilizar(nome, parciais=True)
+    # A regra parcial nunca descobre o que as demais regras sozinhas escondem (#475).
+    completo = _estabilizar(nome, parciais=False)
+    if _sem_digito_novo(saida, completo):
+        return saida
+    return _estabilizar(completo, parciais=True)
 
 
 def cpf_valido(numero: str) -> bool:
