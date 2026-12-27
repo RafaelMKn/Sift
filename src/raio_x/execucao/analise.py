@@ -297,6 +297,46 @@ class ServicoAnalise:
                 self._enfileirar(run, Passo.PREPARAR, investigation_run_id)
             return run
 
+    def _analises_anteriores(
+        self, prospecting_run_id: str
+    ) -> tuple[
+        dict[Alvo, str],
+        dict[tuple[Alvo, str], str],
+        list[tuple[str, str, Alvo, dict[str, str]]],
+    ]:
+        """Das análises da prospecção: origens, últimas tentativas e reanálises abertas."""
+        origens: dict[Alvo, str] = {}
+        tentativas: dict[tuple[Alvo, str], str] = {}
+        abertas: list[tuple[str, str, Alvo, dict[str, str]]] = []
+        for linha in self._db.analises_da_prospeccao(
+            prospecting_run_id, Passo.PREPARAR
+        ):
+            run, estado = linha["investigation_run_id"], linha["estado"]
+            pedido = reanalise.ler_escopo(linha["escopo"])
+            gravado = linha["resultado_parcial"]
+            plano = (
+                None if gravado is None else _plano_de(json.loads(gravado)["conteudo"])
+            )
+            if pedido and estado in _ABERTAS:
+                # Antes do passo 1, vale o que o pedido anotou; depois, o congelado.
+                cobertas = (
+                    pedido.ofertas
+                    if plano is None
+                    else {o.oferta_id: reanalise.marca(o) for o in plano.ofertas}
+                )
+                abertas.append((run, estado, pedido.alvo, cobertas))
+            elif estado not in _ABERTAS and plano and plano.resolucao.alvo:
+                itens = self._itens(run)
+                # Sem chegar à cobertura, a análise não registrou os Claims da origem.
+                if not pedido and any(i["acao"] == Passo.COBERTURA for i in itens):
+                    origens[plano.resolucao.alvo] = run
+                for i in itens:
+                    if i["acao"] == Passo.OPORTUNIDADE and i["estado"] == "concluido":
+                        tentativas[plano.resolucao.alvo, i["escopo"]] = i[
+                            "resultado_parcial"
+                        ]["oferta"]["codigo_da_ia"]
+        return origens, tentativas, abertas
+
     def reanalisar(
         self, prospecting_run_id: str, *, tokens: int
     ) -> ReanaliseDaProspeccao:
@@ -307,39 +347,7 @@ class ServicoAnalise:
         p = prospecting_run_id
         with self.arm.execucao.transacao():
             atuais = {o.oferta_id: o for o in self._ofertas()}
-            origens: dict[Alvo, str] = {}
-            tentativas: dict[tuple[Alvo, str], str] = {}
-            abertas: list[tuple[str, str, Alvo, dict[str, str]]] = []
-            for linha in self._db.analises_da_prospeccao(p, Passo.PREPARAR):
-                run, estado = linha["investigation_run_id"], linha["estado"]
-                pedido = reanalise.ler_escopo(linha["escopo"])
-                gravado = linha["resultado_parcial"]
-                plano = (
-                    None
-                    if gravado is None
-                    else _plano_de(json.loads(gravado)["conteudo"])
-                )
-                if pedido and estado in _ABERTAS:
-                    # Antes do passo 1, vale o que o pedido anotou; depois, o congelado.
-                    cobertas = (
-                        pedido.ofertas
-                        if plano is None
-                        else {o.oferta_id: reanalise.marca(o) for o in plano.ofertas}
-                    )
-                    abertas.append((run, estado, pedido.alvo, cobertas))
-                elif estado not in _ABERTAS and plano and plano.resolucao.alvo:
-                    itens = self._itens(run)
-                    # Sem chegar à cobertura, a análise não registrou os Claims da origem.
-                    if not pedido and any(i["acao"] == Passo.COBERTURA for i in itens):
-                        origens[plano.resolucao.alvo] = run
-                    for i in itens:
-                        if (
-                            i["acao"] == Passo.OPORTUNIDADE
-                            and i["estado"] == "concluido"
-                        ):
-                            tentativas[plano.resolucao.alvo, i["escopo"]] = i[
-                                "resultado_parcial"
-                            ]["oferta"]["codigo_da_ia"]
+            origens, tentativas, abertas = self._analises_anteriores(p)
             faltam: dict[Alvo, dict[str, str]] = {}
             execucoes: dict[str, ExecucaoDaReanalise] = {}
             a_refazer = {
