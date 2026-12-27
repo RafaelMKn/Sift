@@ -9,10 +9,10 @@ from typing import Annotated
 from fastapi import FastAPI, Path
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
-from raio_x.execucao.confirmacao_de_site import (
+from raio_x.execucao.confirmacao_de_site_modelo import (
     Confirmacao,
     ConfirmacaoRecusada,
-    ServicoDeConfirmacao,
+    PortaDeConfirmacao,
 )
 from raio_x.web.listas import ErroDasListas, _erros, _recusas
 
@@ -39,7 +39,7 @@ _RECUSAS = {
 class Confirmacoes:
     """Uma conexão por uso, no Workspace do servidor."""
 
-    abrir: Callable[[], AbstractContextManager[ServicoDeConfirmacao]]
+    abrir: Callable[[], AbstractContextManager[PortaDeConfirmacao]]
 
 
 class PedidoDeConfirmacao(BaseModel):

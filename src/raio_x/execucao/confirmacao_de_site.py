@@ -14,9 +14,12 @@ from typing import Any
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.empresas import Alvo, validar_workspace
-from raio_x.erros import ErroSift
 from raio_x.evidencias import Evidence, ServicoEvidencias
 from raio_x.evidencias.servico import recortes_do_site
+from raio_x.execucao.confirmacao_de_site_modelo import (
+    Confirmacao,
+    ConfirmacaoRecusada,
+)
 from raio_x.execucao.eventos import agora_utc, novo_id as _novo_id
 from raio_x.frescor import PoliticaFrescor
 from raio_x.verificacao_evidencia import _textos_pagina, trecho_na_pagina
@@ -35,28 +38,6 @@ __all__ = [
 MAX_NOME = 200
 MAX_MOTIVO = 2000
 _SEM_CNPJ = "sem_cnpj"
-
-
-class ConfirmacaoRecusada(ErroSift, ValueError):
-    """A mensagem é só o código: nenhum valor recebido aparece nela."""
-
-    def __init__(self, codigo: str) -> None:
-        super().__init__(codigo)
-        self.codigo = codigo
-
-
-@dataclass(frozen=True, slots=True)
-class Confirmacao:
-    confirmacao_id: str
-    establishment_id: str
-    dominio: str = field(repr=False)
-    evidence_id: str
-    confirmado_por: str = field(repr=False)
-    motivo: str = field(repr=False)
-    criado_em: str
-    desfeito_por: str | None = field(default=None, repr=False)
-    motivo_da_anulacao: str | None = field(default=None, repr=False)
-    desfeita_em: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

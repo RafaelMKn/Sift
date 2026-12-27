@@ -150,6 +150,7 @@ raio_x.execucao.cadastro
 raio_x.execucao.captura
 raio_x.execucao.ciclo
 raio_x.execucao.confirmacao_de_site
+raio_x.execucao.confirmacao_de_site_modelo
 raio_x.execucao.criterios_icp
 raio_x.execucao.eventos
 raio_x.execucao.fila
