@@ -112,7 +112,7 @@ describe("dossiê", () => {
     const r = await regiao("Afirmações por rubrica");
     for (const frase of [
       "Nenhuma evidência sustenta esta afirmação.",
-      "O valor fica oculto porque a fonte é restrita.",
+      "O valor fica oculto porque a fonte é restrita ou para proteger dados pessoais.",
       "As fontes dizem coisas diferentes: confira antes de usar.",
       "A coleta passou do prazo de validade.",
     ])
@@ -196,6 +196,17 @@ describe("dossiê", () => {
       await screen.findByText("Nenhuma investigação registrada."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("mostra o texto fixo no item do briefing que o servidor ocultou", async () => {
+    const oculto = "Texto oculto: pode conter o endereço.";
+    const novo = structuredClone(DOSSIE);
+    novo.ofertas[0].analises[0].briefing.hipoteses = [oculto];
+    novo.ofertas[0].analises[0].briefing.perguntas = [oculto];
+    abrir(() => json(novo));
+    expect(await screen.findByText(`Pergunta: ${oculto}`)).toBeInTheDocument();
+    const hipotese = document.querySelector('[data-tipo="hipotese"]');
+    expect(hipotese).toHaveTextContent(oculto);
   });
 
   it("grava a edição uma vez, limpa o erro antigo e mostra a versão nova", async () => {

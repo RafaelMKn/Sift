@@ -829,3 +829,39 @@ def test_issue_329_cria_rascunho_e_ativa_o_limiar_pelo_teclado(
     nome.press("Enter")
     expect(pagina.get_by_text("Cliente ideal na versão 1 ativado.")).to_be_focused()
     _nada_passa_da_largura(pagina)
+
+
+@pytest.mark.parametrize("largura", [375, 1280])
+def test_issue_440_cria_rascunho_e_ativa_os_pesos_pelo_teclado(
+    pagina: Page, app_url: str, largura
+):
+    from playwright.sync_api import expect
+
+    pagina.set_viewport_size({"width": largura, "height": 800})
+    pagina.goto(f"{app_url}/estrategia")
+    pesos = pagina.get_by_role("region", name="Pesos da ordem da fila")
+    iniciais = pesos.get_by_text("(iniciais)")
+    expect(iniciais).to_be_visible()
+    pesos.get_by_role("spinbutton", name="Fit").fill("35")
+    pesos.get_by_role("spinbutton", name="Cobertura").fill("20")
+    pesos.get_by_role("button", name="Salvar rascunho").press("Enter")
+    ativar = pagina.get_by_role("button", name="Ativar a versão 2 dos pesos")
+    expect(ativar).to_be_visible()
+    expect(iniciais).to_be_visible()  # o rascunho não muda o que está em uso
+
+    ativar.press("Enter")
+    # A prévia aparece antes de confirmar, com ou sem ranking para comparar.
+    expect(
+        pesos.get_by_text(
+            re.compile("Não há o que comparar|desatualizada|para ordenar|Mudam de")
+        ).first
+    ).to_be_visible()
+    confirmar = pagina.get_by_role("button", name="Confirmar ativação")
+    expect(confirmar).to_be_focused()
+    expect(pagina.get_by_label("Seu nome")).to_have_count(0)
+    confirmar.press("Enter")
+    expect(pagina.get_by_text("Pesos na versão 2 ativados.")).to_be_focused()
+    pagina.reload()
+    expect(pesos.get_by_text("Em uso: Fit 35")).to_be_visible()
+    expect(ativar).to_have_count(0)
+    _nada_passa_da_largura(pagina)

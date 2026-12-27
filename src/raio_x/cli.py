@@ -520,19 +520,25 @@ def ligar_estrategia(
     @contextmanager
     def abrir() -> Iterator[Any]:
         with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
-            yield armazenamento.qualificacoes
+            yield armazenamento
 
-    return Estrategia(workspace_id, abrir)
+    def previa(armazenamento, **rascunho):
+        from raio_x.execucao.analise import fonte_restrita_por_politica
+        from raio_x.execucao.qualificacao import ServicoQualificacao
+
+        servico = ServicoQualificacao(
+            armazenamento,
+            workspace_id,
+            ofertas=_ofertas_do_portfolio(Path(saida), workspace_id),
+            fonte_restrita=fonte_restrita_por_politica,
+        )
+        return servico.previa_de_rascunho(**rascunho)
+
+    return Estrategia(workspace_id, abrir, previa=previa)
 
 
-def _raiz_do_catalogo(a) -> str | None:
-    """A raiz do catálogo que liga a prospecção: `--catalogo` vence `SIFT_CATALOGO_RAIZ`."""
-    return a.catalogo or os.environ.get("SIFT_CATALOGO_RAIZ") or None
-
-
-def _analise_de(saida: Path, catalogo: str | None, workspace_id: str):
-    """O que a análise durável precisa da composição: ofertas, cadastro e IA (#414)."""
-    from raio_x.execucao.analise import ServicoAnalise, fonte_restrita_por_politica
+def _ofertas_do_portfolio(saida: Path, workspace_id: str):
+    """As ofertas do Portfólio, na forma que a análise e a qualificação leem."""
     from raio_x.oportunidades import OfertaAnalisada
 
     def ofertas():
@@ -549,6 +555,20 @@ def _analise_de(saida: Path, catalogo: str | None, workspace_id: str):
             )
             for o in Portfolio(saida).listar()
         ]
+
+    return ofertas
+
+
+def _raiz_do_catalogo(a) -> str | None:
+    """A raiz do catálogo que liga a prospecção: `--catalogo` vence `SIFT_CATALOGO_RAIZ`."""
+    return a.catalogo or os.environ.get("SIFT_CATALOGO_RAIZ") or None
+
+
+def _analise_de(saida: Path, catalogo: str | None, workspace_id: str):
+    """O que a análise durável precisa da composição: ofertas, cadastro e IA (#414)."""
+    from raio_x.execucao.analise import ServicoAnalise, fonte_restrita_por_politica
+
+    ofertas = _ofertas_do_portfolio(saida, workspace_id)
 
     def ia():
         from raio_x.analise import cliente_anthropic
@@ -669,13 +689,20 @@ def _avisar_fila_de_leitura(saida) -> None:
     )
 
 
-def _dominios_do_alvo(empresas, ws: str, tipo: str, alvo_id: str) -> list[str]:
-    if tipo == "establishment":
-        unidade = empresas.obter_estabelecimento(ws, alvo_id)
-        alvo_id = unidade["company_id"] if unidade else ""
-    lida = empresas.ler_empresa(ws, alvo_id, ()) if alvo_id else None
-    recursos = lida["recursos"] if lida else []
-    return [r["valor"] for r in recursos if r["tipo"] == "dominio"]
+def _dominios_dos_alvos(
+    empresas, ws: str, alvos: list[tuple[str, str]]
+) -> list[tuple[str, ...]]:
+    """Os domínios de cada alvo `(tipo, id)`, na ordem; a unidade usa os da empresa dona."""
+    from raio_x.exportar import Exportacoes
+
+    donas = []
+    for tipo, alvo_id in alvos:
+        if tipo == "establishment":
+            unidade = empresas.obter_estabelecimento(ws, alvo_id)
+            alvo_id = unidade["company_id"] if unidade else ""
+        donas.append(alvo_id)
+    dominios = empresas.dominios_para_bloqueio(ws, donas, Exportacoes.de_plataforma)
+    return [dominios[i] for i in donas]
 
 
 def ligar_bloqueios(
@@ -711,20 +738,25 @@ def ligar_bloqueios(
                 vigente=lambda *_: None,
                 contatos=lambda *_: (None, ContatosDoAlvo()),
             )
+            de_empresa = []
             for gravado in listas.historico_de_bloqueios(workspace_id):
                 bloqueio = gravado.bloqueio
                 if not bloqueio.ativo:
                     continue
-                alvo = dos_alvos.get(bloqueio.tipo)
-                if alvo is None:
+                if bloqueio.tipo in dos_alvos:
+                    de_empresa.append(bloqueio)
+                else:
                     bloqueios.append(bloqueio)
-                    continue
-                for dominio in _dominios_do_alvo(
-                    armazenamento.empresas, workspace_id, alvo, bloqueio.valor
-                ):
-                    bloqueios.append(
-                        replace(bloqueio, tipo=TipoDeBloqueio.DOMINIO, valor=dominio)
-                    )
+            por_alvo = _dominios_dos_alvos(
+                armazenamento.empresas,
+                workspace_id,
+                [(dos_alvos[b.tipo], b.valor) for b in de_empresa],
+            )
+            for bloqueio, dominios in zip(de_empresa, por_alvo, strict=True):
+                bloqueios += [
+                    replace(bloqueio, tipo=TipoDeBloqueio.DOMINIO, valor=dominio)
+                    for dominio in dominios
+                ]
         return aplicar_bloqueios(lojas, bloqueios, workspace_id)
 
     return sem_bloqueados
@@ -746,6 +778,7 @@ def ligar_listas(
     leem os contatos do próprio banco para conferir os bloqueios.
     """
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.exportar import Exportacoes
     from raio_x.listas.servico import ListasGravadas
     from raio_x.web.listas import Listas
 
@@ -760,7 +793,9 @@ def ligar_listas(
                 else qualificacao(armazenamento)
             )
             yield ListasGravadas(
-                armazenamento.listas, vigente=vigente, contatos=contatos
+                armazenamento.listas.para_bloqueio(Exportacoes.de_plataforma),
+                vigente=vigente,
+                contatos=contatos,
             )
 
     return Listas(workspace_id, abrir, qualificada=qualificacao is not None)

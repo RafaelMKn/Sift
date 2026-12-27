@@ -5,6 +5,8 @@ sem sobrescrever (`ON CONFLICT DO NOTHING`) e informa se a linha foi criada. A p
 satisfeita por tipagem estrutural; o domínio não é importado aqui (a Infraestrutura não
 depende do Domínio).
 
+`dominios_para_bloqueio` diz por quais domínios o bloqueio de uma Company vale (#467).
+
 `ler_base` e `ler_empresa` são a leitura da base de empresas (#322), usada pela `web` por injeção:
 devolvem as linhas gravadas, de um só instante do banco, e deixam para quem chama o filtro, a
 ordem, a máscara e o estado de cada valor. O valor de uma leitura restrita não sai daqui.
@@ -27,6 +29,10 @@ _RECURSO = "workspace_id, tipo, valor_canonico, criado_em"
 # Política de fonte das ocorrências migradas do Beta (a de `raio_x.migracao_beta`, que esta camada
 # não importa); um teste compara as duas.
 POLITICA_DA_MIGRACAO = "legado-beta"
+
+# As fontes da leitura de página (a de `raio_x.evidencias`, que esta camada não importa); um teste
+# compara as duas. Fonte de catálogo fica de fora.
+FONTES_SITE = frozenset({"site", "Sites das empresas (HTTPX + lxml, Extruct)"})
 
 # O alvo é uma Company ou uma unidade: a junção leva os dois à Company.
 _UNIDADE_DO_ALVO = (
@@ -117,26 +123,56 @@ FROM lida
 WHERE 1 = 1"""  # noqa: S608 — só constantes.
 
 # Recurso não tem coluna de Company: o caminho é a leitura com alvo ou a ocorrência do Lead migrado.
-_RECURSOS_DA_COMPANY = f"""
-WITH ocorrencia AS (
-    SELECT o.occurrence_id
+_OCORRENCIAS = f"""
+ocorrencia AS (
+    SELECT {_COMPANY_DO_ALVO.format(t="o")} AS company_id, o.occurrence_id
     FROM field_observation o {_UNIDADE_DO_ALVO.format(t="o")}
     WHERE o.workspace_id = :ws AND o.alvo_tipo IS NOT NULL
-      AND {_COMPANY_DO_ALVO.format(t="o")} = :company
+      AND {_COMPANY_DO_ALVO.format(t="o")} IN (SELECT value FROM json_each(:companies))
     UNION
-    SELECT s.occurrence_id
+    SELECT m.company_id, s.occurrence_id
     FROM migracao_lead m
     JOIN source_occurrence s ON s.workspace_id = m.workspace_id
      AND s.referencia_de_origem = m.origem || '/' || m.id_legado
      AND s.politica_fonte = :politica_da_migracao
-    WHERE m.workspace_id = :ws AND m.company_id = :company
-)
+    WHERE m.workspace_id = :ws
+      AND m.company_id IN (SELECT value FROM json_each(:companies))
+)"""  # noqa: S608 — só constantes.
+
+_RECURSOS_DA_COMPANY = f"""
+WITH {_OCORRENCIAS}
 SELECT s.recurso_tipo AS tipo, s.recurso_valor AS valor, s.fonte, s.criado_em,
        (SELECT MAX(n.capturado_em) FROM snapshot n
         WHERE n.workspace_id = s.workspace_id AND n.occurrence_id = s.occurrence_id) AS lido_em
 FROM ocorrencia
 JOIN source_occurrence s ON s.workspace_id = :ws AND s.occurrence_id = ocorrencia.occurrence_id
 ORDER BY s.rowid"""  # noqa: S608 — só constantes.
+
+# A leitura de site não tem alvo (ADR 0010): o domínio lido chega à Company pelo Claim e a prova
+# dele até a página (#467). `pagina` só vem nesse caminho. O `CROSS JOIN` fixa a ordem: parte das
+# Companies pedidas, não dos Claims do Workspace.
+_DOMINIOS_PARA_BLOQUEIO = f"""
+WITH {_OCORRENCIAS}, alvo AS (
+    SELECT value AS company_id, 'company' AS tipo, value AS id FROM json_each(:companies)
+    UNION ALL
+    SELECT e.company_id, 'establishment', e.establishment_id
+    FROM json_each(:companies) j
+    CROSS JOIN establishment e ON e.workspace_id = :ws AND e.company_id = j.value
+)
+SELECT ocorrencia.company_id, s.recurso_valor AS dominio, NULL AS pagina
+FROM ocorrencia
+JOIN source_occurrence s ON s.workspace_id = :ws AND s.occurrence_id = ocorrencia.occurrence_id
+WHERE s.recurso_tipo = 'dominio'
+UNION
+SELECT a.company_id, s.recurso_valor, s.referencia_de_origem
+FROM alvo a
+CROSS JOIN claim k ON k.workspace_id = :ws AND k.alvo_tipo = a.tipo AND k.alvo_id = a.id
+CROSS JOIN claim_evidence_ref r ON r.workspace_id = :ws AND r.claim_id = k.claim_id
+CROSS JOIN claim_evidence ce ON ce.workspace_id = :ws AND ce.evidence_id = r.evidence_id
+CROSS JOIN snapshot sn ON sn.workspace_id = :ws AND sn.snapshot_id = ce.snapshot_id
+CROSS JOIN source_occurrence s ON s.workspace_id = :ws AND s.occurrence_id = sn.occurrence_id
+WHERE r.relevancia = 'sustenta' AND s.recurso_tipo = 'dominio'
+  AND s.fonte IN (SELECT value FROM json_each(:fontes))"""  # noqa: S608 — só constantes.
 
 
 @contextmanager
@@ -346,22 +382,27 @@ class EmpresasSqlite:
     def ler_base(
         self, workspace_id: str, campos: Sequence[str]
     ) -> dict[str, list[Linha]]:
-        """Companies, unidades, apelidos, leituras com alvo e Claims, na ordem de gravação."""
+        """Companies, unidades, apelidos e leituras com alvo, na ordem de gravação.
+
+        `claims` vem vazio: a lista não os usa, e só `ler_empresa` os lê (#467).
+        """
         with _leitura(self._c.tx) as tx:
-            return self._linhas(tx, workspace_id, campos, None)
+            return self._linhas(tx, workspace_id, campos, None, com_claims=False)
 
     @traduzindo
     def ler_empresa(
         self, workspace_id: str, company_id: str, campos: Sequence[str]
     ) -> dict[str, list[Linha]] | None:
-        """O mesmo de `ler_base`, de uma Company só, com os recursos; `None` se ela não é do Workspace."""
+        """O de `ler_base`, de uma Company só, com Claims e recursos; `None` se não é do Workspace."""
         with _leitura(self._c.tx) as tx:
-            linhas = self._linhas(tx, workspace_id, campos, [company_id])
+            linhas = self._linhas(
+                tx, workspace_id, campos, [company_id], com_claims=True
+            )
             if not linhas["companies"]:
                 return None
             parametros = {
                 "ws": workspace_id,
-                "company": company_id,
+                "companies": json.dumps([company_id]),
                 "politica_da_migracao": POLITICA_DA_MIGRACAO,
             }
             linhas["recursos"] = todos(tx.execute(_RECURSOS_DA_COMPANY, parametros))
@@ -389,7 +430,35 @@ class EmpresasSqlite:
                 )
             )
             companies += [str(x["company_id"]) for x in donas]
-            return self._linhas(tx, workspace_id, campos, companies)
+            return self._linhas(tx, workspace_id, campos, companies, com_claims=False)
+
+    @traduzindo
+    def dominios_para_bloqueio(
+        self,
+        workspace_id: str,
+        company_ids: Sequence[str],
+        de_plataforma: Callable[[str], bool],
+    ) -> dict[str, tuple[str, ...]]:
+        """Os domínios pelos quais o bloqueio de cada Company vale, em uma consulta só.
+
+        Os dos recursos dela e os do site lido pela fila (#467). Do site, fica fora a página ou o
+        domínio que `de_plataforma` reconhece como de terceiro. Toda Company pedida vem na
+        resposta; a sem domínio, a inexistente e a de outro Workspace vêm vazias.
+        """
+        parametros = {
+            "ws": workspace_id,
+            "companies": json.dumps(list(company_ids)),
+            "politica_da_migracao": POLITICA_DA_MIGRACAO,
+            "fontes": json.dumps(sorted(FONTES_SITE)),
+        }
+        achados: dict[str, set[str]] = {i: set() for i in company_ids}
+        for linha in todos(self._c.tx.execute(_DOMINIOS_PARA_BLOQUEIO, parametros)):
+            dominio, pagina = str(linha["dominio"]), linha["pagina"]
+            if pagina is None or not (
+                de_plataforma(str(pagina)) or de_plataforma(f"https://{dominio}/")
+            ):
+                achados[str(linha["company_id"])].add(dominio)
+        return {i: tuple(sorted(d)) for i, d in achados.items()}
 
     def _vedadas(self, tx: sqlite3.Connection, workspace_id: str) -> list[str]:
         if self._fonte_restrita is None:
@@ -411,6 +480,8 @@ class EmpresasSqlite:
         workspace_id: str,
         campos: Sequence[str],
         company_ids: Sequence[str] | None,
+        *,
+        com_claims: bool,
     ) -> dict[str, list[Linha]]:
         """`company_ids` limita a leitura a essas Companies; `None` é o Workspace inteiro."""
         consultas = {
@@ -418,8 +489,9 @@ class EmpresasSqlite:
             "unidades": (_BASE_UNIDADES, "company_id", "rowid"),
             "apelidos": (_BASE_APELIDOS, _COMPANY_DO_ALVO.format(t="a"), "a.rowid"),
             "leituras": (_BASE_LEITURAS, _COMPANY_DO_ALVO.format(t="o"), "o.rowid"),
-            "claims": (_BASE_CLAIMS, "company_id", "ordem"),
         }
+        if com_claims:
+            consultas["claims"] = (_BASE_CLAIMS, "company_id", "ordem")
         parametros = {
             "ws": workspace_id,
             "campos": json.dumps(list(campos)),
@@ -427,7 +499,7 @@ class EmpresasSqlite:
             "vedadas": json.dumps(self._vedadas(tx, workspace_id)),
         }
         so_estas = " AND {} IN (SELECT value FROM json_each(:companies))"
-        return {
+        return {"claims": []} | {
             nome: todos(
                 tx.execute(
                     sql

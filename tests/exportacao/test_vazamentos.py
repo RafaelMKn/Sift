@@ -169,7 +169,6 @@ def test_contato_no_trecho_nao_chega_ao_arquivo(banco, grafia):
     "texto",
     [
         "CNPJ 11.222.333/0001-81 conferido.",
-        "CEP 01000-000 atendido.",
         "Aberta em 10/03/2015 e revista em 2026-01-15.",
         "Planos a partir de R$ 1.299,90 ao mês.",
         "Atende das 9 às 18, desde 2015, em 3 lojas.",

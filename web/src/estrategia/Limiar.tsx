@@ -18,6 +18,7 @@ export function Limiar({ estrategia, recarregar }: Props) {
       id="est-limiar"
       titulo="Limiar de Fit"
       de="do limiar"
+      previa={{ tipo: "politica", ativa: ativa?.versao ?? null }}
       recarregar={recarregar}
       cabecalho={
         <>

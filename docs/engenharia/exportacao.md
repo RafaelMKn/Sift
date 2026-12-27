@@ -12,7 +12,7 @@ O pacote [`raio_x.exportar`](../../src/raio_x/exportar/) tem dois caminhos: o CS
 
 Com bloqueio ativo, célula de texto da linha (inclusive `url_bruta`, `url_final` e `motivo_status`) que escreve um telefone ou e-mail bloqueado também sai vazia e entra na contagem.
 
-O bloqueio de Company ou de unidade vale pelo domínio do site dela. O CSV da fila não exige o gate `contato`.
+O bloqueio de Company ou de unidade vale pelos domínios dela, no CSV da fila e na entrega de lista: os dos recursos ligados à empresa e o do site lido pela fila de investigação. O site lido se liga à empresa pelas afirmações (Claims) gravadas, até a página de origem; rede social, marketplace, agregador de links e fonte de catálogo não viram domínio da empresa. O CSV da fila não exige o gate `contato`.
 
 ## Entrega de uma lista
 
@@ -49,13 +49,15 @@ O bloqueio de Company ou de unidade vale pelo domínio do site dela. O CSV da fi
 | `fonte_restrita` | A fonte do Claim é restrita, já teve Evidence restrita ou é desconhecida. |
 | `desatualizado` | O Claim venceu ou deixou de ser observado. |
 | `contato_no_texto` | O texto traz um contato que não foi liberado, ou algo que pode ser um. |
-| `dado_vedado_no_texto` | O texto repete um endereço, uma descrição ou um perfil social do alvo. |
+| `dado_vedado_no_texto` | O texto repete um endereço, uma descrição ou um perfil social do alvo, ou parece trazer um endereço. |
 
 Hipótese, pergunta e trecho saem juntos, e só se tudo o que a análise cita ainda vale e é de fonte liberada. O trecho sai com a máscara de CPF. Histórico de ganhos e perdidos não entra.
 
 `evidencia` e `fonte` só saem de Claim de um campo permitido: `cnpj`, `situacao_cadastral`, `cnae_principal`, `uf`, `municipio_codigo`, `municipio_nome`, `canal_de_atendimento`, `meio_de_pagamento` e `planos_publicados`. Campo novo fica fora. Endereço, descrição e perfil social lidos do site não entram em coluna nenhuma (#293). `razao_social` e `nome_empresarial` também não saem em `evidencia` nem em `fonte`: em empresa individual trazem o nome da pessoa. `fonte` é o endereço da página e o horário da coleta: o filtro de contato confere só o endereço, e o horário, gravado pelo Sift, entra depois.
 
 Em texto livre, na dúvida a célula sai vazia: oito dígitos ou mais em sequência contam como contato, salvo CNPJ formatado, CEP escrito depois de `CEP`, data, preço em `R$`, o CNPJ do próprio Lead e o telefone liberado escrito com DDD.
+
+As colunas de texto livre (`nome`, `segmento`, `hipotese`, `pergunta`, `evidencia` e `fonte`) passam por `parece_endereco`, a mesma função do [dossiê](base-de-empresas.md) (#459), com ou sem a regra da página: a célula que parece trazer endereço sai vazia, com `dado_vedado_no_texto` (ou `contato_no_texto`, conferido antes). A comparação usa o endereço da Company e de cada Unidade dela: o gravado no cadastro, o lido em fonte liberada e o de cada afirmação, com as correções. Endereço de outra Company ou de outro Workspace não entra. Um nome de empresa com logradouro, como "Lanches da Praça Central", também sai vazio. Limite aceito: passa o endereço escrito sem tipo de logradouro, sem CEP e diferente dos guardados. Uma leitura de fonte restrita sem afirmação não entra na comparação; os caminhos de gravação de hoje não produzem esse caso.
 
 `fit` sai mesmo quando o que a análise cita é restrito ou venceu: é uma nota, sem texto da fonte.
 

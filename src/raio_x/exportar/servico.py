@@ -2,7 +2,8 @@
 
 As duas passam pela mesma avaliação, feita no instante do pedido. A geração avalia e grava numa
 só transação de escrita e só devolve o arquivo depois de confirmada. O registro guarda códigos,
-`claim_id` e versão, nunca o valor de um contato.
+`claim_id` e versão, nunca o valor de um contato. O texto livre que pareça trazer endereço fica de
+fora pela mesma função do dossiê (#459).
 """
 
 import csv
@@ -15,6 +16,7 @@ from uuid import uuid4
 
 from raio_x.empresas import Alvo, validar_workspace
 from raio_x.exportar.armazenamento import ArmazenamentoExportacoes, LeitorDeEmpresas
+from raio_x.exportar.endereco import parece_endereco
 from raio_x.exportar.fila import sanitizar
 from raio_x.exportar.modelo import (
     COLUNAS_DA_ENTREGA,
@@ -111,8 +113,14 @@ def _corrido(texto: str) -> str:
 class _Lead:
     """Junta as células e o registro de um Lead que passou."""
 
-    def __init__(self, contatos: Contatos, vedados: Collection[str]) -> None:
+    def __init__(
+        self,
+        contatos: Contatos,
+        vedados: Collection[str],
+        enderecos: Collection[str],
+    ) -> None:
         self.contatos = contatos
+        self.enderecos = tuple(enderecos)
         self.vedados = {_corrido(v) for v in vedados if _corrido(v)}
         self.celulas: dict[str, str] = {}
         self.campos: list[Campo] = []
@@ -120,7 +128,7 @@ class _Lead:
     def texto(
         self, coluna: str, valor: str | None, *, do_sistema: str = "", **origem: Any
     ) -> None:
-        """Texto livre: sai mascarado, e só sem contato que não foi liberado.
+        """Texto livre: sai mascarado, sem contato que não foi liberado e sem endereço.
 
         `do_sistema` é o que o próprio Sift gravou, como o horário: entra depois, sem filtro.
         """
@@ -129,7 +137,8 @@ class _Lead:
         if self.contatos.em(valor):
             self.omitir(coluna, MotivoDoCampo.CONTATO_NO_TEXTO, **origem)
             return
-        if any(v in _corrido(valor) for v in self.vedados):
+        vedado = any(v in _corrido(valor) for v in self.vedados)
+        if vedado or parece_endereco(valor, self.enderecos):
             self.omitir(coluna, MotivoDoCampo.DADO_VEDADO_NO_TEXTO, **origem)
             return
         self.celulas[coluna] = mascarar_cpf_no_nome(valor) + do_sistema
@@ -277,8 +286,32 @@ class Exportacoes:
             raise ExportacaoRecusada(CodigoDeRecusa.ALVO_DESCONHECIDO)
         company = lida["companies"][0]
         cnpj = unidade["cnpj_completo"] if unidade else company["cnpj_raiz"]
-        dominios = {r["valor"] for r in lida["recursos"] if r["tipo"] == "dominio"}
-        return _Identidade(company_id, company["nome"], cnpj, tuple(sorted(dominios)))
+        dominios = self._empresas.dominios_para_bloqueio(
+            ws, (company_id,), self.de_plataforma
+        )[company_id]
+        return _Identidade(company_id, company["nome"], cnpj, dominios)
+
+    @staticmethod
+    def de_plataforma(url: str) -> bool:
+        """Rede social, marketplace ou agregador de links: não é domínio da empresa (#467)."""
+        from raio_x.coleta import _e_plataforma
+        from raio_x.site.extracao import _agregador
+
+        return _e_plataforma(url) or _agregador(url)
+
+    def _enderecos(self, ws: str, company_id: str) -> list[str]:
+        """Endereços da Company e das unidades, de qualquer política. Só servem para comparar."""
+        lida = self._empresas.ler_empresa(ws, company_id, ("endereco",))
+        if lida is None:
+            raise ExportacaoRecusada(CodigoDeRecusa.ALVO_DESCONHECIDO)
+        valores = [x["endereco"] for x in lida["unidades"]]
+        valores += [x["valor"] for x in lida["leituras"]]
+        alvos = [("company", company_id)]
+        alvos += [("establishment", x["establishment_id"]) for x in lida["unidades"]]
+        for tipo, id_ in alvos:
+            for claim_id in self._arm.claims_do_alvo(ws, tipo, id_, ("endereco",)):
+                valores += [v.valor for v in self._evidencias.historico(ws, claim_id)]
+        return [v for v in valores if v]
 
     def _situacoes(
         self, ws: str, alvo: Alvo, campos: Sequence[str], em: datetime
@@ -416,6 +449,7 @@ class Exportacoes:
                 for s in self._situacoes(ws, unidade.alvo, _CAMPOS_VEDADOS, em).values()
                 for valor in (s.original, s.vigente)
             ],
+            self._enderecos(ws, identidade.company_id),
         )
         lead.celulas.update(
             alvo_tipo=unidade.alvo.tipo,

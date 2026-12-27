@@ -20,12 +20,7 @@ from raio_x.db.sqlite_base import (
     traduzir_erro,
     um,
 )
-from raio_x.db.sqlite_empresas import (
-    _COMPANY_DO_ALVO,
-    _UNIDADE_DO_ALVO,
-    POLITICA_DA_MIGRACAO,
-    EmpresasSqlite,
-)
+from raio_x.db.sqlite_empresas import EmpresasSqlite
 from raio_x.erros import ErroPersistencia
 
 # Tabela -> colunas que quem grava informa, fora `workspace_id`.
@@ -69,7 +64,8 @@ WITH alvo AS (
 ), claim_do_alvo AS (
     SELECT c.claim_id, c.alvo_tipo, c.alvo_id, c.campo, c.valor
     FROM alvo a
-    JOIN claim c ON c.workspace_id = :ws AND c.alvo_tipo = a.tipo AND c.alvo_id = a.id
+    -- CROSS JOIN fixa a ordem: parte dos Leads da página, não dos contatos do Workspace.
+    CROSS JOIN claim c ON c.workspace_id = :ws AND c.alvo_tipo = a.tipo AND c.alvo_id = a.id
      AND c.campo IN ('telefone', 'email')
 )
 SELECT alvo_tipo, alvo_id, campo, valor FROM claim_do_alvo
@@ -79,25 +75,6 @@ FROM claim_do_alvo k
 JOIN claim_revision r ON r.workspace_id = :ws AND r.claim_id = k.claim_id
 WHERE r.versao = (SELECT MAX(u.versao) FROM claim_revision u
                   WHERE u.workspace_id = :ws AND u.claim_id = k.claim_id)"""
-# Os domínios das Companies, pelos mesmos caminhos dos recursos da base de empresas.
-_DOMINIOS_DAS_COMPANIES = f"""
-WITH ocorrencia AS (
-    SELECT {_COMPANY_DO_ALVO.format(t="o")} AS company_id, o.occurrence_id
-    FROM field_observation o {_UNIDADE_DO_ALVO.format(t="o")}
-    WHERE o.workspace_id = :ws AND o.alvo_tipo IS NOT NULL
-      AND {_COMPANY_DO_ALVO.format(t="o")} IN (SELECT value FROM json_each(:companies))
-    UNION
-    SELECT m.company_id, s.occurrence_id
-    FROM migracao_lead m
-    JOIN source_occurrence s ON s.workspace_id = m.workspace_id
-     AND s.referencia_de_origem = m.origem || '/' || m.id_legado
-     AND s.politica_fonte = :politica_da_migracao
-    WHERE m.workspace_id = :ws AND m.company_id IN (SELECT value FROM json_each(:companies))
-)
-SELECT DISTINCT ocorrencia.company_id, s.recurso_valor AS valor
-FROM ocorrencia
-JOIN source_occurrence s ON s.workspace_id = :ws AND s.occurrence_id = ocorrencia.occurrence_id
-WHERE s.recurso_tipo = 'dominio'"""  # noqa: S608 — só constantes.
 
 
 def _filtro_da_posicao(
@@ -108,9 +85,23 @@ def _filtro_da_posicao(
     return f" AND {_POSICAO} {comparacao} (?, ?, ?)", posicao
 
 
+def _nenhum_terceiro(_url: str) -> bool:
+    return False
+
+
 class ListasSqlite:
-    def __init__(self, conexoes: Conexoes) -> None:
+    def __init__(
+        self,
+        conexoes: Conexoes,
+        de_plataforma: Callable[[str], bool] = _nenhum_terceiro,
+    ) -> None:
+        """Sem `de_plataforma`, todo domínio de site lido conta: erra para o lado de bloquear."""
         self._c = conexoes
+        self._de_plataforma = de_plataforma
+
+    def para_bloqueio(self, de_plataforma: Callable[[str], bool]) -> "ListasSqlite":
+        """A mesma conexão, sabendo quais endereços são de terceiro e não viram domínio."""
+        return ListasSqlite(self._c, de_plataforma)
 
     @contextmanager
     def lendo(self) -> Iterator[None]:
@@ -344,17 +335,15 @@ class ListasSqlite:
         }
 
     def _dominios(self, workspace_id: str, companies: list[str]) -> list[Linha]:
-        """Único ponto de leitura dos domínios do Lead; a #467 liga o vínculo dela aqui."""
-        return todos(
-            self._c.tx.execute(
-                _DOMINIOS_DAS_COMPANIES,
-                {
-                    "ws": workspace_id,
-                    "companies": json.dumps(companies),
-                    "politica_da_migracao": POLITICA_DA_MIGRACAO,
-                },
-            )
+        """Os mesmos domínios que o CSV da fila e a entrega conferem (#467)."""
+        achados = EmpresasSqlite(self._c).dominios_para_bloqueio(
+            workspace_id, companies, self._de_plataforma
         )
+        return [
+            {"company_id": company_id, "valor": dominio}
+            for company_id, dominios in achados.items()
+            for dominio in dominios
+        ]
 
     # ------------------------------------------------------------------ entrega
     @traduzindo
