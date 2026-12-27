@@ -4,6 +4,9 @@ from base_sintetica import AGORA, POLITICA_RESTRITA, Base, company
 
 from raio_x.web.estrategia import completar_previa
 
+# A política desconhecida conta como restrita: a leitura aberta precisa de uma do catálogo.
+ABERTA = "Dados abertos RFB/CNPJ"
+
 
 def _completar(base: Base, *pares) -> list:
     previa = {"estados": list(pares), "posicoes": [], "rankings": []}
@@ -16,16 +19,17 @@ def _par(alvo, oferta):
     return {"alvo_tipo": alvo.tipo, "alvo_id": alvo.id, "oferta_id": oferta}
 
 
-def test_issue_486_leitura_restrita_do_nome_nao_entra_na_previa(tmp_path):
+def test_issue_486_nome_da_previa_e_o_do_cadastro_nunca_o_de_uma_leitura(tmp_path):
     with Base(tmp_path / "saida") as base:
         alvo = company(base.empresa("Dona Exemplo"))
+        base.ler(alvo, politica=ABERTA, razao_social="Marcador Aberto")
         lido = base.ler(
             alvo, "osm", politica=POLITICA_RESTRITA, razao_social="Marcador Fechado"
         )
         base.marcar_restrita(lido)
         [par] = _completar(base, _par(alvo, "o"))
     assert par["nome_da_empresa"] == "Dona Exemplo"
-    assert "Marcador Fechado" not in str(par)
+    assert "Marcador" not in str(par)
 
 
 def test_issue_486_mesma_empresa_em_duas_ofertas_recebe_o_nome_nas_duas(tmp_path):

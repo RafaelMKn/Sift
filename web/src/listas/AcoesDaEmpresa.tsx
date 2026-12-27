@@ -137,7 +137,7 @@ export function AcoesDaEmpresa({ empresa }: { empresa: DetalheDaEmpresa }) {
           aoBloquear={() => avisar(`Bloqueio registrado: ${bloqueado.rotulo}.`)}
         >
           <p>
-            Quem está bloqueado sai dos prontos para abordar em todas as listas.
+            Quem está bloqueado sai dos Leads acionáveis em todas as listas.
             Bloquear a empresa também bloqueia as unidades dela.
           </p>
           <label className="listas-campo">

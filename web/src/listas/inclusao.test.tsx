@@ -3,11 +3,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import Empresa from "../pages/Empresa";
 import Empresas from "../pages/Empresas";
 import {
+  conflito,
   DOSSIE_VAZIO,
   detalhe,
   json,
   pagina,
   presente,
+  RESTRITO,
   resumo,
   unidade,
 } from "../test/empresas";
@@ -146,7 +148,7 @@ it("na página da empresa, cada unidade mostra cidade e CNPJ e o bloqueio vai na
             unidade("u2", {
               municipio: presente("Niterói"),
               uf: presente("RJ"),
-              cnpj: presente("00000000000191"),
+              cnpj: presente("00000000000192"),
             }),
           ],
         }),
@@ -172,7 +174,7 @@ it("na página da empresa, cada unidade mostra cidade e CNPJ e o bloqueio vai na
   );
   expect(
     screen.getByRole("option", {
-      name: "Unidade 2 · Niterói/RJ · CNPJ 00.000.000/0001-91",
+      name: "Unidade 2 · Niterói/RJ · CNPJ 00.000.000/0001-92",
     }),
   ).toBeVisible();
   await user.click(
@@ -186,4 +188,31 @@ it("na página da empresa, cada unidade mostra cidade e CNPJ e o bloqueio vai na
     tipo: "establishment",
     valor: "u2",
   });
+});
+
+it("o rótulo da unidade omite CNPJ restrito e município com fontes em conflito", async () => {
+  servirListas({
+    "GET /api/empresas/c1": () =>
+      json(
+        detalhe("c1", "Exemplo", {
+          unidades: [
+            unidade("u1", {
+              municipio: conflito(["Campinas", "rfb"], ["Niterói", "osm"]),
+              cnpj: RESTRITO,
+            }),
+          ],
+        }),
+      ),
+    "GET /api/empresas/c1/dossie": () => json(DOSSIE_VAZIO),
+  });
+  const user = userEvent.setup();
+  renderComRota(<Empresa />, {
+    rota: "/empresas/c1",
+    caminho: "/empresas/:id",
+  });
+  await user.click(
+    await screen.findByRole("button", { name: "Bloquear contato" }),
+  );
+
+  expect(screen.getByRole("option", { name: "Unidade 1" })).toBeInTheDocument();
 });

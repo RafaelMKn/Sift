@@ -13,17 +13,20 @@ import {
   lerEntregas,
   lerHistorico,
   lerLista,
+  lerListaDeProspeccao,
   lerListas,
   lerPesquisa,
   lerRecusados,
 } from "./leitores";
-import type {
-  Alvo,
-  LeadRecusado,
-  MotivoDeEntrada,
-  MotivoDeSaida,
-  MotivoDoBloqueio,
-  TipoDeBloqueio,
+import {
+  type Alvo,
+  type Filtros,
+  type LeadRecusado,
+  type MotivoDeEntrada,
+  type MotivoDeSaida,
+  type MotivoDoBloqueio,
+  SEM_FILTRO,
+  type TipoDeBloqueio,
 } from "./tipos";
 
 export class ErroDeListas extends Error {
@@ -85,6 +88,13 @@ async function pedir<T>(
 
 const depoisDe = (depois: string | null) =>
   depois === null ? "" : `?${new URLSearchParams({ depois })}`;
+/** Só o que foi escolhido vai na consulta. */
+function consulta(depois: string | null, filtros: Filtros): string {
+  const parametros = new URLSearchParams(
+    Object.entries({ ...filtros, depois: depois ?? "" }).filter(([, v]) => v),
+  ).toString();
+  return parametros && `?${parametros}`;
+}
 const daLista = (id: string, resto = "") =>
   `/listas/${encodeURIComponent(id)}${resto}`;
 /** Só os campos do contrato: o servidor recusa o que vier a mais. */
@@ -103,8 +113,17 @@ export const api = {
     pedir("/listas", lerLista, pedido),
   pesquisa: (id: string, depois: string | null) =>
     pedir(daLista(id, `/pesquisa${depoisDe(depois)}`), lerPesquisa),
-  acionaveis: (id: string, depois: string | null) =>
-    pedir(daLista(id, `/acionaveis${depoisDe(depois)}`), lerAcionaveis),
+  acionaveis: (id: string, depois: string | null, filtros = SEM_FILTRO) =>
+    pedir(
+      daLista(id, `/acionaveis${consulta(depois, filtros)}`),
+      lerAcionaveis,
+    ),
+  criarDeProspeccao: (pedido: {
+    list_id: string;
+    nome: string;
+    oferta_id: string;
+    prospecting_run_id: string;
+  }) => pedir("/listas/de-prospeccao", lerListaDeProspeccao, pedido),
   historico: (id: string, depois: string | null) =>
     pedir(daLista(id, `/historico${depoisDe(depois)}`), lerHistorico),
   incluir: (id: string, leads: readonly Alvo[], motivo: MotivoDeEntrada) =>

@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { dia } from "../empresas/rotulos";
 import { useCarregar } from "../hooks";
+import { Acionaveis as LeadsAcionaveis } from "../listas/Acionaveis";
 import { useAviso } from "../listas/Aviso";
 import { BloquearDialogo } from "../listas/BloquearDialogo";
 import { Dialogo, Escolha } from "../listas/Dialogo";
 import { api, ErroDeListas } from "../listas/fonte";
-import { NomeDoAlvo, nomeEmTexto } from "../listas/NomeDoAlvo";
+import { type Acao, Linha, nomeDo, type Pedir } from "../listas/LinhaDoLead";
+import { NomeDoAlvo } from "../listas/NomeDoAlvo";
 import { Secao } from "../listas/Secao";
 import {
   type Acionaveis,
@@ -17,9 +19,10 @@ import {
   MOTIVOS_DE_SAIDA,
   MOTIVOS_DO_LEAD_BLOQUEADO,
   type MotivoDeSaida,
+  SEM_FILTRO,
   TIPOS_DE_BLOQUEIO,
 } from "../listas/tipos";
-import { juntarItens, type Paginado, usePaginado } from "../listas/usePaginado";
+import { juntarItens, usePaginado } from "../listas/usePaginado";
 
 const MOTIVOS = { ...MOTIVOS_DE_ENTRADA, ...MOTIVOS_DE_SAIDA };
 
@@ -27,18 +30,14 @@ const juntarAcionaveis = (antes: Acionaveis, mais: Acionaveis): Acionaveis => ({
   acionaveis: [...antes.acionaveis, ...mais.acionaveis],
   nao_conferidos: [...antes.nao_conferidos, ...mais.nao_conferidos],
   proxima: mais.proxima,
+  total: mais.total,
 });
 
-type Acao = "entregar" | "retirar" | "bloquear";
 interface Pedida {
   acao: Acao;
   lead: LeadComEntrega;
   destino: { current: HTMLElement | null };
 }
-type Pedir = (acao: Acao, lead: LeadComEntrega) => void;
-
-const nomeDo = (l: LeadComEntrega) =>
-  nomeEmTexto(l.alvo_tipo, l.alvo_id, l.empresa);
 
 /** Na recusa, o nome de cada Lead bloqueado; outro erro segue como veio. */
 function emLinguagemComum(erro: unknown, pedidos: LeadComEntrega[]): unknown {
@@ -55,141 +54,6 @@ function emLinguagemComum(erro: unknown, pedidos: LeadComEntrega[]): unknown {
   });
   return new Error(
     `A entrega não foi registrada. Bloqueado: ${quais.join("; ")}.`,
-  );
-}
-
-/** Só a lista de pesquisa diz quem está bloqueado; os prontos nunca estão. */
-type LeadDaLinha = LeadComEntrega & Partial<LeadDaPesquisa>;
-
-function Bloqueado({ lead }: { lead: LeadDaLinha }) {
-  if (!lead.bloqueado) return null;
-  return (
-    <span className="listas-bloqueado">
-      <span className="tag warn">Bloqueado</span>
-      {lead.motivo_do_bloqueio && (
-        <span className="listas-lugar">
-          Não registre entrega:{" "}
-          {MOTIVOS_DO_LEAD_BLOQUEADO[lead.motivo_do_bloqueio]}.
-        </span>
-      )}
-    </span>
-  );
-}
-
-function Linha({
-  lead,
-  acoes,
-  pedir,
-}: {
-  lead: LeadDaLinha;
-  acoes: Acao[];
-  pedir: Pedir;
-}) {
-  const rotulos: Record<Acao, string> = {
-    entregar: "Registrar entrega",
-    retirar: "Retirar",
-    bloquear: "Bloquear",
-  };
-  return (
-    <li>
-      <NomeDoAlvo
-        tipo={lead.alvo_tipo}
-        id={lead.alvo_id}
-        empresa={lead.empresa}
-      />
-      {lead.ja_entregue && <span className="tag ok">Entregue</span>}
-      <span className="listas-acoes">
-        <Bloqueado lead={lead} />
-        {acoes
-          .filter(
-            (a) => a !== "entregar" || !(lead.ja_entregue || lead.bloqueado),
-          )
-          .map((a) => (
-            <button
-              key={a}
-              type="button"
-              className="btn ghost sm"
-              aria-label={`${rotulos[a]}: ${nomeDo(lead)}`}
-              onClick={() => pedir(a, lead)}
-            >
-              {rotulos[a]}
-            </button>
-          ))}
-      </span>
-    </li>
-  );
-}
-
-function Prontos({
-  leitura,
-  titular,
-  pedir,
-}: {
-  leitura: Paginado<Acionaveis>;
-  titular: { current: HTMLElement | null };
-  pedir: Pedir;
-}) {
-  const semQualificacao = leitura.erro?.codigo === "qualificacao_indisponivel";
-  return (
-    <Secao
-      id="lista-prontos"
-      titulo="Prontos para abordar"
-      explicacao="Leads qualificados para a oferta desta lista e sem bloqueio de contato."
-      leitura={leitura}
-      titular={titular}
-      quantos={(d) => d.acionaveis.length + d.nao_conferidos.length}
-      vazio="Nenhum Lead está pronto para abordar agora."
-      substituto={
-        semQualificacao ? (
-          <div className="listas-indisponivel">
-            <p>
-              <strong>A qualificação ainda não está ligada neste Sift.</strong>
-            </p>
-            <p>
-              Por isso não dá para dizer quem está pronto para abordar. Isso não
-              quer dizer que não haja ninguém: a lista de pesquisa continua
-              completa.
-            </p>
-          </div>
-        ) : undefined
-      }
-    >
-      {(d) => (
-        <>
-          <ul className="listas-linhas">
-            {d.acionaveis.map((l) => (
-              <Linha
-                key={l.membership_id}
-                lead={l}
-                acoes={["entregar", "bloquear"]}
-                pedir={pedir}
-              />
-            ))}
-          </ul>
-          {d.nao_conferidos.length > 0 && (
-            <>
-              <h3>Contato não conferido</h3>
-              <p className="muted">
-                Estes passariam, mas o contato gravado não pôde ser comparado
-                com os bloqueios. Confira o contato antes de abordar.
-              </p>
-              <ul className="listas-linhas">
-                {d.nao_conferidos.map((l) => (
-                  <li key={l.membership_id}>
-                    <NomeDoAlvo
-                      tipo={l.alvo_tipo}
-                      id={l.alvo_id}
-                      empresa={l.empresa}
-                    />
-                    <span className="tag warn">Não conferido</span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </>
-      )}
-    </Secao>
   );
 }
 
@@ -221,7 +85,7 @@ function Confirmacoes({
         aoBloquear={() => aoConcluir(`Bloqueio registrado: ${nome}.`)}
       >
         <p>
-          Bloquear {nome}? Sai dos prontos para abordar em todas as listas.
+          Bloquear {nome}? Sai dos Leads acionáveis em todas as listas.
           {lead.alvo_tipo === "company" &&
             " As unidades dela também ficam bloqueadas."}
         </p>
@@ -293,14 +157,16 @@ function comChave(eventos: Evento[]): [string, Evento][] {
   });
 }
 
-function Leads({ id }: { id: string }) {
+function Leads({ id, ofertaId }: { id: string; ofertaId: string }) {
   const pesquisa = usePaginado(
     (depois) => api.pesquisa(id, depois),
     juntarItens<LeadDaPesquisa>,
   );
+  const [filtros, setFiltros] = useState(SEM_FILTRO);
   const prontos = usePaginado(
-    (depois) => api.acionaveis(id, depois),
+    (depois) => api.acionaveis(id, depois, filtros),
     juntarAcionaveis,
+    JSON.stringify(filtros),
   );
   const historico = usePaginado(
     (depois) => api.historico(id, depois),
@@ -348,7 +214,10 @@ function Leads({ id }: { id: string }) {
           </ul>
         )}
       </Secao>
-      <Prontos
+      <LeadsAcionaveis
+        ofertaId={ofertaId}
+        filtros={filtros}
+        aoFiltrar={setFiltros}
         leitura={prontos}
         titular={tituloProntos}
         pedir={pedirDe(tituloProntos)}
@@ -449,7 +318,7 @@ function PaginaDaLista({ id }: { id: string }) {
               <p>Criada em {dia(lista.criada_em)}</p>
             </div>
           </header>
-          <Leads id={lista.list_id} />
+          <Leads id={lista.list_id} ofertaId={lista.oferta_id} />
         </>
       )}
     </div>

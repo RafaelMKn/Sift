@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { AvisoDeErro, BarraDeAtualizacao } from "../execucoes/Avisos";
 import { useMonitor } from "../execucoes/contexto";
 import { useCarregar } from "../hooks";
+import { CriarDaProspeccao } from "../listas/CriarDaProspeccao";
 import { useProspeccao } from "../prospeccao/contexto";
 import { AcompanharInvestigacao } from "../prospeccao/investigacao/Acompanhar";
 import { ConfirmarInvestigacao } from "../prospeccao/investigacao/Confirmar";
@@ -251,7 +252,12 @@ function Empresas({
 
 function Corpo({ id, base }: { id: string; base: BaseDaInvestigacao }) {
   if (base.empresas.length > 0)
-    return <Empresas id={id} empresas={base.empresas} />;
+    return (
+      <>
+        <Empresas id={id} empresas={base.empresas} />
+        <CriarDaProspeccao prospeccaoId={id} />
+      </>
+    );
   return (
     <div className="empty-state">
       <h2>Nenhuma empresa escolhida</h2>

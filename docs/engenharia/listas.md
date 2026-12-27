@@ -147,8 +147,15 @@ O código fica em [`web/src/listas/`](../../web/src/listas/). Todo Lead é grava
 | `/listas` | Criar lista (nome e oferta ativa do Portfólio), abrir uma lista, bloquear domínio, telefone ou e-mail, ver os bloqueios e desfazer. |
 | Empresas | Selecionar empresas e incluí-las em uma lista. |
 | Página da empresa | Incluir a empresa ou unidades em uma lista e bloquear empresa ou unidade. |
-| `/listas/:id` | Ver a lista de pesquisa, os prontos para abordar e o histórico; registrar entrega, retirar com motivo e bloquear. |
+| `/listas/:id` | Ver a lista de pesquisa, os Leads acionáveis e o histórico; nos Leads acionáveis, filtrar, ler o briefing, registrar entrega, retirar com motivo e bloquear. |
+| `/prospectar/:id/investigacao` | Criar uma lista com os Leads da prospecção concluída, escolhendo o nome e a oferta. |
 
 Na lista de pesquisa, um Lead bloqueado mostra "Bloqueado" e o motivo no lugar de "Registrar entrega"; se o servidor recusar a entrega, a tela diz quais Leads estão bloqueados. Quando registrar entrega, retirar, bloquear ou desfazer responde erro, a tela relê o que mostra, porque o pedido pode ter sido gravado. Se a resposta de "Criar lista" se perde, o envio seguinte usa o mesmo `list_id`: com outro nome ou oferta, a tela mostra a lista que já existe em vez de criar uma segunda.
 
-Sem qualificação ligada, "Prontos para abordar" explica que não dá para responder, em vez de mostrar uma lista vazia. Contatos sem conferência aparecem separados. Telefone e e-mail aparecem mascarados, como a API os devolve.
+Sem qualificação ligada, "Leads acionáveis" explica que não dá para responder, em vez de mostrar uma lista vazia. Contatos sem conferência aparecem separados. Telefone e e-mail aparecem mascarados, como a API os devolve.
+
+Os filtros (nome da empresa, UF e entrega) vão ao servidor, e a tela mostra o total e a ordem que ele devolve. Trocar o filtro volta à primeira página. Se o servidor responder `cursor_desatualizado`, "Tentar de novo" também recomeça da primeira página, inclusive na lista de pesquisa.
+
+"Ver briefing" abre um painel de leitura com o briefing do Lead para a oferta da lista, lido de `GET /api/empresas/{company_id}/dossie` ao abrir. O painel casa a oferta e a unidade do Lead (empresa sem unidade só casa com análise sem unidade) e mostra a última análise na ordem do servidor. Falha de leitura tem aviso e nova tentativa, diferentes de "ainda não tem briefing".
+
+Ao criar a lista pela prospecção, a tela diz quantos Leads entraram e quantos ficaram de fora por não ter qualificação para a oferta. Repetir o envio usa o mesmo `list_id`.
