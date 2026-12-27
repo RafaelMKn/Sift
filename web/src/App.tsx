@@ -1,6 +1,9 @@
 import { Route, Routes } from "react-router-dom";
 import { Shell } from "./components/Shell";
 import Estrategia from "./estrategia/Estrategia";
+import Exportacao from "./exportacoes/Exportacao";
+import ExportarLista from "./exportacoes/ExportarLista";
+import Historico from "./exportacoes/Historico";
 import ConfigIA from "./pages/ConfigIA";
 import Consulta from "./pages/Consulta";
 import Empresa from "./pages/Empresa";
@@ -27,6 +30,9 @@ export default function App() {
         <Route path="/empresas/:id" element={<Empresa />} />
         <Route path="/listas" element={<Listas />} />
         <Route path="/listas/:id" element={<Lista />} />
+        <Route path="/listas/:id/exportar" element={<ExportarLista />} />
+        <Route path="/exportacoes" element={<Historico />} />
+        <Route path="/exportacoes/:id" element={<Exportacao />} />
         <Route path="/execucoes" element={<Execucoes />} />
         <Route path="/execucoes/:id" element={<ExecucoesDetalhe />} />
         <Route path="/prospectar" element={<Prospectar />} />

@@ -167,6 +167,10 @@
 .fila .queue-tools .btn {
   font-size: var(--ds-text-sm);
 }
+.fila .fila-nota {
+  margin: 0 0 calc(10 * var(--u));
+  font-size: var(--ds-text-sm);
+}
 .fila .search-field {
   flex: 1;
   display: flex;

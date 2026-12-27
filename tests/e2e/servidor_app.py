@@ -17,6 +17,7 @@ from raio_x import analise, cli, verificacao_evidencia
 from raio_x.cli import (
     ligar_estrategia,
     ligar_execucao_web,
+    ligar_exportacoes,
     ligar_investigacao,
     ligar_listas,
 )
@@ -294,6 +295,7 @@ def main():
             patch.setattr(cli, "_ofertas_do_portfolio", lambda *_: lambda: ofertas)
             estrategia = ligar_estrategia(saida, ws)
         listas = ligar_listas(saida)
+        exportacoes = ligar_exportacoes(saida)
         if args.acionaveis:
             from fila_sintetica import semear
 
@@ -309,6 +311,7 @@ def main():
             )
             investigacao = ligar_investigacao(saida, ws)
             listas = ligar_listas(saida, ws, **cli._qualificacao_das_listas(saida, ws))
+            exportacoes = ligar_exportacoes(saida, ws)
         app = criar_app(
             saida,
             dist=DIST,
@@ -318,6 +321,7 @@ def main():
             estrategia=estrategia,
             investigacao=investigacao,
             listas=listas,
+            exportacoes=exportacoes,
         )
         servidor = uvicorn.Server(
             uvicorn.Config(app, ws="none", timeout_graceful_shutdown=3)
