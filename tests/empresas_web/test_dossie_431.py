@@ -21,9 +21,11 @@ from raio_x import cli  # noqa: E402
 from raio_x.db import sqlite as banco  # noqa: E402
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco  # noqa: E402
 from raio_x.listas import MotivoDoBloqueio, TipoDeBloqueio  # noqa: E402
+from raio_x.listas.bloqueio import Bloqueio  # noqa: E402
 from raio_x.listas.servico import ListasGravadas  # noqa: E402
 from raio_x.web import empresas as rotas  # noqa: E402
 from raio_x.web.app import criar_app  # noqa: E402
+from raio_x.web.empresas_contatos import ContatosBloqueados  # noqa: E402
 
 pytestmark = pytest.mark.integracao
 
@@ -160,6 +162,120 @@ def test_telefone_ilegivel_so_fica_oculto_com_bloqueio_ativo(
     with cliente(tmp_path, monkeypatch) as api:
         _, texto = ler(api, FICHA)
     assert ("ramal interno" not in texto) is oculto
+
+
+#: Escritas do contato bloqueado que só a regra do CSV pegava, e o par livre de cada uma.
+ESCRITAS = [
+    ("11 5555\u20130101", "21 5555\u20130102"),
+    ("5555-0101", "5555-0102"),
+    ("11\u20115555\u20110101", "21\u20115555\u20110102"),
+    (f"\u201c{EMAIL_BLOQUEADO}\u201d", f"\u201c{EMAIL_LIVRE}\u201d"),
+    (f"\u2022{EMAIL_BLOQUEADO}", f"\u2022{EMAIL_LIVRE}"),
+    (f"**{EMAIL_BLOQUEADO}**", f"**{EMAIL_LIVRE}**"),
+    (f"'{EMAIL_BLOQUEADO}'", f"'{EMAIL_LIVRE}'"),
+    ("mailto:vendas%40example.org", "mailto:contato%40example.com"),
+]
+#: O lugar de cada texto em cada rota.
+LUGARES = {FICHA: ("canal",), DOSSIE: ("valor", "hipotese", "condicao")}
+
+
+def escrever(saida: Path, escrita: str, lugares: tuple[str, ...]) -> None:
+    d = Dossie(saida, prefixo="t")
+    try:
+        texto = {lugar: f"{lugar} {escrita}" for lugar in lugares}
+        if "canal" in texto:
+            d.ler_contato("empresa-dossie", "canal_de_atendimento", texto["canal"])
+            return
+        run = d.investigacao()
+        d.afirmar("empresa-dossie", "atendimento_online", texto["valor"], run=run)
+        # A análise não pode repetir o valor do Claim que a apoia.
+        d.analisar(
+            "empresa-dossie",
+            [d.afirmar("empresa-dossie", "agenda", "sem agenda", run=run)],
+            hipotese=texto["hipotese"],
+            condicoes=(texto["condicao"],),
+        )
+    finally:
+        d.fechar()
+
+
+@pytest.mark.parametrize("rota", [FICHA, DOSSIE])
+@pytest.mark.parametrize(("bloqueada", "livre"), ESCRITAS)
+def test_contato_bloqueado_em_texto_livre_nao_sai_em_nenhuma_escrita(
+    tmp_path, monkeypatch, rota, bloqueada, livre
+):
+    saida = tmp_path / "saida"
+    semear_completa(saida)
+    escrever(saida, bloqueada, LUGARES[rota])
+    with cliente(tmp_path, monkeypatch) as api:
+        _, antes = ler(api, rota)
+    bloquear(saida, TipoDeBloqueio.TELEFONE, BLOQUEADO)
+    bloquear(saida, TipoDeBloqueio.EMAIL, EMAIL_BLOQUEADO)
+    with cliente(tmp_path, monkeypatch) as api:
+        _, depois = ler(api, rota)
+    for lugar in LUGARES[rota]:
+        assert f"{lugar} {bloqueada}" in antes
+        assert f"{lugar} {bloqueada}" not in depois
+
+    escrever_livre = tmp_path / "livre" / "saida"
+    semear_completa(escrever_livre)
+    escrever(escrever_livre, livre, LUGARES[rota])
+    bloquear(escrever_livre, TipoDeBloqueio.TELEFONE, BLOQUEADO)
+    bloquear(escrever_livre, TipoDeBloqueio.EMAIL, EMAIL_BLOQUEADO)
+    with cliente(tmp_path / "livre", monkeypatch) as api:
+        _, texto = ler(api, rota)
+    for lugar in LUGARES[rota]:
+        assert f"{lugar} {livre}" in texto
+
+
+@pytest.mark.parametrize("rota", [FICHA, DOSSIE])
+@pytest.mark.parametrize(
+    "escrita",
+    [
+        "4004-0101",
+        "11 7555\u20130101",
+        "+351 21 555 0100",
+    ],
+)
+def test_empresa_bloqueada_oculta_qualquer_numero_do_texto(
+    tmp_path, monkeypatch, rota, escrita
+):
+    saida = tmp_path / "saida"
+    semear_completa(saida)
+    escrever(saida, escrita, LUGARES[rota])
+    with cliente(tmp_path, monkeypatch) as api:
+        _, antes = ler(api, rota)
+    bloquear(saida, TipoDeBloqueio.COMPANY, "empresa-dossie")
+    with cliente(tmp_path, monkeypatch) as api:
+        _, depois = ler(api, rota)
+    for lugar in LUGARES[rota]:
+        assert f"{lugar} {escrita}" in antes
+        assert f"{lugar} {escrita}" not in depois
+
+
+@pytest.mark.parametrize(
+    "escrita",
+    [
+        "11/5555-0101",
+        "Whats 11 95555-0101",
+        "ramal 1155550101",
+        "Whats/11 95555-0101",
+        "tel=1155550101",
+    ],
+)
+def test_escrita_que_a_resposta_nao_publica_tambem_conta_como_contato(escrita):
+    """A página já esconde estas formas por outra regra: a prova é na própria regra."""
+    empresa = Bloqueio(
+        WS,
+        "b-1",
+        TipoDeBloqueio.COMPANY,
+        "empresa-dossie",
+        MotivoDoBloqueio.PEDIDO_DO_CONTATO,
+        AGORA,
+    )
+    regra = ContatosBloqueados(WS, "empresa-dossie", (empresa,))
+    assert regra.no_texto(escrita)
+    assert not ContatosBloqueados(WS, "empresa-dossie", ()).no_texto(escrita)
 
 
 # ---------------------------------------------------------------- gates e cobertura
