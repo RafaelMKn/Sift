@@ -13,6 +13,7 @@ export interface EvidenciaDoDossie {
   sustenta: boolean;
   /** Uma coleta mais nova da mesma página tomou o lugar desta prova. */
   substituida: boolean;
+  contato_bloqueado: boolean;
 }
 
 export interface Afirmacao {
@@ -25,6 +26,7 @@ export interface Afirmacao {
   valor: string | null;
   corrigido: boolean;
   evidencias: EvidenciaDoDossie[];
+  contato_bloqueado: boolean;
 }
 
 export interface Fato {
@@ -33,6 +35,7 @@ export interface Fato {
   valor: string | null;
   contraindica: boolean;
   corrigido_depois: boolean;
+  contato_bloqueado: boolean;
 }
 
 export interface Edicao {
@@ -84,11 +87,43 @@ export interface Evento {
   motivo: string | null;
 }
 
+export interface Gate {
+  gate: string;
+  resultado: string;
+  codigo: string;
+  acao: string | null;
+}
+
+export interface GatesDaOferta {
+  oferta_id: string;
+  nome: string | null;
+  establishment_id: string | null;
+  estado: string;
+  motivos_de_stale: string[];
+  gates: Gate[];
+}
+
+export interface CoberturaDoGrupo {
+  grupo: string;
+  cobertos: number | null;
+  aplicaveis: number | null;
+}
+
+export interface CoberturaDoAlvo {
+  establishment_id: string | null;
+  /** Nulo quando não foi gravado: a cobertura fica indisponível. */
+  tipo_negocio: string | null;
+  grupos: CoberturaDoGrupo[];
+}
+
 export interface Dossie {
   edicao_habilitada: boolean;
   afirmacoes: Afirmacao[];
   ofertas: OfertaDoDossie[];
   linha_do_tempo: Evento[];
+  /** Nulos quando a qualificação não está ligada. */
+  gates: GatesDaOferta[] | null;
+  cobertura: CoberturaDoAlvo[] | null;
 }
 
 export interface PedidoDeEdicao {
@@ -107,6 +142,7 @@ const evidencia = objeto<EvidenciaDoDossie>({
   restrita: logico,
   sustenta: logico,
   substituida: logico,
+  contato_bloqueado: logico,
 });
 
 const afirmacao = objeto<Afirmacao>({
@@ -119,6 +155,7 @@ const afirmacao = objeto<Afirmacao>({
   valor: ouNulo(texto),
   corrigido: logico,
   evidencias: lista(evidencia),
+  contato_bloqueado: logico,
 });
 
 const fato = objeto<Fato>({
@@ -127,6 +164,7 @@ const fato = objeto<Fato>({
   valor: ouNulo(texto),
   contraindica: logico,
   corrigido_depois: logico,
+  contato_bloqueado: logico,
 });
 
 const edicao = objeto<Edicao>({
@@ -177,23 +215,57 @@ const evento = objeto<Evento>({
   motivo: ouNulo(texto),
 });
 
+const gate = objeto<Gate>({
+  gate: texto,
+  resultado: texto,
+  codigo: texto,
+  acao: ouNulo(texto),
+});
+
+const gatesDaOferta = objeto<GatesDaOferta>({
+  oferta_id: texto,
+  nome: ouNulo(texto),
+  establishment_id: ouNulo(texto),
+  estado: texto,
+  motivos_de_stale: textos,
+  gates: lista(gate),
+});
+
+const grupoDaCobertura = objeto<CoberturaDoGrupo>({
+  grupo: texto,
+  cobertos: ouNulo(inteiro),
+  aplicaveis: ouNulo(inteiro),
+});
+
+const coberturaDoAlvo = objeto<CoberturaDoAlvo>({
+  establishment_id: ouNulo(texto),
+  tipo_negocio: ouNulo(texto),
+  grupos: lista(grupoDaCobertura),
+});
+
 export const lerDossie = objeto<Dossie>({
   edicao_habilitada: logico,
   afirmacoes: lista(afirmacao),
   ofertas: lista(oferta),
   linha_do_tempo: lista(evento),
+  gates: ouNulo(lista(gatesDaOferta)),
+  cobertura: ouNulo(lista(coberturaDoAlvo)),
 });
 
 export const CAMPOS_DO_DOSSIE: Record<string, string[]> = {
   AfirmacaoDoDossie: afirmacao.campos,
   AnaliseDoDossie: analise.campos,
   BriefingDoDossie: briefing.campos,
+  CoberturaDoAlvo: coberturaDoAlvo.campos,
+  CoberturaDoGrupo: grupoDaCobertura.campos,
   ContraindicacaoDoDossie: contraindicacao.campos,
   Dossie: lerDossie.campos,
   EdicaoDeBriefing: edicao.campos,
   EventoDoDossie: evento.campos,
   EvidenciaDoDossie: evidencia.campos,
   FatoDoBriefing: fato.campos,
+  GateDoDossie: gate.campos,
+  GatesDaOferta: gatesDaOferta.campos,
   OfertaDoDossie: oferta.campos,
 };
 

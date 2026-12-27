@@ -162,9 +162,17 @@ def test_issue_467_o_dominio_lido_nao_aparece_na_pagina_na_lista_nem_no_dossie(l
     sem_provas = [{**a, "evidencias": []} for a in dossie["afirmacoes"]]
     assert A not in json.dumps(sem_provas)
 
+    assert "551155550177" in json.dumps(dossie)
+
     bloquear(saida, TipoDeBloqueio.COMPANY, company_id)
 
-    assert ler() == [lista, pagina, dossie]
+    # #431: a empresa bloqueada perde o contato no dossiê, e o endereço lido segue fora.
+    lista_depois, pagina_depois, dossie_depois = ler()
+    assert [lista_depois, pagina_depois] == [lista, pagina]
+    sem_provas = [{**a, "evidencias": []} for a in dossie_depois["afirmacoes"]]
+    assert A not in json.dumps(sem_provas)
+    texto = json.dumps(dossie_depois)
+    assert "551155550177" not in texto and "5555-0177" not in texto
 
 
 def test_issue_467_lista_de_pesquisa_marca_e_recusa_o_site_lido(lido):

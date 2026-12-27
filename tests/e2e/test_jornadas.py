@@ -156,7 +156,7 @@ def test_base_de_empresas_filtra_e_abre_a_identidade(pagina: Page, app_url: str)
     for secao, texto in (
         ("Afirmações por rubrica", "Nenhuma afirmação gravada."),
         ("Oportunidades e briefing", "Nenhuma oportunidade gravada"),
-        ("Gates", "Indisponível."),
+        ("Gates", "Nenhuma qualificação gravada para esta empresa."),
     ):
         expect(pagina.get_by_role("region", name=secao)).to_contain_text(texto)
 
@@ -290,6 +290,43 @@ def test_dossie_e_lista_com_endereco_longo_a_375_e_1280(pagina: Page, app_url: s
     expect(pagina.get_by_role("button", name="Reanalisar")).to_have_attribute(
         "aria-disabled", "true"
     )
+
+
+@pytest.mark.parametrize(
+    ("app_url", "situacao", "icp", "motivo"),
+    [
+        (
+            ("--gates", "aprovado"),
+            "Pronta para abordagem",
+            "Passou",
+            "O requisito foi atendido.",
+        ),
+        (
+            ("--gates", "desconhecido"),
+            "Pendente",
+            "Pendente",
+            "Um critério do ICP ainda não pôde ser avaliado.",
+        ),
+    ],
+    indirect=["app_url"],
+)
+def test_dossie_mostra_os_oito_gates_com_motivo_a_375_px(
+    pagina: Page, app_url: str, situacao: str, icp: str, motivo: str
+):
+    from playwright.sync_api import expect
+
+    pagina.set_viewport_size({"width": 375, "height": 812})
+    pagina.goto(f"{app_url}/empresas")
+    tabela = pagina.get_by_role("table", name="Empresas da base")
+    tabela.get_by_role("link").first.focus()
+    pagina.keyboard.press("Enter")
+    gates = pagina.get_by_role("region", name="Gates")
+    expect(gates.locator("li[data-gate]")).to_have_count(8)
+    expect(gates.get_by_text(f"Situação: {situacao}", exact=True)).to_be_visible()
+    do_icp = gates.locator('li[data-gate="icp"]')
+    expect(do_icp.get_by_text(icp, exact=True)).to_be_visible()
+    expect(do_icp).to_contain_text(motivo)
+    _nada_passa_da_largura(pagina)
 
 
 def _revisar_plano_de_prospeccao(pagina: Page, app_url: str, manual: bool = False):
