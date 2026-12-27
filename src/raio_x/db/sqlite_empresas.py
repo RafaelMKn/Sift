@@ -149,25 +149,30 @@ JOIN source_occurrence s ON s.workspace_id = :ws AND s.occurrence_id = ocorrenci
 ORDER BY s.rowid"""  # noqa: S608 — só constantes.
 
 # A leitura de site não tem alvo (ADR 0010): o domínio lido chega à Company pelo Claim e a prova
-# dele até a página (#467). `pagina` só vem nesse caminho.
+# dele até a página (#467). `pagina` só vem nesse caminho. O `CROSS JOIN` fixa a ordem: parte das
+# Companies pedidas, não dos Claims do Workspace.
 _DOMINIOS_PARA_BLOQUEIO = f"""
-WITH {_OCORRENCIAS}
+WITH {_OCORRENCIAS}, alvo AS (
+    SELECT value AS company_id, 'company' AS tipo, value AS id FROM json_each(:companies)
+    UNION ALL
+    SELECT e.company_id, 'establishment', e.establishment_id
+    FROM json_each(:companies) j
+    CROSS JOIN establishment e ON e.workspace_id = :ws AND e.company_id = j.value
+)
 SELECT ocorrencia.company_id, s.recurso_valor AS dominio, NULL AS pagina
 FROM ocorrencia
 JOIN source_occurrence s ON s.workspace_id = :ws AND s.occurrence_id = ocorrencia.occurrence_id
 WHERE s.recurso_tipo = 'dominio'
 UNION
-SELECT {_COMPANY_DO_ALVO.format(t="k")}, s.recurso_valor, s.referencia_de_origem
-FROM claim k
-{_UNIDADE_DO_ALVO.format(t="k")}
-JOIN claim_evidence_ref r ON r.workspace_id = k.workspace_id AND r.claim_id = k.claim_id
-JOIN claim_evidence ce ON ce.workspace_id = r.workspace_id AND ce.evidence_id = r.evidence_id
-JOIN snapshot sn ON sn.workspace_id = ce.workspace_id AND sn.snapshot_id = ce.snapshot_id
-JOIN source_occurrence s
-  ON s.workspace_id = sn.workspace_id AND s.occurrence_id = sn.occurrence_id
-WHERE k.workspace_id = :ws AND r.relevancia = 'sustenta' AND s.recurso_tipo = 'dominio'
-  AND s.fonte IN (SELECT value FROM json_each(:fontes))
-  AND {_COMPANY_DO_ALVO.format(t="k")} IN (SELECT value FROM json_each(:companies))"""  # noqa: S608
+SELECT a.company_id, s.recurso_valor, s.referencia_de_origem
+FROM alvo a
+CROSS JOIN claim k ON k.workspace_id = :ws AND k.alvo_tipo = a.tipo AND k.alvo_id = a.id
+CROSS JOIN claim_evidence_ref r ON r.workspace_id = :ws AND r.claim_id = k.claim_id
+CROSS JOIN claim_evidence ce ON ce.workspace_id = :ws AND ce.evidence_id = r.evidence_id
+CROSS JOIN snapshot sn ON sn.workspace_id = :ws AND sn.snapshot_id = ce.snapshot_id
+CROSS JOIN source_occurrence s ON s.workspace_id = :ws AND s.occurrence_id = sn.occurrence_id
+WHERE r.relevancia = 'sustenta' AND s.recurso_tipo = 'dominio'
+  AND s.fonte IN (SELECT value FROM json_each(:fontes))"""  # noqa: S608 — só constantes.
 
 
 @contextmanager

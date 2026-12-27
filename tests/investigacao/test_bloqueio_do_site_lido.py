@@ -22,7 +22,7 @@ from test_ler_sites import (  # noqa: F401 — as fixtures valem aqui também.
 
 from raio_x import cli
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
-from raio_x.empresas import Alvo
+from raio_x.empresas import Alvo, ServicoEmpresas
 from raio_x.evidencias import ServicoEvidencias
 from raio_x.execucao.analise import fonte_restrita_por_politica
 from raio_x.exportar import Exportacoes, Finalidade, Unidade
@@ -165,3 +165,51 @@ def test_issue_467_o_dominio_lido_nao_aparece_na_pagina_na_lista_nem_no_dossie(l
     bloquear(saida, TipoDeBloqueio.COMPANY, company_id)
 
     assert ler() == [lista, pagina, dossie]
+
+
+def test_issue_467_lista_de_pesquisa_marca_e_recusa_o_site_lido(lido):
+    saida, company_id = lido
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(saida)) as arm:
+        arm.empresas.inserir_estabelecimento(
+            WS, "loja-1", company_id, None, None, "2026-12-01T00:00:00+00:00"
+        )
+        ServicoEmpresas(arm.empresas, novo_id=lambda: "sem-uso").registrar_company(
+            WS, "Outra Sintética", company_id="outra"
+        )
+    args = argumentos(saida, ler_sites=False)
+    leads = [
+        {"alvo_tipo": tipo, "alvo_id": alvo_id, "escopo": "geral"}
+        for tipo, alvo_id in (
+            ("company", company_id),
+            ("establishment", "loja-1"),
+            ("company", "outra"),
+        )
+    ]
+    lista = "/api/listas/lista-1"
+
+    with TestClient(cli._app_da_web(args, cli.ligar_execucao_web(saida))) as c:
+
+        def marcados():
+            itens = c.get(f"{lista}/pesquisa").json()["itens"]
+            return {x["alvo_id"] for x in itens if x["bloqueado"]}
+
+        nova = {"list_id": "lista-1", "nome": "Lista", "oferta_id": "oferta-1"}
+        assert c.post("/api/listas", json=nova).status_code == 200
+        pedido = {"motivo": "selecao", "leads": leads}
+        assert c.post(f"{lista}/leads", json=pedido).status_code == 200
+        assert marcados() == set()
+
+        pedido = {"tipo": "dominio", "valor": A, "motivo": "pedido_do_contato"}
+        bloqueio = c.post("/api/bloqueios", json=pedido).json()["bloqueio_id"]
+
+        assert marcados() == {company_id, "loja-1"}
+        recusa = c.post(f"{lista}/entregas", json={"leads": leads})
+        assert recusa.status_code == 409 and A not in recusa.text
+        assert [x["alvo_id"] for x in recusa.json()["detail"]["leads"]] == [
+            company_id,
+            "loja-1",
+        ]
+
+        assert c.post(f"/api/bloqueios/{bloqueio}/desfazer").status_code == 200
+        assert marcados() == set()
+        assert c.post(f"{lista}/entregas", json={"leads": leads}).status_code == 200

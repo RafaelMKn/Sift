@@ -141,7 +141,8 @@ class RankingsSqlite:
     @traduzindo
     def gravar_ranking(
         self, workspace_id: str, resultado: Linha, itens: list[Linha]
-    ) -> tuple[str, bool]:
+    ) -> tuple[str, bool] | None:
+        """`None`, sem gravar nada, se os pesos ativos já não são os do resultado."""
         _conferir_campos(resultado, _DO_RESULTADO)
         for item in itens:
             _conferir_campos(item, _DO_ITEM)
@@ -155,6 +156,12 @@ class RankingsSqlite:
             )
         oferta = resultado["oferta_id"]
         with escrita(self._c.tx) as tx:
+            ativas = self.listar_ativacoes(workspace_id)
+            if ativas and (ativas[-1]["policy_id"], ativas[-1]["versao"]) != (
+                resultado["policy_id"],
+                resultado["versao"],
+            ):
+                return None
             existente = tx.execute(
                 "SELECT ranking_id FROM ranking_result"
                 " WHERE workspace_id = ? AND oferta_id = ? AND chave_da_coorte = ?",

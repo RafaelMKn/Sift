@@ -51,6 +51,7 @@ from raio_x.execucao.investigacao_modelo import (
     ReanaliseDaProspeccao,
 )
 from raio_x.execucao.modelo import WorkItem
+from raio_x.execucao.qualificacao import ServicoQualificacao
 from raio_x.frescor import PoliticaFrescor
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.oportunidades import (
@@ -91,7 +92,12 @@ _RECURSOS = {
     Passo.COBERTURA: "alvo",
     Passo.FIT: "alvo",
     Passo.OPORTUNIDADE: "oferta",
+    Passo.QUALIFICAR: "oferta",
+    Passo.ORDENAR: "oferta",
 }
+_DA_QUALIFICACAO = (Passo.QUALIFICAR, Passo.ORDENAR)
+# A execução que só requalifica uma prospecção (#327).
+_REQUALIFICACAO = "req-"
 _DECISIVOS = (Passo.PREPARAR, Passo.OPORTUNIDADE)
 # Falhas que um novo pedido de reanálise tenta de novo, sem a oferta mudar.
 _PASSAGEIRAS = frozenset(
@@ -255,6 +261,14 @@ class ServicoAnalise:
             agora=agora,
             novo_id=novo_id,
         )
+        self._qualificacao = ServicoQualificacao(
+            arm,
+            workspace_id,
+            ofertas=ofertas,
+            fonte_restrita=fonte_restrita,
+            agora=agora,
+            frescor=self._politica,
+        )
         # O item em execução, a IA em uso e a transação aberta: valem só dentro de `executar`.
         self._item: WorkItem | None = None
         self._run = ""
@@ -272,7 +286,112 @@ class ServicoAnalise:
         if abertas:
             return abertas[0]
         novas = self._db.investigacoes_sem_analise(Passo.PREPARAR)
-        return novas[0] if novas else None
+        if novas:
+            return novas[0]
+        abertas = self._db.requalificacoes_abertas(micros)
+        return abertas[0] if abertas else self._criar_requalificacao()
+
+    def _criar_requalificacao(self) -> str | None:
+        """Uma execução por prospecção e contexto. Sem ICP ativo, nenhuma."""
+        with self.arm.execucao.transacao():
+            if not self._qualificacao.icp_ativo():
+                return None
+            contexto = self._db.contexto_da_qualificacao()
+            for p in self._db.prospeccoes_analisadas(Passo.PREPARAR):
+                partes = json.dumps([self.ws, p, contexto])
+                run = _REQUALIFICACAO + hashlib.sha256(partes.encode()).hexdigest()
+                if self.arm.execucao.inserir_execucao(
+                    self.ws, run, "prospeccao", p, instante_iso(self.agora())
+                ):
+                    self.ciclo.eventos.registrar_criacao(self.ws, run)
+                    return run
+        return None
+
+    def _requalificar(self, run: str) -> None:
+        """Refaz a qualificação e o ranking do que a prospecção analisou, sem rede nem IA.
+
+        Cada gravação é a sua própria transação e repetir não grava nada: quem retoma recomeça.
+        """
+        linha = self.arm.execucao.obter_execucao(self.ws, run)
+        if linha is None or linha["estado"] not in ("na_fila", "rodando"):
+            return
+        posse = PosseSqlite(self.arm, workspace_id=self.ws, relogio=self.agora)
+        geracao = posse.assumir(run, _LEASE_S)
+        if geracao is None:
+            return
+        try:
+            if linha["estado"] == "na_fila":
+                self.ciclo.iniciar(self.ws, run)
+            prospeccao = str(linha["prospecting_run_id"])
+            if not self._requalificar_alvos(prospeccao, run, posse, geracao):
+                return
+            self.ciclo.concluir(self.ws, run)
+        except Exception:  # noqa: BLE001 — nem a exceção nem a entrada saem da execução.
+            self.ciclo.falhar(self.ws, run, "erro_interno")
+        finally:
+            posse.soltar(run, geracao)
+
+    def _requalificar_alvos(
+        self, prospeccao: str, run: str, posse: PosseSqlite, geracao: int
+    ) -> bool:
+        """`False` quando a posse se perdeu no meio: outro condutor recomeça."""
+        # O escopo da análise mais nova de cada alvo nesta prospecção: a ligação é dela.
+        alvos: dict[Alvo, str] = {}
+        for analise in self._db.analises_da_prospeccao(prospeccao, Passo.PREPARAR):
+            gravado = analise["resultado_parcial"]
+            if gravado is None:
+                continue
+            alvo_lido = _plano_de(json.loads(gravado)["conteudo"]).resolucao.alvo
+            if alvo_lido is not None:
+                alvos[alvo_lido] = str(analise["escopo"])
+        ofertas = [o.oferta_id for o in self._ofertas()]
+        for alvo_da_vez, escopo in alvos.items():
+            if not posse.renovar(run, geracao, _LEASE_S):
+                return False
+            for oferta_id in ofertas:
+                self._qualificacao.qualificar(alvo_da_vez, oferta_id, escopo=escopo)
+        for oferta_id in ofertas:
+            self._qualificacao.ranquear(oferta_id)
+        return True
+
+    def _passo_da_qualificacao(self, run: str, item: WorkItem) -> ResultadoDoPasso:
+        passo = Passo(item.acao)
+        try:
+            with self.transacao():
+                if passo is Passo.ORDENAR:
+                    self._qualificacao.ranquear(item.escopo)
+                else:
+                    alvo_do_plano = self._plano(run).resolucao.alvo
+                    assert alvo_do_plano is not None  # noqa: S101 — sem alvo não há passo
+                    self._qualificacao.qualificar(
+                        alvo_do_plano,
+                        item.escopo,
+                        escopo=self._investigacao_de(run),
+                    )
+                self._fila.concluir(item, resultado={"conteudo": None})
+                self._enfileirar_seguinte(run)
+        except Exception:  # noqa: BLE001 — nem a exceção nem a entrada saem do passo.
+            return ResultadoDoPasso.falha(passo)
+        return ResultadoDoPasso(passo)
+
+    # ------------------------------------------------------------------ qualificação
+    def qualificacao_de(self, investigation_run_id: str) -> dict[str, Any]:
+        """O campo `qualificacao` da investigação. Sem análise do alvo, sem ofertas."""
+        run = id_da_analise(self.ws, investigation_run_id)
+        with self.arm.execucao.transacao():
+            alvo_lido = next(
+                (
+                    _plano_de(i["resultado_parcial"]["conteudo"]).resolucao.alvo
+                    for i in self._itens(run)
+                    if i["acao"] == Passo.PREPARAR and i["estado"] == "concluido"
+                ),
+                None,
+            )
+            return self._qualificacao.leitura(alvo_lido)
+
+    def acionaveis(self, prospecting_run_id: str) -> tuple[int, int]:
+        lidos = self._qualificacao.acionaveis(prospecting_run_id)
+        return lidos.unidades_acionaveis, lidos.leads_acionaveis
 
     def criar(self, investigation_run_id: str) -> str | None:
         """Cria a análise de uma investigação concluída. Repetir não cria nada novo."""
@@ -480,6 +599,13 @@ class ServicoAnalise:
             (Passo.FIT, analise_passos.escopo_fit(plano)),
             *((Passo.OPORTUNIDADE, o.oferta_id) for o in plano.ofertas),
         ]
+        # Sem ICP ativo não há o que gravar; ativar depois requalifica.
+        if self._qualificacao.icp_ativo():
+            sequencia += [
+                (passo, o.oferta_id)
+                for passo in _DA_QUALIFICACAO
+                for o in plano.ofertas
+            ]
         return next((s for s in sequencia if s not in feitos), None)
 
     def _enfileirar_seguinte(self, run: str) -> bool:
@@ -495,6 +621,9 @@ class ServicoAnalise:
     # ------------------------------------------------------------------ execução
     def executar(self, run_id: str) -> None:
         """Conduz a análise até terminar, pausar ou perder a vez. Aceita a investigação de origem."""
+        if run_id.startswith(_REQUALIFICACAO):
+            self._requalificar(run_id)
+            return
         investigacao = self._investigacao_de(run_id)
         run = run_id
         if investigacao is None:
@@ -568,16 +697,7 @@ class ServicoAnalise:
                     return False
             return True
         self._item = item
-        pedido = (
-            reanalise.ler_escopo(item.escopo)
-            if item.acao == "preparar_analise"
-            else None
-        )
-        feito = (
-            self._preparar_reanalise(run, item.escopo, pedido)
-            if pedido
-            else self._fazer(passos, item)
-        )
+        feito = self._fazer_item(run, item, passos)
         if feito.estado == "concluido":
             return True
         self._guardar_codigo(run, item, feito.codigo)
@@ -589,6 +709,21 @@ class ServicoAnalise:
             self.ciclo.falhar(self.ws, run, "erro_interno")
             return False
         return True
+
+    def _fazer_item(
+        self, run: str, item: WorkItem, passos: analise_passos.Passos
+    ) -> ResultadoDoPasso:
+        """Reanálise, qualificação ou passo comum, pelo que o item pede."""
+        pedido = (
+            reanalise.ler_escopo(item.escopo)
+            if item.acao == "preparar_analise"
+            else None
+        )
+        if pedido:
+            return self._preparar_reanalise(run, item.escopo, pedido)
+        if item.acao in _DA_QUALIFICACAO:
+            return self._passo_da_qualificacao(run, item)
+        return self._fazer(passos, item)
 
     def _guardar_codigo(self, run: str, item: WorkItem, codigo: str | None) -> None:
         """Guarda o código fixo da falha, sem apagar o valor em voo."""
@@ -618,6 +753,8 @@ class ServicoAnalise:
                 feito = passos.avaliar_fit()
             case Passo.OPORTUNIDADE:
                 feito = passos.montar_oportunidade(item.escopo)
+            case Passo.QUALIFICAR | Passo.ORDENAR:
+                raise ValueError("Passo da qualificação não passa por aqui.")
         return feito.resultado
 
     # ------------------------------------------------------------------ porta Armazenamento

@@ -68,6 +68,51 @@ class AnaliseSqlite:
             )
         )
 
+    def contexto_da_qualificacao(self) -> list[int]:
+        """Contagens que só crescem: mudam quando a qualificação precisa ser refeita.
+
+        Ativações de ICP, política e pesos, bloqueios criados e desfeitos, e correções de Claim.
+        """
+        ws = self._ws
+        linha = self._c.tx.execute(
+            "SELECT (SELECT count(*) FROM icp_ativacao WHERE workspace_id=?),"
+            " (SELECT count(*) FROM qualification_policy_ativacao WHERE workspace_id=?),"
+            " (SELECT count(*) FROM ranking_policy_ativacao WHERE workspace_id=?),"
+            " (SELECT count(*) FROM contact_block WHERE workspace_id=?),"
+            " (SELECT count(desfeito_em) FROM contact_block WHERE workspace_id=?),"
+            " (SELECT count(*) FROM claim_revision WHERE workspace_id=?)",
+            (ws, ws, ws, ws, ws, ws),
+        ).fetchone()
+        return [int(n) for n in linha]
+
+    def prospeccoes_analisadas(self, acao_inicial: str) -> list[str]:
+        """Prospecções com ao menos uma preparação de análise concluída."""
+        return [
+            str(linha[0])
+            for linha in self._c.tx.execute(
+                "SELECT i.prospecting_run_id FROM investigation_run i JOIN work_item a"
+                " USING(workspace_id,investigation_run_id)"
+                " WHERE i.workspace_id=? AND a.acao=? AND a.estado='concluido'"
+                " GROUP BY i.prospecting_run_id ORDER BY min(a.rowid)",
+                (self._ws, acao_inicial),
+            )
+        ]
+
+    def requalificacoes_abertas(self, agora_us: int) -> list[str]:
+        """Requalificações por terminar que ninguém conduz."""
+        return [
+            str(linha[0])
+            for linha in self._c.tx.execute(
+                "SELECT i.investigation_run_id FROM investigation_run i"
+                " LEFT JOIN posse_orquestrador p USING(workspace_id,investigation_run_id)"
+                " WHERE i.workspace_id=? AND i.investigation_run_id GLOB 'req-*'"
+                " AND i.estado IN ('na_fila','rodando')"
+                " AND (p.expira_us IS NULL OR p.expira_us<=?)"
+                " ORDER BY i.criada_em,i.rowid",
+                (self._ws, agora_us),
+            )
+        ]
+
     def candidato(self, investigation_run_id: str) -> tuple[str, dict[str, Any]] | None:
         """A prospecção e o candidato de uma investigação concluída."""
         linha = um(
@@ -131,6 +176,77 @@ class AnaliseSqlite:
                     " ORDER BY rowid",
                     (self._ws, acao),
                 )
+            )
+        ]
+
+    def ultima_preparacao(
+        self, acao: str, alvo_tipo: str, alvo_id: str
+    ) -> tuple[str, str, str, Any] | None:
+        """A preparação concluída mais nova deste alvo.
+
+        Devolve a execução da análise, a investigação, o instante e o resultado do item.
+        """
+        linha = um(
+            self._c.tx.execute(
+                "SELECT w.investigation_run_id,w.escopo,i.criada_em,w.resultado_parcial"
+                " FROM work_item w JOIN investigation_run i"
+                " USING(workspace_id,investigation_run_id)"
+                " WHERE w.workspace_id=? AND w.acao=? AND w.estado='concluido'"
+                " AND json_extract(w.resultado_parcial,'$.conteudo.resolucao.alvo[0]')=?"
+                " AND json_extract(w.resultado_parcial,'$.conteudo.resolucao.alvo[1]')=?"
+                " ORDER BY w.rowid DESC LIMIT 1",
+                (self._ws, acao, alvo_tipo, alvo_id),
+            )
+        )
+        if linha is None:
+            return None
+        return (
+            str(linha["investigation_run_id"]),
+            str(linha["escopo"]),
+            str(linha["criada_em"]),
+            json.loads(linha["resultado_parcial"]),
+        )
+
+    def escopo_da_preparacao(
+        self, investigation_run_id: str, acao: str
+    ) -> tuple[str, str] | None:
+        """O escopo e o instante da preparação desta execução de análise."""
+        linha = um(
+            self._c.tx.execute(
+                "SELECT w.escopo,i.criada_em FROM work_item w JOIN investigation_run i"
+                " USING(workspace_id,investigation_run_id)"
+                " WHERE w.workspace_id=? AND w.investigation_run_id=? AND w.acao=?",
+                (self._ws, investigation_run_id, acao),
+            )
+        )
+        return (
+            None if linha is None else (str(linha["escopo"]), str(linha["criada_em"]))
+        )
+
+    def resultados_da_analise(self, investigation_run_id: str, acao: str) -> list[Any]:
+        """Os resultados dos itens concluídos desta ação numa análise."""
+        return [
+            json.loads(linha["resultado_parcial"])
+            for linha in todos(
+                self._c.tx.execute(
+                    "SELECT resultado_parcial FROM work_item WHERE workspace_id=?"
+                    " AND investigation_run_id=? AND acao=? AND estado='concluido'"
+                    " AND resultado_parcial IS NOT NULL ORDER BY rowid",
+                    (self._ws, investigation_run_id, acao),
+                )
+            )
+        ]
+
+    def dominios_dos_snapshots(self, snapshot_ids: list[str]) -> list[str]:
+        """O domínio de onde veio cada página, na ordem pedida."""
+        return [
+            str(linha[0])
+            for linha in self._c.tx.execute(
+                "SELECT o.recurso_valor FROM json_each(?) pedido"
+                " JOIN snapshot s ON s.workspace_id=? AND s.snapshot_id=pedido.value"
+                " JOIN source_occurrence o USING(workspace_id,occurrence_id)"
+                " WHERE o.recurso_tipo='dominio' ORDER BY pedido.key",
+                (json.dumps(snapshot_ids), self._ws),
             )
         ]
 

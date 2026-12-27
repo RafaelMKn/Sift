@@ -101,6 +101,17 @@ class ArmazenamentoListas(Protocol):
         """
         ...
 
+    def ler_contatos_dos_alvos(
+        self, workspace_id: str, alvos: Sequence[tuple[str, str]]
+    ) -> dict[str, list[Linha]]:
+        """O que há para conferir contra os bloqueios, em consultas em número fixo.
+
+        `donas`: `establishment_id` e `company_id` das unidades. `contatos`: `alvo_tipo`,
+        `alvo_id`, `campo` (`telefone` ou `email`) e `valor`, o original e o vigente de cada Claim,
+        de qualquer estado ou fonte. `dominios`: `company_id` e `valor`, das donas.
+        """
+        ...
+
     def obter_bloqueio(self, workspace_id: str, bloqueio_id: str) -> Linha | None: ...
 
     def obter_bloqueio_ativo(
