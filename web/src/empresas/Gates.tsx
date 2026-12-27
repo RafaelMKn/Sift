@@ -15,7 +15,7 @@ type Dono = (id: string | null) => string;
 
 type UmGate = GatesDaOferta["gates"][number];
 
-// O gate é o gravado; a situação confere os bloqueios agora (#431).
+// O gate é o gravado; a situação confere os bloqueios agora (issue 431).
 const comBloqueioNovo = (estado: string, g: UmGate) =>
   estado === "blocked" && g.gate === "bloqueios" && g.resultado === "passou";
 
