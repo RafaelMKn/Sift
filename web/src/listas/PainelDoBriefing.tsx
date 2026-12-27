@@ -2,7 +2,7 @@
 import { useId } from "react";
 import { Link } from "react-router-dom";
 import { type Briefing, carregarDossie, type Dossie } from "../empresas/dossie";
-import { dia } from "../empresas/rotulos";
+import { dia, TEXTO_BLOQUEADO } from "../empresas/rotulos";
 import { rotuloDoCampo } from "../empresas/rotulosDoDossie";
 import { useCarregar } from "../hooks";
 import type { Alvo } from "./tipos";
@@ -24,6 +24,10 @@ function vigente(dossie: Dossie, ofertaId: string, alvo: Alvo) {
 const comoHipotese = (texto: string) =>
   texto.startsWith("Hipótese:") ? texto : `Hipótese: ${texto}`;
 
+/** Dois textos iguais são duas linhas: a ordem entra na chave. */
+const comChave = <T,>(itens: T[]): [string, T][] =>
+  itens.map((item, ordem) => [String(ordem), item]);
+
 function Conteudo({ versao }: { versao: Briefing }) {
   return (
     <>
@@ -34,21 +38,24 @@ function Conteudo({ versao }: { versao: Briefing }) {
         <ul>
           {versao.fatos.map((f) => (
             <li key={f.claim_id}>
-              {rotuloDoCampo(f.campo)}: {f.valor ?? "informação restrita"}
+              {rotuloDoCampo(f.campo)}:{" "}
+              {f.contato_bloqueado
+                ? TEXTO_BLOQUEADO
+                : (f.valor ?? "informação restrita")}
               {f.contraindica && " (contraindica a oferta)"}
               {f.corrigido_depois && " (corrigido depois desta versão)"}
             </li>
           ))}
         </ul>
       )}
-      {versao.hipoteses.map((h) => (
-        <p key={h}>{comoHipotese(h)}</p>
+      {comChave(versao.hipoteses).map(([chave, h]) => (
+        <p key={chave}>{comoHipotese(h)}</p>
       ))}
-      {versao.perguntas.map((p) => (
-        <p key={p}>Pergunta: {p}</p>
+      {comChave(versao.perguntas).map(([chave, p]) => (
+        <p key={chave}>Pergunta: {p}</p>
       ))}
-      {versao.edicoes.map((e) => (
-        <div key={`${e.em}-${e.autor}`}>
+      {comChave(versao.edicoes).map(([chave, e]) => (
+        <div key={chave}>
           <p>{e.texto}</p>
           <p className="muted">
             Editado por {e.autor} em {dia(e.em)} · motivo: {e.motivo}
@@ -103,7 +110,15 @@ export function PainelDoBriefing({
       {!carregando && erro && (
         <div className="listas-falha" role="alert">
           <p>Não foi possível carregar o briefing. {erro}</p>
-          <button type="button" className="btn ghost sm" onClick={recarregar}>
+          <button
+            type="button"
+            className="btn ghost sm"
+            onClick={() => {
+              // O botão some na releitura: o foco fica no painel.
+              fechar.current?.focus();
+              recarregar();
+            }}
+          >
             Tentar de novo
           </button>
         </div>

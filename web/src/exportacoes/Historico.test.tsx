@@ -1,0 +1,156 @@
+// Histórico, registro e "baixar de novo" das exportações (issue 332).
+import { afterEach, expect, it, vi } from "vitest";
+import { json, recusa } from "../test/empresas";
+import {
+  espiarDownloads,
+  fora,
+  item,
+  resultado,
+  resumo,
+} from "../test/exportacoes";
+import { envios, paginaDe, servirListas } from "../test/listas";
+import { renderComRota, screen, userEvent, within } from "../test/render";
+import Exportacao from "./Exportacao";
+import Historico from "./Historico";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const HISTORICO = "GET /api/exportacoes";
+
+function abrirHistorico(rota: () => Response) {
+  const pedidos = servirListas({ [HISTORICO]: rota });
+  const user = userEvent.setup();
+  renderComRota(<Historico />);
+  return { pedidos, user };
+}
+
+it("pagina o histórico pelo cursor e liga cada linha ao registro", async () => {
+  const respostas = [
+    paginaDe([resumo()], "c1"),
+    paginaDe([resumo({ export_id: "x2", finalidade: "revisao_interna" })]),
+  ];
+  const { pedidos, user } = abrirHistorico(() => json(respostas.shift()));
+
+  await user.click(
+    await screen.findByRole("button", { name: "Carregar mais" }),
+  );
+
+  expect(
+    await screen.findByRole("link", { name: /Revisão interna/ }),
+  ).toHaveAttribute("href", "/exportacoes/x2");
+  expect(
+    screen.getByRole("link", { name: /Prospecção comercial/ }),
+  ).toBeVisible();
+  expect(pedidos.at(-1)?.url.searchParams.get("cursor")).toBe("c1");
+});
+
+it("cursor recusado: tentar de novo recomeça do começo", async () => {
+  const respostas = [
+    () => json(paginaDe([resumo()], "velho")),
+    () => recusa(422, "cursor_invalido", "x"),
+    () => json(paginaDe([resumo()])),
+  ];
+  const { pedidos, user } = abrirHistorico(
+    () => respostas.shift()?.() as Response,
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Carregar mais" }),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Tentar de novo" }),
+  );
+
+  await screen.findByRole("link", { name: /Prospecção comercial/ });
+  expect(pedidos.at(-1)?.url.searchParams.has("cursor")).toBe(false);
+});
+
+it("histórico vazio diz como começar", async () => {
+  abrirHistorico(() => json(paginaDe([])));
+
+  expect(await screen.findByText(/Nenhuma exportação ainda/)).toBeVisible();
+});
+
+const DETALHE = "GET /api/exportacoes/x1";
+const REPETIR = "POST /api/exportacoes/x1/repetir";
+const registro = {
+  ...resumo({ excluidos: 1 }),
+  itens: [
+    item("c1", "Padaria Sintética Aurora", { celulas: undefined }),
+    fora("c2", "Mercado Sintético Brisa", "sem_qualificacao"),
+  ],
+};
+
+async function baixarDeNovo(repetir: () => Response) {
+  const pedidos = servirListas({
+    [DETALHE]: () => json(registro),
+    [REPETIR]: repetir,
+  });
+  const user = userEvent.setup();
+  renderComRota(<Exportacao />, {
+    rota: "/exportacoes/x1",
+    caminho: "/exportacoes/:id",
+  });
+  await user.click(
+    await screen.findByRole("button", { name: "Baixar de novo" }),
+  );
+  const confirmar = within(screen.getByRole("dialog")).getByRole("button", {
+    name: "Conferir e baixar",
+  });
+  return { pedidos, user, confirmar };
+}
+
+it("o registro lista quem saiu e quem ficou fora, e só pede ao confirmar", async () => {
+  const { pedidos } = await baixarDeNovo(() => json(resultado()));
+
+  const secao = screen.getByRole("region", { name: "Leads deste pedido" });
+  expect(secao).toHaveTextContent("Sem qualificação para a oferta desta lista");
+  expect(secao.querySelector("details")).toBeNull();
+  expect(envios(pedidos, "/api/exportacoes/x1/repetir")).toHaveLength(0);
+});
+
+it("baixar de novo confere outra vez, baixa e diz quem saiu", async () => {
+  const baixados = espiarDownloads();
+  const { pedidos, user, confirmar } = await baixarDeNovo(() =>
+    json(
+      resultado({
+        diferenca: {
+          sairam: [
+            {
+              alvo_tipo: "company",
+              alvo_id: "c1",
+              oferta_id: "oferta-1",
+              motivo: "bloqueado",
+            },
+          ],
+          mudaram: [],
+        },
+      }),
+    ),
+  );
+  await user.click(confirmar);
+
+  const secao = await screen.findByRole("region", { name: "Arquivo gerado" });
+  expect(secao).toHaveTextContent("Padaria Sintética Aurora");
+  expect(secao).toHaveTextContent("Empresa, unidade ou contato bloqueado");
+  expect(envios(pedidos, "/api/exportacoes/x1/repetir")).toHaveLength(1);
+  expect(envios(pedidos, "/api/exportacoes/x1/repetir")[0]?.corpo).toBe(
+    undefined,
+  );
+  expect(baixados).toHaveLength(1);
+});
+
+it("baixar de novo recusado não baixa e diz por quê", async () => {
+  const baixados = espiarDownloads();
+  const { user, confirmar } = await baixarDeNovo(() =>
+    recusa(404, "exportacao_desconhecida", "x"),
+  );
+  await user.click(confirmar);
+
+  expect(
+    await within(screen.getByRole("dialog")).findByRole("alert"),
+  ).toHaveTextContent("não foi encontrada");
+  expect(baixados).toHaveLength(0);
+});

@@ -15,11 +15,26 @@ interface Pedido {
   oferta_id: string;
 }
 
+const jaExiste = (erro: unknown) =>
+  erro instanceof ErroDeListas && erro.codigo === "lista_ja_existe";
+
 /** A tentativa anterior gravou com outro nome ou outra oferta. */
 async function jaGravada(erro: unknown, id: string): Promise<Lista | null> {
-  if (!(erro instanceof ErroDeListas) || erro.codigo !== "lista_ja_existe")
-    return null;
+  if (!jaExiste(erro)) return null;
   return api.lista(id).catch(() => null);
+}
+
+/** Sem a releitura, a pessoa ainda precisa saber o que fazer. */
+function textoDaRecusa(
+  erro: Error,
+  lista: Lista | null,
+  descrever: (erro: Error) => string,
+): string {
+  if (lista)
+    return "A tentativa anterior já tinha criado uma lista, e nada novo foi criado. Para criar outra, envie de novo.";
+  if (jaExiste(erro))
+    return "A tentativa anterior já tinha criado esta lista, mas não foi possível lê-la agora. Confira em Listas; se ela não aparecer, envie de novo em instantes.";
+  return descrever(erro);
 }
 
 /**
@@ -58,9 +73,7 @@ export function useNovaLista<L extends Lista = Lista>(
         tentativa.current = null;
         aoAchar();
       }
-      const texto = lista
-        ? "A tentativa anterior já tinha criado uma lista, e nada novo foi criado. Para criar outra, envie de novo."
-        : descrever(e as Error);
+      const texto = textoDaRecusa(e as Error, lista, descrever);
       setErro((antes) => ({
         texto,
         vez: (antes?.vez ?? 0) + 1,
