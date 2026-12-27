@@ -27,7 +27,9 @@ OUTRO_EMAIL = "contato@example.org"
 CONTATOS = {DOMINIO: EMAIL, OUTRO_DOMINIO: OUTRO_EMAIL}
 
 
-def ler_site(banco, alvo, dominio, *, ws=WS_A, fonte=SITE, pagina=None, valor=None):
+def ler_site(
+    banco, alvo, dominio, *, ws=WS_A, fonte=SITE, pagina=None, valor=None, claim_id=None
+):
     """Uma leitura como a do produto: observação sem alvo, Claim com alvo e prova da página."""
     pagina = pagina or f"https://{dominio}/"
     empresas = ServicoEmpresas(banco.arm.empresas, novo_id=lambda: "sem-uso")
@@ -46,7 +48,7 @@ def ler_site(banco, alvo, dominio, *, ws=WS_A, fonte=SITE, pagina=None, valor=No
     snapshot = observacoes.registrar_snapshot(
         ws, ocorrencia, f"<p>{trecho}</p>".encode(), capturado_em=INICIO
     ).entidade
-    claim_id = f"{alvo.id}-{dominio}-{len(pagina)}"
+    claim_id = claim_id or f"{alvo.id}-{dominio}-{len(pagina)}"
     banco.evidencias.registrar_claim(
         ws,
         alvo=alvo,
@@ -284,3 +286,47 @@ def test_issue_467_previa_da_entrega_mostra_bloqueado_pelo_dominio_do_site(tmp_p
 
     (membro,) = previa.membros
     assert (membro.motivo.value, membro.detalhe) == ("bloqueado", "dominio")
+
+
+@pytest.mark.parametrize(
+    "terceiro",
+    ["https://example.net/marca", "https://example.net/"],
+    ids=["pela-pagina", "pelo-dominio"],
+)
+def test_issue_489_cada_filtro_de_plataforma_basta_sozinho(tmp_path, terceiro):
+    banco = Banco(tmp_path)
+    a = empresa(banco, "emp-a")
+    ler_site(banco, a, "example.net", pagina="https://example.net/marca")
+
+    achados = banco.arm.empresas.dominios_para_bloqueio(
+        WS_A, [a.id], lambda url: url == terceiro
+    )
+
+    assert achados == {a.id: ()}
+
+
+def test_issue_489_claim_de_outro_workspace_com_o_mesmo_id_nao_liga_a_pagina(tmp_path):
+    banco = Banco(tmp_path)
+    b = empresa(banco, "emp-b")
+    ler_site(banco, b, OUTRO_DOMINIO, claim_id="claim-igual")
+    a = empresa(banco, "emp-a")
+    ler_site(
+        banco, empresa(banco, "emp-a", WS_B), DOMINIO, ws=WS_B, claim_id="claim-igual"
+    )
+
+    assert dominios(banco, a.id, b.id) == {a.id: (), b.id: (OUTRO_DOMINIO,)}
+
+
+def test_issue_489_a_busca_de_dominios_parte_das_empresas_pedidas(tmp_path):
+    banco = Banco(tmp_path)
+    a = empresa(banco, "emp-a")
+    ler_site(banco, a, DOMINIO)
+    (consulta,) = [
+        c for c in consultas(banco, lambda: dominios(banco, a.id)) if "claim k" in c
+    ]
+
+    plano = [x[3] for x in banco.arm.tx.execute(f"EXPLAIN QUERY PLAN {consulta}")]
+
+    # O Claim é procurado pelo alvo; pelo Workspace só, leria todos os Claims dele.
+    (do_claim,) = [p for p in plano if p.startswith(("SEARCH k ", "SCAN k"))]
+    assert "alvo_id=?" in do_claim
