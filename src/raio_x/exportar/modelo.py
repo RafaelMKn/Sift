@@ -9,7 +9,7 @@ from raio_x.erros import ErroSift
 
 # P4 de docs/coleta/politicas-fontes.md: o direito sob o qual um contato sai.
 DIREITOS = "contato_institucional"
-VERSAO_DAS_COLUNAS = 1
+VERSAO_DAS_COLUNAS = 2
 COLUNAS_DA_ENTREGA = (
     "alvo_tipo",
     "alvo_id",
@@ -27,6 +27,7 @@ COLUNAS_DA_ENTREGA = (
     "data",
     "evidencia",
     "fonte",
+    "atribuicao",
 )
 
 

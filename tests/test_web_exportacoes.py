@@ -1,6 +1,8 @@
 """Rotas da exportação de Leads (#504). Só dados sintéticos, sem rede e sem IA."""
 
+import csv
 import hashlib
+import io
 import json
 import logging
 import sys
@@ -16,7 +18,9 @@ sys.path.insert(0, str(Path(__file__).parent / "exportacao"))
 
 from exportacao_suporte import EMAIL, OFERTA, TELEFONE, VALORES, Banco
 
+from raio_x.catalogo.modelo import fonte_osm, fonte_rfb
 from raio_x.cli import ligar_listas
+from raio_x.empresas import ServicoEmpresas
 from raio_x.listas import ContatosDoAlvo
 from raio_x.listas.lista import MotivoDoHistorico
 from raio_x.migracao_beta import WORKSPACE_BETA as WS
@@ -445,6 +449,48 @@ def test_detalhe_nao_traz_valor_exportado(mundo):
     assert "celulas" not in item
     assert TELEFONE not in resposta.text
     assert EMAIL not in resposta.text
+
+
+# ---------------------------------------------------------------------- atribuição das fontes
+RECEITA = fonte_rfb("sintetica").atribuicao
+MAPA = fonte_osm("sintetica").atribuicao
+
+
+def apelidar(mundo, origem, lead="a"):
+    ServicoEmpresas(mundo.banco.arm.empresas).registrar_alias(
+        WS, mundo.alvos[lead], "Padaria Sintética", origem
+    )
+
+
+def creditos(arquivo):
+    texto = arquivo["conteudo"].lstrip("\ufeff")
+    return [x["atribuicao"] for x in csv.DictReader(io.StringIO(texto), delimiter=";")]
+
+
+def test_previa_arquivo_e_baixar_de_novo_trazem_a_mesma_atribuicao(mundo):
+    apelidar(mundo, "rfb")
+    apelidar(mundo, "osm")
+    esperado = f"{RECEITA} (nome) | {MAPA} (nome)"
+
+    previa = mundo.previa().json()
+    corpo = mundo.gerar("a")
+    de_novo = mundo.repetir(corpo["exportacao"]["export_id"])
+
+    assert previa["colunas"][-1] == "atribuicao"
+    (item,) = (x for x in previa["itens"] if x["alvo_id"] == mundo.alvos["a"].id)
+    assert item["celulas"]["atribuicao"] == esperado
+    assert creditos(corpo["arquivo"]) == [esperado]
+    assert creditos(de_novo["arquivo"]) == [esperado]
+
+
+def test_atribuicao_que_mudou_depois_da_previa_entra_em_mudaram(mundo):
+    pedido = mundo.pedido()
+    apelidar(mundo, "osm")
+
+    corpo = mundo.cliente.post(ROTA, json=pedido).json()
+
+    assert ids(corpo["diferenca"]["mudaram"]) == [mundo.alvos["a"].id]
+    assert sorted(creditos(corpo["arquivo"])) == ["", f"{MAPA} (nome)"]
 
 
 # ---------------------------------------------------------------------- dados e Workspace
