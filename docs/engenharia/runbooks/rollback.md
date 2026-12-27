@@ -44,6 +44,12 @@ export BACKUP="$(cat "$(ls -d ~/.local/share/sift-local/estado.revertido-* | tai
 
 Com essas duas variáveis, rode o bloco de conferência do [restore](restore.md#restaurar-saida) antes de abrir o app: ele compara os dados com o manifesto do backup e imprime `igual`. Não rode testes neste terminal: com `SAIDA` definida, eles podem agir nos seus dados. Depois suba (`atual/subir.sh --rapido`, com `SAIDA`) e abra a fila e o histórico de lotes.
 
+## Desfazer sem restaurar o backup
+
+O `reverter.sh` restaura o banco de antes da implantação, por isso a versão anterior volta a abrir os dados. Para ficar com o que foi gravado depois, voltar só o código não funciona: o app recusa subir quando o banco registra uma migração que a pasta não tem (`MigracaoDivergente`). Apagar o arquivo de uma migração já aplicada cai no mesmo erro.
+
+O caminho é uma versão nova, que mantém o arquivo e desfaz a mudança em outra migração. Na `0019`, que só cria um índice, essa migração traz `DROP INDEX work_item_preparacao_empresa;` ([decisão na #511](https://github.com/RafaelMKn/Sift/issues/511#issuecomment-8132790076)).
+
 ## Limites
 
 - Reverte um nível. Sem versão anterior (primeira implantação) ou com o registro já usado, o script recusa e não altera nada. Para voltar mais, implante a tag desejada com `implantar.sh` (a pasta existente deve ser movida antes) ou restaure à mão conforme [restore](restore.md).
