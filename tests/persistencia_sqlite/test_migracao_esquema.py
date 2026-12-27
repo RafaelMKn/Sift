@@ -70,6 +70,7 @@ TABELAS_0014 = {
     "contact_block",
 }
 TABELAS_0017 = {"chave_de_marca"}
+TABELAS_0018 = {"confirmacao_de_site", "confirmacao_de_site_desfeita"}
 TABELAS_0015 = {
     "ranking_policy",
     "ranking_policy_ativacao",
@@ -121,6 +122,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             | TABELAS_0015
             | TABELAS_0016
             | TABELAS_0017
+            | TABELAS_0018
         )
         versoes = [
             r[0]
@@ -146,6 +148,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             "0015_ranking",
             "0016_exportacoes",
             "0017_chave_de_marca",
+            "0018_confirmacao_de_site",
         ]
         assert arm.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0002_migracao_beta'"

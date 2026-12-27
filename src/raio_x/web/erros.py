@@ -33,6 +33,7 @@ from raio_x.provedores_ia import (
 from raio_x.execucao.investigacao_modelo import SiteInvalido, OrcamentoInvalido
 from raio_x.web.empresas import eh_rota_de_empresas, resposta_de_parametro_invalido
 from raio_x.web.estrategia import eh_rota_de_estrategia, resposta_de_pedido_invalido
+from raio_x.web.confirmacoes import eh_rota_de_confirmacoes
 from raio_x.web.listas import eh_rota_de_listas
 from raio_x.web.listas import resposta_de_pedido_invalido as pedido_de_lista_invalido
 from raio_x.web.prospeccoes import eh_rota_de_prospeccao, resposta_de_corpo_invalido
@@ -80,6 +81,7 @@ _PEDIDO_INVALIDO: tuple[
     (eh_rota_de_empresas, resposta_de_parametro_invalido),
     (eh_rota_de_estrategia, resposta_de_pedido_invalido),
     (eh_rota_de_listas, pedido_de_lista_invalido),
+    (eh_rota_de_confirmacoes, pedido_de_lista_invalido),
 )
 
 

@@ -24,6 +24,7 @@ from raio_x.evidencias.tipos import (
 from raio_x.execucao.gates import (
     PROVEDORES_PUBLICOS,
     CodigoDaMontagem,
+    ConfirmacaoDoSite,
     DadosDaMontagem,
     MontagemRecusada,
     montar,
@@ -711,3 +712,16 @@ def test_a_identidade_cita_a_evidence_mais_recente():
         dados(replace(situacao, evidencias=apoios))
     ).entrada.identidade.referencias
     assert referencia.id == "a-recente"
+
+
+@pytest.mark.parametrize("campo", ["confirmacao", "correcao"])
+def test_confirmacao_ou_correcao_de_outro_workspace_recusa_a_montagem(campo):
+    trecho = evidencia("ev-alheia", ws="outro-workspace")
+    valor = (
+        trecho
+        if campo == "correcao"
+        else ConfirmacaoDoSite(trecho, "b" * 64, EM + timedelta(days=1))
+    )
+    with pytest.raises(MontagemRecusada) as erro:
+        montada(dados(**{campo: valor}))
+    assert erro.value.codigo is CodigoDaMontagem.WORKSPACE_DIVERGENTE

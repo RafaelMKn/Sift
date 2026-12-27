@@ -81,7 +81,8 @@ class AnaliseSqlite:
     def contexto_da_qualificacao(self) -> list[int]:
         """Contagens que só crescem: mudam quando a qualificação precisa ser refeita.
 
-        Ativações de ICP, política e pesos, bloqueios criados e desfeitos, e correções de Claim.
+        Ativações de ICP, política e pesos, bloqueios e confirmações de site criados e
+        desfeitos, e correções de Claim.
         """
         ws = self._ws
         linha = self._c.tx.execute(
@@ -90,8 +91,11 @@ class AnaliseSqlite:
             " (SELECT count(*) FROM ranking_policy_ativacao WHERE workspace_id=?),"
             " (SELECT count(*) FROM contact_block WHERE workspace_id=?),"
             " (SELECT count(desfeito_em) FROM contact_block WHERE workspace_id=?),"
-            " (SELECT count(*) FROM claim_revision WHERE workspace_id=?)",
-            (ws, ws, ws, ws, ws, ws),
+            " (SELECT count(*) FROM claim_revision WHERE workspace_id=?),"
+            " (SELECT count(*) FROM confirmacao_de_site WHERE workspace_id=?)"
+            " + (SELECT count(*) FROM confirmacao_de_site_desfeita"
+            " WHERE workspace_id=?)",
+            (ws, ws, ws, ws, ws, ws, ws, ws),
         ).fetchone()
         return [int(n) for n in linha]
 
@@ -227,6 +231,43 @@ class AnaliseSqlite:
             str(linha["criada_em"]),
             json.loads(linha["resultado_parcial"]),
         )
+
+    def preparacoes_do_alvo(
+        self, acao: str, alvo_tipo: str, alvo_id: str, depois_de: str | None = None
+    ) -> list[tuple[str, str, Any]]:
+        """As preparações concluídas do alvo, na ordem de criação: análise, escopo e resultado.
+
+        Com `depois_de`, só as criadas depois da preparação dessa análise.
+        """
+        return [
+            (
+                str(linha["investigation_run_id"]),
+                str(linha["escopo"]),
+                json.loads(linha["resultado_parcial"]),
+            )
+            for linha in todos(
+                self._c.tx.execute(
+                    "SELECT investigation_run_id,escopo,resultado_parcial"
+                    " FROM work_item WHERE workspace_id=? AND acao=?"
+                    " AND estado='concluido'"
+                    " AND json_extract(resultado_parcial,'$.conteudo.resolucao.alvo[0]')=?"
+                    " AND json_extract(resultado_parcial,'$.conteudo.resolucao.alvo[1]')=?"
+                    " AND (? IS NULL OR rowid>(SELECT max(rowid) FROM work_item"
+                    " WHERE workspace_id=? AND acao=? AND investigation_run_id=?))"
+                    " ORDER BY rowid",
+                    (
+                        self._ws,
+                        acao,
+                        alvo_tipo,
+                        alvo_id,
+                        depois_de,
+                        self._ws,
+                        acao,
+                        depois_de,
+                    ),
+                )
+            )
+        ]
 
     def escopo_da_preparacao(
         self, investigation_run_id: str, acao: str

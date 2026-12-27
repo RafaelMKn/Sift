@@ -32,6 +32,7 @@ from raio_x.db import migracoes
 from raio_x.db.backup_sqlite import PASTA_BANCO
 from raio_x.db.sqlite_base import traduzindo, traduzir_erro
 from raio_x.db.sqlite_chaves import ChavesDeMarcaSqlite
+from raio_x.db.sqlite_confirmacoes import ConfirmacoesDeSiteSqlite
 from raio_x.db.sqlite_empresas import EmpresasSqlite
 from raio_x.db.sqlite_exportacoes import ExportacoesSqlite
 from raio_x.db.sqlite_evidencias import EvidenciasSqlite
@@ -362,7 +363,7 @@ def _aplicar_uma(
 
 
 class ArmazenamentoSqlite:
-    """Os dois arquivos abertos e os adaptadores das portas `empresas`, `observacoes`, `migracao`, `execucao`, `prospeccao`, `grafo`, `evidencias`, `oportunidades`, `qualificacao`, `listas` e `exportar`."""
+    """Os dois arquivos abertos e os adaptadores das portas `empresas`, `observacoes`, `migracao`, `execucao`, `prospeccao`, `grafo`, `evidencias`, `oportunidades`, `qualificacao`, `listas`, `exportar` e das confirmações de site."""
 
     def __init__(
         self,
@@ -388,6 +389,7 @@ class ArmazenamentoSqlite:
         self.rankings = RankingsSqlite(self)
         self.exportacoes = ExportacoesSqlite(self)
         self.chaves_de_marca = ChavesDeMarcaSqlite(self)
+        self.confirmacoes_de_site = ConfirmacoesDeSiteSqlite(self)
 
     @classmethod
     def abrir(

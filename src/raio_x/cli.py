@@ -67,7 +67,7 @@ from raio_x.provedores_ia import (
 
 if TYPE_CHECKING:
     from datetime import datetime
-
+    from raio_x.web.confirmacoes import Confirmacoes
     from raio_x.db.sqlite import ArmazenamentoSqlite
     from raio_x.empresas import Alvo
     from raio_x.web.empresas_contatos import ContatosBloqueados
@@ -956,6 +956,37 @@ def ligar_listas(
     return Listas(workspace_id, abrir, qualificada=qualificacao is not None)
 
 
+def ligar_confirmacoes(
+    saida: Path | str, workspace_id: str = WORKSPACE_BETA
+) -> "Confirmacoes":
+    """Raiz de composição das confirmações de site (#372): uma conexão por uso."""
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.execucao.analise import fonte_restrita_por_politica
+    from raio_x.execucao.confirmacao_de_site import ServicoDeConfirmacao
+    from raio_x.execucao.qualificacao import ServicoQualificacao
+    from raio_x.web.confirmacoes import Confirmacoes
+
+    pasta = pasta_do_banco(Path(saida).resolve())
+
+    @contextmanager
+    def abrir() -> Iterator[ServicoDeConfirmacao]:
+        with ArmazenamentoSqlite.abrir(pasta) as arm:
+            qualificacao = ServicoQualificacao(
+                arm,
+                workspace_id,
+                ofertas=lambda: (),
+                fonte_restrita=fonte_restrita_por_politica,
+            )
+            yield ServicoDeConfirmacao(
+                arm,
+                workspace_id,
+                site_lido=qualificacao.site_lido,
+                fonte_restrita=fonte_restrita_por_politica,
+            )
+
+    return Confirmacoes(abrir)
+
+
 def _qualificacao_das_listas(
     saida: Path | str,
     workspace_id: str = WORKSPACE_BETA,
@@ -1119,6 +1150,7 @@ def _app_da_web(a, execucao):
             empresas=empresas,
             estrategia=ligar_estrategia(a.saida),
             listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
+            confirmacoes=ligar_confirmacoes(a.saida),
             investigacao=investigacao,
             sem_bloqueados=sem_bloqueados,
         )
@@ -1133,6 +1165,7 @@ def _app_da_web(a, execucao):
         empresas=empresas,
         estrategia=ligar_estrategia(a.saida),
         listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
+        confirmacoes=ligar_confirmacoes(a.saida),
         sem_bloqueados=sem_bloqueados,
     )
 
