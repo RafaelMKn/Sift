@@ -127,4 +127,6 @@ O código fica em [`web/src/listas/`](../../web/src/listas/). Todo Lead é grava
 | Página da empresa | Incluir a empresa ou unidades em uma lista e bloquear empresa ou unidade. |
 | `/listas/:id` | Ver a lista de pesquisa, os prontos para abordar e o histórico; registrar entrega, retirar com motivo e bloquear. |
 
+Na lista de pesquisa, um Lead bloqueado mostra "Bloqueado" e o motivo no lugar de "Registrar entrega"; se o servidor recusar a entrega, a tela diz quais Leads estão bloqueados. Quando registrar entrega, retirar, bloquear ou desfazer responde erro, a tela relê o que mostra, porque o pedido pode ter sido gravado. Se a resposta de "Criar lista" se perde, o envio seguinte usa o mesmo `list_id`: com outro nome ou oferta, a tela mostra a lista que já existe em vez de criar uma segunda.
+
 Sem qualificação ligada (o `raio-x web` hoje), "Prontos para abordar" explica que não dá para responder, em vez de mostrar uma lista vazia. Contatos sem conferência aparecem separados. Telefone e e-mail aparecem mascarados, como a API os devolve.

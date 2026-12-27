@@ -27,7 +27,11 @@ const valorExibido = (b: Bloqueio) =>
   );
 
 function descricao(b: Bloqueio): string {
-  const valor = b.empresa?.nome.valor ?? b.valor;
+  const nome = b.empresa?.nome.valor;
+  // Duas unidades da mesma empresa têm o mesmo nome: o id as separa.
+  if (b.tipo === "establishment" && nome)
+    return `${TIPOS_DE_BLOQUEIO[b.tipo]} ${b.valor} de ${nome}`;
+  const valor = nome ?? b.valor;
   return `${TIPOS_DE_BLOQUEIO[b.tipo]} ${valor}`;
 }
 
@@ -135,6 +139,7 @@ export function Bloqueios() {
           valor={valor.trim()}
           destino={titulo}
           aoFechar={() => setConfirmando(false)}
+          aoFalhar={bloqueios.recarregar}
           aoBloquear={() => {
             setValor("");
             concluir("Bloqueio registrado.");
@@ -157,6 +162,7 @@ export function Bloqueios() {
           confirmar="Desfazer bloqueio"
           destino={titulo}
           aoFechar={() => setDesfazendo(null)}
+          aoFalhar={bloqueios.recarregar}
           aoConfirmar={async () => {
             await api.desfazer(desfazendo.bloqueio_id);
             concluir("Bloqueio desfeito.");

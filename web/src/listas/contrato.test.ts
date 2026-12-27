@@ -6,6 +6,7 @@ import {
   MOTIVOS_DE_ENTRADA,
   MOTIVOS_DE_SAIDA,
   MOTIVOS_DO_BLOQUEIO,
+  MOTIVOS_DO_LEAD_BLOQUEADO,
   TIPOS_DE_BLOQUEIO,
 } from "./tipos";
 
@@ -37,6 +38,9 @@ it("os códigos oferecidos são os do contrato", () => {
   ).toEqual([...modelos.MotivoDoHistorico.enum].sort());
   expect(Object.keys(MOTIVOS_DO_BLOQUEIO).sort()).toEqual(
     [...modelos.MotivoDoBloqueio.enum].sort(),
+  );
+  expect(Object.keys(MOTIVOS_DO_LEAD_BLOQUEADO).sort()).toEqual(
+    [...modelos.MotivoDoLeadBloqueado.enum].sort(),
   );
   expect(Object.keys(TIPOS_DE_BLOQUEIO).sort()).toEqual(
     [...modelos.TipoDeBloqueio.enum].sort(),

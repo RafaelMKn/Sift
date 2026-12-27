@@ -58,6 +58,18 @@
   font-size: var(--ds-text-xs);
   color: var(--ds-text-muted);
 }
+.listas-lugar .emp-valor,
+.listas-lugar .emp-leitura {
+  display: inline-flex;
+  flex-wrap: wrap;
+  column-gap: var(--ds-space-2);
+}
+.listas-bloqueado {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
 .listas-falha {
   color: var(--ds-danger);
 }

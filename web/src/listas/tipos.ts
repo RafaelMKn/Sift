@@ -27,6 +27,13 @@ export const MOTIVOS_DO_BLOQUEIO = {
   decisao_do_operador: "Decisão do operador",
 } as const;
 
+/** Por que o servidor marca o Lead como bloqueado, em linguagem comum. */
+export const MOTIVOS_DO_LEAD_BLOQUEADO = {
+  bloqueio_ativo: "há um bloqueio de contato ativo",
+  contato_nao_conferido:
+    "o contato gravado não pôde ser conferido com os bloqueios",
+} as const;
+
 export const TIPOS_DE_BLOQUEIO: Record<TipoDeBloqueio, string> = {
   company: "Empresa",
   establishment: "Unidade",
@@ -39,6 +46,7 @@ export type MotivoDeEntrada = keyof typeof MOTIVOS_DE_ENTRADA;
 export type MotivoDeSaida = keyof typeof MOTIVOS_DE_SAIDA;
 export type MotivoDoHistorico = MotivoDeEntrada | MotivoDeSaida;
 export type MotivoDoBloqueio = keyof typeof MOTIVOS_DO_BLOQUEIO;
+export type MotivoDoLeadBloqueado = keyof typeof MOTIVOS_DO_LEAD_BLOQUEADO;
 
 export interface EmpresaDoLead {
   company_id: string;
@@ -61,6 +69,17 @@ export interface Lead extends Alvo {
 
 export interface LeadComEntrega extends Lead {
   ja_entregue: boolean;
+}
+
+export interface LeadDaPesquisa extends LeadComEntrega {
+  bloqueado: boolean;
+  /** Nulo só quando `bloqueado` é falso. */
+  motivo_do_bloqueio: MotivoDoLeadBloqueado | null;
+}
+
+/** Cada Lead que o servidor aponta ao recusar uma entrega. */
+export interface LeadRecusado extends Alvo {
+  motivo_do_bloqueio: MotivoDoLeadBloqueado;
 }
 
 export interface Evento extends Lead {

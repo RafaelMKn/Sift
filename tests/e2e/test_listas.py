@@ -121,6 +121,9 @@ def test_lista_inclui_entrega_retira_bloqueia_e_desfaz(
     dialogo = pagina.get_by_role("dialog", name="Bloquear contato")
     dialogo.get_by_role("button", name="Bloquear contato").click()
     expect(dialogo).to_be_hidden()
+    expect(pesquisa.get_by_text("Bloqueado", exact=True)).to_be_visible()
+    expect(pesquisa.get_by_role("button", name="Registrar entrega:")).to_have_count(0)
+    _nada_passa_da_largura(pagina)
 
     pagina.goto(f"{app_url}/listas")
     bloqueios = _secao(pagina, "Bloqueios de contato")
@@ -139,3 +142,60 @@ def test_lista_inclui_entrega_retira_bloqueia_e_desfaz(
     expect(dialogo).to_be_hidden()
     expect(bloqueios.get_by_text("Desfeito", exact=True)).to_be_visible()
     _nada_passa_da_largura(pagina)
+
+
+def test_entrega_recusada_diz_o_lead_bloqueado(pagina: Page, app_url: str):
+    """Bloqueio feito por fora, com a lista já aberta, como em outra aba (#482)."""
+    from playwright.sync_api import expect
+
+    pagina.goto(app_url)
+    _criar_oferta(pagina)
+    pagina.goto(f"{app_url}/listas")
+    pagina.get_by_label("Nome da lista").fill("Lojas bloqueadas")
+    pagina.get_by_role("button", name="Criar lista").click()
+    expect(
+        pagina.get_by_role("heading", name="Lojas bloqueadas", level=1)
+    ).to_be_visible()
+    endereco = pagina.url
+
+    pagina.goto(f"{app_url}/empresas")
+    pagina.get_by_role("button", name="Selecionar para uma lista").click()
+    pagina.get_by_label("Selecionar Oficina Sintética").check()
+    pagina.get_by_role("button", name="Incluir em uma lista").click()
+    dialogo = pagina.get_by_role("dialog", name="Incluir em uma lista")
+    dialogo.get_by_label("Lista", exact=True).select_option(label="Lojas bloqueadas")
+    dialogo.get_by_role("button", name="Incluir na lista").click()
+    expect(dialogo).to_be_hidden()
+
+    pagina.goto(endereco)
+    pesquisa = _secao(pagina, "Lista de pesquisa")
+    entregar = pesquisa.get_by_role("button", name="Registrar entrega:")
+    expect(entregar).to_have_count(1)
+    status = pagina.evaluate(
+        """async (list_id) => {
+            const lista = await (await fetch(`/api/listas/${list_id}/pesquisa`)).json();
+            const { alvo_tipo, alvo_id } = lista.itens[0];
+            return (await fetch("/api/bloqueios", {
+                method: "POST",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify(
+                    {tipo: alvo_tipo, valor: alvo_id, motivo: "pedido_do_contato"}),
+            })).status;
+        }""",
+        endereco.rsplit("/", 1)[1],
+    )
+    assert status == 200, status
+
+    entregar.focus()
+    pagina.keyboard.press("Enter")
+    dialogo = pagina.get_by_role("dialog", name="Registrar entrega")
+    dialogo.get_by_role("button", name="Registrar entrega").focus()
+    pagina.keyboard.press("Enter")
+    expect(dialogo.get_by_role("alert")).to_contain_text(
+        "A entrega não foi registrada. Bloqueado: Oficina Sintética"
+    )
+    pagina.keyboard.press("Escape")
+    expect(dialogo).to_be_hidden()
+    expect(pesquisa.get_by_text("Bloqueado", exact=True)).to_be_visible()
+    expect(entregar).to_have_count(0)
+    expect(pesquisa.get_by_text("Entregue", exact=True)).to_have_count(0)
