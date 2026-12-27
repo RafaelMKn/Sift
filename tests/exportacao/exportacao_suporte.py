@@ -54,7 +54,7 @@ VALORES = {
     "telefone": TELEFONE,
     "email": EMAIL,
     "cnae_principal": "4721-1/02",
-    "atendimento": "atende somente no balcão",
+    "canal_de_atendimento": "atende somente no balcão",
 }
 PAGINA = "".join(f"<p>{v}</p>" for v in VALORES.values())
 
@@ -139,7 +139,8 @@ class Banco:
         """Uma Company acionável, com contatos de site e uma análise.
 
         `trocas`: `dominio` do site, `valores` (campo -> valor), `politicas` (campo -> política de fonte) e
-        `proposicao` (hipótese e pergunta).
+        `proposicao` (hipótese e pergunta), `citar_tudo` (a análise cita todo Claim do alvo) e
+        `ultimo` (campo com o trecho coletado por último).
         """
         alvo = self.alvo(ws, nome)
         valores = VALORES | trocas.get("valores", {})
@@ -150,7 +151,7 @@ class Banco:
         empresas.registrar_company(ws, "Padaria Sintética", company_id=alvo.id)
         recurso = empresas.registrar_recurso(ws, "dominio", dominio).entidade
         pagina = "".join(f"<p>{v}</p>" for v in valores.values()).encode()
-        snapshots = {}
+        snapshots, ocorrencias = {}, {}
         for politica in {SITE, *politicas.values()}:
             ocorrencia = observacoes.registrar_ocorrencia(
                 ws,
@@ -163,7 +164,7 @@ class Banco:
             snapshot = observacoes.registrar_snapshot(
                 ws, ocorrencia, pagina, capturado_em=self.agora
             ).entidade
-            snapshots[politica] = snapshot
+            snapshots[politica], ocorrencias[politica] = snapshot, ocorrencia
             observacoes.registrar_observacao(
                 ws,
                 snapshot=snapshot,
@@ -175,7 +176,20 @@ class Banco:
                 lido_em=self.agora,
                 alvo=alvo,
             )
-        for campo, valor in valores.items():
+        ordem = sorted(valores, key=lambda c: c == trocas.get("ultimo"))
+        for campo in ordem:
+            valor = valores[campo]
+            if campo == trocas.get("ultimo"):
+                self.agora += timedelta(seconds=1)
+                snapshots = {
+                    p: observacoes.registrar_snapshot(
+                        ws,
+                        ocorrencias[p],
+                        pagina,
+                        capturado_em=self.agora,
+                    ).entidade
+                    for p in snapshots
+                }
             claim_id = f"{alvo.id}-{campo}"
             self.evidencias.registrar_claim(
                 ws,
@@ -196,7 +210,14 @@ class Banco:
             )
             self.evidencias.vincular(ws, claim_id, f"ev-{claim_id}")
         self.ativar(ws)
-        self.analisar(ws, alvo, trocas.get("proposicao"))
+        self.analisar(
+            ws,
+            alvo,
+            trocas.get("proposicao"),
+            citar=tuple(valores)
+            if trocas.get("citar_tudo")
+            else ("canal_de_atendimento",),
+        )
         self.qualificar(ws, alvo)
         return alvo
 
@@ -211,8 +232,16 @@ class Banco:
         self.qualificacoes.gravar_politica(QualificationPolicy(ws, "pol-1", 1, 7))
         self.qualificacoes.ativar_politica(ws, "pol-1", 1, autor="Pessoa")
 
-    def analisar(self, ws: str, alvo: Alvo, proposicao: Proposicao | None = None):
-        claim_id = f"{alvo.id}-atendimento"
+    def analisar(
+        self,
+        ws: str,
+        alvo: Alvo,
+        proposicao: Proposicao | None = None,
+        *,
+        citar: tuple[str, ...] = ("canal_de_atendimento",),
+    ):
+        claim_id = f"{alvo.id}-canal_de_atendimento"
+        citados = tuple(f"{alvo.id}-{campo}" for campo in citar)
         texto = proposicao or Proposicao(
             hipotese="Atendimento manual.", pergunta="Como atendem hoje?"
         )
@@ -224,12 +253,12 @@ class Banco:
             alvo,
             oferta,
             FitDaOferta(ws, alvo, OFERTA, "pontuado", 7),
-            (self.evidencias.situacao(ws, claim_id, prazo=VALIDADE),),
+            tuple(self.evidencias.situacao(ws, i, prazo=VALIDADE) for i in citados),
         )
         return self.oportunidades.registrar_analise(
             entrada,
             fit=RegistroDoFit("c" * 64, "calculado", (f"ev-{claim_id}",)),
-            proposicao=RegistroDaProposicao("proposta", texto, (claim_id,)),
+            proposicao=RegistroDaProposicao("proposta", texto, citados),
             chave_da_ia="a" * 64,
             prazo=VALIDADE,
         )
@@ -253,7 +282,9 @@ class Banco:
         def dado(*campos: str) -> Dado:
             return Dado(OFERTA, True, tuple(claim(c) for c in campos))
 
-        trecho = self.evidencias.obter_evidencia(ws, f"ev-{alvo.id}-atendimento")
+        trecho = self.evidencias.obter_evidencia(
+            ws, f"ev-{alvo.id}-canal_de_atendimento"
+        )
         dados = {
             "identidade": dado("cadastro"),
             "cadastro_ativo": dado("cadastro"),
@@ -271,9 +302,9 @@ class Banco:
                     ),
                 ),
             ),
-            "oportunidade": dado("atendimento"),
+            "oportunidade": dado("canal_de_atendimento"),
             "contato": dado("telefone", "email"),
-            "abordagem": dado("atendimento"),
+            "abordagem": dado("canal_de_atendimento"),
             "bloqueios": Dado(OFERTA, True),
         }
         entrada = EntradaDaQualificacao(

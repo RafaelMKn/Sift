@@ -10,6 +10,8 @@ O pacote [`raio_x.exportar`](../../src/raio_x/exportar/) tem dois caminhos: o CS
 - A recusa de filtro, porte ou lote tem mensagem fixa e não repete o valor recebido.
 - A proteção contra fórmula conta o primeiro sinal depois de espaços e quebras de linha.
 
+Com bloqueio ativo, célula de texto da linha (inclusive `url_bruta`, `url_final` e `motivo_status`) que escreve um telefone ou e-mail bloqueado também sai vazia e entra na contagem.
+
 O bloqueio de Company ou de unidade vale pelo domínio do site dela. O CSV da fila não exige o gate `contato`.
 
 ## Entrega de uma lista
@@ -46,9 +48,16 @@ O bloqueio de Company ou de unidade vale pelo domínio do site dela. O CSV da fi
 | `sem_origem_confirmada` | O contato não está no gate `contato`. |
 | `fonte_restrita` | A fonte do Claim é restrita, já teve Evidence restrita ou é desconhecida. |
 | `desatualizado` | O Claim venceu ou deixou de ser observado. |
-| `contato_no_texto` | O texto traz um contato que não foi liberado. |
+| `contato_no_texto` | O texto traz um contato que não foi liberado, ou algo que pode ser um. |
+| `dado_vedado_no_texto` | O texto repete um endereço, uma descrição ou um perfil social do alvo. |
 
-Hipótese, pergunta e trecho saem juntos, e só se tudo o que a análise cita ainda vale e é de fonte liberada. O trecho sai com a máscara de CPF. Endereço e descrição lidos do site não entram. Histórico de ganhos e perdidos não entra.
+Hipótese, pergunta e trecho saem juntos, e só se tudo o que a análise cita ainda vale e é de fonte liberada. O trecho sai com a máscara de CPF. Histórico de ganhos e perdidos não entra.
+
+`evidencia` e `fonte` só saem de Claim de um campo permitido: `cnpj`, `razao_social`, `nome_empresarial`, `situacao_cadastral`, `cnae_principal`, `uf`, `municipio_codigo`, `municipio_nome`, `canal_de_atendimento`, `meio_de_pagamento` e `planos_publicados`. Campo novo fica fora. Endereço, descrição e perfil social lidos do site não entram em coluna nenhuma (#293).
+
+Em texto livre, na dúvida a célula sai vazia: oito dígitos ou mais em sequência contam como contato, salvo CNPJ formatado, CEP escrito depois de `CEP`, data, preço em `R$`, o CNPJ do próprio Lead e o telefone liberado escrito com DDD.
+
+`fit` sai mesmo quando o que a análise cita é restrito ou venceu: é uma nota, sem texto da fonte.
 
 ### Arquivo
 

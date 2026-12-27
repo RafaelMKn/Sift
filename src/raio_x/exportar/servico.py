@@ -7,7 +7,7 @@ só transação de escrita e só devolve o arquivo depois de confirmada. O regis
 
 import csv
 import io
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -32,7 +32,7 @@ from raio_x.exportar.modelo import (
     Previa,
     Unidade,
 )
-from raio_x.exportar.texto import Contatos
+from raio_x.exportar.texto import Contatos, legivel
 from raio_x.frescor import FrescorRecusado
 from raio_x.listas.bloqueio import (
     Bloqueio,
@@ -86,11 +86,36 @@ def _normalizado(normalizar: Callable[[object], str], valor: object) -> str | No
         return None
 
 
+# Campos cujo trecho pode sair nas colunas `evidencia` e `fonte`. Campo novo fica fora.
+_CAMPOS_DE_EVIDENCIA = frozenset(
+    {
+        "cnpj",
+        "razao_social",
+        "nome_empresarial",
+        "situacao_cadastral",
+        "cnae_principal",
+        "uf",
+        "municipio_codigo",
+        "municipio_nome",
+        "canal_de_atendimento",
+        "meio_de_pagamento",
+        "planos_publicados",
+    }
+)
+# Lidos do site e que nem o texto livre pode repetir (#293).
+_CAMPOS_VEDADOS = ("endereco", "descricao_institucional", "perfil_social")
+
+
+def _corrido(texto: str) -> str:
+    return " ".join(legivel(texto).split()).casefold()
+
+
 class _Lead:
     """Junta as células e o registro de um Lead que passou."""
 
-    def __init__(self, contatos: Contatos) -> None:
+    def __init__(self, contatos: Contatos, vedados: Collection[str]) -> None:
         self.contatos = contatos
+        self.vedados = {_corrido(v) for v in vedados if _corrido(v)}
         self.celulas: dict[str, str] = {}
         self.campos: list[Campo] = []
 
@@ -100,6 +125,9 @@ class _Lead:
             return
         if self.contatos.em(valor):
             self.omitir(coluna, MotivoDoCampo.CONTATO_NO_TEXTO, **origem)
+            return
+        if any(v in _corrido(valor) for v in self.vedados):
+            self.omitir(coluna, MotivoDoCampo.DADO_VEDADO_NO_TEXTO, **origem)
             return
         self.celulas[coluna] = mascarar_cpf_no_nome(valor)
         self.campos.append(Campo(coluna, **origem))
@@ -378,7 +406,14 @@ class Exportacoes:
             and b.tipo
             in (TipoDeBloqueio.TELEFONE, TipoDeBloqueio.EMAIL, TipoDeBloqueio.DOMINIO)
         }
-        lead = _Lead(Contatos(permitidos, (todos - permitidos) | bloqueados))
+        lead = _Lead(
+            Contatos(permitidos, (todos - permitidos) | bloqueados, identidade.cnpj),
+            [
+                valor
+                for s in self._situacoes(ws, unidade.alvo, _CAMPOS_VEDADOS, em).values()
+                for valor in (s.original, s.vigente)
+            ],
+        )
         lead.celulas.update(
             alvo_tipo=unidade.alvo.tipo,
             alvo_id=unidade.alvo.id,
@@ -451,8 +486,13 @@ class Exportacoes:
         if len({valor for _, valor in usaveis}) == 1:
             claim_id, valor = usaveis[0]
             origem = self._origem(ws, "segmento", claim_id)
-            lead.celulas["segmento"] = valor
-            lead.campos.append(origem)
+            lead.texto(
+                "segmento",
+                valor,
+                claim_id=claim_id,
+                claim_versao=origem.claim_versao,
+                politica_fonte=origem.politica_fonte,
+            )
 
     def _da_analise(
         self,
@@ -488,11 +528,11 @@ class Exportacoes:
         self._evidencia(citados, lead)
 
     def _evidencia(self, citados: dict[str, _Situacao], lead: _Lead) -> None:
-        """O trecho mais recente que sustenta um Claim citado, fora os de contato."""
+        """O trecho mais recente que sustenta um Claim citado de um campo permitido."""
         apoios = [
             e.evidencia
             for s in citados.values()
-            if s.campo not in _NORMALIZAR
+            if s.campo in _CAMPOS_DE_EVIDENCIA
             for e in s.evidencias
             if e.ref.relevancia.value == "sustenta" and not e.evidencia.restrita
         ]

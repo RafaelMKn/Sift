@@ -52,6 +52,7 @@ class MotivoDoCampo(StrEnum):
     SEM_ORIGEM_CONFIRMADA = "sem_origem_confirmada"
     DESATUALIZADO = "desatualizado"
     CONTATO_NO_TEXTO = "contato_no_texto"
+    DADO_VEDADO_NO_TEXTO = "dado_vedado_no_texto"
     SEM_POSICAO = "sem_posicao"
     RANKING_DE_OUTRA_QUALIFICACAO = "ranking_de_outra_qualificacao"
 

@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 from raio_x.erros import ErroSift
+from raio_x.exportar.texto import EMAIL, legivel, sequencias
 from raio_x.listas.bloqueio import Bloqueio, TipoDeBloqueio, conferir_bloqueios
 from raio_x.listas.erros import ListaRecusada
 from raio_x.listas.normalizacao import (
@@ -167,12 +168,59 @@ def _chave(normalizar: Callable[[str], str], valor: Any) -> str | None:
         return None
 
 
+def _trechos(numero: str) -> set[str]:
+    """O que, achado nos dígitos de um texto, denuncia o telefone bloqueado."""
+    digitos = "".join(c for c in numero if c.isdigit())
+    if not numero.startswith("+55"):
+        return {digitos.lstrip("0")}
+    nacional = digitos[2:]
+    # O número local já cobre as grafias com DDD e país; o de oito, o link sem o nono.
+    local = nacional[2:]
+    return {local, nacional[:2] + local[1:]} if len(local) == 9 else {local}
+
+
+def _sem_bloqueados_no_texto(
+    loja: dict[str, Any], bloqueados: "_Bloqueados"
+) -> tuple[dict[str, Any], int]:
+    """Esvazia a coluna de texto que escreve um contato bloqueado."""
+    sujas: dict[str, Any] = {
+        coluna: ""
+        for coluna in COLUNAS
+        if coluna != "cnpj"
+        and isinstance(loja.get(coluna), str)
+        and bloqueados.no_texto(loja[coluna])
+    }
+    pendencias = loja.get("pendencias") or []
+    limpas = [p for p in pendencias if not bloqueados.no_texto(str(p.get("motivo")))]
+    total = len(sujas) + len(pendencias) - len(limpas)
+    if len(limpas) != len(pendencias):
+        sujas["pendencias"] = limpas
+    if bloqueados.no_texto(_top_fit(loja.get("fit") or [])):
+        sujas["fit"] = []
+        total += 1
+    return ({**loja, **sujas} if total else loja), total
+
+
 class _Bloqueados:
     def __init__(self, bloqueios: Sequence[Bloqueio]) -> None:
         ativos = [b for b in bloqueios if b.ativo]
         self.dominios = {b.valor for b in ativos if b.tipo is TipoDeBloqueio.DOMINIO}
         self.telefones = {b.valor for b in ativos if b.tipo is TipoDeBloqueio.TELEFONE}
         self.emails = {b.valor for b in ativos if b.tipo is TipoDeBloqueio.EMAIL}
+
+    def no_texto(self, texto: str) -> bool:
+        """Telefone ou e-mail bloqueado escrito dentro de um texto."""
+        lido = legivel(texto)
+        if any(email in lido.casefold() for email in self.emails):
+            return True
+        if self.dominios and any(
+            (chave := _chave(normalizar_email, achado.rstrip("."))) is None
+            or dominio_do_email(chave) & self.dominios
+            for achado in EMAIL.findall(lido)
+        ):
+            return True
+        partes = {p for numero in self.telefones for p in _trechos(numero)}
+        return any(p in d for d in sequencias(lido) for p in partes)
 
     def loja(self, loja: dict[str, Any]) -> bool:
         """O domínio da própria loja está bloqueado: nenhum contato dela sai."""
@@ -221,5 +269,7 @@ def aplicar_bloqueios(
         if fora:
             novos = {**contatos, "telefones": livres_t, "emails": livres_e}
             loja = {**loja, "contatos": novos}
+        loja, em_texto = _sem_bloqueados_no_texto(loja, bloqueados)
+        total += em_texto
         limpas.append(loja)
     return limpas, total
