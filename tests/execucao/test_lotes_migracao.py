@@ -140,6 +140,7 @@ def test_a_0006_aplica_sobre_a_0005_sem_alterar_nenhum_objeto_nem_dado_existente
                     # a 0016, da #331
                     "export_",
                     "chave_de_marca",  # a 0017, da #327
+                    "confirmacao_de_site",  # a 0018, da #372
                 )
             )
             and c[1] not in {"investigation_run_sem_delete", "work_item_sem_delete"}
@@ -155,7 +156,7 @@ def test_a_0006_aplica_sobre_a_0005_sem_alterar_nenhum_objeto_nem_dado_existente
     try:
         assert (
             de_novo.tx.execute("SELECT count(*) FROM schema_migracao").fetchone()[0]
-            == 17
+            == 18
         )
         assert de_novo.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0006_lotes'"
