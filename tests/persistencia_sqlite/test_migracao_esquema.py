@@ -149,6 +149,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             "0016_exportacoes",
             "0017_chave_de_marca",
             "0018_confirmacao_de_site",
+            "0019_preparacao_por_empresa",
         ]
         assert arm.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0002_migracao_beta'"

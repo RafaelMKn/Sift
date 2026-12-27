@@ -101,6 +101,27 @@ export interface GatesDaOferta {
   estado: string;
   motivos_de_stale: string[];
   gates: Gate[];
+  /** Há um bloqueio agora; os gates seguem como foram gravados. */
+  bloqueio_ativo: boolean;
+}
+
+export interface DescarteDaInvestigacao {
+  decisao: string;
+  codigo: string;
+  quantidade: number;
+}
+
+export interface InvestigacaoDoDossie {
+  /** Ordem nesta empresa; 1 é a mais antiga. */
+  numero: number;
+  investigation_run_id: string;
+  /** A que o Atualizar aceita; nulo quando não há o que atualizar. */
+  original_id: string | null;
+  prospecting_run_id: string | null;
+  tipo: string;
+  estado: string;
+  data: string | null;
+  descartes: DescarteDaInvestigacao[];
 }
 
 export interface CoberturaDoGrupo {
@@ -121,6 +142,9 @@ export interface Dossie {
   afirmacoes: Afirmacao[];
   ofertas: OfertaDoDossie[];
   linha_do_tempo: Evento[];
+  /** As mais novas primeiro, com corte; o total conta todas. */
+  investigacoes: InvestigacaoDoDossie[];
+  investigacoes_total: number;
   /** Nulos quando a qualificação não está ligada. */
   gates: GatesDaOferta[] | null;
   cobertura: CoberturaDoAlvo[] | null;
@@ -229,6 +253,24 @@ const gatesDaOferta = objeto<GatesDaOferta>({
   estado: texto,
   motivos_de_stale: textos,
   gates: lista(gate),
+  bloqueio_ativo: logico,
+});
+
+const descarte = objeto<DescarteDaInvestigacao>({
+  decisao: texto,
+  codigo: texto,
+  quantidade: inteiro,
+});
+
+const investigacao = objeto<InvestigacaoDoDossie>({
+  numero: inteiro,
+  investigation_run_id: texto,
+  original_id: ouNulo(texto),
+  prospecting_run_id: ouNulo(texto),
+  tipo: texto,
+  estado: texto,
+  data: ouNulo(texto),
+  descartes: lista(descarte),
 });
 
 const grupoDaCobertura = objeto<CoberturaDoGrupo>({
@@ -248,6 +290,8 @@ export const lerDossie = objeto<Dossie>({
   afirmacoes: lista(afirmacao),
   ofertas: lista(oferta),
   linha_do_tempo: lista(evento),
+  investigacoes: lista(investigacao),
+  investigacoes_total: inteiro,
   gates: ouNulo(lista(gatesDaOferta)),
   cobertura: ouNulo(lista(coberturaDoAlvo)),
 });
@@ -259,6 +303,7 @@ export const CAMPOS_DO_DOSSIE: Record<string, string[]> = {
   CoberturaDoAlvo: coberturaDoAlvo.campos,
   CoberturaDoGrupo: grupoDaCobertura.campos,
   ContraindicacaoDoDossie: contraindicacao.campos,
+  DescarteDaInvestigacao: descarte.campos,
   Dossie: lerDossie.campos,
   EdicaoDeBriefing: edicao.campos,
   EventoDoDossie: evento.campos,
@@ -266,6 +311,7 @@ export const CAMPOS_DO_DOSSIE: Record<string, string[]> = {
   FatoDoBriefing: fato.campos,
   GateDoDossie: gate.campos,
   GatesDaOferta: gatesDaOferta.campos,
+  InvestigacaoDoDossie: investigacao.campos,
   OfertaDoDossie: oferta.campos,
 };
 

@@ -2,7 +2,8 @@
 
 A leitura usa as portas e os serviços do Domínio, sempre com o Workspace do servidor. Valor que só
 fonte restrita sustenta não sai daqui, e, quando a regra da página oculta o endereço, nem o texto que
-pareça trazê-lo (#459). O contrato está em `docs/engenharia/base-de-empresas.md`.
+pareça trazê-lo (#459). As investigações da empresa vêm de uma consulta própria (#511). O contrato
+está em `docs/engenharia/base-de-empresas.md`.
 """
 
 from collections.abc import Callable, Sequence
@@ -50,6 +51,7 @@ __all__ = [
     "PortasDoDossie",
     "editar",
     "montar",
+    "texto_livre",
 ]
 
 _OUTROS = "outros"
@@ -64,16 +66,6 @@ class _Empresas(Protocol):
     ) -> dict[str, list[dict[str, Any]]] | None: ...
 
 
-class _Execucoes(Protocol):
-    def obter_execucao(
-        self, workspace_id: str, investigation_run_id: str
-    ) -> dict[str, Any] | None: ...
-
-    def listar_eventos(
-        self, workspace_id: str, tipo_execucao: str, execucao_id: str
-    ) -> list[dict[str, Any]]: ...
-
-
 class PortasDoDossie(Protocol):
     """O armazenamento aberto para um pedido."""
 
@@ -85,8 +77,6 @@ class PortasDoDossie(Protocol):
     def observacoes(self) -> LeituraDeObservacoes: ...
     @property
     def oportunidades(self) -> ArmazenamentoOportunidades: ...
-    @property
-    def execucao(self) -> _Execucoes: ...
 
 
 def _sem_decisao(
@@ -96,6 +86,13 @@ def _sem_decisao(
     return True
 
 
+def _sem_investigacoes(
+    _portas: "PortasDoDossie", _ws: str, _company_id: str, _snapshots: list[str]
+) -> tuple[int, list[dict[str, Any]]]:
+    """Sem a porta ligada, nenhuma."""
+    return 0, []
+
+
 @dataclass(frozen=True, slots=True)
 class AvaliacaoDoAlvo:
     """O que a análise gravou de um alvo: a leitura da qualificação e o tipo de negócio."""
@@ -103,6 +100,8 @@ class AvaliacaoDoAlvo:
     alvo: Alvo
     qualificacao: dict[str, Any]
     tipo_negocio: str | None
+    #: Os domínios dos Snapshots da preparação, conferidos nos bloqueios como o gate faz (#511).
+    dominios_do_site: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +121,11 @@ class BaseDoDossie:
     ) = None
     #: Os contatos bloqueados da empresa (`workspace_id`, `company_id`); `None`: nenhum.
     bloqueados: Callable[[str, str], ContatosBloqueados | None] | None = None
+    #: Quantas investigações a empresa tem e as 20 mais novas (#511), no armazenamento aberto do
+    #: pedido. Recebe o Workspace, a empresa e os Snapshots das afirmações.
+    investigacoes: Callable[
+        [PortasDoDossie, str, str, list[str]], tuple[int, list[dict[str, Any]]]
+    ] = _sem_investigacoes
 
 
 # ---------------------------------------------------------------------- resposta
@@ -207,6 +211,33 @@ class OfertaDoDossie(BaseModel):
     )
 
 
+class DescarteDaInvestigacao(BaseModel):
+    decisao: str = Field(description="`descartada` ou `negada`.")
+    codigo: str
+    quantidade: int
+
+
+class InvestigacaoDoDossie(BaseModel):
+    numero: int = Field(description="Ordem nesta empresa; 1 é a mais antiga.")
+    investigation_run_id: str
+    original_id: str | None = Field(
+        description="A investigação que o Atualizar aceita: ela mesma ou, na atualização, a"
+        " original. Nulo quando não há o que atualizar."
+    )
+    prospecting_run_id: str | None
+    tipo: str = Field(description="`prospeccao`, `avulsa`, `atualizacao` ou `migrada`.")
+    estado: str = Field(
+        description="`na_fila`, `rodando`, `pausando`, `pausada`, `cancelando`, `cancelada`,"
+        " `concluida` ou `falhou`."
+    )
+    data: str | None = Field(
+        description="Quando foi criada; na migrada, quando começou. Nulo sem data legível."
+    )
+    descartes: list[DescarteDaInvestigacao] = Field(
+        description="Leads descartados ou negados; vazia quando nada foi gravado."
+    )
+
+
 class EventoDoDossie(BaseModel):
     investigacao: int = Field(description="Ordinal da investigação nesta empresa.")
     quando: str
@@ -230,6 +261,10 @@ class GatesDaOferta(BaseModel):
     estado: str
     motivos_de_stale: list[str]
     gates: list[GateDoDossie]
+    bloqueio_ativo: bool = Field(
+        description="Há agora um bloqueio na empresa, na unidade, no domínio do site ou num"
+        " telefone ou e-mail do alvo. Os gates seguem como foram gravados."
+    )
 
 
 class CoberturaDoGrupo(BaseModel):
@@ -255,6 +290,10 @@ class Dossie(BaseModel):
         default=None, description="Nulo quando a qualificação não está ligada."
     )
     cobertura: list[CoberturaDoAlvo] | None = None
+    investigacoes: list[InvestigacaoDoDossie] = Field(
+        description="As 20 mais novas, da mais nova à mais antiga."
+    )
+    investigacoes_total: int = Field(description="Quantas há, antes do corte.")
 
 
 class EdicaoDoBriefing(BaseModel):
@@ -633,21 +672,46 @@ def _ofertas(
     return saida
 
 
-def _gates(
-    avaliacoes: list[AvaliacaoDoAlvo], nomes: dict[str, str]
-) -> list[GatesDaOferta]:
-    return [
-        GatesDaOferta(
-            nome=nomes.get(oferta["oferta_id"]),
-            establishment_id=_unidade(a.alvo),
-            **{
-                c: oferta[c]
-                for c in ("oferta_id", "estado", "motivos_de_stale", "gates")
-            },
-        )
-        for a in avaliacoes
-        for oferta in a.qualificacao["ofertas"]
+def _bloqueio_ativo(
+    a: AvaliacaoDoAlvo,
+    bloqueados: ContatosBloqueados | None,
+    situacoes: dict[Alvo, list[SituacaoDoClaim]],
+) -> bool:
+    """Os bloqueios de agora, pela regra do gate (#511): os gates gravados não mudam."""
+    if bloqueados is None:
+        return False
+    # Como o gate: só `telefone` e `email`, o valor lido e o corrigido.
+    contatos = [
+        (s.claim.campo, valor)
+        for s in situacoes.get(a.alvo, [])
+        if s.claim.campo in ("telefone", "email")
+        for valor in (s.claim.valor, s.valor_vigente)
     ]
+    return bloqueados.no_gate(_unidade(a.alvo), contatos, a.dominios_do_site)
+
+
+def _gates(
+    avaliacoes: list[AvaliacaoDoAlvo],
+    nomes: dict[str, str],
+    bloqueados: ContatosBloqueados | None,
+    situacoes: dict[Alvo, list[SituacaoDoClaim]],
+) -> list[GatesDaOferta]:
+    saida = []
+    for a in avaliacoes:
+        bloqueio = _bloqueio_ativo(a, bloqueados, situacoes)
+        for oferta in a.qualificacao["ofertas"]:
+            saida.append(
+                GatesDaOferta(
+                    nome=nomes.get(oferta["oferta_id"]),
+                    establishment_id=_unidade(a.alvo),
+                    bloqueio_ativo=bloqueio,
+                    **{
+                        c: oferta[c]
+                        for c in ("oferta_id", "estado", "motivos_de_stale", "gates")
+                    },
+                )
+            )
+    return saida
 
 
 def _tipo_gravado(valor: str | None) -> TipoDeNegocio | None:
@@ -695,32 +759,52 @@ def _motivo(evento: dict[str, Any]) -> str | None:
     return valor if isinstance(valor, str) else None
 
 
-def _linha_do_tempo(
-    portas: PortasDoDossie, ws: str, snapshots: set[str]
-) -> list[EventoDoDossie]:
-    """As investigações que deixaram Evidence: a origem de cada Snapshot diz qual foi."""
-    execucoes: set[str] = set()
-    for snapshot_id in snapshots:
-        snapshot = portas.observacoes.obter_snapshot(ws, snapshot_id)
-        if snapshot is None:
-            continue
-        origem = portas.observacoes.obter_ocorrencia(ws, snapshot["occurrence_id"])
-        if origem and portas.execucao.obter_execucao(ws, origem["execucao"]):
-            execucoes.add(origem["execucao"])
-    por_execucao = [
-        portas.execucao.listar_eventos(ws, "investigation_run", e) for e in execucoes
-    ]
-    por_execucao.sort(key=lambda eventos: eventos[0]["ts"] if eventos else "")
+def _linha_do_tempo(investigacoes: list[dict[str, Any]]) -> list[EventoDoDossie]:
+    """Execução e parada das investigações listadas, da mais antiga à mais nova (#511)."""
     return [
         EventoDoDossie(
-            investigacao=ordinal,
+            investigacao=i["numero"],
             quando=e["ts"],
             evento=e["evento"],
             motivo=_motivo(e),
         )
-        for ordinal, eventos in enumerate(por_execucao, start=1)
-        for e in eventos
+        for i in reversed(investigacoes)
+        for e in i["eventos"]
     ]
+
+
+def _regra(
+    base: BaseDoDossie,
+    portas: PortasDoDossie,
+    ws: str,
+    company_id: str,
+    alvos: list[Alvo],
+    sem_endereco: bool,
+) -> _Regra:
+    enderecos = _enderecos(portas, ws, company_id, alvos) if sem_endereco else ()
+    bloqueados = base.bloqueados and base.bloqueados(ws, company_id)
+    unidades = tuple(a.id for a in alvos if a.tipo == "establishment")
+    return _Regra(sem_endereco, enderecos, bloqueados, unidades)
+
+
+def texto_livre(
+    base: BaseDoDossie,
+    workspace_id: str,
+    company_id: str,
+    *,
+    politica: PoliticaFrescor,
+    agora: Callable[[], datetime],
+) -> Callable[[str], str] | None:
+    """A regra do texto livre do dossiê, para um texto de fora dele (#511): o nome e o motivo da
+    confirmação de site. Contato bloqueado e endereço saem ocultos; o CPF, mascarado. `None` se a
+    empresa não é deste Workspace."""
+    sem_endereco = base.oculta_endereco(company_id, politica, agora())
+    with base.abrir() as portas:
+        alvos = _alvos(portas, workspace_id, company_id)
+        if alvos is None:
+            return None
+        regra = _regra(base, portas, workspace_id, company_id, alvos, sem_endereco)
+        return regra.texto
 
 
 def montar(
@@ -739,12 +823,7 @@ def montar(
         if alvos is None:
             return None
         evidencias, oportunidades = _servicos(portas, agora)
-        enderecos = (
-            _enderecos(portas, workspace_id, company_id, alvos) if sem_endereco else ()
-        )
-        bloqueados = base.bloqueados and base.bloqueados(workspace_id, company_id)
-        unidades = tuple(a.id for a in alvos if a.tipo == "establishment")
-        regra = _Regra(sem_endereco, enderecos, bloqueados, unidades)
+        regra = _regra(base, portas, workspace_id, company_id, alvos, sem_endereco)
         lidas = _ler_afirmacoes(
             portas,
             evidencias,
@@ -755,8 +834,13 @@ def montar(
             regra=regra,
         )
         avaliacoes = base.avaliar and base.avaliar(portas, workspace_id, alvos, agora())
+        total, investigacoes = base.investigacoes(
+            portas, workspace_id, company_id, sorted(lidas.snapshots)
+        )
         return Dossie(
-            gates=None if avaliacoes is None else _gates(avaliacoes, nomes),
+            gates=None
+            if avaliacoes is None
+            else _gates(avaliacoes, nomes, regra.contatos, lidas.situacoes),
             cobertura=None
             if avaliacoes is None
             else _cobertura(alvos, avaliacoes, lidas),
@@ -765,7 +849,11 @@ def montar(
             ofertas=_ofertas(
                 portas, oportunidades, workspace_id, alvos, nomes, lidas, regra
             ),
-            linha_do_tempo=_linha_do_tempo(portas, workspace_id, lidas.snapshots),
+            linha_do_tempo=_linha_do_tempo(investigacoes),
+            investigacoes=[
+                InvestigacaoDoDossie.model_validate(i) for i in investigacoes
+            ],
+            investigacoes_total=total,
         )
 
 

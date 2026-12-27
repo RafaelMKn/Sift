@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { AvisoDeErro, BarraDeAtualizacao } from "../execucoes/Avisos";
+import { BlocoDaAnalise } from "../execucoes/BlocoDaAnalise";
 import { Controles } from "../execucoes/Controles";
 import { useMonitor } from "../execucoes/contexto";
 import { lerInvestigacao } from "../execucoes/investigacao";
@@ -21,8 +22,12 @@ import {
   ehTerminal,
 } from "../execucoes/tipos";
 import { useAcoes } from "../execucoes/useAcoes";
-import { useRecurso } from "../execucoes/useRecurso";
 import { controlesDaEmpresa } from "../prospeccao/investigacao/controles";
+import {
+  type DetalheDaInvestigacao,
+  situacaoDoDetalhe,
+  useDetalheDaInvestigacao,
+} from "../prospeccao/investigacao/useDetalheDaInvestigacao";
 import "./Execucoes.css";
 import "./Prospectar.css";
 import "./Investigacao.css";
@@ -67,7 +72,13 @@ function Datas({ execucao }: Pick<DetalheDaExecucao, "execucao">) {
   );
 }
 
-function Detalhe({ dados }: { dados: DetalheDaExecucao }) {
+function Detalhe({
+  dados,
+  aoRecarregar,
+}: {
+  dados: DetalheDaInvestigacao;
+  aoRecarregar: () => void;
+}) {
   const { execucao } = dados;
   const investigacao = dados.investigacao ?? lerInvestigacao(null);
   const { rotulo, frase } = situacaoDe(execucao.estado, investigacao);
@@ -86,6 +97,11 @@ function Detalhe({ dados }: { dados: DetalheDaExecucao }) {
             <strong>{andamentoDaMeta(execucao.estado, investigacao)}</strong>
           </p>
         </section>
+        <BlocoDaAnalise
+          analise={investigacao.analise}
+          situacao={situacaoDoDetalhe(dados)}
+          aoRecarregar={aoRecarregar}
+        />
         <LimiteDaInvestigacao orcamento={investigacao.orcamento} destaEmpresa />
       </div>
     </>
@@ -130,10 +146,11 @@ function Tela({ prospeccao, id }: { prospeccao: string; id: string }) {
   const { fonte: tarefas, intervaloPadraoMs } = useMonitor();
   const fonte = useMemo(() => controlesDaEmpresa(tarefas), [tarefas]);
   const [intervalo, setIntervalo] = useState(intervaloPadraoMs);
-  const detalhe = useRecurso(() => fonte.detalhar(id), {
-    intervaloMs: intervalo,
-    parar: (d) => ehTerminal(d.execucao.estado),
-  });
+  const detalhe = useDetalheDaInvestigacao(
+    () => fonte.detalhar(id),
+    prospeccao,
+    intervalo,
+  );
   const { resultado, pedir } = useAcoes(fonte, id, detalhe, null);
   const { dados, erro } = detalhe;
   const naoEncontrada = detalhe.codigoDoErro === "nao_encontrada";
@@ -179,12 +196,12 @@ function Tela({ prospeccao, id }: { prospeccao: string; id: string }) {
           Carregando a investigação…
         </p>
       )}
-      {dados && <Detalhe dados={dados} />}
+      {dados && <Detalhe dados={dados} aoRecarregar={detalhe.recarregar} />}
     </div>
   );
 }
 
-/** A investigação de uma empresa: situação, meta, gasto e os controles (#357). */
+/** A investigação de uma empresa: situação, meta, análise, gasto e os controles (#357). */
 export default function InvestigacaoDaEmpresa() {
   const { id = "", execucao = "" } = useParams();
   return <Tela key={execucao} prospeccao={id} id={execucao} />;

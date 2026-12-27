@@ -10,14 +10,24 @@ import {
   rotulo,
 } from "./tipos";
 
+const EM_LISTA = new Intl.ListFormat("pt-BR");
+const ficaFora = (n: number) =>
+  n === 1 ? "Fica fora" : `Ficam fora ${n} campos`;
+
+/** Uma linha por motivo: o servidor manda um item por telefone ou e-mail. */
 function Omitidos({ campos }: { campos: ItemGravado["campos_omitidos"] }) {
   if (campos.length === 0) return null;
+  const porMotivo = new Map<string, string[]>();
+  for (const { campo, motivo } of campos) {
+    const nomes = porMotivo.get(motivo) ?? [];
+    porMotivo.set(motivo, [...nomes, rotulo(COLUNAS, campo)]);
+  }
   return (
     <ul className="exportar-omitidos">
-      {campos.map((c) => (
-        <li key={`${c.campo} ${c.motivo}`}>
-          Fica fora: {rotulo(COLUNAS, c.campo)} (
-          {rotulo(MOTIVOS_DE_OMISSAO, c.motivo)})
+      {Array.from(porMotivo, ([motivo, nomes]) => (
+        <li key={motivo}>
+          {ficaFora(nomes.length)}: {EM_LISTA.format(new Set(nomes))} (
+          {rotulo(MOTIVOS_DE_OMISSAO, motivo)})
         </li>
       ))}
     </ul>

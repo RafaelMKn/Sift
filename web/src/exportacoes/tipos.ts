@@ -52,6 +52,10 @@ export const COLUNAS: Record<string, string> = {
   data: "Data",
   evidencia: "Evidência",
   fonte: "Fonte",
+  atribuicao: "Atribuição",
+  // Em `campos_omitidos`, o servidor nomeia o contato no singular.
+  telefone: "Telefone",
+  email: "E-mail",
 };
 
 /** Código que a tela ainda não conhece aparece como veio, sem inventar texto. */

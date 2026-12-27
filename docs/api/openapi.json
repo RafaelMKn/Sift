@@ -852,6 +852,30 @@
         "title": "ContraindicacaoDoDossie",
         "type": "object"
       },
+      "DescarteDaInvestigacao": {
+        "properties": {
+          "codigo": {
+            "title": "Codigo",
+            "type": "string"
+          },
+          "decisao": {
+            "description": "`descartada` ou `negada`.",
+            "title": "Decisao",
+            "type": "string"
+          },
+          "quantidade": {
+            "title": "Quantidade",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "decisao",
+          "codigo",
+          "quantidade"
+        ],
+        "title": "DescarteDaInvestigacao",
+        "type": "object"
+      },
       "DetalheDaEmpresa": {
         "properties": {
           "apelidos": {
@@ -1172,6 +1196,19 @@
             "description": "Nulo quando a qualificação não está ligada.",
             "title": "Gates"
           },
+          "investigacoes": {
+            "description": "As 20 mais novas, da mais nova à mais antiga.",
+            "items": {
+              "$ref": "#/components/schemas/InvestigacaoDoDossie"
+            },
+            "title": "Investigacoes",
+            "type": "array"
+          },
+          "investigacoes_total": {
+            "description": "Quantas há, antes do corte.",
+            "title": "Investigacoes Total",
+            "type": "integer"
+          },
           "linha_do_tempo": {
             "items": {
               "$ref": "#/components/schemas/EventoDoDossie"
@@ -1191,7 +1228,9 @@
           "edicao_habilitada",
           "afirmacoes",
           "ofertas",
-          "linha_do_tempo"
+          "linha_do_tempo",
+          "investigacoes",
+          "investigacoes_total"
         ],
         "title": "Dossie",
         "type": "object"
@@ -1822,6 +1861,11 @@
       },
       "GatesDaOferta": {
         "properties": {
+          "bloqueio_ativo": {
+            "description": "Há agora um bloqueio na empresa, na unidade, no domínio do site ou num telefone ou e-mail do alvo. Os gates seguem como foram gravados.",
+            "title": "Bloqueio Ativo",
+            "type": "boolean"
+          },
           "establishment_id": {
             "anyOf": [
               {
@@ -1873,7 +1917,8 @@
           "establishment_id",
           "estado",
           "motivos_de_stale",
-          "gates"
+          "gates",
+          "bloqueio_ativo"
         ],
         "title": "GatesDaOferta",
         "type": "object"
@@ -1979,6 +2024,84 @@
           "criada"
         ],
         "title": "InicioDaInvestigacao",
+        "type": "object"
+      },
+      "InvestigacaoDoDossie": {
+        "properties": {
+          "data": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Quando foi criada; na migrada, quando começou. Nulo sem data legível.",
+            "title": "Data"
+          },
+          "descartes": {
+            "description": "Leads descartados ou negados; vazia quando nada foi gravado.",
+            "items": {
+              "$ref": "#/components/schemas/DescarteDaInvestigacao"
+            },
+            "title": "Descartes",
+            "type": "array"
+          },
+          "estado": {
+            "description": "`na_fila`, `rodando`, `pausando`, `pausada`, `cancelando`, `cancelada`, `concluida` ou `falhou`.",
+            "title": "Estado",
+            "type": "string"
+          },
+          "investigation_run_id": {
+            "title": "Investigation Run Id",
+            "type": "string"
+          },
+          "numero": {
+            "description": "Ordem nesta empresa; 1 é a mais antiga.",
+            "title": "Numero",
+            "type": "integer"
+          },
+          "original_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A investigação que o Atualizar aceita: ela mesma ou, na atualização, a original. Nulo quando não há o que atualizar.",
+            "title": "Original Id"
+          },
+          "prospecting_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prospecting Run Id"
+          },
+          "tipo": {
+            "description": "`prospeccao`, `avulsa`, `atualizacao` ou `migrada`.",
+            "title": "Tipo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "numero",
+          "investigation_run_id",
+          "original_id",
+          "prospecting_run_id",
+          "tipo",
+          "estado",
+          "data",
+          "descartes"
+        ],
+        "title": "InvestigacaoDoDossie",
         "type": "object"
       },
       "ItemDaExportacao": {

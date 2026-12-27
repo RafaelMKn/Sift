@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from raio_x.empresas import Alvo, validar_workspace
 from raio_x.exportar.armazenamento import ArmazenamentoExportacoes, LeitorDeEmpresas
+from raio_x.exportar.atribuicao import creditos, fontes_do_nome
 from raio_x.exportar.endereco import parece_endereco
 from raio_x.exportar.fila import sanitizar
 from raio_x.exportar.modelo import (
@@ -79,6 +80,7 @@ class _Identidade:
     nome: str
     cnpj: str | None
     dominios: tuple[str, ...]
+    fontes_do_nome: frozenset[str]
 
 
 def _normalizado(normalizar: Callable[[object], str], valor: object) -> str | None:
@@ -160,6 +162,11 @@ class _Lead:
         self.vedados = {_corrido(v) for v in vedados if _corrido(v)}
         self.celulas: dict[str, str] = {}
         self.campos: list[Campo] = []
+        # Por coluna, as fontes de onde o valor veio. Só a coluna que sai é creditada.
+        self.fontes: dict[str, set[str]] = {}
+
+    def creditar(self, coluna: str, fontes: Iterable[str]) -> None:
+        self.fontes.setdefault(coluna, set()).update(fontes)
 
     def texto(
         self, coluna: str, valor: str | None, *, do_sistema: str = "", **origem: Any
@@ -357,7 +364,13 @@ class Exportacoes:
         dominios = self._empresas.dominios_para_bloqueio(
             ws, (company_id,), self.de_plataforma
         )[company_id]
-        return _Identidade(company_id, company["nome"], cnpj, dominios)
+        # O nome é da Company: a unidade sem CNPJ próprio vale o da raiz.
+        fontes = fontes_do_nome(
+            company["nome"], lida["apelidos"], cnpj or company["cnpj_raiz"]
+        )
+        return _Identidade(
+            company_id, company["nome"], cnpj, dominios, frozenset(fontes)
+        )
 
     @staticmethod
     def de_plataforma(url: str) -> bool:
@@ -526,15 +539,23 @@ class Exportacoes:
             data=em.date().isoformat(),
         )
         lead.texto("nome", identidade.nome)
+        lead.creditar("nome", identidade.fontes_do_nome)
         lead.valor("cnpj", identidade.cnpj)
+        lead.creditar("cnpj", ("rfb",))
         for coluna, campo_do_claim in (("telefones", "telefone"), ("emails", "email")):
             do_tipo = [x for x in liberados if x[0] == campo_do_claim]
             if do_tipo:
                 lead.celulas[coluna] = _SEPARADOR.join(x[2] for x in do_tipo)
                 lead.campos.extend(x[3] for x in do_tipo)
+                usados = {x[3].claim_id for x in do_tipo}
+                saem = (s for i, s in contatos.items() if i in usados)
+                lead.creditar(coluna, self._fontes_dos_claims(ws, saem))
         lead.campos.extend(omitidos)
         self._segmento(ws, unidade.alvo, em, restritas, lead)
         self._da_analise(ws, unidade, em, restritas, lead)
+        lead.celulas["atribuicao"] = _SEPARADOR.join(
+            creditos(lead.fontes, lead.celulas)
+        )
         return lead
 
     def _contatos_do_lead(
@@ -588,6 +609,7 @@ class Exportacoes:
                 lead.omitir("segmento", MotivoDoCampo.FONTE_RESTRITA, claim_id=claim_id)
             elif s.vale:
                 usaveis.append((claim_id, s.vigente))
+                lead.creditar("segmento", self._fontes_dos_claims(ws, (s,)))
         if len({valor for _, valor in usaveis}) == 1:
             claim_id, valor = usaveis[0]
             origem = self._origem(ws, "segmento", claim_id)
@@ -630,12 +652,12 @@ class Exportacoes:
         briefing = analise.briefing
         lead.texto("hipotese", _SEPARADOR.join(h.enunciado for h in briefing.hipoteses))
         lead.texto("pergunta", _SEPARADOR.join(p.texto for p in briefing.perguntas))
-        self._evidencia(citados, lead)
+        self._evidencia(ws, citados, lead)
 
-    def _evidencia(self, citados: dict[str, _Situacao], lead: _Lead) -> None:
+    def _evidencia(self, ws: str, citados: dict[str, _Situacao], lead: _Lead) -> None:
         """O trecho mais recente que sustenta um Claim citado de um campo permitido."""
         apoios = [
-            e.evidencia
+            e
             for s in citados.values()
             if s.campo in _CAMPOS_DE_EVIDENCIA
             for e in s.evidencias
@@ -643,11 +665,31 @@ class Exportacoes:
         ]
         if not apoios:
             return
-        ultima = max(apoios, key=lambda e: (e.coletada_em, e.evidence_id))
+        escolhida = max(
+            apoios, key=lambda e: (e.evidencia.coletada_em, e.evidencia.evidence_id)
+        )
+        ultima = escolhida.evidencia
+        fontes = self._fontes(ws, (escolhida,))
+        lead.creditar("evidencia", fontes)
+        lead.creditar("fonte", fontes)
         origem = {"evidence_id": ultima.evidence_id}
         lead.texto("evidencia", ultima.trecho, **origem)
         coleta = f" ({ultima.coletada_em})"
         lead.texto("fonte", ultima.url_origem, do_sistema=coleta, **origem)
+
+    def _fontes(self, ws: str, ligadas: "Iterable[EvidenciaDoClaim]") -> set[str]:
+        """A política de frescor de cada Evidence: diz de qual fonte o trecho veio."""
+        return {
+            self._evidencias._fonte_de_frescor(ws, e.evidencia.snapshot_id)
+            for e in ligadas
+        }
+
+    def _fontes_dos_claims(self, ws: str, situacoes: Iterable[_Situacao]) -> set[str]:
+        """As fontes dos trechos que sustentam os Claims."""
+        apoios = [e for s in situacoes for e in s.evidencias]
+        return self._fontes(
+            ws, [e for e in apoios if e.ref.relevancia.value == "sustenta"]
+        )
 
     # ------------------------------------------------------------------ registro
     def _gravar(self, entrega: Entrega) -> None:

@@ -5,6 +5,7 @@ Todos os dados são inventados para o teste.
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 import test_qualificacao_servico
@@ -27,6 +28,7 @@ from test_qualificacao_servico import CNPJ, OUTRO_CNPJ, TRECHO, pagina
 
 from raio_x import cli, migracao_beta
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+from raio_x.empresas import ServicoEmpresas
 from raio_x.evidencias import ServicoEvidencias
 from raio_x.execucao import confirmacao_de_site
 from raio_x.execucao.qualificacao import ServicoQualificacao
@@ -136,9 +138,9 @@ def vincular(c, eid):
     c.evidencias.vincular(WS, claim_id, eid)
 
 
-def trecho_do_site(c, texto):
+def trecho_do_site(c, texto, url=None):
     """Mais um trecho de uma página que a unidade leu, ligado a uma afirmação dela."""
-    [snapshot_id, url] = c.arm.tx.execute(
+    [snapshot_id, origem] = c.arm.tx.execute(
         "SELECT snapshot_id, url_origem FROM claim_evidence WHERE workspace_id=?"
         " AND url_origem LIKE 'https://example.com%' ORDER BY rowid LIMIT 1",
         (WS,),
@@ -147,7 +149,7 @@ def trecho_do_site(c, texto):
         WS,
         snapshot_id=snapshot_id,
         trecho=texto,
-        url_origem=url,
+        url_origem=url or origem,
         tipo="observado",
     ).entidade.evidence_id
     vincular(c, eid)
@@ -188,6 +190,8 @@ SITUACOES = {
     "divergente": "site_com_cnpj",
     "varias_unidades": "site_com_cnpj",
     "corrigida": "cnpj_corrigido",
+    # A correção e o CNPJ ainda no site: a precedência escolhe o site.
+    "corrigida+ainda_com_o_cnpj": "site_com_cnpj",
     "nao_lido": "site_nao_lido",
     "sem_analise": "site_nao_lido",
     "vencida": "leitura_vencida",
@@ -222,7 +226,7 @@ def preparar(tmp_path, monkeypatch, situacao):
         ids = evidence_ids(c)
         if "corrigida" in partes:
             _corrigir_o_cnpj_do_site(c)
-            reler(c, SEM_CNPJ)
+            reler(c, pagina() if "ainda_com_o_cnpj" in partes else SEM_CNPJ)
             c.qualificar()
         alvo_id = c.alvo.id
     if "sem_analise" in partes:
@@ -538,3 +542,106 @@ def test_contato_bloqueado_nao_sai_na_leitura(
     assert atual["motivo"] == (TEXTO_BLOQUEADO if bloqueado else motivo)
     assert atual["confirmado_por"] == NOME
     assert (contato in depois.text) is not bloqueado
+
+
+@pytest.mark.parametrize("bloqueado", [False, True], ids=["livre", "bloqueado"])
+def test_issue_511_contato_so_no_link_da_prova_nao_sai(tmp_path, ambiente, bloqueado):
+    """O trecho não traz o e-mail; o link, codificado, traz."""
+    email = "vendas@example.org"
+    link = f"https://example.com/?m={quote(email)}"
+    botao = "Atendimento sintético pelo botão ao lado"
+    with abrir(tmp_path) as arm:
+        c = cenario(arm, pag=SEM_CNPJ + f"<p>{botao}</p><p>{COMUM}</p>")
+        correr(analise_de(c))
+        do_link = trecho_do_site(c, botao, url=link)
+        comum = trecho_do_site(c, COMUM)
+        alvo_id = c.alvo.id
+    if bloqueado:
+        bloquear(tmp_path, TipoDeBloqueio.EMAIL, email)
+    with TestClient(app_de(tmp_path)) as cliente:
+        resposta = cliente.get(CONFIRMACOES, params={"alvo_id": alvo_id})
+    oferecidos = [t["evidence_id"] for t in resposta.json()["trechos"]]
+    assert comum in oferecidos
+    assert (do_link in oferecidos) is not bloqueado
+    assert (link in resposta.text) is not bloqueado
+
+
+def test_issue_511_relido_o_site_o_get_so_oferece_o_que_o_post_aceita(
+    tmp_path, ambiente
+):
+    """Os trechos da leitura anterior seguem ligados à unidade, mas já não valem."""
+    relogio_em(ambiente, 16)
+    with abrir(tmp_path) as arm:
+        c = cenario(arm)
+        correr(analise_de(c))
+        antigos = set(evidence_ids(c))
+        reler(c, SEM_CNPJ)
+        c.qualificar()
+        alvo_id, todos = c.alvo.id, evidence_ids(c)
+    with TestClient(app_de(tmp_path)) as cliente:
+        oferecidos = {t["evidence_id"] for t in consultar(cliente, alvo_id)["trechos"]}
+        aceitos = set()
+        for eid in todos:
+            feito = confirmar(cliente, alvo_id, eid)
+            if feito.status_code == 200:
+                aceitos.add(eid)
+                assert desfazer(cliente, feito.json()["id"]).status_code == 200
+    assert antigos and not antigos & aceitos
+    assert oferecidos and oferecidos <= aceitos
+
+
+# Sintéticos: o telefone que o texto cita nunca é o bloqueado.
+_CITA = "Falei pelo (11) 5555-0199"
+_VISITA = f"Visitei a {ENDERECO}"
+_CPF = "123.456.789-09"
+TEXTOS = {
+    # nome do caso: (texto, o que se bloqueia, a página oculta o endereço, o que sai)
+    "telefone_sem_bloqueio": (_CITA, None, False, _CITA),
+    "unidade_do_alvo_bloqueada": (_CITA, "alvo", False, TEXTO_BLOQUEADO),
+    "outra_unidade_bloqueada": (_CITA, "outra", False, TEXTO_BLOQUEADO),
+    "endereco_liberado": (_VISITA, None, False, _VISITA),
+    "endereco_protegido": (
+        _VISITA,
+        None,
+        True,
+        "Texto oculto: pode conter o endereço.",
+    ),
+    "cnpj_fica": ("CNPJ 11.222.333/0001-81", None, False, "CNPJ 11.222.333/0001-81"),
+    "cpf_mascarado": (f"Titular {_CPF}", None, False, f"Titular {CPF_MASCARA}"),
+}
+
+
+@pytest.mark.parametrize("caso", TEXTOS)
+def test_issue_511_nome_e_motivo_seguem_a_regra_do_dossie(tmp_path, ambiente, caso):
+    texto, bloqueio, oculta, esperado = TEXTOS[caso]
+    with abrir(tmp_path) as arm:
+        c = cenario(arm)
+        correr(analise_de(c))
+        eid, alvo_id = evidence_ids(c)[0], c.alvo.id
+        [company_id] = arm.tx.execute(
+            "SELECT company_id FROM establishment WHERE establishment_id=?", (alvo_id,)
+        ).fetchone()
+        ServicoEmpresas(
+            arm.empresas, agora=c.agora, novo_id=lambda: "unidade-2"
+        ).registrar_estabelecimento(WS, company_id, establishment_id="unidade-2")
+    with TestClient(app_de(tmp_path)) as cliente:
+        feito = cliente.post(
+            CONFIRMACOES,
+            json={
+                "alvo_id": alvo_id,
+                "evidence_id": eid,
+                "nome": texto,
+                "motivo": texto,
+            },
+        )
+        assert feito.status_code == 200, feito.text
+        if bloqueio is not None:
+            unidade = {"alvo": alvo_id, "outra": "unidade-2"}[bloqueio]
+            bloquear(tmp_path, TipoDeBloqueio.ESTABLISHMENT, unidade)
+        if oculta:
+            with abrir(tmp_path) as arm, arm.execucao.transacao():
+                arm.tx.execute(
+                    "UPDATE company SET nome = ?", (f"Oficina {CPF_MASCARA}",)
+                )
+        atual = consultar(cliente, alvo_id)["confirmacao"]
+    assert atual["confirmado_por"] == atual["motivo"] == esperado

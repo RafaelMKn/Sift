@@ -1,9 +1,9 @@
 /** As exportações já feitas, da mais nova para a mais antiga. */
 import { useRef } from "react";
 import { Link } from "react-router-dom";
-import { dia } from "../empresas/rotulos";
 import { Secao } from "../listas/Secao";
 import { juntarItens, usePaginado } from "../listas/usePaginado";
+import { dataHora } from "../pages/loja/formato";
 import { api } from "./fonte";
 import { FINALIDADES, type Resumo } from "./tipos";
 
@@ -43,9 +43,12 @@ export default function Historico() {
               <li key={r.export_id}>
                 <span className="listas-nome">
                   <Link to={`/exportacoes/${encodeURIComponent(r.export_id)}`}>
-                    {FINALIDADES[r.finalidade]} · {dia(r.criado_em)}
+                    {FINALIDADES[r.finalidade]} · {dataHora(r.criado_em)}
                   </Link>
                   <span className="listas-lugar">{contagens(r)}</span>
+                  <span className="listas-lugar">
+                    Versão das colunas: {r.versao_das_colunas}
+                  </span>
                   <span className="listas-lugar">
                     Gerada por {r.criado_por}
                   </span>

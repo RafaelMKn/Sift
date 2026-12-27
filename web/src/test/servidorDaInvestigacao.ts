@@ -35,6 +35,8 @@ export interface EmpresaFalsa {
   parada: { codigo: string; natureza: string } | null;
   atingida: boolean | null;
   gasto: Gasto;
+  /** O campo `analise` do bloco; sem ele a análise ainda não existe. */
+  analise?: unknown;
   /** Troca o bloco `investigacao` por este valor, para imitar resposta fora do contrato. */
   bloco?: unknown;
   /** Campos da tarefa a trocar ou, com `undefined`, a tirar da resposta. */
@@ -63,6 +65,17 @@ export function empresa(
     ...extra,
   };
 }
+
+/** A análise de uma investigação concluída, no formato do contrato; só códigos fixos. */
+export const analiseFalsa = (estado: string, extra: Registro = {}) => ({
+  investigation_run_id: "ana-sintetica",
+  estado,
+  situacao_do_alvo: "resolvido",
+  situacao_do_site: null,
+  passos: [],
+  ofertas: [],
+  ...extra,
+});
 
 /** O site estava fora do ar: a execução termina e não reabre (#325, "Site que não respondeu"). */
 export const SITE_FORA_DO_AR = {
@@ -167,6 +180,7 @@ export function criarServidorDaInvestigacao(
                       fechado: gravado.fechado,
                     },
               parada: e.parada,
+              analise: e.analise ?? null,
             },
       ...e.tarefa,
     });

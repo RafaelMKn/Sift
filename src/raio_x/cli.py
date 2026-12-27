@@ -520,6 +520,7 @@ def ligar_empresas(
         restrita,
         avaliar=_avaliacao_do_dossie(raiz, workspace_id, restrita),
         bloqueados=_bloqueados_da_empresa(abrir_dossie),
+        investigacoes=_investigacoes_do_dossie(),
     )
     return BaseDeEmpresas(workspace_id, abrir, dossie)
 
@@ -609,11 +610,45 @@ def _avaliacao_do_dossie(
                 Passo.PREPARAR, alvo.tipo, alvo.id
             )
             if preparada is not None:
-                tipo = preparada[3]["conteudo"].get("tipo_negocio")
-                lidas.append(AvaliacaoDoAlvo(alvo, servico.leitura(alvo), tipo))
+                conteudo = preparada[3]["conteudo"]
+                dominios = preparacoes.dominios_dos_snapshots(
+                    conteudo.get("snapshot_ids") or []
+                )
+                lidas.append(
+                    AvaliacaoDoAlvo(
+                        alvo,
+                        servico.leitura(alvo),
+                        conteudo.get("tipo_negocio"),
+                        tuple(dominios),
+                    )
+                )
         return lidas
 
     return avaliar
+
+
+def _investigacoes_do_dossie() -> (
+    "Callable[[PortasDoDossie, str, str, list[str]], tuple[int, list[dict[str, Any]]]]"
+):
+    """As investigações da empresa, no armazenamento aberto do pedido (#511)."""
+    from raio_x.db.sqlite_dossie_investigacoes import investigacoes_da_empresa
+    from raio_x.execucao.investigacao_modelo import id_da_atualizacao
+
+    def investigacoes(
+        armazenamento: "PortasDoDossie",
+        ws: str,
+        company_id: str,
+        snapshot_ids: list[str],
+    ) -> tuple[int, list[dict[str, Any]]]:
+        return investigacoes_da_empresa(
+            cast("ArmazenamentoSqlite", armazenamento),
+            ws,
+            company_id,
+            snapshot_ids,
+            id_da_atualizacao=id_da_atualizacao,
+        )
+
+    return investigacoes
 
 
 def _bloqueados_da_empresa(
@@ -1036,18 +1071,24 @@ def _qualificacao_das_listas(
         # Os bloqueios são lidos uma vez por pedido, como `ServicoQualificacao.acionaveis` faz;
         # este armazenamento dura um pedido.
         lidos: list[Any] = []
+        lote = [servico]
 
         def vigente(_ws, alvo, oferta):
-            with arm.execucao.transacao():
+            with arm.execucao.leitura():
                 if not lidos:
                     lidos.append(servico._bloqueios())
-                return servico._situacao(alvo, oferta, lidos[0])
+                return lote[0]._situacao(alvo, oferta, lidos[0])
 
+        def adiantar(_ws, alvos, _oferta):
+            with arm.execucao.leitura():
+                lote[0] = servico.em_lote(alvos)
+
+        vigente.adiantar = adiantar  # type: ignore[attr-defined]
         return vigente, None
 
     class Ordem:
         def __init__(self, arm) -> None:
-            self.lendo = arm.execucao.transacao
+            self.lendo = arm.execucao.leitura
             self._rankings = HistoricoDeRankings(
                 arm.rankings, agora=agora or (lambda: datetime.now(UTC))
             )

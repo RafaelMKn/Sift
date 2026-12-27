@@ -1,8 +1,16 @@
 // O dossiê da empresa: afirmações com evidência, oportunidades, briefing e linha do tempo.
 // Todo texto gravado entra como texto: nada dele vira elemento ou link.
-import { type ReactNode, useState } from "react";
+import {
+  type ReactNode,
+  type Ref,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useCarregar } from "../hooks";
 import { Briefing } from "./BriefingDoDossie";
+import { SitesDasUnidades } from "./confirmacao-site/SitesDasUnidades";
 import {
   type Afirmacao,
   type Analise,
@@ -25,20 +33,25 @@ import {
   rotuloDoMotivo,
 } from "./rotulosDoDossie";
 import { nomeDoAlvo } from "./Secoes";
-import type { Unidade } from "./tipos";
+import type { DetalheDaEmpresa } from "./tipos";
 
 function Secao({
   id,
   titulo,
+  alvo,
   children,
 }: {
   id: string;
   titulo: string;
+  /** Recebe o foco quando o controle que o tinha sai da tela. */
+  alvo?: Ref<HTMLHeadingElement>;
   children: ReactNode;
 }) {
   return (
     <section className="card emp-secao emp-larga" aria-labelledby={id}>
-      <h2 id={id}>{titulo}</h2>
+      <h2 id={id} ref={alvo} tabIndex={alvo ? -1 : undefined}>
+        {titulo}
+      </h2>
       {children}
     </section>
   );
@@ -304,19 +317,79 @@ function Indisponivel({
   );
 }
 
-export function DossieDaEmpresa({
-  id,
-  unidades,
+/**
+ * Vale o que chegou por último: a leitura ou a resposta de uma edição. Edição
+ * gravada durante uma releitura pede outra, porque a que está a caminho pode ser
+ * anterior a ela.
+ */
+function useEdicao(lido: Dossie | null, lendo: boolean, reler: () => void) {
+  const [editado, setEditado] = useState<Dossie | null>(null);
+  const [base, setBase] = useState(lido);
+  if (base !== lido) {
+    setBase(lido);
+    setEditado(null);
+  }
+  const emVoo = useRef(lendo);
+  useEffect(() => {
+    emVoo.current = lendo;
+  }, [lendo]);
+  const aoEditar = useCallback(
+    (novo: Dossie) => {
+      setEditado(novo);
+      if (emVoo.current) reler();
+    },
+    [reler],
+  );
+  return { dossie: editado ?? lido, aoEditar };
+}
+
+function SecaoDosGates({
+  empresa,
+  gates,
+  erro,
+  reler,
 }: {
-  id: string;
-  unidades: readonly Unidade[];
+  empresa: DetalheDaEmpresa;
+  gates: Dossie["gates"];
+  /** A releitura falhou: o que está na tela é o de antes. */
+  erro: string | null;
+  reler: () => void;
 }) {
+  const titulo = useRef<HTMLHeadingElement>(null);
+  return (
+    <Secao id="emp-gates" titulo="Gates" alvo={titulo}>
+      {erro && (
+        <div className="emp-acoes">
+          <p role="alert">O dossiê não foi atualizado. {erro}</p>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              // O botão sai da tela assim que a leitura começa.
+              titulo.current?.focus();
+              reler();
+            }}
+          >
+            Carregar o dossiê de novo
+          </button>
+        </div>
+      )}
+      <ListaDeGates
+        gates={gates}
+        dono={(alvo) => nomeDoAlvo(empresa.unidades, alvo)}
+      />
+      <SitesDasUnidades empresa={empresa} gates={gates ?? []} aoMudar={reler} />
+    </Secao>
+  );
+}
+
+export function DossieDaEmpresa({ empresa }: { empresa: DetalheDaEmpresa }) {
+  const id = empresa.company_id;
   const { dados, erro, carregando, recarregar } = useCarregar(
     () => carregarDossie(id),
     [id],
   );
-  const [editado, setEditado] = useState<Dossie | null>(null);
-  const dossie = editado ?? dados;
+  const { dossie, aoEditar } = useEdicao(dados, carregando, recarregar);
 
   if (!dossie)
     return (
@@ -338,7 +411,7 @@ export function DossieDaEmpresa({
       </Secao>
     );
 
-  const dono = (alvo: string | null) => nomeDoAlvo(unidades, alvo);
+  const dono = (alvo: string | null) => nomeDoAlvo(empresa.unidades, alvo);
   return (
     <>
       <Acoes />
@@ -352,10 +425,13 @@ export function DossieDaEmpresa({
         cobertura={dossie.cobertura}
         dono={dono}
       />
-      <Oportunidades c={{ id, dossie, dono, aoEditar: setEditado }} />
-      <Secao id="emp-gates" titulo="Gates">
-        <ListaDeGates gates={dossie.gates} dono={dono} />
-      </Secao>
+      <Oportunidades c={{ id, dossie, dono, aoEditar }} />
+      <SecaoDosGates
+        empresa={empresa}
+        gates={dossie.gates}
+        erro={erro}
+        reler={recarregar}
+      />
       <LinhaDoTempo eventos={dossie.linha_do_tempo} />
     </>
   );
