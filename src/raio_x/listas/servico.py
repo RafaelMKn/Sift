@@ -6,7 +6,7 @@ Contrato: `docs/engenharia/listas.md`.
 """
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
@@ -48,7 +48,41 @@ from raio_x.listas.lista import (
 
 LIMITE_PADRAO = 500
 LIMITE_MAXIMO = 2000
+# A ordem e o total dos acionáveis exigem a lista inteira.
+_SEM_LIMITE = 2**62
 _MAXIMO_DO_TEXTO = 200
+
+
+# Escopo dos Leads da lista criada de uma prospecção (#481).
+ESCOPO_DA_PROSPECCAO = "padrao"
+
+
+@dataclass(frozen=True, slots=True)
+class ProspeccaoCongelada:
+    """O que uma prospecção entrega a uma lista, para uma oferta."""
+
+    concluida: bool
+    alvos: tuple[Alvo, ...]
+    # Candidatos selecionados que ficam fora por não ter qualificação para a oferta.
+    sem_qualificacao: int
+
+
+class Prospeccoes(Protocol):
+    def transacao(self) -> AbstractContextManager[None]:
+        """A transação de escrita que cobre a conferência e a gravação da lista."""
+
+    def ler(
+        self, workspace_id: str, prospecting_run_id: str, oferta_id: str
+    ) -> ProspeccaoCongelada | None:
+        """`None` se a prospecção não existe neste Workspace."""
+
+
+class ProspeccaoRecusada(Exception):
+    """A prospecção não pode virar lista; `codigo` é o da API."""
+
+    def __init__(self, codigo: str) -> None:
+        super().__init__(codigo)
+        self.codigo = codigo
 
 
 class ComEstado(Protocol):
@@ -60,6 +94,29 @@ class ComEstado(Protocol):
 type Vigente = Callable[[str, Alvo, str], ComEstado | None]
 # Workspace e alvo -> a Company dele (obrigatória para uma unidade) e os contatos de agora.
 type ContatosAtuais = Callable[[str, Alvo], tuple[str | None, ContatosDoAlvo]]
+
+
+class OrdemDosLeads(Protocol):
+    """A ordem do ranking vigente, injetada por quem monta o serviço (#481)."""
+
+    def lendo(self) -> AbstractContextManager[None]:
+        """Envolve a leitura inteira, para a qualificação e o ranking serem do mesmo instante."""
+        ...
+
+    def posicoes(
+        self, workspace_id: str, oferta_id: str, vigentes: Mapping[Alvo, ComEstado]
+    ) -> Mapping[Alvo, int]:
+        """A posição de quem tem resultado no ranking; `vigentes` é o que a leitura já viu."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class AcionaveisOrdenados:
+    """A projeção inteira da lista: os acionáveis na ordem do ranking e os não conferidos."""
+
+    acionaveis: tuple[tuple[LeadAcionavel, int | None], ...]
+    # O booleano diz se o Lead já foi entregue.
+    nao_conferidos: tuple[tuple[ListMembership, bool], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,12 +309,16 @@ class ListasGravadas:
         contatos: ContatosAtuais | None = None,
         agora: Callable[[], datetime] = _agora,
         novo_id: Callable[[], str] = _novo_id,
+        ordem: OrdemDosLeads | None = None,
+        prospeccoes: Prospeccoes | None = None,
     ) -> None:
         self._arm = armazenamento
         self._vigente = vigente
         self._contatos = contatos
         self._agora = agora
         self._novo_id = novo_id
+        self._ordem = ordem
+        self._prospeccoes = prospeccoes
 
     def _instante(self) -> datetime:
         return self._agora().astimezone(UTC)
@@ -414,6 +475,55 @@ class ListasGravadas:
             nova = LeadList(ws, id_, oferta_id, nome, self._instante())
             self.gravar_lista(nova)
             return nova, True
+
+    def criar_de_prospeccao(
+        self,
+        workspace_id: str,
+        list_id: str,
+        oferta_id: str,
+        nome: str,
+        prospecting_run_id: str,
+    ) -> tuple[LeadList, bool, int, int]:
+        """A lista com os Leads da prospecção concluída, toda ou nada (#481).
+
+        Devolve a lista, se ela foi criada, quantos Leads vieram da prospecção e quantos
+        candidatos ficaram fora. Repetir o pedido não grava: Lead retirado não volta.
+        """
+        ws = validar_workspace(workspace_id)
+        id_ = _texto(list_id)
+        assert self._prospeccoes is not None  # noqa: S101 - a rota confere antes
+        with self._prospeccoes.transacao(), self._arm.escrevendo():
+            lida = self._prospeccoes.ler(ws, _texto(prospecting_run_id), oferta_id)
+            if lida is None:
+                raise ProspeccaoRecusada("prospeccao_inexistente")
+            chaves = [Chave(a, oferta_id, ESCOPO_DA_PROSPECCAO) for a in lida.alvos]
+            linha = self._arm.obter_lista(ws, id_)
+            if linha is not None:
+                atual = self._montar_lista(linha)
+                if (
+                    (atual.oferta_id, atual.nome) != (oferta_id, nome)
+                    or not chaves
+                    or not all(self._veio_congelado(ws, atual, c) for c in chaves)
+                ):
+                    raise RegistroImutavel("Já existe outra lista com este id.")
+                return atual, False, len(chaves), lida.sem_qualificacao
+            if not lida.concluida:
+                raise ProspeccaoRecusada("prospeccao_nao_concluida")
+            if not chaves:
+                raise ProspeccaoRecusada("prospeccao_sem_leads")
+            nova = LeadList(ws, id_, oferta_id, nome, self._instante())
+            self.gravar_lista(nova)
+            for chave in chaves:
+                self.incluir(
+                    ws, id_, chave, motivo=MotivoDoHistorico.RESULTADO_CONGELADO
+                )
+            return nova, True, len(chaves), lida.sem_qualificacao
+
+    def _veio_congelado(self, ws: str, lista: LeadList, chave: Chave) -> bool:
+        return any(
+            e.presente and e.motivo is MotivoDoHistorico.RESULTADO_CONGELADO
+            for e in self._agregado(ws, lista, _posicao(chave)).historico
+        )
 
     def cabecalho(self, workspace_id: str, list_id: str) -> LeadList:
         """Só a lista, sem vínculos; lista que não existe é `ReferenciaInexistente`."""
@@ -750,8 +860,43 @@ class ListasGravadas:
             )
             return self._projetar(ws, lista, linhas[:limite], len(linhas) > limite)
 
+    def projetar_ordenada(self, workspace_id: str, list_id: str) -> AcionaveisOrdenados:
+        """Examina a lista inteira e ordena pelo ranking; sem resultado, vai ao fim.
+
+        Entre os sem resultado, e no empate de posição, vale a ordem de alvo e escopo.
+        """
+        ws = validar_workspace(workspace_id)
+        ordem = self._ordem
+        with nullcontext() if ordem is None else ordem.lendo(), self._arm.lendo():
+            lista = self._lista(ws, _texto(list_id))
+            linhas = self._arm.listar_presentes(ws, lista.list_id, None, _SEM_LIMITE)
+            vigentes: dict[Alvo, ComEstado] = {}
+            projecao = self._projetar(ws, lista, linhas, False, vigentes)
+            posicoes: Mapping[Alvo, int] = {}
+            if ordem is not None:
+                posicoes = ordem.posicoes(ws, lista.oferta_id, vigentes)
+            with _lendo():
+                entregues = {_chave(x) for x in linhas if x["entregue_em"] is not None}
+
+        def pela_ordem(lead: LeadAcionavel) -> tuple[bool, int, Posicao]:
+            posicao = posicoes.get(lead.vinculo.chave.alvo)
+            return posicao is None, posicao or 0, _posicao(lead.vinculo.chave)
+
+        return AcionaveisOrdenados(
+            tuple(
+                (x, posicoes.get(x.vinculo.chave.alvo))
+                for x in sorted(projecao.acionaveis, key=pela_ordem)
+            ),
+            tuple((v, v.chave in entregues) for v in projecao.nao_conferidos),
+        )
+
     def _projetar(
-        self, ws: str, lista: LeadList, linhas: list[Linha], ha_mais: bool
+        self,
+        ws: str,
+        lista: LeadList,
+        linhas: list[Linha],
+        ha_mais: bool,
+        vigentes: dict[Alvo, ComEstado] | None = None,
     ) -> Projecao:
         # Montados uma vez por leitura, e não por Lead.
         bloqueios = self._bloqueios_ativos(ws)
@@ -767,6 +912,8 @@ class ListasGravadas:
                     entregue = datetime.fromisoformat(linha["entregue_em"])
                     entregas.append(DeliveryHistory(ws, vinculo.chave, entregue))
             qualificacao = self._vigente(ws, vinculo.chave.alvo, lista.oferta_id)
+            if vigentes is not None and qualificacao is not None:
+                vigentes[vinculo.chave.alvo] = qualificacao
             if (
                 qualificacao is not None
                 and qualificacao.estado == EstadoDaQualificacao.ACTIONABLE
