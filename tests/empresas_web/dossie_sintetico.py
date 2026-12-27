@@ -12,6 +12,7 @@ from raio_x.evidencias import Dimensao, Natureza, ServicoEvidencias
 from raio_x.execucao.ciclo import Ciclo
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.oportunidades import (
+    Contraindicacao,
     EntradaDaAnalise,
     FitDaOferta,
     OfertaAnalisada,
@@ -113,6 +114,7 @@ class Dossie:
         claim_id: str | None = None,
         sem_evidencia: bool = False,
         alvo: Alvo | None = None,
+        pagina: str | None = None,
     ) -> str:
         claim = self.evidencias.registrar_claim(
             self.ws,
@@ -134,6 +136,7 @@ class Dossie:
                 ha_dias=ha_dias,
                 endereco=endereco,
                 alvo=alvo,
+                pagina=pagina,
             )
         return claim
 
@@ -194,7 +197,15 @@ class Dossie:
         ).entidade
         self.evidencias.vincular(self.ws, claim, evidencia.evidence_id)
 
-    def analisar(self, company_id: str, claims: list[str], **textos: str) -> str:
+    def analisar(
+        self,
+        company_id: str,
+        claims: list[str],
+        *,
+        condicoes: tuple[str, ...] = (),
+        contraindicacoes: tuple[Contraindicacao, ...] = (),
+        **textos: str,
+    ) -> str:
         oferta = OfertaAnalisada(
             self.ws,
             OFERTA,
@@ -231,6 +242,8 @@ class Dossie:
                 Proposicao(
                     hipotese=textos.get("hipotese", HIPOTESE),
                     pergunta=textos.get("pergunta", PERGUNTA),
+                    condicoes=condicoes,
+                    contraindicacoes=contraindicacoes,
                 ),
                 (claims[0],),
             ),
