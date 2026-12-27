@@ -21,6 +21,8 @@ PREFIXOS = ("=", "+", "-", "@", "\t", "\r")
 FECHADAS = {"status", "potencial", "dimensoes_liberadas"}
 # O domínio é o host da URL: só aceita os prefixos que cabem num host.
 PREFIXOS_DE_HOST = ("=", "+", "-")
+# O CSV da fila não leva contato (#489): o que entra nestas colunas não sai.
+SEM_CONTATO = ("telefones", "whatsapps", "emails")
 CAUDA = '1+1;"aspas";outra\r\nlinha;=2+2'
 
 
@@ -29,7 +31,8 @@ def _registro(prefixo: str) -> tuple[dict, dict[str, str]]:
 
     Coluna nova na exportação reprova o teste até entrar aqui ou em `FECHADAS`.
     """
-    colunas = [c for c in COLUNAS if c not in FECHADAS | {"dominio"}]
+    fora = FECHADAS | {"dominio", *SEM_CONTATO}
+    colunas = [c for c in COLUNAS if c not in fora]
     texto = {c: f"{prefixo}{c}{CAUDA}" for c in colunas}
     registro = {
         "id": texto["id"],
@@ -44,12 +47,12 @@ def _registro(prefixo: str) -> tuple[dict, dict[str, str]]:
         "contatos": {
             "telefones": [
                 {
-                    "numero": texto["telefones"],
-                    "e164": texto["whatsapps"],
+                    "numero": f"{prefixo}telefones{CAUDA}",
+                    "e164": f"{prefixo}whatsapps{CAUDA}",
                     "whatsapp": "sim",
                 }
             ],
-            "emails": [{"email": texto["emails"]}],
+            "emails": [{"email": f"{prefixo}emails{CAUDA}"}],
         },
         "fit": [{"produto": texto["top_fit"], "estado": "pontuado", "nota": 7}],
         "pendencias": [{"dimensao": texto["pendencias"], "motivo": "x"}],
@@ -86,6 +89,7 @@ def test_valor_hostil_em_toda_coluna_volta_como_texto_na_mesma_celula(
     celulas = por_id["'" + texto["id"]]
     for coluna, valor in texto.items():
         assert celulas[coluna] == "'" + valor, coluna
+    assert [celulas[c] for c in SEM_CONTATO] == ["", "", ""]
     assert not [v for linha in linhas for v in linha if v.startswith(PREFIXOS)]
 
 

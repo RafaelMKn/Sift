@@ -4,15 +4,15 @@ O pacote [`raio_x.exportar`](../../src/raio_x/exportar/) tem dois caminhos: o CS
 
 ## CSV da fila
 
-`filtrar_lojas`, `gerar_csv`, `linha_csv`, `sanitizar` e as constantes mantêm os nomes. Sem bloqueio, o arquivo sai byte a byte como antes, com três diferenças:
+`filtrar_lojas`, `gerar_csv`, `linha_csv`, `sanitizar` e as constantes mantêm os nomes. O arquivo tem as mesmas colunas, na mesma ordem, e **não leva contato**. Contato sai só pela entrega de lista, abaixo, que confere empresa, origem, validade, fonte e bloqueio.
 
-- Contato bloqueado sai vazio. A resposta de `GET /api/fila/exportar.csv` conta quantos saíram no cabeçalho `X-Sift-Contatos-Bloqueados`. Contato que não dá para conferir também sai vazio quando há bloqueio ativo.
+- `telefones`, `whatsapps` e `emails` saem sempre vazias.
+- Célula de texto que escreve um telefone ou e-mail, ou que pode ser um, também sai vazia, em qualquer coluna (inclusive `id`, `dominio`, `url_bruta`, `url_final`, `motivo_status`, `pendencias` e `top_fit`). Vale a regra de [`exportar/texto.py`](../../src/raio_x/exportar/texto.py), sem contato permitido e sem CNPJ liberado, porque a linha da fila não tem CNPJ. As exceções são as do texto livre, em [Campo fora de um Lead exportado](#campo-fora-de-um-lead-exportado), menos o telefone liberado e o CNPJ do Lead, que aqui não há. Na dúvida, oculta: saem vazios também um endereço, um intervalo de anos (`2024-2026`) ou um código da planilha com oito dígitos ou mais em sequência, inclusive na coluna `id`.
+- O CSV não consulta bloqueios e não abre o banco.
 - A recusa de filtro, porte ou lote tem mensagem fixa e não repete o valor recebido.
 - A proteção contra fórmula conta o primeiro sinal depois de espaços e quebras de linha.
 
-Com bloqueio ativo, célula de texto da linha (inclusive `url_bruta`, `url_final` e `motivo_status`) que escreve um telefone ou e-mail bloqueado também sai vazia e entra na contagem.
-
-O bloqueio de Company ou de unidade vale pelos domínios dela, no CSV da fila e na entrega de lista: os dos recursos ligados à empresa e o do site lido pela fila de investigação. O site lido se liga à empresa pelas afirmações (Claims) gravadas, até a página de origem; rede social, marketplace, agregador de links e fonte de catálogo não viram domínio da empresa. O CSV da fila não exige o gate `contato`.
+O bloqueio de Company ou de unidade vale pelos domínios dela na entrega de lista: os dos recursos ligados à empresa e o do site lido pela fila de investigação. O site lido se liga à empresa pelas afirmações (Claims) gravadas, até a página de origem; rede social, marketplace, agregador de links e fonte de catálogo não viram domínio da empresa.
 
 ## Entrega de uma lista
 
