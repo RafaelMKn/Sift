@@ -220,7 +220,7 @@ O estado é derivado a cada leitura, então a mudança vale para os dados já gr
 
 ## De que unidade o trecho fala (#356)
 
-Um site pode ser de várias unidades. Antes de ligar um contato a uma delas, é preciso saber se o trecho cita aquela unidade. A regra fica num lugar só, [`raio_x.evidencias.atribuicao`](../../src/raio_x/evidencias/atribuicao.py), em duas funções puras: sem banco, rede, relógio nem log. Nada no produto as chama ainda; quem vai usar são a #321, a #326 e a #327.
+Um site pode ser de várias unidades. Antes de ligar um contato a uma delas, é preciso saber se o trecho cita aquela unidade. A regra fica num lugar só, [`raio_x.evidencias.atribuicao`](../../src/raio_x/evidencias/atribuicao.py), em duas funções puras: sem banco, rede, relógio nem log. A [atribuição por site](analise.md#atribuição-por-site) da análise já as usa; a #327 vai usar.
 
 **`situacao_do_site(cnpjs_no_site, cnpj_do_alvo)`** compara os CNPJs que o site mostra com o da unidade procurada e devolve um `SituacaoDoSite`:
 
