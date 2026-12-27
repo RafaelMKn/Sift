@@ -8,6 +8,7 @@ import {
 import { dia } from "../rotulos";
 import { Campos, type Texto } from "./Campos";
 import { Comparacao } from "./Comparacao";
+import { confirmarSite, desfazerConfirmacao, ErroDeConfirmacao } from "./fonte";
 import {
   chave,
   impedimento,
@@ -60,16 +61,21 @@ function avisoDaMudanca(
   return `${inicio}Confira os dados antes de tentar novamente.`;
 }
 
-function conflito(erro: unknown) {
+/** 404 e 409: o que a tela mostra já não é o que o servidor tem. */
+function mudouNoServidor(erro: unknown) {
   return (
-    typeof erro === "object" &&
-    erro !== null &&
-    "status" in erro &&
-    erro.status === 409
+    erro instanceof ErroDeConfirmacao &&
+    (erro.status === 404 || erro.status === 409)
   );
 }
 
-function useSituacao({ leitura, confirmar, desfazer, reler }: Props) {
+function mensagemDaFalha(erro: unknown) {
+  return erro instanceof ErroDeConfirmacao
+    ? erro.message
+    : "Não foi possível verificar o resultado. Confira a conexão e tente novamente.";
+}
+
+function useSituacao({ leitura, reler }: Props) {
   const [origem, setOrigem] = useState(leitura);
   const [atual, setAtual] = useState(leitura);
   const [escolha, escolher] = useState<Trecho | null>(null);
@@ -117,25 +123,52 @@ function useSituacao({ leitura, confirmar, desfazer, reler }: Props) {
   const disponivel = Boolean(atual.confirmacao) || !impedimento(atual);
   const valido = disponivel && permitido(texto.nome, texto.motivo, alvo);
 
+  function gravar() {
+    const pessoa = {
+      nome: texto.nome.trim(),
+      motivo: texto.motivo.trim(),
+    };
+    return atual.confirmacao
+      ? desfazerConfirmacao(alvo ?? "", pessoa)
+      : confirmarSite({
+          alvo_id: atual.establishment_id,
+          evidence_id: alvo ?? "",
+          ...pessoa,
+        });
+  }
+
   async function gravarOuReler(soLeitura: boolean) {
-    if (soLeitura) return { nova: await reler(), releu: true };
-    const gravar = atual.confirmacao ? desfazer : confirmar;
+    if (soLeitura) return { nova: await reler(), releu: true, gravou: false };
     try {
-      const nova = await gravar(
-        texto.nome.trim(),
-        texto.motivo.trim(),
-        alvo ?? "",
-      );
-      return { nova, releu: false };
+      await gravar();
     } catch (erro) {
-      if (!conflito(erro) || pedido.current !== leitura) throw erro;
+      if (!mudouNoServidor(erro) || pedido.current !== leitura) throw erro;
       exigirLeitura(true);
       avisar("A situação mudou. Atualizando…");
-      return { nova: await reler(), releu: true };
+      return { nova: await reler(), releu: true, gravou: false };
+    }
+    if (pedido.current !== leitura) return null;
+    // Gravado: o rascunho já cumpriu o papel e não pode ser reenviado.
+    editar(vazio);
+    guardar(null);
+    exigirLeitura(true);
+    avisar(`${resultado()} Atualizando situação…`);
+    try {
+      return { nova: await reler(), releu: false, gravou: true };
+    } catch {
+      throw new ErroDeConfirmacao(
+        `${resultado()} Não foi possível atualizar a situação.`,
+      );
     }
   }
 
-  function concluir(nova: LeituraSite, releu: boolean) {
+  function resultado() {
+    return atual.confirmacao
+      ? "Confirmação desfeita."
+      : "Confirmação registrada.";
+  }
+
+  function concluir(nova: LeituraSite, gravou: boolean) {
     if (chave(nova) !== chave(atual)) {
       exigirLeitura(true);
       avisar(
@@ -143,14 +176,11 @@ function useSituacao({ leitura, confirmar, desfazer, reler }: Props) {
       );
       return;
     }
-    receber(nova, !releu);
-    const resultado = atual.confirmacao
-      ? "Confirmação desfeita."
-      : "Confirmação registrada.";
+    receber(nova, gravou);
     avisar(
-      releu
-        ? avisoDaMudanca(atual, nova, escolha)
-        : `${resultado} Situação da empresa: ${nova.situacao}.`,
+      gravou
+        ? `${resultado()} Situação da empresa: ${nova.situacao}.`
+        : avisoDaMudanca(atual, nova, escolha),
     );
   }
 
@@ -160,13 +190,10 @@ function useSituacao({ leitura, confirmar, desfazer, reler }: Props) {
     ocupar(true);
     avisar(soLeitura ? "Atualizando situação…" : "Salvando…");
     try {
-      const { nova, releu } = await gravarOuReler(soLeitura);
-      if (pedido.current === leitura) concluir(nova, releu);
-    } catch {
-      if (pedido.current === leitura)
-        avisar(
-          "Não foi possível verificar o resultado. Confira a conexão e tente novamente.",
-        );
+      const lido = await gravarOuReler(soLeitura);
+      if (lido && pedido.current === leitura) concluir(lido.nova, lido.gravou);
+    } catch (erro) {
+      if (pedido.current === leitura) avisar(mensagemDaFalha(erro));
     } finally {
       if (pedido.current === leitura) {
         pedido.current = null;

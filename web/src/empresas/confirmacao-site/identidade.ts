@@ -37,7 +37,8 @@ export interface LeituraSite extends Contexto {
     | "varias_unidades"
     | "confirmada"
     | null;
-  acao: string | null;
+  /** Do gate `identidade`; só `confirmar_site` abre o formulário. */
+  acao_adicional: string | null;
   confirmacao: Confirmacao | null;
   trechos: readonly Trecho[];
   situacao: string;
@@ -46,12 +47,7 @@ export interface LeituraSite extends Contexto {
 
 export interface Props {
   leitura: LeituraSite;
-  confirmar: (
-    nome: string,
-    motivo: string,
-    evidence_id: string,
-  ) => Promise<LeituraSite>;
-  desfazer: (nome: string, motivo: string, id: string) => Promise<LeituraSite>;
+  /** A situação atual, lida de novo no servidor: a escrita não a devolve. */
   reler: () => Promise<LeituraSite>;
 }
 
@@ -71,7 +67,7 @@ export function impedimento(leitura: LeituraSite) {
     case null:
       return "O site ainda não foi lido.";
     case "sem_cnpj":
-      if (leitura.acao === "confirmar_site" && leitura.dominio) return null;
+      if (leitura.acao_adicional === "confirmar_site" && leitura.dominio) return null;
   }
   return "A confirmação não está disponível para esta empresa.";
 }
