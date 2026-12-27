@@ -25,6 +25,8 @@ export const lead = (id: string, nome: string | null, mudancas = {}) => ({
   escopo: "padrao",
   ...(nome === null ? {} : { empresa: empresaDoLead(id, nome) }),
   ja_entregue: false,
+  bloqueado: false,
+  motivo_do_bloqueio: null,
   ...mudancas,
 });
 
@@ -64,7 +66,8 @@ type Resposta = () => Response | Promise<Response>;
  * Troca o `fetch` por rotas `"MÉTODO /caminho"`. As respostas padrão são leituras
  * vazias; devolve os pedidos feitos, para conferir corpo e contagem.
  */
-export function servirListas(rotas: Record<string, Resposta> = {}): Pedido[] {
+export function servirListas(iniciais: Record<string, Resposta> = {}) {
+  const rotas = { ...iniciais };
   const padrao: Record<string, Resposta> = {
     "GET /api/portfolio": () =>
       json([{ id: "oferta-1", nome: "Oferta Sintética", ativo: true }]),
@@ -86,7 +89,12 @@ export function servirListas(rotas: Record<string, Resposta> = {}): Pedido[] {
     if (!responder) throw new Error(`Rota não prevista: ${chave}`);
     return responder();
   });
-  return pedidos;
+  /** Acrescenta uma rota depois, para um id que só o pedido revela. */
+  return Object.assign(pedidos, {
+    rota: (chave: string, responder: Resposta) => {
+      rotas[chave] = responder;
+    },
+  });
 }
 
 export const envios = (pedidos: Pedido[], caminho: string) =>

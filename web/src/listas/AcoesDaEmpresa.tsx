@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { quantas } from "../empresas/rotulos";
-import type { DetalheDaEmpresa } from "../empresas/tipos";
+import { cnpj, municipio, quantas } from "../empresas/rotulos";
+import type { Campo, DetalheDaEmpresa, Unidade } from "../empresas/tipos";
 import { useAviso } from "./Aviso";
 import { BloquearDialogo } from "./BloquearDialogo";
 import { IncluirDialogo } from "./IncluirDialogo";
@@ -14,12 +14,30 @@ interface Opcao {
   rotulo: string;
 }
 
+/** O valor só quando há um e a fonte deixa mostrar. */
+function valorUnico({ estado, leituras }: Campo): string | null {
+  if (estado !== "presente" && estado !== "desatualizado") return null;
+  return leituras[0]?.valor ?? null;
+}
+
+/** O número é o da seção Unidades; cidade e CNPJ evitam marcar a errada. */
+function rotuloDaUnidade(u: Unidade, indice: number): string {
+  const cidade = valorUnico(u.municipio);
+  const lugar = [cidade && municipio(cidade), valorUnico(u.uf)]
+    .filter(Boolean)
+    .join("/");
+  const numero = valorUnico(u.cnpj);
+  return [`Unidade ${indice + 1}`, lugar, numero && `CNPJ ${cnpj(numero)}`]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 const opcoesDe = (empresa: DetalheDaEmpresa): Opcao[] => [
   { tipo: "company", id: empresa.company_id, rotulo: "A empresa" },
   ...empresa.unidades.map((u, i) => ({
     tipo: "establishment" as const,
     id: u.establishment_id,
-    rotulo: `Unidade ${i + 1}`,
+    rotulo: rotuloDaUnidade(u, i),
   })),
 ];
 
