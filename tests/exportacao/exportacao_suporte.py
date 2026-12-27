@@ -141,7 +141,7 @@ class Banco:
         tudo é uma unidade dela.
 
         `trocas`: `dominio` do site, `valores` (campo -> valor), `politicas` (campo -> política de fonte) e
-        `proposicao` (hipótese e pergunta), `citar_tudo` (a análise cita todo Claim do alvo) e
+        `razao` (nome da empresa), `proposicao` (hipótese e pergunta), `citar_tudo` (a análise cita todo Claim do alvo) e
         `ultimo` (campo com o trecho coletado por último).
         """
         alvo = self.alvo(ws, nome)
@@ -150,7 +150,9 @@ class Banco:
         dominio = trocas.get("dominio", "example.com")
         empresas = ServicoEmpresas(self.arm.empresas, novo_id=lambda: "sem-uso")
         observacoes = ServicoObservacoes(self.arm.observacoes)
-        empresas.registrar_company(ws, "Padaria Sintética", company_id=alvo.id)
+        empresas.registrar_company(
+            ws, trocas.get("razao", "Padaria Sintética"), company_id=alvo.id
+        )
         if trocas.get("unidade"):
             unidade = f"loja-{alvo.id}"
             self.arm.empresas.inserir_estabelecimento(

@@ -297,3 +297,26 @@ def test_issue_485_fato_do_briefing_diferente_da_afirmacao(tmp_path, cliente, fe
     assert afirmacoes(dossie)[claim]["valor"] == "somente por telefone"
     (fato,) = briefing_de(dossie)["fatos"]
     assert fato["valor"] == (None if fechada else f"balcao: {grafia}")
+
+
+@pytest.mark.parametrize(
+    "grafia",
+    [
+        "Via Sintetica n° 45",
+        "Vila Sintetica s/n",
+        "R, Sintetica 45",
+        "SP-310",
+        "Jardim Sintetico, 45",
+        "Rua<br>Sintetica",
+        "BR/230",
+    ],
+)
+def test_issue_495_dossie_oculta_a_escrita_usual(tmp_path, cliente, grafia):
+    claim = semear_485(tmp_path / "saida", grafia, fechada=True)
+
+    _, dossie = respostas(cliente)
+
+    assert grafia not in dossie.text
+    assert quote(grafia) not in dossie.text
+    afirmacao = afirmacoes(dossie)[claim]
+    assert (afirmacao["valor"], afirmacao["estado"]) == (None, "restrito")
