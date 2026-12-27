@@ -8,7 +8,7 @@ import multiprocessing
 import socket
 from contextlib import nullcontext
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from catalogo_sintetico import cnpj_sintetico, estabelecimento
@@ -533,6 +533,54 @@ def test_bloqueio_de_outro_processo_durante_a_qualificacao_nao_fica_acionavel(
     assert outro.exitcode == 0 and feito.is_set()
     assert c.estado() is Estado.BLOCKED
     assert c.servico.ranquear("oferta") is None
+    arm.fechar()
+
+
+def _qualificar_em_outro_processo(pasta, alvo, tentando, feito):
+    arm = ArmazenamentoSqlite.abrir(pasta)
+    servico = ServicoQualificacao(
+        arm,
+        WS,
+        ofertas=lambda: OFERTAS,
+        fonte_restrita=lambda _: False,
+        agora=lambda: datetime.now(UTC),
+    )
+    tentando.set()
+    servico.qualificar(Alvo(*alvo), "oferta")
+    feito.set()
+    arm.fechar()
+
+
+def test_duas_qualificacoes_ao_mesmo_tempo_nao_mexem_na_politica_da_pessoa(
+    tmp_path, monkeypatch
+):
+    arm = ArmazenamentoSqlite.abrir(tmp_path / "dados")
+    c = Cenario(arm)
+    c.ativar_icp()
+    c.historico.gravar_politica(QualificationPolicy(WS, "da-pessoa", 1, 7))
+    c.historico.ativar_politica(WS, "da-pessoa", 1, autor="pessoa")
+    tabelas = ("qualification_policy", "qualification_policy_ativacao")
+    antes = [contar(arm, t) for t in tabelas]
+    ctx = multiprocessing.get_context("spawn")
+    tentando, feito = ctx.Event(), ctx.Event()
+    outro = ctx.Process(
+        target=_qualificar_em_outro_processo,
+        args=(tmp_path / "dados", (c.alvo.tipo, c.alvo.id), tentando, feito),
+    )
+    montar = gates.montar
+
+    def montar_com_outro_no_meio(*args, **kwargs):
+        outro.start()
+        assert tentando.wait(30)
+        assert not feito.wait(0.5)
+        return montar(*args, **kwargs)
+
+    monkeypatch.setattr(gates, "montar", montar_com_outro_no_meio)
+    c.qualificar()
+    monkeypatch.undo()
+    outro.join(30)
+    assert outro.exitcode == 0 and feito.is_set()
+    assert [contar(arm, t) for t in tabelas] == antes
     arm.fechar()
 
 
