@@ -2,7 +2,7 @@
 // servidor (parte B): até lá, só os testes exercitam este arquivo, com respostas sintéticas.
 import { lerEstado } from "../../execucoes/fonteHttp";
 import { lerInvestigacao } from "../../execucoes/investigacao";
-import { contagem } from "../../execucoes/resposta";
+import { contagem, textoLimpo } from "../../execucoes/resposta";
 import { type Buscar, criarPedir, type ErrosDoPedido, objeto } from "../pedir";
 import { ErroDaInvestigacao, ehCodigoDaInvestigacao } from "./erros";
 import { EMPRESAS_POR_PAGINA, type FonteDaInvestigacao } from "./fonte";
@@ -29,6 +29,7 @@ function lerItem(bruto: unknown): InvestigacaoListada | null {
   return {
     investigation_run_id: id,
     estado: lerEstado(bruto).estado,
+    terminada_em: textoLimpo(bruto.terminada_em),
     investigacao: lerInvestigacao(bruto.investigacao),
   };
 }

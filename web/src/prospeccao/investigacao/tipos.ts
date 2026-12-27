@@ -50,6 +50,8 @@ export interface InicioDaInvestigacao {
 export interface InvestigacaoListada {
   investigation_run_id: string;
   estado: EstadoMonitorado;
+  /** Quando terminou, como o servidor informa; conta a espera pela análise. */
+  terminada_em: string | null;
   investigacao: Investigacao;
 }
 

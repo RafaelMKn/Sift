@@ -91,7 +91,7 @@ function Conteudo({
         <Contatos empresa={empresa} />
         <Apelidos empresa={empresa} />
         <Recursos empresa={empresa} />
-        <DossieDaEmpresa id={empresa.company_id} unidades={empresa.unidades} />
+        <DossieDaEmpresa empresa={empresa} />
       </div>
     </>
   );

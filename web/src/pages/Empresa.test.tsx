@@ -1,4 +1,4 @@
-import { act, render } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -392,7 +392,8 @@ it("abre com o foco no título e o nome mascarado na aba, e devolve a aba ao sai
   servir(() => json(detalhe("a", "Exemplo ***.***.***-**")));
   const { unmount } = abrir();
   const titulo = await screen.findByRole("heading", { level: 1 });
-  expect(titulo).toHaveFocus();
+  // O foco vem num efeito, depois que o título aparece.
+  await waitFor(() => expect(titulo).toHaveFocus());
   expect(document.title).toBe("Exemplo ***.***.***-** · Sift");
   unmount();
   expect(document.title).toBe("Sift");
