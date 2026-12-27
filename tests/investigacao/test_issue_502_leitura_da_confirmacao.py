@@ -30,10 +30,13 @@ from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.evidencias import ServicoEvidencias
 from raio_x.execucao import confirmacao_de_site
 from raio_x.execucao.qualificacao import ServicoQualificacao
+from raio_x.listas import MotivoDoBloqueio, TipoDeBloqueio
+from raio_x.listas.servico import ListasGravadas
 from raio_x.mascara_cpf import CPF_MASCARA
 from raio_x.web import empresas_dossie
 from raio_x.web.app import criar_app
 from raio_x.web.confirmacoes import CONFIRMACOES
+from raio_x.web.empresas_contatos import TEXTO_BLOQUEADO
 
 pytestmark = pytest.mark.integracao
 
@@ -468,7 +471,9 @@ def test_sem_o_dossie_ligado_nenhum_trecho_sai(tmp_path, ambiente):
         assert lido["impedimento"] == "sem_trecho"
         assert (lido["trechos"], lido["trechos_total"]) == ([], 0)
         assert confirmar(cliente, alvo_id, eid).status_code == 200
-        assert consultar(cliente, alvo_id)["confirmacao"]["trecho"] is None
+        atual = consultar(cliente, alvo_id)["confirmacao"]
+        assert atual["trecho"] is None
+        assert atual["confirmado_por"] == atual["motivo"] == "Texto oculto."
 
 
 @pytest.mark.parametrize("situacao,vezes", [("sem_cnpj", 1), ("com_o_cnpj", 0)])
@@ -486,3 +491,50 @@ def test_o_dossie_e_montado_so_quando_ha_o_que_mostrar(
     with TestClient(app_de(tmp_path)) as cliente:
         consultar(cliente, alvo_id)
     assert len(chamadas) == vezes
+
+
+def bloquear(tmp_path, tipo, valor):
+    with abrir(tmp_path) as arm:
+        ListasGravadas(
+            arm.listas, vigente=lambda *_: None, contatos=lambda *_: None
+        ).bloquear(WS, tipo, valor, MotivoDoBloqueio.PEDIDO_DO_CONTATO, autor="pessoa")
+
+
+@pytest.mark.parametrize("bloqueado", [False, True], ids=["livre", "bloqueado"])
+@pytest.mark.parametrize(
+    "tipo,contato",
+    [
+        (TipoDeBloqueio.TELEFONE, "(11) 5555-0101"),
+        (TipoDeBloqueio.EMAIL, "vendas@example.org"),
+    ],
+    ids=["telefone", "email"],
+)
+def test_contato_bloqueado_nao_sai_na_leitura(
+    tmp_path, ambiente, tipo, contato, bloqueado
+):
+    """O trecho, a URL, o nome e o motivo: com o bloqueio somem, sem ele aparecem."""
+    com_contato = f"Peça o orçamento sintético em {contato}"
+    with abrir(tmp_path) as arm:
+        c = cenario(arm, pag=SEM_CNPJ + f"<p>{com_contato}</p><p>{COMUM}</p>")
+        correr(analise_de(c))
+        do_contato = trecho_do_site(c, com_contato)
+        comum = trecho_do_site(c, COMUM)
+        alvo_id = c.alvo.id
+    if bloqueado:
+        bloquear(tmp_path, tipo, contato)
+    with TestClient(app_de(tmp_path)) as cliente:
+        antes = cliente.get(CONFIRMACOES, params={"alvo_id": alvo_id})
+        por_id = {t["evidence_id"]: t for t in antes.json()["trechos"]}
+        assert por_id[comum]["trecho"] == COMUM
+        assert (do_contato in por_id) is not bloqueado
+        assert (contato in antes.text) is not bloqueado
+
+        # A confirmação feita com o trecho do contato, que também o cita no motivo.
+        motivo = f"Falei pelo {contato}"
+        assert confirmar(cliente, alvo_id, do_contato, motivo).status_code == 200
+        depois = cliente.get(CONFIRMACOES, params={"alvo_id": alvo_id})
+    atual = depois.json()["confirmacao"]
+    assert atual["trecho"] == (None if bloqueado else com_contato)
+    assert atual["motivo"] == (TEXTO_BLOQUEADO if bloqueado else motivo)
+    assert atual["confirmado_por"] == NOME
+    assert (contato in depois.text) is not bloqueado
