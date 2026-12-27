@@ -18,7 +18,9 @@ from test_investigacao_servico import P
 from test_qualificacao_servico import Cenario
 
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+from raio_x.execucao.confirmacao_de_site import ServicoDeConfirmacao
 from raio_x.execucao.investigacao import ServicoInvestigacao
+from raio_x.execucao.investigacao_modelo import OrcamentoDaInvestigacao
 
 pytestmark = pytest.mark.integracao
 
@@ -53,11 +55,49 @@ def muitos(arm, monkeypatch, cenarios, quantos):
         "_abrir",
         lambda s, chave, _, o: s._livro(chave).abrir({**o.como_dict(), "ms": 1}),
     )
+    # O orçamento do cenário base só paga a leitura de poucos sites: aqui, todos são lidos.
+    monkeypatch.setattr(
+        acionaveis_api,
+        "OrcamentoDaInvestigacao",
+        lambda paginas, bytes_, tokens: OrcamentoDaInvestigacao(
+            paginas * quantos, bytes_ * quantos, tokens * quantos
+        ),
+    )
     c = Varios(arm, ufs=("RJ",) * quantos)
+    [lidos_do_site] = arm.tx.execute(
+        "SELECT count(DISTINCT url_origem) FROM claim_evidence"
+        " WHERE workspace_id=? AND url_origem LIKE 'https://sintetico-%'",
+        (WS,),
+    ).fetchone()
+    assert lidos_do_site >= quantos, f"{lidos_do_site} sites lidos de {quantos}"
     cenarios.append(c)
     prontos(c)
     c.servico.ranquear("oferta")
     return c
+
+
+def confirmar_todos(arm, c):
+    """Uma pessoa confirma o site de cada Lead, com um trecho que a análise dele leu."""
+    confirmacoes = ServicoDeConfirmacao(
+        arm,
+        WS,
+        site_lido=c.servico.site_lido,
+        fonte_restrita=lambda _: False,
+        agora=c.agora,
+    )
+    for alvo in c.alvos:
+        lido = arm.tx.execute(
+            "SELECT e.evidence_id FROM claim_evidence e"
+            " JOIN claim_evidence_ref r USING (workspace_id, evidence_id)"
+            " JOIN claim k USING (workspace_id, claim_id)"
+            " WHERE e.workspace_id=? AND k.alvo_tipo=? AND k.alvo_id=?"
+            " AND e.url_origem LIKE 'https://sintetico-%' LIMIT 1",
+            (WS, alvo.tipo, alvo.id),
+        ).fetchone()
+        if lido is not None:  # nem todo site do cenário tem um trecho lido
+            confirmacoes.confirmar(alvo.id, lido[0], nome="Pessoa", motivo="Conferi")
+    # Requalificados, os gates passam a citar o trecho com a marca da confirmação.
+    c.qualificar()
 
 
 @pytest.mark.parametrize("rota", ["lista", "meta", "investigacoes"])
@@ -106,4 +146,44 @@ def test_issue_471_10_e_100_alvos_fazem_o_mesmo_numero_de_consultas(
                 arm.tx.set_trace_callback(None)
             medidas[quantos] = len(consultas)
     assert achados[10] >= 5 and achados[100] >= 5
+    assert medidas[10] == medidas[100], medidas
+
+
+@pytest.mark.parametrize("confirmar", [False, True], ids=["pendentes", "confirmados"])
+def test_issue_471_site_sem_cnpj_nao_faz_a_listagem_consultar_por_alvo(
+    tmp_path,
+    monkeypatch,
+    ofertas_do_cenario,  # noqa: F811
+    confirmar,
+):
+    """A confirmação de site (#372) só entra em jogo quando o site não mostra o CNPJ."""
+    com_cnpj = acionaveis_api.pagina
+    monkeypatch.setattr(
+        acionaveis_api, "pagina", lambda **campos: com_cnpj(**{**campos, "taxID": None})
+    )
+    consultas: list[str] = []
+    medidas = {}
+    for quantos in (10, 100):
+        saida = tmp_path / f"saida-{quantos}"
+        with ArmazenamentoSqlite.abrir(pasta_do_banco(saida)) as arm:
+            c = muitos(arm, monkeypatch, ofertas_do_cenario, quantos)
+            if confirmar:
+                confirmar_todos(arm, c)
+            servico = ServicoInvestigacao(
+                arm, WS, analise=c.analisador(), agora=c.agora
+            )
+            arm.tx.set_trace_callback(consultas.append)
+            consultas.clear()
+            pagina = servico.listar(P, depois=None, limite=100)
+            arm.tx.set_trace_callback(None)
+            medidas[quantos] = len(consultas)
+            lidas = [i.qualificacao for i in pagina.itens]
+            assert len(lidas) == quantos
+            if confirmar:
+                assert sum("confirmacao" in lida for lida in lidas) >= 5
+            else:
+                assert sum("confirmar_site" in str(x) for x in lidas) >= 5
+            # Lido um por um, sem lote, cada item diz o mesmo.
+            for item in pagina.itens[:20]:
+                assert servico.ler(item.investigation_run_id) == item
     assert medidas[10] == medidas[100], medidas

@@ -273,6 +273,29 @@ Nenhum evento, log, erro ou `repr` destes módulos traz domínio, URL, CNPJ ou n
 - Uma falha ao gravar conta no orquestrador como falha da fonte e entra na contagem do disjuntor dela.
 - A primeira leitura de um site real é prova manual ([#57](https://github.com/RafaelMKn/Sift/issues/57)): nenhum teste abre rede externa.
 
+## Tempo da leitura (#471)
+
+A meta, a listagem de investigações e a lista de acionáveis leem em lote e não seguram quem grava. O número de consultas ao banco da operação não cresce com o número de alvos. Há uma exceção de custo fora desse banco: quando o site não mostra o CNPJ, a listagem abre a página salva de cada um para oferecer a confirmação.
+
+Tempos medidos em 27/12/2026 numa máquina de 2 núcleos, com a `main` em `5c14212`, carga média entre 1,1 e 1,8 e todos os sites sintéticos lidos. Comando (troque 100 por 1000; `SIFT_MEDIR_SEM_CNPJ=1` mede sites sem CNPJ):
+
+```bash
+SIFT_MEDIR_ALVOS=100 uv run pytest -n0 -s tests/investigacao/test_issue_471_medicao.py
+```
+
+Faixa de três chamadas seguidas, em segundos:
+
+| Leitura | 100 alvos | 100 sem CNPJ | 1000 alvos | 1000 sem CNPJ |
+| --- | --- | --- | --- | --- |
+| Meta | 0,72 a 0,91 | 0,55 a 0,56 | 9,14 a 10,13 | 7,79 a 11,36 |
+| Listagem, página de 50 (a da tela) | 1,15 a 1,43 | 0,82 a 0,98 | 10,13 a 12,25 | 8,60 a 9,15 |
+| Listagem, página de 1000 | 1,36 a 2,65 | 1,10 a 1,31 | 14,57 a 15,64 | 13,53 a 15,95 |
+| Dossiê de uma empresa | 0,05 a 0,06 | 0,05 a 0,06 | 0,29 a 0,31 | 0,25 a 0,26 |
+
+- O teto de 2 segundos vale para 100 alvos. O valor de 2,65 s é a primeira chamada com página de 1000; as outras duas ficaram em até 1,44 s.
+- Com 1000 alvos a meta e a listagem passam de 2 segundos. Levar 1000 alvos a 2 segundos é a [#500](https://github.com/RafaelMKn/Sift/issues/500), depois do Beta.
+- O dossiê ainda lê as observações de endereço do Workspace a cada pedido. As medidas com 1000 alvos foram feitas com 3000 observações.
+
 ## Testes
 
 Ficam em `tests/investigacao/`, com dados sintéticos, SQLite temporário e um `httpx.MockTransport`; nada abre rede nem chama IA. `test_captura_paginas.py` compara o resultado com o de `ConectorSite` em cada situação de site, e `test_investigacao_fluxo.py` roda o leitor no orquestrador durável.

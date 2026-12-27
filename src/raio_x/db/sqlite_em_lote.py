@@ -12,6 +12,7 @@ from typing import Any
 
 from raio_x.db.sqlite_analise import AnaliseSqlite
 from raio_x.db.sqlite_base import Linha, todos
+from raio_x.db.sqlite_confirmacoes import _LEITURA as _CONFIRMACAO
 from raio_x.db.sqlite_evidencias import (
     _CLAIM,
     _EVIDENCIA,
@@ -25,7 +26,15 @@ from raio_x.db.sqlite_observacoes import _OBSERVACAO, _OCORRENCIA, _SNAPSHOT
 from raio_x.db.sqlite_oportunidades import _CHAVE, _ORDEM, _TABELAS, _VERSAO
 from raio_x.db.sqlite_qualificacao import _TABELAS as _DA_QUALIFICACAO
 
-_LIDAS = ("obter", "listar", "ultima", "escopo", "resultados", "dominios")
+_LIDAS = (
+    "obter",
+    "listar",
+    "ultima",
+    "escopo",
+    "resultados",
+    "dominios",
+    "preparacoes",
+)
 _NA = "(SELECT value FROM json_each(?))"
 _ALVOS = (
     "(SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]') FROM json_each(?))"
@@ -78,8 +87,11 @@ class ArmazenamentoEmLote:
         self.grafo = _Memoria(arm.grafo)
         self.listas = _Memoria(arm.listas)
         self.rankings = _Memoria(arm.rankings)
+        self.confirmacoes_de_site = _Memoria(arm.confirmacoes_de_site)
         self._vistos: set[tuple[str, str]] = set()
         self._ofertas: set[str] = set()
+        # Alvos cujo CNPJ uma pessoa corrigiu: a leitura deles olha o histórico.
+        self._corrigidos: set[tuple[str, str]] = set()
 
     def __getattr__(self, nome: str) -> Any:
         return getattr(self._arm, nome)
@@ -268,6 +280,12 @@ class ArmazenamentoEmLote:
             ids,
         )
         self._por(self.evidencias, "listar_revisoes", ids, "claim_id", revisoes)
+        revisados = {x["claim_id"] for x in revisoes}
+        self._corrigidos |= {
+            (x["alvo_tipo"], x["alvo_id"])
+            for x in claims
+            if x["campo"] == "cnpj" and x["claim_id"] in revisados
+        }
         de_evidence = sorted(citadas | {x["evidence_id"] for x in refs})
         evidencias = self._linhas(
             f"SELECT {_EVIDENCIA} FROM claim_evidence WHERE workspace_id = ?"  # noqa: S608
@@ -356,6 +374,7 @@ class ArmazenamentoEmLote:
         )
         preparadas = {(x["tipo"], x["id"]): x for x in linhas}
         analises, escopos, snapshots = set(), [], []
+        por_alvo: dict[tuple[str, str], list[str]] = {}
         for alvo in alvos:
             x = preparadas.get(alvo)
             preparada = None
@@ -369,11 +388,93 @@ class ArmazenamentoEmLote:
                 )
                 analises.add(preparada[0])
                 escopos.append(preparada[1])
-                snapshots.append(resultado["conteudo"]["snapshot_ids"])
+                por_alvo[alvo] = resultado["conteudo"]["snapshot_ids"]
+                snapshots.append(por_alvo[alvo])
             self.analise.semear("ultima_preparacao", (preparar, *alvo), preparada)
+        confirmadas = self._confirmacoes(alvos)
+        com_historico = set(confirmadas) | self._corrigidos
+        for analise, _, resultado in self._historicos(com_historico, preparar):
+            analises.add(analise)
+            snapshots.append(resultado["conteudo"]["snapshot_ids"])
         analises |= self._origens(escopos, preparar, origem_de)
         self._claims_registrados(analises, claims_do_site)
-        self._dominios(snapshots)
+        dominios = self._dominios(snapshots)
+        for (tipo, id_), pedido in por_alvo.items():
+            if tipo != "establishment":
+                continue
+            # O domínio do site é o do primeiro snapshot que tem um, como em `ler_site`.
+            dominio = next((dominios[i] for i in pedido if i in dominios), None)
+            if dominio is None:
+                continue
+            do_dominio = [
+                x for x in confirmadas.get((tipo, id_), []) if x["dominio"] == dominio
+            ]
+            self.confirmacoes_de_site.semear(
+                "ultima",
+                (self.ws, id_, dominio),
+                do_dominio[-1] if do_dominio else None,
+            )
+
+    def _confirmacoes(
+        self, alvos: list[tuple[str, str]]
+    ) -> dict[tuple[str, str], list[Linha]]:
+        """As confirmações de site (#372) das unidades, da mais antiga à mais nova."""
+        unidades = [i for t, i in alvos if t == "establishment"]
+        linhas = self._linhas(
+            f"{_CONFIRMACAO} AND c.establishment_id IN {_NA} ORDER BY c.ordem",
+            unidades,
+        )
+        da_unidade: dict[tuple[str, str], list[Linha]] = {}
+        for x in linhas:
+            da_unidade.setdefault(("establishment", x["establishment_id"]), []).append(
+                x
+            )
+        # Um trecho pode confirmar outra unidade: a consulta por Evidence é completa.
+        trechos = sorted({x["evidence_id"] for x in linhas})
+        self._por(
+            self.confirmacoes_de_site,
+            "listar_da_evidencia",
+            trechos,
+            "evidence_id",
+            self._linhas(f"{_CONFIRMACAO} AND c.evidence_id IN {_NA}", trechos),
+        )
+        return da_unidade
+
+    def _historicos(
+        self, alvos: set[tuple[str, str]], preparar: str
+    ) -> list[tuple[str, str, Any]]:
+        """Todas as preparações destes alvos, e as posteriores a cada confirmação."""
+        linhas = todos(
+            self._arm.tx.execute(
+                "SELECT * FROM (SELECT investigation_run_id, escopo, resultado_parcial,"  # noqa: S608
+                " json_extract(resultado_parcial,'$.conteudo.resolucao.alvo[0]') AS tipo,"
+                " json_extract(resultado_parcial,'$.conteudo.resolucao.alvo[1]') AS id,"
+                " rowid AS ordem FROM work_item"
+                " WHERE workspace_id=? AND acao=? AND estado='concluido')"
+                f" WHERE (tipo, id) IN {_ALVOS} ORDER BY ordem",  # noqa: S608
+                (self.ws, preparar, json.dumps(sorted(alvos))),
+            )
+        )
+        do_alvo: dict[tuple[str, str], list[tuple[str, str, Any]]] = {
+            a: [] for a in alvos
+        }
+        for x in linhas:
+            do_alvo[x["tipo"], x["id"]].append(
+                (
+                    str(x["investigation_run_id"]),
+                    str(x["escopo"]),
+                    json.loads(x["resultado_parcial"]),
+                )
+            )
+        for alvo, lidas in do_alvo.items():
+            chave = (preparar, *alvo)
+            self.analise.semear("preparacoes_do_alvo", chave, lidas)
+            self.analise.semear("preparacoes_do_alvo", (*chave, None), lidas)
+            for posicao, (analise, _, _) in enumerate(lidas):
+                self.analise.semear(
+                    "preparacoes_do_alvo", (*chave, analise), lidas[posicao + 1 :]
+                )
+        return [x for lidas in do_alvo.values() for x in lidas]
 
     def _origens(
         self, escopos: list[str], preparar: str, origem_de: Callable[[str], str | None]
@@ -417,21 +518,45 @@ class ArmazenamentoEmLote:
         for run, lidos in resultados.items():
             self.analise.semear("resultados_da_analise", (run, passo), lidos)
 
-    def _dominios(self, pedidos: list[list[str]]) -> None:
-        linhas = self._linhas(
-            "SELECT s.snapshot_id, o.recurso_valor FROM snapshot s"  # noqa: S608
-            " JOIN source_occurrence o USING (workspace_id, occurrence_id)"
-            f" WHERE s.workspace_id=? AND s.snapshot_id IN {_NA}"  # noqa: S608
-            " AND o.recurso_tipo='dominio'",
-            sorted({i for pedido in pedidos for i in pedido}),
+    def _dominios(self, pedidos: list[list[str]]) -> dict[str, str]:
+        """O domínio de cada snapshot das preparações, e o que `ler_site` consulta dele."""
+        ids = sorted({i for pedido in pedidos for i in pedido})
+        snapshots = self._linhas(
+            f"SELECT {_SNAPSHOT} FROM snapshot WHERE workspace_id = ?"  # noqa: S608
+            f" AND snapshot_id IN {_NA}",
+            ids,
         )
-        dominio = {x["snapshot_id"]: str(x["recurso_valor"]) for x in linhas}
+        self._um(self.observacoes, "obter_snapshot", ids, "snapshot_id", snapshots)
+        ocorrencias = sorted({x["occurrence_id"] for x in snapshots})
+        lidas = self._linhas(
+            f"SELECT {_OCORRENCIA} FROM source_occurrence WHERE workspace_id = ?"  # noqa: S608
+            f" AND occurrence_id IN {_NA}",
+            ocorrencias,
+        )
+        self._um(
+            self.observacoes,
+            "obter_ocorrencia",
+            ocorrencias,
+            "occurrence_id",
+            lidas,
+        )
+        do_recurso = {
+            x["occurrence_id"]: str(x["recurso_valor"])
+            for x in lidas
+            if x["recurso_tipo"] == "dominio"
+        }
+        dominio = {
+            x["snapshot_id"]: do_recurso[x["occurrence_id"]]
+            for x in snapshots
+            if x["occurrence_id"] in do_recurso
+        }
         for pedido in pedidos:
             self.analise.semear(
                 "dominios_dos_snapshots",
                 (pedido,),
                 [dominio[i] for i in pedido if i in dominio],
             )
+        return dominio
 
     def adiantar_monitor(self, runs: Sequence[str], analises: Sequence[str]) -> None:
         """Lê de uma vez o que a listagem consulta de cada investigação e da análise dela.

@@ -1,7 +1,8 @@
 """Aplica os oito gates sobre o que está gravado e guarda a qualificação e o ranking (#327).
 
-Cada operação lê, calcula e grava numa só transação `IMMEDIATE`: um bloqueio de outro processo
-entra antes dela ou depois, nunca no meio. A leitura não grava. Nenhuma IA e nenhuma rede.
+O que grava lê, calcula e grava numa só transação `IMMEDIATE`. O que só lê usa uma foto do banco
+(`execucao.leitura`), sem segurar quem grava. Em ambos, um bloqueio de outro processo vale por
+inteiro ou não vale, nunca no meio. Nenhuma IA e nenhuma rede.
 Contrato: `docs/engenharia/gates-da-qualificacao.md`.
 """
 
@@ -540,7 +541,9 @@ class ServicoQualificacao:
             claims_do_site=Passo.CLAIMS,
             origem_de=_origem_do_escopo,
         )
+        analise = arm.analise
         if arm is self.arm:
+            self._db = analise
             return self
         servico = ServicoQualificacao(
             arm,
@@ -551,7 +554,7 @@ class ServicoQualificacao:
             frescor=self._frescor,
             novo_id=self._novo_id,
         )
-        servico._db = arm.analise
+        servico._db = analise
         return servico
 
     def acionaveis(self, prospecting_run_id: str) -> Acionaveis:

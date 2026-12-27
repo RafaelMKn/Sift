@@ -122,7 +122,7 @@ As rotas ficam em `raio_x.web.listas` e a `cli` as liga com `ligar_listas`. O Wo
 - **Filtros.** `uf` (duas letras), `ja_entregue` (`true` ou `false`) e `q` (palavras do nome da empresa, sem acento nem caixa). Valem juntos.
 - **Total e páginas.** `total` conta os acionáveis da lista inteira com os mesmos filtros; `nao_conferidos` não entra na conta e é paginado depois deles.
 - **Cursor.** Guarda uma impressão (hash) dos filtros e do conjunto ordenado, sem texto em claro. Se a lista, o ranking, um bloqueio ou o filtro mudou, a resposta é `409 cursor_desatualizado`: recomece da primeira página.
-- **Custo.** Cada pedido examina a lista inteira: bloqueios, contatos e ranking são lidos uma vez; a situação da qualificação é lida por alvo, até a leitura em lote da #471. `limite` não muda o número de consultas.
+- **Custo.** Cada pedido examina a lista inteira, com bloqueios, contatos, ranking e qualificação lidos [em lote](gates-da-qualificacao.md): nem o `limite` nem o número de Leads muda o número de consultas. A leitura não segura quem grava e não mistura dois estados na mesma página.
 
 ## Lista de uma prospecção (#481)
 
@@ -131,7 +131,7 @@ As rotas ficam em `raio_x.web.listas` e a `cli` as liga com `ligar_listas`. O Wo
 - **Concluída** quer dizer: seleção feita e nenhuma investigação, análise ou requalificação por fazer. Antes disso, `409 prospeccao_nao_concluida`.
 - **Quem entra.** Todo alvo da prospecção com qualificação gravada para a oferta, em qualquer situação; `/acionaveis` filtra na leitura. `sem_qualificacao` diz quantos ficaram fora por não ter uma. Se nenhum tem, `409 prospeccao_sem_leads`, e não se cria lista vazia.
 - **Tudo ou nada.** O limite de Leads por pedido das outras rotas não corta esta criação.
-- **Repetir** o mesmo pedido devolve a mesma lista, com `criada: false`, sem gravar: um Lead retirado não volta. Com o mesmo `list_id` e outra oferta, outro nome ou outros Leads, `409 lista_ja_existe`.
+- **Repetir** o mesmo pedido devolve a mesma lista, com `criada: false`, sem gravar: um Lead retirado não volta. Com o mesmo `list_id` e outra oferta, outro nome ou outros Leads, `409 lista_ja_existe`. "Outros Leads" quer dizer que algum Lead do pedido não entrou na lista por uma prospecção. Se todos os Leads de outra prospecção já entraram assim, ela devolve a lista existente, com `criada: false`.
 - `404 prospeccao_inexistente` para prospecção que não existe neste Workspace.
 
 ## Recusas
