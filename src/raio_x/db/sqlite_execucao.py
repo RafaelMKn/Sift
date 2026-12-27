@@ -159,6 +159,31 @@ class ExecucaoSqlite(LotesSqlite):
             for acao in acoes:
                 acao()
 
+    @contextmanager
+    def leitura(self) -> Iterator[None]:
+        """Uma foto só do banco para ler, sem segurar quem grava (#471).
+
+        Dentro de outra transação desta conexão, junta-se a ela. Como bloco de fora, abre um
+        `BEGIN` simples: no WAL, todas as leituras do bloco veem o mesmo estado. Só para ler:
+        gravar aqui dentro pode ser recusado por um escritor que confirmou depois da foto.
+        """
+        conexao = self._c.tx
+        if conexao.in_transaction:
+            yield
+            return
+        self._blocos += 1
+        try:
+            conexao.execute("BEGIN")
+            try:
+                yield
+            finally:
+                if conexao.in_transaction:
+                    conexao.execute("ROLLBACK")
+        except sqlite3.Error as erro:
+            raise traduzir_erro(erro) from erro
+        finally:
+            self._blocos -= 1
+
     # ------------------------------------------------------------------ InvestigationRun
     @traduzindo
     def inserir_execucao(

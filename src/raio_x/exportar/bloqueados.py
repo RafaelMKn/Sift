@@ -7,7 +7,12 @@ dossiê (#431). Nada daqui vai para log ou erro.
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from raio_x.exportar.texto import EMAIL, legivel, sequencias
+from raio_x.exportar.texto import (
+    arroba_desfeita,
+    emails,
+    leituras,
+    sequencias,
+)
 from raio_x.listas.bloqueio import Bloqueio, TipoDeBloqueio, conferir_bloqueios
 from raio_x.listas.erros import ListaRecusada
 from raio_x.listas.normalizacao import dominio_do_email, normalizar_email
@@ -52,13 +57,28 @@ class BloqueadosNoTexto:
 
     def em(self, texto: str) -> bool:
         """O texto escreve um telefone, um e-mail ou um endereço de domínio bloqueado."""
-        lido = legivel(texto)
-        if any(email in lido.casefold() for email in self._emails):
-            return True
-        if self._dominios and any(
-            (chave := _chave(normalizar_email, achado.rstrip("."))) is None
-            or dominio_do_email(chave) & self._dominios
-            for achado in EMAIL.findall(lido)
-        ):
+        if not (self._dominios or self._emails or self._partes):
+            return False
+        lidas = leituras(texto)
+        return lidas is None or any(self._na_leitura(lido) for lido in lidas)
+
+    def _na_leitura(self, lido: str) -> bool:
+        if (self._emails or self._dominios) and self._no_endereco(lido):
             return True
         return any(p in d for d in sequencias(lido) for p in self._partes)
+
+    def _no_endereco(self, lido: str) -> bool:
+        """E-mail ou domínio bloqueado, também com a arroba e o ponto por extenso."""
+        escrito = arroba_desfeita(lido)
+        junto = f"{lido}\n{escrito}".casefold()
+        if any(email in junto for email in self._emails):
+            return True
+        diretos = {_chave(normalizar_email, e) for e in emails(lido)}
+        chaves = diretos | {_chave(normalizar_email, e) for e in emails(escrito)}
+        if not self._emails.isdisjoint(chaves):
+            return True
+        # O que está escrito como e-mail e não se lê conta, havendo domínio bloqueado.
+        return bool(self._dominios) and (
+            None in diretos
+            or any(dominio_do_email(c) & self._dominios for c in chaves if c)
+        )

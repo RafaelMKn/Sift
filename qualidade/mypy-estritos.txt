@@ -126,6 +126,7 @@ raio_x.db.sqlite_base
 raio_x.db.sqlite_chaves
 raio_x.db.sqlite_confirmacoes
 raio_x.db.sqlite_dossie_investigacoes
+raio_x.db.sqlite_em_lote
 raio_x.execucao.qualificacao
 raio_x.db.sqlite_empresas
 raio_x.db.sqlite_observacoes

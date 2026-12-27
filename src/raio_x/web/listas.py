@@ -64,6 +64,7 @@ from raio_x.listas.servico import (
     ListasGravadas,
 )
 from raio_x.pistas import fonte_restrita_por_politica
+from raio_x.web.empresas_contatos import ContatosBloqueados
 from raio_x.web.empresas_leitura import (
     CAMPOS_DA_LISTA,
     EmpresaDaLista,
@@ -513,11 +514,35 @@ def _leitor_de_empresas(politica: PoliticaFrescor) -> _LerEmpresas:
         linhas = servico.linhas_das_empresas(
             base.workspace_id, pedidos, CAMPOS_DA_LISTA, base.fonte_restrita
         )
+        bloqueados = _regras_das_empresas(
+            base.workspace_id, servico, [x["company_id"] for x in linhas["companies"]]
+        )
         return empresas_dos_alvos(
-            linhas, pedidos, politica=politica, agora=base.agora()
+            linhas,
+            pedidos,
+            politica=politica,
+            agora=base.agora(),
+            bloqueados=bloqueados,
         )
 
     return ler
+
+
+def _regras_das_empresas(
+    ws: str, servico: ListasGravadas, empresas: list[str]
+) -> dict[str, ContatosBloqueados]:
+    """A regra de contato bloqueado de cada empresa, para o nome sair como na ficha (#463).
+
+    Sem bloqueio ativo, nada é lido; com ele, os domínios das empresas vêm em lote.
+    """
+    ativos = servico._bloqueios_ativos(ws)
+    if not ativos:
+        return {}
+    lidos = servico._contatos_dos(ws, [Alvo("company", c) for c in empresas])
+    return {
+        alvo.id: ContatosBloqueados(ws, alvo.id, ativos, contatos.dominios)
+        for alvo, (_, contatos) in lidos.items()
+    }
 
 
 def _alvo(v: ListMembership) -> tuple[str, str]:
@@ -1013,10 +1038,11 @@ def _registrar_bloqueios(
                 if pedido.tipo in _TIPOS_COM_EMPRESA
                 else []
             )
-            empresas = empresas_de(base, servico, alvos)
             novo = servico.bloquear(
                 ws, pedido.tipo, pedido.valor, pedido.motivo, autor=AUTOR
             )
+            # Lido depois de gravar: o nome já sai pela regra do bloqueio novo.
+            empresas = empresas_de(base, servico, alvos)
             return _bloqueio(servico.bloqueio(ws, novo.bloqueio_id), empresas)
 
     @app.post(
@@ -1042,8 +1068,8 @@ def _registrar_bloqueios(
             servico.escrevendo(),
         ):
             antes = servico.bloqueio(ws, bloqueio_id)
-            empresas = empresas_de(base, servico, _alvos_bloqueados([antes]))
             servico.desfazer(ws, bloqueio_id, autor=AUTOR)
+            empresas = empresas_de(base, servico, _alvos_bloqueados([antes]))
             return _bloqueio(servico.bloqueio(ws, bloqueio_id), empresas)
 
 

@@ -148,7 +148,7 @@ class Referencia:
 
     tipo: TipoDeReferencia
     id: str
-    marca: str
+    marca: str = field(repr=False)
 
     def __post_init__(self) -> None:
         exigir(

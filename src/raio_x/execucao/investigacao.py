@@ -1,5 +1,6 @@
 """Investigação de candidatos selecionados. Uma instância por conexão, no Workspace da CLI."""
 
+import copy
 import json
 import time
 from collections.abc import Callable, Sequence
@@ -13,6 +14,7 @@ import httpx
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.db.sqlite_base import Linha, todos, um
 from raio_x.db.sqlite_disjuntor import DisjuntorSqlite
+from raio_x.db.sqlite_em_lote import ArmazenamentoEmLote
 from raio_x.db.sqlite_leituras import LeiturasSqlite
 from raio_x.db.sqlite_orcamento import OrcamentoSqlite, _reserva_vale
 from raio_x.db.sqlite_posse import PosseSqlite
@@ -653,7 +655,7 @@ class ServicoInvestigacao:
         )
 
     def ler(self, investigation_run_id: str) -> Investigacao | None:
-        with self.eventos.transacao():
+        with self.arm.execucao.leitura():
             linha = self._alvo(investigation_run_id)
             if not linha:
                 return None
@@ -663,11 +665,22 @@ class ServicoInvestigacao:
                 meta_atingida=self._meta_atingida(linha["prospecting_run_id"]),
             )
 
+    def _em_lote(self, runs: Sequence[str]) -> "ServicoInvestigacao":
+        """Este serviço, com o que o monitor consulta destas investigações já na memória."""
+        servico = copy.copy(self)
+        if self.analise is not None:
+            servico.analise = self.analise.em_lote(runs)
+        arm: Any = ArmazenamentoEmLote(self.arm, self.ws)
+        arm.adiantar_monitor(runs, [])
+        servico.arm = arm
+        return servico
+
     def listar(
         self, prospecting_run_id: str, *, depois: str | None, limite: int
     ) -> PaginaDeInvestigacoes:
         p = prospecting_run_id
-        with self.eventos.transacao():
+        # Uma foto só, sem segurar quem grava; a consulta não cresce com a página (#471).
+        with self.arm.execucao.leitura():
             total = self._total(p)
             pos = -1
             if depois:
@@ -687,10 +700,14 @@ class ServicoInvestigacao:
                 )
             )
             saldo = self._saldo("prospeccao:" + p)
-            resumo = self._resumo_da_meta(p)
+            lote = self._em_lote(
+                [linha["investigation_run_id"] for linha in linhas[:limite]]
+            )
+            # A meta e os itens saem do mesmo lote: cada alvo é conferido uma vez (#471).
+            resumo = lote._resumo_da_meta(p)
             atingida = resumo is not None and resumo.atingida
             itens = tuple(
-                self._monitor(linha, saldo, meta_atingida=atingida)
+                lote._monitor(linha, saldo, meta_atingida=atingida)
                 for linha in linhas[:limite]
             )
             return PaginaDeInvestigacoes(
