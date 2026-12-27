@@ -72,7 +72,7 @@ _SEM_FINAL = re.compile(
 )
 # Os 11 caracteres juntos, com sinais só nas pontas.
 _COLADO = re.compile(
-    rf"(?<![^\W\d_])(?<![0-9{_SINAIS}])(?=[0-9{_SINAIS}]{{11}}(?![0-9{_SINAIS}]))"
+    rf"(?<![^\W0-9_])(?<![0-9{_SINAIS}])(?=[0-9{_SINAIS}]{{11}}(?![0-9{_SINAIS}]))"
     rf"{_OCULTO}*[0-9]{{6,}}{_OCULTO}*(?![0-9{_SINAIS}])"
 )
 _CELULAR = re.compile(r"[1-9]{2}9")
