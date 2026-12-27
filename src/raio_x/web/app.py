@@ -46,7 +46,7 @@ Rotas (CSV de importação do portfólio e markdown são texto):
                                       (rotas em `web/estrategia.py`; 503 sem `estrategia=` ligada)
     /api/listas e /api/bloqueios      listas de Leads, entrega e bloqueio de contato (#451)
                                       (rotas em `web/listas.py`; 503 sem `listas=` ligada)
-    /api/confirmacoes-de-site         confirmar e desfazer site sem CNPJ (#372)
+    /api/confirmacoes-de-site         GET (#502), confirmar e desfazer site sem CNPJ (#372)
                                       (`web/confirmacoes.py`; 503 sem `confirmacoes=`)
     POST /api/prospeccoes             cria a ProspectingRun: congela o QueryPlan e a prévia (#154)
     GET  /api/prospeccoes/{id}        a prospecção; /previa (?tamanho=&apos=) pagina; /selecao e /duplicar (POST)
@@ -338,7 +338,7 @@ def criar_app(
     registrar_estrategia(app, estrategia)
     registrar_listas(app, listas)
     registrar_exportacoes(app, exportacoes)
-    registrar_confirmacoes(app, confirmacoes)
+    registrar_confirmacoes(app, confirmacoes, empresas)
 
     @app.get("/api/fila", response_model=None)
     def fila(lote_id: str | None = None) -> dict[str, Any]:
