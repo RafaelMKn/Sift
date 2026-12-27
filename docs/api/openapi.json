@@ -11,6 +11,12 @@
             "title": "Claim Id",
             "type": "string"
           },
+          "contato_bloqueado": {
+            "default": false,
+            "description": "O valor é um contato bloqueado e não sai.",
+            "title": "Contato Bloqueado",
+            "type": "boolean"
+          },
           "corrigido": {
             "title": "Corrigido",
             "type": "boolean"
@@ -517,6 +523,85 @@
         "title": "CampoOmitido",
         "type": "object"
       },
+      "CoberturaDoAlvo": {
+        "properties": {
+          "establishment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Establishment Id"
+          },
+          "grupos": {
+            "items": {
+              "$ref": "#/components/schemas/CoberturaDoGrupo"
+            },
+            "title": "Grupos",
+            "type": "array"
+          },
+          "tipo_negocio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nulo quando não foi gravado: a cobertura fica indisponível.",
+            "title": "Tipo Negocio"
+          }
+        },
+        "required": [
+          "establishment_id",
+          "tipo_negocio",
+          "grupos"
+        ],
+        "title": "CoberturaDoAlvo",
+        "type": "object"
+      },
+      "CoberturaDoGrupo": {
+        "properties": {
+          "aplicaveis": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aplicaveis"
+          },
+          "cobertos": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nulo quando não há o que medir.",
+            "title": "Cobertos"
+          },
+          "grupo": {
+            "title": "Grupo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grupo",
+          "cobertos",
+          "aplicaveis"
+        ],
+        "title": "CoberturaDoGrupo",
+        "type": "object"
+      },
       "ConfirmacaoDeSite": {
         "properties": {
           "alvo_id": {
@@ -624,6 +709,12 @@
       },
       "ContatoDaEmpresa": {
         "properties": {
+          "bloqueado": {
+            "default": false,
+            "description": "Há contato bloqueado aqui; o valor não sai.",
+            "title": "Bloqueado",
+            "type": "boolean"
+          },
           "campo": {
             "title": "Campo",
             "type": "string"
@@ -963,9 +1054,38 @@
             "title": "Afirmacoes",
             "type": "array"
           },
+          "cobertura": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/CoberturaDoAlvo"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cobertura"
+          },
           "edicao_habilitada": {
             "title": "Edicao Habilitada",
             "type": "boolean"
+          },
+          "gates": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GatesDaOferta"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nulo quando a qualificação não está ligada.",
+            "title": "Gates"
           },
           "linha_do_tempo": {
             "items": {
@@ -1391,6 +1511,12 @@
             "title": "Coletada Em",
             "type": "string"
           },
+          "contato_bloqueado": {
+            "default": false,
+            "description": "Oculta porque traz um contato bloqueado.",
+            "title": "Contato Bloqueado",
+            "type": "boolean"
+          },
           "endereco": {
             "anyOf": [
               {
@@ -1530,6 +1656,11 @@
             "title": "Claim Id",
             "type": "string"
           },
+          "contato_bloqueado": {
+            "default": false,
+            "title": "Contato Bloqueado",
+            "type": "boolean"
+          },
           "contraindica": {
             "title": "Contraindica",
             "type": "boolean"
@@ -1567,6 +1698,100 @@
         ],
         "title": "Finalidade",
         "type": "string"
+      },
+      "GateDoDossie": {
+        "description": "Códigos como a qualificação os grava; a tela traduz e tolera um que não conheça.",
+        "properties": {
+          "acao": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acao"
+          },
+          "codigo": {
+            "title": "Codigo",
+            "type": "string"
+          },
+          "gate": {
+            "title": "Gate",
+            "type": "string"
+          },
+          "resultado": {
+            "title": "Resultado",
+            "type": "string"
+          }
+        },
+        "required": [
+          "gate",
+          "resultado",
+          "codigo",
+          "acao"
+        ],
+        "title": "GateDoDossie",
+        "type": "object"
+      },
+      "GatesDaOferta": {
+        "properties": {
+          "establishment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Establishment Id"
+          },
+          "estado": {
+            "title": "Estado",
+            "type": "string"
+          },
+          "gates": {
+            "items": {
+              "$ref": "#/components/schemas/GateDoDossie"
+            },
+            "title": "Gates",
+            "type": "array"
+          },
+          "motivos_de_stale": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Motivos De Stale",
+            "type": "array"
+          },
+          "nome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nome"
+          },
+          "oferta_id": {
+            "title": "Oferta Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "oferta_id",
+          "nome",
+          "establishment_id",
+          "estado",
+          "motivos_de_stale",
+          "gates"
+        ],
+        "title": "GatesDaOferta",
+        "type": "object"
       },
       "HTTPValidationError": {
         "properties": {
@@ -2251,7 +2476,7 @@
                 "type": "null"
               }
             ],
-            "description": "`null` só quando a fonte é restrita.",
+            "description": "`null` quando a fonte é restrita ou o contato está bloqueado.",
             "title": "Valor"
           }
         },
