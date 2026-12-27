@@ -5,6 +5,7 @@ import threading
 from decimal import Decimal
 
 import pytest
+from catalogo_sintetico import cnpj_sintetico
 from qualificacao_gravada_suporte import (
     EMAIL,
     OFERTA,
@@ -44,6 +45,7 @@ TABELAS = (
 )
 AMBOS = pytest.mark.parametrize("pragmas", [True, False])
 SHA = "e" * 64
+CNPJ_DA_UNIDADE = cnpj_sintetico(327)
 AGORA = "2026-01-15T12:00:00+00:00"
 
 
@@ -508,3 +510,81 @@ def test_issue_433_sql_direto_nao_altera_nem_apaga(coorte, tabela, pragmas):
             with pytest.raises(sqlite3.IntegrityError, match="registro_imutavel"):
                 _inserir(conexao, tabela, linha, verbo)
     assert _tudo(banco) == antes
+
+
+# ------------------------------------------------------------------ ressalvas do #439 (#327)
+def test_issue_327_pesos_trocados_durante_a_gravacao_nao_ficam_vigentes(
+    coorte, monkeypatch
+):
+    banco = coorte[0]
+    s = servico(banco)
+    s.gravar_pesos(_pesos(2, 0, 100))
+    gravar_no_banco = banco.arm.rankings.gravar_ranking
+
+    def trocar_no_meio(*args):
+        monkeypatch.undo()
+        s.ativar_pesos(WS_A, "pesos", 2, autor="Pessoa")
+        return gravar_no_banco(*args)
+
+    monkeypatch.setattr(banco.arm.rankings, "gravar_ranking", trocar_no_meio)
+    registro = gravar(coorte, s)
+    assert registro.ranking.resultado.politica.versao == 2
+    assert s.vigente(WS_A, OFERTA) == registro.ranking
+    # O resultado com os pesos antigos não chegou a ser gravado.
+    assert banco.contar("ranking_result") == 1
+
+
+def test_issue_327_estabelecimento_claim_e_evidence_de_outro_workspace(coorte):
+    banco = coorte[0]
+    gravar(coorte)
+    banco.arm.empresas.inserir_estabelecimento(
+        WS_B,
+        "unidade-b",
+        "empresa-ws-b",
+        CNPJ_DA_UNIDADE,
+        None,
+        AGORA,
+    )
+    (snapshot,) = banco.arm.tx.execute(
+        "SELECT snapshot_id FROM snapshot WHERE workspace_id=?", (WS_B,)
+    ).fetchone()
+    banco.evidencias.registrar_evidencia(
+        WS_B,
+        snapshot_id=snapshot,
+        trecho="sem agenda on-line",
+        url_origem="https://example.com/",
+        tipo="observado",
+        evidence_id="ev-so-b",
+    )
+    item, _ = _copia(banco)
+
+    def cita(tipo: str, ident: str) -> dict[str, object]:
+        return {"contribuicoes": f'[{{"referencias":[["{tipo}","{ident}"]]}}]'}
+
+    with sql_direto(banco.pasta, pragmas=False) as conexao:
+        for trocas, motivo in (
+            (
+                {"alvo_tipo": "establishment", "alvo_id": "unidade-b"},
+                "alvo_inexistente",
+            ),
+            (cita("claim", "empresa-ws-b-agenda"), "referencia_inexistente"),
+            (cita("evidence", "ev-so-b"), "referencia_inexistente"),
+        ):
+            with pytest.raises(sqlite3.IntegrityError, match=motivo):
+                _inserir(conexao, "ranking_item", item | trocas)
+
+
+@AMBOS
+def test_issue_327_item_novo_em_ranking_fechado_e_posicao_nula_sozinha(coorte, pragmas):
+    banco = coorte[0]
+    gravado = gravar(coorte).ranking
+    item, _ = _copia(banco)
+    with sql_direto(banco.pasta, pragmas=pragmas) as conexao:
+        with pytest.raises(sqlite3.IntegrityError, match="registro_imutavel"):
+            _inserir(
+                conexao,
+                "ranking_item",
+                item | {"ranking_id": gravado.ranking_id, "posicao": 3},
+            )
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+            _inserir(conexao, "ranking_item", item | {"posicao": None})

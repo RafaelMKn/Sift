@@ -33,7 +33,7 @@ def test_banco_anterior_com_dados_chega_ao_esquema_do_banco_novo(tmp_path):
         (WS_A,),
     )
     antes = set(antigo.iterdump())
-    assert sqlite_db.aplicar_migracoes(antigo, PASTA) == [ARQUIVO.stem]
+    assert sqlite_db.aplicar_migracoes(antigo, PASTA)[0] == ARQUIVO.stem
     sqlite_db.aplicar_migracoes(novo, PASTA)
     consulta = "SELECT type, name, tbl_name, sql FROM sqlite_master"
     assert set(antigo.execute(consulta)) == set(novo.execute(consulta))

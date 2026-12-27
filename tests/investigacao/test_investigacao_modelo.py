@@ -202,6 +202,8 @@ def test_o_bloco_do_monitor_segue_o_contrato() -> None:
         },
         "parada": {"codigo": "meta_atingida", "natureza": "fim_normal"},
         "analise": None,
+        "qualificacao": None,
+        "meta_atingida": False,
     }
 
 
@@ -314,6 +316,7 @@ def test_natureza_de_cada_parada(natureza, codigos):
         lambda: MetaDaInvestigacao("cnpj", False),
         lambda: ParadaDaInvestigacao(None),
         lambda: _investigacao(aguardando="site"),
+        lambda: _investigacao(meta_atingida=1),
         lambda: _investigacao(meta={}),
         lambda: _investigacao(estado=1),
         lambda: PaginaDeInvestigacoes(("item",), None, 1),

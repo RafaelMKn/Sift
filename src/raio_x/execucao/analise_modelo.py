@@ -26,6 +26,8 @@ class Passo(StrEnum):
     COBERTURA = "avaliar_cobertura"
     FIT = "avaliar_fit"
     OPORTUNIDADE = "montar_oportunidade"
+    QUALIFICAR = "qualificar"
+    ORDENAR = "ordenar"
 
 
 class CodigoDoSite(StrEnum):
