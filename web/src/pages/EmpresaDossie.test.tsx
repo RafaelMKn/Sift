@@ -93,6 +93,21 @@ const DOSSIE: Dossie = {
       motivo: null,
     },
   ],
+  investigacoes: [
+    {
+      numero: 1,
+      investigation_run_id: "investigacao-exemplo",
+      original_id: "investigacao-exemplo",
+      prospecting_run_id: "prospeccao-exemplo",
+      tipo: "prospeccao",
+      estado: "concluida",
+      data: QUANDO,
+      descartes: [
+        { decisao: "descartada", codigo: "motivo_exemplo", quantidade: 1 },
+      ],
+    },
+  ],
+  investigacoes_total: 1,
   gates: [],
   cobertura: [],
 };
@@ -260,6 +275,7 @@ const comGates = (
         codigo,
         acao: null,
       })),
+      bloqueio_ativo: false,
     },
   ],
 });

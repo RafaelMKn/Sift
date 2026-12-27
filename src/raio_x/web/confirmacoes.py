@@ -3,8 +3,8 @@ rotas de bloqueio. Nome e motivo não vão a log nem voltam numa recusa.
 
 No `GET`, a permissão vem do serviço que o `POST` usa; o texto e a URL de cada trecho vêm do
 dossiê (`empresas_dossie.montar`), casados por `evidence_id`, para valer a mesma regra de
-privacidade. O nome e o motivo da confirmação vigente passam pelos contatos bloqueados. São
-leituras em momentos diferentes: a palavra final é do `POST`."""
+privacidade. O nome e o motivo da confirmação vigente passam pela regra do texto livre do dossiê
+(`empresas_dossie.texto_livre`). São leituras em momentos diferentes: a palavra final é do `POST`."""
 
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -23,7 +23,6 @@ from raio_x.execucao.confirmacao_de_site_modelo import (
 )
 from raio_x.frescor import PoliticaFrescor
 from raio_x.web import empresas_dossie
-from raio_x.web.empresas_contatos import TEXTO_BLOQUEADO
 from raio_x.web.empresas_leitura import BaseDeEmpresas
 from raio_x.web.listas import ErroDasListas, _erros, _recusas
 
@@ -146,28 +145,28 @@ def _visiveis(
     }
 
 
-def _sem_contato_bloqueado(
+def _pela_regra_do_dossie(
     base: BaseDeEmpresas | None,
     company_id: str,
+    politica: PoliticaFrescor,
     saida: ConfirmacaoDeSite,
 ) -> ConfirmacaoDeSite:
-    """O nome e o motivo são texto livre. Sem o dossiê, não saem."""
-    if base is None or base.dossie is None:
-        return saida.model_copy(
-            update={"confirmado_por": _SEM_REGRA, "motivo": _SEM_REGRA}
+    """O nome e o motivo são texto livre: passam pela regra do dossiê. Sem ela, não saem."""
+    regra = None
+    if base is not None and base.dossie is not None:
+        regra = empresas_dossie.texto_livre(
+            base.dossie,
+            base.workspace_id,
+            company_id,
+            politica=politica,
+            agora=lambda: datetime.now(UTC),
         )
-    porta = base.dossie.bloqueados
-    contatos = porta(base.workspace_id, company_id) if porta else None
-    if contatos is None:
-        return saida
     return saida.model_copy(
         update={
-            campo: TEXTO_BLOQUEADO
-            for campo, texto in (
-                ("confirmado_por", saida.confirmado_por),
-                ("motivo", saida.motivo),
-            )
-            if contatos.no_texto(texto, unidades=(saida.alvo_id,))
+            "confirmado_por": _SEM_REGRA
+            if regra is None
+            else regra(saida.confirmado_por),
+            "motivo": _SEM_REGRA if regra is None else regra(saida.motivo),
         }
     )
 
@@ -198,7 +197,9 @@ def _situacao(
     atual = None
     if lida.confirmacao is not None and lida.vence_em is not None:
         visivel = visiveis.get(lida.confirmacao.evidence_id)
-        aberta = _sem_contato_bloqueado(base, lida.company_id, _saida(lida.confirmacao))
+        aberta = _pela_regra_do_dossie(
+            base, lida.company_id, politica, _saida(lida.confirmacao)
+        )
         atual = ConfirmacaoAtual(
             **aberta.model_dump(),
             trecho=visivel[0] if visivel else None,

@@ -46,6 +46,8 @@ const dossie = (...ofertas: unknown[]) =>
     afirmacoes: [],
     ofertas,
     linha_do_tempo: [],
+    investigacoes: [],
+    investigacoes_total: 0,
     gates: null,
     cobertura: null,
   });

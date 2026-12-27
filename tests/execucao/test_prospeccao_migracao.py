@@ -109,7 +109,8 @@ def test_a_0004_aplica_sobre_a_0003_sem_alterar_nenhum_dado_existente(tmp_path):
         ]
         assert _fotografia(tx) == antes
         # Nenhuma tabela existente foi refeita: o esquema delas é o mesmo, byte a byte, mais o
-        # gatilho do vínculo com a ProspectingRun. O `*_sem_delete` é da 0011 (#262).
+        # gatilho do vínculo com a ProspectingRun. O `*_sem_delete` é da 0011 (#262) e o índice
+        # das preparações, da 0019 (#511).
         for tabela, esquema in esquema_antes.items():
             depois = [
                 linha
@@ -119,6 +120,7 @@ def test_a_0004_aplica_sobre_a_0003_sem_alterar_nenhum_dado_existente(tmp_path):
                     "investigation_run_prospeccao_existe",
                     "investigation_run_sem_delete",
                     "work_item_sem_delete",
+                    "work_item_preparacao_empresa",
                 }
             ]
             assert depois == esquema
