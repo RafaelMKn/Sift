@@ -664,6 +664,31 @@
         "title": "DetalheDaEmpresa",
         "type": "object"
       },
+      "DetalheDaEntregaRecusada": {
+        "properties": {
+          "codigo": {
+            "title": "Codigo",
+            "type": "string"
+          },
+          "leads": {
+            "items": {
+              "$ref": "#/components/schemas/LeadRecusado"
+            },
+            "title": "Leads",
+            "type": "array"
+          },
+          "mensagem": {
+            "title": "Mensagem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "codigo",
+          "mensagem"
+        ],
+        "title": "DetalheDaEntregaRecusada",
+        "type": "object"
+      },
       "DetalheDoErro": {
         "properties": {
           "codigo": {
@@ -1579,6 +1604,86 @@
         "title": "LeadComEntrega",
         "type": "object"
       },
+      "LeadDaListaDePesquisa": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "bloqueado": {
+            "title": "Bloqueado",
+            "type": "boolean"
+          },
+          "empresa": {
+            "$ref": "#/components/schemas/EmpresaDaLista"
+          },
+          "escopo": {
+            "title": "Escopo",
+            "type": "string"
+          },
+          "ja_entregue": {
+            "title": "Ja Entregue",
+            "type": "boolean"
+          },
+          "membership_id": {
+            "title": "Membership Id",
+            "type": "string"
+          },
+          "motivo_do_bloqueio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MotivoDoLeadBloqueado"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "membership_id",
+          "alvo_tipo",
+          "alvo_id",
+          "escopo",
+          "empresa",
+          "ja_entregue",
+          "bloqueado",
+          "motivo_do_bloqueio"
+        ],
+        "title": "LeadDaListaDePesquisa",
+        "type": "object"
+      },
+      "LeadRecusado": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "alvo_tipo": {
+            "title": "Alvo Tipo",
+            "type": "string"
+          },
+          "escopo": {
+            "title": "Escopo",
+            "type": "string"
+          },
+          "motivo_do_bloqueio": {
+            "$ref": "#/components/schemas/MotivoDoLeadBloqueado"
+          }
+        },
+        "required": [
+          "alvo_tipo",
+          "alvo_id",
+          "escopo",
+          "motivo_do_bloqueio"
+        ],
+        "title": "LeadRecusado",
+        "type": "object"
+      },
       "LeadsAlterados": {
         "properties": {
           "alterados": {
@@ -1816,6 +1921,14 @@
         "title": "MotivoDoHistorico",
         "type": "string"
       },
+      "MotivoDoLeadBloqueado": {
+        "enum": [
+          "bloqueio_ativo",
+          "contato_nao_conferido"
+        ],
+        "title": "MotivoDoLeadBloqueado",
+        "type": "string"
+      },
       "NovaOferta": {
         "additionalProperties": false,
         "properties": {
@@ -1969,7 +2082,7 @@
         "properties": {
           "itens": {
             "items": {
-              "$ref": "#/components/schemas/LeadComEntrega"
+              "$ref": "#/components/schemas/LeadDaListaDePesquisa"
             },
             "title": "Itens",
             "type": "array"
@@ -3210,6 +3323,18 @@
           "gravado_em"
         ],
         "title": "RecursoDaEmpresa",
+        "type": "object"
+      },
+      "RespostaDeEntregaRecusada": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/DetalheDaEntregaRecusada"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "RespostaDeEntregaRecusada",
         "type": "object"
       },
       "RespostaDeErroDaEstrategia": {
@@ -6188,11 +6313,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                  "$ref": "#/components/schemas/RespostaDeEntregaRecusada"
                 }
               }
             },
-            "description": "O instante é anterior ao do último evento (`data_invalida`)."
+            "description": "Há Lead bloqueado (`lead_bloqueado`, com `leads`) ou o instante é anterior ao do último evento (`data_invalida`). Nada é gravado."
           },
           "422": {
             "content": {

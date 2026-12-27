@@ -6,6 +6,7 @@ conexões que conferem e gravam a mesma chave, a segunda só confere depois da p
 estado. O adaptador não importa o Domínio. Nenhuma mensagem de erro traz valor gravado.
 """
 
+import json
 import sqlite3
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -19,7 +20,12 @@ from raio_x.db.sqlite_base import (
     traduzir_erro,
     um,
 )
-from raio_x.db.sqlite_empresas import EmpresasSqlite
+from raio_x.db.sqlite_empresas import (
+    _COMPANY_DO_ALVO,
+    _UNIDADE_DO_ALVO,
+    POLITICA_DA_MIGRACAO,
+    EmpresasSqlite,
+)
 from raio_x.erros import ErroPersistencia
 
 # Tabela -> colunas que quem grava informa, fora `workspace_id`.
@@ -55,6 +61,43 @@ _PRESENTE = (
     " ORDER BY e.sequencia DESC LIMIT 1)"
 )
 _POSICAO = "(m.alvo_tipo, m.alvo_id, m.escopo)"
+# O valor original de cada Claim e o da última correção; a correção não libera um bloqueado.
+_CONTATOS_DOS_ALVOS = """
+WITH alvo AS (
+    SELECT json_extract(value, '$[0]') AS tipo, json_extract(value, '$[1]') AS id
+    FROM json_each(:alvos)
+), claim_do_alvo AS (
+    SELECT c.claim_id, c.alvo_tipo, c.alvo_id, c.campo, c.valor
+    FROM alvo a
+    JOIN claim c ON c.workspace_id = :ws AND c.alvo_tipo = a.tipo AND c.alvo_id = a.id
+     AND c.campo IN ('telefone', 'email')
+)
+SELECT alvo_tipo, alvo_id, campo, valor FROM claim_do_alvo
+UNION
+SELECT k.alvo_tipo, k.alvo_id, k.campo, r.valor_corrigido
+FROM claim_do_alvo k
+JOIN claim_revision r ON r.workspace_id = :ws AND r.claim_id = k.claim_id
+WHERE r.versao = (SELECT MAX(u.versao) FROM claim_revision u
+                  WHERE u.workspace_id = :ws AND u.claim_id = k.claim_id)"""
+# Os domínios das Companies, pelos mesmos caminhos dos recursos da base de empresas.
+_DOMINIOS_DAS_COMPANIES = f"""
+WITH ocorrencia AS (
+    SELECT {_COMPANY_DO_ALVO.format(t="o")} AS company_id, o.occurrence_id
+    FROM field_observation o {_UNIDADE_DO_ALVO.format(t="o")}
+    WHERE o.workspace_id = :ws AND o.alvo_tipo IS NOT NULL
+      AND {_COMPANY_DO_ALVO.format(t="o")} IN (SELECT value FROM json_each(:companies))
+    UNION
+    SELECT m.company_id, s.occurrence_id
+    FROM migracao_lead m
+    JOIN source_occurrence s ON s.workspace_id = m.workspace_id
+     AND s.referencia_de_origem = m.origem || '/' || m.id_legado
+     AND s.politica_fonte = :politica_da_migracao
+    WHERE m.workspace_id = :ws AND m.company_id IN (SELECT value FROM json_each(:companies))
+)
+SELECT DISTINCT ocorrencia.company_id, s.recurso_valor AS valor
+FROM ocorrencia
+JOIN source_occurrence s ON s.workspace_id = :ws AND s.occurrence_id = ocorrencia.occurrence_id
+WHERE s.recurso_tipo = 'dominio'"""  # noqa: S608 — só constantes.
 
 
 def _filtro_da_posicao(
@@ -272,6 +315,46 @@ class ListasSqlite:
         """As linhas das Companies dos alvos, pela mesma leitura da base de empresas (#461)."""
         leitor = EmpresasSqlite(self._c, fonte_restrita)
         return leitor.ler_dos_alvos(workspace_id, alvos, campos)
+
+    # ------------------------------------------------------------------ contatos do Lead
+    @traduzindo
+    def ler_contatos_dos_alvos(
+        self, workspace_id: str, alvos: Sequence[tuple[str, str]]
+    ) -> dict[str, list[Linha]]:
+        unidades = [id_ for tipo, id_ in alvos if tipo == "establishment"]
+        donas = todos(
+            self._c.tx.execute(
+                "SELECT establishment_id, company_id FROM establishment WHERE workspace_id = ?"
+                " AND establishment_id IN (SELECT value FROM json_each(?))",
+                (workspace_id, json.dumps(unidades)),
+            )
+        )
+        companies = [id_ for tipo, id_ in alvos if tipo == "company"]
+        companies += [str(x["company_id"]) for x in donas]
+        contatos = todos(
+            self._c.tx.execute(
+                _CONTATOS_DOS_ALVOS,
+                {"ws": workspace_id, "alvos": json.dumps([list(a) for a in alvos])},
+            )
+        )
+        return {
+            "donas": donas,
+            "contatos": contatos,
+            "dominios": self._dominios(workspace_id, companies),
+        }
+
+    def _dominios(self, workspace_id: str, companies: list[str]) -> list[Linha]:
+        """Único ponto de leitura dos domínios do Lead; a #467 liga o vínculo dela aqui."""
+        return todos(
+            self._c.tx.execute(
+                _DOMINIOS_DAS_COMPANIES,
+                {
+                    "ws": workspace_id,
+                    "companies": json.dumps(companies),
+                    "politica_da_migracao": POLITICA_DA_MIGRACAO,
+                },
+            )
+        )
 
     # ------------------------------------------------------------------ entrega
     @traduzindo
