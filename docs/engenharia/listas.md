@@ -69,6 +69,8 @@ A situação da qualificação chega em `SituacaoDoLead`, com os códigos do con
 | `desfazer(ws, bloqueio_id, autor=...)` | Grava quem desfez e quando. Desfazer de novo mantém o primeiro. |
 | `historico_de_bloqueios(ws)` | Todos os bloqueios, com quem bloqueou e quem desfez. |
 | `projetar(ws, list_id, limite=500, depois_de=None)` | Uma página da projeção acionável. |
+| `projetar_ordenada(ws, list_id)` | A projeção da lista inteira, na ordem do ranking (#481). |
+| `criar_de_prospeccao(ws, list_id, oferta_id, nome, prospecting_run_id)` | A lista com os Leads de uma prospecção concluída, toda ou nada (#481). |
 | `criar_lista(ws, list_id, oferta_id, nome)` | Cria com o instante de agora; repetir o mesmo id, oferta e nome não cria outra. |
 | `cabecalho(ws, list_id)`, `bloqueio(ws, bloqueio_id)` | Uma lista ou um bloqueio, sem o resto. |
 | `listas`, `pesquisa`, `historico_da_lista`, `pagina_de_bloqueios` | Uma página de cada leitura que cresce. A seguinte continua pela chave do último item. |
@@ -95,22 +97,42 @@ As rotas ficam em `raio_x.web.listas` e a `cli` as liga com `ligar_listas`. O Wo
 | Rota | O que faz |
 | --- | --- |
 | `GET`, `POST /api/listas` | Lista as listas; cria uma. Com `list_id` no pedido, repetir não cria outra. |
+| `POST /api/listas/de-prospeccao` | Cria a lista com os Leads de uma [prospecção concluída](#lista-de-uma-prospecção-481). |
 | `GET /api/listas/{list_id}` | Uma lista. |
 | `GET /api/listas/{list_id}/pesquisa` | Lista de pesquisa: todos os Leads presentes, com `ja_entregue` e `bloqueado`. |
-| `GET /api/listas/{list_id}/acionaveis` | Só os acionáveis, com `ja_entregue` e `nao_conferidos`. |
+| `GET /api/listas/{list_id}/acionaveis` | Só os acionáveis, [na ordem do ranking](#acionáveis-na-ordem-do-ranking-481), com `posicao`, `total`, `ja_entregue` e `nao_conferidos`. |
 | `GET /api/listas/{list_id}/historico` | Entradas e saídas, com o motivo. |
 | `POST /api/listas/{list_id}/leads`, `/retiradas`, `/entregas` | Inclui, retira ou registra a entrega de 1 a 500 Leads: todos ou nenhum. |
 | `GET`, `POST /api/bloqueios` | Histórico de bloqueios; cria um. |
 | `POST /api/bloqueios/{bloqueio_id}/desfazer` | Desfaz um bloqueio. |
 
-- **Páginas.** `limite` vai de 1 a 500 (100 se omitido). `proxima` volta no parâmetro `depois`; só vale na mesma leitura. Item que entra antes do ponto já lido não aparece nas páginas seguintes, e nenhum se repete.
+- **Páginas.** `limite` vai de 1 a 500 (100 se omitido). `proxima` volta no parâmetro `depois`; só vale na mesma leitura. Item que entra antes do ponto já lido não aparece nas páginas seguintes, e nenhum se repete. `/acionaveis` é a exceção: se o conjunto ou a ordem mudou, o cursor é recusado.
 - **Contato.** Telefone bloqueado sai como `***` e os dois últimos dígitos; e-mail, como `***@dominio`. Bloqueio por domínio, empresa ou unidade sai inteiro.
 - **Lead bloqueado.** `bloqueado` segue a regra da lista acionável: bloqueio ativo por empresa, unidade, telefone, e-mail ou domínio, ou contato que não dá para conferir. `motivo_do_bloqueio` separa os dois casos (`bloqueio_ativo` ou `contato_nao_conferido`; nulo quando não há bloqueio). `/entregas` recusa o pedido inteiro com `409 lead_bloqueado` se ele traz entrega nova de Lead bloqueado; `detail.leads` diz quais (`alvo_tipo`, `alvo_id`, `escopo`, `motivo_do_bloqueio`), sem contato nem valor do bloqueio, e nada é gravado. A conferência e a gravação ficam na mesma transação. Entrega já registrada continua no histórico, e repetir o pedido a devolve; desfazer o bloqueio libera entregas novas. Para conferir, a lista lê do banco do Workspace o telefone e o e-mail do Lead (valor original e corrigido, de qualquer estado ou fonte) e os domínios da empresa dona, como a exportação.
 - **Bloquear e desfazer** leem a empresa na mesma transação da mudança: se a leitura falhar, nada muda.
 - **De quem é o Lead.** Cada Lead de `/pesquisa`, `/acionaveis` (nas duas listas) e `/historico` traz `empresa`: `company_id`, `nome`, `municipio` e `uf`, com os tipos e as regras de `/api/empresas`, inclusive a [fonte restrita](base-de-empresas.md). Numa unidade, `company_id` e `nome` são da empresa dona, e `municipio` e `uf`, da unidade. Os bloqueios de empresa ou unidade trazem o mesmo; os de domínio, telefone e e-mail trazem `empresa: null`. A leitura é uma por página.
-- **Qualificação.** A `cli` ainda não liga a qualificação vigente, então `raio-x web` responde `503 qualificacao_indisponivel` em `/acionaveis`, e não uma lista vazia.
+- **Qualificação.** A `cli` liga a qualificação vigente, com a mesma regra de bloqueio da lista de pesquisa, e a ordem do ranking. Numa composição sem qualificação, `/acionaveis` e `/de-prospeccao` respondem `503 qualificacao_indisponivel`, e não uma lista vazia.
 - **Erros.** `{"detail": {"codigo", "mensagem"}}`, sem repetir valores do pedido. O que é de outro Workspace responde como inexistente. Caractere nulo em `nome`, `oferta_id` ou `escopo` é `422 pedido_invalido`.
 - **Log.** A causa de um `500 listas_falharam` vai para o log do servidor só com os tipos das exceções e o lugar no código, sem a mensagem delas.
+
+## Acionáveis na ordem do ranking (#481)
+
+- **Quem entra.** Só o Lead presente na lista cuja qualificação vigente é `actionable` (os oito gates `passou`, não vencida) e sem bloqueio ativo. Ela é conferida a cada leitura: mudar o ICP, uma evidência ou uma oferta tira o Lead até ele ser requalificado.
+- **Ordem.** A posição do Lead no ranking vigente da oferta, devolvida em `posicao`. Uma posição calculada sobre outra qualificação do alvo não vale: o Lead vai para o fim, com `posicao` nula. Entre os sem posição vale a ordem de alvo e escopo.
+- **Filtros.** `uf` (duas letras), `ja_entregue` (`true` ou `false`) e `q` (palavras do nome da empresa, sem acento nem caixa). Valem juntos.
+- **Total e páginas.** `total` conta os acionáveis da lista inteira com os mesmos filtros; `nao_conferidos` não entra na conta e é paginado depois deles.
+- **Cursor.** Guarda uma impressão (hash) dos filtros e do conjunto ordenado, sem texto em claro. Se a lista, o ranking, um bloqueio ou o filtro mudou, a resposta é `409 cursor_desatualizado`: recomece da primeira página.
+- **Custo.** Cada pedido examina a lista inteira: bloqueios, contatos e ranking são lidos uma vez; a situação da qualificação é lida por alvo, até a leitura em lote da #471. `limite` não muda o número de consultas.
+
+## Lista de uma prospecção (#481)
+
+`POST /api/listas/de-prospeccao` recebe `list_id`, `nome`, `oferta_id` e `prospecting_run_id`, todos obrigatórios, e grava os Leads no escopo `padrao`, com o motivo `resultado_congelado`.
+
+- **Concluída** quer dizer: seleção feita e nenhuma investigação, análise ou requalificação por fazer. Antes disso, `409 prospeccao_nao_concluida`.
+- **Quem entra.** Todo alvo da prospecção com qualificação gravada para a oferta, em qualquer situação; `/acionaveis` filtra na leitura. `sem_qualificacao` diz quantos ficaram fora por não ter uma. Se nenhum tem, `409 prospeccao_sem_leads`, e não se cria lista vazia.
+- **Tudo ou nada.** O limite de Leads por pedido das outras rotas não corta esta criação.
+- **Repetir** o mesmo pedido devolve a mesma lista, com `criada: false`, sem gravar: um Lead retirado não volta. Com o mesmo `list_id` e outra oferta, outro nome ou outros Leads, `409 lista_ja_existe`.
+- `404 prospeccao_inexistente` para prospecção que não existe neste Workspace.
 
 ## Recusas
 
@@ -127,4 +149,4 @@ O código fica em [`web/src/listas/`](../../web/src/listas/). Todo Lead é grava
 | Página da empresa | Incluir a empresa ou unidades em uma lista e bloquear empresa ou unidade. |
 | `/listas/:id` | Ver a lista de pesquisa, os prontos para abordar e o histórico; registrar entrega, retirar com motivo e bloquear. |
 
-Sem qualificação ligada (o `raio-x web` hoje), "Prontos para abordar" explica que não dá para responder, em vez de mostrar uma lista vazia. Contatos sem conferência aparecem separados. Telefone e e-mail aparecem mascarados, como a API os devolve.
+Sem qualificação ligada, "Prontos para abordar" explica que não dá para responder, em vez de mostrar uma lista vazia. Contatos sem conferência aparecem separados. Telefone e e-mail aparecem mascarados, como a API os devolve.

@@ -61,6 +61,8 @@ export interface Lead extends Alvo {
 
 export interface LeadComEntrega extends Lead {
   ja_entregue: boolean;
+  /** Posição no ranking vigente da oferta; só os acionáveis a preenchem. */
+  posicao?: number | null;
 }
 
 export interface Evento extends Lead {
@@ -85,6 +87,8 @@ export interface Acionaveis {
   acionaveis: LeadComEntrega[];
   nao_conferidos: Lead[];
   proxima: string | null;
+  /** Quantos acionáveis há ao todo, sem os não conferidos. */
+  total?: number | null;
 }
 
 export interface Bloqueio {

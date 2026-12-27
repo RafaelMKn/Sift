@@ -10,6 +10,7 @@
     POST /api/listas/{list_id}/retiradas         retira um ou mais Leads
     POST /api/listas/{list_id}/entregas          registra a entrega de um ou mais Leads
     GET  /api/bloqueios                          o histórico de bloqueios
+    POST /api/listas/de-prospeccao               lista de uma prospecção concluída
     POST /api/bloqueios                          cria um bloqueio
     POST /api/bloqueios/{bloqueio_id}/desfazer   desfaz um bloqueio
 
@@ -24,6 +25,7 @@ A causa de um `listas_falharam` vai para o log só com os tipos das exceções e
 
 import base64
 import binascii
+import hashlib
 import json
 import logging
 import traceback
@@ -38,7 +40,7 @@ from fastapi import FastAPI, Path, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 
-from raio_x.empresas import Alvo
+from raio_x.empresas import Alvo, IdentidadeInvalida, normalizar_nome
 from raio_x.erros import (
     BancoOcupado,
     ErroPersistencia,
@@ -54,8 +56,13 @@ from raio_x.listas.erros import (
     ListaRecusada,
     MotivoDoLeadBloqueado,
 )
-from raio_x.listas.lista import Chave, LeadList, ListMembership, MotivoDoHistorico
-from raio_x.listas.servico import BloqueioGravado, ListasGravadas
+from raio_x.listas.lista import LeadList, ListMembership, MotivoDoHistorico
+from raio_x.listas.servico import (
+    ProspeccaoRecusada,
+    AcionaveisOrdenados,
+    BloqueioGravado,
+    ListasGravadas,
+)
 from raio_x.pistas import fonte_restrita_por_politica
 from raio_x.web.empresas_leitura import (
     CAMPOS_DA_LISTA,
@@ -110,6 +117,11 @@ class ListaCriada(Lista):
     criada: bool
 
 
+class ListaDeProspeccao(ListaCriada):
+    leads: int
+    sem_qualificacao: int
+
+
 class PaginaDeListas(BaseModel):
     itens: list[Lista]
     proxima: str | None
@@ -128,9 +140,12 @@ class LeadComEmpresa(LeadDaLista):
 
 class LeadComEntrega(LeadComEmpresa):
     ja_entregue: bool
+    # Posição no ranking vigente da oferta; `None` quando não há resultado para o Lead.
+    posicao: int | None = None
 
 
-class LeadDaListaDePesquisa(LeadComEntrega):
+class LeadDaListaDePesquisa(LeadComEmpresa):
+    ja_entregue: bool
     # Bloqueado: um bloqueio ativo pega o Lead, ou um contato dele não dá para conferir.
     bloqueado: bool
     # `None` só quando `bloqueado` é falso.
@@ -143,12 +158,14 @@ class PaginaDaPesquisa(BaseModel):
 
 
 class PaginaDeAcionaveis(BaseModel):
-    """Uma página pode vir com menos acionáveis que o limite e ainda ter `proxima`."""
+    """Os acionáveis na ordem do ranking; depois deles, os não conferidos."""
 
     acionaveis: list[LeadComEntrega]
     # Passariam, mas o contato não dá para conferir contra os bloqueios.
     nao_conferidos: list[LeadComEmpresa]
     proxima: str | None
+    # Acionáveis da lista inteira com os mesmos filtros.
+    total: int | None = None
 
 
 class EventoDoHistorico(LeadComEmpresa):
@@ -217,6 +234,17 @@ class PedidoDeLista(BaseModel):
     list_id: StrictStr | None = Field(default=None, pattern=_ID)
     nome: StrictStr = Field(min_length=1, max_length=200)
     oferta_id: StrictStr = Field(min_length=1, max_length=200)
+
+    _sem_nulo = field_validator("nome", "oferta_id")(_sem_caractere_nulo)
+
+
+class PedidoDeListaDeProspeccao(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    list_id: StrictStr = Field(pattern=_ID)
+    nome: StrictStr = Field(min_length=1, max_length=200)
+    oferta_id: StrictStr = Field(min_length=1, max_length=200)
+    prospecting_run_id: StrictStr = Field(pattern=_ID)
 
     _sem_nulo = field_validator("nome", "oferta_id")(_sem_caractere_nulo)
 
@@ -372,6 +400,11 @@ def _recusas(*, ausente: tuple[str, str] | None = None) -> Iterator[None]:
         raise _falha(exc) from exc
 
 
+_PROSPECCAO_RECUSADA = {
+    "prospeccao_inexistente": (404, "A prospecção não existe."),
+    "prospeccao_nao_concluida": (409, "A prospecção ainda não terminou."),
+    "prospeccao_sem_leads": (409, "A prospecção não tem Lead para esta oferta."),
+}
 _LISTA_AUSENTE = ("lista_inexistente", "A lista não existe.")
 _LEAD_AUSENTE = ("lead_inexistente", "A empresa ou unidade não existe.")
 
@@ -650,13 +683,52 @@ def _registrar_leitura(
         )
 
 
+def _normalizado(valor: str) -> str:
+    """Sem acento e sem caixa, como na busca da base de empresas."""
+    try:
+        return normalizar_nome(valor)
+    except IdentidadeInvalida:
+        return ""
+
+
+def _passa_nos_filtros(empresa: EmpresaDaLista | None, uf: str, nome: str) -> bool:
+    """`nome` já vem normalizado; todas as palavras dele precisam estar no nome da empresa."""
+    if empresa is None:
+        return False
+    if uf and uf not in {(x.valor or "").upper() for x in empresa.uf.leituras}:
+        return False
+    lido = _normalizado(empresa.nome.valor or "")
+    return all(palavra in lido for palavra in nome.split())
+
+
+def _versao(
+    filtros: tuple[str, str | None, bool | None],
+    ordenados: AcionaveisOrdenados,
+) -> str:
+    """Impressão do conjunto inteiro, na ordem: se mudar, o cursor antigo não vale."""
+    itens = [
+        [*_alvo(x.vinculo), x.vinculo.chave.escopo, posicao]
+        for x, posicao in ordenados.acionaveis
+    ]
+    itens += [
+        [*_alvo(v), v.chave.escopo, "nao_conferido"]
+        for v, _ in ordenados.nao_conferidos
+    ]
+    texto = json.dumps([filtros, itens], separators=(",", ":"))
+    return hashlib.sha256(texto.encode()).hexdigest()
+
+
 def _registrar_acionaveis(
     app: FastAPI, ligada: Callable[[], Listas], empresas_de: _LerEmpresas
 ) -> None:
     @app.get(
         PREFIXO + "/{list_id}/acionaveis",
         response_model=PaginaDeAcionaveis,
-        responses=_erros(e404=_SEM_LISTA, e422=_PAGINA_RUIM)
+        responses=_erros(
+            e404=_SEM_LISTA,
+            e409="`cursor_desatualizado`: a lista, o ranking ou os filtros mudaram.",
+            e422=_PAGINA_RUIM,
+        )
         | {
             503: _erro(
                 "`qualificacao_indisponivel`, `listas_indisponiveis` ou `banco_ocupado`."
@@ -667,10 +739,18 @@ def _registrar_acionaveis(
         list_id: _IdDaLista,
         limite: _Limite = LIMITE_PADRAO,
         depois: str | None = None,
+        uf: Annotated[str | None, Query(pattern=r"^[A-Za-z]{2}$")] = None,
+        ja_entregue: bool | None = None,
+        q: Annotated[str | None, Query(max_length=200)] = None,
     ) -> PaginaDeAcionaveis:
         base = ligada()
         leitura = "acionaveis:" + list_id
-        chave = _chave_do_cursor(depois, leitura, (str, str, str))
+        chave = _chave_do_cursor(depois, leitura, (str, int))
+        sigla = (uf or "").upper()
+        nome = None
+        if q is not None and q.strip():
+            # Um texto sem nenhuma letra ou número não casa com empresa nenhuma.
+            nome = _normalizado(q) or "\0"
         with _recusas(ausente=_LISTA_AUSENTE), base.abrir() as servico:
             # A lista inexistente responde antes: o aviso não diz se ela existe.
             servico.cabecalho(base.workspace_id, list_id)
@@ -680,44 +760,72 @@ def _registrar_acionaveis(
                     "qualificacao_indisponivel",
                     "A qualificação não está ligada: os acionáveis não podem ser calculados.",
                 )
-            depois_de = None
+            ordenados = servico.projetar_ordenada(base.workspace_id, list_id)
+            if ja_entregue is not None:
+                ordenados = AcionaveisOrdenados(
+                    tuple(
+                        x
+                        for x in ordenados.acionaveis
+                        if x[0].ja_entregue == ja_entregue
+                    ),
+                    tuple(x for x in ordenados.nao_conferidos if x[1] == ja_entregue),
+                )
+            empresas: _Empresas | None = None
+            if sigla or nome:
+                vinculos = [x.vinculo for x, _ in ordenados.acionaveis]
+                vinculos += [v for v, _ in ordenados.nao_conferidos]
+                empresas = empresas_de(base, servico, map(_alvo, vinculos))
+                passa = {
+                    alvo
+                    for alvo, empresa in empresas.items()
+                    if _passa_nos_filtros(empresa, sigla, nome or "")
+                }
+                ordenados = AcionaveisOrdenados(
+                    tuple(
+                        x for x in ordenados.acionaveis if _alvo(x[0].vinculo) in passa
+                    ),
+                    tuple(x for x in ordenados.nao_conferidos if _alvo(x[0]) in passa),
+                )
+            versao = _versao((sigla, nome, ja_entregue), ordenados)
+            inicio = 0
             if chave is not None:
-                oferta = servico.cabecalho(base.workspace_id, list_id).oferta_id
-                try:
-                    depois_de = Chave(Alvo(chave[0], chave[1]), oferta, chave[2])
-                except ListaRecusada as exc:
-                    raise _cursor_invalido() from exc
-            pagina = servico.projetar(
-                base.workspace_id, list_id, limite=limite, depois_de=depois_de
-            )
-            vinculos = [x.vinculo for x in pagina.acionaveis]
-            vinculos += pagina.nao_conferidos
-            empresas = empresas_de(base, servico, map(_alvo, vinculos))
+                if chave[0] != versao:
+                    raise ErroDasListas(
+                        409,
+                        "cursor_desatualizado",
+                        "A lista ou o ranking mudou. Recomece da primeira página.",
+                    )
+                inicio = chave[1]
+            fim = inicio + limite
+            total = len(ordenados.acionaveis)
+            da_pagina = ordenados.acionaveis[inicio:fim]
+            soltos = [
+                v
+                for v, _ in ordenados.nao_conferidos[
+                    max(inicio - total, 0) : max(fim - total, 0)
+                ]
+            ]
+            if empresas is None:
+                vinculos = [x.vinculo for x, _ in da_pagina] + soltos
+                empresas = empresas_de(base, servico, map(_alvo, vinculos))
             acionaveis = [
                 LeadComEntrega(
                     **_lead(x.vinculo),
                     ja_entregue=x.ja_entregue,
+                    posicao=posicao,
                     empresa=empresas[_alvo(x.vinculo)],
                 )
-                for x in pagina.acionaveis
+                for x, posicao in da_pagina
             ]
             nao_conferidos = [
-                LeadComEmpresa(**_lead(v), empresa=empresas[_alvo(v)])
-                for v in pagina.nao_conferidos
+                LeadComEmpresa(**_lead(v), empresa=empresas[_alvo(v)]) for v in soltos
             ]
+        ha_mais = fim < total + len(ordenados.nao_conferidos)
         return PaginaDeAcionaveis(
             acionaveis=acionaveis,
             nao_conferidos=nao_conferidos,
-            proxima=_cursor(
-                leitura,
-                None
-                if pagina.proxima is None
-                else (
-                    pagina.proxima.alvo.tipo,
-                    pagina.proxima.alvo.id,
-                    pagina.proxima.escopo,
-                ),
-            ),
+            proxima=_cursor(leitura, (versao, fim) if ha_mais else None),
+            total=total,
         )
 
 
@@ -741,6 +849,46 @@ def _registrar_escrita(app: FastAPI, ligada: Callable[[], Listas]) -> None:
                     409, "lista_ja_existe", "Já existe outra lista com este id."
                 ) from exc
         return ListaCriada(**_lista(lista).model_dump(), criada=criada)
+
+    @app.post(
+        PREFIXO + "/de-prospeccao",
+        response_model=ListaDeProspeccao,
+        responses=_erros(
+            e404="A prospecção não existe (`prospeccao_inexistente`).",
+            e409="`lista_ja_existe`, `prospeccao_nao_concluida` ou `prospeccao_sem_leads`.",
+            e422=_RECUSA,
+        ),
+    )
+    def criar_de_prospeccao(pedido: PedidoDeListaDeProspeccao) -> ListaDeProspeccao:
+        base = ligada()
+        if not base.qualificada:
+            raise ErroDasListas(
+                503,
+                "qualificacao_indisponivel",
+                "A qualificação não está ligada nesta instância.",
+            )
+        with _recusas(), _pedido_recusado(), base.abrir() as servico:
+            try:
+                lista, criada, leads, fora = servico.criar_de_prospeccao(
+                    base.workspace_id,
+                    pedido.list_id,
+                    pedido.oferta_id,
+                    pedido.nome,
+                    pedido.prospecting_run_id,
+                )
+            except RegistroImutavel as exc:
+                raise ErroDasListas(
+                    409, "lista_ja_existe", "Já existe outra lista com este id."
+                ) from exc
+            except ProspeccaoRecusada as exc:
+                status, mensagem = _PROSPECCAO_RECUSADA[exc.codigo]
+                raise ErroDasListas(status, exc.codigo, mensagem) from exc
+        return ListaDeProspeccao(
+            **_lista(lista).model_dump(),
+            criada=criada,
+            leads=leads,
+            sem_qualificacao=fora,
+        )
 
     def mudar(list_id: str, pedido: PedidoDeLeads, *, entrada: bool) -> LeadsAlterados:
         base = ligada()
