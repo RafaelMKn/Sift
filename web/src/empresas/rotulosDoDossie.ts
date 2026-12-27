@@ -24,7 +24,8 @@ export const ESTADOS_DA_AFIRMACAO: Record<
   restrito: {
     texto: "Restrito",
     classe: "neutral",
-    frase: "O valor fica oculto porque a fonte é restrita.",
+    frase:
+      "O valor fica oculto porque a fonte é restrita ou para proteger dados pessoais.",
   },
   conflitante: {
     texto: "Conflitante",

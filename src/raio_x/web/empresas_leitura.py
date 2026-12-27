@@ -698,7 +698,9 @@ def _empresas(linhas: Linhas, relogio: _Relogio) -> dict[str, _Empresa]:
     for x in linhas["leituras"]:
         empresas[x["company_id"]].leituras.append(x)
     for x in linhas["claims"]:
-        empresas[x["company_id"]].claims.append(x)
+        # O Claim de um alvo que não existe não tem Company (#459): fica fora.
+        if x["company_id"] in empresas:
+            empresas[x["company_id"]].claims.append(x)
     return empresas
 
 
