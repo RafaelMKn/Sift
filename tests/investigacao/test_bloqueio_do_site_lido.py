@@ -25,7 +25,7 @@ from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.empresas import Alvo
 from raio_x.evidencias import ServicoEvidencias
 from raio_x.execucao.analise import fonte_restrita_por_politica
-from raio_x.exportar import Exportacoes, Unidade
+from raio_x.exportar import Exportacoes, Finalidade, Unidade
 from raio_x.frescor import PoliticaFrescor
 from raio_x.listas.bloqueio import MotivoDoBloqueio, TipoDeBloqueio
 from raio_x.listas.servico import ListasGravadas
@@ -82,6 +82,7 @@ def bloquear(saida, tipo, valor):
 
 
 def previa(saida, company_id):
+    """O motivo na prévia e na entrega, que têm de ser o mesmo."""
     with ArmazenamentoSqlite.abrir(pasta_do_banco(saida)) as arm:
         listas = _listas(arm)
         servico = Exportacoes(
@@ -102,10 +103,15 @@ def previa(saida, company_id):
         )
         unidade = Unidade(Alvo("company", company_id), "oferta-1")
         (membro,) = servico.previa(WS, [unidade]).membros
+        entrega = servico.gerar(
+            WS, [unidade], finalidade=Finalidade.PROSPECCAO_COMERCIAL, autor="Pessoa"
+        )
+        (entregue,) = entrega.previa.membros
+    assert (entregue.motivo, entregue.detalhe) == (membro.motivo, membro.detalhe)
     return membro.motivo.value, membro.detalhe
 
 
-def test_issue_467_dominio_bloqueado_aparece_bloqueado_na_previa(lido):
+def test_issue_467_dominio_bloqueado_aparece_bloqueado_na_previa_e_na_entrega(lido):
     saida, company_id = lido
     assert previa(saida, company_id) == ("sem_qualificacao", None)
 
@@ -135,3 +141,27 @@ def test_issue_467_empresa_bloqueada_sai_sem_contato_no_csv_do_app(lido, com_cat
     depois = baixar()
     assert EMAIL not in depois.text and OUTRO_EMAIL in depois.text
     assert depois.headers["X-Sift-Contatos-Bloqueados"] == "1"
+
+
+def test_issue_467_o_dominio_lido_nao_aparece_na_pagina_na_lista_nem_no_dossie(lido):
+    saida, company_id = lido
+    args = argumentos(saida, ler_sites=False)
+    base = f"/api/empresas/{company_id}"
+
+    def ler():
+        app = cli._app_da_web(args, cli.ligar_execucao_web(saida))
+        with TestClient(app) as c:
+            respostas = [c.get(u) for u in ("/api/empresas", base, f"{base}/dossie")]
+        assert [r.status_code for r in respostas] == [200, 200, 200]
+        return [r.json() for r in respostas]
+
+    lista, pagina, dossie = ler()
+    assert A not in json.dumps([lista, pagina])
+    assert pagina["recursos"] == []
+    # No dossiê, o endereço só aparece na prova, como antes do bloqueio por ele.
+    sem_provas = [{**a, "evidencias": []} for a in dossie["afirmacoes"]]
+    assert A not in json.dumps(sem_provas)
+
+    bloquear(saida, TipoDeBloqueio.COMPANY, company_id)
+
+    assert ler() == [lista, pagina, dossie]
