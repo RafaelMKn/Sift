@@ -7,6 +7,7 @@ import { api as listas } from "../listas/fonte";
 import type { Lista } from "../listas/tipos";
 import { baixar } from "./baixar";
 import { api } from "./fonte";
+import { contagens } from "./Historico";
 import { Grupos } from "./Leads";
 import { ResultadoDaGeracao } from "./Resultado";
 import {
@@ -139,8 +140,7 @@ function Conteudo({ lista, previa }: { lista: Lista; previa: Previa }) {
         ))}
       </ul>
       <p className="listas-total">
-        {previa.incluidos} no arquivo, {previa.excluidos} fora,{" "}
-        {previa.campos_omitidos} campos omitidos na lista {lista.nome}.
+        {contagens(previa)} na lista {lista.nome}.
       </p>
       <Grupos itens={previa.itens} />
     </>

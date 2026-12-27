@@ -69,6 +69,7 @@ describe("prévia", () => {
     const { pedidos } = abrir();
     const regiao = await screen.findByRole("region", { name: "Prévia" });
 
+    expect(regiao).toHaveTextContent("1 campo omitido na lista");
     expect(regiao).toHaveTextContent("Telefones");
     expect(regiao).toHaveTextContent("Entram no arquivo (1)");
     expect(regiao).toHaveTextContent("Ficam fora (1)");

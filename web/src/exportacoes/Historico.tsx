@@ -7,8 +7,13 @@ import { juntarItens, usePaginado } from "../listas/usePaginado";
 import { api } from "./fonte";
 import { FINALIDADES, type Resumo } from "./tipos";
 
-export const contagens = (r: Resumo) =>
-  `${r.incluidos} no arquivo, ${r.excluidos} fora, ${r.campos_omitidos} campos omitidos`;
+export const contagens = (
+  r: Pick<Resumo, "incluidos" | "excluidos" | "campos_omitidos">,
+) => {
+  const n = r.campos_omitidos;
+  const omitidos = n === 1 ? "1 campo omitido" : `${n} campos omitidos`;
+  return `${r.incluidos} no arquivo, ${r.excluidos} fora, ${omitidos}`;
+};
 
 export default function Historico() {
   const leitura = usePaginado(api.historico, juntarItens<Resumo>);
