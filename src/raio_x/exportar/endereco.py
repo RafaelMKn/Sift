@@ -16,9 +16,8 @@ from raio_x.exportar.texto import legivel
 _MINIMO_DO_GUARDADO = 6
 _CEP = re.compile(
     r"(?<![0-9])(?:[0-9]{5}|[0-9]{2}\.[0-9]{3}) ?- ?[0-9]{3}(?![0-9])"
-    r"|\bcep\W{0,3}[0-9]{2}\.?[0-9]{3}[- ]?[0-9]{3}(?![0-9])"
     r"|\bc\.?e\.?p\.?[\W_]{0,3}(?:n[o\u00b0]?\.?[\W_]{0,3})?"
-    r"[0-9]{2}\.?[0-9]{3}[- ]?[0-9]{3}(?![0-9])"
+    r"[0-9]{2}[. ]?[0-9]{3}[-. ]?[0-9]{3}(?![0-9])"
     # Com espaço e sem "CEP": só o grupo sozinho, para não pegar número maior.
     r"|(?<![0-9])(?<![0-9][ .])[0-9]{5} [0-9]{3}(?![ .]?[0-9])",
     re.IGNORECASE,
@@ -30,12 +29,12 @@ _TIPOS = (
 )
 # Só contam com um número perto: sozinhos são palavras comuns ou nome de bairro.
 _TIPOS_COM_NUMERO = (
-    "via|vila|passagem|acesso|marginal|quadra|conjunto|vl|conj|cj|cjto|qd"
+    "via|vila|passagem|acesso|marginal|quadra|conjunto|vl|conj|cj|cjto|qd|jd|cond|bl"
     "|parque|jardim|loteamento|lote|bloco|setor|chacara|sitio|fazenda|calcada|galeria"
     "|condominio|edificio|trevo|contorno|anel|ruas|avenidas|travessas|alamedas|rodovias"
 )
 # Estas pedem também uma palavra antes do número: "TV 50" é um aparelho.
-_ABREVIACOES_COM_NOME_E_NUMERO = r"al|tv|tvs|tr|pc|v(?=\.)"
+_ABREVIACOES_COM_NOME_E_NUMERO = r"al|tv|tvs|tr|pc|ed(?=\.)|v(?=\.)"
 # Do tipo ao que vem depois, qualquer sinal ou espaço separa.
 _SEPARADOR = r"[\W_]+"
 # Entre o nome e o número o ponto, "!" e "?" encerram a frase e "$" abre um preço; o ponto
@@ -43,11 +42,14 @@ _SEPARADOR = r"[\W_]+"
 _ENTRE_PALAVRAS = r"(?:[^\w.!?$]|_)+"
 _PALAVRA = r"(?:[^\W\d_]{1,4}\.|[^\W_]+)"
 _COM_LETRA = r"(?=[0-9]{0,6}[^\W\d_])"
-# A letra da unidade vai até "f": "4K" e "5G" não são número de porta.
+# A letra da unidade vai até "f": "4K" e "5G" não são número de porta. "Sem número" vale
+# como número: "s/n", "sn", "S-N" e "s nº".
 _NUMERO = (
-    r"(?:(?:km)?[0-9]{1,6}[a-f]?|s ?[/\\.] ?n[o\u00b0]?|sem (?:numero|n[o\u00b0]))"
-    r"(?![^\W_])"
+    r"(?:(?:km)?[0-9]{1,6}[a-f]?|s ?[/\\.] ?n[o\u00b0]?|s-?n[o\u00b0]?|s n[o\u00b0]"
+    r"|sem (?:numero|n[o\u00b0]))(?![^\W_])"
 )
+# No nome, contam também o ordinal ("45º" é lido como "45o") e o número longo.
+_NUMERO_NO_NOME = rf"(?:{_NUMERO}|(?:[0-9]+o|[0-9]{{7,}})(?![^\W_]))"
 _LOGRADOURO = re.compile(
     rf"(?<![^\W_])(?:(?:{_TIPOS})(?![^\W_])|(?:r|al|tv|tvs|pc|tr)(?=\.))"
     rf"{_SEPARADOR}[^\W_]",
@@ -58,30 +60,43 @@ _EST = re.compile(r"(?<![^\W_])est\.[\W_]*[^\W0-9_]{2}", re.IGNORECASE)
 # "R" sem ponto, com qualquer sinal menos "$" (preço) e "&" ("R&S").
 _R = r"(?<![^\W_])r(?:[^\w.$&]|_)+"
 _R_SEM_PONTO = re.compile(rf"{_R}[^\W_]", re.IGNORECASE)
-# No nome da empresa, o "R" sozinho só conta com número depois.
+# No nome da empresa, o "R" sozinho só conta com número: até oito palavras depois ou logo
+# antes dele.
 _R_COM_NUMERO = re.compile(
-    rf"{_R}(?:{_PALAVRA}{_ENTRE_PALAVRAS}){{0,8}}?{_NUMERO}", re.IGNORECASE
+    rf"{_R}(?:{_PALAVRA}{_ENTRE_PALAVRAS}){{0,8}}?{_NUMERO_NO_NOME}"
+    rf"|(?<![^\W_])[0-9]+{_ENTRE_PALAVRAS}{_R}[^\W0-9_]",
+    re.IGNORECASE,
 )
 # Lido antes de tirar o acento: "pç" não se confunde com "PC".
 _PC_CEDILHA = re.compile(rf"(?<![^\W_])pç(?![^\W_]){_SEPARADOR}[^\W_]", re.IGNORECASE)
 _RODOVIA_FEDERAL = re.compile(
-    r"(?<![^\W_])br[\W_]{0,3}(?:n[o\u00b0]\.?[\W_]{0,2})?[0-9]{3}(?![0-9])",
+    r"(?<![^\W_])br[\W_]{0,3}"
+    r"(?:(?:n[o\u00b0]?\.?[\W_]{0,2})?[0-9]{3}(?![0-9])|km[\W_]{0,3}[0-9])",
     re.IGNORECASE,
 )
 _UF = "AC|AL|AM|AP|BA|CE|DF|ES|GO|MA|MG|MS|MT|PA|PB|PE|PI|PR|RJ|RN|RO|RR|RS|SC|SE|SP|TO"
-# Só em maiúsculas: "es-419" é idioma, "se 100" é frase.
+# Só em maiúsculas: "es-419" é idioma, "se 100" é frase. Colada ao número, a sigla também
+# começa nome de produto ("MS365", "RS232").
+_PRODUTOS = "MS365|RS232|RS422|RS485|PE100"
 _RODOVIA_ESTADUAL = re.compile(
-    rf"(?<![^\W_])(?:{_UF})[- ][0-9]{{3}}(?![^\W_]|[.,][0-9])"
+    rf"(?<![^\W_])(?:(?:{_UF})[- /]|(?!{_PRODUTOS})(?:{_UF}))"
+    rf"[0-9]{{3}}(?![^\W_]|[.,][0-9])"
 )
 # Letra no lugar do número, em maiúscula: "quadra a combinar" é frase.
 _UNIDADE_COM_LETRA = re.compile(
-    r"(?<![^\W_])(?i:quadra|conjunto|bloco|lote|setor|qd|cj|cjto|conj)"
+    r"(?<![^\W_])(?i:quadra|conjunto|bloco|lote|setor|qd|cj|cjto|conj|bl)"
     r"(?:\.? |[-+_])[A-Z](?![^\W_])"
 )
-# Número colado ao tipo, "Q. 5 L. 3" e os códigos de quadra de Brasília.
+# Unidade com o número junto: em "apartamento de 2 quartos" há palavra no meio.
+_UNIDADE_COM_NUMERO = re.compile(
+    r"(?<![^\W_])(?:apto|apartamento|sala)[ .:-]{0,3}(?:n[o\u00b0]?\.? ?)?"
+    r"[0-9]{1,6}[a-f]?(?![^\W_])",
+    re.IGNORECASE,
+)
+# Número colado ao tipo, "Q 5 L 3" e os códigos de quadra de Brasília.
 _CODIGO_DE_QUADRA = re.compile(
     r"(?<![^\W_])(?:(?:qd|cj)[0-9]"
-    r"|q\.[\W_]{0,3}[0-9]{1,4}[\W_]{1,3}l(?:t|ote)?\.?[\W_]{0,3}[0-9]"
+    r"|q[\W_]{1,4}[0-9]{1,4}[\W_]{1,3}l(?:t|ote)?\.?[\W_]{0,3}[0-9]"
     r"|(?:sqn|sqs|sqsw|sqnw|shis|shin|srtvs|srtvn|scln|scls|qn[a-r]|qs[b-f])"
     r"[\W_]{0,3}[0-9])",
     re.IGNORECASE,
@@ -109,6 +124,7 @@ _PADROES = (
     _RODOVIA_FEDERAL,
     _RODOVIA_ESTADUAL,
     _UNIDADE_COM_LETRA,
+    _UNIDADE_COM_NUMERO,
     _CODIGO_DE_QUADRA,
     _COLADO_AO_TIPO,
     _NUMERADO,
@@ -160,7 +176,11 @@ def parece_endereco(
         return False
     # Vale a leitura direta ou a decodificada: decodificar nunca deixa algo mais visível.
     # Na decodificada, o invisível é lido como espaço e também como nada ("Ru&shy;a").
-    decodificado = _decodificado(texto)
+    try:
+        decodificado = _decodificado(texto)
+    except ValueError:
+        # O que não se consegue ler conta como endereço e sai oculto (#518).
+        return True
     leituras = {texto, decodificado, _separado(decodificado)}
     r = _R_COM_NUMERO if nome_de_empresa else _R_SEM_PONTO
     if any(_traz_logradouro_ou_cep(leitura, r) for leitura in leituras):
