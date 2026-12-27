@@ -66,12 +66,15 @@ const procedencia = {
   desatualizada: logico,
 };
 const leitura = objeto<Leitura>({ valor: ouNulo(texto), ...procedencia });
-const comValor = objeto<LeituraComValor>({ valor: texto, ...procedencia });
+export const comValor = objeto<LeituraComValor>({
+  valor: texto,
+  ...procedencia,
+});
 
 const formaDoCampo = objeto<Campo>({ estado, leituras: lista(leitura) });
 
 /** Só `ausente` vem sem leitura, e só `restrito` vem sem valor. */
-const campo: Leitor<Campo> = (v) => {
+export const campo: Leitor<Campo> = (v) => {
   const lido = formaDoCampo(v);
   const semLeitura = lido.leituras.length === 0;
   const semValor = lido.leituras.some((l) => l.valor === null);

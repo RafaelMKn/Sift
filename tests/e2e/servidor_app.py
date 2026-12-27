@@ -14,7 +14,12 @@ from bs4 import BeautifulSoup
 from pytest_socket import socket_allow_hosts
 
 from raio_x import analise, verificacao_evidencia
-from raio_x.cli import ligar_estrategia, ligar_execucao_web, ligar_investigacao
+from raio_x.cli import (
+    ligar_estrategia,
+    ligar_execucao_web,
+    ligar_investigacao,
+    ligar_listas,
+)
 from raio_x.execucao.investigacao import TransporteDeTeste
 from raio_x.provedores_ia import ConfigIA
 from raio_x.web.app import criar_app
@@ -226,6 +231,7 @@ def main():
             empresas=empresas,
             estrategia=ligar_estrategia(saida),
             investigacao=investigacao,
+            listas=ligar_listas(saida),
         )
         servidor = uvicorn.Server(
             uvicorn.Config(app, ws="none", timeout_graceful_shutdown=3)

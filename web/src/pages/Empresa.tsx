@@ -13,6 +13,7 @@ import type { DetalheDaEmpresa } from "../empresas/tipos";
 import { useDevolverFoco } from "../empresas/useDevolverFoco";
 import { Procedencia } from "../empresas/Valor";
 import { useCarregar } from "../hooks";
+import { AcoesDaEmpresa } from "../listas/AcoesDaEmpresa";
 import "./Empresas.css";
 
 /** A lista de onde a pessoa veio, com os filtros; aberta direto, a base inteira. */
@@ -83,6 +84,7 @@ function Conteudo({
           <Procedencia leitura={empresa.nome} comLink />
         </div>
       </header>
+      <AcoesDaEmpresa empresa={empresa} />
       <div className="emp-grade">
         <Identidade empresa={empresa} />
         <Unidades unidades={empresa.unidades} />

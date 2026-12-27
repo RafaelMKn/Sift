@@ -23,6 +23,7 @@ import {
   EstrategiaIcon,
   FilaIcon,
   FitIcon,
+  ListasIcon,
   MenuIcon,
   MoonIcon,
   ProspectarIcon,
@@ -169,6 +170,10 @@ export function Shell({ children }: { children: ReactNode }) {
           <NavLink to="/empresas" className="menu-item">
             <EmpresasIcon />
             Empresas
+          </NavLink>
+          <NavLink to="/listas" className="menu-item">
+            <ListasIcon />
+            Listas
           </NavLink>
           <NavLink to="/fit" end className="menu-item">
             <FitIcon />
