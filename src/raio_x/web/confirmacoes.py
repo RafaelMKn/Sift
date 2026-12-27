@@ -97,6 +97,21 @@ def _recusada() -> Iterator[None]:
         raise ErroDasListas(status, exc.codigo, mensagem) from exc
 
 
+@contextmanager
+def _falha_propria() -> Iterator[None]:
+    """Erro de banco (`listas_falharam`) com uma mensagem que fala da confirmação."""
+    try:
+        yield
+    except ErroDasListas as exc:
+        if exc.codigo != "listas_falharam":
+            raise
+        raise ErroDasListas(
+            exc.status,
+            exc.codigo,
+            "Não foi possível ler ou gravar a confirmação do site.",
+        ) from exc
+
+
 _SEM_BANCO = (
     "Sem banco ligado nesta instância (`confirmacoes_indisponiveis`) ou banco ocupado"
     " (`banco_ocupado`)."
@@ -129,7 +144,7 @@ def registrar_confirmacoes(app: FastAPI, base: Confirmacoes | None) -> None:
     )
     def confirmar_site(pedido: PedidoDeConfirmacao) -> ConfirmacaoDeSite:
         confirmacoes = ligada()
-        with _recusas(), _recusada(), confirmacoes.abrir() as servico:
+        with _falha_propria(), _recusas(), _recusada(), confirmacoes.abrir() as servico:
             return _saida(
                 servico.confirmar(
                     pedido.alvo_id,
@@ -152,7 +167,7 @@ def registrar_confirmacoes(app: FastAPI, base: Confirmacoes | None) -> None:
         confirmacao_id: Annotated[str, Path(pattern=_ID)], pedido: PedidoDeAnulacao
     ) -> ConfirmacaoDeSite:
         confirmacoes = ligada()
-        with _recusas(), _recusada(), confirmacoes.abrir() as servico:
+        with _falha_propria(), _recusas(), _recusada(), confirmacoes.abrir() as servico:
             return _saida(
                 servico.desfazer(confirmacao_id, nome=pedido.nome, motivo=pedido.motivo)
             )

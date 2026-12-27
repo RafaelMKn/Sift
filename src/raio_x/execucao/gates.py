@@ -144,6 +144,8 @@ class DadosDaMontagem:
     sem_site: bool = False
     bloqueios: tuple[Bloqueio, ...] | None = field(default=None, repr=False)
     confirmacao: ConfirmacaoDoSite | None = field(default=None, repr=False)
+    # Trecho do CNPJ que uma pessoa corrigiu para outro no domínio atual do site (#372).
+    correcao: Evidence | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,10 +256,18 @@ def _identidade(m: _Montagem) -> Dado:
     ]
     if corrigidos:
         return _por_evidencia(m, False, corrigidos[0])
+    # A correção feita numa leitura anterior do mesmo site continua contando (#372).
+    if m.dados.correcao is not None:
+        return m.dado(False, (_sem_prazo(m.dados.correcao),))
     confirmados = [s for s in mostram if cnpj_normalizado(s.valor_vigente) == cnpj]
     if confirmados:
         return _por_evidencia(m, True, confirmados[0])
     return _por_confirmacao(m)
+
+
+def _sem_prazo(e: Evidence) -> Referencia:
+    """Uma correção humana não vence: a referência não entra no prazo da qualificação."""
+    return Referencia(TipoDeReferencia.EVIDENCE, e.evidence_id, e.trecho_sha256)
 
 
 def _por_confirmacao(m: _Montagem) -> Dado:
@@ -505,6 +515,8 @@ def _conferir_donos(dados: DadosDaMontagem) -> None:
     workspaces += [e.evidencia.workspace_id for s in dados.claims for e in s.evidencias]
     if dados.confirmacao is not None:
         workspaces.append(dados.confirmacao.evidencia.workspace_id)
+    if dados.correcao is not None:
+        workspaces.append(dados.correcao.workspace_id)
     if dados.icp is not None:
         workspaces.append(dados.icp.workspace_id)
     _exigir(

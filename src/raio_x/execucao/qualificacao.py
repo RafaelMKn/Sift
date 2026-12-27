@@ -710,7 +710,7 @@ class ServicoQualificacao:
             ],
             analise=analise,
             corrigido=lambda dominio: (
-                vigente and self._cnpj_corrigido(alvo, cnpj, dominio)
+                vigente and self._correcao(alvo, cnpj, dominio) is not None
             ),
             posteriores=lambda depois_de: self._leituras(alvo, depois_de),
         )
@@ -725,30 +725,51 @@ class ServicoQualificacao:
             if reanalise.ler_escopo(escopo) is None:
                 yield self._ler_site(alvo, analise, [], resultado, vigente=False)
 
-    def _cnpj_corrigido(self, alvo: Alvo, cnpj: str | None, dominio: str) -> bool:
-        """Uma pessoa corrigiu para outro o CNPJ do alvo lido neste domínio, em qualquer leitura."""
-        corrigidos = {
-            s.claim.claim_id
-            for s in self._claims(alvo)
-            if s.claim.campo == "cnpj"
-            and gates.cnpj_normalizado(s.claim.valor) == gates.cnpj_normalizado(cnpj)
-            and gates.cnpj_normalizado(s.valor_vigente)
-            not in (None, gates.cnpj_normalizado(cnpj))
-        }
-        if not corrigidos:
-            return False
+    def _correcao(
+        self, alvo: Alvo, cnpj: str | None, dominio: str | None
+    ) -> Evidence | None:
+        """A correção humana que ainda vale para o CNPJ lido no site do alvo neste domínio.
+
+        Conta a mais recente entre os Claims de CNPJ de qualquer leitura do domínio. Se ela
+        aponta outro CNPJ, devolve um trecho do Claim corrigido; gate, leitura e rotas usam esta.
+        """
+        esperado = gates.cnpj_normalizado(cnpj)
+        if esperado is None or dominio is None:
+            return None
+        revisados = {}
+        for s in self._claims(alvo):
+            if s.claim.campo == "cnpj":
+                versoes = self._evidencias.historico(self.ws, s.claim.claim_id)
+                if len(versoes) > 1:
+                    revisados[s.claim.claim_id] = (versoes[-1], s)
+        if not revisados:
+            return None
+        lidos: set[str] = set()
         for analise, _, resultado in self._db.preparacoes_do_alvo(
             Passo.PREPARAR, alvo.tipo, alvo.id
         ):
-            lidos = self._db.dominios_dos_snapshots(
-                resultado["conteudo"]["snapshot_ids"]
-            )
-            if dominio in lidos and any(
-                corrigidos & {r["claim_id"] for r in item["conteudo"]["registradas"]}
-                for item in self._db.resultados_da_analise(analise, Passo.CLAIMS)
-            ):
-                return True
-        return False
+            snapshots = resultado["conteudo"]["snapshot_ids"]
+            if dominio in self._db.dominios_dos_snapshots(snapshots):
+                lidos.update(
+                    r["claim_id"]
+                    for item in self._db.resultados_da_analise(analise, Passo.CLAIMS)
+                    for r in item["conteudo"]["registradas"]
+                )
+        no_dominio = [par for claim, par in revisados.items() if claim in lidos]
+        if not no_dominio:
+            return None
+        # No mesmo instante, fica a que aponta outro CNPJ.
+        versao, situacao = max(
+            no_dominio,
+            key=lambda par: (
+                datetime.fromisoformat(par[0].em),
+                gates.cnpj_normalizado(par[0].valor) != esperado,
+            ),
+        )
+        if gates.cnpj_normalizado(versao.valor) in (None, esperado):
+            return None
+        trechos = self._evidencias.evidencias_do_claim(self.ws, situacao.claim.claim_id)
+        return trechos[-1].evidencia if trechos else None
 
     def _confirmacao(
         self, site: confirmacao_de_site.SiteLido | None
@@ -902,7 +923,8 @@ class ServicoQualificacao:
                 )
                 evidencias_do_fit = tuple(e for e in lidas if e is not None)
         tipo = plano["tipo_negocio"]
-        vale = self._confirmacao(self.site_lido(alvo))
+        site = self.site_lido(alvo)
+        vale = self._confirmacao(site)
         dados = gates.DadosDaMontagem(
             workspace_id=self.ws,
             alvo=alvo,
@@ -925,6 +947,9 @@ class ServicoQualificacao:
             confirmacao=None
             if vale is None
             else gates.ConfirmacaoDoSite(vale.evidencia, vale.marca, vale.vence_em),
+            correcao=None
+            if site is None
+            else self._correcao(alvo, plano["resolucao"]["cnpj"], site.dominio),
         )
         return _Coleta(dados, investigacao, datetime.fromisoformat(criada_em), gravada)
 

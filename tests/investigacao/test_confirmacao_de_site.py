@@ -40,6 +40,7 @@ from raio_x.catalogo import Estabelecimento, fonte_rfb
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.db.sqlite_analise import AnaliseSqlite
 from raio_x.empresas import ServicoEmpresas
+from raio_x.erros import ErroPersistencia
 from raio_x.execucao import gates
 from raio_x.execucao.analise import ServicoAnalise
 from raio_x.execucao.cadastro import LinhaDoCadastro
@@ -56,7 +57,7 @@ from raio_x.frescor import PoliticaFrescor
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.qualificacao import Estado
 from raio_x.web.app import criar_app
-from raio_x.web.confirmacoes import CONFIRMACOES
+from raio_x.web.confirmacoes import CONFIRMACOES, Confirmacoes
 
 pytestmark = pytest.mark.integracao
 
@@ -647,8 +648,8 @@ def _estado(c):
     return oferta(c)["estado"]
 
 
-def _nao_vale(c):
-    assert resultados(c.qualificar().qualificacao)["identidade"] != "passou"
+def _nao_vale(c, identidade_fica="desconhecido"):
+    assert resultados(c.qualificar().qualificacao)["identidade"] == identidade_fica
     assert oferta(c)["estado"] != "actionable"
     assert "confirmacao" not in leitura(c)
 
@@ -693,12 +694,15 @@ def _corrigir_o_cnpj_do_site(c):
         c.corrigir(claim, OUTRO_CNPJ)
 
 
-def test_correcao_anterior_continua_valendo_depois_da_releitura(arm):
+@pytest.mark.parametrize(
+    "relida", [SEM_CNPJ, pagina()], ids=["sem_cnpj", "cnpj_do_alvo"]
+)
+def test_correcao_anterior_continua_valendo_depois_da_releitura(arm, relida):
     c = cenario(arm, pag=pagina())
     correr(analise_de(c))
     _corrigir_o_cnpj_do_site(c)
-    reler(c, SEM_CNPJ)
-    _nao_vale(c)
+    reler(c, relida)
+    _nao_vale(c, "falhou")
     assert identidade(c).get("acao_adicional") is None
     codigo = recusa(lambda: confirmar(c, evidencia_atual(c)))
     assert codigo == "confirmacao_nao_permitida"
@@ -712,10 +716,62 @@ def test_correcao_posterior_derruba_a_confirmacao_mesmo_com_releitura(arm):
     confirmar(c, evidencia_atual(c))
     assert _estado(c) == "actionable"
     _corrigir_o_cnpj_do_site(c)
-    _nao_vale(c)
+    _nao_vale(c, "falhou")
     reler(c, SEM_CNPJ, prospeccao="p-3")
-    _nao_vale(c)
+    _nao_vale(c, "falhou")
     assert identidade(c).get("acao_adicional") is None
+    codigo = recusa(lambda: confirmar(c, evidencia_atual(c)))
+    assert codigo == "confirmacao_nao_permitida"
+
+
+def test_vale_a_correcao_mais_recente(arm):
+    c = cenario(arm, pag=pagina())
+    correr(analise_de(c))
+    _corrigir_o_cnpj_do_site(c)
+    reler(c, SEM_CNPJ)
+    _nao_vale(c, "falhou")
+    for linha in c.arm.evidencias.listar_claims_do_alvo(WS, c.alvo.tipo, c.alvo.id):
+        if linha["campo"] == "cnpj" and linha["valor"] == CNPJ:
+            c.corrigir(linha["claim_id"], CNPJ)
+    assert resultados(c.qualificar().qualificacao)["identidade"] == "desconhecido"
+    assert identidade(c)["acao_adicional"] == "confirmar_site"
+    confirmar(c, evidencia_atual(c))
+    assert resultados(c.qualificar().qualificacao)["identidade"] == "passou"
+
+
+def test_prazo_vencido_nao_encerra_e_volta_quando_o_site_e_relido(confirmado):
+    c, feita = confirmado
+    c.agora.avancar(seconds=400 * 86400)
+    assert "confirmacao" not in leitura(c)
+    reler(c, SEM_CNPJ)
+    assert leitura(c)["confirmacao"]["id"] == feita.confirmacao_id
+
+
+def test_depois_de_desfazer_vale_a_confirmacao_nova(confirmado):
+    c, feita = confirmado
+    desfazer = confirmacoes(c).desfazer
+    desfazer(feita.confirmacao_id, nome=NOME, motivo=MOTIVO)
+    nova = confirmar(c, motivo="outro motivo")
+    assert _estado(c) == "actionable"
+    assert leitura(c)["confirmacao"]["id"] == nova.confirmacao_id
+    desfazer(nova.confirmacao_id, nome=NOME, motivo=MOTIVO)
+    _nao_vale(c)
+
+
+def test_erro_de_banco_na_rota_fala_da_confirmacao(tmp_path):
+    def abrir():
+        raise ErroPersistencia("falha sintética")
+
+    app = criar_app(tmp_path, confirmacoes=Confirmacoes(abrir))
+    with TestClient(app) as cliente:
+        resposta = cliente.post(
+            CONFIRMACOES + "/c-1/desfazer", json={"nome": "a", "motivo": "b"}
+        )
+    assert resposta.status_code == 500, resposta.text
+    assert resposta.json()["detail"] == {
+        "codigo": "listas_falharam",
+        "mensagem": "Não foi possível ler ou gravar a confirmação do site.",
+    }
 
 
 # ------------------------------------------------------------- dois processos
@@ -929,12 +985,16 @@ def test_a_entrega_exportada_nao_leva_nome_nem_motivo(arm):
         "nao_lido",
         "vencida",
         "confirmada",
+        "corrigida",
     ],
 )
 def test_acao_adicional_e_a_rota_concordam_em_cada_situacao(
     tmp_path, monkeypatch, situacao
 ):
-    inicio = datetime.now(UTC) - timedelta(days=800 if situacao == "vencida" else 0)
+    atras = {"vencida": 800, "corrigida": 16}.get(
+        situacao, 0
+    )  # a releitura avança 15 dias
+    inicio = datetime.now(UTC) - timedelta(days=atras)
     monkeypatch.setattr(
         test_qualificacao_servico,
         "relogio",
@@ -963,6 +1023,7 @@ def test_acao_adicional_e_a_rota_concordam_em_cada_situacao(
     paginas = {
         "com_o_cnpj": pagina(),
         "divergente": pagina(taxID=OUTRO_CNPJ),
+        "corrigida": pagina(),
         "varias_unidades": SEM_CNPJ + f"<p>CNPJ {CNPJ}</p><p>CNPJ {OUTRO_CNPJ}</p>",
     }
     with ArmazenamentoSqlite.abrir(pasta_do_banco(tmp_path)) as arm:
@@ -981,6 +1042,10 @@ def test_acao_adicional_e_a_rota_concordam_em_cada_situacao(
                 (WS,),
             ).fetchone()[0]
         )
+        if situacao == "corrigida":
+            _corrigir_o_cnpj_do_site(c)
+            reler(c, SEM_CNPJ)  # a releitura sem CNPJ não apaga a correção
+            c.qualificar()  # aqui não há worker que requalifique sozinho
         alvo_id, run = c.alvo.id, c.run
     app = criar_app(
         tmp_path,
