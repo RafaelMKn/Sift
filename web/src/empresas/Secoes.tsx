@@ -99,9 +99,10 @@ function donoDoValor(
   };
 }
 
-export function Identidade({ empresa }: { empresa: DetalheDaEmpresa }) {
+/** Empresário individual sem endereço: ele pode ser a casa da pessoa (issue 313). */
+export function enderecoProtegido(empresa: DetalheDaEmpresa) {
   const mascara = "***.***.***-**";
-  const avisarSobreEndereco =
+  return (
     (empresa.nome.valor.includes(mascara) ||
       empresa.razao_social.leituras.some(({ valor }) =>
         valor?.includes(mascara),
@@ -110,8 +111,11 @@ export function Identidade({ empresa }: { empresa: DetalheDaEmpresa }) {
     empresa.unidades.every(
       ({ endereco }) =>
         endereco.estado === "ausente" && endereco.leituras.length === 0,
-    );
+    )
+  );
+}
 
+export function Identidade({ empresa }: { empresa: DetalheDaEmpresa }) {
   return (
     <Secao id="emp-identidade" titulo="Identidade">
       <Campos
@@ -135,7 +139,7 @@ export function Identidade({ empresa }: { empresa: DetalheDaEmpresa }) {
           ["UF", empresa.uf, undefined, donoDoValor(empresa, "uf")],
         ]}
       />
-      {avisarSobreEndereco && (
+      {enderecoProtegido(empresa) && (
         <p>Não mostramos o endereço porque pode ser residencial.</p>
       )}
       <p className="muted">
