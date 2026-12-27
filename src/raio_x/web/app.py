@@ -41,6 +41,8 @@ Rotas (CSV de importação do portfólio e markdown são texto):
     POST /api/estrategia/politica/rascunho|ativacao  versão nova do limiar e a troca da que está em uso
     POST /api/estrategia/pesos/conferencia  confere os pesos, sem gravar
                                       (rotas em `web/estrategia.py`; 503 sem `estrategia=` ligada)
+    /api/listas e /api/bloqueios      listas de Leads, entrega e bloqueio de contato (#451)
+                                      (rotas em `web/listas.py`; 503 sem `listas=` ligada)
     POST /api/prospeccoes             cria a ProspectingRun: congela o QueryPlan e a prévia (#154)
     GET  /api/prospeccoes/{id}        a prospecção; /previa (?tamanho=&apos=) pagina; /selecao e /duplicar (POST)
                                       (rotas em `web/prospeccoes.py`; só existem com `prospeccao=` ligada)
@@ -85,6 +87,7 @@ from raio_x.web.empresas import registrar_empresas
 from raio_x.web.empresas_leitura import BaseDeEmpresas
 from raio_x.web.erros import registrar_erros
 from raio_x.web.estrategia import Estrategia, registrar_estrategia
+from raio_x.web.listas import Listas, registrar_listas
 from raio_x.web.investigacoes import (
     FabricaDeInvestigacao,
     InvestigacoesDuraveis,
@@ -245,6 +248,7 @@ def criar_app(
     empresas: BaseDeEmpresas | None = None,
     investigacao: FabricaDeInvestigacao | None = None,
     estrategia: Estrategia | None = None,
+    listas: Listas | None = None,
     sem_bloqueados: SemBloqueados | None = None,
 ) -> FastAPI:
     saida = Path(saida).resolve()
@@ -334,6 +338,7 @@ def criar_app(
     registrar_investigacoes(app, fila_investigacoes)
     registrar_empresas(app, empresas)
     registrar_estrategia(app, estrategia)
+    registrar_listas(app, listas)
 
     @app.get("/api/fila", response_model=None)
     def fila(lote_id: str | None = None) -> dict[str, Any]:

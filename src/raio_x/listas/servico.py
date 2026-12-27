@@ -5,7 +5,7 @@ na mesma transação em que a qualificação vigente é consultada; nada dela é
 Contrato: `docs/engenharia/listas.md`.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -77,6 +77,42 @@ class Projecao:
     acionaveis: tuple[LeadAcionavel, ...]
     nao_conferidos: tuple[ListMembership, ...]
     proxima: Chave | None
+
+
+@dataclass(frozen=True, slots=True)
+class LeadDaPesquisa:
+    """Um Lead presente na lista, qualificado ou não."""
+
+    vinculo: ListMembership
+    ja_entregue: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Pagina[T]:
+    """Itens de uma leitura paginada. `proxima` é o `depois_de` da página seguinte, ou nulo."""
+
+    itens: tuple[T, ...]
+    proxima: tuple[str | int, ...] | None
+
+
+def _pagina[T](
+    linhas: list[Linha],
+    limite: int,
+    montar: Callable[[Linha], T],
+    colunas: tuple[str, ...],
+) -> Pagina[T]:
+    """`linhas` vêm com uma a mais que o limite quando ainda há o que ler."""
+    dentro = linhas[:limite]
+    proxima = None
+    if len(linhas) > limite:
+        proxima = tuple(dentro[-1][coluna] for coluna in colunas)
+    with _lendo():
+        return Pagina(tuple(map(montar, dentro)), proxima)
+
+
+def _limite(limite: int) -> int:
+    exigir(type(limite) is int and 1 <= limite <= LIMITE_MAXIMO)
+    return limite
 
 
 def _agora() -> datetime:
@@ -317,6 +353,141 @@ class ListasGravadas:
                 tuple(map(_evento, eventos)),
             )
 
+    def criar_lista(
+        self, workspace_id: str, list_id: str | None, oferta_id: str, nome: str
+    ) -> tuple[LeadList, bool]:
+        """Cria com o instante de agora. Repetir o mesmo id, oferta e nome não cria outra."""
+        ws = validar_workspace(workspace_id)
+        id_ = self._novo_id() if list_id is None else _texto(list_id)
+        with self._arm.escrevendo():
+            linha = self._arm.obter_lista(ws, id_)
+            if linha is not None:
+                atual = self._montar_lista(linha)
+                if (atual.oferta_id, atual.nome) != (oferta_id, nome):
+                    raise RegistroImutavel("Já existe outra lista com este id.")
+                return atual, False
+            nova = LeadList(ws, id_, oferta_id, nome, self._instante())
+            self.gravar_lista(nova)
+            return nova, True
+
+    def cabecalho(self, workspace_id: str, list_id: str) -> LeadList:
+        """Só a lista, sem vínculos; lista que não existe é `ReferenciaInexistente`."""
+        ws = validar_workspace(workspace_id)
+        return self._lista(ws, _texto(list_id))
+
+    def listas(
+        self,
+        workspace_id: str,
+        *,
+        limite: int,
+        depois_de: tuple[str, str] | None = None,
+    ) -> Pagina[LeadList]:
+        """Por data de criação."""
+        ws = validar_workspace(workspace_id)
+        linhas = self._arm.paginar_listas(ws, depois_de, _limite(limite) + 1)
+        return _pagina(linhas, limite, self._montar_lista, ("criada_em", "list_id"))
+
+    def pesquisa(
+        self,
+        workspace_id: str,
+        list_id: str,
+        *,
+        limite: int,
+        depois_de: Posicao | None = None,
+    ) -> Pagina[LeadDaPesquisa]:
+        """Todos os Leads presentes na lista, qualificados ou não, em ordem de alvo e escopo."""
+        ws = validar_workspace(workspace_id)
+
+        def montar(x: Linha) -> LeadDaPesquisa:
+            return LeadDaPesquisa(
+                _vinculo(x | {"presente": True}), x["entregue_em"] is not None
+            )
+
+        with self._arm.lendo():
+            lista = self._lista(ws, _texto(list_id))
+            linhas = self._arm.listar_presentes(
+                ws, lista.list_id, depois_de, _limite(limite) + 1
+            )
+            return _pagina(linhas, limite, montar, ("alvo_tipo", "alvo_id", "escopo"))
+
+    def historico_da_lista(
+        self,
+        workspace_id: str,
+        list_id: str,
+        *,
+        limite: int,
+        depois_de: tuple[str, str, str, str, int] | None = None,
+    ) -> Pagina[EventoDaLista]:
+        """Entradas e saídas, da mais antiga à mais nova."""
+        ws = validar_workspace(workspace_id)
+        with self._arm.lendo():
+            lista = self._lista(ws, _texto(list_id))
+            linhas = self._arm.paginar_eventos(
+                ws, lista.list_id, depois_de, _limite(limite) + 1
+            )
+            colunas = ("em", "alvo_tipo", "alvo_id", "escopo", "sequencia")
+            return _pagina(linhas, limite, _evento, colunas)
+
+    # ------------------------------------------------------------------ em lote
+    def incluir_varios(
+        self,
+        workspace_id: str,
+        list_id: str,
+        leads: Sequence[tuple[Alvo, str]],
+        *,
+        motivo: MotivoDoHistorico,
+    ) -> tuple[tuple[ListMembership, ...], int]:
+        """Todos ou nenhum. `leads` são pares de alvo e escopo; devolve também quantos mudaram."""
+        return self._em_lote(workspace_id, list_id, leads, self.incluir, motivo)
+
+    def remover_varios(
+        self,
+        workspace_id: str,
+        list_id: str,
+        leads: Sequence[tuple[Alvo, str]],
+        *,
+        motivo: MotivoDoHistorico,
+    ) -> tuple[tuple[ListMembership, ...], int]:
+        """Como `incluir_varios`, para a saída."""
+        return self._em_lote(workspace_id, list_id, leads, self.remover, motivo)
+
+    def _em_lote(
+        self,
+        workspace_id: str,
+        list_id: str,
+        leads: Sequence[tuple[Alvo, str]],
+        operar: Callable[..., ListMembership],
+        motivo: MotivoDoHistorico,
+    ) -> tuple[tuple[ListMembership, ...], int]:
+        ws = validar_workspace(workspace_id)
+        feitos: list[ListMembership] = []
+        mudaram = 0
+        with self._arm.escrevendo():
+            oferta = self._lista(ws, _texto(list_id)).oferta_id
+            for alvo, escopo in dict.fromkeys(leads):
+                chave = Chave(alvo, oferta, escopo)
+                posicao = _posicao(chave)
+                antes = len(self._arm.listar_eventos(ws, list_id, posicao))
+                feitos.append(operar(ws, list_id, chave, motivo=motivo))
+                mudaram += len(self._arm.listar_eventos(ws, list_id, posicao)) - antes
+        return tuple(feitos), mudaram
+
+    def registrar_entregas(
+        self, workspace_id: str, list_id: str, leads: Sequence[tuple[Alvo, str]]
+    ) -> tuple[DeliveryHistory, ...]:
+        """Todas ou nenhuma, de Leads que estão ou já estiveram na lista."""
+        ws = validar_workspace(workspace_id)
+        with self._arm.escrevendo():
+            oferta = self._lista(ws, _texto(list_id)).oferta_id
+            feitas = []
+            for alvo, escopo in dict.fromkeys(leads):
+                chave = Chave(alvo, oferta, escopo)
+                self._conferir_chave(chave)
+                if not self._arm.listar_vinculos(ws, list_id, _posicao(chave)):
+                    raise recusar(CodigoDeRecusa.VINCULO_AUSENTE)
+                feitas.append(self.registrar_entrega(ws, chave))
+            return tuple(feitas)
+
     # ------------------------------------------------------------------ entrega
     def registrar_entrega(self, workspace_id: str, chave: Chave) -> DeliveryHistory:
         """A primeira entrega de cada chave fica; repetir devolve a que já existe."""
@@ -394,6 +565,26 @@ class ListasGravadas:
         """Todos, inclusive os desfeitos, por data de criação."""
         ws = validar_workspace(workspace_id)
         return tuple(map(_gravado, self._arm.listar_bloqueios(ws)))
+
+    def bloqueio(self, workspace_id: str, bloqueio_id: str) -> BloqueioGravado:
+        """Um bloqueio, com quem bloqueou e quem desfez."""
+        ws = validar_workspace(workspace_id)
+        linha = self._arm.obter_bloqueio(ws, _texto(bloqueio_id))
+        if linha is None:
+            raise ReferenciaInexistente("O bloqueio não existe neste Workspace.")
+        return _gravado(linha)
+
+    def pagina_de_bloqueios(
+        self,
+        workspace_id: str,
+        *,
+        limite: int,
+        depois_de: tuple[str, str] | None = None,
+    ) -> Pagina[BloqueioGravado]:
+        """O histórico de bloqueios, uma página por vez."""
+        ws = validar_workspace(workspace_id)
+        linhas = self._arm.paginar_bloqueios(ws, depois_de, _limite(limite) + 1)
+        return _pagina(linhas, limite, _gravado, ("criado_em", "bloqueio_id"))
 
     # ------------------------------------------------------------------ projeção
     def projetar(

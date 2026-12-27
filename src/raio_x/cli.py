@@ -34,7 +34,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, NoReturn, Self
 
 from raio_x.arquivos import (
     VersaoEsquemaInvalida,
@@ -66,7 +66,9 @@ from raio_x.provedores_ia import (
 if TYPE_CHECKING:
     from raio_x.db.sqlite import ArmazenamentoSqlite
     from raio_x.web.empresas_leitura import BaseDeEmpresas
+    from raio_x.listas.servico import ContatosAtuais, Vigente
     from raio_x.web.estrategia import Estrategia
+    from raio_x.web.listas import Listas
     from raio_x.web.prospeccoes import FabricaDeProspeccao
     from raio_x.web.app import SemBloqueados
     from raio_x.web.tarefas import ExecucaoDuravel
@@ -693,6 +695,41 @@ def ligar_bloqueios(
     return sem_bloqueados
 
 
+def _sem_qualificacao(*_args: object) -> NoReturn:
+    raise RuntimeError("A qualificação não está ligada nesta instância.")
+
+
+def ligar_listas(
+    saida: Path | str,
+    workspace_id: str = WORKSPACE_BETA,
+    qualificacao: "Callable[[Any], tuple[Vigente, ContatosAtuais]] | None" = None,
+) -> "Listas":
+    """Raiz de composição das listas (#451): uma conexão por uso, no Workspace do servidor.
+
+    `qualificacao` recebe o armazenamento aberto e devolve a qualificação vigente e os contatos
+    atuais. O `web` ainda não a informa, então os acionáveis respondem indisponível.
+    """
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.listas.servico import ListasGravadas
+    from raio_x.web.listas import Listas
+
+    pasta = pasta_do_banco(Path(saida).resolve())
+
+    @contextmanager
+    def abrir() -> Iterator[ListasGravadas]:
+        with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
+            vigente, contatos = (
+                (_sem_qualificacao, _sem_qualificacao)
+                if qualificacao is None
+                else qualificacao(armazenamento)
+            )
+            yield ListasGravadas(
+                armazenamento.listas, vigente=vigente, contatos=contatos
+            )
+
+    return Listas(workspace_id, abrir, qualificada=qualificacao is not None)
+
+
 def _app_da_web(a, execucao):
     """O app que o servidor entrega; com catálogo configurado, a API de prospecção vem ligada."""
     from raio_x.web.app import criar_app
@@ -708,6 +745,7 @@ def _app_da_web(a, execucao):
             execucao=execucao,
             empresas=empresas,
             estrategia=ligar_estrategia(a.saida),
+            listas=ligar_listas(a.saida),
             investigacao=investigacao,
             sem_bloqueados=sem_bloqueados,
         )
@@ -721,6 +759,7 @@ def _app_da_web(a, execucao):
         execucao=execucao,
         empresas=empresas,
         estrategia=ligar_estrategia(a.saida),
+        listas=ligar_listas(a.saida),
         sem_bloqueados=sem_bloqueados,
     )
 
