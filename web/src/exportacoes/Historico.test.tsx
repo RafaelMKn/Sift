@@ -154,3 +154,49 @@ it("baixar de novo recusado não baixa e diz por quê", async () => {
   ).toHaveTextContent("não foi encontrada");
   expect(baixados).toHaveLength(0);
 });
+
+it("repetição demorada: diz que está em andamento e pede uma vez só", async () => {
+  espiarDownloads();
+  let resolver: (resposta: Response) => void = () => {};
+  const resposta = new Promise<Response>((ok) => {
+    resolver = ok;
+  });
+  const pedidos = servirListas({
+    [DETALHE]: () => json(registro),
+    [REPETIR]: () => resposta,
+  });
+  const user = userEvent.setup();
+  renderComRota(<Exportacao />, {
+    rota: "/exportacoes/x1",
+    caminho: "/exportacoes/:id",
+  });
+  await user.click(
+    await screen.findByRole("button", { name: "Baixar de novo" }),
+  );
+  const botao = within(screen.getByRole("dialog")).getByRole("button", {
+    name: "Conferir e baixar",
+  });
+  await user.click(botao);
+  await user.click(botao);
+
+  expect(botao).toHaveTextContent("Enviando…");
+  expect(envios(pedidos, "/api/exportacoes/x1/repetir")).toHaveLength(1);
+  resolver(json(resultado()));
+  await screen.findByRole("region", { name: "Arquivo gerado" });
+});
+
+it("banco ocupado ao baixar de novo: dá para tentar outra vez", async () => {
+  espiarDownloads();
+  let vez = 0;
+  const { pedidos, user, confirmar } = await baixarDeNovo(() =>
+    vez++ === 0 ? recusa(503, "banco_ocupado", "x") : json(resultado()),
+  );
+  await user.click(confirmar);
+  expect(
+    await within(screen.getByRole("dialog")).findByRole("alert"),
+  ).toHaveTextContent("tente de novo");
+
+  await user.click(confirmar);
+  await screen.findByRole("region", { name: "Arquivo gerado" });
+  expect(envios(pedidos, "/api/exportacoes/x1/repetir")).toHaveLength(2);
+});

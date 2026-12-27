@@ -165,6 +165,64 @@ describe("prévia", () => {
   });
 });
 
+describe("espera longa e banco ocupado", () => {
+  it("prévia demorada: diz que está em andamento e pede uma vez só", async () => {
+    const segunda = adiavel<Response>();
+    let vez = 0;
+    const { pedidos, user } = abrir({
+      [PREVIA]: () => (vez++ === 0 ? json(previa([AURORA])) : segunda.promessa),
+    });
+    const atualizar = await screen.findByRole("button", {
+      name: "Atualizar prévia",
+    });
+    await user.click(atualizar);
+    await user.click(atualizar);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Conferindo os Leads");
+    expect(envios(pedidos, "/api/exportacoes/previa")).toHaveLength(2);
+    segunda.resolver(json(previa([AURORA])));
+    await screen.findByRole("region", { name: "Prévia" });
+  });
+
+  it("banco ocupado na prévia: tentar de novo mantém a finalidade", async () => {
+    let ocupado = false;
+    const { user } = abrir({
+      [PREVIA]: () =>
+        ocupado ? recusa(503, "banco_ocupado", "x") : json(previa([AURORA])),
+    });
+    const opcao = () =>
+      screen.findByRole("radio", { name: "Prospecção comercial" });
+    await user.click(await opcao());
+    ocupado = true;
+    await user.click(screen.getByRole("button", { name: "Atualizar prévia" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("tente de novo");
+
+    ocupado = false;
+    await user.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(await opcao()).toBeChecked();
+  });
+
+  it("banco ocupado ao gerar: a mesma escolha vale na nova tentativa", async () => {
+    espiarDownloads();
+    let vez = 0;
+    const { pedidos, user } = await pedirArquivo({
+      [GERAR]: () =>
+        vez++ === 0 ? recusa(503, "banco_ocupado", "x") : json(resultado()),
+    });
+    await user.click(marcar());
+    await user.click(confirmar());
+    expect(await within(dialogo()).findByRole("alert")).toHaveTextContent(
+      "tente de novo",
+    );
+    expect(marcar()).toBeChecked();
+
+    await user.click(confirmar());
+    await screen.findByRole("heading", { name: "Arquivo gerado" });
+    const [primeiro, segundo] = envios(pedidos, "/api/exportacoes");
+    expect(segundo?.corpo).toEqual(primeiro?.corpo);
+  });
+});
+
 describe("geração", () => {
   it("pede confirmação, diz que não envia e não grava ao cancelar", async () => {
     const { pedidos, user } = await pedirArquivo();
@@ -317,6 +375,8 @@ describe("geração", () => {
     const botao = confirmar();
     await user.click(botao);
     await user.click(botao);
+    expect(botao).toHaveTextContent("Enviando…");
+    expect(botao).toHaveAttribute("aria-disabled", "true");
     resposta.resolver(json(resultado()));
 
     await screen.findByRole("heading", { name: "Arquivo gerado" });

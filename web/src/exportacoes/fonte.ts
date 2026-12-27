@@ -10,6 +10,7 @@ import { lerDetalhe, lerPagina, lerPrevia, lerResultado } from "./leitores";
 import type { Finalidade, Lead } from "./tipos";
 
 export const RECUSAS: Record<string, string> = {
+  banco_ocupado: "O Sift está ocupado agora. Espere um pouco e tente de novo.",
   lista_inexistente: "Esta lista não existe mais. Volte para Listas.",
   vinculo_ausente:
     "Um dos Leads já não está nesta lista. Atualize a prévia e confira de novo.",
