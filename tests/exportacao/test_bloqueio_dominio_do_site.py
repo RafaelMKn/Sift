@@ -17,6 +17,7 @@ from raio_x.evidencias.servico import FONTES_SITE
 from raio_x.exportar import Exportacoes, Unidade
 from raio_x.listas.bloqueio import MotivoDoBloqueio, TipoDeBloqueio
 from raio_x.observacoes import ServicoObservacoes
+from raio_x.site import extracao
 from raio_x.web.app import criar_app
 
 pytestmark = pytest.mark.integracao
@@ -181,8 +182,6 @@ def test_issue_467_bloqueio_de_outro_workspace_nao_influencia(saida, lidas):
         "https://instagram.com/marca",
         "https://wa.me/551155550101",
         "https://mercadolivre.com.br/loja/marca",
-        "https://linktr.ee/marca",
-        "https://guiamais.com.br/marca",
     ],
 )
 def test_issue_467_plataforma_nao_vira_dominio_da_empresa(tmp_path, pagina):
@@ -193,6 +192,18 @@ def test_issue_467_plataforma_nao_vira_dominio_da_empresa(tmp_path, pagina):
     ler_site(banco, b, dominio, pagina=f"{pagina}-b")
 
     assert dominios(banco, a.id, b.id) == {a.id: (), b.id: ()}
+
+
+def test_issue_467_agregador_de_links_nao_vira_dominio_da_empresa(
+    tmp_path, monkeypatch
+):
+    # Os agregadores reais só podem aparecer no módulo deles (#170).
+    monkeypatch.setattr(extracao, "_AGREGADORES", ("example.net",))
+    banco = Banco(tmp_path)
+    a = empresa(banco, "emp-a")
+    ler_site(banco, a, "example.net", pagina="https://example.net/marca")
+
+    assert dominios(banco, a.id) == {a.id: ()}
 
 
 def test_issue_467_fonte_de_catalogo_e_prova_que_nao_sustenta_nao_contam(tmp_path):
