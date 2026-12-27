@@ -54,10 +54,13 @@ def test_lista_inclui_entrega_retira_bloqueia_e_desfaz(
     # Criar a lista.
     pagina.goto(f"{app_url}/listas")
     pagina.get_by_label("Nome da lista").fill("Lojas de dezembro")
-    pagina.get_by_role("button", name="Criar lista").click()
+    pagina.get_by_role("button", name="Criar lista").dblclick()
     titulo = pagina.get_by_role("heading", name="Lojas de dezembro", level=1)
     expect(titulo).to_be_visible()
     endereco = pagina.url
+    pagina.goto(f"{app_url}/listas")
+    expect(pagina.get_by_role("link", name="Lojas de dezembro")).to_have_count(1)
+    pagina.goto(endereco)
     _nada_passa_da_largura(pagina)
 
     # Incluir pela tela Empresas (seleção).
