@@ -323,29 +323,36 @@ class ServicoAnalise:
         try:
             if linha["estado"] == "na_fila":
                 self.ciclo.iniciar(self.ws, run)
-            alvos: dict[Alvo, None] = {}
-            for analise in self._db.analises_da_prospeccao(
-                str(linha["prospecting_run_id"]), Passo.PREPARAR
-            ):
-                gravado = analise["resultado_parcial"]
-                if gravado is None:
-                    continue
-                alvo_lido = _plano_de(json.loads(gravado)["conteudo"]).resolucao.alvo
-                if alvo_lido is not None:
-                    alvos[alvo_lido] = None
-            ofertas = [o.oferta_id for o in self._ofertas()]
-            for alvo_da_vez in alvos:
-                if not posse.renovar(run, geracao, _LEASE_S):
-                    return
-                for oferta_id in ofertas:
-                    self._qualificacao.qualificar(alvo_da_vez, oferta_id)
-            for oferta_id in ofertas:
-                self._qualificacao.ranquear(oferta_id)
+            prospeccao = str(linha["prospecting_run_id"])
+            if not self._requalificar_alvos(prospeccao, run, posse, geracao):
+                return
             self.ciclo.concluir(self.ws, run)
         except Exception:  # noqa: BLE001 — nem a exceção nem a entrada saem da execução.
             self.ciclo.falhar(self.ws, run, "erro_interno")
         finally:
             posse.soltar(run, geracao)
+
+    def _requalificar_alvos(
+        self, prospeccao: str, run: str, posse: PosseSqlite, geracao: int
+    ) -> bool:
+        """`False` quando a posse se perdeu no meio: outro condutor recomeça."""
+        alvos: dict[Alvo, None] = {}
+        for analise in self._db.analises_da_prospeccao(prospeccao, Passo.PREPARAR):
+            gravado = analise["resultado_parcial"]
+            if gravado is None:
+                continue
+            alvo_lido = _plano_de(json.loads(gravado)["conteudo"]).resolucao.alvo
+            if alvo_lido is not None:
+                alvos[alvo_lido] = None
+        ofertas = [o.oferta_id for o in self._ofertas()]
+        for alvo_da_vez in alvos:
+            if not posse.renovar(run, geracao, _LEASE_S):
+                return False
+            for oferta_id in ofertas:
+                self._qualificacao.qualificar(alvo_da_vez, oferta_id)
+        for oferta_id in ofertas:
+            self._qualificacao.ranquear(oferta_id)
+        return True
 
     def _passo_da_qualificacao(self, run: str, item: WorkItem) -> ResultadoDoPasso:
         passo = Passo(item.acao)
@@ -641,17 +648,7 @@ class ServicoAnalise:
                     return False
             return True
         self._item = item
-        pedido = (
-            reanalise.ler_escopo(item.escopo)
-            if item.acao == "preparar_analise"
-            else None
-        )
-        if pedido:
-            feito = self._preparar_reanalise(run, item.escopo, pedido)
-        elif item.acao in _DA_QUALIFICACAO:
-            feito = self._passo_da_qualificacao(run, item)
-        else:
-            feito = self._fazer(passos, item)
+        feito = self._fazer_item(run, item, passos)
         if feito.estado == "concluido":
             return True
         self._guardar_codigo(run, item, feito.codigo)
@@ -663,6 +660,21 @@ class ServicoAnalise:
             self.ciclo.falhar(self.ws, run, "erro_interno")
             return False
         return True
+
+    def _fazer_item(
+        self, run: str, item: WorkItem, passos: analise_passos.Passos
+    ) -> ResultadoDoPasso:
+        """Reanálise, qualificação ou passo comum, pelo que o item pede."""
+        pedido = (
+            reanalise.ler_escopo(item.escopo)
+            if item.acao == "preparar_analise"
+            else None
+        )
+        if pedido:
+            return self._preparar_reanalise(run, item.escopo, pedido)
+        if item.acao in _DA_QUALIFICACAO:
+            return self._passo_da_qualificacao(run, item)
+        return self._fazer(passos, item)
 
     def _guardar_codigo(self, run: str, item: WorkItem, codigo: str | None) -> None:
         """Guarda o código fixo da falha, sem apagar o valor em voo."""
