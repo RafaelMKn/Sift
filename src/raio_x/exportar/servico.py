@@ -90,8 +90,6 @@ def _normalizado(normalizar: Callable[[object], str], valor: object) -> str | No
 _CAMPOS_DE_EVIDENCIA = frozenset(
     {
         "cnpj",
-        "razao_social",
-        "nome_empresarial",
         "situacao_cadastral",
         "cnae_principal",
         "uf",

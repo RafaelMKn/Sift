@@ -4,11 +4,12 @@ from datetime import timedelta
 
 import pytest
 from exportacao_suporte import OFERTA, TELEFONE, VALIDADE, WS_A, Banco
-from test_entrega import linhas, omitidos, registro_em_texto
+from test_entrega import VEDADA, linhas, omitidos, registro_em_texto
 
 from raio_x.exportar import MotivoDeExclusao, MotivoDoCampo, Unidade
 from raio_x.exportar.fila import aplicar_bloqueios, gerar_csv
 from raio_x.listas.bloqueio import MotivoDoBloqueio, TipoDeBloqueio
+from raio_x.mascara_cpf import CPF_MASCARA
 from raio_x.oportunidades import Proposicao
 
 VEDADOS = {
@@ -57,6 +58,34 @@ def test_texto_que_repete_dado_vedado_sai_vazio(banco, campo):
     (membro,) = entrega.previa.incluidos
     assert VEDADOS[campo].casefold() not in entrega.arquivo.casefold()
     assert ("hipotese", MotivoDoCampo.DADO_VEDADO_NO_TEXTO) in omitidos(membro)
+
+
+RAZAO = "Maria Inventada de Souza"
+
+
+@pytest.mark.parametrize("sufixo", ["", f" {CPF_MASCARA}"], ids=["aberta", "mascara"])
+@pytest.mark.parametrize("campo", ["razao_social", "nome_empresarial"])
+def test_razao_social_nao_sai_na_evidencia_e_o_permitido_sai(banco, campo, sufixo):
+    # A razão social é o trecho mais recente e o outro Claim citado continua valendo.
+    entrega = _entrega(banco, valores={campo: RAZAO + sufixo}, ultimo=campo)
+
+    assert RAZAO not in entrega.arquivo
+    assert RAZAO not in registro_em_texto(banco)
+    (linha,) = linhas(entrega.arquivo)
+    assert linha["evidencia"] and linha["fonte"]
+
+
+def test_razao_social_restrita_nao_abre_caminho_para_o_endereco(banco):
+    entrega = _entrega(
+        banco,
+        valores={"razao_social": RAZAO, "endereco": VEDADOS["endereco"]},
+        politicas={"razao_social": VEDADA},
+        ultimo="endereco",
+    )
+
+    assert len(entrega.previa.incluidos) == 1
+    assert VEDADOS["endereco"] not in entrega.arquivo
+    assert RAZAO not in entrega.arquivo
 
 
 GRAFIAS = [
