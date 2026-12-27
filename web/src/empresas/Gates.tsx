@@ -13,8 +13,16 @@ import {
 
 type Dono = (id: string | null) => string;
 
-function Gate({ g }: { g: GatesDaOferta["gates"][number] }) {
-  const { texto, classe } = resultadoDoGate(g.resultado, g.codigo);
+type UmGate = GatesDaOferta["gates"][number];
+
+// O gate é o gravado; a situação confere os bloqueios agora (#431).
+const comBloqueioNovo = (estado: string, g: UmGate) =>
+  estado === "blocked" && g.gate === "bloqueios" && g.resultado === "passou";
+
+function Gate({ g, bloqueioNovo }: { g: UmGate; bloqueioNovo: boolean }) {
+  const { texto, classe } = bloqueioNovo
+    ? { texto: "Bloqueio novo", classe: "err" }
+    : resultadoDoGate(g.resultado, g.codigo);
   return (
     <li data-gate={g.gate}>
       <p>
@@ -22,7 +30,9 @@ function Gate({ g }: { g: GatesDaOferta["gates"][number] }) {
         <span className={`tag dot ${classe}`}>{texto}</span>
       </p>
       <p className="muted">
-        {motivoDoGate(g.codigo)}
+        {bloqueioNovo
+          ? "Há um bloqueio criado depois da última avaliação."
+          : motivoDoGate(g.codigo)}
         {g.acao !== null && ` O que resolve: ${acaoDoGate(g.acao)}.`}
       </p>
     </li>
@@ -57,7 +67,11 @@ export function ListaDeGates({
           </p>
           <ul className="emp-itens">
             {o.gates.map((g) => (
-              <Gate key={g.gate} g={g} />
+              <Gate
+                key={g.gate}
+                g={g}
+                bloqueioNovo={comBloqueioNovo(o.estado, g)}
+              />
             ))}
           </ul>
         </li>

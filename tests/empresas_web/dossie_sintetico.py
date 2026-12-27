@@ -100,7 +100,9 @@ class Dossie:
             alvo=Alvo("company", company_id),
         )
 
-    def ler_contato(self, company_id: str, campo: str, valor: str) -> None:
+    def ler_contato(
+        self, company_id: str, campo: str, valor: str, alvo: Alvo | None = None
+    ) -> None:
         """Uma leitura de contato, como a ficha da empresa mostra."""
         recurso = self.empresas.registrar_recurso(
             self.ws, "dominio", "example.com"
@@ -125,7 +127,7 @@ class Dossie:
             valor=valor,
             versao_extracao="1",
             lido_em=AGORA,
-            alvo=Alvo("company", company_id),
+            alvo=alvo or Alvo("company", company_id),
         )
 
     def afirmar(

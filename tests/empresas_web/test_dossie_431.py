@@ -20,6 +20,7 @@ from test_qualificacao_servico import Cenario  # noqa: E402
 from raio_x import cli  # noqa: E402
 from raio_x.db import sqlite as banco  # noqa: E402
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco  # noqa: E402
+from raio_x.empresas import Alvo  # noqa: E402
 from raio_x.listas import MotivoDoBloqueio, TipoDeBloqueio  # noqa: E402
 from raio_x.listas.bloqueio import Bloqueio  # noqa: E402
 from raio_x.listas.servico import ListasGravadas  # noqa: E402
@@ -162,6 +163,45 @@ def test_telefone_ilegivel_so_fica_oculto_com_bloqueio_ativo(
     with cliente(tmp_path, monkeypatch) as api:
         _, texto = ler(api, FICHA)
     assert ("ramal interno" not in texto) is oculto
+
+
+@pytest.mark.parametrize("rota", [FICHA, DOSSIE])
+def test_unidade_bloqueada_oculta_o_contato_dela_e_nao_o_da_empresa(
+    tmp_path, monkeypatch, rota
+):
+    saida = tmp_path / "saida"
+    semear_completa(saida)
+    d = Dossie(saida, prefixo="u")
+    try:
+        unidade = d.empresas.registrar_estabelecimento(
+            WS, "empresa-dossie"
+        ).entidade.establishment_id
+        run = d.investigacao()
+        for alvo, numero in (
+            (Alvo("establishment", unidade), BLOQUEADO),
+            (None, LIVRE),
+        ):
+            d.ler_contato("empresa-dossie", "telefone", numero, alvo=alvo)
+            d.afirmar("empresa-dossie", "telefone", numero, run=run, alvo=alvo)
+    finally:
+        d.fechar()
+    with cliente(tmp_path, monkeypatch) as api:
+        _, antes = ler(api, rota)
+    assert "5555-0101" in antes and LIVRE in antes
+
+    bloquear(saida, TipoDeBloqueio.ESTABLISHMENT, unidade)
+    with cliente(tmp_path, monkeypatch) as api:
+        corpo, texto = ler(api, rota)
+
+    assert "5555-0101" not in texto
+    if rota == FICHA:
+        lidos = [c for c in corpo["contatos"] if c["campo"] == "telefone"]
+        livres = [c["leitura"]["valor"] for c in lidos if not c["bloqueado"]]
+        assert [v for v in livres if v] == [LIVRE]
+        assert [c["establishment_id"] for c in lidos if c["bloqueado"]] == [unidade]
+    else:
+        lidas = [a for a in corpo["afirmacoes"] if a["valor"] == LIVRE]
+        assert len(lidas) == 1 and not lidas[0]["contato_bloqueado"]
 
 
 #: Escritas do contato bloqueado que só a regra do CSV pegava, e o par livre de cada uma.
@@ -320,6 +360,34 @@ def test_os_oito_gates_da_qualificacao_vigente_chegam_com_o_motivo(
     (cobertura,) = corpo["cobertura"]
     assert cobertura["tipo_negocio"] is not None
     assert any(g["aplicaveis"] for g in cobertura["grupos"])
+
+
+def test_bloqueio_depois_da_qualificacao_muda_a_situacao_e_nao_o_gate(
+    tmp_path, monkeypatch
+):
+    """A premissa da tela: o gate gravado segue `passou` até o bloqueio ser desfeito."""
+    company, _ = analisada(tmp_path, monkeypatch)
+    rota = f"/api/empresas/{company}/dossie"
+
+    def lido() -> tuple[str, str]:
+        with da_analise(tmp_path, monkeypatch) as api:
+            (oferta,) = ler(api, rota)[0]["gates"]
+        gate = next(g for g in oferta["gates"] if g["gate"] == "bloqueios")
+        return oferta["estado"], gate["resultado"]
+
+    bloquear(tmp_path / "saida", TipoDeBloqueio.COMPANY, company, ws=WS_DA_ANALISE)
+    assert lido() == ("blocked", "passou")
+
+    arm = ArmazenamentoSqlite.abrir(pasta_do_banco(tmp_path / "saida"))
+    try:
+        listas = ListasGravadas(
+            arm.listas, vigente=lambda *_: None, contatos=lambda *_: None
+        )
+        (gravado,) = listas.historico_de_bloqueios(WS_DA_ANALISE)
+        listas.desfazer(WS_DA_ANALISE, gravado.bloqueio.bloqueio_id, autor="pessoa")
+    finally:
+        arm.fechar()
+    assert lido() == ("actionable", "passou")
 
 
 def test_outro_workspace_nao_aparece_nos_gates(tmp_path, monkeypatch):

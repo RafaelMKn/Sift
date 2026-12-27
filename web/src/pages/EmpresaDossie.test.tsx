@@ -300,6 +300,26 @@ describe("gates e cobertura", () => {
     },
   );
 
+  it.each([
+    ["blocked", "passou", "Bloqueio novo"],
+    ["actionable", "passou", "Passou"],
+    ["blocked", "bloqueado", "Bloqueado"],
+  ])(
+    "com situação %s e gate de bloqueios %s, o gate diz %s",
+    async (estado, resultado, rotulo) => {
+      const dossie = comGates([["bloqueios", resultado, "atendido"]]);
+      dossie.gates[0].estado = estado;
+      abrir(() => json(dossie));
+      const r = await regiao("Gates");
+      const gate = within(r.getByText("Bloqueios").closest("li")!);
+      expect(gate.getByText(rotulo)).toBeInTheDocument();
+      expect(
+        r.queryByText("Há um bloqueio criado depois da última avaliação.") !==
+          null,
+      ).toBe(rotulo === "Bloqueio novo");
+    },
+  );
+
   it("diz a ação que resolve e que não há qualificação", async () => {
     const dossie = comGates([["contato", "desconhecido", "sem_dado"]]);
     dossie.gates[0].gates[0] = {
