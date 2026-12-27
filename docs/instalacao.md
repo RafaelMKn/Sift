@@ -118,6 +118,83 @@ curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8000/
 
 Abra `http://127.0.0.1:8000` no navegador. A página pede a fonte Outfit ao Google Fonts; sem rede, usa a fonte do sistema.
 
+## Catálogo de empresas
+
+A busca de empresas lê um **catálogo publicado**: uma pasta com os dados abertos já preparados pelo [importador](engenharia/catalogo.md#cli-do-catálogo-parte-4). Ele não vem com o Sift: é publicado numa máquina e copiado para a de uso. Sem ele a aplicação sobe, mas a busca responde 503.
+
+Os comandos abaixo são para Linux, nos modos A e B. Publicar, reverter ou podar uma versão do catálogo exige Linux ou macOS; no Windows só a leitura funciona ([limites conhecidos](engenharia/catalogo.md#limites-conhecidos)). O modo B só roda em Linux.
+
+**O catálogo traz nome de pessoa física** (empresário individual, como o MEI). Guarde-o numa pasta fechada para os outros usuários da máquina, fora do clone e de `saida/`. Este guia usa `~/.local/share/sift-local/catalogo`.
+
+### Levar o catálogo
+
+Na máquina que publicou, empacote a pasta do catálogo, que é a que tem o arquivo `ATUAL`, e grave o SHA-256 ao lado:
+
+```bash
+(umask 077 && tar -C /caminho/do/catalogo --exclude=./staging --exclude=./uso -czf catalogo-rj-1.tar.gz . &&
+  sha256sum catalogo-rj-1.tar.gz > catalogo-rj-1.tar.gz.sha256)
+```
+
+Na máquina de uso, crie a pasta `~/backups-sift` com `install -d -m 700 ~/backups-sift` e leve os dois arquivos para ela. Depois confira o pacote e extraia numa pasta **nova**:
+
+```bash
+(cd ~/backups-sift && sha256sum -c catalogo-rj-1.tar.gz.sha256) &&
+  install -d -m 700 ~/.local/share/sift-local ~/.local/share/sift-local/catalogo &&
+  mkdir -m 700 ~/.local/share/sift-local/catalogo/rj-1 &&
+  tar -xzf ~/backups-sift/catalogo-rj-1.tar.gz --no-overwrite-dir -C ~/.local/share/sift-local/catalogo/rj-1
+```
+
+Se o SHA-256 não bater ou a pasta já existir, o comando para ali. A opção `--no-overwrite-dir` mantém a pasta fechada: sem ela, o `tar` copia as permissões da pasta de origem. Guarde o pacote e o `.sha256`, com uma cópia em outro disco: o backup do Sift não cobre o catálogo.
+
+### Conferir a cópia
+
+Use o `sift` do seu modo. Ele confere cada arquivo da versão vigente contra o manifesto e mostra a versão e a fonte de cada tabela:
+
+```bash
+# modo A, na pasta do clone
+.venv/bin/sift catalogo situacao --raiz ~/.local/share/sift-local/catalogo/rj-1
+# modo B
+~/.local/share/sift-local/atual/.venv/bin/sift catalogo situacao --raiz ~/.local/share/sift-local/catalogo/rj-1
+```
+
+Se aparecer `Execução recusada:`, não use a cópia: extraia o pacote em outra pasta nova. Se repetir, gere o pacote de novo na origem.
+
+### Ligar ao app
+
+Grave o caminho no `.env` do seu modo e reinicie a aplicação:
+
+```bash
+# modo A, na pasta do clone
+echo "SIFT_CATALOGO_RAIZ=$HOME/.local/share/sift-local/catalogo/rj-1" >> .env
+# modo B
+echo "SIFT_CATALOGO_RAIZ=$HOME/.local/share/sift-local/catalogo/rj-1" >> ~/.local/share/sift-local/.env
+```
+
+O caminho tem de ser absoluto, sem `~`: o Sift não o expande. No comando acima, o terminal já grava o caminho completo no lugar de `$HOME`. O `subir.sh` não tem opção para o catálogo. Quem sobe direto pelo comando pode usar `raio-x web --catalogo RAIZ`, que vence a variável.
+
+### Confirmar que a busca responde
+
+Com a aplicação no ar:
+
+```bash
+curl -sS -X POST http://127.0.0.1:8000/api/prospeccoes -H 'Content-Type: application/json' \
+  -d '{"plano":{"ufs":["RJ"],"meta":5,"orcamento":50},"confirmacao_orcamento":{"meta":5,"orcamento":50}}'; echo
+```
+
+O pedido cria uma prospecção de teste, que fica gravada. Nenhum site é lido.
+
+| Resposta | O que significa | O que fazer |
+| --- | --- | --- |
+| Um JSON com `total` maior que zero | A busca está lendo o catálogo | Nada |
+| 503 `prospeccao_indisponivel` | A aplicação não recebeu o caminho do catálogo | Confira a linha no `.env` do seu modo e reinicie |
+| 503 `fonte_indisponivel` | O caminho não tem uma versão publicada que passe na conferência | Confira o caminho, que tem de ser absoluto, e rode `catalogo situacao` nele |
+
+Na tela de prospecção, o primeiro erro aparece como "A prospecção não está ligada nesta instância do app" e o segundo como "A fonte de candidatos não abriu".
+
+### Atualizar o catálogo e voltar
+
+Leve a versão nova pelos mesmos passos, com outro número (`catalogo-rj-2.tar.gz`, pasta `rj-2`), troque o caminho **na linha que já existe** no `.env` e reinicie. Para voltar, aponte de novo para a pasta anterior. Apague a pasta antiga só quando não precisar mais dela.
+
 ## Levar os dados do clone
 
 Para passar do modo A para o B sem perder dados, feche a aplicação e rode, na pasta do clone, **antes** da primeira implantação. As duas primeiras linhas fecham a raiz e a pasta de dados para os outros usuários da máquina; a restauração repete no destino a permissão que a pasta tinha no backup:
@@ -133,4 +210,4 @@ A `saida/` do clone continua onde estava. Se o destino já tiver dados, a restau
 
 ## Desinstalar
 
-Pare a aplicação e faça um [backup](engenharia/runbooks/operacao-beta.md#fazer-backup) se quiser guardar os dados. Depois apague à mão a pasta do clone e, no modo B, `~/.local/share/sift-local`, que contém também os dados, o `.env` e os backups automáticos. Os backups que você fez à mão ficam em `~/backups-sift`; apague-os também, se não for guardá-los.
+Pare a aplicação e faça um [backup](engenharia/runbooks/operacao-beta.md#fazer-backup) se quiser guardar os dados. Depois apague à mão a pasta do clone e `~/.local/share/sift-local`, que tem o catálogo e, no modo B, também os dados, o `.env` e os backups automáticos. Os backups que você fez à mão e o pacote do catálogo ficam em `~/backups-sift`; apague-os também, se não for guardá-los.

@@ -87,6 +87,8 @@ O script restaura o backup feito na última implantação e volta `atual` para a
 
 A reversão volta uma versão só e vale uma vez por implantação. Na primeira implantação não há versão anterior: o caminho de volta é [restaurar um backup](#restaurar) ou voltar ao clone. Mais casos no [runbook de rollback](rollback.md).
 
+Este caminho foi ensaiado em 27/12/2026 num `HOME` temporário, com dados sintéticos: de `ebcbdb0` (banco na migração 0014) para `18721a5` (0018) e de volta. A reversão restaurou o backup, e a versão antiga voltou a abrir os dados; sobre o banco já migrado, ela recusa subir. O ensaio completo, com as duas implantações, levou 127 s; o `reverter.sh`, 3 s ([PR #515](https://github.com/RafaelMKn/Sift/pull/515)).
+
 ## Ligar e desligar a leitura de sites
 
 A leitura vem **desligada**: a investigação confirma o limite e fica na fila, sem abrir conexão com o site. Antes da primeira leitura de um site real, cumpra o [checklist](checklist-release-beta.md#primeira-leitura-real-de-um-site). O que a leitura faz está na [instalação](../../instalacao.md#ligar-a-leitura-de-sites).
@@ -125,7 +127,7 @@ O comando cria a pasta, se faltar, e imprime o caminho do arquivo `sift-backup-<
 O backup cobre `saida/`, com os dois bancos SQLite. Ficam de fora:
 
 - o `.env`, com as chaves: guarde-as num cofre de senhas;
-- o [catálogo regional](../catalogo.md), se a raiz dele estiver fora de `saida/`: o caminho de volta é reimportar ou `sift catalogo reverter`;
+- o [catálogo regional](../catalogo.md), se a raiz dele estiver fora de `saida/`, como no [guia de instalação](../../instalacao.md#catálogo-de-empresas): guarde à parte o pacote e o SHA-256. Na máquina que publica, o caminho de volta é reimportar ou `sift catalogo reverter`;
 - o código, que volta pela tag.
 
 ## Restaurar
@@ -165,6 +167,10 @@ Cópia com páginas lidas de sites tem prazo: descarte em até sete dias (168 ho
 | `SIFT_LER_SITES aceita só o valor 1.` | A variável tem outro valor, inclusive vazio | Apague a variável para desligar, ou use `1` para ligar |
 | `provedor de IA ativo não confirmado` | Falta a chave do provedor ativo | Preencha o `.env` certo ([configurar a IA](../../instalacao.md#configurar-a-ia)) e reinicie. Sem chave, a verificação fica pendente |
 | A chave está no `.env` da raiz e o aviso continua | Há outro `.env` dentro da pasta da versão (versões anteriores o criavam ao subir sem `--rapido`) | Apague `"$SIFT_LOCAL_ROOT/atual/.env"` e reinicie com `--rapido` |
+| A busca de empresas diz `A prospecção não está ligada nesta instância do app` (503 `prospeccao_indisponivel`) | A aplicação não recebeu o caminho do catálogo | [Ligue o catálogo](../../instalacao.md#ligar-ao-app) e reinicie |
+| A busca de empresas diz `A fonte de candidatos não abriu` (503 `fonte_indisponivel`) | O caminho está errado (por exemplo, com `~`) ou a versão publicada não passa na conferência | [Confira a cópia](../../instalacao.md#conferir-a-cópia) com o mesmo caminho que está no `.env` |
+| `Execução recusada: não há versão publicada neste catálogo.` | A pasta não é a do catálogo ou o pacote não foi extraído nela | Aponte para a pasta que tem o arquivo `ATUAL`, ou extraia o pacote numa pasta nova |
+| `Execução recusada: a versão do catálogo não passou na conferência do manifesto.` | Um arquivo da versão faltou ou mudou | Não edite os arquivos: extraia o pacote em outra pasta nova |
 | A fila aparece vazia depois de subir | `SAIDA` não foi definida ou aponta para outra pasta | Compare `saida` em `/api/status` com a pasta esperada |
 | `/` responde `{"detail":"Not Found"}` e `/api/status` funciona | Falta `web/dist` | No clone, rode `./subir.sh` sem `--rapido`. No modo B, implante a tag de novo |
 | `Servidor recusado: Migração aplicada … ou o banco é de uma versão mais nova do Sift.` | O código é mais antigo que os dados | Suba a versão mais nova ou [volte de versão](#voltar-de-versão) pelo script |
@@ -206,5 +212,6 @@ Não há recomendação em números aqui. O que foi medido usa [amostra sintéti
 | Tempo e custo de IA por Lead | Não medidos ([lacunas](../../coleta/medicao-orquestrador.md#lacunas)) |
 | Limites definitivos de saltos, páginas e ações por investigação | Os [sugeridos](../investigacao.md#limites-sugeridos) são hipótese; calibração na [#339](https://github.com/RafaelMKn/Sift/issues/339) |
 | Apagar um contato e tratar backups antigos | [#477](https://github.com/RafaelMKn/Sift/issues/477) |
+| Crédito da Receita Federal e do OpenStreetMap no CSV exportado; até lá o arquivo sai sem ele | [#520](https://github.com/RafaelMKn/Sift/issues/520) |
 | Jornada completa, do objetivo ao CSV | [#516](https://github.com/RafaelMKn/Sift/issues/516) (prova pela API) e [#56](https://github.com/RafaelMKn/Sift/issues/56) (prova pela tela) |
 | Carga real do catálogo do RJ | [#116](https://github.com/RafaelMKn/Sift/issues/116), com decisão do Rafael |

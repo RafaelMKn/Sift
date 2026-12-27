@@ -42,7 +42,7 @@ Preenchido por:
   - Resultado:
 - [ ] **Só as fontes permitidas.** Quem: QA. Como verificar: `.venv/bin/pytest -q tests/pistas/test_politica_direitos.py` passa, o que prova que os direitos no código seguem o [manifesto de fontes](../../coleta/politicas-fontes.md). Fonte de prioridade P1 indisponível não impede o release se os gates estiverem satisfeitos.
   - Resultado:
-- [ ] **Aviso ao operador nas notas.** Quem: DevOps. Como verificar: as notas do release trazem as duas frases da [política de fontes](operacao-beta.md#política-de-fontes-em-resumo) (termos de uso e coleta só HTTP) e o link de [arquivos antigos com razão social e CPF](operacao-beta.md#arquivos-antigos-com-razão-social-e-cpf).
+- [ ] **Aviso ao operador nas notas.** Quem: DevOps. Como verificar: as notas do release trazem as duas frases da [política de fontes](operacao-beta.md#política-de-fontes-em-resumo) (termos de uso e coleta só HTTP), o link de [arquivos antigos com razão social e CPF](operacao-beta.md#arquivos-antigos-com-razão-social-e-cpf) e a informação de que a instalação foi ensaiada só em Linux.
   - Resultado:
 
 ## Marca, licença e atribuições
@@ -59,11 +59,11 @@ Preenchido por:
   - Resultado:
 - [ ] **Atribuição do OpenStreetMap.** Quem: QA. Como verificar: o mesmo comando mostra, na tabela do OSM, a licença ODbL e "Dados do OpenStreetMap e seus contribuidores, licença ODbL". O texto exato ainda está a confirmar ([pergunta P2](../../coleta/politicas-fontes.md#perguntas-a-confirmar)).
   - Resultado:
-- [ ] **Exportação com atribuição.** Quem: QA. Como verificar: exporte com dados sintéticos pela tela (abra a lista e use **Exportar CSV**) ou pelas [rotas](../exportacao.md#rotas), e abra o arquivo. As [colunas](../exportacao.md#arquivo) não incluem atribuição, e `fonte` traz o endereço da página e o horário da coleta. Se o arquivo leva campo da RFB ou do OSM, a atribuição de cada fonte tem de ir junto, e os campos do OSM saem sob a ODbL ([decisões 3 e 4](../../coleta/politicas-fontes.md#decisões-registradas)); sem isso, o item fica desmarcado.
+- [ ] **Exportação com atribuição.** Quem: QA. Como verificar: exporte com dados sintéticos pela tela (abra a lista e use **Exportar CSV**) ou pelas [rotas](../exportacao.md#rotas), e abra o arquivo. Se o arquivo leva campo da RFB ou do OSM, a atribuição de cada fonte tem de ir junto, e os campos do OSM saem sob a ODbL ([decisões 3 e 4](../../coleta/politicas-fontes.md#decisões-registradas)). A [#520](https://github.com/RafaelMKn/Sift/issues/520) leva esse crédito para uma coluna `atribuicao`, com o texto dos dois itens acima e, entre parênteses, as colunas que vieram de cada fonte. A coluna `fonte`, com o endereço da página e o horário da coleta, não é o crédito. Enquanto a #520 não entrar, o item fica desmarcado.
   - Resultado:
 - [ ] **Nome e identidade.** Quem: QA. Como verificar: `.venv/bin/pytest -q tests/test_identidade_sift.py` e `(cd web && npx vitest run src/styles/contrato-css.test.ts)` passam (nome Sift no pacote e nenhum nome antigo na interface). O título da página, o cabeçalho e o release dizem Sift.
   - Resultado:
-- [ ] **Uso da marca.** Quem: Rafael. Como verificar: há um comentário dele no GitHub dizendo se o release precisa de regra de uso do nome Sift e do símbolo. A AGPL-3.0 cobre o código; o repositório não tem política de marca, e o registro do nome não foi verificado.
+- [ ] **Uso da marca.** Quem: Tech Lead. Como verificar: a [decisão registrada na #57](https://github.com/RafaelMKn/Sift/issues/57#issuecomment-8128032724) diz que o Beta sai sem regra de uso do nome Sift e do símbolo. A AGPL-3.0 cobre o código; o repositório não tem política de marca. Conferir o registro do nome antes de divulgar o produto fica para depois do Beta.
   - Resultado:
 - [ ] **Fontes tipográficas.** Quem: DevOps. Como verificar: `git ls-files | grep -iE '\.(woff2?|ttf|otf)$'` não acha nada, ou cada arquivo achado tem a licença ao lado. Hoje a interface pede a Outfit ao Google Fonts e nenhuma fonte é distribuída no repositório.
   - Resultado:
@@ -89,11 +89,9 @@ cd / && rm -rf -- "${ENSAIO:?}"
   - Resultado:
 - [ ] **Backup e restauração.** Quem: DevOps. Como verificar: siga [Fazer backup](operacao-beta.md#fazer-backup) e [Restaurar](operacao-beta.md#restaurar); o bloco de conferência imprime `igual`.
   - Resultado:
-- [ ] **Atualização e volta de versão.** Quem: DevOps. Como verificar: num clone temporário, crie duas tags locais (sem enviar), implante a segunda sobre a primeira, mude um dado e rode `scripts/reverter.sh`; `atual` volta à primeira e o dado volta ao valor anterior.
+- [ ] **Atualização e volta de versão.** Quem: DevOps. Como verificar: num clone temporário, crie duas tags locais (sem enviar). Implante a primeira, suba e pare. Implante a segunda, suba-a sobre os mesmos dados e pare. Mude um dado e rode `scripts/reverter.sh`: `atual` volta à primeira, o dado volta ao valor anterior e a primeira versão sobe de novo. Se a segunda traz migração nova, a tabela `schema_migracao`, lida numa cópia de `saida/banco/`, ganha a migração quando a segunda sobe e a perde depois da reversão.
   - Resultado:
 - [ ] **Implantação que falha não derruba a versão ativa.** Quem: DevOps. Como verificar: `.venv/bin/pytest -q tests/engenharia/test_ef_17_release_rollback.py` passa.
-  - Resultado:
-- [ ] **Subida no Windows provada.** Quem: DevOps, num runner do CI, ou na prova manual do piloto. Como verificar: numa máquina Windows, fora do bloco acima, o log de `.\subir.ps1 -SemNavegador` mostra o servidor no ar, `/api/status` responde e nenhum `.env` vazio é criado numa versão instalada (pasta com `.implantacao`).
   - Resultado:
 - [ ] **Caminho de volta combinado.** Quem: DevOps. Como verificar: a issue do release diz qual versão e qual backup valem se algo der errado. No primeiro release não há versão anterior: o caminho é restaurar o backup e voltar ao clone.
   - Resultado:
@@ -106,13 +104,15 @@ Cada item precisa de um comentário ou aprovação da conta `RafaelMKn`, escrito
 
 - [ ] **Aprovar a versão, o commit e as notas.** Quem: Rafael. Como verificar: link do comentário dele citando a tag e o SHA.
   - Resultado:
-- [ ] **Provar com IA real.** Quem: Rafael, na máquina dele e com a chave dele. Como verificar: siga a [#513](https://github.com/RafaelMKn/Sift/issues/513), que traz o comando dos testes `llm` e a consulta real, e registre lá o resultado. A chave precisa estar no ambiente do terminal: só no `.env` não basta para todos os testes. A consulta que lê um site real espera a [primeira leitura](#primeira-leitura-real-de-um-site).
+- [ ] **Provar com IA real.** Quem: Rafael, na máquina dele e com a chave dele. Como verificar: siga a [#513](https://github.com/RafaelMKn/Sift/issues/513), que traz o comando dos testes `llm` e a consulta real, e registre lá o resultado. A chave precisa estar no ambiente do terminal: só no `.env` não basta para todos os testes. A consulta que lê um site real espera a [primeira leitura](#primeira-leitura-real-de-um-site) e usa uma pasta de dados separada, fora do clone e apagada no fim; o passo a passo está na #513.
   - Resultado:
 - [ ] **Criar a tag, o que já publica o release.** Quem: Rafael, ou quem ele autorizar por escrito. O envio da tag dispara o workflow [Release](../../../.github/workflows/release.yml), que cria o release na hora, sem rascunho ([passo a passo](release.md#gerar-o-release)). Como verificar: `git ls-remote --tags origin v1.2.3` mostra o SHA aprovado.
   - Resultado:
 - [ ] **Implantar na máquina de operação (deploy).** Quem: Rafael. Como verificar: `readlink ~/.local/share/sift-local/atual` mostra a tag e `/api/status` responde.
   - Resultado:
 - [ ] **Fazer a carga real do catálogo.** Quem: Rafael decide. Como verificar: [#313](https://github.com/RafaelMKn/Sift/issues/313) (máscara de CPF) fechada antes; decisão e resultado registrados na [#116](https://github.com/RafaelMKn/Sift/issues/116).
+  - Resultado:
+- [ ] **Catálogo copiado e ligado.** Quem: Rafael, na máquina de uso, depois da carga real. Como verificar: siga [Catálogo de empresas](../../instalacao.md#catálogo-de-empresas): `sift catalogo situacao` passa na cópia, o `.env` tem `SIFT_CATALOGO_RAIZ` com caminho absoluto e a busca devolve empresas. O pacote e o SHA-256 ficam guardados à parte, porque o backup não cobre o catálogo.
   - Resultado:
 - [ ] **Usar dados reais no piloto.** Quem: Rafael. Como verificar: link do comentário dele. Dado real não entra no repositório, em issue nem neste checklist.
   - Resultado:
@@ -123,7 +123,7 @@ Cada bloco vale no momento do seu título, mesmo que a tag já exista. A leitura
 
 ### Primeira leitura real de um site
 
-- [ ] **Pré-requisitos fechados.** Quem: Tech Lead. Como verificar: [#457](https://github.com/RafaelMKn/Sift/issues/457), [#458](https://github.com/RafaelMKn/Sift/issues/458), [#459](https://github.com/RafaelMKn/Sift/issues/459), [#467](https://github.com/RafaelMKn/Sift/issues/467), [#470](https://github.com/RafaelMKn/Sift/issues/470), [#475](https://github.com/RafaelMKn/Sift/issues/475), [#485](https://github.com/RafaelMKn/Sift/issues/485), [#489](https://github.com/RafaelMKn/Sift/issues/489), [#495](https://github.com/RafaelMKn/Sift/issues/495), [#332](https://github.com/RafaelMKn/Sift/issues/332) e [#463](https://github.com/RafaelMKn/Sift/issues/463) fechadas como concluídas, com a correção no commit implantado.
+- [ ] **Pré-requisitos fechados.** Quem: Tech Lead. Como verificar: [#457](https://github.com/RafaelMKn/Sift/issues/457), [#458](https://github.com/RafaelMKn/Sift/issues/458), [#459](https://github.com/RafaelMKn/Sift/issues/459), [#467](https://github.com/RafaelMKn/Sift/issues/467), [#470](https://github.com/RafaelMKn/Sift/issues/470), [#475](https://github.com/RafaelMKn/Sift/issues/475), [#485](https://github.com/RafaelMKn/Sift/issues/485), [#489](https://github.com/RafaelMKn/Sift/issues/489), [#495](https://github.com/RafaelMKn/Sift/issues/495), [#332](https://github.com/RafaelMKn/Sift/issues/332), [#463](https://github.com/RafaelMKn/Sift/issues/463) e [#518](https://github.com/RafaelMKn/Sift/issues/518) fechadas como concluídas, com a correção no commit implantado.
   - Resultado:
 - [ ] **Ligar a leitura.** Quem: Rafael. Como verificar: siga [Ligar e desligar a leitura de sites](operacao-beta.md#ligar-e-desligar-a-leitura-de-sites) e reinicie.
   - Resultado:
@@ -134,7 +134,9 @@ Cada bloco vale no momento do seu título, mesmo que a tag já exista. A leitura
 
 ### Antes do piloto
 
-- [ ] **Lista grande e exportação prontas.** Quem: Tech Lead. Como verificar: [#471](https://github.com/RafaelMKn/Sift/issues/471), [#499](https://github.com/RafaelMKn/Sift/issues/499), [#509](https://github.com/RafaelMKn/Sift/issues/509) e [#514](https://github.com/RafaelMKn/Sift/issues/514) concluídas, e o [runbook de operação](operacao-beta.md#pendências-do-beta) informa os tempos medidos na #471 com cem e com mil empresas numa prospecção, com o link da medição.
+- [ ] **Lista grande e exportação prontas.** Quem: Tech Lead. Como verificar: [#471](https://github.com/RafaelMKn/Sift/issues/471), [#499](https://github.com/RafaelMKn/Sift/issues/499), [#509](https://github.com/RafaelMKn/Sift/issues/509), [#514](https://github.com/RafaelMKn/Sift/issues/514) e [#520](https://github.com/RafaelMKn/Sift/issues/520) concluídas, e o [runbook de operação](operacao-beta.md#pendências-do-beta) informa os tempos medidos na #471 com cem e com mil empresas numa prospecção, com o link da medição.
+  - Resultado:
+- [ ] **Subida no Windows provada.** Quem: DevOps, na prova manual do piloto. Como verificar: na máquina Windows de quem vai usar, o log de `.\subir.ps1 -SemNavegador` mostra o servidor no ar, `/api/status` responde e nenhum `.env` vazio é criado numa versão instalada (pasta com `.implantacao`).
   - Resultado:
 
 ### Antes do primeiro dado real
