@@ -2,8 +2,10 @@
 
 import csv
 import io
-from collections.abc import Callable, Iterable, Sequence
+import re
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from raio_x.erros import ErroSift
 from raio_x.exportar.texto import EMAIL, legivel, sequencias
@@ -201,8 +203,176 @@ def _sem_bloqueados_no_texto(
     return ({**loja, **sujas} if total else loja), total
 
 
+# Onde cada provedor escreve o perfil: depois de qual começo do caminho vem o nome. Host fora
+# daqui não tem página reconhecida, e o bloqueio vale pelo provedor inteiro (#489).
+_NA_RAIZ: tuple[tuple[str, ...], ...] = ((),)
+_FORMAS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "instagram.com": _NA_RAIZ,
+    "facebook.com": (("pages",), ("p",), ()),
+    "tiktok.com": _NA_RAIZ,
+    "x.com": _NA_RAIZ,
+    "twitter.com": _NA_RAIZ,
+    "linktr.ee": _NA_RAIZ,
+    "beacons.ai": _NA_RAIZ,
+    "bio.link": _NA_RAIZ,
+    "g.page": _NA_RAIZ,
+    "maps.app.goo.gl": _NA_RAIZ,
+    "wa.me": _NA_RAIZ,
+    "shopee.com.br": _NA_RAIZ,
+    "magazinevoce.com.br": _NA_RAIZ,
+    "mercadolivre.com.br": (("loja",), ("pagina",), ("perfil",)),
+    "loja.mercadolivre.com.br": _NA_RAIZ,
+    "perfil.mercadolivre.com.br": _NA_RAIZ,
+    "amazon.com": (("shops",),),
+    "amazon.com.br": (("shops",),),
+    "olx.com.br": (("perfil",),),
+    "yelp.com": (("biz",),),
+    "yelp.com.br": (("biz",),),
+    "reclameaqui.com.br": (("empresa",),),
+    "google.com": (("maps", "place"),),
+    "google.com.br": (("maps", "place"),),
+}
+# Trechos que são do provedor, não de um cliente. Somam-se às rotas do Instagram da extração.
+_DO_PROVEDOR = frozenset(
+    [
+        "accounts",
+        "biz",
+        "category",
+        "empresa",
+        "events",
+        "groups",
+        "hashtag",
+        "home",
+        "intent",
+        "item",
+        "items",
+        "loja",
+        "maps",
+        "message",
+        "pages",
+        "pagina",
+        "people",
+        "perfil",
+        "product",
+        "products",
+        "profile",
+        "public",
+        "search",
+        "send",
+        "sharer",
+        "shops",
+        "watch",
+    ]
+)
+_SUBDOMINIOS_DO_PROVEDOR = frozenset(
+    ["ajuda", "api", "app", "blog", "br", "en", "pt", "suporte"]
+)
+_DE_PRODUTO = re.compile(r"-i\.[0-9]+\.[0-9]+$")
+_DE_ARQUIVO = (".asp", ".aspx", ".htm", ".html", ".jsp", ".php")
+
+
+def _host(endereco: str, prefixos: Sequence[str] = ()) -> str | None:
+    """O host em minúsculas e ASCII, sem `www.`, `m.` e os `prefixos`; `None` se ilegível."""
+    try:
+        partes = urlsplit(endereco if "://" in endereco else f"https://{endereco}")
+        host = (partes.hostname or "").rstrip(".").encode("idna").decode("ascii")
+    except (ValueError, UnicodeError):
+        return None
+    for prefixo in ("www.", "m.", *prefixos):
+        host = host.removeprefix(prefixo)
+    return host or None
+
+
+def _dominio_do_endereco(endereco: Any) -> str | None:
+    if not isinstance(endereco, str) or not (host := _host(endereco)):
+        return None
+    return _chave(normalizar_dominio, host)
+
+
+def pagina_do_provedor(endereco: str, dominio: str) -> str | None:
+    """O que identifica a página de um cliente no provedor; `None` quando há dúvida.
+
+    Com subdomínio por cliente é o host; com caminho por cliente, o nome no caminho. Maiúsculas,
+    `www.`, `m.`, barra final, parâmetros e âncora não criam outra página.
+    """
+    from raio_x.coleta import CONSTRUTORES_DE_SITE
+    from raio_x.site.extracao import _ROTAS_INSTAGRAM
+
+    if _dominio_do_endereco(endereco) != dominio:
+        return None
+    if dominio in CONSTRUTORES_DE_SITE:
+        host = _host(endereco) or ""
+        cliente = host.removesuffix(f".{dominio}")
+        if cliente == host or cliente in _SUBDOMINIOS_DO_PROVEDOR:
+            return None
+        return host
+    host = _host(endereco, ("mobile.", "web.", "pt-br.")) or ""
+    caminho = urlsplit(
+        endereco if "://" in endereco else f"https://{endereco}"
+    ).path.split("/")
+    trechos = [unquote(t).casefold() for t in caminho if t]
+    if {".", ".."} & set(trechos):
+        return None
+    for comeco in _FORMAS.get(host, ()):
+        if len(trechos) > len(comeco) and tuple(trechos[: len(comeco)]) == comeco:
+            nome = trechos[len(comeco)].lstrip("@+")
+            if (
+                not nome
+                or nome in _ROTAS_INSTAGRAM | _DO_PROVEDOR
+                or nome.endswith(_DE_ARQUIVO)
+                or _DE_PRODUTO.search(nome)
+            ):
+                return None
+            return nome
+    return None
+
+
+def separar_por_pagina(
+    dominios: Sequence[str],
+    enderecos: Iterable[tuple[str, str | None]],
+    de_plataforma: Callable[[str], bool],
+) -> tuple[tuple[str, ...], dict[str, set[str]]]:
+    """Dos domínios de uma empresa bloqueada, quais valem inteiros e quais só pela página.
+
+    `enderecos` são as páginas gravadas dela, `(domínio, endereço)`. Domínio próprio vale inteiro.
+    O de provedor compartilhado vale pelas páginas; se alguma falta ou gera dúvida, inteiro. Um
+    domínio que só aparece em `enderecos` (site lido em página de terceiro) vale pelas páginas
+    reconhecidas.
+    """
+    from raio_x.coleta import CONSTRUTORES_DE_SITE
+
+    gravados: dict[str, list[str | None]] = {}
+    for dominio, endereco in enderecos:
+        gravados.setdefault(dominio, []).append(endereco)
+    inteiros = []
+    paginas: dict[str, set[str]] = {}
+    for dominio in dominios:
+        lidos = gravados.pop(dominio, [])
+        compartilhado = (
+            dominio in CONSTRUTORES_DE_SITE
+            or de_plataforma(f"https://{dominio}/")
+            or any(e is not None and de_plataforma(e) for e in lidos)
+        )
+        achadas = [pagina_do_provedor(e or "", dominio) for e in lidos]
+        conhecidas = {p for p in achadas if p is not None}
+        if compartilhado and achadas and len(conhecidas) == len(set(achadas)):
+            paginas[dominio] = conhecidas
+        else:
+            inteiros.append(dominio)
+    for dominio, lidos in gravados.items():
+        achadas = [pagina_do_provedor(e or "", dominio) for e in lidos]
+        if conhecidas := {p for p in achadas if p is not None}:
+            paginas[dominio] = conhecidas
+    return tuple(inteiros), paginas
+
+
 class _Bloqueados:
-    def __init__(self, bloqueios: Sequence[Bloqueio]) -> None:
+    def __init__(
+        self,
+        bloqueios: Sequence[Bloqueio],
+        paginas: Mapping[str, Collection[str]],
+    ) -> None:
+        self.paginas = {d: frozenset(p) for d, p in paginas.items()}
         ativos = [b for b in bloqueios if b.ativo]
         self.dominios = {b.valor for b in ativos if b.tipo is TipoDeBloqueio.DOMINIO}
         self.telefones = {b.valor for b in ativos if b.tipo is TipoDeBloqueio.TELEFONE}
@@ -213,22 +383,59 @@ class _Bloqueados:
         lido = legivel(texto)
         if any(email in lido.casefold() for email in self.emails):
             return True
-        if self.dominios and any(
+        if (self.dominios or self.paginas) and any(
             (chave := _chave(normalizar_email, achado.rstrip("."))) is None
-            or dominio_do_email(chave) & self.dominios
+            or self.no_dominio(chave)
             for achado in EMAIL.findall(lido)
         ):
             return True
         partes = {p for numero in self.telefones for p in _trechos(numero)}
         return any(p in d for d in sequencias(lido) for p in partes)
 
+    def no_dominio(self, email: str) -> bool:
+        """E-mail já normalizado em domínio bloqueado ou no de uma página bloqueada."""
+        from raio_x.coleta import CONSTRUTORES_DE_SITE
+
+        dominios = dominio_do_email(email)
+        if dominios & self.dominios:
+            return True
+        host = email.split("@")[1]
+        for dominio in dominios & self.paginas.keys():
+            # Só o subdomínio de outro cliente é livre; na raiz do provedor há dúvida.
+            if dominio not in CONSTRUTORES_DE_SITE or host == dominio:
+                return True
+            if any(host == p or host.endswith(f".{p}") for p in self.paginas[dominio]):
+                return True
+        return False
+
     def loja(self, loja: dict[str, Any]) -> bool:
-        """O domínio da própria loja está bloqueado: nenhum contato dela sai."""
-        return bool(self.dominios) and any(
-            _chave(normalizar_dominio, loja.get(campo)) in self.dominios
-            for campo in ("dominio", "url_final", "url_bruta")
-            if loja.get(campo)
-        )
+        """O domínio ou a página da própria loja está bloqueado: nenhum contato dela sai."""
+        return (
+            bool(self.dominios)
+            and any(
+                _chave(normalizar_dominio, loja.get(campo)) in self.dominios
+                for campo in ("dominio", "url_final", "url_bruta")
+                if loja.get(campo)
+            )
+        ) or self.pela_pagina(loja)
+
+    def pela_pagina(self, loja: dict[str, Any]) -> bool:
+        """No provedor de uma página bloqueada, a loja só sai se for claramente outra página."""
+        if not self.paginas:
+            return False
+        enderecos = [loja[c] for c in ("url_final", "url_bruta") if loja.get(c)]
+        lidos = [(e, _dominio_do_endereco(e)) for e in enderecos]
+        presentes = {d for _, d in lidos} | {_dominio_do_endereco(loja.get("dominio"))}
+        for dominio in presentes & self.paginas.keys():
+            achadas = {pagina_do_provedor(e, dominio) for e, d in lidos if d == dominio}
+            if (
+                not achadas
+                or None in achadas
+                or achadas & self.paginas[dominio]
+                or any(d is None for _, d in lidos)
+            ):
+                return True
+        return False
 
     def telefone(self, telefone: dict[str, Any]) -> bool:
         if not self.telefones:
@@ -242,19 +449,26 @@ class _Bloqueados:
         return None in chaves or bool(chaves & self.telefones)
 
     def email(self, email: dict[str, Any]) -> bool:
-        if not (self.emails or self.dominios):
+        if not (self.emails or self.dominios or self.paginas):
             return False
         chave = _chave(normalizar_email, email.get("email"))
         if chave is None:
             return True
-        return chave in self.emails or bool(dominio_do_email(chave) & self.dominios)
+        return chave in self.emails or self.no_dominio(chave)
 
 
 def aplicar_bloqueios(
-    lojas: list[dict[str, Any]], bloqueios: Iterable[Bloqueio], workspace_id: str
+    lojas: list[dict[str, Any]],
+    bloqueios: Iterable[Bloqueio],
+    workspace_id: str,
+    paginas: Mapping[str, Collection[str]] | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
-    """As lojas sem os contatos bloqueados, e quantos saíram. Não altera o que recebeu."""
-    bloqueados = _Bloqueados(conferir_bloqueios(bloqueios, workspace_id))
+    """As lojas sem os contatos bloqueados, e quantos saíram. Não altera o que recebeu.
+
+    `paginas` são as páginas bloqueadas em provedor compartilhado, por domínio
+    (`separar_por_pagina`), já do Workspace dos bloqueios.
+    """
+    bloqueados = _Bloqueados(conferir_bloqueios(bloqueios, workspace_id), paginas or {})
     total = 0
     limpas = []
     for loja in lojas:

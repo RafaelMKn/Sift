@@ -12,7 +12,16 @@ O pacote [`raio_x.exportar`](../../src/raio_x/exportar/) tem dois caminhos: o CS
 
 Com bloqueio ativo, célula de texto da linha (inclusive `url_bruta`, `url_final` e `motivo_status`) que escreve um telefone ou e-mail bloqueado também sai vazia e entra na contagem.
 
-O bloqueio de Company ou de unidade vale pelos domínios dela, no CSV da fila e na entrega de lista: os dos recursos ligados à empresa e o do site lido pela fila de investigação. O site lido se liga à empresa pelas afirmações (Claims) gravadas, até a página de origem; rede social, marketplace, agregador de links e fonte de catálogo não viram domínio da empresa. O CSV da fila não exige o gate `contato`.
+O bloqueio de Company ou de unidade vale pela empresa, pelos domínios dela e, em provedor compartilhado, pela página dela. Os domínios vêm dos recursos ligados à empresa (inclusive o dado migrado) e do site lido pela fila de investigação, que se liga à empresa pelas afirmações (Claims) gravadas, até a página de origem; fonte de catálogo não vira domínio da empresa. O CSV da fila não exige o gate `contato`.
+
+Na lista, na prévia e na entrega, o bloqueio pega a empresa e a unidade pelo identificador. No CSV da fila, que só conhece domínios e endereços, vale assim:
+
+- **Domínio próprio:** o domínio inteiro.
+- **Provedor compartilhado** (rede social, marketplace, agregador de links e construtor de site): o domínio não identifica a empresa. Vale a página gravada dela. No dado migrado é a fonte do lead; no site lido, a página de origem. Com subdomínio por cliente, a página é o host; com caminho por cliente, o nome no caminho. `www.`, `m.`, maiúsculas, barra final, parâmetros e âncora não criam outra página.
+- **Dúvida:** o provedor inteiro, quando a empresa não tem página gravada, quando alguma página dela não identifica um cliente ou quando o provedor não tem formato de página conhecido. Com uma página bloqueada no provedor, a linha dele sem página legível também sai sem contatos, assim como o e-mail no domínio do provedor que não seja do subdomínio de outro cliente.
+- **Bloqueio explícito de um domínio:** o domínio inteiro, mesmo o de um provedor.
+
+No site lido pela fila, página de rede social, marketplace ou agregador não vira domínio da empresa; só a página reconhecida é bloqueada. Construtor de site fora da lista conta como domínio próprio. Os provedores estão em `guardrails_url.py`, `coleta.py` e `site/extracao.py`; os formatos de página, em `exportar/fila.py`.
 
 ## Entrega de uma lista
 

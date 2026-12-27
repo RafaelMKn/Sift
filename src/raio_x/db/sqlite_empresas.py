@@ -150,7 +150,8 @@ ORDER BY s.rowid"""  # noqa: S608 — só constantes.
 
 # A leitura de site não tem alvo (ADR 0010): o domínio lido chega à Company pelo Claim e a prova
 # dele até a página (#467). `pagina` só vem nesse caminho. O `CROSS JOIN` fixa a ordem: parte das
-# Companies pedidas, não dos Claims do Workspace.
+# Companies pedidas, não dos Claims do Workspace. `endereco` é a página gravada: no dado migrado,
+# a `fonte` da ocorrência; no site lido, a referência de origem (#489).
 _DOMINIOS_PARA_BLOQUEIO = f"""
 WITH {_OCORRENCIAS}, alvo AS (
     SELECT value AS company_id, 'company' AS tipo, value AS id FROM json_each(:companies)
@@ -159,12 +160,13 @@ WITH {_OCORRENCIAS}, alvo AS (
     FROM json_each(:companies) j
     CROSS JOIN establishment e ON e.workspace_id = :ws AND e.company_id = j.value
 )
-SELECT ocorrencia.company_id, s.recurso_valor AS dominio, NULL AS pagina
+SELECT ocorrencia.company_id, s.recurso_valor AS dominio, NULL AS pagina,
+       CASE WHEN s.fonte LIKE 'http%' THEN s.fonte ELSE s.referencia_de_origem END AS endereco
 FROM ocorrencia
 JOIN source_occurrence s ON s.workspace_id = :ws AND s.occurrence_id = ocorrencia.occurrence_id
 WHERE s.recurso_tipo = 'dominio'
 UNION
-SELECT a.company_id, s.recurso_valor, s.referencia_de_origem
+SELECT a.company_id, s.recurso_valor, s.referencia_de_origem, s.referencia_de_origem
 FROM alvo a
 CROSS JOIN claim k ON k.workspace_id = :ws AND k.alvo_tipo = a.tipo AND k.alvo_id = a.id
 CROSS JOIN claim_evidence_ref r ON r.workspace_id = :ws AND r.claim_id = k.claim_id
@@ -445,20 +447,40 @@ class EmpresasSqlite:
         domínio que `de_plataforma` reconhece como de terceiro. Toda Company pedida vem na
         resposta; a sem domínio, a inexistente e a de outro Workspace vêm vazias.
         """
-        parametros = {
-            "ws": workspace_id,
-            "companies": json.dumps(list(company_ids)),
-            "politica_da_migracao": POLITICA_DA_MIGRACAO,
-            "fontes": json.dumps(sorted(FONTES_SITE)),
-        }
         achados: dict[str, set[str]] = {i: set() for i in company_ids}
-        for linha in todos(self._c.tx.execute(_DOMINIOS_PARA_BLOQUEIO, parametros)):
+        for linha in self._linhas_de_bloqueio(workspace_id, company_ids):
             dominio, pagina = str(linha["dominio"]), linha["pagina"]
             if pagina is None or not (
                 de_plataforma(str(pagina)) or de_plataforma(f"https://{dominio}/")
             ):
                 achados[str(linha["company_id"])].add(dominio)
         return {i: tuple(sorted(d)) for i, d in achados.items()}
+
+    @traduzindo
+    def paginas_para_bloqueio(
+        self, workspace_id: str, company_ids: Sequence[str]
+    ) -> dict[str, tuple[tuple[str, str | None], ...]]:
+        """As páginas gravadas de cada Company, `(domínio, endereço)`, sem filtro (#489)."""
+        achados: dict[str, set[tuple[str, str | None]]] = {
+            i: set() for i in company_ids
+        }
+        for linha in self._linhas_de_bloqueio(workspace_id, company_ids):
+            endereco = linha["endereco"]
+            achados[str(linha["company_id"])].add(
+                (str(linha["dominio"]), None if endereco is None else str(endereco))
+            )
+        return {i: tuple(sorted(p, key=str)) for i, p in achados.items()}
+
+    def _linhas_de_bloqueio(
+        self, workspace_id: str, company_ids: Sequence[str]
+    ) -> list[sqlite3.Row]:
+        parametros = {
+            "ws": workspace_id,
+            "companies": json.dumps(list(company_ids)),
+            "politica_da_migracao": POLITICA_DA_MIGRACAO,
+            "fontes": json.dumps(sorted(FONTES_SITE)),
+        }
+        return todos(self._c.tx.execute(_DOMINIOS_PARA_BLOQUEIO, parametros))
 
     def _vedadas(self, tx: sqlite3.Connection, workspace_id: str) -> list[str]:
         if self._fonte_restrita is None:

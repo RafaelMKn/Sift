@@ -140,7 +140,7 @@ class Banco:
         """Uma Company acionável, com contatos de site e uma análise. Com `unidade=True`, o alvo de
         tudo é uma unidade dela.
 
-        `trocas`: `dominio` do site, `valores` (campo -> valor), `politicas` (campo -> política de fonte) e
+        `trocas`: `dominio` do site, `pagina` lida dele, `valores` (campo -> valor), `politicas` (campo -> política de fonte) e
         `proposicao` (hipótese e pergunta), `citar_tudo` (a análise cita todo Claim do alvo) e
         `ultimo` (campo com o trecho coletado por último).
         """
@@ -165,7 +165,7 @@ class Banco:
                 ws,
                 recurso,
                 fonte="site",
-                referencia_de_origem=f"https://{dominio}/",
+                referencia_de_origem=trocas.get("pagina", f"https://{dominio}/"),
                 execucao=f"exec-{nome}-{politica[:6]}",
                 politica_fonte=politica,
             ).entidade

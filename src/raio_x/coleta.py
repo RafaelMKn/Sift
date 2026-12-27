@@ -77,6 +77,15 @@ MARKETPLACES = {
     "magazinevoce.com.br",
 }
 
+# Construtores de site: o domínio é do construtor, e cada cliente tem o seu subdomínio.
+# Só o bloqueio do CSV lê este conjunto; a coleta e a extração não mudam (#489).
+CONSTRUTORES_DE_SITE = {
+    "negocio.site",
+    "wordpress.com",
+    "canva.site",
+    "lojaintegrada.com.br",
+}
+
 
 # ------------------------------------------------------------------ 404
 def _e_plataforma(url: str) -> bool:

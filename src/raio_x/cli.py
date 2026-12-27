@@ -690,9 +690,13 @@ def _avisar_fila_de_leitura(saida) -> None:
 
 def _dominios_dos_alvos(
     empresas, ws: str, alvos: list[tuple[str, str]]
-) -> list[tuple[str, ...]]:
-    """Os domínios de cada alvo `(tipo, id)`, na ordem; a unidade usa os da empresa dona."""
+) -> list[tuple[tuple[str, ...], dict[str, set[str]]]]:
+    """Os domínios inteiros e as páginas de cada alvo `(tipo, id)`, na ordem (#489).
+
+    A unidade usa os da empresa dona.
+    """
     from raio_x.exportar import Exportacoes
+    from raio_x.exportar.fila import separar_por_pagina
 
     donas = []
     for tipo, alvo_id in alvos:
@@ -701,7 +705,11 @@ def _dominios_dos_alvos(
             alvo_id = unidade["company_id"] if unidade else ""
         donas.append(alvo_id)
     dominios = empresas.dominios_para_bloqueio(ws, donas, Exportacoes.de_plataforma)
-    return [dominios[i] for i in donas]
+    paginas = empresas.paginas_para_bloqueio(ws, donas)
+    return [
+        separar_por_pagina(dominios[i], paginas[i], Exportacoes.de_plataforma)
+        for i in donas
+    ]
 
 
 def ligar_bloqueios(
@@ -709,7 +717,8 @@ def ligar_bloqueios(
 ) -> "SemBloqueados":
     """Tira do CSV da fila o que está bloqueado (#331). Sem banco na saída não há bloqueio.
 
-    A fila só conhece domínios: o bloqueio de uma empresa ou unidade vale pelos domínios dela.
+    A fila só conhece domínios e endereços: o bloqueio de uma empresa ou unidade vale pelos
+    domínios dela e, em provedor compartilhado, pelas páginas dela (#489).
     Se o banco existe e não abre, a exportação falha, em vez de sair sem conferir.
     """
     from dataclasses import replace
@@ -730,6 +739,7 @@ def ligar_bloqueios(
         if not localizar(raiz):
             return lojas, 0
         bloqueios = []
+        paginas: dict[str, set[str]] = {}
         with ArmazenamentoSqlite.abrir(pasta_do_banco(raiz)) as armazenamento:
             # Só o histórico de bloqueios é lido: qualificação e contatos não entram.
             listas = ListasGravadas(
@@ -751,12 +761,14 @@ def ligar_bloqueios(
                 workspace_id,
                 [(dos_alvos[b.tipo], b.valor) for b in de_empresa],
             )
-            for bloqueio, dominios in zip(de_empresa, por_alvo, strict=True):
+            for bloqueio, (dominios, do_alvo) in zip(de_empresa, por_alvo, strict=True):
+                for dominio, achadas in do_alvo.items():
+                    paginas.setdefault(dominio, set()).update(achadas)
                 bloqueios += [
                     replace(bloqueio, tipo=TipoDeBloqueio.DOMINIO, valor=dominio)
                     for dominio in dominios
                 ]
-        return aplicar_bloqueios(lojas, bloqueios, workspace_id)
+        return aplicar_bloqueios(lojas, bloqueios, workspace_id, paginas)
 
     return sem_bloqueados
 
