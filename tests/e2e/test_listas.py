@@ -163,7 +163,8 @@ def test_entrega_recusada_diz_o_lead_bloqueado(pagina: Page, app_url: str):
     pagina.get_by_label("Selecionar Oficina Sintética").check()
     pagina.get_by_role("button", name="Incluir em uma lista").click()
     dialogo = pagina.get_by_role("dialog", name="Incluir em uma lista")
-    dialogo.get_by_label("Lista", exact=True).select_option(label="Lojas bloqueadas")
+    # Só há uma lista neste banco: o diálogo já a traz escolhida.
+    expect(dialogo.get_by_role("combobox")).to_contain_text("Lojas bloqueadas")
     dialogo.get_by_role("button", name="Incluir na lista").click()
     expect(dialogo).to_be_hidden()
 
