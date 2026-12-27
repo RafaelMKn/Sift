@@ -68,7 +68,7 @@ A atualização `concluida` que leu o site gera análise e qualificação sozinh
 
 É uma nova leitura do mesmo Lead: lista, contagem de acionáveis, ranking e lista criada da prospecção continuam com um Lead por unidade e oferta. O que sumiu do site passa a `desatualizado` e o que continua ganha data nova.
 
-A análise da atualização gasta o orçamento `atualizacao:<id do pedido>`; o da prospecção não muda. Sem tokens de IA suficientes, o que é por regra (contato, razão social e gates) é atualizado mesmo assim, mas os critérios que dependem de IA ficam desconhecidos e o Lead pode sair dos acionáveis até uma [reanálise](analise.md#reanálise-quando-o-portfólio-muda). O cálculo do Fit depende do Snapshot e das evidências da [leitura](analise.md#evidência-e-orçamento), então o da leitura anterior não é reaproveitado.
+A análise da atualização gasta o orçamento `atualizacao:<id do pedido>`; o da prospecção não muda. Sem tokens de IA suficientes, o que é por regra (contato, razão social e gates) é atualizado mesmo assim, mas os critérios que dependem de IA ficam desconhecidos e o Lead pode sair dos acionáveis até uma nova atualização com tokens. A [reanálise](analise.md#reanálise-quando-o-portfólio-muda) não cobre esse caso. O cálculo do Fit depende do Snapshot e das evidências da [leitura](analise.md#evidência-e-orçamento), então o da leitura anterior não é reaproveitado.
 
 Para desativar novos pedidos, retire a rota e a criação de atualizações. Preserve a resolução do vínculo e os controles para concluir com segurança os pedidos já gravados.
 
