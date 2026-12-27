@@ -3,6 +3,7 @@
 import csv
 import io
 import re
+import unicodedata
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -203,12 +204,15 @@ def _sem_bloqueados_no_texto(
     return ({**loja, **sujas} if total else loja), total
 
 
-# Onde cada provedor escreve o perfil: depois de qual começo do caminho vem o nome. Host fora
-# daqui não tem página reconhecida, e o bloqueio vale pelo provedor inteiro (#489).
+# Onde cada provedor escreve o perfil: depois de qual começo do caminho vem o nome. Só o
+# formato daqui prova o cliente; host ou formato fora dele é dúvida, e o bloqueio vale pelo
+# provedor inteiro (#489). Ficam de fora o código curto (maps.app.goo.gl) e o Yelp, que também
+# endereça a página por um código com cara de nome.
 _NA_RAIZ: tuple[tuple[str, ...], ...] = ((),)
+_NO_MAPA = ("maps", "place")
 _FORMAS: dict[str, tuple[tuple[str, ...], ...]] = {
     "instagram.com": _NA_RAIZ,
-    "facebook.com": (("pages",), ("p",), ()),
+    "facebook.com": _NA_RAIZ,
     "tiktok.com": _NA_RAIZ,
     "x.com": _NA_RAIZ,
     "twitter.com": _NA_RAIZ,
@@ -216,7 +220,6 @@ _FORMAS: dict[str, tuple[tuple[str, ...], ...]] = {
     "beacons.ai": _NA_RAIZ,
     "bio.link": _NA_RAIZ,
     "g.page": _NA_RAIZ,
-    "maps.app.goo.gl": _NA_RAIZ,
     "wa.me": _NA_RAIZ,
     "shopee.com.br": _NA_RAIZ,
     "magazinevoce.com.br": _NA_RAIZ,
@@ -226,47 +229,119 @@ _FORMAS: dict[str, tuple[tuple[str, ...], ...]] = {
     "amazon.com": (("shops",),),
     "amazon.com.br": (("shops",),),
     "olx.com.br": (("perfil",),),
-    "yelp.com": (("biz",),),
-    "yelp.com.br": (("biz",),),
     "reclameaqui.com.br": (("empresa",),),
-    "google.com": (("maps", "place"),),
-    "google.com.br": (("maps", "place"),),
+    "google.com": (_NO_MAPA,),
+    "google.com.br": (_NO_MAPA,),
 }
 # Trechos que são do provedor, não de um cliente. Somam-se às rotas do Instagram da extração.
 _DO_PROVEDOR = frozenset(
     [
         "accounts",
+        "ads",
         "biz",
+        "bookmarks",
+        "business",
+        "c",
         "category",
+        "channel",
+        "compose",
+        "dialog",
+        "discover",
         "empresa",
         "events",
+        "explore",
+        "fbid",
+        "gaming",
         "groups",
         "hashtag",
+        "help",
         "home",
+        "i",
         "intent",
+        "invites",
         "item",
         "items",
+        "l",
+        "legal",
+        "live",
+        "login",
         "loja",
+        "m",
         "maps",
+        "marketplace",
+        "media",
         "message",
+        "messages",
+        "messaging",
+        "music",
+        "notifications",
+        "p",
         "pages",
         "pagina",
         "people",
         "perfil",
+        "permalink",
+        "pg",
+        "photo",
+        "photos",
+        "policies",
+        "post",
+        "posts",
+        "privacy",
         "product",
         "products",
         "profile",
         "public",
+        "r",
+        "reel",
+        "reels",
         "search",
         "send",
+        "settings",
+        "share",
         "sharer",
+        "shop",
         "shops",
+        "signup",
+        "status",
+        "stories",
+        "story",
+        "t",
+        "tag",
+        "terms",
+        "universal-link",
+        "video",
+        "videos",
         "watch",
     ]
 )
 _SUBDOMINIOS_DO_PROVEDOR = frozenset(
-    ["ajuda", "api", "app", "blog", "br", "en", "pt", "suporte"]
+    [
+        "admin",
+        "ajuda",
+        "api",
+        "app",
+        "blog",
+        "br",
+        "cdn",
+        "en",
+        "files",
+        "loja",
+        "mail",
+        "my",
+        "painel",
+        "pt",
+        "shop",
+        "site",
+        "store",
+        "suporte",
+        "www",
+    ]
 )
+_NOME = re.compile(r"[a-z0-9_](?:[a-z0-9._-]*[a-z0-9_])?")
+# Só o número com o 55: sem o país, o mesmo telefone teria duas identidades.
+_TELEFONE_NO_LINK = re.compile(r"55[1-9][0-9]9?[0-9]{8}")
+_COORDENADA = re.compile("[-0-9 .,+°'\"nsewo]+")
 _DE_PRODUTO = re.compile(r"-i\.[0-9]+\.[0-9]+$")
 _DE_ARQUIVO = (".asp", ".aspx", ".htm", ".html", ".jsp", ".php")
 
@@ -289,23 +364,66 @@ def _dominio_do_endereco(endereco: Any) -> str | None:
     return _chave(normalizar_dominio, host)
 
 
+def _nome_no_mapa(trechos: list[str]) -> str | None:
+    """O nome do lugar, seguido só de coordenada e dados do mapa."""
+    nome, *resto = trechos
+    if any(not t.startswith(("@", "data=")) for t in resto):
+        return None
+    nome = " ".join(unicodedata.normalize("NFC", nome.replace("+", " ")).split())
+    # Vírgula é endereço junto do nome: o mesmo lugar escrito só com o nome não se ligaria.
+    if {"%", ";", ","} & set(nome) or _COORDENADA.fullmatch(nome):
+        return None
+    return nome or None
+
+
+def _nome_de_perfil(host: str, trechos: list[str]) -> str | None:
+    """O nome do cliente num trecho único; `None` se o formato não o prova.
+
+    Número não se liga a nome, então só o `wa.me` identifica por número.
+    """
+    from raio_x.site.extracao import _ROTAS_INSTAGRAM
+
+    if len(trechos) != 1 or (host == "tiktok.com" and not trechos[0].startswith("@")):
+        return None
+    nome = trechos[0].removeprefix("+" if host == "wa.me" else "@")
+    if host == "wa.me":
+        if not _TELEFONE_NO_LINK.fullmatch(nome):
+            return None
+        return nome[:4] + nome[-8:]  # o mesmo telefone com e sem o nono dígito
+    if (
+        not _NOME.fullmatch(nome)
+        or nome.isdigit()
+        or nome in _ROTAS_INSTAGRAM | _DO_PROVEDOR
+        or nome.endswith(_DE_ARQUIVO)
+        or _DE_PRODUTO.search(nome)
+    ):
+        return None
+    # O Facebook ignora o ponto no nome de usuário.
+    return nome.replace(".", "") if host == "facebook.com" else nome
+
+
 def pagina_do_provedor(endereco: str, dominio: str) -> str | None:
     """O que identifica a página de um cliente no provedor; `None` quando há dúvida.
 
-    Com subdomínio por cliente é o host; com caminho por cliente, o nome no caminho. Maiúsculas,
-    `www.`, `m.`, barra final, parâmetros e âncora não criam outra página.
+    Só o formato conhecido conta. Com subdomínio por cliente, é o rótulo logo antes do domínio
+    do provedor; com caminho por cliente, o nome no caminho. Maiúsculas, `www.`, `m.`, barra
+    final, parâmetros e âncora não criam outra página.
     """
     from raio_x.coleta import CONSTRUTORES_DE_SITE
-    from raio_x.site.extracao import _ROTAS_INSTAGRAM
 
     if _dominio_do_endereco(endereco) != dominio:
         return None
     if dominio in CONSTRUTORES_DE_SITE:
         host = _host(endereco) or ""
-        cliente = host.removesuffix(f".{dominio}")
-        if cliente == host or cliente in _SUBDOMINIOS_DO_PROVEDOR:
+        sobra = host.removesuffix(f".{dominio}")
+        cliente = sobra.rsplit(".", 1)[-1]
+        if (
+            sobra == host
+            or cliente in _SUBDOMINIOS_DO_PROVEDOR
+            or not _NOME.fullmatch(cliente)
+        ):
             return None
-        return host
+        return f"{cliente}.{dominio}"
     host = _host(endereco, ("mobile.", "web.", "pt-br.")) or ""
     caminho = urlsplit(
         endereco if "://" in endereco else f"https://{endereco}"
@@ -315,15 +433,10 @@ def pagina_do_provedor(endereco: str, dominio: str) -> str | None:
         return None
     for comeco in _FORMAS.get(host, ()):
         if len(trechos) > len(comeco) and tuple(trechos[: len(comeco)]) == comeco:
-            nome = trechos[len(comeco)].lstrip("@+")
-            if (
-                not nome
-                or nome in _ROTAS_INSTAGRAM | _DO_PROVEDOR
-                or nome.endswith(_DE_ARQUIVO)
-                or _DE_PRODUTO.search(nome)
-            ):
-                return None
-            return nome
+            depois = trechos[len(comeco) :]
+            if comeco == _NO_MAPA:
+                return _nome_no_mapa(depois)
+            return _nome_de_perfil(host, depois)
     return None
 
 

@@ -410,7 +410,7 @@ def test_issue_489_bloqueio_explicito_vale_mais_que_a_pagina():
 @pytest.mark.parametrize(
     ("provedor", "caminho", "nome"),
     [
-        ("facebook", "pages/Loja-A/123", "loja-a"),
+        ("facebook", "pages/Loja-A/123", None),
         ("facebook", "loja-a", "loja-a"),
         ("facebook", "profile.php", None),
         ("facebook", "groups/loja-a", None),
@@ -420,7 +420,7 @@ def test_issue_489_bloqueio_explicito_vale_mais_que_a_pagina():
         ("mercadolivre", "produto-qualquer", None),
         ("amazon", "shops/loja-a", "loja-a"),
         ("olx", "perfil/loja-a", "loja-a"),
-        ("google", "maps/place/Loja-A/x", "loja-a"),
+        ("google", "maps/place/Loja-A/@1.5,2.5,17z/data=x", "loja-a"),
         ("google", "maps", None),
         ("instagram", "explore", None),
     ],
@@ -510,3 +510,127 @@ def test_issue_489_dado_migrado_sem_identificacao_continua_valendo_o_provedor(tm
     resposta = baixar(saida, ws)
 
     assert [e for e in EMAILS if e in resposta.text] == []
+
+
+# Só o formato que prova o cliente conta como página: o resto é dúvida (L-177).
+@pytest.mark.parametrize(
+    "endereco",
+    [
+        "shopee.com.br/shop/123",
+        "shopee.com.br/shop",
+        "shopee.com.br/m/oferta",
+        "shopee.com.br/universal-link/loja-a",
+        "shopee.com.br/123456",
+        "g.page/r/CxYz",
+        "maps.app.goo.gl/CxYz",
+        "facebook.com/pg/loja.a",
+        "facebook.com/photo/?fbid=1",
+        "facebook.com/photo",
+        "facebook.com/media/x",
+        "facebook.com/p/Loja-A-100",
+        "facebook.com/pages/Loja-A/123",
+        "facebook.com/100000000000001",
+        "instagram.com/invites/x",
+        "tiktok.com/t/ZT",
+        "tiktok.com/discover/x",
+        "tiktok.com/tag/x",
+        "tiktok.com/loja.a",
+        "x.com/i/x",
+        "wa.me/c/5511955550101",
+        "wa.me/channel/abc",
+        "wa.me/loja-a",
+        "linktr.ee/s/loja-a",
+        "shopee.com.br/loja-b/loja-a",
+        "wa.me/11955550101",
+        "yelp.com.br/biz/loja-a",
+        "google.com/maps/place/Loja+A,+Rua+B",
+        "mercadolivre.com.br/perfil/123456",
+        "olx.com.br/perfil/123456",
+        "google.com/maps/place/-23.55,-46.63",
+        "google.com/maps/place/Loja+A/reviews",
+        "google.com/maps/place/Loja%252520A",
+        "instagram.com/loja-a;x",
+        "instagram.com/loja-a.",
+        "instagram.com/loja-a%20",
+        "loja.lojaintegrada.com.br",
+        "loja-a.files.wordpress.com",
+        "loja-a.pt.wordpress.com",
+        "loja-a.my.canva.site",
+    ],
+)
+def test_issue_489_formato_que_nao_prova_o_cliente_e_duvida(monkeypatch, endereco):
+    monkeypatch.undo()
+    dominio = fila._dominio_do_endereco(endereco)
+
+    assert fila.pagina_do_provedor(f"https://{endereco}", dominio) is None
+
+
+@pytest.mark.parametrize(
+    ("um", "outro"),
+    [
+        ("facebook.com/loja.a", "facebook.com/lojaa"),
+        ("google.com/maps/place/Loja+A/", "google.com/maps/place/Loja%20A/"),
+        ("loja-a.wordpress.com", "shop.loja-a.wordpress.com"),
+        ("wa.me/5511955550101", "wa.me/+5511955550101"),
+        ("wa.me/5511955550101", "wa.me/551155550101"),
+        ("tiktok.com/@loja.a", "m.tiktok.com/@Loja.A/"),
+    ],
+)
+def test_issue_489_o_mesmo_dono_escrito_de_outra_forma_tem_a_mesma_pagina(
+    monkeypatch, um, outro
+):
+    monkeypatch.undo()
+    dominio = fila._dominio_do_endereco(um)
+    paginas = [fila.pagina_do_provedor(f"https://{e}", dominio) for e in (um, outro)]
+
+    assert paginas[0] is not None and paginas[0] == paginas[1]
+
+
+# (provedor, página gravada da bloqueada, a mesma loja em outro endereço, outra loja)
+FAMILIAS = {
+    "shopee-id": ("shopee.com.br", "/loja-a", "/shop/123", "/loja-b"),
+    "shopee-id-inverso": ("shopee.com.br", "/shop/123", "/loja-a", None),
+    "maps-mais": ("google.com", "/maps/place/Loja+A/", "/maps/place/Loja%20A/", None),
+    "g-page": ("g.page", "/loja-a", "/r/CxYz", None),
+    "facebook-pg": ("facebook.com", "/loja.a", "/pg/loja.a", "/loja.b"),
+    "facebook-foto": ("facebook.com", "/loja.a", "/photo/?fbid=1", "/loja.b"),
+    "tiktok-curto": ("tiktok.com", "/@loja.a", "/t/ZT", "/@loja.b"),
+}
+
+
+@pytest.mark.parametrize("familia", FAMILIAS)
+def test_issue_489_o_mesmo_registro_relido_em_outro_endereco_nao_sai(tmp_path, familia):
+    dominio, gravada, relida, outra = FAMILIAS[familia]
+    urls = (
+        f"https://{dominio}{gravada}",
+        f"https://{dominio}{outra}" if outra else PAGINAS["rede"][1],
+    )
+    saida, ws, (a, _) = _preparar(tmp_path, urls, "migrada")
+    arquivo = saida / "resultado.json"
+    lojas = json.loads(arquivo.read_text(encoding="utf-8"))
+    lojas[0]["evidencia"]["fonte"] = f"https://{dominio}{relida}"
+    arquivo.write_text(json.dumps(lojas), encoding="utf-8")
+    bloquear(saida, a, ws)
+
+    resposta = baixar(saida, ws)
+
+    assert EMAILS[0] not in resposta.text
+    assert EMAILS[1] in resposta.text
+
+
+def test_issue_489_duas_bloqueadas_no_mesmo_provedor_somam_as_paginas(tmp_path):
+    saida, ws, alvos = _preparar(tmp_path, PAGINAS["rede"], "migrada")
+    banco = Banco(saida / "banco")
+    for alvo in alvos:
+        banco.listas.bloquear(
+            ws,
+            TipoDeBloqueio.COMPANY,
+            alvo.id,
+            MotivoDoBloqueio.RECLAMACAO,
+            autor="P",
+        )
+    banco.arm.fechar()
+
+    resposta = baixar(saida, ws)
+
+    assert not any(email in resposta.text for email in EMAILS)
