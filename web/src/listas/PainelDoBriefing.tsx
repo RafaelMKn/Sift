@@ -1,12 +1,12 @@
 /** O briefing de um Lead acionável, sem sair da lista. Só leitura (issue 330). */
-import { useEffect, useId, useRef } from "react";
+import { useId } from "react";
 import { Link } from "react-router-dom";
 import { type Briefing, carregarDossie, type Dossie } from "../empresas/dossie";
 import { dia } from "../empresas/rotulos";
 import { rotuloDoCampo } from "../empresas/rotulosDoDossie";
 import { useCarregar } from "../hooks";
-import type { Destino } from "./Dialogo";
 import type { Alvo } from "./tipos";
+import { type Destino, useDialogoModal } from "./useDialogoModal";
 import "./Listas.css";
 
 /**
@@ -76,30 +76,12 @@ export function PainelDoBriefing({
   aoFechar: () => void;
 }) {
   const id = useId();
-  const dialogo = useRef<HTMLDialogElement>(null);
-  const fechar = useRef<HTMLButtonElement>(null);
-  const volta = useRef(destino);
-  volta.current = destino;
+  const { dialogo, inicial: fechar } = useDialogoModal(destino);
   const { dados, erro, carregando, recarregar } = useCarregar(
     () => carregarDossie(empresaId),
     [empresaId],
   );
   const briefing = dados && vigente(dados, ofertaId, alvo);
-
-  useEffect(() => {
-    const d = dialogo.current;
-    const abriu = document.activeElement as HTMLElement | null;
-    if (d && !d.open) {
-      if (typeof d.showModal === "function") d.showModal();
-      else d.setAttribute("open", "");
-    }
-    fechar.current?.focus();
-    return () => {
-      if (d?.open && typeof d.close === "function") d.close();
-      const alvoDoFoco = abriu?.isConnected ? abriu : volta.current.current;
-      alvoDoFoco?.focus({ preventScroll: true });
-    };
-  }, []);
 
   return (
     <dialog

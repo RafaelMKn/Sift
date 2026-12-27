@@ -1,8 +1,7 @@
 /** Na prospecção concluída: criar a lista com os Leads dela (issue 330). */
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { api as apiGeral } from "../api";
-import { useCarregar } from "../hooks";
+import { CamposDaNovaLista } from "./CamposDaNovaLista";
 import { api, ErroDeListas } from "./fonte";
 import type { ListaDeProspeccao } from "./tipos";
 import { useNovaLista } from "./useNovaLista";
@@ -57,12 +56,7 @@ function Criada({ lista }: { lista: ListaDeProspeccao }) {
 }
 
 function Formulario({ prospeccaoId }: { prospeccaoId: string }) {
-  const ofertas = useCarregar(() => apiGeral.listarPortfolio(false));
-  const ativas = (ofertas.dados ?? []).filter((o) => o.ativo);
-  const [nome, setNome] = useState("");
-  const [escolhida, setEscolhida] = useState("");
   const [lista, setLista] = useState<ListaDeProspeccao | null>(null);
-  const oferta = ativas.find((o) => o.id === escolhida) ?? ativas[0];
   const primeiro = useRef<HTMLInputElement>(null);
   useEffect(() => primeiro.current?.focus(), []);
   const { criar, criando, erro } = useNovaLista<ListaDeProspeccao>(
@@ -73,80 +67,15 @@ function Formulario({ prospeccaoId }: { prospeccaoId: string }) {
     descrever,
   );
 
-  function enviar(evento: FormEvent) {
-    evento.preventDefault();
-    if (oferta && nome.trim()) void criar(nome.trim(), oferta.id);
-  }
-
   if (lista) return <Criada lista={lista} />;
   return (
-    <form className="listas-form listas-prospeccao" onSubmit={enviar}>
-      <label className="listas-campo">
-        Nome da lista
-        <input
-          ref={primeiro}
-          className="input"
-          value={nome}
-          maxLength={200}
-          required
-          autoComplete="off"
-          onChange={(e) => setNome(e.target.value)}
-        />
-      </label>
-      <label className="listas-campo">
-        Oferta do Portfólio
-        <select
-          className="input"
-          value={oferta?.id ?? ""}
-          required
-          onChange={(e) => setEscolhida(e.target.value)}
-        >
-          {ativas.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.nome}
-            </option>
-          ))}
-        </select>
-      </label>
-      {ofertas.erro && (
-        <div className="listas-falha" role="alert">
-          <p>{ofertas.erro}</p>
-          <button
-            type="button"
-            className="btn ghost sm"
-            onClick={ofertas.recarregar}
-          >
-            Carregar as ofertas de novo
-          </button>
-        </div>
-      )}
-      {ofertas.dados && ativas.length === 0 && (
-        <p>
-          Não há oferta ativa no Portfólio.{" "}
-          <Link to="/fit">Cadastrar uma oferta</Link>
-        </p>
-      )}
-      {erro && (
-        <p key={erro.vez} className="listas-falha" role="alert">
-          {erro.texto}
-          {erro.lista && (
-            <>
-              {" "}
-              <Link to={`/listas/${encodeURIComponent(erro.lista.list_id)}`}>
-                Abrir a lista {erro.lista.nome}
-              </Link>
-            </>
-          )}
-        </p>
-      )}
-      <button
-        type="submit"
-        className="btn"
-        aria-disabled={criando || !oferta || !nome.trim()}
-      >
-        {criando ? "Criando…" : "Criar lista"}
-      </button>
-    </form>
+    <CamposDaNovaLista
+      className="listas-form listas-prospeccao"
+      criando={criando}
+      erro={erro}
+      nomeRef={primeiro}
+      aoCriar={(nome, oferta) => void criar(nome, oferta)}
+    />
   );
 }
 
