@@ -14,6 +14,7 @@ from raio_x.db import sqlite_empresas
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.erros import BancoOcupado, ErroPersistencia
 from raio_x.migracao_beta import POLITICA_FONTE, WORKSPACE_BETA, migrar
+from raio_x.pistas import politica as politica_das_pistas
 from raio_x.web.app import criar_app
 from raio_x.web.empresas_leitura import BaseDeEmpresas
 
@@ -95,6 +96,7 @@ def test_lead_migrado_do_beta_chega_a_base_com_o_dominio_e_a_origem(tmp_path, se
 
 def test_a_politica_da_migracao_e_a_mesma_nos_dois_lados():
     assert sqlite_empresas.POLITICA_DA_MIGRACAO == POLITICA_FONTE
+    assert politica_das_pistas.POLITICA_DA_MIGRACAO == POLITICA_FONTE
     assert cli.ligar_empresas("saida-que-nao-existe").workspace_id == WORKSPACE_BETA
 
 

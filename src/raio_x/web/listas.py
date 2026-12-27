@@ -16,20 +16,27 @@
 Regras e gravação são de `raio_x.listas` (`docs/engenharia/listas.md`). O Workspace e o autor são do
 servidor, nunca do pedido. Pedido com vários Leads grava todos ou nenhum. Telefone e e-mail saem
 mascarados. Erro sai como `{"detail": {"codigo", "mensagem"}}`, sem repetir valores do pedido.
+
+Cada Lead lido e cada bloqueio de empresa ou unidade traz `empresa`, montada por
+`web.empresas_leitura` com a política de fonte restrita da base de empresas, uma vez por página (#461).
+A causa de um `listas_falharam` vai para o log só com os tipos das exceções e o lugar no código.
 """
 
 import base64
 import binascii
 import json
-from collections.abc import Callable, Iterator
+import logging
+import traceback
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
+from pathlib import PurePath
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Path, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 
 from raio_x.empresas import Alvo
 from raio_x.erros import (
@@ -39,10 +46,17 @@ from raio_x.erros import (
     ReferenciaInexistente,
     RegistroImutavel,
 )
+from raio_x.frescor import PoliticaFrescor
 from raio_x.listas.bloqueio import MotivoDoBloqueio, TipoDeBloqueio
 from raio_x.listas.erros import CodigoDeRecusa, ListaRecusada
 from raio_x.listas.lista import Chave, LeadList, ListMembership, MotivoDoHistorico
 from raio_x.listas.servico import BloqueioGravado, ListasGravadas
+from raio_x.pistas import fonte_restrita_por_politica
+from raio_x.web.empresas_leitura import (
+    CAMPOS_DA_LISTA,
+    EmpresaDaLista,
+    empresas_dos_alvos,
+)
 
 __all__ = [
     "AUTOR",
@@ -61,6 +75,11 @@ LIMITE_MAXIMO = 500
 MAXIMO_DE_LEADS = 500
 _ID = r"^[A-Za-z0-9_-]{1,64}$"
 _MAXIMO_DO_CURSOR = 2000
+_QUADROS_NO_LOG = 6
+# Bloqueios cujo valor é o id de um alvo.
+_TIPOS_COM_EMPRESA = (TipoDeBloqueio.COMPANY, TipoDeBloqueio.ESTABLISHMENT)
+
+_log = logging.getLogger("sift.listas")
 
 
 @dataclass(frozen=True)
@@ -71,6 +90,8 @@ class Listas:
     abrir: Callable[[], AbstractContextManager[ListasGravadas]]
     # Sem qualificação e contatos reais ligados, os acionáveis não são calculados.
     qualificada: bool = False
+    fonte_restrita: Callable[[str], bool] = fonte_restrita_por_politica
+    agora: Callable[[], datetime] = lambda: datetime.now(UTC)
 
 
 class Lista(BaseModel):
@@ -96,7 +117,11 @@ class LeadDaLista(BaseModel):
     escopo: str
 
 
-class LeadComEntrega(LeadDaLista):
+class LeadComEmpresa(LeadDaLista):
+    empresa: EmpresaDaLista
+
+
+class LeadComEntrega(LeadComEmpresa):
     ja_entregue: bool
 
 
@@ -110,11 +135,11 @@ class PaginaDeAcionaveis(BaseModel):
 
     acionaveis: list[LeadComEntrega]
     # Passariam, mas o contato não dá para conferir contra os bloqueios.
-    nao_conferidos: list[LeadDaLista]
+    nao_conferidos: list[LeadComEmpresa]
     proxima: str | None
 
 
-class EventoDoHistorico(LeadDaLista):
+class EventoDoHistorico(LeadComEmpresa):
     presente: bool
     motivo: MotivoDoHistorico
     em: datetime
@@ -157,6 +182,8 @@ class BloqueioDaLista(BaseModel):
     desfeito_em: datetime | None
     desfeito_por: str | None
     ativo: bool
+    # Nulo nos bloqueios de domínio, telefone e e-mail.
+    empresa: EmpresaDaLista | None
 
 
 class PaginaDeBloqueios(BaseModel):
@@ -171,6 +198,14 @@ class PedidoDeLista(BaseModel):
     list_id: StrictStr | None = Field(default=None, pattern=_ID)
     nome: StrictStr = Field(min_length=1, max_length=200)
     oferta_id: StrictStr = Field(min_length=1, max_length=200)
+
+    @field_validator("nome")
+    @classmethod
+    def _sem_caractere_nulo(cls, nome: str) -> str:
+        """O SQLite mede o texto até o primeiro nulo: o nome não passaria na gravação."""
+        if "\x00" in nome:
+            raise ValueError("O nome não pode ter caractere nulo.")
+        return nome
 
 
 class Lead(BaseModel):
@@ -252,6 +287,26 @@ def resposta_de_pedido_invalido() -> JSONResponse:
 _FALHOU = (500, "listas_falharam", "Não foi possível ler ou gravar as listas.")
 
 
+def _causa(exc: BaseException) -> str:
+    """Os tipos da cadeia e onde estourou. A mensagem fica de fora: pode citar um valor."""
+    tipos: list[str] = []
+    atual: BaseException | None = exc
+    origem = exc
+    while atual is not None and len(tipos) < _QUADROS_NO_LOG:
+        codigo = getattr(atual, "sqlite_errorname", None)
+        nome = type(atual).__name__
+        tipos.append(f"{nome}({codigo})" if codigo else nome)
+        origem, atual = atual, atual.__cause__ or atual.__context__
+    quadros = traceback.extract_tb(origem.__traceback__)[-_QUADROS_NO_LOG:]
+    lugares = [f"{PurePath(q.filename).name}:{q.lineno} {q.name}" for q in quadros]
+    return f"{' <- '.join(tipos)} em {' > '.join(lugares)}"
+
+
+def _falha(exc: BaseException) -> ErroDasListas:
+    _log.error("listas_falharam: %s", _causa(exc))
+    return ErroDasListas(*_FALHOU)
+
+
 @contextmanager
 def _recusas(*, ausente: tuple[str, str] | None = None) -> Iterator[None]:
     """As recusas do banco, no formato destas rotas. `ausente` nomeia o que não foi achado."""
@@ -265,10 +320,10 @@ def _recusas(*, ausente: tuple[str, str] | None = None) -> Iterator[None]:
         ) from exc
     except ReferenciaInexistente as exc:
         if ausente is None:
-            raise ErroDasListas(*_FALHOU) from exc
+            raise _falha(exc) from exc
         raise ErroDasListas(404, *ausente) from exc
     except (ErroPersistencia, KeyError, TypeError, ValueError) as exc:
-        raise ErroDasListas(*_FALHOU) from exc
+        raise _falha(exc) from exc
 
 
 _LISTA_AUSENTE = ("lista_inexistente", "A lista não existe.")
@@ -359,7 +414,44 @@ def _mascarado(tipo: TipoDeBloqueio, valor: str) -> str:
     return valor
 
 
-def _bloqueio(x: BloqueioGravado) -> BloqueioDaLista:
+type _Empresas = dict[tuple[str, str], EmpresaDaLista]
+type _LerEmpresas = Callable[
+    [Listas, ListasGravadas, Iterable[tuple[str, str]]], _Empresas
+]
+
+
+def _leitor_de_empresas(politica: PoliticaFrescor) -> _LerEmpresas:
+    """Uma leitura para todos os alvos da página; sem alvo, nenhuma."""
+
+    def ler(
+        base: Listas, servico: ListasGravadas, alvos: Iterable[tuple[str, str]]
+    ) -> _Empresas:
+        pedidos = sorted(set(alvos))
+        if not pedidos:
+            return {}
+        linhas = servico.linhas_das_empresas(
+            base.workspace_id, pedidos, CAMPOS_DA_LISTA, base.fonte_restrita
+        )
+        return empresas_dos_alvos(
+            linhas, pedidos, politica=politica, agora=base.agora()
+        )
+
+    return ler
+
+
+def _alvo(v: ListMembership) -> tuple[str, str]:
+    return v.chave.alvo.tipo, v.chave.alvo.id
+
+
+def _alvos_bloqueados(itens: Iterable[BloqueioGravado]) -> list[tuple[str, str]]:
+    return [
+        (x.bloqueio.tipo.value, x.bloqueio.valor)
+        for x in itens
+        if x.bloqueio.tipo in _TIPOS_COM_EMPRESA
+    ]
+
+
+def _bloqueio(x: BloqueioGravado, empresas: _Empresas) -> BloqueioDaLista:
     b = x.bloqueio
     return BloqueioDaLista(
         bloqueio_id=b.bloqueio_id,
@@ -371,6 +463,9 @@ def _bloqueio(x: BloqueioGravado) -> BloqueioDaLista:
         desfeito_em=b.desfeito_em,
         desfeito_por=x.desfeito_por,
         ativo=b.ativo,
+        empresa=empresas.get((b.tipo.value, b.valor))
+        if b.tipo in _TIPOS_COM_EMPRESA
+        else None,
     )
 
 
@@ -403,7 +498,9 @@ _PAGINA_RUIM = "`cursor_invalido` ou `pedido_invalido`."
 _RECUSA = "O código da recusa (`docs/engenharia/listas.md`) ou `pedido_invalido`."
 
 
-def _registrar_leitura(app: FastAPI, ligada: Callable[[], Listas]) -> None:
+def _registrar_leitura(
+    app: FastAPI, ligada: Callable[[], Listas], empresas_de: _LerEmpresas
+) -> None:
     @app.get(
         PREFIXO, response_model=PaginaDeListas, responses=_erros(e422=_PAGINA_RUIM)
     )
@@ -446,11 +543,19 @@ def _registrar_leitura(app: FastAPI, ligada: Callable[[], Listas]) -> None:
             pagina = servico.pesquisa(
                 base.workspace_id, list_id, limite=limite, depois_de=chave
             )
-        return PaginaDaPesquisa(
-            itens=[
-                LeadComEntrega(**_lead(x.vinculo), ja_entregue=x.ja_entregue)
+            empresas = empresas_de(
+                base, servico, (_alvo(x.vinculo) for x in pagina.itens)
+            )
+            itens = [
+                LeadComEntrega(
+                    **_lead(x.vinculo),
+                    ja_entregue=x.ja_entregue,
+                    empresa=empresas[_alvo(x.vinculo)],
+                )
                 for x in pagina.itens
-            ],
+            ]
+        return PaginaDaPesquisa(
+            itens=itens,
             proxima=_cursor(leitura, pagina.proxima),
         )
 
@@ -471,8 +576,12 @@ def _registrar_leitura(app: FastAPI, ligada: Callable[[], Listas]) -> None:
             pagina = servico.historico_da_lista(
                 base.workspace_id, list_id, limite=limite, depois_de=chave
             )
-        return PaginaDoHistorico(
-            itens=[
+            empresas = empresas_de(
+                base,
+                servico,
+                ((e.chave.alvo.tipo, e.chave.alvo.id) for e in pagina.itens),
+            )
+            itens = [
                 EventoDoHistorico(
                     membership_id=e.membership_id,
                     alvo_tipo=e.chave.alvo.tipo,
@@ -481,14 +590,19 @@ def _registrar_leitura(app: FastAPI, ligada: Callable[[], Listas]) -> None:
                     presente=e.presente,
                     motivo=e.motivo,
                     em=e.em,
+                    empresa=empresas[e.chave.alvo.tipo, e.chave.alvo.id],
                 )
                 for e in pagina.itens
-            ],
+            ]
+        return PaginaDoHistorico(
+            itens=itens,
             proxima=_cursor(leitura, pagina.proxima),
         )
 
 
-def _registrar_acionaveis(app: FastAPI, ligada: Callable[[], Listas]) -> None:
+def _registrar_acionaveis(
+    app: FastAPI, ligada: Callable[[], Listas], empresas_de: _LerEmpresas
+) -> None:
     @app.get(
         PREFIXO + "/{list_id}/acionaveis",
         response_model=PaginaDeAcionaveis,
@@ -526,12 +640,24 @@ def _registrar_acionaveis(app: FastAPI, ligada: Callable[[], Listas]) -> None:
             pagina = servico.projetar(
                 base.workspace_id, list_id, limite=limite, depois_de=depois_de
             )
-        return PaginaDeAcionaveis(
-            acionaveis=[
-                LeadComEntrega(**_lead(x.vinculo), ja_entregue=x.ja_entregue)
+            vinculos = [x.vinculo for x in pagina.acionaveis]
+            vinculos += pagina.nao_conferidos
+            empresas = empresas_de(base, servico, map(_alvo, vinculos))
+            acionaveis = [
+                LeadComEntrega(
+                    **_lead(x.vinculo),
+                    ja_entregue=x.ja_entregue,
+                    empresa=empresas[_alvo(x.vinculo)],
+                )
                 for x in pagina.acionaveis
-            ],
-            nao_conferidos=[LeadDaLista(**_lead(v)) for v in pagina.nao_conferidos],
+            ]
+            nao_conferidos = [
+                LeadComEmpresa(**_lead(v), empresa=empresas[_alvo(v)])
+                for v in pagina.nao_conferidos
+            ]
+        return PaginaDeAcionaveis(
+            acionaveis=acionaveis,
+            nao_conferidos=nao_conferidos,
             proxima=_cursor(
                 leitura,
                 None
@@ -633,7 +759,15 @@ def _registrar_escrita(app: FastAPI, ligada: Callable[[], Listas]) -> None:
         )
 
 
-def _registrar_bloqueios(app: FastAPI, ligada: Callable[[], Listas]) -> None:
+def _registrar_bloqueios(
+    app: FastAPI, ligada: Callable[[], Listas], empresas_de: _LerEmpresas
+) -> None:
+    def um_bloqueio(
+        base: Listas, servico: ListasGravadas, bloqueio_id: str
+    ) -> BloqueioDaLista:
+        x = servico.bloqueio(base.workspace_id, bloqueio_id)
+        return _bloqueio(x, empresas_de(base, servico, _alvos_bloqueados([x])))
+
     @app.get(
         BLOQUEIOS,
         response_model=PaginaDeBloqueios,
@@ -648,8 +782,10 @@ def _registrar_bloqueios(app: FastAPI, ligada: Callable[[], Listas]) -> None:
             pagina = servico.pagina_de_bloqueios(
                 base.workspace_id, limite=limite, depois_de=chave
             )
+            empresas = empresas_de(base, servico, _alvos_bloqueados(pagina.itens))
+            itens = [_bloqueio(x, empresas) for x in pagina.itens]
         return PaginaDeBloqueios(
-            itens=[_bloqueio(x) for x in pagina.itens],
+            itens=itens,
             proxima=_cursor("bloqueios", pagina.proxima),
         )
 
@@ -671,7 +807,7 @@ def _registrar_bloqueios(app: FastAPI, ligada: Callable[[], Listas]) -> None:
             novo = servico.bloquear(
                 ws, pedido.tipo, pedido.valor, pedido.motivo, autor=AUTOR
             )
-            return _bloqueio(servico.bloqueio(ws, novo.bloqueio_id))
+            return um_bloqueio(base, servico, novo.bloqueio_id)
 
     @app.post(
         BLOQUEIOS + "/{bloqueio_id}/desfazer",
@@ -691,7 +827,7 @@ def _registrar_bloqueios(app: FastAPI, ligada: Callable[[], Listas]) -> None:
         ausente = ("bloqueio_inexistente", "O bloqueio não existe.")
         with _recusas(ausente=ausente), _pedido_recusado(), base.abrir() as servico:
             servico.desfazer(ws, bloqueio_id, autor=AUTOR)
-            return _bloqueio(servico.bloqueio(ws, bloqueio_id))
+            return um_bloqueio(base, servico, bloqueio_id)
 
 
 def registrar_listas(app: FastAPI, base: Listas | None) -> None:
@@ -708,7 +844,8 @@ def registrar_listas(app: FastAPI, base: Listas | None) -> None:
             )
         return base
 
-    _registrar_leitura(app, ligada)
-    _registrar_acionaveis(app, ligada)
+    empresas_de = _leitor_de_empresas(PoliticaFrescor.ler())
+    _registrar_leitura(app, ligada, empresas_de)
+    _registrar_acionaveis(app, ligada, empresas_de)
     _registrar_escrita(app, ligada)
-    _registrar_bloqueios(app, ligada)
+    _registrar_bloqueios(app, ligada, empresas_de)

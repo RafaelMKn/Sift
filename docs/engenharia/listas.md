@@ -105,8 +105,10 @@ As rotas ficam em `raio_x.web.listas` e a `cli` as liga com `ligar_listas`. O Wo
 
 - **Páginas.** `limite` vai de 1 a 500 (100 se omitido). `proxima` volta no parâmetro `depois`; só vale na mesma leitura. Item que entra antes do ponto já lido não aparece nas páginas seguintes, e nenhum se repete.
 - **Contato.** Telefone bloqueado sai como `***` e os dois últimos dígitos; e-mail, como `***@dominio`. Bloqueio por domínio, empresa ou unidade sai inteiro.
+- **De quem é o Lead.** Cada Lead de `/pesquisa`, `/acionaveis` (nas duas listas) e `/historico` traz `empresa`: `company_id`, `nome`, `municipio` e `uf`, com os tipos e as regras de `/api/empresas`, inclusive a [fonte restrita](base-de-empresas.md). Numa unidade, `company_id` e `nome` são da empresa dona, e `municipio` e `uf`, da unidade. Os bloqueios de empresa ou unidade trazem o mesmo; os de domínio, telefone e e-mail trazem `empresa: null`. A leitura é uma por página.
 - **Qualificação.** A `cli` ainda não liga a qualificação vigente e os contatos, então `raio-x web` responde `503 qualificacao_indisponivel` em `/acionaveis`, e não uma lista vazia.
-- **Erros.** `{"detail": {"codigo", "mensagem"}}`, sem repetir valores do pedido. O que é de outro Workspace responde como inexistente.
+- **Erros.** `{"detail": {"codigo", "mensagem"}}`, sem repetir valores do pedido. O que é de outro Workspace responde como inexistente. Nome de lista com caractere nulo é `422 pedido_invalido`.
+- **Log.** A causa de um `500 listas_falharam` vai para o log do servidor só com os tipos das exceções e o lugar no código, sem a mensagem delas.
 
 ## Recusas
 

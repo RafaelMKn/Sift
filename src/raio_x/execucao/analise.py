@@ -16,7 +16,6 @@ from typing import Any
 from raio_x import claims_site, proposicao_ia
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.db.sqlite_analise import AnaliseSqlite
-from raio_x.db.sqlite_empresas import POLITICA_DA_MIGRACAO
 from raio_x.db.sqlite_leituras import LeiturasSqlite
 from raio_x.db.sqlite_orcamento import OrcamentoSqlite
 from raio_x.db.sqlite_posse import PosseSqlite
@@ -70,7 +69,7 @@ from raio_x.oportunidades.servico import (
     RegistroDaProposicao,
     ServicoOportunidades,
 )
-from raio_x.pistas import DIREITOS_PADRAO
+from raio_x.pistas import fonte_restrita_por_politica
 from raio_x.proposicao_ia import CodigoDaProposicao, ResultadoDaProposicao
 from raio_x.rubricas import TipoDeNegocio, rubrica_padrao
 from raio_x.site.manifesto import FONTE_SITES, MANIFESTO
@@ -103,14 +102,6 @@ _SEM_PROVEDOR = frozenset(
 )
 
 LerCadastroAberto = Callable[[], AbstractContextManager[cadastro.LerCadastro]]
-
-
-def fonte_restrita_por_politica(politica: str) -> bool:
-    """A resposta única sobre fonte restrita: a da política; a desconhecida é restrita."""
-    if politica == POLITICA_DA_MIGRACAO:
-        return False  # os dados do Beta migrados são nossos, fora do catálogo de fontes
-    direitos = DIREITOS_PADRAO.get(politica)
-    return direitos is None or not direitos.repassar
 
 
 def _sem_cadastro() -> AbstractContextManager[cadastro.LerCadastro]:

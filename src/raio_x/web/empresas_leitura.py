@@ -39,8 +39,10 @@ from raio_x.web.empresas_dossie import BaseDoDossie
 
 __all__ = [
     "BaseDeEmpresas",
+    "CAMPOS_DA_LISTA",
     "CursorInvalido",
     "DetalheDaEmpresa",
+    "EmpresaDaLista",
     "Estado",
     "FiltroDeEmpresasInvalido",
     "Filtros",
@@ -49,6 +51,7 @@ __all__ = [
     "TAMANHO_DA_PAGINA",
     "TAMANHO_MAXIMO_DA_PAGINA",
     "detalhar",
+    "empresas_dos_alvos",
     "ler_base",
     "ler_empresa",
     "listar",
@@ -81,6 +84,9 @@ CAMPOS = (
     SITUACAO,
     *CONTATOS,
 )
+
+# O que o resumo de um Lead das listas lê: nome, município e UF (#461).
+CAMPOS_DA_LISTA = (*_NOMES, UF, *_MUNICIPIO, _MUNICIPIO_CODIGO)
 
 ORIGEM_MIGRACAO = "migracao_beta"
 ORIGEM_SITE = "site"
@@ -196,6 +202,18 @@ class ResumoDaEmpresa(BaseModel):
     situacao: Campo
     origens: list[str]
     total_de_unidades: int
+
+
+class EmpresaDaLista(BaseModel):
+    """De quem é um Lead ou um bloqueio (#461), com as regras de `ResumoDaEmpresa`.
+
+    Numa unidade, `company_id` e `nome` são da empresa dona; `municipio` e `uf`, da unidade.
+    """
+
+    company_id: str
+    nome: Leitura
+    municipio: Campo
+    uf: Campo
 
 
 class OpcoesDeFiltro(BaseModel):
@@ -647,6 +665,37 @@ def _empresas(linhas: Linhas, relogio: _Relogio) -> dict[str, _Empresa]:
     for x in linhas["leituras"]:
         empresas[x["company_id"]].leituras.append(x)
     return empresas
+
+
+def empresas_dos_alvos(
+    linhas: Linhas,
+    alvos: Iterable[tuple[str, str]],
+    *,
+    politica: PoliticaFrescor,
+    agora: datetime,
+) -> dict[tuple[str, str], EmpresaDaLista]:
+    """A empresa de cada alvo `(tipo, id)`; o alvo que não é do Workspace não entra."""
+    empresas = _empresas(linhas, _Relogio(agora, politica))
+    donas = {x["establishment_id"]: x["company_id"] for x in linhas["unidades"]}
+    saida: dict[tuple[str, str], EmpresaDaLista] = {}
+    for tipo, id_ in set(alvos):
+        unidade = id_ if tipo == "establishment" else None
+        empresa = empresas.get(donas.get(id_, "") if unidade else id_)
+        if empresa is None:
+            continue
+        # A empresa junta o dela e o das unidades; a unidade mostra só o dela.
+        municipio, uf = (
+            (empresa.reunido(MUNICIPIO), empresa.reunido(UF))
+            if unidade is None
+            else (empresa.campo(unidade, MUNICIPIO), empresa.campo(unidade, UF))
+        )
+        saida[tipo, id_] = EmpresaDaLista(
+            company_id=empresa.company["company_id"],
+            nome=empresa.nome_com_fonte(),
+            municipio=municipio,
+            uf=uf,
+        )
+    return saida
 
 
 # ---------------------------------------------------------------------- listagem

@@ -7,7 +7,7 @@ estado. O adaptador não importa o Domínio. Nenhuma mensagem de erro traz valor
 """
 
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 
 from raio_x.db.sqlite_base import (
@@ -19,6 +19,7 @@ from raio_x.db.sqlite_base import (
     traduzir_erro,
     um,
 )
+from raio_x.db.sqlite_empresas import EmpresasSqlite
 from raio_x.erros import ErroPersistencia
 
 # Tabela -> colunas que quem grava informa, fora `workspace_id`.
@@ -259,6 +260,18 @@ class ListasSqlite:
                 (workspace_id, list_id, *valores, limite),
             )
         )
+
+    # ------------------------------------------------------------------ empresa do Lead
+    def ler_empresas_dos_alvos(
+        self,
+        workspace_id: str,
+        alvos: Sequence[tuple[str, str]],
+        campos: Sequence[str],
+        fonte_restrita: Callable[[str], bool],
+    ) -> dict[str, list[Linha]]:
+        """As linhas das Companies dos alvos, pela mesma leitura da base de empresas (#461)."""
+        leitor = EmpresasSqlite(self._c, fonte_restrita)
+        return leitor.ler_dos_alvos(workspace_id, alvos, campos)
 
     # ------------------------------------------------------------------ entrega
     @traduzindo
