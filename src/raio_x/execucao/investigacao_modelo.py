@@ -30,6 +30,7 @@ __all__ = [
     "ConsultaDaInvestigacao",
     "ExecucaoDaReanalise",
     "ReanaliseDaProspeccao",
+    "ResumoDaMeta",
     "ErroInvestigacao",
     "InicioDaAtualizacao",
     "InicioDaInvestigacao",
@@ -253,10 +254,11 @@ def _textos(*valores: object) -> bool:
 
 # ----------------------------------------------------------------------------- o monitor
 class Aguardando(StrEnum):
-    """O que falta a pessoa informar para a execução poder rodar."""
+    """Por que a execução na fila não roda."""
 
     SITE = "site"
     CONFIRMACAO = "confirmacao"
+    META_ATINGIDA = "meta_atingida"
 
 
 class NaturezaDaParada(StrEnum):
@@ -418,6 +420,8 @@ class Investigacao:
     iniciada_em: str | None = None
     terminada_em: str | None = None
     analise: "AnaliseDoMonitor | None" = None
+    # Estados e códigos fixos (#327); quem monta é `execucao.qualificacao`.
+    qualificacao: Mapping[str, Any] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         _exigir(
@@ -447,6 +451,30 @@ class Investigacao:
             "orcamento": None if self.orcamento is None else self.orcamento.como_dict(),
             "parada": None if self.parada is None else self.parada.como_dict(),
             "analise": None if self.analise is None else self.analise.como_dict(),
+            "qualificacao": None
+            if self.qualificacao is None
+            else dict(self.qualificacao),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ResumoDaMeta:
+    """A meta da prospecção contra o que está acionável agora (#327)."""
+
+    meta: int
+    unidades_acionaveis: int
+    leads_acionaveis: int
+
+    @property
+    def atingida(self) -> bool:
+        return self.unidades_acionaveis >= self.meta
+
+    def como_dict(self) -> dict[str, Any]:
+        return {
+            "meta": self.meta,
+            "unidades_acionaveis": self.unidades_acionaveis,
+            "leads_acionaveis": self.leads_acionaveis,
+            "atingida": self.atingida,
         }
 
 
@@ -457,6 +485,7 @@ class PaginaDeInvestigacoes:
     itens: tuple[Investigacao, ...]
     proximo: str | None
     total: int
+    resumo_da_meta: ResumoDaMeta | None = None
 
     def __post_init__(self) -> None:
         _exigir(
@@ -485,6 +514,10 @@ class PortaDaAnalise(Protocol):
     def executar(self, run_id: str) -> None: ...
 
     def ler(self, investigation_run_id: str) -> AnaliseDoMonitor | None: ...
+
+    def qualificacao_de(self, investigation_run_id: str) -> Mapping[str, Any]: ...
+
+    def acionaveis(self, prospecting_run_id: str) -> tuple[int, int]: ...
 
     def reanalisar(
         self, prospecting_run_id: str, *, tokens: int

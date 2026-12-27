@@ -78,6 +78,8 @@ class Cenario:
         ia=None,
         com_ia=True,
         ofertas=OFERTAS,
+        icp_antes=False,
+        prospeccao=None,
     ):
         self.arm, self.ofertas = arm, ofertas
         self.agora = agora = relogio()
@@ -92,7 +94,7 @@ class Cenario:
             fonte=fonte_rfb("").fonte,
             versao_fonte=fonte,
         )
-        self.run, *_ = selecionar(arm, cnpj=CNPJ)
+        self.run, *self.outras = selecionar(arm, cnpj=CNPJ, **(prospeccao or {}))
         s = servico(
             arm,
             Servidor(**{A: pag or pagina()}),
@@ -105,12 +107,19 @@ class Cenario:
             sites=[site(1, A)],
         )
         s.executar(self.run)
+        self.investigacao = s
         self.ia = ia or Ia()
+        if icp_antes:
+            historico = HistoricoDeQualificacoes(
+                arm.qualificacoes, lambda _ws, r: r, agora=agora
+            )
+            historico.gravar_icp(Icp(WS, "icp", 1, ("uf:um_de:RJ",)))
+            historico.ativar_icp(WS, "icp", 1, autor="pessoa")
         correr(
             ServicoAnalise(
                 arm,
                 WS,
-                ofertas=lambda: OFERTAS,
+                ofertas=lambda: self.ofertas,
                 fonte_restrita=lambda _: False,
                 ia=lambda: self.ia.ia if com_ia else None,
                 agora=agora,

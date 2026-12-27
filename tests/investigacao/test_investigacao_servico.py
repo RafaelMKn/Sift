@@ -41,10 +41,10 @@ def site(n, *dominios):
     return SiteInformado(f"osm:node:{n}", dominios)
 
 
-def selecionar(arm, cnpj=None):
+def selecionar(arm, cnpj=None, **sobre):
     candidatos = [(f"osm:node:{n}", dados_do_candidato(n)) for n in (1, 2, 3)]
     candidatos[0][1]["candidato"].update(cnpj=cnpj, dominio=A)
-    gravar_prospeccao(arm, WS, candidatos=candidatos)
+    gravar_prospeccao(arm, WS, candidatos=candidatos, **sobre)
     return [
         run
         for _, run in novo_servico(arm, None, WS)
@@ -186,6 +186,7 @@ def test_meta_divergencia_desenvolvedor_e_utf8(
         "parada",
         "orcamento",
         "aguardando",
+        "qualificacao",
     }
     snap = arm.tx.execute("SELECT snapshot_id FROM snapshot").fetchone()[0]
     assert texto in ServicoObservacoes(arm.observacoes).ler_conteudo(WS, snap).decode()

@@ -423,3 +423,37 @@ def test_cliente_da_357_usa_o_servidor_real_em_memoria(tmp_path):
             finally:
                 if cliente_js.poll() is None:
                     cliente_js.kill()
+
+
+def test_qualificacao_e_resumo_da_meta_na_rota(cliente, tmp_path):
+    from datetime import UTC, datetime
+
+    from raio_x.qualificacao import Icp
+    from raio_x.qualificacao.servico import HistoricoDeQualificacoes
+
+    base, ids = selecionar(cliente)
+    rota = base + "/investigacoes"
+    resumo = {
+        "meta": PLANO["meta"],
+        "unidades_acionaveis": 0,
+        "leads_acionaveis": 0,
+        "atingida": False,
+    }
+    lista = cliente.get(rota).json()
+    assert lista["resumo_da_meta"] == resumo
+    tarefa = "/api/tarefas/" + next(iter(ids.values()))
+    sem_icp = cliente.get(tarefa).json()["investigacao"]["qualificacao"]
+    assert sem_icp == {
+        "icp_ativo": False,
+        "versoes": {"icp": None, "politica": None, "ranking": None},
+        "ofertas": [],
+    }
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(tmp_path)) as arm:
+        historico = HistoricoDeQualificacoes(
+            arm.qualificacoes, lambda _ws, r: r, agora=lambda: datetime.now(UTC)
+        )
+        historico.gravar_icp(Icp(cli.WORKSPACE_BETA, "icp", 1, ("uf:um_de:RJ",)))
+        historico.ativar_icp(cli.WORKSPACE_BETA, "icp", 1, autor="pessoa")
+    com_icp = cliente.get(tarefa).json()["investigacao"]["qualificacao"]
+    assert com_icp["icp_ativo"] is True and com_icp["versoes"]["icp"] == 1
+    assert cliente.get(rota).json()["resumo_da_meta"] == resumo

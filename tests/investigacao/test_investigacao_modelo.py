@@ -202,6 +202,7 @@ def test_o_bloco_do_monitor_segue_o_contrato() -> None:
         },
         "parada": {"codigo": "meta_atingida", "natureza": "fim_normal"},
         "analise": None,
+        "qualificacao": None,
     }
 
 

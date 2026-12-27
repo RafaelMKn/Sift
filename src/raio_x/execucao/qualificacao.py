@@ -6,12 +6,12 @@ Contrato: `docs/engenharia/gates-da-qualificacao.md`.
 """
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.db.sqlite_analise import AnaliseSqlite
@@ -32,9 +32,15 @@ from raio_x.qualificacao import (
     Qualification,
     QualificationPolicy,
     Referencia,
+    Resultado,
     TipoDeReferencia,
+    qualificar as avaliar_gates,
 )
-from raio_x.qualificacao.servico import HistoricoDeQualificacoes, Registro
+from raio_x.qualificacao.servico import (
+    Acionaveis,
+    HistoricoDeQualificacoes,
+    Registro,
+)
 from raio_x.ranking.servico import HistoricoDeRankings, RegistroDoRanking
 from raio_x.ranking.tipos import (
     Candidato,
@@ -48,7 +54,12 @@ from raio_x.ranking.tipos import (
 )
 from raio_x.rubricas import TipoDeNegocio, avaliar_cobertura
 
-__all__ = ["ServicoQualificacao", "Situacao", "candidato_da_qualificacao"]
+__all__ = [
+    "ServicoQualificacao",
+    "Situacao",
+    "candidato_da_qualificacao",
+    "planejar_complemento",
+]
 
 # A política criada na primeira vez (#327): limiar 7 na versão 1.
 POLITICA_INICIAL = "politica"
@@ -58,6 +69,18 @@ _CONFIGURACAO = Path(__file__).with_name("qualificacao.json")
 _QUATRO_CASAS = Decimal("0.0001")
 # Só para montar sem gravar quando o alvo ainda não tem chave; nenhuma marca sai daqui.
 _SEM_CHAVE = bytes(32)
+# Sem ICP ativo, os outros sete gates são avaliados com este, só na memória (#327).
+_ICP_DA_PREVIA = ("sem-icp", ("uf:um_de:RJ",))
+# O que a pessoa pode fazer por um gate que não passou. Bloqueio não tem ação de dado.
+_ACAO_DO_GATE = {
+    Gate.IDENTIDADE: "informar_site",
+    Gate.CADASTRO_ATIVO: "atualizar",
+    Gate.ICP: "atualizar",
+    Gate.FIT: "atualizar",
+    Gate.OPORTUNIDADE: "atualizar",
+    Gate.CONTATO: "atualizar",
+    Gate.ABORDAGEM: "atualizar",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,10 +109,54 @@ def _decimal(parte: int, todo: int) -> Decimal:
     return (Decimal(parte) * 100 / Decimal(todo)).quantize(_QUATRO_CASAS)
 
 
+def _gate(
+    gate: Gate, resultado: Resultado, codigo: str, acao: str | None = None
+) -> dict[str, str | None]:
+    if acao is None and resultado is not Resultado.PASSOU:
+        acao = _ACAO_DO_GATE.get(gate)
+    return {
+        "gate": gate.value,
+        "resultado": resultado.value,
+        "codigo": codigo,
+        "acao": acao,
+    }
+
+
 def _no_ranking(referencias: Sequence[Referencia]) -> tuple[ReferenciaDoRanking, ...]:
     return tuple(
         ReferenciaDoRanking(TipoNoRanking(r.tipo.value), r.id) for r in referencias
     )
+
+
+def planejar_complemento(
+    faltas: Mapping[Alvo, Collection[Gate]],
+    fontes: Mapping[Gate, Sequence[str]],
+    *,
+    tentadas: Collection[tuple[Alvo, str]] = (),
+    saldo: int,
+) -> list[tuple[Alvo, str]]:
+    """No máximo uma investigação complementar por alvo, uma ação de saldo cada.
+
+    `fontes` diz quais fontes permitidas preenchem o campo de cada gate. Sem saldo, sem fonte
+    ou com todas já tentadas, o alvo fica de fora. O Beta tem um leitor só: a tabela é vazia.
+    """
+    plano: list[tuple[Alvo, str]] = []
+    for alvo, gates_sem_dado in faltas.items():
+        if len(plano) >= saldo:
+            break
+        fonte = next(
+            (
+                f
+                for gate in Gate
+                if gate in gates_sem_dado
+                for f in fontes.get(gate, ())
+                if (alvo, f) not in tentadas
+            ),
+            None,
+        )
+        if fonte is not None:
+            plano.append((alvo, fonte))
+    return plano
 
 
 def candidato_da_qualificacao(
@@ -235,6 +302,125 @@ class ServicoQualificacao:
             return self._rankings.gravar(
                 self.ws, oferta_id, candidatos, qualificacoes=qualificacoes
             )
+
+    def icp_ativo(self) -> bool:
+        return self._historico().icp_ativo(self.ws) is not None
+
+    def acionaveis(self, prospecting_run_id: str) -> Acionaveis:
+        """Alvos distintos e pares alvo e oferta acionáveis agora, ligados à prospecção."""
+        with self.arm.execucao.transacao():
+            bloqueios = self._bloqueios()
+            pares = []
+            for lida in self._historico().vigentes_da_prospeccao(
+                self.ws, prospecting_run_id
+            ):
+                situacao = self._situacao(lida.alvo, lida.oferta_id, bloqueios)
+                if situacao is not None and situacao.estado is Estado.ACTIONABLE:
+                    pares.append((lida.alvo, lida.oferta_id))
+            return Acionaveis(len({alvo for alvo, _ in pares}), len(pares))
+
+    def leitura(self, alvo: Alvo | None) -> dict[str, Any]:
+        """O campo `qualificacao` da leitura: só estados e códigos fixos. Nunca grava."""
+        with self.arm.execucao.transacao():
+            historico = self._historico()
+            icp = historico.icp_ativo(self.ws)
+            politica = historico.politica_ativa(self.ws)
+            pesos = self._rankings.pesos_ativos(self.ws)
+            bloqueios = self._bloqueios()
+            ofertas = []
+            for oferta in self._ofertas() if alvo is not None else ():
+                assert alvo is not None  # noqa: S101 — sem alvo não há oferta a ler
+                lida = (
+                    self._previa(alvo, oferta.oferta_id, politica, bloqueios)
+                    if icp is None
+                    else self._gravada(alvo, oferta.oferta_id, bloqueios)
+                )
+                if lida is not None:
+                    ofertas.append(lida)
+            return {
+                "icp_ativo": icp is not None,
+                "versoes": {
+                    "icp": None if icp is None else icp.versao,
+                    "politica": None if politica is None else politica.versao,
+                    "ranking": None if pesos is None else pesos.versao,
+                },
+                "ofertas": ofertas,
+            }
+
+    def _gravada(
+        self, alvo: Alvo, oferta_id: str, bloqueios: tuple[BloqueioGravado, ...]
+    ) -> dict[str, Any] | None:
+        situacao = self._situacao(alvo, oferta_id, bloqueios)
+        if situacao is None:
+            return None
+        lida = situacao.qualificacao
+        posicao = None
+        if situacao.estado is Estado.ACTIONABLE:
+            vigente = self._rankings.vigente(self.ws, oferta_id)
+            if (
+                vigente is not None
+                and vigente.qualificacoes.get(alvo) == lida.qualification_id
+            ):
+                posicao = next(
+                    (
+                        {"posicao": c.posicao, "nota": str(c.nota)}
+                        for c in vigente.resultado.ordem
+                        if c.unidade.alvo == alvo
+                    ),
+                    {"posicao": None, "nota": None},
+                )
+        return {
+            "oferta_id": oferta_id,
+            "estado": situacao.estado.value,
+            "motivos_de_stale": [
+                m.value for m in getattr(lida, "motivos_de_stale", ())
+            ],
+            "gates": [_gate(g.gate, g.resultado, g.codigo.value) for g in lida.gates],
+            "ranking": posicao,
+        }
+
+    def _previa(
+        self,
+        alvo: Alvo,
+        oferta_id: str,
+        politica: QualificationPolicy | None,
+        bloqueios: tuple[BloqueioGravado, ...],
+    ) -> dict[str, Any] | None:
+        """Sem ICP ativo: os gates calculados agora, com o do ICP desconhecido."""
+        icp = Icp(self.ws, _ICP_DA_PREVIA[0], 1, _ICP_DA_PREVIA[1])
+        coleta = self._coletar(alvo, oferta_id, icp, bloqueios)
+        if coleta is None:
+            return None
+        chave = self.arm.chaves_de_marca.obter(self.ws, alvo.tipo, alvo.id)
+        montada = self._montar(coleta.dados, chave or _SEM_CHAVE)
+        avaliada = avaliar_gates(
+            montada.entrada,
+            icp,
+            politica
+            or QualificationPolicy(self.ws, POLITICA_INICIAL, 1, LIMIAR_INICIAL),
+            qualification_id="previa",
+            em=self._agora(),
+            valida_ate=montada.valida_ate or self._validade_sem_referencia(coleta),
+        )
+        gates_lidos = [
+            _gate(g.gate, Resultado.DESCONHECIDO, "sem_dado", "ativar_icp")
+            if g.gate is Gate.ICP
+            else _gate(g.gate, g.resultado, g.codigo.value)
+            for g in avaliada.gates
+        ]
+        resultados = {g["resultado"] for g in gates_lidos}
+        estado = Estado.PENDING
+        if Resultado.BLOQUEADO.value in resultados:
+            estado = Estado.BLOCKED
+        elif Resultado.FALHOU.value in resultados:
+            estado = Estado.INELIGIBLE
+        return {
+            "oferta_id": oferta_id,
+            "estado": estado.value,
+            "motivos_de_stale": [],
+            "gates": gates_lidos,
+            "ranking": None,
+        }
 
     # ------------------------------------------------------------------ leitura
     def _historico(

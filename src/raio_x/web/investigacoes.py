@@ -128,13 +128,55 @@ class _Analise(BaseModel):
     ofertas: list[_OfertaDaAnalise]
 
 
+class _Gate(BaseModel):
+    gate: str
+    resultado: str
+    codigo: str
+    acao: Literal["informar_site", "atualizar", "ativar_icp"] | None
+
+
+class _Posicao(BaseModel):
+    posicao: int | None
+    nota: str | None
+
+
+class _OfertaQualificada(BaseModel):
+    oferta_id: str
+    estado: str
+    motivos_de_stale: list[str]
+    gates: list[_Gate]
+    ranking: _Posicao | None
+
+
+class _Versoes(BaseModel):
+    icp: int | None
+    politica: int | None
+    ranking: int | None
+
+
+class _Qualificacao(BaseModel):
+    """Qualificação e ranking do alvo (#327): só estados e códigos fixos."""
+
+    icp_ativo: bool
+    versoes: _Versoes
+    ofertas: list[_OfertaQualificada]
+
+
+class _ResumoDaMeta(BaseModel):
+    meta: int
+    unidades_acionaveis: int
+    leads_acionaveis: int
+    atingida: bool
+
+
 class _Monitor(BaseModel):
     candidato: _Candidato
-    aguardando: Literal["site", "confirmacao"] | None
+    aguardando: Literal["site", "confirmacao", "meta_atingida"] | None
     meta: _Meta
     orcamento: _Saldo | None
     parada: _Parada | None
     analise: _Analise | None
+    qualificacao: _Qualificacao | None
 
 
 class _Resumo(BaseModel):
@@ -154,6 +196,7 @@ class ListaDeInvestigacoes(BaseModel):
     itens: list[_Resumo]
     proximo: str | None
     total: int
+    resumo_da_meta: _ResumoDaMeta | None
 
 
 def _resumo(i: Investigacao) -> dict[str, Any]:
@@ -337,4 +380,7 @@ def registrar_investigacoes(app: FastAPI, fila: InvestigacoesDuraveis) -> None:
             "itens": [_resumo(i) for i in pagina.itens],
             "proximo": pagina.proximo,
             "total": pagina.total,
+            "resumo_da_meta": None
+            if pagina.resumo_da_meta is None
+            else pagina.resumo_da_meta.como_dict(),
         }

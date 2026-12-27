@@ -68,6 +68,51 @@ class AnaliseSqlite:
             )
         )
 
+    def contexto_da_qualificacao(self) -> list[int]:
+        """Contagens que só crescem: mudam quando a qualificação precisa ser refeita.
+
+        Ativações de ICP, política e pesos, bloqueios criados e desfeitos, e correções de Claim.
+        """
+        ws = self._ws
+        linha = self._c.tx.execute(
+            "SELECT (SELECT count(*) FROM icp_ativacao WHERE workspace_id=?),"
+            " (SELECT count(*) FROM qualification_policy_ativacao WHERE workspace_id=?),"
+            " (SELECT count(*) FROM ranking_policy_ativacao WHERE workspace_id=?),"
+            " (SELECT count(*) FROM contact_block WHERE workspace_id=?),"
+            " (SELECT count(desfeito_em) FROM contact_block WHERE workspace_id=?),"
+            " (SELECT count(*) FROM claim_revision WHERE workspace_id=?)",
+            (ws, ws, ws, ws, ws, ws),
+        ).fetchone()
+        return [int(n) for n in linha]
+
+    def prospeccoes_analisadas(self, acao_inicial: str) -> list[str]:
+        """Prospecções com ao menos uma preparação de análise concluída."""
+        return [
+            str(linha[0])
+            for linha in self._c.tx.execute(
+                "SELECT i.prospecting_run_id FROM investigation_run i JOIN work_item a"
+                " USING(workspace_id,investigation_run_id)"
+                " WHERE i.workspace_id=? AND a.acao=? AND a.estado='concluido'"
+                " GROUP BY i.prospecting_run_id ORDER BY min(a.rowid)",
+                (self._ws, acao_inicial),
+            )
+        ]
+
+    def requalificacoes_abertas(self, agora_us: int) -> list[str]:
+        """Requalificações por terminar que ninguém conduz."""
+        return [
+            str(linha[0])
+            for linha in self._c.tx.execute(
+                "SELECT i.investigation_run_id FROM investigation_run i"
+                " LEFT JOIN posse_orquestrador p USING(workspace_id,investigation_run_id)"
+                " WHERE i.workspace_id=? AND i.investigation_run_id GLOB 'req-*'"
+                " AND i.estado IN ('na_fila','rodando')"
+                " AND (p.expira_us IS NULL OR p.expira_us<=?)"
+                " ORDER BY i.criada_em,i.rowid",
+                (self._ws, agora_us),
+            )
+        ]
+
     def candidato(self, investigation_run_id: str) -> tuple[str, dict[str, Any]] | None:
         """A prospecção e o candidato de uma investigação concluída."""
         linha = um(

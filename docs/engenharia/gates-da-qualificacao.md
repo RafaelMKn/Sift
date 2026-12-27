@@ -53,13 +53,15 @@ Campos: `uf`, `municipio_codigo`, `cnae_principal`, `perfil_social`, `telefone`,
 
 ## Serviço de qualificação
 
-`raio_x.execucao.qualificacao.ServicoQualificacao` junta o que está gravado, monta os gates e guarda o resultado. Não usa IA nem rede. Ainda nada no produto o chama: a ligação à análise, a requalificação automática, a meta e a leitura na API ficam para a segunda parte da #327.
+`raio_x.execucao.qualificacao.ServicoQualificacao` junta o que está gravado, monta os gates e guarda o resultado. Não usa IA nem rede. A análise, o worker dela e a leitura da investigação o chamam.
 
 | Método | O que faz |
 | --- | --- |
 | `qualificar(alvo, oferta_id)` | grava a qualificação; `None`, sem gravar nada, se não há ICP ativo ou o alvo não tem análise |
 | `situacao_vigente(alvo, oferta_id)` | a vigente, com `stale` e bloqueios conferidos agora; nunca grava |
 | `ranquear(oferta_id)` | ordena só o que está vigente, válido e `actionable`; sem ninguém, não grava |
+| `leitura(alvo)` | o campo `qualificacao` da API; nunca grava |
+| `acionaveis(prospecting_run_id)` | alvos distintos e pares alvo e oferta acionáveis agora |
 
 Cada operação roda numa só transação `IMMEDIATE`, então um bloqueio criado por outro processo entra antes ou depois dela, nunca no meio.
 
@@ -70,6 +72,27 @@ Cada operação roda numa só transação `IMMEDIATE`, então um bloqueio criado
 - **Validade sem referência:** conta da data da análise, em períodos de frescor.
 - **Análise refeita (#326):** os Claims do site e a investigação vêm da análise de origem.
 - **Força da oportunidade:** `min(sinais, 5) / 5`; o teto está em `qualificacao.json`.
+
+### Quando qualifica
+
+Sem ICP ativo, nada é gravado.
+
+- **No fim da análise:** com ICP ativo, os passos `qualificar` e `ordenar` entram depois do briefing, um por oferta.
+- **Quando algo muda:** ativar ICP, política ou pesos, criar ou desfazer bloqueio e corrigir Claim. O worker da análise percebe pela contagem desses registros e cria uma execução `req-` por prospecção e contexto. Até ela rodar, a leitura já mostra `stale` ou `blocked`. O atraso é o do ciclo do worker, de até 30 segundos.
+
+### Leitura na API
+
+`investigacao.qualificacao` é nulo sem serviço de análise. Traz `icp_ativo`, `versoes` e uma entrada por oferta, com `estado`, `motivos_de_stale`, os oito `gates` (resultado, código e `acao`) e `ranking` (posição e nota, só se `actionable` no ranking vigente). `acao` é `informar_site`, `atualizar`, `ativar_icp` ou nula; bloqueio não tem ação. Só há códigos fixos: nenhum contato, CNPJ ou chave.
+
+Sem ICP ativo, os gates são calculados na hora, com o do ICP `desconhecido`.
+
+### Meta
+
+A meta conta alvos distintos com ao menos uma oferta `actionable`, entre os que a prospecção qualificou. A lista mostra `resumo_da_meta`: `meta`, `unidades_acionaveis`, `leads_acionaveis` e `atingida`. Alcançada, as investigações na fila não começam e mostram `aguardando: "meta_atingida"`; atualização pedida por pessoa continua valendo.
+
+### Investigação complementar
+
+`planejar_complemento` escolhe no máximo uma ação por alvo, dentro do saldo, para uma fonte ainda não tentada que preencha um gate sem dado. O Beta tem um leitor só, então nada a chama ainda.
 
 ### Chave da marca de contato
 
