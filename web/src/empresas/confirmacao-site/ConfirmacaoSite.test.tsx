@@ -1,4 +1,10 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -263,9 +269,10 @@ describe.each([false, true])("desfazer = %s", (desfaz) => {
     expect(aoMudar).not.toHaveBeenCalled();
     estado.situacao = desfaz ? inicial : confirmada;
     await act(async () => pendente.resolve(json(gravada)));
-    expect(
-      await screen.findByText(/^Confirmação (registrada|desfeita)\.$/),
-    ).toHaveFocus();
+    const recado = await screen.findByText(
+      /^Confirmação (registrada|desfeita)\.$/,
+    );
+    await waitFor(() => expect(recado).toHaveFocus());
     expect(leituras()).toBe(2);
     expect(aoMudar).toHaveBeenCalledTimes(1);
     expect(nome()).toHaveValue("");
@@ -278,7 +285,8 @@ describe.each([false, true])("desfazer = %s", (desfaz) => {
     };
     preencher();
     fireEvent.click(enviar());
-    expect(await screen.findByText(/conexão/)).toHaveFocus();
+    const recado = await screen.findByText(/conexão/);
+    await waitFor(() => expect(recado).toHaveFocus());
     expect(screen.queryByText(/marcador privado/)).toBeNull();
     expect(nome()).toHaveValue("  Equipe teste ");
     expect(motivo()).toHaveValue("  Conferência local  ");
@@ -292,7 +300,8 @@ describe.each([false, true])("desfazer = %s", (desfaz) => {
     estado.escrita = async () => recusa(503, "O banco está ocupado.");
     preencher();
     fireEvent.click(enviar());
-    expect(await screen.findByText("O banco está ocupado.")).toHaveFocus();
+    const recado = await screen.findByText("O banco está ocupado.");
+    await waitFor(() => expect(recado).toHaveFocus());
     expect(motivo()).toHaveValue("  Conferência local  ");
     expect(enviar()).toBeEnabled();
     expect(leituras()).toBe(1);
@@ -311,7 +320,8 @@ describe.each([false, true])("desfazer = %s", (desfaz) => {
     expect(screen.queryByLabelText("Motivo anterior")).toBeNull();
     estado.leitura = async () => json(estado.situacao);
     fireEvent.click(await tentar());
-    expect(await screen.findByText(/Situação atualizada/)).toHaveFocus();
+    const recado = await screen.findByText(/Situação atualizada/);
+    await waitFor(() => expect(recado).toHaveFocus());
     expect(escritas()).toHaveLength(1);
   });
 
@@ -389,7 +399,8 @@ it.each([
     };
     preencher();
     fireEvent.click(enviar());
-    expect(await screen.findByText(/Situação atualizada/)).toHaveFocus();
+    const recado = await screen.findByText(/Situação atualizada/);
+    await waitFor(() => expect(recado).toHaveFocus());
     expect(leituras()).toBe(2);
     expect(escritas()).toHaveLength(1);
     expect(aoMudar).toHaveBeenCalledTimes(1);
@@ -413,7 +424,8 @@ it.each<[SituacaoDoSite, RegExp]>([
     };
     preencher();
     fireEvent.click(enviar());
-    expect(await screen.findByText(/Situação atualizada/)).toHaveFocus();
+    const recado = await screen.findByText(/Situação atualizada/);
+    await waitFor(() => expect(recado).toHaveFocus());
     expect(screen.getByRole("status")).toHaveTextContent(mensagem);
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.getByLabelText("Motivo anterior")).toHaveValue(
@@ -450,7 +462,8 @@ it("falha ao reler um conflito bloqueia nova gravação até tentar de novo", as
   estado.leitura = async () =>
     json({ ...confirmada, confirmacao: { ...registro, id: "outra" } });
   fireEvent.click(botao);
-  expect(await screen.findByText(/outra confirmação/)).toHaveFocus();
+  const recado = await screen.findByText(/outra confirmação/);
+  await waitFor(() => expect(recado).toHaveFocus());
   expect(screen.getByLabelText("Nome anterior")).toHaveValue("  Equipe teste ");
   expect(enviar()).toBeDisabled();
   expect(escritas()).toHaveLength(1);
@@ -464,7 +477,8 @@ it("confirmação encerrada por leitura posterior deixa confirmar de novo", asyn
   };
   preencher();
   fireEvent.click(enviar());
-  expect(await screen.findByText(/deixou de valer/)).toHaveFocus();
+  const recado = await screen.findByText(/deixou de valer/);
+  await waitFor(() => expect(recado).toHaveFocus());
   expect(screen.queryByText(registro.motivo)).toBeNull();
   expect(radio()).not.toBeChecked();
   expect(motivo()).toHaveValue("");

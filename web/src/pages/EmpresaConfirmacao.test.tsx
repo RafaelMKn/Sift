@@ -254,7 +254,8 @@ it("confirmar relê o dossiê e diz o que falta nesta unidade", async () => {
   expect(a.queryByText(DEFASADOS)).toBeNull();
   preencher(a);
   fireEvent.click(a.getByRole("button", { name: "Confirmar site" }));
-  expect(await a.findByText("Confirmação registrada.")).toHaveFocus();
+  const recado = await a.findByText("Confirmação registrada.");
+  await waitFor(() => expect(recado).toHaveFocus());
   expect(
     a.getByRole("heading", { name: /Site confirmado por Operação A em/ }),
   ).toBeVisible();
@@ -300,7 +301,8 @@ it("duas ofertas e bloqueio novo aparecem no que falta; desfazer relê", async (
   expect(a.queryByText(DEFASADOS)).toBeNull();
   preencher(a);
   fireEvent.click(a.getByRole("button", { name: "Desfazer confirmação" }));
-  expect(await a.findByText("Confirmação desfeita.")).toHaveFocus();
+  const recado = await a.findByText("Confirmação desfeita.");
+  await waitFor(() => expect(recado).toHaveFocus());
   expect(falso.escritas[0][0]).toBe(`${ROTA}/conf-a/desfazer`);
   expect(falso.dossies()).toBe(2);
   expect(a.queryByText("O que ainda falta")).toBeNull();
