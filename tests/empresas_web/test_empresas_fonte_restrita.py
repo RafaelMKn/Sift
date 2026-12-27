@@ -1,7 +1,7 @@
 """Critério 9 da #414: a base de empresas não envia valor de fonte restrita ou desconhecida."""
 
 import pytest
-from base_sintetica import AGORA, company, unidade
+from base_sintetica import AGORA, CNPJ_MATRIZ, CNPJ_RAIZ, company, unidade
 from fastapi.testclient import TestClient
 
 from raio_x.cli import ligar_empresas
@@ -349,3 +349,39 @@ def test_issue_449_endereco_gravado_com_leitura_so_restrita(
     assert (RUA in resposta.text) is visivel
     if not leituras:
         assert [(x["valor"], x["fonte"]) for x in campo["leituras"]] == [(RUA, None)]
+
+
+# ------------------------------------------------- casos que faltavam na #449 (entram na #457)
+def test_issue_457_endereco_gravado_fica_com_leitura_aberta_de_outra_fonte(
+    base, cliente_com_a_politica
+):
+    """O valor aberto difere do gravado: só a coluna mostra o endereço gravado."""
+    id_, loja = empresa_com_endereco(base, gravado=RUA)
+    ler_fechada(base, unidade(loja), "osm", 1, endereco=RUA)
+    ler_aberta(base, unidade(loja), "rfb", 5, endereco="Rua Sintetica Beta")
+    _, (campo,) = enderecos(cliente_com_a_politica, id_)
+    assert (RUA, None) in [(x["valor"], x["fonte"]) for x in campo["leituras"]]
+
+
+def test_issue_457_cnpj_gravado_nao_segue_a_regra_do_endereco(
+    base, cliente_com_a_politica
+):
+    id_ = base.empresa("Cadastro Exemplo", cnpj_raiz=CNPJ_RAIZ)
+    loja = base.unidade(id_, cnpj_completo=CNPJ_MATRIZ)
+    ler_fechada(base, unidade(loja), "osm", 1, cnpj=CNPJ_MATRIZ)
+    detalhe = cliente_com_a_politica.get(f"/api/empresas/{id_}").json()
+    ((leitura,),) = [u["cnpj"]["leituras"] for u in detalhe["unidades"]]
+    assert (leitura["valor"], leitura["fonte"]) == (CNPJ_MATRIZ, None)
+
+
+@pytest.mark.parametrize("tipo", ["company", "establishment"])
+def test_issue_457_apelido_compara_so_a_fonte_nao_a_pagina(
+    base, cliente_com_a_politica, tipo
+):
+    """Fonte de site: nos campos, a página separa as origens; no apelido, não."""
+    id_, loja = empresa_com_endereco(base)
+    alvo = alvo_de_razao(id_, loja, tipo)
+    base.empresas.registrar_alias(base.ws, alvo, APELIDO, "site")
+    ler_aberta(base, alvo, "site", 5, pagina=PAGINA, nome_fantasia=APELIDO)
+    ler_fechada(base, alvo, "site", 1, pagina=OUTRA_PAGINA, nome_fantasia=APELIDO)
+    assert not apelido_visivel(cliente_com_a_politica, id_)
