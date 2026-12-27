@@ -251,7 +251,7 @@ def test_issue_468_ninguem_bloqueia_entre_a_conferencia_e_a_gravacao(
     assert tentativas == ["esperou"]
 
 
-def test_issue_468_bloqueios_sao_lidos_uma_vez_por_pagina(cliente, leads, monkeypatch):
+def test_issue_468_bloqueios_nao_sao_lidos_por_lead(cliente, leads, monkeypatch):
     bloquear(cliente, "company", leads[0].id)
     leituras = []
     original = ListasSqlite.listar_bloqueios
@@ -262,7 +262,9 @@ def test_issue_468_bloqueios_sao_lidos_uma_vez_por_pagina(cliente, leads, monkey
 
     monkeypatch.setattr(ListasSqlite, "listar_bloqueios", contando)
 
-    assert len(pesquisa(cliente)) == 3 and len(leituras) == 1
+    # Duas leituras por página, qualquer que seja o número de Leads: a marca de bloqueado
+    # e o nome da empresa (#463).
+    assert len(pesquisa(cliente)) == 3 and len(leituras) == 2
     leituras.clear()
     assert entregar(cliente, *leads).status_code == 409
     assert len(leituras) == 1

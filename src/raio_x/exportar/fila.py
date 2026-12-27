@@ -5,7 +5,7 @@ import io
 from typing import Any
 
 from raio_x.erros import ErroSift
-from raio_x.exportar.texto import Contatos
+from raio_x.exportar.texto import Contatos, legivel
 
 FILTROS = (
     "todas",
@@ -91,11 +91,11 @@ def filtrar_lojas(
 def sanitizar(valor: str) -> str:
     """Prefixa valores que podem ser interpretados como fórmulas.
 
-    Conta o primeiro sinal depois de espaços e quebras de linha; tabulação ou retorno de carro
-    no começo já bastam.
+    Conta o primeiro sinal depois de espaços e quebras de linha, no valor e no texto já
+    normalizado; tabulação ou retorno de carro no começo já bastam.
     """
-    perigoso = valor.startswith(("\t", "\r")) or valor.lstrip().startswith(
-        ("=", "+", "-", "@")
+    perigoso = valor.startswith(("\t", "\r")) or any(
+        t.lstrip().startswith(("=", "+", "-", "@")) for t in (valor, legivel(valor))
     )
     return "'" + valor if perigoso else valor
 
