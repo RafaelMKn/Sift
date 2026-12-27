@@ -93,8 +93,8 @@ export function Limiar({ estrategia, recarregar }: Props) {
           ? `Hoje o limiar em uso é ${ativa.limiar_de_fit}. As qualificações feitas com ele passam a ficar desatualizadas.`
           : "Este será o primeiro limiar em uso.",
       })}
-      ativar={(versao, autor) =>
-        ativarVersao(versao, ativa?.versao ?? null, autor)
+      ativar={(versao, autor, vistas) =>
+        ativarVersao(versao, ativa?.versao ?? null, autor, vistas)
       }
       ativado={(versao) => `Limiar ${limiarDa(versao)} ativado.`}
     />

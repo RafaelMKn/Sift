@@ -4,6 +4,10 @@ interface Props {
   titulo: string;
   texto: string;
   enviando: boolean;
+  /** A prévia mostrada já não vale: confirmar não envia. */
+  invalida?: boolean;
+  /** Muda quando o foco deve voltar para a confirmação. */
+  refocar?: number;
   /** Sem campo de nome: o foco vai para o botão de confirmar. */
   semNome?: boolean;
   aoConfirmar: (autor: string) => void;
@@ -17,7 +21,11 @@ export function Confirmacao(props: Props) {
   const [autor, setAutor] = useState("");
   const campo = useRef<HTMLInputElement>(null);
   const confirmar = useRef<HTMLButtonElement>(null);
-  useEffect(() => (campo.current ?? confirmar.current)?.focus(), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `refocar` pede o foco de novo
+  useEffect(
+    () => (campo.current ?? confirmar.current)?.focus(),
+    [props.refocar],
+  );
   const pronto = semNome || autor.trim() !== "";
 
   return (
@@ -52,7 +60,7 @@ export function Confirmacao(props: Props) {
           className="btn"
           type="submit"
           disabled={!pronto}
-          aria-disabled={enviando}
+          aria-disabled={enviando || props.invalida}
         >
           Confirmar ativação
         </button>

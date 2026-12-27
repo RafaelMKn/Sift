@@ -173,8 +173,8 @@ export function ClienteIdeal({ icp, recarregar }: Props) {
           ? `As qualificações feitas com a versão ${ativa.versao} passam a ficar desatualizadas.`
           : "Este será o primeiro cliente ideal em uso.",
       })}
-      ativar={(versao, autor) =>
-        ativarIcp(versao, ativa?.versao ?? null, autor)
+      ativar={(versao, autor, vistas) =>
+        ativarIcp(versao, ativa?.versao ?? null, autor, vistas)
       }
       ativado={(versao) => `Cliente ideal na versão ${versao} ativado.`}
     />
