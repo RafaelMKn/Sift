@@ -8,7 +8,7 @@ Rotas (CSV de importação do portfólio e markdown são texto):
     GET  /api/config/ia               configuração de IA por provedor, sem credenciais
     PUT  /api/config/ia               atualiza provedor e modelos de IA
     GET  /api/fila                    resumo com lote + lojas ordenadas (critério provisório)
-    GET  /api/fila/exportar.csv        download da fila em CSV
+    GET  /api/fila/exportar.csv        download da fila em CSV, sem contatos
     GET  /api/lojas/{id}              loja do lote ou de uma consulta avulsa (sem lote_id)
     GET  /api/lojas/{id}/markdown     conteúdo coletado (evidência bruta)
     GET  /api/lotes                   histórico de lotes e identificador do ativo
@@ -224,7 +224,6 @@ def _rotas_de_controle(app: FastAPI, tarefas: Tarefas) -> None:
 
 
 # As lojas sem os contatos bloqueados, e quantos saíram; vem de quem monta o app.
-type SemBloqueados = Callable[[list[dict[str, Any]]], tuple[list[dict[str, Any]], int]]
 
 
 def _sem_valor_no_erro(
@@ -236,12 +235,6 @@ def _sem_valor_no_erro(
         return resolver(lote_id)
     except LoteNaoEncontrado:
         raise LoteNaoEncontrado("Lote não encontrado.") from None
-
-
-def _livres(
-    lojas: list[dict[str, Any]], sem_bloqueados: SemBloqueados | None
-) -> tuple[list[dict[str, Any]], int]:
-    return (lojas, 0) if sem_bloqueados is None else sem_bloqueados(lojas)
 
 
 def criar_app(
@@ -256,7 +249,6 @@ def criar_app(
     estrategia: Estrategia | None = None,
     listas: Listas | None = None,
     confirmacoes: Confirmacoes | None = None,
-    sem_bloqueados: SemBloqueados | None = None,
 ) -> FastAPI:
     saida = Path(saida).resolve()
     if tarefas is None:
@@ -375,7 +367,6 @@ def criar_app(
             segmento=segmento,
             porte=porte,
         )
-        lojas, bloqueados = _livres(lojas, sem_bloqueados)
         conteudo = gerar_csv(lojas)
         identificador = lote["lote_id"] if lote else "resultado"
         data_utc = datetime.now(UTC).strftime("%Y%m%d")
@@ -384,7 +375,6 @@ def criar_app(
             media_type="text/csv; charset=utf-8",
             headers={
                 "Content-Disposition": f'attachment; filename="sift-{identificador}-{data_utc}.csv"',
-                "X-Sift-Contatos-Bloqueados": str(bloqueados),
             },
         )
 

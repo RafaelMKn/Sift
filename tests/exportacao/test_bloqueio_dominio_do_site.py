@@ -9,7 +9,6 @@ import pytest
 from exportacao_suporte import EMAIL, INICIO, SITE, WS_A, WS_B, Banco
 from fastapi.testclient import TestClient
 
-from raio_x.cli import ligar_bloqueios
 from raio_x.db import sqlite_empresas
 from raio_x.empresas import Alvo, ServicoEmpresas
 from raio_x.evidencias import Dimensao, Natureza
@@ -110,10 +109,8 @@ def saida(tmp_path):
     return tmp_path
 
 
-def baixar(saida, ws=WS_A):
-    app = criar_app(
-        saida, dist=saida / "sem-dist", sem_bloqueados=ligar_bloqueios(saida, ws)
-    )
+def baixar(saida):
+    app = criar_app(saida, dist=saida / "sem-dist")
     return TestClient(app).get("/api/fila/exportar.csv")
 
 
@@ -130,50 +127,32 @@ def lidas(saida):
 
 
 @pytest.mark.parametrize("qual", [0, 2], ids=["empresa", "unidade"])
-def test_issue_467_bloqueio_tira_do_csv_o_site_lido_so_daquela_empresa(
-    saida, lidas, qual
-):
+def test_issue_467_csv_nao_leva_contato_com_ou_sem_bloqueio(saida, lidas, qual):
+    antes = baixar(saida).text
     bloquear(saida, lidas[qual])
 
-    resposta = baixar(saida)
+    depois = baixar(saida).text
 
-    assert EMAIL not in resposta.text and OUTRO_EMAIL in resposta.text
-    assert resposta.headers["X-Sift-Contatos-Bloqueados"] == "1"
+    assert depois == antes
+    assert EMAIL not in depois and OUTRO_EMAIL not in depois
 
 
-def test_issue_467_site_lido_na_unidade_vale_para_o_bloqueio_da_empresa(saida):
+def test_issue_467_site_lido_na_unidade_vale_para_a_empresa(saida):
     banco = Banco(saida / "banco")
     a = empresa(banco, "emp-a")
     ler_site(banco, unidade(banco, a), DOMINIO)
-    banco.arm.fechar()
-    bloquear(saida, a)
 
-    assert EMAIL not in baixar(saida).text
+    assert dominios(banco, a.id) == {a.id: (DOMINIO,)}
 
 
-def test_issue_467_desfazer_o_bloqueio_devolve_o_contato(saida, lidas):
-    antes = baixar(saida).content
-    feito = bloquear(saida, lidas[0])
-    assert baixar(saida).content != antes
-    banco = Banco(saida / "banco")
-    banco.agora = INICIO.replace(hour=13)
-    banco.listas.desfazer(WS_A, feito.bloqueio_id, autor="Pessoa")
-    banco.arm.fechar()
-
-    assert baixar(saida).content == antes
-
-
-def test_issue_467_bloqueio_de_outro_workspace_nao_influencia(saida, lidas):
-    antes = baixar(saida).content
-    banco = Banco(saida / "banco")
-    # Mesmo identificador de empresa, com o mesmo site, no outro Workspace.
+def test_issue_467_dominios_de_outro_workspace_nao_se_misturam(tmp_path):
+    banco = Banco(tmp_path)
+    ler_site(banco, empresa(banco, "emp-a"), DOMINIO)
+    # Mesmo identificador de empresa, com outro site, no outro Workspace.
     ler_site(banco, empresa(banco, "emp-a", WS_B), OUTRO_DOMINIO, ws=WS_B)
+
     assert dominios(banco, "emp-a") == {"emp-a": (DOMINIO,)}
     assert dominios(banco, "emp-a", ws=WS_B) == {"emp-a": (OUTRO_DOMINIO,)}
-    banco.arm.fechar()
-    bloquear(saida, lidas[0], WS_B)
-
-    assert baixar(saida).content == antes
 
 
 @pytest.mark.parametrize(
