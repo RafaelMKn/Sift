@@ -30,6 +30,16 @@ SEM_TIPO = "Sintética Gama, 55, Bairro Modelo"
         "Rod. Modelo",
         "Largo Sintético",
         "Rua E, 12",
+        "fica na rua e, 12",
+        "Fica na Rua Pará, 100",
+        "fica na rua pará, 100",
+        "fica na rua para 100",
+        "https://example.com/rua-para-100",
+        "fica na avenida por do sol, 45",
+        "Pc. Sintética",
+        "Lgo. Sintético",
+        "Rodov. Modelo",
+        "Tr. Delta",
         "CEP 01000-000",
         "cep: 01000000",
         "Atendemos no 01000-000",
@@ -62,9 +72,7 @@ def test_texto_que_parece_endereco_e_reconhecido(texto):
         "Aluguel de carruagem e ferrugem na arruda.",
         "A praçagem do porto.",
         "Ruas arborizadas e praças da região.",
-        "Loja de rua e venda online.",
         "Comida de rua.",
-        "Tratores de esteira para a estrada que liga as cidades.",
         "Anúncios em rádio e TV aberta.",
         "Dr. Silva e Sr. Souza.",
         "https://example.com/contato",
@@ -72,6 +80,17 @@ def test_texto_que_parece_endereco_e_reconhecido(texto):
 )
 def test_texto_comum_nao_e_ocultado(texto):
     assert not parece_endereco(texto, [GUARDADO, SEM_TIPO])
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "Loja de rua e venda online.",
+        "Tratores de esteira para a estrada que liga as cidades.",
+    ],
+)
+def test_issue_459_tipo_seguido_de_palavra_conta_na_duvida(texto):
+    assert parece_endereco(texto)
 
 
 def test_endereco_sem_tipo_sem_cep_e_diferente_do_guardado_passa():

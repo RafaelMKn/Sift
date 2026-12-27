@@ -142,6 +142,25 @@ def test_issue_459_outra_grafia_tambem_esvazia_a_celula(banco, texto):
     assert _motivos(membro, "hipotese") == [MotivoDoCampo.DADO_VEDADO_NO_TEXTO]
 
 
+@pytest.mark.parametrize(
+    ("texto", "gravado"),
+    [
+        ("fica na rua pará, 100", "Rua Pará, 100, Bairro Exemplo"),
+        ("fica na rua para 100", "Rua Pará, 100, Bairro Exemplo"),
+        ("fica na rua e, 12", "Rua E, 12, Bairro Exemplo"),
+        ("fica na avenida por do sol, 45", "Avenida Por do Sol, 45, Bairro Exemplo"),
+    ],
+)
+def test_issue_459_logradouro_em_minusculas_esvazia_a_celula(banco, texto, gravado):
+    alvo = _semear(banco, texto, unidade=False)
+    _afirmar(banco, alvo, gravado)
+
+    entrega, membro = _membro(banco, alvo)
+
+    assert texto not in entrega.arquivo
+    assert _motivos(membro, "hipotese") == [MotivoDoCampo.DADO_VEDADO_NO_TEXTO]
+
+
 def test_issue_459_endereco_de_outra_empresa_ou_workspace_nao_esvazia(banco):
     texto = f"Visitar {ENDERECO} cedo"
     alvo = _semear(banco, texto, unidade=False)

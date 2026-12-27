@@ -6,7 +6,14 @@ Só dado sintético. A leitura comum é uma observação com alvo, sem Claim.
 from datetime import timedelta
 
 import pytest
-from base_sintetica import AGORA, CPF_SINTETICO, POLITICA_RESTRITA, WS, Base
+from base_sintetica import (
+    AGORA,
+    CPF_SINTETICO,
+    POLITICA_RESTRITA,
+    WS,
+    Base,
+    unidade,
+)
 from dossie_sintetico import Dossie
 from test_empresas_dossie_endereco import ID, RAZAO, conferir_oculto
 from test_empresas_endereco_claim import (
@@ -160,6 +167,23 @@ def test_issue_459_leitura_de_outro_alvo_nao_libera(
     ids, alvos = preparar(saida)
     ler_site(saida, alvos[da_razao], ha_dias=5)
     ler_comum(saida, alvos[da_leitura])
+    vedadas.add(DO_SITE)
+
+    conferir_oculto(cliente, ids)
+
+
+def test_issue_459_leitura_de_outra_unidade_nao_libera(tmp_path, cliente, vedadas):
+    saida = tmp_path / "saida"
+    ids, alvos = preparar(saida)
+    d = Dossie(saida, prefixo="u")
+    try:
+        d.arm.empresas.inserir_estabelecimento(
+            WS, "segunda-unidade", ID, None, None, AGORA.isoformat()
+        )
+    finally:
+        d.fechar()
+    ler_site(saida, alvos["establishment"], ha_dias=5)
+    ler_comum(saida, unidade("segunda-unidade"))
     vedadas.add(DO_SITE)
 
     conferir_oculto(cliente, ids)

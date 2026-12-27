@@ -148,6 +148,42 @@ def test_issue_459_hipotese_pergunta_edicao_e_condicao_saem_com_o_texto_fixo(
     assert fatos[ids["comum"]] == "Segunda a sexta, das 8h às 18h"
 
 
+def test_issue_459_logradouro_em_minusculas_sai_do_valor_do_link_e_da_hipotese(
+    tmp_path, cliente
+):
+    saida = tmp_path / "saida"
+    ids = semear(saida, razoes=FECHADA_AGORA)
+    d = Dossie(saida, prefixo="m")
+    try:
+        run = d.investigacao()
+        valor = d.afirmar(ID, "publico", "atende na rua pará, 100", run=run)
+        link = d.afirmar(
+            ID,
+            "porte",
+            "pequeno",
+            run=run,
+            endereco="https://example.com/rua-para-100",
+        )
+        d.analisar(
+            ID,
+            [valor, link],
+            hipotese="a loja da rua pará, 100 atende pouco",
+            pergunta="Vocês entregam?",
+        )
+    finally:
+        d.fechar()
+    ids.update(valor=valor, link=link)
+    _, dossie = respostas(cliente)
+
+    saiu = dossie.text.casefold()
+    assert "rua pará" not in saiu
+    assert "rua-para" not in saiu
+    lidas = afirmacoes(dossie)
+    assert lidas[ids["valor"]]["valor"] is None
+    assert [e["endereco"] for e in lidas[ids["link"]]["evidencias"]] == [None]
+    assert briefing_de(dossie)["hipoteses"] == [OCULTO]
+
+
 def test_issue_459_sem_a_regra_nenhum_texto_muda(tmp_path, cliente):
     semear_textos(tmp_path / "saida", [])
     _, dossie = respostas(cliente)
