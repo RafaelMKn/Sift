@@ -110,19 +110,18 @@ def sequencias(texto: str) -> Iterator[str]:
 
 
 def emails(lido: str) -> set[str]:
-    """Os e-mails de um texto já `legivel`, sem o ponto final."""
+    """Os e-mails de um texto já `legivel`."""
     if "@" not in lido:
         return set()
     achados = _EMAIL.findall(lido)
     if not lido.isascii():  # em ASCII, o segundo padrão acha o mesmo que o primeiro
         achados += _EMAIL_ACENTUADO.findall(lido)
-    return {a.rstrip(".") for a in achados}
+    return set(achados)
 
 
 def arroba_desfeita(lido: str) -> str:
     """`nome arroba loja ponto com` vira `nome@loja.com`, para comparar com o bloqueado."""
-    junto = _ARROBA_ESCRITA.sub("@", _ESPACOS.sub(" ", lido))
-    return _PONTO_ESCRITO.sub(".", junto)
+    return _PONTO_ESCRITO.sub(".", _ARROBA_ESCRITA.sub("@", lido))
 
 
 def _tapar(texto: str, achados: list[re.Match[str]]) -> str:

@@ -117,6 +117,7 @@ SEM_CONTATO = [
     "Sala 5 2024-01-15",
     "Item 11 10/05/2020",
     "CEP 01000-000 100",
+    "(11) CEP 01000-000",
 ]
 
 
@@ -145,9 +146,35 @@ def test_issue_463_csv_da_fila_esvazia_a_celula_com_contato(texto):
     assert _linha(saida)["motivo_status"] == ""
 
 
+@pytest.mark.parametrize("texto", ILEGIVEL.values(), ids=ILEGIVEL)
+def test_issue_463_csv_da_fila_nao_falha_com_texto_ilegivel(texto):
+    saida = gerar_csv([{"id": "1", "motivo_status": f"Ver {texto}"}])
+
+    assert _linha(saida)["motivo_status"] == ""
+    saida.encode()  # o arquivo pode ser escrito
+
+
 @pytest.mark.parametrize("texto", SEM_CONTATO)
 def test_issue_463_texto_sem_contato_continua_saindo(texto):
     assert not Contatos().em(texto)
+
+
+@pytest.mark.parametrize(
+    "valor",
+    [
+        "10/05/2020",
+        "2024-01-15",
+        "14h30",
+        "14:30",
+        "CEP 01000-000",
+        "11.222.333/0001-81",
+        "R$ 1.234,56",
+        "R$ 1500",
+    ],
+)
+def test_issue_463_formato_valido_sai_sozinho_e_no_meio_da_frase(valor):
+    assert not Contatos().em(valor)
+    assert not Contatos().em(f"Registro de {valor} na loja modelo.")
 
 
 @pytest.mark.parametrize(
@@ -155,6 +182,7 @@ def test_issue_463_texto_sem_contato_continua_saindo(texto):
     [
         "(11) 5555&#45;0101",
         "contato@ótica.example",
+        "Escreva para contato@ótica.example.",
         "contato%2540%C3%B3tica.example",
         "R$ 100 11 5555-0101",
         "10/05/2020-11 5555-0101",
@@ -168,9 +196,24 @@ def test_issue_463_contato_liberado_continua_saindo(texto):
     assert not Contatos(permitidos=liberados).em(texto)
 
 
-@pytest.mark.parametrize("texto", ["R$ 11 5555-0101", "R$ 1.000.000 55"])
+@pytest.mark.parametrize("texto", ["R$ 11 5555-0101", "R$ 1.000.000 55", "%2555550101"])
 def test_issue_463_o_que_ja_saia_oculto_continua_oculto(texto):
     assert Contatos(permitidos={"+551155550101"}).em(texto)
+
+
+def test_issue_463_email_bloqueado_dentro_de_outro_continua_oculto():
+    bloqueados = _bloqueados(TipoDeBloqueio.EMAIL, "vendas@example.org")
+
+    assert bloqueados.em("cadastro-vendas@example.org")
+
+
+def test_issue_463_email_que_nao_se_le_conta_quando_ha_dominio_bloqueado():
+    bloqueados = _bloqueados(TipoDeBloqueio.DOMINIO, "example.org")
+    so_email = _bloqueados(TipoDeBloqueio.EMAIL, "vendas@example.org")
+
+    assert bloqueados.em("x@modelo..example")
+    assert not bloqueados.em("x@modelo.example")
+    assert not so_email.em("x@modelo..example")
 
 
 @pytest.mark.parametrize("texto", ILEGIVEL.values(), ids=ILEGIVEL)
@@ -207,6 +250,7 @@ def test_issue_463_telefone_bloqueado_em_outra_escrita(texto, par):
         "vendas arroba example ponto org",
         "vendas [at] example.org",
         "vendas @ example (ponto) org",
+        "vendas at example ponto org",
     ],
 )
 def test_issue_463_email_bloqueado_em_outra_escrita(texto):
