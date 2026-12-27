@@ -741,7 +741,8 @@ def ligar_listas(
     """Raiz de composição das listas (#451): uma conexão por uso, no Workspace do servidor.
 
     `qualificacao` recebe o armazenamento aberto e devolve a qualificação vigente e os contatos
-    atuais. O `web` ainda não a informa, então os acionáveis respondem indisponível.
+    atuais. O `web` ainda não a informa, então os acionáveis respondem indisponível, e as listas
+    leem os contatos do próprio banco para conferir os bloqueios.
     """
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
     from raio_x.listas.servico import ListasGravadas
@@ -753,7 +754,7 @@ def ligar_listas(
     def abrir() -> Iterator[ListasGravadas]:
         with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
             vigente, contatos = (
-                (_sem_qualificacao, _sem_qualificacao)
+                (_sem_qualificacao, None)
                 if qualificacao is None
                 else qualificacao(armazenamento)
             )

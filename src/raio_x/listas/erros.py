@@ -17,6 +17,7 @@ class CodigoDeRecusa(StrEnum):
     ID_REPETIDO = "id_repetido"
     VINCULO_AUSENTE = "vinculo_ausente"
     SITUACAO_DIVERGENTE = "situacao_divergente"
+    LEAD_BLOQUEADO = "lead_bloqueado"
 
 
 _MENSAGENS: dict[CodigoDeRecusa, str] = {
@@ -31,7 +32,13 @@ _MENSAGENS: dict[CodigoDeRecusa, str] = {
     CodigoDeRecusa.ID_REPETIDO: "Este id já é de outro registro.",
     CodigoDeRecusa.VINCULO_AUSENTE: "O alvo não está na lista.",
     CodigoDeRecusa.SITUACAO_DIVERGENTE: "O mesmo alvo e oferta vieram com situações diferentes.",
+    CodigoDeRecusa.LEAD_BLOQUEADO: "Há Lead bloqueado no pedido; nenhuma entrega foi registrada.",
 }
+
+
+class MotivoDoLeadBloqueado(StrEnum):
+    BLOQUEIO_ATIVO = "bloqueio_ativo"
+    CONTATO_NAO_CONFERIDO = "contato_nao_conferido"
 
 
 class ListaRecusada(ErroSift, ValueError):
@@ -40,3 +47,13 @@ class ListaRecusada(ErroSift, ValueError):
     def __init__(self, codigo: CodigoDeRecusa) -> None:
         self.codigo = codigo
         super().__init__(_MENSAGENS[codigo])
+
+
+class LeadsBloqueados(ListaRecusada):
+    """Entrega recusada. `leads` são `(tipo, id, escopo, motivo)`, sem contato nem bloqueio."""
+
+    def __init__(
+        self, leads: tuple[tuple[str, str, str, MotivoDoLeadBloqueado], ...]
+    ) -> None:
+        super().__init__(CodigoDeRecusa.LEAD_BLOQUEADO)
+        self.leads = leads
