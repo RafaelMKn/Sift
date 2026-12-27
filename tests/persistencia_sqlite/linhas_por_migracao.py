@@ -765,6 +765,37 @@ _RANKINGS: list[Linha] = [
     ("ranking_vigencia", {**_RANKING, "sequencia": 1, "em": EM}),
 ]
 
+_EXPORTACOES: list[Linha] = [
+    (
+        "export_run",
+        {
+            "export_id": "exp-1",
+            "finalidade": "prospeccao_comercial",
+            "direitos": "contato_institucional",
+            "versao_das_colunas": 1,
+            "incluidos": 1,
+            "excluidos": 0,
+            "campos_omitidos": 0,
+            "criado_em": EM,
+            "criado_por": "operador sintético açaí 🙂",
+        },
+    ),
+    (
+        "export_member",
+        {
+            "export_id": "exp-1",
+            "ordem": 1,
+            "alvo_tipo": "company",
+            "alvo_id": "emp-1",
+            "oferta_id": "of-1",
+        },
+    ),
+    (
+        "export_member_campo",
+        {"export_id": "exp-1", "ordem": 1, "sequencia": 1, "campo": "telefone"},
+    ),
+]
+
 # Entra junto da 0001 só quando o banco de snapshots já guarda comprovante: sem ele, a referência sem
 # conteúdo é um banco quebrado, e o backup a recusa.
 _REFERENCIA_DESCARTADA: Linha = (
@@ -813,6 +844,7 @@ LINHAS: dict[str, list[Linha]] = {
     "0013_qualificacao": _QUALIFICACOES,
     "0014_listas": _LISTAS,
     "0015_ranking": _RANKINGS,
+    "0016_exportacoes": _EXPORTACOES,
 }
 LINHAS_DE_SNAPSHOTS: dict[str, list[Linha]] = {
     "0001_conteudo": [
