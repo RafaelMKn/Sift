@@ -817,6 +817,34 @@ _CHAVES_DE_MARCA: list[Linha] = [
     )
 ]
 
+_CONFIRMACOES: list[Linha] = [
+    (
+        "confirmacao_de_site",
+        {
+            "workspace_id": WS,
+            "establishment_id": "est-1",
+            "dominio": "exemplo.example",
+            "ordem": 1,
+            "confirmacao_id": "conf-1",
+            "evidence_id": "cev-1",
+            "confirmado_por": "Pessoa Sintética",
+            "motivo": "Motivo sintético",
+            "criado_em": EM,
+            "leitura": "inv-1",
+        },
+    ),
+    (
+        "confirmacao_de_site_desfeita",
+        {
+            "workspace_id": WS,
+            "confirmacao_id": "conf-1",
+            "desfeito_por": "Pessoa Sintética",
+            "motivo": "Motivo sintético",
+            "criado_em": EM,
+        },
+    ),
+]
+
 LINHAS: dict[str, list[Linha]] = {
     "0001_fundacao": _FUNDACAO,
     "0002_migracao_beta": _MIGRACAO_BETA,
@@ -853,6 +881,7 @@ LINHAS: dict[str, list[Linha]] = {
     "0015_ranking": _RANKINGS,
     "0016_exportacoes": _EXPORTACOES,
     "0017_chave_de_marca": _CHAVES_DE_MARCA,
+    "0018_confirmacao_de_site": _CONFIRMACOES,
 }
 LINHAS_DE_SNAPSHOTS: dict[str, list[Linha]] = {
     "0001_conteudo": [

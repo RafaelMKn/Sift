@@ -482,6 +482,73 @@
         "title": "Campo",
         "type": "object"
       },
+      "ConfirmacaoDeSite": {
+        "properties": {
+          "alvo_id": {
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "confirmado_por": {
+            "title": "Confirmado Por",
+            "type": "string"
+          },
+          "desfeita_em": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Desfeita Em"
+          },
+          "desfeita_por": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Desfeita Por"
+          },
+          "dominio": {
+            "title": "Dominio",
+            "type": "string"
+          },
+          "em": {
+            "title": "Em",
+            "type": "string"
+          },
+          "evidence_id": {
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "motivo": {
+            "title": "Motivo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "alvo_id",
+          "dominio",
+          "evidence_id",
+          "confirmado_por",
+          "motivo",
+          "em",
+          "desfeita_em",
+          "desfeita_por"
+        ],
+        "title": "ConfirmacaoDeSite",
+        "type": "object"
+      },
       "ConsultaDaInvestigacao": {
         "properties": {
           "candidatos": {
@@ -2493,6 +2560,25 @@
         "title": "PedidoConsulta",
         "type": "object"
       },
+      "PedidoDeAnulacao": {
+        "additionalProperties": false,
+        "properties": {
+          "motivo": {
+            "title": "Motivo",
+            "type": "string"
+          },
+          "nome": {
+            "title": "Nome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nome",
+          "motivo"
+        ],
+        "title": "PedidoDeAnulacao",
+        "type": "object"
+      },
       "PedidoDeAtivacao": {
         "additionalProperties": false,
         "properties": {
@@ -2592,6 +2678,37 @@
           "motivo"
         ],
         "title": "PedidoDeBloqueio",
+        "type": "object"
+      },
+      "PedidoDeConfirmacao": {
+        "additionalProperties": false,
+        "properties": {
+          "alvo_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$",
+            "title": "Alvo Id",
+            "type": "string"
+          },
+          "evidence_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$",
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "motivo": {
+            "title": "Motivo",
+            "type": "string"
+          },
+          "nome": {
+            "title": "Nome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "alvo_id",
+          "evidence_id",
+          "nome",
+          "motivo"
+        ],
+        "title": "PedidoDeConfirmacao",
         "type": "object"
       },
       "PedidoDeCriacao": {
@@ -4060,6 +4177,45 @@
         "title": "_Candidato",
         "type": "object"
       },
+      "_Confirmacao": {
+        "description": "A confirmação vigente do site (#372): a tela não pode dizer que o CNPJ foi achado.",
+        "properties": {
+          "confirmado_por": {
+            "title": "Confirmado Por",
+            "type": "string"
+          },
+          "dominio": {
+            "title": "Dominio",
+            "type": "string"
+          },
+          "em": {
+            "title": "Em",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "motivo": {
+            "title": "Motivo",
+            "type": "string"
+          },
+          "trecho": {
+            "title": "Trecho",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "confirmado_por",
+          "motivo",
+          "em",
+          "trecho",
+          "dominio"
+        ],
+        "title": "_Confirmacao",
+        "type": "object"
+      },
       "_Gate": {
         "properties": {
           "acao": {
@@ -4077,6 +4233,18 @@
               }
             ],
             "title": "Acao"
+          },
+          "acao_adicional": {
+            "anyOf": [
+              {
+                "const": "confirmar_site",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acao Adicional"
           },
           "codigo": {
             "title": "Codigo",
@@ -4406,8 +4574,18 @@
         "type": "object"
       },
       "_Qualificacao": {
-        "description": "Qualificação e ranking do alvo (#327): só estados e códigos fixos.",
+        "description": "Qualificação e ranking do alvo (#327) e a confirmação do site (#372).",
         "properties": {
+          "confirmacao": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_Confirmacao"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "icp_ativo": {
             "title": "Icp Ativo",
             "type": "boolean"
@@ -4910,6 +5088,164 @@
           }
         },
         "summary": "Atualizar Config Ia"
+      }
+    },
+    "/api/confirmacoes-de-site": {
+      "post": {
+        "operationId": "confirmar_site_api_confirmacoes_de_site_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeConfirmacao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmacaoDeSite"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "A unidade ou o trecho não existe (`lead_inexistente`, `trecho_inexistente`)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "`confirmacao_nao_permitida` ou `confirmacao_ja_existe`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O pedido não tem a forma esperada (`pedido_invalido`)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`confirmacoes_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Confirmar Site"
+      }
+    },
+    "/api/confirmacoes-de-site/{confirmacao_id}/desfazer": {
+      "post": {
+        "operationId": "desfazer_confirmacao_api_confirmacoes_de_site__confirmacao_id__desfazer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "confirmacao_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$",
+              "title": "Confirmacao Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeAnulacao"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmacaoDeSite"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "A confirmação não existe (`confirmacao_inexistente`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O pedido não tem a forma esperada (`pedido_invalido`)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`listas_falharam`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDasListas"
+                }
+              }
+            },
+            "description": "Sem banco ligado nesta instância (`confirmacoes_indisponiveis`) ou banco ocupado (`banco_ocupado`)."
+          }
+        },
+        "summary": "Desfazer Confirmacao"
       }
     },
     "/api/empresas": {

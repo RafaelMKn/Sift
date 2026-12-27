@@ -36,6 +36,7 @@ As decisões de produto do Beta estão espalhadas pelo [registro de decisões](.
 
 - Um lead só é acionável quando passa nos oito gates, combinados por E lógico: identidade confirmada, cadastro ativo, ICP, Fit elevado, oportunidade fundamentada, contato elegível, abordagem da mesma oferta e ausência de bloqueios.
 - Gate falho, desconhecido ou bloqueado impede a entrega. A revisão humana não contorna um gate.
+- A pessoa pode confirmar que um site que não mostra CNPJ é da empresa. A confirmação tem nome, motivo e trecho do site, e é o dado do gate de identidade. Ela não vale quando o site mostra algum CNPJ, e os outros sete gates continuam iguais ([#372](https://github.com/RafaelMKn/Sift/issues/372)).
 - O Fit de uma oferta não se combina com a hipótese de outra.
 - Mudança de evidência, de ICP ou de contato invalida a qualificação.
 - A meta conta unidades únicas.
