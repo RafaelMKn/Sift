@@ -200,13 +200,16 @@ def ler_pela_cli(saida, transporte):
             porta.executar(run)
 
 
-def aguardar_fim(saida, run, prazo=30):
+def aguardar_fim(saida, run, prazo=30, *, com_analise=False):
+    """A análise é criada depois da conclusão: quem vai lê-la espera por ela também."""
     fim = time.monotonic() + prazo
     with cli.ligar_investigacao(saida).abrir() as porta:
-        while porta.ler(run).estado != "concluida":
-            assert time.monotonic() < fim, porta.ler(run).estado
+        while True:
+            lida = porta.ler(run)
+            if lida.estado == "concluida" and (lida.analise or not com_analise):
+                return lida
+            assert time.monotonic() < fim, (lida.estado, lida.analise)
             time.sleep(0.05)
-        return porta.ler(run)
 
 
 def argumentos(saida, **extra):
@@ -256,7 +259,7 @@ def test_com_a_opcao_a_fila_e_lida(tmp_path, monkeypatch, site_local, opcao, var
     with TestClient(app_da_cli(tmp_path, ler_sites=opcao)) as c:
         rota = f"/api/prospeccoes/{P}/investigacao"
         assert c.get(rota).json()["leitura_ativa"] is True
-        lida = aguardar_fim(tmp_path, run)
+        lida = aguardar_fim(tmp_path, run, com_analise=True)
     assert (A, "/robots.txt") in site_local.pedidos and (A, "/") in site_local.pedidos
     assert set(rede.destinos) == {PUBLICO}
     assert contar(tmp_path, "SELECT COUNT(*) FROM snapshot") >= 1
