@@ -95,6 +95,19 @@ A leitura vem **desligada**: a investigação confirma o limite e fica na fila, 
 
 **Desligar:** [pare](#parar), apague a linha do `.env`, rode `unset SIFT_LER_SITES` no terminal em que vai subir e [suba](#subir) sem `--ler-sites`. Só o valor `1` é aceito: `0` ou vazio fazem o servidor recusar a subida.
 
+## O que sai sozinho e o que fica
+
+**Sai sozinho:** o conteúdo das páginas de site, 90 dias depois da última coleta que o usou ([#353](https://github.com/RafaelMKn/Sift/issues/353)). É um prazo interno, sem medição. O servidor faz a limpeza ao subir e uma vez por dia, no Workspace `beta`. O trecho citado, a URL e a data continuam. Para conferir ou rodar à mão, ou para outro Workspace:
+
+```bash
+"$SIFT" retencao-paginas --saida "$SAIDA" --workspace beta --simular
+"$SIFT" retencao-paginas --saida "$SAIDA" --workspace beta
+```
+
+Com `--simular`, o comando só conta. A limpeza não alcança a pasta `md/` do lote e da consulta avulsa nem as [cópias antigas](#descartar-cópias-antigas). Detalhes em [descarte de páginas de site](../persistencia-sqlite.md#descarte-de-páginas-de-site).
+
+**Fica até o operador apagar:** os demais dados da empresa e os contatos. Para eles não há prazo automático.
+
 ## Apagar um contato
 
 A `main` ainda não tem comando para apagar um contato nem a chave da marca ([#477](https://github.com/RafaelMKn/Sift/issues/477)). Até essa issue entrar, com o texto sobre os backups antigos, não use dado real.
@@ -193,5 +206,5 @@ Não há recomendação em números aqui. O que foi medido usa [amostra sintéti
 | Tempo e custo de IA por Lead | Não medidos ([lacunas](../../coleta/medicao-orquestrador.md#lacunas)) |
 | Limites definitivos de saltos, páginas e ações por investigação | Os [sugeridos](../investigacao.md#limites-sugeridos) são hipótese; calibração na [#339](https://github.com/RafaelMKn/Sift/issues/339) |
 | Apagar um contato e tratar backups antigos | [#477](https://github.com/RafaelMKn/Sift/issues/477) |
-| Passo a passo da jornada completa, do objetivo ao CSV | [#56](https://github.com/RafaelMKn/Sift/issues/56) |
+| Jornada completa, do objetivo ao CSV | [#516](https://github.com/RafaelMKn/Sift/issues/516) (prova pela API) e [#56](https://github.com/RafaelMKn/Sift/issues/56) (prova pela tela) |
 | Carga real do catálogo do RJ | [#116](https://github.com/RafaelMKn/Sift/issues/116), com decisão do Rafael |

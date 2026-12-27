@@ -21,7 +21,7 @@ Preenchido por:
   - Resultado:
 - [ ] **Nenhuma decisão pendente bloqueia o release.** Quem: Tech Lead. Como verificar: a busca [`is:open label:needs-decision`](https://github.com/RafaelMKn/Sift/issues?q=is%3Aissue%20is%3Aopen%20label%3Aneeds-decision) está vazia, ou cada issue listada tem um comentário dizendo por que não bloqueia.
   - Resultado:
-- [ ] **Jornada completa e bateria adversarial aprovadas.** Quem: QA. Como verificar: [#56](https://github.com/RafaelMKn/Sift/issues/56) e [#323](https://github.com/RafaelMKn/Sift/issues/323) fechadas por PR com a evidência dos testes.
+- [ ] **Jornada completa e bateria adversarial aprovadas.** Quem: QA. Como verificar: a jornada provada em duas partes, [#516](https://github.com/RafaelMKn/Sift/issues/516) (pela API) e [#56](https://github.com/RafaelMKn/Sift/issues/56) (pela tela), e a [#323](https://github.com/RafaelMKn/Sift/issues/323), todas fechadas por PR com a evidência dos testes.
   - Resultado:
 - [ ] **Limites medidos.** Quem: DevOps. Como verificar: [#51](https://github.com/RafaelMKn/Sift/issues/51) fechada; em [Pendências do Beta](operacao-beta.md#pendências-do-beta) e nas notas, todo número tem o link da medição de onde saiu. A [medição do orquestrador](../../coleta/medicao-orquestrador.md) usa amostra sintética: não vira recomendação de máquina nem meta, e o que não foi medido continua escrito como não medido.
   - Resultado:
@@ -134,7 +134,7 @@ Cada bloco vale no momento do seu título, mesmo que a tag já exista. A leitura
 
 ### Antes do piloto
 
-- [ ] **Lista grande sem travar.** Quem: Tech Lead. Como verificar: [#471](https://github.com/RafaelMKn/Sift/issues/471), [#499](https://github.com/RafaelMKn/Sift/issues/499) e [#509](https://github.com/RafaelMKn/Sift/issues/509) concluídas, e o [runbook de operação](operacao-beta.md#pendências-do-beta) informa os tempos medidos na #471 com cem e com mil empresas numa prospecção, com o link da medição.
+- [ ] **Lista grande e exportação prontas.** Quem: Tech Lead. Como verificar: [#471](https://github.com/RafaelMKn/Sift/issues/471), [#499](https://github.com/RafaelMKn/Sift/issues/499), [#509](https://github.com/RafaelMKn/Sift/issues/509) e [#514](https://github.com/RafaelMKn/Sift/issues/514) concluídas, e o [runbook de operação](operacao-beta.md#pendências-do-beta) informa os tempos medidos na #471 com cem e com mil empresas numa prospecção, com o link da medição.
   - Resultado:
 
 ### Antes do primeiro dado real
