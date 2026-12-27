@@ -1,7 +1,8 @@
 """Aplica os oito gates sobre o que está gravado e guarda a qualificação e o ranking (#327).
 
-Cada operação lê, calcula e grava numa só transação `IMMEDIATE`: um bloqueio de outro processo
-entra antes dela ou depois, nunca no meio. A leitura não grava. Nenhuma IA e nenhuma rede.
+O que grava lê, calcula e grava numa só transação `IMMEDIATE`. O que só lê usa uma foto do banco
+(`execucao.leitura`), sem segurar quem grava. Em ambos, um bloqueio de outro processo vale por
+inteiro ou não vale, nunca no meio. Nenhuma IA e nenhuma rede.
 Contrato: `docs/engenharia/gates-da-qualificacao.md`.
 """
 
@@ -15,6 +16,7 @@ from typing import Any, NoReturn
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.db.sqlite_analise import AnaliseSqlite
+from raio_x.db.sqlite_em_lote import ArmazenamentoEmLote
 from raio_x.empresas import Alvo, validar_workspace
 from raio_x.evidencias import Evidence, ServicoEvidencias, SituacaoPorPolitica
 from raio_x.execucao import confirmacao_de_site, gates, reanalise
@@ -49,7 +51,11 @@ from raio_x.ranking.motor import (
     RankingResult,
     ranquear as reordenar,
 )
-from raio_x.ranking.servico import HistoricoDeRankings, RegistroDoRanking
+from raio_x.ranking.servico import (
+    HistoricoDeRankings,
+    RankingGravado,
+    RegistroDoRanking,
+)
 from raio_x.ranking.tipos import (
     Candidato,
     EstadoDaQualificacao,
@@ -95,6 +101,11 @@ _ACAO_DO_GATE = {
 }
 
 
+def _origem_do_escopo(escopo: str) -> str | None:
+    pedido = reanalise.ler_escopo(escopo)
+    return pedido.origem if pedido else None
+
+
 @dataclass(frozen=True, slots=True)
 class Situacao:
     """A qualificação vigente e o estado que vale agora."""
@@ -111,6 +122,32 @@ class _Coleta:
     investigacao: str
     analisada_em: datetime
     oportunidade: AnaliseGravada | None
+
+
+class _DaLeitura:
+    """O que uma leitura em lote já calculou (#471).
+
+    A meta e os itens de uma página pedem a situação dos mesmos alvos, e cada Claim entra em
+    várias conferências. Vale para uma foto do banco: quem grava nunca tem uma destas.
+    """
+
+    def __init__(self) -> None:
+        self.situacoes: dict[
+            tuple[Alvo, str, tuple[BloqueioGravado, ...]], Situacao | None
+        ] = {}
+        self.claims: dict[tuple[str, str], SituacaoPorPolitica] = {}
+        self.rankings: dict[str, RankingGravado | None] = {}
+
+
+def _uma_vez[K, V](
+    memoria: dict[K, V] | None, chave: K, calcular: Callable[[], V]
+) -> V:
+    """`calcular()`, guardado em `memoria` quando há uma."""
+    if memoria is None:
+        return calcular()
+    if chave not in memoria:
+        memoria[chave] = calcular()
+    return memoria[chave]
 
 
 def _sem_acesso(*_: object) -> NoReturn:
@@ -308,6 +345,7 @@ class ServicoQualificacao:
         self.arm = arm
         self.ws = validar_workspace(workspace_id)
         self._ofertas = ofertas
+        self._fonte_restrita = fonte_restrita
         self._agora = agora
         self._novo_id = novo_id
         self._frescor = frescor or PoliticaFrescor.ler()
@@ -325,6 +363,8 @@ class ServicoQualificacao:
             arm.listas, vigente=_sem_acesso, contatos=_sem_acesso, agora=agora
         )
         self._rankings = HistoricoDeRankings(arm.rankings, agora=agora, novo_id=novo_id)
+        # Só o serviço de uma leitura em lote guarda o que calcula (`em_lote`).
+        self._lido: _DaLeitura | None = None
         self._teto = int(
             json.loads(_CONFIGURACAO.read_text(encoding="utf-8"))["teto_de_sinais"]
         )
@@ -518,22 +558,63 @@ class ServicoQualificacao:
     def icp_ativo(self) -> bool:
         return self._historico().icp_ativo(self.ws) is not None
 
+    def em_lote(self, alvos: Sequence[Alvo]) -> "ServicoQualificacao":
+        """Este serviço, com o que ele lê destes alvos já na memória (#471).
+
+        Vale para uma leitura só: use dentro de `arm.execucao.leitura()` e descarte.
+        """
+        arm: Any = self.arm
+        if not isinstance(arm, ArmazenamentoEmLote):
+            arm = ArmazenamentoEmLote(arm, self.ws)
+        arm.adiantar(
+            ((a.tipo, a.id) for a in alvos),
+            (o.oferta_id for o in self._ofertas()),
+            preparar=Passo.PREPARAR,
+            claims_do_site=Passo.CLAIMS,
+            origem_de=_origem_do_escopo,
+        )
+        analise = arm.analise
+        if arm is self.arm:
+            self._db = analise
+            self._lido = self._lido or _DaLeitura()
+            return self
+        servico = ServicoQualificacao(
+            arm,
+            self.ws,
+            ofertas=self._ofertas,
+            fonte_restrita=self._fonte_restrita,
+            agora=self._agora,
+            frescor=self._frescor,
+            novo_id=self._novo_id,
+        )
+        servico._db = analise
+        servico._lido = _DaLeitura()
+        return servico
+
     def acionaveis(self, prospecting_run_id: str) -> Acionaveis:
         """Alvos distintos e pares alvo e oferta acionáveis agora, ligados à prospecção."""
-        with self.arm.execucao.transacao():
-            bloqueios = self._bloqueios()
+        with self.arm.execucao.leitura():
+            servico = self.em_lote(
+                [
+                    Alvo(tipo, alvo_id)
+                    for tipo, alvo_id in self.arm.qualificacoes.listar_alvos_da_prospeccao(
+                        self.ws, prospecting_run_id
+                    )
+                ]
+            )
+            bloqueios = servico._bloqueios()
             pares = []
-            for lida in self._historico().vigentes_da_prospeccao(
+            for lida in servico._historico().vigentes_da_prospeccao(
                 self.ws, prospecting_run_id
             ):
-                situacao = self._situacao(lida.alvo, lida.oferta_id, bloqueios)
+                situacao = servico._situacao(lida.alvo, lida.oferta_id, bloqueios)
                 if situacao is not None and situacao.estado is Estado.ACTIONABLE:
                     pares.append((lida.alvo, lida.oferta_id))
             return Acionaveis(len({alvo for alvo, _ in pares}), len(pares))
 
     def leitura(self, alvo: Alvo | None) -> dict[str, Any]:
         """O campo `qualificacao` da leitura: só estados e códigos fixos. Nunca grava."""
-        with self.arm.execucao.transacao():
+        with self.arm.execucao.leitura():
             historico = self._historico()
             icp = historico.icp_ativo(self.ws)
             politica = historico.politica_ativa(self.ws)
@@ -577,7 +658,7 @@ class ServicoQualificacao:
         lida = situacao.qualificacao
         posicao = None
         if situacao.estado is Estado.ACTIONABLE:
-            vigente = self._rankings.vigente(self.ws, oferta_id)
+            vigente = self._ranking_vigente(oferta_id)
             if (
                 vigente is not None
                 and vigente.qualificacoes.get(alvo) == lida.qualification_id
@@ -671,9 +752,7 @@ class ServicoQualificacao:
         chave = self.arm.chaves_de_marca.obter(ws, claim.alvo.tipo, claim.alvo.id)
         if chave is None:
             return None
-        situacao = self._evidencias.situacao_por_politica(
-            ws, referencia.id, politica=self._frescor
-        )
+        situacao = self._situacao_do_claim(ws, referencia.id)
         return Referencia(
             referencia.tipo, referencia.id, gates.marca_no_gate(situacao, chave)
         )
@@ -791,9 +870,26 @@ class ServicoQualificacao:
                 return True
         return False
 
+    def _ranking_vigente(self, oferta_id: str) -> RankingGravado | None:
+        return _uma_vez(
+            None if self._lido is None else self._lido.rankings,
+            oferta_id,
+            lambda: self._rankings.vigente(self.ws, oferta_id),
+        )
+
     def _situacao(
         self, alvo: Alvo, oferta_id: str, bloqueios: tuple[BloqueioGravado, ...]
     ) -> Situacao | None:
+        return _uma_vez(
+            None if self._lido is None else self._lido.situacoes,
+            (alvo, oferta_id, bloqueios),
+            lambda: self._conferir(alvo, oferta_id, bloqueios),
+        )
+
+    def _conferir(
+        self, alvo: Alvo, oferta_id: str, bloqueios: tuple[BloqueioGravado, ...]
+    ) -> Situacao | None:
+        """A qualificação gravada contra o que o banco mostra agora."""
         historico = self._historico()
         lida = historico.vigente(self.ws, alvo, oferta_id)
         if lida is None:
@@ -869,12 +965,19 @@ class ServicoQualificacao:
 
     def _claims(self, alvo: Alvo) -> tuple[SituacaoPorPolitica, ...]:
         return tuple(
-            self._evidencias.situacao_por_politica(
-                self.ws, linha["claim_id"], politica=self._frescor
-            )
+            self._situacao_do_claim(self.ws, linha["claim_id"])
             for linha in self.arm.evidencias.listar_claims_do_alvo(
                 self.ws, alvo.tipo, alvo.id
             )
+        )
+
+    def _situacao_do_claim(self, ws: str, claim_id: str) -> SituacaoPorPolitica:
+        return _uma_vez(
+            None if self._lido is None else self._lido.claims,
+            (ws, claim_id),
+            lambda: self._evidencias.situacao_por_politica(
+                ws, claim_id, politica=self._frescor
+            ),
         )
 
     def _coletar(
