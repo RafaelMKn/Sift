@@ -45,6 +45,7 @@ __all__ = [
 ]
 
 _OUTROS = "outros"
+_ENDERECO = "endereco"
 
 
 # ---------------------------------------------------------------------- portas
@@ -79,6 +80,13 @@ class PortasDoDossie(Protocol):
     def execucao(self) -> _Execucoes: ...
 
 
+def _sem_decisao(
+    _company_id: str, _politica: PoliticaFrescor, _agora: datetime
+) -> bool:
+    """Sem a regra da página ligada, o endereço não sai."""
+    return True
+
+
 @dataclass(frozen=True, slots=True)
 class BaseDoDossie:
     """`edicao_habilitada` fica desligada até haver a prova de eliminação do texto livre (#328)."""
@@ -87,6 +95,8 @@ class BaseDoDossie:
     ofertas: Callable[[], list[dict[str, Any]]]
     fonte_restrita: Callable[[str], bool]
     edicao_habilitada: bool = False
+    #: A regra de endereço da página da empresa (#457); quem liga é `BaseDeEmpresas`.
+    oculta_endereco: Callable[[str, PoliticaFrescor, datetime], bool] = _sem_decisao
 
 
 # ---------------------------------------------------------------------- resposta
@@ -285,6 +295,8 @@ def _ler_afirmacoes(
     alvos: list[Alvo],
     politica: PoliticaFrescor,
     fonte_restrita: Callable[[str], bool],
+    *,
+    sem_endereco: bool,
 ) -> _Lidas:
     lidas = _Lidas([], set(), {}, set())
     grupos = _grupo_por_campo()
@@ -297,7 +309,15 @@ def _ler_afirmacoes(
                 [_pela_politica(portas, ws, v, fonte_restrita) for v in grupo]
                 for grupo in (situacao.evidencias, vinculos)
             )
-            _ler_afirmacao(situacao, atuais, historico, grupos, lidas)
+            campo = normalizar(situacao.claim.campo)
+            _ler_afirmacao(
+                situacao,
+                atuais,
+                historico,
+                grupos,
+                lidas,
+                vedada=sem_endereco and campo == _ENDERECO,
+            )
     _ocultar_em_todas(lidas)
     return lidas
 
@@ -342,10 +362,14 @@ def _ler_afirmacao(
     vinculos: Sequence[EvidenciaDoClaim],
     grupos: dict[str, str],
     lidas: _Lidas,
+    *,
+    vedada: bool,
 ) -> None:
+    """`vedada` trata o valor como o de fonte restrita, seja qual for a fonte dele."""
     claim = situacao.claim
     claim_id = claim.claim_id
-    oculta = _oculta(atuais, vinculos)
+    oculta = vedada or _oculta(atuais, vinculos)
+    estado = EstadoClaim.RESTRITO if vedada else _estado(situacao.estado, atuais)
     if oculta:
         lidas.ocultas.add(claim_id)
     vigentes = {v.ref.evidence_id for v in atuais}
@@ -360,7 +384,7 @@ def _ler_afirmacao(
             establishment_id=_unidade(claim.alvo),
             campo=claim.campo,
             grupo=grupos.get(normalizar(claim.campo), _OUTROS),
-            estado=_estado(situacao.estado, atuais).value,
+            estado=estado.value,
             natureza=claim.natureza.value,
             valor=None if oculta else mascarar_cpf_no_nome(situacao.valor_vigente),
             corrigido=situacao.valor_vigente != claim.valor,
@@ -499,13 +523,20 @@ def montar(
 ) -> Dossie | None:
     """O dossiê, ou `None` se a empresa não é deste Workspace."""
     nomes = {o["id"]: o["nome"] for o in base.ofertas()}
+    sem_endereco = base.oculta_endereco(company_id, politica, agora())
     with base.abrir() as portas:
         alvos = _alvos(portas, workspace_id, company_id)
         if alvos is None:
             return None
         evidencias, oportunidades = _servicos(portas, agora)
         lidas = _ler_afirmacoes(
-            portas, evidencias, workspace_id, alvos, politica, base.fonte_restrita
+            portas,
+            evidencias,
+            workspace_id,
+            alvos,
+            politica,
+            base.fonte_restrita,
+            sem_endereco=sem_endereco,
         )
         return Dossie(
             edicao_habilitada=base.edicao_habilitada,

@@ -41,6 +41,9 @@ GATILHOS_DE_DELETE = {
     "delivery_history_imutavel_delete": "delivery_history",
     "disjuntor_fonte_sem_delete": "disjuntor_fonte",
     "evidence_imutavel_delete": "evidence",
+    "export_member_campo_imutavel_delete": "export_member_campo",
+    "export_member_imutavel_delete": "export_member",
+    "export_run_imutavel_delete": "export_run",
     "field_observation_imutavel_delete": "field_observation",
     "gate_result_claim_imutavel_delete": "gate_result_claim",
     "gate_result_evidencia_imutavel_delete": "gate_result_evidencia",
@@ -743,6 +746,37 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
         "ranking_vigencia",
         {"sequencia": 1, "ranking_id": "rk-1", "em": AGORA},
         {"em": "2026-01-02T00:00:00+00:00"},
+    ),
+    (
+        "export_run",
+        {
+            "export_id": "x-1",
+            "finalidade": "revisao_interna",
+            "direitos": "contato_institucional",
+            "versao_das_colunas": 1,
+            "incluidos": 1,
+            "excluidos": 0,
+            "campos_omitidos": 0,
+            "criado_em": AGORA,
+            "criado_por": "revisora-1",
+        },
+        {"criado_por": "revisora-2"},
+    ),
+    (
+        "export_member",
+        {
+            "export_id": "x-1",
+            "ordem": 1,
+            "alvo_tipo": "company",
+            "alvo_id": "c-1",
+            "oferta_id": "o-1",
+        },
+        {"oferta_id": "o-2"},
+    ),
+    (
+        "export_member_campo",
+        {"export_id": "x-1", "ordem": 1, "sequencia": 1, "campo": "nome"},
+        {"campo": "cnpj"},
     ),
 ]
 

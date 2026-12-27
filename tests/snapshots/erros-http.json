@@ -76,7 +76,7 @@
   },
   "filtro-invalido": {
     "corpo": {
-      "detail": "Filtro inválido: 'inexistente'"
+      "detail": "Filtro inválido."
     },
     "status": 422
   },
