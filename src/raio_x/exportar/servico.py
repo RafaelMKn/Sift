@@ -174,7 +174,9 @@ class _Lead:
             self.omitir(coluna, MotivoDoCampo.CONTATO_NO_TEXTO, **origem)
             return
         vedado = any(v in _corrido(valor) for v in self.vedados)
-        if vedado or parece_endereco(valor, self.enderecos):
+        if vedado or parece_endereco(
+            valor, self.enderecos, nome_de_empresa=coluna == "nome"
+        ):
             self.omitir(coluna, MotivoDoCampo.DADO_VEDADO_NO_TEXTO, **origem)
             return
         self.celulas[coluna] = mascarar_cpf_no_nome(valor) + do_sistema
