@@ -6,7 +6,7 @@ Contrato: `docs/engenharia/gates-da-qualificacao.md`.
 """
 
 import json
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -684,19 +684,71 @@ class ServicoQualificacao:
         if preparada is None:
             return None
         analise, escopo, _, resultado = preparada
+        return self._ler_site(alvo, analise, self._origem(escopo)[2], resultado)
+
+    def _ler_site(
+        self,
+        alvo: Alvo,
+        analise: str,
+        origens: list[str],
+        resultado: Any,
+        *,
+        vigente: bool = True,
+    ) -> confirmacao_de_site.SiteLido:
         plano = resultado["conteudo"]
+        cnpj = plano["resolucao"]["cnpj"]
         return confirmacao_de_site.ler_site(
             self.arm,
             self.ws,
             alvo,
-            plano["resolucao"]["cnpj"],
+            cnpj,
             plano["snapshot_ids"],
             [
                 item
-                for run in (analise, *self._origem(escopo)[2])
+                for run in (analise, *origens)
                 for item in self._db.resultados_da_analise(run, Passo.CLAIMS)
             ],
+            analise=analise,
+            corrigido=lambda dominio: (
+                vigente and self._cnpj_corrigido(alvo, cnpj, dominio)
+            ),
+            posteriores=lambda depois_de: self._leituras(alvo, depois_de),
         )
+
+    def _leituras(
+        self, alvo: Alvo, depois_de: str | None = None
+    ) -> Iterator[confirmacao_de_site.SiteLido]:
+        """As leituras do site do alvo. A análise refeita (#326) não lê o site de novo."""
+        for analise, escopo, resultado in self._db.preparacoes_do_alvo(
+            Passo.PREPARAR, alvo.tipo, alvo.id, depois_de
+        ):
+            if reanalise.ler_escopo(escopo) is None:
+                yield self._ler_site(alvo, analise, [], resultado, vigente=False)
+
+    def _cnpj_corrigido(self, alvo: Alvo, cnpj: str | None, dominio: str) -> bool:
+        """Uma pessoa corrigiu para outro o CNPJ do alvo lido neste domínio, em qualquer leitura."""
+        corrigidos = {
+            s.claim.claim_id
+            for s in self._claims(alvo)
+            if s.claim.campo == "cnpj"
+            and gates.cnpj_normalizado(s.claim.valor) == gates.cnpj_normalizado(cnpj)
+            and gates.cnpj_normalizado(s.valor_vigente)
+            not in (None, gates.cnpj_normalizado(cnpj))
+        }
+        if not corrigidos:
+            return False
+        for analise, _, resultado in self._db.preparacoes_do_alvo(
+            Passo.PREPARAR, alvo.tipo, alvo.id
+        ):
+            lidos = self._db.dominios_dos_snapshots(
+                resultado["conteudo"]["snapshot_ids"]
+            )
+            if dominio in lidos and any(
+                corrigidos & {r["claim_id"] for r in item["conteudo"]["registradas"]}
+                for item in self._db.resultados_da_analise(analise, Passo.CLAIMS)
+            ):
+                return True
+        return False
 
     def _confirmacao(
         self, site: confirmacao_de_site.SiteLido | None

@@ -9,7 +9,7 @@ __all__ = ["ConfirmacoesDeSiteSqlite"]
 
 _LEITURA = (
     "SELECT c.confirmacao_id, c.establishment_id, c.dominio, c.evidence_id,"
-    " c.confirmado_por, c.motivo, c.criado_em, d.desfeito_por,"
+    " c.confirmado_por, c.motivo, c.criado_em, c.leitura, d.desfeito_por,"
     " d.motivo AS motivo_da_anulacao, d.criado_em AS desfeita_em"
     " FROM confirmacao_de_site c LEFT JOIN confirmacao_de_site_desfeita d"
     " USING (workspace_id, confirmacao_id) WHERE c.workspace_id = ?"
@@ -74,13 +74,14 @@ class ConfirmacoesDeSiteSqlite:
         confirmado_por: str,
         motivo: str,
         criado_em: str,
+        leitura: str,
     ) -> None:
         with escrita(self._c.tx) as tx:
             tx.execute(
                 "INSERT INTO confirmacao_de_site (workspace_id, establishment_id,"
                 " dominio, ordem, confirmacao_id, evidence_id, confirmado_por,"
-                " motivo, criado_em) SELECT ?, ?, ?, COALESCE(max(ordem), 0) + 1,"
-                " ?, ?, ?, ?, ? FROM confirmacao_de_site WHERE workspace_id = ?"
+                " motivo, criado_em, leitura) SELECT ?, ?, ?,"
+                " COALESCE(max(ordem), 0) + 1, ?, ?, ?, ?, ?, ? FROM confirmacao_de_site WHERE workspace_id = ?"
                 " AND establishment_id = ? AND dominio = ?",
                 (
                     workspace_id,
@@ -91,6 +92,7 @@ class ConfirmacoesDeSiteSqlite:
                     confirmado_por,
                     motivo,
                     criado_em,
+                    leitura,
                     workspace_id,
                     establishment_id,
                     dominio,

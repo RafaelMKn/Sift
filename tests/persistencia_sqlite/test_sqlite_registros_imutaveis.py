@@ -803,6 +803,7 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
             "confirmado_por": "pessoa-1",
             "motivo": "motivo sintético",
             "criado_em": AGORA,
+            "leitura": "inv-1",
         },
         {"motivo": "outro"},
     ),

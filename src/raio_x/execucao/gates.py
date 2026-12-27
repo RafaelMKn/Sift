@@ -230,7 +230,7 @@ def _marca(s: SituacaoPorPolitica, chave: bytes) -> str:
     return hashlib.sha256(texto.encode()).hexdigest()
 
 
-def _cnpj(valor: str | None) -> str | None:
+def cnpj_normalizado(valor: str | None) -> str | None:
     if valor is None:
         return None
     try:
@@ -241,18 +241,20 @@ def _cnpj(valor: str | None) -> str | None:
 
 def _identidade(m: _Montagem) -> Dado:
     """Pelo CNPJ que o site mostra; sem ele, pela confirmação de uma pessoa (#372)."""
-    cnpj = _cnpj(m.dados.cnpj)
+    cnpj = cnpj_normalizado(m.dados.cnpj)
     if m.dados.alvo.tipo != "establishment" or cnpj is None:
         return m.dado(None)
     # O CNPJ do cadastro não conta: é o site que precisa mostrá-lo.
     do_site = [
         s for s in m.usaveis("cnpj") if s.claim.claim_id in m.dados.claims_do_site
     ]
-    mostram = [s for s in do_site if _cnpj(s.claim.valor) == cnpj]
-    corrigidos = [s for s in mostram if _cnpj(s.valor_vigente) not in (None, cnpj)]
+    mostram = [s for s in do_site if cnpj_normalizado(s.claim.valor) == cnpj]
+    corrigidos = [
+        s for s in mostram if cnpj_normalizado(s.valor_vigente) not in (None, cnpj)
+    ]
     if corrigidos:
         return _por_evidencia(m, False, corrigidos[0])
-    confirmados = [s for s in mostram if _cnpj(s.valor_vigente) == cnpj]
+    confirmados = [s for s in mostram if cnpj_normalizado(s.valor_vigente) == cnpj]
     if confirmados:
         return _por_evidencia(m, True, confirmados[0])
     return _por_confirmacao(m)

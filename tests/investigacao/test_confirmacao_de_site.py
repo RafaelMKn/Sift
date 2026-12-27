@@ -102,6 +102,17 @@ def evidencia(c, contendo=""):
     raise AssertionError("sem trecho no cenário")
 
 
+def evidencia_atual(c):
+    """O trecho da leitura mais nova."""
+    [eid] = c.arm.tx.execute(
+        "SELECT evidence_id FROM claim_evidence WHERE workspace_id=?"
+        " AND url_origem LIKE 'https://example.com%' AND instr(trecho, ?) > 0"
+        " ORDER BY rowid DESC LIMIT 1",
+        (WS, TRECHO),
+    ).fetchone()
+    return eid
+
+
 def confirmar(c, eid=None, nome=NOME, motivo=MOTIVO):
     return confirmacoes(c).confirmar(
         c.alvo.id, eid or evidencia(c), nome=nome, motivo=motivo
@@ -531,22 +542,22 @@ def test_evidence_fora_das_paginas_da_unidade_e_recusada(arm, dominio):
 # --------------------------------------------------------------- o site muda
 
 
-def reler(c, pag, dominio=A):
+def reler(c, pag, dominio=A, prospeccao="p-2"):
     """Outra prospecção da mesma unidade, com o site como está agora."""
     c.agora.avancar(days=15)  # passou o prazo de reaproveitar a leitura
     candidatos = [(f"osm:node:{n}", dados_do_candidato(n)) for n in (1, 2, 3)]
     candidatos[0][1]["candidato"].update(cnpj=CNPJ, dominio=dominio)
-    gravar_prospeccao(c.arm, WS, run_id="p-2", candidatos=candidatos)
+    gravar_prospeccao(c.arm, WS, run_id=prospeccao, candidatos=candidatos)
     # Outro gerador de ids: o do cenário repetiria os da primeira prospecção.
     selecao = novo_servico(
         c.arm, None, WS, gerar_id=lambda: f"releitura-{uuid4().hex}"
-    ).selecionar("p-2", modo="automatica", identidades=None)
+    ).selecionar(prospeccao, modo="automatica", identidades=None)
     run, *_ = [execucao for _, execucao in selecao.execucoes]
     investigacao = servico(
         c.arm, Servidor(**{dominio: pag}), agora=c.agora, ia_com_limite=True
     )
     investigacao.iniciar(
-        "p-2",
+        prospeccao,
         orcamento=OrcamentoDaInvestigacao(8, 30 * 1024**2, 400_000),
         sites=[site(1, dominio)],
     )
@@ -629,6 +640,82 @@ def test_sem_o_trecho_ou_com_outro_dominio_fica_desconhecido(confirmado, pag, do
     assert "confirmacao" not in leitura(c)
     assert oferta(c)["estado"] != "actionable"
     assert resultados(c.qualificar().qualificacao)["identidade"] == "desconhecido"
+
+
+def _estado(c):
+    c.qualificar()
+    return oferta(c)["estado"]
+
+
+def _nao_vale(c):
+    assert resultados(c.qualificar().qualificacao)["identidade"] != "passou"
+    assert oferta(c)["estado"] != "actionable"
+    assert "confirmacao" not in leitura(c)
+
+
+@pytest.mark.parametrize(
+    "pag,dominio",
+    [
+        (pagina(), A),
+        (pagina(taxID=OUTRO_CNPJ), A),
+        (SEM_CNPJ.replace(TRECHO, "Outro texto"), A),
+        (SEM_CNPJ, B),
+    ],
+    ids=["cnpj_do_alvo", "outro_cnpj", "trecho_sumiu", "outro_dominio"],
+)
+def test_confirmacao_encerrada_pelo_site_nao_volta_sozinha(confirmado, pag, dominio):
+    c, feita = confirmado
+    reler(c, pag, dominio)
+    reler(c, SEM_CNPJ, prospeccao="p-3")
+    _nao_vale(c)
+    # Volta só por um ato novo da pessoa.
+    assert identidade(c)["acao_adicional"] == "confirmar_site"
+    nova = confirmar(c, evidencia_atual(c))
+    assert nova.confirmacao_id != feita.confirmacao_id
+    assert _estado(c) == "actionable"
+
+
+def test_leitura_que_falha_nao_encerra_a_confirmacao(confirmado):
+    c, feita = confirmado
+    reler(c, None)
+    reler(c, SEM_CNPJ, prospeccao="p-3")
+    assert leitura(c)["confirmacao"]["id"] == feita.confirmacao_id
+
+
+def _corrigir_o_cnpj_do_site(c):
+    claims = [
+        linha["claim_id"]
+        for linha in c.arm.evidencias.listar_claims_do_alvo(WS, c.alvo.tipo, c.alvo.id)
+        if linha["campo"] == "cnpj" and linha["valor"] == CNPJ
+    ]
+    assert claims
+    for claim in claims:
+        c.corrigir(claim, OUTRO_CNPJ)
+
+
+def test_correcao_anterior_continua_valendo_depois_da_releitura(arm):
+    c = cenario(arm, pag=pagina())
+    correr(analise_de(c))
+    _corrigir_o_cnpj_do_site(c)
+    reler(c, SEM_CNPJ)
+    _nao_vale(c)
+    assert identidade(c).get("acao_adicional") is None
+    codigo = recusa(lambda: confirmar(c, evidencia_atual(c)))
+    assert codigo == "confirmacao_nao_permitida"
+    assert gravadas(c) == (0, 0)
+
+
+def test_correcao_posterior_derruba_a_confirmacao_mesmo_com_releitura(arm):
+    c = cenario(arm, pag=pagina())
+    correr(analise_de(c))
+    reler(c, SEM_CNPJ)
+    confirmar(c, evidencia_atual(c))
+    assert _estado(c) == "actionable"
+    _corrigir_o_cnpj_do_site(c)
+    _nao_vale(c)
+    reler(c, SEM_CNPJ, prospeccao="p-3")
+    _nao_vale(c)
+    assert identidade(c).get("acao_adicional") is None
 
 
 # ------------------------------------------------------------- dois processos
@@ -746,14 +833,7 @@ def test_confirmar_e_desfazer_requalificam_as_duas_prospeccoes(arm):
     uma_cada = [(P, "concluida"), ("p-2", "concluida")]
     assert oferta(c)["estado"] != "actionable"
 
-    # O trecho é o da releitura, a leitura atual da unidade.
-    [atual] = arm.tx.execute(
-        "SELECT evidence_id FROM claim_evidence WHERE workspace_id=?"
-        " AND url_origem LIKE 'https://example.com%' AND instr(trecho, ?) > 0"
-        " ORDER BY rowid DESC LIMIT 1",
-        (WS, TRECHO),
-    ).fetchone()
-    feita = confirmar(c, atual)
+    feita = confirmar(c, evidencia_atual(c))
     depois_de_confirmar = _requalificar_tudo(c, analise)
     # A primeira oferta acionável ativa a política de ranking, que faz parte do contexto:
     # a primeira prospecção é refeita uma vez mais e a fila se esgota.

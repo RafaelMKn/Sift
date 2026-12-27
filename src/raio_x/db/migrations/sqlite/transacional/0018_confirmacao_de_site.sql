@@ -16,6 +16,8 @@ CREATE TABLE confirmacao_de_site (
     confirmado_por TEXT NOT NULL CHECK (confirmado_por <> '' AND length(confirmado_por) <= 200),
     motivo TEXT NOT NULL CHECK (motivo <> '' AND length(motivo) <= 2000),
     criado_em TEXT NOT NULL CHECK (criado_em GLOB '????-??-??T??:??:??*+00:00'),
+    -- A análise vigente ao confirmar: as leituras do site depois dela podem encerrar a confirmação.
+    leitura TEXT NOT NULL CHECK (leitura <> ''),
     PRIMARY KEY (workspace_id, establishment_id, dominio, ordem),
     UNIQUE (workspace_id, confirmacao_id),
     FOREIGN KEY (workspace_id, establishment_id) REFERENCES establishment (workspace_id, establishment_id),

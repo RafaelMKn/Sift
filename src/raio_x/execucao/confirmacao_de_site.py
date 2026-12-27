@@ -7,7 +7,7 @@ vão a log, erro nem `repr`. Contrato: `docs/engenharia/gates-da-qualificacao.md
 
 import hashlib
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -49,7 +49,7 @@ class _Pagina:
 
 @dataclass(frozen=True, slots=True)
 class SiteLido:
-    """O site do alvo na análise mais nova. `permite`: alvo com CNPJ e site lido sem CNPJ."""
+    """O site do alvo numa análise. `permite`: alvo com CNPJ, site lido sem CNPJ e sem correção."""
 
     alvo: Alvo
     dominio: str | None = field(repr=False)
@@ -57,6 +57,26 @@ class SiteLido:
     arm: ArmazenamentoSqlite = field(repr=False)
     workspace_id: str
     snapshot_ids: tuple[str, ...]
+    analise: str = ""
+    # Situações dos itens de Claims; vazio, o site não foi lido.
+    situacoes: frozenset[str] = frozenset()
+    # As leituras do mesmo alvo depois da análise dada.
+    posteriores: Callable[[str], Iterable["SiteLido"]] = field(
+        default=lambda _: (), repr=False
+    )
+
+    def encerra(self, dominio: str, evidencia: Evidence) -> bool:
+        """Se esta leitura encerra uma confirmação: CNPJ no site, outro domínio ou sem o trecho.
+
+        Leitura que não leu o site não encerra nada.
+        """
+        if self.dominio is None or not self.situacoes:
+            return False
+        return (
+            self.dominio != dominio
+            or self.situacoes != {_SEM_CNPJ}
+            or self.lido_em(evidencia) is None
+        )
 
     def dominio_do_snapshot(self, snapshot_id: str) -> str | None:
         snapshot = self.arm.observacoes.obter_snapshot(self.workspace_id, snapshot_id)
@@ -143,8 +163,15 @@ def ler_site(
     cnpj: str | None,
     snapshot_ids: Sequence[str],
     resultados_dos_claims: Sequence[Any],
+    *,
+    analise: str = "",
+    corrigido: Callable[[str], bool] = lambda _: False,
+    posteriores: Callable[[str], Iterable[SiteLido]] = lambda _: (),
 ) -> SiteLido:
-    """`resultados_dos_claims` são os itens do passo de Claims: sem nenhum, o site não foi lido."""
+    """`resultados_dos_claims` são os itens do passo de Claims: sem nenhum, o site não foi lido.
+
+    `corrigido` diz se uma pessoa corrigiu o CNPJ lido naquele domínio.
+    """
     site = SiteLido(
         alvo, None, False, arm, workspace_id, snapshot_ids=tuple(snapshot_ids)
     )
@@ -152,18 +179,31 @@ def ler_site(
         (d for d in map(site.dominio_do_snapshot, snapshot_ids) if d is not None),
         None,
     )
-    situacoes = {item["conteudo"]["situacao_do_site"] for item in resultados_dos_claims}
+    situacoes = frozenset(
+        item["conteudo"]["situacao_do_site"] for item in resultados_dos_claims
+    )
     permite = (
         dominio is not None
         and alvo.tipo == "establishment"
         and cnpj is not None
         and situacoes == {_SEM_CNPJ}
+        and not corrigido(dominio)
     )
-    return SiteLido(alvo, dominio, permite, arm, workspace_id, tuple(snapshot_ids))
+    return SiteLido(
+        alvo,
+        dominio,
+        permite,
+        arm,
+        workspace_id,
+        tuple(snapshot_ids),
+        analise,
+        situacoes,
+        posteriores,
+    )
 
 
 def _confirmacao(linha: dict[str, Any]) -> Confirmacao:
-    return Confirmacao(**linha)
+    return Confirmacao(**{k: v for k, v in linha.items() if k != "leitura"})
 
 
 def vigente(
@@ -185,6 +225,12 @@ def vigente(
         return None
     vence_em = _vence_em(site, evidencia, politica, em)
     if vence_em is None:
+        return None
+    # O que uma leitura encerrou não volta quando o site volta a ser como antes.
+    if any(
+        leitura.encerra(site.dominio, evidencia)
+        for leitura in site.posteriores(linha["leitura"])
+    ):
         return None
     return ConfirmacaoVigente(_confirmacao(linha), evidencia, vence_em)
 
@@ -290,6 +336,7 @@ class ServicoDeConfirmacao:
                 confirmado_por=nome,
                 motivo=motivo,
                 criado_em=self._agora().isoformat(),
+                leitura=site.analise,
             )
             return self._obter(confirmacao_id)
 

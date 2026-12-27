@@ -211,6 +211,43 @@ class AnaliseSqlite:
             json.loads(linha["resultado_parcial"]),
         )
 
+    def preparacoes_do_alvo(
+        self, acao: str, alvo_tipo: str, alvo_id: str, depois_de: str | None = None
+    ) -> list[tuple[str, str, Any]]:
+        """As preparações concluídas do alvo, na ordem de criação: análise, escopo e resultado.
+
+        Com `depois_de`, só as criadas depois da preparação dessa análise.
+        """
+        return [
+            (
+                str(linha["investigation_run_id"]),
+                str(linha["escopo"]),
+                json.loads(linha["resultado_parcial"]),
+            )
+            for linha in todos(
+                self._c.tx.execute(
+                    "SELECT investigation_run_id,escopo,resultado_parcial"
+                    " FROM work_item WHERE workspace_id=? AND acao=?"
+                    " AND estado='concluido'"
+                    " AND json_extract(resultado_parcial,'$.conteudo.resolucao.alvo[0]')=?"
+                    " AND json_extract(resultado_parcial,'$.conteudo.resolucao.alvo[1]')=?"
+                    " AND (? IS NULL OR rowid>(SELECT max(rowid) FROM work_item"
+                    " WHERE workspace_id=? AND acao=? AND investigation_run_id=?))"
+                    " ORDER BY rowid",
+                    (
+                        self._ws,
+                        acao,
+                        alvo_tipo,
+                        alvo_id,
+                        depois_de,
+                        self._ws,
+                        acao,
+                        depois_de,
+                    ),
+                )
+            )
+        ]
+
     def escopo_da_preparacao(
         self, investigation_run_id: str, acao: str
     ) -> tuple[str, str] | None:

@@ -830,6 +830,7 @@ _CONFIRMACOES: list[Linha] = [
             "confirmado_por": "Pessoa Sintética",
             "motivo": "Motivo sintético",
             "criado_em": EM,
+            "leitura": "inv-1",
         },
     ),
     (
