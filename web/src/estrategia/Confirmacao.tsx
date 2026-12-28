@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { semRepeticao } from "../execucoes/teclado";
 
 interface Props {
   titulo: string;
@@ -62,6 +63,12 @@ export function Confirmacao(props: Props) {
           type="submit"
           disabled={!pronto}
           aria-disabled={enviando || props.invalida}
+          // O gesto que abriu a confirmação não confirma: nem o Enter segurado,
+          // nem o segundo clique do duplo clique (detail > 1).
+          onKeyDown={semRepeticao}
+          onClick={(e) => {
+            if (e.detail > 1) e.preventDefault();
+          }}
         >
           {props.confirmar ?? "Confirmar ativação"}
         </button>

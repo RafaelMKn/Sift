@@ -1023,6 +1023,67 @@ describe("usar no formulário", () => {
   });
 });
 
+describe("o gesto que abre a confirmação não confirma", () => {
+  /** Todo ato que gasta, apaga ou substitui: como se abre e quem confirma. */
+  const ATOS = [
+    ["pedir a proposta", "Pedir proposta à IA", "Pedir proposta"],
+    ["remover o histórico", "Remover histórico", "Remover"],
+    ["substituir o formulário", "Usar no formulário", "Substituir"],
+  ] as const;
+  const preparar = () =>
+    servir({
+      proposta: () => json({ ...PROPOSTA, ultima: FEITA }),
+      envios: [() => adiada().promessa],
+    });
+  /** Quantos atos saíram: envios ao servidor e a troca do texto do formulário. */
+  const atos = (servidor: ReturnType<typeof servir>) => {
+    const { value } = caixa("Obrigatórios") as HTMLTextAreaElement;
+    return servidor.envios().length + Number(value !== "uf:um_de:SP");
+  };
+
+  it.each(ATOS)(
+    "para %s, Enter segurado só abre; um Enter novo confirma",
+    async (_ato, abre) => {
+      const servidor = preparar();
+      abrir();
+      (await screen.findByRole("button", { name: abre })).focus();
+      await userEvent.keyboard("{Enter>8/}");
+      expect(screen.getByRole("form")).toBeVisible();
+      expect(atos(servidor)).toBe(0);
+      await userEvent.keyboard("{Enter}");
+      expect(atos(servidor)).toBe(1);
+    },
+  );
+
+  it.each(ATOS)(
+    "para %s, o segundo clique do duplo clique não confirma",
+    async (_ato, abre, confirma) => {
+      const servidor = preparar();
+      abrir();
+      await userEvent.click(await screen.findByRole("button", { name: abre }));
+      fireEvent.click(botao(confirma), { detail: 2 });
+      expect(atos(servidor)).toBe(0);
+      await userEvent.click(botao(confirma));
+      expect(atos(servidor)).toBe(1);
+    },
+  );
+
+  it("na troca da planilha, clique e Enter repetidos não trocam", async () => {
+    const servidor = preparar();
+    abrir();
+    fireEvent.change(await screen.findByLabelText("Trocar planilha"), {
+      target: { files: [planilha("novas.csv")] },
+    });
+    const trocar = botao("Trocar");
+    const repetido = { key: "Enter", repeat: true };
+    expect(fireEvent.keyDown(trocar, repetido)).toBe(false);
+    fireEvent.click(trocar, { detail: 2 });
+    expect(atos(servidor)).toBe(0);
+    await userEvent.click(trocar);
+    expect(atos(servidor)).toBe(1);
+  });
+});
+
 describe("teste no histórico", () => {
   it("ao lado de cada versão, compara ganhos e perdidos e cita as versões", async () => {
     const resposta = adiada();

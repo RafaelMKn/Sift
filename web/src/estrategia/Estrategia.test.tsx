@@ -337,6 +337,21 @@ describe("pesos", () => {
     expect(envios()).toEqual([["/api/estrategia/pesos/rascunho", OUTROS]]);
   });
 
+  it("o Enter segurado que abre a confirmação não ativa os pesos", async () => {
+    const envios = servir(
+      () => COM_PESOS,
+      () => json(COM_PESOS),
+    );
+    abrir();
+    const ativar = await screen.findByRole("button", {
+      name: "Ativar a versão 2 dos pesos",
+    });
+    ativar.focus();
+    await userEvent.keyboard("{Enter>8/}");
+    expect(botao("Confirmar ativação")).toHaveFocus();
+    expect(envios()).toEqual([]);
+  });
+
   it("ativa depois da confirmação, sem pedir nem enviar nome", async () => {
     const envios = servir(
       () => COM_PESOS,

@@ -168,12 +168,21 @@ def test_do_historico_de_vendas_ao_cliente_ideal_em_uso(
         expect(grupo.locator("td")).to_have_text([str(n) for n in (g, gn, 0, p, pn, 0)])
     _nada_passa_da_largura(pagina)
 
-    # Pedir a proposta: a IA só é chamada depois da confirmação.
-    proposta.get_by_role("button", name="Pedir proposta à IA").click()
+    # Pedir a proposta: a IA só é chamada depois da confirmação, e o gesto que abre
+    # (Enter segurado ou o segundo clique do duplo clique) não confirma.
     confirmacao = proposta.get_by_role("form", name="Pedir uma proposta à IA?")
-    expect(confirmacao).to_be_visible()
+    confirmar = confirmacao.get_by_role("button", name="Pedir proposta", exact=True)
+    proposta.get_by_role("button", name="Pedir proposta à IA").focus()
+    for _ in range(3):
+        pagina.keyboard.down("Enter")  # do segundo em diante, com `repeat`
+    pagina.keyboard.up("Enter")
+    expect(confirmar).to_be_focused()
+    confirmar.hover()
+    pagina.mouse.down(click_count=2)
+    pagina.mouse.up(click_count=2)
+    expect(proposta.get_by_role("status")).to_be_empty()
     assert _mundo(tmp_path)["ia"] == []
-    confirmacao.get_by_role("button", name="Pedir proposta", exact=True).click()
+    confirmar.click()
     expect(proposta.get_by_role("status")).to_have_text(
         "Proposta pronta. O cliente ideal não mudou: confira e use no formulário."
     )
