@@ -213,7 +213,7 @@ function adiada() {
 interface Servidor {
   estrategia?: Dados;
   historico?: () => Response | Promise<Response>;
-  proposta?: (url: string) => Response;
+  proposta?: (url: string) => Response | Promise<Response>;
   teste?: () => Response | Promise<Response>;
   /** Respostas dos `POST` e `DELETE`, na ordem. */
   envios?: Array<() => Response | Promise<Response>>;
@@ -645,6 +645,15 @@ describe("contagens", () => {
       "/api/icp/historico/proposta?oferta=Oferta+sint%C3%A9tica",
       "/api/icp/historico/teste?versao=1&oferta=Oferta+sint%C3%A9tica",
     ]);
+  });
+
+  it("avisa enquanto conta as vendas da oferta", async () => {
+    servir({ proposta: () => adiada().promessa });
+    abrir();
+    expect(await screen.findByText("Contando…")).toHaveAttribute(
+      "role",
+      "status",
+    );
   });
 
   it("sem critério para contar, diz isso", async () => {
