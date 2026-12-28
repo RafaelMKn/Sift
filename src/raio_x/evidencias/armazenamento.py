@@ -75,6 +75,10 @@ class ArmazenamentoEvidencias(Protocol):
         """Revisões do Claim, por `versao` crescente."""
         ...
 
+    def listar_alvos_apagados(self, workspace_id: str) -> frozenset[tuple[str, str]]:
+        """(tipo, id) dos alvos com exclusão de contato em vigor (#477)."""
+        ...
+
 
 class ArmazenamentoEmMemoria:
     """Implementação em memória de `ArmazenamentoEvidencias`, para os testes.
@@ -89,6 +93,8 @@ class ArmazenamentoEmMemoria:
         self._evidencias: dict[tuple[str, str], Linha] = {}
         self._refs: dict[tuple[str, str, str], Linha] = {}
         self._revisoes: dict[tuple[str, str, int], Linha] = {}
+        # (workspace, tipo, id) com exclusão de contato em vigor; o teste preenche.
+        self.alvos_apagados: set[tuple[str, str, str]] = set()
 
     @staticmethod
     def _linha(
@@ -193,3 +199,11 @@ class ArmazenamentoEmMemoria:
                 if ws == workspace_id and cid == claim_id
             ]
             return sorted(achadas, key=lambda r: int(r["versao"]))
+
+    def listar_alvos_apagados(self, workspace_id: str) -> frozenset[tuple[str, str]]:
+        with self._trava:
+            return frozenset(
+                (tipo, alvo_id)
+                for ws, tipo, alvo_id in self.alvos_apagados
+                if ws == workspace_id
+            )

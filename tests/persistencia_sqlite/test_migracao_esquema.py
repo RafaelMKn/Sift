@@ -71,6 +71,7 @@ TABELAS_0014 = {
 }
 TABELAS_0017 = {"chave_de_marca"}
 TABELAS_0018 = {"confirmacao_de_site", "confirmacao_de_site_desfeita"}
+TABELAS_0020 = {"exclusao_de_contato", "exclusao_de_contato_pagina"}
 TABELAS_0021 = {"icp_historico", "icp_historico_linha", "icp_historico_proposta"}
 TABELAS_0015 = {
     "ranking_policy",
@@ -124,6 +125,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             | TABELAS_0016
             | TABELAS_0017
             | TABELAS_0018
+            | TABELAS_0020
             | TABELAS_0021
         )
         versoes = [
@@ -152,6 +154,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             "0017_chave_de_marca",
             "0018_confirmacao_de_site",
             "0019_preparacao_por_empresa",
+            "0020_exclusao_de_contato",
             "0021_icp_historico",
         ]
         assert arm.tx.execute(

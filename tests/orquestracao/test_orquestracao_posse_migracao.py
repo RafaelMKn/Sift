@@ -5,6 +5,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from gatilhos_da_0020 import sem_os_trocados
 
 from raio_x.db import sqlite as banco
 
@@ -46,9 +47,10 @@ def test_issue_257_0010_preserva_esquema_e_dados_e_nao_reaplica(conexao) -> None
         "0017_chave_de_marca",
         "0018_confirmacao_de_site",
         "0019_preparacao_por_empresa",
+        "0020_exclusao_de_contato",
         "0021_icp_historico",
     ]
-    assert antes <= set(conexao.iterdump())
+    assert sem_os_trocados(antes) <= set(conexao.iterdump())
     assert conexao.execute("PRAGMA foreign_key_check").fetchall() == []
     assert conexao.execute("PRAGMA integrity_check").fetchone() == ("ok",)
     assert banco.aplicar_migracoes(conexao, PASTA) == []
