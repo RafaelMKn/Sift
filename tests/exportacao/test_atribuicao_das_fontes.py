@@ -21,6 +21,11 @@ MAPA = fonte_osm("sintetica").atribuicao
 NOME = "Padaria Sintética"
 ENDERECO = "Rua Sintética, 100"
 RAIZ = cnpj_sintetico(1)[:8]
+#: O crédito do OpenStreetMap leva o endereço da licença junto da base entregue (#531).
+CREDITO_DO_MAPA = (
+    "Dados do OpenStreetMap e seus contribuidores, licença ODbL: "
+    "https://opendatacommons.org/licenses/odbl/1-0/"
+)
 
 
 def semear(banco, **trocas) -> Alvo:
@@ -96,6 +101,14 @@ def test_nome_do_osm_e_cnpj_da_receita_creditam_as_duas_fontes(banco):
     apelidar(banco, alvo, "osm")
 
     assert credito(banco, alvo) == f"{RECEITA} (cnpj) | {MAPA} (nome)"
+
+
+def test_issue_531_o_credito_do_openstreetmap_leva_o_endereco_da_licenca(banco):
+    alvo = semear(banco, cnpj_raiz=RAIZ)
+    apelidar(banco, alvo, "osm")
+
+    assert MAPA == CREDITO_DO_MAPA
+    assert credito(banco, alvo) == f"{RECEITA} (cnpj) | {CREDITO_DO_MAPA} (nome)"
 
 
 def test_linha_so_com_dado_da_receita_credita_so_a_receita(banco):

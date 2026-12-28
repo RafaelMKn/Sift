@@ -244,11 +244,15 @@ def test_manifesto_traz_odbl_e_atribuicao_e_a_tabela_da_rfb_e_herdada(
     assert osm["linhas"] == len(ESPERADOS)
     assert osm["versao_fonte"] == "2026-12-01"
     assert "ODbL" in osm["licenca"]
-    assert "OpenStreetMap e seus contribuidores" in osm["atribuicao"]
+    credito = (
+        "Dados do OpenStreetMap e seus contribuidores, licença ODbL: "
+        "https://opendatacommons.org/licenses/odbl/1-0/"
+    )
+    assert osm["atribuicao"] == credito
     assert tabelas["estabelecimento"]["linhas"] == 3
     assert tabelas["estabelecimento"]["herdada_de"] is not None
     licencas = (versao / "LICENCAS.md").read_text(encoding="utf-8")
-    assert "OpenStreetMap e seus contribuidores" in licencas
+    assert credito in licencas
     with abrir(raiz) as catalogo:
         assert len(catalogo.pontos_osm().itens) == len(ESPERADOS)
 

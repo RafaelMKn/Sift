@@ -65,6 +65,7 @@ from raio_x.provedores_ia import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
     from datetime import datetime
     from raio_x.execucao.historico_icp import HistoricoDoIcp
     from raio_x.web.confirmacoes import Confirmacoes
@@ -75,6 +76,7 @@ if TYPE_CHECKING:
     from raio_x.web.empresas_leitura import BaseDeEmpresas
     from raio_x.listas.servico import (
         ContatosAtuais,
+        ListasGravadas,
         OrdemDosLeads,
         Prospeccoes,
         Vigente,
@@ -523,7 +525,9 @@ def ligar_empresas(
         bloqueados=_bloqueados_da_empresa(abrir_dossie),
         investigacoes=_investigacoes_do_dossie(),
     )
-    return BaseDeEmpresas(workspace_id, abrir, dossie)
+    return BaseDeEmpresas(
+        workspace_id, abrir, dossie, _regras_das_empresas(abrir_dossie)
+    )
 
 
 class _SoDaEmpresa:
@@ -652,36 +656,48 @@ def _investigacoes_do_dossie() -> (
     return investigacoes
 
 
+def _listas_dos_nomes(armazenamento: Any) -> "ListasGravadas":
+    """A leitura de bloqueios e domínios da regra de contato bloqueado; não lê qualificação."""
+    from raio_x.exportar import Exportacoes
+    from raio_x.listas.servico import ListasGravadas
+
+    return ListasGravadas(
+        armazenamento.listas.para_bloqueio(Exportacoes.de_plataforma),
+        vigente=_sem_qualificacao,
+    )
+
+
+def _regras_das_empresas(
+    abrir: Callable[[], Any],
+) -> "Callable[[str, Sequence[str]], Mapping[str, ContatosBloqueados]]":
+    """A regra de contato bloqueado das empresas da listagem, num pedido só (#529)."""
+    from raio_x.web.empresas_leitura import regras_de_contato
+
+    def regras(
+        ws: str, empresas: "Sequence[str]"
+    ) -> "Mapping[str, ContatosBloqueados]":
+        with abrir() as armazenamento:
+            return regras_de_contato(_listas_dos_nomes(armazenamento), ws, empresas)
+
+    return regras
+
+
 def _bloqueados_da_empresa(
     abrir: Callable[[], Any],
 ) -> "Callable[[str, str], ContatosBloqueados | None]":
     """Os bloqueios ativos e os domínios que valem para a empresa aberta (#431)."""
-    from raio_x.exportar import Exportacoes
-    from raio_x.listas.servico import ListasGravadas
-    from raio_x.web.empresas_contatos import ContatosBloqueados
+    from raio_x.web.empresas_leitura import regras_de_contato
 
     def bloqueados(ws: str, company_id: str) -> "ContatosBloqueados | None":
         with abrir() as armazenamento:
-            listas = ListasGravadas(armazenamento.listas, vigente=_sem_qualificacao)
-            ativos = tuple(
-                g.bloqueio
-                for g in listas.historico_de_bloqueios(ws)
-                if g.bloqueio.ativo
-            )
-            if not ativos:
+            listas = _listas_dos_nomes(armazenamento)
+            regras = regras_de_contato(listas, ws, [company_id])
+            if (
+                not regras
+                or armazenamento.empresas.ler_empresa(ws, company_id, ()) is None
+            ):
                 return None
-            linhas = armazenamento.empresas.ler_empresa(ws, company_id, ())
-            if linhas is None:
-                return None
-            alvos = [("company", company_id)]
-            alvos += [
-                ("establishment", u["establishment_id"]) for u in linhas["unidades"]
-            ]
-            portas = armazenamento.listas.para_bloqueio(Exportacoes.de_plataforma)
-            dominios = portas.ler_contatos_dos_alvos(ws, alvos)["dominios"]
-            return ContatosBloqueados(
-                ws, company_id, ativos, tuple(d["valor"] for d in dominios)
-            )
+            return regras[company_id]
 
     return bloqueados
 
@@ -752,6 +768,7 @@ def ligar_estrategia(
             servico.previa_de_rascunho(**rascunho),
             ofertas=ofertas(),
             agora=datetime.now(UTC),
+            nomes=_listas_dos_nomes(armazenamento),
         )
 
     return Estrategia(workspace_id, abrir, previa=previa)

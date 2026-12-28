@@ -139,7 +139,10 @@ def fonte_osm(versao_fonte: str) -> FonteTabela:
         fonte="OpenStreetMap",
         versao_fonte=versao_fonte,
         licenca="Open Database License (ODbL)",
-        atribuicao="Dados do OpenStreetMap e seus contribuidores, licença ODbL",
+        atribuicao=(
+            "Dados do OpenStreetMap e seus contribuidores, licença ODbL: "
+            "https://opendatacommons.org/licenses/odbl/1-0/"
+        ),
     )
 
 
