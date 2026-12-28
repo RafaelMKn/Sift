@@ -15,8 +15,10 @@ import pytest
 from exclusao_suporte import (
     ESPERADO,
     MARCAS,
+    TEL,
     UNIDADE,
     WS_A,
+    Banco,
     dividir_pagina_sem_alvo,
     do_alvo,
     montar,
@@ -40,6 +42,7 @@ from raio_x.erros import (
     ErroPersistencia,
     ExclusaoRecusada,
 )
+from raio_x.listas.bloqueio import MotivoDoBloqueio, TipoDeBloqueio
 from raio_x.observacoes import ServicoObservacoes
 
 _RASTROS = (
@@ -82,7 +85,12 @@ def _agora() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _apagar(pasta: Path, alvo: banco.Alvo) -> list[str]:
+def _apagar(
+    pasta: Path,
+    alvo: banco.Alvo,
+    quando: datetime | None = None,
+    descartes: int = 2,
+) -> list[str]:
     """Registro e troca numa transação, páginas no outro arquivo e, por último, a conclusão."""
     with banco.abrir_exclusivo(pasta) as arm:
         banco.conferir_migracoes(arm)
@@ -102,10 +110,10 @@ def _apagar(pasta: Path, alvo: banco.Alvo) -> list[str]:
             banco.gravar(tx, WS_A, tabelas, plano.trocas)
         banco.compactar(arm.tx)
         assert banco.pendentes(arm.tx, WS_A)[alvo] == sorted(paginas)
-        agora = datetime.now(UTC)
-        arm.observacoes.descartar_por_exclusao(WS_A, paginas, agora)
+        agora = quando or datetime.now(UTC)
         # Repetir o descarte, como depois de uma interrupção, não muda o resultado.
-        arm.observacoes.descartar_por_exclusao(WS_A, paginas, agora)
+        for _ in range(descartes):
+            arm.observacoes.descartar_por_exclusao(WS_A, paginas, agora)
         ServicoObservacoes(arm.observacoes).coletar_conteudo_sem_referencia(
             WS_A, prazo_minimo=timedelta(0)
         )
@@ -119,12 +127,14 @@ def _apagar(pasta: Path, alvo: banco.Alvo) -> list[str]:
 def test_539_os_adaptadores_tiram_o_contato_dos_dois_bancos(cenario):
     pasta, alvo = cenario
     assert onde_esta(pasta) == ESPERADO
+    assert any(r in retrato(pasta)["sift.sqlite3"] for r in _RASTROS)
 
     paginas = _apagar(pasta, alvo)
 
-    assert onde_esta(pasta) == set()
+    # Antes de qualquer outra conexão: a de leitura faria o checkpoint no lugar do comando.
     for nome, conteudo in retrato(pasta).items():
         assert not [r for r in _RASTROS if r in conteudo], nome
+    assert onde_esta(pasta) == set()
     with ArmazenamentoSqlite.abrir(pasta) as arm:
         solta = banco.paginas(arm.snap, WS_A)
         assert [sha for sha, conteudo in solta if tem_contato(conteudo.decode())] == []
@@ -269,3 +279,77 @@ def test_539_troca_recusada_ou_linha_sumida_nao_grava_nada(cenario):
 
         assert banco.ler(arm.tx, WS_A)["claim"].linhas == tabelas["claim"].linhas
         assert banco.pendentes(arm.tx, WS_A) == {}
+
+
+def _deixar_sobra(arquivo: Path) -> None:
+    """Conteúdo que já saiu de uma tabela e continua nas páginas livres do arquivo."""
+    with closing(sqlite3.connect(arquivo)) as con:
+        con.execute("PRAGMA secure_delete = OFF")
+        con.execute("CREATE TABLE sobra (texto TEXT)")
+        con.executemany("INSERT INTO sobra VALUES (?)", [(f"sobra {TEL}",)] * 2000)
+        con.commit()
+        con.execute("DROP TABLE sobra")
+
+
+def test_539_sobra_de_apagamento_antigo_sai_na_compactacao(cenario):
+    pasta, alvo = cenario
+    arquivos = ("sift.sqlite3", "snapshots.sqlite3")
+    for arquivo in arquivos:
+        _deixar_sobra(pasta / arquivo)
+    antes = retrato(pasta)
+    assert all(TEL.encode() in antes[arquivo] for arquivo in arquivos)
+
+    _apagar(pasta, alvo)
+
+    for nome, conteudo in retrato(pasta).items():
+        assert not [r for r in _RASTROS if r in conteudo], nome
+
+
+def test_539_ler_e_fechar_nao_passa_o_wal_para_o_banco(cenario):
+    """O que a simulação e a recusa fazem: abrir, conferir, ler e fechar sem mexer nos arquivos."""
+    pasta, _ = cenario
+    for arquivo in ("sift.sqlite3", "snapshots.sqlite3"):
+        with closing(sqlite3.connect(pasta / arquivo)) as con:
+            con.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+            con.execute("PRAGMA user_version = 1")
+    antes = retrato(pasta)
+    assert {"sift.sqlite3-wal", "snapshots.sqlite3-wal"} <= set(antes)
+
+    with banco.abrir_exclusivo(pasta) as arm:
+        banco.conferir_migracoes(arm)
+        banco.ler(arm.tx, WS_A)
+
+    assert retrato(pasta) == antes
+
+
+def test_539_descarte_antes_dos_90_dias_confere_de_primeira(cenario):
+    """Dentro do prazo, a conferência do backup só aceita o comprovante de exclusão."""
+    pasta, alvo = cenario
+    with closing(sqlite3.connect(pasta / "sift.sqlite3")) as con:
+        (ultima,) = con.execute("SELECT max(capturado_em) FROM snapshot").fetchone()
+    quando = datetime.fromisoformat(ultima) + timedelta(days=1)
+
+    assert _apagar(pasta, alvo, quando=quando, descartes=1)
+
+    conferir_referencias(pasta / "sift.sqlite3", pasta / "snapshots.sqlite3")
+
+
+def test_539_bloqueio_existente_guarda_o_valor(cenario):
+    pasta, alvo = cenario
+    gravado = Banco(pasta, "bloqueio")
+    gravado.listas.bloquear(
+        WS_A,
+        TipoDeBloqueio.TELEFONE,
+        TEL,
+        MotivoDoBloqueio.PEDIDO_DO_CONTATO,
+        autor="Pessoa",
+    )
+    antes = gravado.bloqueios(WS_A)
+    gravado.arm.fechar()
+    assert [x for x in antes if tem_contato(x.valor)]
+
+    _apagar(pasta, alvo)
+
+    lido = Banco(pasta, "depois")
+    with lido.arm:
+        assert lido.bloqueios(WS_A) == antes
