@@ -66,6 +66,7 @@ from raio_x.provedores_ia import (
 
 if TYPE_CHECKING:
     from datetime import datetime
+    from raio_x.execucao.historico_icp import HistoricoDoIcp
     from raio_x.web.confirmacoes import Confirmacoes
     from raio_x.db.sqlite import ArmazenamentoSqlite
     from raio_x.empresas import Alvo
@@ -1069,6 +1070,36 @@ def ligar_confirmacoes(
     return Confirmacoes(abrir)
 
 
+def ligar_historico(
+    saida: Path | str,
+    workspace_id: str = WORKSPACE_BETA,
+    *,
+    catalogo: str | None = None,
+) -> "HistoricoDoIcp":
+    """Raiz de composição do histórico de ganhos e perdidos (#543): uma conexão por uso."""
+    from raio_x.catalogo import abrir as abrir_catalogo
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.execucao.historico_icp import HistoricoDoIcp
+    from raio_x.exportar import Exportacoes
+
+    raiz = Path(saida).resolve()
+    pasta = pasta_do_banco(raiz)
+
+    def ia_configurada() -> bool:
+        # A mesma regra da análise: só a Anthropic tem teto de tokens.
+        status = ConfigIA(raiz).status_ia()
+        return status["provedor_ativo"] == "anthropic" and status["configurado"]
+
+    return HistoricoDoIcp(
+        workspace_id=workspace_id,
+        abrir=lambda: ArmazenamentoSqlite.abrir(pasta),
+        de_plataforma=Exportacoes.de_plataforma,
+        ofertas=_ofertas_do_portfolio(raiz, workspace_id),
+        catalogo=None if catalogo is None else lambda: abrir_catalogo(catalogo),
+        ia_configurada=ia_configurada,
+    )
+
+
 def _qualificacao_das_listas(
     saida: Path | str,
     workspace_id: str = WORKSPACE_BETA,
@@ -1255,6 +1286,7 @@ def _app_da_web(a, execucao):
             listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
             exportacoes=ligar_exportacoes(a.saida),
             confirmacoes=ligar_confirmacoes(a.saida),
+            historico_icp=ligar_historico(a.saida),
             investigacao=investigacao,
         )
     from raio_x.db.sqlite import pasta_do_banco
@@ -1270,6 +1302,7 @@ def _app_da_web(a, execucao):
         listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
         exportacoes=ligar_exportacoes(a.saida),
         confirmacoes=ligar_confirmacoes(a.saida),
+        historico_icp=ligar_historico(a.saida, catalogo=raiz),
     )
 
 

@@ -33,6 +33,8 @@ from raio_x.provedores_ia import (
 from raio_x.execucao.investigacao_modelo import SiteInvalido, OrcamentoInvalido
 from raio_x.web.empresas import eh_rota_de_empresas, resposta_de_parametro_invalido
 from raio_x.web.estrategia import eh_rota_de_estrategia, resposta_de_pedido_invalido
+from raio_x.web.historico_icp import eh_rota_do_historico
+from raio_x.web.historico_icp import resposta_de_pedido_invalido as historico_invalido
 from raio_x.web.confirmacoes import eh_rota_de_confirmacoes
 from raio_x.web.listas import eh_rota_de_listas
 from raio_x.web.listas import resposta_de_pedido_invalido as pedido_de_lista_invalido
@@ -74,7 +76,7 @@ _RESPOSTAS: dict[type[ErroSift], tuple[int, str | None]] = {
 
 
 # Rotas em que o 422 padrão devolveria o que veio no pedido: nome ou documento na busca (#322),
-# o nome de quem ativa a estratégia, telefone ou e-mail de um bloqueio (#451).
+# o nome de quem ativa a estratégia, telefone ou e-mail de um bloqueio (#451), a oferta (#543).
 _PEDIDO_INVALIDO: tuple[
     tuple[Callable[[str], bool], Callable[[], JSONResponse]], ...
 ] = (
@@ -82,6 +84,7 @@ _PEDIDO_INVALIDO: tuple[
     (eh_rota_de_estrategia, resposta_de_pedido_invalido),
     (eh_rota_de_listas, pedido_de_lista_invalido),
     (eh_rota_de_confirmacoes, pedido_de_lista_invalido),
+    (eh_rota_do_historico, historico_invalido),
 )
 
 

@@ -48,6 +48,9 @@ Rotas (CSV de importação do portfólio e markdown são texto):
                                       (rotas em `web/listas.py`; 503 sem `listas=` ligada)
     /api/confirmacoes-de-site         GET (#502), confirmar e desfazer site sem CNPJ (#372)
                                       (`web/confirmacoes.py`; 503 sem `confirmacoes=`)
+    GET|POST /api/icp/historico       histórico de ganhos e perdidos; o envio é o CSV no corpo (#543)
+    DELETE /api/icp/historico/{id}    apaga o histórico; GET .../teste testa uma versão do ICP
+                                      (`web/historico_icp.py`; 503 sem `historico_icp=`)
     POST /api/prospeccoes             cria a ProspectingRun: congela o QueryPlan e a prévia (#154)
     GET  /api/prospeccoes/{id}        a prospecção; /previa (?tamanho=&apos=) pagina; /selecao e /duplicar (POST)
                                       (rotas em `web/prospeccoes.py`; só existem com `prospeccao=` ligada)
@@ -76,6 +79,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, with_config
 
+from raio_x.execucao.historico_icp_modelo import ServicoDoHistorico
 from raio_x.exportar import filtrar_lojas, gerar_csv
 from raio_x.guardrails_url import url_para_registro
 from raio_x.lotes import (
@@ -94,6 +98,7 @@ from raio_x.web.empresas_leitura import BaseDeEmpresas
 from raio_x.web.erros import registrar_erros
 from raio_x.web.estrategia import Estrategia, registrar_estrategia
 from raio_x.web.exportacoes import ExportacoesDaWeb, registrar_exportacoes
+from raio_x.web.historico_icp import registrar_historico_icp
 from raio_x.web.listas import Listas, registrar_listas
 from raio_x.web.investigacoes import (
     FabricaDeInvestigacao,
@@ -248,6 +253,7 @@ def criar_app(
     listas: Listas | None = None,
     exportacoes: ExportacoesDaWeb | None = None,
     confirmacoes: Confirmacoes | None = None,
+    historico_icp: ServicoDoHistorico | None = None,
 ) -> FastAPI:
     saida = Path(saida).resolve()
     if tarefas is None:
@@ -339,6 +345,7 @@ def criar_app(
     registrar_listas(app, listas)
     registrar_exportacoes(app, exportacoes)
     registrar_confirmacoes(app, confirmacoes, empresas)
+    registrar_historico_icp(app, historico_icp)
 
     @app.get("/api/fila", response_model=None)
     def fila(lote_id: str | None = None) -> dict[str, Any]:

@@ -961,7 +961,10 @@ def test_banco_no_0018_recebe_o_indice_sem_perder_dado(tmp_path):
         aplicar_migracoes(db, ate_18)
         preparacao(db, "emp-1", "r", run=execucao(db, "r"))
         antes = set(db.iterdump())
-        assert aplicar_migracoes(db, transacional) == ["0019_preparacao_por_empresa"]
+        assert aplicar_migracoes(db, transacional) == [
+            "0019_preparacao_por_empresa",
+            "0021_icp_historico",
+        ]
         assert antes <= set(db.iterdump())
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
