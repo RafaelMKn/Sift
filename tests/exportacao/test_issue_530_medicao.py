@@ -5,7 +5,8 @@
 `SIFT_MEDIR_EMPRESAS` diz quantas empresas com site lido a base tem (100 sem ela). As lojas e os
 textos são sintéticos, com o porte de um registro real. Mede o pedido inteiro e, à parte, a leitura
 dos bloqueios com a ligação entre site e empresa. Vale o menor tempo de CPU de três rodadas. O teto
-de 2 s vale até 100 lojas; acima disso, o número só é registrado.
+de 2 s vale até 100 lojas; acima disso, o número só é registrado. As 10 primeiras lojas são de
+empresa bloqueada, e a medição confere que só nelas o contato escrito na pendência saiu.
 """
 
 import os
@@ -19,6 +20,7 @@ from test_issue_530_fila_e_loja import bloquear, cliente, gravar
 
 from raio_x.cli import _bloqueados_das_lojas
 from raio_x.db.sqlite import pasta_do_banco
+from raio_x.web.empresas_contatos import TEXTO_BLOQUEADO
 
 LOJAS = int(os.environ.get("SIFT_MEDIR_LOJAS", "0"))
 EMPRESAS = int(os.environ.get("SIFT_MEDIR_EMPRESAS", "100"))
@@ -28,6 +30,7 @@ pytestmark = [
     pytest.mark.skipif(not LOJAS, reason="medição sob pedido (SIFT_MEDIR_LOJAS)"),
 ]
 
+_CONTATO_LIVRE = "Vendas: (11) 5555-0101."
 _PALAVRAS = (  # noqa: SIM905
     "atendimento loja cliente site entrega produto política troca devolução prazo frete "
     "catálogo equipe suporte comercial canal pedido compra pagamento garantia segurança "
@@ -75,7 +78,9 @@ def _registro(sorte: random.Random, i: int) -> dict:
             },
         },
         "liberacao": {"liberadas": list(dimensoes)},
-        "pendencias": [{"dimensao": "risco", "motivo": _texto(sorte, 80)}],
+        "pendencias": [
+            {"dimensao": "risco", "motivo": f"{_CONTATO_LIVRE} {_texto(sorte, 80)}"}
+        ],
         "analise": {
             "potencial": {"nota": 6, "justificativa": _texto(sorte, 250)},
             "segmento_porte": {
@@ -143,6 +148,11 @@ def test_issue_530_tempo_da_fila_com_100_bloqueios(tmp_path):
         c.get("/api/fila")  # aquece as importações
         resposta, cpu = _medir("GET /api/fila", lambda: c.get("/api/fila"))
     assert resposta.status_code == 200
-    assert len(resposta.json()["lojas"]) == LOJAS
+    lojas = resposta.json()["lojas"]
+    assert len(lojas) == LOJAS
+    ocultas = {
+        int(x["id"]) for x in lojas if x["pendencias"][0]["motivo"] == TEXTO_BLOQUEADO
+    }
+    assert ocultas == set(range(min(10, LOJAS, EMPRESAS)))
     if LOJAS <= 100:
         assert cpu <= 2.0

@@ -153,6 +153,19 @@ def test_issue_530_sem_bloqueio_de_contato_nada_e_escondido():
     assert BloqueadosNoTexto([], WS).em("@ " * 5_001) is False
 
 
+@pytest.mark.parametrize(
+    "texto",
+    ["u@example-b0.com.br", "u@mail.example-b0.com.br", "U@A.B.EXAMPLE-B0.COM.BR."],
+    ids=["o domínio", "subdomínio", "maiúsculas e ponto no fim"],
+)
+def test_issue_530_email_de_subdominio_do_bloqueado_e_achado(texto):
+    outro = _bloqueio(TipoDeBloqueio.DOMINIO, "example-b1.com.br")
+    do_dominio = _bloqueio(TipoDeBloqueio.DOMINIO, "example-b0.com.br")
+
+    assert BloqueadosNoTexto([outro], WS).em(texto) is False
+    assert BloqueadosNoTexto([do_dominio], WS).em(texto) is True
+
+
 @pytest.mark.parametrize("posicao", [0, 995, 150_000, PAGINA - 40])
 @pytest.mark.parametrize(
     "contato",
@@ -212,6 +225,12 @@ _NA_EMENDA = {
         "(x0\\@example-mail\\.com\\.br",
         [_bloqueio(TipoDeBloqueio.EMAIL, "x0@example-mail.com.br")],
     ),
+    "e-mail bloqueado maior que a repetição entre trechos": (
+        LIVRE,
+        "a",
+        "(" + "u" * 150 + "@example-mail.com.br",
+        [_bloqueio(TipoDeBloqueio.EMAIL, "u" * 150 + "@example-mail.com.br")],
+    ),
 }
 
 
@@ -221,7 +240,7 @@ def test_issue_530_contato_na_emenda_de_dois_trechos_continua_retido(caso):
     outro = [_bloqueio(TipoDeBloqueio.EMAIL, "outro@example-outro.com.br")]
     textos = {
         antes: f"{enchimento * antes}{contato} {enchimento * 300}"
-        for antes in range(430, 521)
+        for antes in range(300, 521)
     }
 
     # Sem o bloqueio que o pega, o mesmo texto aparece (L-164).
