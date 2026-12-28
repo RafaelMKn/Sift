@@ -1,0 +1,13 @@
+{
+  "versao": "h1",
+  "hipotese": true,
+  "fonte": "Hipótese inicial da issue #542. Nenhum valor foi medido.",
+  "parametros": {
+    "minimo_amostra": 10,
+    "topo": 20,
+    "limite_de_tokens": 75000,
+    "tentativas": 2,
+    "prazo_s": 120,
+    "maximo_de_linhas": 2000
+  }
+}
