@@ -234,5 +234,5 @@ A única recomendação em números é a de [quantas empresas por prospecção](
 | Tempo e custo de IA por Lead | Não medidos ([lacunas](../../coleta/medicao-orquestrador.md#lacunas)) |
 | Limites definitivos de saltos, páginas e ações por investigação | Os [sugeridos](../investigacao.md#limites-sugeridos) são hipótese; calibração na [#339](https://github.com/RafaelMKn/Sift/issues/339) |
 | Apagar um contato e tratar backups antigos | [#477](https://github.com/RafaelMKn/Sift/issues/477) |
-| Jornada completa, do objetivo ao CSV | [#516](https://github.com/RafaelMKn/Sift/issues/516) (prova pela API) e [#56](https://github.com/RafaelMKn/Sift/issues/56) (prova pela tela) |
+| Jornada completa, do objetivo ao CSV, provada pela tela | [#56](https://github.com/RafaelMKn/Sift/issues/56). A prova pela API já entrou ([#516](https://github.com/RafaelMKn/Sift/issues/516)) |
 | Carga real do catálogo do RJ | [#116](https://github.com/RafaelMKn/Sift/issues/116), com decisão do Rafael |
