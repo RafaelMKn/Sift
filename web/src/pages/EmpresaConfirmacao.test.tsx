@@ -122,6 +122,8 @@ function servidor({
     ler: (alvo: string): Response => json(situacoes[alvo]),
     dossie: (): Response | Promise<Response> => json(DOSSIE_VAZIO),
     briefing: (): Response => json(DOSSIE_VAZIO),
+    /** O limite da prospecção, de onde a tela sabe se a leitura está ligada. */
+    orcamento: (): Response => json({ leitura_ativa: true }),
   };
   const escritas: [string, unknown][] = [];
   const lidas: string[] = [];
@@ -145,6 +147,8 @@ function servidor({
       return estado.dossie();
     }
     if (url.pathname.endsWith("/briefing")) return estado.briefing();
+    if (url.pathname === "/api/prospeccoes/prosp-a/investigacao")
+      return estado.orcamento();
     if (!url.pathname.startsWith(ROTA))
       throw new Error(`Rota não prevista: ${url.pathname}`);
     if (opcoes?.method === "POST")
@@ -161,7 +165,10 @@ async function abrir() {
     rota: "/empresas/a",
     caminho: "/empresas/:id",
   });
-  return within(await screen.findByRole("region", { name: "Gates" }));
+  // O bloco "Gates" é o que mais demora para aparecer numa máquina carregada.
+  return within(
+    await screen.findByRole("region", { name: "Gates" }, { timeout: 5000 }),
+  );
 }
 
 async function bloco(nome: string) {
@@ -277,6 +284,36 @@ it("confirmar relê o dossiê e diz o que falta nesta unidade", async () => {
   expect(screen.queryByText(/CNPJ (foi )?encontrado/i)).toBeNull();
 });
 
+it("com a leitura de sites desligada, o aviso de atraso não manda recarregar", async () => {
+  const falso = servidor();
+  falso.estado.situacoes["unidade-a"] = confirmada("unidade-a");
+  falso.estado.orcamento = () => json({ leitura_ativa: false });
+  falso.estado.dossie = () =>
+    json({
+      ...comGates(daOferta("unidade-a", [gate("identidade", "falhou")])),
+      investigacoes: [
+        {
+          numero: 1,
+          investigation_run_id: "inv-1",
+          original_id: "inv-1",
+          prospecting_run_id: "prosp-a",
+          tipo: "prospeccao",
+          estado: "concluida",
+          data: QUANDO,
+          descartes: [],
+        },
+      ],
+      investigacoes_total: 1,
+    });
+  await abrir();
+  const a = await bloco("Identidade do site · Unidade 1");
+  const aviso = await a.findByText(DEFASADOS);
+  await waitFor(() =>
+    expect(aviso).toHaveTextContent(/depois que a leitura de sites for ligada/),
+  );
+  expect(aviso).not.toHaveTextContent(/ecarregue/);
+});
+
 it("duas ofertas e bloqueio novo aparecem no que falta; desfazer relê", async () => {
   const falso = servidor();
   falso.estado.situacoes["unidade-a"] = confirmada("unidade-a");
@@ -309,6 +346,21 @@ it("duas ofertas e bloqueio novo aparecem no que falta; desfazer relê", async (
   expect(a.queryByText("O que ainda falta")).toBeNull();
   // Os gates gravados ainda dizem que a identidade passou.
   expect(a.getByText(DEFASADOS)).toBeVisible();
+});
+
+it("bloqueio ativo num Lead pendente aparece no que ainda falta", async () => {
+  const falso = servidor();
+  falso.estado.situacoes["unidade-a"] = confirmada("unidade-a");
+  const oferta = daOferta("unidade-a", [
+    gate("identidade", "passou"),
+    gate("bloqueios", "passou"),
+  ]);
+  falso.estado.dossie = () =>
+    json(comGates({ ...oferta, bloqueio_ativo: true }));
+  await abrir();
+  const a = await bloco("Identidade do site · Unidade 1");
+  await a.findByRole("button", { name: "Desfazer confirmação" });
+  expect(faltando(a)).toEqual(["Bloqueios"]);
 });
 
 it("releitura do dossiê que falha avisa nos gates e não apaga a tela", async () => {

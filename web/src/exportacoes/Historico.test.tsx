@@ -89,7 +89,8 @@ it("duas exportações do mesmo dia se distinguem pela hora local e trazem a ver
           excluidos: 2,
           campos_omitidos: 1,
         }),
-        resumo(),
+        // Exportação antiga, de antes da coluna de atribuição.
+        resumo({ versao_das_colunas: 1 }),
       ]),
     ),
   );
