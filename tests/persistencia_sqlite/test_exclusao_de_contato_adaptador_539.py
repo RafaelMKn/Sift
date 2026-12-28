@@ -37,8 +37,8 @@ from raio_x.db.sqlite_base import escrita
 from raio_x.erros import MARCADOR_DE_CONTATO_APAGADO as MARCADOR
 from raio_x.erros import (
     BancoOcupado,
+    ConteudoApagado,
     ConteudoAusente,
-    ConteudoVencido,
     ErroPersistencia,
     ExclusaoRecusada,
 )
@@ -139,7 +139,7 @@ def test_539_os_adaptadores_tiram_o_contato_dos_dois_bancos(cenario):
         solta = banco.paginas(arm.snap, WS_A)
         assert [sha for sha, conteudo in solta if tem_contato(conteudo.decode())] == []
         for sha in paginas:
-            with pytest.raises(ConteudoVencido):
+            with pytest.raises(ConteudoApagado):
                 arm.observacoes.ler_conteudo(WS_A, sha)
         with pytest.raises(ConteudoAusente):
             arm.observacoes.ler_conteudo(WS_A, "0" * 64)

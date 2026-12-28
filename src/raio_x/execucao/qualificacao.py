@@ -1096,6 +1096,7 @@ class ServicoQualificacao:
             correcao=None
             if site is None
             else self._correcao(alvo, plano["resolucao"]["cnpj"], site.dominio),
+            contato_apagado=self._evidencias.contato_apagado(self.ws, alvo),
         )
         return _Coleta(dados, investigacao, datetime.fromisoformat(criada_em), gravada)
 

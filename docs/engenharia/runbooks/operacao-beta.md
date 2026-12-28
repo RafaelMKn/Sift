@@ -87,6 +87,109 @@ O script restaura o backup feito na última implantação e volta `atual` para a
 
 A reversão volta uma versão só e vale uma vez por implantação. Na primeira implantação não há versão anterior: o caminho de volta é [restaurar um backup](#restaurar) ou voltar ao clone. Mais casos no [runbook de rollback](rollback.md).
 
+## Apagar um contato
+
+Para atender a um pedido de exclusão de telefone ou e-mail. O comando age por alvo (empresa ou unidade) e apaga todos os telefones e e-mails dele, inclusive os de canal de atendimento. Você não digita o contato, e ele não aparece na saída. O mesmo contato sai dos outros alvos do Workspace que o têm, e cada um deles fica excluído também. **O que é apagado não volta.**
+
+Enquanto a exclusão vale, o alvo não é acionável, não entra em exportação e não aceita leitura nova nem contato do cadastro.
+
+Uma leitura que chega a ele (o site dele, um redirecionamento para esse site ou o CNPJ dele numa página) também é recusada, e as páginas que aquela investigação guardou são descartadas, salvo as que já serviam a outro alvo sem exclusão. A leitura de outra empresa segue quando ela tem um CNPJ diferente do CNPJ do alvo ou foi liberada com `desfazer-exclusao`. Uma leitura que o Sift não liga ao alvo é, para ele, outra empresa: a proteção aí é o bloqueio.
+
+### Achar o alvo
+
+O comando pede o tipo (`company` ou `establishment`) e o ID, que saem nas colunas `alvo_tipo` e `alvo_id` do CSV exportado. O ID de uma empresa também é o fim do endereço da página dela (`/empresas/<ID>`). Unidade (estabelecimento) é um alvo à parte: com a aplicação no ar, os IDs das unidades saem no campo `unidades` de `curl -fsS "http://127.0.0.1:$PORTA/api/empresas/<ID>"`, com o ID da empresa.
+
+### Simular e apagar
+
+Uma empresa lida depois da exclusão pode trazer o mesmo telefone ou e-mail. Para ele não aparecer, bloqueie-o **antes de parar a aplicação**, em Listas, "Bloquear um contato": depois de apagado, o valor não está mais no Sift para copiar.
+
+[Pare](#parar) a aplicação e simule. `AUTOR` é o seu nome: fica no registro e não pode ter telefone nem e-mail, nem em `desfazer-exclusao`.
+
+```bash
+ALVO_TIPO=company ALVO_ID=troque-pelo-id AUTOR="Seu Nome"
+"$SIFT" apagar-contato --saida "$SAIDA" --alvo-tipo "$ALVO_TIPO" --alvo-id "$ALVO_ID" --autor "$AUTOR"
+```
+
+Sem `--confirmar`, nada muda. Confira a resposta:
+
+| Na resposta | O que é |
+| --- | --- |
+| `registros=N` | Linhas do banco que vão mudar |
+| `sem_alvo=N` | Observações sem alvo da página do próprio lead (carga do Beta antigo). Saem junto, mesmo que o contato da página seja de um terceiro |
+| `paginas=N` | Páginas guardadas com o contato, que serão apagadas, mesmo as que nada mais usa |
+| `outros_alvos=N` e `outro alvo com o mesmo contato: …` | Outros alvos que vão perder o contato e ficar excluídos |
+| `bloqueios=N` | Bloqueios desse contato. Continuam valendo e guardam o valor |
+| `arquivo com o contato, não apagado: …` | Arquivo de `saida/` que o comando não apaga |
+| `não lido, confira à mão: …` | Arquivo ou pasta de `saida/` que não abriu, por estar estragado, com senha ou sem permissão. A exclusão segue |
+| `O contato do alvo está no histórico de vendas guardado. …` | Ver [Contato no histórico de vendas](#contato-no-histórico-de-vendas) |
+| `O contato do alvo está escrito num critério do cliente ideal (versão N), …` | Ver [Contato num critério do cliente ideal](#contato-num-critério-do-cliente-ideal) |
+| `Há contato do alvo sem bloqueio ativo: …` | Bloqueie antes de confirmar, como acima |
+
+**Confira os outros alvos antes de confirmar.** Um telefone repetido em várias empresas, como o de um escritório de contabilidade, sai de todas. Com `registros=0` (alvo sem contato gravado), confirmar mesmo assim impede leitura nova do alvo.
+
+**Guarde a saída.** Depois de apagar, o comando não lista de novo os outros alvos nem os arquivos. Então confirme:
+
+```bash
+"$SIFT" apagar-contato --saida "$SAIDA" --alvo-tipo "$ALVO_TIPO" --alvo-id "$ALVO_ID" --autor "$AUTOR" --confirmar
+```
+
+O fim esperado é `Exclusão concluída.`, ou `O alvo já está excluído: nada mudou.` se não havia o que fazer. Repetir num alvo já excluído também apaga o que ainda estiver guardado de páginas lidas para ele. Ao confirmar, o comando também apaga o conteúdo de página sem referência do Workspace. Depois, apague à mão os arquivos listados, confira os não lidos e cuide dos [backups antigos](#backups-antigos). O caminho listado é relativo a `$SAIDA`; a parte do nome que tem o contato aparece como `[contato apagado]`.
+
+### Contato no histórico de vendas
+
+O histórico de ganhos e perdidos não aceita troca de valor, e o comando não o remove sozinho. Com o contato do alvo num texto dele (a oferta de uma linha ou o texto de uma proposta), a simulação avisa e o `--confirmar` é recusado antes de qualquer troca.
+
+1. Guarde a planilha que você enviou: o Sift não a devolve, e a remoção apaga todas as linhas e propostas do histórico.
+2. [Suba](#subir) a aplicação. Em outro terminal, veja o ID em `historico.id` e remova o histórico:
+
+   ```bash
+   curl -fsS "http://127.0.0.1:$PORTA/api/icp/historico"; echo
+   HISTORICO_ID=troque-pelo-id
+   curl -fsS -X DELETE "http://127.0.0.1:$PORTA/api/icp/historico/$HISTORICO_ID"
+   ```
+
+3. [Pare](#parar) a aplicação, simule de novo e confirme.
+
+A planilha pode ser enviada de novo, sem o contato. Depois de apagado, o Sift não o reconhece mais para avisar.
+
+### Contato num critério do cliente ideal
+
+Uma versão salva do cliente ideal não muda. Com o contato do alvo num critério dela, a simulação avisa, diz em qual versão, e o `--confirmar` é recusado sem trocar nada: mantenha o contato bloqueado e avise quem cuida do Sift. A tela Estratégia não salva nem ativa critério com um contato inteiro; o aviso vale para versões gravadas antes disso ou por fora da tela.
+
+### Se o comando parar no meio
+
+Se o `--confirmar` for interrompido ou responder com falha, a exclusão pode ter ficado pela metade, com o alvo já fora dos acionáveis. Até ela terminar, o banco aceita, naquele Workspace, trocar valores antigos pelo marcador, o que normalmente ele recusa: termine antes de subir a aplicação. Rode o comando **sem** `--confirmar`, com qualquer alvo do Workspace: ele lista cada `exclusão incompleta: <tipo> <id>`. Repita com `--confirmar` **num dos alvos listados**, o que termina todas as incompletas. Não confirme num alvo que não está na lista só para terminar outro: isso o exclui.
+
+Se nenhuma aparecer, simule o alvo do pedido. Sem a frase `O alvo já está excluído: nada mudou.`, confirme de novo.
+
+### Desfazer
+
+```bash
+"$SIFT" desfazer-exclusao --saida "$SAIDA" --alvo-tipo "$ALVO_TIPO" --alvo-id "$ALVO_ID" --autor "$AUTOR"
+```
+
+Libera o alvo para leitura nova e não recupera o que foi apagado. Vale para um alvo por vez: os outros que dividiam o contato continuam excluídos. Uma exclusão incompleta precisa terminar antes.
+
+### Backups antigos
+
+Os backups e as cópias antigas ainda têm o contato. Depois de apagar:
+
+1. Faça um [backup novo](#fazer-backup).
+2. **Antes do próximo passo, saiba o que perde:** ele apaga o backup da última implantação, do qual a [volta de versão](#voltar-de-versão) depende. Até a próxima implantação, `scripts/reverter.sh` recusa. Num pedido de exclusão, esse backup sai mesmo assim, ao contrário da regra de [Descartar cópias antigas](#descartar-cópias-antigas).
+3. Apague todas as cópias anteriores ao backup novo: os arquivos antigos de `~/backups-sift`, tudo em `$SIFT_LOCAL_ROOT/backups`, as pastas `saida.anterior-*` ao lado de `saida/`, as pastas de ensaio `~/ensaio-restauracao.*` e as cópias guardadas fora da máquina.
+4. CSV já baixado ou enviado não muda: apague e avise quem recebeu.
+
+Anote fora do Sift a data, o tipo e o ID do alvo do pedido e dos outros listados, nunca o contato. Se um dia restaurar um backup anterior ao pedido, **repita a exclusão antes de subir a aplicação**.
+
+### O que o comando não alcança
+
+- Um contato que o Sift não reconhece no alvo, por exemplo um número que só aparece dentro de uma página guardada, escrito sem DDD num texto ou disfarçado.
+- Arquivo solto dentro de `saida/banco/`, atalho (link) e arquivo compactado dentro de outro compactado.
+- Arquivos em formato que ele não lê, como PDF. Os `.zip` e `.gz` de `saida/` são lidos.
+- O que sai como `não lido`: abra e confira à mão. Se tiver o contato, ou se não der para abrir, apague o arquivo.
+- O que está fora de `saida/`: log, CSV baixado, backup e outras cópias.
+- Os bloqueios de contato, que guardam o valor de propósito.
+
 ## Fazer backup
 
 A implantação faz um backup sozinha; a aplicação em uso não faz. Pare a aplicação e rode:

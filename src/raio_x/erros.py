@@ -19,6 +19,10 @@ class ConteudoAusente(ErroPersistencia):
     codigo = "conteudo_ausente"
 
 
+class ConteudoApagado(ConteudoAusente):
+    """A página saiu por exclusão a pedido (#477). Não é um vencimento: ninguém relê por isso."""
+
+
 class ConteudoIlegivel(ErroPersistencia):
     codigo = "conteudo_ilegivel"
 
@@ -29,6 +33,13 @@ class ConteudoAlterado(ErroPersistencia):
 
 MARCADOR_DE_CONTATO_APAGADO = "[contato apagado]"
 """Entra no lugar do contato apagado a pedido (#477). A migração 0020 só aceita este texto."""
+
+RESUMO_APAGADO = "0" * 48
+"""Começo dos resumos apagados junto com o contato (#477); os gatilhos da 0020 só aceitam este."""
+
+TRECHO_APAGADO = RESUMO_APAGADO + "0" * 16
+"""Resumo do trecho que o pedido tirou de uma Evidence que era aberta. Ela fica restrita sem contar
+para a fonte inteira (#200): quem a fechou foi o pedido, não a política."""
 
 
 class ContatoApagado(ConteudoAusente):
@@ -42,6 +53,10 @@ class ContatoApagado(ConteudoAusente):
 
 class ExclusaoRecusada(ErroSift, ValueError):
     """Exclusão ou liberação recusada antes de gravar. A mensagem não repete contato nem chave."""
+
+
+class ExclusaoIncompleta(ErroPersistencia):
+    """Parte já foi apagada e o resto falta: repetir o comando termina (#477, item 9)."""
 
 
 class ReferenciaInexistente(ErroPersistencia):

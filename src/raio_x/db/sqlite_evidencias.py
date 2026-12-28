@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from raio_x.db.sqlite_base import Conexoes, Linha, escrita, todos, traduzindo, um
+from raio_x.db.sqlite_chaves import ChavesDeMarcaSqlite
 from raio_x.erros import ErroPersistencia
 
 _CLAIM_DADOS = ("alvo_tipo", "alvo_id", "campo", "valor", "dimensao", "natureza")
@@ -187,3 +188,8 @@ class EvidenciasSqlite:
             )
         )
         return frozenset((x["alvo_tipo"], x["alvo_id"]) for x in linhas)
+
+    def chave_do_alvo(self, workspace_id: str, alvo_tipo: str, alvo_id: str) -> bytes:
+        return ChavesDeMarcaSqlite(self._c).obter_ou_criar(
+            workspace_id, alvo_tipo, alvo_id
+        )

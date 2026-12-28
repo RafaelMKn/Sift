@@ -1,7 +1,8 @@
 """Carga dos JSON e Lotes para o banco (#104). Idempotente: reexecutar não grava linha nova.
 
 Todo id gravado aqui é determinístico (`uuid5` da chave de origem), e toda gravação é
-"cria se não existe". Reexecutar sobre a mesma entrada encontra o que já existe e não repete. A carga
+"cria se não existe". Reexecutar sobre a mesma entrada encontra o que já existe e não repete. O de
+Evidence e o de contato levam a posição no registro, não o trecho nem o valor (#477). A carga
 roda numa transação só (`ArmazenamentoSqlite.transacao_unica`, ver `migrar`): uma falha desfaz tudo o
 que ela gravou, inclusive o conteúdo dos Snapshots. O backup feito antes de abrir o banco continua
 sendo a recuperação operacional da pasta inteira.
@@ -12,6 +13,7 @@ Evidence do mesmo Snapshot cita o Alias de exatamente uma Company do Workspace (
 com zero ou mais de uma, fica sem alvo, com os três vínculos de origem.
 """
 
+import hashlib
 import re
 from collections import Counter
 from collections.abc import Callable
@@ -22,7 +24,8 @@ from uuid import NAMESPACE_URL, uuid5
 
 from raio_x.db.sqlite_base import Linha
 from raio_x.empresas import Alvo, ResourceIdentity, ServicoEmpresas, normalizar_nome
-from raio_x.erros import ErroSift
+from raio_x.erros import MARCADOR_DE_CONTATO_APAGADO as MARCADOR
+from raio_x.erros import RESUMO_APAGADO, ErroSift
 from raio_x.migracao_beta.leitura import (
     Inventario,
     LeadPlanejado,
@@ -170,7 +173,11 @@ def _registro_mudou(
     gravado = porta.obter_registro_legado(
         workspace_id, origem.origem, origem.id_legado, rodada
     )
-    return gravado is not None and gravado["sha256"] != origem.sha256
+    if gravado is None:
+        return False
+    anterior = str(gravado["sha256"])
+    # Cópia com contato apagado a pedido (#477) tem resumo apagado: não há o que comparar.
+    return anterior != origem.sha256 and not anterior.startswith(RESUMO_APAGADO)
 
 
 def conferir_sem_divergencia(
@@ -188,14 +195,15 @@ def conferir_sem_divergencia(
             mudaram.append(f"registro ({origem.origem}, {origem.id_legado!r})")
     for lote in inventario.lotes:
         gravado = porta.obter_lote(workspace_id, lote.lote_id)
-        if gravado is not None and (gravado["registro"], bool(gravado["ativo"])) != (
-            lote.registro,
-            lote.ativo,
-        ):
+        if gravado is None or MARCADOR in gravado["registro"]:
+            continue
+        if (gravado["registro"], bool(gravado["ativo"])) != (lote.registro, lote.ativo):
             mudaram.append(f"lote {lote.lote_id!r}")
     for oferta in inventario.ofertas:
         gravado = porta.obter_oferta(workspace_id, oferta.oferta_id)
-        if gravado is not None and gravado["registro"] != oferta.registro:
+        if gravado is None or MARCADOR in gravado["registro"]:
+            continue
+        if gravado["registro"] != oferta.registro:
             mudaram.append(f"oferta {oferta.oferta_id!r}")
     if mudaram:
         amostra = ", ".join(mudaram[:5])
@@ -226,6 +234,27 @@ def _alvo_do_contato(
     return Alvo("company", companies.pop()) if len(companies) == 1 else None
 
 
+def _contar_sem_gravar(lead: LeadPlanejado, contagem: Contagem) -> None:
+    """O lead de um alvo apagado, ou com página apagada (#477), não grava nada e conta como o que
+    já existia.
+
+    Assim a carga continua fechando com o dry-run, que não lê o banco.
+    """
+    for chave in ("leads", "execucoes", "registros_legado"):
+        contagem.anotar(chave, False)
+    if lead.recurso is None or lead.fonte is None:
+        return
+    contagem.anotar_recurso(lead.recurso, False)
+    contagem.anotar("ocorrencias", False)
+    if lead.conteudo is None or lead.capturado_em is None:
+        return
+    contagem.anotar("snapshots", False)
+    for _ in lead.evidencias:
+        contagem.anotar("evidencias", False)
+    for _ in lead.contatos:
+        contagem.anotar("observacoes", False)
+
+
 def _carregar_lead(
     lead: LeadPlanejado,
     ws: str,
@@ -234,9 +263,16 @@ def _carregar_lead(
     empresas: ServicoEmpresas,
     observacoes: ServicoObservacoes,
     contagem: Contagem,
+    excluidas: frozenset[str],
+    paginas_apagadas: frozenset[str],
 ) -> None:
     origem = lead.origem
     chave = (ws, origem.origem, origem.id_legado)
+    pagina = hashlib.sha256(lead.conteudo).hexdigest() if lead.conteudo else None
+    # Nada é gravado: a cópia fiel do registro levaria o contato de volta.
+    if _id("company", *chave) in excluidas or pagina in paginas_apagadas:
+        _contar_sem_gravar(lead, contagem)
+        return
     company = empresas.registrar_company(
         ws,
         lead.dominio_legado or f"{origem.origem}/{origem.id_legado}",
@@ -302,12 +338,12 @@ def _carregar_lead(
     )
     contagem.anotar("snapshots", snapshot.criada)
     sid = snapshot.entidade.snapshot_id
-    for tipo, trecho in lead.evidencias:
+    for posicao, (tipo, trecho) in enumerate(lead.evidencias):
         contagem.anotar(
             "evidencias",
             porta.inserir_evidencia(
                 ws,
-                _id("evidence", sid, tipo, trecho),
+                _id("evidence", sid, tipo, str(posicao)),
                 sid,
                 trecho,
                 tipo,
@@ -318,10 +354,14 @@ def _carregar_lead(
         )
     # O contato não é do Lead de origem: o alvo só existe quando a Evidence resolve uma Company.
     alvo = _alvo_do_contato(ws, porta, lead.evidencias)
-    for campo, valor in lead.contatos:
-        oid = _id("observation", sid, campo, valor)
-        if observacoes.obter_observacao(ws, oid) is not None:
+    for posicao, (campo, valor) in enumerate(lead.contatos):
+        oid = _id("observation", sid, campo, str(posicao))
+        anterior = _id("observation", sid, campo, valor)  # carga de antes da posição
+        if any(observacoes.obter_observacao(ws, i) for i in (oid, anterior)):
             contagem.anotar("observacoes", False)  # atribuir depois é outra observação
+            continue
+        if alvo is not None and alvo.id in excluidas:
+            contagem.anotar("observacoes", False)  # alvo apagado (#477)
             continue
         observacao = observacoes.registrar_observacao(
             ws,
@@ -346,8 +386,14 @@ def carregar(
     empresas: ServicoEmpresas,
     observacoes: ServicoObservacoes,
     agora: Callable[[], str] = _agora,
+    excluidas: frozenset[str] = frozenset(),
+    paginas_apagadas: frozenset[str] = frozenset(),
 ) -> Contagem:
-    """Grava tudo o que o inventário descreve e devolve o que foi criado e o que já existia."""
+    """Grava tudo o que o inventário descreve e devolve o que foi criado e o que já existia.
+
+    `excluidas` são as Companies com os contatos apagados a pedido (#477): nada novo é delas.
+    O lead cuja página é uma das `paginas_apagadas` também não entra.
+    """
     instante = agora()
     contagem = Contagem()
     for lote in inventario.lotes:
@@ -373,5 +419,7 @@ def carregar(
             empresas,
             observacoes,
             contagem,
+            excluidas,
+            paginas_apagadas,
         )
     return contagem

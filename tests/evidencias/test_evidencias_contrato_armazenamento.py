@@ -524,3 +524,18 @@ def test_539_alvos_apagados_sao_os_em_vigor_do_workspace(backend):
 
     assert arm.listar_alvos_apagados(WS_A) == frozenset()
     assert arm.listar_alvos_apagados(WS_B) == {outro}
+
+
+def test_477_chave_do_alvo_nasce_uma_vez_por_workspace_e_alvo(backend):
+    arm = backend.armazenamento
+
+    chave = arm.chave_do_alvo(WS_A, "company", "emp-com-chave")
+
+    assert len(chave) == 32
+    assert arm.chave_do_alvo(WS_A, "company", "emp-com-chave") == chave
+    assert arm.chave_do_alvo(WS_A, "company", "emp-sem-relacao") != chave
+    assert arm.chave_do_alvo(WS_A, "establishment", "emp-com-chave") != chave
+    assert arm.chave_do_alvo(WS_B, "company", "emp-com-chave") != chave
+    outra = backend.abrir_conexao()
+    assert outra.armazenamento.chave_do_alvo(WS_A, "company", "emp-com-chave") == chave
+    outra.fechar()

@@ -28,8 +28,15 @@ from catalogo_sintetico import estabelecimento, lote_pontos
 
 from raio_x.catalogo import Estabelecimento, abrir, fonte_osm, fonte_rfb, publicar
 from raio_x.db.sqlite import ArmazenamentoSqlite
+from raio_x.db.sqlite_exclusao import concluir, desfazer
+from raio_x.db.sqlite_exclusao import registrar as registrar_exclusao
 from raio_x.empresas import Alvo, ServicoEmpresas
-from raio_x.erros import ErroSift, ExecucaoInvalida, ReferenciaInexistente
+from raio_x.erros import (
+    ContatoApagado,
+    ErroSift,
+    ExecucaoInvalida,
+    ReferenciaInexistente,
+)
 from raio_x.evidencias import EstadoClaim, ServicoEvidencias
 from raio_x.execucao import cadastro
 from raio_x.execucao.cadastro import (
@@ -573,3 +580,61 @@ def test_catalogo_so_com_osm_nao_tem_cadastro(arm, alvo, tmp_path: Path) -> None
     with abrir(raiz) as catalogo:
         resultado = _registrar(arm, alvo, leitura_do_catalogo(catalogo))
     assert resultado.situacao is SituacaoDoCadastro.NAO_ENCONTRADO
+
+
+# ------------------------------------------------------------------ contato apagado (#477)
+def test_477_cadastro_recusa_alvo_com_contato_apagado(arm, alvo) -> None:
+    par = (alvo.tipo, alvo.id)
+    registrar_exclusao(arm.tx, WS_A, par, "Pessoa", AGORA.isoformat())
+    antes = _total(arm)
+
+    with pytest.raises(ContatoApagado) as erro:
+        _registrar(arm, alvo, nao_ler)
+
+    assert erro.value.codigo == "contato_apagado"
+    assert _total(arm) == antes
+
+    # Desfeita a exclusão concluída, o cadastro volta a entrar.
+    concluir(arm.tx, WS_A, AGORA.isoformat())
+    assert desfazer(arm.tx, WS_A, par, "Pessoa", AGORA.isoformat()) == 1
+    feito = _registrar(arm, alvo, leitura(linha(1)))
+    assert feito.situacao is SituacaoDoCadastro.REGISTRADO
+
+
+def test_477_id_do_cadastro_com_telefone_no_nome_depende_da_chave(tmp_path) -> None:
+    nome = "Loja Sintética, fone (11) 5555-0101 Ltda"
+    unidade = Alvo("establishment", "un-com-fone")
+    ids = []
+    for pasta in ("um", "outro"):
+        with ArmazenamentoSqlite.abrir(tmp_path / pasta) as banco:
+            empresas = ServicoEmpresas(banco.empresas)
+            empresas.registrar_company(WS_A, "Loja Sintética", company_id="c-com-fone")
+            empresas.registrar_estabelecimento(
+                WS_A,
+                "c-com-fone",
+                cnpj_completo=cnpj_de(1),
+                establishment_id=unidade.id,
+            )
+            ler = leitura(linha(1, nome_empresarial=nome))
+            feito = _registrar(banco, unidade, ler)
+            ids.append({c.campo: c.claim_id for c in feito.claims})
+    um, outro = ids
+
+    assert um["razao_social"] != outro["razao_social"]
+    assert um["cnpj"] == outro["cnpj"]
+
+
+def test_477_cadastro_sem_chave_ja_gravado_nao_e_duplicado(
+    arm, alvo, monkeypatch
+) -> None:
+    nome = "Loja Sintética, fone (11) 5555-0101 Ltda"
+    ler = leitura(linha(1, nome_empresarial=nome))
+    with monkeypatch.context() as antes_da_chave:
+        antes_da_chave.setattr("raio_x.execucao.cadastro.tem_contato", lambda *_: False)
+        primeiro = _registrar(arm, alvo, ler)
+    antes = _total(arm)
+
+    segundo = _registrar(arm, alvo, ler)
+
+    assert _total(arm) == antes
+    assert segundo.claims == primeiro.claims

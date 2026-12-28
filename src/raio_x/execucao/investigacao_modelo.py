@@ -24,6 +24,7 @@ __all__ = [
     "MAIOR_LIMITE",
     "NATUREZA_POR_CODIGO",
     "Aguardando",
+    "AlvoComContatoApagado",
     "CandidatoDaInvestigacao",
     "CandidatoNaoSelecionado",
     "ConflitoAtualizacao",
@@ -122,6 +123,16 @@ class CandidatoNaoSelecionado(ErroInvestigacao, ValueError):
 
     codigo = "candidato_nao_selecionado"
     mensagem = "Há site para uma empresa que não foi escolhida nesta prospecção."
+
+
+class AlvoComContatoApagado(ErroInvestigacao):
+    """Pediram para ler o site de um alvo com exclusão de contato em vigor (#477)."""
+
+    codigo = "contato_apagado"
+    mensagem = (
+        "Uma empresa pedida teve os contatos apagados a pedido; "
+        "desfaça a exclusão antes de ler o site de novo."
+    )
 
 
 class InvestigacaoJaIniciada(ErroInvestigacao):

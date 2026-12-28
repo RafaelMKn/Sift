@@ -1,6 +1,7 @@
 """Rotas da estratégia (#329): limiar de Fit, pesos e ICP em uso. Só dados sintéticos, sem rede."""
 
 import json
+import re
 import sqlite3
 import time
 from argparse import Namespace
@@ -419,12 +420,18 @@ def test_issue_329_confirmacao_velha_do_icp_e_versao_inexistente(cliente):
         ("cnae_principal:um_de:8630503,86.30-5-03", "7 dígitos"),
         ("municipio_codigo:um_de:33.04", "só letras e números"),
         ("municipio_codigo:um_de:" + "1" * 17, "até 16"),
-        ("telefone:um_de:+5511900000000", "só dígitos, com o código do país"),
-        ("telefone:um_de:1234567", "só dígitos"),
-        ("telefone:comeca_com:(11)", "só dígitos"),
+        ("telefone:um_de:+5511900000000", "presente ou comeca_com com 1 a 4 dígitos"),
+        ("telefone:um_de:4321", "presente ou comeca_com com 1 a 4 dígitos"),
+        ("telefone:comeca_com:(11)", "1 a 4 dígitos"),
+        ("telefone:comeca_com:55219", "1 a 4 dígitos"),
         ("email:um_de:Contato@loja.example", "letras minúsculas"),
-        ("email:um_de:sem-arroba.example", "como contato@loja.example"),
+        ("email:um_de:vendas", "só com a parte antes do @"),
         ("email:comeca_com:Contato", "letras minúsculas"),
+        ("email:comeca_com:vendas@loja", "como contato@."),
+        ("email:comeca_com:vendas12345678", "até 7 dígitos"),
+        ("municipio_codigo:um_de:6001,12345678", "até 7 dígitos"),
+        ("perfil_social:um_de:instagram/1.2-3_45678", "até 7 dígitos"),
+        ("perfil_social:comeca_com:instagram/12345678", "até 7 dígitos"),
         ("perfil_social:um_de:@loja", "como instagram/loja"),
         ("perfil_social:comeca_com:Instagram/", "como instagram/loja"),
         ("tipo_negocio:um_de:industria", "ecommerce, b2b_servicos, clinica"),
@@ -454,12 +461,16 @@ def test_issue_329_valor_fora_do_formato_e_recusado(cliente, grupo, texto, forma
         "cnae_principal:comeca_com:8630503",
         "cnae_principal:um_de:8630503",
         "municipio_codigo:um_de:6001,3304557",
-        "municipio_codigo:um_de:" + "1" * 16,
-        "telefone:um_de:5511900000000",
+        "municipio_codigo:um_de:" + "A" * 9 + "1" * 7,
+        "telefone:presente",
         "telefone:comeca_com:55",
-        "email:um_de:contato@loja.example",
+        "telefone:comeca_com:5521",
+        "email:presente",
+        "email:comeca_com:contato",
         "email:comeca_com:contato@",
+        "email:comeca_com:contato1234567",
         "perfil_social:um_de:instagram/loja",
+        "perfil_social:um_de:instagram/1.2-3_4567",
         "perfil_social:comeca_com:instagram/",
     ],
 )
@@ -474,6 +485,50 @@ def test_issue_329_ativar_icp_gravado_por_fora_confere_o_formato(saida, cliente)
         )
         servico.gravar_icp(Icp(WORKSPACE_BETA, "icp", 1, ("uf:um_de:sp",)))
     assert codigo(ativar_icp(cliente, 1)) == (422, "criterio_invalido")
+    assert icp(cliente)["ativa"] is None
+
+
+# Versão salva não se reescreve: a exclusão a pedido (#477) não tiraria o contato dela.
+_CONTATOS_INTEIROS = ("5511900000000", "11900000000", "contato@loja.example")
+_GRUPOS = ("obrigatorios", "impeditivos", "opcionais")
+_CAMPOS = ("uf", "municipio_codigo", "cnae_principal", "telefone", "email")
+_CAMPOS += ("perfil_social", "tipo_negocio")
+
+
+@pytest.mark.parametrize("operador", ["um_de", "comeca_com"])
+@pytest.mark.parametrize("campo", _CAMPOS)
+def test_issue_477_criterio_nao_aceita_contato_inteiro(saida, cliente, campo, operador):
+    # tipo_negocio obrigatório é recusado antes, por outro motivo
+    grupos = _GRUPOS[1:] if campo == "tipo_negocio" else _GRUPOS
+    rede = "instagram/" if campo == "perfil_social" else ""
+    criterios = [
+        f"{campo}:{operador}:{rede}{contato}" for contato in _CONTATOS_INTEIROS
+    ]
+
+    def listas(grupo, texto):
+        return {"obrigatorios": ["uf:presente"]} | {grupo: [texto]}
+
+    for texto in criterios:
+        for grupo in grupos:
+            resposta = rascunhar_icp(cliente, **listas(grupo, texto))
+            assert codigo(resposta) == (422, "criterio_invalido")
+            # Nem o valor recebido nem um contato inteiro de exemplo voltam na frase.
+            assert not re.search(
+                r"[0-9]{8}|@[a-z]+\.", resposta.json()["detail"]["mensagem"]
+            )
+    assert icp(cliente)["rascunhos"] == []
+
+    # A versão gravada por fora não entra em uso.
+    with ArmazenamentoSqlite.abrir(pasta_do_banco(saida.resolve())) as arm:
+        servico = HistoricoDeQualificacoes(
+            arm.qualificacoes, lambda _ws, _refs: (), agora=_agora
+        )
+        for versao, texto in enumerate(criterios, 1):
+            grupo = grupos[versao % len(grupos)]
+            gravadas = {g: tuple(v) for g, v in listas(grupo, texto).items()}
+            servico.gravar_icp(Icp(WORKSPACE_BETA, "icp", versao, **gravadas))
+    for versao in range(1, len(criterios) + 1):
+        assert codigo(ativar_icp(cliente, versao)) == (422, "criterio_invalido")
     assert icp(cliente)["ativa"] is None
 
 

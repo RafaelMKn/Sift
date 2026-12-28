@@ -95,6 +95,8 @@ cd / && rm -rf -- "${ENSAIO:?}"
   - Resultado:
 - [ ] **Caminho de volta combinado.** Quem: DevOps. Como verificar: a issue do release diz qual versão e qual backup valem se algo der errado. No primeiro release não há versão anterior: o caminho é restaurar o backup e voltar ao clone.
   - Resultado:
+- [ ] **Exclusão de contato ensaiada.** Quem: QA. Como verificar: com um contato sintético, siga [Apagar um contato](operacao-beta.md#apagar-um-contato): faça um backup, apague, restaure esse backup numa pasta de ensaio e, antes de subir, apague de novo nela. A segunda vez termina em `Exclusão concluída.`, e uma nova simulação diz `O alvo já está excluído: nada mudou.`
+  - Resultado:
 
 ## Decisões do Rafael
 

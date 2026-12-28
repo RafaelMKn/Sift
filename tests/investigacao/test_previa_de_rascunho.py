@@ -196,6 +196,8 @@ def test_issue_440_sem_lead_qualificado_a_previa_nao_cria_chave_politica_nem_pes
 ):
     c = Cenario(arm)
     c.ativar_icp()
+    # Gravar telefone e e-mail já cria a chave do alvo (#477): a prévia parte sem ela.
+    arm.chaves_de_marca.apagar(WS, c.alvo.tipo, c.alvo.id)
     antes = retrato(arm)
     assert antes["chave_de_marca"] == antes["qualification_policy"] == 0
     assert antes["ranking_policy"] == 0

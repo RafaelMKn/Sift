@@ -436,6 +436,22 @@ def test_539_tabela_com_rowid_nao_muda_a_posicao_da_linha(banco_na_0019, banco):
         assert soltas == []
 
 
+@pytest.mark.parametrize(
+    "tabela",
+    ["investigation_run", "prospecting_candidate", "prospecting_run", "work_item"],
+)
+def test_477_coluna_permitida_nao_leva_junto_a_posicao_da_linha(banco, tabela):
+    # Nestas quatro o gatilho só dispara pelas colunas: a posição vai junto com uma permitida.
+    coluna, valor = next(iter(PASSAGENS[tabela][0].items()))
+    assert MARCA in str(valor)
+    with _desfeito(banco) as conexao:
+        _exclusao(conexao)
+        _, filtro, valores = _linha(conexao, tabela)
+
+        novos = {coluna: valor, "rowid": 100_000}
+        _recusado(_mudar, conexao, tabela, novos, filtro, valores)
+
+
 # O registro -----------------------------------------------------------------------------
 
 
@@ -651,4 +667,51 @@ def test_539_rowid_nao_informado_nao_conta_como_posicao_ocupada(banco):
         )
 
         assert len(_conteudo(conexao, "exclusao_de_contato")) == 2
+        assert len(_conteudo(conexao, "exclusao_de_contato_pagina")) == 2
+
+
+# Inserção legítima ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "troca",
+    [
+        {"workspace_id": "ws-outro", "exclusao_id": "excl-1"},
+        {"alvo_tipo": "establishment", "alvo_id": "emp-1"},
+        {
+            "alvo_id": "emp-1",
+            "concluida_em": DEPOIS,
+            "desfeita_em": DEPOIS,
+            "desfeita_por": "pessoa-sintetica",
+        },
+    ],
+    ids=[
+        "mesma-chave-em-outro-workspace",
+        "mesmo-id-com-outro-tipo-de-alvo",
+        "registro-que-ja-entra-liberado",
+    ],
+)
+def test_477_registro_legitimo_entra_ao_lado_do_que_esta_em_vigor(banco, troca):
+    with _desfeito(banco) as conexao:
+        _exclusao(conexao)
+
+        _substituir(conexao, "exclusao_de_contato", {**NOVO_REGISTRO, **troca})
+
+        assert len(_conteudo(conexao, "exclusao_de_contato")) == 2
+
+
+@pytest.mark.parametrize(
+    "troca",
+    [{"exclusao_id": "excl-2"}, {"workspace_id": "ws-outro"}],
+    ids=["em-outro-registro", "em-outro-workspace"],
+)
+def test_477_a_mesma_pagina_entra_de_novo_onde_e_legitimo(banco, troca):
+    with _desfeito(banco) as conexao:
+        _exclusao(conexao)
+        _exclusao(conexao, numero="2")
+        _exclusao(conexao, "ws-outro")
+        _substituir(conexao, "exclusao_de_contato_pagina", PAGINA)
+
+        _substituir(conexao, "exclusao_de_contato_pagina", {**PAGINA, **troca})
+
         assert len(_conteudo(conexao, "exclusao_de_contato_pagina")) == 2

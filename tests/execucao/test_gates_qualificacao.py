@@ -8,6 +8,7 @@ import pytest
 from catalogo_sintetico import cnpj_sintetico
 
 from raio_x.empresas import Alvo
+from raio_x.erros import MARCADOR_DE_CONTATO_APAGADO
 from raio_x.evidencias.tipos import (
     Claim,
     Dimensao,
@@ -520,6 +521,17 @@ def test_qualquer_contato_bloqueado_bloqueia(d):
 )
 def test_bloqueios(d, esperado):
     assert resultado(d, Gate.BLOQUEIOS) is esperado
+
+
+def test_477_marcador_de_contato_apagado_nao_trava_o_gate_de_bloqueios():
+    """Depois de desfazer, o marcador que sobra não é um contato ilegível."""
+    d = com_bloqueios(
+        claims=(
+            claim("telefone", MARCADOR_DE_CONTATO_APAGADO, cid="apagado"),
+            claim("telefone", OUTRO_TELEFONE, cid="novo"),
+        )
+    )
+    assert resultado(d, Gate.BLOQUEIOS) is Resultado.PASSOU
 
 
 # validade
