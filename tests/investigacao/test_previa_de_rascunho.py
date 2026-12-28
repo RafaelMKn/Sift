@@ -343,11 +343,13 @@ def test_issue_499_medicao_da_previa(
             relogio, cpu = time.perf_counter(), time.process_time()
             previa = c.servico.previa_de_rascunho(politica=rascunho)
             relogio, cpu = time.perf_counter() - relogio, time.process_time() - cpu
+            atuais = [p["estado_atual"] for p in previa["estados"]]
             print(
-                f"MEDIDA {pares} pares, rodada {rodada}: CPU {cpu:.2f}s,"
-                f" relógio {relogio:.2f}s, carga {os.getloadavg()[0]:.2f}"
+                f"MEDIDA {pares} pares ({atuais.count('actionable')} acionáveis),"
+                f" rodada {rodada}: CPU {cpu:.2f}s, relógio {relogio:.2f}s,"
+                f" carga {os.getloadavg()[0]:.2f}"
             )
-            assert len(previa["estados"]) == pares
+            assert atuais == ["actionable"] * pares
 
 
 def test_issue_440_a_rota_entrega_a_previa_ligada_pelo_cli(tmp_path, monkeypatch):

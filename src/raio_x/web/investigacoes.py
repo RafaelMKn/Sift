@@ -250,15 +250,18 @@ class InvestigacoesDuraveis:
         self._fim = Event()
         self._thread: Thread | None = None
 
-    def resumo(self, i: Investigacao) -> dict[str, Any]:
-        """`_resumo`, com o nome e o motivo da confirmação pela regra do dossiê (#499)."""
+    def resumo(self, i: Investigacao, *, na_lista: bool = False) -> dict[str, Any]:
+        """`_resumo`, com o nome e o motivo da confirmação pela regra do dossiê (#499).
+
+        Na lista os dois saem ocultos, sem ler o dossiê: a regra lê o banco por Company, e as
+        consultas da lista não crescem com os alvos (#471). O detalhe traz os dois."""
         resumo = _resumo(i)
         qualificacao = resumo["investigacao"]["qualificacao"]
         if qualificacao and "confirmacao" in qualificacao:
             lida = dict(qualificacao["confirmacao"])
-            texto = texto_do_dossie(
-                self.empresas, lida.pop("company_id", None), PoliticaFrescor.ler()
-            )
+            company_id = lida.pop("company_id", None)
+            base = None if na_lista else self.empresas
+            texto = texto_do_dossie(base, company_id, PoliticaFrescor.ler())
             lida["confirmado_por"] = texto(lida["confirmado_por"])
             lida["motivo"] = texto(lida["motivo"])
             qualificacao["confirmacao"] = lida
@@ -419,7 +422,7 @@ def registrar_investigacoes(
         with fila.abrir() as porta:
             pagina = porta.listar(prospecting_run_id, depois=depois, limite=limite)
         return {
-            "itens": [fila.resumo(i) for i in pagina.itens],
+            "itens": [fila.resumo(i, na_lista=True) for i in pagina.itens],
             "proximo": pagina.proximo,
             "total": pagina.total,
             "resumo_da_meta": None

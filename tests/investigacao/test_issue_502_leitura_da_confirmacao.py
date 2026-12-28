@@ -653,7 +653,7 @@ _EMAIL = "vendas@example.org"
 
 @pytest.mark.parametrize("par", ["comum", "com_contato", "sem_o_dossie"])
 def test_issue_499_detalhe_e_desfazer_seguem_a_regra_do_dossie(tmp_path, ambiente, par):
-    """O nome e o motivo no detalhe e na lista das investigações e na resposta do desfazer."""
+    """O nome e o motivo no detalhe e na resposta do desfazer; na lista saem ocultos."""
     nome, motivo, quem_desfez = NOME, MOTIVO, "Outra pessoa sintética"
     if par == "com_contato":
         nome = f"Pessoa sintética {_EMAIL}"
@@ -702,11 +702,63 @@ def test_issue_499_detalhe_e_desfazer_seguem_a_regra_do_dossie(tmp_path, ambient
     assert (lida["confirmado_por"], lida["motivo"]) == esperado[:2]
     # O contrato de sempre: a Company que escolhe a regra não sai.
     assert set(lida) == {"id", "confirmado_por", "motivo", "em", "trecho", "dominio"}
-    # O item da lista é o detalhe, campo por campo.
-    assert detalhe.json() in lista.json()["itens"]
+    # O item da lista é o detalhe, fora o nome e o motivo: a regra leria o banco por item.
+    [item] = [i for i in lista.json()["itens"] if i["id"] == run]
+    na_lista = item["investigacao"]["qualificacao"]["confirmacao"]
+    assert na_lista == lida | {
+        "confirmado_por": "Texto oculto.",
+        "motivo": "Texto oculto.",
+    }
+    na_lista.update(lida)
+    assert item == detalhe.json()
     assert desfeita.status_code == 200, desfeita.text
     volta = desfeita.json()
     assert (volta["confirmado_por"], volta["motivo"], volta["desfeita_por"]) == esperado
     if par != "comum":
         for resposta in (detalhe, lista, desfeita):
             assert _EMAIL not in resposta.text
+
+
+def test_issue_499_a_lista_nao_consulta_o_dossie_por_item(tmp_path, ambiente):
+    """Com o site confirmado, ligar o dossiê não acrescenta consulta à lista (#471)."""
+    with abrir(tmp_path) as arm:
+        c = cenario(arm)
+        correr(analise_de(c))
+        eid, alvo_id, run = evidence_ids(c)[0], c.alvo.id, c.run
+    lido: list[str] = []
+    original = ArmazenamentoSqlite.abrir
+
+    def contando(pasta, **opcoes):
+        armazenamento = original(pasta, **opcoes)
+        lido.append("abertura")
+        armazenamento.tx.set_trace_callback(lido.append)
+        armazenamento.snap.set_trace_callback(lido.append)
+        return armazenamento
+
+    medidas = []
+    for ligado in ({}, {"empresas": cli.ligar_empresas(tmp_path, WS)}):
+        app = criar_app(
+            tmp_path,
+            execucao=cli.ligar_execucao_web(tmp_path),
+            investigacao=cli.ligar_investigacao(tmp_path, WS),
+            confirmacoes=cli.ligar_confirmacoes(tmp_path, WS),
+            **ligado,
+        )
+        with TestClient(app) as cliente:
+            if not medidas:
+                corpo = {"alvo_id": alvo_id, "evidence_id": eid}
+                feito = cliente.post(
+                    CONFIRMACOES, json=corpo | {"nome": NOME, "motivo": MOTIVO}
+                )
+                assert feito.status_code == 200, feito.text
+            prospeccao = cliente.get("/api/tarefas/" + run).json()["prospecting_run_id"]
+            with ambiente.context() as contagem:
+                contagem.setattr(ArmazenamentoSqlite, "abrir", contando)
+                lido.clear()
+                lista = cliente.get(f"/api/prospeccoes/{prospeccao}/investigacoes")
+        assert lista.status_code == 200, lista.text
+        medidas.append((len(lido), lista.json()))
+    assert medidas[0] == medidas[1]
+    [item] = [i for i in medidas[0][1]["itens"] if i["id"] == run]
+    confirmacao = item["investigacao"]["qualificacao"]["confirmacao"]
+    assert confirmacao["confirmado_por"] == confirmacao["motivo"] == "Texto oculto."
