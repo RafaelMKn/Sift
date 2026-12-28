@@ -231,6 +231,8 @@ describe("Atualizar", () => {
     ])
       expect(r.getByText(limite)).toBeInTheDocument();
     expect(servidor.posts()).toEqual([]);
+    // Antes do pedido o dossiê não aponta para a investigação.
+    expect(document.querySelector('a[href*="investigacao"]')).toBeNull();
 
     await userEvent.click(confirmar);
     const link = await r.findByRole("link", {

@@ -53,7 +53,9 @@ def test_cada_acao_so_pede_depois_de_confirmada(pagina: Page, app_url: str):
     assert enviados == []
 
     pagina.keyboard.press("Enter")
-    _tab_ate(pagina, reanalise.get_by_role("button", name="Confirmar reanálise"))
+    confirmar_reanalise = reanalise.get_by_role("button", name="Confirmar reanálise")
+    expect(confirmar_reanalise).to_be_visible()  # só depois de ler o limite
+    _tab_ate(pagina, confirmar_reanalise)
     pagina.keyboard.press("Enter")
     recarregar = reanalise.get_by_role("button", name="Carregar o dossiê de novo")
     expect(recarregar).to_be_focused()
@@ -89,6 +91,7 @@ def test_cada_acao_so_pede_depois_de_confirmada(pagina: Page, app_url: str):
     # Confirmada, a atualização é pedida uma vez e a tela leva à execução dela.
     pagina.keyboard.press("Enter")
     confirmar = atualizacao.get_by_role("button", name="Confirmar atualização")
+    expect(confirmar).to_be_visible()  # só depois de ler o limite
     _tab_ate(pagina, confirmar)
     with pagina.expect_response(lambda r: r.url.endswith("/atualizacao")) as resposta:
         confirmar.dblclick()

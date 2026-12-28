@@ -283,11 +283,6 @@ export function Confirmacao({
           escolha.escolher(chave);
         }}
       />
-      <p>
-        <Link to={`/prospectar/${alvo.prospeccao}/investigacao`}>
-          Abrir a prospecção
-        </Link>
-      </p>
       {!feito && <Limite escolha={escolha} proposta={proposta} />}
       {aviso && <p role="alert">{aviso}</p>}
       <div role="status">{feito && <p>{feito.mensagem}</p>}</div>

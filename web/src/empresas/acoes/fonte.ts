@@ -1,5 +1,6 @@
 // Os pedidos de Atualizar e Reanalisar (issue 492). O texto do servidor nunca aparece:
 // cada código de erro tem uma frase fixa.
+import { rotaDaEmpresa } from "../../execucoes/investigacao";
 import { criarFonteDaInvestigacao } from "../../prospeccao/investigacao/http";
 import type { LimitesDaInvestigacao } from "../../prospeccao/investigacao/tipos";
 import { criarPedir, objeto } from "../../prospeccao/pedir";
@@ -65,7 +66,7 @@ export async function pedirAtualizacao(
       corpo.criada === false
         ? "Já há uma atualização aberta com estes limites."
         : "Atualização pedida.",
-    acompanhar: `/prospectar${rota(prospeccao)}/investigacao${rota(corpo.investigation_run_id)}`,
+    acompanhar: rotaDaEmpresa(prospeccao, corpo.investigation_run_id),
   };
 }
 
