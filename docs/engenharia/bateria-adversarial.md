@@ -111,6 +111,7 @@ grep -oE 'tests/[^`]+\.py::test_\w+' docs/engenharia/bateria-adversarial.md | so
 - `tests/tarefas_duraveis/test_reinicio.py::test_o_lifespan_do_app_recupera_e_termina_a_tarefa_sem_ninguem_pedir`: a subida da aplicação recupera sozinha.
 - `tests/orquestracao/test_orquestracao_retomada.py::test_issue_257_queda_no_meio_da_acao_o_item_volta_uma_vez`: a investigação não cobra duas vezes.
 - `tests/jornada/test_jornada_completa_api.py::test_issue_516_reinicio_depois_de_cada_etapa`: o app fecha e abre depois de cada etapa da jornada, sem repetir leitura nem gasto.
+- `tests/jornada/test_queda_no_meio_da_etapa.py::test_issue_56_queda_no_meio_da_etapa_retoma_sem_repetir_o_pronto`: o processo é morto durante a leitura de um site e durante uma chamada de IA. O app religado repete só a etapa que estava em andamento e chega ao mesmo resultado; os tokens reservados para a chamada sem resposta ficam cobrados.
 
 ### Concorrência
 
@@ -169,7 +170,8 @@ O banco desses testes cresce versão a versão: cada migração roda sobre as li
 
 A parte 1 ([#516](https://github.com/RafaelMKn/Sift/issues/516)) percorre pela API, com a ligação que o app instalado usa, os mesmos dados: objetivo, descoberta, grafo de pistas, dossiê, oito gates, lista e CSV. Só quem passou em tudo sai: `tests/jornada/test_jornada_completa_api.py::test_issue_516_objetivo_ate_csv_so_leva_quem_passou`. Os demais casos da jornada estão citados acima. Os sites, o DNS, a IA e o catálogo são sintéticos.
 
-Fica para a parte final da #56:
+A queda no meio de uma etapa está em [Reinício](#reinício). O vigia de rede dessa jornada anota e barra conexão, datagrama, consulta de nome e processo filho, com uma prova para cada gancho em `tests/jornada/test_vigia_de_rede.py::test_issue_56_vigia_anota_e_barra_a_saida_de_rede` e `tests/jornada/test_vigia_de_rede.py::test_issue_56_vigia_anota_e_barra_processo_filho`. Ele vale dentro do processo Python: não é um sandbox do sistema.
 
-1. Queda no meio de uma etapa, pausa e cancelamento na mesma jornada. A parte 1 prova o reinício entre etapas.
-2. A mesma jornada pela tela, com o servidor no ar.
+A mesma jornada pela tela, com o servidor no ar, roda no grupo E2E ([e2e.md](e2e.md)); como fica fora da seleção padrão, não é citada como prova neste mapa.
+
+Não está provado na jornada completa: pausa e cancelamento. Os dois têm prova própria em [Cancelamento](#cancelamento) e nos testes das tarefas.

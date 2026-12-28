@@ -1,6 +1,8 @@
 """Entrypoint de teste: FastAPI real com coleta local e provedor de IA falso."""
 
 import argparse
+import json
+import os
 import socket
 import sys
 from contextlib import nullcontext
@@ -8,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from http.client import HTTPConnection
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -285,6 +288,55 @@ def jornada_investigacao(workspace: Path, saida: Path):
     )
 
 
+def servir(app, workspace: Path) -> None:
+    """Sobe numa porta livre do loopback e avisa o harness pelo arquivo `porta-app`."""
+    servidor = uvicorn.Server(
+        uvicorn.Config(app, ws="none", timeout_graceful_shutdown=3)
+    )
+    with socket.socket() as sock:
+        sock.bind((HOST, 0))
+        porta = sock.getsockname()[1]
+        (workspace / "porta-app").write_text(f"{porta}\n", encoding="utf-8")
+        servidor.run(sockets=[sock])
+
+
+class Registro(list):
+    """Lista do mundo de fora que também vai para um arquivo, que o teste lê."""
+
+    def __init__(self, arquivo: Path, nome: str, anotar=lambda item: item) -> None:
+        super().__init__()
+        self.arquivo, self.nome, self.anotar = arquivo, nome, anotar
+
+    def append(self, item) -> None:
+        super().append(item)
+        linha = json.dumps([self.nome, self.anotar(item)], default=str)
+        with self.arquivo.open("a", encoding="utf-8") as saida:
+            saida.write(linha + "\n")
+
+
+def servir_jornada(workspace: Path, saida: Path, *, sem_ia: bool) -> None:
+    """O app que `raio-x web` monta, sobre o mundo simulado da jornada (parte 1)."""
+    sys.path.insert(0, str(TESTES))
+    import jornada_completa_suporte as suporte
+
+    saida.mkdir(exist_ok=True)
+    with suporte.mundo(workspace, texto_hostil=True) as fora:
+        if sem_ia:
+            os.environ.pop("ANTHROPIC_API_KEY")
+        registro = workspace / "registro.jsonl"
+        fora.site.pedidos = Registro(registro, "pedidos")
+        fora.rede.destinos = Registro(registro, "destinos")
+        fora.nomes = Registro(registro, "nomes")
+        fora.externas = Registro(registro, "externas")
+        fora.ia.pedidos = Registro(registro, "ia", lambda pedido: pedido[0])
+        args = SimpleNamespace(
+            saida=saida, host=HOST, catalogo=fora.catalogo, ler_sites=True
+        )
+        execucao = ligar_execucao_web(saida)
+        cli._reter_paginas(saida, cli.WORKSPACE_BETA, simular=False)
+        servir(cli._app_da_web(args, execucao), workspace)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
@@ -314,6 +366,14 @@ def main():
         action="store_true",
         help="um Lead qualificado com as listas ligadas à qualificação (#330)",
     )
+    parser.add_argument(
+        "--jornada",
+        action="store_true",
+        help="o app instalado, sem dado gravado; só rede, DNS, IA e catálogo (#56)",
+    )
+    parser.add_argument(
+        "--sem-ia", action="store_true", help="com --jornada: nenhuma chave de IA"
+    )
     args = parser.parse_args()
     if not (DIST / "index.html").is_file():
         parser.error("web/dist ausente: rode npm run build em web/")
@@ -321,6 +381,9 @@ def main():
     # O subprocesso não herda as restrições de socket do pytest.
     socket_allow_hosts([HOST, "localhost"], allow_unix_socket=True)
     saida = args.workspace / "saida"
+    if args.jornada:
+        servir_jornada(args.workspace, saida, sem_ia=args.sem_ia)
+        return
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("PYTHON_DOTENV_DISABLED", "1")
         patch.setenv("OPENAI_API_KEY", "ficticia-e2e")
@@ -382,14 +445,7 @@ def main():
             exportacoes=exportacoes,
             confirmacoes=confirmacoes,
         )
-        servidor = uvicorn.Server(
-            uvicorn.Config(app, ws="none", timeout_graceful_shutdown=3)
-        )
-        with socket.socket() as sock:
-            sock.bind((HOST, 0))
-            porta = sock.getsockname()[1]
-            (args.workspace / "porta-app").write_text(f"{porta}\n", encoding="utf-8")
-            servidor.run(sockets=[sock])
+        servir(app, args.workspace)
 
 
 if __name__ == "__main__":
