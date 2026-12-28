@@ -123,6 +123,72 @@ def _rotas(
     }
 
 
+def _barrar(externas: list, anotacao: Any, motivo: str) -> None:
+    externas.append(anotacao)
+    raise OSError(motivo)
+
+
+def _fora_do_loopback(endereco: Any) -> bool:
+    # Endereço de socket Unix é texto, não par: não sai da máquina.
+    return isinstance(endereco, tuple) and endereco[0] not in LOCAIS
+
+
+def _vigiar_endereco(
+    mp: pytest.MonkeyPatch,
+    externas: list,
+    nome: str,
+    endereco_de: Callable[[tuple], Any],
+) -> None:
+    original = getattr(socket.socket, nome)
+
+    def vigiado(soquete, *args):
+        endereco = endereco_de(args)
+        if _fora_do_loopback(endereco):
+            _barrar(externas, endereco, "conexão externa no teste")
+        return original(soquete, *args)
+
+    mp.setattr(socket.socket, nome, vigiado)
+
+
+def _vigiar_nome(mp: pytest.MonkeyPatch, externas: list, nome: str) -> None:
+    original = getattr(socket, nome)
+
+    def vigiado(host, *args, **kwargs):
+        if host not in LOCAIS:
+            _barrar(externas, host, "nome externo no teste")
+        return original(host, *args, **kwargs)
+
+    mp.setattr(socket, nome, vigiado)
+
+
+def _vigiar_processo(
+    mp: pytest.MonkeyPatch, externas: list, modulo: Any, nome: str
+) -> None:
+    def vigiado(*args, **kwargs):
+        _barrar(externas, ("processo", nome), "processo filho no teste")
+
+    mp.setattr(modulo, nome, vigiado)
+
+
+def _vigiar_a_rede(mp: pytest.MonkeyPatch, externas: list) -> None:
+    """Fica anotado e não sai: conexão, datagrama ou consulta de nome fora do
+    loopback, e processo filho, que escaparia deste vigia."""
+    _vigiar_endereco(mp, externas, "connect", lambda args: args[0])
+    _vigiar_endereco(mp, externas, "connect_ex", lambda args: args[0])
+    # `sendto(dados[, flags], endereço)` e `sendmsg(buffers, anc, flags, endereço)`.
+    _vigiar_endereco(mp, externas, "sendto", lambda args: args[-1])
+    _vigiar_endereco(
+        mp, externas, "sendmsg", lambda args: args[3] if len(args) > 3 else None
+    )
+    for nome in ("getaddrinfo", "gethostbyname", "gethostbyname_ex"):
+        _vigiar_nome(mp, externas, nome)
+    # Os atalhos do módulo `subprocess`, o `popen` e o asyncio passam todos pelo `Popen`.
+    _vigiar_processo(mp, externas, subprocess.Popen, "__init__")
+    for nome in ("system", "fork", "forkpty", "posix_spawn", "posix_spawnp"):
+        if hasattr(os, nome):  # o Windows não tem todos
+            _vigiar_processo(mp, externas, os, nome)
+
+
 class Mundo:
     """Tudo o que fica fora do produto: três sites, o DNS, a IA e o catálogo."""
 
@@ -193,7 +259,7 @@ class Mundo:
         mp.setattr("dotenv.load_dotenv", lambda *a, **k: False)
         mp.setattr("raio_x.analise.cliente_anthropic", lambda *a, **k: self._fit)
         mp.setattr("raio_x.provedores_ia.executar_estruturado", self._propor)
-        self._vigiar_a_rede(mp)
+        _vigiar_a_rede(mp, self.externas)
         self._ouvir_a_fila(mp)
 
     def _ouvir_a_fila(self, mp: pytest.MonkeyPatch) -> None:
@@ -206,58 +272,6 @@ class Mundo:
             return run
 
         mp.setattr(ServicoInvestigacao, "proxima", anotar)
-
-    def _vigiar_a_rede(self, mp: pytest.MonkeyPatch) -> None:
-        """Fica anotado e não sai: conexão, datagrama ou consulta de nome fora do
-        loopback, e processo filho, que escaparia deste vigia."""
-
-        def barrar(anotacao: Any, motivo: str) -> None:
-            self.externas.append(anotacao)
-            raise OSError(motivo)
-
-        def fora_do_loopback(endereco: Any) -> bool:
-            # Endereço de socket Unix é texto, não par: não sai da máquina.
-            return isinstance(endereco, tuple) and endereco[0] not in LOCAIS
-
-        def vigiar_endereco(nome: str, endereco_de: Callable[[tuple], Any]) -> None:
-            original = getattr(socket.socket, nome)
-
-            def vigiado(soquete, *args):
-                endereco = endereco_de(args)
-                if fora_do_loopback(endereco):
-                    barrar(endereco, "conexão externa no teste")
-                return original(soquete, *args)
-
-            mp.setattr(socket.socket, nome, vigiado)
-
-        def vigiar_nome(nome: str) -> None:
-            original = getattr(socket, nome)
-
-            def vigiado(host, *args, **kwargs):
-                if host not in LOCAIS:
-                    barrar(host, "nome externo no teste")
-                return original(host, *args, **kwargs)
-
-            mp.setattr(socket, nome, vigiado)
-
-        def vigiar_processo(modulo: Any, nome: str) -> None:
-            def vigiado(*args, **kwargs):
-                barrar(("processo", nome), "processo filho no teste")
-
-            mp.setattr(modulo, nome, vigiado)
-
-        vigiar_endereco("connect", lambda args: args[0])
-        vigiar_endereco("connect_ex", lambda args: args[0])
-        # `sendto(dados[, flags], endereço)` e `sendmsg(buffers, anc, flags, endereço)`.
-        vigiar_endereco("sendto", lambda args: args[-1])
-        vigiar_endereco("sendmsg", lambda args: args[3] if len(args) > 3 else None)
-        for nome in ("getaddrinfo", "gethostbyname", "gethostbyname_ex"):
-            vigiar_nome(nome)
-        # Os atalhos do módulo `subprocess`, o `popen` e o asyncio passam todos pelo `Popen`.
-        vigiar_processo(subprocess.Popen, "__init__")
-        for nome in ("system", "fork", "forkpty", "posix_spawn", "posix_spawnp"):
-            if hasattr(os, nome):  # o Windows não tem todos
-                vigiar_processo(os, nome)
 
 
 @contextmanager
