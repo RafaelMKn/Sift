@@ -83,6 +83,8 @@ Preencha no `.env` a chave de um provedor (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`
 
 A hipótese é escrita pela [análise](engenharia/analise.md) que roda depois de uma investigação. A investigação só anda com a [leitura de sites](#ligar-a-leitura-de-sites) ligada: sem ela, as investigações ficam na fila, a análise não começa e nenhuma hipótese é gerada. Quando a análise roda, um provedor sem limite de tokens de saída não é consultado.
 
+**Proposta de cliente ideal pelo histórico: também só com a Anthropic.** Na tela **Estratégia**, o Sift conta os padrões do seu histórico de vendas sem IA. A proposta por IA só é pedida depois da sua confirmação na tela, com até 75.000 tokens por pedido, somadas as tentativas (o valor é uma [hipótese sem medição](engenharia/icp-historico.md#parâmetros)). Com outro provedor ou sem chave, o app não pede a proposta; as contagens continuam ([detalhes](engenharia/icp-historico.md#proposta-pela-web-544)).
+
 ## Ligar a leitura de sites
 
 A leitura dos sites na investigação vem **desligada**. Sem ela, a aplicação deixa confirmar o limite e os sites, mas não abre conexão com nenhum deles.

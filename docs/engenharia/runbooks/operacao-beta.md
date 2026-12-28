@@ -91,7 +91,7 @@ Este caminho foi ensaiado em 28/12/2026 num `HOME` temporário, com dados sinté
 
 ## Ligar e desligar a leitura de sites
 
-A leitura vem **desligada**: a investigação confirma o limite e fica na fila, sem abrir conexão com o site. Antes da primeira leitura de um site real, cumpra o [checklist](checklist-release-beta.md#primeira-leitura-real-de-um-site). O que a leitura faz está na [instalação](../../instalacao.md#ligar-a-leitura-de-sites).
+A leitura vem **desligada**: a investigação confirma o limite e fica na fila, sem abrir conexão com o site. Isso vale só para a investigação: a **Consulta** e o envio na **Fila** leem o site na hora, com a leitura ligada ou não. Antes da primeira leitura de um site real, cumpra o [checklist](checklist-release-beta.md#primeira-leitura-real-de-um-site). O que a leitura faz está na [instalação](../../instalacao.md#ligar-a-leitura-de-sites).
 
 **Ligar:** [pare](#parar), ponha a linha `SIFT_LER_SITES=1` no `.env` da raiz (`$SIFT_LOCAL_ROOT/.env`; no modo A, o `.env` do clone) e [suba](#subir). As investigações já confirmadas que estavam na fila começam a ser lidas, e a análise delas pode gastar tokens de IA.
 
@@ -109,6 +109,8 @@ A leitura vem **desligada**: a investigação confirma o limite e fica na fila, 
 Com `--simular`, o comando só conta. A limpeza não alcança a pasta `md/` do lote e da consulta avulsa nem as [cópias antigas](#descartar-cópias-antigas). Detalhes em [descarte de páginas de site](../persistencia-sqlite.md#descarte-de-páginas-de-site).
 
 **Fica até o operador apagar:** os demais dados da empresa e os contatos. Para eles não há prazo automático.
+
+**Histórico de vendas:** o que o Sift guarda dele e as propostas da IA ficam até alguém trocar ou remover o histórico na tela **Estratégia**. Nada disso sai em exportação, e tudo continua nos backups feitos antes. As versões salvas do cliente ideal continuam ([o que fica guardado](../icp-historico.md#o-que-fica-guardado)).
 
 ## Apagar um contato
 

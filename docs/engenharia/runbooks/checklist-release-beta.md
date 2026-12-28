@@ -4,12 +4,12 @@ Este é o modelo. Para usar, copie o conteúdo para a issue do release e preench
 
 Quem faz: **Tech Lead**, **DevOps**, **QA** ou **Rafael** (mantenedor, `RafaelMKn`). Os itens da seção [Decisões do Rafael](#decisões-do-rafael) só acontecem depois da aprovação dele no GitHub. Preparar o resto não autoriza nenhum deles.
 
-Nos comandos, troque `v1.2.3` pela tag e rode na raiz do clone, no commit candidato, com o [ambiente de desenvolvimento](../../../README.md#preparar-o-ambiente) instalado.
+A versão do Beta é `v0.1.0` ([decisão](https://github.com/RafaelMKn/Sift/issues/57#issuecomment-8158520041)). Rode os comandos na raiz do clone, no commit candidato, com o [ambiente de desenvolvimento](../../../README.md#preparar-o-ambiente) instalado.
 
 Use um terminal novo, sem as variáveis do [runbook de operação](operacao-beta.md#antes-de-começar). Os testes de implantação não as leem, mas `scripts/staging.sh` e `./subir.sh` leem.
 
 ```text
-Versão (tag):
+Versão (tag): v0.1.0
 Commit (SHA completo):
 Data:
 Preenchido por:
@@ -23,13 +23,13 @@ Preenchido por:
   - Resultado:
 - [ ] **Jornada completa e bateria adversarial aprovadas.** Quem: QA. Como verificar: a jornada provada em duas partes, [#516](https://github.com/RafaelMKn/Sift/issues/516) (pela API) e [#56](https://github.com/RafaelMKn/Sift/issues/56) (pela tela), e a [#323](https://github.com/RafaelMKn/Sift/issues/323), todas fechadas por PR com a evidência dos testes.
   - Resultado:
-- [ ] **Limites medidos.** Quem: DevOps. Como verificar: [#51](https://github.com/RafaelMKn/Sift/issues/51) fechada; no [runbook de operação](operacao-beta.md) e nas notas, todo número tem o link da medição de onde saiu. A [medição do orquestrador](../../coleta/medicao-orquestrador.md) usa amostra sintética: não vira recomendação de máquina nem meta, e o que não foi medido continua escrito como não medido.
+- [ ] **Limites medidos.** Quem: DevOps. Como verificar: [#51](https://github.com/RafaelMKn/Sift/issues/51) fechada; no [runbook de operação](operacao-beta.md) e nas [notas da versão](notas-beta.md), todo número tem o link da medição de onde saiu. A [medição do orquestrador](../../coleta/medicao-orquestrador.md) usa amostra sintética: não vira recomendação de máquina nem meta, e o que não foi medido continua escrito como não medido.
   - Resultado:
-- [ ] **Commit candidato verde.** Quem: QA. Como verificar: `./verificar.sh tudo` e `./verificar.sh e2e` saem com 0 no commit candidato, sem etapa `PULADO`, e a página `https://github.com/RafaelMKn/Sift/commit/<SHA>/checks` não tem check vermelho.
+- [ ] **Commit candidato verde.** Quem: QA. Como verificar: no commit candidato, as execuções do [CI](https://github.com/RafaelMKn/Sift/actions/workflows/ci.yml) e do [E2E](https://github.com/RafaelMKn/Sift/actions/workflows/e2e.yml) na `main` terminaram com sucesso e sem etapa pulada: nos jobs `python`, `web` e `jornadas`, o resumo do verificador mostra `0 PULADO`. A página `https://github.com/RafaelMKn/Sift/commit/<SHA>/checks` não tem check vermelho. O QA confere as execuções, sem repetir a bateria. O CI não roda na `main` num commit que só muda `docs/`: esse commit fica sem a prova.
   - Resultado:
-- [ ] **Versão do pacote igual à tag.** Quem: DevOps, por PR antes da tag; o Tech Lead define o número. Como verificar: `grep -m1 '^version' pyproject.toml` e `grep -m1 '"version"' web/package.json` mostram a versão da tag, sem o `v`. Esse número é gravado como `versao_codigo` em cada rodada; em 23/12/2026 os dois dizem `0.1.0`.
+- [ ] **Versão do pacote igual à tag.** Quem: DevOps, antes da tag. Como verificar: `grep -m1 '^version' pyproject.toml`, `grep -m1 '"version"' web/package.json` e `grep -n '"version"' docs/api/openapi.json` mostram `0.1.0`; em 28/12/2026 os três já dizem isso. Se algum divergir, corrija por PR antes da tag. O número do `pyproject.toml` é gravado como `versao_codigo` em cada rodada.
   - Resultado:
-- [ ] **Aviso de IA em dia.** Quem: DevOps, por PR antes da tag. Como verificar: `git grep -n proposicao_ia -- src/raio_x/execucao` mostra a análise chamando o gerador de hipótese, e a seção [Configurar a IA](../../instalacao.md#configurar-a-ia) diz o mesmo que o commit candidato faz: a hipótese é escrita pela análise, só com a Anthropic, depois de uma investigação, que só anda com a leitura de sites ligada.
+- [ ] **Aviso de IA em dia.** Quem: DevOps, por PR antes da tag. Como verificar: `git grep -n proposicao_ia -- src/raio_x/execucao` mostra a análise chamando o gerador de hipótese, e a seção [Configurar a IA](../../instalacao.md#configurar-a-ia) diz o mesmo que o commit candidato faz: a hipótese é escrita pela análise, só com a Anthropic, depois de uma investigação, que só anda com a leitura de sites ligada. Confira também a proposta de cliente ideal pelo histórico: `git grep -n -A3 'def ia_configurada' -- src/raio_x/cli.py` mostra que ela exige a Anthropic, `grep -n '"limite_de_tokens"' src/raio_x/icp_historico/parametros.json` mostra o teto de tokens por pedido, e a seção diz as duas coisas e que o pedido só sai depois da confirmação na tela.
   - Resultado:
 
 ## Segurança e dados
@@ -42,7 +42,7 @@ Preenchido por:
   - Resultado:
 - [ ] **Só as fontes permitidas.** Quem: QA. Como verificar: `.venv/bin/pytest -q tests/pistas/test_politica_direitos.py` passa, o que prova que os direitos no código seguem o [manifesto de fontes](../../coleta/politicas-fontes.md). Fonte de prioridade P1 indisponível não impede o release se os gates estiverem satisfeitos.
   - Resultado:
-- [ ] **Aviso ao operador nas notas.** Quem: DevOps. Como verificar: as notas do release trazem as duas frases da [política de fontes](operacao-beta.md#política-de-fontes-em-resumo) (termos de uso e coleta só HTTP), o link de [arquivos antigos com razão social e CPF](operacao-beta.md#arquivos-antigos-com-razão-social-e-cpf) e a informação de que a instalação foi ensaiada só em Linux.
+- [ ] **Aviso ao operador nas notas.** Quem: DevOps. Como verificar: as [notas da versão](notas-beta.md), que viram o texto do release, trazem as duas frases da [política de fontes](operacao-beta.md#política-de-fontes-em-resumo) (termos de uso e coleta só HTTP), o link de [arquivos antigos com razão social e CPF](operacao-beta.md#arquivos-antigos-com-razão-social-e-cpf) e a informação de que a instalação foi ensaiada só em Linux.
   - Resultado:
 
 ## Marca, licença e atribuições
@@ -102,11 +102,11 @@ Cada item precisa de um comentário ou aprovação da conta `RafaelMKn`, escrito
 
 > **Enviar a tag publica o release na hora, sem rascunho.** Antes de criar ou enviar qualquer tag, feche as seções anteriores, a aprovação da versão e a prova com IA real, que a [#513](https://github.com/RafaelMKn/Sift/issues/513) pede antes da tag.
 
-- [ ] **Aprovar a versão, o commit e as notas.** Quem: Rafael. Como verificar: link do comentário dele citando a tag e o SHA.
+- [ ] **Aprovar a versão, o commit e as notas.** Quem: Rafael. Como verificar: antes de pedir a aprovação, `grep -n 'Pendente da rodada final' docs/engenharia/runbooks/notas-beta.md` não mostra nada no commit candidato. Depois, link do comentário dele citando `v0.1.0` e o SHA, com as [notas da versão](notas-beta.md) lidas nesse commit. A aprovação cobre também pôr esse texto no release, no lugar das notas automáticas, depois da tag.
   - Resultado:
 - [ ] **Provar com IA real.** Quem: Rafael, na máquina dele e com a chave dele. Como verificar: siga a [#513](https://github.com/RafaelMKn/Sift/issues/513), que traz o comando dos testes `llm` e a consulta real, e registre lá o resultado. A chave precisa estar no ambiente do terminal: só no `.env` não basta para todos os testes. A consulta que lê um site real espera a [primeira leitura](#primeira-leitura-real-de-um-site) e usa uma pasta de dados separada, fora do clone e apagada no fim; o passo a passo está na #513.
   - Resultado:
-- [ ] **Criar a tag, o que já publica o release.** Quem: Rafael, ou quem ele autorizar por escrito. O envio da tag dispara o workflow [Release](../../../.github/workflows/release.yml), que cria o release na hora, sem rascunho ([passo a passo](release.md#gerar-o-release)). Como verificar: `git ls-remote --tags origin v1.2.3` mostra o SHA aprovado.
+- [ ] **Criar a tag, o que já publica o release.** Quem: Rafael, ou quem ele autorizar por escrito. O envio da tag dispara o workflow [Release](../../../.github/workflows/release.yml), que cria o release na hora, sem rascunho ([passo a passo](release.md#gerar-o-release)). Como verificar: `git ls-remote --tags origin v0.1.0` mostra o SHA aprovado.
   - Resultado:
 - [ ] **Implantar na máquina de operação (deploy).** Quem: Rafael. Como verificar: `readlink ~/.local/share/sift-local/atual` mostra a tag e `/api/status` responde.
   - Resultado:
@@ -119,7 +119,7 @@ Cada item precisa de um comentário ou aprovação da conta `RafaelMKn`, escrito
 
 ## Leitura real, piloto e dado real
 
-Cada bloco vale no momento do seu título, mesmo que a tag já exista. A leitura de sites vem desligada.
+Cada bloco vale no momento do seu título, mesmo que a tag já exista. A leitura de sites na investigação vem desligada. A **Consulta** e o envio na **Fila** leem o site na hora, com ela ligada ou não.
 
 ### Primeira leitura real de um site
 
@@ -136,7 +136,7 @@ Cada bloco vale no momento do seu título, mesmo que a tag já exista. A leitura
 
 - [ ] **Lista grande e exportação prontas.** Quem: Tech Lead. Como verificar: [#471](https://github.com/RafaelMKn/Sift/issues/471), [#499](https://github.com/RafaelMKn/Sift/issues/499), [#509](https://github.com/RafaelMKn/Sift/issues/509), [#514](https://github.com/RafaelMKn/Sift/issues/514) e [#520](https://github.com/RafaelMKn/Sift/issues/520) concluídas, e o [runbook de operação](operacao-beta.md#durante-o-piloto) informa os tempos medidos na #471 com cem e com mil empresas numa prospecção, com o link da medição.
   - Resultado:
-- [ ] **Prévia da estratégia medida.** Quem: DevOps, na máquina de uso. Como verificar: com o [ambiente de desenvolvimento](../../../README.md#preparar-o-ambiente) instalado nela e sem outro trabalho pesado rodando, rode na raiz do clone (no Windows, no Git Bash), num terminal novo, sem as variáveis do [runbook](operacao-beta.md#antes-de-começar), `SIFT_MEDIR_PREVIA=1 uv run pytest -n0 -s tests/investigacao/test_previa_de_rascunho.py -k medicao_da_previa`. Ele usa 200 empresas sintéticas e uma oferta, e imprime três medições com 50 pares (empresa e oferta) e três com 200. Se a mediana do `relógio` nas três com 200 passar de 2 s, `TETO_DA_PREVIA` volta a 50, por PR, antes do piloto ([decisão](https://github.com/RafaelMKn/Sift/issues/499#issuecomment-8140534454)).
+- [ ] **Prévia da estratégia medida.** Quem: DevOps, na máquina de uso. Como verificar: o ambiente instalado por `./subir.sh`, `.\subir.ps1` ou `scripts/implantar.sh` já traz o pytest: não é preciso instalar nada a mais. Sem outro trabalho pesado rodando, num terminal novo, sem as variáveis do [runbook](operacao-beta.md#antes-de-começar), entre na pasta instalada (a raiz do clone ou, na implantação por tag, `~/.local/share/sift-local/atual`) e rode `SIFT_MEDIR_PREVIA=1 .venv/bin/pytest -n0 -s tests/investigacao/test_previa_de_rascunho.py -k medicao_da_previa`. No Windows esse teste ainda não roda, porque usa `os.getloadavg`, que só existe em Unix: se a máquina de uso for Windows, o Tech Lead decide como medir antes do piloto. Ele usa 200 empresas sintéticas e uma oferta, e imprime três medições com 50 pares (empresa e oferta) e três com 200. Se a mediana do `relógio` nas três com 200 passar de 2 s, `TETO_DA_PREVIA` volta a 50, por PR, antes do piloto ([decisão](https://github.com/RafaelMKn/Sift/issues/499#issuecomment-8140534454)).
   - Resultado:
 - [ ] **Subida no Windows provada.** Quem: DevOps, na prova manual do piloto. Como verificar: na máquina Windows de quem vai usar, o log de `.\subir.ps1 -SemNavegador` mostra o servidor no ar, `/api/status` responde e nenhum `.env` vazio é criado numa versão instalada (pasta com `.implantacao`).
   - Resultado:
@@ -154,7 +154,7 @@ Cada bloco vale no momento do seu título, mesmo que a tag já exista. A leitura
 
 ## Depois de publicar
 
-- [ ] **Release conferido.** Quem: DevOps. Como verificar: a [página do release](https://github.com/RafaelMKn/Sift/releases) traz as notas, o `web-dist.tar.gz` e a marca de pré-release, se a tag tem sufixo (`v1.2.3-beta.1`). O workflow `Release` está verde.
+- [ ] **Release conferido.** Quem: DevOps. Como verificar: o workflow `Release` está verde e a [página do release](https://github.com/RafaelMKn/Sift/releases) traz o `web-dist.tar.gz`. O release nasce só com as notas automáticas. Logo depois da tag, dentro da mesma autorização do Rafael no GitHub, o DevOps gera o [texto das notas](#texto-das-notas-para-o-release), abre o release na página, escolhe **Edit**, troca as notas automáticas por esse texto e salva. Sem essa autorização, ninguém mexe no release. No fim, a página mostra o texto aprovado, com os links abrindo, e não marca o release como pré-release, porque `v0.1.0` não tem sufixo.
   - Resultado:
 - [ ] **Guia atualizado.** Quem: DevOps, por PR. Como verificar: a [instalação](../../instalacao.md#escolher-o-modo) deixou de dizer que não há tag.
   - Resultado:
@@ -162,6 +162,32 @@ Cada bloco vale no momento do seu título, mesmo que a tag já exista. A leitura
   - Resultado:
 
 Se algo der errado depois do deploy, siga [Voltar de versão](operacao-beta.md#voltar-de-versão). Tag publicada não se move nem se reaproveita: corrija por PR e lance outra versão.
+
+## Texto das notas para o release
+
+Na raiz do clone, no commit da tag, este bloco grava num arquivo temporário o texto das [notas da versão](notas-beta.md), com os links completos para os arquivos da `v0.1.0`, e mostra o caminho do arquivo:
+
+```bash
+NOTAS="$(mktemp)"
+python3 -I - > "$NOTAS" <<'PY'
+import posixpath, re
+
+pasta = "docs/engenharia/runbooks"
+base = "https://github.com/RafaelMKn/Sift/blob/v0.1.0/"
+
+def absoluto(m):
+    alvo = m.group(1)
+    if alvo.startswith("https://"):
+        return m.group(0)
+    caminho, marca, ancora = alvo.partition("#")
+    destino = posixpath.normpath(posixpath.join(pasta, caminho or "notas-beta.md"))
+    return f"]({base}{destino}{marca}{ancora})"
+
+with open(f"{pasta}/notas-beta.md", encoding="utf-8") as f:
+    print(re.sub(r"\]\(([^)]+)\)", absoluto, f.read()), end="")
+PY
+echo "$NOTAS"
+```
 
 ## Listar as licenças das dependências
 
