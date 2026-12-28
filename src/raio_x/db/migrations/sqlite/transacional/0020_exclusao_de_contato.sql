@@ -274,6 +274,16 @@ WHEN NOT (
 )
 BEGIN SELECT RAISE(ABORT, 'registro_imutavel'); END;
 
+DROP TRIGGER icp_ativacao_imutavel_update;
+CREATE TRIGGER icp_ativacao_imutavel_update BEFORE UPDATE ON icp_ativacao
+WHEN NOT (
+    EXISTS (SELECT 1 FROM exclusao_de_contato AS e WHERE e.workspace_id = OLD.workspace_id AND e.concluida_em IS NULL)
+    AND (NEW.workspace_id, NEW.sequencia, NEW.icp_id, NEW.versao, NEW.em)
+        IS (OLD.workspace_id, OLD.sequencia, OLD.icp_id, OLD.versao, OLD.em)
+    AND (NEW.autor IS OLD.autor OR instr(NEW.autor, '[contato apagado]') > 0)
+)
+BEGIN SELECT RAISE(ABORT, 'registro_imutavel'); END;
+
 DROP TRIGGER investigation_run_identidade_imutavel;
 CREATE TRIGGER investigation_run_identidade_imutavel BEFORE UPDATE OF
     workspace_id, investigation_run_id, tipo_origem, prospecting_run_id, origem, id_legado,
@@ -430,6 +440,26 @@ WHEN NOT (
         OLD.criada_em, OLD.valida_ate)
     AND (NEW.chave_da_entrada IS OLD.chave_da_entrada OR NEW.chave_da_entrada GLOB '000000000000000000000000000000000000000000000000[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]')
     AND (NEW.conteudo_sha256 IS OLD.conteudo_sha256 OR (length(NEW.conteudo_sha256) = 64 AND NEW.conteudo_sha256 NOT GLOB '*[^0-9a-f]*'))
+)
+BEGIN SELECT RAISE(ABORT, 'registro_imutavel'); END;
+
+DROP TRIGGER qualification_policy_ativacao_imutavel_update;
+CREATE TRIGGER qualification_policy_ativacao_imutavel_update BEFORE UPDATE ON qualification_policy_ativacao
+WHEN NOT (
+    EXISTS (SELECT 1 FROM exclusao_de_contato AS e WHERE e.workspace_id = OLD.workspace_id AND e.concluida_em IS NULL)
+    AND (NEW.workspace_id, NEW.sequencia, NEW.policy_id, NEW.versao, NEW.em)
+        IS (OLD.workspace_id, OLD.sequencia, OLD.policy_id, OLD.versao, OLD.em)
+    AND (NEW.autor IS OLD.autor OR instr(NEW.autor, '[contato apagado]') > 0)
+)
+BEGIN SELECT RAISE(ABORT, 'registro_imutavel'); END;
+
+DROP TRIGGER ranking_policy_ativacao_imutavel_update;
+CREATE TRIGGER ranking_policy_ativacao_imutavel_update BEFORE UPDATE ON ranking_policy_ativacao
+WHEN NOT (
+    EXISTS (SELECT 1 FROM exclusao_de_contato AS e WHERE e.workspace_id = OLD.workspace_id AND e.concluida_em IS NULL)
+    AND (NEW.workspace_id, NEW.sequencia, NEW.policy_id, NEW.versao, NEW.em)
+        IS (OLD.workspace_id, OLD.sequencia, OLD.policy_id, OLD.versao, OLD.em)
+    AND (NEW.autor IS OLD.autor OR instr(NEW.autor, '[contato apagado]') > 0)
 )
 BEGIN SELECT RAISE(ABORT, 'registro_imutavel'); END;
 

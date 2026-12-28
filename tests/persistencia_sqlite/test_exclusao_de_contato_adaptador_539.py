@@ -12,7 +12,20 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from exclusao_suporte import ESPERADO, WS_A, montar, onde_esta, retrato, tem_contato
+from exclusao_suporte import (
+    ESPERADO,
+    MARCAS,
+    UNIDADE,
+    WS_A,
+    dividir_pagina_sem_alvo,
+    do_alvo,
+    montar,
+    onde_esta,
+    palpites,
+    resumos,
+    retrato,
+    tem_contato,
+)
 from linhas_por_migracao import crescer
 
 from raio_x.db import sqlite_exclusao as banco
@@ -122,6 +135,40 @@ def test_539_os_adaptadores_tiram_o_contato_dos_dois_bancos(cenario):
             arm.observacoes.ler_conteudo(WS_A, "0" * 64)
     # O descarte antes dos 90 dias continua aceito pela conferência do backup.
     conferir_referencias(pasta / "sift.sqlite3", pasta / "snapshots.sqlite3")
+
+
+def test_539_nenhum_resumo_guardado_confere_com_um_palpite(cenario):
+    pasta, alvo = cenario
+    adivinhados = palpites(pasta)  # calculados com o contato ainda no banco
+    expostos = {(t, c) for t, c, h in resumos(pasta) if h in adivinhados}
+    assert expostos >= {
+        ("claim_evidence", "trecho_sha256"),
+        ("claim_evidence_ref", "valor_sha256"),
+        ("grafo_descarte", "recurso_sha256"),
+        ("run_event", "carga"),
+    }
+    marcas = do_alvo(pasta, alvo[1], MARCAS)
+    assert len({nome for nome, _ in marcas}) == len(MARCAS)
+
+    _apagar(pasta, alvo)
+
+    assert [x for x in resumos(pasta) if x[2] in adivinhados] == []
+    assert marcas & do_alvo(pasta, alvo[1], MARCAS) == set()
+
+
+def test_539_observacao_sem_alvo_nao_vira_alvo_nem_marca_quem_divide_a_pagina(cenario):
+    pasta, alvo = cenario
+    dividir_pagina_sem_alvo(pasta)
+
+    _apagar(pasta, alvo)
+
+    assert onde_esta(pasta) == set()
+    with closing(sqlite3.connect(pasta / "sift.sqlite3")) as con:
+        registrados = set(
+            con.execute("SELECT alvo_tipo, alvo_id FROM exclusao_de_contato").fetchall()
+        )
+    # A unidade tem o telefone no próprio endereço. A `outra` só divide a página.
+    assert registrados == {alvo, ("establishment", UNIDADE)}
 
 
 def test_539_sem_os_dois_arquivos_nao_abre_nem_cria(tmp_path):

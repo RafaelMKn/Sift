@@ -93,6 +93,7 @@ PASSAGENS: dict[str, tuple[dict[str, object], dict[str, object]]] = {
     ),
     "grafo_descarte": ({"recurso_sha256": RESUMO}, {"recurso_sha256": SHA}),
     "grafo_no": ({"valor": TEXTO}, {}),
+    "icp_ativacao": ({"autor": TEXTO}, {}),
     "investigation_run": ({"id_legado": TEXTO}, {}),
     "lead_list": ({"nome": TEXTO}, {}),
     "list_membership": ({"escopo": TEXTO}, {}),
@@ -128,6 +129,8 @@ PASSAGENS: dict[str, tuple[dict[str, object], dict[str, object]]] = {
         {"chave_da_entrada": RESUMO, "conteudo_sha256": SHA},
         {"chave_da_entrada": SHA, "conteudo_sha256": "B" * 64},
     ),
+    "qualification_policy_ativacao": ({"autor": TEXTO}, {}),
+    "ranking_policy_ativacao": ({"autor": TEXTO}, {}),
     "registro_legado": (
         {"id_legado": TEXTO, "registro": TEXTO, "sha256": RESUMO},
         {"sha256": SHA},

@@ -1,13 +1,14 @@
 """Adaptador SQLite da porta `raio_x.exportar.armazenamento` (#331, migração 0016).
 
-Toda leitura e toda chave começam por `workspace_id`. `escrevendo` é `BEGIN IMMEDIATE`: a
-conferência e o registro da entrega acontecem sobre o mesmo estado. O adaptador não importa a
-Aplicação nem o Domínio. Nenhuma mensagem de erro traz valor gravado.
+Toda leitura e toda chave começam por `workspace_id`. `lendo` é uma leitura com o mesmo estado do
+começo ao fim e não segura a escrita. `escrevendo` é `BEGIN IMMEDIATE`: o registro da entrega e a
+releitura do que pode impedir a saída acontecem sobre o mesmo estado (#509). O adaptador não
+importa a Aplicação nem o Domínio. Nenhuma mensagem de erro traz valor gravado.
 """
 
 import json
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 
 from raio_x.db.sqlite_base import (
@@ -20,6 +21,7 @@ from raio_x.db.sqlite_base import (
     um,
 )
 from raio_x.db.sqlite_empresas import COM_EVIDENCIA_RESTRITA
+from raio_x.db.sqlite_listas import ListasSqlite
 from raio_x.erros import ErroPersistencia
 
 _CAMPOS: dict[str, tuple[str, ...]] = {
@@ -190,3 +192,26 @@ class ExportacoesSqlite:
     def politicas_com_evidencia_restrita(self, workspace_id: str) -> list[str]:
         linhas = self._c.tx.execute(COM_EVIDENCIA_RESTRITA, {"ws": workspace_id})
         return [str(x[0]) for x in linhas]
+
+    @traduzindo
+    def escopos_na_lista(
+        self, workspace_id: str, list_id: str
+    ) -> dict[tuple[str, str], list[str]]:
+        """Por alvo presente na lista, os escopos dele, pela mesma leitura da tela da lista."""
+        escopos: dict[tuple[str, str], list[str]] = {}
+        # Limite -1 no SQLite é sem limite.
+        listas = ListasSqlite(self._c)
+        for x in listas.listar_presentes(workspace_id, list_id, None, -1):
+            alvo = str(x["alvo_tipo"]), str(x["alvo_id"])
+            escopos.setdefault(alvo, []).append(str(x["escopo"]))
+        return escopos
+
+    def contatos_dos_alvos(
+        self,
+        workspace_id: str,
+        alvos: Sequence[tuple[str, str]],
+        de_plataforma: Callable[[str], bool],
+    ) -> dict[str, list[Linha]]:
+        """Contatos e domínios dos alvos, pela mesma leitura com que a lista confere o bloqueio."""
+        listas = ListasSqlite(self._c).para_bloqueio(de_plataforma)
+        return listas.ler_contatos_dos_alvos(workspace_id, alvos)

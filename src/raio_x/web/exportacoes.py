@@ -484,9 +484,17 @@ def _registrar_geracao(
                 oferta, presentes = _presentes(servico, ws, pedido.list_id)
             unidades = _unidades(oferta, presentes, pedido.leads)
             with base.abrir() as exportacoes:
-                entrega = exportacoes.gerar(
-                    ws, unidades, finalidade=pedido.finalidade, autor=AUTOR
+                gerada = exportacoes.gerar_da_lista(
+                    ws,
+                    pedido.list_id,
+                    unidades,
+                    finalidade=pedido.finalidade,
+                    autor=AUTOR,
                 )
+            # Todos os pedidos saíram da lista durante a conferência: nada foi gravado.
+            if gerada is None:
+                raise web_listas.ErroDasListas(*_FORA_DA_LISTA)
+        entrega, escopos = gerada
         assinadas: dict[tuple[str, str], str] = {
             (x.alvo_tipo, x.alvo_id): x.assinatura for x in pedido.leads
         }
@@ -496,7 +504,7 @@ def _registrar_geracao(
             marcacao = _marcar(
                 base,
                 pedido.list_id,
-                [(m.unidade.alvo, e) for m in incluidos for e in presentes[_alvo(m)]],
+                [(m.unidade.alvo, e) for m in incluidos for e in escopos[_alvo(m)]],
                 len(incluidos),
             )
         return _gerada(
