@@ -473,9 +473,15 @@ def test_issue_530_contato_ilegivel_nao_vale_como_livre(tmp_path):
 
 
 def test_issue_530_bloqueio_desfeito_devolve_o_contato(tmp_path):
-    gravar(tmp_path, [registro("1", SITE_A, CONTATOS_A)])
+    # O ilegível só fica oculto enquanto há bloqueio ativo: ele também tem de voltar.
+    contatos = {
+        "telefones": [*CONTATOS_A["telefones"], telefone("12", "12")],
+        "emails": [*CONTATOS_A["emails"], correio("sem-arroba")],
+    }
+    gravar(tmp_path, [registro("1", SITE_A, contatos)])
     c = cliente(tmp_path)
     antes = loja(c)
+    assert antes["contatos"] == contatos
     bloqueio = bloquear(tmp_path, "dominio", SITE_A)
     assert loja(c)["contatos"] == SEM_CONTATO
 
