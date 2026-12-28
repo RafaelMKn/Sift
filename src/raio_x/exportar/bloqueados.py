@@ -19,6 +19,13 @@ from raio_x.listas.normalizacao import dominio_do_email, normalizar_email
 
 __all__ = ["BloqueadosNoTexto"]
 
+#: Endereço escrito com mais caracteres que isto não se confere: conta como contato oculto (#530).
+#: É o maior valor que um bloqueio aceita.
+_MAIOR_CANDIDATO = 320
+#: Arrobas num texto só. Cada uma abre um candidato a e-mail, e quem usa a regra confere os
+#: candidatos um a um: acima disto o texto não se confere e conta como contato oculto (#530).
+_MAIS_ARROBAS = 5_000
+
 
 def _chave(normalizar: Callable[[str], str], valor: Any) -> str | None:
     try:
@@ -47,6 +54,7 @@ class BloqueadosNoTexto:
     def __init__(self, bloqueios: Iterable[Bloqueio], workspace_id: str) -> None:
         ativos = [b for b in conferir_bloqueios(bloqueios, workspace_id) if b.ativo]
         self._dominios = {b.valor for b in ativos if b.tipo is TipoDeBloqueio.DOMINIO}
+        self._sufixos = tuple(f".{d}" for d in self._dominios)
         self._emails = {b.valor for b in ativos if b.tipo is TipoDeBloqueio.EMAIL}
         self._partes = {
             parte
@@ -63,9 +71,13 @@ class BloqueadosNoTexto:
         return lidas is None or any(self._na_leitura(lido) for lido in lidas)
 
     def _na_leitura(self, lido: str) -> bool:
+        if lido.count("@") > _MAIS_ARROBAS:
+            return True
         if (self._emails or self._dominios) and self._no_endereco(lido):
             return True
-        return any(p in d for d in sequencias(lido) for p in self._partes)
+        # Junto: um telefone só é procurado dentro de uma sequência, nunca entre duas.
+        digitos = "|".join(sequencias(lido))
+        return bool(digitos) and any(parte in digitos for parte in self._partes)
 
     def _no_endereco(self, lido: str) -> bool:
         """E-mail ou domínio bloqueado, também com a arroba e o ponto por extenso."""
@@ -73,12 +85,24 @@ class BloqueadosNoTexto:
         junto = f"{lido}\n{escrito}".casefold()
         if any(email in junto for email in self._emails):
             return True
-        diretos = {_chave(normalizar_email, e) for e in emails(lido)}
-        chaves = diretos | {_chave(normalizar_email, e) for e in emails(escrito)}
+        achados = emails(lido)
+        por_extenso = emails(escrito) - achados
+        if any(len(e) > _MAIOR_CANDIDATO for e in achados | por_extenso):
+            return True
+        diretos = {_chave(normalizar_email, e) for e in achados}
+        chaves = diretos | {_chave(normalizar_email, e) for e in por_extenso}
         if not self._emails.isdisjoint(chaves):
             return True
         # O que está escrito como e-mail e não se lê conta, havendo domínio bloqueado.
         return bool(self._dominios) and (
-            None in diretos
-            or any(dominio_do_email(c) & self._dominios for c in chaves if c)
+            None in diretos or any(self._de_dominio(c) for c in chaves if c)
         )
+
+    def _de_dominio(self, email: str) -> bool:
+        """O e-mail normalizado é de um domínio bloqueado."""
+        # O domínio registrável é o fim do que está escrito: a consulta, que é cara, só vale
+        # quando o fim já confere (#530).
+        dominio = email.rsplit("@", 1)[1]
+        if dominio not in self._dominios and not dominio.endswith(self._sufixos):
+            return False
+        return bool(dominio_do_email(email) & self._dominios)

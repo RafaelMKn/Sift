@@ -15,9 +15,17 @@ from raio_x.empresas import IdentidadeInvalida, normalizar_cnpj
 from raio_x.listas.erros import ListaRecusada
 from raio_x.listas.normalizacao import normalizar_email
 
-_EMAIL = re.compile(r"[^\s@<>,;:\"'()\[\]/?=&]+@[A-Za-z0-9.-]+")
-# Domínio com letra acentuada também é e-mail.
-_EMAIL_ACENTUADO = re.compile(r"[^\s@<>,;:\"'()\[\]/?=&]+@(?:[^\W_]|[.-])+")
+# O que se escreve antes da arroba.
+_LOCAL = r"[^\s@<>,;:\"'()\[\]/?=&]"
+# Para cada forma de domínio (a segunda aceita letra acentuada), o e-mail que começa onde a busca
+# está e o que abre uma sequência.
+_EMAILS = tuple(
+    (
+        re.compile(f"{_LOCAL}+@{dominio}"),
+        re.compile(f"(?<!{_LOCAL}){_LOCAL}+@{dominio}"),
+    )
+    for dominio in (r"[A-Za-z0-9.-]+", r"(?:[^\W_]|[.-])+")
+)
 # Até o sufixo: `loja ponto exemplo ponto com`.
 _ATE_O_SUFIXO = r"(?:[\w-]+ (?:ponto|dot) ){0,3}(?:com|net|org|br)\b"
 _ARROBA = re.compile(
@@ -37,6 +45,7 @@ _PONTO_ESCRITO = re.compile(
 )
 # Dígitos ligados por separadores de telefone.
 _SEQUENCIA = re.compile(r"[0-9](?:[ .()+_/*·•-]{0,3}[0-9])*")
+_SEM_SEPARADORES = str.maketrans("", "", " .()+_/*·•-")
 # Número que não é telefone. Sai do texto antes da busca e interrompe a sequência.
 _OUTRO_NUMERO = re.compile(
     r"(?<![0-9])[0-9]{2}\.[0-9]{3}\.[0-9]{3}/[0-9]{4}-[0-9]{2}(?![0-9])"
@@ -68,20 +77,23 @@ _MARCAS_DE_TECLA = re.compile("(?<=[0-9])[\ufe0e\ufe0f\u20e3]+")
 _ESPACOS = re.compile(" {2,}")
 
 
+def _como_se_le(c: str) -> str:
+    """O que um caractere vira na leitura; vazio é caractere que some."""
+    if c.isspace():
+        return " "
+    categoria = unicodedata.category(c)
+    if categoria == "Pd" or c == "\u2212":
+        return "-"
+    if categoria == "Nd":
+        return str(unicodedata.decimal(c))
+    return "" if categoria == "Cf" else c
+
+
 def legivel(texto: str) -> str:
     """O texto como se lê: largura cheia, traços, espaços, invisíveis e `%40` desfeitos."""
-    saida = []
-    for c in unicodedata.normalize("NFKC", unquote(texto)):
-        categoria = unicodedata.category(c)
-        if c.isspace():
-            saida.append(" ")
-        elif categoria == "Pd" or c == "\u2212":
-            saida.append("-")
-        elif categoria == "Nd":
-            saida.append(str(unicodedata.decimal(c)))
-        elif categoria != "Cf":
-            saida.append(c)
-    return "".join(saida)
+    lido = unicodedata.normalize("NFKC", unquote(texto))
+    # Cada caractere diferente é classificado uma vez só: o texto pode ser uma página (#530).
+    return lido.translate({ord(c): _como_se_le(c) for c in set(lido)})
 
 
 def leituras(texto: str) -> tuple[str, ...] | None:
@@ -106,17 +118,32 @@ def leituras(texto: str) -> tuple[str, ...] | None:
 def sequencias(texto: str) -> Iterator[str]:
     """Os dígitos de cada sequência de um texto já `legivel`."""
     for achado in _SEQUENCIA.findall(texto):
-        yield "".join(c for c in achado if c.isdigit())
+        yield achado.translate(_SEM_SEPARADORES)
+
+
+def _achados(
+    texto: str, aqui: re.Pattern[str], abrindo: re.Pattern[str]
+) -> Iterator[str]:
+    """O mesmo que `aqui.findall(texto)`, em uma passada (#530).
+
+    Basta tentar onde a busca parou e no começo de cada sequência: quem acha no meio dela já
+    achava uma letra antes.
+    """
+    inicio = 0
+    while achado := aqui.match(texto, inicio) or abrindo.search(texto, inicio):
+        yield achado[0]
+        inicio = achado.end()
 
 
 def emails(lido: str) -> set[str]:
     """Os e-mails de um texto já `legivel`."""
     if "@" not in lido:
         return set()
-    achados = _EMAIL.findall(lido)
-    if not lido.isascii():  # em ASCII, o segundo padrão acha o mesmo que o primeiro
-        achados += _EMAIL_ACENTUADO.findall(lido)
-    return set(achados)
+    # Em ASCII, a segunda forma acha o mesmo que a primeira.
+    formas = _EMAILS[:1] if lido.isascii() else _EMAILS
+    return {
+        achado for aqui, abrindo in formas for achado in _achados(lido, aqui, abrindo)
+    }
 
 
 def arroba_desfeita(lido: str) -> str:
