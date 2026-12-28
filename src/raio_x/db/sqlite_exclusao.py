@@ -74,7 +74,7 @@ _FORA_DA_LEITURA = frozenset(
 )
 _APAGADO = "0" * 48
 _LIMITE = re.compile(
-    r"length\(\s*(\w+)\s*\)\s*(?:<=|BETWEEN\s+\d+\s+AND)\s*(\d+)", re.I
+    r"length\(\s*(\w+)\s*\)\s*(?:<=|BETWEEN\s+\d+\s+AND)\s*(\d+)", re.I | re.ASCII
 )
 _RECURSO = re.compile(r'("recurso_sha256"\s*:\s*")([0-9a-f]{64})')
 _DO_SITE = re.compile(r"site:[0-9a-f]{24}")
@@ -268,16 +268,26 @@ def _linhas(tabelas: Tabelas, nome: str) -> list[dict[str, Any]]:
     return [] if tabela is None else tabela.linhas
 
 
+def _alvo_da_linha(linha: dict[str, Any]) -> set[Alvo]:
+    """O alvo que a própria linha nomeia. Observação pode não nomear nenhum (ADR 0010, regra 3)."""
+    tipo = linha["alvo_tipo"]
+    return {(tipo, linha["alvo_id"])} if tipo else set()
+
+
 class _Donos:
     """De qual alvo é cada linha, pelas ligações do próprio banco."""
 
     def __init__(self, tabelas: Tabelas) -> None:
         def alvos(nome: str, chave: str) -> dict[Any, set[Alvo]]:
             return {
-                linha[chave]: {(linha["alvo_tipo"], linha["alvo_id"])}
-                for linha in _linhas(tabelas, nome)
+                linha[chave]: _alvo_da_linha(linha) for linha in _linhas(tabelas, nome)
             }
 
+        self.sem_alvo = {
+            o["observation_id"]
+            for o in _linhas(tabelas, "field_observation")
+            if not o["alvo_tipo"]
+        }
         self.claim = alvos("claim", "claim_id")
         self.observacao = alvos("field_observation", "observation_id")
         self.qualificacao = alvos("qualification", "qualification_id")
@@ -312,8 +322,8 @@ class _Donos:
             self.pagina.setdefault(evidencia["snapshot_id"], set()).update(donos)
 
     def de(self, nome: str, linha: dict[str, Any]) -> set[Alvo]:
-        if linha.get("alvo_tipo"):
-            return {(linha["alvo_tipo"], linha["alvo_id"])}
+        if "alvo_tipo" in linha:
+            return _alvo_da_linha(linha)  # a linha diz de quem é, mesmo que de ninguém
         if linha.get("establishment_id"):
             return {("establishment", linha["establishment_id"])}
         if linha.get("company_id"):
@@ -324,7 +334,8 @@ class _Donos:
                 *self.observacao.get(linha.get("observation_id"), set()),
                 *self.evidencia.get(linha.get("evidence_id"), set()),
             }
-            if donos:
+            # A observação sem alvo não passa o contato a quem só divide a página com ela.
+            if donos or linha.get("observation_id") in self.sem_alvo:
                 return donos
         for mapa, coluna in (
             (self.qualificacao, "qualification_id"),

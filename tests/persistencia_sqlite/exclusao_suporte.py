@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "exportacao"))
 
 from exportacao_suporte import OFERTA, SITE, WS_A, Banco  # pelo caminho posto acima
 from raio_x.empresas import Alvo, ServicoEmpresas
+from raio_x.evidencias import EstadoClaim
 from raio_x.exportar import Finalidade, Unidade
 from raio_x.listas.lista import Chave, MotivoDoHistorico
 from raio_x.observacoes import ServicoObservacoes
@@ -134,6 +135,84 @@ def retrato(pasta: Path) -> dict[str, bytes]:
     }
 
 
+_HEX = re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
+# Resumos da página inteira, não do valor nem do trecho: ficam (documentado no runbook).
+_DA_PAGINA = {
+    ("snapshot", "sha256"),
+    ("conteudo", "sha256"),
+    ("descarte_pagina", "sha256"),
+    ("descarte_pagina", "comprovante"),
+    ("exclusao_de_contato_pagina", "sha256"),
+}
+
+# Resumos que juntam o valor a outras coisas; não saem por palpite, mas trocam com ele.
+# As marcas são dos adaptadores; as impressões de análise, do comando.
+MARCAS = (
+    "SELECT 'marca_claim', m.marca FROM gate_result_claim m JOIN gate_result g"
+    " USING (workspace_id, gate_result_id) JOIN qualification q"
+    " USING (workspace_id, qualification_id) WHERE q.alvo_id = ?",
+    "SELECT 'marca_evidencia', m.marca FROM gate_result_evidencia m JOIN gate_result g"
+    " USING (workspace_id, gate_result_id) JOIN qualification q"
+    " USING (workspace_id, qualification_id) WHERE q.alvo_id = ?",
+    "SELECT 'chave_da_entrada', chave_da_entrada FROM qualification WHERE alvo_id = ?",
+    "SELECT 'chave_de_entrada', chave_de_entrada FROM oportunidade WHERE alvo_id = ?",
+    "SELECT 'fit', chave_do_fit FROM oportunidade_fit JOIN oportunidade"
+    " USING (workspace_id, oportunidade_id) WHERE alvo_id = ?",
+)
+IMPRESSOES = (
+    "SELECT 'qualificacao', conteudo_sha256 FROM qualification WHERE alvo_id = ?",
+    "SELECT 'oportunidade', conteudo_sha256 FROM oportunidade WHERE alvo_id = ?",
+    "SELECT 'briefing', b.conteudo_sha256 FROM briefing_versao b JOIN oportunidade"
+    " USING (workspace_id, oportunidade_id) WHERE alvo_id = ?",
+)
+
+
+def do_alvo(pasta: Path, alvo_id: str, consultas: tuple[str, ...]) -> set[tuple]:
+    with closing(sqlite3.connect(pasta / "sift.sqlite3")) as con:
+        return {
+            linha
+            for consulta in consultas
+            for linha in con.execute(consulta, (alvo_id,)).fetchall()
+        }
+
+
+def resumos(pasta: Path) -> set[tuple[str, str, str]]:
+    """(tabela, coluna, resumo) de todo SHA-256 guardado em texto."""
+    return {
+        (tabela, coluna, achado)
+        for _, tabela, linha in linhas(pasta)
+        for coluna, valor in linha.items()
+        if isinstance(valor, str) and (tabela, coluna) not in _DA_PAGINA
+        for achado in _HEX.findall(valor)
+    }
+
+
+def _canonico(conteudo: object) -> str:
+    return sha(
+        json.dumps(conteudo, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    )
+
+
+def palpites(pasta: Path) -> set[str]:
+    """Quem tem o contato certo em mãos recalcula as fórmulas do código."""
+    textos = {TEL, TEL_NOVO, EMAIL, EMAIL.upper(), "+55 11 5555-0199"}
+    textos |= {
+        valor
+        for _, _, linha in linhas(pasta)
+        for valor in linha.values()
+        if isinstance(valor, str) and tem_contato(valor)
+    }
+    textos |= {
+        unicodedata.normalize("NFKC", " ".join(t.split())).casefold() for t in textos
+    }
+    marcas = {_canonico([c, t]) for t in textos for c in ("telefone", "email")}
+    return (
+        {sha(t) for t in textos}
+        | marcas
+        | {_canonico([m, estado.value]) for m in marcas for estado in EstadoClaim}
+    )
+
+
 class BancoLido(Banco):
     """Lê como a produção: a evidência restrita é conferida pelo hash guardado, sem o trecho."""
 
@@ -146,6 +225,55 @@ class BancoLido(Banco):
                 yield Referencia(
                     ref.tipo, ref.id, sha(self.evidencias.valor_vigente(ws, ref.id))
                 )
+
+
+def dividir_pagina_sem_alvo(pasta: Path) -> None:
+    """Uma página da `outra` que mostra o telefone do alvo sem dizer de quem é (ADR 0010, regra 3)."""
+    b = Banco(pasta)
+    outra = b.alvo(nome="outra")
+    observacoes = ServicoObservacoes(b.arm.observacoes)
+    empresas = ServicoEmpresas(b.arm.empresas, novo_id=lambda: "sem-uso")
+    recurso = empresas.registrar_recurso(WS_A, "dominio", "example.net").entidade
+    ocorrencia = observacoes.registrar_ocorrencia(
+        WS_A,
+        recurso,
+        fonte="site",
+        referencia_de_origem="https://example.net/vizinhos",
+        execucao="exec-vizinhos",
+        politica_fonte=SITE,
+    ).entidade
+    snapshot = observacoes.registrar_snapshot(
+        WS_A,
+        ocorrencia,
+        b"<p>Outra Loja</p><p>+55 11 5555-0199</p>",
+        capturado_em=b.agora,
+    ).entidade
+    for campo, valor, alvo, observation_id in (
+        ("cadastro", "Outra Loja", outra, "obs-da-outra"),
+        ("telefone", "+55 11 5555-0199", None, "obs-vizinha"),
+    ):
+        observacoes.registrar_observacao(
+            WS_A,
+            snapshot=snapshot,
+            ocorrencia=ocorrencia,
+            recurso=recurso,
+            campo=campo,
+            valor=valor,
+            versao_extracao="v1/site",
+            lido_em=b.agora,
+            alvo=alvo,
+            observation_id=observation_id,
+        )
+    b.evidencias.registrar_evidencia(
+        WS_A,
+        snapshot_id=snapshot.snapshot_id,
+        trecho="+55 11 5555-0199",
+        url_origem="https://example.net/vizinhos",
+        tipo="observado",
+        observation_id="obs-vizinha",
+        evidence_id="ev-vizinha",
+    )
+    b.arm.fechar()
 
 
 def montar(saida: Path) -> Alvo:
@@ -201,6 +329,30 @@ def _pelos_servicos(b: Banco, alvo: Alvo) -> None:
         lido_em=b.agora,
         alvo=alvo,
     )
+    # Como a extração de site grava (`claims_site/registro.py`): a observação não tem alvo; quem o tem
+    # é o Claim, ligado a ela pela Evidence.
+    observacoes.registrar_observacao(
+        WS_A,
+        snapshot=snapshot,
+        ocorrencia=ocorrencia,
+        recurso=recurso,
+        campo="telefone",
+        valor="+55 11 5555-0199",
+        versao_extracao="v1/site",
+        lido_em=b.agora,
+        alvo=None,
+        observation_id="obs-sem-alvo",
+    )
+    b.evidencias.registrar_evidencia(
+        WS_A,
+        snapshot_id=snapshot.snapshot_id,
+        trecho="+55 11 5555-0199",
+        url_origem="https://example.com/",
+        tipo="observado",
+        observation_id="obs-sem-alvo",
+        evidence_id="ev-sem-alvo",
+    )
+    b.evidencias.vincular(WS_A, f"{alvo.id}-telefone", "ev-sem-alvo")
     b.evidencias.registrar_revisao(
         WS_A,
         f"{alvo.id}-telefone",
