@@ -52,44 +52,54 @@ export class ErroDaEstrategia extends Error {
     readonly codigo = "falha",
     /** Lista do cliente ideal que a recusa aponta. */
     readonly campo?: string,
+    /** Linha da planilha que a recusa aponta. */
+    readonly linha?: number,
   ) {
     super(message);
   }
 }
 
-async function pedir<T>(caminho: string, corpo?: unknown): Promise<T> {
+/** `{"detail": {"codigo", "mensagem"}}`; sem isso, só o número do erro. */
+function recusa(lido: unknown, status: number) {
+  const detalhe = (lido as { detail?: Record<string, unknown> } | null)?.detail;
+  const { codigo, mensagem, campo, linha } = detalhe ?? {};
+  return new ErroDaEstrategia(
+    typeof mensagem === "string" && mensagem
+      ? mensagem
+      : `O servidor respondeu com erro (${status}).`,
+    typeof codigo === "string" ? codigo : "falha",
+    typeof campo === "string" ? campo : undefined,
+    typeof linha === "number" ? linha : undefined,
+  );
+}
+
+/** Um pedido ao servidor, com a recusa dele em `ErroDaEstrategia`. */
+export async function chamar<T>(url: string, init?: RequestInit): Promise<T> {
   let resposta: Response;
   try {
-    resposta = await fetch(`/api/estrategia${caminho}`, {
-      cache: "no-store",
-      ...(corpo === undefined
-        ? {}
-        : {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(corpo),
-          }),
-    });
+    resposta = await fetch(url, { cache: "no-store", ...init });
   } catch {
     throw new ErroDaEstrategia(MSG_SEM_REDE);
   }
+  // Remover o histórico responde 204, sem corpo.
+  if (resposta.status === 204) return undefined as T;
   const lido: unknown = await resposta.json().catch(() => null);
-  if (!resposta.ok) {
-    // `{"detail": {"codigo", "mensagem"}}`; sem isso, só o número do erro.
-    const detalhe = (lido as { detail?: Record<string, unknown> } | null)
-      ?.detail;
-    const { codigo, mensagem, campo } = detalhe ?? {};
-    throw new ErroDaEstrategia(
-      typeof mensagem === "string" && mensagem
-        ? mensagem
-        : `O servidor respondeu com erro (${resposta.status}).`,
-      typeof codigo === "string" ? codigo : "falha",
-      typeof campo === "string" ? campo : undefined,
-    );
-  }
+  if (!resposta.ok) throw recusa(lido, resposta.status);
   if (lido === null) throw new ErroDaEstrategia(MSG_FORMATO);
   return lido as T;
 }
+
+export const comoJson = (corpo: unknown): RequestInit => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(corpo),
+});
+
+const pedir = <T>(caminho: string, corpo?: unknown) =>
+  chamar<T>(
+    `/api/estrategia${caminho}`,
+    corpo === undefined ? undefined : comoJson(corpo),
+  );
 
 export type TipoDaPrevia = "politica" | "icp" | "pesos";
 /** As três versões em uso quando a prévia foi gerada. */

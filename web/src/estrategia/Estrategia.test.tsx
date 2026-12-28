@@ -92,9 +92,25 @@ afterEach(() => {
   previa = null;
 });
 
+/** Sem histórico de vendas: a página pede, e estes testes não são sobre ele. */
+const SEM_HISTORICO = {
+  historico: null,
+  parametros: {
+    versao: "h1",
+    hipotese: true,
+    minimo_amostra: 10,
+    topo: 20,
+    maximo_de_linhas: 2000,
+    limite_de_tokens: 60000,
+  },
+  catalogo_ligado: true,
+  ia_configurada: false,
+};
+
 /** Responde a leitura com o estado atual e cada envio com o próximo da fila. */
 function servir(estado: () => Dados, ...envios: Array<() => Response>) {
   const pedido = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (_url === "/api/icp/historico") return json(SEM_HISTORICO);
     if (init?.method !== "POST")
       return _url.includes("/previa")
         ? (previa?.() ??

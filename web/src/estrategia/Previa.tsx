@@ -1,5 +1,6 @@
 // O que o rascunho mudaria, calculado pelo servidor sem gravar. A tela só separa e mostra (issue 440).
 import {
+  type ReactNode,
   type RefObject,
   useCallback,
   useEffect,
@@ -117,7 +118,14 @@ const lugar = (posicao: number | null, nota: string | null) =>
     ? "sem posição"
     : `${posicao}º (nota ${(nota ?? "").replace(".", ",")})`;
 
-function Lista({ nome, itens }: { nome: string; itens: [string, string][] }) {
+/** Lista com o total no título, rolável quando é grande. */
+export function Lista({
+  nome,
+  itens,
+}: {
+  nome: string;
+  itens: [string, ReactNode][];
+}) {
   return (
     <>
       <h4>
@@ -126,8 +134,8 @@ function Lista({ nome, itens }: { nome: string; itens: [string, string][] }) {
       {itens.length > 0 && (
         // biome-ignore lint/a11y/noNoninteractiveTabindex: lista rolável pelo teclado
         <ul className="est-previa-lista" aria-label={nome} tabIndex={0}>
-          {itens.map(([chave, texto]) => (
-            <li key={chave}>{texto}</li>
+          {itens.map(([chave, item]) => (
+            <li key={chave}>{item}</li>
           ))}
         </ul>
       )}
