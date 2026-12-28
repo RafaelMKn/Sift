@@ -9,6 +9,7 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from gatilhos_da_0020 import TROCADOS_PELA_0020
 from test_grafo_migracao import CHECKSUMS, PASTA, _banco_ate_0004, _fotografia, _objetos
 
 from raio_x.db import criar_backup, migracoes, restaurar_backup
@@ -112,7 +113,11 @@ def test_a_0006_aplica_sobre_a_0005_sem_alterar_nenhum_objeto_nem_dado_existente
         assert _fotografia(tx) == antes
         objetos_depois = _objetos(tx)
         # Todo objeto que já existia continua idêntico, byte a byte; só há os três novos.
-        assert all(objetos_depois[chave] == sql for chave, sql in objetos_antes.items())
+        assert all(
+            objetos_depois[chave] == sql
+            for chave, sql in objetos_antes.items()
+            if chave[1] not in TROCADOS_PELA_0020  # a 0020, da #539
+        )
         # As migrações 0007 (claim), 0008 (orcamento), 0009 (disjuntor), 0010 (posse), 0011 (gatilhos)
         # e 0012 (oportunidades) ficam fora.
         assert {
@@ -142,6 +147,7 @@ def test_a_0006_aplica_sobre_a_0005_sem_alterar_nenhum_objeto_nem_dado_existente
                     "chave_de_marca",  # a 0017, da #327
                     "confirmacao_de_site",  # a 0018, da #372
                     "work_item_preparacao_empresa",  # a 0019, da #511
+                    "exclusao_",  # a 0020, da #539
                 )
             )
             and c[1] not in {"investigation_run_sem_delete", "work_item_sem_delete"}
@@ -157,7 +163,7 @@ def test_a_0006_aplica_sobre_a_0005_sem_alterar_nenhum_objeto_nem_dado_existente
     try:
         assert (
             de_novo.tx.execute("SELECT count(*) FROM schema_migracao").fetchone()[0]
-            == 19
+            == 20
         )
         assert de_novo.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0006_lotes'"

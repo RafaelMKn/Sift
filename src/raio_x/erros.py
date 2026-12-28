@@ -27,6 +27,23 @@ class ConteudoAlterado(ErroPersistencia):
     codigo = "conteudo_alterado"
 
 
+MARCADOR_DE_CONTATO_APAGADO = "[contato apagado]"
+"""Entra no lugar do contato apagado a pedido (#477). A migração 0020 só aceita este texto."""
+
+
+class ContatoApagado(ConteudoAusente):
+    """O alvo teve os contatos apagados a pedido (#477): não aceita leitura nova nem contato.
+
+    Herda de `ConteudoAusente` para o passo da análise encerrar com o código daqui.
+    """
+
+    codigo = "contato_apagado"
+
+
+class ExclusaoRecusada(ErroSift, ValueError):
+    """Exclusão ou liberação recusada antes de gravar. A mensagem não repete contato nem chave."""
+
+
 class ReferenciaInexistente(ErroPersistencia):
     """A gravação aponta para uma entidade que não existe no Workspace informado."""
 

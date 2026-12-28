@@ -5,6 +5,7 @@ import sqlite3
 
 import pytest
 from exportacao_suporte import TELEFONE, WS_A
+from gatilhos_da_0020 import sem_os_trocados
 
 from raio_x import cli
 from raio_x.db import sqlite as sqlite_db
@@ -37,7 +38,7 @@ def test_banco_anterior_com_dados_chega_ao_esquema_do_banco_novo(tmp_path):
     sqlite_db.aplicar_migracoes(novo, PASTA)
     consulta = "SELECT type, name, tbl_name, sql FROM sqlite_master"
     assert set(antigo.execute(consulta)) == set(novo.execute(consulta))
-    assert antes <= set(antigo.iterdump())
+    assert sem_os_trocados(antes) <= set(antigo.iterdump())
     assert antigo.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
