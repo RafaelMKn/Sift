@@ -84,6 +84,7 @@ if TYPE_CHECKING:
     from raio_x.web.estrategia import Estrategia
     from raio_x.web.exportacoes import ExportacoesDaWeb
     from raio_x.web.listas import Listas
+    from raio_x.web.lojas_contatos import BloqueiosDasLojas
     from raio_x.web.prospeccoes import FabricaDeProspeccao
     from raio_x.web.tarefas import ExecucaoDuravel
 
@@ -687,6 +688,39 @@ def _bloqueados_da_empresa(
     return bloqueados
 
 
+def _bloqueados_das_lojas(
+    pasta: Path, workspace_id: str
+) -> "Callable[[], BloqueiosDasLojas | None]":
+    """Os bloqueios ativos e a ligação entre site, empresa e unidade da base (#530)."""
+    from raio_x.db.sqlite import ArmazenamentoSqlite
+    from raio_x.exportar import Exportacoes
+    from raio_x.listas.servico import ListasGravadas
+    from raio_x.web.lojas_contatos import BloqueiosDasLojas
+
+    def bloqueados() -> "BloqueiosDasLojas | None":
+        with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
+            listas = ListasGravadas(armazenamento.listas, vigente=_sem_qualificacao)
+            ativos = tuple(
+                g.bloqueio
+                for g in listas.historico_de_bloqueios(workspace_id)
+                if g.bloqueio.ativo
+            )
+            if not ativos:
+                return None
+            base = armazenamento.empresas.ler_base(workspace_id, ())
+            dominios = armazenamento.empresas.dominios_para_bloqueio(
+                workspace_id,
+                [c["company_id"] for c in base["companies"]],
+                Exportacoes.de_plataforma,
+            )
+            unidades = {
+                u["establishment_id"]: u["company_id"] for u in base["unidades"]
+            }
+            return BloqueiosDasLojas(workspace_id, ativos, dominios, unidades)
+
+    return bloqueados
+
+
 def ligar_estrategia(
     saida: Path | str, workspace_id: str = WORKSPACE_BETA
 ) -> "Estrategia":
@@ -899,7 +933,7 @@ def ligar_listas(
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
     from raio_x.exportar import Exportacoes
     from raio_x.listas.servico import ListasGravadas
-    from raio_x.web.listas import Listas
+    from raio_x.web.lojas_contatos import ListasDaWeb
 
     pasta = pasta_do_banco(Path(saida).resolve())
 
@@ -919,7 +953,12 @@ def ligar_listas(
                 prospeccoes=None if prospeccoes is None else prospeccoes(armazenamento),
             )
 
-    return Listas(workspace_id, abrir, qualificada=qualificacao is not None)
+    return ListasDaWeb(
+        workspace_id,
+        abrir,
+        qualificada=qualificacao is not None,
+        bloqueios_das_lojas=_bloqueados_das_lojas(pasta, workspace_id),
+    )
 
 
 def ligar_exportacoes(
