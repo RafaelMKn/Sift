@@ -14,6 +14,7 @@ from test_listas_lead_bloqueado import (
     criar_lista,
     entregar,
     incluir,
+    leva_o_telefone,
     pesquisa,
     recusado,
 )
@@ -130,7 +131,8 @@ def test_issue_468_app_instalado_bloqueia_pelos_contatos_do_banco(
 
     assert resposta.status_code == 409
     assert resposta.json()["detail"]["leads"] == [recusado(empresa), recusado(unidade)]
-    assert "5555" not in resposta.text and "sintetico@" not in resposta.text
+    assert not any(leva_o_telefone(resposta.text, t) for t in (TELEFONE, CORRIGIDO))
+    assert "sintetico@" not in resposta.text
 
 
 def test_issue_468_contato_valido_sem_bloqueio_e_lead_sem_contato_sao_entregues(
