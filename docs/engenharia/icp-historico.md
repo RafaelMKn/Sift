@@ -377,10 +377,15 @@ análise: Anthropic ativa e com chave.
   critério. No fim vêm os candidatos com pouca amostra, com `papel` e `justificativa` nulos.
 - **Teste:** `teste` aplica os obrigatórios e os impeditivos juntos, com `validar_versao`, sem
   posição de ranking. Os números são os do teste de uma versão salva com os mesmos critérios.
-- **Pedido:** uma proposta por vez no servidor, sem fila; a chamada dura no máximo o prazo dos
-  [parâmetros](#parâmetros). Nenhuma conexão nem transação fica aberta durante a chamada. Só o
-  código `proposta` grava, antes da resposta; nos outros, a última proposta fica. Se o histórico
-  for trocado ou removido durante a chamada, nada é gravado e a resposta é `historico_mudou`.
+- **Pedido:** uma proposta por vez, sem fila. A trava vale para um servidor em execução, e não há
+  intervalo mínimo: cada pedido confirmado é uma consulta nova, com até
+  [`tentativas`](#parâmetros) chamadas à IA. Nenhuma conexão nem transação fica aberta durante a
+  chamada. Só o código `proposta` grava, antes da resposta; nos outros, a última proposta fica.
+  Se o histórico for trocado ou removido durante a chamada, nada é gravado e a resposta é
+  `historico_mudou`. Se a leitura logo depois de gravar falhar, a resposta é erro, mas a proposta
+  fica guardada: abrir a página de novo mostra a última da oferta, sem pedir outra.
+- **Prazo:** o [`prazo_s`](#parâmetros) da chamada vale por operação de rede. Uma resposta que
+  chega aos poucos pode passar dele e, quando chega tarde, é descartada como `prazo_esgotado`.
 - **ICP:** nenhuma das duas rotas cria, altera ou ativa uma versão do cliente ideal.
 
 | Status | Códigos |
