@@ -18,7 +18,7 @@ import {
   resultado,
   resumo,
 } from "../test/exportacoes";
-import { envios, lista, servirListas } from "../test/listas";
+import { envios, lead, lista, paginaDe, servirListas } from "../test/listas";
 import { renderComRota, screen, userEvent, within } from "../test/render";
 import ExportarLista from "./ExportarLista";
 import { RECUSAS } from "./fonte";
@@ -125,7 +125,7 @@ describe("prévia", () => {
     expect(regiao).toHaveTextContent("5 campos omitidos na lista");
   });
 
-  it("a coluna atribuicao aparece como Atribuição", async () => {
+  it("a coluna atribuicao aparece como Crédito das fontes", async () => {
     const comAtribuicao = item("c1", "Padaria Sintética Aurora", {
       celulas: { atribuicao: "Fonte sintética" },
     });
@@ -136,7 +136,7 @@ describe("prévia", () => {
     const regiao = await screen.findByRole("region", { name: "Prévia" });
 
     // Uma vez nas colunas do arquivo, outra no que vai no arquivo.
-    expect(within(regiao).getAllByText("Atribuição")).toHaveLength(2);
+    expect(within(regiao).getAllByText("Crédito das fontes")).toHaveLength(2);
     expect(regiao).not.toHaveTextContent("atribuicao");
   });
 
@@ -153,19 +153,69 @@ describe("prévia", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("lista sem Lead: o servidor recusa a prévia, e a tela diz que não há o que exportar", async () => {
-    // A resposta real do servidor para uma lista vazia.
-    abrir({
-      [PREVIA]: () =>
-        recusa(422, "pedido_invalido", "Não há Lead para exportar."),
-    });
+  const PESQUISA = "GET /api/listas/l1/pesquisa";
+  // A resposta real do servidor para uma lista vazia; o código também cobre outras recusas.
+  const recusada = () =>
+    recusa(422, "pedido_invalido", "Não há Lead para exportar.");
+  const comLeads = () =>
+    json(paginaDe([lead("c1", "Padaria Sintética Aurora")]));
+  const SEM_LEADS = "Esta lista não tem Leads para exportar.";
 
-    expect(
-      await screen.findByText("Esta lista não tem Leads para exportar."),
-    ).toBeVisible();
+  it("lista sem Lead: o servidor recusa a prévia, e a tela diz que não há o que exportar", async () => {
+    const { pedidos } = abrir({ [PREVIA]: recusada });
+
+    expect(await screen.findByText(SEM_LEADS)).toBeVisible();
+    expect(pedidos.map((p) => p.url.pathname)).toContain(
+      "/api/listas/l1/pesquisa",
+    );
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByRole("button", { name: "Gerar CSV" })).toBeNull();
+  });
+
+  it("prévia recusada numa lista com Leads é erro, e tentar de novo pede outra", async () => {
+    let tentativas = 0;
+    const { user } = abrir({
+      [PESQUISA]: comLeads,
+      [PREVIA]: () =>
+        ++tentativas === 1 ? recusada() : json(previa([AURORA])),
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      RECUSAS.pedido_invalido as string,
+    );
+    expect(screen.queryByText(SEM_LEADS)).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByRole("region", { name: "Prévia" })).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("outra recusa da prévia não vira lista vazia, mesmo sem Lead", async () => {
+    abrir({
+      [PREVIA]: () => recusa(503, "banco_ocupado", "Banco ocupado."),
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      RECUSAS.banco_ocupado as string,
+    );
+    expect(screen.queryByText(SEM_LEADS)).toBeNull();
+  });
+
+  it("se os Leads da lista não puderem ser lidos, é erro e não lista vazia", async () => {
+    abrir({
+      [PREVIA]: recusada,
+      [PESQUISA]: () => recusa(500, "falha_interna", "Falha ao ler a lista."),
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Falha ao ler a lista.",
+    );
+    expect(screen.queryByText(SEM_LEADS)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Tentar de novo" }),
+    ).toBeVisible();
   });
 
   it("a finalidade escolhida não passa de uma lista para outra", async () => {
@@ -399,7 +449,10 @@ describe("geração", () => {
   });
 
   it.each([
-    ["lead_bloqueado", "um dos Leads do arquivo foi bloqueado"],
+    [
+      "lead_bloqueado",
+      "um dos Leads do arquivo está bloqueado ou não pôde ser conferido",
+    ],
     ["banco_ocupado", "o Sift estava ocupado"],
     ["vinculo_ausente", "um dos Leads do arquivo já não está na lista"],
     ["lista_inexistente", "o Sift não encontrou a lista"],

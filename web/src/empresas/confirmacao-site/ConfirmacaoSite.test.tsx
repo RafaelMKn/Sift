@@ -114,6 +114,7 @@ afterEach(() => vi.unstubAllGlobals());
 async function montar(
   situacao: SituacaoDoSite = inicial,
   pendencias?: string[],
+  gates: { identidadeNosGates?: string[]; leitura?: boolean | null } = {},
 ) {
   const falso = servidor(situacao);
   const aoMudar = vi.fn();
@@ -122,6 +123,7 @@ async function montar(
       alvoId={alvoId}
       cadastro={cadastro}
       pendencias={pendencias}
+      {...gates}
       aoMudar={aoMudar}
     />
   );
@@ -408,6 +410,39 @@ it.each([
     expect(motivo()).toHaveValue("  Conferência local  ");
     expect(radio()).toHaveProperty("checked", valido);
     expect(enviar()).toHaveProperty("disabled", !valido);
+  },
+);
+
+const DEFASADO = /gates acima ainda não refletem esta situação do site/;
+
+it.each<[boolean | null, RegExp, RegExp]>([
+  [true, /pode levar até 30 segundos: recarregue a página/, /for ligada/],
+  [false, /só mudam depois que a leitura de sites for ligada/, /ecarregue|30/],
+  [null, /ligada, .+ até 30 segundos; com ela desligada/, /ecarregue/],
+])(
+  "gates atrasados com a leitura de sites em %s: diz quando mudam",
+  async (leitura, diz, naoDiz) => {
+    await montar(confirmada, [], { identidadeNosGates: ["falhou"], leitura });
+    const aviso = screen.getByText(DEFASADO);
+    expect(aviso).toHaveTextContent(diz);
+    expect(aviso).not.toHaveTextContent(naoDiz);
+  },
+);
+
+it.each<[string, string, boolean]>([
+  ["leitura_vencida", "passou", true],
+  ["sem_trecho", "passou", true],
+  ["site_com_cnpj", "passou", false],
+  ["cnpj_corrigido", "passou", false],
+  ["site_nao_lido", "passou", false],
+  ["leitura_vencida", "falhou", false],
+])(
+  "sem confirmação vigente, %s e gate de identidade '%s': avisa o atraso? %s",
+  async (impedimento, resultado, avisa) => {
+    await montar(bloqueada(impedimento), [], {
+      identidadeNosGates: [resultado],
+    });
+    expect(screen.queryByText(DEFASADO) !== null).toBe(avisa);
   },
 );
 

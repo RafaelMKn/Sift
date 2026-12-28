@@ -4,7 +4,7 @@ Parte C da [#325](https://github.com/RafaelMKn/Sift/issues/325), a tela em que a
 
 ## Entrada pela seleção
 
-Na [seleção concluída](prospeccao.md#da-seleção-à-investigação), **Revisar sites e orçamento** abre a investigação da própria prospecção, inclusive ao repetir a seleção. O link só aparece quando há execuções. O menu, a prévia sem seleção e o resultado vazio não oferecem esse acesso. `InvestigacaoSemEntrada.test.tsx` cobre os dois sentidos.
+Na [seleção concluída](prospeccao.md#da-seleção-à-investigação), **Revisar sites e orçamento** abre a investigação da própria prospecção, inclusive ao repetir a seleção. O link só aparece quando há execuções. O menu, a prévia sem seleção e o resultado vazio não oferecem esse acesso. No [dossiê](base-de-empresas.md), o único acesso é **Acompanhar a atualização**, que aparece depois do pedido de **Atualizar** (#492) e abre a investigação da atualização. `InvestigacaoSemEntrada.test.tsx` cobre os dois sentidos.
 
 Abrir ou recarregar a página consulta os dados sem enviar sites, confirmar limites ou cobrar ações. Antes da confirmação, a pessoa pode trocar as sugestões de site e reduzir os limites atuais. Se o orçamento já foi confirmado, a tela mostra o acompanhamento. O aviso de confirmação segue `leitura_ativa`, na seleção feita, na confirmação e na revisão: desligada, confirmar não inicia leituras reais; ligada, confirmar começa a ler os sites informados. Na seleção feita, o aviso só aparece depois que o servidor responde.
 
