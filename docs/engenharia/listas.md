@@ -117,7 +117,7 @@ As rotas ficam em `raio_x.web.listas` e a `cli` as liga com `ligar_listas`. O Wo
 
 ## Acionáveis na ordem do ranking (#481)
 
-- **Quem entra.** Só o Lead presente na lista cuja qualificação vigente é `actionable` (os oito gates `passou`, não vencida) e sem bloqueio ativo. Ela é conferida a cada leitura: mudar o ICP ou uma evidência tira o Lead até ele ser requalificado; mudar ou remover uma oferta o tira até a [reanálise](analise.md#reanálise-quando-o-portfólio-muda) ou até a oferta voltar a ser como era.
+- **Quem entra.** Só o Lead presente na lista cuja qualificação vigente é `actionable` (os oito gates `passou`, não vencida) e sem bloqueio ativo. Ela é conferida a cada leitura: mudar o ICP ou uma evidência tira o Lead até ele ser requalificado; mudar ou remover uma oferta o tira até uma análise nova dele (a [reanálise](analise.md#reanálise-quando-o-portfólio-muda) ou uma atualização com tokens) ou até a oferta voltar a ser como era.
 - **Ordem.** A posição do Lead no ranking vigente da oferta, devolvida em `posicao`. Uma posição calculada sobre outra qualificação do alvo não vale: o Lead vai para o fim, com `posicao` nula. Entre os sem posição vale a ordem de alvo e escopo.
 - **Filtros.** `uf` (duas letras), `ja_entregue` (`true` ou `false`) e `q` (palavras do nome da empresa, sem acento nem caixa). Valem juntos.
 - **Total e páginas.** `total` conta os acionáveis da lista inteira com os mesmos filtros; `nao_conferidos` não entra na conta e é paginado depois deles.
