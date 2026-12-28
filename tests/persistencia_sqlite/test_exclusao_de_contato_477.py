@@ -480,17 +480,29 @@ def test_desfazer_libera_e_nova_chave_nasce(saida, alvo):
     assert onde_esta(saida / "banco") == set()
 
 
-def test_runbook_restaurar_backup_antigo_exige_apagar_de_novo(saida, alvo, tmp_path):
-    antigo = tmp_path / "backup-antigo"
-    shutil.copytree(saida / "banco", antigo)
-    apagar(saida, alvo)
-
-    shutil.rmtree(saida / "banco")
-    shutil.copytree(antigo, saida / "banco")
-    assert onde_esta(saida / "banco") == ESPERADO
-    apagar(saida, alvo)
-
+def test_runbook_restaurar_backup_antigo_exige_apagar_de_novo(
+    saida, alvo, tmp_path, capsys
+):
+    # Os comandos do runbook: backup, exclusão, restauração do backup e exclusão de novo.
+    pagina = ("snapshots", "conteudo", "dados")
+    assert cli.main(["backup", str(saida), str(tmp_path / "copias")]) == 0
+    (antigo,) = (tmp_path / "copias").iterdir()
+    assert _cli(saida, alvo, "--confirmar") == 0
     assert onde_esta(saida / "banco") == set()
+
+    assert cli.main(["restaurar", str(antigo), str(saida), "--substituir"]) == 0
+    # A restauração descarta a página antiga pelo prazo; o resto volta como estava.
+    assert onde_esta(saida / "banco") - {pagina} == ESPERADO - {pagina}
+    capsys.readouterr()
+    assert _cli(saida, alvo, "--confirmar") == 0
+    assert "Exclusão concluída." in capsys.readouterr().out
+    assert onde_esta(saida / "banco") == set()
+
+    assert _cli(saida, alvo) == 0
+    repetida = capsys.readouterr().out
+    assert "O alvo já está excluído: nada mudou." in repetida
+    # Depois de apagar não há mais o que listar: por isso o runbook manda guardar a saída.
+    assert "registros=0" in repetida and "outro alvo" not in repetida
 
 
 # ---------------------------------------------------------------------- saída migrada
