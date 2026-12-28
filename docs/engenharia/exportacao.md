@@ -22,7 +22,7 @@ O bloqueio de Company ou de unidade vale pelos domínios dela na entrega de list
 | --- | --- |
 | `previa(workspace_id, unidades)` | Diz o que sai, o que fica fora e o motivo. Não grava. |
 | `gerar(workspace_id, unidades, finalidade=, autor=)` | Confere tudo outra vez, grava o registro e devolve o arquivo. |
-| `gerar_da_lista(workspace_id, list_id, unidades, finalidade=, autor=)` | Como `gerar`, só com quem ainda está na lista na hora de gravar. Devolve também os escopos de cada um, ou nada se nenhum ficou. |
+| `gerar_da_lista(workspace_id, list_id, unidades, finalidade=, autor=)` | Como `gerar`, sem quem ia sair e foi retirado da lista antes da gravação. Devolve também os escopos de cada um, ou nada se não sobrar ninguém. |
 | `repetir(workspace_id, export_id, autor=)` | Gera de novo a mesma seleção, com as regras de agora. |
 | `obter(workspace_id, export_id)` | Lê o registro, sem valores e sem arquivo. |
 | `resumo(workspace_id, export_id)` | Lê só a finalidade, as contagens, o autor e o instante. |
@@ -147,7 +147,7 @@ O Workspace e o autor (`sift-web`) são do servidor. O Lead é `{alvo_tipo, alvo
 
 - O nome da empresa nas listas, na prévia e no detalhe segue a regra de contato bloqueado da ficha (#463): quando traz um, sai "Texto oculto: contém contato bloqueado.", e a busca por nome da lista de acionáveis não o acha pelo conteúdo. Sem bloqueio, sai.
 - Só saem Leads do pedido. Quem deixou de passar vem em `diferenca.sairam`; quem passou com outro conteúdo sai com o valor de agora e vem em `diferenca.mudaram`. A coluna `data` entra na assinatura, então uma prévia de um dia e uma geração no outro contam como mudança.
-- Quem foi retirado da lista entre a conferência e a gravação não sai nem é marcado. Se todos foram retirados, a resposta é `vinculo_ausente` e nada é gravado.
+- Quem ia sair e foi retirado da lista entre a conferência e a gravação não sai nem é marcado. Quem já ficava fora continua no registro, com o motivo. Se não sobrar ninguém, a resposta é `vinculo_ausente` e nada é gravado.
 - `arquivo` é nulo quando ninguém passou. A tentativa fica registrada.
 - `marcar_entregue` marca quem saiu no arquivo, em todos os escopos em que está presente na lista. A marcação vem depois do registro: se falhar, a exportação vale e `entrega.falha` traz o código.
 - Em `repetir`, `diferenca.sairam` compara com o que saiu na original e `mudaram` vem vazia, porque o registro não guarda valores.

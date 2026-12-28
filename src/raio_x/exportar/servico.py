@@ -305,10 +305,10 @@ class Exportacoes:
         finalidade: Finalidade,
         autor: str,
     ) -> tuple[Entrega, Mapping[tuple[str, str], Sequence[str]]] | None:
-        """Como `gerar`, e quem saiu da lista antes da gravação não sai no arquivo nem no registro.
+        """Como `gerar`, sem quem ia sair e foi retirado da lista antes da gravação.
 
-        Devolve também os escopos que cada alvo tem na lista nessa hora, para a marcação. Nulo
-        quando todos os pedidos saíram da lista: nada é gravado.
+        Quem já ficava fora continua no registro, com o motivo. Devolve também os escopos que cada
+        alvo tem na lista nessa hora, para a marcação. Nulo quando não sobra ninguém: nada é gravado.
         """
         entrega, escopos = self._gerar(
             workspace_id, unidades, finalidade, autor, list_id

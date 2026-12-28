@@ -426,6 +426,21 @@ def test_issue_509_todos_retirados_no_intervalo_nada_e_gravado(cena, monkeypatch
     assert (cena.gravados(), cena.entregues()) == ((0, 0), [])
 
 
+def test_issue_509_quem_ja_ficava_fora_continua_no_registro_mesmo_retirado(
+    cena, monkeypatch
+):
+    itens = cena.previa()
+    cena.bloquear(TipoDeBloqueio.ESTABLISHMENT, itens[0]["alvo_id"])
+    depois_da_conferencia(monkeypatch, lambda: [cena.retirar(x) for x in itens])
+    corpo = cena.gerada(itens)
+    assert corpo["arquivo"] is None
+    resumo = corpo["exportacao"]
+    assert (resumo["incluidos"], resumo["excluidos"]) == (0, 1)
+    sairam = [x["alvo_id"] for x in corpo["diferenca"]["sairam"]]
+    assert sairam == [itens[0]["alvo_id"]]
+    assert (cena.gravados(), cena.entregues()) == ((1, 1), [])
+
+
 # ------------------------------------------------------------------ recusas na marcação e na rota
 
 
