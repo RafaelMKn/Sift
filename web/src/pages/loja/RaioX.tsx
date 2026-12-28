@@ -314,7 +314,8 @@ function Contatos({ contatos }: { contatos: ContatosLoja | null }) {
       <p className="muted rx-intro">Extraídos da página coletada.</p>
       {tels.length + emails.length === 0 ? (
         <p className="muted">
-          Nenhum telefone ou e-mail encontrado na página coletada.
+          Nenhum telefone ou e-mail para mostrar. Contato bloqueado não aparece
+          aqui.
         </p>
       ) : (
         <ul className="rx-contatos">
