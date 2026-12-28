@@ -29,6 +29,7 @@ from test_qualificacao_servico import (
     CASOS,
     CNPJ,
     OUTRO_CNPJ,
+    TELEFONE,
     TRECHO,
     Cenario,
     pagina,
@@ -103,13 +104,13 @@ def evidencia(c, contendo=""):
     raise AssertionError("sem trecho no cenário")
 
 
-def evidencia_atual(c):
-    """O trecho da leitura mais nova."""
+def evidencia_atual(c, dominio=A):
+    """O trecho da leitura mais nova deste domínio."""
     [eid] = c.arm.tx.execute(
         "SELECT evidence_id FROM claim_evidence WHERE workspace_id=?"
-        " AND url_origem LIKE 'https://example.com%' AND instr(trecho, ?) > 0"
+        " AND url_origem LIKE ? AND instr(trecho, ?) > 0"
         " ORDER BY rowid DESC LIMIT 1",
-        (WS, TRECHO),
+        (WS, f"https://{dominio}%", TRECHO),
     ).fetchone()
     return eid
 
@@ -543,8 +544,11 @@ def test_evidence_fora_das_paginas_da_unidade_e_recusada(arm, dominio):
 # --------------------------------------------------------------- o site muda
 
 
-def reler(c, pag, dominio=A, prospeccao="p-2"):
-    """Outra prospecção da mesma unidade, com o site como está agora."""
+def reler(c, pag, dominio=A, prospeccao="p-2", *, analisar=True):
+    """Outra prospecção da mesma unidade, com o site como está agora.
+
+    Sem `analisar`, a análise fica criada e quem chama a executa depois.
+    """
     c.agora.avancar(days=15)  # passou o prazo de reaproveitar a leitura
     candidatos = [(f"osm:node:{n}", dados_do_candidato(n)) for n in (1, 2, 3)]
     candidatos[0][1]["candidato"].update(cnpj=CNPJ, dominio=dominio)
@@ -582,7 +586,10 @@ def reler(c, pag, dominio=A, prospeccao="p-2"):
         agora=c.agora,
         ler_cadastro=lambda: nullcontext(lambda n: linha if n == CNPJ else None),
     )
-    analise.executar(analise.criar(run))
+    criada = analise.criar(run)
+    if analisar:
+        analise.executar(criada)
+    return analise, criada
 
 
 @pytest.fixture
@@ -758,6 +765,110 @@ def test_depois_de_desfazer_vale_a_confirmacao_nova(confirmado):
     _nao_vale(c)
 
 
+def test_issue_499_confirmar_de_novo_a_mesma_evidence_vence_a_qualificacao_antiga(
+    confirmado,
+):
+    c, feita = confirmado
+    confirmacoes(c).desfazer(feita.confirmacao_id, nome=NOME, motivo=MOTIVO)
+    nova = confirmar(c, feita.evidence_id)
+    assert nova.confirmacao_id != feita.confirmacao_id
+    # A gravada leva a marca da confirmação desfeita: só vale depois de requalificar.
+    assert oferta(c)["estado"] == "stale"
+    assert _estado(c) == "actionable"
+
+
+def test_issue_499_correcao_humana_do_cnpj_so_vale_no_dominio_em_que_foi_feita(arm):
+    c = cenario(arm, pag=pagina())
+    correr(analise_de(c))
+    _corrigir_o_cnpj_do_site(c)  # o CNPJ lido em example.com está errado
+    _nao_vale(c, "falhou")
+    reler(c, SEM_CNPJ, dominio=B)
+    assert resultados(c.qualificar().qualificacao)["identidade"] == "desconhecido"
+    assert identidade(c)["acao_adicional"] == "confirmar_site"
+    confirmar(c, evidencia_atual(c, B))
+    assert _estado(c) == "actionable"
+
+
+@pytest.mark.parametrize(
+    "inicial,contato,trecho",
+    [
+        (SEM_CNPJ, "<p>Fale conosco</p>", TRECHO),
+        (f"<p>{TRECHO}</p>", SEM_CNPJ, TELEFONE),
+    ],
+    ids=["trecho_na_inicial", "trecho_so_no_contato"],
+)
+def test_issue_499_leitura_parcial_sem_o_trecho_encerra_a_confirmacao(
+    arm, inicial, contato, trecho
+):
+    """Na releitura a página de contato falha: encerra só se o trecho estava só nela."""
+    paginas = {"/": '<a href="/contato">Contato</a>' + inicial, "/contato": contato}
+    c = cenario(arm, pag=paginas)
+    analise = analise_de(c)
+    correr(analise)
+    feita = confirmar(c, evidencia(c, trecho))
+    origem = c.evidencias.obter_evidencia(WS, feita.evidence_id).url_origem
+    assert origem.endswith("/contato") is (trecho == TELEFONE)
+    correr(analise)
+    assert oferta(c)["estado"] == "actionable"
+
+    reler(c, {**paginas, "/contato": None})
+    if trecho == TRECHO:  # a inicial respondeu e ainda traz o trecho
+        assert leitura(c)["confirmacao"]["id"] == feita.confirmacao_id
+        assert _estado(c) == "actionable"
+        return
+    _nao_vale(c)
+    reler(c, paginas, prospeccao="p-3")  # a página voltar a responder não basta
+    _nao_vale(c)
+    assert identidade(c)["acao_adicional"] == "confirmar_site"
+
+
+@pytest.mark.parametrize(
+    "atrasada", [pagina(), pagina(taxID=OUTRO_CNPJ)], ids=["do_alvo", "outro_cnpj"]
+)
+def test_issue_499_analise_criada_antes_e_concluida_depois_encerra_a_confirmacao(
+    arm, atrasada
+):
+    c = cenario(arm)
+    correr(analise_de(c))
+    analise, criada = reler(c, atrasada, analisar=False)  # mostra CNPJ
+    reler(c, SEM_CNPJ, prospeccao="p-3")
+    confirmar(c, evidencia_atual(c))
+    assert _estado(c) == "actionable"
+
+    c.agora.avancar(seconds=1)
+    analise.executar(criada)
+    assert "confirmacao" not in leitura(c)
+    reler(c, SEM_CNPJ, prospeccao="p-4")  # o que se encerrou não volta
+    assert "confirmacao" not in leitura(c)
+
+
+@pytest.mark.parametrize(
+    "atrasada,dominio,antes",
+    [
+        (pagina(taxID=OUTRO_CNPJ), A, True),  # quem confirmou já a tinha
+        ("<p>Fale conosco</p>", A, False),  # sem o trecho, mas é leitura mais velha
+        (pagina(taxID=OUTRO_CNPJ), B, False),  # o CNPJ é de outro site
+    ],
+    ids=["com_cnpj_concluida_antes", "sem_cnpj_concluida_depois", "outro_dominio"],
+)
+def test_issue_499_analise_anterior_sem_cnpj_novo_no_site_nao_encerra(
+    arm, atrasada, dominio, antes
+):
+    c = cenario(arm)
+    correr(analise_de(c))
+    analise, criada = reler(c, atrasada, dominio=dominio, analisar=False)
+    if antes:
+        analise.executar(criada)
+    reler(c, SEM_CNPJ, prospeccao="p-3")
+    confirmar(c, evidencia_atual(c))
+    if not antes:
+        c.agora.avancar(seconds=1)
+        analise.executar(criada)
+    # A análise mais velha pode mudar o fit; a identidade continua confirmada.
+    assert resultados(c.qualificar().qualificacao)["identidade"] == "passou"
+    assert "confirmacao" in leitura(c)
+
+
 def test_erro_de_banco_na_rota_fala_da_confirmacao(tmp_path):
     def abrir():
         raise ErroPersistencia("falha sintética")
@@ -772,6 +883,32 @@ def test_erro_de_banco_na_rota_fala_da_confirmacao(tmp_path):
         "codigo": "listas_falharam",
         "mensagem": "Não foi possível ler ou gravar a confirmação do site.",
     }
+
+
+_CORPO_DE_ANULACAO = {"nome": "a", "motivo": "b"}
+
+
+@pytest.mark.parametrize(
+    ("metodo", "rota", "corpo"),
+    [
+        ("GET", "?alvo_id=a-1", None),
+        ("POST", "", {"alvo_id": "a-1", "evidence_id": "e-1", **_CORPO_DE_ANULACAO}),
+        ("POST", "/c-1/desfazer", _CORPO_DE_ANULACAO),
+    ],
+    ids=["ler", "confirmar", "desfazer"],
+)
+def test_issue_499_erro_de_banco_na_confirmacao_sai_no_log_com_nome_proprio(
+    tmp_path, caplog, metodo, rota, corpo
+):
+    def abrir():
+        raise ErroPersistencia("falha sintética")
+
+    app = criar_app(tmp_path, confirmacoes=Confirmacoes(abrir))
+    with TestClient(app) as cliente:
+        resposta = cliente.request(metodo, CONFIRMACOES + rota, json=corpo)
+    assert resposta.status_code == 500, resposta.text
+    assert "confirmacao_de_site_falhou: ErroPersistencia em " in caplog.text
+    assert "listas_falharam" not in caplog.text
 
 
 # ------------------------------------------------------------- dois processos

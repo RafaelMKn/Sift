@@ -68,7 +68,7 @@ A atualização `concluida` que leu o site gera análise e qualificação sozinh
 
 É uma nova leitura do mesmo Lead: lista, contagem de acionáveis, ranking e lista criada da prospecção continuam com um Lead por unidade e oferta. O que sumiu do site passa a `desatualizado` e o que continua ganha data nova.
 
-A análise da atualização gasta o orçamento `atualizacao:<id do pedido>`; o da prospecção não muda. Sem tokens de IA suficientes, o que é por regra (contato, razão social e gates) é atualizado mesmo assim, mas os critérios que dependem de IA ficam desconhecidos e o Lead pode sair dos acionáveis até uma nova atualização com tokens. A [reanálise](analise.md#reanálise-quando-o-portfólio-muda) não cobre esse caso. O cálculo do Fit depende do Snapshot e das evidências da [leitura](analise.md#evidência-e-orçamento), então o da leitura anterior não é reaproveitado.
+A análise da atualização gasta o orçamento `atualizacao:<id do pedido>`; o da prospecção não muda. Sem tokens de IA suficientes, o que é por regra (contato, razão social e gates) é atualizado mesmo assim, mas os critérios que dependem de IA ficam desconhecidos e o Lead pode sair dos acionáveis. Ele volta com uma [reanálise](analise.md#reanálise-quando-o-portfólio-muda) com saldo, que aproveita a leitura da atualização, ou com uma nova atualização com tokens. O cálculo do Fit depende do Snapshot e das evidências da [leitura](analise.md#evidência-e-orçamento), então o da leitura anterior não é reaproveitado.
 
 Para desativar novos pedidos, retire a rota e a criação de atualizações. Preserve a resolução do vínculo e os controles para concluir com segurança os pedidos já gravados.
 
@@ -275,7 +275,7 @@ Nenhum evento, log, erro ou `repr` destes módulos traz domínio, URL, CNPJ ou n
 
 ## Tempo da leitura (#471)
 
-A meta, a listagem de investigações e a lista de acionáveis leem em lote e não seguram quem grava. O número de consultas ao banco da operação não cresce com o número de alvos. Quando a página não traz todos, a listagem lê um segundo lote, o da meta: são mais consultas, mas sempre o mesmo número. Dentro de uma leitura, a situação de cada alvo, cada Claim e o ranking de cada oferta são conferidos uma vez só. Há uma exceção de custo fora desse banco: quando o site não mostra o CNPJ, a listagem abre a página salva de cada um para oferecer a confirmação.
+A meta, a listagem de investigações e a lista de acionáveis leem em lote e não seguram quem grava. O número de consultas ao banco da operação não cresce com o número de alvos. Quando a página não traz todos, a listagem lê um segundo lote, o da meta: são mais consultas, mas sempre o mesmo número. A listagem também lê em lote o grafo das investigações da página, até 100 mil nós e 100 mil ligações; acima disso, o grafo é lido investigação por investigação, com mais consultas, e a que sozinha passar desse teto é recusada ([limite do grafo](grafo-de-pistas.md#uso)). Dentro de uma leitura, a situação de cada alvo, cada Claim e o ranking de cada oferta são conferidos uma vez só. Há uma exceção de custo fora desse banco: quando o site não mostra o CNPJ, a listagem abre a página salva de cada um para oferecer a confirmação.
 
 Tempos medidos em 27/12/2026 numa máquina de 2 núcleos, sobre a `main` em `18721a5`, com carga média entre 1,3 e 3,0 e todos os sites sintéticos lidos. Com CNPJ no site, todos os alvos são acionáveis; sem CNPJ, nenhum é. A medição confere esse número em cada leitura. Comando (troque 100 por 1000; `SIFT_MEDIR_SEM_CNPJ=1` mede sites sem CNPJ):
 

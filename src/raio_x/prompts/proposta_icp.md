@@ -25,7 +25,8 @@ A mensagem do usuário traz um único bloco JSON entre `<candidatos_do_icp>` e `
 2. O papel é `obrigatorio`, `impeditivo` ou `opcional`, e precisa estar em `papeis_permitidos` daquele candidato.
 3. Escolha só os candidatos que ajudam a separar ganhos de perdidos. Deixar um candidato de fora é permitido.
 4. A justificativa é texto simples, em uma linha, com no máximo 300 caracteres. **Não escreva nenhum número**, contagem ou percentual, nem nome de empresa, HTML, Markdown, link, e-mail ou endereço de site. Não prometa resultado.
-5. Se nenhum candidato servir, devolva a lista vazia.
+5. No máximo um `obrigatorio` por campo, que é o começo do `criterio` até o primeiro `:`. A exceção são os `um_de` do mesmo campo, que viram um só critério com os valores somados: repita o papel neles apenas se a soma ainda separar ganhos. Qualquer outra repetição recusa a resposta inteira. Vários `impeditivo` do mesmo campo são permitidos.
+6. Se nenhum candidato servir, devolva a lista vazia.
 
 ## Formato da resposta
 

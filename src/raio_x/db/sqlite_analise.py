@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from raio_x.db.sqlite_base import Conexoes, todos, um
+from raio_x.db.sqlite_base import Conexoes, todos, traduzindo, um
 
 
 class AnaliseSqlite:
@@ -63,6 +63,7 @@ class AnaliseSqlite:
             )
         ]
 
+    @traduzindo
     def analises_da_prospeccao(
         self, prospecting_run_id: str, acao_inicial: str
     ) -> list[Any]:
@@ -109,6 +110,37 @@ class AnaliseSqlite:
                 " WHERE i.workspace_id=? AND a.acao=? AND a.estado='concluido'"
                 " GROUP BY i.prospecting_run_id ORDER BY min(a.rowid)",
                 (self._ws, acao_inicial),
+            )
+        ]
+
+    @traduzindo
+    def ofertas_usadas(
+        self, prospecting_run_id: str, acao_inicial: str
+    ) -> list[tuple[str, str, str]]:
+        """(alvo_tipo, alvo_id, oferta_id) com oportunidade gravada para um alvo da prospecção."""
+        return [
+            (str(tipo), str(alvo_id), str(oferta_id))
+            for tipo, alvo_id, oferta_id in self._c.tx.execute(
+                "SELECT DISTINCT o.alvo_tipo,o.alvo_id,o.oferta_id FROM investigation_run i"
+                " JOIN work_item a USING(workspace_id,investigation_run_id)"
+                " JOIN oportunidade o ON o.workspace_id=i.workspace_id"
+                " AND o.alvo_tipo=json_extract(a.resultado_parcial,'$.conteudo.resolucao.alvo[0]')"
+                " AND o.alvo_id=json_extract(a.resultado_parcial,'$.conteudo.resolucao.alvo[1]')"
+                " WHERE i.workspace_id=? AND i.prospecting_run_id=? AND a.acao=?"
+                " ORDER BY 1,2,3",
+                (self._ws, prospecting_run_id, acao_inicial),
+            )
+        ]
+
+    def requalificacoes_da_prospeccao(self, prospecting_run_id: str) -> list[str]:
+        """Os ids das requalificações da prospecção, da mais nova para a mais antiga."""
+        return [
+            str(linha[0])
+            for linha in self._c.tx.execute(
+                "SELECT investigation_run_id FROM investigation_run"
+                " WHERE workspace_id=? AND prospecting_run_id=?"
+                " AND investigation_run_id GLOB 'req-*' ORDER BY rowid DESC",
+                (self._ws, prospecting_run_id),
             )
         ]
 

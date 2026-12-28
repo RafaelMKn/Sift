@@ -5,6 +5,9 @@ Workspace e compara critérios entre clientes ganhos e perdidos. A [#318](https:
 cobre as contas em memória, e a
 [#443](https://github.com/RafaelMKn/Sift/issues/443), a
 [proposta de critérios por IA](#proposta-de-critérios-por-ia-443), também em memória.
+A [#542](https://github.com/RafaelMKn/Sift/issues/542) acrescenta os
+[parâmetros](#parâmetros), o [teste de uma versão](#teste-de-uma-versão) e as
+[contagens sem IA](#contagens-sem-ia).
 A investigação dos clientes, a gravação, a aprovação e a validação do ranking são
 etapas distintas da
 [ADR 0009, seção 4](../adr/0009-escopo-de-produto-do-beta.md#4-icp-proposto-pela-ia-a-partir-de-clientes-ganhos-e-perdidos).
@@ -127,6 +130,55 @@ O cálculo não ativa nem grava um ICP.
 
 Os [testes do histórico](../../tests/icp_historico/test_icp_historico.py) usam dados sintéticos.
 
+## Parâmetros
+
+`ler_parametros` lê [`parametros.json`](../../src/raio_x/icp_historico/parametros.json), que
+segue no pacote instalado, ou outro arquivo no mesmo formato. As chaves são `versao`,
+`hipotese`, `fonte` e `parametros`. Os valores atuais são hipótese sem medição (`hipotese`
+verdadeiro, versão `h1`):
+
+| Parâmetro | Valor | O que limita |
+| --- | --- | --- |
+| `minimo_amostra` | 10 | abaixo dele o aviso é `insuficiente` |
+| `topo` | 20 | última posição do ranking contada em `no_topo` |
+| `limite_de_tokens` | 75000 | soma das tentativas da proposta por IA |
+| `tentativas` | 2 | chamadas à IA por proposta |
+| `prazo_s` | 120 | segundos para a soma das tentativas |
+| `maximo_de_linhas` | 2000 | linhas do histórico aceitas por quem chama |
+
+O limite de tokens cobre duas tentativas com 40 candidatos do critério mais longo, conferido
+por teste. É a reserva calculada antes da chamada, não um consumo medido. Os valores são
+entregues a quem chama: nenhuma função deste documento os aplica sozinha.
+
+Arquivo ausente, JSON inválido, chave a mais, a menos ou repetida, tipo errado, texto em
+branco e número menor que 1 levantam `ErroHistorico` com `configuracao_invalida`, sem o
+conteúdo do arquivo.
+
+## Teste de uma versão
+
+`validar_versao(historico, observados, *, atendido, obrigatorios, impeditivos, workspace_id,
+minimo_amostra, topo, posicoes=None, oferta=None)` testa os critérios de uma versão do cliente
+ideal nos registros da oferta. Não grava, não consulta banco e não chama IA. Cada registro cai
+em um grupo:
+
+- `barrado`: algum obrigatório não é atendido ou algum impeditivo é atendido, mesmo que outro
+  critério esteja sem dado;
+- `sem_dado`: não foi barrado e falta dado em pelo menos um critério;
+- `passa`: o resto.
+
+O resultado traz, em `ganhos` e em `perdidos`, `total`, `passam`, `barrados`, `sem_dado`,
+`com_posicao` e `no_topo`, e o `aviso` `insuficiente` quando a oferta tem menos registros que
+`minimo_amostra`. `posicoes` liga o `Alvo` à posição no ranking, a partir de 1; `no_topo`
+inclui a posição `topo`. Sem `posicoes`, `com_posicao` e `no_topo` são `None`, e não zero. Sem
+nenhum critério, todos passam. Entrada fora do contrato levanta `ErroHistorico`.
+
+## Contagens sem IA
+
+`contar_candidatos(historico, observados, *, atendido, oferta, workspace_id, minimo_amostra)`,
+em [`raio_x.proposta_icp_ia`](../../src/raio_x/proposta_icp_ia.py), devolve os candidatos com
+as contagens (`contagens`) e `candidatos_omitidos`, sem provedor. `propor_icp` usa a mesma
+função, então os números são iguais para a mesma entrada.
+
 ## Proposta de critérios por IA (#443)
 
 `propor_icp`, em [`raio_x.proposta_icp_ia`](../../src/raio_x/proposta_icp_ia.py), recebe o
@@ -152,8 +204,9 @@ A regra monta os candidatos só com valores observados nas empresas da oferta:
 Cada critério `um_de` leva um valor. Um valor fora do formato não vira candidato, mas segue
 contando como valor observado: a empresa conta como ausência nos outros valores do campo.
 Campo fora da tabela é ignorado. A contagem é a de `avaliar_criterios`, por registro do
-histórico: a mesma empresa em duas linhas conta duas vezes e aparece duas vezes em
-`apoiadores`. Como `presente` sem
+histórico. Dentro de uma oferta a mesma empresa conta uma vez, mesmo em várias linhas do
+arquivo, porque `resolver_historico` separa o excedente como `repetido` ou `conflito`
+([resolução de identidade](#resolução-de-identidade)). Como `presente` sem
 valor é desconhecido, e não ausência, a regra só permite o papel opcional nesses candidatos.
 
 São no máximo 40 candidatos (`MAXIMO_DE_CANDIDATOS`). A ordem é: com amostra antes dos
@@ -170,9 +223,15 @@ Workspace, oferta, número de linha nem valor de contato ou perfil. O
 A resposta traz, por critério, `candidato`, `papel` (`obrigatorio`, `impeditivo` ou
 `opcional`) e `justificativa`. Não há campo de contagem nem de empresa. A justificativa tem até
 300 caracteres, passa pelo [filtro de texto da proposta de oportunidade](oportunidades.md#resultado)
-e não pode ter caractere numérico. Número escrito por extenso passa. Dois critérios
-obrigatórios do mesmo campo com valores diferentes também passam: a pessoa revisa antes de
-qualquer ativação.
+e não pode ter caractere numérico. Número escrito por extenso passa. `tipo_negocio` nunca
+tem `obrigatorio` entre os papéis permitidos, porque a estratégia não aceita.
+
+Dois ou mais obrigatórios `um_de` do mesmo campo viram um só critério: os valores são unidos,
+sem repetição e em ordem crescente, a contagem é refeita, o papel é conferido de novo e fica a
+justificativa do primeiro da resposta. Se a união não puder ser obrigatória, ou se a repetição
+usar outro operador, a resposta é recusada com `campo_repetido`. A união pode falhar quando uma
+empresa tem mais de um valor observado num campo de um só valor: ela é desconhecida em cada
+valor e conhecida na soma. Impeditivos do mesmo campo continuam separados: qualquer um barra.
 
 Os limites de tokens, tentativas e prazo e o provedor aceito são os da
 [proposta de oportunidade](oportunidades.md#limites).
@@ -197,6 +256,7 @@ Os candidatos com amostra que a IA não escolheu ficam só em `contagens`.
 | `resposta_invalida` | o executor devolveu outro tipo ou uma instância que não passa no esquema | sim |
 | `candidato_desconhecido` | identificador que não está na consulta | sim |
 | `candidato_repetido` | o mesmo identificador duas vezes | sim |
+| `campo_repetido` | obrigatórios do mesmo campo que não podem virar um | sim |
 | `papel_nao_permitido` | obrigatório ou impeditivo que a regra não permite | sim |
 | `justificativa_recusada` | texto em branco, com número ou recusado pelo filtro | sim |
 

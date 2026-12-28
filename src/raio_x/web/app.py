@@ -342,7 +342,7 @@ def criar_app(
 
     registrar_erros(app, endpoint_config_ia=atualizar_config_ia)
     registrar_prospeccoes(app, prospeccao)
-    registrar_investigacoes(app, fila_investigacoes)
+    registrar_investigacoes(app, fila_investigacoes, empresas)
     registrar_empresas(app, empresas)
     registrar_estrategia(app, estrategia)
     registrar_listas(app, listas)

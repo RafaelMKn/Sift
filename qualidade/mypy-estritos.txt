@@ -107,6 +107,8 @@ raio_x.proposta_icp_ia
 raio_x.icp_historico
 raio_x.icp_historico.criterios
 raio_x.icp_historico.leitura
+raio_x.icp_historico.parametros
+raio_x.icp_historico.versao
 raio_x.qualificacao
 raio_x.qualificacao.armazenamento
 raio_x.qualificacao.erros

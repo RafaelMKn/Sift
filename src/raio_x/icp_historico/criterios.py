@@ -97,6 +97,10 @@ def _validar(
         raise ErroHistorico("atributos_invalidos")
 
 
+def aviso_de_amostra(total: int, minimo_amostra: int) -> Literal["insuficiente"] | None:
+    return "insuficiente" if total < minimo_amostra else None
+
+
 def avaliar_criterios(
     historico: Historico,
     atributos: Atributos,
@@ -130,6 +134,6 @@ def avaliar_criterios(
         oferta,
         len(ganhos),
         len(perdidos),
-        "insuficiente" if len(registros) < minimo_amostra else None,
+        aviso_de_amostra(len(registros), minimo_amostra),
         tuple(avaliacoes),
     )
