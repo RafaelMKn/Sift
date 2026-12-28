@@ -17,6 +17,7 @@ import io
 import json
 import os
 import re
+import unicodedata
 import zipfile
 from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager, suppress
@@ -97,9 +98,11 @@ _CEP_SOLTO = re.compile(r"(?<![0-9])[0-9]{2}\.?[0-9]{3}-[0-9]{3}(?![0-9]|[.-][0-
 # A escrita de um CNPJ: os 14 dígitos corridos, ou com a raiz separada da filial.
 _CNPJ_ESCRITO = re.compile(
     r"[0-9]{14}"
-    r"|[0-9]{2}(?: *\. *| +)?[0-9]{3}(?: *\. *| +)?[0-9]{3}(?: */ *| +)"
+    r"|[0-9]{2}(?: *[.-] *| +)?[0-9]{3}(?: *[.-] *| +)?[0-9]{3}(?: *[/-] *| +)"
     r"[0-9]{4}(?: *- *| +)?[0-9]{2}"
 )
+# Um CNPJ escrito num texto lido, a partir de qualquer grupo de dígitos (#562).
+_CNPJ_NA_PAGINA = re.compile(r"(?<![0-9])(?=([0-9](?:[ ./-]*+[0-9]){13})(?![0-9]))")
 _DDD_ANTES = re.compile(r"(?:\(0?[1-9][0-9]\) ?|(?<![0-9])0?[1-9][0-9][ -])$")
 _DDD_DEPOIS = re.compile(r" ?\(0?([1-9][0-9])\)(?! ?[0-9])")
 # O que pode vir antes do número no mesmo grupo de dígitos: país, tronco e operadora.
@@ -480,17 +483,44 @@ class _Contatos:
         return achados
 
     def tem(self, texto: str) -> bool:
-        """Lê como o export lê (#463). O que não dá para ler conta como contato."""
+        """Lê como o export lê (#463) e como o extrator lê (#562).
+
+        O que não dá para ler conta como contato.
+        """
         if not self:
             return False
         for parte in _partes(texto):
             lidas = leituras(parte)
-            if lidas is None or self._em_alguma(lidas):
+            if lidas is None or self._em_alguma(lidas) or self._o_extrator_le(parte):
                 return True
-        return self._em_alguma(map(legivel, _folhas(texto)))
+        folhas = [*_folhas(texto)]
+        return self._em_alguma(map(legivel, folhas)) or any(
+            map(self._o_extrator_le, folhas)
+        )
 
     def _em_alguma(self, lidas: Iterable[str]) -> bool:
         return any(self._trechos(c) or self._trechos(arroba_desfeita(c)) for c in lidas)
+
+    def _o_extrator_le(self, texto: str) -> bool:
+        """O extrator do produto, no texto como está, devolve um contato do alvo."""
+        # O texto inteiro é a leitura do produto; os lotes passam do limite dela.
+        for lote in dict.fromkeys((texto, *_em_lotes(_limpar(texto)))):
+            achados = extrair_contatos(lote)
+            if any(self._e_telefone(t["e164"]) for t in achados["telefones"]):
+                return True
+            if any(e["email"] in self._padroes for e in achados["emails"]):
+                return True
+        return False
+
+    def _e_telefone(self, e164: str) -> bool:
+        """O número que o extrator devolve é um dos telefones do alvo."""
+        if len(e164) in (12, 13) and e164.startswith("55"):
+            ddd, local = e164[2:4], e164[4:]
+            return any(
+                dele in ("", ddd) and local in {numero, _sem_o_nono(numero) or numero}
+                for dele, numero in self._telefones
+            )
+        return e164.lstrip("0") in self._outros
 
     # -------------------------------------------------------------- tirar
     def _trocar(self, texto: str) -> str:
@@ -573,6 +603,26 @@ def _na_pagina(contatos: _Contatos, pagina: str) -> bool:
     if contatos.tem(pagina):
         return True
     return contatos.tem(_ENTRE_TEXTOS.join(_lidos_da_pagina(pagina)))
+
+
+def _separando_invisiveis(texto: str) -> str:
+    """O texto com um espaço no lugar de cada caractere invisível."""
+    invisiveis = (c for c in set(texto) if unicodedata.category(c) == "Cf")
+    return texto.translate({ord(c): " " for c in invisiveis})
+
+
+def cnpjs_da_pagina(pagina: str) -> set[str]:
+    """Os CNPJs escritos em qualquer parte de uma página, lida como o contato é lido."""
+    textos = (pagina, _ENTRE_TEXTOS.join(_lidos_da_pagina(pagina)))
+    escritos = (
+        escrito
+        for texto in textos
+        # O invisível vira espaço, em vez de sumir: não cola o CNPJ ao número do lado.
+        for parte in _partes(_separando_invisiveis(texto))
+        for lido in (parte, *(leituras(parte) or ()))  # como está e como se lê
+        for escrito in _CNPJ_NA_PAGINA.findall(lido)
+    )
+    return {d for e in escritos if _cnpj(d := re.sub(r"[^0-9]", "", e))}
 
 
 def _contatos_de(tabelas: banco.Tabelas, alvo: banco.Alvo) -> _Contatos:

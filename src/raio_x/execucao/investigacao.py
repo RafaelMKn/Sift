@@ -25,6 +25,7 @@ from raio_x.empresas import ServicoEmpresas
 from raio_x.erros import ReferenciaInexistente
 from raio_x.execucao.captura import (
     LeitorComCaptura,
+    conteudo_para_snapshot,
     limites_do_transporte,
     registrar_leitura,
 )
@@ -32,6 +33,7 @@ from raio_x.execucao.ciclo import Ciclo
 from raio_x.execucao.eventos import agora_utc, instante_iso, novo_id
 from raio_x.execucao.exclusao_contato import (
     Reconhecedor,
+    cnpjs_da_pagina,
     descartar_lidas,
     retomar_descarte,
 )
@@ -616,18 +618,13 @@ class ServicoInvestigacao:
         linha = self._alvo(run) if reconhecedor.apagados else None
         if not linha:
             return False
-        paginas = leitura.paginas if leitura else ()
+        cnpjs: set[str] = set()
+        for p in leitura.paginas if leitura else ():
+            if p.dados:  # só a página que seria guardada, inteira
+                cnpjs.update(c.valor for c in p.dados.cnpjs if isinstance(c, Campo))
+                cnpjs |= cnpjs_da_pagina(conteudo_para_snapshot(p.pagina).decode())
         # Uma página só segue redirecionamento dentro do próprio domínio; os de fora estão em `vistos`.
-        alvos = reconhecedor.candidato(linha).alvos(
-            {dominio, *vistos},
-            {
-                c.valor
-                for p in paginas
-                if p.dados
-                for c in p.dados.cnpjs
-                if isinstance(c, Campo)
-            },
-        )
+        alvos = reconhecedor.candidato(linha).alvos({dominio, *vistos}, cnpjs)
         if not alvos:
             return False
         analises = AnaliseSqlite(self.arm, self.ws)

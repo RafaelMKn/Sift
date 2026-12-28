@@ -2,6 +2,8 @@
 
 import json
 import sqlite3
+import sys
+import unicodedata
 import zlib
 from contextlib import closing
 
@@ -11,6 +13,7 @@ from exclusao_suporte import EMAIL, SITE, TEL, WS_A, Banco, linhas, tem_contato
 from raio_x.contatos import extrair_contatos
 from raio_x.empresas import Alvo, ServicoEmpresas
 from raio_x.execucao.exclusao_contato import _Contatos, apagar_contato
+from raio_x.exportar.texto import legivel
 from raio_x.listas.bloqueio import MotivoDoBloqueio, TipoDeBloqueio
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.site.extracao import extrair
@@ -129,6 +132,31 @@ def _valor(saida, claim_id: str) -> str:
         pytest.param(TEL, {"telefone": "(11) 5555-0198"}, id="um-digito-diferente"),
         pytest.param(TEL, {"telefone": "(21) 5555-0199"}, id="mesmo-local-outro-ddd"),
         pytest.param(TEL, {"telefone": "(11) 95555-0199"}, id="celular-contem-o-fixo"),
+        pytest.param(
+            TEL,
+            {"descricao": "Documento 55550199-0001-13"},
+            id="documento-de-outra-empresa-4",
+        ),
+        pytest.param(
+            TEL,
+            {"descricao": "Documento 55-550-199-0001-13"},
+            id="documento-de-outra-empresa-5",
+        ),
+        pytest.param(
+            TEL,
+            {"descricao": "Documento (55 550 199/0001-13)"},
+            id="documento-de-outra-empresa-6",
+        ),
+        pytest.param(
+            TEL,
+            {"descricao": "Documento 55550199\u00a00001-13"},
+            id="documento-de-outra-empresa-7",
+        ),
+        pytest.param(
+            TEL,
+            {"descricao": "Pedido 9911\u200b55550199"},
+            id="fim-de-um-numero-maior-2",
+        ),
         pytest.param(TEL, {"email": "vendas@loja.example.net"}, id="mesmo-dominio"),
         pytest.param(
             TEL, {"email": "pre.atendimento@loja.example.net"}, id="email-que-contem"
@@ -496,3 +524,145 @@ def test_issue_562_no_texto_guardado_o_telefone_sai_seja_qual_for_o_texto_ao_lad
     assert feito.outros_alvos == (VIZINHA,)
     ficaram = [c for c in textos if "95555" in _valor(tmp_path, f"{VIZINHA.id}-{c}")]
     assert ficaram == []
+
+
+_EMAIL_LIDO = "atendimento@padaria-sintetica.test"
+_AO_LADO = ("\u200b", "\ufeff", "\u202c", "\u32c0")
+
+
+def _o_extrator_le(texto: str) -> set[str]:
+    achados = extrair_contatos(texto)
+    telefones = {t["e164"] for t in achados["telefones"]}
+    return telefones | {e["email"] for e in achados["emails"]}
+
+
+def _lidos_na_pagina(html: str) -> set[str]:
+    emails = {c.valor for c in extrair("https://example.com/", html).emails}
+    return _telefones_que_o_produto_le(html) | emails
+
+
+def test_issue_562_todo_contato_do_alvo_que_o_produto_le_conta():
+    todos = [chr(i) for i in range(sys.maxunicode + 1) if not 0xD800 <= i <= 0xDFFF]
+    um_de_cada = {unicodedata.category(c): c for c in todos}.values()
+    vizinhos = {c for c in todos if legivel(c) != c} | set(um_de_cada)
+    contatos = _Contatos()
+    contatos.juntar("telefone", _CELULAR)
+    contatos.juntar("telefone", "(11) 5555-0199")
+    contatos.juntar("telefone", "0800 765 4321")
+    contatos.juntar("email", _EMAIL_LIDO)
+    moldes = [
+        (molde, esperado)
+        for fone, esperado in (
+            (_CELULAR, "5511955550199"),
+            ("1155550199", "551155550199"),
+            ("0800 765 4321", "08007654321"),
+        )
+        for molde in (
+            fone + "{c}",
+            fone + "{c}0800 123 4567",
+            fone + "{c}x",
+            fone + "{c}.1",
+            "0800 123 4567{c}" + fone,
+            "x{c}" + fone,
+            "1.{c}" + fone,
+        )
+    ]
+    moldes += [("{c}x " + _EMAIL_LIDO + "{c}x", _EMAIL_LIDO)]
+
+    lidos = [
+        texto
+        for c in sorted(vizinhos)
+        for molde, esperado in moldes
+        if esperado in _o_extrator_le(texto := molde.format(c=c))
+    ]
+
+    assert len(lidos) > len(vizinhos)
+    assert [ascii(t) for t in lidos if not contatos.tem(t)][:20] == []
+
+
+@pytest.mark.parametrize(
+    "html, contato",
+    [
+        pytest.param(
+            "<p>Ligue (11) 95555-0199{c}0800 123 4567</p>",
+            "5511955550199",
+            id="telefone-1",
+        ),
+        pytest.param(
+            "<p>Ligue (11) 95555-0199{c}24h</p>", "5511955550199", id="telefone-2"
+        ),
+        pytest.param(f"<p>Escreva: {_EMAIL_LIDO}{{c}}x</p>", _EMAIL_LIDO, id="email"),
+    ],
+)
+def test_issue_562_a_pagina_em_que_o_produto_le_o_contato_do_alvo_sai(
+    tmp_path, html, contato
+):
+    alvo = _so_o_alvo(tmp_path, telefone=_CELULAR, email=_EMAIL_LIDO)
+    paginas = set()
+    for c in _AO_LADO:
+        assert contato in _lidos_na_pagina(html.format(c=c))
+        paginas.add(_com_pagina(tmp_path, alvo, html.format(c=c)))
+
+    apagar_contato(tmp_path, WS_A, alvo, autor="Pessoa", confirmar=True)
+
+    guardadas = _paginas(tmp_path)
+    assert paginas & set(guardadas) == set()
+    assert not [h for h in guardadas.values() if contato in _lidos_na_pagina(h)]
+
+
+def test_issue_562_no_texto_guardado_sai_o_telefone_que_o_produto_le(tmp_path):
+    textos = {
+        f"texto_{n}": f"Ligue {_CELULAR}{c}0800 123 4567"
+        for n, c in enumerate(_AO_LADO)
+    }
+    assert all("5511955550199" in _o_extrator_le(t) for t in textos.values())
+    alvo = _montar(tmp_path, _CELULAR, textos)
+
+    feito = apagar_contato(tmp_path, WS_A, alvo, autor="Pessoa", confirmar=True)
+
+    assert feito.outros_alvos == (VIZINHA,)
+    ficaram = [_valor(tmp_path, f"{VIZINHA.id}-{c}") for c in textos]
+    assert ficaram == ["[contato apagado]"] * len(textos)
+
+
+def test_issue_562_no_texto_livre_sai_so_o_telefone_do_alvo():
+    contatos = _Contatos()
+    contatos.juntar("telefone", _CELULAR)
+
+    for c in _AO_LADO:
+        resto = f"{c}0800 123 4567"
+        assert contatos.apagar(f"Ligue {_CELULAR}{resto}") == (
+            f"Ligue [contato apagado]{resto}"
+        )
+    outro = _Contatos()
+    outro.juntar("telefone", "(11) 5555-0199")
+    texto = "Fone 55115555 0199 47 fim"
+    assert "551155550199" in _o_extrator_le(texto)
+    assert outro.apagar(texto) == "Fone [contato apagado] 47 fim"
+
+
+def test_issue_562_o_contato_do_alvo_num_texto_de_um_json_conta():
+    contatos = _Contatos()
+    contatos.juntar("telefone", _CELULAR)
+    texto = "(11)\u00a095555-0199\u200b0800 123 4567"
+    assert "5511955550199" in _o_extrator_le(texto)
+
+    assert contatos.tem(json.dumps({"descricao": texto}))
+
+
+def test_issue_562_o_celular_do_alvo_que_o_produto_le_conta():
+    contatos = _Contatos()
+    contatos.juntar("telefone", "(11) 98888-0199")
+    texto = "https://wa.me/551188880199\u200b0800 123 4567"
+    assert "551188880199" in _o_extrator_le(texto)
+
+    assert contatos.tem(texto)
+
+
+def test_issue_562_o_que_o_produto_le_no_texto_inteiro_conta():
+    contatos = _Contatos()
+    contatos.juntar("email", _EMAIL_LIDO)
+    texto = f"x\u200b{_EMAIL_LIDO}\\\\.br"
+    assert _EMAIL_LIDO in _o_extrator_le(texto)
+
+    assert contatos.tem(texto)
