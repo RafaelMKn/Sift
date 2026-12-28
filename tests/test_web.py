@@ -639,7 +639,8 @@ def test_loja_expoe_contatos_do_registro_e_do_markdown(tmp_path):
     assert contatos["emails"] == [
         {"email": "sac@loja-a.example", "mailto": "mailto:sac@loja-a.example"}
     ]
-    assert c.get("/api/fila").json()["lojas"][0]["contatos"] == contatos
+    # A tela da fila não usa os contatos: eles só saem na rota da loja (#530).
+    assert c.get("/api/fila").json()["lojas"][0]["contatos"] is None
 
 
 def test_api_expoe_tipo_negocio_segmento_porte_e_alerta_g22_em_fila_loja_e_fit(

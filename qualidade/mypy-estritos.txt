@@ -28,6 +28,7 @@ raio_x.web.formato_dos_criterios
 raio_x.web.historico_icp
 raio_x.web.investigacoes
 raio_x.web.listas
+raio_x.web.lojas_contatos
 raio_x.web.processamento
 raio_x.web.prospeccoes
 raio_x.web.tarefas
