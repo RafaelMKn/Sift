@@ -1,4 +1,5 @@
 // As investigações da empresa, com o que cada uma deixou de lado (issue 492).
+import { motivoEmPalavras } from "../execucoes/investigacaoFrases";
 import { instante, ROTULO_EXECUCAO } from "../execucoes/rotulos";
 import type { Dossie, Evento, InvestigacaoDoDossie } from "./dossie";
 import { dia } from "./rotulos";
@@ -33,7 +34,7 @@ function Eventos({ eventos }: { eventos: readonly Evento[] }) {
         <li key={i}>
           <time dateTime={e.quando}>{instante(e.quando, false)}</time> ·{" "}
           {rotuloDoEvento(e.evento)}
-          {e.motivo !== null && ` · motivo: ${e.motivo}`}
+          {e.motivo !== null && ` · motivo: ${motivoEmPalavras(e.motivo)}`}
         </li>
       ))}
     </ol>

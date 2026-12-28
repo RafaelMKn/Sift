@@ -43,6 +43,11 @@ export const PARADAS = {
     natureza: "precisa_de_acao",
     frase: "O site não respondeu. Você pode retomar.",
   },
+  lease_expirado: {
+    natureza: "precisa_de_acao",
+    frase:
+      "A leitura parou no meio, por exemplo porque o computador dormiu. Você pode retomar.",
+  },
   // Só numa execução concluída, que não reabre: a frase não oferece retomar.
   site_nao_respondeu: {
     natureza: "precisa_de_acao",
@@ -59,6 +64,22 @@ export const FRASE_DESCONHECIDA = "Motivo não reconhecido.";
 
 const ehCodigoDeParada = (codigo: string | null): codigo is CodigoDeParada =>
   codigo !== null && Object.hasOwn(PARADAS, codigo);
+
+/** Os motivos de falha do servidor que não são códigos de parada (issue 537). */
+const FALHAS = new Map<string, string>([
+  ["limite_de_tentativas", "O limite de tentativas acabou."],
+  ["tempo_esgotado", "O tempo da leitura acabou."],
+  ["recusado_pela_politica", "A política de fontes não permite esta leitura."],
+  ["erro_interno", PARADAS.erro.frase],
+  ["falha_nao_classificada", PARADAS.erro.frase],
+]);
+
+/** O motivo de um evento que já passou: diz o que houve e não oferece uma ação. */
+export function motivoEmPalavras(codigo: string): string {
+  if (!ehCodigoDeParada(codigo))
+    return FALHAS.get(codigo) ?? FRASE_DESCONHECIDA;
+  return PARADAS[codigo].frase.replace(/ Você pode [^.]*\.$/, "");
+}
 
 const CLASSE_DA_NATUREZA: Record<Natureza, string> = {
   fim_normal: "ok",
@@ -153,6 +174,7 @@ const ESTADO_DA_PARADA = {
   fonte_indisponivel: "pausada",
   nome_nao_resolvido: "pausada",
   reserva_expirada: "pausada",
+  lease_expirado: "pausada",
   pausada: "pausada",
   cancelada: "cancelada",
   erro: "falhou",

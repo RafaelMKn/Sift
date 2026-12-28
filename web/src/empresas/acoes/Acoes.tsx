@@ -1,6 +1,14 @@
 // Atualizar e Reanalisar no dossiê: duas ações separadas, cada uma com a própria
 // confirmação (issue 492).
-import { type ReactNode, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { dados } from "../../execucoes/investigacaoFrases";
 import { semRepeticao } from "../../execucoes/teclado";
 import { plural } from "../../pages/ProspectarResumo";
@@ -67,6 +75,25 @@ const reanalise: Omit<Acao, "alvos"> = {
   },
 };
 
+/** A caixa da confirmação: se ela sair da tela com o foco dentro, ele volta ao botão. */
+function Painel({
+  botao,
+  children,
+}: {
+  botao: RefObject<HTMLButtonElement | null>;
+  children: ReactNode;
+}) {
+  const caixa = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const no = caixa.current;
+    // A limpeza roda antes de o nó sair: quem já levou o foco para fora fica onde está.
+    return () => {
+      if (no?.contains(document.activeElement)) botao.current?.focus();
+    };
+  }, [botao]);
+  return <div ref={caixa}>{children}</div>;
+}
+
 /** O botão da ação e, aberta, a confirmação dela logo abaixo. */
 function Botao({
   nome,
@@ -91,6 +118,10 @@ function Botao({
     botao.current?.focus();
     setAberta(false);
   };
+  // Sem a ação, a confirmação fecha de vez: não reabre sozinha se ela voltar (issue 537).
+  useEffect(() => {
+    if (parada) setAberta(false);
+  }, [parada]);
   return (
     <>
       <div className="emp-acoes">
@@ -108,7 +139,7 @@ function Botao({
         </button>
         <span id={id}>{impedimento ? `${texto} ${impedimento}` : texto}</span>
       </div>
-      {aberta && !parada && children(fechar)}
+      {aberta && !parada && <Painel botao={botao}>{children(fechar)}</Painel>}
     </>
   );
 }
