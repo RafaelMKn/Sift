@@ -234,6 +234,49 @@ def _recusado(acao, *args) -> None:
         acao(*args)
 
 
+def _recusou(acao, *args) -> bool:
+    """Se foi o gatilho que recusou: restrição da tabela ou nenhuma recusa não contam."""
+    try:
+        acao(*args)
+    except sqlite3.IntegrityError as erro:
+        return "registro_imutavel" in str(erro)
+    return False
+
+
+def _anulaveis(conexao, tabela: str) -> list[str]:
+    """As colunas que aceitam ficar vazias, lidas do banco."""
+    colunas = conexao.execute(f"PRAGMA table_info({tabela})")
+    return [nome for _, nome, _, obrigatoria, *_ in colunas if not obrigatoria]
+
+
+def _com_valor(conexao, tabela: str, coluna: str) -> tuple[str, tuple]:
+    """Uma linha com a coluna preenchida: sem valor não há o que esvaziar.
+
+    Onde nenhuma linha sintética tem valor, põe um, sem os gatilhos e sem os `CHECK`, e devolve
+    os dois antes da prova. O teste desfaz a transação no fim.
+    """
+    procurar = f"SELECT * FROM {tabela} WHERE workspace_id = ? AND {coluna} IS NOT NULL"  # noqa: S608
+    if conexao.execute(procurar, (WS,)).fetchone() is None:
+        _, filtro, valores = _linha(conexao, tabela)
+        gatilhos = conexao.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ?",
+            (tabela,),
+        ).fetchall()
+        for nome, _ in gatilhos:
+            conexao.execute(f"DROP TRIGGER {nome}")
+        conexao.execute("PRAGMA ignore_check_constraints = ON")
+        novo = {coluna: "valor-sintetico"}
+        assert _mudar(conexao, tabela, novo, filtro, valores) == 1
+        conexao.execute("PRAGMA ignore_check_constraints = OFF")
+        for _, sql in gatilhos:
+            conexao.execute(sql)
+    cursor = conexao.execute(procurar, (WS,))
+    colunas = [d[0] for d in cursor.description]
+    valores = cursor.fetchone()
+    assert valores is not None, (tabela, coluna)
+    return " AND ".join(f"{c} IS ?" for c in colunas), valores
+
+
 def _protegidas(sql_na_0019: str, colunas: list[str]) -> list[str]:
     """As colunas que o gatilho antigo protegia: as do `UPDATE OF`, ou todas."""
     lista = re.search(r"BEFORE UPDATE OF\s+(.+?)\s+ON\s", sql_na_0019, re.DOTALL)
@@ -317,6 +360,25 @@ def test_539_com_exclusao_em_andamento_o_resto_continua_recusado(
         for coluna in _protegidas(antigo, colunas):
             if coluna not in nova:
                 _recusado(_mudar, conexao, tabela, {coluna: OUTRO}, filtro, valores)
+        # Esvaziar não é passagem, nem nas colunas que a exclusão reescreve; só o trecho sai.
+        vazias = [
+            coluna
+            for coluna in _anulaveis(conexao, tabela)
+            if (coluna in nova or coluna in _protegidas(antigo, colunas))
+            and (tabela, coluna) != ("claim_evidence", "trecho")
+        ]
+        aceitas = [
+            coluna
+            for coluna in vazias
+            if not _recusou(
+                _mudar,
+                conexao,
+                tabela,
+                {coluna: None},
+                *_com_valor(conexao, tabela, coluna),
+            )
+        ]
+        assert aceitas == []
 
 
 @pytest.mark.parametrize("tabela", sorted(PASSAGENS))
@@ -343,20 +405,35 @@ def test_539_evento_aceita_o_resumo_apagado_no_lugar_do_marcador(banco):
         assert _mudar(conexao, "run_event", {"carga": carga}, filtro, valores) == 1
 
 
-@pytest.mark.parametrize(
-    "tabela",
-    ["claim_evidence", "evidence", "field_observation", "grafo_no", "registro_legado"],
-)
-def test_539_tabela_com_rowid_nao_muda_a_posicao_da_linha(banco, tabela):
+def _mudar_de_posicao(conexao, tabela: str) -> None:
+    _, filtro, valores = _linha(conexao, tabela)
+    conexao.execute(
+        f"UPDATE {tabela} SET rowid = rowid + 1000 WHERE {filtro}",  # noqa: S608
+        valores,
+    )
+
+
+def test_539_tabela_com_rowid_nao_muda_a_posicao_da_linha(banco_na_0019, banco):
+    # A lista sai do banco na 0019: as tabelas em que ela já recusava a mudança de posição.
+    paradas = []
+    for tabela in sorted(PASSAGENS):
+        with _desfeito(banco_na_0019 / ARQUIVO_TRANSACIONAL) as conexao:
+            # Tabela `WITHOUT ROWID` não tem a coluna: o SQLite responde com erro de operação.
+            try:
+                if _recusou(_mudar_de_posicao, conexao, tabela):
+                    paradas.append(tabela)
+            except sqlite3.OperationalError as erro:
+                assert "rowid" in str(erro), tabela
+    assert len(paradas) == 13
+
     with _desfeito(banco) as conexao:
         _exclusao(conexao)
-        _, filtro, valores = _linha(conexao, tabela)
-
-        with pytest.raises(sqlite3.IntegrityError, match="registro_imutavel"):
-            conexao.execute(
-                f"UPDATE {tabela} SET rowid = rowid + 1000 WHERE {filtro}",  # noqa: S608
-                valores,
-            )
+        soltas = [
+            tabela
+            for tabela in paradas
+            if not _recusou(_mudar_de_posicao, conexao, tabela)
+        ]
+        assert soltas == []
 
 
 # O registro -----------------------------------------------------------------------------
@@ -383,8 +460,7 @@ def test_539_um_alvo_tem_no_maximo_um_registro_em_vigor(banco, concluida):
     with _desfeito(banco) as conexao:
         _exclusao(conexao, concluida=concluida)
 
-        with pytest.raises(sqlite3.IntegrityError, match="UNIQUE"):
-            _outra_do_mesmo_alvo(conexao)
+        _recusado(_outra_do_mesmo_alvo, conexao)
 
 
 def test_539_outro_registro_entra_depois_que_o_alvo_e_liberado(banco):
@@ -476,3 +552,94 @@ def test_539_a_lista_de_paginas_nao_e_apagada_nem_reescrita(banco):
             filtro,
             valores,
         )
+
+
+# `INSERT OR REPLACE` -----------------------------------------------------------------------
+
+NOVO_REGISTRO = {
+    "workspace_id": WS,
+    "exclusao_id": "excl-nova",
+    "alvo_tipo": "company",
+    "alvo_id": "emp-9",
+    "autor": "pessoa-sintetica",
+    "criada_em": DEPOIS,
+}
+PAGINA = {"workspace_id": WS, "exclusao_id": "excl-1", "sha256": SHA}
+
+
+def _substituir(conexao, tabela: str, linha: dict) -> None:
+    marcas = ", ".join("?" * len(linha))
+    conexao.execute(
+        f"INSERT OR REPLACE INTO {tabela} ({', '.join(linha)}) VALUES ({marcas})",  # noqa: S608
+        tuple(linha.values()),
+    )
+
+
+def _conteudo(conexao, tabela: str) -> list[tuple]:
+    return conexao.execute(f"SELECT rowid, * FROM {tabela}").fetchall()  # noqa: S608
+
+
+@pytest.mark.parametrize(
+    ("concluida", "troca"),
+    [
+        (DEPOIS, {"exclusao_id": "excl-1"}),
+        (DEPOIS, {"exclusao_id": "excl-1", "alvo_id": "emp-1", "autor": "outra"}),
+        (DEPOIS, {"exclusao_id": "excl-1", "alvo_id": "emp-1"}),
+        (None, {"alvo_id": "emp-1"}),
+        (None, {"rowid": 1}),
+    ],
+    ids=[
+        "mesma-chave-outro-alvo",
+        "mesma-chave-outro-autor",
+        "concluida-volta-a-em-andamento",
+        "mesmo-alvo-outra-chave",
+        "posicao-de-outro-registro",
+    ],
+)
+def test_539_o_registro_nao_e_trocado_por_insercao(banco, concluida, troca):
+    with _desfeito(banco) as conexao:
+        # Por fora do Sift o `recursive_triggers` vem desligado: o REPLACE apaga sem DELETE.
+        assert conexao.execute("PRAGMA recursive_triggers").fetchone() == (0,)
+        _exclusao(conexao, concluida=concluida)
+        antes = _conteudo(conexao, "exclusao_de_contato")
+
+        linha = {**NOVO_REGISTRO, **troca}
+        _recusado(_substituir, conexao, "exclusao_de_contato", linha)
+
+        assert _conteudo(conexao, "exclusao_de_contato") == antes
+
+
+@pytest.mark.parametrize(
+    "troca",
+    [{}, {"sha256": "c" * 64, "rowid": 1}],
+    ids=["pagina-repetida", "posicao-de-outra-pagina"],
+)
+def test_539_a_lista_de_paginas_nao_e_trocada_por_insercao(banco, troca):
+    with _desfeito(banco) as conexao:
+        assert conexao.execute("PRAGMA recursive_triggers").fetchone() == (0,)
+        _exclusao(conexao)
+        _substituir(conexao, "exclusao_de_contato_pagina", PAGINA)
+        antes = _conteudo(conexao, "exclusao_de_contato_pagina")
+
+        linha = {**PAGINA, **troca}
+        _recusado(_substituir, conexao, "exclusao_de_contato_pagina", linha)
+
+        assert _conteudo(conexao, "exclusao_de_contato_pagina") == antes
+        _substituir(
+            conexao, "exclusao_de_contato_pagina", {**PAGINA, "sha256": "d" * 64}
+        )
+
+
+def test_539_rowid_nao_informado_nao_conta_como_posicao_ocupada(banco):
+    # O SQLite mostra -1 ao gatilho quando o comando não informa o `rowid`.
+    with _desfeito(banco) as conexao:
+        _substituir(conexao, "exclusao_de_contato", {**NOVO_REGISTRO, "rowid": -1})
+        outro = {**NOVO_REGISTRO, "exclusao_id": "excl-1", "alvo_id": "emp-1"}
+        _substituir(conexao, "exclusao_de_contato", outro)
+        _substituir(conexao, "exclusao_de_contato_pagina", {**PAGINA, "rowid": -1})
+        _substituir(
+            conexao, "exclusao_de_contato_pagina", {**PAGINA, "sha256": "d" * 64}
+        )
+
+        assert len(_conteudo(conexao, "exclusao_de_contato")) == 2
+        assert len(_conteudo(conexao, "exclusao_de_contato_pagina")) == 2

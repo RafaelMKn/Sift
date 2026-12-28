@@ -62,10 +62,12 @@ class SiteLido:
     analise: str = ""
     # Situações dos itens de Claims; vazio, o site não foi lido.
     situacoes: frozenset[str] = frozenset()
-    # As leituras do mesmo alvo depois da análise dada.
-    posteriores: Callable[[str], Iterable["SiteLido"]] = field(
+    # As leituras do mesmo alvo criadas depois da análise dada; sem ela, todas.
+    posteriores: Callable[[str | None], Iterable["SiteLido"]] = field(
         default=lambda _: (), repr=False
     )
+    # Quando acabou de ser lida a última página com CNPJ; `None` sem CNPJ ou sem o instante.
+    cnpj_em: datetime | None = None
 
     def encerra(self, dominio: str, evidencia: Evidence) -> bool:
         """Se esta leitura encerra uma confirmação: CNPJ no site, outro domínio ou sem o trecho.
@@ -78,6 +80,15 @@ class SiteLido:
             self.dominio != dominio
             or self.situacoes != {_SEM_CNPJ}
             or self.lido_em(evidencia) is None
+        )
+
+    def mostrou_cnpj_depois(self, dominio: str, em: datetime) -> bool:
+        """Se uma página do domínio com CNPJ só acabou de ser lida depois de `em` (#499).
+
+        A ordem de criação não basta: uma análise que já existia pode concluir depois.
+        """
+        return (
+            self.dominio == dominio and self.cnpj_em is not None and self.cnpj_em > em
         )
 
     def dominio_do_snapshot(self, snapshot_id: str) -> str | None:
@@ -190,7 +201,7 @@ def ler_site(
     *,
     analise: str = "",
     corrigido: Callable[[str], bool] = lambda _: False,
-    posteriores: Callable[[str], Iterable[SiteLido]] = lambda _: (),
+    posteriores: Callable[[str | None], Iterable[SiteLido]] = lambda _: (),
 ) -> SiteLido:
     """`resultados_dos_claims` são os itens do passo de Claims: sem nenhum, o site não foi lido.
 
@@ -226,6 +237,14 @@ def ler_site(
         analise,
         situacoes,
         posteriores,
+        cnpj_em=max(
+            (
+                datetime.fromisoformat(lida["concluida_em"])
+                for lida in (item["conteudo"] for item in resultados_dos_claims)
+                if lida["situacao_do_site"] != _SEM_CNPJ and "concluida_em" in lida
+            ),
+            default=None,
+        ),
     )
 
 
@@ -254,9 +273,13 @@ def vigente(
     if vence_em is None:
         return None
     # O que uma leitura encerrou não volta quando o site volta a ser como antes.
+    confirmada_em = datetime.fromisoformat(linha["criado_em"])
     if any(
         leitura.encerra(site.dominio, evidencia)
         for leitura in site.posteriores(linha["leitura"])
+    ) or any(
+        leitura.mostrou_cnpj_depois(site.dominio, confirmada_em)
+        for leitura in site.posteriores(None)
     ):
         return None
     return ConfirmacaoVigente(_confirmacao(linha), evidencia, vence_em)

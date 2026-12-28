@@ -195,7 +195,7 @@ A tela `/estrategia` e as rotas `/api/estrategia` entregam a issue #329 e os pes
 
 `GET /api/estrategia/{politica,icp,pesos}/previa?versao=N` mostra o efeito do rascunho sobre o que já está gravado. Não grava nada e usa as mesmas regras da qualificação e do ranking.
 
-- **Limiar e ICP:** compara o estado de cada par de empresa e oferta, hoje e com o rascunho. A amostra tem até 50 pares, sempre os mesmos para os mesmos dados (`TETO_DA_PREVIA`), e a resposta traz o total.
+- **Limiar e ICP:** compara o estado de cada par de empresa e oferta, hoje e com o rascunho. A amostra tem até 200 pares, sempre os mesmos para os mesmos dados (`TETO_DA_PREVIA`), e a resposta traz o total. Ela é lida em lote numa foto do banco, sem segurar quem grava (#499).
 - **Pesos:** compara posição e nota no ranking inteiro de cada oferta. Usa os valores guardados no ranking; uma mudança nas empresas só aparece depois de gerar o ranking de novo.
 - Se o ranking gravado não for das versões em uso, a resposta diz `desatualizado` e não há prévia dele.
 - Sem par qualificado, a tela diz que não há o que comparar.
