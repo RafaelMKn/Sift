@@ -87,6 +87,68 @@ ESPERADO = {
     ),
 }
 
+# As demais tabelas, que o cenário não enche com o contato. Tabela nova não está em nenhuma das
+# duas listas: o teste cai até alguém decidir se ela pode guardar contato.
+_COM_TESTE_PROPRIO = """
+    contact_block icp icp_historico icp_historico_linha icp_historico_proposta migracao_lead
+    registro_legado
+"""
+_SEM_TEXTO_DE_FORA = """
+    chave_de_marca disjuntor_fonte exclusao_de_contato exclusao_de_contato_pagina export_member
+    export_member_campo gate_result gate_result_claim gate_result_evidencia grafo_descarte
+    icp_ativacao list_membership_evento lote_ativo oportunidade oportunidade_claim
+    oportunidade_claim_evidencia oportunidade_contraindicacao_claim oportunidade_fit
+    oportunidade_fit_evidencia oportunidade_vigencia orcamento orcamento_gasto orcamento_reserva
+    orcamento_vez orcamento_violacao posse_orquestrador qualification qualification_execucao
+    qualification_policy qualification_policy_ativacao qualification_vigencia ranking_item
+    ranking_policy ranking_policy_ativacao ranking_result ranking_vigencia schema_migracao snapshot
+"""
+FORA_DO_CENARIO = {
+    *(("sift", t) for t in (_COM_TESTE_PROPRIO + _SEM_TEXTO_DE_FORA).split()),
+    ("snapshots", "descarte_pagina"),
+    ("snapshots", "schema_migracao"),
+}
+
+# O que o banco nunca deixa a exclusão trocar, e o que cada uma guarda. Só `icp` e o histórico de
+# vendas guardam texto de fora, e com o contato num deles o comando recusa. Tabela nova sem troca
+# prevista derruba o teste até alguém dizer aqui o que ela guarda.
+SEM_TROCA = {
+    ("sift", "chave_de_marca"): "chave sorteada do alvo, que o comando apaga inteira",
+    ("sift", "contact_block"): "o valor bloqueado, que continua valendo (item 8)",
+    ("sift", "disjuntor_fonte"): "nome da fonte e contadores",
+    (
+        "sift",
+        "exclusao_de_contato",
+    ): "alvo, datas e autor, conferido para não ter contato",
+    ("sift", "exclusao_de_contato_pagina"): "resumo de página a apagar",
+    ("sift", "export_member"): "alvo, identificadores e motivo em código",
+    ("sift", "export_member_campo"): "nome do campo e identificadores, sem o valor",
+    ("sift", "gate_result"): "nome do gate, resultado e código",
+    ("sift", "icp"): "critérios digitados; com o contato num deles, o comando recusa",
+    ("sift", "icp_historico"): "identificador e data",
+    ("sift", "icp_historico_linha"): "linha da planilha de vendas; o comando recusa",
+    ("sift", "icp_historico_proposta"): "proposta feita do histórico; o comando recusa",
+    ("sift", "list_membership_evento"): "presença na lista e motivo em código",
+    ("sift", "oportunidade_claim_evidencia"): "identificadores",
+    ("sift", "oportunidade_contraindicacao_claim"): "identificadores",
+    ("sift", "oportunidade_fit_evidencia"): "identificadores",
+    ("sift", "oportunidade_vigencia"): "identificador e data",
+    ("sift", "orcamento"): "limites e contadores",
+    ("sift", "orcamento_gasto"): "identificadores e contadores",
+    ("sift", "orcamento_reserva"): "identificadores e contadores",
+    ("sift", "orcamento_violacao"): "dimensão e contadores",
+    ("sift", "posse_orquestrador"): "quem está executando",
+    ("sift", "qualification_execucao"): "identificadores e data",
+    ("sift", "qualification_policy"): "limiar numérico",
+    ("sift", "qualification_vigencia"): "identificador e data",
+    ("sift", "ranking_item"): "alvo, posição, pontos e contribuições",
+    ("sift", "ranking_policy"): "pesos numéricos",
+    ("sift", "ranking_result"): "identificadores, versões e resumo do conteúdo",
+    ("sift", "ranking_vigencia"): "identificador e data",
+    ("sift", "snapshot"): "resumo e tamanho da página",
+    ("snapshots", "conteudo"): "a página, que o comando apaga inteira",
+}
+
 
 def sha(texto: str) -> str:
     return hashlib.sha256(texto.encode()).hexdigest()

@@ -8,7 +8,7 @@ from duravel_sintetico import WS
 from test_confirmacao_de_site import cenario, confirmacoes, confirmar, evidencia
 from test_investigacao_servico import A, Servidor, servico, site
 from test_issue_477_porta import P2, abrir, apagar, iniciar, nova_prospeccao
-from test_qualificacao_servico import TRECHO, Cenario, pagina
+from test_qualificacao_servico import OUTRO_CNPJ, TRECHO, Cenario, pagina
 
 from raio_x.execucao.exclusao_contato import desfazer_exclusao
 from raio_x.execucao.qualificacao import ServicoQualificacao
@@ -34,7 +34,8 @@ def preparar(saida):
     """O alvo lido e um candidato novo sem CNPJ, que a porta não reconhece como ele."""
     with abrir(saida) as arm:
         c = Cenario(arm, com_ia=False)
-        [run] = nova_prospeccao(arm, P2, (7,))
+        # Outro CNPJ: sem ele, o site de um alvo apagado nem é lido.
+        [run] = nova_prospeccao(arm, P2, (7,), cnpj=OUTRO_CNPJ)
         lidas = guardadas(arm)
     apagar(saida, c.alvo)
     return c, run, lidas

@@ -55,6 +55,10 @@ class ExclusaoRecusada(ErroSift, ValueError):
     """Exclusão ou liberação recusada antes de gravar. A mensagem não repete contato nem chave."""
 
 
+class ExclusaoIncompleta(ErroPersistencia):
+    """Parte já foi apagada e o resto falta: repetir o comando termina (#477, item 9)."""
+
+
 class ReferenciaInexistente(ErroPersistencia):
     """A gravação aponta para uma entidade que não existe no Workspace informado."""
 

@@ -177,12 +177,14 @@ A tela `/estrategia` e as rotas `/api/estrategia` entregam a issue #329 e os pes
 | Campo | `um_de` | `comeca_com` |
 |---|---|---|
 | `uf` | duas letras maiúsculas (`SP`) | uma ou duas letras maiúsculas |
-| `municipio_codigo` | letras e números, até 16 | o mesmo |
+| `municipio_codigo` | letras e números, até 16, com até 7 dígitos | o mesmo |
 | `cnae_principal` | 7 dígitos (`8630503`) | até 7 dígitos (`8630`) |
-| `telefone` | 8 a 15 dígitos, com o código do país | até 15 dígitos |
-| `email` | endereço em minúsculas, sem espaços | começo em minúsculas, sem espaços |
-| `perfil_social` | `rede/nome` em minúsculas (`instagram/loja`) | começo nesse formato |
+| `telefone` | não aceito | 1 a 4 dígitos, o país e o DDD (`5521`) |
+| `email` | não aceito | só a parte antes do `@` (com ou sem ele no fim), em minúsculas, sem espaços, com até 7 dígitos |
+| `perfil_social` | `rede/nome` em minúsculas (`instagram/loja`), com até 7 dígitos | começo nesse formato |
 | `tipo_negocio` | `ecommerce`, `b2b_servicos`, `clinica`, `saas` ou `outro` | começo de um deles |
+
+`presente` vale para todos os campos. Nenhum critério aceita um contato inteiro (#477): telefone e e-mail não têm `um_de`, e nenhum valor passa de 7 dígitos, contando os separados por ponto, traço, sublinhado ou barra. A conferência vale ao salvar e ao ativar, nas três listas.
 
 - Um pedido de ICP aceita até 50 critérios por lista, com até 2000 caracteres cada.
 - A ativação leva a versão que a tela mostrava como ativa. Se ela mudou, a API responde `409` (`estrategia_mudou`) e nada é ativado. A conferência e a ativação são um passo só dentro de um processo; dois processos sobre o mesmo banco não se travam.

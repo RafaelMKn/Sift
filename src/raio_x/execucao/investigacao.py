@@ -4,9 +4,10 @@ import copy
 import json
 import time
 from collections.abc import Callable, Sequence
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpcore
 import httpx
@@ -21,10 +22,14 @@ from raio_x.db.sqlite_orcamento import OrcamentoSqlite, _reserva_vale
 from raio_x.db.sqlite_posse import PosseSqlite
 from raio_x.empresas import ServicoEmpresas
 from raio_x.erros import ReferenciaInexistente
-from raio_x.execucao.analise_modelo import Passo
-from raio_x.execucao.captura import LeitorComCaptura, limites_do_transporte
+from raio_x.execucao.captura import (
+    LeitorComCaptura,
+    limites_do_transporte,
+    registrar_leitura,
+)
 from raio_x.execucao.ciclo import Ciclo
 from raio_x.execucao.eventos import agora_utc, instante_iso, novo_id
+from raio_x.execucao.exclusao_contato import Reconhecedor, descartar_lidas
 from raio_x.execucao.fila import Fila
 from raio_x.execucao.grafo import ServicoGrafo
 from raio_x.execucao.investigacao_limites import LimitesDaInvestigacao
@@ -79,8 +84,9 @@ from raio_x.orquestracao import (
 from raio_x.orquestracao.disjuntor import EVENTO_DE_ADIAMENTO, chave_da_fonte
 from raio_x.pistas import Node, PolicyGate
 from raio_x.site.reuso import Modo
-from raio_x.site.conector import ResolvedorNoPrazo, abrir_transporte
-from raio_x.site.manifesto import MANIFESTO
+from raio_x.site.conector import LeituraDoSite, ResolvedorNoPrazo, abrir_transporte
+from raio_x.site.extracao import Campo
+from raio_x.site.manifesto import FONTE_SITES, MANIFESTO
 from raio_x.site.rede import Resolvedor, resolver_sistema
 from raio_x.site.transporte import EstadoPorDominio, Limites, Transporte
 
@@ -119,6 +125,24 @@ class _FilaInvestigacao(Fila):
         return super().concluir(item, resultado=resultado)
 
 
+class _Vistos:
+    """Os sites que o transporte de uma leitura pediu, redirecionamentos inclusive (#477)."""
+
+    def __init__(self) -> None:
+        self._hosts: set[str] = set()
+
+    def avaliar(self, url: str) -> dict[str, Any]:
+        """O guardrail de URL, anotando o site pedido."""
+        with suppress(ValueError):
+            if host := urlsplit(url).hostname:
+                self._hosts.add(host)
+        return avaliar_url(url)
+
+    def retirar(self) -> set[str]:
+        hosts, self._hosts = self._hosts, set()
+        return hosts
+
+
 def _dns_simulado(_host: str, _porta: int = 443) -> list[str]:
     return ["93.184.216.34"]
 
@@ -141,7 +165,13 @@ class TransporteDeTeste:
     def _dormir(self, segundos: float) -> None:
         self._tempo += segundos
 
-    def abrir(self, cliente: httpx.Client | None, limites: Limites) -> Transporte:
+    def abrir(
+        self,
+        cliente: httpx.Client | None,
+        limites: Limites,
+        *,
+        guardrail_url: Callable[[str], dict[str, Any]] = avaliar_url,
+    ) -> Transporte:
         return abrir_transporte(
             limites,
             cliente=cliente,
@@ -149,6 +179,7 @@ class TransporteDeTeste:
             relogio=self._relogio,
             dormir=self._dormir,
             estado=self._estado,
+            guardrail_url=guardrail_url,
         )
 
     def cliente(self) -> httpx.Client:
@@ -181,7 +212,13 @@ class TransporteReal:
         self._desde = time.monotonic()
         self._estado = EstadoPorDominio(time.monotonic, time.sleep)
 
-    def abrir(self, _cliente: httpx.Client | None, limites: Limites) -> Transporte:
+    def abrir(
+        self,
+        _cliente: httpx.Client | None,
+        limites: Limites,
+        *,
+        guardrail_url: Callable[[str], dict[str, Any]] = avaliar_url,
+    ) -> Transporte:
         if time.monotonic() - self._desde >= _VALIDADE_DO_ESTADO_S:
             self._renovar_estado()
         return abrir_transporte(
@@ -189,6 +226,7 @@ class TransporteReal:
             resolvedor_dns=self._dns,
             rede=self._rede,
             estado=self._estado,
+            guardrail_url=guardrail_url,
         )
 
     def cliente(self) -> nullcontext[None]:
@@ -205,6 +243,11 @@ TRANSPORTES_PERMITIDOS: tuple[type, ...] = (TransporteDeTeste, TransporteReal)
 def _codigo(estado: str, eventos: list[Linha], itens: list[Linha]) -> str | None:
     if estado in {"na_fila", "rodando", "pausando", "cancelando"}:
         return None
+    if any(
+        e["evento"] == "leitura_do_site" and e["carga"]["codigo"] == "contato_apagado"
+        for e in eventos
+    ):
+        return "contato_apagado"
     if estado == "cancelada":
         return estado
     if estado == "falhou":
@@ -222,6 +265,32 @@ def _codigo(estado: str, eventos: list[Linha], itens: list[Linha]) -> str | None
         if any(e["evento"] == EVENTO_DE_ADIAMENTO for e in eventos):
             return "fonte_indisponivel"
     return codigo
+
+
+def paginas_reaproveitadas(
+    arm: ArmazenamentoSqlite, ws: str, db: AnaliseSqlite, investigacao: str
+) -> list[str]:
+    """As páginas que a investigação reaproveitou de outra, que o item dela não vincula.
+
+    A consulta é a mesma do reuso, e só vale a leitura da mesma data que o evento gravou:
+    uma captura mais nova ou mais velha não é a que esta investigação usou.
+    """
+    usadas = {
+        datetime.fromisoformat(e["carga"]["capturado_em"])
+        for e in arm.execucao.listar_eventos(ws, "investigation_run", investigacao)
+        if e["evento"] == "leitura_do_site" and e["carga"]["codigo"] == "reaproveitada"
+    }
+    ids: list[str] = []
+    if not usadas:
+        return ids
+    for dominio in db.dominios_sem_vinculo(investigacao):
+        linhas = LeiturasSqlite(arm).ultima(
+            ws, dominio, fonte=FONTE_SITES, politica=MANIFESTO.politica
+        )
+        datas = [datetime.fromisoformat(x["capturado_em"]) for x in linhas]
+        if datas and min(datas) in usadas:
+            ids.extend(str(x["snapshot_id"]) for x in linhas)
+    return ids
 
 
 def _uso(saldo: Linha | None, run: str) -> UsoDoOrcamento | None:
@@ -479,38 +548,91 @@ class ServicoInvestigacao:
             raise AlvoComContatoApagado
         return novos
 
-    def _sem_leitura(self, runs: Sequence[str]) -> bool:
-        """Algum destes runs é de um alvo com exclusão de contato em vigor (#477).
+    def _reconhecedor(self) -> Reconhecedor:
+        return Reconhecedor(
+            self.arm,
+            self.ws,
+            lambda run: (self._alvo(run) or {}).get("identidade"),
+            self._dominios,
+        )
 
-        Vale o alvo que os dados do candidato já dão e o que uma análise anterior da mesma
-        identidade resolveu, por exemplo com o CNPJ que só o site mostrava.
+    def _ligados(self, reconhecedor: Reconhecedor, run: str) -> set[tuple[str, str]]:
+        """Os alvos com exclusão em vigor a que os dados e os sites do run já o ligam."""
+        linha = self._alvo(run) if reconhecedor.apagados else None
+        if not linha:
+            return set()
+        return reconhecedor.candidato(linha).alvos(self._dominios(run))
+
+    def _sem_leitura(self, runs: Sequence[str]) -> bool:
+        """Algum destes runs é de um alvo com exclusão de contato em vigor (#477)."""
+        if not runs:
+            return False
+        reconhecedor = self._reconhecedor()
+        return any(self._ligados(reconhecedor, run) for run in runs)
+
+    def _anotar_recusa(self, run: str) -> None:
+        """O motivo e o pedido de cancelamento, gravados junto com a anotação das páginas."""
+        linha = self.arm.execucao.obter_execucao(self.ws, run)
+        if not linha or linha["estado"] in ESTADOS_TERMINAIS:
+            return
+        registrar_leitura(self.eventos, self.ws, run, "contato_apagado")
+        if linha["estado"] != "cancelando":
+            self.ciclo.pedir_cancelamento(self.ws, run)
+
+    def _descartar_e_cancelar(
+        self, run: str, alvos: set[tuple[str, str]], reaproveitadas: Sequence[str]
+    ) -> None:
+        descartar_lidas(
+            self.arm,
+            self.ws,
+            alvos,
+            run,
+            agora=self.agora,
+            reaproveitadas=reaproveitadas,
+            anotar=lambda: self._anotar_recusa(run),
+        )
+
+    def _recusar_leitura(
+        self,
+        run: str,
+        vistos: set[str],
+        dominio: str,
+        leitura: LeituraDoSite | None,
+        reaproveitada: bool,
+    ) -> bool:
+        """Se a leitura em curso se liga a um alvo com exclusão em vigor (#477, item 7).
+
+        Ligando, descarta as páginas da investigação e pede o cancelamento dela.
         """
-        apagados = self.arm.evidencias.listar_alvos_apagados(self.ws)
-        if not apagados or not runs:
+        reconhecedor = self._reconhecedor()
+        linha = self._alvo(run) if reconhecedor.apagados else None
+        if not linha:
+            return False
+        paginas = leitura.paginas if leitura else ()
+        # Uma página só segue redirecionamento dentro do próprio domínio; os de fora estão em `vistos`.
+        alvos = reconhecedor.candidato(linha).alvos(
+            {dominio, *vistos},
+            {
+                c.valor
+                for p in paginas
+                if p.dados
+                for c in p.dados.cnpjs
+                if isinstance(c, Campo)
+            },
+        )
+        if not alvos:
             return False
         analises = AnaliseSqlite(self.arm, self.ws)
-        identidades = {
-            origem["identidade"]
-            for tipo, alvo_id in apagados
-            for _, escopo, _ in analises.preparacoes_do_alvo(
-                Passo.PREPARAR, tipo, alvo_id
-            )
-            if (origem := self._alvo(escopo))
-        }
-        return any(
-            linha["identidade"] in identidades
-            or self._estabelecimento_do_candidato(linha) in apagados
-            for run in runs
-            if (linha := self._alvo(run))
-        )
-
-    def _estabelecimento_do_candidato(self, linha: Linha) -> tuple[str, str] | None:
-        """A unidade do CNPJ do candidato. Sem CNPJ, a identidade já liga o candidato ao alvo."""
-        cnpj = json.loads(linha["dados"])["candidato"].get("cnpj")
-        unidade = cnpj and self.arm.empresas.obter_estabelecimento_por_cnpj(
-            self.ws, cnpj
-        )
-        return ("establishment", unidade["establishment_id"]) if unidade else None
+        usadas = paginas_reaproveitadas(self.arm, self.ws, analises, run)
+        if reaproveitada:
+            usadas += [
+                str(x["snapshot_id"])
+                for x in LeiturasSqlite(self.arm).ultima(
+                    self.ws, dominio, fonte=FONTE_SITES, politica=MANIFESTO.politica
+                )
+            ]
+        self._descartar_e_cancelar(run, alvos, usadas)
+        return True
 
     def _dominios(self, run: str) -> list[str]:
         destinos = {
@@ -844,14 +966,12 @@ class ServicoInvestigacao:
             lidas[p] = self._meta_atingida(p)
         return lidas[p]
 
-    def _cancelar_sem_ler(self, run: str, estado: str) -> bool:
-        """Cancela, sem ler o site, a leitura enfileirada antes de o contato ser apagado (#477)."""
-        if not self._sem_leitura([run]):
-            return False
-        if estado != "cancelando":
-            self.ciclo.pedir_cancelamento(self.ws, run)
+    def _cancelar_sem_ler(self, run: str, alvos: set[tuple[str, str]]) -> None:
+        """Cancela sem ler o site e descarta o que a investigação já tinha guardado (#477)."""
+        analises = AnaliseSqlite(self.arm, self.ws)
+        usadas = paginas_reaproveitadas(self.arm, self.ws, analises, run)
+        self._descartar_e_cancelar(run, alvos, usadas)
         self.ciclo.fechar_pedido(self.ws, run)
-        return True
 
     def executar(self, investigation_run_id: str) -> None:
         run = investigation_run_id
@@ -878,10 +998,13 @@ class ServicoInvestigacao:
             dominios = self._dominios(run)
             if not confirmado or not self._livre(dominios):
                 return
-            if self._cancelar_sem_ler(run, linha["estado"]):
-                return
-            if linha["estado"] == "na_fila":
+            ligados = self._ligados(self._reconhecedor(), run)
+            if not ligados and linha["estado"] == "na_fila":
                 self.ciclo.iniciar(self.ws, run)
+        # Enfileirada antes de o contato ser apagado: o descarte pede transação própria.
+        if ligados:
+            self._cancelar_sem_ler(run, ligados)
+            return
         livro = BudgetLedger(
             Dimensoes(ms=1, **confirmado.como_dict()),
             armazenamento=self._livro(chave),
@@ -918,13 +1041,19 @@ class ServicoInvestigacao:
         transporte = self.transporte
         if transporte is None:
             raise ValueError("Transporte não configurado.")
+        vistos = _Vistos()
         leitor = LeitorComCaptura(
             modo=modo,
             leituras=LeiturasSqlite(self.arm),
             eventos=self.eventos,
             workspace_id=self.ws,
             investigation_run_id=run,
-            abrir=lambda limites: transporte.abrir(cliente, limites),
+            abrir=lambda limites: transporte.abrir(
+                cliente, limites, guardrail_url=vistos.avaliar
+            ),
+            recusar=lambda dominio, leitura, reaproveitada: self._recusar_leitura(
+                run, vistos.retirar(), dominio, leitura, reaproveitada
+            ),
             limites=limites_do_transporte(self.limites),
             empresas=ServicoEmpresas(self.arm.empresas, agora=self.agora),
             observacoes=ServicoObservacoes(self.arm.observacoes, agora=self.agora),

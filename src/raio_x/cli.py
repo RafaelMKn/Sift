@@ -49,7 +49,7 @@ from raio_x.arquivos import (
     motivo_versao_recusada,
 )
 from raio_x.empresas import ServicoEmpresas, validar_workspace
-from raio_x.erros import ErroSift, ReferenciaInexistente
+from raio_x.erros import ErroSift, ExclusaoIncompleta, ReferenciaInexistente
 from raio_x.migracao_beta import WORKSPACE_BETA
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.coleta import contar_erros_inesperados, texto_erros_inesperados
@@ -1523,8 +1523,15 @@ def _imprimir_exclusao(r: "Relatorio") -> None:
         print("Para terminar, repita com --confirmar no alvo listado.")
     for arquivo in r.arquivos:
         print(f"arquivo com o contato, não apagado: {arquivo}")
+    for nome in r.nao_lidos:
+        print(f"não lido, confira à mão: {nome}")
     if r.bloqueios:
         print("O bloqueio desse contato continua valendo e guarda o valor.")
+    if r.sem_bloqueio and not r.confirmado:
+        print(
+            "Há contato do alvo sem bloqueio ativo: bloqueie antes de confirmar,"
+            " porque depois o valor não está mais no Sift."
+        )
     sys.stdout.flush()  # a lista sai antes da primeira troca, mesmo num log
 
 
@@ -1547,10 +1554,15 @@ def _exclusao(comando: str, args: list[str]) -> int:
             confirmar=a.confirmar,
             mostrar=_imprimir_exclusao,
         )
+    except ExclusaoIncompleta as exc:
+        print(f"Exclusão incompleta: {exc}", file=sys.stderr)
+        return 1
     except ErroSift as exc:
         print(f"Exclusão recusada: {exc}", file=sys.stderr)
         return 1
-    if relatorio.ja_excluido:
+    if relatorio.impedimento:  # com --confirmar, o comando já recusou
+        print(f"Simulação: nada mudou. {relatorio.impedimento}")
+    elif relatorio.ja_excluido:
         print("O alvo já está excluído: nada mudou.")
     elif relatorio.confirmado:
         print("Exclusão concluída.")

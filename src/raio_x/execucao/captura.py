@@ -43,7 +43,12 @@ from raio_x.site.conector import (
 from raio_x.site.manifesto import ACAO_LER, ADAPTADOR, FONTE_SITES, MANIFESTO
 from raio_x.site.transporte import Limites, Pagina, Transporte
 
-__all__ = ["LeitorComCaptura", "conteudo_para_snapshot", "limites_do_transporte"]
+__all__ = [
+    "LeitorComCaptura",
+    "conteudo_para_snapshot",
+    "limites_do_transporte",
+    "registrar_leitura",
+]
 
 _LOG = logging.getLogger(f"{NOME_LOGGER}.execucao")
 _Chave = tuple[str, Node, str]
@@ -62,6 +67,35 @@ def conteudo_para_snapshot(pagina: Pagina) -> bytes:
     return _html_de(pagina).encode("utf-8", errors="replace")
 
 
+def registrar_leitura(
+    eventos: Eventos,
+    workspace_id: str,
+    execucao: str,
+    codigo: str,
+    motivo: reuso.Motivo | None = None,
+    lidas: int = 0,
+    falhas: int = 0,
+    captura: datetime | None = None,
+) -> None:
+    """Grava o evento `leitura_do_site` da execução, só com os campos do contrato."""
+    # Eventos.registrar acrescentaria os IDs do contexto à carga fechada.
+    with contexto_log(request_id=None, rodada_id=None):
+        eventos.registrar(
+            workspace_id,
+            execucao,
+            "leitura_do_site",
+            {
+                "codigo": codigo,
+                "motivo": motivo,
+                "paginas_lidas": lidas,
+                "paginas_com_falha": falhas,
+                "capturado_em": captura.astimezone(UTC).isoformat()
+                if captura
+                else None,
+            },
+        )
+
+
 def limites_do_transporte(limites: LimitesDaInvestigacao) -> Limites:
     """Limites do transporte de uma leitura: páginas e bytes por site; o resto é o padrão dele."""
     return Limites(
@@ -78,6 +112,9 @@ class LeitorComCaptura:
     e o gasto de um não encurta o do outro. Quem liga passa o mesmo `EstadoPorDominio` a todos, para
     voltar a um domínio não zerar o ritmo nem reabrir o que foi encerrado. `transacao` agrupa as
     gravações de uma página (`Eventos.transacao`, na mesma conexão dos dois serviços).
+
+    `recusar(dominio, leitura, reaproveitada)` roda antes de qualquer página ser gravada ou usada.
+    Com `True`, quem recusou já cuidou do que precisava: nada é gravado e a ação não dá pistas.
     """
 
     manifesto: Manifesto = MANIFESTO
@@ -96,6 +133,7 @@ class LeitorComCaptura:
         leituras: reuso.LeiturasGuardadas | None = None,
         eventos: Eventos | None = None,
         modo: reuso.Modo = "normal",
+        recusar: Callable[[str, LeituraDoSite | None, bool], bool] | None = None,
     ) -> None:
         self._ws = validar_workspace(workspace_id)
         if not isinstance(investigation_run_id, str) or not investigation_run_id:
@@ -112,6 +150,7 @@ class LeitorComCaptura:
         self._leituras = leituras
         self._eventos = eventos
         self._modo = modo
+        self._recusar = recusar
         self._lidos: dict[_Chave, int] = {}
         self._tentativa: WorkItem | None = None
         self._captura: tuple[WorkItem, list[str]] | None = None
@@ -146,20 +185,7 @@ class LeitorComCaptura:
         """
         item, self._tentativa = self._tentativa, None
         self._captura = None
-        if item is not None and (
-            item.workspace_id != self._ws
-            or item.investigation_run_id != self._execucao
-            or item.acao != acao.acao
-            or item.recurso != recurso_do_item(acao.recurso)
-            or item.escopo != acao.escopo
-        ):
-            raise ExecucaoInvalida("A ação não corresponde ao item da captura.")
-        if (
-            acao.acao != ACAO_LER
-            or acao.adaptador != ADAPTADOR
-            or acao.recurso.tipo != "dominio"
-        ):
-            raise PistaInvalida("Ação fora do que o leitor de site executa.")
+        self._conferir(acao, item)
         inicio = self._agora()
         decisao = reuso.obter(
             self._ws,
@@ -171,6 +197,8 @@ class LeitorComCaptura:
             campos=CAMPOS_PROPOSTOS,
         )
         if decisao.leitura is not None:
+            if self._recusada(acao, decisao.leitura, True):
+                return Result(acao, ())
             resultado = Result(acao, _arestas(acao, decisao.leitura))
             self._lidos[acao.chave] = 0
             self._evento(
@@ -184,8 +212,13 @@ class LeitorComCaptura:
         try:
             leitura, resultado = self._ler(acao)
         except ResultadoInvalido:
+            # A leitura falhou, mas pode ter sido levada a um site recusado.
+            if self._recusada(acao, None, False):
+                return Result(acao, ())
             self._evento("falhou", decisao.motivo, 0, 1, None)
             raise
+        if self._recusada(acao, leitura, False):
+            return Result(acao, ())
         ids = []
         for pagina in leitura.paginas:
             # Só há `dados` em resposta 2xx, de tipo HTML e que a extração conseguiu ler.
@@ -207,6 +240,33 @@ class LeitorComCaptura:
             self._captura = (item, list(dict.fromkeys(ids)))
         return resultado
 
+    def _conferir(self, acao: Action, item: WorkItem | None) -> None:
+        if item is not None and (
+            item.workspace_id != self._ws
+            or item.investigation_run_id != self._execucao
+            or item.acao != acao.acao
+            or item.recurso != recurso_do_item(acao.recurso)
+            or item.escopo != acao.escopo
+        ):
+            raise ExecucaoInvalida("A ação não corresponde ao item da captura.")
+        if (
+            acao.acao != ACAO_LER
+            or acao.adaptador != ADAPTADOR
+            or acao.recurso.tipo != "dominio"
+        ):
+            raise PistaInvalida("Ação fora do que o leitor de site executa.")
+
+    def _recusada(
+        self, acao: Action, leitura: LeituraDoSite | None, reaproveitada: bool
+    ) -> bool:
+        if self._recusar is None or not self._recusar(
+            acao.recurso.valor, leitura, reaproveitada
+        ):
+            return False
+        # Sem nada gravado, o medidor ainda cobra o que a rede entregou.
+        self._lidos.setdefault(acao.chave, 0)
+        return True
+
     def _evento(
         self,
         codigo: str,
@@ -217,22 +277,16 @@ class LeitorComCaptura:
     ) -> None:
         if self._eventos is None:
             return
-        # Eventos.registrar acrescentaria os IDs do contexto à carga fechada.
-        with contexto_log(request_id=None, rodada_id=None):
-            self._eventos.registrar(
-                self._ws,
-                self._execucao,
-                "leitura_do_site",
-                {
-                    "codigo": codigo,
-                    "motivo": motivo,
-                    "paginas_lidas": lidas,
-                    "paginas_com_falha": falhas,
-                    "capturado_em": captura.astimezone(UTC).isoformat()
-                    if captura
-                    else None,
-                },
-            )
+        registrar_leitura(
+            self._eventos,
+            self._ws,
+            self._execucao,
+            codigo,
+            motivo,
+            lidas,
+            falhas,
+            captura,
+        )
 
     def _ler(self, acao: Action) -> tuple[LeituraDoSite, Result]:
         try:

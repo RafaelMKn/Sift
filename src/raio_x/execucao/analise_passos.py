@@ -13,6 +13,7 @@ from raio_x import analise, claims_site, oportunidades, proposicao_ia
 from raio_x.discovery import Candidato, ResolvedorDeEmpresas
 from raio_x.empresas import Alvo, ResourceIdentity, ServicoEmpresas
 from raio_x.erros import (
+    ContatoApagado,
     ConteudoVencido,
     ConteudoAlterado,
     ConteudoIlegivel,
@@ -96,6 +97,13 @@ class Plano:
             raise ValueError("Alvo ambíguo.")
         return self.resolucao.alvo
 
+    @property
+    def alvos_reconhecidos(self) -> tuple[Alvo, ...]:
+        """O alvo resolvido e a empresa dele: a exclusão de um deles vale para a análise."""
+        resolvido, empresa = self.resolucao.alvo, self.resolucao.company_id
+        achados = (resolvido, Alvo("company", empresa) if empresa else None)
+        return tuple(dict.fromkeys(a for a in achados if a))
+
 
 @dataclass(frozen=True, slots=True, repr=False)
 class ClaimsDaPagina:
@@ -154,6 +162,10 @@ class Armazenamento(Protocol):
         self, entrada: EntradaDaAnalise, registro_do_fit: RegistroDoFit
     ) -> ResultadoDaProposicao | None:
         """A proposta que esta IA já deu a esta entrada, se há uma gravada."""
+        ...
+
+    def descartar_apagado(self, investigacao: str, plano: Plano) -> None:
+        """Descarta as páginas de uma investigação de alvo com exclusão em vigor."""
         ...
 
 
@@ -267,6 +279,12 @@ class Passos:
             return item
         except ConteudoVencido as exc:
             return Item(ResultadoDoPasso(passo, "precisa_nova_leitura", exc.codigo))
+        except ContatoApagado as exc:
+            try:  # Fora da transação do passo, que já foi desfeita.
+                self.arm.descartar_apagado(self.investigacao, self._plano())
+            except Exception:  # noqa: BLE001 — nem a exceção nem a entrada saem do passo.
+                return Item(ResultadoDoPasso.falha(passo))
+            return Item(ResultadoDoPasso(passo, "falhou", exc.codigo))
         except (ConteudoAlterado, ConteudoIlegivel, ConteudoAusente) as exc:
             return Item(ResultadoDoPasso(passo, "falhou", exc.codigo))
         except Exception:  # noqa: BLE001 — nem a exceção nem a entrada saem do passo.
@@ -339,6 +357,7 @@ class Passos:
 
         def registrar() -> cadastro.ResultadoDoCadastro | None:
             plano = self._plano()
+            self._conferir_exclusao(plano)
             if not plano.resolucao.cnpj:
                 return None
             return cadastro.registrar(
@@ -390,10 +409,21 @@ class Passos:
             cnpjs.extend(c.valor for c in pagina_lida.cnpjs)
         return situacao_do_site(cnpjs, plano.resolucao.cnpj), completa
 
+    def _conferir_exclusao(self, plano: Plano) -> None:
+        """Nada novo é gravado para um alvo com exclusão de contato em vigor (#477, item 7)."""
+        if any(
+            self.evidencias.contato_apagado(self.workspace_id, a)
+            for a in plano.alvos_reconhecidos
+        ):
+            raise ContatoApagado(
+                "O contato deste alvo foi apagado a pedido; nada foi gravado."
+            )
+
     def _claims(self, sid: str) -> ClaimsDaPagina:
         plano = self._plano()
         if sid not in plano.snapshot_ids:
             raise ValueError("Página fora da investigação.")
+        self._conferir_exclusao(plano)
         pagina = self._pagina(sid, plano.reaproveitados)
         dados = pagina.dados()
         situacao, completa = self._identidade(plano, pagina, dados)

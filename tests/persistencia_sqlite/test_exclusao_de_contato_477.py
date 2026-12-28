@@ -4,6 +4,7 @@ import gzip
 import io
 import json
 import logging
+import os
 import shutil
 import sqlite3
 import zipfile
@@ -16,6 +17,8 @@ import pytest
 from exclusao_suporte import (
     EMAIL,
     ESPERADO,
+    FORA_DO_CENARIO,
+    SEM_TROCA,
     IMPRESSOES,
     MARCAS,
     OFERTA,
@@ -70,7 +73,8 @@ from raio_x.migracao_beta import WORKSPACE_BETA, carga, migrar
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.oportunidades.briefing import MAXIMO_DE_MOTIVO
 from raio_x.portfolio import Portfolio
-from raio_x.qualificacao import Dado, Referencia, TipoDeReferencia
+from raio_x.qualificacao import Dado, Icp, Referencia, TipoDeReferencia
+from raio_x.qualificacao.servico import HistoricoDeQualificacoes
 
 # Formas dos contatos como apareceriam nos bytes dos arquivos (comparação sem caixa ASCII).
 _BYTES = (
@@ -548,6 +552,148 @@ def test_autor_ou_alvo_invalido_recusa_antes_de_qualquer_escrita(saida, alvo):
     # No limite de caracteres o autor é aceito.
     assert not apagar(saida, alvo, confirmar=False, autor="x" * 200).confirmado
     assert retrato(saida / "banco") == antes
+
+
+@pytest.mark.parametrize(
+    "autor", ["Pessoa (31) 5555-0111", "Pessoa pessoa@example.org"]
+)
+def test_477_autor_com_telefone_ou_email_de_qualquer_um_e_recusado(saida, alvo, autor):
+    antes = retrato(saida / "banco")
+    with pytest.raises(ExclusaoRecusada, match="O autor não pode conter"):
+        apagar(saida, alvo, autor=autor)
+    assert retrato(saida / "banco") == antes
+
+    apagar(saida, alvo)
+    depois = retrato(saida / "banco")
+    with pytest.raises(ExclusaoRecusada, match="O autor não pode conter"):
+        desfazer_exclusao(saida, WS_A, alvo, autor=autor)
+    assert retrato(saida / "banco") == depois
+    desfazer_exclusao(saida, WS_A, alvo, autor="Pessoa")
+
+
+def test_477_autor_com_o_contato_do_alvo_fora_do_formato_e_recusado(saida, alvo):
+    """Um e-mail gravado sem o ponto no domínio não se reconhece solto, mas é o do alvo."""
+    b = Banco(saida / "banco")
+    observacoes = ServicoObservacoes(b.arm.observacoes)
+    recurso = ServicoEmpresas(b.arm.empresas).registrar_recurso(
+        WS_A, "dominio", "example.com"
+    )
+    ocorrencia = observacoes.registrar_ocorrencia(
+        WS_A,
+        recurso.entidade,
+        fonte="site",
+        referencia_de_origem="https://example.com/balcao",
+        execucao="exec-balcao",
+        politica_fonte=SITE,
+    ).entidade
+    snapshot = observacoes.registrar_snapshot(
+        WS_A, ocorrencia, b"<p>balcao</p>", capturado_em=b.agora
+    ).entidade
+    observacoes.registrar_observacao(
+        WS_A,
+        snapshot=snapshot,
+        ocorrencia=ocorrencia,
+        recurso=recurso.entidade,
+        campo="email",
+        valor="balcao@padaria",
+        versao_extracao="v1",
+        lido_em=b.agora,
+        alvo=alvo,
+    )
+    b.arm.fechar()
+
+    antes = retrato(saida / "banco")
+    with pytest.raises(ExclusaoRecusada, match="O autor não pode conter"):
+        apagar(saida, alvo, autor="Pessoa balcao@padaria")
+    assert retrato(saida / "banco") == antes
+    assert apagar(saida, alvo).confirmado
+
+
+def test_477_a_confirmacao_de_site_basta_para_a_pagina_e_o_site_serem_da_unidade():
+    """O pedido de confirmar pode citar um trecho sem Claim (#372): a ligação é a confirmação."""
+    confirmacao = {
+        "confirmacao_id": "c-1",
+        "establishment_id": "u-1",
+        "evidence_id": "ev-1",
+        "dominio": "example.net",
+    }
+    evidencia = {"evidence_id": "ev-1", "snapshot_id": "s-1", "observation_id": None}
+    pagina = {"snapshot_id": "s-1", "occurrence_id": "o-1", "sha256": "a" * 64}
+    tabelas = {
+        nome: banco.Tabela(pk=(), chaves=frozenset(), limites={}, linhas=[linha])
+        for nome, linha in (
+            ("confirmacao_de_site", confirmacao),
+            ("claim_evidence", evidencia),
+            ("snapshot", pagina),
+        )
+    }
+    unidade = ("establishment", "u-1")
+    assert banco.donos_das_paginas(tabelas) == {"a" * 64: {unidade}}
+    assert banco.sites_dos_alvos(tabelas, {unidade: ()}, ()) == {
+        unidade: {"example.net"}
+    }
+
+    desfeita = {"confirmacao_id": "c-1"}
+    tabelas["confirmacao_de_site_desfeita"] = banco.Tabela(
+        pk=(), chaves=frozenset(), limites={}, linhas=[desfeita]
+    )
+    assert banco.donos_das_paginas(tabelas) == {"a" * 64: set()}
+    assert banco.sites_dos_alvos(tabelas, {unidade: ()}, ()) == {unidade: set()}
+
+
+def test_477_a_chave_de_quem_perde_o_contato_junto_tambem_sai(saida, alvo):
+    with ArmazenamentoSqlite.abrir(saida / "banco") as arm:
+        arm.chaves_de_marca.obter_ou_criar(WS_A, _UNIDADE.tipo, _UNIDADE.id)
+    assert _chave(saida, alvo) and _chave(saida, _UNIDADE)
+
+    apagar(saida, alvo)
+
+    assert (_chave(saida, alvo), _chave(saida, _UNIDADE)) == (None, None)
+
+
+def test_477_pagina_sem_referencia_guardada_agora_tambem_sai(saida, alvo):
+    """A coleta recém-feita não espera o prazo da retenção."""
+    recente = f"<p>Acabou de chegar: {TEL}</p>"
+    with ArmazenamentoSqlite.abrir(saida / "banco") as arm:
+        arm.observacoes.gravar_conteudo(
+            WS_A, sha(recente), recente.encode(), datetime.now(UTC).isoformat()
+        )
+    assert sha(recente) in _guardadas(saida)
+
+    apagar(saida, alvo)
+
+    assert sha(recente) not in _guardadas(saida)
+
+
+def test_477_tabela_nova_precisa_entrar_no_cenario_ou_ser_justificada(saida):
+    existentes = set()
+    for nome in ("sift", "snapshots"):
+        with closing(sqlite3.connect(saida / "banco" / f"{nome}.sqlite3")) as con:
+            consulta = "SELECT name FROM sqlite_master WHERE type = 'table'"
+            existentes |= {(nome, tabela) for (tabela,) in con.execute(consulta)}
+    no_cenario = {(nome, tabela) for nome, tabela, _ in ESPERADO}
+
+    assert existentes == no_cenario | FORA_DO_CENARIO
+    assert not no_cenario & FORA_DO_CENARIO
+
+
+def test_477_tabela_que_nunca_aceita_a_troca_precisa_dizer_o_que_guarda(saida):
+    sem_troca = set()
+    for nome in ("sift", "snapshots"):
+        with closing(sqlite3.connect(saida / "banco" / f"{nome}.sqlite3")) as con:
+            consulta = "SELECT tbl_name, sql FROM sqlite_master WHERE type = 'trigger'"
+            de_update = {}
+            for tabela, sql in con.execute(consulta):
+                if "UPDATE" in sql.split("BEGIN")[0]:
+                    de_update.setdefault(tabela, []).append(sql)
+        # A passagem da exclusão é o gatilho que consulta o registro dela (`0020`).
+        sem_troca |= {
+            (nome, tabela)
+            for tabela, gatilhos in de_update.items()
+            if not any("FROM exclusao_de_contato AS e" in sql for sql in gatilhos)
+        }
+
+    assert sem_troca == set(SEM_TROCA)
 
 
 def test_banco_com_migracao_pendente_recusa_sem_migrar(saida, alvo):
@@ -1262,7 +1408,7 @@ def test_477_texto_que_nao_cabe_ou_ainda_le_o_contato_vira_o_marcador_inteiro(
     )
     assert linha["motivo"] == "[contato apagado]"
     assert json.loads(linha["texto_da_pessoa"]) == {
-        "colado": "[contato apagado]",
+        "colado": '{"n": "[contato apagado]"}',
         "fone": "ligar [contato apagado]",
     }
     b = BancoLido(saida / "banco", "c")
@@ -1401,7 +1547,9 @@ def test_477_cli_queda_no_meio_orienta_repetir(saida, alvo, monkeypatch, capsys)
     monkeypatch.setattr(ObservacoesSqlite, "descartar_por_exclusao", cai)
     assert _cli(saida, alvo, "--confirmar") == 1
     saidas = capsys.readouterr()
-    assert "A exclusão falhou (OSError). Repita o comando." in saidas.err
+    assert saidas.err.startswith("Exclusão incompleta: ")  # parte já foi apagada
+    assert "OSError" in saidas.err
+    assert "repita o apagar-contato com --confirmar" in saidas.err
     # A lista saiu antes da primeira troca: a repetição não teria mais como montá-la.
     assert f"outro alvo com o mesmo contato: establishment {UNIDADE}\n" in saidas.out
     assert "Exclusão concluída" not in saidas.out
@@ -1458,3 +1606,253 @@ def test_477_cli_ajuda_lista_os_dois_comandos(capsys):
     with pytest.raises(SystemExit):
         cli.main(["apagar-contato", "--help"])
     assert "--confirmar" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------- histórico de vendas
+_NO_HISTORICO = (
+    "O contato do alvo está no histórico de vendas guardado. Abra o Sift, remova o histórico"
+    " de vendas, pare o Sift e repita o comando."
+)
+
+
+def _planilha(oferta: str) -> bytes:
+    linhas = ("site,resultado,oferta", f"example.com,ganho,{oferta}", "")
+    return "\n".join(linhas).encode()
+
+
+def _historico(saida, *, oferta="Consultoria", criterio="porte:grande"):
+    """Um histórico guardado (#543): uma linha da planilha e uma proposta (#544)."""
+    servico = cli.ligar_historico(saida, WS_A)
+    historico_id = servico.enviar(_planilha(oferta), None).historico.id
+    with closing(sqlite3.connect(saida / "banco" / "sift.sqlite3")) as con, con:
+        con.execute(
+            "INSERT INTO icp_historico_proposta (workspace_id, historico_id, numero,"
+            " criado_em, parametros_versao, criterios) VALUES (?, ?, 1, ?, 'v1', ?)",
+            (
+                WS_A,
+                historico_id,
+                "2026-12-28T12:00:00+00:00",
+                json.dumps([criterio]),
+            ),
+        )
+    return servico, historico_id
+
+
+@pytest.mark.parametrize(
+    "texto, coluna",
+    [
+        ({"oferta": f"Plano {TEL}"}, ("icp_historico_linha", "oferta")),
+        ({"criterio": f"Escrever a {EMAIL}"}, ("icp_historico_proposta", "criterios")),
+    ],
+    ids=["oferta", "proposta"],
+)
+def test_477_contato_no_historico_de_vendas_recusa_antes_de_trocar(
+    saida, alvo, capsys, caplog, texto, coluna
+):
+    caplog.set_level(logging.DEBUG)
+    registros = apagar(saida, alvo, confirmar=False).registros
+    servico, historico_id = _historico(saida, **texto)
+    assert ("sift", *coluna) in onde_esta(saida / "banco")
+    antes = retrato(saida / "banco")
+
+    assert _cli(saida, alvo) == 0
+    simulado = capsys.readouterr().out
+    assert f"registros={registros} " in simulado  # o histórico não entra nas trocas
+    assert simulado.endswith(f"Simulação: nada mudou. {_NO_HISTORICO}\n")
+    assert retrato(saida / "banco") == antes
+
+    assert _cli(saida, alvo, "--confirmar") == 1
+    recusado = capsys.readouterr()
+    assert recusado.err.endswith(f"Exclusão recusada: {_NO_HISTORICO}\n")
+    assert "Exclusão concluída" not in recusado.out
+    assert retrato(saida / "banco") == antes
+    assert not tem_contato(simulado + recusado.out + recusado.err + caplog.text)
+
+    servico.remover(historico_id)
+    assert _cli(saida, alvo, "--confirmar") == 0
+    assert capsys.readouterr().out.endswith("Exclusão concluída.\n")
+    assert onde_esta(saida / "banco") == set()
+    assert _nos_bytes(saida / "banco") == set()
+
+
+def test_477_historico_sem_o_contato_do_alvo_nao_impede(saida, alvo):
+    _historico(saida)
+    # O histórico é por Workspace: o de outro, mesmo com o contato, não conta.
+    cli.ligar_historico(saida, WS_B).enviar(_planilha(f"Plano {TEL}"), None)
+
+    feito = apagar(saida, alvo)
+
+    assert not feito.no_historico
+    assert onde_esta(saida / "banco") == set()
+    linhas_guardadas = _consulta(saida, "SELECT * FROM icp_historico_linha")
+    assert len(linhas_guardadas) == 2
+
+
+# ---------------------------------------------------------------------------- critério do ICP
+def _no_criterio(versoes: str) -> str:
+    return (
+        f"O contato do alvo está escrito num critério do cliente ideal ({versoes}), e o Sift"
+        " não reescreve critérios salvos. Nada foi apagado: mantenha o bloqueio e avise quem"
+        " cuida do Sift."
+    )
+
+
+def _criterio(saida, *criterios: str) -> None:
+    """Uma versão do cliente ideal por critério, gravada por fora da tela (ou antes dela recusar)."""
+    with ArmazenamentoSqlite.abrir(saida / "banco") as arm:
+        historico = HistoricoDeQualificacoes(
+            arm.qualificacoes, lambda _ws, _refs: (), agora=lambda: datetime.now(UTC)
+        )
+        for versao, criterio in enumerate(criterios, 1):
+            historico.gravar_icp(
+                Icp(WS_A, "icp-contato", versao, ("uf:um_de:SP",), (criterio,))
+            )
+
+
+@pytest.mark.parametrize(
+    "criterios,versoes",
+    [
+        (
+            [f"email:um_de:{EMAIL}", "uf:um_de:RJ", f"email:comeca_com:{EMAIL}"],
+            "versões 1 e 3",
+        ),
+        (["telefone:um_de:551155550199"], "versão 1"),
+    ],
+    ids=["email", "telefone"],
+)
+def test_477_contato_em_criterio_do_cliente_ideal_recusa_antes_de_trocar(
+    saida, alvo, capsys, caplog, criterios, versoes
+):
+    caplog.set_level(logging.DEBUG)
+    _criterio(saida, *criterios)
+    antes = retrato(saida / "banco")
+
+    assert _cli(saida, alvo) == 0
+    simulado = capsys.readouterr().out
+    assert simulado.endswith(f"Simulação: nada mudou. {_no_criterio(versoes)}\n")
+    assert retrato(saida / "banco") == antes
+
+    assert _cli(saida, alvo, "--confirmar") == 1
+    recusado = capsys.readouterr()
+    assert recusado.err.endswith(f"Exclusão recusada: {_no_criterio(versoes)}\n")
+    assert "Exclusão concluída" not in recusado.out
+    assert retrato(saida / "banco") == antes
+    assert not tem_contato(simulado + recusado.out + recusado.err + caplog.text)
+
+
+# ---------------------------------------------------------------------------- arquivo ilegível
+def _zip(*conteudos: str, compressao: int = zipfile.ZIP_DEFLATED) -> bytes:
+    destino = io.BytesIO()
+    with zipfile.ZipFile(destino, "w", compressao) as pacote:
+        for i, conteudo in enumerate(conteudos or ("sem nada",)):
+            pacote.writestr(f"{i}.txt", conteudo)
+    return destino.getvalue()
+
+
+def _estragado(pacote: bytes) -> bytes:
+    """O começo comprimido do primeiro membro (30 bytes de cabeçalho e o nome) vira lixo."""
+    inicio = 30 + len("0.txt")
+    return pacote[:inicio] + b"\xff" * 4 + pacote[inicio + 4 :]
+
+
+def _com_senha(pacote: bytes) -> bytes:
+    """O bit de cifrado nos dois cabeçalhos do membro: o leitor pede a senha."""
+    dados = bytearray(pacote)
+    for assinatura, deslocamento in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        dados[dados.index(assinatura) + deslocamento] |= 1
+    return bytes(dados)
+
+
+@pytest.mark.parametrize(
+    "nome, conteudo",
+    [
+        ("trocado.csv.gz", b"\x1f\x8bnao e gzip"),
+        ("cortado.csv.gz", gzip.compress(b"x" * 1000)[:-8]),
+        ("cortado.zip", _zip()[:-10]),
+        ("estragado.xlsx", _estragado(_zip())),
+        ("com-senha.zip", _com_senha(_zip())),
+        ("sem-indice.zip", _zip().replace(b"PK\x01\x02", b"XX\x01\x02")),
+    ],
+    # gzip e zip gravam a hora: um id tirado dos bytes mudaria entre os processos do xdist
+    ids=["gz-trocado", "gz-cortado", "zip-cortado", "xlsx", "com-senha", "sem-indice"],
+)
+def test_477_arquivo_ilegivel_vai_no_relatorio_e_a_exclusao_segue(
+    saida, alvo, capsys, nome, conteudo
+):
+    (saida / "exportacoes").mkdir()
+    arquivo = saida / "exportacoes" / nome
+    arquivo.write_bytes(conteudo)
+
+    assert _cli(saida, alvo, "--confirmar") == 0
+
+    texto = capsys.readouterr().out
+    assert f"\nnão lido, confira à mão: exportacoes/{nome}\n" in texto
+    assert "arquivo com o contato" not in texto
+    assert texto.endswith("Exclusão concluída.\n")
+    assert onde_esta(saida / "banco") == set()
+    assert arquivo.read_bytes() == conteudo
+
+
+def test_477_parte_ilegivel_do_pacote_nao_esconde_o_contato_das_outras(
+    saida, alvo, capsys
+):
+    (saida / "pacote.zip").write_bytes(_estragado(_zip("sem nada", TEL)))
+
+    assert _cli(saida, alvo) == 0
+
+    texto = capsys.readouterr().out
+    assert "arquivo com o contato, não apagado: pacote.zip\n" in texto
+
+
+@pytest.mark.parametrize(
+    "nome, conteudo",
+    [
+        ("aberto.csv.gz", b"\x1f\x8b;" + TEL.encode()),
+        ("cortado.zip", _zip(TEL, compressao=zipfile.ZIP_STORED)[:-10]),
+    ],
+    ids=["gzip", "zip"],
+)
+def test_477_contato_a_vista_num_arquivo_estragado_e_listado(
+    saida, alvo, capsys, nome, conteudo
+):
+    (saida / nome).write_bytes(conteudo)
+
+    assert _cli(saida, alvo) == 0
+
+    texto = capsys.readouterr().out
+    assert f"arquivo com o contato, não apagado: {nome}\n" in texto
+
+
+@pytest.mark.skipif(
+    getattr(os, "geteuid", lambda: 0)() == 0, reason="root lê sem permissão"
+)
+@pytest.mark.parametrize(
+    "fechado, modo, listado",
+    [
+        ("lotes/lido.csv", 0o000, "lotes/lido.csv"),
+        ("lotes", 0o000, "lotes"),
+        ("lotes", 0o600, "lotes/lido.csv"),  # a pasta lista, mas nada abre
+        (TEL, 0o000, "[contato apagado]"),
+        (".", 0o300, "."),  # a própria pasta de dados não se lista
+    ],
+    ids=["arquivo", "pasta", "pasta-sem-busca", "nome-com-contato", "raiz"],
+)
+def test_477_sem_permissao_vai_no_relatorio_e_a_exclusao_segue(
+    saida, alvo, capsys, fechado, modo, listado
+):
+    pasta = saida / ("lotes" if fechado.startswith("lotes") else fechado)
+    pasta.mkdir(exist_ok=True)
+    (pasta / "lido.csv").write_text("sem nada", "utf-8")
+    trancado = saida / fechado
+    antes = trancado.stat().st_mode
+    trancado.chmod(modo)
+    try:
+        assert _cli(saida, alvo, "--confirmar") == 0
+    finally:
+        trancado.chmod(antes)
+
+    texto = capsys.readouterr().out
+    assert f"\nnão lido, confira à mão: {listado}\n" in texto
+    assert texto.endswith("Exclusão concluída.\n")
+    assert onde_esta(saida / "banco") == set()
+    assert not tem_contato(texto)
