@@ -21,7 +21,7 @@ from raio_x.db.sqlite_base import (
     um,
 )
 from raio_x.db.sqlite_empresas import EmpresasSqlite
-from raio_x.erros import ErroPersistencia
+from raio_x.erros import MARCADOR_DE_CONTATO_APAGADO, ErroPersistencia
 
 # Tabela -> colunas que quem grava informa, fora `workspace_id`.
 _CAMPOS: dict[str, tuple[str, ...]] = {
@@ -57,6 +57,7 @@ _PRESENTE = (
 )
 _POSICAO = "(m.alvo_tipo, m.alvo_id, m.escopo)"
 # O valor original de cada Claim e o da última correção; a correção não libera um bloqueado.
+# O marcador do contato apagado (#477) não é contato.
 _CONTATOS_DOS_ALVOS = """
 WITH alvo AS (
     SELECT json_extract(value, '$[0]') AS tipo, json_extract(value, '$[1]') AS id
@@ -69,12 +70,14 @@ WITH alvo AS (
      AND c.campo IN ('telefone', 'email')
 )
 SELECT alvo_tipo, alvo_id, campo, valor FROM claim_do_alvo
+WHERE valor IS NOT :apagado
 UNION
 SELECT k.alvo_tipo, k.alvo_id, k.campo, r.valor_corrigido
 FROM claim_do_alvo k
 JOIN claim_revision r ON r.workspace_id = :ws AND r.claim_id = k.claim_id
 WHERE r.versao = (SELECT MAX(u.versao) FROM claim_revision u
-                  WHERE u.workspace_id = :ws AND u.claim_id = k.claim_id)"""
+                  WHERE u.workspace_id = :ws AND u.claim_id = k.claim_id)
+  AND r.valor_corrigido IS NOT :apagado"""
 
 
 def _filtro_da_posicao(
@@ -325,7 +328,11 @@ class ListasSqlite:
         contatos = todos(
             self._c.tx.execute(
                 _CONTATOS_DOS_ALVOS,
-                {"ws": workspace_id, "alvos": json.dumps([list(a) for a in alvos])},
+                {
+                    "ws": workspace_id,
+                    "alvos": json.dumps([list(a) for a in alvos]),
+                    "apagado": MARCADOR_DE_CONTATO_APAGADO,
+                },
             )
         )
         return {

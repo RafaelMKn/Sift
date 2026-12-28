@@ -12,6 +12,7 @@ import httpcore
 import httpx
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
+from raio_x.db.sqlite_analise import AnaliseSqlite
 from raio_x.db.sqlite_base import Linha, todos, um
 from raio_x.db.sqlite_disjuntor import DisjuntorSqlite
 from raio_x.db.sqlite_em_lote import ArmazenamentoEmLote
@@ -20,6 +21,7 @@ from raio_x.db.sqlite_orcamento import OrcamentoSqlite, _reserva_vale
 from raio_x.db.sqlite_posse import PosseSqlite
 from raio_x.empresas import ServicoEmpresas
 from raio_x.erros import ReferenciaInexistente
+from raio_x.execucao.analise_modelo import Passo
 from raio_x.execucao.captura import LeitorComCaptura, limites_do_transporte
 from raio_x.execucao.ciclo import Ciclo
 from raio_x.execucao.eventos import agora_utc, instante_iso, novo_id
@@ -29,6 +31,7 @@ from raio_x.execucao.investigacao_limites import LimitesDaInvestigacao
 from raio_x.execucao.investigacao_modelo import (
     LIMITE_DE_DOMINIOS,
     Aguardando,
+    AlvoComContatoApagado,
     CandidatoDaInvestigacao,
     CandidatoNaoSelecionado,
     ConflitoAtualizacao,
@@ -404,6 +407,8 @@ class ServicoInvestigacao:
             sementes = self._sementes(origem)
             if not sementes:
                 raise ConflitoAtualizacao
+            if self._sem_leitura([original]):
+                raise AlvoComContatoApagado
             # A trava de escrita serializa também a escolha do primeiro número livre.
             n = 1
             while True:
@@ -450,6 +455,7 @@ class ServicoInvestigacao:
             self.ws, p, [s.identidade for s in sites]
         )
         novos = 0
+        a_ler = []
         for site in sites:
             candidato = candidatos.get(site.identidade)
             if not candidato or not candidato["selecionado"]:
@@ -467,7 +473,44 @@ class ServicoInvestigacao:
             novos += self.arm.grafo.gravar_nos(
                 self.ws, run, incluir, em=instante_iso(self.agora())
             )
+            a_ler.append(run)
+        # A recusa desfaz a transação de quem chamou: nenhum site do pedido fica gravado.
+        if self._sem_leitura(a_ler):
+            raise AlvoComContatoApagado
         return novos
+
+    def _sem_leitura(self, runs: Sequence[str]) -> bool:
+        """Algum destes runs é de um alvo com exclusão de contato em vigor (#477).
+
+        Vale o alvo que os dados do candidato já dão e o que uma análise anterior da mesma
+        identidade resolveu, por exemplo com o CNPJ que só o site mostrava.
+        """
+        apagados = self.arm.evidencias.listar_alvos_apagados(self.ws)
+        if not apagados or not runs:
+            return False
+        analises = AnaliseSqlite(self.arm, self.ws)
+        identidades = {
+            origem["identidade"]
+            for tipo, alvo_id in apagados
+            for _, escopo, _ in analises.preparacoes_do_alvo(
+                Passo.PREPARAR, tipo, alvo_id
+            )
+            if (origem := self._alvo(escopo))
+        }
+        return any(
+            linha["identidade"] in identidades
+            or self._estabelecimento_do_candidato(linha) in apagados
+            for run in runs
+            if (linha := self._alvo(run))
+        )
+
+    def _estabelecimento_do_candidato(self, linha: Linha) -> tuple[str, str] | None:
+        """A unidade do CNPJ do candidato. Sem CNPJ, a identidade já liga o candidato ao alvo."""
+        cnpj = json.loads(linha["dados"])["candidato"].get("cnpj")
+        unidade = cnpj and self.arm.empresas.obter_estabelecimento_por_cnpj(
+            self.ws, cnpj
+        )
+        return ("establishment", unidade["establishment_id"]) if unidade else None
 
     def _dominios(self, run: str) -> list[str]:
         destinos = {
@@ -825,6 +868,12 @@ class ServicoInvestigacao:
             confirmado = self._confirmado(chave)
             dominios = self._dominios(run)
             if not confirmado or not self._livre(dominios):
+                return
+            if self._sem_leitura([run]):
+                # Entrou na fila antes de o contato ser apagado: cancela sem ler o site (#477).
+                if linha["estado"] != "cancelando":
+                    self.ciclo.pedir_cancelamento(self.ws, run)
+                self.ciclo.fechar_pedido(self.ws, run)
                 return
             if linha["estado"] == "na_fila":
                 self.ciclo.iniciar(self.ws, run)

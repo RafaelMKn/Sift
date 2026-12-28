@@ -31,7 +31,12 @@ from raio_x.empresas import (
     ServicoEmpresas,
     validar_workspace,
 )
-from raio_x.erros import ErroSift, ExecucaoInvalida, ReferenciaInexistente
+from raio_x.erros import (
+    ContatoApagado,
+    ErroSift,
+    ExecucaoInvalida,
+    ReferenciaInexistente,
+)
 from raio_x.evidencias import Dimensao, Natureza, ServicoEvidencias, TipoEvidencia
 from raio_x.execucao.eventos import agora_utc
 from raio_x.mascara_cpf import mascarar_cpf_no_nome
@@ -170,6 +175,27 @@ def _id(*partes: str) -> str:
     return "cadastro-" + hashlib.sha256(json.dumps(partes).encode()).hexdigest()
 
 
+def _id_do_registro(
+    evidencias: ServicoEvidencias,
+    ws: str,
+    alvo: Alvo,
+    campo: str,
+    valor: str,
+    partes: tuple[str, ...],
+    gravado: Callable[[str], bool],
+) -> str:
+    """Com telefone ou e-mail no valor, o id é calculado com a chave do alvo (#477).
+
+    O registro sem chave que já existe com o mesmo conteúdo continua valendo, para a repetição
+    não criar outro.
+    """
+    sem_chave = _id(*partes)
+    resumo = evidencias.resumo_de_contato(ws, alvo, campo, (valor,), partes)
+    if resumo is None or gravado(sem_chave):
+        return sem_chave
+    return "cadastro-" + resumo
+
+
 def _data_da_fonte(versao_fonte: object, agora: datetime) -> datetime | None:
     """Primeiro dia do mês da fonte, em UTC; `None` se não é um `AAAA-MM` que já começou."""
     mes = _MES.fullmatch(versao_fonte) if isinstance(versao_fonte, str) else None
@@ -228,7 +254,17 @@ def _gravar_claim(
 ) -> ClaimDoCadastro:
     """Observação, Claim, Evidence e vínculo de um campo. Os ids derivam do conteúdo."""
     ws, alvo, snapshot_id = origem.ws, origem.alvo, origem.snapshot.snapshot_id
-    oid = _id("observacao", snapshot_id, campo, valor)
+
+    def observado(oid: str) -> bool:
+        gravada = observacoes.obter_observacao(ws, oid)
+        return gravada is not None and gravada.valor == valor
+
+    def afirmado(cid: str) -> bool:
+        gravado = evidencias.obter_claim(ws, cid)
+        return gravado is not None and gravado.valor == valor
+
+    partes: tuple[str, ...] = ("observacao", snapshot_id, campo, valor)
+    oid = _id_do_registro(evidencias, ws, alvo, campo, valor, partes, observado)
     observacoes.registrar_observacao(
         ws,
         snapshot=origem.snapshot,
@@ -241,7 +277,8 @@ def _gravar_claim(
         alvo=alvo,
         observation_id=oid,
     )
-    claim_id = _id("claim", alvo.tipo, alvo.id, campo, valor)
+    partes = ("claim", alvo.tipo, alvo.id, campo, valor)
+    claim_id = _id_do_registro(evidencias, ws, alvo, campo, valor, partes, afirmado)
     evidencias.registrar_claim(
         ws,
         alvo=alvo,
@@ -286,6 +323,10 @@ def registrar(
     """
     ws = validar_workspace(workspace_id)
     cnpj = _cnpj_da_unidade(empresas, ws, alvo)
+    if evidencias.contato_apagado(ws, alvo):
+        raise ContatoApagado(
+            "O contato deste alvo foi apagado a pedido; nada foi gravado."
+        )
     linha = consultar(ler_cadastro, cnpj)
     if linha is None:
         return ResultadoDoCadastro(SituacaoDoCadastro.NAO_ENCONTRADO)

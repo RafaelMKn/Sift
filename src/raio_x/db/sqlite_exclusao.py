@@ -6,6 +6,7 @@ pela chave primária e compacta. Os gatilhos da 0020 só deixam passar essas tro
 exclusão em andamento. Nenhuma mensagem daqui traz caminho, valor ou contato.
 """
 
+import json
 import re
 import secrets
 import sqlite3
@@ -24,9 +25,16 @@ from raio_x.db.sqlite import (
     _conferir_registradas,
 )
 from raio_x.db.sqlite_base import todos, traduzindo, traduzir_erro
+from raio_x.db.sqlite_empresas import POLITICA_DA_MIGRACAO
 from raio_x.db.sqlite_observacoes import descomprimir_pagina
 from raio_x.erros import MARCADOR_DE_CONTATO_APAGADO as MARCADOR
-from raio_x.erros import BancoOcupado, ErroPersistencia, ExclusaoRecusada
+from raio_x.erros import (
+    RESUMO_APAGADO,
+    TRECHO_APAGADO,
+    BancoOcupado,
+    ErroPersistencia,
+    ExclusaoRecusada,
+)
 
 Alvo = tuple[str, str]
 Trocas = dict[tuple[str, int], dict[str, Any]]
@@ -72,7 +80,6 @@ _FORA_DA_LEITURA = frozenset(
         "exclusao_de_contato_pagina",
     ]
 )
-_APAGADO = "0" * 48
 _LIMITE = re.compile(
     r"length\(\s*(\w+)\s*\)\s*(?:<=|BETWEEN\s+\d+\s+AND)\s*(\d+)", re.I | re.ASCII
 )
@@ -102,6 +109,8 @@ class Plano:
     trocas: Trocas
     alvos: frozenset[Alvo]
     """O alvo pedido e os que também perdem o contato."""
+    sem_alvo: int
+    """Quantas das trocas são em observações sem alvo vindas do próprio lead (Beta antigo)."""
 
 
 # ---------------------------------------------------------------------------- travas
@@ -274,6 +283,27 @@ def _alvo_da_linha(linha: dict[str, Any]) -> set[Alvo]:
     return {(tipo, linha["alvo_id"])} if tipo else set()
 
 
+def _contatos_do_lead(tabelas: Tabelas) -> Iterator[tuple[str, set[Alvo]]]:
+    """A observação sem alvo na página do próprio lead do Beta antigo é contato da empresa dele.
+
+    Vale só para a exclusão: a observação continua sem alvo no banco (ADR 0010, regra 3).
+    """
+    leads = {
+        f"{m['origem']}/{m['id_legado']}": m["company_id"]
+        for m in _linhas(tabelas, "migracao_lead")
+        if m["company_id"]
+    }
+    paginas = {
+        s["occurrence_id"]: ("company", leads[s["referencia_de_origem"]])
+        for s in _linhas(tabelas, "source_occurrence")
+        if s["politica_fonte"] == POLITICA_DA_MIGRACAO
+        and s["referencia_de_origem"] in leads
+    }
+    for o in _linhas(tabelas, "field_observation"):
+        if not o["alvo_tipo"] and o["occurrence_id"] in paginas:
+            yield o["observation_id"], {paginas[o["occurrence_id"]]}
+
+
 class _Donos:
     """De qual alvo é cada linha, pelas ligações do próprio banco."""
 
@@ -290,6 +320,9 @@ class _Donos:
         }
         self.claim = alvos("claim", "claim_id")
         self.observacao = alvos("field_observation", "observation_id")
+        do_lead = dict(_contatos_do_lead(tabelas))
+        self.observacao.update(do_lead)
+        self.do_lead = frozenset(do_lead)  # observações sem alvo atribuídas ao lead
         self.qualificacao = alvos("qualification", "qualification_id")
         self.oportunidade = alvos("oportunidade", "oportunidade_id")
         self.gate = {
@@ -322,6 +355,8 @@ class _Donos:
             self.pagina.setdefault(evidencia["snapshot_id"], set()).update(donos)
 
     def de(self, nome: str, linha: dict[str, Any]) -> set[Alvo]:
+        if nome == "field_observation":
+            return self.observacao[linha["observation_id"]]
         if "alvo_tipo" in linha:
             return _alvo_da_linha(linha)  # a linha diz de quem é, mesmo que de ninguém
         if linha.get("establishment_id"):
@@ -390,9 +425,9 @@ class _Montagem:
 
     def resumo(self, antigo: str) -> str:
         """Resumo apagado. Resumos iguais continuam iguais entre si."""
-        if antigo.startswith(_APAGADO):
+        if antigo.startswith(RESUMO_APAGADO):
             return antigo
-        return self.resumos.setdefault(antigo, _APAGADO + secrets.token_hex(8))
+        return self.resumos.setdefault(antigo, RESUMO_APAGADO + secrets.token_hex(8))
 
     def apagar_resumo(self, nome: str, i: int, coluna: str) -> None:
         antigo = self.tabelas[nome].linhas[i][coluna]
@@ -442,9 +477,10 @@ class _Montagem:
         do_alvo: set[str] = set()
         trocados: set[str] = set()
         for i, linha in self.linhas(nome):
-            seu = (linha["alvo_tipo"], linha["alvo_id"]) == alvo and linha[
-                "campo"
-            ] in _CAMPOS_DE_CONTATO
+            seu = (
+                alvo in self.donos.de(nome, linha)
+                and linha["campo"] in _CAMPOS_DE_CONTATO
+            )
             achou = self.detector.tem(linha["valor"])
             if seu:
                 do_alvo.add(linha[chave])
@@ -480,22 +516,30 @@ class _Montagem:
             self.apagar_resumo(nome, i, "valor_sha256")
 
     def _trechos(self, evidencias: set[str], observacoes: set[str]) -> None:
-        """O trecho com o contato sai inteiro e vira restrito; o resumo dele também."""
+        """O trecho com o contato sai inteiro e vira restrito; o resumo dele também.
+
+        O que era aberto fica com `TRECHO_APAGADO`, para não restringir a fonte inteira (#200).
+        O que já era restrito não ganha essa marca: continua contando para a fonte dele.
+        """
+        abertos: set[str] = set()
         for i, linha in self.linhas("claim_evidence"):
             trecho = linha["trecho"]
             if trecho is not None and self.detector.tem(trecho):
                 self.com_contato.add(("claim_evidence", i))
                 self.trocar("claim_evidence", i, "trecho", None)
                 self.trocar("claim_evidence", i, "restrita", 1)
-                self.apagar_resumo("claim_evidence", i, "trecho_sha256")
-            elif trecho is None and (
-                linha["evidence_id"] in evidencias
+                self.trocar("claim_evidence", i, "trecho_sha256", TRECHO_APAGADO)
+                abertos.add(linha["trecho_sha256"])
+        for i, linha in self.linhas("claim_evidence"):
+            if linha["trecho"] is None and (
+                linha["trecho_sha256"] in abertos
+                or linha["trecho_sha256"] in self.resumos
+                or linha["evidence_id"] in evidencias
                 or linha["observation_id"] in observacoes
             ):
                 self.apagar_resumo("claim_evidence", i, "trecho_sha256")
-        for i, linha in self.linhas("claim_evidence"):
-            if linha["trecho_sha256"] in self.resumos:
-                self.apagar_resumo("claim_evidence", i, "trecho_sha256")
+        # As marcas dos gates são o resumo do trecho: seguem o novo.
+        self.resumos.update(dict.fromkeys(abertos, TRECHO_APAGADO))
 
     def textos(self) -> None:
         """Todo o resto: só o contato vira o marcador."""
@@ -614,22 +658,56 @@ def planejar(
     }
     montagem.marcas(frozenset(alvos))
     montagem.execucoes(frozenset(alvos), ocorrencias)
-    return Plano(montagem.trocas, frozenset(alvos))
+    observacoes = _linhas(tabelas, "field_observation")
+    sem_alvo = sum(
+        1
+        for nome, i in montagem.trocas
+        if nome == "field_observation"
+        and observacoes[i]["observation_id"] in donos.do_lead
+    )
+    return Plano(montagem.trocas, frozenset(alvos), sem_alvo)
 
 
 # ---------------------------------------------------------------------------- o que se sabe
+def _contatos_do_registro(texto: str) -> Iterator[tuple[str, str]]:
+    """(campo, valor) da lista `contatos` de um registro do Beta antigo."""
+    try:
+        registro = json.loads(texto)
+    except ValueError:
+        return
+    contatos = registro.get("contatos") if isinstance(registro, dict) else None
+    if not isinstance(contatos, dict):
+        return
+    for campo, lista, chaves in (
+        ("telefone", contatos.get("telefones"), ("numero", "e164")),
+        ("email", contatos.get("emails"), ("email",)),
+    ):
+        for item in lista if isinstance(lista, list) else []:
+            for chave in chaves if isinstance(item, dict) else ():
+                valor = item.get(chave)
+                if isinstance(valor, str) and valor.strip() not in ("", MARCADOR):
+                    yield campo, valor
+
+
 def valores_de_contato(tabelas: Tabelas, alvo: Alvo) -> Iterator[tuple[str, str]]:
-    """(campo, valor) dos telefones e e-mails do alvo, com as revisões e os vínculos deles."""
+    """(campo, valor) dos telefones e e-mails do alvo, com as revisões e os vínculos deles.
+
+    Os de uma empresa do Beta antigo também saem do registro legado dela.
+    """
+    donos = _Donos(tabelas)
     campos: dict[str, str] = {}
     for nome in ("claim", "field_observation"):
         for linha in _linhas(tabelas, nome):
-            if (linha["alvo_tipo"], linha["alvo_id"]) != alvo:
+            if alvo not in donos.de(nome, linha):
                 continue
             if linha["campo"] in _CAMPOS_DE_CONTATO:
                 if nome == "claim":
                     campos[linha["claim_id"]] = linha["campo"]
                 if linha["valor"] != MARCADOR:
                     yield linha["campo"], linha["valor"]
+    for linha in _linhas(tabelas, "registro_legado"):
+        if alvo in donos.de("registro_legado", linha):
+            yield from _contatos_do_registro(linha["registro"])
     for nome, coluna in (
         ("claim_revision", "valor_corrigido"),
         ("claim_evidence_ref", "valor_evidenciado"),

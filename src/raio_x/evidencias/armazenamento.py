@@ -10,6 +10,7 @@ e a outra `False`, e toda confirmação devolvida fica guardada (L-105). Um adap
 isso com a chave primária (`INSERT` que falha ou `ON CONFLICT DO NOTHING`).
 """
 
+import secrets
 import threading
 from copy import deepcopy
 from typing import Protocol
@@ -79,6 +80,10 @@ class ArmazenamentoEvidencias(Protocol):
         """(tipo, id) dos alvos com exclusão de contato em vigor (#477)."""
         ...
 
+    def chave_do_alvo(self, workspace_id: str, alvo_tipo: str, alvo_id: str) -> bytes:
+        """A chave secreta do alvo, criada no primeiro uso (#477). Nunca vai a log ou erro."""
+        ...
+
 
 class ArmazenamentoEmMemoria:
     """Implementação em memória de `ArmazenamentoEvidencias`, para os testes.
@@ -95,6 +100,7 @@ class ArmazenamentoEmMemoria:
         self._revisoes: dict[tuple[str, str, int], Linha] = {}
         # (workspace, tipo, id) com exclusão de contato em vigor; o teste preenche.
         self.alvos_apagados: set[tuple[str, str, str]] = set()
+        self._chaves: dict[tuple[str, str, str], bytes] = {}
 
     @staticmethod
     def _linha(
@@ -206,4 +212,10 @@ class ArmazenamentoEmMemoria:
                 (tipo, alvo_id)
                 for ws, tipo, alvo_id in self.alvos_apagados
                 if ws == workspace_id
+            )
+
+    def chave_do_alvo(self, workspace_id: str, alvo_tipo: str, alvo_id: str) -> bytes:
+        with self._trava:
+            return self._chaves.setdefault(
+                (workspace_id, alvo_tipo, alvo_id), secrets.token_bytes(32)
             )

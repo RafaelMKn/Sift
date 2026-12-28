@@ -41,8 +41,7 @@ from raio_x.exportar.texto import arroba_desfeita, emails, legivel, leituras
 from raio_x.listas.erros import ListaRecusada
 from raio_x.listas.normalizacao import normalizar_email, normalizar_telefone
 from raio_x.observacoes import ServicoObservacoes
-from raio_x.oportunidades.briefing import MAXIMO_DE_AUTOR, MAXIMO_DE_MOTIVO
-from raio_x.oportunidades.entrada import MAXIMO_DE_TEXTO, _sha256
+from raio_x.oportunidades.entrada import _sha256
 from raio_x.oportunidades.servico import _impressao as _impressao_da_analise
 from raio_x.qualificacao.servico import HistoricoDeQualificacoes
 from raio_x.qualificacao.servico import _impressao as _impressao_da_qualificacao
@@ -50,11 +49,6 @@ from raio_x.qualificacao.servico import _impressao as _impressao_da_qualificacao
 _TIPOS_DE_ALVO = ("company", "establishment")
 _TIPOS_DE_BLOQUEIO = ("telefone", "email")
 _MAXIMO_DE_AUTOR = 200
-_LIMITES_DO_BRIEFING = {
-    "autor": MAXIMO_DE_AUTOR,
-    "motivo": MAXIMO_DE_MOTIVO,
-    "texto_da_pessoa": MAXIMO_DE_TEXTO,
-}
 # Dígitos ligados por separadores de telefone, com o `+` e o `(` do começo.
 _TRECHO = re.compile(r"\+?\(?[0-9](?:[ .()+_/*·•-]{0,3}[0-9])*")
 _GRUPO = re.compile(r"[0-9]+")
@@ -79,7 +73,13 @@ class Relatorio:
     outros_alvos: tuple[Alvo, ...]
     bloqueios: int
     arquivos: tuple[str, ...]
+    sem_alvo: int = 0
+    """Dos `registros`, as observações sem alvo vindas do próprio lead (carga do Beta antigo)."""
     ja_excluido: bool = False
+    retomada: bool = False
+    """Uma exclusão incompleta deste alvo foi terminada antes das contagens."""
+    incompletas: tuple[Alvo, ...] = ()
+    """Os alvos do Workspace cuja exclusão não terminou: a queda é vista aqui, sem SQL."""
 
 
 # ---------------------------------------------------------------------------- o que é o contato
@@ -442,15 +442,6 @@ def _resumos_da_prospeccao(tabelas: banco.Tabelas, trocas: banco.Trocas) -> None
             trocas.setdefault(("prospecting_run", i), {})["impressao"] = "0" * 16
 
 
-def _caber_no_briefing(trocas: banco.Trocas) -> None:
-    for (nome, _), colunas in trocas.items():
-        if nome != "briefing_versao":
-            continue
-        for coluna, limite in _LIMITES_DO_BRIEFING.items():
-            if len(colunas.get(coluna, "")) > limite:
-                colunas[coluna] = MARCADOR
-
-
 def _impressoes(
     arm: ArmazenamentoSqlite, ws: str, tabelas: banco.Tabelas
 ) -> dict[tuple[str, tuple[Any, ...]], str]:
@@ -490,7 +481,6 @@ def _gravar_tudo(
     """Grava as trocas e refaz as impressões das linhas que abriam antes delas."""
     _marcas_do_briefing(tabelas, trocas)
     _resumos_da_prospeccao(tabelas, trocas)
-    _caber_no_briefing(trocas)
     calculadas = _impressoes(arm, ws, tabelas)
     integras = {
         (nome, chave)
@@ -598,8 +588,13 @@ def apagar_contato(
     autor: str,
     confirmar: bool = False,
     agora: Callable[[], datetime] = _agora,
+    mostrar: Callable[[Relatorio], None] = lambda _relatorio: None,
 ) -> Relatorio:
-    """Sem `confirmar`, só conta. A aplicação precisa estar parada."""
+    """Sem `confirmar`, só conta. A aplicação precisa estar parada.
+
+    `mostrar` recebe o relatório antes da primeira troca: depois dela, o contato já saiu do banco
+    e uma repetição não teria mais como listar os outros alvos e os arquivos.
+    """
     ws, pedido, autor = _entradas(workspace_id, alvo, autor)
     with _protegido(), banco.abrir_exclusivo(pasta_do_banco(saida)) as arm:
         _conferir(arm, ws, pedido)
@@ -616,9 +611,10 @@ def apagar_contato(
         ]
         paginas = [sha for sha in achadas if sha in referidas]
         plano = banco.planejar(tabelas, contatos, pedido, paginas)
-        faltam = set(banco.pendentes(arm.tx, ws).get(pedido, []))
+        pendentes = banco.pendentes(arm.tx, ws)
+        faltam = set(pendentes.get(pedido, []))
         ja = pedido in arm.evidencias.listar_alvos_apagados(ws)
-        nada = not (plano.trocas or achadas or faltam)
+        nada = not (plano.trocas or achadas or pedido in pendentes)
         relatorio = Relatorio(
             confirmado=confirmar,
             registros=len(plano.trocas),
@@ -630,8 +626,12 @@ def apagar_contato(
                 if b["tipo"] in _TIPOS_DE_BLOQUEIO and contatos.tem(b["valor"])
             ),
             arquivos=_arquivos(saida, contatos),
+            sem_alvo=plano.sem_alvo,
             ja_excluido=ja and nada and pedido not in retomados,
+            retomada=pedido in retomados,
+            incompletas=tuple(Alvo(*a) for a in sorted(pendentes)),
         )
+        mostrar(relatorio)
         if confirmar and not (ja and nada):
             _excluir(
                 arm,

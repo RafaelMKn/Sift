@@ -30,6 +30,13 @@ class ConteudoAlterado(ErroPersistencia):
 MARCADOR_DE_CONTATO_APAGADO = "[contato apagado]"
 """Entra no lugar do contato apagado a pedido (#477). A migração 0020 só aceita este texto."""
 
+RESUMO_APAGADO = "0" * 48
+"""Começo dos resumos apagados junto com o contato (#477); os gatilhos da 0020 só aceitam este."""
+
+TRECHO_APAGADO = RESUMO_APAGADO + "0" * 16
+"""Resumo do trecho que o pedido tirou de uma Evidence que era aberta. Ela fica restrita sem contar
+para a fonte inteira (#200): quem a fechou foi o pedido, não a política."""
+
 
 class ContatoApagado(ConteudoAusente):
     """O alvo teve os contatos apagados a pedido (#477): não aceita leitura nova nem contato.

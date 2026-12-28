@@ -10,6 +10,7 @@ from claims_site_sinteticos import (
     CNPJ_2,
     EMAIL_1,
     EMAIL_2,
+    INICIO,
     RAZAO,
     RESTRITA,
     TEL_1,
@@ -21,9 +22,11 @@ from claims_site_sinteticos import (
 )
 
 from raio_x.claims_site import Descarte, MotivoDoDescarte, ResultadoDoRegistro
+from raio_x.db.sqlite_exclusao import registrar as registrar_exclusao
 from raio_x.empresas import Alvo
-from raio_x.erros import ReferenciaInexistente
+from raio_x.erros import ContatoApagado, ReferenciaInexistente
 from raio_x.evidencias import (
+    ArmazenamentoEmMemoria,
     ConteudoDivergente,
     EstadoClaim,
     EvidenciaInvalida,
@@ -331,3 +334,44 @@ def test_issue_283_nada_vai_para_o_log_nem_para_o_retorno(banco, caplog):
         assert valor not in caplog.text
         assert valor not in repr(resultado)
     assert banco.situacoes(resultado)[0].claim.alvo.id == "empresa-sintetica"
+
+
+def _excluir(banco, alvo):
+    """Põe em vigor a exclusão do contato do alvo, no armazenamento de evidências do banco."""
+    arm = banco.evidencias._arm  # noqa: SLF001 - prepara o cenário pelo mesmo armazenamento
+    if isinstance(arm, ArmazenamentoEmMemoria):
+        arm.alvos_apagados.add((WS, alvo.tipo, alvo.id))
+    else:
+        registrar_exclusao(
+            banco.sqlite.tx, WS, (alvo.tipo, alvo.id), "Pessoa", INICIO.isoformat()
+        )
+
+
+def test_477_registro_recusa_alvo_com_contato_apagado(banco):
+    _excluir(banco, ALVO)
+    antes = banco.contagens()
+
+    with pytest.raises(ContatoApagado) as erro:
+        banco.registrar(pagina())
+
+    assert erro.value.codigo == "contato_apagado"
+    assert not any(v in str(erro.value) for v in (TEL_1, EMAIL_1))
+    assert banco.contagens() == antes
+
+    banco.empresas.registrar_company(WS, "Outra Empresa", company_id="outra")
+    assert banco.registrar(pagina(), alvo=Alvo("company", "outra")).registradas
+
+
+def test_477_id_de_telefone_e_email_depende_da_chave_do_alvo(tmp_path):
+    ids = []
+    for nome in ("um", "outro"):
+        banco = abrir("sqlite", tmp_path / nome)
+        feito = banco.registrar(pagina())
+        ids.append({r.campo: (r.claim_id, r.evidence_id) for r in feito.registradas})
+        banco.sqlite.fechar()
+    um, outro = ids
+
+    for campo in ("telefone", "email"):
+        assert um[campo][0] != outro[campo][0], campo
+        assert um[campo][1] != outro[campo][1], campo
+    assert um["cnpj"] == outro["cnpj"]

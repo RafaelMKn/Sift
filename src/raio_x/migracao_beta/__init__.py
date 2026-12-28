@@ -4,7 +4,8 @@ Três entradas públicas, todas sobre uma pasta `saida/`:
 
 - `dry_run(saida)`: lê e conta o que a migração criaria. Não escreve nada.
 - `migrar(saida, backup=...)`: faz o backup (`.tar.gz`), carrega o banco numa transação só (tudo ou
-  nada) e confere as contagens. Reexecutar não cria linha nova. Os JSON e o markdown de origem não são alterados.
+  nada) e confere as contagens. Reexecutar não cria linha nova, e Company com os contatos apagados a
+  pedido (#477) não recebe nada. Os JSON e o markdown de origem não são alterados.
 - `reverter(saida, backup)`: devolve a pasta ao estado do backup (o estado migrado fica guardado
   ao lado, em `<saida>.anterior-...`).
 
@@ -132,12 +133,16 @@ def migrar(saida: Path | str, *, backup: Path | str) -> ResultadoMigracao:
             porta = armazenamento.migracao
             with armazenamento.transacao_unica():
                 conferir_sem_divergencia(inventario, WORKSPACE_BETA, porta)
+                apagados = armazenamento.evidencias.listar_alvos_apagados(
+                    WORKSPACE_BETA
+                )
                 contagem = carregar(
                     inventario,
                     workspace_id=WORKSPACE_BETA,
                     porta=porta,
                     empresas=ServicoEmpresas(armazenamento.empresas),
                     observacoes=ServicoObservacoes(armazenamento.observacoes),
+                    excluidas=frozenset(i for tipo, i in apagados if tipo == "company"),
                 )
                 criados, existentes = (
                     contagem.criados_por_chave(),

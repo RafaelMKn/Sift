@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 
 from raio_x.db.sqlite_base import Conexoes, Linha, escrita, todos, traduzindo, um
+from raio_x.erros import TRECHO_APAGADO
 
 _COMPANY = "workspace_id, company_id, nome, cnpj_raiz, criado_em"
 _ESTABELECIMENTO = (
@@ -59,14 +60,15 @@ WHERE a.workspace_id = :ws"""  # noqa: S608 — só constantes deste módulo.
 
 # Uma política de fonte é restrita quando alguma Evidence dela foi gravada como restrita (#200):
 # é o registro que o banco tem. O valor lido sob essa política fica no banco.
-# A entrega (#331) usa a mesma consulta.
-COM_EVIDENCIA_RESTRITA = """
+# A entrega (#331) usa a mesma consulta. A Evidence que um pedido de exclusão fechou não conta (#477).
+COM_EVIDENCIA_RESTRITA = f"""
     SELECT DISTINCT so.politica_fonte
     FROM claim_evidence ce
     JOIN snapshot sn ON sn.workspace_id = ce.workspace_id AND sn.snapshot_id = ce.snapshot_id
     JOIN source_occurrence so
       ON so.workspace_id = sn.workspace_id AND so.occurrence_id = sn.occurrence_id
-    WHERE ce.workspace_id = :ws AND ce.restrita = 1"""
+    WHERE ce.workspace_id = :ws AND ce.restrita = 1
+      AND ce.trecho_sha256 IS NOT '{TRECHO_APAGADO}'"""  # noqa: S608 — só constante do código.
 
 _BASE_LEITURAS = f"""
 WITH restrita AS ({COM_EVIDENCIA_RESTRITA}

@@ -8,10 +8,16 @@ sem repetir o valor recebido.
 """
 
 import hashlib
-from collections.abc import Callable
+import hmac
+import html
+import json
+import re
+import unicodedata
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from urllib.parse import unquote
 from uuid import uuid4
 
 from raio_x.empresas import (
@@ -82,6 +88,17 @@ MAX_URL = 2048
 MAX_REVISOR = 200
 MAX_MOTIVO = 2000
 
+# Na dúvida, é contato (#477): e-mail, também por extenso, link de conversa ou oito dígitos ou
+# mais ligados como num telefone. Chavear um id a mais não custa; a menos, custa.
+_CONTATO = re.compile(
+    r"@|arroba|wa\.me|whatsapp|mailto:|tel:"
+    r"|[0-9](?:[\s.()+_/*\u00b7\u2022\u2013\u2014\u2212-]{0,3}[0-9]){7,}",
+    re.IGNORECASE,
+)
+_CNPJ_ESCRITO = re.compile(
+    r"(?<![0-9])[0-9]{2}\.?[0-9]{3}\.?[0-9]{3}/?[0-9]{4}-?[0-9]{2}(?![0-9])"
+)
+
 
 VERSAO_SITE = "site-2"
 # Mesmo nome do manifesto (conferido no teste), sem importar o conector no domínio.
@@ -129,6 +146,11 @@ def recortes_do_site(url: str, pagina: str) -> dict[tuple[str, str, str, str], s
         chave = (campo, achado.valor, f"{VERSAO_SITE}/{origem.via}", origem.trecho)
         saida.setdefault(chave, protegido)
     return saida
+
+
+def _tem_contato(texto: str) -> bool:
+    lido = unicodedata.normalize("NFKC", html.unescape(unquote(texto)))
+    return _CONTATO.search(_CNPJ_ESCRITO.sub("|", lido)) is not None
 
 
 def _agora() -> datetime:
@@ -308,6 +330,33 @@ class ServicoEvidencias:
 
     def _instante(self) -> str:
         return _data("instante", self._agora())
+
+    # ------------------------------------------------------------------ Exclusão (#477)
+    def contato_apagado(self, workspace_id: str, alvo: Alvo) -> bool:
+        """Há uma exclusão de contato em vigor no alvo: nada novo entra para ele."""
+        ws = validar_workspace(workspace_id)
+        return (alvo.tipo, alvo.id) in self._arm.listar_alvos_apagados(ws)
+
+    def resumo_de_contato(
+        self,
+        workspace_id: str,
+        alvo: Alvo,
+        campo: str,
+        textos: Iterable[str],
+        partes: Sequence[str],
+    ) -> str | None:
+        """HMAC das `partes` com a chave do alvo, para o id de um registro com contato.
+
+        `None` se o campo não é telefone nem e-mail e nenhum dos `textos` parece trazer um.
+        Apagada a chave na exclusão, o id não serve para conferir um palpite. A chave não sai
+        do serviço.
+        """
+        if campo not in ("telefone", "email") and not any(map(_tem_contato, textos)):
+            return None
+        ws = validar_workspace(workspace_id)
+        chave = self._arm.chave_do_alvo(ws, alvo.tipo, alvo.id)
+        dados = json.dumps(list(partes)).encode()
+        return hmac.new(chave, dados, hashlib.sha256).hexdigest()
 
     # ------------------------------------------------------------------ Claim
     def registrar_claim(

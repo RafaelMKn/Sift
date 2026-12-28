@@ -1412,22 +1412,26 @@ def _argumentos_da_exclusao(comando: str, args: list[str]) -> argparse.Namespace
 
 def _imprimir_exclusao(r: "Relatorio") -> None:
     """Só contagens, alvos e caminhos relativos: nunca o contato."""
-    if r.ja_excluido:
-        print("O alvo já está excluído: nada mudou.")
-    elif r.confirmado:
-        print("Exclusão concluída.")
-    else:
-        print("Simulação: nada mudou. Para apagar, repita com --confirmar.")
+    if r.retomada:
+        print(
+            "Uma exclusão incompleta deste alvo foi terminada agora;"
+            " as contagens são só do que ainda faltava."
+        )
     print(
-        f"registros={r.registros} paginas={r.paginas}"
+        f"registros={r.registros} sem_alvo={r.sem_alvo} paginas={r.paginas}"
         f" outros_alvos={len(r.outros_alvos)} bloqueios={r.bloqueios}"
     )
     for alvo in r.outros_alvos:
         print(f"outro alvo com o mesmo contato: {alvo.tipo} {alvo.id}")
+    for alvo in r.incompletas:
+        print(f"exclusão incompleta: {alvo.tipo} {alvo.id}")
+    if r.incompletas:
+        print("Para terminar, repita com --confirmar no alvo listado.")
     for arquivo in r.arquivos:
         print(f"arquivo com o contato, não apagado: {arquivo}")
     if r.bloqueios:
         print("O bloqueio desse contato continua valendo e guarda o valor.")
+    sys.stdout.flush()  # a lista sai antes da primeira troca, mesmo num log
 
 
 def _exclusao(comando: str, args: list[str]) -> int:
@@ -1442,12 +1446,22 @@ def _exclusao(comando: str, args: list[str]) -> int:
             print("Exclusão desfeita: o alvo aceita leitura nova. O apagado não volta.")
             return 0
         relatorio = exclusao_contato.apagar_contato(
-            saida, a.workspace, alvo, autor=a.autor, confirmar=a.confirmar
+            saida,
+            a.workspace,
+            alvo,
+            autor=a.autor,
+            confirmar=a.confirmar,
+            mostrar=_imprimir_exclusao,
         )
     except ErroSift as exc:
         print(f"Exclusão recusada: {exc}", file=sys.stderr)
         return 1
-    _imprimir_exclusao(relatorio)
+    if relatorio.ja_excluido:
+        print("O alvo já está excluído: nada mudou.")
+    elif relatorio.confirmado:
+        print("Exclusão concluída.")
+    else:
+        print("Simulação: nada mudou. Para apagar, repita com --confirmar.")
     return 0
 
 

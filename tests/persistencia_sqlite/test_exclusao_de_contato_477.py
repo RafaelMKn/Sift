@@ -8,8 +8,9 @@ import shutil
 import sqlite3
 import zipfile
 from contextlib import closing
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from exclusao_suporte import (
@@ -29,23 +30,39 @@ from exclusao_suporte import (
     onde_esta,
     resumos,
     retrato,
+    sha,
     tem_contato,
 )
 from exclusao_suporte import palpites as calcular_palpites
-from exportacao_suporte import WS_B
-from saida_sintetica import construir_saida, sufixos_da_saida_sintetica
+from exportacao_suporte import VEDADA, WS_B
+from saida_sintetica import (
+    RODADA_B,
+    _escrever,
+    _lote,
+    construir_saida,
+    registro_verificado,
+    sufixos_da_saida_sintetica,
+    telefones,
+)
 
 from raio_x import cli, empresas
+from raio_x.arquivos import gravar_json_resultado, ler_json_resultado
 from raio_x.db import sqlite_exclusao as banco
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.db.sqlite_chaves import ChavesDeMarcaSqlite
 from raio_x.db.sqlite_observacoes import ObservacoesSqlite
-from raio_x.empresas import Alvo
+from raio_x.empresas import Alvo, ServicoEmpresas
 from raio_x.erros import BancoOcupado, ErroPersistencia, ExclusaoRecusada
 from raio_x.evidencias import EstadoClaim
 from raio_x.execucao.exclusao_contato import apagar_contato, desfazer_exclusao
 from raio_x.listas.bloqueio import MotivoDoBloqueio, TipoDeBloqueio
-from raio_x.migracao_beta import WORKSPACE_BETA, migrar
+from raio_x.listas.lista import EstadoDaQualificacao
+from raio_x.listas.servico import ListasGravadas
+from raio_x.lotes import HistoricoLotes
+from raio_x.migracao_beta import WORKSPACE_BETA, carga, migrar
+from raio_x.observacoes import ServicoObservacoes
+from raio_x.oportunidades.briefing import MAXIMO_DE_MOTIVO
+from raio_x.portfolio import Portfolio
 
 # Formas dos contatos como apareceriam nos bytes dos arquivos (comparação sem caixa ASCII).
 _BYTES = (
@@ -333,6 +350,43 @@ def test_o_resto_continua_legivel(saida, alvo):
     b.arm.fechar()
 
 
+def test_477_o_que_o_pedido_restringe_nao_restringe_a_fonte_inteira(saida, alvo):
+    """A fonte com alguma Evidence restrita é restrita por inteiro (#200). A que o pedido fechou
+    era aberta e não conta; a que já era restrita continua contando."""
+    b = Banco(saida / "banco", "b")
+    vizinha = b.semear(
+        nome="vedada",
+        valores={"telefone": TEL},
+        politicas={"telefone": VEDADA},
+        dominio="example.org",
+    )
+    assert b.arm.exportacoes.politicas_com_evidencia_restrita(WS_A) == [VEDADA]
+    b.arm.fechar()
+
+    feito = apagar(saida, alvo)
+
+    assert vizinha in feito.outros_alvos
+    b = BancoLido(saida / "banco", "c")
+    assert b.arm.exportacoes.politicas_com_evidencia_restrita(WS_A) == [VEDADA]
+    b.arm.fechar()
+
+
+def test_477_marcador_nao_vira_contato_ilegivel_na_lista(saida, alvo):
+    """Depois de desfazer, o marcador que ficou no Claim antigo não trava o Lead na lista."""
+    apagar(saida, alvo)
+    desfazer_exclusao(saida, WS_A, alvo, autor="Pessoa")
+    acionavel = SimpleNamespace(estado=EstadoDaQualificacao.ACTIONABLE)
+
+    b = BancoLido(saida / "banco", "c")
+    listas = ListasGravadas(b.arm.listas, vigente=lambda *_: acionavel)
+    (lista,) = listas.listas(WS_A, limite=5).itens
+    projecao = listas.projetar_ordenada(WS_A, lista.list_id)
+    b.arm.fechar()
+
+    assert projecao.nao_conferidos == ()
+    assert [lead.vinculo.chave.alvo for lead, _ in projecao.acionaveis] == [alvo]
+
+
 def test_bloqueio_existente_continua_valendo(saida, alvo):
     b = Banco(saida / "banco", "b")
     b.listas.bloquear(
@@ -489,6 +543,367 @@ def test_477_na_saida_migrada_o_contato_sai_e_o_das_outras_lojas_fica(
     assert feito.paginas == 1
 
 
+def _empresa_do_lead(pasta: Path, origem: str, id_legado: str) -> Alvo:
+    with closing(sqlite3.connect(pasta / "sift.sqlite3")) as con:
+        [(company,)] = con.execute(
+            "SELECT company_id FROM migracao_lead WHERE origem = ? AND id_legado = ?",
+            (origem, id_legado),
+        ).fetchall()
+    return Alvo("company", company)
+
+
+def _coleta_de_fora_da_carga(pasta: Path, referencia: str, telefone: str) -> None:
+    """Outra coleta, com a mesma referência de um lead, e um telefone sem alvo."""
+    with ArmazenamentoSqlite.abrir(pasta) as arm:
+        observacoes = ServicoObservacoes(arm.observacoes)
+        recurso = (
+            ServicoEmpresas(arm.empresas, novo_id=lambda: "sem-uso")
+            .registrar_recurso(WORKSPACE_BETA, "dominio", "loja-z.example.com")
+            .entidade
+        )
+        ocorrencia = observacoes.registrar_ocorrencia(
+            WORKSPACE_BETA,
+            recurso,
+            fonte="site",
+            referencia_de_origem=referencia,
+            execucao="exec-de-fora",
+            politica_fonte="site",
+        ).entidade
+        agora = datetime.now(UTC)
+        snapshot = observacoes.registrar_snapshot(
+            WORKSPACE_BETA,
+            ocorrencia,
+            f"<p>{telefone}</p>".encode(),
+            capturado_em=agora,
+        ).entidade
+        observacoes.registrar_observacao(
+            WORKSPACE_BETA,
+            snapshot=snapshot,
+            ocorrencia=ocorrencia,
+            recurso=recurso,
+            campo="telefone",
+            valor=telefone,
+            versao_extracao="v1/site",
+            lido_em=agora,
+            observation_id="obs-de-fora",
+        )
+
+
+def test_477_carga_do_beta_antigo_tem_uma_definicao_de_contato_da_empresa(
+    tmp_path, monkeypatch
+):
+    """Mesma loja em dois lotes, e um lead sem página com o contato só no registro legado."""
+    monkeypatch.setattr(empresas, "_sufixos_publicos", sufixos_da_saida_sintetica)
+    sintetica = construir_saida(tmp_path)
+    historico = HistoricoLotes(sintetica.pasta)
+    mesma_loja = registro_verificado(
+        "1",
+        "https://loja-a.example.com/",
+        "md/001.md",
+        rodada=RODADA_B,
+        contatos=telefones("(11) 91234-5678"),
+    )
+    lote_c = _lote(sintetica.pasta, historico, [mesma_loja])
+    pagina = "# Loja A\nFale: (11) 91234-5678\n"
+    _escrever(sintetica.pasta / "lotes" / lote_c, "md/001.md", pagina)
+    historico.concluir(lote_c)
+    migrar(sintetica.pasta, backup=tmp_path / "backup.tar.gz")
+    pasta = pasta_do_banco(sintetica.pasta)
+    empresa = _empresa_do_lead(pasta, sintetica.lote_a, "1")
+    repetida = _empresa_do_lead(pasta, lote_c, "1")
+    sem_pagina = _empresa_do_lead(pasta, sintetica.lote_b, "2")
+    so_no_legado = ("98888-7777", "988887777")
+    de_fora = ("96666-5555", "966665555")
+    _coleta_de_fora_da_carga(pasta, f"{sintetica.lote_a}/1", "(11) 96666-5555")
+    das_outras = _valores_com(pasta, _DE_OUTRAS)
+    do_legado = _valores_com(pasta, _DO_LEGADO)
+    fora_da_carga = _valores_com(pasta, de_fora)
+    assert das_outras and do_legado and _valores_com(pasta, so_no_legado)
+    assert fora_da_carga
+
+    def rodar(alvo, **trocas):
+        return apagar_contato(
+            sintetica.pasta, WORKSPACE_BETA, alvo, autor="Pessoa", **trocas
+        )
+
+    previa = rodar(empresa)
+
+    assert (previa.sem_alvo, previa.outros_alvos) == (3, (repetida,))
+    assert _valores_com(pasta, _DO_LEGADO) == do_legado
+
+    feito = rodar(empresa, confirmar=True)
+
+    assert (feito.sem_alvo, feito.outros_alvos) == (3, (repetida,))
+    assert _valores_com(pasta, _DO_LEGADO) == []
+    assert _valores_com(pasta, _DE_OUTRAS) == das_outras
+    assert _valores_com(pasta, so_no_legado)  # outro lead, outro contato
+    assert _valores_com(pasta, de_fora) == fora_da_carga  # não veio da carga
+
+    previa = rodar(sem_pagina)
+
+    assert (previa.sem_alvo, previa.paginas, previa.outros_alvos) == (0, 0, ())
+    assert previa.registros >= 1
+
+    rodar(sem_pagina, confirmar=True)
+
+    assert _valores_com(pasta, so_no_legado) == []
+    assert _valores_com(pasta, _DE_OUTRAS) == das_outras
+    assert {r["alvo_id"] for r in _registros(sintetica.pasta)} == {
+        empresa.id,
+        repetida.id,
+        sem_pagina.id,
+    }
+
+
+def test_477_contato_lido_so_da_pagina_ou_so_do_registro_tambem_e_da_empresa(
+    tmp_path, monkeypatch
+):
+    """Cada origem sozinha: a observação sem alvo da página e o registro legado."""
+    monkeypatch.setattr(empresas, "_sufixos_publicos", sufixos_da_saida_sintetica)
+    sintetica = construir_saida(tmp_path)
+    historico = HistoricoLotes(sintetica.pasta)
+    # Sem a chave `contatos`, a carga lê os contatos da página.
+    so_na_pagina = registro_verificado(
+        "1", "https://loja-g.example.com/", "md/001.md", rodada=RODADA_B
+    )
+    # Sem DDD e sem página: nenhum texto livre revela o número.
+    so_no_registro = registro_verificado(
+        "2",
+        "https://loja-h.example.com/",
+        None,
+        rodada=RODADA_B,
+        contatos={"telefones": [{"numero": "3333-4444"}], "emails": []},
+    )
+    lote = _lote(sintetica.pasta, historico, [so_na_pagina, so_no_registro])
+    pagina = "# Loja G\nWhats (11) 97777-6666\n"
+    _escrever(sintetica.pasta / "lotes" / lote, "md/001.md", pagina)
+    historico.concluir(lote)
+    migrar(sintetica.pasta, backup=tmp_path / "backup.tar.gz")
+    pasta = pasta_do_banco(sintetica.pasta)
+    da_pagina = ("97777-6666", "977776666")
+    sem_ddd = ("3333-4444", "33334444")
+    assert _valores_com(pasta, da_pagina) and _valores_com(pasta, sem_ddd)
+
+    def apagar(id_legado):
+        alvo = _empresa_do_lead(pasta, lote, id_legado)
+        return apagar_contato(
+            sintetica.pasta, WORKSPACE_BETA, alvo, autor="Pessoa", confirmar=True
+        )
+
+    feito = apagar("1")
+
+    assert (feito.sem_alvo, feito.paginas) == (1, 1)
+    assert _valores_com(pasta, da_pagina) == []
+    assert _valores_com(pasta, sem_ddd)
+
+    apagar("2")
+
+    assert _valores_com(pasta, sem_ddd) == []
+
+
+# ------------------------------------------------- carga do Beta antigo repetida
+
+
+def _beta(tmp_path, monkeypatch):
+    monkeypatch.setattr(empresas, "_sufixos_publicos", sufixos_da_saida_sintetica)
+    sintetica = construir_saida(tmp_path)
+    return sintetica, pasta_do_banco(sintetica.pasta)
+
+
+def _apagar_do_beta(sintetica, pasta):
+    """A empresa da Loja A, a primeira do lote A."""
+    empresa = _empresa_do_lead(pasta, sintetica.lote_a, "1")
+    apagar_contato(
+        sintetica.pasta, WORKSPACE_BETA, empresa, autor="Pessoa", confirmar=True
+    )
+
+
+def _linhas_do_lead(pasta: Path, referencia: str, tabela: str, colunas: str):
+    """(id, snapshot_id, ...) das linhas da tabela que vieram das páginas do lead."""
+    with closing(sqlite3.connect(pasta / "sift.sqlite3")) as con:
+        return con.execute(
+            f"SELECT {colunas} FROM {tabela} t"  # noqa: S608 — nomes fixos do teste.
+            " JOIN snapshot s USING (workspace_id, snapshot_id)"
+            " JOIN source_occurrence o ON o.workspace_id = s.workspace_id"
+            " AND o.occurrence_id = s.occurrence_id"
+            " WHERE o.referencia_de_origem = ?",
+            (referencia,),
+        ).fetchall()
+
+
+def test_477_repetir_a_carga_do_beta_antigo_nao_devolve_o_contato(
+    tmp_path, monkeypatch
+):
+    """A mesma saída de novo, e depois o mesmo lead lido numa rodada nova."""
+    sintetica, pasta = _beta(tmp_path, monkeypatch)
+    migrar(sintetica.pasta, backup=tmp_path / "backup.tar.gz")
+    _apagar_do_beta(sintetica, pasta)
+    antes = list(linhas(pasta))
+
+    repetida = migrar(sintetica.pasta, backup=tmp_path / "repetida.tar.gz")
+
+    assert set(repetida.criados.values()) == {0}
+    assert list(linhas(pasta)) == antes
+
+    arquivo = sintetica.pasta / "lotes" / sintetica.lote_a / "resultado.json"
+    registros = ler_json_resultado(arquivo)
+    assert registros[0]["id"] == "1" and registros[0]["rodada"] != RODADA_B
+    registros[0]["rodada"] = RODADA_B
+    gravar_json_resultado(arquivo, registros)
+
+    nova = migrar(sintetica.pasta, backup=tmp_path / "nova.tar.gz")
+
+    assert set(nova.criados.values()) == {0}
+    assert _valores_com(pasta, _DO_LEGADO) == []
+
+
+def test_477_carga_repetida_nao_da_contato_a_empresa_excluida(tmp_path, monkeypatch):
+    """O apelido citado na página de outro lead daria o contato à empresa apagada."""
+    sintetica, pasta = _beta(tmp_path, monkeypatch)
+    migrar(sintetica.pasta, backup=tmp_path / "backup.tar.gz")
+    empresa = _empresa_do_lead(pasta, sintetica.lote_b, "1")
+    arm = ArmazenamentoSqlite.abrir(pasta)
+    try:
+        ServicoEmpresas(arm.empresas, novo_id=lambda: "apelido-1").registrar_alias(
+            WORKSPACE_BETA, empresa, "Camiseta Exemplo", "manual"
+        )
+    finally:
+        arm.fechar()
+    apagar_contato(
+        sintetica.pasta, WORKSPACE_BETA, empresa, autor="Pessoa", confirmar=True
+    )
+    arquivo = sintetica.pasta / "lotes" / sintetica.lote_a / "resultado.json"
+    registros = ler_json_resultado(arquivo)
+    assert registros[2]["id"] == "3"  # o evidenciado cita o apelido
+    registros[2]["rodada"] = RODADA_B
+    gravar_json_resultado(arquivo, registros)
+
+    nova = migrar(sintetica.pasta, backup=tmp_path / "nova.tar.gz")
+
+    assert nova.criados["snapshots"] == 1 and nova.criados["observacoes"] == 0
+
+
+def test_477_sem_palpite_vale_para_o_registro_migrado(tmp_path, monkeypatch):
+    """Os ids da carga saem da posição, e o resumo do registro legado é apagado."""
+    sintetica, pasta = _beta(tmp_path, monkeypatch)
+    migrar(sintetica.pasta, backup=tmp_path / "backup.tar.gz")
+    referencia = f"{sintetica.lote_a}/1"
+    observacoes = _linhas_do_lead(
+        pasta,
+        referencia,
+        "field_observation",
+        "t.observation_id, t.snapshot_id, t.campo, t.valor",
+    )
+    evidencias = _linhas_do_lead(
+        pasta, referencia, "evidence", "t.evidence_id, t.snapshot_id, t.tipo, t.trecho"
+    )
+    assert len(observacoes) == 2 and len(evidencias) == 2
+    for nome, linhas_do_lead in (
+        ("observation", observacoes),
+        ("evidence", evidencias),
+    ):
+        for gravado, sid, rotulo, texto in linhas_do_lead:
+            assert gravado != carga._id(nome, sid, rotulo, texto)
+            assert gravado in {carga._id(nome, sid, rotulo, str(i)) for i in range(2)}
+    # O registro legado inteiro, os valores e os trechos: tudo o que um palpite recalcula.
+    textos = {t for _, _, t in _valores_com(pasta, _DO_LEGADO)}
+    chutes = {sha(t) for t in textos}
+    antes = {(tabela, coluna) for tabela, coluna, h in resumos(pasta) if h in chutes}
+    assert ("registro_legado", "sha256") in antes
+
+    _apagar_do_beta(sintetica, pasta)
+
+    assert [x for x in resumos(pasta) if x[2] in chutes] == []
+
+
+def test_477_carga_feita_antes_dos_ids_por_posicao_nao_duplica(tmp_path, monkeypatch):
+    """Banco carregado com ids de valor e de trecho: repetir a carga não cria linha."""
+    sintetica, pasta = _beta(tmp_path, monkeypatch)
+    with monkeypatch.context() as antiga:
+        # Na carga antiga, o lugar da posição no id era o próprio valor ou trecho.
+        antiga.setattr(
+            carga, "enumerate", lambda pares: ((p[1], p) for p in pares), raising=False
+        )
+        migrar(sintetica.pasta, backup=tmp_path / "antiga.tar.gz")
+    referencia = f"{sintetica.lote_a}/1"
+    gravadas = _linhas_do_lead(
+        pasta,
+        referencia,
+        "field_observation",
+        "t.observation_id, t.snapshot_id, t.campo, t.valor",
+    )
+    assert gravadas and all(
+        oid == carga._id("observation", sid, campo, valor)
+        for oid, sid, campo, valor in gravadas
+    )
+    antes = list(linhas(pasta))
+
+    repetida = migrar(sintetica.pasta, backup=tmp_path / "repetida.tar.gz")
+
+    assert set(repetida.criados.values()) == {0}
+    assert list(linhas(pasta)) == antes
+
+
+def test_477_carga_repetida_aceita_lote_e_oferta_que_perderam_o_contato(
+    tmp_path, monkeypatch
+):
+    sintetica, pasta = _beta(tmp_path, monkeypatch)
+    historico = HistoricoLotes(sintetica.pasta)
+    lote = historico.registrar("lista (11) 91234-5678.csv", 0, 0, "url")
+    gravar_json_resultado(sintetica.pasta / lote["pasta"] / "resultado.json", [])
+    Portfolio(sintetica.pasta).criar(
+        "Oferta Exemplo", "Contato (11) 91234-5678", "criterio 3", "criterio 7"
+    )
+    migrar(sintetica.pasta, backup=tmp_path / "backup.tar.gz")
+    com_contato = {tabela for tabela, _, _ in _valores_com(pasta, _DO_LEGADO)}
+    assert com_contato >= {"lote_legado", "oferta"}
+    _apagar_do_beta(sintetica, pasta)
+    assert _valores_com(pasta, _DO_LEGADO) == []
+
+    repetida = migrar(sintetica.pasta, backup=tmp_path / "repetida.tar.gz")
+
+    assert set(repetida.criados.values()) == {0}
+    assert _valores_com(pasta, _DO_LEGADO) == []
+
+
+def test_477_texto_que_nao_cabe_ou_ainda_le_o_contato_vira_o_marcador_inteiro(
+    saida, alvo
+):
+    # O espaço do número só aparece lendo o JSON que está dentro do texto.
+    colado = r'{"n": "(11)\u00205555-0199"}'
+    b = Banco(saida / "banco", "x")
+    analise = b.oportunidades.vigente(WS_A, alvo, OFERTA)
+    oportunidade = analise.oportunidade.oportunidade_id
+    no_limite = f"{'m' * (MAXIMO_DE_MOTIVO - len(TEL) - 1)} {TEL}"
+    assert len(no_limite) == MAXIMO_DE_MOTIVO
+    versao = b.oportunidades.editar_briefing(
+        WS_A,
+        oportunidade,
+        autor="Pessoa",
+        motivo=no_limite,
+        texto_da_pessoa=json.dumps({"colado": colado, "fone": f"ligar {TEL}"}),
+    ).versao
+    b.arm.fechar()
+
+    apagar(saida, alvo)
+
+    [linha] = _consulta(
+        saida,
+        "SELECT motivo, texto_da_pessoa FROM briefing_versao"
+        " WHERE oportunidade_id = ? AND versao = ?",
+        oportunidade,
+        versao,
+    )
+    assert linha["motivo"] == "[contato apagado]"
+    assert json.loads(linha["texto_da_pessoa"]) == {
+        "colado": "[contato apagado]",
+        "fone": "ligar [contato apagado]",
+    }
+    b = BancoLido(saida / "banco", "c")
+    assert b.oportunidades.vigente(WS_A, alvo, OFERTA).briefing.versao == versao
+    b.arm.fechar()
+
+
 # ---------------------------------------------------------------------- pela CLI
 
 
@@ -519,6 +934,7 @@ def test_477_cli_simula_apaga_repete_e_desfaz(saida, alvo, capsys, caplog):
     simulado = rodar()
     assert retrato(saida / "banco") == antes
     assert "Simulação: nada mudou" in simulado and "outros_alvos=1" in simulado
+    assert " sem_alvo=0 " in simulado
     assert f"outro alvo com o mesmo contato: establishment {UNIDADE}\n" in simulado
     assert "Exclusão concluída." in rodar("--confirmar")
     assert onde_esta(saida / "banco") == set()
@@ -618,13 +1034,54 @@ def test_477_cli_queda_no_meio_orienta_repetir(saida, alvo, monkeypatch, capsys)
 
     monkeypatch.setattr(ObservacoesSqlite, "descartar_por_exclusao", cai)
     assert _cli(saida, alvo, "--confirmar") == 1
-    erro = capsys.readouterr().err
-    assert "A exclusão falhou (OSError). Repita o comando." in erro
-    assert not tem_contato(erro)
+    saidas = capsys.readouterr()
+    assert "A exclusão falhou (OSError). Repita o comando." in saidas.err
+    # A lista saiu antes da primeira troca: a repetição não teria mais como montá-la.
+    assert f"outro alvo com o mesmo contato: establishment {UNIDADE}\n" in saidas.out
+    assert "Exclusão concluída" not in saidas.out
+    assert not tem_contato(saidas.out + saidas.err)
     monkeypatch.undo()
     assert _cli(saida, alvo, comando="desfazer-exclusao") == 1
     assert "A exclusão do alvo está incompleta" in capsys.readouterr().err
     assert _cli(saida, alvo, "--confirmar") == 0
+    retomada = capsys.readouterr().out
+    assert "Uma exclusão incompleta deste alvo foi terminada agora" in retomada
+    assert retomada.endswith("Exclusão concluída.\n")
+
+
+def test_477_cli_mostra_a_exclusao_incompleta_na_simulacao_de_outro_alvo(
+    saida, alvo, monkeypatch, capsys
+):
+    b = Banco(saida / "banco", "x")
+    outra = b.alvo(nome="outra")
+    b.arm.fechar()
+
+    def cai(*_args, **_kwargs):
+        raise OSError("queda")
+
+    monkeypatch.setattr(ObservacoesSqlite, "descartar_por_exclusao", cai)
+    assert _cli(saida, alvo, "--confirmar") == 1
+    monkeypatch.undo()
+    capsys.readouterr()
+    antes = retrato(saida / "banco")
+
+    assert _cli(saida, outra) == 0
+
+    texto = capsys.readouterr().out
+    assert retrato(saida / "banco") == antes and "Simulação: nada mudou" in texto
+    assert [x for x in texto.splitlines() if x.startswith("exclusão incompleta")] == [
+        f"exclusão incompleta: company {alvo.id}",
+        f"exclusão incompleta: establishment {UNIDADE}",
+    ]
+    assert not tem_contato(texto)
+    # A unidade não tem página a apagar: nem por isso ela é dada como já excluída.
+    assert _cli(saida, _UNIDADE) == 0
+    assert "já está excluído" not in capsys.readouterr().out
+    # Terminar é repetir no alvo listado; depois não há mais o que listar.
+    assert _cli(saida, alvo, "--confirmar") == 0
+    capsys.readouterr()
+    assert _cli(saida, outra) == 0
+    assert "exclusão incompleta" not in capsys.readouterr().out
 
 
 def test_477_cli_ajuda_lista_os_dois_comandos(capsys):
