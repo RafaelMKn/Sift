@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from gatilhos_da_0020 import sem_os_trocados
 from oportunidades_sqlite_suporte import (
     FIT,
     OUTRA_IA,
@@ -101,7 +102,7 @@ def test_issue_315_banco_da_0010_chega_ao_esquema_do_banco_novo(tmp_path):
     assert "0012_oportunidades" in sqlite_db.aplicar_migracoes(antigo, PASTA)
     sqlite_db.aplicar_migracoes(novo, PASTA)
     assert _esquema(antigo) == _esquema(novo)
-    assert antes <= set(antigo.iterdump())
+    assert sem_os_trocados(antes) <= set(antigo.iterdump())
     assert antigo.execute("PRAGMA foreign_key_check").fetchall() == []
     assert sqlite_db.aplicar_migracoes(antigo, PASTA) == []
 

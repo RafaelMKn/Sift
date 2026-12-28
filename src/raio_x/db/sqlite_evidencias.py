@@ -175,3 +175,15 @@ class EvidenciasSqlite:
                 (workspace_id, claim_id),
             )
         )
+
+    # ------------------------------------------------------------------ Exclusão (#477)
+    @traduzindo
+    def listar_alvos_apagados(self, workspace_id: str) -> frozenset[tuple[str, str]]:
+        linhas = todos(
+            self._c.tx.execute(
+                "SELECT alvo_tipo, alvo_id FROM exclusao_de_contato"
+                " WHERE workspace_id = ? AND desfeita_em IS NULL",
+                (workspace_id,),
+            )
+        )
+        return frozenset((x["alvo_tipo"], x["alvo_id"]) for x in linhas)

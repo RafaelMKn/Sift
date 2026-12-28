@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useCarregar } from "../hooks";
 import { Dialogo } from "../listas/Dialogo";
-import { api as listas } from "../listas/fonte";
+import { type ErroDeListas, api as listas } from "../listas/fonte";
 import type { Lista } from "../listas/tipos";
 import { baixar } from "./baixar";
 import { api } from "./fonte";
@@ -137,15 +137,20 @@ function Conteudo({ lista, previa }: { lista: Lista; previa: Previa }) {
   );
 }
 
+/** A prévia de uma lista vazia é recusada. Quem diz que ela está vazia são os Leads dela. */
+async function semPrevia(id: string, recusada: ErroDeListas): Promise<null> {
+  if (recusada.codigo === "pedido_invalido") {
+    const { itens } = await listas.pesquisa(id, null);
+    if (itens.length === 0) return null;
+  }
+  throw recusada;
+}
+
 function Exportar({ id }: { id: string }) {
   const { dados, erro, carregando, recarregar } = useCarregar(async () => {
     const [lista, previa] = await Promise.all([
       listas.lista(id),
-      // Lista sem Lead não tem prévia: o servidor a recusa com `pedido_invalido`.
-      api.previa(id).catch((e) => {
-        if (e.codigo === "pedido_invalido") return null;
-        throw e;
-      }),
+      api.previa(id).catch((e) => semPrevia(id, e)),
     ]);
     return { lista, previa };
   }, [id]);

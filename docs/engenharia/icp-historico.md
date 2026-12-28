@@ -5,8 +5,12 @@ Workspace e compara critérios entre clientes ganhos e perdidos. A [#318](https:
 cobre as contas em memória, e a
 [#443](https://github.com/RafaelMKn/Sift/issues/443), a
 [proposta de critérios por IA](#proposta-de-critérios-por-ia-443), também em memória.
-A investigação dos clientes, a gravação, a aprovação e a validação do ranking são
-etapas distintas da
+A [#542](https://github.com/RafaelMKn/Sift/issues/542) acrescenta os
+[parâmetros](#parâmetros), o [teste de uma versão](#teste-de-uma-versão) e as
+[contagens sem IA](#contagens-sem-ia).
+A [#543](https://github.com/RafaelMKn/Sift/issues/543) grava o histórico, liga as linhas a
+empresas e publica as [rotas](#histórico-guardado-e-rotas-543).
+A investigação dos clientes, a aprovação e a validação do ranking são etapas distintas da
 [ADR 0009, seção 4](../adr/0009-escopo-de-produto-do-beta.md#4-icp-proposto-pela-ia-a-partir-de-clientes-ganhos-e-perdidos).
 
 ## Leitura
@@ -127,15 +131,65 @@ O cálculo não ativa nem grava um ICP.
 
 Os [testes do histórico](../../tests/icp_historico/test_icp_historico.py) usam dados sintéticos.
 
+## Parâmetros
+
+`ler_parametros` lê [`parametros.json`](../../src/raio_x/icp_historico/parametros.json), que
+segue no pacote instalado, ou outro arquivo no mesmo formato. As chaves são `versao`,
+`hipotese`, `fonte` e `parametros`. Os valores atuais são hipótese sem medição (`hipotese`
+verdadeiro, versão `h1`):
+
+| Parâmetro | Valor | O que limita |
+| --- | --- | --- |
+| `minimo_amostra` | 10 | abaixo dele o aviso é `insuficiente` |
+| `topo` | 20 | última posição do ranking contada em `no_topo` |
+| `limite_de_tokens` | 75000 | soma das tentativas da proposta por IA |
+| `tentativas` | 2 | chamadas à IA por proposta |
+| `prazo_s` | 120 | segundos para a soma das tentativas |
+| `maximo_de_linhas` | 2000 | linhas do histórico aceitas por quem chama |
+
+O limite de tokens cobre duas tentativas com 40 candidatos do critério mais longo e dois papéis
+permitidos, conferido por teste. É a reserva calculada antes da chamada, não um consumo medido.
+Os valores são entregues a quem chama: nenhuma função deste documento os aplica sozinha. As
+[rotas](#histórico-guardado-e-rotas-543) aplicam `maximo_de_linhas`, `minimo_amostra` e `topo`.
+
+Arquivo ausente, JSON inválido, chave a mais, a menos ou repetida, tipo errado, texto em
+branco e número menor que 1 levantam `ErroHistorico` com `configuracao_invalida`, sem o
+conteúdo do arquivo.
+
+## Teste de uma versão
+
+`validar_versao(historico, observados, *, atendido, obrigatorios, impeditivos, workspace_id,
+minimo_amostra, topo, posicoes=None, oferta=None)` testa os critérios de uma versão do cliente
+ideal nos registros da oferta. Não grava, não consulta banco e não chama IA. Cada registro cai
+em um grupo:
+
+- `barrado`: algum obrigatório não é atendido ou algum impeditivo é atendido, mesmo que outro
+  critério esteja sem dado;
+- `sem_dado`: não foi barrado e falta dado em pelo menos um critério;
+- `passa`: o resto.
+
+O resultado traz, em `ganhos` e em `perdidos`, `total`, `passam`, `barrados`, `sem_dado`,
+`com_posicao` e `no_topo`, e o `aviso` `insuficiente` quando a oferta tem menos registros que
+`minimo_amostra`. `posicoes` liga o `Alvo` à posição no ranking, a partir de 1; `no_topo`
+inclui a posição `topo`. Sem `posicoes`, `com_posicao` e `no_topo` são `None`, e não zero. Sem
+nenhum critério, todos passam. Entrada fora do contrato levanta `ErroHistorico`.
+
+## Contagens sem IA
+
+`contar_candidatos(historico, observados, *, atendido, oferta, workspace_id, minimo_amostra)`,
+em [`raio_x.proposta_icp_ia`](../../src/raio_x/proposta_icp_ia.py), devolve os candidatos com
+as contagens (`contagens`) e `candidatos_omitidos`, sem provedor. `propor_icp` usa a mesma
+função, então os números são iguais para a mesma entrada.
+
 ## Proposta de critérios por IA (#443)
 
 `propor_icp`, em [`raio_x.proposta_icp_ia`](../../src/raio_x/proposta_icp_ia.py), recebe o
 `Historico`, os valores observados por `Alvo` e campo, a oferta (`None` são as linhas sem
 oferta), o `workspace_id` e o mínimo de amostra. A leitura do critério é injetada:
 `atendido(criterio, valores)` devolve `True`, `False` ou `None`. Os testes usam
-`criterios_icp.ler` e `criterios_icp.avaliar`. Nada é gravado nem ativado. Não há rota nem
-tela. No servidor a IA é só simulada; a rodada com IA real é prova manual, e o custo não foi
-medido.
+`criterios_icp.ler` e `criterios_icp.avaliar`. A função não grava nem ativa nada; o pedido pela
+web está em [proposta pela web](#proposta-pela-web-544). No servidor a IA é só simulada; a rodada
+com IA real é prova manual, e o custo não foi medido.
 
 ### Candidatos
 
@@ -152,8 +206,9 @@ A regra monta os candidatos só com valores observados nas empresas da oferta:
 Cada critério `um_de` leva um valor. Um valor fora do formato não vira candidato, mas segue
 contando como valor observado: a empresa conta como ausência nos outros valores do campo.
 Campo fora da tabela é ignorado. A contagem é a de `avaliar_criterios`, por registro do
-histórico: a mesma empresa em duas linhas conta duas vezes e aparece duas vezes em
-`apoiadores`. Como `presente` sem
+histórico. Dentro de uma oferta a mesma empresa conta uma vez, mesmo em várias linhas do
+arquivo, porque `resolver_historico` separa o excedente como `repetido` ou `conflito`
+([resolução de identidade](#resolução-de-identidade)). Como `presente` sem
 valor é desconhecido, e não ausência, a regra só permite o papel opcional nesses candidatos.
 
 São no máximo 40 candidatos (`MAXIMO_DE_CANDIDATOS`). A ordem é: com amostra antes dos
@@ -170,9 +225,20 @@ Workspace, oferta, número de linha nem valor de contato ou perfil. O
 A resposta traz, por critério, `candidato`, `papel` (`obrigatorio`, `impeditivo` ou
 `opcional`) e `justificativa`. Não há campo de contagem nem de empresa. A justificativa tem até
 300 caracteres, passa pelo [filtro de texto da proposta de oportunidade](oportunidades.md#resultado)
-e não pode ter caractere numérico. Número escrito por extenso passa. Dois critérios
-obrigatórios do mesmo campo com valores diferentes também passam: a pessoa revisa antes de
-qualquer ativação.
+e não pode ter caractere numérico. Número escrito por extenso passa. `tipo_negocio` nunca
+tem `obrigatorio` entre os papéis permitidos, porque a estratégia não aceita.
+
+Dois ou mais obrigatórios `um_de` do mesmo campo viram um só critério: os valores são unidos,
+sem repetição e em ordem crescente, a contagem é refeita, o papel é conferido de novo e fica a
+justificativa do primeiro da resposta. Se a união não puder ser obrigatória, ou se a repetição
+usar outro operador, a resposta é recusada com `campo_repetido`. A união pode falhar quando uma
+empresa tem mais de um valor observado num campo de um só valor: ela é desconhecida em cada
+valor e conhecida na soma. Impeditivos do mesmo campo continuam separados: qualquer um barra.
+
+Depois da união, o conjunto é conferido junto, com `validar_versao`: a empresa precisa atender
+a todos os obrigatórios e a nenhum impeditivo. A resposta só vira proposta se pelo menos um
+ganho da oferta passar. Ganho sem dado não conta como quem passa. Se nenhum passar, o código é
+`nenhum_ganho_passa`. Resposta só com opcionais não barra ninguém e segue aceita.
 
 Os limites de tokens, tentativas e prazo e o provedor aceito são os da
 [proposta de oportunidade](oportunidades.md#limites).
@@ -197,6 +263,8 @@ Os candidatos com amostra que a IA não escolheu ficam só em `contagens`.
 | `resposta_invalida` | o executor devolveu outro tipo ou uma instância que não passa no esquema | sim |
 | `candidato_desconhecido` | identificador que não está na consulta | sim |
 | `candidato_repetido` | o mesmo identificador duas vezes | sim |
+| `campo_repetido` | obrigatórios do mesmo campo que não podem virar um | sim |
+| `nenhum_ganho_passa` | nenhum ganho atende aos obrigatórios e impeditivos juntos | sim |
 | `papel_nao_permitido` | obrigatório ou impeditivo que a regra não permite | sim |
 | `justificativa_recusada` | texto em branco, com número ou recusado pelo filtro | sim |
 
@@ -205,3 +273,120 @@ fora do contrato levanta `ErroHistorico` (limite inválido, `ValueError`) antes 
 chamada. O conjunto de avaliação está em
 [`eval_set.json`](../../tests/proposta_icp_ia/eval_set.json), junto dos
 [testes](../../tests/proposta_icp_ia/test_proposta_icp_ia.py).
+
+## Histórico guardado e rotas (#543)
+
+[`raio_x.execucao.historico_icp`](../../src/raio_x/execucao/historico_icp.py) guarda o
+histórico importado, liga cada linha a uma empresa a cada leitura e testa uma versão salva do
+cliente ideal. `raio-x web` o liga ao banco da `--saida` e, com `--catalogo`, ao Catálogo
+público.
+
+### O que fica guardado
+
+Um histórico por Workspace, nas tabelas da migração `0021`
+([banco transacional](persistencia-sqlite.md)). Da linha aceita: número, tipo e valor da
+referência (CNPJ ou domínio), resultado, oferta e data. Da linha recusada: número e código. O
+arquivo e as outras colunas não são guardados nem vão para o log. Nada gravado é alterado: a
+troca e a remoção apagam o histórico e as propostas, com `secure_delete` e compactação do
+arquivo em seguida; com o banco em uso, a compactação fica para depois, como diz o
+[banco transacional](persistencia-sqlite.md). As versões salvas do cliente ideal continuam.
+
+### Ligação com empresas
+
+É refeita a cada leitura, numa foto só do banco, e nunca é gravada. O número de consultas não
+depende do número de linhas. A importação não cria Lead, empresa, investigação nem item de fila.
+
+| Referência | Liga a | Descarte |
+| --- | --- | --- |
+| CNPJ | a Unidade do Workspace; senão, a do Catálogo público, só em memória | em nenhum dos dois: `alvo_nao_resolvido` |
+| Domínio | a Empresa do Workspace que tem o domínio: a única Unidade dela ou, sem Unidade, a Empresa | nenhuma Empresa, ou domínio de plataforma de terceiro: `alvo_nao_resolvido`; mais de uma Empresa ou Unidade: `alvo_ambiguo` |
+
+No teste, vale o valor do Workspace, pela regra dos gates: observado, de fato e dentro do
+prazo. Conflito fica sem dado. No que falta ou venceu, estado, município e atividade principal
+vêm do Catálogo público; os outros campos ficam sem dado. O tipo de negócio é o da última
+preparação concluída.
+
+Quem precisa dessa ligação no serviço (a #544) abre `HistoricoDoIcp.foto()` e, dentro dela,
+chama `ligado(arm, publicado, oferta, campos=...)`: recebe as linhas da oferta já ligadas, o
+valor de cada campo por empresa e a versão do catálogo. As linhas recusadas pelo leitor não
+têm oferta e ficam de fora. A regra de critério atendido é `atendido`, e o teste por versão
+usa o mesmo caminho.
+
+### Rotas
+
+| Rota | Sucesso |
+| --- | --- |
+| `GET /api/icp/historico` | 200: `historico` (nulo sem nenhum), `parametros`, `catalogo_ligado`, `ia_configurada` |
+| `POST /api/icp/historico?substitui=ID` | 201 com o corpo do `GET`; o CSV vai no corpo, com `Content-Type: text/csv` |
+| `DELETE /api/icp/historico/{id}` | 204 |
+| `GET /api/icp/historico/teste?versao=N&oferta=TEXTO` | 200; sem `oferta`, as linhas sem oferta |
+
+Das rotas desta tabela, nenhuma resposta traz CNPJ, domínio ou outro valor de linha além da
+oferta: só contagens e números de linha. As de [proposta](#proposta-pela-web-544) trazem a
+`referencia` de cada empresa da amostra. Nenhuma exportação leva dado do histórico.
+
+- **Leitura:** `total` é `aceitos` mais a soma dos `descartes`, que juntam os do arquivo e os
+  da ligação. Cada descarte traz até 50 números de linha. `ofertas` lista toda oferta do
+  arquivo, também a que não ligou nenhuma linha; `aviso` é `insuficiente` abaixo de
+  `minimo_amostra`. `ia_configurada` é verdadeiro só com o Anthropic ativo e com chave, o
+  único provedor com teto de tokens.
+- **Envio:** se já há um histórico, `substitui` precisa ser o id dele, e a troca é uma
+  transação só. Sem histórico, `substitui` é ignorado. O limite de `maximo_de_linhas` conta
+  também as linhas recusadas.
+- **Teste:** a conta é a de [`validar_versao`](#teste-de-uma-versão), sobre a versão do cliente
+  ideal pedida (também rascunho). A posição vem do ranking vigente da oferta do Portfólio cujo
+  id ou nome é igual ao texto do arquivo, e só quando ele usou essa versão. Sem posição,
+  `ranking`, `com_posicao` e `no_topo` são nulos e `motivo_sem_ranking` é `sem_oferta`,
+  `oferta_fora_do_portfolio` (nenhuma ou mais de uma), `sem_ranking` ou
+  `ranking_de_outra_versao`. `versao_catalogo` diz qual publicação do Catálogo foi lida.
+
+### Erros
+
+O corpo é `{"detail": {"codigo", "mensagem", "linha"?}}` e não repete o valor recebido.
+`linha` só aparece no 422 do arquivo.
+
+| Status | Códigos |
+| --- | --- |
+| 404 | `historico_inexistente`, `versao_inexistente`, `oferta_inexistente` |
+| 409 | `historico_ja_existe` |
+| 413 | `csv_grande`: acima de 5 MiB, a leitura para no limite |
+| 415 | `tipo_invalido`: recusado antes de ler o corpo |
+| 422 | `csv_vazio`, `csv_invalido`, `sem_registros`, `cabecalho_invalido`, `coluna_duplicada`, `separador_ambiguo`, `historico_grande`, `pedido_invalido` |
+| 500 | `historico_falhou` |
+| 503 | `historico_indisponivel` (sem banco), `banco_ocupado`, `fonte_indisponivel` (Catálogo configurado que não abre) |
+
+## Proposta pela web (#544)
+
+[`raio_x.execucao.proposta_icp`](../../src/raio_x/execucao/proposta_icp.py) junta o histórico
+guardado, a [proposta por IA](#proposta-de-critérios-por-ia-443) e a gravação. A IA é a mesma da
+análise: Anthropic ativa e com chave.
+
+| Rota | Sucesso |
+| --- | --- |
+| `GET /api/icp/historico/proposta?oferta=TEXTO` | 200, sem chamada à IA; sem `oferta`, as linhas sem oferta |
+| `POST /api/icp/historico/proposta` com `{"oferta": null, "limite_de_tokens": 75000}` | 200 com o corpo do `GET` e `tentativa` (`codigo`, `tentativas`, `tokens_reservados`) |
+
+- **Contagens:** `ganhos`, `perdidos`, `contagens` e `candidatos_omitidos` são os de
+  [`contar_candidatos`](#contagens-sem-ia). Sem candidato, `contagens` vem vazia.
+- **Empresas:** uma entrada por empresa da amostra, com `linha`, `resultado`, `referencia` e
+  `company_id`. O `company_id` é o da Empresa na base, também quando a linha liga a uma Unidade
+  dela; é nulo quando a linha só existe no Catálogo público.
+- **Última proposta:** `ultima` é a mais nova da oferta no histórico atual, ou nulo. Só
+  `criterio`, `papel` e `justificativa` ficam gravados. Contagens, `linhas`, `aviso` e `teste`
+  são refeitos a cada leitura, com a base do momento. `linhas` cita as empresas que atendem ao
+  critério. No fim vêm os candidatos com pouca amostra, com `papel` e `justificativa` nulos.
+- **Teste:** `teste` aplica os obrigatórios e os impeditivos juntos, com `validar_versao`, sem
+  posição de ranking. Os números são os do teste de uma versão salva com os mesmos critérios.
+- **Pedido:** uma proposta por vez no servidor, sem fila; a chamada dura no máximo o prazo dos
+  [parâmetros](#parâmetros). Nenhuma conexão nem transação fica aberta durante a chamada. Só o
+  código `proposta` grava, antes da resposta; nos outros, a última proposta fica. Se o histórico
+  for trocado ou removido durante a chamada, nada é gravado e a resposta é `historico_mudou`.
+- **ICP:** nenhuma das duas rotas cria, altera ou ativa uma versão do cliente ideal.
+
+| Status | Códigos |
+| --- | --- |
+| 404 | `historico_inexistente`, `oferta_inexistente` |
+| 409 | `proposta_em_andamento`, `historico_mudou` |
+| 422 | `limite_invalido` (abaixo de 1 ou acima de `limite_de_tokens`; sem chamada), `pedido_invalido` |
+| 500 | `historico_falhou` |
+| 503 | `ia_indisponivel`, `historico_indisponivel`, `banco_ocupado`, `fonte_indisponivel` |

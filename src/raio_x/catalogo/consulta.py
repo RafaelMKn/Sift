@@ -12,7 +12,7 @@ from __future__ import annotations
 import copy
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from functools import cached_property
 from pathlib import Path
 from types import TracebackType
@@ -227,6 +227,24 @@ class VersaoCatalogo:
             lambda e: e.cnpj,
         )
         return pagina.itens[0] if pagina.itens else None
+
+    def por_cnpjs(self, cnpjs: Collection[str]) -> dict[str, Estabelecimento]:
+        """Como `por_cnpj` para vários CNPJs, em uma consulta só.
+
+        Devolve só os que a versão tem, indexados pelo CNPJ.
+        """
+        for cnpj in cnpjs:
+            if not isinstance(cnpj, str) or not CNPJ.fullmatch(cnpj):
+                raise ParametroInvalido("`cnpj` deve ter 14 dígitos.")
+        if not cnpjs:
+            return {}
+        sql = (
+            f"SELECT {_lista_colunas(COLUNAS_ESTABELECIMENTO)} "  # noqa: S608
+            "FROM read_parquet(?) WHERE cnpj IN (SELECT unnest(?))"
+        )
+        linhas = self._executar(sql, TABELA_ESTABELECIMENTO, [sorted(set(cnpjs))])
+        achados = (_estabelecimento(linha) for linha in linhas)
+        return {e.cnpj: e for e in achados}
 
     @cached_property
     def osm_sem_municipio(self) -> bool:

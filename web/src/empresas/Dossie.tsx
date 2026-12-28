@@ -9,6 +9,8 @@ import {
   useState,
 } from "react";
 import { useCarregar } from "../hooks";
+import { Acoes } from "./acoes/Acoes";
+import { useLeituraAtiva } from "./acoes/useLeituraAtiva";
 import { Briefing } from "./BriefingDoDossie";
 import { SitesDasUnidades } from "./confirmacao-site/SitesDasUnidades";
 import {
@@ -16,11 +18,11 @@ import {
   type Analise,
   carregarDossie,
   type Dossie,
-  type Evento,
   type OfertaDoDossie,
 } from "./dossie";
 import { Evidencias } from "./Evidencias";
 import { Cobertura, ListaDeGates } from "./Gates";
+import { LinhaDoTempo } from "./LinhaDoTempo";
 import { dia, TEXTO_BLOQUEADO } from "./rotulos";
 import {
   ESTADOS_DA_AFIRMACAO,
@@ -28,7 +30,6 @@ import {
   rotuloDaNatureza,
   rotuloDaOportunidade,
   rotuloDoCampo,
-  rotuloDoEvento,
   rotuloDoFit,
   rotuloDoMotivo,
 } from "./rotulosDoDossie";
@@ -231,74 +232,6 @@ function Oportunidades({ c }: { c: Contexto }) {
   );
 }
 
-const hora = (instante: string) =>
-  new Date(instante).toLocaleTimeString("pt-BR", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
-function LinhaDoTempo({ eventos }: { eventos: readonly Evento[] }) {
-  return (
-    <Secao id="emp-linha-do-tempo" titulo="Linha do tempo da investigação">
-      <p className="muted">
-        Aparecem só as investigações que deixaram evidência desta empresa.
-        Descartes ainda não são ligados à empresa.
-      </p>
-      {eventos.length === 0 ? (
-        <p className="muted">Nenhuma investigação registrada.</p>
-      ) : (
-        <ol className="emp-linha-do-tempo">
-          {eventos.map((e, i) => (
-            // A lista é só de leitura e não muda de ordem.
-            // biome-ignore lint/suspicious/noArrayIndexKey: eventos iguais no mesmo instante são possíveis
-            <li key={i}>
-              <time dateTime={e.quando}>
-                {dia(e.quando)} {hora(e.quando)}
-              </time>{" "}
-              · Investigação {e.investigacao} · {rotuloDoEvento(e.evento)}
-              {e.motivo !== null && ` · motivo: ${e.motivo}`}
-            </li>
-          ))}
-        </ol>
-      )}
-    </Secao>
-  );
-}
-
-const ACOES = [
-  {
-    id: "emp-atualizar",
-    nome: "Atualizar",
-    texto: "Busca as fontes de novo: usa a rede.",
-  },
-  {
-    id: "emp-reanalisar",
-    nome: "Reanalisar",
-    texto: "Refaz a análise só com o que já está guardado: não usa a rede.",
-  },
-] as const;
-
-function Acoes() {
-  return (
-    <Secao id="emp-acoes-do-dossie" titulo="Atualizar ou reanalisar">
-      {ACOES.map((a) => (
-        <div key={a.id} className="emp-acoes">
-          <button
-            type="button"
-            className="btn"
-            aria-disabled="true"
-            aria-describedby={a.id}
-          >
-            {a.nome}
-          </button>
-          <span id={a.id}>{a.texto}</span>
-        </div>
-      ))}
-      <p className="muted">As duas ações ainda não estão disponíveis.</p>
-    </Secao>
-  );
-}
-
 function Indisponivel({
   id,
   titulo,
@@ -346,11 +279,13 @@ function useEdicao(lido: Dossie | null, lendo: boolean, reler: () => void) {
 function SecaoDosGates({
   empresa,
   gates,
+  leitura,
   erro,
   reler,
 }: {
   empresa: DetalheDaEmpresa;
   gates: Dossie["gates"];
+  leitura: boolean | null;
   /** A releitura falhou: o que está na tela é o de antes. */
   erro: string | null;
   reler: () => void;
@@ -378,7 +313,12 @@ function SecaoDosGates({
         gates={gates}
         dono={(alvo) => nomeDoAlvo(empresa.unidades, alvo)}
       />
-      <SitesDasUnidades empresa={empresa} gates={gates ?? []} aoMudar={reler} />
+      <SitesDasUnidades
+        empresa={empresa}
+        gates={gates ?? []}
+        leitura={leitura}
+        aoMudar={reler}
+      />
     </Secao>
   );
 }
@@ -390,6 +330,7 @@ export function DossieDaEmpresa({ empresa }: { empresa: DetalheDaEmpresa }) {
     [id],
   );
   const { dossie, aoEditar } = useEdicao(dados, carregando, recarregar);
+  const leitura = useLeituraAtiva(dossie?.investigacoes);
 
   if (!dossie)
     return (
@@ -414,7 +355,9 @@ export function DossieDaEmpresa({ empresa }: { empresa: DetalheDaEmpresa }) {
   const dono = (alvo: string | null) => nomeDoAlvo(empresa.unidades, alvo);
   return (
     <>
-      <Acoes />
+      <Secao id="emp-acoes-do-dossie" titulo="Atualizar ou reanalisar">
+        <Acoes dossie={dossie} leitura={leitura} reler={recarregar} />
+      </Secao>
       <Indisponivel
         id="emp-reputacao"
         titulo="Reputação"
@@ -429,10 +372,13 @@ export function DossieDaEmpresa({ empresa }: { empresa: DetalheDaEmpresa }) {
       <SecaoDosGates
         empresa={empresa}
         gates={dossie.gates}
+        leitura={leitura}
         erro={erro}
         reler={recarregar}
       />
-      <LinhaDoTempo eventos={dossie.linha_do_tempo} />
+      <Secao id="emp-linha-do-tempo" titulo="Linha do tempo da investigação">
+        <LinhaDoTempo dossie={dossie} />
+      </Secao>
     </>
   );
 }

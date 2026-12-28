@@ -23,7 +23,7 @@ export const RECUSAS: Record<string, string> = {
   unidade_repetida:
     "O mesmo Lead foi pedido duas vezes. Atualize a prévia e tente de novo.",
   limite_excedido:
-    "São Leads demais para um arquivo só: o limite é 2000. Divida em listas menores.",
+    "São Leads demais para um arquivo só: o limite é 500. Divida em listas menores.",
   cursor_invalido: "O histórico mudou. Carregue de novo desde o começo.",
   exportacao_desconhecida:
     "Esta exportação não foi encontrada. Volte ao histórico.",

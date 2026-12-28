@@ -315,7 +315,11 @@ class IaQueIntercala(Ia):
         return super().fit(*args)
 
 
-def test_issue_327_passo_da_analise_liga_a_qualificacao_a_propria_prospeccao(arm):
+def test_issue_327_passo_da_analise_liga_a_qualificacao_a_propria_prospeccao(
+    arm, monkeypatch
+):
+    # A requalificação refaria o vínculo e esconderia o do passo (R6 do laudo do #454).
+    monkeypatch.setattr(ServicoAnalise, "_criar_requalificacao", lambda _: None)
     outro = SimpleNamespace(arm=arm, agora=relogio(), ofertas=OFERTAS, ia=Ia())
 
     def analisar_a_segunda():

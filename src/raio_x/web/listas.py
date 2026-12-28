@@ -20,7 +20,8 @@ mascarados. Erro sai como `{"detail": {"codigo", "mensagem"}}`, sem repetir valo
 
 Cada Lead lido e cada bloqueio de empresa ou unidade traz `empresa`, montada por
 `web.empresas_leitura` com a política de fonte restrita da base de empresas, uma vez por página (#461).
-A causa de um `listas_falharam` vai para o log só com os tipos das exceções e o lugar no código.
+A causa de um `listas_falharam` vai para o log só com os tipos das exceções e o lugar no código. Nas
+rotas de confirmação de site, a mesma falha vai para o log como `confirmacao_de_site_falhou`.
 """
 
 import base64
@@ -64,11 +65,11 @@ from raio_x.listas.servico import (
     ListasGravadas,
 )
 from raio_x.pistas import fonte_restrita_por_politica
-from raio_x.web.empresas_contatos import ContatosBloqueados
 from raio_x.web.empresas_leitura import (
     CAMPOS_DA_LISTA,
     EmpresaDaLista,
     empresas_dos_alvos,
+    regras_de_contato,
 )
 
 __all__ = [
@@ -377,14 +378,17 @@ def _causa(exc: BaseException) -> str:
     return f"{' <- '.join(tipos)} em {' > '.join(lugares)}"
 
 
-def _falha(exc: BaseException) -> ErroDasListas:
-    _log.error("listas_falharam: %s", _causa(exc))
+def _falha(exc: BaseException, no_log: str) -> ErroDasListas:
+    _log.error("%s: %s", no_log, _causa(exc))
     return ErroDasListas(*_FALHOU)
 
 
 @contextmanager
-def _recusas(*, ausente: tuple[str, str] | None = None) -> Iterator[None]:
-    """As recusas do banco, no formato destas rotas. `ausente` nomeia o que não foi achado."""
+def _recusas(
+    *, ausente: tuple[str, str] | None = None, no_log: str = "listas_falharam"
+) -> Iterator[None]:
+    """As recusas do banco, no formato destas rotas. `ausente` nomeia o que não foi achado.
+    `no_log` é o nome da falha no log, para quem usa estas recusas fora das listas (#499)."""
     try:
         yield
     except ErroDasListas:
@@ -395,10 +399,10 @@ def _recusas(*, ausente: tuple[str, str] | None = None) -> Iterator[None]:
         ) from exc
     except ReferenciaInexistente as exc:
         if ausente is None:
-            raise _falha(exc) from exc
+            raise _falha(exc, no_log) from exc
         raise ErroDasListas(404, *ausente) from exc
     except (ErroPersistencia, KeyError, TypeError, ValueError) as exc:
-        raise _falha(exc) from exc
+        raise _falha(exc, no_log) from exc
 
 
 _PROSPECCAO_RECUSADA = {
@@ -514,8 +518,8 @@ def _leitor_de_empresas(politica: PoliticaFrescor) -> _LerEmpresas:
         linhas = servico.linhas_das_empresas(
             base.workspace_id, pedidos, CAMPOS_DA_LISTA, base.fonte_restrita
         )
-        bloqueados = _regras_das_empresas(
-            base.workspace_id, servico, [x["company_id"] for x in linhas["companies"]]
+        bloqueados = regras_de_contato(
+            servico, base.workspace_id, [x["company_id"] for x in linhas["companies"]]
         )
         return empresas_dos_alvos(
             linhas,
@@ -526,23 +530,6 @@ def _leitor_de_empresas(politica: PoliticaFrescor) -> _LerEmpresas:
         )
 
     return ler
-
-
-def _regras_das_empresas(
-    ws: str, servico: ListasGravadas, empresas: list[str]
-) -> dict[str, ContatosBloqueados]:
-    """A regra de contato bloqueado de cada empresa, para o nome sair como na ficha (#463).
-
-    Sem bloqueio ativo, nada é lido; com ele, os domínios das empresas vêm em lote.
-    """
-    ativos = servico._bloqueios_ativos(ws)
-    if not ativos:
-        return {}
-    lidos = servico._contatos_dos(ws, [Alvo("company", c) for c in empresas])
-    return {
-        alvo.id: ContatosBloqueados(ws, alvo.id, ativos, contatos.dominios)
-        for alvo, (_, contatos) in lidos.items()
-    }
 
 
 def _alvo(v: ListMembership) -> tuple[str, str]:

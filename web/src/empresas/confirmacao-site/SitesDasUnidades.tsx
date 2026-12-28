@@ -37,7 +37,7 @@ function pendenciasDe(ofertas: readonly GatesDaOferta[]) {
       .filter(
         (g) =>
           g.gate !== "identidade" &&
-          (g.resultado !== "passou" || comBloqueioNovo(o.estado, g)),
+          (g.resultado !== "passou" || comBloqueioNovo(o, g)),
       )
       .map((g) => {
         const nome = NOMES_DOS_GATES[g.gate] ?? "Gate não reconhecido";
@@ -55,10 +55,13 @@ const identidadesDe = (ofertas: readonly GatesDaOferta[]) =>
 export function SitesDasUnidades({
   empresa,
   gates,
+  leitura,
   aoMudar,
 }: {
   empresa: DetalheDaEmpresa;
   gates: readonly GatesDaOferta[];
+  /** A leitura de sites da instalação; nulo quando não se sabe. */
+  leitura: boolean | null;
   aoMudar: () => void;
 }) {
   const { unidades } = empresa;
@@ -73,6 +76,7 @@ export function SitesDasUnidades({
         unidade={unidades.length > 1 ? nomeDoAlvo(unidades, id) : undefined}
         pendencias={pendenciasDe(ofertas)}
         identidadeNosGates={identidadesDe(ofertas)}
+        leitura={leitura}
         aoMudar={aoMudar}
       />
     );

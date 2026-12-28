@@ -32,6 +32,7 @@ from evidencias_sqlite_suporte import (
     servico_sobre,
 )
 
+from raio_x.db.sqlite_exclusao import concluir, desfazer, registrar
 from raio_x.erros import ConflitoDeIdentidade, ReferenciaInexistente
 from raio_x.evidencias import EstadoClaim
 
@@ -490,3 +491,36 @@ def test_referencia_a_snapshot_ou_observacao_inexistente_falha_sem_gravar(backen
         with pytest.raises(ReferenciaInexistente):
             servico.registrar_evidencia(WS_A, **argumentos)
     assert servico.evidencias_do_claim(WS_A, claim.claim_id) == ()
+
+
+# ---------------------------------------------------------------- exclusão de contato (#539)
+def test_539_alvos_apagados_sao_os_em_vigor_do_workspace(backend):
+    arm = backend.armazenamento
+    alvo, outro = ("company", "emp-apagada"), ("establishment", "est-apagado")
+
+    def excluir(ws, chave):
+        if backend.pasta is None:
+            arm.alvos_apagados.add((ws, *chave))
+        else:
+            tx = backend._abertos[0].tx
+            registrar(tx, ws, chave, "pessoa-1", AGORA)
+            concluir(tx, ws, AGORA)
+
+    def liberar(ws, chave):
+        if backend.pasta is None:
+            arm.alvos_apagados.discard((ws, *chave))
+        else:
+            assert desfazer(backend._abertos[0].tx, ws, chave, "pessoa-1", AGORA) == 1
+
+    assert arm.listar_alvos_apagados(WS_A) == frozenset()
+
+    excluir(WS_A, alvo)
+    excluir(WS_B, outro)
+
+    assert arm.listar_alvos_apagados(WS_A) == {alvo}
+    assert arm.listar_alvos_apagados(WS_B) == {outro}
+
+    liberar(WS_A, alvo)
+
+    assert arm.listar_alvos_apagados(WS_A) == frozenset()
+    assert arm.listar_alvos_apagados(WS_B) == {outro}

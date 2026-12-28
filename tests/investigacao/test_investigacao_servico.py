@@ -63,6 +63,8 @@ class Servidor:
         if req.url.path == "/robots.txt":
             return httpx.Response(404)
         texto = self.paginas.get(req.url.host, "Sem pista")
+        if isinstance(texto, dict):  # uma página por caminho; fora dele, o site falha
+            texto = texto.get(req.url.path)
         if texto is None:
             return httpx.Response(503)
         return httpx.Response(

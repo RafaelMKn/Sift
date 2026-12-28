@@ -26,14 +26,17 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from raio_x.empresas import Alvo
 from raio_x.icp_historico import (
     Amostra,
+    Atendido,
     Avaliacao,
     Contagem,
-    ErroHistorico,
     Historico,
+    Observados,
     avaliar_criterios,
+    validar_observados,
+    validar_recorte,
+    validar_versao,
 )
 
 # O filtro de texto e os limites de chamada são os mesmos da proposta de oportunidade (#314).
@@ -41,9 +44,9 @@ from raio_x.proposicao_ia import (
     MARGEM_DO_PROVEDOR,
     PROVEDORES_COM_TETO,
     TETO_DE_SAIDA,
-    _inteiro_positivo,
-    _prazo_valido,
-    _texto_aceito,
+    inteiro_positivo,
+    prazo_valido,
+    texto_aceito,
 )
 from raio_x.provedores_ia import executar_estruturado
 from raio_x.verificacao_evidencia import TIPOS_NEGOCIO
@@ -69,8 +72,6 @@ _DIVISAO_CNAE = 2
 
 _LOG = logging.getLogger("sift.proposta_icp_ia")
 
-type Observados = Mapping[Alvo, Mapping[str, Collection[str]]]
-type Atendido = Callable[[str, Collection[str]], bool | None]
 type Executor = Callable[..., object]
 
 _FECHADO = ConfigDict(extra="forbid", strict=True, revalidate_instances="always")
@@ -114,6 +115,8 @@ class CodigoDaPropostaICP(StrEnum):
     CANDIDATO_REPETIDO = "candidato_repetido"
     PAPEL_NAO_PERMITIDO = "papel_nao_permitido"
     JUSTIFICATIVA_RECUSADA = "justificativa_recusada"
+    CAMPO_REPETIDO = "campo_repetido"
+    NENHUM_GANHO_PASSA = "nenhum_ganho_passa"
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,44 +171,6 @@ class ResultadoDaPropostaICP:
     tokens_reservados: int = 0
 
 
-def _colecao_de_textos(valores: object) -> bool:
-    # `str` também é coleção: passaria a ser lida letra por letra.
-    return (
-        isinstance(valores, Collection)
-        and not isinstance(valores, str | bytes | Mapping)
-        and all(isinstance(v, str) for v in valores)
-    )
-
-
-def _validar_entrada(
-    historico: object,
-    observados: object,
-    oferta: object,
-    workspace_id: str,
-    minimo_amostra: object,
-) -> None:
-    if not isinstance(historico, Historico):
-        raise ErroHistorico("historico_nao_resolvido")
-    if workspace_id != historico.workspace_id:
-        raise ErroHistorico("workspace_divergente")
-    if type(minimo_amostra) is not int or minimo_amostra < 1:
-        raise ErroHistorico("minimo_invalido")
-    if oferta is not None and not isinstance(oferta, str):
-        raise ErroHistorico("oferta_invalida")
-    if not isinstance(observados, Mapping) or not all(
-        isinstance(alvo, Alvo) and _campos_validos(campos)
-        for alvo, campos in observados.items()
-    ):
-        raise ErroHistorico("observados_invalidos")
-
-
-def _campos_validos(campos: object) -> bool:
-    return isinstance(campos, Mapping) and all(
-        isinstance(campo, str) and _colecao_de_textos(valores)
-        for campo, valores in campos.items()
-    )
-
-
 def _textos_do_valor(campo: str, valor: str) -> tuple[str, ...]:
     formato = _FORMATOS.get(campo)
     if formato is None or formato.fullmatch(valor) is None:
@@ -230,21 +195,16 @@ def _ordem(avaliacao: Avaliacao) -> tuple[bool, int, str]:
     return (avaliacao.aviso is not None, -apoio, avaliacao.criterio)
 
 
-def _contar(
+def avaliar_observados(
     historico: Historico,
     observados: Observados,
     atendido: Atendido,
+    criterios: tuple[str, ...],
     oferta: str | None,
     minimo_amostra: int,
-) -> tuple[Amostra | None, int]:
-    """Candidatos só com valores observados nas empresas da oferta, até o limite."""
+) -> Amostra:
+    """Conta os critérios dados sobre os valores observados nas empresas da oferta."""
     alvos = {r.alvo for r in historico.registros if r.oferta == oferta}
-    textos: set[str] = set()
-    for alvo in alvos:
-        textos |= _textos_dos_campos(observados.get(alvo, {}))
-    if not textos:
-        return None, 0
-    criterios = tuple(sorted(textos))
     atributos = {
         alvo: {
             texto: atendido(texto, observados.get(alvo, {}).get(_campo(texto), ()))
@@ -252,7 +212,7 @@ def _contar(
         }
         for alvo in alvos
     }
-    amostra = avaliar_criterios(
+    return avaliar_criterios(
         historico,
         atributos,
         criterios,
@@ -260,9 +220,50 @@ def _contar(
         minimo_amostra=minimo_amostra,
         oferta=oferta,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class CandidatosDoICP:
+    """`contagens` é `None` quando nenhum valor observado vira critério."""
+
+    contagens: Amostra | None = None
+    candidatos_omitidos: int = 0
+
+
+def contar_candidatos(
+    historico: Historico,
+    observados: Observados,
+    *,
+    atendido: Atendido,
+    oferta: str | None,
+    workspace_id: str,
+    minimo_amostra: int,
+) -> CandidatosDoICP:
+    """Candidatos e contagens só por regra, sem provedor, até o limite de candidatos.
+
+    Só entram valores observados nas empresas da oferta. Entrada fora do contrato levanta
+    `ErroHistorico`.
+    """
+    validar_recorte(historico, oferta, workspace_id, minimo_amostra)
+    validar_observados(observados)
+    textos: set[str] = set()
+    for registro in historico.registros:
+        if registro.oferta == oferta:
+            textos |= _textos_dos_campos(observados.get(registro.alvo, {}))
+    if not textos:
+        return CandidatosDoICP()
+    amostra = avaliar_observados(
+        historico,
+        observados,
+        atendido,
+        tuple(sorted(textos)),
+        oferta,
+        minimo_amostra,
+    )
     ordenados = sorted(amostra.criterios, key=_ordem)
     omitidos = max(len(ordenados) - MAXIMO_DE_CANDIDATOS, 0)
-    return replace(amostra, criterios=tuple(ordenados[:MAXIMO_DE_CANDIDATOS])), omitidos
+    cortada = replace(amostra, criterios=tuple(ordenados[:MAXIMO_DE_CANDIDATOS]))
+    return CandidatosDoICP(cortada, omitidos)
 
 
 def _campo(texto: str) -> str:
@@ -271,7 +272,9 @@ def _campo(texto: str) -> str:
 
 def _papeis_permitidos(avaliacao: Avaliacao) -> tuple[Papel, ...]:
     papeis = []
-    if avaliacao.pode_ser_obrigatorio:
+    # A estratégia não aceita `tipo_negocio` obrigatório (`tipo_negocio_obrigatorio`).
+    sem_obrigatorio = _campo(avaliacao.criterio) == "tipo_negocio"
+    if avaliacao.pode_ser_obrigatorio and not sem_obrigatorio:
         papeis.append(Papel.OBRIGATORIO)
     if avaliacao.pode_ser_impeditivo:
         papeis.append(Papel.IMPEDITIVO)
@@ -316,7 +319,7 @@ def reserva_por_tentativa(usuario: str) -> int:
 
 def _justificativa_aceita(texto: str) -> bool:
     """Texto simples e sem número: a contagem é só a da regra."""
-    return _texto_aceito(texto) and not any(
+    return texto_aceito(texto) and not any(
         unicodedata.category(c).startswith("N") for c in texto
     )
 
@@ -347,8 +350,55 @@ def _recusa(
     return None
 
 
+type Recontar = Callable[[str], Avaliacao]
+type PassaGanho = Callable[[list[CriterioProposto]], bool]
+
+
+@dataclass(frozen=True, slots=True)
+class _Regras:
+    """O que a leitura da resposta pergunta ao histórico."""
+
+    recontar: Recontar
+    passa_ganho: PassaGanho
+
+
+def _uniao(campo: str, criterios: list[str], recontar: Recontar) -> Avaliacao | None:
+    """Os `um_de` de um campo num só obrigatório, contado de novo; `None` se não puder."""
+    partes = [c.split(":", 2) for c in criterios]
+    if any(operador != "um_de" for _, operador, *_ in partes):
+        return None
+    valores = sorted({v for *_, lista in partes for v in lista.split(",")})
+    avaliacao = recontar(f"{campo}:um_de:{','.join(valores)}")
+    if Papel.OBRIGATORIO not in _papeis_permitidos(avaliacao):
+        return None
+    return avaliacao
+
+
+def _unir_obrigatorios(
+    escolhidos: list[CriterioProposto], recontar: Recontar
+) -> list[CriterioProposto] | None:
+    """Um obrigatório por campo, com a justificativa do primeiro; `None` recusa a resposta."""
+    campos: dict[str, list[CriterioProposto]] = {}
+    for escolhido in escolhidos:
+        if escolhido.papel is Papel.OBRIGATORIO:
+            campos.setdefault(_campo(escolhido.criterio), []).append(escolhido)
+    unidos = [c for c in escolhidos if c.papel is not Papel.OBRIGATORIO]
+    for campo, repetidos in campos.items():
+        primeiro = repetidos[0]
+        if len(repetidos) > 1:
+            avaliacao = _uniao(campo, [c.criterio for c in repetidos], recontar)
+            if avaliacao is None:
+                return None
+            primeiro = replace(primeiro, avaliacao=avaliacao)
+        unidos.append(primeiro)
+    return unidos
+
+
 def _interpretar(
-    bruta: object, ids: Mapping[str, Avaliacao], amostra: Amostra
+    bruta: object,
+    ids: Mapping[str, Avaliacao],
+    amostra: Amostra,
+    regras: _Regras,
 ) -> tuple[CodigoDaPropostaICP, PropostaICP | None]:
     resposta = _validada(bruta)
     if resposta is None:
@@ -358,10 +408,18 @@ def _interpretar(
     codigo = _recusa(resposta.criterios, ids)
     if codigo is not None:
         return codigo, None
-    escolhidos = tuple(
-        CriterioProposto(ids[e.candidato], Papel(e.papel), e.justificativa)
-        for e in sorted(resposta.criterios, key=lambda e: _ordem(ids[e.candidato]))
+    unidos = _unir_obrigatorios(
+        [
+            CriterioProposto(ids[e.candidato], Papel(e.papel), e.justificativa)
+            for e in resposta.criterios
+        ],
+        regras.recontar,
     )
+    if unidos is None:
+        return CodigoDaPropostaICP.CAMPO_REPETIDO, None
+    if not regras.passa_ganho(unidos):
+        return CodigoDaPropostaICP.NENHUM_GANHO_PASSA, None
+    escolhidos = tuple(sorted(unidos, key=lambda c: _ordem(c.avaliacao)))
     insuficientes = tuple(
         CriterioProposto(a) for a in amostra.criterios if a.aviso is not None
     )
@@ -388,7 +446,10 @@ class _Consulta:
 
 
 def _consultar(
-    consulta: _Consulta, ids: Mapping[str, Avaliacao], amostra: Amostra
+    consulta: _Consulta,
+    ids: Mapping[str, Avaliacao],
+    amostra: Amostra,
+    regras: _Regras,
 ) -> ResultadoDaPropostaICP:
     """Tenta até o limite; limite de tokens e prazo valem para a soma das tentativas."""
     usuario = mensagem(amostra, ids)
@@ -418,7 +479,7 @@ def _consultar(
         except Exception:  # noqa: BLE001 — falha fechado: fora do esquema, recusa, tempo ou rede.
             codigo, proposta = CodigoDaPropostaICP.FALHA_DO_PROVEDOR, None
         else:
-            codigo, proposta = _interpretar(resposta, ids, amostra)
+            codigo, proposta = _interpretar(resposta, ids, amostra, regras)
         if consulta.relogio() - inicio > consulta.prazo:
             codigo, proposta = CodigoDaPropostaICP.PRAZO_ESGOTADO, None
             break
@@ -476,15 +537,45 @@ def propor_icp(
         host,
         executar,
         relogio,
-        _inteiro_positivo(limite_de_tokens, "limite_de_tokens"),
-        _inteiro_positivo(tentativas, "tentativas"),
-        _prazo_valido(prazo),
+        inteiro_positivo(limite_de_tokens, "limite_de_tokens"),
+        inteiro_positivo(tentativas, "tentativas"),
+        prazo_valido(prazo),
     )
-    _validar_entrada(historico, observados, oferta, workspace_id, minimo_amostra)
-    amostra, omitidos = _contar(historico, observados, atendido, oferta, minimo_amostra)
+    candidatos = contar_candidatos(
+        historico,
+        observados,
+        atendido=atendido,
+        oferta=oferta,
+        workspace_id=workspace_id,
+        minimo_amostra=minimo_amostra,
+    )
+    amostra, omitidos = candidatos.contagens, candidatos.candidatos_omitidos
     if amostra is None:
         codigo = CodigoDaPropostaICP.SEM_CANDIDATO
         return _encerrar(ResultadoDaPropostaICP(codigo), None, 0)
+
+    def recontar(criterio: str) -> Avaliacao:
+        return avaliar_observados(
+            historico, observados, atendido, (criterio,), oferta, minimo_amostra
+        ).criterios[0]
+
+    def passa_ganho(escolhidos: list[CriterioProposto]) -> bool:
+        """Obrigatórios e impeditivos juntos: ganho sem dado não conta como quem passa."""
+        validacao = validar_versao(
+            historico,
+            observados,
+            atendido=atendido,
+            obrigatorios=[
+                c.criterio for c in escolhidos if c.papel is Papel.OBRIGATORIO
+            ],
+            impeditivos=[c.criterio for c in escolhidos if c.papel is Papel.IMPEDITIVO],
+            workspace_id=workspace_id,
+            minimo_amostra=minimo_amostra,
+            topo=1,  # sem `posicoes`, o topo não muda o resultado
+            oferta=oferta,
+        )
+        return validacao.ganhos.passam > 0
+
     avaliaveis = [a for a in amostra.criterios if a.aviso is None]
     if not avaliaveis:
         codigo = CodigoDaPropostaICP.AMOSTRA_INSUFICIENTE
@@ -492,5 +583,6 @@ def propor_icp(
         codigo = CodigoDaPropostaICP.PROVEDOR_SEM_TETO
     else:
         ids = {f"c{posicao}": a for posicao, a in enumerate(avaliaveis, start=1)}
-        return _encerrar(_consultar(consulta, ids, amostra), amostra, omitidos)
+        resultado = _consultar(consulta, ids, amostra, _Regras(recontar, passa_ganho))
+        return _encerrar(resultado, amostra, omitidos)
     return _encerrar(ResultadoDaPropostaICP(codigo), amostra, omitidos)

@@ -287,9 +287,12 @@ def test_dossie_e_lista_com_endereco_longo_a_375_e_1280(pagina: Page, app_url: s
             pagina.keyboard.press("Enter")
         expect(regiao.locator("details[open]")).to_have_count(7)
         _nada_passa_da_largura(pagina)
-    expect(pagina.get_by_role("button", name="Reanalisar")).to_have_attribute(
-        "aria-disabled", "true"
+    # As investigações desta empresa não vieram de uma prospecção: diz por quê, sem botão.
+    acoes = pagina.get_by_role("region", name="Atualizar ou reanalisar")
+    expect(acoes).to_contain_text(
+        "Nenhuma das investigações listadas veio de uma prospecção"
     )
+    expect(acoes.get_by_role("button")).to_have_count(0)
 
 
 @pytest.mark.parametrize(

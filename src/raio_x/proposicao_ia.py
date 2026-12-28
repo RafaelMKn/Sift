@@ -199,7 +199,7 @@ def _eh_sufixo_publico(rotulo: str) -> bool:
     return True
 
 
-def _texto_aceito(texto: str) -> bool:
+def texto_aceito(texto: str) -> bool:
     """Texto simples de uma linha, sem marcação, link nem promessa da lista."""
     if not texto.strip() or any(_invisivel(c) for c in texto):
         return False
@@ -237,7 +237,7 @@ def _interpretar(bruta: object, ids: dict[str, str]) -> ResultadoDaProposicao:
     citados = [c for afirmacao in todas for c in afirmacao.claims]
     if any(c not in ids for c in citados):
         return ResultadoDaProposicao(CodigoDaProposicao.CITACAO_FORA_DA_ENTRADA)
-    if not all(_texto_aceito(a.texto) for a in todas):
+    if not all(texto_aceito(a.texto) for a in todas):
         return ResultadoDaProposicao(CodigoDaProposicao.TEXTO_RECUSADO)
     proposicao = Proposicao(
         hipotese=None if resposta.hipotese is None else resposta.hipotese.texto,
@@ -255,13 +255,13 @@ def _interpretar(bruta: object, ids: dict[str, str]) -> ResultadoDaProposicao:
     )
 
 
-def _inteiro_positivo(valor: object, nome: str) -> int:
+def inteiro_positivo(valor: object, nome: str) -> int:
     if type(valor) is not int or valor <= 0:
         raise ValueError(f"{nome} precisa ser um inteiro positivo.")
     return valor
 
 
-def _prazo_valido(prazo: object) -> float:
+def prazo_valido(prazo: object) -> float:
     if (
         isinstance(prazo, bool)
         or not isinstance(prazo, int | float)
@@ -326,9 +326,9 @@ def propor(
     Entrada fora do contrato levanta `OportunidadeRecusada`, inclusive com `claims` que não seja
     tupla; limite inválido, `ValueError`. Falha do executor ou resposta inválida vira código.
     """
-    limite = _inteiro_positivo(limite_de_tokens, "limite_de_tokens")
-    maximo = _inteiro_positivo(tentativas, "tentativas")
-    prazo_total = _prazo_valido(prazo)
+    limite = inteiro_positivo(limite_de_tokens, "limite_de_tokens")
+    maximo = inteiro_positivo(tentativas, "tentativas")
+    prazo_total = prazo_valido(prazo)
     sinais = _sinais(entrada)
     if not sinais:
         return _encerrar(ResultadoDaProposicao(CodigoDaProposicao.SEM_SINAL), 0, 0)

@@ -24,7 +24,6 @@ O Fit usa o portfólio ativo da saída, lido uma vez no início da execução de
 """
 
 import argparse
-import hashlib
 import json
 import os
 import runpy
@@ -33,7 +32,8 @@ from threading import Event, Thread
 from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, NoReturn, Self, cast
@@ -66,7 +66,10 @@ from raio_x.provedores_ia import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+    from raio_x.execucao.analise_passos import IA
     from datetime import datetime
+    from raio_x.execucao.proposta_icp import HistoricoComProposta
     from raio_x.web.confirmacoes import Confirmacoes
     from raio_x.db.sqlite import ArmazenamentoSqlite
     from raio_x.empresas import Alvo
@@ -75,6 +78,7 @@ if TYPE_CHECKING:
     from raio_x.web.empresas_leitura import BaseDeEmpresas
     from raio_x.listas.servico import (
         ContatosAtuais,
+        ListasGravadas,
         OrdemDosLeads,
         Prospeccoes,
         Vigente,
@@ -82,6 +86,7 @@ if TYPE_CHECKING:
     from raio_x.web.estrategia import Estrategia
     from raio_x.web.exportacoes import ExportacoesDaWeb
     from raio_x.web.listas import Listas
+    from raio_x.web.lojas_contatos import BloqueiosDasLojas
     from raio_x.web.prospeccoes import FabricaDeProspeccao
     from raio_x.web.tarefas import ExecucaoDuravel
 
@@ -522,7 +527,9 @@ def ligar_empresas(
         bloqueados=_bloqueados_da_empresa(abrir_dossie),
         investigacoes=_investigacoes_do_dossie(),
     )
-    return BaseDeEmpresas(workspace_id, abrir, dossie)
+    return BaseDeEmpresas(
+        workspace_id, abrir, dossie, _regras_das_empresas(abrir_dossie)
+    )
 
 
 class _SoDaEmpresa:
@@ -651,36 +658,81 @@ def _investigacoes_do_dossie() -> (
     return investigacoes
 
 
+def _listas_dos_nomes(armazenamento: Any) -> "ListasGravadas":
+    """A leitura de bloqueios e domínios da regra de contato bloqueado; não lê qualificação."""
+    from raio_x.exportar import Exportacoes
+    from raio_x.listas.servico import ListasGravadas
+
+    return ListasGravadas(
+        armazenamento.listas.para_bloqueio(Exportacoes.de_plataforma),
+        vigente=_sem_qualificacao,
+    )
+
+
+def _regras_das_empresas(
+    abrir: Callable[[], Any],
+) -> "Callable[[str, Sequence[str]], Mapping[str, ContatosBloqueados]]":
+    """A regra de contato bloqueado das empresas da listagem, num pedido só (#529)."""
+    from raio_x.web.empresas_leitura import regras_de_contato
+
+    def regras(
+        ws: str, empresas: "Sequence[str]"
+    ) -> "Mapping[str, ContatosBloqueados]":
+        with abrir() as armazenamento:
+            return regras_de_contato(_listas_dos_nomes(armazenamento), ws, empresas)
+
+    return regras
+
+
 def _bloqueados_da_empresa(
     abrir: Callable[[], Any],
 ) -> "Callable[[str, str], ContatosBloqueados | None]":
     """Os bloqueios ativos e os domínios que valem para a empresa aberta (#431)."""
-    from raio_x.exportar import Exportacoes
-    from raio_x.listas.servico import ListasGravadas
-    from raio_x.web.empresas_contatos import ContatosBloqueados
+    from raio_x.web.empresas_leitura import regras_de_contato
 
     def bloqueados(ws: str, company_id: str) -> "ContatosBloqueados | None":
         with abrir() as armazenamento:
+            listas = _listas_dos_nomes(armazenamento)
+            regras = regras_de_contato(listas, ws, [company_id])
+            if (
+                not regras
+                or armazenamento.empresas.ler_empresa(ws, company_id, ()) is None
+            ):
+                return None
+            return regras[company_id]
+
+    return bloqueados
+
+
+def _bloqueados_das_lojas(
+    pasta: Path, workspace_id: str
+) -> "Callable[[], BloqueiosDasLojas | None]":
+    """Os bloqueios ativos e a ligação entre site, empresa e unidade da base (#530)."""
+    from raio_x.db.sqlite import ArmazenamentoSqlite
+    from raio_x.exportar import Exportacoes
+    from raio_x.listas.servico import ListasGravadas
+    from raio_x.web.lojas_contatos import BloqueiosDasLojas
+
+    def bloqueados() -> "BloqueiosDasLojas | None":
+        with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
             listas = ListasGravadas(armazenamento.listas, vigente=_sem_qualificacao)
             ativos = tuple(
                 g.bloqueio
-                for g in listas.historico_de_bloqueios(ws)
+                for g in listas.historico_de_bloqueios(workspace_id)
                 if g.bloqueio.ativo
             )
             if not ativos:
                 return None
-            linhas = armazenamento.empresas.ler_empresa(ws, company_id, ())
-            if linhas is None:
-                return None
-            alvos = [("company", company_id)]
-            alvos += [
-                ("establishment", u["establishment_id"]) for u in linhas["unidades"]
-            ]
-            portas = armazenamento.listas.para_bloqueio(Exportacoes.de_plataforma)
-            dominios = portas.ler_contatos_dos_alvos(ws, alvos)["dominios"]
-            return ContatosBloqueados(
-                ws, company_id, ativos, tuple(d["valor"] for d in dominios)
+            base = armazenamento.empresas.ler_base(workspace_id, ())
+            dominios = armazenamento.empresas.dominios_para_bloqueio(
+                workspace_id,
+                [c["company_id"] for c in base["companies"]],
+                Exportacoes.de_plataforma,
             )
+            unidades = {
+                u["establishment_id"]: u["company_id"] for u in base["unidades"]
+            }
+            return BloqueiosDasLojas(workspace_id, ativos, dominios, unidades)
 
     return bloqueados
 
@@ -718,6 +770,7 @@ def ligar_estrategia(
             servico.previa_de_rascunho(**rascunho),
             ofertas=ofertas(),
             agora=datetime.now(UTC),
+            nomes=_listas_dos_nomes(armazenamento),
         )
 
     return Estrategia(workspace_id, abrir, previa=previa)
@@ -750,25 +803,27 @@ def _raiz_do_catalogo(a) -> str | None:
     return a.catalogo or os.environ.get("SIFT_CATALOGO_RAIZ") or None
 
 
+def _ia_da_analise(saida: Path) -> "IA | None":
+    """A IA da análise e da proposta de cliente ideal; `None` se não há como usá-la."""
+    from raio_x.analise import cliente_anthropic
+    from raio_x.execucao.analise_passos import IA
+    from raio_x.provedores_ia import executar_estruturado
+
+    ajustes = ConfigIA(saida)
+    config = ajustes.ler()
+    if config["provedor_ativo"] != "anthropic":
+        return None  # só a Anthropic tem teto de tokens
+    if not ajustes.status_ia()["configurado"]:
+        return None
+    modelo = config["modelos"]["anthropic"]["analise"]
+    return IA("anthropic", modelo, cliente_anthropic(), executar_estruturado)
+
+
 def _analise_de(saida: Path, catalogo: str | None, workspace_id: str):
     """O que a análise durável precisa da composição: ofertas, cadastro e IA (#414)."""
     from raio_x.execucao.analise import ServicoAnalise, fonte_restrita_por_politica
 
     ofertas = _ofertas_do_portfolio(saida, workspace_id)
-
-    def ia():
-        from raio_x.analise import cliente_anthropic
-        from raio_x.execucao.analise_passos import IA
-        from raio_x.provedores_ia import executar_estruturado
-
-        ajustes = ConfigIA(saida)
-        config = ajustes.ler()
-        if config["provedor_ativo"] != "anthropic":
-            return None  # só a Anthropic tem teto de tokens na análise
-        if not ajustes.status_ia()["configurado"]:
-            return None
-        modelo = config["modelos"]["anthropic"]["analise"]
-        return IA("anthropic", modelo, cliente_anthropic(), executar_estruturado)
 
     @contextmanager
     def cadastro():
@@ -798,7 +853,7 @@ def _analise_de(saida: Path, catalogo: str | None, workspace_id: str):
             ofertas=ofertas,
             fonte_restrita=fonte_restrita_por_politica,
             ler_cadastro=cadastro,
-            ia=ia,
+            ia=partial(_ia_da_analise, saida),
         )
 
     return montar
@@ -895,7 +950,7 @@ def ligar_listas(
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
     from raio_x.exportar import Exportacoes
     from raio_x.listas.servico import ListasGravadas
-    from raio_x.web.listas import Listas
+    from raio_x.web.lojas_contatos import ListasDaWeb
 
     pasta = pasta_do_banco(Path(saida).resolve())
 
@@ -915,7 +970,12 @@ def ligar_listas(
                 prospeccoes=None if prospeccoes is None else prospeccoes(armazenamento),
             )
 
-    return Listas(workspace_id, abrir, qualificada=qualificacao is not None)
+    return ListasDaWeb(
+        workspace_id,
+        abrir,
+        qualificada=qualificacao is not None,
+        bloqueios_das_lojas=_bloqueados_das_lojas(pasta, workspace_id),
+    )
 
 
 def ligar_exportacoes(
@@ -926,16 +986,20 @@ def ligar_exportacoes(
 ) -> "ExportacoesDaWeb":
     """Raiz de composição das exportações (#504): uma conexão por uso.
 
-    A qualificação é a mesma dos acionáveis, com `stale` e bloqueio conferidos no instante.
+    A qualificação é a mesma dos acionáveis, com `stale` e bloqueio conferidos no instante e com a
+    leitura em lote da #471: cada avaliação lê de uma vez o que os alvos pedidos consultam (#509).
     """
+    from collections.abc import Sequence
     from dataclasses import fields
     from datetime import UTC, datetime
 
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.db.sqlite_em_lote import ArmazenamentoEmLote
+    from raio_x.empresas import Alvo
     from raio_x.evidencias import ServicoEvidencias
     from raio_x.execucao.analise import fonte_restrita_por_politica
     from raio_x.execucao.qualificacao import ServicoQualificacao
-    from raio_x.exportar import Exportacoes, colocacoes_do_ranking
+    from raio_x.exportar import Exportacoes, Unidade, colocacoes_do_ranking
     from raio_x.frescor import PoliticaFrescor
     from raio_x.listas.servico import ListasGravadas
     from raio_x.oportunidades import ServicoOportunidades
@@ -956,58 +1020,81 @@ def ligar_exportacoes(
         with ArmazenamentoSqlite.abrir(pasta) as arm:
             # Lidos uma vez por pedido, como nos acionáveis.
             ofertas = _ofertas_do_portfolio(Path(saida), workspace_id)()
-            qualificacao = ServicoQualificacao(
-                arm,
-                workspace_id,
-                ofertas=lambda: ofertas,
-                fonte_restrita=fonte_restrita_por_politica,
-                agora=relogio,
-            )
-            lidos: list[Any] = []
-            evidencias = ServicoEvidencias(
-                arm.evidencias,
-                arm.observacoes,
-                fonte_restrita=fonte_restrita_por_politica,
-            )
+            # Os bloqueios saem sempre do banco: a geração os relê antes de gravar.
             listas = ListasGravadas(
                 arm.listas.para_bloqueio(Exportacoes.de_plataforma),
                 vigente=_sem_qualificacao,
             )
 
-            def vigente(ws, alvo, oferta):
-                # A regra dos acionáveis, dentro da transação da própria exportação: a prévia
-                # só lê, sem tomar a trava de escrita.
-                if not lidos:
-                    lidos.append(qualificacao._bloqueios())
-                lida = qualificacao._situacao(alvo, oferta, lidos[0])
-                if lida is None:
-                    return None
-                gravada = lida.qualificacao
-                if lida.estado is gravada.estado:
-                    return gravada
-                # O que se vê agora não é o que foi qualificado: não sai como acionável.
-                # Contato e Lead bloqueados a exportação já recusa antes, por conta própria.
-                return StaleQualification(
-                    **{f.name: getattr(gravada, f.name) for f in fields(Qualification)},
-                    motivos_de_stale=(MotivoDeStale.REFERENCIA_MUDOU,),
+            def montar(
+                lido: Any,
+                alvos: Sequence[Alvo] = (),
+                em_lote: Callable[[Sequence[Unidade]], Exportacoes] | None = None,
+            ) -> Exportacoes:
+                """A exportação sobre `lido`; com `alvos`, o que eles consultam já vem lido."""
+                qualificacao = ServicoQualificacao(
+                    lido,
+                    workspace_id,
+                    ofertas=lambda: ofertas,
+                    fonte_restrita=fonte_restrita_por_politica,
+                    agora=relogio,
+                )
+                if alvos:
+                    qualificacao = qualificacao.em_lote(alvos)
+                lidos: list[Any] = []
+                evidencias = ServicoEvidencias(
+                    lido.evidencias,
+                    lido.observacoes,
+                    fonte_restrita=fonte_restrita_por_politica,
+                    agora=relogio,
                 )
 
-            yield Exportacoes(
-                arm.exportacoes,
-                empresas=arm.empresas,
-                evidencias=evidencias,
-                frescor=frescor,
-                fonte_restrita=fonte_restrita_por_politica,
-                vigente=vigente,
-                analise=ServicoOportunidades(arm.oportunidades, evidencias).vigente,
-                bloqueios=lambda ws: [
-                    g.bloqueio for g in listas.historico_de_bloqueios(ws)
-                ],
-                colocacoes=colocacoes_do_ranking(
-                    HistoricoDeRankings(arm.rankings, agora=relogio)
-                ),
-                agora=relogio,
-            )
+                def vigente(ws, alvo, oferta):
+                    # A regra dos acionáveis, na transação da própria exportação: a avaliação
+                    # só lê, sem tomar a trava de escrita.
+                    if not lidos:
+                        lidos.append(qualificacao._bloqueios())
+                    lida = qualificacao._situacao(alvo, oferta, lidos[0])
+                    if lida is None:
+                        return None
+                    gravada = lida.qualificacao
+                    if lida.estado is gravada.estado:
+                        return gravada
+                    # O que se vê agora não é o que foi qualificado: não sai como acionável.
+                    # Contato e Lead bloqueados a exportação já recusa antes, por conta própria.
+                    return StaleQualification(
+                        **{
+                            f.name: getattr(gravada, f.name)
+                            for f in fields(Qualification)
+                        },
+                        motivos_de_stale=(MotivoDeStale.REFERENCIA_MUDOU,),
+                    )
+
+                return Exportacoes(
+                    arm.exportacoes,
+                    empresas=arm.empresas,
+                    evidencias=evidencias,
+                    frescor=frescor,
+                    fonte_restrita=fonte_restrita_por_politica,
+                    vigente=vigente,
+                    analise=ServicoOportunidades(
+                        lido.oportunidades, evidencias
+                    ).vigente,
+                    bloqueios=lambda ws: [
+                        g.bloqueio for g in listas.historico_de_bloqueios(ws)
+                    ],
+                    colocacoes=colocacoes_do_ranking(
+                        HistoricoDeRankings(lido.rankings, agora=relogio)
+                    ),
+                    agora=relogio,
+                    em_lote=em_lote,
+                )
+
+            def em_lote(unidades: Sequence[Unidade]) -> Exportacoes:
+                lido = ArmazenamentoEmLote(arm, workspace_id)
+                return montar(lido, [u.alvo for u in unidades])
+
+            yield montar(arm, em_lote=em_lote)
 
     return ExportacoesDaWeb(ligar_listas(saida, workspace_id), abrir)
 
@@ -1041,6 +1128,37 @@ def ligar_confirmacoes(
             )
 
     return Confirmacoes(abrir)
+
+
+def ligar_historico(
+    saida: Path | str,
+    workspace_id: str = WORKSPACE_BETA,
+    *,
+    catalogo: str | None = None,
+) -> "HistoricoComProposta":
+    """Raiz de composição do histórico de ganhos e perdidos (#543, #544): uma conexão por uso."""
+    from raio_x.catalogo import abrir as abrir_catalogo
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.execucao.proposta_icp import HistoricoComProposta
+    from raio_x.exportar import Exportacoes
+
+    raiz = Path(saida).resolve()
+    pasta = pasta_do_banco(raiz)
+
+    def ia_configurada() -> bool:
+        # A mesma regra da análise: só a Anthropic tem teto de tokens.
+        status = ConfigIA(raiz).status_ia()
+        return status["provedor_ativo"] == "anthropic" and status["configurado"]
+
+    return HistoricoComProposta(
+        workspace_id=workspace_id,
+        ia=partial(_ia_da_analise, raiz),
+        abrir=lambda: ArmazenamentoSqlite.abrir(pasta),
+        de_plataforma=Exportacoes.de_plataforma,
+        ofertas=_ofertas_do_portfolio(raiz, workspace_id),
+        catalogo=None if catalogo is None else lambda: abrir_catalogo(catalogo),
+        ia_configurada=ia_configurada,
+    )
 
 
 def _qualificacao_das_listas(
@@ -1112,12 +1230,12 @@ def _qualificacao_das_listas(
             self._arm = arm
 
         def ler(self, ws, prospecting_run_id, oferta_id):
-            return _prospeccao_congelada(
-                self._arm,
-                ws,
-                prospecting_run_id,
-                oferta_id,
-                agora or (lambda: datetime.now(UTC)),
+            relogio = agora or (lambda: datetime.now(UTC))
+            lida = _prospeccao_congelada(
+                self._arm, ws, prospecting_run_id, oferta_id, relogio
+            )
+            return _com_a_requalificacao(
+                lida, self._arm, saida, ws, prospecting_run_id, relogio
             )
 
     return {"qualificacao": qualificacao, "ordem": Ordem, "prospeccoes": Congeladas}
@@ -1126,10 +1244,10 @@ def _qualificacao_das_listas(
 def _prospeccao_congelada(arm, ws, p, oferta_id, agora):
     """A prospecção vista pela lista (#481). Só lê; `None` se ela não existe.
 
-    Concluída é: seleção feita e nenhuma investigação, análise ou requalificação por fazer.
+    Concluída é: seleção feita e nenhuma investigação, análise ou requalificação aberta.
     """
     from raio_x.db.sqlite_analise import AnaliseSqlite
-    from raio_x.execucao.analise import _REQUALIFICACAO, _plano_de
+    from raio_x.execucao.analise import _plano_de
     from raio_x.execucao.analise_modelo import Passo
     from raio_x.execucao.modelo import ESTADOS_TERMINAIS
     from raio_x.listas.servico import ProspeccaoCongelada
@@ -1159,15 +1277,6 @@ def _prospeccao_congelada(arm, ws, p, oferta_id, agora):
             for x in pagina
         )
         antes_de = (pagina[-1]["criada_em"], pagina[-1]["investigation_run_id"])
-    # A requalificação que o worker ainda vai criar: o mesmo id que `ServicoAnalise` usa.
-    if (
-        not abertas
-        and historico.icp_ativo(ws) is not None
-        and p in db.prospeccoes_analisadas(Passo.PREPARAR)
-    ):
-        partes = json.dumps([ws, p, db.contexto_da_qualificacao()])
-        run = _REQUALIFICACAO + hashlib.sha256(partes.encode()).hexdigest()
-        abertas = arm.execucao.obter_execucao(ws, run) is None
 
     alvos = tuple(
         dict.fromkeys(
@@ -1194,6 +1303,31 @@ def _prospeccao_congelada(arm, ws, p, oferta_id, agora):
     )
 
 
+def _com_a_requalificacao(lida, arm, saida, ws, p, agora):
+    """A prospecção só está concluída sem requalificação por criar (#499). Só lê.
+
+    Falta uma quando o contexto ou uma oferta mudou, ou quando a nova tentativa ainda vem.
+    """
+    from raio_x.db.sqlite_analise import AnaliseSqlite
+    from raio_x.execucao.analise import requalificacao_devida
+    from raio_x.execucao.analise_modelo import Passo
+    from raio_x.qualificacao.servico import HistoricoDeQualificacoes
+
+    if lida is None or not lida.concluida:
+        return lida
+    historico = HistoricoDeQualificacoes(
+        arm.qualificacoes, lambda _ws, r: r, agora=agora
+    )
+    if historico.icp_ativo(ws) is None:
+        return lida
+    if p not in AnaliseSqlite(arm, ws).prospeccoes_analisadas(Passo.PREPARAR):
+        return lida
+    ofertas = _ofertas_do_portfolio(Path(saida), ws)()
+    if requalificacao_devida(arm, ws, p, ofertas) is None:
+        return lida
+    return replace(lida, concluida=False)
+
+
 def _app_da_web(a, execucao):
     """O app que o servidor entrega; com catálogo configurado, a API de prospecção vem ligada."""
     from raio_x.web.app import criar_app
@@ -1213,6 +1347,7 @@ def _app_da_web(a, execucao):
             listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
             exportacoes=ligar_exportacoes(a.saida),
             confirmacoes=ligar_confirmacoes(a.saida),
+            historico_icp=ligar_historico(a.saida),
             investigacao=investigacao,
         )
     from raio_x.db.sqlite import pasta_do_banco
@@ -1228,6 +1363,7 @@ def _app_da_web(a, execucao):
         listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
         exportacoes=ligar_exportacoes(a.saida),
         confirmacoes=ligar_confirmacoes(a.saida),
+        historico_icp=ligar_historico(a.saida, catalogo=raiz),
     )
 
 

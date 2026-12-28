@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from catalogo_sintetico import cnpj_sintetico
 from execucao_sintetica import AGORA, WS_A, WS_B
+from gatilhos_da_0020 import TROCADOS_PELA_0020
 from prospeccao_sintetica import inserir_candidato, inserir_prospeccao
 
 from raio_x.db import migracoes
@@ -190,11 +191,17 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
             "0017_chave_de_marca",
             "0018_confirmacao_de_site",
             "0019_preparacao_por_empresa",
+            "0020_exclusao_de_contato",  # a 0020 é da #539
+            "0021_icp_historico",
         ]
         assert _fotografia(tx) == antes
         objetos_depois = _objetos(tx)
         # Todo objeto que já existia continua idêntico, byte a byte; só há objetos novos.
-        assert all(objetos_depois[chave] == sql for chave, sql in objetos_antes.items())
+        assert all(
+            objetos_depois[chave] == sql
+            for chave, sql in objetos_antes.items()
+            if chave[1] not in TROCADOS_PELA_0020  # a 0020, da #539
+        )
         novos = {
             chave
             for chave in objetos_depois
@@ -205,6 +212,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
                 (
                     "confirmacao_de_site",  # a 0018, da #372
                     "work_item_preparacao_empresa",  # a 0019, da #511
+                    "exclusao_",  # a 0020, da #539
                     "disjuntor_fonte",
                     "posse_orquestrador",
                     "orcamento_",
@@ -241,7 +249,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
     try:
         assert (
             de_novo.tx.execute("SELECT count(*) FROM schema_migracao").fetchone()[0]
-            == 19
+            == 21
         )
         assert de_novo.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0005_grafo_de_pistas'"

@@ -115,9 +115,36 @@ As rotas ficam em `raio_x.web.listas` e a `cli` as liga com `ligar_listas`. O Wo
 - **Erros.** `{"detail": {"codigo", "mensagem"}}`, sem repetir valores do pedido. O que é de outro Workspace responde como inexistente. Caractere nulo em `nome`, `oferta_id` ou `escopo` é `422 pedido_invalido`.
 - **Log.** A causa de um `500 listas_falharam` vai para o log do servidor só com os tipos das exceções e o lugar no código, sem a mensagem delas.
 
+## Contato bloqueado nas rotas de lojas (#530)
+
+`GET /api/fila`, `GET /api/lojas/{id}`, `GET /api/lojas/{id}/markdown` e `GET /api/fit` aplicam os bloqueios ativos do Workspace a cada pedido, com Lote ou consulta avulsa: desfazer o bloqueio devolve o dado no pedido seguinte, e bloqueio de outro Workspace não esconde nada. O CSV da fila e `GET /api/tarefas` não mudam.
+
+- **Fila:** `contatos` vem sempre nulo.
+- **Loja:** telefone, WhatsApp e e-mail bloqueados não saem; os livres continuam. O bloqueio vale pelo próprio valor, pelo domínio do site e pela empresa ou unidade ligada a ele, com a mesma [ligação entre site e empresa da entrega](exportacao.md#csv-da-fila). Com o domínio, a empresa ou uma unidade dela bloqueada, nenhum contato da loja sai. Contato que não dá para ler não conta como livre.
+- **Texto livre** (trecho, alerta, pendência, motivo, justificativa e endereço postal), na fila, na loja e na matriz: o que traz contato bloqueado sai como "Texto oculto: contém contato bloqueado.". Na loja bloqueada, qualquer telefone ou e-mail no texto conta.
+- **Endereço do site:** continua visível, porque identifica o registro. Endereço que traz contato bloqueado não sai: o campo vem vazio ou com o texto de substituição. Citar o próprio domínio não conta como contato.
+- **Conteúdo coletado:** com contato bloqueado na página (na loja bloqueada, qualquer telefone ou e-mail), o texto de substituição sai no lugar da página inteira.
+- **Falha:** sem conseguir ler os bloqueios, o pedido é recusado (`500 leitura_falhou` ou `503 banco_ocupado`) e nenhum contato sai.
+- **Sem base de empresas ligada:** não há bloqueio a aplicar, e a fila continua sem contatos.
+- **Custo:** os bloqueios e a ligação entre site e empresa são lidos uma vez por pedido, com qualquer número de lojas.
+
+Tempos medidos em 28/12/2026 numa máquina de 2 núcleos, com carga média entre 1,8 e 2,3, com 100 bloqueios ativos e lojas sintéticas já verificadas, cada uma com 4 dimensões, 8 trechos e 4 notas de fit. CPU é o menor tempo de processador de três pedidos seguidos.
+
+| Lojas | Empresas com site lido | Leitura dos bloqueios (CPU) | `GET /api/fila` (CPU) |
+| --- | --- | --- | --- |
+| 100 | 100 | 0,01 s | 0,83 s |
+| 100 | 5.000 | 0,13 s | 0,80 s |
+| 500 | 100 | 0,01 s | 4,04 s |
+
+O teto de 2 s de CPU vale com 100 lojas. **Limite conhecido:** com 500 lojas, a fila leva cerca de 4 s de CPU. Comando (troque o número de lojas e de empresas):
+
+```bash
+SIFT_MEDIR_LOJAS=100 SIFT_MEDIR_EMPRESAS=5000 uv run pytest -n0 -s tests/exportacao/test_issue_530_medicao.py
+```
+
 ## Acionáveis na ordem do ranking (#481)
 
-- **Quem entra.** Só o Lead presente na lista cuja qualificação vigente é `actionable` (os oito gates `passou`, não vencida) e sem bloqueio ativo. Ela é conferida a cada leitura: mudar o ICP, uma evidência ou uma oferta tira o Lead até ele ser requalificado.
+- **Quem entra.** Só o Lead presente na lista cuja qualificação vigente é `actionable` (os oito gates `passou`, não vencida) e sem bloqueio ativo. Ela é conferida a cada leitura: mudar o ICP ou uma evidência tira o Lead até ele ser requalificado; mudar ou remover uma oferta o tira até uma análise nova dele (a [reanálise](analise.md#reanálise-quando-o-portfólio-muda) ou uma atualização com tokens) ou até a oferta voltar a ser a analisada.
 - **Ordem.** A posição do Lead no ranking vigente da oferta, devolvida em `posicao`. Uma posição calculada sobre outra qualificação do alvo não vale: o Lead vai para o fim, com `posicao` nula. Entre os sem posição vale a ordem de alvo e escopo.
 - **Filtros.** `uf` (duas letras), `ja_entregue` (`true` ou `false`) e `q` (palavras do nome da empresa, sem acento nem caixa). Valem juntos.
 - **Total e páginas.** `total` conta os acionáveis da lista inteira com os mesmos filtros; `nao_conferidos` não entra na conta e é paginado depois deles.
@@ -128,7 +155,7 @@ As rotas ficam em `raio_x.web.listas` e a `cli` as liga com `ligar_listas`. O Wo
 
 `POST /api/listas/de-prospeccao` recebe `list_id`, `nome`, `oferta_id` e `prospecting_run_id`, todos obrigatórios, e grava os Leads no escopo `padrao`, com o motivo `resultado_congelado`.
 
-- **Concluída** quer dizer: seleção feita e nenhuma investigação, análise ou requalificação por fazer. Antes disso, `409 prospeccao_nao_concluida`.
+- **Concluída** quer dizer: seleção feita e nenhuma investigação, análise ou requalificação por fazer, contando a nova tentativa que ainda vem. Antes disso, `409 prospeccao_nao_concluida`.
 - **Quem entra.** Todo alvo da prospecção com qualificação gravada para a oferta, em qualquer situação; `/acionaveis` filtra na leitura. `sem_qualificacao` diz quantos ficaram fora por não ter uma. Se nenhum tem, `409 prospeccao_sem_leads`, e não se cria lista vazia.
 - **Tudo ou nada.** O limite de Leads por pedido das outras rotas não corta esta criação.
 - **Repetir** o mesmo pedido devolve a mesma lista, com `criada: false`, sem gravar: um Lead retirado não volta. Com o mesmo `list_id` e outra oferta, outro nome ou outros Leads, `409 lista_ja_existe`. "Outros Leads" quer dizer que algum Lead do pedido não entrou na lista por uma prospecção. Se todos os Leads de outra prospecção já entraram assim, ela devolve a lista existente, com `criada: false`.
