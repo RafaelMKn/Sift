@@ -157,6 +157,42 @@ def test_dominio_de_outro_workspace_nao_resolve(cenario):
     assert codigos(historico) == {"alvo_nao_resolvido": (2,)}
 
 
+# ---------------------------------------------------------------- outro Workspace
+def test_cnpj_de_unidade_de_outro_workspace_nao_resolve(cenario):
+    cenario.empresa("empresa-1", workspace="outro")
+    cenario.unidade("unidade-1", empresa="empresa-1", cnpj=DA_BASE, workspace="outro")
+
+    _, historico = enviar(cenario, f"{DA_BASE},,ganho,,", catalogo_ligado=False)
+
+    assert codigos(historico) == {"alvo_nao_resolvido": (2,)}
+
+
+def test_unidade_de_outro_workspace_nao_torna_o_dominio_ambiguo(cenario):
+    empresa = cenario.empresa("empresa-1")
+    unidade = cenario.unidade("unidade-1", empresa="empresa-1")
+    cenario.dominio_da(empresa, "example.com")
+    cenario.empresa("empresa-1", workspace="outro")
+    cenario.unidade("unidade-2", empresa="empresa-1", workspace="outro")
+
+    servico, historico = enviar(cenario, ",example.com,ganho,,")
+
+    assert historico.aceitos == 1
+    assert alvos(cenario.testar(servico)) == {2: unidade}
+
+
+def test_preparacao_de_outro_workspace_nao_da_o_tipo_de_negocio(cenario):
+    cenario.empresa("empresa-1")
+    unidade = cenario.unidade("unidade-1", empresa="empresa-1", cnpj=DA_BASE)
+    servico, _ = enviar(cenario, f"{DA_BASE},,ganho,,")
+    cenario.icp("tipo_negocio:um_de:saas", versao=2)
+    cenario.preparacao(unidade, "saas")
+    cenario.preparacao(unidade, "clinica", workspace="outro")
+
+    chamada = cenario.testar(servico, versao=2)
+
+    assert valores(chamada, unidade) == {"tipo_negocio": ["saas"]}
+
+
 def test_total_fecha_com_aceitos_e_descartes(cenario):
     cenario.empresa("empresa-1")
     cenario.unidade("unidade-1", empresa="empresa-1", cnpj=DA_BASE)
@@ -228,6 +264,13 @@ def test_valor_vencido_da_base_usa_o_do_catalogo(cenario):
         "cnae_principal": ["6204000"],
         "telefone": [],
     }
+
+
+def test_claim_de_fonte_sem_prazo_conhecido_nao_vale(cenario):
+    unidade, servico = unidade_ganha(cenario)
+    cenario.claim_do_site(unidade, "uf", "SP", fonte="Fonte sintética sem prazo")
+
+    assert valores(cenario.testar(servico), unidade) == {"uf": ["RJ"]}
 
 
 def test_campo_em_conflito_fica_sem_dado_mesmo_com_o_catalogo(cenario):

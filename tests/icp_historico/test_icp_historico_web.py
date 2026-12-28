@@ -27,6 +27,7 @@ from raio_x.listas import ContatosDoAlvo
 from raio_x.listas.lista import MotivoDoHistorico
 from raio_x.migracao_beta import WORKSPACE_BETA as WS
 from raio_x.portfolio import Portfolio
+from raio_x.provedores_ia import ConfigIA
 from raio_x.qualificacao import HistoricoDeQualificacoes, Icp
 from raio_x.web.app import criar_app
 from raio_x.web.exportacoes import ExportacoesDaWeb
@@ -555,6 +556,10 @@ def test_issue_543_raio_x_web_liga_o_historico_ao_banco_da_saida(
         depois = c.get(PREFIXO)
         assert depois.json()["ia_configurada"] is True
         assert "chave-falsa" not in depois.text
+        # Só a Anthropic serve à proposta: outro provedor pronto não conta.
+        ConfigIA(saida).atualizar(provedor_ativo="openai")
+        monkeypatch.setenv("OPENAI_API_KEY", "chave-falsa-sintetica")
+        assert c.get(PREFIXO).json()["ia_configurada"] is False
     # Sem catálogo, os CNPJs que só o catálogo tinha deixam de resolver.
     with servido() as c:
         lido = c.get(PREFIXO).json()
