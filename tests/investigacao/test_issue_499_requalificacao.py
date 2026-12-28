@@ -27,11 +27,14 @@ from test_qualificacao_execucao import (
 )
 from test_qualificacao_servico import TELEFONE, Cenario, pagina
 
-from raio_x.cli import _qualificacao_das_listas
+from raio_x.cli import _ofertas_do_portfolio, _qualificacao_das_listas
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+from raio_x.db.sqlite_analise import AnaliseSqlite
 from raio_x.db.sqlite_posse import PosseSqlite
 from raio_x.erros import BancoOcupado
+from raio_x.execucao.analise import ServicoAnalise
 from raio_x.execucao.eventos import instante_iso
+from raio_x.portfolio import PortfolioCorrompido
 from raio_x.qualificacao import (
     Estado,
     Gate,
@@ -473,6 +476,28 @@ def test_issue_499_portfolio_de_outro_workspace_nao_influencia(arm):
     analise = c.analisador()
     assert analise.pendente() is None
     assert analise.acionaveis(P) == (3, 3)
+
+
+def test_issue_499_portfolio_ilegivel_nao_vale_como_portfolio_vazio(arm, saida):
+    c = _tres_prontos(arm)
+    _mudar_a_politica(c)
+    analise = ServicoAnalise(
+        arm,
+        WS,
+        ofertas=_ofertas_do_portfolio(saida, WS),
+        fonte_restrita=lambda _: False,
+        agora=c.agora,
+    )
+    arquivo = saida / "workspace" / "portfolio.json"
+    arquivo.parent.mkdir(parents=True, exist_ok=True)
+    arquivo.write_text("{", encoding="utf-8")
+    antes = AnaliseSqlite(arm, WS).requalificacoes_da_prospeccao(P)
+    with pytest.raises(PortfolioCorrompido):
+        analise.pendente()
+    assert AnaliseSqlite(arm, WS).requalificacoes_da_prospeccao(P) == antes
+    # Sem o arquivo ruim, o ciclo seguinte cria a requalificação.
+    arquivo.unlink()
+    assert analise.pendente().startswith("req-")
 
 
 # ------------------------------------------------------------------ análise refeita (R6, #454)
