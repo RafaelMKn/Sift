@@ -1,14 +1,11 @@
 """Exclusão do contato de um alvo (#477): o que sai dos bancos e o que fica. Só dados sintéticos."""
 
 import gzip
-import hashlib
 import io
 import json
 import logging
-import re
 import shutil
 import sqlite3
-import unicodedata
 import zipfile
 from contextlib import closing
 from datetime import timedelta
@@ -18,23 +15,28 @@ import pytest
 from exclusao_suporte import (
     EMAIL,
     ESPERADO,
+    IMPRESSOES,
+    MARCAS,
     OFERTA,
     TEL,
-    TEL_NOVO,
     UNIDADE,
     WS_A,
     Banco,
     BancoLido,
+    do_alvo,
     linhas,
     montar,
     onde_esta,
+    resumos,
     retrato,
     tem_contato,
 )
+from exclusao_suporte import palpites as calcular_palpites
 from exportacao_suporte import WS_B
+from saida_sintetica import construir_saida, sufixos_da_saida_sintetica
 
-from raio_x import cli
-from raio_x.db.sqlite import ArmazenamentoSqlite
+from raio_x import cli, empresas
+from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.db.sqlite_chaves import ChavesDeMarcaSqlite
 from raio_x.db.sqlite_observacoes import ObservacoesSqlite
 from raio_x.empresas import Alvo
@@ -42,6 +44,7 @@ from raio_x.erros import BancoOcupado, ErroPersistencia, ExclusaoRecusada
 from raio_x.evidencias import EstadoClaim
 from raio_x.execucao.exclusao_contato import apagar_contato, desfazer_exclusao
 from raio_x.listas.bloqueio import MotivoDoBloqueio, TipoDeBloqueio
+from raio_x.migracao_beta import WORKSPACE_BETA, migrar
 
 # Formas dos contatos como apareceriam nos bytes dos arquivos (comparação sem caixa ASCII).
 _BYTES = (
@@ -55,15 +58,6 @@ _BYTES = (
     b"atendimento arroba loja",
 )
 _UNIDADE = Alvo("establishment", UNIDADE)  # também tinha o telefone, no endereço
-_HEX = re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
-# Resumos da página inteira, não do valor nem do trecho: ficam (documentado no runbook).
-_DA_PAGINA = {
-    ("snapshot", "sha256"),
-    ("conteudo", "sha256"),
-    ("descarte_pagina", "sha256"),
-    ("descarte_pagina", "comprovante"),
-    ("exclusao_de_contato_pagina", "sha256"),
-}
 
 
 @pytest.fixture(scope="module")
@@ -119,71 +113,6 @@ def _nos_bytes(pasta: Path) -> set[bytes]:
     }
 
 
-def _resumos(pasta: Path) -> set[tuple[str, str, str]]:
-    """(tabela, coluna, resumo) de todo SHA-256 guardado em texto."""
-    return {
-        (tabela, coluna, achado)
-        for _, tabela, linha in linhas(pasta)
-        for coluna, valor in linha.items()
-        if isinstance(valor, str) and (tabela, coluna) not in _DA_PAGINA
-        for achado in _HEX.findall(valor)
-    }
-
-
-def _sha(texto: str) -> str:
-    return hashlib.sha256(texto.encode()).hexdigest()
-
-
-def _canonico(conteudo: object) -> str:
-    return _sha(
-        json.dumps(conteudo, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    )
-
-
-def _palpites(pasta: Path) -> set[str]:
-    """Quem tem o contato certo em mãos recalcula as fórmulas do código."""
-    textos = {TEL, TEL_NOVO, EMAIL, EMAIL.upper(), "+55 11 5555-0199"}
-    textos |= {
-        valor
-        for _, _, linha in linhas(pasta)
-        for valor in linha.values()
-        if isinstance(valor, str) and tem_contato(valor)
-    }
-    textos |= {
-        unicodedata.normalize("NFKC", " ".join(t.split())).casefold() for t in textos
-    }
-    marcas = {_canonico([c, t]) for t in textos for c in ("telefone", "email")}
-    return (
-        {_sha(t) for t in textos}
-        | marcas
-        | {_canonico([m, estado.value]) for m in marcas for estado in EstadoClaim}
-    )
-
-
-def _compostos(saida, alvo) -> set[tuple[str, str]]:
-    """Marcas e impressões das linhas do alvo, que resumem o valor junto de outras coisas."""
-    achados: set[tuple[str, str]] = set()
-    for consulta in (
-        "SELECT 'marca_claim', m.marca FROM gate_result_claim m JOIN gate_result g"
-        " USING (workspace_id, gate_result_id) JOIN qualification q"
-        " USING (workspace_id, qualification_id) WHERE q.alvo_id = ?",
-        "SELECT 'marca_evidencia', m.marca FROM gate_result_evidencia m JOIN gate_result g"
-        " USING (workspace_id, gate_result_id) JOIN qualification q"
-        " USING (workspace_id, qualification_id) WHERE q.alvo_id = ?",
-        "SELECT 'chave_da_entrada', chave_da_entrada FROM qualification WHERE alvo_id = ?",
-        "SELECT 'qualificacao', conteudo_sha256 FROM qualification WHERE alvo_id = ?",
-        "SELECT 'chave_de_entrada', chave_de_entrada FROM oportunidade WHERE alvo_id = ?",
-        "SELECT 'oportunidade', conteudo_sha256 FROM oportunidade WHERE alvo_id = ?",
-        "SELECT 'fit', chave_do_fit FROM oportunidade_fit JOIN oportunidade"
-        " USING (workspace_id, oportunidade_id) WHERE alvo_id = ?",
-        "SELECT 'briefing', b.conteudo_sha256 FROM briefing_versao b JOIN oportunidade"
-        " USING (workspace_id, oportunidade_id) WHERE alvo_id = ?",
-    ):
-        for linha in _consulta(saida, consulta, alvo.id):
-            achados.add(tuple(linha.values()))
-    return achados
-
-
 def _conjunto(saida) -> set[str]:
     return {
         json.dumps([banco, tabela, linha], sort_keys=True, default=repr)
@@ -220,15 +149,15 @@ def test_nenhum_resto_nos_bytes_dos_arquivos(saida, alvo):
 
 
 def test_nenhum_resumo_permite_conferir_um_palpite(saida, alvo):
-    palpites = _palpites(saida / "banco")
-    antes = {(t, c) for t, c, h in _resumos(saida / "banco") if h in palpites}
+    palpites = calcular_palpites(saida / "banco")
+    antes = {(t, c) for t, c, h in resumos(saida / "banco") if h in palpites}
     assert antes >= {
         ("claim_evidence", "trecho_sha256"),
         ("claim_evidence_ref", "valor_sha256"),
         ("grafo_descarte", "recurso_sha256"),
         ("run_event", "carga"),
     }
-    compostos = _compostos(saida, alvo)
+    compostos = do_alvo(saida / "banco", alvo.id, MARCAS + IMPRESSOES)
     assert {nome for nome, _ in compostos} == {
         "marca_claim",
         "marca_evidencia",
@@ -242,8 +171,8 @@ def test_nenhum_resumo_permite_conferir_um_palpite(saida, alvo):
 
     apagar(saida, alvo)
 
-    assert [x for x in _resumos(saida / "banco") if x[2] in palpites] == []
-    assert compostos & _compostos(saida, alvo) == set()
+    assert [x for x in resumos(saida / "banco") if x[2] in palpites] == []
+    assert compostos & do_alvo(saida / "banco", alvo.id, MARCAS + IMPRESSOES) == set()
     assert _chave(saida, alvo) is None
 
 
@@ -473,6 +402,56 @@ def test_runbook_restaurar_backup_antigo_exige_apagar_de_novo(saida, alvo, tmp_p
     apagar(saida, alvo)
 
     assert onde_esta(saida / "banco") == set()
+
+
+# ---------------------------------------------------------------------- saída migrada
+
+# Contatos do lead 1 do lote A da saída sintética, e os das outras lojas.
+_DO_LEGADO = ("91234-5678", "912345678", "contato@loja-a", "contato%40loja-a")
+_DE_OUTRAS = ("3456-7890", "loja@loja.example", "3222-1111", "vendas@loja-e")
+
+
+def _valores_com(pasta: Path, agulhas: tuple[str, ...]) -> list[tuple[str, str, str]]:
+    return sorted(
+        (tabela, coluna, valor)
+        for _, tabela, linha in linhas(pasta)
+        for coluna, valor in linha.items()
+        if isinstance(valor, str) and any(a in valor.casefold() for a in agulhas)
+    )
+
+
+def test_477_na_saida_migrada_o_contato_sai_e_o_das_outras_lojas_fica(
+    tmp_path, monkeypatch
+):
+    """A migração grava o contato em observação sem alvo (ADR 0010, regra 3)."""
+    monkeypatch.setattr(empresas, "_sufixos_publicos", sufixos_da_saida_sintetica)
+    sintetica = construir_saida(tmp_path)
+    migrar(sintetica.pasta, backup=tmp_path / "backup.tar.gz")
+    pasta = pasta_do_banco(sintetica.pasta)
+    with closing(sqlite3.connect(pasta / "sift.sqlite3")) as con:
+        [(company,)] = con.execute(
+            "SELECT company_id FROM migracao_lead WHERE origem = ? AND id_legado = '1'",
+            (sintetica.lote_a,),
+        ).fetchall()
+        assert con.execute(
+            "SELECT count(*) FROM field_observation"
+            " WHERE campo IN ('telefone', 'email') AND alvo_tipo IS NOT NULL"
+        ).fetchone() == (0,)
+    das_outras = _valores_com(pasta, _DE_OUTRAS)
+    assert _valores_com(pasta, _DO_LEGADO) and das_outras
+
+    feito = apagar_contato(
+        sintetica.pasta,
+        WORKSPACE_BETA,
+        Alvo("company", company),
+        autor="Pessoa",
+        confirmar=True,
+    )
+
+    assert _valores_com(pasta, _DO_LEGADO) == []
+    assert _valores_com(pasta, _DE_OUTRAS) == das_outras
+    assert (feito.confirmado, feito.outros_alvos) == (True, ())
+    assert feito.paginas == 1
 
 
 # ---------------------------------------------------------------------- pela CLI
