@@ -127,7 +127,7 @@ As rotas ficam em `raio_x.web.listas` e a `cli` as liga com `ligar_listas`. O Wo
 - **Sem base de empresas ligada:** não há bloqueio a aplicar, e a fila continua sem contatos.
 - **Custo:** os bloqueios e a ligação entre site e empresa são lidos uma vez por pedido, com qualquer número de lojas.
 
-Tempos medidos em 28/12/2026 numa máquina de 2 núcleos, com carga média entre 2,9 e 4,2, com 100 bloqueios ativos e lojas sintéticas do porte de um registro real. CPU é o menor tempo de processador de três pedidos seguidos.
+Tempos medidos em 28/12/2026 numa máquina de 2 núcleos, com carga média entre 2,9 e 4,2, com 100 bloqueios ativos e lojas sintéticas já verificadas, cada uma com 4 dimensões, 8 trechos e 4 notas de fit. CPU é o menor tempo de processador de três pedidos seguidos.
 
 | Lojas | Empresas com site lido | Leitura dos bloqueios (CPU) | `GET /api/fila` (CPU) |
 | --- | --- | --- | --- |

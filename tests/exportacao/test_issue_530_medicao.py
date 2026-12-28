@@ -3,10 +3,11 @@
 `SIFT_MEDIR_LOJAS=100 uv run pytest -n0 -s tests/exportacao/test_issue_530_medicao.py`
 
 `SIFT_MEDIR_EMPRESAS` diz quantas empresas com site lido a base tem (100 sem ela). As lojas e os
-textos são sintéticos, com o porte de um registro real. Mede o pedido inteiro e, à parte, a leitura
-dos bloqueios com a ligação entre site e empresa. Vale o menor tempo de CPU de três rodadas. O teto
-de 2 s vale até 100 lojas; acima disso, o número só é registrado. As 10 primeiras lojas são de
-empresa bloqueada, e a medição confere que só nelas o contato escrito na pendência saiu.
+textos são sintéticos: cada loja, já verificada, tem 4 dimensões, 8 trechos e 4 notas de fit. Mede o
+pedido inteiro e, à parte, a leitura dos bloqueios com a ligação entre site e empresa. Vale o menor
+tempo de CPU de três rodadas. O teto de 2 s vale até 100 lojas; acima disso, o número só é
+registrado. As 10 primeiras lojas são de empresa bloqueada, e a medição confere que só nelas o
+contato escrito na pendência saiu.
 """
 
 import os
