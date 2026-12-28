@@ -222,7 +222,7 @@ export function CartaoDaProposta(props: Props) {
           <p className="muted">
             A IA sugere critérios a partir das contagens; o cliente ideal só
             muda quando você salva e ativa. Limite de uso da IA por pedido:{" "}
-            {numero(dados.limite_de_tokens)}.
+            {numero(dados.limite_de_tokens)} tokens.
           </p>
           <div className="est-acoes">
             <button
@@ -251,7 +251,7 @@ export function CartaoDaProposta(props: Props) {
       {confirmando && (
         <Confirmacao
           titulo="Pedir uma proposta à IA?"
-          texto={`A IA recebe só o tamanho dos grupos, os critérios e as contagens, sem dados das empresas. Limite de uso da IA: ${numero(dados.limite_de_tokens)}.`}
+          texto={`A IA recebe só o tamanho dos grupos, os critérios e as contagens, sem dados das empresas. Limite de uso da IA: ${numero(dados.limite_de_tokens)} tokens, somando as tentativas do pedido.`}
           confirmar="Pedir proposta"
           enviando={enviando}
           semNome

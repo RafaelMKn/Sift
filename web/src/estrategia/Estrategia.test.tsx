@@ -1,3 +1,4 @@
+import { act, fireEvent } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MSG_FORMATO, MSG_SEM_REDE } from "../empresas/fonte";
 import { renderComRota, screen, userEvent, within } from "../test/render";
@@ -350,6 +351,28 @@ describe("pesos", () => {
     await userEvent.keyboard("{Enter>8/}");
     expect(botao("Confirmar ativação")).toHaveFocus();
     expect(envios()).toEqual([]);
+  });
+
+  it("o segundo clique do duplo clique não ativa os pesos", async () => {
+    const envios = servir(
+      () => COM_PESOS,
+      () => json(COM_PESOS),
+    );
+    abrir();
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Ativar a versão 2 dos pesos",
+      }),
+    );
+    fireEvent.click(botao("Confirmar ativação"), { detail: 2 });
+    // A ativação confere a prévia antes de enviar: espera essa volta.
+    await act(() => new Promise((ok) => setTimeout(ok)));
+    expect(envios()).toEqual([]);
+    await userEvent.click(botao("Confirmar ativação"));
+    expect(
+      await screen.findByText("Pesos na versão 2 ativados."),
+    ).toHaveFocus();
+    expect(envios()).toHaveLength(1);
   });
 
   it("ativa depois da confirmação, sem pedir nem enviar nome", async () => {

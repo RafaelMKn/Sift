@@ -1,6 +1,7 @@
 """O Lead diz se está bloqueado e a entrega de bloqueado é recusada (#468). Só dados sintéticos."""
 
 import logging
+import re
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import replace
@@ -25,6 +26,11 @@ LISTA = LISTAS + "/lista-1"
 # Fictícios: o prefixo 555 não é distribuído.
 TELEFONE, EMAIL = "(11) 5555-0468", "contato.sintetico@example.com"
 DOMINIO = "example.com"
+
+
+def leva_o_telefone(texto: str, telefone: str) -> bool:
+    """Procura o telefone inteiro, só pelos dígitos: um id com "5555" não é telefone."""
+    return re.sub(r"\D", "", telefone) in re.sub(r"\D", "", texto)
 
 
 class Situacao:
@@ -283,7 +289,14 @@ def test_issue_468_resposta_e_log_nao_trazem_contato(cliente, mundo, leads, capl
         ]
 
     for texto in textos:
-        assert "5555" not in texto and "sintetico@" not in texto
+        assert not leva_o_telefone(texto, TELEFONE) and "sintetico@" not in texto
+
+
+def test_issue_553_o_telefone_e_procurado_inteiro_nao_um_pedaco():
+    com_id = '{"id": "lead-7f5555c2", "telefone": "(11) 4000-0468"}'
+    assert not leva_o_telefone(com_id, TELEFONE)
+    for formato in (TELEFONE, "1155550468", "+55 11 5555-0468"):
+        assert leva_o_telefone(f'{{"contato": "{formato}"}}', TELEFONE)
 
 
 @contextmanager

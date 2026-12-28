@@ -77,6 +77,17 @@ const LEITURA: LeituraDoHistorico = {
   catalogo_ligado: true,
   ia_configurada: true,
 };
+/** O mesmo histórico, com uma segunda oferta no arquivo. */
+const DUAS_OFERTAS: LeituraDoHistorico = {
+  ...LEITURA,
+  historico: {
+    ...HISTORICO,
+    ofertas: [
+      ...HISTORICO.ofertas,
+      { oferta: "Oferta sintética", ganhos: 12, perdidos: 11, aviso: null },
+    ],
+  },
+};
 const CONTAGEM: CriterioContado = {
   criterio: "uf:um_de:RJ",
   aviso: null,
@@ -182,6 +193,15 @@ const TESTE: TesteNoHistorico = {
     no_topo: 0,
   },
 };
+/** Um grupo em que todos passam, sem posição na fila. */
+const soPassam = (total: number) => ({
+  total,
+  passam: total,
+  barrados: 0,
+  sem_dado: 0,
+  com_posicao: 0,
+  no_topo: 0,
+});
 
 const SALVO = {
   versao: 2,
@@ -275,6 +295,11 @@ const testar = async (versao: number) =>
     await screen.findByRole("button", {
       name: `Testar no histórico a versão ${versao}`,
     }),
+  );
+const escolherOferta = async (oferta: string) =>
+  userEvent.selectOptions(
+    await screen.findByLabelText("Oferta analisada"),
+    oferta,
   );
 /** Salva o que está no formulário e espera o aviso. */
 async function salvarRascunho() {
@@ -570,6 +595,18 @@ describe("histórico de vendas", () => {
       screen.queryByRole("button", { name: /Testar no histórico/ }),
     ).toBeNull();
   });
+
+  it("com todas as linhas de fora, diz que nenhuma entrou mesmo com a oferta listada", async () => {
+    // O servidor lista toda oferta do arquivo, também a que não ligou linha nenhuma.
+    const vazia = { oferta: null, ganhos: 0, perdidos: 0, aviso: null };
+    const historico = { ...HISTORICO, aceitos: 0, total: 8, ofertas: [vazia] };
+    servir({ historico: () => json({ ...LEITURA, historico }) });
+    abrir();
+    expect(await screen.findByText(/Nenhuma linha entrou/)).toBeVisible();
+    expect(
+      screen.queryByRole("table", { name: "Vendas por oferta" }),
+    ).toBeNull();
+  });
 });
 
 describe("contagens", () => {
@@ -623,21 +660,13 @@ describe("contagens", () => {
   });
 
   it("com mais de uma oferta, segue a escolhida", async () => {
-    const ofertas = [
-      ...HISTORICO.ofertas,
-      { oferta: "Oferta sintética", ganhos: 12, perdidos: 11, aviso: null },
-    ];
     const servidor = servir({
-      historico: () =>
-        json({ ...LEITURA, historico: { ...HISTORICO, ofertas } }),
+      historico: () => json(DUAS_OFERTAS),
       proposta: (url) =>
         json({ ...PROPOSTA, ganhos: url.includes("oferta=") ? 12 : 70 }),
     });
     abrir();
-    await userEvent.selectOptions(
-      await screen.findByLabelText("Oferta analisada"),
-      "Oferta sintética",
-    );
+    await escolherOferta("Oferta sintética");
     expect(await screen.findByText("12 ganhos e 42 perdidos.")).toBeVisible();
     await testar(1);
     await screen.findByRole("table", { name: /Teste da versão 1/ });
@@ -705,10 +734,15 @@ describe("proposta da IA", () => {
     const pedir = await screen.findByRole("button", {
       name: "Pedir proposta à IA",
     });
+    expect(cartao("Proposta")).toHaveTextContent(
+      "Limite de uso da IA por pedido: 75.000 tokens.",
+    );
     await userEvent.click(pedir);
     expect(
       screen.getByRole("form", { name: "Pedir uma proposta à IA?" }),
-    ).toHaveTextContent("Limite de uso da IA: 75.000.");
+    ).toHaveTextContent(
+      "Limite de uso da IA: 75.000 tokens, somando as tentativas do pedido.",
+    );
     await userEvent.click(botao("Cancelar"));
     expect(pedir).toHaveFocus();
     expect(servidor.envios()).toEqual([]);
@@ -727,6 +761,21 @@ describe("proposta da IA", () => {
     expect(chamada).toBe("POST /api/icp/historico/proposta");
     expect(JSON.parse(String(pedido?.body))).toEqual({
       oferta: null,
+      limite_de_tokens: 75000,
+    });
+  });
+
+  it("o pedido à IA leva a oferta escolhida", async () => {
+    const servidor = servir({
+      historico: () => json(DUAS_OFERTAS),
+      envios: [() => adiada().promessa],
+    });
+    abrir();
+    await escolherOferta("Oferta sintética");
+    await consultar();
+    const [[, pedido]] = servidor.envios();
+    expect(JSON.parse(String(pedido?.body))).toEqual({
+      oferta: "Oferta sintética",
       limite_de_tokens: 75000,
     });
   });
@@ -1202,17 +1251,13 @@ describe("teste no histórico", () => {
   ])(
     "com %i ganhos e %i perdidos, mostra os totais e diz que falta o outro grupo",
     async (ganhos, perdidos, ausente) => {
-      const grupo = (total: number) => ({
-        total,
-        passam: total,
-        barrados: 0,
-        sem_dado: 0,
-        com_posicao: 0,
-        no_topo: 0,
-      });
       servir({
         teste: () =>
-          json({ ...TESTE, ganhos: grupo(ganhos), perdidos: grupo(perdidos) }),
+          json({
+            ...TESTE,
+            ganhos: soPassam(ganhos),
+            perdidos: soPassam(perdidos),
+          }),
       });
       abrir();
       await testar(1);
@@ -1229,6 +1274,30 @@ describe("teste no histórico", () => {
       expect(screen.queryByText(/Nenhum ganho passa/)).toBeNull();
     },
   );
+
+  it("sem ganho nem perdido, o teste diz que não há nenhum dos dois", async () => {
+    servir({
+      teste: () =>
+        json({ ...TESTE, ganhos: soPassam(0), perdidos: soPassam(0) }),
+    });
+    abrir();
+    await testar(1);
+    expect(
+      await screen.findByText("Não há ganhos nem perdidos para comparar."),
+    ).toBeVisible();
+    expect(screen.queryByText(/Falta o outro grupo/)).toBeNull();
+  });
+
+  it("trocar de oferta limpa o teste da versão", async () => {
+    servir({ historico: () => json(DUAS_OFERTAS) });
+    abrir();
+    await testar(1);
+    await screen.findByRole("table", { name: /Teste da versão 1/ });
+    await escolherOferta("Oferta sintética");
+    expect(
+      screen.queryByRole("table", { name: /Teste da versão 1/ }),
+    ).toBeNull();
+  });
 
   it("versão em que nenhum ganho passa diz isso, e dá para salvar", async () => {
     const servidor = servir({
@@ -1261,7 +1330,7 @@ describe("teste no histórico", () => {
 });
 
 describe("palavras da tela", () => {
-  it("não usa ICP, backtest nem token", async () => {
+  it("não usa ICP nem backtest, e diz token só como unidade do limite", async () => {
     servir({ proposta: () => json({ ...PROPOSTA, ultima: COMPLETA }) });
     abrir();
     await testar(1);
@@ -1274,6 +1343,7 @@ describe("palavras da tela", () => {
     );
     const textos = [document.body.textContent, ...rotulos].join("\n");
     expect(textos).toContain("cliente ideal");
-    expect(textos).not.toMatch(/\bicps?\b|backtest|token/i);
+    expect(textos).not.toMatch(/\bicps?\b|backtest/i);
+    expect(textos.replace(/75\.000 tokens/g, "")).not.toMatch(/token/i);
   });
 });

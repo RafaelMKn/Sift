@@ -78,7 +78,11 @@ export function Comparacao({
         {aviso && <span className="tag warn">amostra insuficiente</span>}
       </p>
       {!(ganhos.total && perdidos.total) && (
-        <p>Falta o outro grupo para comparar: não há nenhum {vazio}.</p>
+        <p>
+          {ganhos.total || perdidos.total
+            ? `Falta o outro grupo para comparar: não há nenhum ${vazio}.`
+            : "Não há ganhos nem perdidos para comparar."}
+        </p>
       )}
       {ganhos.total > 0 && ganhos.passam === 0 && (
         <p>

@@ -24,7 +24,8 @@ const saldo = ({ total, aceitos }: Historico) =>
   `${contar(aceitos, "linha entrou", "linhas entraram")} e ${contar(total - aceitos, "ficou", "ficaram")} de fora`;
 
 function Ofertas({ ofertas }: { ofertas: OfertaDoHistorico[] }) {
-  if (ofertas.length === 0)
+  // O servidor lista toda oferta do arquivo, também com 0 e 0.
+  if (ofertas.every((o) => o.ganhos + o.perdidos === 0))
     return <p>Nenhuma linha entrou. Corrija a planilha e troque o arquivo.</p>;
   return (
     <table className="est-tabela">
