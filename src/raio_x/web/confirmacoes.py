@@ -3,8 +3,9 @@ rotas de bloqueio. Nome e motivo não vão a log nem voltam numa recusa.
 
 No `GET`, a permissão vem do serviço que o `POST` usa; o texto e a URL de cada trecho vêm do
 dossiê (`empresas_dossie.montar`), casados por `evidence_id`, para valer a mesma regra de
-privacidade. O nome e o motivo da confirmação vigente passam pela regra do texto livre do dossiê
-(`empresas_dossie.texto_livre`). São leituras em momentos diferentes: a palavra final é do `POST`."""
+privacidade. Os nomes e o motivo que o `GET` e o desfazer devolvem passam pela regra do texto
+livre do dossiê (`empresas_dossie.texto_livre`), como no detalhe da investigação (#499). São
+leituras em momentos diferentes: a palavra final é do `POST`."""
 
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -31,12 +32,15 @@ __all__ = [
     "Confirmacoes",
     "eh_rota_de_confirmacoes",
     "registrar_confirmacoes",
+    "texto_do_dossie",
 ]
 
 CONFIRMACOES = "/api/confirmacoes-de-site"
 _ID = r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$"
 _MAX_TRECHOS = 20
 _SEM_REGRA = "Texto oculto."
+# No log, a falha de banco destas rotas não é uma falha das listas; o código ao cliente não muda.
+_NO_LOG = "confirmacao_de_site_falhou"
 Impedimento = Literal[
     "confirmacao_ja_existe",
     "empresa_sem_cnpj",
@@ -145,15 +149,12 @@ def _visiveis(
     }
 
 
-def _pela_regra_do_dossie(
-    base: BaseDeEmpresas | None,
-    company_id: str,
-    politica: PoliticaFrescor,
-    saida: ConfirmacaoDeSite,
-) -> ConfirmacaoDeSite:
-    """O nome e o motivo são texto livre: passam pela regra do dossiê. Sem ela, não saem."""
+def texto_do_dossie(
+    base: BaseDeEmpresas | None, company_id: str | None, politica: PoliticaFrescor
+) -> Callable[[str], str]:
+    """A regra do texto livre do dossiê para a Company; sem ela, o texto sai oculto."""
     regra = None
-    if base is not None and base.dossie is not None:
+    if company_id is not None and base is not None and base.dossie is not None:
         regra = empresas_dossie.texto_livre(
             base.dossie,
             base.workspace_id,
@@ -161,12 +162,24 @@ def _pela_regra_do_dossie(
             politica=politica,
             agora=lambda: datetime.now(UTC),
         )
+    return (lambda _: _SEM_REGRA) if regra is None else regra
+
+
+def _pela_regra_do_dossie(
+    base: BaseDeEmpresas | None,
+    company_id: str,
+    politica: PoliticaFrescor,
+    saida: ConfirmacaoDeSite,
+) -> ConfirmacaoDeSite:
+    """Nomes e motivo são texto livre: passam pela regra do dossiê. Sem ela, não saem."""
+    texto = texto_do_dossie(base, company_id, politica)
     return saida.model_copy(
         update={
-            "confirmado_por": _SEM_REGRA
-            if regra is None
-            else regra(saida.confirmado_por),
-            "motivo": _SEM_REGRA if regra is None else regra(saida.motivo),
+            "confirmado_por": texto(saida.confirmado_por),
+            "motivo": texto(saida.motivo),
+            "desfeita_por": None
+            if saida.desfeita_por is None
+            else texto(saida.desfeita_por),
         }
     )
 
@@ -299,7 +312,7 @@ def registrar_confirmacoes(
     ) -> SituacaoParaConfirmar:
         """Só leitura: o que dá para confirmar agora. A palavra final é do `POST`."""
         confirmacoes = ligada()
-        with _falha_propria(), _recusas(), _recusada():
+        with _falha_propria(), _recusas(no_log=_NO_LOG), _recusada():
             with confirmacoes.abrir() as servico:
                 lida = servico.ler(alvo_id)
             return _situacao(alvo_id, lida, empresas, politica)
@@ -317,7 +330,12 @@ def registrar_confirmacoes(
     )
     def confirmar_site(pedido: PedidoDeConfirmacao) -> ConfirmacaoDeSite:
         confirmacoes = ligada()
-        with _falha_propria(), _recusas(), _recusada(), confirmacoes.abrir() as servico:
+        with (
+            _falha_propria(),
+            _recusas(no_log=_NO_LOG),
+            _recusada(),
+            confirmacoes.abrir() as servico,
+        ):
             return _saida(
                 servico.confirmar(
                     pedido.alvo_id,
@@ -340,7 +358,11 @@ def registrar_confirmacoes(
         confirmacao_id: Annotated[str, Path(pattern=_ID)], pedido: PedidoDeAnulacao
     ) -> ConfirmacaoDeSite:
         confirmacoes = ligada()
-        with _falha_propria(), _recusas(), _recusada(), confirmacoes.abrir() as servico:
-            return _saida(
-                servico.desfazer(confirmacao_id, nome=pedido.nome, motivo=pedido.motivo)
-            )
+        with _falha_propria(), _recusas(no_log=_NO_LOG), _recusada():
+            with confirmacoes.abrir() as servico:
+                feita = servico.desfazer(
+                    confirmacao_id, nome=pedido.nome, motivo=pedido.motivo
+                )
+                # A leitura da unidade diz a Company, cuja regra vale para o texto.
+                company_id = servico.ler(feita.establishment_id).company_id
+            return _pela_regra_do_dossie(empresas, company_id, politica, _saida(feita))

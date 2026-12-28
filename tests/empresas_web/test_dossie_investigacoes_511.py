@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import shutil
 import sqlite3
 import sys
@@ -58,6 +59,7 @@ from raio_x.db.sqlite import (  # noqa: E402
     pasta_do_banco,
 )
 from raio_x.db.sqlite_dossie_investigacoes import (  # noqa: E402
+    _CONSULTA,
     investigacoes_da_empresa,
 )
 from raio_x.empresas import Alvo, ServicoEmpresas  # noqa: E402
@@ -581,6 +583,25 @@ def test_com_25_saem_as_20_mais_novas_e_com_20_saem_todas(
     assert corpo["investigacoes"][0]["investigation_run_id"] == "x-23"
     # A prospecção virou a mais antiga e saiu da lista: os eventos dela saem junto.
     assert corpo["linha_do_tempo"] == []
+
+
+def test_issue_499_empate_de_data_no_corte_das_20_sai_pelo_id(
+    modelo, copia, tmp_path, monkeypatch
+):
+    with sql(copia) as db:  # gravadas fora da ordem do id, todas na mesma data
+        for i in reversed(range(22)):
+            preparacao(db, modelo.c2, execucao(db, f"x-{i:02d}", criada=TARDE))
+    corpo = dossie(tmp_path, monkeypatch, modelo.agora, modelo.c2)
+    assert corpo["investigacoes_total"] == 23
+    assert [i["investigation_run_id"] for i in corpo["investigacoes"]] == [
+        f"x-{i:02d}" for i in range(20)
+    ]
+
+
+def test_issue_499_o_corte_e_a_saida_desempatam_pelo_id():
+    """Sem o desempate o SQL não promete ordem, e o plano de hoje a entrega mesmo assim."""
+    achados = re.findall(r"DESC NULLS LAST, \w+\.investigation_run_id\b", _CONSULTA)
+    assert len(achados) == 2
 
 
 def test_ordem_pela_data_que_sai_e_data_ilegivel_vai_para_o_fim(tmp_path):
@@ -1148,9 +1169,17 @@ def test_contato_ilegivel_nao_conta_no_bloqueio_ativo_e_nao_vaza(
         assert (
             db.execute("SELECT * FROM run_event ORDER BY rowid").fetchall() == eventos
         )
+    # Uma leitura que quebra depois de passar pelos contatos também não os leva (#499).
+    with sql(copia) as db:
+        db.execute("DROP TABLE grafo_descarte")
+    with cliente(tmp_path, monkeypatch, WS, modelo.agora) as api:
+        falha = api.get(f"/api/empresas/{modelo.c1}/dossie")
+    assert falha.status_code == 500, falha.text
+    assert falha.json()["detail"]["codigo"] == "leitura_falhou"
     for valor in ("5555-0101", "55550101", EMAIL, "ramal sete"):
         assert valor not in caplog.text
         assert valor not in json.dumps(corpo, ensure_ascii=False)
+        assert valor not in falha.text
         assert valor not in str(eventos)
 
 

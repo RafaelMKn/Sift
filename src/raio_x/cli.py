@@ -24,7 +24,6 @@ O Fit usa o portfólio ativo da saída, lido uma vez no início da execução de
 """
 
 import argparse
-import hashlib
 import json
 import os
 import runpy
@@ -33,7 +32,7 @@ from threading import Event, Thread
 from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, NoReturn, Self, cast
@@ -1139,12 +1138,12 @@ def _qualificacao_das_listas(
             self._arm = arm
 
         def ler(self, ws, prospecting_run_id, oferta_id):
-            return _prospeccao_congelada(
-                self._arm,
-                ws,
-                prospecting_run_id,
-                oferta_id,
-                agora or (lambda: datetime.now(UTC)),
+            relogio = agora or (lambda: datetime.now(UTC))
+            lida = _prospeccao_congelada(
+                self._arm, ws, prospecting_run_id, oferta_id, relogio
+            )
+            return _com_a_requalificacao(
+                lida, self._arm, saida, ws, prospecting_run_id, relogio
             )
 
     return {"qualificacao": qualificacao, "ordem": Ordem, "prospeccoes": Congeladas}
@@ -1153,10 +1152,10 @@ def _qualificacao_das_listas(
 def _prospeccao_congelada(arm, ws, p, oferta_id, agora):
     """A prospecção vista pela lista (#481). Só lê; `None` se ela não existe.
 
-    Concluída é: seleção feita e nenhuma investigação, análise ou requalificação por fazer.
+    Concluída é: seleção feita e nenhuma investigação, análise ou requalificação aberta.
     """
     from raio_x.db.sqlite_analise import AnaliseSqlite
-    from raio_x.execucao.analise import _REQUALIFICACAO, _plano_de
+    from raio_x.execucao.analise import _plano_de
     from raio_x.execucao.analise_modelo import Passo
     from raio_x.execucao.modelo import ESTADOS_TERMINAIS
     from raio_x.listas.servico import ProspeccaoCongelada
@@ -1186,15 +1185,6 @@ def _prospeccao_congelada(arm, ws, p, oferta_id, agora):
             for x in pagina
         )
         antes_de = (pagina[-1]["criada_em"], pagina[-1]["investigation_run_id"])
-    # A requalificação que o worker ainda vai criar: o mesmo id que `ServicoAnalise` usa.
-    if (
-        not abertas
-        and historico.icp_ativo(ws) is not None
-        and p in db.prospeccoes_analisadas(Passo.PREPARAR)
-    ):
-        partes = json.dumps([ws, p, db.contexto_da_qualificacao()])
-        run = _REQUALIFICACAO + hashlib.sha256(partes.encode()).hexdigest()
-        abertas = arm.execucao.obter_execucao(ws, run) is None
 
     alvos = tuple(
         dict.fromkeys(
@@ -1219,6 +1209,31 @@ def _prospeccao_congelada(arm, ws, p, oferta_id, agora):
         alvos=alvos,
         sem_qualificacao=len(analisados - set(alvos)) + len(selecionados - com_alvo),
     )
+
+
+def _com_a_requalificacao(lida, arm, saida, ws, p, agora):
+    """A prospecção só está concluída sem requalificação por criar (#499). Só lê.
+
+    Falta uma quando o contexto ou uma oferta mudou, ou quando a nova tentativa ainda vem.
+    """
+    from raio_x.db.sqlite_analise import AnaliseSqlite
+    from raio_x.execucao.analise import requalificacao_devida
+    from raio_x.execucao.analise_modelo import Passo
+    from raio_x.qualificacao.servico import HistoricoDeQualificacoes
+
+    if lida is None or not lida.concluida:
+        return lida
+    historico = HistoricoDeQualificacoes(
+        arm.qualificacoes, lambda _ws, r: r, agora=agora
+    )
+    if historico.icp_ativo(ws) is None:
+        return lida
+    if p not in AnaliseSqlite(arm, ws).prospeccoes_analisadas(Passo.PREPARAR):
+        return lida
+    ofertas = _ofertas_do_portfolio(Path(saida), ws)()
+    if requalificacao_devida(arm, ws, p, ofertas) is None:
+        return lida
+    return replace(lida, concluida=False)
 
 
 def _app_da_web(a, execucao):
