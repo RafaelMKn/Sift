@@ -163,7 +163,7 @@ def test_a_0006_aplica_sobre_a_0005_sem_alterar_nenhum_objeto_nem_dado_existente
     try:
         assert (
             de_novo.tx.execute("SELECT count(*) FROM schema_migracao").fetchone()[0]
-            == 20
+            == 21
         )
         assert de_novo.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0006_lotes'"

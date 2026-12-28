@@ -8,8 +8,9 @@ cobre as contas em memória, e a
 A [#542](https://github.com/RafaelMKn/Sift/issues/542) acrescenta os
 [parâmetros](#parâmetros), o [teste de uma versão](#teste-de-uma-versão) e as
 [contagens sem IA](#contagens-sem-ia).
-A investigação dos clientes, a gravação, a aprovação e a validação do ranking são
-etapas distintas da
+A [#543](https://github.com/RafaelMKn/Sift/issues/543) grava o histórico, liga as linhas a
+empresas e publica as [rotas](#histórico-guardado-e-rotas-543).
+A investigação dos clientes, a aprovação e a validação do ranking são etapas distintas da
 [ADR 0009, seção 4](../adr/0009-escopo-de-produto-do-beta.md#4-icp-proposto-pela-ia-a-partir-de-clientes-ganhos-e-perdidos).
 
 ## Leitura
@@ -148,7 +149,8 @@ verdadeiro, versão `h1`):
 
 O limite de tokens cobre duas tentativas com 40 candidatos do critério mais longo, conferido
 por teste. É a reserva calculada antes da chamada, não um consumo medido. Os valores são
-entregues a quem chama: nenhuma função deste documento os aplica sozinha.
+entregues a quem chama: nenhuma função deste documento os aplica sozinha. As
+[rotas](#histórico-guardado-e-rotas-543) aplicam `maximo_de_linhas`, `minimo_amostra` e `topo`.
 
 Arquivo ausente, JSON inválido, chave a mais, a menos ou repetida, tipo errado, texto em
 branco e número menor que 1 levantam `ErroHistorico` com `configuracao_invalida`, sem o
@@ -265,3 +267,83 @@ fora do contrato levanta `ErroHistorico` (limite inválido, `ValueError`) antes 
 chamada. O conjunto de avaliação está em
 [`eval_set.json`](../../tests/proposta_icp_ia/eval_set.json), junto dos
 [testes](../../tests/proposta_icp_ia/test_proposta_icp_ia.py).
+
+## Histórico guardado e rotas (#543)
+
+[`raio_x.execucao.historico_icp`](../../src/raio_x/execucao/historico_icp.py) guarda o
+histórico importado, liga cada linha a uma empresa a cada leitura e testa uma versão salva do
+cliente ideal. `raio-x web` o liga ao banco da `--saida` e, com `--catalogo`, ao Catálogo
+público.
+
+### O que fica guardado
+
+Um histórico por Workspace, nas tabelas da migração `0021`
+([banco transacional](persistencia-sqlite.md)). Da linha aceita: número, tipo e valor da
+referência (CNPJ ou domínio), resultado, oferta e data. Da linha recusada: número e código. O
+arquivo e as outras colunas não são guardados nem vão para o log. Nada gravado é alterado: a
+troca e a remoção apagam o histórico e as propostas, com `secure_delete` e compactação do
+arquivo em seguida; com o banco em uso, a compactação fica para depois, como diz o
+[banco transacional](persistencia-sqlite.md). As versões salvas do cliente ideal continuam.
+
+### Ligação com empresas
+
+É refeita a cada leitura, numa foto só do banco, e nunca é gravada. O número de consultas não
+depende do número de linhas. A importação não cria Lead, empresa, investigação nem item de fila.
+
+| Referência | Liga a | Descarte |
+| --- | --- | --- |
+| CNPJ | a Unidade do Workspace; senão, a do Catálogo público, só em memória | em nenhum dos dois: `alvo_nao_resolvido` |
+| Domínio | a Empresa do Workspace que tem o domínio: a única Unidade dela ou, sem Unidade, a Empresa | nenhuma Empresa, ou domínio de plataforma de terceiro: `alvo_nao_resolvido`; mais de uma Empresa ou Unidade: `alvo_ambiguo` |
+
+No teste, vale o valor do Workspace, pela regra dos gates: observado, de fato e dentro do
+prazo. Conflito fica sem dado. No que falta ou venceu, estado, município e atividade principal
+vêm do Catálogo público; os outros campos ficam sem dado. O tipo de negócio é o da última
+preparação concluída.
+
+Quem precisa dessa ligação no serviço (a #544) abre `HistoricoDoIcp.foto()` e, dentro dela,
+chama `ligado(arm, publicado, oferta, campos=...)`: recebe as linhas da oferta já ligadas, o
+valor de cada campo por empresa e a versão do catálogo. As linhas recusadas pelo leitor não
+têm oferta e ficam de fora. A regra de critério atendido é `atendido`, e o teste por versão
+usa o mesmo caminho.
+
+### Rotas
+
+| Rota | Sucesso |
+| --- | --- |
+| `GET /api/icp/historico` | 200: `historico` (nulo sem nenhum), `parametros`, `catalogo_ligado`, `ia_configurada` |
+| `POST /api/icp/historico?substitui=ID` | 201 com o corpo do `GET`; o CSV vai no corpo, com `Content-Type: text/csv` |
+| `DELETE /api/icp/historico/{id}` | 204 |
+| `GET /api/icp/historico/teste?versao=N&oferta=TEXTO` | 200; sem `oferta`, as linhas sem oferta |
+
+Nenhuma resposta traz CNPJ, domínio ou outro valor de linha além da oferta: só contagens e
+números de linha. Nenhuma exportação leva dado do histórico.
+
+- **Leitura:** `total` é `aceitos` mais a soma dos `descartes`, que juntam os do arquivo e os
+  da ligação. Cada descarte traz até 50 números de linha. `ofertas` lista toda oferta do
+  arquivo, também a que não ligou nenhuma linha; `aviso` é `insuficiente` abaixo de
+  `minimo_amostra`. `ia_configurada` é verdadeiro só com o Anthropic ativo e com chave, o
+  único provedor com teto de tokens.
+- **Envio:** se já há um histórico, `substitui` precisa ser o id dele, e a troca é uma
+  transação só. Sem histórico, `substitui` é ignorado. O limite de `maximo_de_linhas` conta
+  também as linhas recusadas.
+- **Teste:** a conta é a de [`validar_versao`](#teste-de-uma-versão), sobre a versão do cliente
+  ideal pedida (também rascunho). A posição vem do ranking vigente da oferta do Portfólio cujo
+  id ou nome é igual ao texto do arquivo, e só quando ele usou essa versão. Sem posição,
+  `ranking`, `com_posicao` e `no_topo` são nulos e `motivo_sem_ranking` é `sem_oferta`,
+  `oferta_fora_do_portfolio` (nenhuma ou mais de uma), `sem_ranking` ou
+  `ranking_de_outra_versao`. `versao_catalogo` diz qual publicação do Catálogo foi lida.
+
+### Erros
+
+O corpo é `{"detail": {"codigo", "mensagem", "linha"?}}` e não repete o valor recebido.
+`linha` só aparece no 422 do arquivo.
+
+| Status | Códigos |
+| --- | --- |
+| 404 | `historico_inexistente`, `versao_inexistente`, `oferta_inexistente` |
+| 409 | `historico_ja_existe` |
+| 413 | `csv_grande`: acima de 5 MiB, a leitura para no limite |
+| 415 | `tipo_invalido`: recusado antes de ler o corpo |
+| 422 | `csv_vazio`, `csv_invalido`, `sem_registros`, `cabecalho_invalido`, `coluna_duplicada`, `separador_ambiguo`, `historico_grande`, `pedido_invalido` |
+| 500 | `historico_falhou` |
+| 503 | `historico_indisponivel` (sem banco), `banco_ocupado`, `fonte_indisponivel` (Catálogo configurado que não abre) |
