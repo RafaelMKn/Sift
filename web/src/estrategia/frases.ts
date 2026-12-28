@@ -100,6 +100,8 @@ const SEM_PROPOSTA: Record<string, string> = {
   candidato_desconhecido:
     "A resposta da IA foi recusada: citou um critério que não está nas contagens.",
   candidato_repetido: "A resposta da IA foi recusada: repetiu um critério.",
+  campo_repetido:
+    "A resposta da IA foi recusada: deu regras obrigatórias que não combinam para o mesmo dado.",
   nenhum_ganho_passa:
     "A resposta da IA foi recusada: com as regras juntas, nenhum ganho passava.",
   papel_nao_permitido:

@@ -98,19 +98,19 @@ const PROPOSTA: Proposta = {
       linha: 2,
       resultado: "ganho",
       referencia: "exemplo-um.example",
-      alvo: null,
+      company_id: null,
     },
     {
       linha: 3,
       resultado: "ganho",
       referencia: "exemplo-dois.example",
-      alvo: { tipo: "company", id: "c-2" },
+      company_id: "c-2",
     },
     {
       linha: 7,
       resultado: "perdido",
-      referencia: "exemplo-tres.example",
-      alvo: null,
+      referencia: "15.740.317/0001-31",
+      company_id: "c-7",
     },
   ],
   ultima: null,
@@ -755,6 +755,10 @@ describe("proposta da IA", () => {
       "A resposta da IA foi recusada: repetiu um critério.",
     ],
     [
+      "campo_repetido",
+      "A resposta da IA foi recusada: deu regras obrigatórias que não combinam para o mesmo dado.",
+    ],
+    [
       "papel_nao_permitido",
       "A resposta da IA foi recusada: deu a um critério um papel que as contagens não sustentam.",
     ],
@@ -873,13 +877,17 @@ describe("proposta da IA", () => {
       "Linha 3: exemplo-dois.example",
     ]);
     expect(itens("Perdidos que atendem")).toEqual([
-      "Linha 7: exemplo-tres.example",
+      "Linha 7: 15.740.317/0001-31",
     ]);
-    // Só a empresa que está na base tem página.
+    // Só a empresa que está na base tem página, na linha com site ou com CNPJ.
     expect(
-      proposta.getByRole("link", { name: "Linha 3: exemplo-dois.example" }),
-    ).toHaveAttribute("href", "/empresas/c-2");
-    expect(proposta.getAllByRole("link")).toHaveLength(1);
+      proposta
+        .getAllByRole("link")
+        .map((a) => [a.textContent, a.getAttribute("href")]),
+    ).toEqual([
+      ["Linha 3: exemplo-dois.example", "/empresas/c-2"],
+      ["Linha 7: 15.740.317/0001-31", "/empresas/c-7"],
+    ]);
   });
 
   it("antes de usar, mostra quantos passam com as regras juntas", async () => {

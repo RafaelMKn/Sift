@@ -48,8 +48,10 @@ function empresaDaLinha(linha: number, empresa?: EmpresaDaAmostra): ReactNode {
   if (!empresa) return `Linha ${linha}`;
   const texto = `Linha ${linha}: ${empresa.referencia}`;
   // Só a empresa que está na base tem página.
-  return empresa.alvo?.tipo === "company" ? (
-    <Link to={`/empresas/${encodeURIComponent(empresa.alvo.id)}`}>{texto}</Link>
+  return empresa.company_id ? (
+    <Link to={`/empresas/${encodeURIComponent(empresa.company_id)}`}>
+      {texto}
+    </Link>
   ) : (
     texto
   );

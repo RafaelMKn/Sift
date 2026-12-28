@@ -52,8 +52,8 @@ export interface EmpresaDaAmostra {
   linha: number;
   resultado: "ganho" | "perdido";
   referencia: string;
-  /** Só quando a empresa está na base. */
-  alvo: { tipo: string; id: string } | null;
+  /** A página da empresa; `null` quando ela não está na base. */
+  company_id: string | null;
 }
 export type Papel = "obrigatorio" | "impeditivo" | "opcional";
 export interface CriterioProposto {
