@@ -551,7 +551,7 @@ def _conferir(arm: ArmazenamentoSqlite, ws: str, alvo: banco.Alvo) -> None:
 def _terminar(
     arm: ArmazenamentoSqlite, ws: str, agora: Callable[[], datetime]
 ) -> set[banco.Alvo]:
-    """A parte das snapshots de todo pedido ainda incompleto, e a conclusão deles."""
+    """O que falta de todo pedido incompleto: as páginas, a compactação dos bancos e a conclusão."""
     pendentes = banco.pendentes(arm.tx, ws)
     if not pendentes:
         return set()
@@ -562,6 +562,7 @@ def _terminar(
         ws, prazo_minimo=timedelta(0)
     )
     banco.compactar(arm.snap)
+    banco.compactar(arm.tx)
     with escrita(arm.tx) as tx:
         banco.concluir(tx, ws, agora().isoformat())
     return set(pendentes)
@@ -587,7 +588,6 @@ def _excluir(
         _gravar_tudo(arm, ws, tabelas, dict(plano.trocas))
         for tipo, alvo_id in sorted(plano.alvos):
             arm.chaves_de_marca.apagar(ws, tipo, alvo_id)
-    banco.compactar(arm.tx)
 
 
 def apagar_contato(

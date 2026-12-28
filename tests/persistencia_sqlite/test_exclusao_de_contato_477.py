@@ -36,6 +36,7 @@ from exportacao_suporte import WS_B
 from saida_sintetica import construir_saida, sufixos_da_saida_sintetica
 
 from raio_x import cli, empresas
+from raio_x.db import sqlite_exclusao as banco
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.db.sqlite_chaves import ChavesDeMarcaSqlite
 from raio_x.db.sqlite_observacoes import ObservacoesSqlite
@@ -236,6 +237,40 @@ def test_queda_entre_os_bancos_e_repetir_conclui(saida, alvo, monkeypatch):
 
     assert onde_esta(saida / "banco") == set()
     assert all(r["concluida_em"] for r in _registros(saida)) and feito.confirmado
+
+
+@pytest.mark.parametrize(
+    "queda", ["entre-os-bancos", "antes-das-snapshots", "antes-do-transacional"]
+)
+def test_477_repetir_depois_de_queda_nao_deixa_o_contato_nos_bytes(
+    saida, alvo, monkeypatch, queda
+):
+    compactar = banco.compactar
+    interrompido = {
+        "antes-das-snapshots": "snapshots.sqlite3",
+        "antes-do-transacional": "sift.sqlite3",
+    }.get(queda)
+
+    def cai(*_args, **_kwargs):
+        raise OSError("queda")
+
+    def cai_neste_arquivo(conexao):
+        if conexao.execute("PRAGMA database_list").fetchone()[2].endswith(interrompido):
+            cai()
+        compactar(conexao)
+
+    if interrompido is None:
+        monkeypatch.setattr(ObservacoesSqlite, "descartar_por_exclusao", cai)
+    else:
+        monkeypatch.setattr(banco, "compactar", cai_neste_arquivo)
+    with pytest.raises(ErroPersistencia, match="OSError"):
+        apagar(saida, alvo)
+    monkeypatch.undo()
+
+    apagar(saida, alvo)
+
+    # Lidos antes de qualquer outra conexão, que mexeria nos arquivos.
+    assert _nos_bytes(saida / "banco") == set()
 
 
 def test_repetir_depois_de_concluido_nao_muda_nada(saida, alvo):
