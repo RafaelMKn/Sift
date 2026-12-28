@@ -10,7 +10,16 @@ import pytest
 
 from raio_x.empresas import Alvo
 from raio_x.execucao import criterios_icp
-from raio_x.icp_historico import ErroHistorico, Historico, Registro, Resultado
+from raio_x.icp_historico import (
+    Amostra,
+    Avaliacao,
+    Contagem,
+    ErroHistorico,
+    Historico,
+    Registro,
+    Resultado,
+    ler_parametros,
+)
 from raio_x.proposta_icp_ia import (
     MAXIMO_DE_CANDIDATOS,
     PROMPT_SISTEMA,
@@ -20,6 +29,8 @@ from raio_x.proposta_icp_ia import (
     Escolha,
     Papel,
     RespostaDaPropostaICP,
+    contar_candidatos,
+    mensagem,
     propor_icp,
     reserva_por_tentativa,
 )
@@ -66,6 +77,30 @@ def observados():
         p3: {"uf": ["RJ"]},
         p4: {"uf": ["SP"]},
     }
+
+
+def com_cnae(ganhos, perdidos):
+    """`observados()` mais o CNAE de cada empresa, na ordem g1 a g4 e p1 a p4."""
+    valores = observados()
+    for alvo, cnaes in zip((*GANHOS, *PERDIDOS), (*ganhos, *perdidos), strict=True):
+        valores[alvo]["cnae_principal"] = list(cnaes)
+    return valores
+
+
+FRIGORIFICO, PESCADO, OUTRO = "1011201", "1012101", "2000000"
+CENARIOS = {
+    "padrao": observados,
+    # Os dois CNAEs são de ganhos: a soma separa mais que cada um.
+    "cnae_separado": lambda: com_cnae(
+        ([FRIGORIFICO], [FRIGORIFICO], [PESCADO], [OUTRO]), [[OUTRO]] * 4
+    ),
+    # CNAE é de um valor só: a empresa com os dois é desconhecida em cada um e atende a soma.
+    # Cada CNAE separa sozinho; somados, ganhos e perdidos empatam.
+    "cnae_sobreposto": lambda: com_cnae(
+        ([FRIGORIFICO], [PESCADO], [OUTRO], [OUTRO]),
+        [[FRIGORIFICO, PESCADO]] * 2 + [[OUTRO]] * 2,
+    ),
+}
 
 
 def atendido(texto, valores):
@@ -170,7 +205,8 @@ def test_proposta_e_imutavel_sem_ativacao_e_sem_dado_no_repr():
 @pytest.mark.parametrize("nome", CASOS)
 def test_eval_set_da_proposta_de_icp(nome):
     caso = CASOS[nome]
-    resultado = pedir(Simulado(caso["resposta"]))
+    cenario = CENARIOS[caso.get("cenario", "padrao")]
+    resultado = pedir(Simulado(caso["resposta"]), valores=cenario())
     assert resultado.codigo == caso["codigo"]
     assert (resultado.proposta is None) == (caso["codigo"] != "proposta")
     assert contagem(por_criterio(resultado.contagens)["uf:um_de:RJ"].ganhos) == (
@@ -520,9 +556,158 @@ def test_modulo_nao_importa_nada_que_grave_ou_ative_um_icp():
         if isinstance(no, ast.ImportFrom) and no.module.startswith("raio_x")
     }
     assert importados == {
-        "raio_x.empresas",
         "raio_x.icp_historico",
         "raio_x.proposicao_ia",
         "raio_x.provedores_ia",
         "raio_x.verificacao_evidencia",
     }
+
+
+def ids_de(valores, *criterios):
+    simulado = Simulado(escolher())
+    pedir(simulado, valores=valores)
+    enviados = candidatos(simulado.chamadas[0][1])
+    return [enviados[c]["id"] for c in criterios]
+
+
+def obrigatorios(valores, *criterios, **opcoes):
+    escolhas = [(i, "obrigatorio") for i in ids_de(valores, *criterios)]
+    return pedir(Simulado(escolher(*escolhas)), valores=valores, **opcoes)
+
+
+UM_DE_FRIGORIFICO = f"cnae_principal:um_de:{FRIGORIFICO}"
+UM_DE_PESCADO = f"cnae_principal:um_de:{PESCADO}"
+
+
+def test_obrigatorios_um_de_do_mesmo_campo_viram_um_so():
+    valores = CENARIOS["cnae_separado"]()
+    primeiro, segundo = ids_de(valores, UM_DE_PESCADO, UM_DE_FRIGORIFICO)
+    resposta = escolher((primeiro, "obrigatorio"), (segundo, "obrigatorio"))
+    resposta["criterios"][0]["justificativa"] = "Justificativa da primeira."
+    resultado = pedir(Simulado(resposta), valores=valores)
+    (unido,) = resultado.proposta.criterios
+    assert unido.criterio == f"cnae_principal:um_de:{FRIGORIFICO},{PESCADO}"
+    assert unido.justificativa == "Justificativa da primeira."
+    assert unido.papel is Papel.OBRIGATORIO
+    assert contagem(unido.ganhos) == (3, 1, 0)
+    assert contagem(unido.perdidos) == (0, 4, 0)
+    assert unido.ganhos.apoiadores == GANHOS[:3]
+
+
+@pytest.mark.parametrize(
+    ("cenario", "criterios"),
+    [
+        ("cnae_sobreposto", (UM_DE_FRIGORIFICO, UM_DE_PESCADO)),
+        ("cnae_separado", (UM_DE_FRIGORIFICO, "cnae_principal:comeca_com:10")),
+    ],
+    ids=["uniao_nao_pode_ser_obrigatoria", "operador_diferente"],
+)
+def test_repeticao_de_campo_que_nao_une_e_recusada(cenario, criterios):
+    resultado = obrigatorios(CENARIOS[cenario](), *criterios, tentativas=2)
+    assert resultado.codigo is CodigoDaPropostaICP.CAMPO_REPETIDO
+    assert (resultado.proposta, resultado.tentativas) == (None, 2)
+
+
+def test_recusa_de_campo_repetido_conta_tentativa_e_a_seguinte_vale():
+    valores = CENARIOS["cnae_sobreposto"]()
+    um, outro = ids_de(valores, UM_DE_FRIGORIFICO, UM_DE_PESCADO)
+    simulado = Simulado(
+        escolher((um, "obrigatorio"), (outro, "obrigatorio")),
+        escolher((um, "obrigatorio")),
+    )
+    resultado = pedir(simulado, valores=valores, tentativas=2)
+    assert resultado.codigo is CodigoDaPropostaICP.PROPOSTA
+    assert resultado.tentativas == 2
+
+
+def test_impeditivos_do_mesmo_campo_continuam_separados():
+    valores = com_cnae(
+        [[OUTRO]] * 4, ([FRIGORIFICO], [FRIGORIFICO], [PESCADO], [OUTRO])
+    )
+    ids = ids_de(valores, UM_DE_FRIGORIFICO, UM_DE_PESCADO)
+    resposta = escolher(*[(i, "impeditivo") for i in ids])
+    resultado = pedir(Simulado(resposta), valores=valores)
+    assert [c.criterio for c in resultado.proposta.criterios] == [
+        UM_DE_FRIGORIFICO,
+        UM_DE_PESCADO,
+    ]
+
+
+def test_tipo_de_negocio_nunca_e_obrigatorio():
+    valores = observados()
+    for alvo in GANHOS:
+        valores[alvo]["tipo_negocio"] = ["clinica"]
+    for alvo in PERDIDOS:
+        valores[alvo]["tipo_negocio"] = ["saas"]
+    primeiro = Simulado(escolher())
+    pedir(primeiro, valores=valores)
+    enviado = candidatos(primeiro.chamadas[0][1])["tipo_negocio:um_de:clinica"]
+    assert enviado["papeis_permitidos"] == ["opcional"]
+    recusado = obrigatorios(valores, "tipo_negocio:um_de:clinica")
+    assert recusado.codigo is CodigoDaPropostaICP.PAPEL_NAO_PERMITIDO
+
+
+def chamar_e_falhar(*args, **opcoes):
+    pytest.fail("a contagem não pode chamar a IA")
+
+
+@pytest.mark.parametrize(
+    "valores",
+    [
+        observados(),
+        {},
+        {GANHOS[0]: {"municipio_codigo": [str(6000 + n) for n in range(41)]}},
+    ],
+    ids=["padrao", "sem_candidato", "com_omitidos"],
+)
+def test_contagem_sem_ia_e_a_mesma_da_proposta(valores):
+    contado = contar_candidatos(
+        historico(),
+        valores,
+        atendido=atendido,
+        oferta=None,
+        workspace_id=WS,
+        minimo_amostra=1,
+    )
+    proposto = pedir(
+        chamar_e_falhar, valores=valores, minimo_amostra=1, provedor="openai"
+    )
+    assert contado.contagens == proposto.contagens
+    assert contado.candidatos_omitidos == proposto.candidatos_omitidos
+
+
+def test_limite_de_tokens_vale_para_a_soma_das_tentativas():
+    simulado = Simulado(RuntimeError())
+    pedir(simulado)
+    reserva = reserva_por_tentativa(simulado.chamadas[0][1])
+    simulado = Simulado(RuntimeError())
+    resultado = pedir(simulado, tentativas=3, limite_de_tokens=2 * reserva - 1)
+    assert (resultado.tentativas, len(simulado.chamadas)) == (1, 1)
+
+
+def test_executor_recebe_uma_tentativa_por_chamada():
+    simulado = Simulado(RuntimeError())
+    pedir(simulado, tentativas=3)
+    assert [c[3]["tentativas"] for c in simulado.chamadas] == [1, 1, 1]
+
+
+def test_cada_chamada_recebe_so_o_tempo_que_resta():
+    instantes = iter((0.0, 0.0, 10.0, 12.0, 13.0))
+    simulado = Simulado(RuntimeError(), escolher(("c1", "opcional")))
+    pedir(simulado, tentativas=2, relogio=lambda: next(instantes))
+    assert [c[3]["timeout"] for c in simulado.chamadas] == [30.0, 18.0]
+
+
+def test_limite_de_tokens_do_arquivo_cobre_as_tentativas_no_pior_caso():
+    """40 candidatos com o critério mais longo e contagens no teto de linhas."""
+    limites = ler_parametros().parametros
+    metade = limites.maximo_de_linhas // 2
+    apoio = (GANHOS[0],) * metade
+    cheia = Contagem(apoio, metade, metade)
+    ids = {
+        f"c{n}": Avaliacao(f"municipio_codigo:um_de:{6000000 + n}", cheia, cheia, None)
+        for n in range(1, MAXIMO_DE_CANDIDATOS + 1)
+    }
+    amostra = Amostra(WS, None, metade, metade, None, tuple(ids.values()))
+    reserva = reserva_por_tentativa(mensagem(amostra, ids))
+    assert limites.tentativas * reserva <= limites.limite_de_tokens
