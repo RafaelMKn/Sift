@@ -112,6 +112,18 @@ def _executar(analise):
     return run
 
 
+def _analises(arm):
+    """Execuções que não são requalificação: uma análise nova acrescenta uma."""
+    return arm.tx.execute(
+        "SELECT count(*) FROM investigation_run"
+        " WHERE investigation_run_id NOT GLOB 'req-*'"
+    ).fetchone()[0]
+
+
+def _sem_ia(*args, **kwargs):
+    raise AssertionError("requalificar não chama a IA")
+
+
 def _apos(c, analise, segundos):
     c.agora.avancar(seconds=segundos)
     return analise.pendente()
@@ -384,8 +396,13 @@ def test_issue_499_oferta_mudada_tira_o_lead_na_leitura_e_requalifica_uma_vez(
 
 
 @MUDANCAS
-def test_issue_499_oferta_que_volta_ao_que_era_e_requalificada_outra_vez(arm, mudadas):
+def test_issue_499_oferta_que_volta_ao_que_era_e_requalificada_outra_vez(
+    arm, mudadas, monkeypatch
+):
     c = _tres_prontos(arm)
+    monkeypatch.setattr(c.ia.sim, "fit", _sem_ia)
+    monkeypatch.setattr(c.ia.sim, "propor", _sem_ia)
+    antes = _analises(arm)
     analise = c.analisador()
     c.ofertas = mudadas
     primeira = _executar(analise)
@@ -393,6 +410,7 @@ def test_issue_499_oferta_que_volta_ao_que_era_e_requalificada_outra_vez(arm, mu
     assert _executar(analise) != primeira
     assert analise.acionaveis(P) == (3, 3)
     assert analise.pendente() is None
+    assert _analises(arm) == antes  # nenhuma análise nova (decisão 239)
 
 
 def test_issue_499_depois_da_reanalise_o_lead_volta_a_acionavel(arm):
