@@ -406,6 +406,26 @@ def test_issue_499_depois_da_reanalise_o_lead_volta_a_acionavel(arm):
     assert c.analisador().acionaveis(P) == (3, 3)
 
 
+def test_issue_499_oferta_que_volta_depois_da_reanalise_espera_nova_analise(arm):
+    """A vira B, a pessoa reanalisa e a oferta volta a ser A: a análise gravada é a de B."""
+    c = _tres_prontos(arm)
+    c.ofertas = ALTERADA
+    analise = c.analisador()
+    _executar(analise)
+    analise.reanalisar(P, tokens=400_000)
+    c.analisar()
+    assert c.analisador().acionaveis(P) == (3, 3)
+    c.ofertas = OFERTAS
+    analise = c.analisador()
+    assert analise.acionaveis(P) == (0, 0)  # já na leitura, antes de requalificar
+    _executar(analise)
+    assert analise.pendente() is None
+    assert analise.acionaveis(P) == (0, 0)
+    analise.reanalisar(P, tokens=400_000)
+    c.analisar()
+    assert c.analisador().acionaveis(P) == (3, 3)
+
+
 @MUDANCAS
 def test_issue_499_so_a_oferta_mudada_deixa_de_ser_acionavel(arm, mudadas):
     c = Cenario(arm, ofertas=DUAS_OFERTAS, ia=IaDeDuas(), icp_antes=True)
