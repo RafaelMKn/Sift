@@ -59,7 +59,7 @@ _LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 
 def limpar_trecho(t: str) -> str:
     """Tira a sintaxe de imagem e link do markdown para exibir; o original segue em `trecho_original`."""
-    return " ".join(_LINK.sub(r"", _IMG.sub("", t or "")).split())
+    return " ".join(_LINK.sub(r"\1", _IMG.sub("", t or "")).split())
 
 
 def ler_resultado(pasta: Path) -> list[dict[str, Any]]:

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from gatilhos_da_0020 import sem_os_trocados
 from qualificacao_gravada_suporte import (
     EMAIL,
     OFERTA,
@@ -104,6 +105,8 @@ def _anterior(tmp_path: Path, ultima: str) -> Path:
                 "0017_chave_de_marca",
                 "0018_confirmacao_de_site",
                 "0019_preparacao_por_empresa",
+                "0020_exclusao_de_contato",
+                "0021_icp_historico",
             ],
         ),
         (
@@ -116,6 +119,8 @@ def _anterior(tmp_path: Path, ultima: str) -> Path:
                 "0017_chave_de_marca",
                 "0018_confirmacao_de_site",
                 "0019_preparacao_por_empresa",
+                "0020_exclusao_de_contato",
+                "0021_icp_historico",
             ],
         ),
     ],
@@ -134,7 +139,7 @@ def test_issue_319_banco_anterior_chega_ao_esquema_do_banco_novo(
     assert sqlite_db.aplicar_migracoes(antigo, PASTA) == faltam
     sqlite_db.aplicar_migracoes(novo, PASTA)
     assert _esquema(antigo) == _esquema(novo)
-    assert antes <= set(antigo.iterdump())
+    assert sem_os_trocados(antes) <= set(antigo.iterdump())
     assert antigo.execute("PRAGMA foreign_key_check").fetchall() == []
     assert sqlite_db.aplicar_migracoes(antigo, PASTA) == []
 

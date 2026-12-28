@@ -104,3 +104,17 @@ it("mostra Segmento, Porte e Tipo de negócio com as evidências citadas em mono
   const trechoSegmento = screen.getByText(/Coleção outono com 48 peças/);
   expect(trechoSegmento.closest(".mono")).not.toBeNull();
 });
+
+it("sem contato para mostrar, avisa que contato bloqueado não aparece", () => {
+  render(
+    <MemoryRouter>
+      <RaioX loja={{ ...loja, contatos: { telefones: [], emails: [] } }} />
+    </MemoryRouter>,
+  );
+
+  expect(
+    screen.getByText(
+      "Nenhum telefone ou e-mail para mostrar. Contato bloqueado não aparece aqui.",
+    ),
+  ).toBeVisible();
+});

@@ -33,6 +33,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, NoReturn, Self, cast
@@ -65,7 +66,10 @@ from raio_x.provedores_ia import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+    from raio_x.execucao.analise_passos import IA
     from datetime import datetime
+    from raio_x.execucao.proposta_icp import HistoricoComProposta
     from raio_x.web.confirmacoes import Confirmacoes
     from raio_x.db.sqlite import ArmazenamentoSqlite
     from raio_x.empresas import Alvo
@@ -74,6 +78,7 @@ if TYPE_CHECKING:
     from raio_x.web.empresas_leitura import BaseDeEmpresas
     from raio_x.listas.servico import (
         ContatosAtuais,
+        ListasGravadas,
         OrdemDosLeads,
         Prospeccoes,
         Vigente,
@@ -81,6 +86,7 @@ if TYPE_CHECKING:
     from raio_x.web.estrategia import Estrategia
     from raio_x.web.exportacoes import ExportacoesDaWeb
     from raio_x.web.listas import Listas
+    from raio_x.web.lojas_contatos import BloqueiosDasLojas
     from raio_x.web.prospeccoes import FabricaDeProspeccao
     from raio_x.web.tarefas import ExecucaoDuravel
 
@@ -521,7 +527,9 @@ def ligar_empresas(
         bloqueados=_bloqueados_da_empresa(abrir_dossie),
         investigacoes=_investigacoes_do_dossie(),
     )
-    return BaseDeEmpresas(workspace_id, abrir, dossie)
+    return BaseDeEmpresas(
+        workspace_id, abrir, dossie, _regras_das_empresas(abrir_dossie)
+    )
 
 
 class _SoDaEmpresa:
@@ -650,36 +658,81 @@ def _investigacoes_do_dossie() -> (
     return investigacoes
 
 
+def _listas_dos_nomes(armazenamento: Any) -> "ListasGravadas":
+    """A leitura de bloqueios e domínios da regra de contato bloqueado; não lê qualificação."""
+    from raio_x.exportar import Exportacoes
+    from raio_x.listas.servico import ListasGravadas
+
+    return ListasGravadas(
+        armazenamento.listas.para_bloqueio(Exportacoes.de_plataforma),
+        vigente=_sem_qualificacao,
+    )
+
+
+def _regras_das_empresas(
+    abrir: Callable[[], Any],
+) -> "Callable[[str, Sequence[str]], Mapping[str, ContatosBloqueados]]":
+    """A regra de contato bloqueado das empresas da listagem, num pedido só (#529)."""
+    from raio_x.web.empresas_leitura import regras_de_contato
+
+    def regras(
+        ws: str, empresas: "Sequence[str]"
+    ) -> "Mapping[str, ContatosBloqueados]":
+        with abrir() as armazenamento:
+            return regras_de_contato(_listas_dos_nomes(armazenamento), ws, empresas)
+
+    return regras
+
+
 def _bloqueados_da_empresa(
     abrir: Callable[[], Any],
 ) -> "Callable[[str, str], ContatosBloqueados | None]":
     """Os bloqueios ativos e os domínios que valem para a empresa aberta (#431)."""
-    from raio_x.exportar import Exportacoes
-    from raio_x.listas.servico import ListasGravadas
-    from raio_x.web.empresas_contatos import ContatosBloqueados
+    from raio_x.web.empresas_leitura import regras_de_contato
 
     def bloqueados(ws: str, company_id: str) -> "ContatosBloqueados | None":
         with abrir() as armazenamento:
+            listas = _listas_dos_nomes(armazenamento)
+            regras = regras_de_contato(listas, ws, [company_id])
+            if (
+                not regras
+                or armazenamento.empresas.ler_empresa(ws, company_id, ()) is None
+            ):
+                return None
+            return regras[company_id]
+
+    return bloqueados
+
+
+def _bloqueados_das_lojas(
+    pasta: Path, workspace_id: str
+) -> "Callable[[], BloqueiosDasLojas | None]":
+    """Os bloqueios ativos e a ligação entre site, empresa e unidade da base (#530)."""
+    from raio_x.db.sqlite import ArmazenamentoSqlite
+    from raio_x.exportar import Exportacoes
+    from raio_x.listas.servico import ListasGravadas
+    from raio_x.web.lojas_contatos import BloqueiosDasLojas
+
+    def bloqueados() -> "BloqueiosDasLojas | None":
+        with ArmazenamentoSqlite.abrir(pasta) as armazenamento:
             listas = ListasGravadas(armazenamento.listas, vigente=_sem_qualificacao)
             ativos = tuple(
                 g.bloqueio
-                for g in listas.historico_de_bloqueios(ws)
+                for g in listas.historico_de_bloqueios(workspace_id)
                 if g.bloqueio.ativo
             )
             if not ativos:
                 return None
-            linhas = armazenamento.empresas.ler_empresa(ws, company_id, ())
-            if linhas is None:
-                return None
-            alvos = [("company", company_id)]
-            alvos += [
-                ("establishment", u["establishment_id"]) for u in linhas["unidades"]
-            ]
-            portas = armazenamento.listas.para_bloqueio(Exportacoes.de_plataforma)
-            dominios = portas.ler_contatos_dos_alvos(ws, alvos)["dominios"]
-            return ContatosBloqueados(
-                ws, company_id, ativos, tuple(d["valor"] for d in dominios)
+            base = armazenamento.empresas.ler_base(workspace_id, ())
+            dominios = armazenamento.empresas.dominios_para_bloqueio(
+                workspace_id,
+                [c["company_id"] for c in base["companies"]],
+                Exportacoes.de_plataforma,
             )
+            unidades = {
+                u["establishment_id"]: u["company_id"] for u in base["unidades"]
+            }
+            return BloqueiosDasLojas(workspace_id, ativos, dominios, unidades)
 
     return bloqueados
 
@@ -717,6 +770,7 @@ def ligar_estrategia(
             servico.previa_de_rascunho(**rascunho),
             ofertas=ofertas(),
             agora=datetime.now(UTC),
+            nomes=_listas_dos_nomes(armazenamento),
         )
 
     return Estrategia(workspace_id, abrir, previa=previa)
@@ -749,25 +803,27 @@ def _raiz_do_catalogo(a) -> str | None:
     return a.catalogo or os.environ.get("SIFT_CATALOGO_RAIZ") or None
 
 
+def _ia_da_analise(saida: Path) -> "IA | None":
+    """A IA da análise e da proposta de cliente ideal; `None` se não há como usá-la."""
+    from raio_x.analise import cliente_anthropic
+    from raio_x.execucao.analise_passos import IA
+    from raio_x.provedores_ia import executar_estruturado
+
+    ajustes = ConfigIA(saida)
+    config = ajustes.ler()
+    if config["provedor_ativo"] != "anthropic":
+        return None  # só a Anthropic tem teto de tokens
+    if not ajustes.status_ia()["configurado"]:
+        return None
+    modelo = config["modelos"]["anthropic"]["analise"]
+    return IA("anthropic", modelo, cliente_anthropic(), executar_estruturado)
+
+
 def _analise_de(saida: Path, catalogo: str | None, workspace_id: str):
     """O que a análise durável precisa da composição: ofertas, cadastro e IA (#414)."""
     from raio_x.execucao.analise import ServicoAnalise, fonte_restrita_por_politica
 
     ofertas = _ofertas_do_portfolio(saida, workspace_id)
-
-    def ia():
-        from raio_x.analise import cliente_anthropic
-        from raio_x.execucao.analise_passos import IA
-        from raio_x.provedores_ia import executar_estruturado
-
-        ajustes = ConfigIA(saida)
-        config = ajustes.ler()
-        if config["provedor_ativo"] != "anthropic":
-            return None  # só a Anthropic tem teto de tokens na análise
-        if not ajustes.status_ia()["configurado"]:
-            return None
-        modelo = config["modelos"]["anthropic"]["analise"]
-        return IA("anthropic", modelo, cliente_anthropic(), executar_estruturado)
 
     @contextmanager
     def cadastro():
@@ -797,7 +853,7 @@ def _analise_de(saida: Path, catalogo: str | None, workspace_id: str):
             ofertas=ofertas,
             fonte_restrita=fonte_restrita_por_politica,
             ler_cadastro=cadastro,
-            ia=ia,
+            ia=partial(_ia_da_analise, saida),
         )
 
     return montar
@@ -894,7 +950,7 @@ def ligar_listas(
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
     from raio_x.exportar import Exportacoes
     from raio_x.listas.servico import ListasGravadas
-    from raio_x.web.listas import Listas
+    from raio_x.web.lojas_contatos import ListasDaWeb
 
     pasta = pasta_do_banco(Path(saida).resolve())
 
@@ -914,7 +970,12 @@ def ligar_listas(
                 prospeccoes=None if prospeccoes is None else prospeccoes(armazenamento),
             )
 
-    return Listas(workspace_id, abrir, qualificada=qualificacao is not None)
+    return ListasDaWeb(
+        workspace_id,
+        abrir,
+        qualificada=qualificacao is not None,
+        bloqueios_das_lojas=_bloqueados_das_lojas(pasta, workspace_id),
+    )
 
 
 def ligar_exportacoes(
@@ -1067,6 +1128,37 @@ def ligar_confirmacoes(
             )
 
     return Confirmacoes(abrir)
+
+
+def ligar_historico(
+    saida: Path | str,
+    workspace_id: str = WORKSPACE_BETA,
+    *,
+    catalogo: str | None = None,
+) -> "HistoricoComProposta":
+    """Raiz de composição do histórico de ganhos e perdidos (#543, #544): uma conexão por uso."""
+    from raio_x.catalogo import abrir as abrir_catalogo
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.execucao.proposta_icp import HistoricoComProposta
+    from raio_x.exportar import Exportacoes
+
+    raiz = Path(saida).resolve()
+    pasta = pasta_do_banco(raiz)
+
+    def ia_configurada() -> bool:
+        # A mesma regra da análise: só a Anthropic tem teto de tokens.
+        status = ConfigIA(raiz).status_ia()
+        return status["provedor_ativo"] == "anthropic" and status["configurado"]
+
+    return HistoricoComProposta(
+        workspace_id=workspace_id,
+        ia=partial(_ia_da_analise, raiz),
+        abrir=lambda: ArmazenamentoSqlite.abrir(pasta),
+        de_plataforma=Exportacoes.de_plataforma,
+        ofertas=_ofertas_do_portfolio(raiz, workspace_id),
+        catalogo=None if catalogo is None else lambda: abrir_catalogo(catalogo),
+        ia_configurada=ia_configurada,
+    )
 
 
 def _qualificacao_das_listas(
@@ -1255,6 +1347,7 @@ def _app_da_web(a, execucao):
             listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
             exportacoes=ligar_exportacoes(a.saida),
             confirmacoes=ligar_confirmacoes(a.saida),
+            historico_icp=ligar_historico(a.saida),
             investigacao=investigacao,
         )
     from raio_x.db.sqlite import pasta_do_banco
@@ -1270,6 +1363,7 @@ def _app_da_web(a, execucao):
         listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
         exportacoes=ligar_exportacoes(a.saida),
         confirmacoes=ligar_confirmacoes(a.saida),
+        historico_icp=ligar_historico(a.saida, catalogo=raiz),
     )
 
 

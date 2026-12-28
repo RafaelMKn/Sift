@@ -43,6 +43,8 @@ GATILHOS_DE_DELETE = {
     "delivery_history_imutavel_delete": "delivery_history",
     "disjuntor_fonte_sem_delete": "disjuntor_fonte",
     "evidence_imutavel_delete": "evidence",
+    "exclusao_de_contato_imutavel_delete": "exclusao_de_contato",
+    "exclusao_de_contato_pagina_imutavel_delete": "exclusao_de_contato_pagina",
     "export_member_campo_imutavel_delete": "export_member_campo",
     "export_member_imutavel_delete": "export_member",
     "export_run_imutavel_delete": "export_run",
@@ -817,6 +819,19 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
         },
         {"motivo": "outro"},
     ),
+    (
+        "exclusao_de_contato",
+        {
+            "exclusao_id": "excl-1",
+            "alvo_tipo": "company",
+            "alvo_id": "c-1",
+            "autor": "pessoa-1",
+            "criada_em": AGORA,
+            "concluida_em": AGORA,
+        },
+        {"autor": "pessoa-2"},
+    ),
+    ("exclusao_de_contato_pagina", {"exclusao_id": "excl-1", "sha256": SHA}, {}),
 ]
 
 

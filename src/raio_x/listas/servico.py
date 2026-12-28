@@ -560,7 +560,7 @@ class ListasGravadas:
             )
             with _lendo():
                 alvos = [_chave(x).alvo for x in linhas[:limite]]
-            motivos = self._bloqueados(ws, alvos)
+            motivos = self.bloqueados(ws, alvos)
 
             def montar(x: Linha) -> LeadDaPesquisa:
                 vinculo = _vinculo(x | {"presente": True})
@@ -666,7 +666,7 @@ class ListasGravadas:
         """Dentro da transação de escrita. Só a entrega nova é conferida contra os bloqueios."""
         linhas = [self._arm.obter_entrega(ws, c.oferta_id, _posicao(c)) for c in chaves]
         novas = [c for c, linha in zip(chaves, linhas, strict=True) if linha is None]
-        motivos = self._bloqueados(ws, [c.alvo for c in novas])
+        motivos = self.bloqueados(ws, [c.alvo for c in novas])
         recusadas = tuple(
             (*_posicao(c), motivos[c.alvo]) for c in novas if c.alvo in motivos
         )
@@ -703,12 +703,13 @@ class ListasGravadas:
         """Junta leituras e mudanças de quem chama numa transação: falha desfaz tudo."""
         return self._arm.escrevendo()
 
-    def _bloqueios_ativos(self, ws: str) -> tuple[Bloqueio, ...]:
+    def bloqueios_ativos(self, ws: str) -> tuple[Bloqueio, ...]:
+        """Os bloqueios em vigor no Workspace."""
         return tuple(
             _gravado(x).bloqueio for x in self._arm.listar_bloqueios(ws, so_ativos=True)
         )
 
-    def _contatos_dos(
+    def contatos_dos(
         self, ws: str, alvos: Sequence[Alvo]
     ) -> Mapping[Alvo, tuple[str | None, ContatosDoAlvo]]:
         """A empresa dona e os contatos de cada alvo; sem porta injetada, lidos por página."""
@@ -736,16 +737,16 @@ class ListasGravadas:
 
             return {alvo: de(alvo) for alvo in unicos}
 
-    def _bloqueados(
+    def bloqueados(
         self, ws: str, alvos: Sequence[Alvo]
     ) -> dict[Alvo, MotivoDoLeadBloqueado]:
         """Só os alvos bloqueados, com o motivo. Contato que não dá para conferir bloqueia."""
         if not alvos:
             return {}
-        bloqueios = self._bloqueios_ativos(ws)
+        bloqueios = self.bloqueios_ativos(ws)
         motivos = {
             alvo: _motivo_do_bloqueio(bloqueios, ws, alvo, *lido)
-            for alvo, lido in self._contatos_dos(ws, alvos).items()
+            for alvo, lido in self.contatos_dos(ws, alvos).items()
         }
         return {alvo: motivo for alvo, motivo in motivos.items() if motivo}
 
@@ -899,7 +900,7 @@ class ListasGravadas:
         vigentes: dict[Alvo, ComEstado] | None = None,
     ) -> Projecao:
         # Montados uma vez por leitura, e não por Lead.
-        bloqueios = self._bloqueios_ativos(ws)
+        bloqueios = self.bloqueios_ativos(ws)
         membros: list[ListMembership] = []
         situacoes: dict[Alvo, SituacaoDoLead] = {}
         entregas: list[DeliveryHistory] = []
@@ -925,7 +926,7 @@ class ListasGravadas:
                 and qualificacao.estado == EstadoDaQualificacao.ACTIONABLE
             ):
                 aptos.append(vinculo)
-        lidos = self._contatos_dos(ws, [v.chave.alvo for v in aptos])
+        lidos = self.contatos_dos(ws, [v.chave.alvo for v in aptos])
         for vinculo in aptos:
             alvo = vinculo.chave.alvo
             company_id, contatos = lidos[alvo]

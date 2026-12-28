@@ -71,25 +71,15 @@ Hipótese, pergunta e trecho saem juntos, e só se tudo o que a análise cita ai
 
 Em texto livre, na dúvida a célula sai vazia: oito dígitos ou mais em sequência contam como contato, salvo CNPJ, CEP, data e preço na forma abaixo, o CNPJ do próprio Lead e o telefone liberado escrito com DDD.
 
-**Contato em texto livre (#463):** a entrega e o CSV da fila usam estas regras, e o contato bloqueado é procurado com a mesma leitura na ficha e no dossiê.
+**Contato em texto livre (#463):** a entrega e o CSV da fila usam estas regras, e o contato bloqueado é procurado com a mesma leitura na ficha, no dossiê e nas [rotas de lojas](listas.md#contato-bloqueado-nas-rotas-de-lojas-530).
 
 - **Número que pode ser telefone:** data, CEP, CNPJ e preço só contam como tal na forma válida: CNPJ formatado com dígitos verificadores certos; CEP depois de `CEP`, com hífen; data `dd/mm/aaaa` ou `aaaa-mm-dd`, com dia de 01 a 31, mês de 01 a 12 e ano de 1900 a 2099; preço em `R$`. CEP, data e preço deixam de contar quando, por separador de telefone (no preço, também espaço e parêntese), encostam num grupo de dígitos que pode completar um telefone; a data, também quando vem depois de um DDD. Intervalo de anos e código com oito dígitos ou mais em sequência continuam ocultos.
 - **Leitura:** o texto é lido como está e também decodificado (codificação de URL e entidade de HTML, em duas voltas). Basta uma das leituras achar o contato, então decodificar nunca deixa algo mais visível. Também contam o e-mail com domínio acentuado, a arroba e o ponto por extenso e os dígitos em teclas de emoji.
 - **Texto ilegível:** o que não se consegue decodificar conta como contato. A célula sai vazia, sem erro, e o que está gravado não muda.
+- **Tempo da procura do contato bloqueado (#530):** a regra confere um texto de 300 mil caracteres em até 2 s de CPU, com qualquer conteúdo, e o conteúdo coletado de uma loja segue o mesmo teto. Para isso, texto com mais de 5.000 arrobas conta como contato oculto e, havendo bloqueio de e-mail ou de domínio, o candidato a e-mail com mais de 320 caracteres também. Texto grande demais para conferir, com leitura acima de 330 mil caracteres, também conta como contato oculto.
 - **Limites aceitos:** passam o contato sem forma de e-mail nem de telefone (perfil ou link de rede social, número por extenso), o número partido por sinais que não separam telefone e o número separado de um CEP, data ou preço por mais de um sinal, ou de um CEP ou data por um espaço. Excesso aceito: "at ... dot com", em inglês, conta como e-mail.
 
-As colunas de texto livre (`nome`, `segmento`, `hipotese`, `pergunta`, `evidencia` e `fonte`) passam por `parece_endereco`, a mesma função do [dossiê](base-de-empresas.md) (#459), com ou sem a regra da página: a célula que parece trazer endereço sai vazia, com `dado_vedado_no_texto` (ou `contato_no_texto`, conferido antes). A comparação usa o endereço da Company e de cada Unidade dela: o gravado no cadastro, o lido em fonte liberada e o de cada afirmação, com as correções. Endereço de outra Company ou de outro Workspace não entra. Um nome de empresa com logradouro, como "Lanches da Praça Central", também sai vazio. A única diferença entre as colunas está no `nome` (#495): nele, um "R" sozinho, sem ponto, só conta como rua quando há número até oito palavras depois ou logo antes (#463), para não esconder o nome da empresa. As escritas reconhecidas e os limites estão em [base de empresas](base-de-empresas.md), e o que a #463 acrescenta, logo abaixo. Limite aceito: passa o endereço escrito sem tipo de logradouro, sem CEP e diferente dos guardados. Uma leitura de fonte restrita sem afirmação não entra na comparação; os caminhos de gravação de hoje não produzem esse caso.
-
-**Endereço em texto livre (#463, #518):** além do que a [base de empresas](base-de-empresas.md) lista, parecem endereço:
-
-- **CEP:** depois de `CEP`, também com os dígitos separados por ponto ou espaço.
-- **Sem número:** também `sn`, `S-N` e `s nº`.
-- **Tipos com número:** `jd`, `cond` e `bl`; `ed.` com nome e número; `bl` também com letra maiúscula.
-- **Unidade:** `apto`, `apartamento` ou `sala` seguidos do número, também com "nº"; e "Q 5 L 3" sem ponto.
-- **Rodovia:** `BR` também com "n." ou "km"; a estadual também com barra, ou colada ao número, salvo quando forma um destes nomes de produto: `MS365`, `RS232`, `RS422`, `RS485` e `PE100`.
-- **No `nome`:** depois do "R" sem ponto, contam também o ordinal ("45º") e o número de sete dígitos ou mais.
-- **Texto ilegível:** o que não se consegue decodificar conta como endereço e sai oculto, sem erro.
-- **Limites aceitos:** passam os tipos e as unidades fora das duas listas, o número por extenso e o número depois do fim da frase ou a mais de oito palavras do tipo. Excesso aceito: "sala" seguida de número é ocultada mesmo quando não é endereço.
+As colunas de texto livre (`nome`, `segmento`, `hipotese`, `pergunta`, `evidencia` e `fonte`) passam por `parece_endereco`, a mesma função do [dossiê](base-de-empresas.md) (#459), com ou sem a regra da página: a célula que parece trazer endereço sai vazia, com `dado_vedado_no_texto` (ou `contato_no_texto`, conferido antes). A comparação usa o endereço da Company e de cada Unidade dela: o gravado no cadastro, o lido em fonte liberada e o de cada afirmação, com as correções. Endereço de outra Company ou de outro Workspace não entra. Um nome de empresa com logradouro, como "Lanches da Praça Central", também sai vazio. A única diferença entre as colunas está no `nome` (#495): nele, um "R" sozinho, sem ponto, só conta como rua quando há número até oito palavras depois ou logo antes (#463), para não esconder o nome da empresa. As formas reconhecidas, os limites e o excesso aceitos estão num lugar só, na [base de empresas](base-de-empresas.md#dossiê-328). Uma leitura de fonte restrita sem afirmação não entra na comparação; os caminhos de gravação de hoje não produzem esse caso.
 
 `fit` sai mesmo quando o que a análise cita é restrito ou venceu: é uma nota, sem texto da fonte.
 
@@ -120,7 +110,7 @@ O `segmento` corrigido por uma pessoa continua com a atribuição da fonte do tr
 Exemplo sintético, com o nome gravado pelo OpenStreetMap, o CNPJ da Receita e os contatos lidos do site:
 
 ```text
-Fonte: Receita Federal do Brasil, dados abertos do CNPJ (cnpj) | Dados do OpenStreetMap e seus contribuidores, licença ODbL (nome)
+Fonte: Receita Federal do Brasil, dados abertos do CNPJ (cnpj) | Dados do OpenStreetMap e seus contribuidores, licença ODbL: https://opendatacommons.org/licenses/odbl/1-0/ (nome)
 ```
 
 O mesmo texto sai na prévia, no arquivo e ao repetir a exportação, e entra na `assinatura` da prévia. Nada novo é gravado: o registro guarda a versão das colunas, que é 2 desde esta coluna; a exportação antiga continua legível, com a 1.
@@ -145,7 +135,7 @@ O Workspace e o autor (`sift-web`) são do servidor. O Lead é `{alvo_tipo, alvo
 | `GET /api/exportacoes?limite=&cursor=` | `{itens, proxima}`, da mais nova para a mais antiga. |
 | `GET /api/exportacoes/{export_id}` | O resumo e os Leads, sem valor exportado. |
 
-- O nome da empresa nas listas, na prévia e no detalhe segue a regra de contato bloqueado da ficha (#463): quando traz um, sai "Texto oculto: contém contato bloqueado.", e a busca por nome da lista de acionáveis não o acha pelo conteúdo. Sem bloqueio, sai.
+- O nome da empresa nas listas, na prévia e no detalhe segue a regra de contato bloqueado da ficha (#463): quando traz um, sai "Texto oculto: contém contato bloqueado.", e a busca por nome da lista de acionáveis não o acha pelo conteúdo. Sem bloqueio, sai. No arquivo, a célula `nome` segue a [regra de texto livre](#campo-fora-de-um-lead-exportado) e, com contato que não vai no arquivo, sai vazia. A regra completa e os limites estão em [base de empresas](base-de-empresas.md#nome-com-contato-bloqueado-463-529).
 - Só saem Leads do pedido. Quem deixou de passar vem em `diferenca.sairam`; quem passou com outro conteúdo sai com o valor de agora e vem em `diferenca.mudaram`. A coluna `data` entra na assinatura, então uma prévia de um dia e uma geração no outro contam como mudança.
 - Quem ia sair e foi retirado da lista entre a conferência e a gravação não sai nem é marcado. Quem já ficava fora continua no registro, com o motivo. Se não sobrar ninguém, a resposta é `vinculo_ausente` e nada é gravado.
 - `arquivo` é nulo quando ninguém passou. A tentativa fica registrada.

@@ -845,6 +845,55 @@ _CONFIRMACOES: list[Linha] = [
     ),
 ]
 
+# Concluída: uma exclusão em andamento abriria a passagem dos gatilhos para o banco inteiro.
+_EXCLUSOES: list[Linha] = [
+    (
+        "exclusao_de_contato",
+        {
+            "exclusao_id": "excl-1",
+            "alvo_tipo": "company",
+            "alvo_id": "emp-2",
+            "autor": "pessoa-revisora",
+            "criada_em": EM,
+            "concluida_em": DEPOIS,
+        },
+    ),
+    (
+        "exclusao_de_contato_pagina",
+        {"exclusao_id": "excl-1", "sha256": SHA_DESCARTADA},
+    ),
+]
+
+_HISTORICO = {"historico_id": "hist-1"}
+_HISTORICO_DO_ICP: list[Linha] = [
+    ("icp_historico", {**_HISTORICO, "criado_em": EM}),
+    (
+        "icp_historico_linha",
+        {
+            **_HISTORICO,
+            "linha": 2,
+            "referencia_tipo": "cnpj",
+            "referencia": CNPJ_MATRIZ,
+            "resultado": "ganho",
+            "oferta": "Oferta sintética: açaí 🙂",
+            "data": "2026-11-01",
+        },
+    ),
+    ("icp_historico_linha", {**_HISTORICO, "linha": 3, "codigo": "sem_identidade"}),
+    (
+        "icp_historico_proposta",
+        {
+            **_HISTORICO,
+            "numero": 1,
+            "oferta": None,
+            "criado_em": EM,
+            "modelo": "modelo-simulado",
+            "parametros_versao": "h1",
+            "criterios": json.dumps([{"criterio": "uf", "papel": "obrigatorio"}]),
+        },
+    ),
+]
+
 LINHAS: dict[str, list[Linha]] = {
     "0001_fundacao": _FUNDACAO,
     "0002_migracao_beta": _MIGRACAO_BETA,
@@ -882,6 +931,8 @@ LINHAS: dict[str, list[Linha]] = {
     "0016_exportacoes": _EXPORTACOES,
     "0017_chave_de_marca": _CHAVES_DE_MARCA,
     "0018_confirmacao_de_site": _CONFIRMACOES,
+    "0020_exclusao_de_contato": _EXCLUSOES,
+    "0021_icp_historico": _HISTORICO_DO_ICP,
 }
 LINHAS_DE_SNAPSHOTS: dict[str, list[Linha]] = {
     "0001_conteudo": [
