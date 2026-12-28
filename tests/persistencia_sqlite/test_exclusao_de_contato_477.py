@@ -545,6 +545,8 @@ def test_autor_ou_alvo_invalido_recusa_antes_de_qualquer_escrita(saida, alvo):
             apagar(saida, invalido)
     with pytest.raises(ExclusaoRecusada, match="não tem exclusão"):
         desfazer_exclusao(saida, WS_A, alvo, autor="Pessoa")
+    # No limite de caracteres o autor é aceito.
+    assert not apagar(saida, alvo, confirmar=False, autor="x" * 200).confirmado
     assert retrato(saida / "banco") == antes
 
 
