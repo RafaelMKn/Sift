@@ -22,12 +22,24 @@ O bloqueio de Company ou de unidade vale pelos domínios dela na entrega de list
 | --- | --- |
 | `previa(workspace_id, unidades)` | Diz o que sai, o que fica fora e o motivo. Não grava. |
 | `gerar(workspace_id, unidades, finalidade=, autor=)` | Confere tudo outra vez, grava o registro e devolve o arquivo. |
+| `gerar_da_lista(workspace_id, list_id, unidades, finalidade=, autor=)` | Como `gerar`, sem quem ia sair e foi retirado da lista antes da gravação. Devolve também os escopos de cada um, ou nada se não sobrar ninguém. |
 | `repetir(workspace_id, export_id, autor=)` | Gera de novo a mesma seleção, com as regras de agora. |
 | `obter(workspace_id, export_id)` | Lê o registro, sem valores e sem arquivo. |
 | `resumo(workspace_id, export_id)` | Lê só a finalidade, as contagens, o autor e o instante. |
 | `historico(workspace_id, limite=, depois_de=)` | Pagina as exportações, da mais nova para a mais antiga. |
 
-`Unidade` é o alvo (Company ou Establishment) e a oferta. A seleção vai de 1 a 2000 unidades, sem repetição. Gerar avalia e grava numa só transação: falha no meio não deixa registro nem arquivo.
+`Unidade` é o alvo (Company ou Establishment) e a oferta. A seleção vai de 1 a 500 unidades, sem repetição; acima disso a recusa diz o número. A tela pede a lista inteira: uma lista com mais de 500 Leads precisa ser dividida para exportar.
+
+### Conferência e gravação
+
+A prévia, a geração e a repetição conferem os Leads com a leitura em lote da #471 (#509): o número de consultas da conferência da qualificação não cresce com a seleção.
+
+Gerar e repetir conferem tudo numa leitura, sem tomar a escrita do banco: outra gravação não espera a conferência terminar. A escrita só abre para gravar. Dentro dela, antes de gravar:
+
+1. Relê os bloqueios ativos e os contatos e domínios de quem vai sair. Se algo mudou desde a conferência, ela é refeita: assim, contato ou Lead bloqueado no intervalo não sai. São até três tentativas; se a terceira ainda achar mudança, a recusa é `banco_ocupado` e nada é gravado.
+2. Em `gerar_da_lista`, relê quem está na lista: quem sairia e foi retirado não vai para o arquivo, para o registro nem para a marcação.
+
+O arquivo é o que a conferência viu, e `criado_em` é o instante dela. Outra mudança feita nesse intervalo (uma análise nova, um segmento corrigido) vale na próxima exportação. Falha no meio não deixa registro nem arquivo.
 
 ### Recusas
 
@@ -104,6 +116,8 @@ A Receita Federal e o OpenStreetMap exigem crédito junto do dado (#520). `atrib
 
 As outras colunas não entram. Coluna que saiu vazia não é citada, linha sem dado das duas fontes fica com a célula vazia, e fonte desconhecida não é creditada nem dá erro.
 
+O `segmento` corrigido por uma pessoa continua com a atribuição da fonte do trecho original: a correção troca o valor, não a origem do trecho que sustenta o Claim.
+
 Exemplo sintético, com o nome gravado pelo OpenStreetMap, o CNPJ da Receita e os contatos lidos do site:
 
 ```text
@@ -134,6 +148,7 @@ O Workspace e o autor (`sift-web`) são do servidor. O Lead é `{alvo_tipo, alvo
 
 - O nome da empresa nas listas, na prévia e no detalhe segue a regra de contato bloqueado da ficha (#463): quando traz um, sai "Texto oculto: contém contato bloqueado.", e a busca por nome da lista de acionáveis não o acha pelo conteúdo. Sem bloqueio, sai.
 - Só saem Leads do pedido. Quem deixou de passar vem em `diferenca.sairam`; quem passou com outro conteúdo sai com o valor de agora e vem em `diferenca.mudaram`. A coluna `data` entra na assinatura, então uma prévia de um dia e uma geração no outro contam como mudança.
+- Quem ia sair e foi retirado da lista entre a conferência e a gravação não sai nem é marcado. Quem já ficava fora continua no registro, com o motivo. Se não sobrar ninguém, a resposta é `vinculo_ausente` e nada é gravado.
 - `arquivo` é nulo quando ninguém passou. A tentativa fica registrada.
 - `marcar_entregue` marca quem saiu no arquivo, em todos os escopos em que está presente na lista. A marcação vem depois do registro: se falhar, a exportação vale e `entrega.falha` traz o código.
 - Em `repetir`, `diferenca.sairam` compara com o que saiu na original e `mudaram` vem vazia, porque o registro não guarda valores.

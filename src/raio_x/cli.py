@@ -965,16 +965,20 @@ def ligar_exportacoes(
 ) -> "ExportacoesDaWeb":
     """Raiz de composição das exportações (#504): uma conexão por uso.
 
-    A qualificação é a mesma dos acionáveis, com `stale` e bloqueio conferidos no instante.
+    A qualificação é a mesma dos acionáveis, com `stale` e bloqueio conferidos no instante e com a
+    leitura em lote da #471: cada avaliação lê de uma vez o que os alvos pedidos consultam (#509).
     """
+    from collections.abc import Sequence
     from dataclasses import fields
     from datetime import UTC, datetime
 
     from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.db.sqlite_em_lote import ArmazenamentoEmLote
+    from raio_x.empresas import Alvo
     from raio_x.evidencias import ServicoEvidencias
     from raio_x.execucao.analise import fonte_restrita_por_politica
     from raio_x.execucao.qualificacao import ServicoQualificacao
-    from raio_x.exportar import Exportacoes, colocacoes_do_ranking
+    from raio_x.exportar import Exportacoes, Unidade, colocacoes_do_ranking
     from raio_x.frescor import PoliticaFrescor
     from raio_x.listas.servico import ListasGravadas
     from raio_x.oportunidades import ServicoOportunidades
@@ -995,58 +999,81 @@ def ligar_exportacoes(
         with ArmazenamentoSqlite.abrir(pasta) as arm:
             # Lidos uma vez por pedido, como nos acionáveis.
             ofertas = _ofertas_do_portfolio(Path(saida), workspace_id)()
-            qualificacao = ServicoQualificacao(
-                arm,
-                workspace_id,
-                ofertas=lambda: ofertas,
-                fonte_restrita=fonte_restrita_por_politica,
-                agora=relogio,
-            )
-            lidos: list[Any] = []
-            evidencias = ServicoEvidencias(
-                arm.evidencias,
-                arm.observacoes,
-                fonte_restrita=fonte_restrita_por_politica,
-            )
+            # Os bloqueios saem sempre do banco: a geração os relê antes de gravar.
             listas = ListasGravadas(
                 arm.listas.para_bloqueio(Exportacoes.de_plataforma),
                 vigente=_sem_qualificacao,
             )
 
-            def vigente(ws, alvo, oferta):
-                # A regra dos acionáveis, dentro da transação da própria exportação: a prévia
-                # só lê, sem tomar a trava de escrita.
-                if not lidos:
-                    lidos.append(qualificacao._bloqueios())
-                lida = qualificacao._situacao(alvo, oferta, lidos[0])
-                if lida is None:
-                    return None
-                gravada = lida.qualificacao
-                if lida.estado is gravada.estado:
-                    return gravada
-                # O que se vê agora não é o que foi qualificado: não sai como acionável.
-                # Contato e Lead bloqueados a exportação já recusa antes, por conta própria.
-                return StaleQualification(
-                    **{f.name: getattr(gravada, f.name) for f in fields(Qualification)},
-                    motivos_de_stale=(MotivoDeStale.REFERENCIA_MUDOU,),
+            def montar(
+                lido: Any,
+                alvos: Sequence[Alvo] = (),
+                em_lote: Callable[[Sequence[Unidade]], Exportacoes] | None = None,
+            ) -> Exportacoes:
+                """A exportação sobre `lido`; com `alvos`, o que eles consultam já vem lido."""
+                qualificacao = ServicoQualificacao(
+                    lido,
+                    workspace_id,
+                    ofertas=lambda: ofertas,
+                    fonte_restrita=fonte_restrita_por_politica,
+                    agora=relogio,
+                )
+                if alvos:
+                    qualificacao = qualificacao.em_lote(alvos)
+                lidos: list[Any] = []
+                evidencias = ServicoEvidencias(
+                    lido.evidencias,
+                    lido.observacoes,
+                    fonte_restrita=fonte_restrita_por_politica,
+                    agora=relogio,
                 )
 
-            yield Exportacoes(
-                arm.exportacoes,
-                empresas=arm.empresas,
-                evidencias=evidencias,
-                frescor=frescor,
-                fonte_restrita=fonte_restrita_por_politica,
-                vigente=vigente,
-                analise=ServicoOportunidades(arm.oportunidades, evidencias).vigente,
-                bloqueios=lambda ws: [
-                    g.bloqueio for g in listas.historico_de_bloqueios(ws)
-                ],
-                colocacoes=colocacoes_do_ranking(
-                    HistoricoDeRankings(arm.rankings, agora=relogio)
-                ),
-                agora=relogio,
-            )
+                def vigente(ws, alvo, oferta):
+                    # A regra dos acionáveis, na transação da própria exportação: a avaliação
+                    # só lê, sem tomar a trava de escrita.
+                    if not lidos:
+                        lidos.append(qualificacao._bloqueios())
+                    lida = qualificacao._situacao(alvo, oferta, lidos[0])
+                    if lida is None:
+                        return None
+                    gravada = lida.qualificacao
+                    if lida.estado is gravada.estado:
+                        return gravada
+                    # O que se vê agora não é o que foi qualificado: não sai como acionável.
+                    # Contato e Lead bloqueados a exportação já recusa antes, por conta própria.
+                    return StaleQualification(
+                        **{
+                            f.name: getattr(gravada, f.name)
+                            for f in fields(Qualification)
+                        },
+                        motivos_de_stale=(MotivoDeStale.REFERENCIA_MUDOU,),
+                    )
+
+                return Exportacoes(
+                    arm.exportacoes,
+                    empresas=arm.empresas,
+                    evidencias=evidencias,
+                    frescor=frescor,
+                    fonte_restrita=fonte_restrita_por_politica,
+                    vigente=vigente,
+                    analise=ServicoOportunidades(
+                        lido.oportunidades, evidencias
+                    ).vigente,
+                    bloqueios=lambda ws: [
+                        g.bloqueio for g in listas.historico_de_bloqueios(ws)
+                    ],
+                    colocacoes=colocacoes_do_ranking(
+                        HistoricoDeRankings(lido.rankings, agora=relogio)
+                    ),
+                    agora=relogio,
+                    em_lote=em_lote,
+                )
+
+            def em_lote(unidades: Sequence[Unidade]) -> Exportacoes:
+                lido = ArmazenamentoEmLote(arm, workspace_id)
+                return montar(lido, [u.alvo for u in unidades])
+
+            yield montar(arm, em_lote=em_lote)
 
     return ExportacoesDaWeb(ligar_listas(saida, workspace_id), abrir)
 

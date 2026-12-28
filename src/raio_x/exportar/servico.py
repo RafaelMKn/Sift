@@ -1,20 +1,24 @@
 """Prévia e geração da entrega de uma lista (#331).
 
-As duas passam pela mesma avaliação, feita no instante do pedido. A geração avalia e grava numa
-só transação de escrita e só devolve o arquivo depois de confirmada. O registro guarda códigos,
-`claim_id` e versão, nunca o valor de um contato. O texto livre que pareça trazer endereço fica de
-fora pela mesma função do dossiê (#459).
+As duas passam pela mesma avaliação, feita no instante do pedido, com a leitura em lote da
+qualificação (#471). A geração avalia fora da transação de escrita (#509). Dentro dela ficam a
+gravação e a releitura do que pode impedir a saída: os bloqueios ativos, os contatos e domínios de
+quem vai sair e quem ainda está na lista. Se os bloqueios ou os contatos mudaram, ela avalia de
+novo. O arquivo só é devolvido depois de confirmado. O registro guarda códigos, `claim_id` e
+versão, nunca o valor de um contato. O texto livre que pareça trazer endereço fica de fora pela
+mesma função do dossiê (#459).
 """
 
 import csv
 import io
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
 from raio_x.empresas import Alvo, validar_workspace
+from raio_x.erros import BancoOcupado
 from raio_x.exportar.armazenamento import ArmazenamentoExportacoes, LeitorDeEmpresas
 from raio_x.exportar.atribuicao import creditos, fontes_do_nome
 from raio_x.exportar.endereco import parece_endereco
@@ -58,9 +62,44 @@ if TYPE_CHECKING:
     from raio_x.oportunidades.servico import AnaliseGravada
     from raio_x.qualificacao import Qualification
 
-LIMITE = 2000
+# Leads por pedido. Com 2.000 a geração passa de 10 s; o teto é o que cabe no tempo (#509).
+LIMITE = 500
+# Avaliações por geração antes de desistir, quando bloqueios ou contatos mudam sem parar.
+_TENTATIVAS = 3
 _SEPARADOR = " | "
 _NORMALIZAR = {"telefone": normalizar_telefone, "email": normalizar_email}
+
+
+class ArmazenamentoDaGeracao(ArmazenamentoExportacoes, Protocol):
+    """O que a geração relê na transação de escrita, antes de gravar."""
+
+    def escopos_na_lista(
+        self, workspace_id: str, list_id: str
+    ) -> dict[tuple[str, str], list[str]]:
+        """Por alvo que está na lista agora, os escopos dele nela."""
+        ...
+
+    def contatos_dos_alvos(
+        self,
+        workspace_id: str,
+        alvos: Sequence[tuple[str, str]],
+        de_plataforma: Callable[[str], bool],
+    ) -> Mapping[str, Sequence[Mapping[str, Any]]]:
+        """Os contatos e domínios pelos quais o bloqueio de cada alvo é conferido."""
+        ...
+
+
+class LeitorDeEmpresasEmLote(LeitorDeEmpresas, Protocol):
+    """A avaliação lê as Companies de todos os alvos de uma vez (#509)."""
+
+    def ler_dos_alvos(
+        self,
+        workspace_id: str,
+        alvos: Sequence[tuple[str, str]],
+        campos: Sequence[str],
+    ) -> Mapping[str, Sequence[Mapping[str, Any]]]:
+        """Companies, unidades, apelidos e leituras dos alvos e das donas das unidades."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +120,9 @@ class _Identidade:
     cnpj: str | None
     dominios: tuple[str, ...]
     fontes_do_nome: frozenset[str]
+    estabelecimentos: tuple[str, ...]
+    # Os das unidades e os lidos em páginas. Só servem para comparar.
+    enderecos: tuple[str | None, ...] = field(repr=False)
 
 
 def _normalizado(normalizar: Callable[[object], str], valor: object) -> str | None:
@@ -202,14 +244,15 @@ class Exportacoes:
     """Entregas de um banco. Qualificação, análise, ranking e bloqueios vêm de quem chama.
 
     `fonte_restrita` é `raio_x.execucao.analise.fonte_restrita_por_politica`: só um `False`
-    explícito libera o valor.
+    explícito libera o valor. `em_lote` devolve, para as unidades de um pedido, uma instância que
+    lê o que elas precisam em lote e vale para uma leitura só; sem ele, lê um Lead por vez.
     """
 
     def __init__(
         self,
-        armazenamento: ArmazenamentoExportacoes,
+        armazenamento: ArmazenamentoDaGeracao,
         *,
-        empresas: LeitorDeEmpresas,
+        empresas: LeitorDeEmpresasEmLote,
         evidencias: "ServicoEvidencias",
         frescor: "PoliticaFrescor",
         fonte_restrita: Callable[[str], bool],
@@ -219,6 +262,7 @@ class Exportacoes:
         colocacoes: Callable[[str, str], Mapping[Alvo, Colocacao]] | None = None,
         agora: Callable[[], datetime] = lambda: datetime.now(UTC),
         novo_id: Callable[[], str] = lambda: uuid4().hex,
+        em_lote: "Callable[[Sequence[Unidade]], Exportacoes] | None" = None,
     ) -> None:
         self._arm = armazenamento
         self._empresas = empresas
@@ -231,6 +275,7 @@ class Exportacoes:
         self._colocacoes = colocacoes
         self._agora = agora
         self._novo_id = novo_id
+        self._em_lote = em_lote
 
     # ------------------------------------------------------------------ usos
     def previa(self, workspace_id: str, unidades: Sequence[Unidade]) -> Previa:
@@ -238,7 +283,7 @@ class Exportacoes:
         ws = validar_workspace(workspace_id)
         pedidas = _conferir(unidades)
         with self._arm.lendo():
-            return self._avaliar(ws, pedidas, self._instante())
+            return self._leitor(pedidas)._avaliar(ws, pedidas, self._instante())
 
     def gerar(
         self,
@@ -248,18 +293,27 @@ class Exportacoes:
         finalidade: Finalidade,
         autor: str,
     ) -> Entrega:
-        ws = validar_workspace(workspace_id)
-        pedidas = _conferir(unidades)
-        if not isinstance(finalidade, Finalidade) or not _e_texto(autor):
-            raise ExportacaoRecusada(CodigoDeRecusa.ENTRADA_INVALIDA)
-        with self._arm.escrevendo():
-            em = self._instante()
-            previa = self._avaliar(ws, pedidas, em)
-            entrega = Entrega(
-                self._novo_id(), ws, finalidade, em, autor, previa, _arquivo(previa)
-            )
-            self._gravar(entrega)
-        return entrega
+        """Avalia e grava as unidades pedidas, sem olhar lista nenhuma: é o caso de `repetir`."""
+        return self._gerar(workspace_id, unidades, finalidade, autor, None)[0]
+
+    def gerar_da_lista(
+        self,
+        workspace_id: str,
+        list_id: str,
+        unidades: Sequence[Unidade],
+        *,
+        finalidade: Finalidade,
+        autor: str,
+    ) -> tuple[Entrega, Mapping[tuple[str, str], Sequence[str]]] | None:
+        """Como `gerar`, sem quem ia sair e foi retirado da lista antes da gravação.
+
+        Quem já ficava fora continua no registro, com o motivo. Devolve também os escopos que cada
+        alvo tem na lista nessa hora, para a marcação. Nulo quando não sobra ninguém: nada é gravado.
+        """
+        entrega, escopos = self._gerar(
+            workspace_id, unidades, finalidade, autor, list_id
+        )
+        return (entrega, escopos) if entrega.previa.membros else None
 
     def repetir(self, workspace_id: str, export_id: str, *, autor: str) -> Entrega:
         """Gera de novo a mesma seleção, conferindo tudo outra vez."""
@@ -324,7 +378,58 @@ class Exportacoes:
             proxima = (dentro[-1]["criado_em"], dentro[-1]["export_id"])
         return tuple(map(_resumo, dentro)), proxima
 
+    # ------------------------------------------------------------------ geração
+    def _gerar(
+        self,
+        workspace_id: str,
+        unidades: Sequence[Unidade],
+        finalidade: Finalidade,
+        autor: str,
+        list_id: str | None,
+    ) -> tuple[Entrega, dict[tuple[str, str], list[str]]]:
+        """Avalia numa leitura, sem segurar a escrita, e grava se o bloqueio não mudou desde ela.
+
+        Sem nenhum membro depois da releitura da lista, a entrega volta vazia e nada é gravado.
+        """
+        ws = validar_workspace(workspace_id)
+        pedidas = _conferir(unidades)
+        if not isinstance(finalidade, Finalidade) or not _e_texto(autor):
+            raise ExportacaoRecusada(CodigoDeRecusa.ENTRADA_INVALIDA)
+        for _ in range(_TENTATIVAS):
+            with self._arm.lendo():
+                em = self._instante()
+                previa = self._leitor(pedidas)._avaliar(ws, pedidas, em)
+                antes = self._do_bloqueio(ws, previa)
+            with self._arm.escrevendo():
+                if self._do_bloqueio(ws, previa) != antes:
+                    continue
+                escopos: dict[tuple[str, str], list[str]] = {}
+                if list_id is not None:
+                    escopos = self._arm.escopos_na_lista(ws, list_id)
+                    previa = _so_quem_segue(previa, escopos)
+                entrega = Entrega(self._novo_id(), ws, finalidade, em, autor, previa)
+                if previa.membros:
+                    self._gravar(entrega)
+            # O arquivo é montado fora da escrita: sai da mesma prévia que foi gravada.
+            return replace(entrega, arquivo=_arquivo(entrega.previa)), escopos
+        raise BancoOcupado("Os contatos ou os bloqueios mudaram durante a exportação.")
+
+    def _do_bloqueio(
+        self, ws: str, previa: Previa
+    ) -> tuple[frozenset[str], frozenset[tuple[Any, ...]]]:
+        """O que decide o bloqueio de quem vai sair: os bloqueios ativos, contatos e domínios."""
+        alvos = [(m.unidade.alvo.tipo, m.unidade.alvo.id) for m in previa.incluidos]
+        lidos = self._arm.contatos_dos_alvos(ws, alvos, self.de_plataforma)
+        return (
+            frozenset(b.bloqueio_id for b in self._bloqueios(ws) if b.ativo),
+            frozenset((t, *x.values()) for t, linhas in lidos.items() for x in linhas),
+        )
+
     # ------------------------------------------------------------------ avaliação
+    def _leitor(self, pedidas: tuple[Unidade, ...]) -> "Exportacoes":
+        """Quem avalia. A leitura em lote vale uma vez só: cada avaliação pede a sua."""
+        return self if self._em_lote is None else self._em_lote(pedidas)
+
     def _instante(self) -> datetime:
         return self._agora().astimezone(UTC)
 
@@ -335,6 +440,7 @@ class Exportacoes:
         if self._colocacoes is not None:
             for oferta in {u.oferta_id for u in unidades}:
                 colocacoes[oferta] = self._colocacoes(ws, oferta)
+        identidades = self._identidades(ws, [u.alvo for u in unidades])
         return Previa(
             tuple(
                 self._membro(
@@ -344,33 +450,59 @@ class Exportacoes:
                     bloqueios,
                     restritas,
                     colocacoes.get(u.oferta_id, {}).get(u.alvo),
+                    identidades[u.alvo],
                 )
                 for u in unidades
             )
         )
 
-    def _identidade(self, ws: str, alvo: Alvo) -> _Identidade:
-        """De outro Workspace ou inexistente dá a mesma recusa."""
-        company_id: str | None = alvo.id
-        unidade = None
-        if alvo.tipo == "establishment":
-            unidade = self._empresas.obter_estabelecimento(ws, alvo.id)
-            company_id = unidade["company_id"] if unidade else None
-        lida = self._empresas.ler_empresa(ws, company_id, ()) if company_id else None
-        if lida is None or company_id is None:
-            raise ExportacaoRecusada(CodigoDeRecusa.ALVO_DESCONHECIDO)
-        company = lida["companies"][0]
-        cnpj = unidade["cnpj_completo"] if unidade else company["cnpj_raiz"]
+    def _identidades(self, ws: str, alvos: Sequence[Alvo]) -> dict[Alvo, _Identidade]:
+        """Quem é cada alvo. De outro Workspace ou inexistente dá a mesma recusa.
+
+        As Companies são lidas todas de uma vez: uma leitura por Lead varre o Workspace a cada
+        um deles (#509).
+        """
+        lidas = self._empresas.ler_dos_alvos(
+            ws, [(a.tipo, a.id) for a in alvos], ("endereco",)
+        )
+        companies = {x["company_id"]: x for x in lidas["companies"]}
+        unidades = {x["establishment_id"]: x for x in lidas["unidades"]}
+        das_unidades = _por_company(lidas["unidades"])
+        apelidos = _por_company(lidas["apelidos"])
+        leituras = _por_company(lidas["leituras"])
         dominios = self._empresas.dominios_para_bloqueio(
-            ws, (company_id,), self.de_plataforma
-        )[company_id]
-        # O nome é da Company: a unidade sem CNPJ próprio vale o da raiz.
-        fontes = fontes_do_nome(
-            company["nome"], lida["apelidos"], cnpj or company["cnpj_raiz"]
+            ws, tuple(companies), self.de_plataforma
         )
-        return _Identidade(
-            company_id, company["nome"], cnpj, dominios, frozenset(fontes)
-        )
+        identidades: dict[Alvo, _Identidade] = {}
+        for alvo in alvos:
+            unidade = None
+            company_id: str | None = alvo.id
+            if alvo.tipo == "establishment":
+                unidade = unidades.get(alvo.id)
+                company_id = unidade["company_id"] if unidade else None
+            if company_id is None or company_id not in companies:
+                raise ExportacaoRecusada(CodigoDeRecusa.ALVO_DESCONHECIDO)
+            company = companies[company_id]
+            filiais = das_unidades.get(company_id, ())
+            cnpj = unidade["cnpj_completo"] if unidade else company["cnpj_raiz"]
+            # O nome é da Company: a unidade sem CNPJ próprio vale o da raiz.
+            fontes = fontes_do_nome(
+                company["nome"],
+                apelidos.get(company_id, ()),
+                cnpj or company["cnpj_raiz"],
+            )
+            enderecos = [x["endereco"] for x in filiais]
+            enderecos += [x["valor"] for x in leituras.get(company_id, ())]
+            identidades[alvo] = _Identidade(
+                company_id,
+                company["nome"],
+                cnpj,
+                dominios[company_id],
+                frozenset(fontes),
+                estabelecimentos=tuple(x["establishment_id"] for x in filiais),
+                enderecos=tuple(enderecos),
+            )
+        return identidades
 
     @staticmethod
     def de_plataforma(url: str) -> bool:
@@ -380,15 +512,11 @@ class Exportacoes:
 
         return _e_plataforma(url) or _agregador(url)
 
-    def _enderecos(self, ws: str, company_id: str) -> list[str]:
+    def _enderecos(self, ws: str, identidade: _Identidade) -> list[str]:
         """Endereços da Company e das unidades, de qualquer política. Só servem para comparar."""
-        lida = self._empresas.ler_empresa(ws, company_id, ("endereco",))
-        if lida is None:
-            raise ExportacaoRecusada(CodigoDeRecusa.ALVO_DESCONHECIDO)
-        valores = [x["endereco"] for x in lida["unidades"]]
-        valores += [x["valor"] for x in lida["leituras"]]
-        alvos = [("company", company_id)]
-        alvos += [("establishment", x["establishment_id"]) for x in lida["unidades"]]
+        valores = list(identidade.enderecos)
+        alvos = [("company", identidade.company_id)]
+        alvos += [("establishment", x) for x in identidade.estabelecimentos]
         for tipo, id_ in alvos:
             for claim_id in self._arm.claims_do_alvo(ws, tipo, id_, ("endereco",)):
                 valores += [v.valor for v in self._evidencias.historico(ws, claim_id)]
@@ -439,9 +567,9 @@ class Exportacoes:
         bloqueios: tuple[Bloqueio, ...],
         restritas: frozenset[str],
         colocacao: Colocacao | None,
+        identidade: _Identidade,
     ) -> Membro:
         alvo, oferta = unidade.alvo, unidade.oferta_id
-        identidade = self._identidade(ws, alvo)
         contatos = self._situacoes(ws, alvo, tuple(_NORMALIZAR), em)
         qualificacao = self._vigente(ws, alvo, oferta)
         id_ = qualificacao.qualification_id if qualificacao else None
@@ -530,7 +658,7 @@ class Exportacoes:
                 for s in self._situacoes(ws, unidade.alvo, _CAMPOS_VEDADOS, em).values()
                 for valor in (s.original, s.vigente)
             ],
-            self._enderecos(ws, identidade.company_id),
+            self._enderecos(ws, identidade),
         )
         lead.celulas.update(
             alvo_tipo=unidade.alvo.tipo,
@@ -680,7 +808,7 @@ class Exportacoes:
     def _fontes(self, ws: str, ligadas: "Iterable[EvidenciaDoClaim]") -> set[str]:
         """A política de frescor de cada Evidence: diz de qual fonte o trecho veio."""
         return {
-            self._evidencias._fonte_de_frescor(ws, e.evidencia.snapshot_id)
+            self._evidencias.fonte_de_frescor(ws, e.evidencia.snapshot_id)
             for e in ligadas
         }
 
@@ -743,6 +871,15 @@ class Exportacoes:
                 )
 
 
+def _por_company(
+    linhas: Sequence[Mapping[str, Any]],
+) -> dict[str, list[Mapping[str, Any]]]:
+    juntas: dict[str, list[Mapping[str, Any]]] = {}
+    for linha in linhas:
+        juntas.setdefault(linha["company_id"], []).append(linha)
+    return juntas
+
+
 def _e_texto(valor: object) -> bool:
     return isinstance(valor, str) and bool(valor.strip()) and len(valor) <= 200
 
@@ -759,6 +896,17 @@ def _conferir(unidades: Sequence[Unidade]) -> tuple[Unidade, ...]:
     if len(set(pedidas)) != len(pedidas):
         raise ExportacaoRecusada(CodigoDeRecusa.UNIDADE_REPETIDA)
     return pedidas
+
+
+def _so_quem_segue(previa: Previa, na_lista: Collection[tuple[str, str]]) -> Previa:
+    """Tira quem ia sair e já não está na lista. Quem já ficava fora continua com o motivo."""
+    return Previa(
+        tuple(
+            m
+            for m in previa.membros
+            if not m.incluido or (m.unidade.alvo.tipo, m.unidade.alvo.id) in na_lista
+        )
+    )
 
 
 def _contatos_conhecidos(
