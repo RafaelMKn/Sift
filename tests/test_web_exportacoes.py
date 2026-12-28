@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 import sys
 from contextlib import contextmanager
 from datetime import timedelta
@@ -21,9 +22,11 @@ from exportacao_suporte import EMAIL, OFERTA, TELEFONE, VALORES, Banco
 from raio_x.catalogo.modelo import fonte_osm, fonte_rfb
 from raio_x.cli import ligar_listas
 from raio_x.empresas import ServicoEmpresas
+from raio_x.exportar.servico import LIMITE
 from raio_x.listas import ContatosDoAlvo
 from raio_x.listas.lista import MotivoDoHistorico
 from raio_x.migracao_beta import WORKSPACE_BETA as WS
+from raio_x.oportunidades import Proposicao
 from raio_x.web.app import criar_app
 from raio_x.web.exportacoes import ExportacoesDaWeb
 
@@ -214,13 +217,20 @@ def test_lead_que_deixou_de_passar_entra_em_sairam(mundo):
 
 def test_lead_que_mudou_sai_com_o_valor_de_agora(mundo):
     pedido = mundo.pedido()
-    pedido["leads"][0]["assinatura"] = "0" * 64
+    nova = Proposicao(
+        hipotese="Atendimento por formulário.", pergunta="Quem responde os pedidos?"
+    )
+    # Outra citação é outra entrada da análise: a nova passa a valer, com o texto novo.
+    mundo.banco.analisar(
+        WS, mundo.alvos["b"], nova, citar=("canal_de_atendimento", "cadastro")
+    )
 
     corpo = mundo.cliente.post(ROTA, json=pedido).json()
 
-    assert ids(corpo["diferenca"]["mudaram"]) == [pedido["leads"][0]["alvo_id"]]
+    assert ids(corpo["diferenca"]["mudaram"]) == [mundo.alvos["b"].id]
     assert corpo["diferenca"]["sairam"] == []
     assert len(linhas(corpo["arquivo"])) == 2
+    assert corpo["arquivo"]["conteudo"].count(nova.hipotese) == 1
 
 
 def test_sem_ninguem_que_passe_nao_ha_arquivo_nem_entrega(mundo):
@@ -281,9 +291,35 @@ def test_recusa_sem_gravar_nem_citar_o_pedido(mundo, trocar, esperado):
 
 def test_limite_exato_nao_e_recusado_pelo_tamanho(mundo):
     pedido = mundo.pedido()
-    pedido["leads"] = pedido["leads"][:1] * 2000
+    pedido["leads"] = pedido["leads"][:1] * 500
 
     assert codigo(mundo.cliente.post(ROTA, json=pedido)) == (422, "unidade_repetida")
+
+
+@pytest.mark.parametrize("rota", [ROTA, PREVIA])
+def test_issue_509_um_lead_acima_do_limite_e_recusado_e_o_erro_diz_o_numero(
+    mundo, rota
+):
+    pedido = (
+        mundo.pedido() if rota == ROTA else {"list_id": LISTA, "leads": [mundo.lead()]}
+    )
+    pedido["leads"] = pedido["leads"][:1] * 501
+
+    resposta = mundo.cliente.post(rota, json=pedido)
+
+    assert codigo(resposta) == (422, "limite_excedido")
+    assert "500 Leads" in resposta.json()["detail"]["mensagem"]
+    assert mundo.registros() == (0, 0)
+
+
+def test_issue_509_a_tela_diz_o_mesmo_limite_que_a_api():
+    """A tela tem a própria frase para a recusa; o número dela não pode ficar para trás."""
+    arquivo = Path(__file__).parents[1] / "web/src/exportacoes/fonte.ts"
+    tela = arquivo.read_text(encoding="utf-8")
+
+    [numero] = re.findall(r'limite_excedido:\s*"[^"]*o limite é (\d+)\.', tela)
+
+    assert int(numero) == LIMITE
 
 
 @pytest.mark.parametrize(

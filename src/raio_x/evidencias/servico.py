@@ -663,7 +663,7 @@ class ServicoEvidencias:
             avaliacoes = (
                 politica.avaliar(
                     campo,
-                    self._fonte_de_frescor(ws, e.evidencia.snapshot_id),
+                    self.fonte_de_frescor(ws, e.evidencia.snapshot_id),
                     coletado_em=_coleta_da_evidencia(e.evidencia.coletada_em),
                     agora=agora,
                 )
@@ -684,7 +684,9 @@ class ServicoEvidencias:
             politica.hash,
         )
 
-    def _fonte_de_frescor(self, ws: str, snapshot_id: str) -> str:
+    def fonte_de_frescor(self, workspace_id: str, snapshot_id: str) -> str:
+        """A fonte da política de frescor que coletou o Snapshot. Desconhecida é recusada."""
+        ws = validar_workspace(workspace_id)
         snapshot = _do_workspace(
             self._obs.obter_snapshot(ws, snapshot_id), ws, "O Snapshot"
         )
