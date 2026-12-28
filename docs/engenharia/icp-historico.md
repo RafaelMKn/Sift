@@ -384,8 +384,9 @@ análise: Anthropic ativa e com chave.
   Se o histórico for trocado ou removido durante a chamada, nada é gravado e a resposta é
   `historico_mudou`. Se a leitura logo depois de gravar falhar, a resposta é erro, mas a proposta
   fica guardada: abrir a página de novo mostra a última da oferta, sem pedir outra.
-- **Prazo:** o [`prazo_s`](#parâmetros) da chamada vale por operação de rede. Uma resposta que
-  chega aos poucos pode passar dele e, quando chega tarde, é descartada como `prazo_esgotado`.
+- **Prazo:** o [`prazo_s`](#parâmetros) vale para a soma das tentativas e vai ao provedor como
+  tempo limite de cada operação de rede. Uma resposta que chega aos poucos pode passar dele e,
+  quando chega tarde, é descartada como `prazo_esgotado`.
 - **ICP:** nenhuma das duas rotas cria, altera ou ativa uma versão do cliente ideal.
 
 | Status | Códigos |
