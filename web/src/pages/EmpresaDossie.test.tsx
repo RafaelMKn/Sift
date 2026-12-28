@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Afirmacao, Dossie } from "../empresas/dossie";
+import type {
+  Afirmacao,
+  Dossie,
+  InvestigacaoDoDossie,
+} from "../empresas/dossie";
 import { DOSSIE_VAZIO, detalhe, json, recusa, servir } from "../test/empresas";
 import { renderComRota, screen, userEvent, within } from "../test/render";
 import Empresa from "./Empresa";
@@ -112,19 +116,38 @@ const DOSSIE: Dossie = {
   cobertura: [],
 };
 
+const ORCAMENTO = {
+  candidatos: 4,
+  sugestao: { acoes: 40, bytes: 8_388_608, tokens: 4000 },
+  ia_com_limite: true,
+  confirmado: null,
+  leitura_ativa: true,
+};
+
 function abrir(
   dossie: (pedido: RequestInit) => Response | Promise<Response> = () =>
     json(DOSSIE),
 ) {
-  servir(() => json(detalhe("a", "Exemplo")), dossie);
+  // Além da empresa, a tela lê o limite da prospecção para saber se a leitura
+  // de sites está ligada (issue 492).
+  servir(
+    (url) =>
+      url.pathname.startsWith("/api/prospeccoes/")
+        ? json(ORCAMENTO)
+        : json(detalhe("a", "Exemplo")),
+    dossie,
+  );
   return renderComRota(<Empresa />, {
     rota: "/empresas/a",
     caminho: "/empresas/:id",
   });
 }
 
-const regiao = async (name: string) =>
-  within(await screen.findByRole("region", { name }));
+// O bloco "Gates" é o que mais demora para aparecer numa máquina carregada.
+const regiao = async (name: string) => {
+  const espera = name === "Gates" ? { timeout: 5000 } : undefined;
+  return within(await screen.findByRole("region", { name }, espera));
+};
 
 describe("dossiê", () => {
   it("diz cada estado com um texto próprio e não mostra o valor restrito", async () => {
@@ -316,6 +339,10 @@ describe("gates e cobertura", () => {
     },
   );
 
+  // O bloqueio ativo vale até ser desfeito; requalificar não o resolve (issue 492).
+  const PORQUE =
+    "Há um bloqueio criado depois da última avaliação. Ele vale até ser desfeito.";
+
   it.each([
     ["blocked", "passou", "Bloqueio novo"],
     ["actionable", "passou", "Passou"],
@@ -330,12 +357,90 @@ describe("gates e cobertura", () => {
       const item = r.getByText("Bloqueios").closest("li") as HTMLElement;
       const gate = within(item);
       expect(gate.getByText(rotulo)).toBeInTheDocument();
-      expect(
-        r.queryByText("Há um bloqueio criado depois da última avaliação.") !==
-          null,
-      ).toBe(rotulo === "Bloqueio novo");
+      expect(r.queryByText(PORQUE) !== null).toBe(rotulo === "Bloqueio novo");
     },
   );
+
+  /** Bloqueios gravado como "passou", ao lado de outros dois gates gravados. */
+  const comBloqueio = (estado: string, ativo: boolean) => {
+    const dossie = comGates([
+      ["identidade", "passou", "atendido"],
+      ["fit", "falhou", "nao_atendido"],
+      ["bloqueios", "passou", "atendido"],
+    ]);
+    dossie.gates[0].estado = estado;
+    dossie.gates[0].bloqueio_ativo = ativo;
+    return dossie;
+  };
+  const gateDe = (escopo: ReturnType<typeof within>, nome: string) =>
+    within(escopo.getByText(nome).closest("li") as HTMLElement);
+  it.each(["actionable", "pending", "ineligible", "blocked", "stale"])(
+    "com situação %s e bloqueio ativo, diz Bloqueio novo e por quê, só em bloqueios",
+    async (estado) => {
+      abrir(() => json(comBloqueio(estado, true)));
+      const r = await regiao("Gates");
+      const bloqueios = gateDe(r, "Bloqueios");
+      expect(bloqueios.getByText("Bloqueio novo")).toBeInTheDocument();
+      expect(bloqueios.queryByText("Passou")).not.toBeInTheDocument();
+      expect(bloqueios.getByText(PORQUE)).toBeInTheDocument();
+      expect(r.queryByText(/requalific/i)).not.toBeInTheDocument();
+      expect(gateDe(r, "Identidade").getByText("Passou")).toBeInTheDocument();
+      expect(
+        gateDe(r, "Fit com a oferta").getByText("Falhou"),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it.each(["actionable", "pending", "ineligible", "stale"])(
+    "com situação %s e sem bloqueio ativo, bloqueios fica como gravado",
+    async (estado) => {
+      abrir(() => json(comBloqueio(estado, false)));
+      const r = await regiao("Gates");
+      expect(gateDe(r, "Bloqueios").getByText("Passou")).toBeInTheDocument();
+      expect(r.queryByText(PORQUE)).not.toBeInTheDocument();
+      expect(r.queryByText("Bloqueio novo")).not.toBeInTheDocument();
+    },
+  );
+
+  it("o bloqueio de uma oferta não passa para a outra", async () => {
+    const um = comGates([
+      ["fit", "passou", "atendido"],
+      ["bloqueios", "passou", "atendido"],
+    ]).gates[0];
+    const outra = comGates([
+      ["fit", "falhou", "nao_atendido"],
+      ["bloqueios", "passou", "atendido"],
+    ]).gates[0];
+    abrir(() =>
+      json({
+        ...DOSSIE,
+        gates: [
+          { ...um, oferta_id: "a", nome: "Oferta A", bloqueio_ativo: true },
+          { ...outra, oferta_id: "b", nome: "Oferta B" },
+        ],
+      }),
+    );
+    const r = await regiao("Gates");
+    const cartao = (oferta: string) =>
+      within(
+        r
+          .getByRole("heading", { name: `${oferta} · Empresa` })
+          .closest("li") as HTMLElement,
+      );
+    const a = cartao("Oferta A");
+    const b = cartao("Oferta B");
+    expect(
+      gateDe(a, "Bloqueios").getByText("Bloqueio novo"),
+    ).toBeInTheDocument();
+    expect(
+      gateDe(a, "Fit com a oferta").getByText("Passou"),
+    ).toBeInTheDocument();
+    expect(gateDe(b, "Bloqueios").getByText("Passou")).toBeInTheDocument();
+    expect(
+      gateDe(b, "Fit com a oferta").getByText("Falhou"),
+    ).toBeInTheDocument();
+    expect(b.queryByText("Bloqueio novo")).not.toBeInTheDocument();
+  });
 
   it("diz a ação que resolve e que não há qualificação", async () => {
     const dossie = comGates([["contato", "desconhecido", "sem_dado"]]);
@@ -462,5 +567,163 @@ describe("contatos da ficha", () => {
     const r = await regiao("Contatos (2)");
     expect(r.getByText("Contato bloqueado")).toBeInTheDocument();
     expect(r.getByText("livre@example.com")).toBeInTheDocument();
+  });
+});
+
+const investigacao = (
+  numero: number,
+  mudancas: Partial<InvestigacaoDoDossie> = {},
+): InvestigacaoDoDossie => ({
+  numero,
+  investigation_run_id: `inv-exemplo-${numero}`,
+  original_id: `inv-exemplo-${numero}`,
+  prospecting_run_id: "prospeccao-exemplo",
+  tipo: "prospeccao",
+  estado: "concluida",
+  data: QUANDO,
+  descartes: [],
+  ...mudancas,
+});
+
+describe("linha do tempo", () => {
+  const comInvestigacoes = (
+    investigacoes: InvestigacaoDoDossie[],
+    total = investigacoes.length,
+    linha_do_tempo: Dossie["linha_do_tempo"] = [],
+  ) => ({
+    ...DOSSIE,
+    investigacoes,
+    investigacoes_total: total,
+    linha_do_tempo,
+  });
+  const titulo = "Linha do tempo da investigação";
+  const AVISO =
+    /falhou ou foi cancelada antes da análise pode não aparecer aqui/;
+  const cartao = (escopo: ReturnType<typeof within>, nome: string) =>
+    within(
+      escopo.getByRole("heading", { name: nome }).closest("li") as HTMLElement,
+    );
+
+  it("mostra cada investigação com tipo, estado, data e os eventos dela", async () => {
+    abrir(() =>
+      json(
+        comInvestigacoes(
+          [
+            investigacao(3, { tipo: "atualizacao", estado: "rodando" }),
+            investigacao(2, { estado: "falhou" }),
+            investigacao(1, {
+              tipo: "migrada",
+              data: null,
+              original_id: null,
+              prospecting_run_id: null,
+            }),
+          ],
+          3,
+          [
+            {
+              investigacao: 2,
+              quando: QUANDO,
+              evento: "execucao_falhou",
+              motivo: "motivo_exemplo",
+            },
+            {
+              investigacao: 3,
+              quando: "2026-12-21T23:30:00+00:00",
+              evento: "execucao_iniciada",
+              motivo: null,
+            },
+          ],
+        ),
+      ),
+    );
+    const r = await regiao(titulo);
+    expect(r.getByText(AVISO)).toBeInTheDocument();
+    const nova = cartao(r, "Investigação 3 · Atualização");
+    expect(nova.getByText("Rodando")).toBeInTheDocument();
+    expect(nova.getByText("20/12/2026")).toBeInTheDocument();
+    expect(nova.getByRole("listitem")).toHaveTextContent(
+      "21/12/2026, 23:30 UTC · Investigação iniciada",
+    );
+    const meio = cartao(r, "Investigação 2 · Prospecção");
+    expect(meio.getByText("Falhou")).toBeInTheDocument();
+    expect(meio.getByRole("listitem")).toHaveTextContent(
+      "Investigação falhou · motivo: motivo_exemplo",
+    );
+    const migrada = cartao(r, "Investigação 1 · Migrada");
+    expect(migrada.getByText("data não informada")).toBeInTheDocument();
+    expect(migrada.queryByRole("listitem")).not.toBeInTheDocument();
+    expect(migrada.getByText("Nenhum evento registrado.")).toBeInTheDocument();
+    expect(r.queryByText(/que não aparec/)).not.toBeInTheDocument();
+  });
+
+  it("sem investigação, diz isso e mantém o aviso", async () => {
+    abrir(() => json(comInvestigacoes([])));
+    const r = await regiao(titulo);
+    expect(r.getByText("Nenhuma investigação registrada.")).toBeInTheDocument();
+    expect(r.getByText(AVISO)).toBeInTheDocument();
+    expect(r.queryByText(/Há mais/)).not.toBeInTheDocument();
+  });
+
+  const vinte = Array.from({ length: 20 }, (_, i) => investigacao(20 - i));
+
+  it.each([
+    [20, null],
+    [21, "Há mais 1 investigação antiga que não aparece aqui."],
+    [25, "Há mais 5 investigações antigas que não aparecem aqui."],
+  ])(
+    "com %i no total e 20 na tela, diz o que ficou fora",
+    async (total, frase) => {
+      abrir(() => json(comInvestigacoes(vinte, total)));
+      const r = await regiao(titulo);
+      expect(r.getAllByRole("heading", { level: 3 })).toHaveLength(20);
+      if (frase) expect(r.getByText(frase)).toBeInTheDocument();
+      else expect(r.queryByText(/Há mais/)).not.toBeInTheDocument();
+    },
+  );
+
+  it("diz motivo e quantidade de cada descarte, ou que não foi informado", async () => {
+    abrir(() =>
+      json(
+        comInvestigacoes([
+          investigacao(2, {
+            descartes: [
+              { decisao: "descartada", codigo: "duplicada", quantidade: 2 },
+              {
+                decisao: "negada",
+                codigo: "url_bloqueada_pelo_guardrail",
+                quantidade: 1,
+              },
+              { decisao: "negada", codigo: "codigo_novo", quantidade: 3 },
+            ],
+          }),
+          investigacao(1),
+        ]),
+      ),
+    );
+    const r = await regiao(titulo);
+    expect(
+      cartao(r, "Investigação 2 · Prospecção").getByText(
+        "Descarte: repetida (2); endereço bloqueado pelas regras de segurança (1); codigo_novo (3)",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      cartao(r, "Investigação 1 · Prospecção").getByText(
+        "Descarte: não informado",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("tipo ou estado que a tela não conhece não quebra nem vira invenção", async () => {
+    abrir(() =>
+      json(
+        comInvestigacoes([
+          investigacao(1, { tipo: "tipo_novo", estado: "estado_novo" }),
+        ]),
+      ),
+    );
+    const r = await regiao(titulo);
+    const unica = cartao(r, "Investigação 1 · tipo_novo");
+    expect(unica.getByText("Estado não reconhecido")).toBeInTheDocument();
+    expect(unica.queryByText("estado_novo")).not.toBeInTheDocument();
   });
 });

@@ -16,6 +16,27 @@
   opacity: 0.55;
 }
 
+/* Atualizar e Reanalisar: a confirmação fica logo abaixo do botão. */
+.empresas .emp-confirmacao {
+  display: grid;
+  gap: var(--ds-space-3);
+  padding-left: var(--ds-space-3);
+  border-left: 3px solid var(--ds-line-default);
+}
+.empresas .emp-opcoes {
+  display: grid;
+  gap: var(--ds-space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.empresas .emp-opcoes label {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-height: calc(36 * var(--u));
+}
+
 /* filtros */
 .empresas .emp-filtros {
   display: grid;

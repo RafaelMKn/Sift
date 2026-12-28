@@ -2,7 +2,7 @@
 import { vi } from "vitest";
 import { EM, empresaDoLead } from "./listas";
 
-/** As colunas fixas da versão 1 do arquivo. */
+/** As colunas fixas da versão 2 do arquivo. */
 const COLUNAS_DO_ARQUIVO = [
   "alvo_tipo",
   "alvo_id",
@@ -20,6 +20,7 @@ const COLUNAS_DO_ARQUIVO = [
   "data",
   "evidencia",
   "fonte",
+  "atribuicao",
 ];
 
 const celulasDe = (preenchidas: Record<string, string>) =>
@@ -77,7 +78,7 @@ export const resumo = (mudancas: Record<string, unknown> = {}) => ({
   criado_em: EM,
   criado_por: "sift-web",
   finalidade: "prospeccao_comercial",
-  versao_das_colunas: 1,
+  versao_das_colunas: 2,
   incluidos: 1,
   excluidos: 0,
   campos_omitidos: 0,
