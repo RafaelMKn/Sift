@@ -257,9 +257,10 @@ def test_issue_530_contato_na_emenda_de_dois_trechos_continua_retido(caso):
 
 def test_issue_530_corte_entre_trechos_nao_inventa_contato():
     """Um endereço livre partido ao meio não se leria: o corte não pode parti-lo."""
+    # O intervalo passa pelos dois primeiros cortes da página.
     soltos = [
         antes
-        for antes in range(430, 521)
+        for antes in range(200, 701)
         if _pagina_oculta(
             LIVRE,
             "a" * antes + " fale@example.net " + "a" * 300,
