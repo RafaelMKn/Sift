@@ -17,7 +17,8 @@ export const MOTIVOS_DE_EXCLUSAO: Record<string, string> = {
 
 /** Por que a marcação não foi feita, pelos códigos que vêm em `entrega.falha`. */
 export const FALHAS_DA_MARCACAO: Record<string, string> = {
-  lead_bloqueado: "um dos Leads do arquivo foi bloqueado",
+  lead_bloqueado:
+    "um dos Leads do arquivo está bloqueado ou não pôde ser conferido",
   banco_ocupado: "o Sift estava ocupado",
   vinculo_ausente: "um dos Leads do arquivo já não está na lista",
   lista_inexistente: "o Sift não encontrou a lista",
@@ -52,7 +53,7 @@ export const COLUNAS: Record<string, string> = {
   data: "Data",
   evidencia: "Evidência",
   fonte: "Fonte",
-  atribuicao: "Atribuição",
+  atribuicao: "Crédito das fontes",
   // Em `campos_omitidos`, o servidor nomeia o contato no singular.
   telefone: "Telefone",
   email: "E-mail",

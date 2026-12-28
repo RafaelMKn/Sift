@@ -124,7 +124,7 @@ describe("entrada só pela seleção com execuções", () => {
     ).toBeVisible();
   });
 
-  it("só a seleção aponta para a investigação fora da própria tela", () => {
+  it("fora da própria tela, só a seleção e a atualização pedida no dossiê apontam para a investigação", () => {
     const lista = fontes();
     expect(lista).toEqual(expect.arrayContaining(DA_TELA));
     const citam = lista.filter((a) =>
@@ -132,7 +132,9 @@ describe("entrada só pela seleção com execuções", () => {
         readFileSync(resolve(raiz, a), "utf8"),
       ),
     );
-    expect(citam.filter((a) => !daTela(a))).toEqual([
+    // O dossiê só mostra o link depois que a pessoa pede a atualização (issue 492).
+    expect(citam.filter((a) => !daTela(a)).sort()).toEqual([
+      "empresas/acoes/fonte.ts",
       "pages/ProspectarSelecionada.tsx",
     ]);
     expect(citam).toContain("App.tsx");
