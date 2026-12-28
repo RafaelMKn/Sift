@@ -370,3 +370,29 @@ def test_issue_543_secure_delete_vale_so_durante_o_apagamento(
     assert historico.ler_historico(WS_A) is None
     assert "historico_compactacao_adiada" in caplog.text
     assert MARCA not in caplog.text
+
+
+def test_issue_543_com_leitor_no_banco_a_compactacao_adiada_avisa(pasta, caplog):
+    """O leitor segura a foto: o checkpoint volta ocupado, sem erro, e fica para depois."""
+    banco = ArmazenamentoSqlite.abrir(pasta, busy_timeout_ms=100)
+    historico = HistoricoSqlite(banco)
+    historico.gravar_historico(
+        WS_A,
+        "h-a",
+        EM,
+        [aceita(n, f"{MARCA}-{n}.example.net", tipo="dominio") for n in range(2, 102)],
+        substitui=None,
+    )
+    banco.tx.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+
+    with sql_cru(pasta, pragmas=True) as leitor:
+        leitor.execute("BEGIN")
+        leitor.execute("SELECT count(*) FROM icp_historico").fetchone()
+        assert historico.remover_historico(WS_A, "h-a")
+        assert "historico_compactacao_adiada" in caplog.text
+        assert MARCA.encode() in bytes_do_banco(pasta)  # as páginas antigas ficam
+        assert historico.ler_historico(WS_A) is None
+
+    banco.fechar()  # a última conexão a fechar conclui o checkpoint
+    assert MARCA.encode() not in bytes_do_banco(pasta)
+    assert MARCA not in caplog.text

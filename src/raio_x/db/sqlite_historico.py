@@ -29,17 +29,24 @@ _CAMPOS = (
 _SECURE_DELETE = {0: "OFF", 1: "ON", 2: "FAST"}
 
 
-def compactar(conexao: sqlite3.Connection) -> None:
-    """Reescreve o arquivo e zera o WAL: o que foi apagado não fica em nenhum dos dois."""
+def compactar(conexao: sqlite3.Connection) -> bool:
+    """Reescreve o arquivo e zera o WAL: o que foi apagado não fica em nenhum dos dois.
+
+    `False` se outra conexão segura uma foto antiga: o checkpoint volta ocupado, sem erro, e o
+    SQLite o termina quando a última conexão fecha.
+    """
     conexao.execute("VACUUM")
-    conexao.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+    ocupado = conexao.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()[0][0]
+    return not ocupado
 
 
 def _compactar_se_der(conexao: sqlite3.Connection) -> None:
-    """A remoção já foi confirmada: com o banco em uso, a compactação fica para a próxima."""
+    """A remoção já foi confirmada: com o banco em uso, a compactação fica para depois."""
     try:
-        compactar(conexao)
+        feita = compactar(conexao)
     except sqlite3.OperationalError:
+        feita = False
+    if not feita:
         _LOG.warning("historico_compactacao_adiada")
 
 
