@@ -36,6 +36,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, NoReturn, Self, cast
@@ -69,8 +70,10 @@ from raio_x.provedores_ia import (
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from raio_x.execucao.analise_passos import IA
     from datetime import datetime
     from raio_x.execucao.exclusao_contato import Relatorio
+    from raio_x.execucao.proposta_icp import HistoricoComProposta
     from raio_x.web.confirmacoes import Confirmacoes
     from raio_x.db.sqlite import ArmazenamentoSqlite
     from raio_x.empresas import Alvo
@@ -804,25 +807,27 @@ def _raiz_do_catalogo(a) -> str | None:
     return a.catalogo or os.environ.get("SIFT_CATALOGO_RAIZ") or None
 
 
+def _ia_da_analise(saida: Path) -> "IA | None":
+    """A IA da análise e da proposta de cliente ideal; `None` se não há como usá-la."""
+    from raio_x.analise import cliente_anthropic
+    from raio_x.execucao.analise_passos import IA
+    from raio_x.provedores_ia import executar_estruturado
+
+    ajustes = ConfigIA(saida)
+    config = ajustes.ler()
+    if config["provedor_ativo"] != "anthropic":
+        return None  # só a Anthropic tem teto de tokens
+    if not ajustes.status_ia()["configurado"]:
+        return None
+    modelo = config["modelos"]["anthropic"]["analise"]
+    return IA("anthropic", modelo, cliente_anthropic(), executar_estruturado)
+
+
 def _analise_de(saida: Path, catalogo: str | None, workspace_id: str):
     """O que a análise durável precisa da composição: ofertas, cadastro e IA (#414)."""
     from raio_x.execucao.analise import ServicoAnalise, fonte_restrita_por_politica
 
     ofertas = _ofertas_do_portfolio(saida, workspace_id)
-
-    def ia():
-        from raio_x.analise import cliente_anthropic
-        from raio_x.execucao.analise_passos import IA
-        from raio_x.provedores_ia import executar_estruturado
-
-        ajustes = ConfigIA(saida)
-        config = ajustes.ler()
-        if config["provedor_ativo"] != "anthropic":
-            return None  # só a Anthropic tem teto de tokens na análise
-        if not ajustes.status_ia()["configurado"]:
-            return None
-        modelo = config["modelos"]["anthropic"]["analise"]
-        return IA("anthropic", modelo, cliente_anthropic(), executar_estruturado)
 
     @contextmanager
     def cadastro():
@@ -852,7 +857,7 @@ def _analise_de(saida: Path, catalogo: str | None, workspace_id: str):
             ofertas=ofertas,
             fonte_restrita=fonte_restrita_por_politica,
             ler_cadastro=cadastro,
-            ia=ia,
+            ia=partial(_ia_da_analise, saida),
         )
 
     return montar
@@ -1129,6 +1134,37 @@ def ligar_confirmacoes(
     return Confirmacoes(abrir)
 
 
+def ligar_historico(
+    saida: Path | str,
+    workspace_id: str = WORKSPACE_BETA,
+    *,
+    catalogo: str | None = None,
+) -> "HistoricoComProposta":
+    """Raiz de composição do histórico de ganhos e perdidos (#543, #544): uma conexão por uso."""
+    from raio_x.catalogo import abrir as abrir_catalogo
+    from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
+    from raio_x.execucao.proposta_icp import HistoricoComProposta
+    from raio_x.exportar import Exportacoes
+
+    raiz = Path(saida).resolve()
+    pasta = pasta_do_banco(raiz)
+
+    def ia_configurada() -> bool:
+        # A mesma regra da análise: só a Anthropic tem teto de tokens.
+        status = ConfigIA(raiz).status_ia()
+        return status["provedor_ativo"] == "anthropic" and status["configurado"]
+
+    return HistoricoComProposta(
+        workspace_id=workspace_id,
+        ia=partial(_ia_da_analise, raiz),
+        abrir=lambda: ArmazenamentoSqlite.abrir(pasta),
+        de_plataforma=Exportacoes.de_plataforma,
+        ofertas=_ofertas_do_portfolio(raiz, workspace_id),
+        catalogo=None if catalogo is None else lambda: abrir_catalogo(catalogo),
+        ia_configurada=ia_configurada,
+    )
+
+
 def _qualificacao_das_listas(
     saida: Path | str,
     workspace_id: str = WORKSPACE_BETA,
@@ -1315,6 +1351,7 @@ def _app_da_web(a, execucao):
             listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
             exportacoes=ligar_exportacoes(a.saida),
             confirmacoes=ligar_confirmacoes(a.saida),
+            historico_icp=ligar_historico(a.saida),
             investigacao=investigacao,
         )
     from raio_x.db.sqlite import pasta_do_banco
@@ -1330,6 +1367,7 @@ def _app_da_web(a, execucao):
         listas=ligar_listas(a.saida, **_qualificacao_das_listas(a.saida)),
         exportacoes=ligar_exportacoes(a.saida),
         confirmacoes=ligar_confirmacoes(a.saida),
+        historico_icp=ligar_historico(a.saida, catalogo=raiz),
     )
 
 

@@ -139,6 +139,7 @@ def test_so_conta_a_oferta_pedida():
         ({"posicoes": []}, "posicoes_invalidas"),
         ({"posicoes": {alvo("atende"): 0}}, "posicoes_invalidas"),
         ({"posicoes": {alvo("atende"): 1.0}}, "posicoes_invalidas"),
+        ({"posicoes": {alvo("atende"): True}}, "posicoes_invalidas"),
         ({"posicoes": {"atende": 1}}, "posicoes_invalidas"),
         ({"atendido": lambda *_: 1}, "atributo_invalido"),
     ],

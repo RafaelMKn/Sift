@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { semRepeticao } from "../execucoes/teclado";
 
 interface Props {
   titulo: string;
@@ -10,22 +11,23 @@ interface Props {
   refocar?: number;
   /** Sem campo de nome: o foco vai para o botão de confirmar. */
   semNome?: boolean;
+  /** O texto do botão que confirma. */
+  confirmar?: string;
+  /** Confirmar apaga algo: o botão avisa pela cor. */
+  apaga?: boolean;
   aoConfirmar: (autor: string) => void;
   aoCancelar: () => void;
   /** O que o rascunho muda, antes de confirmar. */
-  previa: ReactNode;
+  previa?: ReactNode;
 }
 
 export function Confirmacao(props: Props) {
   const { titulo, enviando, semNome } = props;
   const [autor, setAutor] = useState("");
   const campo = useRef<HTMLInputElement>(null);
-  const confirmar = useRef<HTMLButtonElement>(null);
+  const botao = useRef<HTMLButtonElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `refocar` pede o foco de novo
-  useEffect(
-    () => (campo.current ?? confirmar.current)?.focus(),
-    [props.refocar],
-  );
+  useEffect(() => (campo.current ?? botao.current)?.focus(), [props.refocar]);
   const pronto = semNome || autor.trim() !== "";
 
   return (
@@ -56,13 +58,19 @@ export function Confirmacao(props: Props) {
       )}
       <div className="est-acoes">
         <button
-          ref={confirmar}
-          className="btn"
+          ref={botao}
+          className={props.apaga ? "btn danger" : "btn"}
           type="submit"
           disabled={!pronto}
           aria-disabled={enviando || props.invalida}
+          // O gesto que abriu a confirmação não confirma: nem o Enter segurado,
+          // nem o segundo clique do duplo clique (detail > 1).
+          onKeyDown={semRepeticao}
+          onClick={(e) => {
+            if (e.detail > 1) e.preventDefault();
+          }}
         >
-          Confirmar ativação
+          {props.confirmar ?? "Confirmar ativação"}
         </button>
         <button
           className="btn ghost"

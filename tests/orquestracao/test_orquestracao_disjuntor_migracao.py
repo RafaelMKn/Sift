@@ -49,6 +49,7 @@ def test_issue_216_0009_preserva_esquema_e_dados_e_nao_reaplica(conexao) -> None
         "0018_confirmacao_de_site",
         "0019_preparacao_por_empresa",
         "0020_exclusao_de_contato",
+        "0021_icp_historico",
     ]
     assert sem_os_trocados(antes) <= set(conexao.iterdump())
     assert conexao.execute("PRAGMA foreign_key_check").fetchall() == []

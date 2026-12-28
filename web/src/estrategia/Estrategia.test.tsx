@@ -1,3 +1,4 @@
+import { act, fireEvent } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MSG_FORMATO, MSG_SEM_REDE } from "../empresas/fonte";
 import { renderComRota, screen, userEvent, within } from "../test/render";
@@ -92,9 +93,25 @@ afterEach(() => {
   previa = null;
 });
 
+/** Sem histórico de vendas: a página pede, e estes testes não são sobre ele. */
+const SEM_HISTORICO = {
+  historico: null,
+  parametros: {
+    versao: "h1",
+    hipotese: true,
+    minimo_amostra: 10,
+    topo: 20,
+    maximo_de_linhas: 2000,
+    limite_de_tokens: 75000,
+  },
+  catalogo_ligado: true,
+  ia_configurada: false,
+};
+
 /** Responde a leitura com o estado atual e cada envio com o próximo da fila. */
 function servir(estado: () => Dados, ...envios: Array<() => Response>) {
   const pedido = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (_url === "/api/icp/historico") return json(SEM_HISTORICO);
     if (init?.method !== "POST")
       return _url.includes("/previa")
         ? (previa?.() ??
@@ -319,6 +336,43 @@ describe("pesos", () => {
       }),
     ).toBeVisible();
     expect(envios()).toEqual([["/api/estrategia/pesos/rascunho", OUTROS]]);
+  });
+
+  it("o Enter segurado que abre a confirmação não ativa os pesos", async () => {
+    const envios = servir(
+      () => COM_PESOS,
+      () => json(COM_PESOS),
+    );
+    abrir();
+    const ativar = await screen.findByRole("button", {
+      name: "Ativar a versão 2 dos pesos",
+    });
+    ativar.focus();
+    await userEvent.keyboard("{Enter>8/}");
+    expect(botao("Confirmar ativação")).toHaveFocus();
+    expect(envios()).toEqual([]);
+  });
+
+  it("o segundo clique do duplo clique não ativa os pesos", async () => {
+    const envios = servir(
+      () => COM_PESOS,
+      () => json(COM_PESOS),
+    );
+    abrir();
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Ativar a versão 2 dos pesos",
+      }),
+    );
+    fireEvent.click(botao("Confirmar ativação"), { detail: 2 });
+    // A ativação confere a prévia antes de enviar: espera essa volta.
+    await act(() => new Promise((ok) => setTimeout(ok)));
+    expect(envios()).toEqual([]);
+    await userEvent.click(botao("Confirmar ativação"));
+    expect(
+      await screen.findByText("Pesos na versão 2 ativados."),
+    ).toHaveFocus();
+    expect(envios()).toHaveLength(1);
   });
 
   it("ativa depois da confirmação, sem pedir nem enviar nome", async () => {

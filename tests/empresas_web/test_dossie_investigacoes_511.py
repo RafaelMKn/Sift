@@ -965,6 +965,7 @@ def test_banco_no_0018_recebe_o_indice_sem_perder_dado(tmp_path):
         assert aplicar_migracoes(db, transacional) == [
             "0019_preparacao_por_empresa",
             "0020_exclusao_de_contato",
+            "0021_icp_historico",
         ]
         assert sem_os_trocados(antes) <= set(db.iterdump())
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []

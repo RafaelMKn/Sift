@@ -309,6 +309,7 @@ def test_0008_preserva_esquema_e_dados_da_0007_e_nao_reaplica(conexao_0007):
         "0018_confirmacao_de_site",
         "0019_preparacao_por_empresa",
         "0020_exclusao_de_contato",
+        "0021_icp_historico",
     ]
     assert sem_os_trocados(antes) <= set(tx.iterdump())
     assert tx.execute("PRAGMA foreign_key_check").fetchall() == []
