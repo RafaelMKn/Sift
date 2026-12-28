@@ -8,15 +8,19 @@ reservado fica no checkpoint do item; quem retoma cobra esse valor antes de tent
 import hashlib
 import copy
 import json
+import sqlite3
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from itertools import takewhile
 from typing import Any
 
 from raio_x import claims_site, proposicao_ia
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.db.sqlite_analise import AnaliseSqlite
+from raio_x.db.sqlite_base import traduzir_erro
 from raio_x.db.sqlite_em_lote import ArmazenamentoEmLote
 from raio_x.db.sqlite_leituras import LeiturasSqlite
 from raio_x.db.sqlite_orcamento import OrcamentoSqlite
@@ -27,6 +31,7 @@ from raio_x.discovery import (
     ResolvedorDeEmpresas,
 )
 from raio_x.empresas import Alvo, ServicoEmpresas
+from raio_x.erros import BancoOcupado
 from raio_x.evidencias import (
     ServicoEvidencias,
     SituacaoDoClaim,
@@ -101,6 +106,12 @@ _RECURSOS = {
 _DA_QUALIFICACAO = (Passo.QUALIFICAR, Passo.ORDENAR)
 # A execução que só requalifica uma prospecção (#327).
 _REQUALIFICACAO = "req-"
+# A que falhou por banco ocupado volta (#499): 3 tentativas no total, com espera entre elas.
+_ESPERAS_DA_REQUALIFICACAO = (timedelta(seconds=30), timedelta(minutes=2))
+# O que fica gravado é um código de `MOTIVOS_DE_FALHA`, nunca o texto da exceção.
+_FALHA_PASSAGEIRA = "tempo_esgotado"
+_FALHA_PERMANENTE = "erro_interno"
+_EVENTO_DE_FALHA = "requalificacao_falhou"
 _DECISIVOS = (Passo.PREPARAR, Passo.OPORTUNIDADE)
 # Falhas que um novo pedido de reanálise tenta de novo, sem a oferta mudar.
 _PASSAGEIRAS = frozenset(
@@ -221,6 +232,66 @@ def _serializar(conteudo: analise_passos.Conteudo) -> Any:
             return {g.nome: g.cobertura for g in conteudo.grupos}
 
 
+# ------------------------------------------------------------------ requalificação
+def requalificacao_devida(
+    arm: ArmazenamentoSqlite,
+    workspace_id: str,
+    prospecting_run_id: str,
+    ofertas: Sequence[OfertaAnalisada],
+) -> tuple[str, datetime | None] | None:
+    """A requalificação que a prospecção ainda pede: o id e desde quando pode rodar.
+
+    O id leva a marca do contexto e das ofertas que os alvos usam, com ou sem mudança, e um número
+    que só cresce: a oferta que volta ao que era pede outra. `None` quando não há o que fazer.
+    """
+    db = AnaliseSqlite(arm, workspace_id)
+    marcas = {o.oferta_id: reanalise.marca(o) for o in ofertas}
+    lidas = db.ofertas_usadas(prospecting_run_id, Passo.PREPARAR)
+    partes = json.dumps(
+        [
+            workspace_id,
+            prospecting_run_id,
+            db.contexto_da_qualificacao(),
+            [[o, marcas.get(o)] for o in sorted({oferta for *_, oferta in lidas})],
+        ]
+    )
+    marca = _REQUALIFICACAO + hashlib.sha256(partes.encode()).hexdigest() + "-"
+    anteriores = db.requalificacoes_da_prospeccao(prospecting_run_id)
+    nova = f"{marca}{len(anteriores) + 1}"
+    ultima = (
+        arm.execucao.obter_execucao(workspace_id, anteriores[0]) if anteriores else None
+    )
+    # Tentativas já feitas deste pedido: as mais novas, em sequência, com a mesma marca.
+    feitas = sum(1 for _ in takewhile(lambda run: run.startswith(marca), anteriores))
+    if ultima is None or not feitas:
+        return nova, None
+    if (
+        ultima["estado"] != "falhou"
+        or ultima["motivo"] != _FALHA_PASSAGEIRA
+        or feitas > len(_ESPERAS_DA_REQUALIFICACAO)
+    ):
+        return None
+    fim = datetime.fromisoformat(str(ultima["terminada_em"]))
+    return nova, fim + _ESPERAS_DA_REQUALIFICACAO[feitas - 1]
+
+
+def _motivo_da_falha(erro: Exception) -> str:
+    # A renovação da posse, por exemplo, levanta o erro do SQLite sem traduzir.
+    lido = traduzir_erro(erro) if isinstance(erro, sqlite3.Error) else erro
+    return _FALHA_PASSAGEIRA if isinstance(lido, BancoOcupado) else _FALHA_PERMANENTE
+
+
+def _tentar(
+    falhas: dict[Alvo | None, str], alvo: Alvo | None, passo: Callable[[], object]
+) -> None:
+    """Roda o passo e guarda só o código da falha; a passageira vale sobre a permanente."""
+    try:
+        passo()
+    except Exception as erro:  # noqa: BLE001 — nem a exceção nem a entrada saem da execução.
+        if falhas.get(alvo) != _FALHA_PASSAGEIRA:
+            falhas[alvo] = _motivo_da_falha(erro)
+
+
 class ServicoAnalise:
     """Uma instância por conexão e por Workspace. Também é a porta de armazenamento e de tokens."""
 
@@ -298,21 +369,24 @@ class ServicoAnalise:
         return abertas[0] if abertas else self._criar_requalificacao()
 
     def _criar_requalificacao(self) -> str | None:
-        """Uma execução por prospecção e contexto. Sem ICP ativo, nenhuma."""
+        """Uma execução por prospecção, contexto e ofertas usadas. Sem ICP ativo, nenhuma."""
         with self.arm.execucao.transacao():
             if not self._qualificacao.icp_ativo():
                 return None
-            contexto = self._db.contexto_da_qualificacao()
+            ofertas = self._ofertas()
             for p in self._db.prospeccoes_analisadas(Passo.PREPARAR):
-                partes = json.dumps([self.ws, p, contexto])
-                run = _REQUALIFICACAO + hashlib.sha256(partes.encode()).hexdigest()
-                # O instante muda a cada chamada: repetir o id na inserção seria conflito (#480).
-                if self.arm.execucao.obter_execucao(self.ws, run) is None:
-                    self.arm.execucao.inserir_execucao(
-                        self.ws, run, "prospeccao", p, instante_iso(self.agora())
-                    )
-                    self.ciclo.eventos.registrar_criacao(self.ws, run)
-                    return run
+                devida = requalificacao_devida(self.arm, self.ws, p, ofertas)
+                if devida is None:
+                    continue
+                run, desde = devida
+                # Em espera da nova tentativa: as outras prospecções seguem.
+                if desde is not None and self.agora() < desde:
+                    continue
+                self.arm.execucao.inserir_execucao(
+                    self.ws, run, "prospeccao", p, instante_iso(self.agora())
+                )
+                self.ciclo.eventos.registrar_criacao(self.ws, run)
+                return run
         return None
 
     def _requalificar(self, run: str) -> None:
@@ -331,19 +405,16 @@ class ServicoAnalise:
             if linha["estado"] == "na_fila":
                 self.ciclo.iniciar(self.ws, run)
             prospeccao = str(linha["prospecting_run_id"])
-            if not self._requalificar_alvos(prospeccao, run, posse, geracao):
-                return
-            self.ciclo.concluir(self.ws, run)
-        except Exception:  # noqa: BLE001 — nem a exceção nem a entrada saem da execução.
-            self.ciclo.falhar(self.ws, run, "erro_interno")
+            falhas = self._requalificar_alvos(prospeccao, run, posse, geracao)
+            if falhas is not None:
+                self._encerrar_requalificacao(run, falhas)
+        except Exception as erro:  # noqa: BLE001 — nem a exceção nem a entrada saem da execução.
+            self._encerrar_requalificacao(run, {None: _motivo_da_falha(erro)})
         finally:
             posse.soltar(run, geracao)
 
-    def _requalificar_alvos(
-        self, prospeccao: str, run: str, posse: PosseSqlite, geracao: int
-    ) -> bool:
-        """`False` quando a posse se perdeu no meio: outro condutor recomeça."""
-        # O escopo da análise mais nova de cada alvo nesta prospecção: a ligação é dela.
+    def _alvos_da_prospeccao(self, prospeccao: str) -> dict[Alvo, str]:
+        """Cada alvo analisado e o escopo da análise mais nova dele: a ligação é dela."""
         alvos: dict[Alvo, str] = {}
         for analise in self._db.analises_da_prospeccao(prospeccao, Passo.PREPARAR):
             gravado = analise["resultado_parcial"]
@@ -352,15 +423,65 @@ class ServicoAnalise:
             alvo_lido = _plano_de(json.loads(gravado)["conteudo"]).resolucao.alvo
             if alvo_lido is not None:
                 alvos[alvo_lido] = str(analise["escopo"])
-        ofertas = [o.oferta_id for o in self._ofertas()]
+        return alvos
+
+    def _requalificar_alvos(
+        self, prospeccao: str, run: str, posse: PosseSqlite, geracao: int
+    ) -> dict[Alvo | None, str] | None:
+        """O código da falha de cada alvo, ou `None` para o que não é de um alvo só.
+
+        Um alvo que falha não impede os seguintes. Devolve `None`, sem mais nada, quando a posse
+        se perdeu no meio: outro condutor recomeça.
+        """
+        alvos = self._alvos_da_prospeccao(prospeccao)
+        atuais = [o.oferta_id for o in self._ofertas()]
+        # Oferta que saiu do Portfólio: quem a usa é requalificado para ela também.
+        sairam: dict[Alvo, list[str]] = {}
+        for tipo, alvo_id, oferta_id in self._db.ofertas_usadas(
+            prospeccao, Passo.PREPARAR
+        ):
+            if oferta_id not in atuais:
+                sairam.setdefault(Alvo(tipo, alvo_id), []).append(oferta_id)
+        falhas: dict[Alvo | None, str] = {}
         for alvo_da_vez, escopo in alvos.items():
             if not posse.renovar(run, geracao, _LEASE_S):
-                return False
-            for oferta_id in ofertas:
-                self._qualificacao.qualificar(alvo_da_vez, oferta_id, escopo=escopo)
-        for oferta_id in ofertas:
-            self._qualificacao.ranquear(oferta_id)
-        return True
+                return None
+            for oferta_id in [*atuais, *sairam.get(alvo_da_vez, [])]:
+                passo = partial(
+                    self._qualificacao.qualificar,
+                    alvo_da_vez,
+                    oferta_id,
+                    escopo=escopo,
+                )
+                _tentar(falhas, alvo_da_vez, passo)
+        for oferta_id in atuais:
+            _tentar(falhas, None, partial(self._qualificacao.ranquear, oferta_id))
+        return falhas
+
+    def _encerrar_requalificacao(
+        self, run: str, falhas: dict[Alvo | None, str]
+    ) -> None:
+        """Conclui, ou falha gravando um evento por alvo que falhou, só com ids e códigos."""
+        with self.ciclo.eventos.transacao():
+            if not falhas:
+                self.ciclo.concluir(self.ws, run)
+                return
+            for alvo_falho, motivo in falhas.items():
+                de_quem = (
+                    {}
+                    if alvo_falho is None
+                    else {"alvo_tipo": alvo_falho.tipo, "alvo_id": alvo_falho.id}
+                )
+                self.ciclo.eventos.registrar(
+                    self.ws, run, _EVENTO_DE_FALHA, {"motivo": motivo} | de_quem
+                )
+            self.ciclo.falhar(
+                self.ws,
+                run,
+                _FALHA_PASSAGEIRA
+                if _FALHA_PASSAGEIRA in falhas.values()
+                else _FALHA_PERMANENTE,
+            )
 
     def _passo_da_qualificacao(self, run: str, item: WorkItem) -> ResultadoDoPasso:
         passo = Passo(item.acao)

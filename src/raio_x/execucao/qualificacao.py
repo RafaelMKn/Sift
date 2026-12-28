@@ -8,7 +8,7 @@ Contrato: `docs/engenharia/gates-da-qualificacao.md`.
 
 import json
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -31,10 +31,12 @@ from raio_x.qualificacao import (
     Estado,
     Gate,
     Icp,
+    MotivoDeStale,
     Qualification,
     QualificationPolicy,
     Referencia,
     Resultado,
+    StaleQualification,
     TipoDeReferencia,
     conferir_validade,
     qualificar as avaliar_gates,
@@ -905,6 +907,13 @@ class ServicoQualificacao:
         agora = self._montar(coleta.dados, chave).entrada
         if agora.bloqueios is not None and agora.bloqueios.bloqueado:
             return Situacao(lida, Estado.BLOCKED)
+        if coleta.dados.oportunidade_vencida:
+            # A oferta mudou ou saiu do Portfólio: até a Reanalisar, não é acionável (#499).
+            mudada = StaleQualification(
+                **{f.name: getattr(lida, f.name) for f in fields(Qualification)},
+                motivos_de_stale=(MotivoDeStale.REFERENCIA_MUDOU,),
+            )
+            return Situacao(mudada, Estado.STALE)
         if agora.identidade is None or agora.identidade.atendido is not True:
             # A identidade cita a Evidence, que não muda quando uma pessoa corrige o CNPJ.
             identidade = {

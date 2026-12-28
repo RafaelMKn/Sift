@@ -80,7 +80,9 @@ Campos: `uf`, `municipio_codigo`, `cnae_principal`, `perfil_social`, `telefone`,
 Sem ICP ativo, nada é gravado.
 
 - **No fim da análise:** com ICP ativo, os passos `qualificar` e `ordenar` entram depois do briefing, um por oferta.
-- **Quando algo muda:** ativar ICP, política ou pesos, criar ou desfazer bloqueio, confirmar um site ou desfazer a confirmação e corrigir Claim. O worker da análise percebe pela contagem desses registros e cria uma execução `req-` por prospecção e contexto. Até ela rodar, a leitura já mostra `stale` ou `blocked`. O atraso é o do ciclo do worker, de até 30 segundos.
+- **Quando algo muda:** ativar ICP, política ou pesos, criar ou desfazer bloqueio, confirmar um site ou desfazer a confirmação, corrigir Claim e alterar ou remover do Portfólio uma oferta que algum alvo usa (com oportunidade gravada para ela). Oferta nova não refaz nada. O worker da análise percebe pela contagem desses registros e pelo texto das ofertas usadas, e cria uma execução `req-` por prospecção. Até ela rodar, a leitura já mostra `stale` ou `blocked`. O atraso é o do ciclo do worker, de até 30 segundos.
+- **Oferta mudada ou removida (#499):** o Lead ligado a ela deixa de ser `actionable` já na leitura (`stale`, motivo `referencia_mudou`). A requalificação não usa IA e grava o gate `oportunidade` como vencido. O Lead só volta a `actionable` depois da [reanálise](analise.md#reanálise-quando-o-portfólio-muda) ou quando a oferta volta a ser como era.
+- **Falha na requalificação (#499):** um alvo que falha não impede os seguintes. A execução termina `falhou`, com um evento `requalificacao_falhou` por alvo, só com ids e o `motivo`; a falha do ranking ou da execução inteira não leva alvo. Banco ocupado (`tempo_esgotado`) é tentado de novo, até 3 tentativas no total, com espera de 30 segundos e de 2 minutos, mesmo que o app reinicie no meio. Outra falha (`erro_interno`) não é tentada de novo: a prospecção volta na próxima mudança de contexto ou de oferta usada.
 
 ### Leitura na API
 

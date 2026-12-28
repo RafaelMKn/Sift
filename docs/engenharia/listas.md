@@ -117,7 +117,7 @@ As rotas ficam em `raio_x.web.listas` e a `cli` as liga com `ligar_listas`. O Wo
 
 ## Acionáveis na ordem do ranking (#481)
 
-- **Quem entra.** Só o Lead presente na lista cuja qualificação vigente é `actionable` (os oito gates `passou`, não vencida) e sem bloqueio ativo. Ela é conferida a cada leitura: mudar o ICP, uma evidência ou uma oferta tira o Lead até ele ser requalificado.
+- **Quem entra.** Só o Lead presente na lista cuja qualificação vigente é `actionable` (os oito gates `passou`, não vencida) e sem bloqueio ativo. Ela é conferida a cada leitura: mudar o ICP ou uma evidência tira o Lead até ele ser requalificado; mudar ou remover uma oferta o tira até a [reanálise](analise.md#reanálise-quando-o-portfólio-muda) ou até a oferta voltar a ser como era.
 - **Ordem.** A posição do Lead no ranking vigente da oferta, devolvida em `posicao`. Uma posição calculada sobre outra qualificação do alvo não vale: o Lead vai para o fim, com `posicao` nula. Entre os sem posição vale a ordem de alvo e escopo.
 - **Filtros.** `uf` (duas letras), `ja_entregue` (`true` ou `false`) e `q` (palavras do nome da empresa, sem acento nem caixa). Valem juntos.
 - **Total e páginas.** `total` conta os acionáveis da lista inteira com os mesmos filtros; `nao_conferidos` não entra na conta e é paginado depois deles.
@@ -128,7 +128,7 @@ As rotas ficam em `raio_x.web.listas` e a `cli` as liga com `ligar_listas`. O Wo
 
 `POST /api/listas/de-prospeccao` recebe `list_id`, `nome`, `oferta_id` e `prospecting_run_id`, todos obrigatórios, e grava os Leads no escopo `padrao`, com o motivo `resultado_congelado`.
 
-- **Concluída** quer dizer: seleção feita e nenhuma investigação, análise ou requalificação por fazer. Antes disso, `409 prospeccao_nao_concluida`.
+- **Concluída** quer dizer: seleção feita e nenhuma investigação, análise ou requalificação por fazer, contando a nova tentativa que ainda vem. Antes disso, `409 prospeccao_nao_concluida`.
 - **Quem entra.** Todo alvo da prospecção com qualificação gravada para a oferta, em qualquer situação; `/acionaveis` filtra na leitura. `sem_qualificacao` diz quantos ficaram fora por não ter uma. Se nenhum tem, `409 prospeccao_sem_leads`, e não se cria lista vazia.
 - **Tudo ou nada.** O limite de Leads por pedido das outras rotas não corta esta criação.
 - **Repetir** o mesmo pedido devolve a mesma lista, com `criada: false`, sem gravar: um Lead retirado não volta. Com o mesmo `list_id` e outra oferta, outro nome ou outros Leads, `409 lista_ja_existe`. "Outros Leads" quer dizer que algum Lead do pedido não entrou na lista por uma prospecção. Se todos os Leads de outra prospecção já entraram assim, ela devolve a lista existente, com `criada: false`.
