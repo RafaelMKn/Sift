@@ -2,6 +2,7 @@
 
 import copy
 import json
+import logging
 import time
 from collections.abc import Callable, Sequence
 from contextlib import nullcontext, suppress
@@ -29,7 +30,11 @@ from raio_x.execucao.captura import (
 )
 from raio_x.execucao.ciclo import Ciclo
 from raio_x.execucao.eventos import agora_utc, instante_iso, novo_id
-from raio_x.execucao.exclusao_contato import Reconhecedor, descartar_lidas
+from raio_x.execucao.exclusao_contato import (
+    Reconhecedor,
+    descartar_lidas,
+    retomar_descarte,
+)
 from raio_x.execucao.fila import Fila
 from raio_x.execucao.grafo import ServicoGrafo
 from raio_x.execucao.investigacao_limites import LimitesDaInvestigacao
@@ -70,6 +75,7 @@ from raio_x.execucao.prospeccao_modelo import (
     ProspeccaoInexistente,
 )
 from raio_x.guardrails_url import avaliar_url
+from raio_x.observabilidade import NOME_LOGGER
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.orquestracao import (
     BudgetLedger,
@@ -89,6 +95,8 @@ from raio_x.site.extracao import Campo
 from raio_x.site.manifesto import FONTE_SITES, MANIFESTO
 from raio_x.site.rede import Resolvedor, resolver_sistema
 from raio_x.site.transporte import EstadoPorDominio, Limites, Transporte
+
+_LOG = logging.getLogger(f"{NOME_LOGGER}.execucao")
 
 
 class _FilaInvestigacao(Fila):
@@ -920,6 +928,7 @@ class ServicoInvestigacao:
         )
 
     def proxima(self) -> str | None:
+        self._retomar_descarte()
         if self.transporte is None:
             return None
         agora = self.agora()
@@ -966,6 +975,16 @@ class ServicoInvestigacao:
             lidas[p] = self._meta_atingida(p)
         return lidas[p]
 
+    def _retomar_descarte(self) -> None:
+        """A falha fica no log, sem a mensagem, e não segura a fila: a volta seguinte tenta."""
+        try:
+            retomar_descarte(self.arm, self.ws, agora=self.agora)
+        except Exception as erro:  # noqa: BLE001 — a mensagem pode repetir o contato.
+            _LOG.warning(
+                "descarte_por_exclusao_pendente",
+                extra={"tipo_erro": type(erro).__name__},
+            )
+
     def _cancelar_sem_ler(self, run: str, alvos: set[tuple[str, str]]) -> None:
         """Cancela sem ler o site e descarta o que a investigação já tinha guardado (#477)."""
         analises = AnaliseSqlite(self.arm, self.ws)
@@ -975,6 +994,7 @@ class ServicoInvestigacao:
 
     def executar(self, investigation_run_id: str) -> None:
         run = investigation_run_id
+        self._retomar_descarte()
         if self.transporte is None:
             return
         if self.analise is not None:

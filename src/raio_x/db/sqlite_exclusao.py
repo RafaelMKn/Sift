@@ -298,6 +298,32 @@ def anotadas(tx: sqlite3.Connection, ws: str, alvo: Alvo) -> set[str]:
 
 
 @traduzindo
+def anotadas_guardadas(
+    tx: sqlite3.Connection, snap: sqlite3.Connection, ws: str
+) -> set[str]:
+    """As páginas ligadas a uma exclusão em vigor que ainda têm o conteúdo guardado."""
+    anotadas = [
+        sha
+        for (sha,) in tx.execute(
+            "SELECT DISTINCT p.sha256 FROM exclusao_de_contato_pagina p"
+            " JOIN exclusao_de_contato e USING (workspace_id, exclusao_id)"
+            " WHERE e.workspace_id = ? AND e.desfeita_em IS NULL",
+            (ws,),
+        )
+    ]
+    if not anotadas:
+        return set()
+    return {
+        sha
+        for (sha,) in snap.execute(
+            "SELECT sha256 FROM conteudo WHERE workspace_id = ?"
+            " AND sha256 IN (SELECT value FROM json_each(?))",
+            (ws, json.dumps(anotadas)),
+        )
+    }
+
+
+@traduzindo
 def paginas_do_run(
     tx: sqlite3.Connection, ws: str, execucao: str, fontes: Collection[str]
 ) -> set[str]:

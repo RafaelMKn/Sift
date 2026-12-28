@@ -94,6 +94,12 @@ _OUTRO_NUMERO = re.compile(
 )
 # CEP escrito sem a palavra; com um DDD antes, o mesmo formato é telefone.
 _CEP_SOLTO = re.compile(r"(?<![0-9])[0-9]{2}\.?[0-9]{3}-[0-9]{3}(?![0-9]|[.-][0-9])")
+# A escrita de um CNPJ: os 14 dígitos corridos, ou com a raiz separada da filial.
+_CNPJ_ESCRITO = re.compile(
+    r"[0-9]{14}"
+    r"|[0-9]{2}(?: *\. *| +)?[0-9]{3}(?: *\. *| +)?[0-9]{3}(?: */ *| +)"
+    r"[0-9]{4}(?: *- *| +)?[0-9]{2}"
+)
 _DDD_ANTES = re.compile(r"(?:\(0?[1-9][0-9]\) ?|(?<![0-9])0?[1-9][0-9][ -])$")
 _DDD_DEPOIS = re.compile(r" ?\(0?([1-9][0-9])\)(?! ?[0-9])")
 # O que pode vir antes do número no mesmo grupo de dígitos: país, tronco e operadora.
@@ -196,6 +202,15 @@ def _cnpj(digitos: str) -> bool:
     except IdentidadeInvalida:
         return False
     return True
+
+
+def _so_cnpj(escrito: str, digitos: str) -> bool:
+    """Confere, está escrito como CNPJ e o produto não lê telefone no trecho."""
+    return bool(
+        _CNPJ_ESCRITO.fullmatch(escrito.lstrip("("))
+        and _cnpj(digitos)
+        and not extrair_contatos(escrito)["telefones"]
+    )
 
 
 def _barras(achado: re.Match[str]) -> str:
@@ -452,8 +467,8 @@ class _Contatos:
                 for g in _GRUPO.finditer(trecho[0])
             ]
             digitos = "".join(g for g, _, _ in grupos)
-            # Nenhum telefone conhecido tem menos de 8 dígitos; 14 válidos são um CNPJ.
-            if len(digitos) < 8 or (len(digitos) == 14 and _cnpj(digitos)):
+            # Nenhum telefone conhecido tem menos de 8 dígitos; um CNPJ não é telefone.
+            if len(digitos) < 8 or _so_cnpj(trecho[0], digitos):
                 continue
             yield from self._inteiros_em(texto, grupos)
             yield from self._locais_em(texto, grupos)
@@ -810,6 +825,13 @@ def _cnpj_do_candidato(dados: str) -> str | None:
         return None
 
 
+def _site_do_cadastro(dados: str) -> str | None:
+    try:
+        return _site(json.loads(dados)["candidato"].get("dominio") or "")
+    except (KeyError, ValueError):
+        return None
+
+
 def _mesmo_cnpj(alvo: banco.Alvo, do_alvo: str | None, cnpj: str) -> bool:
     """Se o CNPJ é o do alvo. Numa `company`, ou com só a raiz de um lado, vale a raiz."""
     if do_alvo is None:
@@ -843,8 +865,9 @@ class Reconhecedor:
     """A que alvos com exclusão em vigor uma leitura se liga (#477, item 7).
 
     Ligam direto o CNPJ do candidato e o alvo que uma análise já resolveu para a mesma
-    identidade. O site do alvo e o CNPJ dele numa página ligam também, menos quando os CNPJs
-    provam que são empresas diferentes ou quando a da leitura foi liberada com o `desfazer`.
+    identidade. O site do alvo, lido ou trazido pelo cadastro (#562), e o CNPJ dele numa
+    página ligam também, menos quando os CNPJs provam que são empresas diferentes ou quando
+    a da leitura foi liberada com o `desfazer`.
     """
 
     def __init__(
@@ -876,6 +899,8 @@ class Reconhecedor:
             comparavel = do_alvo and proprios  # sem CNPJ de um lado, na dúvida liga
             if not comparavel or any(_mesmo_cnpj(alvo, do_alvo, c) for c in proprios):
                 outros[alvo] = (do_alvo, self._sites[alvo])
+        do_cadastro = _site_do_cadastro(linha["dados"])
+        diretos |= {a for a, (_, sites) in outros.items() if do_cadastro in sites}
         return Ligacao(diretos, outros)
 
     def _preparacoes(self, alvo: banco.Alvo) -> list[tuple[str, str, Any]]:
@@ -971,16 +996,49 @@ def descartar_lidas(
         for s in tabelas["snapshot"].linhas
         if s["snapshot_id"] in reaproveitadas
     }
-    donos = banco.donos_das_paginas(tabelas)
-    sobra = sorted(sha for sha in candidatas if not donos.get(sha, set()) - apagados)
+    sobra = _so_de_apagados(candidatas, tabelas, apagados)
     # Pela porta da execução: eventos e ciclo só entram numa transação aberta por ela.
     with arm.execucao.transacao():
         for alvo in sorted(alvos):
             exclusao = banco.em_vigor(arm.tx, ws, alvo)
             banco.registrar_paginas(arm.tx, ws, exclusao, sobra)
         anotar()
-    if sobra:
-        arm.observacoes.descartar_por_exclusao(ws, sobra, agora())
+    _apagar_paginas(arm, ws, sobra, agora)
+
+
+def retomar_descarte(
+    arm: ArmazenamentoSqlite, ws: str, *, agora: Callable[[], datetime]
+) -> None:
+    """Apaga as páginas já anotadas numa exclusão em vigor que continuam guardadas (#562).
+
+    Parte da anotação, seja qual for o estado da investigação que a gravou. Fica a que também
+    sustenta um alvo sem exclusão. Sem página anotada e guardada, para na consulta das anotadas,
+    sem ler o Workspace. Chame fora de qualquer transação.
+    """
+    pendentes = banco.anotadas_guardadas(arm.tx, arm.snap, ws)
+    if not pendentes:
+        return
+    apagados = arm.evidencias.listar_alvos_apagados(ws)
+    sobra = _so_de_apagados(pendentes, banco.ler(arm.tx, ws), apagados)
+    _apagar_paginas(arm, ws, sobra, agora)
+
+
+def _so_de_apagados(
+    hashes: set[str], tabelas: banco.Tabelas, apagados: frozenset[banco.Alvo]
+) -> list[str]:
+    """As páginas que não sustentam nenhum alvo sem exclusão."""
+    donos = banco.donos_das_paginas(tabelas)
+    return sorted(sha for sha in hashes if not donos.get(sha, set()) - apagados)
+
+
+def _apagar_paginas(
+    arm: ArmazenamentoSqlite,
+    ws: str,
+    hashes: list[str],
+    agora: Callable[[], datetime],
+) -> None:
+    if hashes:
+        arm.observacoes.descartar_por_exclusao(ws, hashes, agora())
         banco.zerar_wal(arm.snap)
 
 

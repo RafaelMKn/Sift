@@ -8,8 +8,9 @@ from contextlib import closing
 import pytest
 from exclusao_suporte import EMAIL, SITE, TEL, WS_A, Banco, linhas, tem_contato
 
+from raio_x.contatos import extrair_contatos
 from raio_x.empresas import Alvo, ServicoEmpresas
-from raio_x.execucao.exclusao_contato import apagar_contato
+from raio_x.execucao.exclusao_contato import _Contatos, apagar_contato
 from raio_x.listas.bloqueio import MotivoDoBloqueio, TipoDeBloqueio
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.site.extracao import extrair
@@ -78,6 +79,35 @@ def _valor(saida, claim_id: str) -> str:
         ),
         pytest.param(
             TEL, {"descricao": "Documento 55 550 199 0001 13"}, id="cnpj-em-grupos"
+        ),
+        pytest.param(
+            TEL,
+            {"descricao": "Documento 55550199 0001 13"},
+            id="documento-de-outra-empresa-1",
+        ),
+        pytest.param(
+            TEL,
+            {"descricao": "Documento 55.550.199 0001-13"},
+            id="documento-de-outra-empresa-2",
+        ),
+        pytest.param(
+            TEL,
+            {"descricao": "Documento 55 550 199/0001-13"},
+            id="documento-de-outra-empresa-3",
+        ),
+        pytest.param(
+            "(11) 95555-0199",
+            {
+                "telefone": "(11) 95555-0198",
+                "endereco": "Rua Sintética, 184 - (11) 95555-0198",
+            },
+            id="numero-parecido",
+        ),
+        pytest.param(
+            TEL, {"descricao": "Pedido 991155550199"}, id="fim-de-um-numero-maior"
+        ),
+        pytest.param(
+            TEL, {"descricao": "Protocolo 115555019912"}, id="comeco-de-um-numero-maior"
         ),
         pytest.param(
             TEL, {"descricao": "Central 5555-0199 (21)"}, id="outro-ddd-depois"
@@ -369,3 +399,100 @@ def test_477_endereco_que_o_alvo_escreveu_por_extenso_tambem_e_contato_dele(tmp_
 
     assert feito.outros_alvos == (VIZINHA,)
     assert _valor(tmp_path, f"{VIZINHA.id}-email") == "[contato apagado]"
+
+
+# ---------------------------------------------------------------- texto ao lado (#562)
+
+_CELULAR = "(11) 95555-0199"
+
+
+@pytest.mark.parametrize(
+    "fone, e164",
+    [
+        ("(11) 5555-0199", "551155550199"),
+        ("11 5555-0199", "551155550199"),
+        ("(11) 95555-0199", "5511955550199"),
+        ("11 9 5555-0199", "5511955550199"),
+        ("55115555 0199", "551155550199"),
+    ],
+)
+def test_issue_562_o_telefone_do_alvo_e_reconhecido_seja_qual_for_o_texto_ao_lado(
+    fone, e164
+):
+    contatos = _Contatos()
+    contatos.juntar("telefone", fone)
+    textos = [
+        texto
+        for n in range(1, 2000)
+        for texto in (
+            f"Rua Sintética, {n} {fone}",
+            f"Rua Sintética, {n} - {fone}",
+            f"{fone} / {n}",
+            f"{fone}\n{n}",
+        )
+    ]
+
+    lidos = [
+        t
+        for t in textos
+        if e164 in {x["e164"] for x in extrair_contatos(t)["telefones"]}
+    ]
+    assert len(lidos) > 0.9 * len(textos)
+    assert [t for t in lidos if not contatos.tem(t)] == []
+
+
+@pytest.mark.parametrize("fone", ["1155550199", "(11) 55550199"])
+def test_issue_562_seja_qual_for_o_texto_ao_lado_o_telefone_do_alvo_conta(fone):
+    contatos = _Contatos()
+    contatos.juntar("telefone", "(11) 5555-0199")
+    textos = [f"{fone}{sinal}{n:04d}" for n in range(200) for sinal in "-./"]
+
+    assert [t for t in textos if not contatos.tem(t)] == []
+
+
+@pytest.mark.parametrize(
+    "html, numeros",
+    [
+        pytest.param(
+            "<p>Rua Sintética, {n} (11) 95555-0199</p>",
+            range(180, 190),
+            id="texto-antes",
+        ),
+        pytest.param(
+            "<p>Rua Sintética, {n} - 11 95555<b>-0199</b></p>",
+            range(180, 190),
+            id="texto-antes-com-marcas",
+        ),
+        pytest.param(
+            "<p>(11) 95555-0199 / {n}</p>", range(320, 330), id="texto-depois"
+        ),
+    ],
+)
+def test_issue_562_a_pagina_com_o_telefone_do_alvo_sai_seja_qual_for_o_texto_ao_lado(
+    tmp_path, html, numeros
+):
+    alvo = _so_o_alvo(tmp_path, telefone=_CELULAR)
+    paginas = {_com_pagina(tmp_path, alvo, html.format(n=n)) for n in numeros}
+
+    apagar_contato(tmp_path, WS_A, alvo, autor="Pessoa", confirmar=True)
+
+    guardadas = _paginas(tmp_path)
+    assert paginas & set(guardadas) == set()
+    assert not [
+        h
+        for h in guardadas.values()
+        if "5511955550199" in _telefones_que_o_produto_le(h)
+    ]
+
+
+def test_issue_562_no_texto_guardado_o_telefone_sai_seja_qual_for_o_texto_ao_lado(
+    tmp_path,
+):
+    textos = {f"texto_{n}": f"Rua Sintética, {n} {_CELULAR}" for n in range(180, 190)}
+    alvo = _montar(tmp_path, _CELULAR, textos)
+
+    feito = apagar_contato(tmp_path, WS_A, alvo, autor="Pessoa", confirmar=True)
+
+    assert feito.outros_alvos == (VIZINHA,)
+    ficaram = [c for c in textos if "95555" in _valor(tmp_path, f"{VIZINHA.id}-{c}")]
+    assert ficaram == []
