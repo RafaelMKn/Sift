@@ -56,7 +56,9 @@ _CAMPOS_DO_EMAIL = ("email", "mailto")
 _NUMERO_DO_ZAP = re.compile(r"(?:wa\.me/|phone=)\+?([0-9]{8,15})")
 #: Tamanho do pedaço que passa pela busca de candidatos e quanto ele repete do anterior. O valor
 #: bloqueado é procurado antes no texto inteiro, sem corte.
-_PEDACO, _SOBRA = 500, 100
+_PEDACO, _SOBRA = 350, 50
+#: Quanto a conferência da página passa do limite: acha o contato que o limite cortaria no meio.
+_FOLGA = 100
 #: Sinais que entram num endereço ou num número, além de letras, algarismos e espaços.
 _DE_CONTATO = frozenset("_.@()-")
 
@@ -183,8 +185,7 @@ class BloqueiosDasLojas:
 
     def pagina(self, loja: Mapping[str, Any], conteudo: str, limite: int) -> str:
         """O conteúdo coletado até `limite`, ou o texto de substituição no lugar da página."""
-        # A sobra acha o contato que o limite cortaria no meio.
-        conferido = conteudo[: limite + _SOBRA]
+        conferido = conteudo[: limite + _FOLGA]
         if self._oculto(conferido, self._da_loja(loja), dominios=False):
             return TEXTO_BLOQUEADO
         return conteudo[:limite]
