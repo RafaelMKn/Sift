@@ -25,9 +25,9 @@ pytestmark = pytest.mark.integracao
 
 ROTA = "/api/icp/historico/proposta"
 OFERTA = "oferta-marcadora-9k3"
-DOMINIO = "dominio-marcador.com"
+DOMINIO = "example.net"
 FONE = "(11) 90000-7777"
-EMAIL = "marcadora@dominio-marcador.com"
+EMAIL = "marcadora@example.net"
 DA_BASE, DO_CATALOGO, SP_1, SP_2 = (cnpj_sintetico(n) for n in (1, 3, 5, 6))
 JUSTIFICATIVA = "Separa quem comprou de quem recusou."
 MODELO = "modelo-simulado"
