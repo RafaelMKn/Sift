@@ -168,6 +168,8 @@ raio_x.execucao.gates
 raio_x.execucao.grafo
 raio_x.execucao.historico_icp
 raio_x.execucao.historico_icp_modelo
+raio_x.execucao.proposta_icp
+raio_x.execucao.proposta_icp_modelo
 raio_x.execucao.investigacao
 raio_x.execucao.investigacao_limites
 raio_x.execucao.investigacao_modelo

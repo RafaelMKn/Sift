@@ -4,6 +4,8 @@
     POST   /api/icp/historico?substitui=ID  recebe o CSV no corpo, com `Content-Type: text/csv`
     DELETE /api/icp/historico/{id}          apaga as linhas e as propostas
     GET    /api/icp/historico/teste?versao=N&oferta=TEXTO  como a versão separaria os dois grupos
+    GET    /api/icp/historico/proposta?oferta=TEXTO  contagens e última proposta, sem IA (#544)
+    POST   /api/icp/historico/proposta               pede uma proposta à IA (#544)
 
 O Workspace é do servidor (`cli.ligar_historico`), nunca do pedido. O corpo é lido em partes até
 5 MiB, com o `Content-Type` conferido antes: sem formulário, o app não recebe o nome do arquivo nem
@@ -19,7 +21,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, StrictInt, StrictStr
 
 from raio_x.erros import BancoOcupado, ErroSift
 from raio_x.execucao.historico_icp_modelo import (
@@ -28,6 +30,7 @@ from raio_x.execucao.historico_icp_modelo import (
     SituacaoDoHistorico,
     TesteDoHistorico,
 )
+from raio_x.execucao.proposta_icp_modelo import PropostaPedida, SituacaoDaProposta
 
 __all__ = [
     "LIMITE_DO_CSV",
@@ -68,6 +71,13 @@ _RECUSAS: dict[str, tuple[int, str]] = {
     "coluna_duplicada": (422, "O cabeçalho repete um campo."),
     "separador_ambiguo": (422, "Não dá para saber o separador das colunas."),
     "pedido_invalido": (422, "O pedido não tem a forma esperada."),
+    "limite_invalido": (422, "O limite de tokens está fora do aceito."),
+    "ia_indisponivel": (503, "A IA não está configurada nesta instância."),
+    "proposta_em_andamento": (409, "Já há uma proposta sendo feita. Espere terminar."),
+    "historico_mudou": (
+        409,
+        "O histórico mudou durante o pedido. A proposta não vale mais.",
+    ),
 }
 
 
@@ -79,6 +89,13 @@ class DetalheDoErroDoHistorico(BaseModel):
 
 class RespostaDeErroDoHistorico(BaseModel):
     detail: DetalheDoErroDoHistorico
+
+
+class PedidoDeProposta(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    oferta: StrictStr | None = None
+    limite_de_tokens: StrictInt
 
 
 def eh_rota_do_historico(caminho: str) -> bool:
@@ -192,6 +209,7 @@ def registrar_historico_icp(app: FastAPI, base: ServicoDoHistorico | None) -> No
             return await run_in_threadpool(servico.enviar, conteudo, substitui)
 
     _registrar_remocao_e_teste(app, ligado)
+    _registrar_proposta(app, ligado)
 
 
 def _registrar_remocao_e_teste(
@@ -228,3 +246,42 @@ def _registrar_remocao_e_teste(
     def testar_versao(versao: int, oferta: str | None = None) -> TesteDoHistorico:
         with _recusas():
             return ligado().testar(versao, oferta)
+
+
+def _registrar_proposta(app: FastAPI, ligado: Callable[[], ServicoDoHistorico]) -> None:
+    inexistente = _erro("`historico_inexistente` ou `oferta_inexistente`.")
+
+    @app.get(
+        PREFIXO + "/proposta",
+        response_model=SituacaoDaProposta,
+        responses={
+            404: inexistente,
+            422: _erro("`pedido_invalido`."),
+            500: _FALHA,
+            503: _INDISPONIVEL,
+        },
+    )
+    def obter_proposta(oferta: str | None = None) -> SituacaoDaProposta:
+        with _recusas():
+            return ligado().ler_proposta(oferta)
+
+    @app.post(
+        PREFIXO + "/proposta",
+        response_model=PropostaPedida,
+        responses={
+            404: inexistente,
+            409: _erro(
+                "Já há uma proposta em andamento (`proposta_em_andamento`) ou o histórico"
+                " foi trocado ou removido durante a chamada (`historico_mudou`)."
+            ),
+            422: _erro("`limite_invalido` ou `pedido_invalido`."),
+            500: _FALHA,
+            503: _erro(
+                "`ia_indisponivel`, `historico_indisponivel`, `banco_ocupado` ou"
+                " `fonte_indisponivel`."
+            ),
+        },
+    )
+    def pedir_proposta(pedido: PedidoDeProposta) -> PropostaPedida:
+        with _recusas():
+            return ligado().propor(pedido.oferta, pedido.limite_de_tokens)

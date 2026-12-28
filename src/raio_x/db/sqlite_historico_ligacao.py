@@ -56,6 +56,17 @@ class LeituraDoHistorico(ArmazenamentoEmLote):
             unidades[x["company_id"]].append(unidade)
         return unidades
 
+    def empresas_das_unidades(
+        self, establishment_ids: Collection[str]
+    ) -> dict[str, str]:
+        """A empresa de cada unidade do Workspace; id que não é de unidade fica de fora."""
+        linhas = self._linhas(
+            "SELECT establishment_id, company_id FROM establishment"  # noqa: S608
+            f" WHERE workspace_id = ? AND establishment_id IN {_NA}",
+            sorted(set(establishment_ids)),
+        )
+        return {x["establishment_id"]: x["company_id"] for x in linhas}
+
     def adiantar_claims(self, alvos: Collection[tuple[str, str]]) -> None:
         """Claims, provas e origens dos alvos, para a situação de cada um sair sem consulta."""
         self._evidencias_de(sorted(set(alvos)), set())

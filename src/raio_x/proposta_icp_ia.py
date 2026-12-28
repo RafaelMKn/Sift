@@ -195,7 +195,7 @@ def _ordem(avaliacao: Avaliacao) -> tuple[bool, int, str]:
     return (avaliacao.aviso is not None, -apoio, avaliacao.criterio)
 
 
-def _avaliar(
+def avaliar_observados(
     historico: Historico,
     observados: Observados,
     atendido: Atendido,
@@ -203,6 +203,7 @@ def _avaliar(
     oferta: str | None,
     minimo_amostra: int,
 ) -> Amostra:
+    """Conta os critérios dados sobre os valores observados nas empresas da oferta."""
     alvos = {r.alvo for r in historico.registros if r.oferta == oferta}
     atributos = {
         alvo: {
@@ -251,7 +252,7 @@ def contar_candidatos(
             textos |= _textos_dos_campos(observados.get(registro.alvo, {}))
     if not textos:
         return CandidatosDoICP()
-    amostra = _avaliar(
+    amostra = avaliar_observados(
         historico,
         observados,
         atendido,
@@ -554,7 +555,7 @@ def propor_icp(
         return _encerrar(ResultadoDaPropostaICP(codigo), None, 0)
 
     def recontar(criterio: str) -> Avaliacao:
-        return _avaliar(
+        return avaliar_observados(
             historico, observados, atendido, (criterio,), oferta, minimo_amostra
         ).criterios[0]
 

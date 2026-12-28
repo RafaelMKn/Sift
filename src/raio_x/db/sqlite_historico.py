@@ -7,6 +7,7 @@ sobras no espaço livre das páginas divididas com outro Workspace. Nenhuma mens
 registro de log traz valor gravado.
 """
 
+import json
 import logging
 import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
@@ -146,3 +147,62 @@ class HistoricoSqlite:
             _apagar(conexao, workspace_id, historico_id)
         _compactar_se_der(conexao)
         return True
+
+    @traduzindo
+    def gravar_proposta(
+        self,
+        workspace_id: str,
+        historico_id: str,
+        oferta: str | None,
+        *,
+        criado_em: str,
+        modelo: str,
+        parametros_versao: str,
+        criterios: Sequence[Mapping[str, str | None]],
+    ) -> bool:
+        """Confere o histórico e numera a proposta na mesma transação que a grava."""
+        conexao = self._c.tx
+        with escrita(conexao):
+            if self._atual(workspace_id) != historico_id:
+                return False
+            conexao.execute(
+                "INSERT INTO icp_historico_proposta (workspace_id, historico_id, numero,"
+                " oferta, criado_em, modelo, parametros_versao, criterios)"
+                " SELECT ?, ?, COALESCE(MAX(numero), 0) + 1, ?, ?, ?, ?, ?"
+                " FROM icp_historico_proposta"
+                " WHERE workspace_id = ? AND historico_id = ?",
+                (
+                    workspace_id,
+                    historico_id,
+                    oferta,
+                    criado_em,
+                    modelo,
+                    parametros_versao,
+                    json.dumps(list(criterios), ensure_ascii=False),
+                    workspace_id,
+                    historico_id,
+                ),
+            )
+        return True
+
+    @traduzindo
+    def ler_ultima_proposta(
+        self, workspace_id: str, historico_id: str, oferta: str | None
+    ) -> Linha | None:
+        linha = um(
+            self._c.tx.execute(
+                "SELECT criado_em, modelo, parametros_versao, criterios"
+                " FROM icp_historico_proposta"
+                " WHERE workspace_id = ? AND historico_id = ? AND oferta IS ?"
+                " ORDER BY numero DESC LIMIT 1",
+                (workspace_id, historico_id, oferta),
+            )
+        )
+        if linha is None:
+            return None
+        return {
+            "criado_em": linha["criado_em"],
+            "modelo": linha["modelo"],
+            "parametros_versao": linha["parametros_versao"],
+            "criterios": json.loads(linha["criterios"]),
+        }

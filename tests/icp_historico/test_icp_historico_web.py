@@ -187,7 +187,8 @@ def test_issue_543_cada_rota_responde_o_que_o_openapi_declara(saida, cliente, tm
     declarados = {
         (metodo, modelo): set(operacao["responses"])
         for modelo, operacoes in spec["paths"].items()
-        if modelo.startswith(PREFIXO)
+        # As rotas de proposta (#544) têm o mesmo teste em `test_icp_historico_proposta_web`.
+        if modelo.startswith(PREFIXO) and modelo != PREFIXO + "/proposta"
         for metodo, operacao in operacoes.items()
     }
     # O id é texto livre: o 422 do DELETE só existe no lugar do formato padrão do FastAPI.

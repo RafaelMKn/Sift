@@ -187,9 +187,9 @@ função, então os números são iguais para a mesma entrada.
 `Historico`, os valores observados por `Alvo` e campo, a oferta (`None` são as linhas sem
 oferta), o `workspace_id` e o mínimo de amostra. A leitura do critério é injetada:
 `atendido(criterio, valores)` devolve `True`, `False` ou `None`. Os testes usam
-`criterios_icp.ler` e `criterios_icp.avaliar`. Nada é gravado nem ativado. Não há rota nem
-tela. No servidor a IA é só simulada; a rodada com IA real é prova manual, e o custo não foi
-medido.
+`criterios_icp.ler` e `criterios_icp.avaliar`. A função não grava nem ativa nada; o pedido pela
+web está em [proposta pela web](#proposta-pela-web-544). No servidor a IA é só simulada; a rodada
+com IA real é prova manual, e o custo não foi medido.
 
 ### Candidatos
 
@@ -320,8 +320,9 @@ usa o mesmo caminho.
 | `DELETE /api/icp/historico/{id}` | 204 |
 | `GET /api/icp/historico/teste?versao=N&oferta=TEXTO` | 200; sem `oferta`, as linhas sem oferta |
 
-Nenhuma resposta traz CNPJ, domínio ou outro valor de linha além da oferta: só contagens e
-números de linha. Nenhuma exportação leva dado do histórico.
+Das rotas desta tabela, nenhuma resposta traz CNPJ, domínio ou outro valor de linha além da
+oferta: só contagens e números de linha. As de [proposta](#proposta-pela-web-544) trazem a
+`referencia` de cada empresa da amostra. Nenhuma exportação leva dado do histórico.
 
 - **Leitura:** `total` é `aceitos` mais a soma dos `descartes`, que juntam os do arquivo e os
   da ligação. Cada descarte traz até 50 números de linha. `ofertas` lista toda oferta do
@@ -352,3 +353,39 @@ O corpo é `{"detail": {"codigo", "mensagem", "linha"?}}` e não repete o valor 
 | 422 | `csv_vazio`, `csv_invalido`, `sem_registros`, `cabecalho_invalido`, `coluna_duplicada`, `separador_ambiguo`, `historico_grande`, `pedido_invalido` |
 | 500 | `historico_falhou` |
 | 503 | `historico_indisponivel` (sem banco), `banco_ocupado`, `fonte_indisponivel` (Catálogo configurado que não abre) |
+
+## Proposta pela web (#544)
+
+[`raio_x.execucao.proposta_icp`](../../src/raio_x/execucao/proposta_icp.py) junta o histórico
+guardado, a [proposta por IA](#proposta-de-critérios-por-ia-443) e a gravação. A IA é a mesma da
+análise: Anthropic ativa e com chave.
+
+| Rota | Sucesso |
+| --- | --- |
+| `GET /api/icp/historico/proposta?oferta=TEXTO` | 200, sem chamada à IA; sem `oferta`, as linhas sem oferta |
+| `POST /api/icp/historico/proposta` com `{"oferta": null, "limite_de_tokens": 75000}` | 200 com o corpo do `GET` e `tentativa` (`codigo`, `tentativas`, `tokens_reservados`) |
+
+- **Contagens:** `ganhos`, `perdidos`, `contagens` e `candidatos_omitidos` são os de
+  [`contar_candidatos`](#contagens-sem-ia). Sem candidato, `contagens` vem vazia.
+- **Empresas:** uma entrada por empresa da amostra, com `linha`, `resultado`, `referencia` e
+  `company_id`. O `company_id` é o da Empresa na base, também quando a linha liga a uma Unidade
+  dela; é nulo quando a linha só existe no Catálogo público.
+- **Última proposta:** `ultima` é a mais nova da oferta no histórico atual, ou nulo. Só
+  `criterio`, `papel` e `justificativa` ficam gravados. Contagens, `linhas`, `aviso` e `teste`
+  são refeitos a cada leitura, com a base do momento. `linhas` cita as empresas que atendem ao
+  critério. No fim vêm os candidatos com pouca amostra, com `papel` e `justificativa` nulos.
+- **Teste:** `teste` aplica os obrigatórios e os impeditivos juntos, com `validar_versao`, sem
+  posição de ranking. Os números são os do teste de uma versão salva com os mesmos critérios.
+- **Pedido:** uma proposta por vez no servidor, sem fila; a chamada dura no máximo o prazo dos
+  [parâmetros](#parâmetros). Nenhuma conexão nem transação fica aberta durante a chamada. Só o
+  código `proposta` grava, antes da resposta; nos outros, a última proposta fica. Se o histórico
+  for trocado ou removido durante a chamada, nada é gravado e a resposta é `historico_mudou`.
+- **ICP:** nenhuma das duas rotas cria, altera ou ativa uma versão do cliente ideal.
+
+| Status | Códigos |
+| --- | --- |
+| 404 | `historico_inexistente`, `oferta_inexistente` |
+| 409 | `proposta_em_andamento`, `historico_mudou` |
+| 422 | `limite_invalido` (abaixo de 1 ou acima de `limite_de_tokens`; sem chamada), `pedido_invalido` |
+| 500 | `historico_falhou` |
+| 503 | `ia_indisponivel`, `historico_indisponivel`, `banco_ocupado`, `fonte_indisponivel` |
