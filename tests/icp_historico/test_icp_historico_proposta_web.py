@@ -277,6 +277,20 @@ def test_proposta_web_teste_e_o_mesmo_de_uma_versao_salva_com_os_criterios(amb):
         assert teste[grupo] == {k: salva[grupo][k] for k in teste[grupo]}
 
 
+def test_proposta_web_teste_aplica_o_impeditivo_sozinho(amb):
+    # Sem obrigatório, só o impeditivo barra os perdidos: tirá-lo da conta muda o teste.
+    amb.ia.escolhas = [("uf:um_de:SP", "impeditivo")]
+
+    resposta = amb.pedir()
+
+    assert resposta.status_code == 200, resposta.text
+    assert resposta.json()["ultima"]["teste"] == {
+        "aviso": None,
+        "ganhos": {"total": 3, "passam": 2, "barrados": 0, "sem_dado": 1},
+        "perdidos": {"total": 2, "passam": 0, "barrados": 2, "sem_dado": 0},
+    }
+
+
 def test_proposta_web_base_mudou_refaz_contagens_e_mantem_a_proposta(amb):
     antes = amb.pedir().json()["ultima"]
 
