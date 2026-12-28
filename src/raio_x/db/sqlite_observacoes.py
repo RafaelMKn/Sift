@@ -79,10 +79,18 @@ class _Grupo:
     tamanho: int
     ultima: datetime
     resumo: str
+    de_site: bool
+    """Só página de site vence pelo prazo."""
 
     def prova(self, instante: datetime) -> str:
         return hashlib.sha256(
             f"{self.resumo}:{instante.isoformat()}".encode()
+        ).hexdigest()
+
+    def prova_de_exclusao(self, instante: datetime) -> str:
+        """O descarte a pedido (#477) não depende do prazo nem da origem da página."""
+        return hashlib.sha256(
+            f"exclusao:{self.resumo}:{instante.isoformat()}".encode()
         ).hexdigest()
 
 
@@ -103,21 +111,21 @@ def _grupo(ws: str, sha: str, linhas: Iterator[tuple[Any, ...]]) -> _Grupo | Non
     resumo = hashlib.sha256(json.dumps([ws, sha]).encode())
     ultima = None
     tamanho = None
+    de_site = True
     for _, sid, oid, n, data, fonte, politica in linhas:
-        if not _pagina_de_site(fonte, politica) or (
-            tamanho is not None and n != tamanho
-        ):
+        if tamanho is not None and n != tamanho:
             return None
         try:
             agora = _instante(data)
         except (ValueError, TypeError, OverflowError):
             return None
+        de_site = de_site and _pagina_de_site(fonte, politica)
         ultima = max(ultima, agora) if ultima else agora
         tamanho = n
         resumo.update(json.dumps([sid, oid, n, data, fonte]).encode())
     if not ultima or not isinstance(tamanho, int) or tamanho <= 0:
         return None
-    return _Grupo(tamanho, ultima, resumo.hexdigest())
+    return _Grupo(tamanho, ultima, resumo.hexdigest(), de_site)
 
 
 def _grupos(
@@ -189,10 +197,11 @@ def _confere(grupo: _Grupo | None, marca: tuple[Any, ...]) -> bool:
         instante = _instante(quando)
     except (ValueError, TypeError, OverflowError):
         return False
-    return (
-        instante.isoformat() == quando
-        and instante - grupo.ultima > PRAZO_PAGINA
-        and grupo.prova(instante) == prova
+    if instante.isoformat() != quando:
+        return False
+    vencida = grupo.de_site and instante - grupo.ultima > PRAZO_PAGINA
+    return prova == grupo.prova_de_exclusao(instante) or (
+        vencida and prova == grupo.prova(instante)
     )
 
 
@@ -551,6 +560,7 @@ class ObservacoesSqlite:
         sha: str,
         grupo: _Grupo,
         agora: datetime,
+        prova: str,
     ) -> None:
         snap = self._c.snap
         marca = snap.execute(
@@ -561,7 +571,7 @@ class ObservacoesSqlite:
                 grupo.tamanho,
                 grupo.ultima.isoformat(),
                 agora.isoformat(),
-                grupo.prova(agora),
+                prova,
             ),
         )
         if marca.rowcount != 1:
@@ -610,19 +620,55 @@ class ObservacoesSqlite:
                 if not hashes:
                     break
                 for sha, grupo in _grupos(tx, workspace_id, hashes):
-                    if agora - grupo.ultima <= PRAZO_PAGINA:
+                    if not grupo.de_site or agora - grupo.ultima <= PRAZO_PAGINA:
                         continue
                     erro = self._incoerencia(workspace_id, sha, grupo, legado)
                     if erro:
                         falha = falha or erro
                         continue
                     if not simular:
-                        self._descartar(workspace_id, sha, grupo, agora)
+                        prova = grupo.prova(agora)
+                        self._descartar(workspace_id, sha, grupo, agora, prova)
                     total += 1
                 cursor = hashes[-1]
         if falha:
             raise falha
         return total
+
+    @traduzindo
+    def descartar_por_exclusao(
+        self, workspace_id: str, hashes: list[str], agora: datetime
+    ) -> None:
+        """Apaga agora as páginas citadas, sem esperar prazo, e deixa o comprovante (#477).
+
+        Repetível: em página já descartada, refaz o comprovante sobre as referências atuais.
+        """
+        self._c.snap.execute("PRAGMA secure_delete=ON")
+        with escrita(self._c.tx) as tx, escrita(self._c.snap) as snap:
+            grupos = dict(_grupos(tx, workspace_id, hashes))
+            for sha in hashes:
+                marca = self._marca(workspace_id, sha)
+                presente = snap.execute(
+                    "SELECT 1 FROM conteudo WHERE workspace_id=? AND sha256=?",
+                    (workspace_id, sha),
+                ).fetchone()
+                grupo = grupos.get(sha)
+                if grupo is None:
+                    if marca or presente:
+                        raise ConteudoAlterado(_INTEGRIDADE)
+                    continue
+                if presente:
+                    prova = grupo.prova_de_exclusao(agora)
+                    self._descartar(workspace_id, sha, grupo, agora, prova)
+                elif marca:
+                    snap.execute(
+                        "UPDATE descarte_pagina SET comprovante=? WHERE workspace_id=? AND sha256=?",
+                        (
+                            grupo.prova_de_exclusao(_instante(marca[2])),
+                            workspace_id,
+                            sha,
+                        ),
+                    )
 
     # ------------------------------------------------------------------ observações
     @traduzindo

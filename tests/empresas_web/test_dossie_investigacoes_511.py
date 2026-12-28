@@ -16,6 +16,7 @@ import pytest
 from base_sintetica import AGORA, OUTRO_WS
 from catalogo_sintetico import cnpj_sintetico
 from dossie_sintetico import POLITICA, Dossie
+from gatilhos_da_0020 import sem_os_trocados
 
 _TESTES = Path(__file__).resolve().parent.parent
 sys.path[:0] = [
@@ -961,8 +962,11 @@ def test_banco_no_0018_recebe_o_indice_sem_perder_dado(tmp_path):
         aplicar_migracoes(db, ate_18)
         preparacao(db, "emp-1", "r", run=execucao(db, "r"))
         antes = set(db.iterdump())
-        assert aplicar_migracoes(db, transacional) == ["0019_preparacao_por_empresa"]
-        assert antes <= set(db.iterdump())
+        assert aplicar_migracoes(db, transacional) == [
+            "0019_preparacao_por_empresa",
+            "0020_exclusao_de_contato",
+        ]
+        assert sem_os_trocados(antes) <= set(db.iterdump())
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert aplicar_migracoes(db, transacional) == []

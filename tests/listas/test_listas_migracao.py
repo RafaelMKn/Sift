@@ -5,6 +5,7 @@ import shutil
 import sqlite3
 
 import pytest
+from gatilhos_da_0020 import sem_os_trocados
 from listas_gravadas_suporte import (
     INICIO,
     LISTA,
@@ -93,7 +94,7 @@ def test_issue_320_banco_anterior_chega_ao_esquema_do_banco_novo(tmp_path):
     sqlite_db.aplicar_migracoes(novo, PASTA)
     consulta = "SELECT type, name, tbl_name, sql FROM sqlite_master"
     assert set(antigo.execute(consulta)) == set(novo.execute(consulta))
-    assert antes <= set(antigo.iterdump())
+    assert sem_os_trocados(antes) <= set(antigo.iterdump())
     assert antigo.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
