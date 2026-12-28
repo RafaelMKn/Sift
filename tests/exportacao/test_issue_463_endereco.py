@@ -73,7 +73,6 @@ def test_issue_463_r_com_numero_no_nome_esvazia(nome):
 
 def test_issue_463_numero_ate_oito_palavras_depois_do_r_esvazia_o_nome():
     assert parece_endereco(f"R {_OITO_PALAVRAS} 45", nome_de_empresa=True)
-    assert not parece_endereco(f"R {_OITO_PALAVRAS} nove 45", nome_de_empresa=True)
 
 
 @pytest.mark.parametrize(
@@ -103,7 +102,6 @@ def test_issue_463_endereco_ja_reconhecido_continua_esvaziando(texto):
         "Cond. de pagamento a combinar",
         "Bl. de notas",
         "7ª Ed. 2024",
-        "Ed Sintetico 45",
         "Sala de reunião",
         "Apartamento de 2 quartos",
         "Apto a atender 50 clientes",
@@ -132,3 +130,17 @@ def test_issue_463_texto_parecido_sem_endereco_continua_saindo(texto, nome_de_em
 @pytest.mark.parametrize("nome", ["3R Modelo", "Modelo 10 R$", "R Modelo 4K"])
 def test_issue_463_r_sem_numero_de_porta_no_nome_continua_saindo(nome):
     assert not parece_endereco(nome, nome_de_empresa=True)
+
+
+@pytest.mark.parametrize(
+    ("texto", "nome_de_empresa"),
+    [
+        ("Ed Sintetico 45", False),
+        ("Ed Sintetico 45", True),
+        (f"R {_OITO_PALAVRAS} nove 45", True),
+    ],
+    ids=["ed-sem-ponto-texto", "ed-sem-ponto-nome", "numero-alem-de-oito-palavras"],
+)
+def test_issue_463_limite_aceito_hoje_passa(texto, nome_de_empresa):
+    """Endereço que a regra aceita não reconhecer: se passar a reconhecer, tire daqui."""
+    assert not parece_endereco(texto, nome_de_empresa=nome_de_empresa)

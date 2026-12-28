@@ -20,6 +20,7 @@ para o Claim de razão social, que é onde a leitura de site grava (#458). A má
 textos de contato, fontes e recursos.
 """
 
+import functools
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
@@ -31,10 +32,11 @@ from typing import Any, Protocol
 from pydantic import BaseModel, Field
 
 from raio_x.contatos import telefone_comercial
-from raio_x.empresas import IdentidadeInvalida, normalizar_nome
+from raio_x.empresas import Alvo, IdentidadeInvalida, normalizar_nome
 from raio_x.erros import ErroSift
 from raio_x.evidencias.servico import FONTES_SITE
 from raio_x.frescor import FrescorRecusado, PoliticaFrescor, Situacao
+from raio_x.listas.servico import ListasGravadas
 from raio_x.mascara_cpf import CPF_MASCARA, mascarar_cpf_no_nome
 from raio_x.web.empresas_contatos import (
     CONTATOS,
@@ -60,7 +62,9 @@ __all__ = [
     "empresas_dos_alvos",
     "ler_base",
     "ler_empresa",
+    "ler_regras",
     "listar",
+    "regras_de_contato",
 ]
 
 Linha = dict[str, Any]
@@ -121,6 +125,10 @@ class BaseDeEmpresas:
     workspace_id: str
     abrir: Callable[[], AbstractContextManager[LeitorDeEmpresas]]
     dossie: BaseDoDossie | None = None
+    #: A regra de contato bloqueado das empresas pedidas; sem ela, o nome sai como gravado.
+    regras_das_empresas: (
+        Callable[[str, Sequence[str]], Mapping[str, ContatosBloqueados]] | None
+    ) = None
 
     def __post_init__(self) -> None:
         """O dossiê decide o endereço com o mesmo leitor e a mesma regra da página (#457)."""
@@ -303,10 +311,12 @@ def _comparavel(campo: str, valor: str) -> str:
     return _texto(valor)
 
 
-def _publicar(campo: str, valor: str) -> str:
+def _publicar(
+    campo: str, valor: str, mascarar: Callable[[str], str] = mascarar_cpf_no_nome
+) -> str:
     if campo == "telefone" and telefone_comercial(valor):
         return valor
-    valor = mascarar_cpf_no_nome(valor)
+    valor = mascarar(valor)
     if campo == UF:
         return valor.strip().upper()
     if campo == SITUACAO:
@@ -507,8 +517,11 @@ def _reunir(campos: Sequence[Campo]) -> Campo:
 class _Empresa:
     """As linhas de uma Company, separadas por alvo e por campo."""
 
-    def __init__(self, company: Linha, relogio: _Relogio) -> None:
+    def __init__(
+        self, company: Linha, relogio: _Relogio, mascarar: Callable[[str], str]
+    ) -> None:
         self.company = company
+        self.mascarar = mascarar
         self.unidades: list[Linha] = []
         self.apelidos: list[Linha] = []
         self.leituras: list[Linha] = []
@@ -516,8 +529,25 @@ class _Empresa:
         self.claims: list[Linha] = []
         self._relogio = relogio
         self._por_alvo: dict[tuple[str | None, str], list[Linha]] | None = None
-        self.nome = mascarar_cpf_no_nome(company["nome"])
+        self.nome = mascarar(company["nome"])
         self.chave = (_texto(self.nome), str(company["company_id"]))
+        #: A regra de contato bloqueado, quando há bloqueio ativo (#529).
+        self._regra: ContatosBloqueados | None = None
+        self._nome_bloqueado = False
+
+    def aplicar(self, regra: ContatosBloqueados) -> None:
+        """Nome com contato bloqueado sai pelo texto de substituição, que passa a ordenar."""
+        self._regra = regra
+        self._nome_bloqueado = self.esconde(self.nome)
+        if self._nome_bloqueado:
+            self.chave = (_texto(TEXTO_BLOQUEADO), self.chave[1])
+
+    def esconde(self, *textos: str) -> bool:
+        """Se a regra aplicada esconde algum dos textos desta empresa."""
+        if self._regra is None:
+            return False
+        unidades = tuple(x["establishment_id"] for x in self.unidades)
+        return _tem_bloqueado(self._regra, unidades, *textos)
 
     def linhas(self, unidade: str | None, *campos: str) -> list[Linha]:
         if self._por_alvo is None:
@@ -548,14 +578,14 @@ class _Empresa:
     def valores(self, campo: str) -> dict[str, str]:
         """Os valores que `reunido` mostra, pela forma comparável: é o que o filtro e as opções usam."""
         publicados = (
-            _publicar(x["campo"], x["valor"])
+            _publicar(x["campo"], x["valor"], self.mascarar)
             for alvo in self._alvos()
             for x in _visiveis(self._do_campo(alvo, campo))
         )
         return {_texto(valor): valor for valor in publicados}
 
     def origens(self) -> list[str]:
-        fontes = {mascarar_cpf_no_nome(_origem(x["fonte"])) for x in self.leituras}
+        fontes = {self.mascarar(_origem(x["fonte"])) for x in self.leituras}
         return sorted(
             fontes | ({ORIGEM_MIGRACAO} if self.company["migrada"] else set())
         )
@@ -634,11 +664,18 @@ class _Empresa:
         fonte = ORIGEM_MIGRACAO if self.company["migrada"] else None
         return _sem_fonte("nome", nome, self.company["criado_em"], fonte)
 
+    def nome_na_resposta(self) -> Leitura:
+        """O nome com a fonte; o bloqueado sai pelo texto de substituição."""
+        nome = self.nome_com_fonte()
+        if self._nome_bloqueado:
+            return nome.model_copy(update={"valor": TEXTO_BLOQUEADO})
+        return nome
+
     def resumo(self) -> ResumoDaEmpresa:
         coluna = ("cnpj_raiz", self.company["cnpj_raiz"], self.company["criado_em"])
         return ResumoDaEmpresa(
             company_id=self.company["company_id"],
-            nome=self.nome_com_fonte(),
+            nome=self.nome_na_resposta(),
             cnpj_raiz=_campo((), self._relogio, coluna=coluna),
             uf=self.reunido(UF),
             municipio=self.reunido(MUNICIPIO),
@@ -699,7 +736,12 @@ def _unidade_de(linha: Linha) -> str | None:
 
 
 def _empresas(linhas: Linhas, relogio: _Relogio) -> dict[str, _Empresa]:
-    empresas = {x["company_id"]: _Empresa(x, relogio) for x in linhas["companies"]}
+    # A máscara é pura, e os mesmos textos (fonte, UF, município, nome) se repetem pela base:
+    # a memória vale só para este pedido e morre com ele.
+    mascarar = functools.cache(mascarar_cpf_no_nome)
+    empresas = {
+        x["company_id"]: _Empresa(x, relogio, mascarar) for x in linhas["companies"]
+    }
     for x in linhas["unidades"]:
         empresas[x["company_id"]].unidades.append(x)
     for x in linhas["apelidos"]:
@@ -711,6 +753,16 @@ def _empresas(linhas: Linhas, relogio: _Relogio) -> dict[str, _Empresa]:
         if x["company_id"] in empresas:
             empresas[x["company_id"]].claims.append(x)
     return empresas
+
+
+def _aplicar_regras(
+    empresas: Mapping[str, _Empresa],
+    bloqueados: Mapping[str, ContatosBloqueados] | None,
+) -> None:
+    """Uma conferência de nome por empresa, mesmo com vários alvos dela."""
+    for id_, regra in (bloqueados or {}).items():
+        if id_ in empresas:
+            empresas[id_].aplicar(regra)
 
 
 def empresas_dos_alvos(
@@ -726,6 +778,7 @@ def empresas_dos_alvos(
     `bloqueados` (`company_id` -> regra da empresa) esconde o nome com contato bloqueado.
     """
     empresas = _empresas(linhas, _Relogio(agora, politica))
+    _aplicar_regras(empresas, bloqueados)
     donas = {x["establishment_id"]: x["company_id"] for x in linhas["unidades"]}
     saida: dict[tuple[str, str], EmpresaDaLista] = {}
     for tipo, id_ in set(alvos):
@@ -739,14 +792,9 @@ def empresas_dos_alvos(
             if unidade is None
             else (empresa.campo(unidade, MUNICIPIO), empresa.campo(unidade, UF))
         )
-        nome = empresa.nome_com_fonte()
-        regra = (bloqueados or {}).get(empresa.company["company_id"])
-        if regra is not None:
-            todas = tuple(u["establishment_id"] for u in empresa.unidades)
-            nome = _nome_sem_bloqueado(nome, regra, todas)
         saida[tipo, id_] = EmpresaDaLista(
             company_id=empresa.company["company_id"],
-            nome=nome,
+            nome=empresa.nome_na_resposta(),
             municipio=municipio,
             uf=uf,
         )
@@ -754,14 +802,26 @@ def empresas_dos_alvos(
 
 
 # ---------------------------------------------------------------------- listagem
+def _no_apelido(empresa: _Empresa, palavras: list[str]) -> bool:
+    """A regra é conferida só no apelido que casa; o que a ficha esconde não é procurado."""
+    for x in empresa.apelidos_visiveis():
+        nome = empresa.mascarar(x["nome"])
+        casa = all(p in _texto(nome) for p in palavras)
+        if casa and not empresa.esconde(nome, empresa.mascarar(x["origem"])):
+            return True
+    return False
+
+
 def _tem_texto(empresa: _Empresa, q: str) -> bool:
-    """Todas as palavras no nome ou num mesmo apelido; só dígitos também procura o começo do CNPJ."""
+    """Todas as palavras no nome ou num mesmo apelido; só dígitos também procura o começo do CNPJ.
+
+    Nome com contato bloqueado só é achado pelo texto de substituição (#529).
+    """
     palavras = _texto(q).split()
-    nomes = [empresa.chave[0]]
-    nomes += [
-        _texto(mascarar_cpf_no_nome(x["nome"])) for x in empresa.apelidos_visiveis()
-    ]
-    if palavras and any(all(p in nome for p in palavras) for nome in nomes):
+    nome = empresa.chave[0]
+    if palavras and (
+        all(p in nome for p in palavras) or _no_apelido(empresa, palavras)
+    ):
         return True
     digitos = _so_digitos(q) if _SO_CNPJ.fullmatch(q) else ""
     cnpjs = [empresa.company["cnpj_raiz"]]
@@ -828,14 +888,17 @@ def listar(
     apos: str | None,
     politica: PoliticaFrescor,
     agora: datetime,
+    bloqueados: Mapping[str, ContatosBloqueados] | None = None,
 ) -> PaginaDeEmpresas:
     """Uma página, por nome (sem acento nem caixa) e `company_id`.
 
     `apos` é o `company_id` do último item já entregue: a página seguinte começa depois da posição dele
     na ordem, não de uma contagem. Uma empresa incluída no meio não repete nem pula as que já existiam.
+    Com `bloqueados`, o nome com contato bloqueado sai, ordena e é procurado já substituído (#529).
     """
     _conferir_tamanho(tamanho)
     empresas = _empresas(linhas, _Relogio(agora, politica))
+    _aplicar_regras(empresas, bloqueados)
     if apos is not None and apos not in empresas:
         raise CursorInvalido(
             "O cursor não é desta base: recomece pela primeira página."
@@ -881,6 +944,31 @@ def _recursos(linhas: Iterable[Linha]) -> list[RecursoDaEmpresa]:
     ]
 
 
+def regras_de_contato(
+    servico: ListasGravadas, ws: str, empresas: Iterable[str]
+) -> dict[str, ContatosBloqueados]:
+    """A regra de contato bloqueado de cada empresa: ficha, listas, listagem e prévia usam esta.
+
+    Sem bloqueio ativo, nada além dele é lido; com ele, os domínios das empresas vêm em lote.
+    """
+    ativos = servico.bloqueios_ativos(ws)
+    if not ativos:
+        return {}
+    lidos = servico.contatos_dos(ws, [Alvo("company", c) for c in empresas])
+    return {
+        alvo.id: ContatosBloqueados(ws, alvo.id, ativos, contatos.dominios)
+        for alvo, (_, contatos) in lidos.items()
+    }
+
+
+def _tem_bloqueado(
+    bloqueados: ContatosBloqueados, unidades: tuple[str, ...], *textos: str | None
+) -> bool:
+    return any(
+        bloqueados.no_texto(t, unidades=unidades) for t in textos if t is not None
+    )
+
+
 def _sem_bloqueado(
     campo: Campo, bloqueados: ContatosBloqueados, unidades: tuple[str, ...]
 ) -> Campo:
@@ -896,7 +984,7 @@ def _sem_bloqueado(
 def _nome_sem_bloqueado(
     nome: Leitura, bloqueados: ContatosBloqueados, unidades: tuple[str, ...]
 ) -> Leitura:
-    """O nome segue a regra de contato bloqueado, na ficha e nas listas."""
+    """O nome segue a regra de contato bloqueado, na ficha."""
     if nome.valor and bloqueados.no_texto(nome.valor, unidades=unidades):
         return nome.model_copy(update={"valor": TEXTO_BLOQUEADO})
     return nome
@@ -928,9 +1016,7 @@ def _ocultar_contatos(
         return _sem_bloqueado(campo, bloqueados, unidades)
 
     def tem(*textos: str | None) -> bool:
-        return any(
-            bloqueados.no_texto(t, unidades=unidades) for t in textos if t is not None
-        )
+        return _tem_bloqueado(bloqueados, unidades, *textos)
 
     return detalhe.model_copy(
         update={
@@ -941,7 +1027,11 @@ def _ocultar_contatos(
                 u.model_copy(update={"endereco": livre(u.endereco)})
                 for u in detalhe.unidades
             ],
-            "apelidos": [a for a in detalhe.apelidos if not tem(a.nome, a.origem)],
+            "apelidos": [
+                a.model_copy(update={"nome": TEXTO_BLOQUEADO}) if tem(a.nome) else a
+                for a in detalhe.apelidos
+                if not tem(a.origem)
+            ],
             "recursos": [r for r in detalhe.recursos if not tem(r.valor, r.fonte)],
             "contatos": _contatos_livres(detalhe.contatos, bloqueados),
         }
@@ -984,6 +1074,16 @@ def detalhar(
 def ler_base(base: BaseDeEmpresas) -> Linhas:
     with base.abrir() as leitor:
         return leitor.ler_base(base.workspace_id, CAMPOS)
+
+
+def ler_regras(
+    base: BaseDeEmpresas, linhas: Linhas
+) -> Mapping[str, ContatosBloqueados]:
+    """A regra de contato bloqueado de cada empresa lida; vazio sem a ligação."""
+    if base.regras_das_empresas is None:
+        return {}
+    ids = [x["company_id"] for x in linhas["companies"]]
+    return base.regras_das_empresas(base.workspace_id, ids)
 
 
 def ler_empresa(base: BaseDeEmpresas, company_id: str) -> Linhas | None:

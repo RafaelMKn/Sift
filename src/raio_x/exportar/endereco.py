@@ -1,7 +1,7 @@
 """Endereço escondido em texto livre (#459): a mesma função para o dossiê e a exportação.
 
-Na dúvida, o texto conta como endereço. Município, UF e bairro sozinhos não contam. Passa o
-endereço escrito sem tipo de logradouro, sem CEP e diferente dos guardados.
+Na dúvida, o texto conta como endereço. Município, UF e bairro sozinhos não contam. As formas
+reconhecidas e os limites aceitos estão em `docs/engenharia/base-de-empresas.md`.
 """
 
 import html

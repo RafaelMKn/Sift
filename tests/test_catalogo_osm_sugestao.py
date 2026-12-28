@@ -215,6 +215,10 @@ def test_issue_354_minimizacao_e_repeticao(
                 dados = repr(
                     duckdb.read_parquet(str(arquivo_saida)).fetchall()
                 ).encode()
+            # O endereço da licença é texto fixo do crédito (#531), não dado da entrada.
+            dados = dados.replace(
+                b"https://opendatacommons.org/licenses/odbl/1-0/", b""
+            )
             assert all(v.encode() not in dados for v in proibidos)
 
 

@@ -26,7 +26,7 @@ Diretórios de nicho e avaliações (estudo): [Fontes de nicho e reputação](fo
 
 ## Decisões registradas
 
-Registradas em 11/12/2026. O manifesto segue estas decisões; quando a decisão deixa um ponto em aberto, ele continua `a confirmar`. "Decisão N" (1 a 10) é a tabela de decisões abaixo; "etapa 2" é o quadro de decisões da etapa 2; Instagram e Reclame Aqui estão no quadro seguinte. Fora das decisões posteriores da #54 citadas acima, tudo o que não está nessas tabelas é **proposta** ou recomendação do time e não vale como decisão.
+Registradas em 11/12/2026. O manifesto segue estas decisões; quando a decisão deixa um ponto em aberto, ele continua `a confirmar`. "Decisão N" (1 a 10) é a tabela de decisões abaixo; "etapa 2" é o quadro de decisões da etapa 2; Instagram e Reclame Aqui estão no quadro seguinte. Fora das decisões posteriores da #54 citadas acima e da [atribuição do OpenStreetMap](#atribuição-do-openstreetmap-p2), tudo o que não está nessas tabelas é **proposta** ou recomendação do time e não vale como decisão.
 
 Dez decisões sobre as dez perguntas da versão 1:
 
@@ -70,6 +70,20 @@ Respostas do mantenedor a perguntas da seção [Perguntas a confirmar](#pergunta
 | P12 | Google Maps: fora do Beta. | Decisão de 21/12/2026, registrada em 22/12/2026 ([registro](https://github.com/RafaelMKn/Sift/issues/53#issuecomment-7968920104)). |
 | P13 | Instagram: só o link que o site da empresa publica. A resposta não informa o limite numérico de Business Discovery. | Decisão de 21/12/2026, registrada em 22/12/2026 ([registro](https://github.com/RafaelMKn/Sift/issues/53#issuecomment-7968920104)). |
 | P14 | Instagram: só o link que o site da empresa publica. A resposta não traz confirmação da Meta. | Decisão de 21/12/2026, registrada em 22/12/2026 ([registro](https://github.com/RafaelMKn/Sift/issues/53#issuecomment-7968920104)). |
+
+### Atribuição do OpenStreetMap (P2)
+
+Decisão do Tech Lead, agente de IA, por delegação do Rafael em 22/12/2026, registrada na [#531](https://github.com/RafaelMKn/Sift/issues/531). O texto não é do mantenedor.
+
+- **Texto único:** `Dados do OpenStreetMap e seus contribuidores, licença ODbL: https://opendatacommons.org/licenses/odbl/1-0/`. Ele vai no manifesto e no `LICENCAS.md` de cada versão do [catálogo](../engenharia/catalogo.md) e na coluna `atribuicao` da [exportação](../engenharia/exportacao.md).
+- **Separação das fontes:** a coluna `atribuicao` basta. A exportação não leva um arquivo de licenças à parte.
+- **Limite:** o guia de base coletiva não trata da coluna que mistura OpenStreetMap e outra fonte, como `nome`. Uma lista entregue a terceiros pode ter de sair inteira sob a ODbL. A decisão 4 já aceita a ODbL nos campos do OpenStreetMap.
+
+Textos oficiais, lidos em 27/12/2026. O uso interno fica fora dessa exigência. Isto é leitura de agente, não parecer jurídico.
+
+- [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), item 4.2.b: a base entregue leva uma cópia da licença, ou o endereço dela.
+- [Guia de atribuição da OSMF](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines), seção "Databases": crédito ao OpenStreetMap e o texto da ODbL ou um link, num lugar em que a pessoa procuraria.
+- [Guia de base coletiva da OSMF](https://osmfoundation.org/wiki/Licence/Community_Guidelines/Collective_Database_Guideline_Guideline): trata de quando as outras fontes ficam fora da ODbL.
 
 ## Resumo
 
@@ -127,7 +141,7 @@ Recorte do catálogo do Beta por atividade: [Tipo de negócio e CNAE](cnae-tipos
 | Campos do ponto | O [catálogo](../engenharia/catalogo.md#importador-do-osm-parte-3) usa o limite administrativo de nível 8 do extrato para localizar o município e obtém código e nome no recorte da Receita da mesma UF. De `website` e `contact:website` conserva o domínio registrável como sugestão atribuída ao OpenStreetMap. Descarta as etiquetas de telefone e e-mail e a URL completa antes de gravar os extratos reduzidos. Não acessa o site durante a carga ou a descoberta. A pessoa precisa confirmar ou trocar a sugestão antes da leitura. |
 | Limites | Limite de taxa do servidor Geofabrik: `não documentado` nas páginas lidas. Os extratos públicos não trazem nome de usuário, ID de usuário nem changeset (dados pessoais dos contribuidores). API, tiles e Nominatim da OSMF têm políticas próprias e não são fonte deste manifesto. |
 | Retenção | Sem limite na licença. Versão em uso e anterior pela [poda do catálogo](../engenharia/catalogo.md#reverter-e-podar) (P3). |
-| Exportação ao cliente | Decisão 4: exportar os campos do OSM sob a ODbL, com a mesma licença na base entregue e atribuição. Texto exato da atribuição e como separar, na entrega, os campos OSM (ODbL) dos de outras fontes (por exemplo, RFB, com atribuição própria): `a confirmar` (P2). |
+| Exportação ao cliente | Decisão 4: exportar os campos do OSM sob a ODbL, com a mesma licença na base entregue e atribuição. O texto da atribuição, a separação das fontes na entrega e o limite da coluna que mistura fontes estão na [P2](#atribuição-do-openstreetmap-p2). |
 | Status | `permitido` (download, uso interno e exportação sob a ODbL com atribuição). |
 | Fonte primária | [OSM Copyright and License](https://www.openstreetmap.org/copyright), [Geofabrik: Downloads](https://www.geofabrik.de/data/download.html), [Geofabrik: Brasil](https://download.geofabrik.de/south-america/brazil.html), acesso em 2026-12-11. |
 
@@ -296,12 +310,12 @@ Fontes: páginas PyPI `https://pypi.org/pypi/<pacote>/json` e API `https://api.g
 
 ## Perguntas a confirmar
 
-As dez perguntas da versão 1 foram respondidas pelo responsável pelo produto (ver "Decisões registradas"). Das 15 perguntas abaixo, P3, P4, P5, P7, P8, P12, P13 e P14 registram a decisão de produto (as cinco últimas em [Respostas sobre as fontes condicionais](#respostas-sobre-as-fontes-condicionais)). As demais continuam pendentes. Até a resposta, o ponto não vale como permissão. As recomendações são do time, não decisões.
+As dez perguntas da versão 1 foram respondidas pelo responsável pelo produto (ver "Decisões registradas"). Das 15 perguntas abaixo, P2, P3, P4, P5, P7, P8, P12, P13 e P14 registram a decisão de produto (as cinco últimas em [Respostas sobre as fontes condicionais](#respostas-sobre-as-fontes-condicionais)). As demais continuam pendentes. Até a resposta, o ponto não vale como permissão. As recomendações são do time, não decisões.
 
 | P | Onde | Pergunta | Recomendação |
 |---|---|---|---|
 | P1 | RFB, Licença | Qual é o texto exato de atribuição do dados.gov.br e qual versão da licença Creative Commons vale? (A decisão 3 manda usar o texto do dados.gov.br e confirmar a versão com a fonte.) | Até a resposta, atribuir "Fonte: Receita Federal do Brasil, dados abertos do CNPJ" em toda exportação. |
-| P2 | OSM, Exportação | Qual é o texto de atribuição e como separar, na base entregue, os campos OSM (ODbL) dos de outras fontes (RFB, com atribuição própria)? | Um campo ou tabela de origem por coluna e um arquivo de licenças junto da entrega. |
+| P2 | OSM, Exportação | Qual é o texto de atribuição e como separar, na base entregue, os campos OSM (ODbL) dos de outras fontes (RFB, com atribuição própria)? | [Respondida](#atribuição-do-openstreetmap-p2). Crédito com o endereço da ODbL na coluna `atribuicao`, sem arquivo de licenças à parte, com o limite registrado. |
 | P3 | RFB, OSM e Sites, Retenção | Qual é a política interna de retenção para os dados da RFB, os extratos OSM e os trechos literais dos sites? As licenças não definem prazo. | [Respondida](https://github.com/RafaelMKn/Sift/issues/353#issuecomment-8081069471). RFB e OSM mantêm a política da #111. [Páginas de site](../engenharia/persistencia-sqlite.md#descarte-de-páginas-de-site) expiram após 90 dias. Trecho, URL e data permanecem. |
 | P4 | Sites, Exportação | Quais trechos literais e quais dados pessoais que aparecem nas páginas (nome, e-mail, telefone de pessoa) podem ser exportados ao cliente? | [Respondida](https://github.com/RafaelMKn/Sift/issues/331#issuecomment-7995981406). Exportar só dados de contato institucional. |
 | P5 | Busca web, Brave | Que URL o Sift pode registrar após a busca? | [Respondida](https://github.com/RafaelMKn/Sift/issues/52#issuecomment-7859113949). Descartar a pista transitória. Só registrar a URL confirmada pelo próprio site, com essa origem, mesmo se coincidir com a pista. Sem confirmação, domínio desconhecido. Nenhuma autorização contratual decorre dessa decisão. |

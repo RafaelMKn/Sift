@@ -252,13 +252,16 @@ def registrar_empresas(app: FastAPI, base: BaseDeEmpresas | None) -> None:
     ) -> PaginaDeEmpresas:
         with _recusas():
             filtros = leitura.Filtros(q, uf, municipio, situacao, origem)
+            base = ligada()
+            linhas = leitura.ler_base(base)
             return leitura.listar(
-                leitura.ler_base(ligada()),
+                linhas,
                 filtros,
                 tamanho=tamanho,
                 apos=apos,
                 politica=politica,
                 agora=_agora(),
+                bloqueados=leitura.ler_regras(base, linhas),
             )
 
     @app.get(

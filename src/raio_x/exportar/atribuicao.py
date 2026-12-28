@@ -15,7 +15,10 @@ from raio_x.exportar.modelo import COLUNAS_DA_ENTREGA
 # Chave: a origem gravada no apelido e a política de frescor do Claim. A ordem é a do arquivo.
 TEXTOS = {
     "rfb": "Fonte: Receita Federal do Brasil, dados abertos do CNPJ",
-    "osm": "Dados do OpenStreetMap e seus contribuidores, licença ODbL",
+    "osm": (
+        "Dados do OpenStreetMap e seus contribuidores, licença ODbL: "
+        "https://opendatacommons.org/licenses/odbl/1-0/"
+    ),
 }
 
 
