@@ -463,6 +463,15 @@ def test_539_um_alvo_tem_no_maximo_um_registro_em_vigor(banco, concluida):
         _recusado(_outra_do_mesmo_alvo, conexao)
 
 
+def test_539_sem_o_gatilho_de_insercao_o_indice_unico_recusa_o_segundo_em_vigor(banco):
+    with _desfeito(banco) as conexao:
+        _exclusao(conexao)
+        conexao.execute("DROP TRIGGER exclusao_de_contato_nao_substitui")
+
+        with pytest.raises(sqlite3.IntegrityError, match="UNIQUE constraint failed"):
+            _outra_do_mesmo_alvo(conexao)
+
+
 def test_539_outro_registro_entra_depois_que_o_alvo_e_liberado(banco):
     with _desfeito(banco) as conexao:
         _exclusao(conexao, concluida=DEPOIS)
