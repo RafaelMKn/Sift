@@ -25,7 +25,7 @@ PARAMETROS = SimpleNamespace(
 
 
 def dominio(n: int) -> str:
-    return f"sintetico-{n}.com.br"
+    return f"example-{n}.com.br"
 
 
 def linha(n: int) -> str:
