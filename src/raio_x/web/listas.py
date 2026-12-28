@@ -20,7 +20,8 @@ mascarados. Erro sai como `{"detail": {"codigo", "mensagem"}}`, sem repetir valo
 
 Cada Lead lido e cada bloqueio de empresa ou unidade traz `empresa`, montada por
 `web.empresas_leitura` com a política de fonte restrita da base de empresas, uma vez por página (#461).
-A causa de um `listas_falharam` vai para o log só com os tipos das exceções e o lugar no código.
+A causa de um `listas_falharam` vai para o log só com os tipos das exceções e o lugar no código. Nas
+rotas de confirmação de site, a mesma falha vai para o log como `confirmacao_de_site_falhou`.
 """
 
 import base64
@@ -377,14 +378,17 @@ def _causa(exc: BaseException) -> str:
     return f"{' <- '.join(tipos)} em {' > '.join(lugares)}"
 
 
-def _falha(exc: BaseException) -> ErroDasListas:
-    _log.error("listas_falharam: %s", _causa(exc))
+def _falha(exc: BaseException, no_log: str) -> ErroDasListas:
+    _log.error("%s: %s", no_log, _causa(exc))
     return ErroDasListas(*_FALHOU)
 
 
 @contextmanager
-def _recusas(*, ausente: tuple[str, str] | None = None) -> Iterator[None]:
-    """As recusas do banco, no formato destas rotas. `ausente` nomeia o que não foi achado."""
+def _recusas(
+    *, ausente: tuple[str, str] | None = None, no_log: str = "listas_falharam"
+) -> Iterator[None]:
+    """As recusas do banco, no formato destas rotas. `ausente` nomeia o que não foi achado.
+    `no_log` é o nome da falha no log, para quem usa estas recusas fora das listas (#499)."""
     try:
         yield
     except ErroDasListas:
@@ -395,10 +399,10 @@ def _recusas(*, ausente: tuple[str, str] | None = None) -> Iterator[None]:
         ) from exc
     except ReferenciaInexistente as exc:
         if ausente is None:
-            raise _falha(exc) from exc
+            raise _falha(exc, no_log) from exc
         raise ErroDasListas(404, *ausente) from exc
     except (ErroPersistencia, KeyError, TypeError, ValueError) as exc:
-        raise _falha(exc) from exc
+        raise _falha(exc, no_log) from exc
 
 
 _PROSPECCAO_RECUSADA = {

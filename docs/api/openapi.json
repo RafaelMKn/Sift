@@ -2041,7 +2041,7 @@
             "title": "Data"
           },
           "descartes": {
-            "description": "Leads descartados ou negados; vazia quando nada foi gravado.",
+            "description": "Pistas descartadas ou negadas; vazia quando nada foi gravado.",
             "items": {
               "$ref": "#/components/schemas/DescarteDaInvestigacao"
             },
