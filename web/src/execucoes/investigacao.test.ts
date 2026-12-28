@@ -63,6 +63,13 @@ const DO_CONTRATO = [
     "pausada",
   ],
   [
+    "lease_expirado",
+    "precisa_de_acao",
+    /A leitura parou no meio/,
+    "warn",
+    "pausada",
+  ],
+  [
     "site_nao_respondeu",
     "precisa_de_acao",
     /O site não respondeu/,

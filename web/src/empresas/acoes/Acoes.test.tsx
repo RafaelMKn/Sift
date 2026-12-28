@@ -1,11 +1,13 @@
-// Atualizar e Reanalisar no dossiê (issue 492): o que a tela diz antes, o que envia e o
-// que mostra depois. Respostas sintéticas, sem dado real.
-import { fireEvent, waitFor } from "@testing-library/react";
+// Atualizar e Reanalisar no dossiê (issues 492 e 537): o que a tela diz antes, o que envia
+// e o que mostra depois. Respostas sintéticas, sem dado real.
+import { fireEvent, render, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Empresa from "../../pages/Empresa";
 import { DOSSIE_VAZIO, detalhe, json, recusa } from "../../test/empresas";
 import { renderComRota, screen, userEvent, within } from "../../test/render";
 import type { InvestigacaoDoDossie } from "../dossie";
+import { Acoes } from "./Acoes";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -97,10 +99,11 @@ function servir({
   };
 }
 
-async function abrir() {
+async function abrir({ strict = false } = {}) {
   renderComRota(<Empresa />, {
     rota: "/empresas/a",
     caminho: "/empresas/:id",
+    strict,
   });
   return within(
     await screen.findByRole(
@@ -643,5 +646,146 @@ describe("várias prospecções", () => {
       r.queryByRole("button", { name: ATUALIZAR.confirmar }),
     ).not.toBeInTheDocument();
     expect(r.getByText("Lendo o limite…")).toBeInTheDocument();
+  });
+});
+
+describe("resposta que a tela não reconhece (issue 537)", () => {
+  const DESCONHECIDA =
+    "O servidor respondeu de um jeito que esta tela não conhece.";
+  // A reanálise não aparece na linha do tempo: quem a mostra é a data da análise.
+  const ONDE_CONFERIR = [
+    [ATUALIZAR, "Confira a linha do tempo antes de pedir de novo."],
+    [
+      REANALISAR,
+      "Recarregue a página e veja a data da análise antes de pedir de novo.",
+    ],
+  ] as const;
+  const RESPOSTAS = [
+    ["código de erro novo", erro(500, "outro")],
+    ["sucesso sem os dados", () => json({ criada: true })],
+    ["outro status de sucesso", () => json({}, 202)],
+    ["corpo que não é JSON", () => new Response("<html>", { status: 200 })],
+  ] as const;
+
+  it.each(
+    ONDE_CONFERIR.flatMap(([acao, onde]) =>
+      RESPOSTAS.map(
+        ([caso, gravar]) => [acao.abrirPor, caso, acao, gravar, onde] as const,
+      ),
+    ),
+  )("%s, %s: diz onde conferir", async (_, __, acao, gravar, onde) => {
+    servir({ gravar });
+    await userEvent.click(await abrirConfirmacao(acao));
+    const alerta = await confirmacao(acao.titulo).findByRole("alert");
+    expect(alerta.textContent).toBe(`${DESCONHECIDA} ${onde}`);
+  });
+});
+
+describe("a leitura de sites aparece desligada com a confirmação aberta (issue 537)", () => {
+  /** Prende a leitura que a tela fez ao abrir o dossiê; as seguintes chegam ligadas. */
+  async function comALeituraPresa() {
+    const presas: ((resposta: Response) => void)[] = [];
+    let prender = true;
+    const servidor = servir({
+      ler: () =>
+        prender
+          ? new Promise<Response>((chegar) => presas.push(chegar))
+          : json(orcamento()),
+    });
+    // Como em `main.tsx`: o StrictMode monta os efeitos duas vezes.
+    await abrir({ strict: true });
+    await waitFor(() => expect(presas.length).toBeGreaterThan(0));
+    prender = false;
+    const desligar = async () => {
+      for (const chegar of presas)
+        chegar(json(orcamento({ leitura_ativa: false })));
+      for (const nome of ["Atualizar", "Reanalisar"])
+        await waitFor(() =>
+          expect(botao(nome)).toHaveAttribute("aria-disabled", "true"),
+        );
+    };
+    return { servidor, desligar };
+  }
+
+  async function abrirNaTela({
+    abrirPor,
+    confirmar,
+    titulo,
+  }: (typeof ACOES)[0]) {
+    await userEvent.click(botao(abrirPor));
+    await screen.findByRole("button", { name: confirmar });
+    expect(screen.getByRole("heading", { name: titulo })).toHaveFocus();
+  }
+
+  const semConfirmacao = ({ titulo }: (typeof ACOES)[0]) =>
+    expect(
+      screen.queryByRole("region", { name: titulo }),
+    ).not.toBeInTheDocument();
+
+  it.each(ACOES)(
+    "$abrirPor: a confirmação fecha e o foco fica no botão da ação",
+    async (acao) => {
+      const { servidor, desligar } = await comALeituraPresa();
+      await abrirNaTela(acao);
+      await desligar();
+      semConfirmacao(acao);
+      expect(botao(acao.abrirPor)).toHaveFocus();
+      expect(botao(acao.abrirPor)).toHaveAttribute("aria-expanded", "false");
+      expect(servidor.posts()).toEqual([]);
+    },
+  );
+
+  it("com as duas abertas, as duas fecham e o foco volta à que o tinha", async () => {
+    const { desligar } = await comALeituraPresa();
+    await abrirNaTela(ATUALIZAR);
+    await abrirNaTela(REANALISAR);
+    await desligar();
+    for (const acao of ACOES) semConfirmacao(acao);
+    expect(botao("Reanalisar")).toHaveFocus();
+  });
+
+  it("quem já levou o foco para outro controle fica onde está", async () => {
+    const { desligar } = await comALeituraPresa();
+    await abrirNaTela(ATUALIZAR);
+    botao("Reanalisar").focus();
+    await desligar();
+    semConfirmacao(ATUALIZAR);
+    expect(botao("Reanalisar")).toHaveFocus();
+  });
+
+  it("quem já soltou o foco da confirmação não é puxado de volta", async () => {
+    const { desligar } = await comALeituraPresa();
+    await abrirNaTela(ATUALIZAR);
+    (document.activeElement as HTMLElement).blur();
+    await desligar();
+    semConfirmacao(ATUALIZAR);
+    expect(document.body).toHaveFocus();
+  });
+
+  it("fechada assim, a confirmação não reabre quando a leitura volta", async () => {
+    servir();
+    const dossie = {
+      ...DOSSIE_VAZIO,
+      investigacoes: [investigacao(1)],
+      investigacoes_total: 1,
+    };
+    const tela = (leitura: boolean | null) => (
+      <MemoryRouter>
+        <Acoes dossie={dossie} leitura={leitura} reler={() => {}} />
+      </MemoryRouter>
+    );
+    const { rerender } = render(tela(null));
+    await userEvent.click(botao("Reanalisar"));
+    await screen.findByRole("button", { name: REANALISAR.confirmar });
+    rerender(tela(false));
+    semConfirmacao(REANALISAR);
+    rerender(tela(true));
+    expect(botao("Reanalisar")).not.toHaveAttribute("aria-disabled");
+    expect(botao("Reanalisar")).toHaveAttribute("aria-expanded", "false");
+    semConfirmacao(REANALISAR);
+    await userEvent.click(botao("Reanalisar"));
+    expect(
+      await screen.findByRole("region", { name: REANALISAR.titulo }),
+    ).toBeInTheDocument();
   });
 });

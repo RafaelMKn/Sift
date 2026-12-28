@@ -42,6 +42,22 @@ function Gate({ g, bloqueioNovo }: { g: UmGate; bloqueioNovo: boolean }) {
   );
 }
 
+// Com bloqueio ativo, a linha não diz que a empresa está pronta, e avisa dele se a
+// avaliação gravada não o viu; sem bloqueio ativo, é a do servidor (issue 537).
+function Situacao({ o }: { o: GatesDaOferta }) {
+  const novo = o.bloqueio_ativo && o.gates.some((g) => comBloqueioNovo(o, g));
+  const estado =
+    o.bloqueio_ativo && o.estado === "actionable" ? "blocked" : o.estado;
+  return (
+    <p>
+      Situação: {estadoDaQualificacao(estado)}
+      {o.motivos_de_stale.length > 0 &&
+        ` (${o.motivos_de_stale.map(motivoDeDesatualizacao).join("; ")})`}
+      {novo && " · há um bloqueio novo"}
+    </p>
+  );
+}
+
 export function ListaDeGates({
   gates,
   dono,
@@ -63,11 +79,7 @@ export function ListaDeGates({
           <h3>
             {o.nome ?? o.oferta_id} · {dono(o.establishment_id)}
           </h3>
-          <p>
-            Situação: {estadoDaQualificacao(o.estado)}
-            {o.motivos_de_stale.length > 0 &&
-              ` (${o.motivos_de_stale.map(motivoDeDesatualizacao).join("; ")})`}
-          </p>
+          <Situacao o={o} />
           <ul className="emp-itens">
             {o.gates.map((g) => (
               <Gate key={g.gate} g={g} bloqueioNovo={comBloqueioNovo(o, g)} />
