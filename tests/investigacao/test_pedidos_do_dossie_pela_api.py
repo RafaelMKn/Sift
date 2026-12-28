@@ -55,8 +55,9 @@ def test_reanalisar_nao_le_sites_e_atualizar_le_pelo_coletor_simulado(tmp_path):
         assert atualizacao.status_code == 201, atualizacao.text
         nova = atualizacao.json()["investigation_run_id"]
         esperar(
-            lambda: c.get("/api/tarefas/" + nova).json()["estado_execucao"]
-            == "concluida"
+            lambda: (
+                c.get("/api/tarefas/" + nova).json()["estado_execucao"] == "concluida"
+            )
         )
         novos = rede.pedidos[len(lidos) :]
         assert novos and all("//example.com/" in url for url in novos)
