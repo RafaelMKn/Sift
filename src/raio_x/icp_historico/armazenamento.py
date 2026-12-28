@@ -32,3 +32,23 @@ class ArmazenamentoDoHistorico(Protocol):
     def remover_historico(self, workspace_id: str, historico_id: str) -> bool:
         """Apaga o histórico, as linhas e as propostas; `False` se não é o do Workspace."""
         ...
+
+    def gravar_proposta(
+        self,
+        workspace_id: str,
+        historico_id: str,
+        oferta: str | None,
+        *,
+        criado_em: str,
+        modelo: str,
+        parametros_versao: str,
+        criterios: Sequence[Mapping[str, str | None]],
+    ) -> bool:
+        """Acrescenta uma proposta (#544); `False`, sem gravar, se o histórico não é o atual."""
+        ...
+
+    def ler_ultima_proposta(
+        self, workspace_id: str, historico_id: str, oferta: str | None
+    ) -> dict[str, Any] | None:
+        """`{"criado_em", "modelo", "parametros_versao", "criterios"}` da oferta, ou `None`."""
+        ...

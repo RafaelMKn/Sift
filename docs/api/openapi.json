@@ -792,6 +792,60 @@
         "title": "ConsultaDaInvestigacao",
         "type": "object"
       },
+      "ContagemComLinhas": {
+        "properties": {
+          "ausentes": {
+            "title": "Ausentes",
+            "type": "integer"
+          },
+          "linhas": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Linhas",
+            "type": "array"
+          },
+          "presentes": {
+            "title": "Presentes",
+            "type": "integer"
+          },
+          "sem_dado": {
+            "title": "Sem Dado",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "presentes",
+          "ausentes",
+          "sem_dado",
+          "linhas"
+        ],
+        "title": "ContagemComLinhas",
+        "type": "object"
+      },
+      "ContagemDoCriterio": {
+        "properties": {
+          "ausentes": {
+            "title": "Ausentes",
+            "type": "integer"
+          },
+          "presentes": {
+            "title": "Presentes",
+            "type": "integer"
+          },
+          "sem_dado": {
+            "title": "Sem Dado",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "presentes",
+          "ausentes",
+          "sem_dado"
+        ],
+        "title": "ContagemDoCriterio",
+        "type": "object"
+      },
       "ContatoDaEmpresa": {
         "properties": {
           "bloqueado": {
@@ -850,6 +904,103 @@
           "claim_ids"
         ],
         "title": "ContraindicacaoDoDossie",
+        "type": "object"
+      },
+      "CriterioContado": {
+        "properties": {
+          "aviso": {
+            "anyOf": [
+              {
+                "const": "insuficiente",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aviso"
+          },
+          "criterio": {
+            "title": "Criterio",
+            "type": "string"
+          },
+          "ganhos": {
+            "$ref": "#/components/schemas/ContagemDoCriterio"
+          },
+          "perdidos": {
+            "$ref": "#/components/schemas/ContagemDoCriterio"
+          }
+        },
+        "required": [
+          "criterio",
+          "aviso",
+          "ganhos",
+          "perdidos"
+        ],
+        "title": "CriterioContado",
+        "type": "object"
+      },
+      "CriterioDaProposta": {
+        "properties": {
+          "aviso": {
+            "anyOf": [
+              {
+                "const": "insuficiente",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aviso"
+          },
+          "criterio": {
+            "title": "Criterio",
+            "type": "string"
+          },
+          "ganhos": {
+            "$ref": "#/components/schemas/ContagemComLinhas"
+          },
+          "justificativa": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Justificativa"
+          },
+          "papel": {
+            "anyOf": [
+              {
+                "enum": [
+                  "obrigatorio",
+                  "impeditivo",
+                  "opcional"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Papel"
+          },
+          "perdidos": {
+            "$ref": "#/components/schemas/ContagemComLinhas"
+          }
+        },
+        "required": [
+          "criterio",
+          "papel",
+          "justificativa",
+          "aviso",
+          "ganhos",
+          "perdidos"
+        ],
+        "title": "CriterioDaProposta",
         "type": "object"
       },
       "DescarteAgrupado": {
@@ -1407,6 +1558,45 @@
           }
         },
         "title": "EdicaoOferta",
+        "type": "object"
+      },
+      "EmpresaDaAmostra": {
+        "properties": {
+          "company_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Id"
+          },
+          "linha": {
+            "title": "Linha",
+            "type": "integer"
+          },
+          "referencia": {
+            "title": "Referencia",
+            "type": "string"
+          },
+          "resultado": {
+            "enum": [
+              "ganho",
+              "perdido"
+            ],
+            "title": "Resultado",
+            "type": "string"
+          }
+        },
+        "required": [
+          "linha",
+          "resultado",
+          "referencia",
+          "company_id"
+        ],
+        "title": "EmpresaDaAmostra",
         "type": "object"
       },
       "EmpresaDaLista": {
@@ -1976,6 +2166,34 @@
           "bloqueio_ativo"
         ],
         "title": "GatesDaOferta",
+        "type": "object"
+      },
+      "GrupoDaValidacao": {
+        "properties": {
+          "barrados": {
+            "title": "Barrados",
+            "type": "integer"
+          },
+          "passam": {
+            "title": "Passam",
+            "type": "integer"
+          },
+          "sem_dado": {
+            "title": "Sem Dado",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "passam",
+          "barrados",
+          "sem_dado"
+        ],
+        "title": "GrupoDaValidacao",
         "type": "object"
       },
       "GrupoDoTeste": {
@@ -4161,6 +4379,31 @@
         "title": "PedidoDePrevia",
         "type": "object"
       },
+      "PedidoDeProposta": {
+        "additionalProperties": false,
+        "properties": {
+          "limite_de_tokens": {
+            "title": "Limite De Tokens",
+            "type": "integer"
+          },
+          "oferta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oferta"
+          }
+        },
+        "required": [
+          "limite_de_tokens"
+        ],
+        "title": "PedidoDeProposta",
+        "type": "object"
+      },
       "PedidoDeRascunho": {
         "additionalProperties": false,
         "properties": {
@@ -4550,6 +4793,100 @@
           "itens"
         ],
         "title": "PreviaDaExportacao",
+        "type": "object"
+      },
+      "PropostaPedida": {
+        "properties": {
+          "aviso": {
+            "anyOf": [
+              {
+                "const": "insuficiente",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aviso"
+          },
+          "candidatos_omitidos": {
+            "title": "Candidatos Omitidos",
+            "type": "integer"
+          },
+          "contagens": {
+            "items": {
+              "$ref": "#/components/schemas/CriterioContado"
+            },
+            "title": "Contagens",
+            "type": "array"
+          },
+          "empresas": {
+            "items": {
+              "$ref": "#/components/schemas/EmpresaDaAmostra"
+            },
+            "title": "Empresas",
+            "type": "array"
+          },
+          "ganhos": {
+            "title": "Ganhos",
+            "type": "integer"
+          },
+          "historico_id": {
+            "title": "Historico Id",
+            "type": "string"
+          },
+          "ia_configurada": {
+            "title": "Ia Configurada",
+            "type": "boolean"
+          },
+          "limite_de_tokens": {
+            "title": "Limite De Tokens",
+            "type": "integer"
+          },
+          "oferta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oferta"
+          },
+          "perdidos": {
+            "title": "Perdidos",
+            "type": "integer"
+          },
+          "tentativa": {
+            "$ref": "#/components/schemas/Tentativa"
+          },
+          "ultima": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UltimaProposta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "historico_id",
+          "oferta",
+          "ia_configurada",
+          "limite_de_tokens",
+          "ganhos",
+          "perdidos",
+          "aviso",
+          "contagens",
+          "candidatos_omitidos",
+          "empresas",
+          "ultima",
+          "tentativa"
+        ],
+        "title": "PropostaPedida",
         "type": "object"
       },
       "ProspeccaoResposta": {
@@ -5134,6 +5471,96 @@
         "title": "SitesDaEmpresa",
         "type": "object"
       },
+      "SituacaoDaProposta": {
+        "properties": {
+          "aviso": {
+            "anyOf": [
+              {
+                "const": "insuficiente",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aviso"
+          },
+          "candidatos_omitidos": {
+            "title": "Candidatos Omitidos",
+            "type": "integer"
+          },
+          "contagens": {
+            "items": {
+              "$ref": "#/components/schemas/CriterioContado"
+            },
+            "title": "Contagens",
+            "type": "array"
+          },
+          "empresas": {
+            "items": {
+              "$ref": "#/components/schemas/EmpresaDaAmostra"
+            },
+            "title": "Empresas",
+            "type": "array"
+          },
+          "ganhos": {
+            "title": "Ganhos",
+            "type": "integer"
+          },
+          "historico_id": {
+            "title": "Historico Id",
+            "type": "string"
+          },
+          "ia_configurada": {
+            "title": "Ia Configurada",
+            "type": "boolean"
+          },
+          "limite_de_tokens": {
+            "title": "Limite De Tokens",
+            "type": "integer"
+          },
+          "oferta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oferta"
+          },
+          "perdidos": {
+            "title": "Perdidos",
+            "type": "integer"
+          },
+          "ultima": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UltimaProposta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "historico_id",
+          "oferta",
+          "ia_configurada",
+          "limite_de_tokens",
+          "ganhos",
+          "perdidos",
+          "aviso",
+          "contagens",
+          "candidatos_omitidos",
+          "empresas",
+          "ultima"
+        ],
+        "title": "SituacaoDaProposta",
+        "type": "object"
+      },
       "SituacaoDoHistorico": {
         "properties": {
           "catalogo_ligado": {
@@ -5245,6 +5672,58 @@
           "trechos_total"
         ],
         "title": "SituacaoParaConfirmar",
+        "type": "object"
+      },
+      "Tentativa": {
+        "properties": {
+          "codigo": {
+            "title": "Codigo",
+            "type": "string"
+          },
+          "tentativas": {
+            "title": "Tentativas",
+            "type": "integer"
+          },
+          "tokens_reservados": {
+            "title": "Tokens Reservados",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "codigo",
+          "tentativas",
+          "tokens_reservados"
+        ],
+        "title": "Tentativa",
+        "type": "object"
+      },
+      "TesteDaProposta": {
+        "properties": {
+          "aviso": {
+            "anyOf": [
+              {
+                "const": "insuficiente",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aviso"
+          },
+          "ganhos": {
+            "$ref": "#/components/schemas/GrupoDaValidacao"
+          },
+          "perdidos": {
+            "$ref": "#/components/schemas/GrupoDaValidacao"
+          }
+        },
+        "required": [
+          "aviso",
+          "ganhos",
+          "perdidos"
+        ],
+        "title": "TesteDaProposta",
         "type": "object"
       },
       "TesteDoHistorico": {
@@ -5402,6 +5881,41 @@
           "lido_em"
         ],
         "title": "TrechoParaConfirmar",
+        "type": "object"
+      },
+      "UltimaProposta": {
+        "properties": {
+          "criado_em": {
+            "title": "Criado Em",
+            "type": "string"
+          },
+          "criterios": {
+            "items": {
+              "$ref": "#/components/schemas/CriterioDaProposta"
+            },
+            "title": "Criterios",
+            "type": "array"
+          },
+          "modelo": {
+            "title": "Modelo",
+            "type": "string"
+          },
+          "parametros_versao": {
+            "title": "Parametros Versao",
+            "type": "string"
+          },
+          "teste": {
+            "$ref": "#/components/schemas/TesteDaProposta"
+          }
+        },
+        "required": [
+          "criado_em",
+          "modelo",
+          "parametros_versao",
+          "criterios",
+          "teste"
+        ],
+        "title": "UltimaProposta",
         "type": "object"
       },
       "UnidadeDaEmpresa": {
@@ -8722,6 +9236,158 @@
           }
         },
         "summary": "Enviar Historico"
+      }
+    },
+    "/api/icp/historico/proposta": {
+      "get": {
+        "operationId": "obter_proposta_api_icp_historico_proposta_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "oferta",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Oferta"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SituacaoDaProposta"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDoHistorico"
+                }
+              }
+            },
+            "description": "`historico_inexistente` ou `oferta_inexistente`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDoHistorico"
+                }
+              }
+            },
+            "description": "`pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDoHistorico"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`historico_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDoHistorico"
+                }
+              }
+            },
+            "description": "Sem banco nesta instância (`historico_indisponivel`), banco ocupado (`banco_ocupado`) ou catálogo configurado que não abre (`fonte_indisponivel`)."
+          }
+        },
+        "summary": "Obter Proposta"
+      },
+      "post": {
+        "operationId": "pedir_proposta_api_icp_historico_proposta_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PedidoDeProposta"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropostaPedida"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDoHistorico"
+                }
+              }
+            },
+            "description": "`historico_inexistente` ou `oferta_inexistente`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDoHistorico"
+                }
+              }
+            },
+            "description": "Já há uma proposta em andamento (`proposta_em_andamento`) ou o histórico foi trocado ou removido durante a chamada (`historico_mudou`)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDoHistorico"
+                }
+              }
+            },
+            "description": "`limite_invalido` ou `pedido_invalido`."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDoHistorico"
+                }
+              }
+            },
+            "description": "O banco não pôde ser lido ou gravado (`historico_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDoHistorico"
+                }
+              }
+            },
+            "description": "`ia_indisponivel`, `historico_indisponivel`, `banco_ocupado` ou `fonte_indisponivel`."
+          }
+        },
+        "summary": "Pedir Proposta"
       }
     },
     "/api/icp/historico/teste": {

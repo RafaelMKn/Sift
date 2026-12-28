@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from raio_x.erros import ErroSift
+from raio_x.execucao.proposta_icp_modelo import PropostaPedida, SituacaoDaProposta
 
 MotivoSemRanking = Literal[
     "sem_oferta",
@@ -110,3 +111,7 @@ class ServicoDoHistorico(Protocol):
     def remover(self, historico_id: str) -> None: ...
 
     def testar(self, versao: int, oferta: str | None) -> TesteDoHistorico: ...
+
+    def ler_proposta(self, oferta: str | None) -> SituacaoDaProposta: ...
+
+    def propor(self, oferta: str | None, limite_de_tokens: int) -> PropostaPedida: ...
