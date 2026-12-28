@@ -17,5 +17,8 @@
 {"nome": "justificativa_com_numero", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": "Está em 9 ganhos."}]}, "codigo": "justificativa_recusada"},
 {"nome": "justificativa_com_numero_romano", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": "Grupo Ⅸ."}]}, "codigo": "justificativa_recusada"},
 {"nome": "justificativa_com_site", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": "Veja empresa.example.com."}]}, "codigo": "justificativa_recusada"},
-{"nome": "justificativa_com_quebra", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": "Linha\noutra."}]}, "codigo": "justificativa_recusada"}
+{"nome": "justificativa_com_quebra", "resposta": {"criterios": [{"candidato": "c1", "papel": "opcional", "justificativa": "Linha\noutra."}]}, "codigo": "justificativa_recusada"},
+{"nome": "uniao_de_obrigatorios", "cenario": "cnae_separado", "resposta": {"criterios": [{"candidato": "c6", "papel": "obrigatorio", "justificativa": "Aparece mais entre os ganhos."}, {"candidato": "c9", "papel": "obrigatorio", "justificativa": "Aparece mais entre os ganhos."}]}, "codigo": "proposta"},
+{"nome": "uniao_que_nao_pode_ser_obrigatoria", "cenario": "cnae_sobreposto", "resposta": {"criterios": [{"candidato": "c8", "papel": "obrigatorio", "justificativa": "Aparece mais entre os ganhos."}, {"candidato": "c9", "papel": "obrigatorio", "justificativa": "Aparece mais entre os ganhos."}]}, "codigo": "campo_repetido"},
+{"nome": "repeticao_com_outro_operador", "cenario": "cnae_separado", "resposta": {"criterios": [{"candidato": "c6", "papel": "obrigatorio", "justificativa": "Aparece mais entre os ganhos."}, {"candidato": "c4", "papel": "obrigatorio", "justificativa": "Aparece mais entre os ganhos."}]}, "codigo": "campo_repetido"}
 ]}
