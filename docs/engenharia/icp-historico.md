@@ -305,6 +305,12 @@ prazo. Conflito fica sem dado. No que falta ou venceu, estado, município e ativ
 vêm do Catálogo público; os outros campos ficam sem dado. O tipo de negócio é o da última
 preparação concluída.
 
+Quem precisa dessa ligação no serviço (a #544) abre `HistoricoDoIcp.foto()` e, dentro dela,
+chama `ligado(arm, publicado, oferta, campos=...)`: recebe as linhas da oferta já ligadas, o
+valor de cada campo por empresa e a versão do catálogo. As linhas recusadas pelo leitor não
+têm oferta e ficam de fora. A regra de critério atendido é `atendido`, e o teste por versão
+usa o mesmo caminho.
+
 ### Rotas
 
 | Rota | Sucesso |

@@ -12,7 +12,7 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Protocol
 from uuid import uuid4
@@ -84,6 +84,18 @@ class OfertaDoPortfolio(Protocol):
 
     @property
     def nome(self) -> str: ...
+
+
+@dataclass(frozen=True, slots=True)
+class HistoricoLigado:
+    """As linhas de uma oferta ligadas às empresas e o que se sabe de cada uma."""
+
+    historico_id: str
+    resolvido: Historico
+    """Só as linhas da oferta pedida; `total` é o número delas."""
+    observados: Mapping[Alvo, Mapping[str, tuple[str, ...]]]
+    """Por empresa e campo; `()` é sem dado."""
+    versao_catalogo: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,7 +241,7 @@ def _completar(
     return (valor,) if valor else ()
 
 
-def _atendido(criterio_id: str, observados: Collection[str]) -> bool | None:
+def atendido(criterio_id: str, observados: Collection[str]) -> bool | None:
     """A regra dos gates: o tipo de negócio vem da pesquisa, e `presente` pede um Claim."""
     criterio = criterios_icp.ler(criterio_id)
     if criterio is None or (
@@ -310,11 +322,7 @@ class HistoricoDoIcp:
 
     # ------------------------------------------------------------------ operações
     def ler(self) -> SituacaoDoHistorico:
-        with (
-            self.abrir() as arm,
-            self._catalogo() as publicado,
-            arm.execucao.leitura(),
-        ):
+        with self.foto() as (arm, publicado):
             return self._situacao(arm, publicado)
 
     def enviar(self, conteudo: bytes, substitui: str | None) -> SituacaoDoHistorico:
@@ -347,14 +355,67 @@ class HistoricoDoIcp:
             raise RecusaDoHistorico("historico_inexistente")
 
     def testar(self, versao: int, oferta: str | None) -> TesteDoHistorico:
+        with self.foto() as (arm, publicado):
+            return self._testar(arm, publicado, versao, oferta)
+
+    # ------------------------------------------------------------------ leitura
+    @contextmanager
+    def foto(self) -> Iterator[tuple[ArmazenamentoSqlite, VersaoCatalogo | None]]:
+        """O banco numa foto só de leitura e o catálogo publicado, `None` sem catálogo."""
         with (
             self.abrir() as arm,
             self._catalogo() as publicado,
             arm.execucao.leitura(),
         ):
-            return self._testar(arm, publicado, versao, oferta)
+            yield arm, publicado
 
-    # ------------------------------------------------------------------ leitura
+    def ligado(
+        self,
+        arm: ArmazenamentoSqlite,
+        publicado: VersaoCatalogo | None,
+        oferta: str | None,
+        campos: Collection[str] = criterios_icp.CAMPOS,
+    ) -> HistoricoLigado:
+        """As linhas da oferta como o `testar` as vê; `None` são as sem oferta.
+
+        Chame dentro de `foto`. Recusa com `historico_inexistente` e `oferta_inexistente`.
+        """
+        return self._ligar_oferta(arm, publicado, self._lido(arm), oferta, campos)
+
+    def _lido(self, arm: ArmazenamentoSqlite) -> Mapping[str, Any]:
+        lido = HistoricoSqlite(arm).ler_historico(self.workspace_id)
+        if lido is None:
+            raise RecusaDoHistorico("historico_inexistente")
+        return lido
+
+    def _ligar_oferta(
+        self,
+        arm: ArmazenamentoSqlite,
+        publicado: VersaoCatalogo | None,
+        lido: Mapping[str, Any],
+        oferta: str | None,
+        campos: Collection[str],
+    ) -> HistoricoLigado:
+        ws = self.workspace_id
+        registros = _planilha(ws, lido["linhas"]).registros
+        da_oferta = tuple(r for r in registros if r.oferta == oferta)
+        if not da_oferta:
+            raise RecusaDoHistorico("oferta_inexistente")
+        leitura = LeituraDoHistorico(arm, ws)
+        referencias = {r.referencia for r in da_oferta}
+        ligacao = _ligar(leitura, publicado, referencias, self.de_plataforma)
+        # As linhas recusadas pelo leitor não têm oferta guardada e ficam de fora.
+        resolvido = resolver_historico(
+            Planilha(ws, da_oferta, (), len(da_oferta)), ligacao.vinculos
+        )
+        alvos = [r.alvo for r in resolvido.registros]
+        return HistoricoLigado(
+            lido["historico_id"],
+            resolvido,
+            self._observados(leitura, ligacao, alvos, campos),
+            None if publicado is None else publicado.versao,
+        )
+
     @contextmanager
     def _catalogo(self) -> Iterator[VersaoCatalogo | None]:
         if self.catalogo is None:
@@ -414,34 +475,20 @@ class HistoricoDoIcp:
         oferta: str | None,
     ) -> TesteDoHistorico:
         ws, p = self.workspace_id, self.parametros.parametros
-        lido = HistoricoSqlite(arm).ler_historico(ws)
-        if lido is None:
-            raise RecusaDoHistorico("historico_inexistente")
+        # O histórico é conferido antes da versão, e as linhas são lidas uma vez só.
+        lido = self._lido(arm)
         icp_id, icp = _versao_do_icp(arm, ws, versao)
-        planilha = _planilha(ws, lido["linhas"])
-        da_oferta = tuple(r for r in planilha.registros if r.oferta == oferta)
-        if not da_oferta:
-            raise RecusaDoHistorico("oferta_inexistente")
-        leitura = LeituraDoHistorico(arm, ws)
-        referencias = {r.referencia for r in da_oferta}
-        ligacao = _ligar(leitura, publicado, referencias, self.de_plataforma)
-        resolvido = resolver_historico(
-            replace(planilha, registros=da_oferta), ligacao.vinculos
-        )
         obrigatorios = json.loads(icp["obrigatorios"])
         impeditivos = json.loads(icp["impeditivos"])
         campos = {c.partition(":")[0] for c in (*obrigatorios, *impeditivos)}
-        observados = self._observados(
-            leitura,
-            ligacao,
-            [r.alvo for r in resolvido.registros],
-            campos & criterios_icp.CAMPOS,
+        ligado = self._ligar_oferta(
+            arm, publicado, lido, oferta, campos & criterios_icp.CAMPOS
         )
         ranking, motivo, posicoes = self._posicoes(arm, oferta, (icp_id, versao))
         validacao = self.validar(
-            resolvido,
-            observados,
-            atendido=_atendido,
+            ligado.resolvido,
+            ligado.observados,
+            atendido=atendido,
             obrigatorios=obrigatorios,
             impeditivos=impeditivos,
             workspace_id=ws,
@@ -451,11 +498,11 @@ class HistoricoDoIcp:
             oferta=oferta,
         )
         return TesteDoHistorico(
-            lido["historico_id"],
+            ligado.historico_id,
             oferta,
             versao,
             self.parametros.versao,
-            None if publicado is None else publicado.versao,
+            ligado.versao_catalogo,
             ranking,
             motivo,
             p.topo,

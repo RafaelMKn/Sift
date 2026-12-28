@@ -132,40 +132,53 @@ class Cenario:
         )
 
     # ------------------------------------------------------------------ empresas
-    def empresa(self, id_: str) -> Alvo:
-        self.empresas.registrar_company(WS, f"Empresa {id_}", company_id=id_)
+    def empresa(self, id_: str, *, workspace: str = WS) -> Alvo:
+        self.empresas.registrar_company(workspace, f"Empresa {id_}", company_id=id_)
         return Alvo("company", id_)
 
-    def unidade(self, id_: str, *, empresa: str, cnpj: str | None = None) -> Alvo:
+    def unidade(
+        self, id_: str, *, empresa: str, cnpj: str | None = None, workspace: str = WS
+    ) -> Alvo:
         self.empresas.registrar_estabelecimento(
-            WS, empresa, establishment_id=id_, cnpj_completo=cnpj
+            workspace, empresa, establishment_id=id_, cnpj_completo=cnpj
         )
         return Alvo("establishment", id_)
 
     def _pagina_lida(
-        self, tipo: str, recurso: str, pagina: str, conteudo: str
+        self,
+        tipo: str,
+        recurso: str,
+        pagina: str,
+        conteudo: str,
+        *,
+        fonte: str = SITE,
+        workspace: str = WS,
     ) -> tuple[Any, Any, Any]:
-        identidade = self.empresas.registrar_recurso(WS, tipo, recurso).entidade
+        identidade = self.empresas.registrar_recurso(workspace, tipo, recurso).entidade
         ocorrencia = self.observacoes.registrar_ocorrencia(
-            WS,
+            workspace,
             identidade,
-            fonte=SITE,
+            fonte=fonte,
             referencia_de_origem=pagina,
             execucao="avulsa",
-            politica_fonte=SITE,
+            politica_fonte=fonte,
         ).entidade
         snapshot = self.observacoes.registrar_snapshot(
-            WS, ocorrencia, conteudo.encode(), capturado_em=AGORA
+            workspace, ocorrencia, conteudo.encode(), capturado_em=AGORA
         ).entidade
         return identidade, ocorrencia, snapshot
 
-    def dominio_da(self, empresa: Alvo, dominio: str) -> None:
+    def dominio_da(self, empresa: Alvo, dominio: str, *, workspace: str = WS) -> None:
         """O domínio vira recurso da empresa por uma observação que a tem como alvo."""
         recurso, ocorrencia, snapshot = self._pagina_lida(
-            "dominio", dominio, f"https://{dominio}/", f"<p>{dominio}</p>"
+            "dominio",
+            dominio,
+            f"https://{dominio}/",
+            f"<p>{dominio}</p>",
+            workspace=workspace,
         )
         self.observacoes.registrar_observacao(
-            WS,
+            workspace,
             snapshot=snapshot,
             ocorrencia=ocorrencia,
             recurso=recurso,
@@ -201,7 +214,13 @@ class Cenario:
         assert resultado.situacao == cadastro.SituacaoDoCadastro.REGISTRADO
 
     def claim_do_site(
-        self, alvo: Alvo, campo: str, valor: str, *, dominio: str | None = None
+        self,
+        alvo: Alvo,
+        campo: str,
+        valor: str,
+        *,
+        dominio: str | None = None,
+        fonte: str = SITE,
     ) -> None:
         """Claim sustentado por uma página lida; com `dominio`, leva o domínio ao alvo."""
         pagina = f"https://example.net/{alvo.id}/{campo}"
@@ -209,7 +228,9 @@ class Cenario:
         if dominio is not None:
             pagina, tipo, recurso = f"https://{dominio}/", "dominio", dominio
         trecho = f"Dado sintético do site: {valor}"
-        _, _, snapshot = self._pagina_lida(tipo, recurso, pagina, f"<p>{trecho}</p>")
+        _, _, snapshot = self._pagina_lida(
+            tipo, recurso, pagina, f"<p>{trecho}</p>", fonte=fonte
+        )
         claim_id = self.novo_id()
         self.evidencias.registrar_claim(
             WS,
@@ -231,11 +252,18 @@ class Cenario:
         self.evidencias.vincular(WS, claim_id, f"evidencia-{claim_id}")
 
     def preparacao(
-        self, alvo: Alvo, tipo_de_negocio: str | None, *, estado: str = "concluido"
+        self,
+        alvo: Alvo,
+        tipo_de_negocio: str | None,
+        *,
+        estado: str = "concluido",
+        workspace: str = WS,
     ) -> None:
         """Um item de preparação de análise como o que a fila grava."""
         run = self.novo_id()
-        self.arm.execucao.inserir_execucao(WS, run, "avulsa", None, AGORA.isoformat())
+        self.arm.execucao.inserir_execucao(
+            workspace, run, "avulsa", None, AGORA.isoformat()
+        )
         resultado = {
             "conteudo": {
                 "resolucao": {"alvo": [alvo.tipo, alvo.id]},
@@ -249,7 +277,7 @@ class Cenario:
                 " resultado_parcial, criado_em, atualizado_em)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?, ?)",
                 (
-                    WS,
+                    workspace,
                     self.novo_id(),
                     run,
                     Passo.PREPARAR.value,

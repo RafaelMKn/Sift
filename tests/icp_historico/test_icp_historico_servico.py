@@ -25,7 +25,7 @@ from raio_x.empresas import Alvo, ServicoEmpresas
 from raio_x.evidencias import Dimensao, Natureza
 from raio_x.execucao.historico_icp import HistoricoDoIcp
 from raio_x.execucao.historico_icp_modelo import RecusaDoHistorico
-from raio_x.icp_historico import ler_parametros, validar_versao
+from raio_x.icp_historico import Resultado, ler_parametros, validar_versao
 from raio_x.qualificacao import HistoricoDeQualificacoes, Icp
 from raio_x.ranking import (
     Candidato,
@@ -253,6 +253,67 @@ def test_issue_543_com_o_id_certo_troca_o_historico(cenario):
     assert guardado(servico) == depois
 
 
+# ---------------------------------------------------------------- leitura ligada (#544)
+def test_issue_543_ligado_traz_a_oferta_e_os_valores_de_todos_os_campos(cenario):
+    empresa = cenario.empresa("empresa-1").id
+    unidade = cenario.unidade("unidade-1", empresa=empresa, cnpj=DA_BASE)
+    cenario.cadastro(unidade, DA_BASE, uf="SP")
+    do_site = {
+        "telefone": "1100000000",
+        "email": "contato@example.net",
+        "perfil_social": "https://example.com/perfil-sintetico",
+    }
+    for campo, valor in do_site.items():
+        cenario.claim_do_site(unidade, campo, valor)
+    cenario.preparacao(unidade, "clinica")
+    servico = cenario.servico()
+    enviado = servico.enviar(
+        csv(
+            linha_ganha(oferta=NOME_DA_OFERTA),
+            f"{SO_DO_CATALOGO},,perdido,{NOME_DA_OFERTA},",
+            f"{DE_NINGUEM},,ganho,{NOME_DA_OFERTA},",
+            f"{DE_NINGUEM},,ganho,Outra,",
+            "123,,ganho,,",  # recusada pelo leitor: não tem oferta
+        ),
+        None,
+    ).historico
+
+    with servico.foto() as (arm, publicado):
+        ligado = servico.ligado(arm, publicado, NOME_DA_OFERTA)
+        versao_do_catalogo = publicado.versao
+        recusa("oferta_inexistente", lambda: servico.ligado(arm, publicado, "Nenhuma"))
+
+    do_catalogo = Alvo("establishment", f"catalogo:{SO_DO_CATALOGO}")
+    assert (ligado.historico_id, ligado.versao_catalogo) == (
+        enviado.id,
+        versao_do_catalogo,
+    )
+    assert [(r.linha, r.alvo, r.resultado) for r in ligado.resolvido.registros] == [
+        (2, unidade, Resultado.GANHO),
+        (3, do_catalogo, Resultado.PERDIDO),
+    ]
+    assert [(d.linha, d.codigo) for d in ligado.resolvido.descartes] == [
+        (4, "alvo_nao_resolvido")
+    ]
+    assert ligado.resolvido.total == 3
+    sem_dado = dict.fromkeys((*do_site, "tipo_negocio"), ())
+    assert ligado.observados == {
+        unidade: {
+            "uf": ("SP",),
+            "municipio_codigo": ("9001",),
+            "cnae_principal": ("4751201",),
+            "tipo_negocio": ("clinica",),
+            **{campo: (valor,) for campo, valor in do_site.items()},
+        },
+        do_catalogo: {
+            "uf": ("RJ",),
+            "municipio_codigo": ("9001",),
+            "cnae_principal": ("8630504",),
+            **sem_dado,
+        },
+    }
+
+
 # ---------------------------------------------------------------- recusas
 def test_issue_543_sem_historico_nao_ha_o_que_testar_nem_remover(cenario):
     servico = cenario.servico()
@@ -376,17 +437,21 @@ def test_issue_543_o_teste_repete_o_resultado_com_as_mesmas_versoes(cenario):
 # ---------------------------------------------------------------- isolamento
 def test_issue_543_enviar_ler_testar_e_remover_nao_mudam_outra_tabela(cenario):
     banco = lead_ordenado(cenario)
-    cenario.dominio_da(cenario.empresa("empresa-1"), "sintetico-1.com.br")
+    empresa = cenario.empresa("empresa-do-dominio", workspace=WS_A)
+    cenario.dominio_da(empresa, "example.com", workspace=WS_A)
     servico = servico_do_lead(cenario)
     antes = contagens(cenario.arm)
     assert sum(antes.values()) > 20
 
     enviado = servico.enviar(
         csv(
-            linha_ganha(), f"{SO_DO_CATALOGO},,perdido,,", ",sintetico-1.com.br,ganho,,"
+            linha_ganha(),
+            f"{SO_DO_CATALOGO},,perdido,,",
+            ",example.com,ganho,,",
         ),
         None,
     ).historico
+    assert (enviado.aceitos, enviado.descartes) == (3, ())  # o domínio ligou
     servico.ler()
     servico.testar(1, None)
     servico.remover(enviado.id)
