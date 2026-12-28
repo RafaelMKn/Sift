@@ -3,6 +3,8 @@ import { type ReactNode, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertaComFoco } from "./Avisos";
 import { Confirmacao } from "./Confirmacao";
+import { CriterioEmPalavras } from "./CriterioEmPalavras";
+import { fraseDoCriterio } from "./criterios";
 import type { Criterios, ErroDaEstrategia } from "./fonte";
 import { comAsPalavras, contar, motivoSemProposta, numero } from "./frases";
 import {
@@ -74,7 +76,7 @@ function Criterio({
   return (
     <li>
       <p>
-        <code>{c.criterio}</code>{" "}
+        <CriterioEmPalavras criterio={c.criterio} />{" "}
         {c.aviso && <span className="tag warn">insuficiente</span>}
       </p>
       {c.justificativa && <p>{c.justificativa}</p>}
@@ -85,7 +87,7 @@ function Criterio({
         className="btn ghost sm"
         type="button"
         aria-expanded={aberto}
-        aria-label={`Empresas que atendem ${c.criterio}`}
+        aria-label={`Empresas que atendem ao critério ${fraseDoCriterio(c.criterio) ?? c.criterio}`}
         onClick={() => setAberto(!aberto)}
       >
         Empresas que atendem

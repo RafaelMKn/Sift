@@ -1,5 +1,7 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Confirmacao } from "./Confirmacao";
+import { Codigo, CriterioEmPalavras } from "./CriterioEmPalavras";
+import { CAMPOS, OPERADORES } from "./criterios";
 import {
   ativarIcp,
   type Criterios,
@@ -29,12 +31,38 @@ function Lista({ criterios }: { criterios: Criterios }) {
           {criterios[nome].length === 0 && <dd className="muted">Nenhum.</dd>}
           {criterios[nome].map((criterio) => (
             <dd key={criterio}>
-              <code>{criterio}</code>
+              <CriterioEmPalavras criterio={criterio} />
             </dd>
           ))}
         </div>
       ))}
     </dl>
+  );
+}
+
+const AJUDA = [
+  ["est-operadores", "Operadores", OPERADORES],
+  ["est-campos", "Campos", CAMPOS],
+] as const;
+
+/** Cada operador e cada campo em palavras, com um exemplo que o salvar aceita. */
+function Ajuda() {
+  return (
+    <div className="est-ajuda muted">
+      {AJUDA.map(([id, titulo, tabela]) => (
+        <Fragment key={id}>
+          <h3 id={id}>{titulo}</h3>
+          <ul aria-labelledby={id}>
+            {Object.entries(tabela).map(([nome, { ajuda, exemplo }]) => (
+              <li key={nome}>
+                <code>{nome}</code>: {ajuda}. Exemplo:{" "}
+                <Codigo texto={exemplo} />
+              </li>
+            ))}
+          </ul>
+        </Fragment>
+      ))}
+    </div>
   );
 }
 
@@ -210,12 +238,10 @@ export function ClienteIdeal({ icp, recarregar, sugestao, teste }: Props) {
             }}
           >
             <p id="est-forma" className="muted">
-              Um critério por linha. Exemplos: <code>uf:um_de:RJ,SP</code>{" "}
-              (estado é um destes), <code>cnae_principal:comeca_com:86</code>{" "}
-              (atividade principal começa com), <code>email:presente</code> (tem
-              e-mail). Campos: uf, municipio_codigo, cnae_principal,
-              perfil_social, telefone, email e tipo_negocio.
+              Um critério por linha, na forma <code>campo:operador:valor</code>,
+              como <Codigo texto={OPERADORES.um_de.exemplo} />.
             </p>
+            <Ajuda />
             {GRUPOS.map(([nome, rotulo, ajuda]) => (
               <Campo
                 key={nome}

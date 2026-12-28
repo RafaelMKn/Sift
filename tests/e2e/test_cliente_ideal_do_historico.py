@@ -75,6 +75,30 @@ PROPOSTOS = [
         [42],
     ),
 ]
+# Os três critérios propostos em palavras, como a tela os diz (issue 560).
+FRASES = {
+    OBRIGATORIO: "Município (código): 9002",
+    IMPEDITIVO: "Atividade principal (CNAE): 6204000",
+    OPCIONAL: "Atividade principal (CNAE): 8630504",
+}
+# As palavras da tela que quebraram no meio: mais de um retângulo para um trecho sem espaço,
+# vírgula, barra nem hífen. O código ganha ponto de quebra depois de `:` e `,`.
+PALAVRAS_CORTADAS = """() => {
+    const cortadas = [];
+    const tela = document.querySelector(".estrategia");
+    const textos = document.createTreeWalker(tela, NodeFilter.SHOW_TEXT);
+    const faixa = document.createRange();
+    while (textos.nextNode()) {
+        const texto = textos.currentNode;
+        if (texto.parentElement.closest(".sr-only")) continue;
+        for (const achado of texto.textContent.matchAll(/[^\\s,/-]+/g)) {
+            faixa.setStart(texto, achado.index);
+            faixa.setEnd(texto, achado.index + achado[0].length);
+            if (faixa.getClientRects().length > 1) cortadas.push(achado[0]);
+        }
+    }
+    return cortadas;
+}"""
 # Total, passam, barrados e sem dado, de ganhos e de perdidos.
 COM_A_PROPOSTA = ((8, 3, 5, 0), (5, 0, 5, 0))
 COM_A_VERSAO_INICIAL = ((8, 4, 4, 0), (5, 3, 2, 0))
@@ -166,7 +190,10 @@ def test_do_historico_de_vendas_ao_cliente_ideal_em_uso(
     for criterio, ((g, gn), (p, pn)) in CONTAGENS.items():
         grupo = criterios.locator("tbody", has=pagina.get_by_text(criterio, exact=True))
         expect(grupo.locator("td")).to_have_text([str(n) for n in (g, gn, 0, p, pn, 0)])
+        if criterio in FRASES:
+            expect(grupo.get_by_text(FRASES[criterio], exact=True)).to_be_visible()
     _nada_passa_da_largura(pagina)
+    assert pagina.evaluate(PALAVRAS_CORTADAS) == []
 
     # Pedir a proposta: a IA só é chamada depois da confirmação, e o gesto que abre
     # (Enter segurado ou o segundo clique do duplo clique) não confirma.
@@ -195,9 +222,11 @@ def test_do_historico_de_vendas_ao_cliente_ideal_em_uso(
             has=pagina.get_by_role("heading", name=titulo, exact=True),
         )
         expect(grupo.locator("code")).to_have_text([criterio])
+        expect(grupo.get_by_text(FRASES[criterio], exact=True)).to_be_visible()
         expect(grupo.get_by_text(s.CLIENTE_IDEAL[criterio][1])).to_be_visible()
         expect(grupo.get_by_text(frase, exact=True)).to_be_visible()
-        grupo.get_by_role("button", name=f"Empresas que atendem {criterio}").click()
+        botao = f"Empresas que atendem ao critério {FRASES[criterio]}"
+        grupo.get_by_role("button", name=botao).click()
         for nome, numeros in (
             ("Ganhos que atendem", ganhos),
             ("Perdidos que atendem", perdidos),
@@ -210,6 +239,7 @@ def test_do_historico_de_vendas_ao_cliente_ideal_em_uso(
         proposta.get_by_text("Amostra: 13 vendas (8 ganhos e 5 perdidos).")
     ).to_be_visible()
     _nada_passa_da_largura(pagina)
+    assert pagina.evaluate(PALAVRAS_CORTADAS) == []
 
     # Usar no formulário: nada é salvo nem ativado.
     antes = _api(pagina, "GET", "/api/estrategia")
@@ -313,3 +343,14 @@ def test_do_historico_de_vendas_ao_cliente_ideal_em_uso(
     ]
     mundo = _mundo(tmp_path)
     assert (mundo["ia"], mundo["externas"]) == (["cliente_ideal"], [])
+
+    # Uma lista longa de municípios cabe na tela, sem palavra cortada (issue 560).
+    codigos = ",".join(str(n) for n in range(9001, 9021))
+    longo = f"municipio_codigo:um_de:{codigos}"
+    rascunho = {**inicial, "obrigatorios": [longo]}
+    assert _api(pagina, "POST", "/api/estrategia/icp/rascunho", rascunho)["versao"] == 3
+    pagina.reload()
+    rascunhos = ideal.get_by_role("list", name="Rascunhos do cliente ideal")
+    expect(rascunhos.get_by_text(longo, exact=True)).to_be_visible()
+    _nada_passa_da_largura(pagina)
+    assert pagina.evaluate(PALAVRAS_CORTADAS) == []

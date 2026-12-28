@@ -699,6 +699,61 @@ describe("cliente ideal e falhas de leitura", () => {
     );
   });
 
+  it("diz cada critério em palavras, antes do código gravado", async () => {
+    const longo = "municipio_codigo:um_de:9001,9002,9003";
+    const listas = { impeditivos: [], opcionais: [] };
+    servir(() => ({
+      ...VAZIA,
+      icp: {
+        ativa: {
+          ...listas,
+          versao: 1,
+          obrigatorios: ["uf:um_de:RJ", "campo_novo:um_de:x"],
+        },
+        rascunhos: [{ ...listas, versao: 2, obrigatorios: [longo] }],
+        ativacoes: [],
+      },
+    }));
+    abrir();
+    const bloco = await screen.findByRole("region", { name: "Cliente ideal" });
+    const item = (criterio: string) =>
+      within(bloco).getByText(criterio, { selector: "code" }).parentElement;
+    expect(item("uf:um_de:RJ")).toHaveTextContent(/^Estado: RJ uf:um_de:RJ$/);
+    // No rascunho também.
+    expect(item(longo)).toHaveTextContent(
+      `Município (código): 9001, 9002 ou 9003 ${longo}`,
+    );
+    // Fora da forma: só como está gravado.
+    expect(item("campo_novo:um_de:x")?.textContent).toBe("campo_novo:um_de:x");
+  });
+
+  it("a ajuda diz o que é cada operador e cada campo, com exemplo", async () => {
+    servir(() => VAZIA);
+    abrir();
+    const bloco = await screen.findByRole("region", { name: "Cliente ideal" });
+    const itens = (name: string) =>
+      within(within(bloco).getByRole("list", { name }))
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+    expect(itens("Operadores")).toEqual([
+      "um_de: é um destes; separe os valores com vírgula. Exemplo: uf:um_de:ES,RJ,SP",
+      "comeca_com: começa com. Exemplo: cnae_principal:comeca_com:86",
+      "presente: tem o dado informado, sem valor. Exemplo: email:presente",
+    ]);
+    expect(itens("Campos")).toEqual([
+      "uf: estado, pela sigla. Exemplo: uf:um_de:RJ,SP",
+      "municipio_codigo: município, pelo código. Exemplo: municipio_codigo:um_de:6001",
+      "cnae_principal: atividade principal, o CNAE sem ponto. Exemplo: cnae_principal:um_de:8630503",
+      "tipo_negocio: tipo de negócio (ecommerce, b2b_servicos, clinica, saas ou outro); não vale nos obrigatórios. Exemplo: tipo_negocio:um_de:ecommerce,saas",
+      "perfil_social: rede social, como rede/nome. Exemplo: perfil_social:um_de:instagram/loja",
+      "telefone: telefone; use presente ou o começo (país e DDD). Exemplo: telefone:comeca_com:5521",
+      "email: e-mail; use presente ou o começo (a parte antes do @). Exemplo: email:comeca_com:contato@",
+    ]);
+    expect(
+      within(bloco).getByLabelText(/^Obrigatórios/),
+    ).toHaveAccessibleDescription(/campo:operador:valor/);
+  });
+
   it("salva o rascunho do cliente ideal, ativa e mostra o aviso", async () => {
     let atual = VAZIA;
     const nova = {
