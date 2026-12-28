@@ -429,7 +429,8 @@ def test_issue_530_pagina_de_loja_bloqueada(tmp_path):
     assert [pagina(c, "1"), pagina(c, "2")] == [so_o_site, TEXTO_BLOQUEADO]
 
 
-@pytest.mark.parametrize("antes_do_contato", [100_000, 299_992])
+#: No segundo caso, o número começa antes do limite da página e termina depois.
+@pytest.mark.parametrize("antes_do_contato", [100_000, 299_984])
 def test_issue_530_pagina_longa_e_conferida_ate_o_fim_do_que_sai(
     tmp_path, antes_do_contato
 ):
