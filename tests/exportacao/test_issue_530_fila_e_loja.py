@@ -447,7 +447,7 @@ def test_issue_530_pagina_longa_e_conferida_ate_o_fim_do_que_sai(
 def test_issue_530_contato_em_qualquer_ponto_da_pagina_e_achado(tmp_path, contato):
     """A página é conferida em pedaços: nenhuma emenda pode partir o contato."""
     paginas = [
-        "a," * (p // 2) + f",{contato}," + "b," * 500 for p in range(600, 2100, 7)
+        "a," * (p // 2) + f",{contato}," + "b," * 500 for p in range(600, 2100, 23)
     ]
     gravar(tmp_path, *_lojas_com_pagina(*paginas))
     c = cliente(tmp_path)

@@ -97,7 +97,11 @@ from raio_x.web.erros import registrar_erros
 from raio_x.web.estrategia import Estrategia, registrar_estrategia
 from raio_x.web.exportacoes import ExportacoesDaWeb, registrar_exportacoes
 from raio_x.web.listas import Listas, registrar_listas
-from raio_x.web.lojas_contatos import RECUSAS, ler_bloqueios
+from raio_x.web.lojas_contatos import (
+    RECUSAS,
+    conteudo_sem_bloqueados,
+    sem_bloqueados,
+)
 from raio_x.web.investigacoes import (
     FabricaDeInvestigacao,
     InvestigacoesDuraveis,
@@ -274,15 +278,10 @@ def criar_app(
             raise LoteNaoEncontrado(f"Lote não encontrado: {lote_id}.")
         return (saida / lote["pasta"], lote) if lote else (saida, None)
 
-    def _sem_bloqueados(lojas: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """As lojas como podem sair, com uma leitura de bloqueios por pedido (#530)."""
-        regra = ler_bloqueios(listas)
-        return lojas if regra is None else [regra.loja(x) for x in lojas]
-
     def _fila(pasta: Path) -> list[dict[str, Any]]:
         lojas = dados.montar_fila(dados.ler_resultado(pasta))
         # A tela da fila não usa os contatos: eles não saem.
-        return _sem_bloqueados([x | {"contatos": None} for x in lojas])
+        return sem_bloqueados(listas, [x | {"contatos": None} for x in lojas])
 
     def _achar(
         id_: str, lote_id: str | None
@@ -401,7 +400,7 @@ def criar_app(
                 ),
                 None,
             )
-        return _sem_bloqueados([detalhe])[0]
+        return sem_bloqueados(listas, [detalhe])[0]
 
     @app.get(
         "/api/lojas/{id_}/markdown",
@@ -417,10 +416,7 @@ def criar_app(
         if not arq or not (pasta / arq).exists():
             raise HTTPException(404, "Sem conteúdo coletado para esta loja")
         conteudo = (pasta / arq).read_text(encoding="utf-8")
-        regra = ler_bloqueios(listas)
-        if regra is None:
-            return conteudo[:300_000]
-        return regra.pagina(dados.montar_loja(reg), conteudo, 300_000)
+        return conteudo_sem_bloqueados(listas, reg, conteudo, 300_000)
 
     @app.get("/api/portfolio", response_model=None)
     def listar_portfolio(incluir_arquivadas: bool = False) -> list[dict[str, Any]]:

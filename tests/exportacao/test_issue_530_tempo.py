@@ -3,13 +3,16 @@
 Só dado sintético.
 """
 
+import json
+import os
 import random
 import re
-import signal
+import subprocess
+import sys
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
+from functools import partial
 
 import pytest
 
@@ -110,34 +113,13 @@ FORMATOS = {
 }
 
 
-@contextmanager
-def _no_prazo(segundos: float) -> Iterator[None]:
-    """Falha, em vez de travar a suíte, se o bloco passar de `segundos` de CPU."""
-
-    def estouro(*_: object) -> None:
-        raise AssertionError("a conferência passou do prazo")
-
-    anterior = signal.signal(signal.SIGALRM, estouro)
-    signal.alarm(20)
-    inicio = time.process_time()
-    try:
-        yield
-    finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, anterior)
-    assert time.process_time() - inicio <= segundos
-
-
-@pytest.mark.serie
-@pytest.mark.parametrize("formato", FORMATOS)
-def test_issue_530_regra_confere_300_mil_caracteres_no_prazo(formato):
+@pytest.mark.parametrize(
+    "formato", [n for n, (_, oculto) in FORMATOS.items() if oculto is not None]
+)
+def test_issue_530_regra_decide_300_mil_caracteres(formato):
     texto, oculto = FORMATOS[formato]
-    regra = BloqueadosNoTexto(_bloqueios(), WS)
 
-    with _no_prazo(PRAZO):
-        saiu = regra.em(texto)
-
-    assert oculto is None or saiu is oculto
+    assert BloqueadosNoTexto(_bloqueios(), WS).em(texto) is oculto
 
 
 @pytest.mark.parametrize(
@@ -283,10 +265,46 @@ _PAGINAS = {
 }
 
 
-@pytest.mark.serie
-@pytest.mark.parametrize("formato", _PAGINAS)
-def test_issue_530_pagina_coletada_confere_no_prazo(formato):
-    lojas = BloqueiosDasLojas(WS, tuple(_bloqueios()))
+def _conferencias() -> Iterator[tuple[str, Callable[[], object]]]:
+    """Cada conferência de 300 mil caracteres, na regra e na rota do conteúdo coletado."""
+    for nome, (texto, _) in FORMATOS.items():
+        yield f"regra: {nome}", partial(BloqueadosNoTexto(_bloqueios(), WS).em, texto)
+    for nome, texto in _PAGINAS.items():
+        lojas = BloqueiosDasLojas(WS, tuple(_bloqueios()))
+        yield f"página: {nome}", partial(lojas.pagina, LIVRE, texto, PAGINA)
 
-    with _no_prazo(PRAZO):
-        lojas.pagina(LIVRE, _PAGINAS[formato], PAGINA)
+
+def _escrever_tempos() -> None:
+    """Os segundos de CPU de cada conferência, no processo à parte do teste de prazo."""
+    tempos = {}
+    for nome, conferir in _conferencias():
+        inicio = time.process_time()
+        conferir()
+        tempos[nome] = time.process_time() - inicio
+    sys.stdout.write(json.dumps(tempos))
+
+
+@pytest.mark.serie
+def test_issue_530_conferencia_de_300_mil_caracteres_termina_no_prazo():
+    # O rastreador de cobertura multiplica o tempo e não roda no produto: mede-se sem ele.
+    ambiente = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("COV_CORE_", "COVERAGE_"))
+    }
+    saida = subprocess.run(  # noqa: S603 — este arquivo, no interpretador do teste.
+        [sys.executable, __file__],
+        env=ambiente,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+    )
+    tempos = json.loads(saida.stdout)
+
+    assert len(tempos) == len(FORMATOS) + len(_PAGINAS)
+    assert not {n: round(s, 2) for n, s in tempos.items() if s > PRAZO}
+
+
+if __name__ == "__main__":
+    _escrever_tempos()

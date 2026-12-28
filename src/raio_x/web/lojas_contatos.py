@@ -18,11 +18,19 @@ from raio_x.exportar import BloqueadosNoTexto
 from raio_x.listas.bloqueio import Bloqueio, TipoDeBloqueio
 from raio_x.listas.erros import ListaRecusada
 from raio_x.listas.normalizacao import normalizar_dominio
+from raio_x.web import dados
 from raio_x.web.empresas import ErroDeEmpresas
 from raio_x.web.empresas_contatos import TEXTO_BLOQUEADO, ContatosBloqueados
 from raio_x.web.listas import Listas
 
-__all__ = ["RECUSAS", "BloqueiosDasLojas", "ListasDaWeb", "ler_bloqueios"]
+__all__ = [
+    "RECUSAS",
+    "BloqueiosDasLojas",
+    "ListasDaWeb",
+    "conteudo_sem_bloqueados",
+    "ler_bloqueios",
+    "sem_bloqueados",
+]
 
 #: A loja sem empresa na base é conferida só pelo site e pelos próprios valores.
 _SEM_EMPRESA = "loja:sem-empresa"
@@ -297,3 +305,21 @@ def ler_bloqueios(listas: Listas | None) -> BloqueiosDasLojas | None:
         raise ErroDeEmpresas(
             500, "leitura_falhou", "Não foi possível ler a base de empresas."
         ) from exc
+
+
+def sem_bloqueados(
+    listas: Listas | None, lojas: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """As lojas como podem sair, com uma leitura de bloqueios por pedido."""
+    regra = ler_bloqueios(listas)
+    return lojas if regra is None else [regra.loja(x) for x in lojas]
+
+
+def conteudo_sem_bloqueados(
+    listas: Listas | None, reg: dict[str, Any], conteudo: str, limite: int
+) -> str:
+    """O conteúdo coletado até `limite`, ou o texto de substituição no lugar da página."""
+    regra = ler_bloqueios(listas)
+    if regra is None:
+        return conteudo[:limite]
+    return regra.pagina(dados.montar_loja(reg), conteudo, limite)
