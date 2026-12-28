@@ -100,7 +100,7 @@ A carga de `leitura_do_site` traz somente `codigo` (`nova`, `reaproveitada`, `fa
 
 A ligação com o alvo considera o que o cadastro do candidato traz (CNPJ, identidade e site), além do que a leitura encontra. Empresas com CNPJs diferentes e empresas liberadas continuam aceitas.
 
-O descarte que ficou pela metade é retomado quando a investigação volta, no começo de `proxima` e de `executar`, sem repetir o comando: sai o conteúdo ainda guardado das páginas ligadas a uma exclusão em vigor, salvo o que também sustenta um alvo sem exclusão. Com a leitura de sites desligada, ela roda uma vez a cada subida do servidor, sem ler site nem executar investigação. A retomada não muda o estado das execuções. Uma falha nela fica no log `descarte_por_exclusao_pendente`, só com o tipo do erro, não segura a fila e é tentada de novo na volta seguinte.
+O descarte que ficou pela metade é retomado quando a investigação volta, no começo de `proxima` e de `executar`, sem repetir o comando: sai o conteúdo ainda guardado das páginas ligadas a uma exclusão em vigor, salvo o que também sustenta um alvo sem exclusão. Com a leitura de sites desligada, ela roda uma vez a cada subida do servidor, sem ler site nem executar investigação. A retomada não muda o estado das execuções. Uma falha nela fica no log `descarte_por_exclusao_pendente`, só com o tipo do erro, não segura a fila e é tentada de novo na volta seguinte. A investigação que parou antes de a ligação com o alvo ser conferida passa pela conferência quando volta a ler. Com a leitura desligada, ela espera na fila, e as páginas que já guardou seguem o prazo de retenção.
 
 ### Páginas da tentativa concluída
 
