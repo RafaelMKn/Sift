@@ -2,7 +2,7 @@
 
 Para quem opera o Sift instalado por tag numa máquina local ([modo B da instalação](../../instalacao.md#modo-b-implantar-uma-tag)). Cobre subir, parar, atualizar, voltar de versão, leitura de sites, backup, restauração e erros comuns. No modo A (clone), valem os mesmos comandos do `sift`, com `.venv/bin/sift` e `saida/` do clone; não há reversão automática.
 
-O que ainda depende de medição ou da jornada final está em [Pendências do Beta](#pendências-do-beta).
+O que ainda depende de medição, de decisão ou de outra issue está em [Pendências do Beta](#pendências-do-beta).
 
 ## Antes de começar
 
@@ -83,11 +83,11 @@ Se responder `Reversão possível`, [pare](#parar) a aplicação e reverta:
 scripts/reverter.sh
 ```
 
-O script restaura o backup feito na última implantação e volta `atual` para a versão anterior. **O que foi gravado depois da atualização sai de `saida/`** e fica guardado em `saida.anterior-<UTC>-<id>`, ao lado dela. Suba e confira.
+O script restaura o backup feito na última implantação e volta `atual` para a versão anterior. **O que foi gravado depois da atualização sai de `saida/`** e fica guardado em `saida.anterior-<UTC>-<id>`, ao lado dela. Suba e confira. Refaça também os bloqueios de contato criados ou desfeitos depois da atualização: essas mudanças não estão no backup.
 
 A reversão volta uma versão só e vale uma vez por implantação. Na primeira implantação não há versão anterior: o caminho de volta é [restaurar um backup](#restaurar) ou voltar ao clone. Mais casos no [runbook de rollback](rollback.md).
 
-Este caminho foi ensaiado em 27/12/2026 num `HOME` temporário, com dados sintéticos: de `ebcbdb0` (banco na migração 0014) para `18721a5` (0018) e de volta. A reversão restaurou o backup, e a versão antiga voltou a abrir os dados; sobre o banco já migrado, ela recusa subir. O ensaio completo, com as duas implantações, rodou duas vezes e levou 127 s e 175 s; o `reverter.sh` levou 3 s e 16 s ([PR #515](https://github.com/RafaelMKn/Sift/pull/515)).
+Este caminho foi ensaiado em 28/12/2026 num `HOME` temporário, com dados sintéticos: de `ebcbdb0` (banco na migração 0014) para `6513a56` (0021) e de volta. A reversão restaurou o backup, e a versão antiga voltou a abrir os dados; sobre o banco já migrado, ela recusa subir. O ensaio completo, com as duas implantações, levou 159 s, e o `reverter.sh` levou 6 s ([PR #515](https://github.com/RafaelMKn/Sift/pull/515)).
 
 ## Ligar e desligar a leitura de sites
 
@@ -128,6 +128,10 @@ Medição da [#471](https://github.com/RafaelMKn/Sift/issues/471): dados sintét
 | Dossiê de uma empresa | 0,07 s | 0,34 s |
 
 A lista de acionáveis levou 0,98 s com 100 Leads e 3,91 s com 500, o máximo por pedido. A tabela completa está em [Tempo da leitura](../investigacao.md#tempo-da-leitura-471). O QA repetiu só o caso de cem, no [laudo do PR #501](https://github.com/RafaelMKn/Sift/pull/501#issuecomment-8130619071).
+
+**Cada arquivo exportado leva até 500 Leads** ([#509](https://github.com/RafaelMKn/Sift/issues/509)). Uma lista maior é recusada, e a tela pede para dividir em listas menores ([exportação](../exportacao.md#entrega-de-uma-lista)).
+
+**Limite conhecido:** oferta que muda e volta ao que era enquanto as empresas são reavaliadas pode deixá-las fora da lista de prontas (os Leads acionáveis). Para elas voltarem: mude a oferta de novo, espere a reavaliação terminar e volte ao texto original ([#545](https://github.com/RafaelMKn/Sift/issues/545)).
 
 **Anote as falhas da proteção de contato:**
 
@@ -170,7 +174,7 @@ Apague a pasta criada para o ensaio com `rm -r -- "${TESTE_RESTORE:?}"`. Só pro
 
 A pasta que estava em uso não é apagada: vira `saida.anterior-<UTC>-<id>`. Antes de subir, confira os arquivos com o bloco de conferência do [runbook de restore](restore.md#restaurar-saida), com `BACKUP` e `SAIDA` exportadas (`export BACKUP SAIDA`). O resultado esperado é `igual`.
 
-Use a mesma versão do Sift que fez o backup, ou uma mais nova.
+Use a mesma versão do Sift que fez o backup, ou uma mais nova. Depois de subir, refaça os bloqueios de contato criados ou desfeitos depois do backup.
 
 ## Descartar cópias antigas
 
@@ -234,5 +238,5 @@ A única recomendação em números é a de [quantas empresas por prospecção](
 | Tempo e custo de IA por Lead | Não medidos ([lacunas](../../coleta/medicao-orquestrador.md#lacunas)) |
 | Limites definitivos de saltos, páginas e ações por investigação | Os [sugeridos](../investigacao.md#limites-sugeridos) são hipótese; calibração na [#339](https://github.com/RafaelMKn/Sift/issues/339) |
 | Apagar um contato e tratar backups antigos | [#477](https://github.com/RafaelMKn/Sift/issues/477) |
-| Jornada completa, do objetivo ao CSV, provada pela tela | [#56](https://github.com/RafaelMKn/Sift/issues/56). A prova pela API já entrou ([#516](https://github.com/RafaelMKn/Sift/issues/516)) |
+| Tempo da prévia da estratégia e da exportação na máquina de uso | Medidos [antes do piloto](checklist-release-beta.md#antes-do-piloto) |
 | Carga real do catálogo do RJ | [#116](https://github.com/RafaelMKn/Sift/issues/116), com decisão do Rafael |
