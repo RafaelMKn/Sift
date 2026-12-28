@@ -181,8 +181,18 @@ def registrar(tx: sqlite3.Connection, ws: str, alvo: Alvo, autor: str, em: str) 
     """Põe em vigor o registro do alvo, um só.
 
     O anterior, se houver e estiver concluído, sai de vigor na mesma transação: o alvo não fica
-    liberado em nenhum instante. Um anterior incompleto recusa o novo.
+    liberado em nenhum instante. Um anterior incompleto recusa o novo. As páginas de todos os
+    anteriores passam para o novo: apagar de novo não solta nenhuma.
     """
+    anteriores = {
+        sha
+        for (sha,) in tx.execute(
+            "SELECT p.sha256 FROM exclusao_de_contato_pagina p"
+            " JOIN exclusao_de_contato e USING (workspace_id, exclusao_id)"
+            " WHERE e.workspace_id = ? AND e.alvo_tipo = ? AND e.alvo_id = ?",
+            (ws, *alvo),
+        )
+    }
     desfazer(tx, ws, alvo, autor, em)
     exclusao_id = secrets.token_hex(16)
     tx.execute(
@@ -191,17 +201,33 @@ def registrar(tx: sqlite3.Connection, ws: str, alvo: Alvo, autor: str, em: str) 
         " VALUES (?, ?, ?, ?, ?, ?)",
         (ws, exclusao_id, *alvo, autor, em),
     )
+    registrar_paginas(tx, ws, exclusao_id, anteriores)
     return exclusao_id
+
+
+@traduzindo
+def em_vigor(tx: sqlite3.Connection, ws: str, alvo: Alvo) -> str:
+    """O registro que vale para um alvo já apagado."""
+    (exclusao_id,) = tx.execute(
+        "SELECT exclusao_id FROM exclusao_de_contato"
+        " WHERE workspace_id = ? AND alvo_tipo = ? AND alvo_id = ?"
+        " AND desfeita_em IS NULL",
+        (ws, *alvo),
+    ).fetchone()
+    return str(exclusao_id)
 
 
 @traduzindo
 def registrar_paginas(
     tx: sqlite3.Connection, ws: str, exclusao_id: str, hashes: Collection[str]
 ) -> None:
+    """Liga as páginas ao registro. A que já está nele fica como está."""
     tx.executemany(
+        # `INSERT OR IGNORE` não serve: o gatilho da 0020 recusa a repetida antes.
         "INSERT INTO exclusao_de_contato_pagina (workspace_id, exclusao_id, sha256)"
-        " VALUES (?, ?, ?)",
-        [(ws, exclusao_id, sha) for sha in sorted(hashes)],
+        " SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM exclusao_de_contato_pagina"
+        " WHERE workspace_id = ? AND exclusao_id = ? AND sha256 = ?)",
+        [(ws, exclusao_id, sha) * 2 for sha in sorted(hashes)],
     )
 
 
@@ -530,16 +556,22 @@ class _Montagem:
                 self.trocar("claim_evidence", i, "restrita", 1)
                 self.trocar("claim_evidence", i, "trecho_sha256", TRECHO_APAGADO)
                 abertos.add(linha["trecho_sha256"])
-        for i, linha in self.linhas("claim_evidence"):
-            if linha["trecho"] is None and (
-                linha["trecho_sha256"] in abertos
-                or linha["trecho_sha256"] in self.resumos
-                or linha["evidence_id"] in evidencias
-                or linha["observation_id"] in observacoes
-            ):
+        restritas = [
+            (i, linha)
+            for i, linha in self.linhas("claim_evidence")
+            if linha["trecho"] is None
+        ]
+        # Junta os resumos antes de trocar: a ordem das linhas não muda o resultado.
+        antigos = abertos | {
+            linha["trecho_sha256"]
+            for _, linha in restritas
+            if linha["evidence_id"] in evidencias
+            or linha["observation_id"] in observacoes
+        }
+        for i, linha in restritas:
+            resumo = linha["trecho_sha256"]
+            if resumo in antigos or resumo in self.resumos:
                 self.apagar_resumo("claim_evidence", i, "trecho_sha256")
-        # As marcas dos gates são o resumo do trecho: seguem o novo.
-        self.resumos.update(dict.fromkeys(abertos, TRECHO_APAGADO))
 
     def textos(self) -> None:
         """Todo o resto: só o contato vira o marcador."""
@@ -565,16 +597,40 @@ class _Montagem:
                 self.apagar_resumo("registro_legado", i, "sha256")
 
     def marcas(self, alvos: frozenset[Alvo]) -> None:
-        """Os resumos que os gates e as análises dos alvos fizeram dos valores."""
-        for nome, coluna in (
-            ("gate_result_claim", "marca"),
-            ("gate_result_evidencia", "marca"),
-            ("qualification", "chave_da_entrada"),
-            ("oportunidade", "chave_de_entrada"),
-            ("oportunidade_fit", "chave_do_fit"),
+        """Os resumos que os gates e as análises fizeram dos valores.
+
+        Dos alvos, saem todos. De quem só cita ou usa um trecho que ganhou resumo novo, saem os que
+        juntam o antigo: a marca da citação, a chave daquela qualificação e as das análises.
+        """
+        trocadas = {
+            self.tabelas[nome].linhas[i]["evidence_id"]
+            for (nome, i), colunas in self.trocas.items()
+            if nome == "claim_evidence" and "trecho_sha256" in colunas
+        }
+        usam = {a for e in trocadas for a in self.donos.evidencia.get(e, ())}
+        citacoes = {
+            linha["gate_result_id"]
+            for _, linha in self.linhas("gate_result_evidencia")
+            if linha["evidence_id"] in trocadas
+        }
+        citantes = {
+            linha["qualification_id"]
+            for _, linha in self.linhas("gate_result")
+            if linha["gate_result_id"] in citacoes
+        }
+        for nome, coluna, de_quem in (
+            ("gate_result_claim", "marca", alvos),
+            ("gate_result_evidencia", "marca", alvos),
+            ("qualification", "chave_da_entrada", alvos),
+            ("oportunidade", "chave_de_entrada", alvos | usam),
+            ("oportunidade_fit", "chave_do_fit", alvos | usam),
         ):
             for i, linha in self.linhas(nome):
-                if self.donos.de(nome, linha) & alvos:
+                if (
+                    self.donos.de(nome, linha) & de_quem
+                    or linha.get("evidence_id") in trocadas
+                    or linha.get("qualification_id") in citantes
+                ):
                     self.apagar_resumo(nome, i, coluna)
 
     def _investigacoes(self, alvos: frozenset[Alvo], ocorrencias: set[str]) -> set[str]:

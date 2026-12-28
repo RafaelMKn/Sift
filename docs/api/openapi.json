@@ -8000,6 +8000,26 @@
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Os bloqueios de contato não puderam ser lidos (`leitura_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Banco ocupado (`banco_ocupado`)."
           }
         },
         "summary": "Fila"
@@ -8135,6 +8155,26 @@
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Os bloqueios de contato não puderam ser lidos (`leitura_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Banco ocupado (`banco_ocupado`)."
           }
         },
         "summary": "Fit"
@@ -9104,6 +9144,26 @@
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Os bloqueios de contato não puderam ser lidos (`leitura_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Banco ocupado (`banco_ocupado`)."
           }
         },
         "summary": "Loja"
@@ -9159,6 +9219,26 @@
               }
             },
             "description": "Validation Error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Os bloqueios de contato não puderam ser lidos (`leitura_falhou`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RespostaDeErroDeEmpresas"
+                }
+              }
+            },
+            "description": "Banco ocupado (`banco_ocupado`)."
           }
         },
         "summary": "Markdown"

@@ -99,6 +99,8 @@ O comando pede o tipo (`company` ou `establishment`) e o ID, que saem nas coluna
 
 ### Simular e apagar
 
+Uma empresa lida depois da exclusão pode trazer o mesmo telefone ou e-mail. Para ele não aparecer, bloqueie-o **antes de parar a aplicação**, em Listas, "Bloquear um contato": depois de apagado, o valor não está mais no Sift para copiar.
+
 [Pare](#parar) a aplicação e simule. `AUTOR` é o seu nome: fica no registro e não pode conter o contato.
 
 ```bash

@@ -143,6 +143,9 @@ def migrar(saida: Path | str, *, backup: Path | str) -> ResultadoMigracao:
                     empresas=ServicoEmpresas(armazenamento.empresas),
                     observacoes=ServicoObservacoes(armazenamento.observacoes),
                     excluidas=frozenset(i for tipo, i in apagados if tipo == "company"),
+                    paginas_apagadas=armazenamento.observacoes.listar_paginas_apagadas(
+                        WORKSPACE_BETA
+                    ),
                 )
                 criados, existentes = (
                     contagem.criados_por_chave(),

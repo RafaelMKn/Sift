@@ -375,3 +375,23 @@ def test_477_id_de_telefone_e_email_depende_da_chave_do_alvo(tmp_path):
         assert um[campo][0] != outro[campo][0], campo
         assert um[campo][1] != outro[campo][1], campo
     assert um["cnpj"] == outro["cnpj"]
+
+
+def test_477_registro_sem_chave_ja_gravado_nao_e_duplicado(banco, monkeypatch):
+    """O que entrou antes de o id levar a chave continua valendo na releitura."""
+    html = pagina()
+    snapshot = banco.snapshot(html)
+    with monkeypatch.context() as antes_da_chave:
+        antes_da_chave.setattr(
+            "raio_x.claims_site.registro.tem_contato", lambda *_: False
+        )
+        primeiro = banco.registrar(html, snapshot=snapshot)
+    antes = banco.contagens()
+
+    segundo = banco.registrar(html, snapshot=snapshot)
+
+    assert {"telefone", "email"} <= {r.campo for r in primeiro.registradas}
+    assert banco.contagens() == antes
+    assert segundo.registradas == tuple(
+        replace(r, criada=False) for r in primeiro.registradas
+    )

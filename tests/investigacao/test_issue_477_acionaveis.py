@@ -22,7 +22,7 @@ from raio_x.db.sqlite_exclusao import registrar
 from raio_x.empresas import Alvo
 from raio_x.execucao.exclusao_contato import apagar_contato, desfazer_exclusao
 from raio_x.execucao.qualificacao import ServicoQualificacao
-from raio_x.qualificacao import Icp
+from raio_x.qualificacao import Estado, Icp
 from raio_x.web.app import criar_app
 
 pytestmark = pytest.mark.integracao
@@ -144,6 +144,13 @@ class Copia:
         assert na_lista == na_exportacao == pela_previa == um_a_um
         return um_a_um, estados
 
+    def qualificacoes(self):
+        """A qualificação gravada de cada um, conferida agora, e quem entra num ranking novo."""
+        with self.servico() as (_, servico):
+            estados = [servico.situacao_vigente(a, "oferta").estado for a in self.alvos]
+            ranking = servico.ranquear("oferta").ranking
+        return estados, sorted(self.alvos.index(a) + 1 for a in ranking.qualificacoes)
+
 
 def test_477_o_registro_sozinho_ja_tira_o_alvo_de_todo_caminho(
     semente, tmp_path, monkeypatch
@@ -177,6 +184,7 @@ def test_477_apagar_tira_de_todo_caminho_quem_dividia_o_telefone(
     antes = copia.previa()
     assert [x["incluido"] for x in antes] == [True] * 3
     assert all("5555" in x["celulas"]["telefones"] for x in antes)
+    assert copia.qualificacoes() == ([Estado.ACTIONABLE] * 3, [1, 2, 3])
 
     relatorio = apagar_contato(copia.saida, WS, um, autor="Pessoa", confirmar=True)
 
@@ -184,8 +192,11 @@ def test_477_apagar_tira_de_todo_caminho_quem_dividia_o_telefone(
     acionaveis, estados = copia.acionaveis()
     assert acionaveis == [3]
     assert [novo for _, novo in estados] == ["blocked", "blocked", "actionable"]
-    # O de outro DDD fica como estava.
+    # O de outro DDD fica como estava. Conferido antes do ranking novo, que muda a posição.
     assert copia.previa()[2]["celulas"] == antes[2]["celulas"]
+    # A mudança de contato invalida a qualificação antiga (ADR 0009, seção 3).
+    invalidadas = ([Estado.STALE, Estado.STALE, Estado.ACTIONABLE], [3])
+    assert copia.qualificacoes() == invalidadas
 
     desfazer_exclusao(copia.saida, WS, um, autor="Pessoa")
 
@@ -193,3 +204,5 @@ def test_477_apagar_tira_de_todo_caminho_quem_dividia_o_telefone(
     # Liberado, o 1º não está bloqueado, mas o contato não voltou. O 2º continua fora.
     assert acionaveis == [3]
     assert [novo for _, novo in estados] == ["pending", "blocked", "actionable"]
+    # Desfazer não devolve a qualificação antiga ao uso.
+    assert copia.qualificacoes() == invalidadas

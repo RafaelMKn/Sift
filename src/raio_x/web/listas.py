@@ -65,11 +65,11 @@ from raio_x.listas.servico import (
     ListasGravadas,
 )
 from raio_x.pistas import fonte_restrita_por_politica
-from raio_x.web.empresas_contatos import ContatosBloqueados
 from raio_x.web.empresas_leitura import (
     CAMPOS_DA_LISTA,
     EmpresaDaLista,
     empresas_dos_alvos,
+    regras_de_contato,
 )
 
 __all__ = [
@@ -518,8 +518,8 @@ def _leitor_de_empresas(politica: PoliticaFrescor) -> _LerEmpresas:
         linhas = servico.linhas_das_empresas(
             base.workspace_id, pedidos, CAMPOS_DA_LISTA, base.fonte_restrita
         )
-        bloqueados = _regras_das_empresas(
-            base.workspace_id, servico, [x["company_id"] for x in linhas["companies"]]
+        bloqueados = regras_de_contato(
+            servico, base.workspace_id, [x["company_id"] for x in linhas["companies"]]
         )
         return empresas_dos_alvos(
             linhas,
@@ -530,23 +530,6 @@ def _leitor_de_empresas(politica: PoliticaFrescor) -> _LerEmpresas:
         )
 
     return ler
-
-
-def _regras_das_empresas(
-    ws: str, servico: ListasGravadas, empresas: list[str]
-) -> dict[str, ContatosBloqueados]:
-    """A regra de contato bloqueado de cada empresa, para o nome sair como na ficha (#463).
-
-    Sem bloqueio ativo, nada é lido; com ele, os domínios das empresas vêm em lote.
-    """
-    ativos = servico._bloqueios_ativos(ws)
-    if not ativos:
-        return {}
-    lidos = servico._contatos_dos(ws, [Alvo("company", c) for c in empresas])
-    return {
-        alvo.id: ContatosBloqueados(ws, alvo.id, ativos, contatos.dominios)
-        for alvo, (_, contatos) in lidos.items()
-    }
 
 
 def _alvo(v: ListMembership) -> tuple[str, str]:

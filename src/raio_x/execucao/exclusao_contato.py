@@ -17,7 +17,7 @@ import io
 import json
 import re
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -54,6 +54,9 @@ _TRECHO = re.compile(r"\+?\(?[0-9](?:[ .()+_/*·•-]{0,3}[0-9])*")
 _GRUPO = re.compile(r"[0-9]+")
 _PEDACOS = re.compile(r"[\n;|,]+")
 _EXTENSAO = re.compile(r"\.[A-Za-z]{2,5}$")
+# O export não lê texto grande demais (#530); uma página ou um arquivo são lidos por partes.
+_PARTE = 100_000
+_SOBRA = 1_000  # o contato partido na divisa aparece inteiro na parte anterior
 
 Grupos = list[tuple[str, int, int]]
 """(dígitos, começo, fim) de cada grupo de um trecho."""
@@ -108,6 +111,11 @@ def _cnpj(digitos: str) -> bool:
     except IdentidadeInvalida:
         return False
     return True
+
+
+def _partes(texto: str) -> Iterator[str]:
+    for i in range(0, max(len(texto), 1), _PARTE):
+        yield texto[i : i + _PARTE + _SOBRA]
 
 
 def _folhas(texto: str) -> Iterator[str]:
@@ -265,13 +273,14 @@ class _Contatos:
         """Lê como o export lê (#463). O que não dá para ler conta como contato."""
         if not self:
             return False
-        lidas = leituras(texto)
-        if lidas is None:
-            return True
-        candidatos = [*lidas, *map(legivel, _folhas(texto))]
-        return any(
-            self._trechos(c) or self._trechos(arroba_desfeita(c)) for c in candidatos
-        )
+        for parte in _partes(texto):
+            lidas = leituras(parte)
+            if lidas is None or self._em_alguma(lidas):
+                return True
+        return self._em_alguma(map(legivel, _folhas(texto)))
+
+    def _em_alguma(self, lidas: Iterable[str]) -> bool:
+        return any(self._trechos(c) or self._trechos(arroba_desfeita(c)) for c in lidas)
 
     # -------------------------------------------------------------- tirar
     def _trocar(self, texto: str) -> str:
@@ -571,10 +580,16 @@ def _excluir(
     """Registro, valores, resumos e chaves numa transação só."""
     ja = arm.evidencias.listar_alvos_apagados(ws)
     with escrita(arm.tx) as tx:
-        exclusao_id = banco.registrar(tx, ws, pedido, autor, em)
-        banco.registrar_paginas(tx, ws, exclusao_id, paginas)
-        for outro in sorted(plano.alvos - ja - {pedido}):
-            banco.registrar(tx, ws, outro, autor, em)
+        registros = [banco.registrar(tx, ws, pedido, autor, em)]
+        registros += [
+            banco.em_vigor(tx, ws, outro)
+            if outro in ja
+            else banco.registrar(tx, ws, outro, autor, em)
+            for outro in sorted(plano.alvos - {pedido})
+        ]
+        # A página fica presa a cada alvo que perdeu o contato: desfazer um não a solta.
+        for exclusao_id in registros:
+            banco.registrar_paginas(tx, ws, exclusao_id, paginas)
         _gravar_tudo(arm, ws, tabelas, dict(plano.trocas))
         for tipo, alvo_id in sorted(plano.alvos):
             arm.chaves_de_marca.apagar(ws, tipo, alvo_id)

@@ -10,13 +10,13 @@ Nada aqui escreve domínio, URL, CNPJ ou nome em log, erro ou `repr`.
 
 import logging
 from collections.abc import Callable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, suppress
 from datetime import UTC, datetime
 from typing import Final
 
 from raio_x.claims_site import CAMPOS_PROPOSTOS
 from raio_x.empresas import ServicoEmpresas, validar_workspace
-from raio_x.erros import ExecucaoInvalida
+from raio_x.erros import ContatoApagado, ExecucaoInvalida
 from raio_x.execucao.eventos import Eventos, agora_utc
 from raio_x.execucao.grafo import recurso_do_item
 from raio_x.execucao.investigacao_limites import LimitesDaInvestigacao
@@ -190,7 +190,9 @@ class LeitorComCaptura:
         for pagina in leitura.paginas:
             # Só há `dados` em resposta 2xx, de tipo HTML e que a extração conseguiu ler.
             if pagina.dados is not None:
-                ids.append(self._gravar(acao.recurso, pagina.pagina, inicio))
+                # Página apagada a pedido (#477): não é gravada e conta como falha.
+                with suppress(ContatoApagado):
+                    ids.append(self._gravar(acao.recurso, pagina.pagina, inicio))
         lidas = len(ids)
         self._evento(
             "nova" if lidas else "falhou",

@@ -34,7 +34,7 @@ from exclusao_suporte import (
     tem_contato,
 )
 from exclusao_suporte import palpites as calcular_palpites
-from exportacao_suporte import VEDADA, WS_B
+from exportacao_suporte import SITE, VEDADA, WS_B
 from saida_sintetica import (
     RODADA_B,
     _escrever,
@@ -52,7 +52,13 @@ from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.db.sqlite_chaves import ChavesDeMarcaSqlite
 from raio_x.db.sqlite_observacoes import ObservacoesSqlite
 from raio_x.empresas import Alvo, ServicoEmpresas
-from raio_x.erros import BancoOcupado, ErroPersistencia, ExclusaoRecusada
+from raio_x.erros import (
+    BancoOcupado,
+    ContatoApagado,
+    ConteudoApagado,
+    ErroPersistencia,
+    ExclusaoRecusada,
+)
 from raio_x.evidencias import EstadoClaim
 from raio_x.execucao.exclusao_contato import apagar_contato, desfazer_exclusao
 from raio_x.listas.bloqueio import MotivoDoBloqueio, TipoDeBloqueio
@@ -63,6 +69,7 @@ from raio_x.migracao_beta import WORKSPACE_BETA, carga, migrar
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.oportunidades.briefing import MAXIMO_DE_MOTIVO
 from raio_x.portfolio import Portfolio
+from raio_x.qualificacao import Dado, Referencia, TipoDeReferencia
 
 # Formas dos contatos como apareceriam nos bytes dos arquivos (comparação sem caixa ASCII).
 _BYTES = (
@@ -110,6 +117,12 @@ def _consulta(saida, sql, *parametros):
 
 def _registros(saida):
     return _consulta(saida, "SELECT * FROM exclusao_de_contato ORDER BY alvo_id")
+
+
+def _guardadas(saida) -> set[str]:
+    """O SHA-256 das páginas guardadas."""
+    with closing(sqlite3.connect(saida / "banco" / "snapshots.sqlite3")) as con:
+        return {x for (x,) in con.execute("SELECT sha256 FROM conteudo")}
 
 
 def _chave(saida, alvo, ws=WS_A):
@@ -371,6 +384,88 @@ def test_477_o_que_o_pedido_restringe_nao_restringe_a_fonte_inteira(saida, alvo)
     b.arm.fechar()
 
 
+def _citar(
+    b, claim_id: str, frase: str, politica: str, *, vincular: bool = True
+) -> str:
+    """Uma Evidence com esta frase, lida de uma fonte e, se pedido, ligada ao Claim."""
+    observacoes = ServicoObservacoes(b.arm.observacoes)
+    empresas_ = ServicoEmpresas(b.arm.empresas, novo_id=lambda: "sem-uso")
+    recurso = empresas_.registrar_recurso(WS_A, "dominio", "example.org").entidade
+    ocorrencia = observacoes.registrar_ocorrencia(
+        WS_A,
+        recurso,
+        fonte="site",
+        referencia_de_origem=f"https://example.org/{claim_id}",
+        execucao=f"exec-{claim_id}",
+        politica_fonte=politica,
+    ).entidade
+    snapshot = observacoes.registrar_snapshot(
+        WS_A, ocorrencia, f"<p>{frase}</p>".encode(), capturado_em=b.agora
+    ).entidade
+    evidence_id = f"frase-{claim_id}"
+    b.evidencias.registrar_evidencia(
+        WS_A,
+        snapshot_id=snapshot.snapshot_id,
+        trecho=frase,
+        url_origem="https://example.org/",
+        tipo="observado",
+        evidence_id=evidence_id,
+    )
+    if vincular:
+        b.evidencias.vincular(WS_A, claim_id, evidence_id)
+    return evidence_id
+
+
+_DO_GATE = {"chave_da_entrada", "marca_evidencia"}
+_DA_ANALISE = {"chave_de_entrada", "fit"}
+
+
+@pytest.mark.parametrize(
+    ("ligada", "citada", "mudam"),
+    [
+        (True, True, _DO_GATE | _DA_ANALISE),
+        (False, True, _DO_GATE),
+        (True, False, _DA_ANALISE),
+    ],
+)
+def test_477_copia_restrita_da_mesma_frase_nao_guarda_o_resumo_dela(
+    saida, alvo, ligada, citada, mudam
+):
+    """A frase com o telefone, aberta no alvo e restrita (#200) em outra empresa: o resumo sai das
+    duas linhas e do que a outra juntou com ele, num gate ou numa análise. O resto dela fica."""
+    frase = f"Ligue {TEL}"
+    b = Banco(saida / "banco", "t")
+    outra = b.alvo(nome="outra")
+    _citar(b, f"{alvo.id}-canal_de_atendimento", frase, SITE)
+    restrita = _citar(b, f"{outra.id}-cnae_principal", frase, VEDADA, vincular=ligada)
+    if citada:
+        referencia = Referencia(TipoDeReferencia.EVIDENCE, restrita, sha(frase))
+        b.qualificar(WS_A, outra, abordagem=Dado(OFERTA, True, (referencia,)))
+    b.arm.fechar()
+    palpites = calcular_palpites(saida / "banco")
+    assert sha(frase) in palpites
+    antes = do_alvo(saida / "banco", outra.id, MARCAS)
+
+    feito = apagar(saida, alvo)
+
+    assert outra not in feito.outros_alvos
+    assert [x for x in resumos(saida / "banco") if x[2] in palpites] == []
+    assert {n for n, _ in antes - do_alvo(saida / "banco", outra.id, MARCAS)} == mudam
+    [linha] = _consulta(
+        saida,
+        "SELECT trecho, trecho_sha256 FROM claim_evidence WHERE evidence_id = ?",
+        restrita,
+    )
+    assert linha["trecho"] is None
+    if citada:
+        [marca] = _consulta(
+            saida,
+            "SELECT marca FROM gate_result_evidencia WHERE evidence_id = ?",
+            restrita,
+        )
+        assert marca["marca"] == linha["trecho_sha256"]
+
+
 def test_477_marcador_nao_vira_contato_ilegivel_na_lista(saida, alvo):
     """Depois de desfazer, o marcador que ficou no Claim antigo não trava o Lead na lista."""
     apagar(saida, alvo)
@@ -478,6 +573,150 @@ def test_desfazer_libera_e_nova_chave_nasce(saida, alvo):
     arm.fechar()
     assert nova != antiga
     assert onde_esta(saida / "banco") == set()
+
+
+# ---------------------------------------------------------------- a página apagada
+
+_PAGINA_DO_ALVO = b"<p>+55 11 5555-0199</p>"  # a que `montar` grava para o alvo
+_DIVIDIDA = b"<p>Outra Loja, fone +55 11 5555-0199</p>"
+_FONE_NOVO = b"<p>+55 11 5555-0177</p>"
+
+
+def _outra(saida) -> Alvo:
+    b = Banco(saida / "banco")
+    try:
+        return b.alvo(nome="outra")
+    finally:
+        b.arm.fechar()
+
+
+def _ler_pagina(saida, conteudo, *, nome, de=None, telefone="+55 11 5555-0199"):
+    """Uma leitura nova com estes bytes; com `de`, o telefone lido nela é desse alvo."""
+    b = Banco(saida / "banco")
+    try:
+        observacoes = ServicoObservacoes(b.arm.observacoes)
+        empresas_ = ServicoEmpresas(b.arm.empresas, novo_id=lambda: "sem-uso")
+        recurso = empresas_.registrar_recurso(WS_A, "dominio", "example.net").entidade
+        ocorrencia = observacoes.registrar_ocorrencia(
+            WS_A,
+            recurso,
+            fonte="site",
+            referencia_de_origem=f"https://example.net/{nome}",
+            execucao=f"exec-{nome}",
+            politica_fonte=SITE,
+        ).entidade
+        snapshot = observacoes.registrar_snapshot(
+            WS_A, ocorrencia, conteudo, capturado_em=b.agora
+        ).entidade
+        if de is not None:
+            observacoes.registrar_observacao(
+                WS_A,
+                snapshot=snapshot,
+                ocorrencia=ocorrencia,
+                recurso=recurso,
+                campo="telefone",
+                valor=telefone,
+                versao_extracao="v1/site",
+                lido_em=b.agora,
+                alvo=de,
+                observation_id=f"obs-{nome}",
+            )
+    finally:
+        b.arm.fechar()
+
+
+@pytest.mark.parametrize("outra_ja_apagada", [False, True])
+def test_477_pagina_de_contato_dividido_fica_presa_a_cada_alvo(
+    saida, alvo, outra_ja_apagada
+):
+    """Desfazer um alvo não solta a página em que outro também perdeu o contato."""
+    outra = _outra(saida)
+    if outra_ja_apagada:
+        apagar(saida, outra)
+    _ler_pagina(saida, _DIVIDIDA, nome="dividida", de=outra)
+
+    assert set(apagar(saida, alvo).outros_alvos) == {outra, _UNIDADE}
+    desfazer_exclusao(saida, WS_A, alvo, autor="Pessoa")
+    desfazer_exclusao(saida, WS_A, _UNIDADE, autor="Pessoa")
+
+    for i, pagina in enumerate((_PAGINA_DO_ALVO, _DIVIDIDA)):
+        with pytest.raises(ContatoApagado):
+            _ler_pagina(saida, pagina, nome=f"presa-{i}")
+    desfazer_exclusao(saida, WS_A, outra, autor="Pessoa")
+    _ler_pagina(saida, _DIVIDIDA, nome="liberada")
+
+
+def test_477_apagar_de_novo_nao_solta_a_pagina_da_vez_anterior(saida, alvo):
+    apagar(saida, alvo)
+    # Sem o registro de nenhum alvo, só a exclusão nova segura a página que já saiu.
+    desfazer_exclusao(saida, WS_A, alvo, autor="Pessoa")
+    desfazer_exclusao(saida, WS_A, _UNIDADE, autor="Pessoa")
+    _ler_pagina(
+        saida, _FONE_NOVO, nome="fone-novo", de=alvo, telefone="+55 11 5555-0177"
+    )
+
+    apagar(saida, alvo)
+
+    for i, pagina in enumerate((_PAGINA_DO_ALVO, _FONE_NOVO)):
+        with pytest.raises(ContatoApagado):
+            _ler_pagina(saida, pagina, nome=f"presa-{i}")
+
+
+def test_477_repetir_a_mesma_leitura_depois_de_desfazer_nao_estoura(saida, alvo):
+    """Uma leitura retomada repete a ocorrência: não falha, e os bytes não voltam."""
+    _ler_pagina(saida, _PAGINA_DO_ALVO, nome="mesma")
+    apagar(saida, alvo)
+    desfazer_exclusao(saida, WS_A, alvo, autor="Pessoa")
+    desfazer_exclusao(saida, WS_A, _UNIDADE, autor="Pessoa")
+
+    _ler_pagina(saida, _PAGINA_DO_ALVO, nome="mesma")
+
+    assert sha(_PAGINA_DO_ALVO.decode()) not in _guardadas(saida)
+
+
+def _grande(telefone_em: int | None = None) -> str:
+    """Uma página maior que o teto de leitura do export (#530), com o telefone nesta posição."""
+    texto = "<p>" + "a " * 200_000
+    if telefone_em is None:
+        return texto
+    return texto[:telefone_em] + " +55 11 5555-0199 " + texto[telefone_em:]
+
+
+def test_477_pagina_maior_que_o_teto_do_export_sai_so_se_tiver_o_contato(saida, alvo):
+    """O export conta como contato o que é grande demais para ler; aqui se lê por partes."""
+    from raio_x.execucao.exclusao_contato import _PARTE
+
+    # A segunda tem o número local partido pela divisa de duas partes: nenhum dos dois
+    # pedaços basta sozinho. A terceira o tem longe do começo.
+    sem, divisa, fim = _grande(), _grande(_PARTE - 11), _grande(350_000)
+    for nome, pagina in (("sem", sem), ("divisa", divisa), ("fim", fim)):
+        _ler_pagina(saida, pagina.encode(), nome=nome)
+    (saida / "grande.csv").write_text(sem, encoding="utf-8")
+
+    feito = apagar(saida, alvo)
+
+    assert not [a for a in feito.arquivos if a.endswith("grande.csv")]
+    guardadas = _guardadas(saida)
+    assert sha(sem) in guardadas
+    assert not {sha(divisa), sha(fim)} & guardadas
+
+
+def test_477_pagina_apagada_a_pedido_nao_se_diz_vencida(saida, alvo):
+    """Vencida manda ler de novo. A apagada a pedido não, nem depois de desfazer."""
+
+    def ler():
+        b = Banco(saida / "banco")
+        try:
+            b.arm.observacoes.ler_conteudo(WS_A, sha(_PAGINA_DO_ALVO.decode()))
+        finally:
+            b.arm.fechar()
+
+    apagar(saida, alvo)
+    with pytest.raises(ConteudoApagado, match="apagado a pedido"):
+        ler()
+    desfazer_exclusao(saida, WS_A, alvo, autor="Pessoa")
+    with pytest.raises(ConteudoApagado, match="apagado a pedido"):
+        ler()
 
 
 def test_runbook_restaurar_backup_antigo_exige_apagar_de_novo(
@@ -743,10 +982,11 @@ def _linhas_do_lead(pasta: Path, referencia: str, tabela: str, colunas: str):
         ).fetchall()
 
 
+@pytest.mark.parametrize("pagina_mudou", [False, True])
 def test_477_repetir_a_carga_do_beta_antigo_nao_devolve_o_contato(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, pagina_mudou
 ):
-    """A mesma saída de novo, e depois o mesmo lead lido numa rodada nova."""
+    """A mesma saída de novo, e depois o mesmo lead numa rodada nova, com a página igual ou outra."""
     sintetica, pasta = _beta(tmp_path, monkeypatch)
     migrar(sintetica.pasta, backup=tmp_path / "backup.tar.gz")
     _apagar_do_beta(sintetica, pasta)
@@ -761,12 +1001,60 @@ def test_477_repetir_a_carga_do_beta_antigo_nao_devolve_o_contato(
     registros = ler_json_resultado(arquivo)
     assert registros[0]["id"] == "1" and registros[0]["rodada"] != RODADA_B
     registros[0]["rodada"] = RODADA_B
+    if pagina_mudou:
+        pagina = arquivo.parent / registros[0]["coleta"]["evidencia"]["arquivo"]
+        lida = pagina.read_text(encoding="utf-8")
+        pagina.write_text(f"{lida}\nAtualizado.\n", encoding="utf-8")
     gravar_json_resultado(arquivo, registros)
 
     nova = migrar(sintetica.pasta, backup=tmp_path / "nova.tar.gz")
 
     assert set(nova.criados.values()) == {0}
     assert _valores_com(pasta, _DO_LEGADO) == []
+
+
+def _lote_com_a_pagina_da_loja_a(sintetica) -> None:
+    """Um lote novo com uma loja nova e o mesmo arquivo de página da Loja A."""
+    registro = registro_verificado(
+        "9", "https://loja-nova.example.com/", "md/001.md", rodada=RODADA_B
+    )
+    lote = _lote(sintetica.pasta, HistoricoLotes(sintetica.pasta), [registro])
+    lotes = sintetica.pasta / "lotes"
+    (lotes / lote / "md").mkdir()
+    shutil.copy(lotes / sintetica.lote_a / "md" / "001.md", lotes / lote / "md")
+
+
+def test_477_carga_de_lote_novo_com_a_pagina_apagada_nao_grava_o_lead(
+    tmp_path, monkeypatch
+):
+    """O mesmo arquivo de página num lote novo daria a uma empresa nova o contato apagado."""
+    sintetica, pasta = _beta(tmp_path, monkeypatch)
+    migrar(sintetica.pasta, backup=tmp_path / "backup.tar.gz")
+    _apagar_do_beta(sintetica, pasta)
+    _lote_com_a_pagina_da_loja_a(sintetica)
+
+    nova = migrar(sintetica.pasta, backup=tmp_path / "nova.tar.gz")
+
+    assert (nova.criados["lotes"], nova.criados["leads"]) == (1, 0)
+    assert nova.criados["snapshots"] == 0
+    assert _valores_com(pasta, _DO_LEGADO) == []
+
+
+def test_477_carga_depois_de_desfazer_aceita_a_pagina_de_novo(tmp_path, monkeypatch):
+    """Desfazer libera a leitura nova também para a carga."""
+    sintetica, pasta = _beta(tmp_path, monkeypatch)
+    migrar(sintetica.pasta, backup=tmp_path / "backup.tar.gz")
+    empresa = _empresa_do_lead(pasta, sintetica.lote_a, "1")
+    feito = apagar_contato(
+        sintetica.pasta, WORKSPACE_BETA, empresa, autor="Pessoa", confirmar=True
+    )
+    for afetado in (empresa, *feito.outros_alvos):
+        desfazer_exclusao(sintetica.pasta, WORKSPACE_BETA, afetado, autor="Pessoa")
+    _lote_com_a_pagina_da_loja_a(sintetica)
+
+    nova = migrar(sintetica.pasta, backup=tmp_path / "nova.tar.gz")
+
+    assert (nova.criados["leads"], nova.criados["snapshots"]) == (1, 1)
 
 
 def test_477_carga_repetida_nao_da_contato_a_empresa_excluida(tmp_path, monkeypatch):

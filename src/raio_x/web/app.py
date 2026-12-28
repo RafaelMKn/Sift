@@ -53,6 +53,8 @@ Rotas (CSV de importação do portfólio e markdown são texto):
                                       (rotas em `web/prospeccoes.py`; só existem com `prospeccao=` ligada)
 
 Fila, exportação CSV, lojas, markdown e fit aceitam ?lote_id=; sem ele, usam o ativo ou a saída raiz.
+A fila não leva contatos. Com o serviço de listas ligado, contato bloqueado não sai na fila, na loja,
+no markdown nem no fit (`web/lojas_contatos.py`).
 
 As tarefas só sobrevivem ao reinício, e só podem ser pausadas, canceladas e retomadas, quando o
 servidor recebe `execucao` (ligada pela `cli`): veja `raio_x.web.tarefas_duraveis`.
@@ -95,6 +97,11 @@ from raio_x.web.erros import registrar_erros
 from raio_x.web.estrategia import Estrategia, registrar_estrategia
 from raio_x.web.exportacoes import ExportacoesDaWeb, registrar_exportacoes
 from raio_x.web.listas import Listas, registrar_listas
+from raio_x.web.lojas_contatos import (
+    RECUSAS,
+    conteudo_sem_bloqueados,
+    sem_bloqueados,
+)
 from raio_x.web.investigacoes import (
     FabricaDeInvestigacao,
     InvestigacoesDuraveis,
@@ -272,7 +279,9 @@ def criar_app(
         return (saida / lote["pasta"], lote) if lote else (saida, None)
 
     def _fila(pasta: Path) -> list[dict[str, Any]]:
-        return dados.montar_fila(dados.ler_resultado(pasta))
+        lojas = dados.montar_fila(dados.ler_resultado(pasta))
+        # A tela da fila não usa os contatos: eles não saem.
+        return sem_bloqueados(listas, [x | {"contatos": None} for x in lojas])
 
     def _achar(
         id_: str, lote_id: str | None
@@ -340,7 +349,7 @@ def criar_app(
     registrar_exportacoes(app, exportacoes)
     registrar_confirmacoes(app, confirmacoes, empresas)
 
-    @app.get("/api/fila", response_model=None)
+    @app.get("/api/fila", response_model=None, responses=RECUSAS)
     def fila(lote_id: str | None = None) -> dict[str, Any]:
         pasta, lote = _resolver_lote(lote_id)
         lojas = _fila(pasta)
@@ -378,7 +387,7 @@ def criar_app(
             },
         )
 
-    @app.get("/api/lojas/{id_}", response_model=None)
+    @app.get("/api/lojas/{id_}", response_model=None, responses=RECUSAS)
     def loja(id_: str, lote_id: str | None = None) -> dict[str, Any]:
         reg, pasta, registros = _achar(id_, lote_id)
         detalhe = dados.montar_loja(reg, pasta)
@@ -391,12 +400,13 @@ def criar_app(
                 ),
                 None,
             )
-        return detalhe
+        return sem_bloqueados(listas, [detalhe])[0]
 
     @app.get(
         "/api/lojas/{id_}/markdown",
         response_class=PlainTextResponse,
         response_model=None,
+        responses=RECUSAS,
     )
     def markdown(id_: str, lote_id: str | None = None) -> str:
         reg, pasta, _ = _achar(id_, lote_id)
@@ -405,7 +415,8 @@ def criar_app(
         )
         if not arq or not (pasta / arq).exists():
             raise HTTPException(404, "Sem conteúdo coletado para esta loja")
-        return (pasta / arq).read_text(encoding="utf-8")[:300_000]
+        conteudo = (pasta / arq).read_text(encoding="utf-8")
+        return conteudo_sem_bloqueados(listas, reg, conteudo, 300_000)
 
     @app.get("/api/portfolio", response_model=None)
     def listar_portfolio(incluir_arquivadas: bool = False) -> list[dict[str, Any]]:
@@ -449,7 +460,7 @@ def criar_app(
     def produtos() -> list[dict[str, str]]:
         return Portfolio(saida).produtos_ativos()
 
-    @app.get("/api/fit", response_model=None)
+    @app.get("/api/fit", response_model=None, responses=RECUSAS)
     def fit(lote_id: str | None = None) -> dict[str, Any]:
         pasta, _ = _resolver_lote(lote_id)
         return dados.matriz_fit(_fila(pasta), produtos())

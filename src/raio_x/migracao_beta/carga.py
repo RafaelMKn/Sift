@@ -13,6 +13,7 @@ Evidence do mesmo Snapshot cita o Alias de exatamente uma Company do Workspace (
 com zero ou mais de uma, fica sem alvo, com os três vínculos de origem.
 """
 
+import hashlib
 import re
 from collections import Counter
 from collections.abc import Callable
@@ -234,7 +235,8 @@ def _alvo_do_contato(
 
 
 def _contar_sem_gravar(lead: LeadPlanejado, contagem: Contagem) -> None:
-    """O lead de um alvo apagado (#477) não grava nada e conta como o que já existia.
+    """O lead de um alvo apagado, ou com página apagada (#477), não grava nada e conta como o que
+    já existia.
 
     Assim a carga continua fechando com o dry-run, que não lê o banco.
     """
@@ -262,10 +264,13 @@ def _carregar_lead(
     observacoes: ServicoObservacoes,
     contagem: Contagem,
     excluidas: frozenset[str],
+    paginas_apagadas: frozenset[str],
 ) -> None:
     origem = lead.origem
     chave = (ws, origem.origem, origem.id_legado)
-    if _id("company", *chave) in excluidas:
+    pagina = hashlib.sha256(lead.conteudo).hexdigest() if lead.conteudo else None
+    # Nada é gravado: a cópia fiel do registro levaria o contato de volta.
+    if _id("company", *chave) in excluidas or pagina in paginas_apagadas:
         _contar_sem_gravar(lead, contagem)
         return
     company = empresas.registrar_company(
@@ -382,10 +387,12 @@ def carregar(
     observacoes: ServicoObservacoes,
     agora: Callable[[], str] = _agora,
     excluidas: frozenset[str] = frozenset(),
+    paginas_apagadas: frozenset[str] = frozenset(),
 ) -> Contagem:
     """Grava tudo o que o inventário descreve e devolve o que foi criado e o que já existia.
 
     `excluidas` são as Companies com os contatos apagados a pedido (#477): nada novo é delas.
+    O lead cuja página é uma das `paginas_apagadas` também não entra.
     """
     instante = agora()
     contagem = Contagem()
@@ -413,5 +420,6 @@ def carregar(
             observacoes,
             contagem,
             excluidas,
+            paginas_apagadas,
         )
     return contagem

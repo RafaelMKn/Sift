@@ -19,6 +19,10 @@ class ConteudoAusente(ErroPersistencia):
     codigo = "conteudo_ausente"
 
 
+class ConteudoApagado(ConteudoAusente):
+    """A página saiu por exclusão a pedido (#477). Não é um vencimento: ninguém relê por isso."""
+
+
 class ConteudoIlegivel(ErroPersistencia):
     codigo = "conteudo_ilegivel"
 

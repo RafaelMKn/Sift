@@ -614,3 +614,19 @@ def test_477_id_do_cadastro_com_telefone_no_nome_depende_da_chave(tmp_path) -> N
 
     assert um["razao_social"] != outro["razao_social"]
     assert um["cnpj"] == outro["cnpj"]
+
+
+def test_477_cadastro_sem_chave_ja_gravado_nao_e_duplicado(
+    arm, alvo, monkeypatch
+) -> None:
+    nome = "Loja Sintética, fone (11) 5555-0101 Ltda"
+    ler = leitura(linha(1, nome_empresarial=nome))
+    with monkeypatch.context() as antes_da_chave:
+        antes_da_chave.setattr("raio_x.execucao.cadastro.tem_contato", lambda *_: False)
+        primeiro = _registrar(arm, alvo, ler)
+    antes = _total(arm)
+
+    segundo = _registrar(arm, alvo, ler)
+
+    assert _total(arm) == antes
+    assert segundo.claims == primeiro.claims
