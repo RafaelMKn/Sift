@@ -65,11 +65,25 @@ export interface CriterioProposto {
   ganhos: Contagem & { linhas: number[] };
   perdidos: Contagem & { linhas: number[] };
 }
+export interface Desfecho {
+  total: number;
+  passam: number;
+  barrados: number;
+  sem_dado: number;
+}
+/** As regras de um cliente ideal aplicadas juntas às vendas do histórico. */
+export interface RegrasNoHistorico {
+  aviso: string | null;
+  ganhos: Desfecho;
+  perdidos: Desfecho;
+}
 export interface PropostaFeita {
   criado_em: string;
   modelo: string;
   parametros_versao: string;
   criterios: CriterioProposto[];
+  /** Os obrigatórios e os impeditivos da proposta, calculados na hora. */
+  teste: RegrasNoHistorico;
 }
 export interface Proposta {
   historico_id: string;
@@ -92,15 +106,11 @@ export interface PropostaPedida extends Proposta {
   };
 }
 
-export interface GrupoNoTeste {
-  total: number;
-  passam: number;
-  barrados: number;
-  sem_dado: number;
+export interface GrupoNoTeste extends Desfecho {
   com_posicao: number | null;
   no_topo: number | null;
 }
-export interface TesteNoHistorico {
+export interface TesteNoHistorico extends RegrasNoHistorico {
   historico_id: string;
   oferta: string | null;
   icp_versao: number;
@@ -109,7 +119,6 @@ export interface TesteNoHistorico {
   ranking: { id: string; criado_em: string; pesos_versao: number } | null;
   motivo_sem_ranking: string | null;
   topo: number;
-  aviso: string | null;
   ganhos: GrupoNoTeste;
   perdidos: GrupoNoTeste;
 }

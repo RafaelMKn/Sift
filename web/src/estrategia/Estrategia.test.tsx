@@ -101,7 +101,7 @@ const SEM_HISTORICO = {
     minimo_amostra: 10,
     topo: 20,
     maximo_de_linhas: 2000,
-    limite_de_tokens: 60000,
+    limite_de_tokens: 75000,
   },
   catalogo_ligado: true,
   ia_configurada: false,

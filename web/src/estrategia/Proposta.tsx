@@ -16,6 +16,7 @@ import {
   pedirProposta,
 } from "./historico";
 import { Lista } from "./Previa";
+import { Comparacao } from "./TesteNoHistorico";
 import { useEnvio } from "./useEnvio";
 import type { Vendas } from "./useHistorico";
 
@@ -132,24 +133,37 @@ function PropostaDaIa({
         );
       })}
       {temPapel && (
-        <div className="est-acoes">
-          <button
-            className="btn"
-            type="button"
-            onClick={(e) =>
-              aoUsar(
-                {
-                  obrigatorios: nomes("obrigatorio"),
-                  impeditivos: nomes("impeditivo"),
-                  opcionais: nomes("opcional"),
-                },
-                e.currentTarget,
-              )
-            }
-          >
-            Usar no formulário
-          </button>
-        </div>
+        <>
+          <div className="est-grupo">
+            <h3>Com as regras juntas</h3>
+            <p className="muted">
+              Quantos passam quando os obrigatórios e os impeditivos valem ao
+              mesmo tempo.
+            </p>
+            <Comparacao
+              legenda="Teste da proposta no histórico"
+              teste={proposta.teste}
+            />
+          </div>
+          <div className="est-acoes">
+            <button
+              className="btn"
+              type="button"
+              onClick={(e) =>
+                aoUsar(
+                  {
+                    obrigatorios: nomes("obrigatorio"),
+                    impeditivos: nomes("impeditivo"),
+                    opcionais: nomes("opcional"),
+                  },
+                  e.currentTarget,
+                )
+              }
+            >
+              Usar no formulário
+            </button>
+          </div>
+        </>
       )}
     </>
   );

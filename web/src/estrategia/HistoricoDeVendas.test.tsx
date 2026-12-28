@@ -72,7 +72,7 @@ const LEITURA: LeituraDoHistorico = {
     minimo_amostra: 10,
     topo: 20,
     maximo_de_linhas: 2000,
-    limite_de_tokens: 60000,
+    limite_de_tokens: 75000,
   },
   catalogo_ligado: true,
   ia_configurada: true,
@@ -87,7 +87,7 @@ const PROPOSTA: Proposta = {
   historico_id: "h-1",
   oferta: null,
   ia_configurada: true,
-  limite_de_tokens: 60000,
+  limite_de_tokens: 75000,
   ganhos: 70,
   perdidos: 42,
   aviso: null,
@@ -129,6 +129,11 @@ const FEITA: PropostaFeita = {
       perdidos: { ...CONTAGEM.perdidos, linhas: [7] },
     },
   ],
+  teste: {
+    aviso: null,
+    ganhos: { total: 70, passam: 50, barrados: 12, sem_dado: 8 },
+    perdidos: { total: 42, passam: 10, barrados: 27, sem_dado: 5 },
+  },
 };
 /** A mesma proposta, com um critério em cada papel e um sem apoio. */
 const COMPLETA: PropostaFeita = {
@@ -176,6 +181,14 @@ const TESTE: TesteNoHistorico = {
     com_posicao: 2,
     no_topo: 0,
   },
+};
+
+const SALVO = {
+  versao: 2,
+  obrigatorios: ["uf:um_de:SP"],
+  impeditivos: [],
+  opcionais: [],
+  criada: true,
 };
 
 const json = (corpo: unknown, status = 200) =>
@@ -263,6 +276,17 @@ const testar = async (versao: number) =>
       name: `Testar no histórico a versão ${versao}`,
     }),
   );
+/** Salva o que está no formulário e espera o aviso. */
+async function salvarRascunho() {
+  await userEvent.click(
+    within(cartao("Cliente ideal")).getByRole("button", {
+      name: "Salvar rascunho",
+    }),
+  );
+  expect(
+    await screen.findByText("Rascunho na versão 2 salvo. Nada mudou ainda."),
+  ).toBeVisible();
+}
 const ENVIADA = "Planilha enviada: 112 linhas entraram e 8 ficaram de fora.";
 
 describe("histórico de vendas", () => {
@@ -675,7 +699,7 @@ describe("proposta da IA", () => {
     await userEvent.click(pedir);
     expect(
       screen.getByRole("form", { name: "Pedir uma proposta à IA?" }),
-    ).toHaveTextContent("Limite de uso da IA: 60.000.");
+    ).toHaveTextContent("Limite de uso da IA: 75.000.");
     await userEvent.click(botao("Cancelar"));
     expect(pedir).toHaveFocus();
     expect(servidor.envios()).toEqual([]);
@@ -694,7 +718,7 @@ describe("proposta da IA", () => {
     expect(chamada).toBe("POST /api/icp/historico/proposta");
     expect(JSON.parse(String(pedido?.body))).toEqual({
       oferta: null,
-      limite_de_tokens: 60000,
+      limite_de_tokens: 75000,
     });
   });
 
@@ -825,6 +849,7 @@ describe("proposta da IA", () => {
       "Impeditivos",
       "Opcionais",
       "Sem apoio suficiente",
+      "Com as regras juntas",
     ]);
     expect(proposta.getByText("insuficiente")).toBeVisible();
     expect(cartao("Proposta")).toHaveTextContent(
@@ -855,6 +880,58 @@ describe("proposta da IA", () => {
       proposta.getByRole("link", { name: "Linha 3: exemplo-dois.example" }),
     ).toHaveAttribute("href", "/empresas/c-2");
     expect(proposta.getAllByRole("link")).toHaveLength(1);
+  });
+
+  it("antes de usar, mostra quantos passam com as regras juntas", async () => {
+    const teste = {
+      aviso: "insuficiente",
+      ganhos: { total: 70, passam: 45, barrados: 17, sem_dado: 8 },
+      perdidos: { total: 42, passam: 6, barrados: 31, sem_dado: 5 },
+    };
+    servir({
+      proposta: () => json({ ...PROPOSTA, ultima: { ...COMPLETA, teste } }),
+    });
+    abrir();
+    const tabela = await screen.findByRole("table", {
+      name: "Teste da proposta no histórico",
+    });
+    expect(linhasDe(tabela)).toEqual([
+      ["Situação", "Ganhos", "Perdidos"],
+      ["Total", "70", "42"],
+      ["Passam", "45", "6"],
+      ["Barrados", "17", "31"],
+      ["Sem dado", "8", "5"],
+    ]);
+    const proposta = within(cartao("Proposta"));
+    expect(
+      proposta.getByText("Amostra: 112 vendas (70 ganhos e 42 perdidos)."),
+    ).toBeVisible();
+    expect(proposta.getByText("amostra insuficiente")).toBeVisible();
+    // Os números vêm antes do botão que leva a proposta ao formulário.
+    expect(tabela.compareDocumentPosition(botao("Usar no formulário"))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
+  it("proposta sem nenhum ganho passando diz isso, e dá para salvar", async () => {
+    const servidor = servir({
+      envios: [
+        () => json(respondida("nenhum_ganho_passa", null)),
+        () => json(SALVO),
+      ],
+    });
+    abrir();
+    await consultar();
+    expect(
+      await screen.findByText(
+        "A resposta da IA foi recusada: com as regras juntas, nenhum ganho passava. Nada foi salvo.",
+      ),
+    ).toHaveFocus();
+    await salvarRascunho();
+    expect(servidor.envios().map(([chamada]) => chamada)).toEqual([
+      "POST /api/icp/historico/proposta",
+      "POST /api/estrategia/icp/rascunho",
+    ]);
   });
 });
 
@@ -957,7 +1034,12 @@ describe("teste no histórico", () => {
       ["Com posição na fila", "9", "2"],
       ["No topo (20 primeiros)", "6", "0"],
     ]);
-    expect(screen.getByText("Amostra: 112 vendas.")).toBeVisible();
+    expect(
+      screen.getByText("Amostra: 112 vendas (70 ganhos e 42 perdidos)."),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/Falta o outro grupo|Nenhum ganho passa/),
+    ).toBeNull();
     expect(
       screen.getByText(
         /Calculado com a versão 1 do cliente ideal, as regras h1, sem o cadastro público e a fila de .* \(pesos versão 2\)\./,
@@ -1016,6 +1098,78 @@ describe("teste no histórico", () => {
     expect(
       within(cartao("Cliente ideal")).getByText("amostra insuficiente"),
     ).toBeVisible();
+  });
+
+  it("testa o rascunho antes de ativar", async () => {
+    const servidor = servir({
+      estrategia: COM_RASCUNHO,
+      teste: () => json({ ...TESTE, icp_versao: 2 }),
+    });
+    abrir();
+    await testar(2);
+    expect(
+      await screen.findByRole("table", {
+        name: "Teste da versão 2 no histórico",
+      }),
+    ).toBeVisible();
+    expect(servidor.leituras().filter((u) => u.includes("/teste"))).toEqual([
+      "/api/icp/historico/teste?versao=2",
+    ]);
+    expect(servidor.envios()).toEqual([]);
+  });
+
+  it.each([
+    [18, 0, "perdido"],
+    [0, 12, "ganho"],
+  ])(
+    "com %i ganhos e %i perdidos, mostra os totais e diz que falta o outro grupo",
+    async (ganhos, perdidos, ausente) => {
+      const grupo = (total: number) => ({
+        total,
+        passam: total,
+        barrados: 0,
+        sem_dado: 0,
+        com_posicao: 0,
+        no_topo: 0,
+      });
+      servir({
+        teste: () =>
+          json({ ...TESTE, ganhos: grupo(ganhos), perdidos: grupo(perdidos) }),
+      });
+      abrir();
+      await testar(1);
+      expect(
+        await screen.findByText(
+          `Falta o outro grupo para comparar: não há nenhum ${ausente}.`,
+        ),
+      ).toBeVisible();
+      expect(
+        screen.getByText(
+          `Amostra: ${ganhos + perdidos} vendas (${ganhos} ganhos e ${perdidos} perdidos).`,
+        ),
+      ).toBeVisible();
+      expect(screen.queryByText(/Nenhum ganho passa/)).toBeNull();
+    },
+  );
+
+  it("versão em que nenhum ganho passa diz isso, e dá para salvar", async () => {
+    const servidor = servir({
+      teste: () =>
+        json({
+          ...TESTE,
+          ganhos: { ...TESTE.ganhos, passam: 0, barrados: 62 },
+        }),
+      envios: [() => json(SALVO)],
+    });
+    abrir();
+    await testar(1);
+    expect(
+      await screen.findByText("Nenhum ganho passa com estas regras juntas."),
+    ).toBeVisible();
+    await salvarRascunho();
+    expect(servidor.envios().map(([chamada]) => chamada)).toEqual([
+      "POST /api/estrategia/icp/rascunho",
+    ]);
   });
 
   it("recusa do teste aparece em palavras", async () => {

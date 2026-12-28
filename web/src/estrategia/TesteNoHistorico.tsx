@@ -1,31 +1,93 @@
 // O que uma versão do cliente ideal faria com as vendas do histórico (issue 333).
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { comAsPalavras, contar, motivoSemPosicao, numero } from "./frases";
 import {
-  type GrupoNoTeste,
+  type RegrasNoHistorico,
   type TesteNoHistorico,
   testarVersao,
 } from "./historico";
 import { useEnvio } from "./useEnvio";
 
-type Campo = keyof GrupoNoTeste;
+type Linha = [nome: string, ganhos: number | null, perdidos: number | null];
 
-function campos(t: TesteNoHistorico): [Campo, string][] {
-  const todos: [Campo, string][] = [
-    ["total", "Total"],
-    ["passam", "Passam"],
-    ["barrados", "Barrados"],
-    ["sem_dado", "Sem dado"],
-  ];
-  if (!t.ranking) return todos;
+const linhasDosGrupos = ({
+  ganhos: g,
+  perdidos: p,
+}: RegrasNoHistorico): Linha[] => [
+  ["Total", g.total, p.total],
+  ["Passam", g.passam, p.passam],
+  ["Barrados", g.barrados, p.barrados],
+  ["Sem dado", g.sem_dado, p.sem_dado],
+];
+
+function linhasDaFila(t: TesteNoHistorico): Linha[] {
+  if (!t.ranking) return [];
+  const topo = `No topo (${numero(t.topo)} primeiros)`;
   return [
-    ...todos,
-    ["com_posicao", "Com posição na fila"],
-    ["no_topo", `No topo (${numero(t.topo)} primeiros)`],
+    ["Com posição na fila", t.ganhos.com_posicao, t.perdidos.com_posicao],
+    [topo, t.ganhos.no_topo, t.perdidos.no_topo],
   ];
 }
 
 const celula = (n: number | null) => (n === null ? "não calculado" : numero(n));
+
+/** Quantos ganhos e perdidos passam pelas regras juntas, e o que a comparação não permite dizer. */
+export function Comparacao({
+  legenda,
+  teste,
+  fila = [],
+  children,
+}: {
+  legenda: string;
+  teste: RegrasNoHistorico;
+  /** Linhas da posição na fila, depois das dos grupos. */
+  fila?: Linha[];
+  /** Vem entre a tabela e a amostra. */
+  children?: ReactNode;
+}) {
+  const { aviso, ganhos, perdidos } = teste;
+  const vazio = ganhos.total ? "perdido" : "ganho";
+  return (
+    <>
+      <table className="est-tabela">
+        <caption className="sr-only">{legenda}</caption>
+        <thead>
+          <tr>
+            <th scope="col">
+              <span className="sr-only">Situação</span>
+            </th>
+            <th scope="col">Ganhos</th>
+            <th scope="col">Perdidos</th>
+          </tr>
+        </thead>
+        <tbody>
+          {[...linhasDosGrupos(teste), ...fila].map(([nome, g, p]) => (
+            <tr key={nome}>
+              <th scope="row">{nome}</th>
+              <td className="num">{celula(g)}</td>
+              <td className="num">{celula(p)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {children}
+      <p>
+        Amostra: {contar(ganhos.total + perdidos.total, "venda", "vendas")} (
+        {contar(ganhos.total, "ganho", "ganhos")} e{" "}
+        {contar(perdidos.total, "perdido", "perdidos")}).{" "}
+        {aviso && <span className="tag warn">amostra insuficiente</span>}
+      </p>
+      {!(ganhos.total && perdidos.total) && (
+        <p>Falta o outro grupo para comparar: não há nenhum {vazio}.</p>
+      )}
+      {ganhos.total > 0 && ganhos.passam === 0 && (
+        <p>
+          <strong>Nenhum ganho passa com estas regras juntas.</strong>
+        </p>
+      )}
+    </>
+  );
+}
 
 /** As versões que entraram na conta, para o resultado poder ser refeito. */
 function origem(t: TesteNoHistorico) {
@@ -42,34 +104,13 @@ function origem(t: TesteNoHistorico) {
 function Resultado({ teste: t }: { teste: TesteNoHistorico }) {
   return (
     <>
-      <table className="est-tabela">
-        <caption className="sr-only">
-          Teste da versão {t.icp_versao} no histórico
-        </caption>
-        <thead>
-          <tr>
-            <th scope="col">
-              <span className="sr-only">Situação</span>
-            </th>
-            <th scope="col">Ganhos</th>
-            <th scope="col">Perdidos</th>
-          </tr>
-        </thead>
-        <tbody>
-          {campos(t).map(([campo, nome]) => (
-            <tr key={campo}>
-              <th scope="row">{nome}</th>
-              <td className="num">{celula(t.ganhos[campo])}</td>
-              <td className="num">{celula(t.perdidos[campo])}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {!t.ranking && <p>{motivoSemPosicao(t.motivo_sem_ranking)}</p>}
-      <p>
-        Amostra: {contar(t.ganhos.total + t.perdidos.total, "venda", "vendas")}.{" "}
-        {t.aviso && <span className="tag warn">amostra insuficiente</span>}
-      </p>
+      <Comparacao
+        legenda={`Teste da versão ${t.icp_versao} no histórico`}
+        teste={t}
+        fila={linhasDaFila(t)}
+      >
+        {!t.ranking && <p>{motivoSemPosicao(t.motivo_sem_ranking)}</p>}
+      </Comparacao>
       <p className="muted">{origem(t)}</p>
     </>
   );
