@@ -111,6 +111,22 @@ def test_dominio_lido_no_site_da_unidade_leva_a_ela(cenario):
     assert alvos(cenario.testar(servico)) == {2: unidade}
 
 
+def test_dominio_lido_numa_pagina_de_terceiro_nao_resolve(cenario):
+    cenario.empresa("empresa-1")
+    unidade = cenario.unidade("unidade-1", empresa="empresa-1")
+    cenario.claim_do_site(
+        unidade,
+        "canal_de_atendimento",
+        "atendimento",
+        dominio="example.net",
+        pagina=f"https://{PLATAFORMA}/unidade-1",
+    )
+
+    _, historico = enviar(cenario, ",example.net,ganho,,")
+
+    assert codigos(historico) == {"alvo_nao_resolvido": (2,)}
+
+
 def test_dominio_de_empresa_com_duas_unidades_e_ambiguo(cenario):
     empresa = cenario.empresa("empresa-1")
     cenario.unidade("unidade-1", empresa="empresa-1")
@@ -268,9 +284,16 @@ def test_valor_vencido_da_base_usa_o_do_catalogo(cenario):
 
 def test_claim_de_fonte_sem_prazo_conhecido_nao_vale(cenario):
     unidade, servico = unidade_ganha(cenario)
-    cenario.claim_do_site(unidade, "uf", "SP", fonte="Fonte sintética sem prazo")
+    cenario.icp("telefone:presente", "email:presente", versao=2)
+    cenario.claim_do_site(unidade, "telefone", "1100000000")
+    cenario.claim_do_site(
+        unidade, "email", "contato@example.net", fonte="Fonte sintética sem prazo"
+    )
 
-    assert valores(cenario.testar(servico), unidade) == {"uf": ["RJ"]}
+    assert valores(cenario.testar(servico, versao=2), unidade) == {
+        "telefone": ["1100000000"],
+        "email": [],
+    }
 
 
 def test_campo_em_conflito_fica_sem_dado_mesmo_com_o_catalogo(cenario):

@@ -220,13 +220,15 @@ class Cenario:
         valor: str,
         *,
         dominio: str | None = None,
+        pagina: str | None = None,
         fonte: str = SITE,
     ) -> None:
         """Claim sustentado por uma página lida; com `dominio`, leva o domínio ao alvo."""
-        pagina = f"https://example.net/{alvo.id}/{campo}"
-        tipo, recurso = "url_canonica", pagina
+        endereco = f"https://example.net/{alvo.id}/{campo}"
+        tipo, recurso = "url_canonica", endereco
         if dominio is not None:
-            pagina, tipo, recurso = f"https://{dominio}/", "dominio", dominio
+            endereco, tipo, recurso = f"https://{dominio}/", "dominio", dominio
+        pagina = pagina or endereco
         trecho = f"Dado sintético do site: {valor}"
         _, _, snapshot = self._pagina_lida(
             tipo, recurso, pagina, f"<p>{trecho}</p>", fonte=fonte
