@@ -2,8 +2,9 @@
 
 A regra é a da ficha e do dossiê (`empresas_contatos.ContatosBloqueados`). A loja é um site: o
 bloqueio vale pelo próprio valor, pelo domínio do site e pela empresa ou unidade ligada a esse
-domínio, a mesma ligação da entrega de lista (`docs/engenharia/exportacao.md`). Os endereços do
-registro continuam visíveis. Nada daqui vai para log ou erro.
+domínio, a mesma ligação da entrega de lista (`docs/engenharia/exportacao.md`). O endereço
+continua visível, porque identifica o registro, a não ser que traga contato bloqueado. Nada
+daqui vai para log ou erro.
 """
 
 import re
@@ -15,6 +16,7 @@ from urllib.parse import urlsplit
 
 from raio_x.erros import BancoOcupado, ErroSift
 from raio_x.exportar import BloqueadosNoTexto
+from raio_x.exportar.texto import leituras
 from raio_x.listas.bloqueio import Bloqueio, TipoDeBloqueio
 from raio_x.listas.erros import ListaRecusada
 from raio_x.listas.normalizacao import normalizar_dominio
@@ -35,11 +37,12 @@ __all__ = [
 #: A loja sem empresa na base é conferida só pelo site e pelos próprios valores.
 _SEM_EMPRESA = "loja:sem-empresa"
 _ENDERECOS = ("url_bruta", "url_limpa", "url_final")
-#: Endereço, identificador, estado e carimbo: identificam o registro e não são texto livre.
-_INTACTAS = frozenset(_ENDERECOS) | {
+#: O que guarda endereço, no registro e nas provas: sai como está, ou não sai se trouxer contato
+#: bloqueado.
+_ENDERECADAS = frozenset(_ENDERECOS) | {"dominio", "fonte"}
+#: Identificador, estado e carimbo, que o sistema escreve: não são texto livre.
+_INTACTAS = {
     "id",
-    "dominio",
-    "fonte",
     "status",
     "status_coleta",
     "decisao_guardrail",
@@ -137,9 +140,12 @@ class BloqueiosDasLojas:
 
     def _oculto(self, texto: str, da_loja: _DaLoja | None, *, dominios: bool) -> bool:
         """O texto sai trocado. Sem `da_loja`, vale só o que está escrito nele."""
-        # O texto inteiro primeiro: o corte em pedaços não pode partir um endereço longo.
-        if len(texto) > _PEDACO and self._valores.em(texto):
-            return True
+        # O texto inteiro primeiro: o corte em pedaços não pode partir um endereço longo, e o
+        # que não se lê por inteiro não se confere em pedaços.
+        if len(texto) > _PEDACO:
+            lidas = leituras(texto)
+            if lidas is None or self._valores.nas(lidas):
+                return True
         bloqueada = da_loja is not None and da_loja.bloqueada
         # Só a loja bloqueada muda a regra: fora dela, vale o que está escrito no texto.
         vale = da_loja if da_loja and da_loja.bloqueada else _DaLoja(self._livre)
@@ -156,13 +162,18 @@ class BloqueiosDasLojas:
 
     def _sem_texto_bloqueado(self, valor: Any, chave: str, da_loja: _DaLoja) -> Any:
         if isinstance(valor, str):
+            endereco = chave in _ENDERECADAS
             oculto = self._oculto(
                 valor,
                 # O nome da oferta é do Workspace, não da loja.
                 None if chave == "produto" else da_loja,
-                dominios=chave not in _TRECHOS,
+                # O trecho de prova e o endereço citam o próprio site.
+                dominios=not (endereco or chave in _TRECHOS),
             )
-            return TEXTO_BLOQUEADO if oculto else valor
+            if not oculto:
+                return valor
+            # As telas aceitam o endereço vazio; o informado fica texto, porque a busca o lê.
+            return None if endereco and chave != "url_bruta" else TEXTO_BLOQUEADO
         if isinstance(valor, dict):
             return {
                 k: v if k in _INTACTAS else self._sem_texto_bloqueado(v, k, da_loja)

@@ -73,6 +73,9 @@ _MINIMO_DE_DIGITOS = 8
 # Grupo final de um telefone. Menor que isto, o vizinho não completa um número.
 _GRUPO_DE_TELEFONE = 4
 _VOLTAS_DE_DECODIFICACAO = 2
+#: A maior leitura que se confere, um pouco acima do maior conteúdo conferido de uma vez. O que
+#: passa disto não se confere e conta como contato (#530).
+_MAIOR_LEITURA = 330_000
 _MARCAS_DE_TECLA = re.compile("(?<=[0-9])[\ufe0e\ufe0f\u20e3]+")
 _ESPACOS = re.compile(" {2,}")
 
@@ -89,9 +92,14 @@ def _como_se_le(c: str) -> str:
     return "" if categoria == "Cf" else c
 
 
-def legivel(texto: str) -> str:
-    """O texto como se lê: largura cheia, traços, espaços, invisíveis e `%40` desfeitos."""
+def legivel(texto: str, teto: int | None = None) -> str:
+    """O texto como se lê: largura cheia, traços, espaços, invisíveis e `%40` desfeitos.
+
+    Com `teto`, a leitura maior que ele levanta `ValueError`.
+    """
     lido = unicodedata.normalize("NFKC", unquote(texto))
+    if teto is not None and len(lido) > teto:
+        raise ValueError("leitura grande demais para conferir")
     # Cada caractere diferente é classificado uma vez só: o texto pode ser uma página (#530).
     return lido.translate({ord(c): _como_se_le(c) for c in set(lido)})
 
@@ -100,18 +108,18 @@ def leituras(texto: str) -> tuple[str, ...] | None:
     """O texto como se lê e, se mudar, como se lê depois de decodificado (#463).
 
     Vale a leitura direta ou a decodificada: decodificar nunca deixa algo mais visível.
-    `None` é o texto que não se lê, e conta como contato.
+    `None` é o texto que não se lê, ou grande demais para conferir, e conta como contato.
     """
     decodificado = texto
     try:
         texto.encode()  # um substituto solto não vira arquivo
         for _ in range(_VOLTAS_DE_DECODIFICACAO):
             decodificado = html.unescape(unquote(decodificado))
+        direta = legivel(texto, _MAIOR_LEITURA)
+        refeita = legivel(decodificado, _MAIOR_LEITURA)
     except ValueError:
         return None
-    direta = legivel(texto)
-    refeita = _MARCAS_DE_TECLA.sub("", legivel(decodificado))
-    refeita = _ESPACOS.sub(" ", refeita)
+    refeita = _ESPACOS.sub(" ", _MARCAS_DE_TECLA.sub("", refeita))
     return (direta,) if refeita == direta else (direta, refeita)
 
 

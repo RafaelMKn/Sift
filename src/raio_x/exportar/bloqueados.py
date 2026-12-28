@@ -62,13 +62,18 @@ class BloqueadosNoTexto:
             if b.tipo is TipoDeBloqueio.TELEFONE
             for parte in _trechos(b.valor)
         }
+        self._sem_contato = not (self._dominios or self._emails or self._partes)
 
     def em(self, texto: str) -> bool:
         """O texto escreve um telefone, um e-mail ou um endereço de domínio bloqueado."""
-        if not (self._dominios or self._emails or self._partes):
+        if self._sem_contato:
             return False
         lidas = leituras(texto)
-        return lidas is None or any(self._na_leitura(lido) for lido in lidas)
+        return lidas is None or self.nas(lidas)
+
+    def nas(self, lidas: tuple[str, ...]) -> bool:
+        """O mesmo que `em`, para quem já tem as `leituras` do texto."""
+        return not self._sem_contato and any(self._na_leitura(x) for x in lidas)
 
     def _na_leitura(self, lido: str) -> bool:
         if lido.count("@") > _MAIS_ARROBAS:

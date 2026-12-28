@@ -121,18 +121,19 @@ As rotas ficam em `raio_x.web.listas` e a `cli` as liga com `ligar_listas`. O Wo
 
 - **Fila:** `contatos` vem sempre nulo.
 - **Loja:** telefone, WhatsApp e e-mail bloqueados não saem; os livres continuam. O bloqueio vale pelo próprio valor, pelo domínio do site e pela empresa ou unidade ligada a ele, com a mesma [ligação entre site e empresa da entrega](exportacao.md#csv-da-fila). Com o domínio, a empresa ou uma unidade dela bloqueada, nenhum contato da loja sai. Contato que não dá para ler não conta como livre.
-- **Texto livre** (trecho, alerta, pendência, motivo, justificativa e endereço postal), na fila, na loja e na matriz: o que traz contato bloqueado sai como "Texto oculto: contém contato bloqueado.". Na loja bloqueada, qualquer telefone ou e-mail no texto conta. O endereço do site continua, porque identifica o registro.
+- **Texto livre** (trecho, alerta, pendência, motivo, justificativa e endereço postal), na fila, na loja e na matriz: o que traz contato bloqueado sai como "Texto oculto: contém contato bloqueado.". Na loja bloqueada, qualquer telefone ou e-mail no texto conta.
+- **Endereço do site:** continua visível, porque identifica o registro. Endereço que traz contato bloqueado não sai: o campo vem vazio ou com o texto de substituição. Citar o próprio domínio não conta como contato.
 - **Conteúdo coletado:** com contato bloqueado na página (na loja bloqueada, qualquer telefone ou e-mail), o texto de substituição sai no lugar da página inteira.
 - **Falha:** sem conseguir ler os bloqueios, o pedido é recusado (`500 leitura_falhou` ou `503 banco_ocupado`) e nenhum contato sai.
 - **Sem base de empresas ligada:** não há bloqueio a aplicar, e a fila continua sem contatos.
 - **Custo:** os bloqueios e a ligação entre site e empresa são lidos uma vez por pedido, com qualquer número de lojas.
 
-Tempos medidos em 28/12/2026 numa máquina de 2 núcleos, com carga média entre 2,9 e 4,2, com 100 bloqueios ativos e lojas sintéticas já verificadas, cada uma com 4 dimensões, 8 trechos e 4 notas de fit. CPU é o menor tempo de processador de três pedidos seguidos.
+Tempos medidos em 28/12/2026 numa máquina de 2 núcleos, com carga média entre 1,8 e 2,3, com 100 bloqueios ativos e lojas sintéticas já verificadas, cada uma com 4 dimensões, 8 trechos e 4 notas de fit. CPU é o menor tempo de processador de três pedidos seguidos.
 
 | Lojas | Empresas com site lido | Leitura dos bloqueios (CPU) | `GET /api/fila` (CPU) |
 | --- | --- | --- | --- |
-| 100 | 100 | 0,01 s | 0,84 s |
-| 100 | 5.000 | 0,13 s | 0,89 s |
+| 100 | 100 | 0,01 s | 0,83 s |
+| 100 | 5.000 | 0,13 s | 0,80 s |
 | 500 | 100 | 0,01 s | 4,04 s |
 
 O teto de 2 s de CPU vale com 100 lojas. **Limite conhecido:** com 500 lojas, a fila leva cerca de 4 s de CPU. Comando (troque o número de lojas e de empresas):

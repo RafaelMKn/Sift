@@ -4,6 +4,7 @@ Todo teste de ausência mostra antes que o dado está na resposta. Só dado sint
 """
 
 import json
+import sqlite3
 from contextlib import contextmanager
 from itertools import count
 from urllib.parse import urlsplit
@@ -108,12 +109,11 @@ def sem_chave_de_ia(monkeypatch):
     monkeypatch.setattr("raio_x.analise.executar_estruturado", chamada)
 
 
-def criar_lote(saida, estado):
-    """Um Lote ativo pela rota de envio, verificado ou só coletado, com as duas lojas."""
-    verificar = VerificadorFalso() if estado == "verificada" else None
+def _enviar_lote(saida, sites, verificar=None):
+    """O Lote dos dois sites pela rota de envio; devolve os registros gravados."""
     if verificar is None:
         ConfigIA(saida).atualizar(provedor_ativo="openrouter")
-    tarefas = Tarefas(saida, fabrica_buscador=_sites_sinteticos, verificar_fn=verificar)
+    tarefas = Tarefas(saida, fabrica_buscador=sites, verificar_fn=verificar)
     csv = "url\n" + "".join(f"https://{site}/\n" for site in PAGINAS)
     with TestClient(
         criar_app(saida, dist=saida / "sem-dist", tarefas=tarefas)
@@ -123,8 +123,13 @@ def criar_lote(saida, estado):
         )
         tarefa = _esperar(cliente_, enviado.json()["id"])
     assert tarefa["estado"] == "concluida", tarefa
-    pasta = saida / "lotes" / tarefa["lote_id"]
-    registros = ler_json_resultado(pasta / "resultado.json")
+    return ler_json_resultado(saida / "lotes" / tarefa["lote_id"] / "resultado.json")
+
+
+def criar_lote(saida, estado):
+    """Um Lote ativo pela rota de envio, verificado ou só coletado, com as duas lojas."""
+    verificar = VerificadorFalso() if estado == "verificada" else None
+    registros = _enviar_lote(saida, _sites_sinteticos, verificar)
     # Só a verificada grava os contatos no registro; a outra os lê da página salva.
     gravados = [r.get("contatos") for r in registros]
     assert gravados == ([LIDOS_A, LIDOS_B] if verificar else [None, None])
@@ -398,6 +403,333 @@ def test_issue_530_loja_bloqueada_esconde_qualquer_contato_no_texto(tmp_path):
     assert loja(c, "2") == antes[1]
 
 
+# ---------------------------------------------------------------- endereços
+DESTINO_COMUM = "https://outro.example/contato"
+_COM_NUMERO = "https://outro.example/fale?numero=1155550101"
+_COM_CONVERSA = "https://wa.me/5511955550404"
+_COM_EMAIL = "https://outro.example/fale?para=contato%40example.com"
+#: Para onde o site de A leva quem o visita, e o bloqueio que cobre o contato do endereço.
+_DESTINOS = {
+    "telefone": (_COM_NUMERO, "telefone", NUMERO),
+    "outro-telefone": (_COM_CONVERSA, "telefone", NUMERO_SO_NO_ZAP),
+    "email": (_COM_EMAIL, "email", "contato@example.com"),
+    "dominio-do-email": (_COM_EMAIL, "dominio", "example.com"),
+    "dominio-da-loja": (_COM_CONVERSA, "dominio", SITE_A),
+    "empresa": (_COM_EMAIL, "company", "emp-a"),
+    "unidade": (_COM_CONVERSA, "establishment", "loja-1"),
+}
+
+
+@pytest.mark.parametrize(
+    "destino,tipo,valor", list(_DESTINOS.values()), ids=list(_DESTINOS)
+)
+def test_issue_530_endereco_com_contato_bloqueado_nao_sai(
+    tmp_path, sem_chave_de_ia, destino, tipo, valor
+):
+    destinos = {SITE_A: destino, SITE_B: DESTINO_COMUM}
+
+    @contextmanager
+    def sites():
+        yield lambda url: ok(url) | {"url_final": destinos[urlsplit(url).hostname]}
+
+    registros = _enviar_lote(tmp_path, sites)
+    assert {r["status_coleta"] for r in registros} == {"redirecionada_outro_dominio"}
+    a, b = (str(r["id"]) for r in registros)
+    ligar_empresa(tmp_path)
+    c = cliente(tmp_path)
+
+    def vistas():
+        fila = {x["id"]: x for x in c.get("/api/fila").json()["lojas"]}
+        return [(fila[a], fila[b]), (loja(c, a), loja(c, b))]
+
+    def enderecos(x):
+        return {x["url_final"], *(alerta["fonte"] for alerta in x["alertas"])}
+
+    antes = vistas()
+    for de_a, de_b in antes:
+        assert de_a["alertas"] and de_b["alertas"]
+        assert enderecos(de_a) == {destino}
+        assert enderecos(de_b) == {DESTINO_COMUM}
+
+    bloquear(tmp_path, tipo, valor)
+
+    for (de_a, de_b), (era_a, era_b) in zip(vistas(), antes, strict=True):
+        assert enderecos(de_a) == {None}
+        assert destino not in json.dumps(de_a)
+        iguais = ("id", "url_bruta", "url_limpa", "status_coleta")
+        assert [de_a[k] for k in iguais] == [era_a[k] for k in iguais]
+        assert de_b == era_b
+
+
+@pytest.mark.parametrize(
+    "tipo,valor",
+    [
+        ("telefone", NUMERO_SO_NO_ZAP),
+        ("email", "contato@example.com"),
+        ("dominio", SITE_A),
+        ("company", "emp-a"),
+        ("establishment", "loja-1"),
+    ],
+    ids=["telefone", "email", "dominio-da-loja", "empresa", "unidade"],
+)
+def test_issue_530_endereco_gravado_com_contato_bloqueado_nao_sai(
+    tmp_path, tipo, valor
+):
+    produto = Portfolio(tmp_path).produtos_ativos()[0]["nome"]
+    comum = f"https://{SITE_A}/contato"
+    com_contato = f"{comum}?numero=5511955550404&para=contato@example.com"
+
+    def gravado(n, endereco):
+        prova = {"trecho": COMUM, "fonte": endereco}
+        return registro(
+            n,
+            SITE_A,
+            url_bruta=endereco,
+            url_limpa=endereco,
+            status_coleta="ok",
+            evidencia={"fonte": endereco, "arquivo": f"{n}.md"},
+            guardrail_motivos=COMUM,
+            fit=[{"produto": produto, "evidencias": [prova]}],
+        )
+
+    gravar(
+        tmp_path,
+        [gravado("1", com_contato), gravado("2", comum)],
+        {"1.md": f"Veja {com_contato}", "2.md": f"Veja {comum}"},
+    )
+    ligar_empresa(tmp_path)
+    c = cliente(tmp_path)
+
+    def vistos(n):
+        fila = {x["id"]: x for x in c.get("/api/fila").json()["lojas"]}[n]
+        linha = {x["id"]: x for x in c.get("/api/fit").json()["linhas"]}[n]
+        lojas = [
+            [
+                x["url_bruta"],
+                x["url_limpa"],
+                x["url_final"],
+                x["fonte"],
+                x["alertas"][0]["fonte"],
+                x["fit"][0]["evidencias"][0]["fonte"],
+                x["dominio"],
+            ]
+            for x in (fila, loja(c, n))
+        ]
+        na_matriz = [
+            linha["url_bruta"],
+            linha["celulas"][produto]["evidencias"][0]["fonte"],
+            linha["dominio"],
+        ]
+        return lojas, na_matriz, pagina(c, n)
+
+    def inteiro(endereco):
+        na_loja = [endereco] * 6 + [SITE_A]
+        return [na_loja] * 2, [endereco, endereco, SITE_A], f"Veja {endereco}"
+
+    assert [vistos("1"), vistos("2")] == [inteiro(com_contato), inteiro(comum)]
+
+    bloquear(tmp_path, tipo, valor)
+
+    na_loja = [TEXTO_BLOQUEADO, None, None, None, None, None, SITE_A]
+    oculto = [na_loja] * 2, [TEXTO_BLOQUEADO, None, SITE_A], TEXTO_BLOQUEADO
+    assert [vistos("1"), vistos("2")] == [oculto, inteiro(comum)]
+
+
+@pytest.mark.parametrize(
+    "escrito", [NUMERO, "https://1155550101.example.com/"], ids=["solto", "no-nome"]
+)
+def test_issue_530_identificacao_com_contato_bloqueado_sai_oculta(tmp_path, escrito):
+    gravar(tmp_path, [registro("1", SITE_A, url_bruta=escrito), registro("2", SITE_B)])
+    c = cliente(tmp_path)
+    antes = [loja(c, "1"), loja(c, "2")]
+    assert antes[0]["url_bruta"] == escrito
+    assert "5555" in antes[0]["dominio"]
+
+    bloquear(tmp_path, "telefone", NUMERO)
+
+    depois = loja(c, "1")
+    assert [depois[k] for k in ("id", "url_bruta", "url_limpa", "dominio")] == [
+        "1",
+        TEXTO_BLOQUEADO,
+        None,
+        None,
+    ]
+    assert loja(c, "2") == antes[1]
+
+
+# ---------------------------------------------------------------- nome do link
+def test_issue_530_trecho_mantem_o_nome_do_link(tmp_path):
+    comum = "Veja [nossa pagina](https://example.com/a) agora"
+    com_contato = f"[Ligue {NUMERO}](https://example.com/a) agora"
+    trechos = [{"trecho": comum}, {"trecho": com_contato}]
+    gravar(tmp_path, [registro("1", SITE_A) | _dimensao(evidencias=trechos)])
+    c = cliente(tmp_path)
+
+    def mostrados():
+        provas = loja(c)["dimensoes"]["comercial"]["evidencias"]
+        return [(p["trecho"], p["trecho_original"]) for p in provas]
+
+    assert mostrados() == [
+        ("Veja nossa pagina agora", comum),
+        (f"Ligue {NUMERO} agora", com_contato),
+    ]
+
+    bloquear(tmp_path, "telefone", NUMERO)
+
+    assert mostrados() == [
+        ("Veja nossa pagina agora", comum),
+        (TEXTO_BLOQUEADO, TEXTO_BLOQUEADO),
+    ]
+
+
+# ---------------------------------------------------------------- o que cada proteção segura
+def _pendentes(n, site, *motivos):
+    pendencias = [{"dimensao": "cs", "motivo": m} for m in motivos]
+    return registro(n, site, pendencias=pendencias)
+
+
+def test_issue_530_cada_loja_decide_o_proprio_texto(tmp_path):
+    um, dois = f"Fale no {OUTRO_NUMERO}", "Fale no (11) 5555-0303"
+    gravar(
+        tmp_path,
+        [
+            _pendentes("1", SITE_A, um),
+            _pendentes("2", SITE_B, um, dois),
+            _pendentes("3", SITE_A, dois),
+        ],
+    )
+    c = cliente(tmp_path)
+
+    def motivos():
+        fila = c.get("/api/fila").json()["lojas"]
+        return {x["id"]: [p["motivo"] for p in x["pendencias"]] for x in fila}
+
+    assert motivos() == {"1": [um], "2": [um, dois], "3": [dois]}
+
+    bloquear(tmp_path, "dominio", SITE_A)
+
+    assert motivos() == {
+        "1": [TEXTO_BLOQUEADO],
+        "2": [um, dois],
+        "3": [TEXTO_BLOQUEADO],
+    }
+
+
+def test_issue_530_mencao_do_site_bloqueado_depende_de_onde_esta_escrita(tmp_path):
+    um, dois = f"Veja https://{SITE_A}/contato", f"Veja https://{SITE_A}/faq"
+    # Na primeira loja o texto aparece antes como motivo; na segunda, antes como trecho.
+    gravar(
+        tmp_path,
+        [
+            registro("1", SITE_B)
+            | _dimensao(aprovada=True, motivo=um, evidencias=[{"trecho": um}]),
+            _pendentes("2", SITE_B, dois)
+            | _dimensao(aprovada=True, evidencias=[{"trecho": dois}]),
+        ],
+    )
+    c = cliente(tmp_path)
+
+    def vistos():
+        primeira = loja(c, "1")["dimensoes"]["comercial"]
+        segunda = loja(c, "2")
+        na_fila = c.get("/api/fila").json()["lojas"]
+        return (
+            [
+                (x["id"], x["dimensoes"]["comercial"]["evidencias"][0]["trecho"])
+                for x in na_fila
+            ],
+            (primeira["motivo"], primeira["evidencias"][0]["trecho"]),
+            (
+                segunda["pendencias"][0]["motivo"],
+                segunda["dimensoes"]["comercial"]["evidencias"][0]["trecho"],
+            ),
+        )
+
+    assert vistos() == ([("1", um), ("2", dois)], (um, um), (dois, dois))
+
+    bloquear(tmp_path, "dominio", SITE_A)
+
+    assert vistos() == (
+        [("1", um), ("2", dois)],
+        (TEXTO_BLOQUEADO, um),
+        (TEXTO_BLOQUEADO, dois),
+    )
+
+
+@pytest.mark.parametrize(
+    "onde",
+    [
+        {"url_limpa": f"https://{SITE_A}/"},
+        {"evidencia": {"fonte": f"https://{SITE_A}/"}},
+    ],
+    ids=["um", "outro"],
+)
+def test_issue_530_empresa_e_achada_por_qualquer_endereco_do_registro(tmp_path, onde):
+    gravar(tmp_path, [registro("1", "example-z.com.br", CONTATOS_A, **onde)])
+    ligar_empresa(tmp_path)
+    c = cliente(tmp_path)
+    assert loja(c)["contatos"] == CONTATOS_A
+
+    bloquear(tmp_path, "company", "emp-a")
+
+    assert loja(c)["contatos"] == SEM_CONTATO
+
+
+def test_issue_530_cada_forma_do_contato_e_conferida(tmp_path):
+    livre = telefone("(11) 5555-0707", "551155550707")
+    presos = [
+        telefone(NUMERO, "551155550909"),  # só a primeira forma é a bloqueada
+        telefone("(11) 5555-0808", "551155550101"),  # só a segunda
+        {"whatsapp": "https://wa.me/5511955550909", "celular": True},  # sem número
+    ]
+    correio_livre = correio("vendas@example.org")
+    correio_preso = {
+        "email": "vendas@example.net",
+        "mailto": "mailto:contato@example.com",
+    }
+    contatos = {
+        "telefones": [livre, *presos],
+        "emails": [correio_livre, correio_preso],
+    }
+    gravar(tmp_path, [registro("1", SITE_A, contatos)])
+    c = cliente(tmp_path)
+    assert loja(c)["contatos"] == contatos
+
+    bloquear(tmp_path, "telefone", NUMERO)
+    bloquear(tmp_path, "email", "contato@example.com")
+
+    assert loja(c)["contatos"] == {"telefones": [livre], "emails": [correio_livre]}
+
+
+def test_issue_530_nome_da_oferta_segue_o_workspace(tmp_path):
+    oferta, codigo = "Plano 10203040", "Código 10203040"
+    notas = [{"produto": oferta, "por_que": codigo}]
+    gravar(tmp_path, [registro("1", SITE_A, fit=notas)])
+    c = cliente(tmp_path)
+    assert loja(c)["fit"] == notas
+
+    bloquear(tmp_path, "dominio", SITE_A)
+
+    assert loja(c)["fit"] == [{"produto": oferta, "por_que": TEXTO_BLOQUEADO}]
+
+
+def test_issue_530_numero_bloqueado_em_outra_escrita_e_achado(tmp_path):
+    escritas = [f"5555{sinal}0101" for sinal in "+_/*·•"]
+    escritas.append("\u0665\u0665\u0665\u0665-\u0660\u0661\u0660\u0661")
+    # Dois números vizinhos não formam o bloqueado.
+    vizinhos = "Pedidos 5555, 0101"
+    paginas = [f"Ramal {escrita}" for escrita in escritas] + [vizinhos]
+    gravar(tmp_path, *_lojas_com_pagina(*paginas))
+    c = cliente(tmp_path)
+    ids = [str(n) for n in range(1, len(paginas) + 1)]
+    assert [pagina(c, n) for n in ids] == paginas
+
+    bloquear(tmp_path, "telefone", NUMERO)
+
+    esperado = [TEXTO_BLOQUEADO] * len(escritas) + [vizinhos]
+    assert [pagina(c, n) for n in ids] == esperado
+
+
 # ---------------------------------------------------------------- conteúdo coletado
 def _lojas_com_pagina(*paginas, site=SITE_A):
     return [
@@ -524,8 +856,10 @@ def _com_contato_em_toda_rota(pasta):
     [
         (BancoOcupado("detalhe interno"), 503, "banco_ocupado"),
         (ErroPersistencia("detalhe interno"), 500, "leitura_falhou"),
+        (OSError("detalhe interno"), 500, "leitura_falhou"),
+        (sqlite3.OperationalError("detalhe interno"), 500, "leitura_falhou"),
     ],
-    ids=["ocupado", "falhou"],
+    ids=["ocupado", "falhou", "disco", "banco"],
 )
 def test_issue_530_falha_na_leitura_dos_bloqueios_nao_entrega_o_contato(
     tmp_path, monkeypatch, rota, erro, status, codigo

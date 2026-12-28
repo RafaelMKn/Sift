@@ -69,8 +69,8 @@ _LINHA = (
 )
 
 
-#: O texto e se ele sai oculto: só quando há candidato longo demais, ou arrobas demais, para
-#: conferir.
+#: O texto e se ele sai oculto: só quando há candidato longo demais, arrobas demais ou leitura
+#: grande demais para conferir.
 FORMATOS = {
     "texto comum": (
         _repetido("Atendemos de segunda a sexta, para todo o país. "),
@@ -110,6 +110,12 @@ FORMATOS = {
     "arroba por extenso": (_repetido("a arroba b ponto "), None),
     "sorteado": (_sorteado(530, "aé1@ .,-_()[]%&#;:/?=\u200b\u0301"), None),
     "sorteado sem espaço": (_sorteado(531, "abé@._-1"), None),
+    "leitura acima do limite": (_repetido("\ufdfa"), True),
+    "leitura acima do limite, sorteada": (
+        _sorteado(537, ("\ufdfa", "a", " ")),
+        True,
+    ),
+    "leitura pouco acima do limite": (_repetido("a, b\u2026 "), True),
 }
 
 
@@ -271,6 +277,15 @@ def test_issue_530_corte_entre_trechos_nao_inventa_contato():
     assert not soltos, soltos
 
 
+def test_issue_530_limite_de_leitura_nao_esconde_a_pagina_comum():
+    comum = _repetido("Atendemos de segunda a sexta-feira, para todo o país\u2026 ")
+    grande = FORMATOS["leitura acima do limite, sorteada"][0]
+    empresa = [_bloqueio(TipoDeBloqueio.COMPANY, "emp-a")]
+
+    assert not _pagina_oculta(LIVRE, comum, _bloqueios(1))
+    assert _pagina_oculta(LIVRE, grande, empresa)
+
+
 #: Conteúdos da rota de texto coletado, de formas variadas.
 _PAGINAS = {
     "texto comum": FORMATOS["texto comum"][0],
@@ -283,6 +298,10 @@ _PAGINAS = {
     "combinantes sorteados": _sorteado(534, "\u0301\u0316\u0323\u0307"),
     "teclas sorteadas": _sorteado(535, "123456789\ufe0f\u20e3"),
     "telefones": "".join(f"11{30_000_000 + i}," for i in range(30_000))[:PAGINA],
+    "leitura acima do limite": FORMATOS["leitura acima do limite"][0],
+    "leitura acima do limite, sorteada": FORMATOS["leitura acima do limite, sorteada"][
+        0
+    ],
 }
 
 
@@ -290,8 +309,10 @@ def _da_regra(texto: str) -> Callable[[], object]:
     return partial(BloqueadosNoTexto(_bloqueios(), WS).em, texto)
 
 
-def _da_pagina(texto: str) -> Callable[[], object]:
-    lojas = BloqueiosDasLojas(WS, tuple(_bloqueios()))
+def _da_pagina(
+    texto: str, bloqueios: list[Bloqueio] | None = None
+) -> Callable[[], object]:
+    lojas = BloqueiosDasLojas(WS, tuple(bloqueios or _bloqueios()))
     return partial(lojas.pagina, LIVRE, texto, PAGINA)
 
 
@@ -301,6 +322,10 @@ def _conferencias() -> Iterator[tuple[str, Callable[[], Callable[[], object]]]]:
         yield f"regra: {nome}", partial(_da_regra, texto)
     for nome, texto in _PAGINAS.items():
         yield f"página: {nome}", partial(_da_pagina, texto)
+    # Sem bloqueio de contato, a leitura grande demais também não é conferida.
+    grande = FORMATOS["leitura acima do limite, sorteada"][0]
+    empresa = [_bloqueio(TipoDeBloqueio.COMPANY, "emp-a")]
+    yield "página: só com empresa bloqueada", partial(_da_pagina, grande, empresa)
 
 
 def _segundos(preparar: Callable[[], Callable[[], object]]) -> float:
@@ -341,7 +366,7 @@ def test_issue_530_conferencia_de_300_mil_caracteres_termina_no_prazo():
     )
     tempos = json.loads(saida.stdout)
 
-    assert len(tempos) == len(FORMATOS) + len(_PAGINAS)
+    assert len(tempos) == len(FORMATOS) + len(_PAGINAS) + 1
     assert not {n: round(s, 2) for n, s in tempos.items() if s > PRAZO}
 
 
