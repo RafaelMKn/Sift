@@ -618,7 +618,7 @@ describe("contagens", () => {
     });
     expect(linhasDe(tabela)).toEqual([
       ["Resultado", "Atende", "Não atende", "Sem dado"],
-      ["uf:um_de:RJ"],
+      ["Estado: RJ uf:um_de:RJ"],
       ["Ganhos", "50", "12", "8"],
       ["Perdidos", "10", "27", "5"],
     ]);
@@ -922,7 +922,7 @@ describe("proposta da IA", () => {
     );
     expect(primeiro).toBeVisible();
     const empresas = proposta.getByRole("button", {
-      name: "Empresas que atendem uf:um_de:RJ",
+      name: "Empresas que atendem ao critério Estado: RJ",
     });
     expect(empresas).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(empresas);
@@ -945,6 +945,36 @@ describe("proposta da IA", () => {
     ).toEqual([
       ["Linha 3: exemplo-dois.example", "/empresas/c-2"],
       ["Linha 7: 15.740.317/0001-31", "/empresas/c-7"],
+    ]);
+  });
+
+  it("diz cada critério proposto em palavras, e o botão leva a frase", async () => {
+    const estranho = {
+      ...FEITA.criterios[0],
+      criterio: "campo_novo:um_de:x",
+      papel: "opcional" as const,
+      justificativa: null,
+    };
+    const criterios = [...FEITA.criterios, estranho];
+    servir({
+      proposta: () => json({ ...PROPOSTA, ultima: { ...FEITA, criterios } }),
+    });
+    abrir();
+    await screen.findByRole("button", { name: "Usar no formulário" });
+    const proposta = within(cartao("Proposta"));
+    const item = (criterio: string) =>
+      proposta.getByText(criterio, { selector: "code" }).parentElement;
+    expect(item("uf:um_de:RJ")).toHaveTextContent(/^Estado: RJ uf:um_de:RJ$/);
+    expect(item("campo_novo:um_de:x")).toHaveTextContent(
+      /^campo_novo:um_de:x$/,
+    );
+    expect(
+      proposta
+        .getAllByRole("button", { name: /^Empresas que atendem/ })
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual([
+      "Empresas que atendem ao critério Estado: RJ",
+      "Empresas que atendem ao critério campo_novo:um_de:x",
     ]);
   });
 

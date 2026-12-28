@@ -1,5 +1,6 @@
 // Quantas vendas ganhas e perdidas atendem a cada critério, para a oferta escolhida.
 import { Falhou } from "./Avisos";
+import { CriterioEmPalavras } from "./CriterioEmPalavras";
 import { contar, nomeDaOferta, numero } from "./frases";
 import type { Contagem, CriterioContado, Proposta } from "./historico";
 
@@ -16,7 +17,7 @@ function Linha({ nome, contagem }: { nome: string; contagem: Contagem }) {
 
 function Tabela({ contagens }: { contagens: CriterioContado[] }) {
   return (
-    <table className="est-tabela">
+    <table className="est-tabela est-por-criterio">
       <caption className="sr-only">Vendas por critério</caption>
       <thead>
         <tr>
@@ -30,7 +31,7 @@ function Tabela({ contagens }: { contagens: CriterioContado[] }) {
         <tbody key={c.criterio}>
           <tr>
             <th colSpan={4} scope="rowgroup">
-              <code>{c.criterio}</code>{" "}
+              <CriterioEmPalavras criterio={c.criterio} />{" "}
               {c.aviso && <span className="tag warn">insuficiente</span>}
             </th>
           </tr>
