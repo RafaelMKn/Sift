@@ -8,6 +8,7 @@ import pytest
 from catalogo_sintetico import cnpj_sintetico, estabelecimento
 from icp_historico_suporte import Cenario, csv
 
+from raio_x.catalogo import VersaoCatalogo
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.icp_historico import validar_versao
 
@@ -24,7 +25,7 @@ PARAMETROS = SimpleNamespace(
 
 
 def dominio(n: int) -> str:
-    return f"sintetico-{n}.com.br"
+    return f"example-{n}.com.br"
 
 
 def linha(n: int) -> str:
@@ -85,14 +86,24 @@ def cenario(tmp_path_factory):
 
 
 def contar_consultas(arm, operacao) -> int:
+    """Consultas ao banco e ao catálogo público feitas pela operação."""
     lidas: list[str] = []
+    executar = VersaoCatalogo._executar
+
+    def no_catalogo(versao, sql, tabela, parametros):
+        lidas.append(sql)
+        return executar(versao, sql, tabela, parametros)
+
     for conexao in (arm.tx, arm.snap):
         conexao.set_trace_callback(lidas.append)
     try:
-        operacao()
+        with pytest.MonkeyPatch.context() as troca:
+            troca.setattr(VersaoCatalogo, "_executar", no_catalogo)
+            operacao()
     finally:
         for conexao in (arm.tx, arm.snap):
             conexao.set_trace_callback(None)
+    assert any("read_parquet" in sql for sql in lidas)  # o catálogo entrou na conta
     return len(lidas)
 
 

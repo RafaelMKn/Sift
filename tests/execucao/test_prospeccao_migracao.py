@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from execucao_sintetica import AGORA, DEPOIS, WS_A, WS_B
+from gatilhos_da_0020 import TROCADOS_PELA_0020
 from prospeccao_sintetica import inserir_candidato, inserir_prospeccao
 
 from raio_x.db import migracoes
@@ -110,7 +111,7 @@ def test_a_0004_aplica_sobre_a_0003_sem_alterar_nenhum_dado_existente(tmp_path):
         assert _fotografia(tx) == antes
         # Nenhuma tabela existente foi refeita: o esquema delas é o mesmo, byte a byte, mais o
         # gatilho do vínculo com a ProspectingRun. O `*_sem_delete` é da 0011 (#262) e o índice
-        # das preparações, da 0019 (#511).
+        # das preparações, da 0019 (#511). A 0020 (#539) troca os gatilhos de identidade.
         for tabela, esquema in esquema_antes.items():
             depois = [
                 linha
@@ -122,8 +123,11 @@ def test_a_0004_aplica_sobre_a_0003_sem_alterar_nenhum_dado_existente(tmp_path):
                     "work_item_sem_delete",
                     "work_item_preparacao_empresa",
                 }
+                | TROCADOS_PELA_0020
             ]
-            assert depois == esquema
+            assert depois == [
+                linha for linha in esquema if linha[1] not in TROCADOS_PELA_0020
+            ]
         for tabela in TABELAS_NOVAS:
             assert tx.execute(f"SELECT count(*) FROM {tabela}").fetchone()[0] == 0  # noqa: S608
         assert tx.execute("PRAGMA foreign_key_check").fetchall() == []

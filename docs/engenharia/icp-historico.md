@@ -288,7 +288,8 @@ Um histórico por Workspace, nas tabelas da migração `0021`
 referência (CNPJ ou domínio), resultado, oferta e data. Da linha recusada: número e código. O
 arquivo e as outras colunas não são guardados nem vão para o log. Nada gravado é alterado: a
 troca e a remoção apagam o histórico e as propostas, com `secure_delete` e compactação do
-arquivo em seguida. As versões salvas do cliente ideal continuam.
+arquivo em seguida; com o banco em uso, a compactação fica para depois, como diz o
+[banco transacional](persistencia-sqlite.md). As versões salvas do cliente ideal continuam.
 
 ### Ligação com empresas
 
