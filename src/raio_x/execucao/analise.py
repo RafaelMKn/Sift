@@ -535,15 +535,21 @@ class ServicoAnalise:
         """O campo `qualificacao` da investigação. Sem análise do alvo, sem ofertas."""
         run = id_da_analise(self.ws, investigation_run_id)
         with self.arm.execucao.transacao():
-            alvo_lido = next(
+            resolucao = next(
                 (
-                    _plano_de(i["resultado_parcial"]["conteudo"]).resolucao.alvo
+                    _plano_de(i["resultado_parcial"]["conteudo"]).resolucao
                     for i in self._itens(run)
                     if i["acao"] == Passo.PREPARAR and i["estado"] == "concluido"
                 ),
                 None,
             )
-            return self._qualificacao.leitura(alvo_lido)
+            lida = self._qualificacao.leitura(
+                None if resolucao is None else resolucao.alvo
+            )
+            if resolucao is not None and "confirmacao" in lida:
+                # Fora da API: a web tira a chave ao aplicar a regra do dossiê (#499).
+                lida["confirmacao"]["company_id"] = resolucao.company_id
+            return lida
 
     def acionaveis(self, prospecting_run_id: str) -> tuple[int, int]:
         lidos = self._qualificacao.acionaveis(prospecting_run_id)
@@ -1080,6 +1086,9 @@ class ServicoAnalise:
             raise ValueError("Item não tomado.")
         conteudo = item.conteudo
         resultado: dict[str, Any] = {"conteudo": _serializar(conteudo)}
+        if isinstance(conteudo, analise_passos.ClaimsDaPagina):
+            # A confirmação de site vê o CNPJ que só ficou lido depois dela (#499).
+            resultado["conteudo"]["concluida_em"] = self.agora().isoformat()
         if isinstance(conteudo, analise_passos.Montagem):
             resultado["oferta"] = self._gravar(conteudo)
         self._fila.concluir(atual, resultado=resultado)

@@ -593,7 +593,8 @@ def test_issue_511_relido_o_site_o_get_so_oferece_o_que_o_post_aceita(
 # Sintéticos: o telefone que o texto cita nunca é o bloqueado.
 _CITA = "Falei pelo (11) 5555-0199"
 _VISITA = f"Visitei a {ENDERECO}"
-_CPF = "123.456.789-09"
+# Inválido nos dígitos, como em empresas_web/base_sintetica: a máscara olha o formato.
+_CPF = "123.456.789-01"
 TEXTOS = {
     # nome do caso: (texto, o que se bloqueia, a página oculta o endereço, o que sai)
     "telefone_sem_bloqueio": (_CITA, None, False, _CITA),
@@ -645,3 +646,67 @@ def test_issue_511_nome_e_motivo_seguem_a_regra_do_dossie(tmp_path, ambiente, ca
                 )
         atual = consultar(cliente, alvo_id)["confirmacao"]
     assert atual["confirmado_por"] == atual["motivo"] == esperado
+
+
+_EMAIL = "vendas@example.org"
+
+
+@pytest.mark.parametrize("par", ["comum", "com_contato", "sem_o_dossie"])
+def test_issue_499_detalhe_e_desfazer_seguem_a_regra_do_dossie(tmp_path, ambiente, par):
+    """O nome e o motivo no detalhe e na lista das investigações e na resposta do desfazer."""
+    nome, motivo, quem_desfez = NOME, MOTIVO, "Outra pessoa sintética"
+    if par == "com_contato":
+        nome = f"Pessoa sintética {_EMAIL}"
+        motivo = f"Falei por {_EMAIL}"
+        quem_desfez = f"Quem desfez, {_EMAIL}"
+    with abrir(tmp_path) as arm:
+        c = cenario(arm)
+        correr(analise_de(c))
+        eid, alvo_id, run = evidence_ids(c)[0], c.alvo.id, c.run
+    bloquear(tmp_path, TipoDeBloqueio.EMAIL, _EMAIL)
+    ligado = (
+        {} if par == "sem_o_dossie" else {"empresas": cli.ligar_empresas(tmp_path, WS)}
+    )
+    app = criar_app(
+        tmp_path,
+        execucao=cli.ligar_execucao_web(tmp_path),
+        investigacao=cli.ligar_investigacao(tmp_path, WS),
+        confirmacoes=cli.ligar_confirmacoes(tmp_path, WS),
+        **ligado,
+    )
+    esperado = {
+        "comum": (nome, motivo, quem_desfez),
+        "com_contato": (TEXTO_BLOQUEADO,) * 3,
+        "sem_o_dossie": ("Texto oculto.",) * 3,
+    }[par]
+    with TestClient(app) as cliente:
+        feito = cliente.post(
+            CONFIRMACOES,
+            json={
+                "alvo_id": alvo_id,
+                "evidence_id": eid,
+                "nome": nome,
+                "motivo": motivo,
+            },
+        )
+        assert feito.status_code == 200, feito.text
+        detalhe = cliente.get("/api/tarefas/" + run)
+        lista = cliente.get(
+            f"/api/prospeccoes/{detalhe.json()['prospecting_run_id']}/investigacoes"
+        )
+        desfeita = cliente.post(
+            f"{CONFIRMACOES}/{feito.json()['id']}/desfazer",
+            json={"nome": quem_desfez, "motivo": "Engano sintético"},
+        )
+    lida = detalhe.json()["investigacao"]["qualificacao"]["confirmacao"]
+    assert (lida["confirmado_por"], lida["motivo"]) == esperado[:2]
+    # O contrato de sempre: a Company que escolhe a regra não sai.
+    assert set(lida) == {"id", "confirmado_por", "motivo", "em", "trecho", "dominio"}
+    # O item da lista é o detalhe, campo por campo.
+    assert detalhe.json() in lista.json()["itens"]
+    assert desfeita.status_code == 200, desfeita.text
+    volta = desfeita.json()
+    assert (volta["confirmado_por"], volta["motivo"], volta["desfeita_por"]) == esperado
+    if par != "comum":
+        for resposta in (detalhe, lista, desfeita):
+            assert _EMAIL not in resposta.text

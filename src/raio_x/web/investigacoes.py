@@ -27,6 +27,9 @@ from raio_x.execucao.investigacao_modelo import (
     SiteInformado,
 )
 from raio_x.execucao.prospeccao_modelo import MAX_SELECIONADOS
+from raio_x.frescor import PoliticaFrescor
+from raio_x.web.confirmacoes import texto_do_dossie
+from raio_x.web.empresas_leitura import BaseDeEmpresas
 from raio_x.web.prospeccoes import ErroDeProspeccao
 from raio_x.web.tarefas_duraveis import FabricaDePosse
 from raio_x.web.tarefas_erros import AcaoRecusada
@@ -241,9 +244,25 @@ class InvestigacoesDuraveis:
 
     def __init__(self, fabrica: FabricaDeInvestigacao | None) -> None:
         self.fabrica = fabrica
+        # O dossiê, para a regra do texto livre na confirmação de site; sem ele, sai oculto.
+        self.empresas: BaseDeEmpresas | None = None
         self._acordar = Event()
         self._fim = Event()
         self._thread: Thread | None = None
+
+    def resumo(self, i: Investigacao) -> dict[str, Any]:
+        """`_resumo`, com o nome e o motivo da confirmação pela regra do dossiê (#499)."""
+        resumo = _resumo(i)
+        qualificacao = resumo["investigacao"]["qualificacao"]
+        if qualificacao and "confirmacao" in qualificacao:
+            lida = dict(qualificacao["confirmacao"])
+            texto = texto_do_dossie(
+                self.empresas, lida.pop("company_id", None), PoliticaFrescor.ler()
+            )
+            lida["confirmado_por"] = texto(lida["confirmado_por"])
+            lida["motivo"] = texto(lida["motivo"])
+            qualificacao["confirmacao"] = lida
+        return resumo
 
     def abrir(self) -> AbstractContextManager[PortaInvestigacao]:
         if self.fabrica is None:
@@ -298,10 +317,16 @@ class InvestigacoesDuraveis:
                         "A investigação não aceita esse pedido no estado atual."
                     ) from None
                 self.acordar()
-            return _resumo(atual)
+            return self.resumo(atual)
 
 
-def registrar_investigacoes(app: FastAPI, fila: InvestigacoesDuraveis) -> None:
+def registrar_investigacoes(
+    app: FastAPI,
+    fila: InvestigacoesDuraveis,
+    empresas: BaseDeEmpresas | None = None,
+) -> None:
+    fila.empresas = empresas
+
     @app.exception_handler(ErroInvestigacao)
     async def erro(_pedido: Request, exc: ErroInvestigacao) -> JSONResponse:
         status = {
@@ -394,7 +419,7 @@ def registrar_investigacoes(app: FastAPI, fila: InvestigacoesDuraveis) -> None:
         with fila.abrir() as porta:
             pagina = porta.listar(prospecting_run_id, depois=depois, limite=limite)
         return {
-            "itens": [_resumo(i) for i in pagina.itens],
+            "itens": [fila.resumo(i) for i in pagina.itens],
             "proximo": pagina.proximo,
             "total": pagina.total,
             "resumo_da_meta": None

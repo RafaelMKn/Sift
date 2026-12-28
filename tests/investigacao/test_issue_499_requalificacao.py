@@ -6,22 +6,26 @@ Todos os dados são inventados para o teste.
 import json
 import sqlite3
 from dataclasses import replace
+from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 from duravel_sintetico import WS
 from test_acionaveis_api import Varios
 from test_analise_duravel import OFERTAS
-from test_investigacao_servico import P
+from test_atualizacao_analise import ANTES, COM_IA, SEM_TOKENS, atualizar, investigacoes
+from test_atualizacao_analise import analise_de as analise_da_atualizacao
+from test_investigacao_servico import A, P, Servidor, servico, site
 from test_issue_471_leitura_em_lote import copiar_para_outro_workspace
 from test_issue_480_requalificacao import _tres_analisadas
 from test_qualificacao_execucao import (
     DUAS_OFERTAS,
     IaDeDuas,
+    _meta_ja_alcancada,
     analise_de,
     correr_todas,
 )
-from test_qualificacao_servico import Cenario
+from test_qualificacao_servico import TELEFONE, Cenario, pagina
 
 from raio_x.cli import _qualificacao_das_listas
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
@@ -471,6 +475,39 @@ def test_issue_499_portfolio_de_outro_workspace_nao_influencia(arm):
     assert analise.acionaveis(P) == (3, 3)
 
 
+# ------------------------------------------------------------------ análise refeita (R6, #454)
+
+
+def test_issue_499_analise_refeita_conta_na_prospeccao_com_o_icp_ativado_depois(arm):
+    c = Cenario(arm)
+    c.ofertas = ALTERADA
+    analise = analise_de(c)
+    analise.reanalisar(P, tokens=400_000)
+    correr_todas(analise)
+    c.ativar_icp()
+    correr_todas(analise)
+    assert analise.acionaveis(P) == (1, 1)
+
+
+def test_issue_499_refazer_a_analise_nao_empurra_a_validade_sem_referencia(
+    arm, monkeypatch
+):
+    c = Cenario(arm)
+    c.ativar_icp()
+    montar = c.servico._montar
+    monkeypatch.setattr(
+        c.servico, "_montar", lambda *a: replace(montar(*a), valida_ate=None)
+    )
+    antes = c.qualificar().qualificacao.valida_ate
+    c.agora.avancar(days=10)  # mais que um período de validade
+    c.ofertas = ALTERADA
+    analise = analise_de(c)
+    analise.reanalisar(P, tokens=400_000)
+    correr_todas(analise)
+    depois = c.qualificar().qualificacao
+    assert depois.valida_ate == antes + timedelta(days=7)
+
+
 # ------------------------------------------------------------------ exportação
 
 
@@ -499,3 +536,80 @@ def test_issue_499_exportacao_espera_a_nova_tentativa_e_a_oferta_mudada(
     assert not concluida()
     _executar(analise)
     assert concluida()
+
+
+# ------------------------------------------------------ acionáveis, tokens e meta
+
+
+def _consumir(s):
+    """Tudo o que o consumidor pega, na ordem em que pega."""
+    feitas = []
+    for _ in range(40):
+        if (run := s.proxima()) is None:
+            return feitas
+        s.executar(run)
+        feitas.append(run)
+    raise AssertionError("a fila não termina")
+
+
+def test_issue_499_reanalise_devolve_o_lead_que_saiu_por_falta_de_tokens(arm):
+    c = Cenario(arm, pag=ANTES, icp_antes=True)
+    analise = analise_da_atualizacao(c)
+    assert analise.acionaveis(P) == (1, 1)
+
+    atualizar(c, ANTES, SEM_TOKENS)  # o mesmo site: só faltam os tokens
+    assert analise.acionaveis(P) == (0, 0)
+
+    (execucao,) = analise.reanalisar(P, tokens=400_000).execucoes
+    assert execucao.investigation_run_id in _consumir(investigacoes(c))
+    assert analise.acionaveis(P) == (1, 1)
+    assert c.estado() is Estado.ACTIONABLE
+
+
+def _orcamentos(arm):
+    return {
+        chave: (tuple(valores[:4]), tuple(valores[4:]))
+        for chave, *valores in arm.tx.execute(
+            "SELECT orcamento_id, limite_acoes, limite_ms, limite_bytes,"
+            " limite_tokens, confirmado_acoes, confirmado_ms, confirmado_bytes,"
+            " confirmado_tokens FROM orcamento WHERE workspace_id=?",
+            (WS,),
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    "telefone,atingida",
+    [(None, False), (TELEFONE, True)],
+    ids=["meta_perdida", "meta_mantida"],
+)
+def test_issue_499_a_fila_so_volta_a_andar_se_a_atualizacao_desfaz_a_meta(
+    arm, telefone, atingida
+):
+    c, _ = _meta_ja_alcancada(arm)
+    s = servico(
+        arm,
+        Servidor(**{A: pagina(telephone=telefone)}),
+        analise=analise_de(c),
+        agora=c.agora,
+        ia_com_limite=True,
+    )
+    s.informar_sites(P, [site(2, A), site(3, A)])
+    assert c.outras and s.proxima() is None
+    limite = _orcamentos(arm)[f"prospeccao:{P}"][0]
+
+    nova = s.atualizar(P, c.run, orcamento=COM_IA).investigation_run_id
+    feitas = _consumir(s)
+
+    assert feitas[0] == nova
+    meta = s.listar(P, depois=None, limite=10).resumo_da_meta.como_dict()
+    assert meta["atingida"] is atingida
+    assert set(feitas).isdisjoint(c.outras) is atingida
+    estados = {s.ler(run).estado for run in c.outras}
+    assert estados == ({"na_fila"} if atingida else {"concluida"})
+    # A fila anda no orçamento já confirmado: nenhum limite muda nem é passado.
+    orcamentos = _orcamentos(arm)
+    assert orcamentos[f"prospeccao:{P}"][0] == limite
+    for limites, gastos in orcamentos.values():
+        assert all(gasto <= teto for gasto, teto in zip(gastos, limites, strict=True))
+    assert not arm.tx.execute("SELECT 1 FROM orcamento_reserva").fetchone()

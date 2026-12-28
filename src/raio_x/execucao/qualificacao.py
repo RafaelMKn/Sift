@@ -8,7 +8,7 @@ Contrato: `docs/engenharia/gates-da-qualificacao.md`.
 
 import json
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -82,8 +82,8 @@ __all__ = [
 # A política criada na primeira vez (#327): limiar 7 na versão 1.
 POLITICA_INICIAL = "politica"
 LIMIAR_INICIAL = 7
-# Pares que a prévia mostra (#440). A leitura por alvo é cara e segura quem grava (#471).
-TETO_DA_PREVIA = 50
+# Pares que a prévia mostra (#440). Com a leitura em lote, 200 cabem em até 2 s (#499).
+TETO_DA_PREVIA = 200
 AUTOR_DO_SISTEMA = "sistema"
 _CONFIGURACAO = Path(__file__).with_name("qualificacao.json")
 _QUATRO_CASAS = Decimal("0.0001")
@@ -137,8 +137,12 @@ class _DaLeitura:
         self.situacoes: dict[
             tuple[Alvo, str, tuple[BloqueioGravado, ...]], Situacao | None
         ] = {}
+        self.coletas: dict[
+            tuple[Alvo, str, tuple[BloqueioGravado, ...]], _Coleta | None
+        ] = {}
         self.claims: dict[tuple[str, str], SituacaoPorPolitica] = {}
         self.rankings: dict[str, RankingGravado | None] = {}
+        self.ofertas: Sequence[OfertaAnalisada] | None = None
 
 
 def _uma_vez[K, V](
@@ -477,9 +481,10 @@ class ServicoQualificacao:
 
         Com ICP ou política, o estado de hoje e o novo de cada par já qualificado, pelo mesmo
         caminho de `qualificar`. Com pesos, a posição e a nota no ranking gravado. A resposta
-        traz só estados, identificadores do par, posições, notas e versões.
+        traz só estados, identificadores do par, posições, notas e versões. Lê numa foto do
+        banco, sem segurar quem grava.
         """
-        with self.arm.execucao.transacao():
+        with self.arm.execucao.leitura():
             historico = self._historico()
             icp_ativo = historico.icp_ativo(self.ws)
             politica_ativa = historico.politica_ativa(self.ws)
@@ -513,19 +518,24 @@ class ServicoQualificacao:
                 )
             )
             previa["total_de_pares"] = len(pares)
+            amostra = pares[:TETO_DA_PREVIA]
+            # A amostra é lida em lote, como a meta e a listagem (#471).
+            servico = self.em_lote(
+                [Alvo(tipo, alvo_id) for tipo, alvo_id, _ in amostra]
+            )
             icp_usado = icp or icp_ativo
             politica_usada = politica or politica_ativa
-            bloqueios = self._bloqueios()
-            for tipo, alvo_id, oferta_id in pares[:TETO_DA_PREVIA]:
+            bloqueios = servico._bloqueios()
+            for tipo, alvo_id, oferta_id in amostra:
                 alvo = Alvo(tipo, alvo_id)
-                situacao = self._situacao(alvo, oferta_id, bloqueios)
+                situacao = servico._situacao(alvo, oferta_id, bloqueios)
                 assert situacao is not None  # noqa: S101 — o par veio das qualificações
                 estado_novo = Estado.STALE
-                coleta = self._coletar(alvo, oferta_id, icp_usado, bloqueios)
+                coleta = servico._coletar(alvo, oferta_id, icp_usado, bloqueios)
                 if coleta is not None:
-                    montada = self._montar(
+                    montada = servico._montar(
                         coleta.dados,
-                        self.arm.chaves_de_marca.obter(self.ws, alvo.tipo, alvo.id)
+                        servico.arm.chaves_de_marca.obter(self.ws, alvo.tipo, alvo.id)
                         or _SEM_CHAVE,
                     )
                     em = self._agora()
@@ -536,7 +546,7 @@ class ServicoQualificacao:
                         qualification_id="previa",
                         em=em,
                         valida_ate=montada.valida_ate
-                        or self._validade_sem_referencia(coleta),
+                        or servico._validade_sem_referencia(coleta),
                     )
                     # Gravada, ela seria lida com a validade conferida.
                     estado_novo = conferir_validade(
@@ -989,12 +999,37 @@ class ServicoQualificacao:
             ),
         )
 
+    def _portfolio(self) -> Sequence[OfertaAnalisada]:
+        """As ofertas do Portfólio; numa leitura em lote, lidas uma vez só (#499)."""
+        if self._lido is None:
+            return self._ofertas()
+        if self._lido.ofertas is None:
+            self._lido.ofertas = self._ofertas()
+        return self._lido.ofertas
+
     def _coletar(
         self,
         alvo: Alvo,
         oferta_id: str,
         icp: Icp,
         bloqueios: tuple[BloqueioGravado, ...],
+    ) -> _Coleta | None:
+        """O que está gravado, com o ICP pedido.
+
+        Numa leitura em lote, o banco é lido uma vez por alvo e oferta, qualquer que seja o ICP:
+        a prévia confere o estado de hoje e calcula o do rascunho (#499).
+        """
+        coleta = _uma_vez(
+            None if self._lido is None else self._lido.coletas,
+            (alvo, oferta_id, bloqueios),
+            lambda: self._colher(alvo, oferta_id, bloqueios),
+        )
+        if coleta is None:
+            return None
+        return replace(coleta, dados=replace(coleta.dados, icp=icp))
+
+    def _colher(
+        self, alvo: Alvo, oferta_id: str, bloqueios: tuple[BloqueioGravado, ...]
     ) -> _Coleta | None:
         preparada = self._db.ultima_preparacao(Passo.PREPARAR, alvo.tipo, alvo.id)
         if preparada is None:
@@ -1018,7 +1053,7 @@ class ServicoQualificacao:
         briefing = None
         if gravada is not None:
             oportunidade = gravada.oportunidade
-            ofertas = [o for o in self._ofertas() if o.oferta_id == oferta_id]
+            ofertas = [o for o in self._portfolio() if o.oferta_id == oferta_id]
             # Oferta que saiu do Portfólio também vence a análise.
             vencida = not ofertas or any(
                 m.oportunidade_id == oportunidade.oportunidade_id
@@ -1047,7 +1082,6 @@ class ServicoQualificacao:
             tipo_negocio=None if tipo is None else TipoDeNegocio(tipo),
             claims=self._claims(alvo),
             claims_do_site=do_site,
-            icp=icp,
             fit=fit,
             evidencias_do_fit=evidencias_do_fit,
             oportunidade=oportunidade,

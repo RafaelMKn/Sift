@@ -4,20 +4,26 @@ Todos os dados são inventados para o teste.
 """
 
 import json
+import os
+import sqlite3
 import time
+from contextlib import closing
 from dataclasses import replace
 
 import pytest
 from duravel_sintetico import WS
 from fastapi.testclient import TestClient
+from test_acionaveis_api import ofertas_do_cenario, prontos  # noqa: F401 — fixture
 from test_analise_duravel import OFERTAS, Ia, correr
+from test_issue_471_leitura_em_lote import investigados
 from test_qualificacao_execucao import DUAS_OFERTAS, IaDeDuas, analise_de
 from test_qualificacao_servico import CNPJ, TELEFONE, TRECHO, Cenario
 
 from raio_x import cli
 from raio_x.catalogo.rfb import CPF_MASCARA
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
-from raio_x.execucao.qualificacao import TETO_DA_PREVIA
+from raio_x.execucao import qualificacao
+from raio_x.execucao.qualificacao import TETO_DA_PREVIA, ServicoQualificacao
 from raio_x.qualificacao import Icp, QualificationPolicy
 from raio_x.ranking.servico import HistoricoDeRankings
 from raio_x.ranking.tipos import Pesos, RankingPolicy
@@ -27,7 +33,7 @@ pytestmark = pytest.mark.integracao
 
 MUITAS = tuple(
     replace(OFERTAS[0], oferta_id=f"oferta-{n:02}", nome=f"Oferta sintética {n:02}")
-    for n in range(TETO_DA_PREVIA + 1)
+    for n in range(51)
 )
 SO_FIT = Pesos(fit=100, icp_opcional=0, forca_da_oportunidade=0, cobertura=0)
 
@@ -204,14 +210,12 @@ def test_issue_440_sem_lead_qualificado_a_previa_nao_cria_chave_politica_nem_pes
     assert retrato(arm) == antes
 
 
-def test_issue_440_com_51_pares_calcula_50_sempre_os_mesmos(arm):
+def test_issue_440_com_51_pares_calcula_50_sempre_os_mesmos(arm, monkeypatch):
+    monkeypatch.setattr(qualificacao, "TETO_DA_PREVIA", 50)
     c, _ = qualificado(arm, ofertas=MUITAS, ia=IaDeMuitas())
     rascunho = limiar(c, 2, 10)
     antes = retrato(arm)
-    inicio = time.perf_counter()
     previa = c.servico.previa_de_rascunho(politica=rascunho)
-    duracao = time.perf_counter() - inicio
-    print(f"prévia com {TETO_DA_PREVIA} pares: {duracao:.2f} s")
     assert retrato(arm) == antes
     assert previa["total_de_pares"] == 51 and len(previa["estados"]) == 50
     assert [p["oferta_id"] for p in previa["estados"]] == [
@@ -222,21 +226,128 @@ def test_issue_440_com_51_pares_calcula_50_sempre_os_mesmos(arm):
     assert c.servico.previa_de_rascunho(politica=rascunho) == previa
 
 
-def test_issue_440_tempo_com_50_pares_todos_acionaveis(arm, monkeypatch):
-    """O caso mais caro: cada par acionável é conferido hoje e recalculado com o rascunho."""
+def test_issue_499_200_pares_acionaveis_sem_passar_do_tempo(arm, monkeypatch):
+    """O caso mais caro: cada par acionável é conferido hoje e recalculado com o rascunho.
+
+    O par se repete: o limite pega o cálculo por par e a leitura repetida. Sem a leitura em lote,
+    os 200 passam de 2 s de CPU. Com pares distintos, a medida é a de `medicao_da_previa`.
+    """
+    assert TETO_DA_PREVIA == 200
     c, _ = qualificado(arm)
     rascunho = limiar(c, 2, 10)
     par = (c.alvo.tipo, c.alvo.id)
     monkeypatch.setattr(
         arm.qualificacoes,
         "listar_alvos_da_oferta",
-        lambda *_: [par] * TETO_DA_PREVIA,
+        lambda *_: [par] * (TETO_DA_PREVIA + 1),
     )
-    inicio = time.perf_counter()
+    inicio = time.process_time()
     previa = c.servico.previa_de_rascunho(politica=rascunho)
-    duracao = time.perf_counter() - inicio
-    print(f"prévia com {TETO_DA_PREVIA} pares acionáveis: {duracao:.2f} s")
-    assert [p["estado_atual"] for p in previa["estados"]] == ["actionable"] * 50
+    duracao = time.process_time() - inicio
+    print(f"prévia com {TETO_DA_PREVIA} pares acionáveis: {duracao:.2f} s de CPU")
+    assert previa["total_de_pares"] == 201
+    assert [p["estado_atual"] for p in previa["estados"]] == ["actionable"] * 200
+    assert duracao < 2  # o limite do critério da #499
+
+
+def test_issue_499_a_previa_le_a_amostra_em_lote(
+    tmp_path,
+    monkeypatch,
+    ofertas_do_cenario,  # noqa: F811
+):
+    """As leituras não crescem com os Leads, e o resultado é o de ler um por um."""
+    medidas = {}
+    for quantos in (3, 12):
+        saida = tmp_path / f"saida-{quantos}"
+        with ArmazenamentoSqlite.abrir(pasta_do_banco(saida)) as arm:
+            c = investigados(arm, monkeypatch, ofertas_do_cenario, quantos)
+            prontos(c)
+            rascunhos = (
+                {"politica": limiar(c, 2, 10)},
+                # Outro ICP: a coleta de hoje só serve ao rascunho com o ICP trocado.
+                {"icp": Icp(WS, "icp", 2, ("uf:um_de:SP",))},
+            )
+            consultas, portfolio, colhidos = [], [], []
+
+            def ler_o_portfolio(ler=c.servico._ofertas, lidas=portfolio):
+                lidas.append(1)
+                return ler()
+
+            def colher(
+                servico,
+                alvo,
+                oferta_id,
+                bloqueios,
+                original=ServicoQualificacao._colher,
+                lidas=colhidos,
+            ):
+                lidas.append((alvo, oferta_id))
+                return original(servico, alvo, oferta_id, bloqueios)
+
+            with monkeypatch.context() as m:
+                m.setattr(c.servico, "_ofertas", ler_o_portfolio)
+                m.setattr(ServicoQualificacao, "_colher", colher)
+                arm.tx.set_trace_callback(consultas.append)
+                previas = [c.servico.previa_de_rascunho(**r) for r in rascunhos]
+                arm.tx.set_trace_callback(None)
+            medidas[quantos] = len(consultas), len(portfolio)
+            # Cada par é colhido uma vez por prévia: serve ao estado de hoje e ao novo.
+            assert len(colhidos) == 2 * quantos
+            for previa in previas:  # os dois rascunhos mudam o estado de hoje
+                assert {
+                    (p["estado_atual"], p["estado_novo"]) for p in previa["estados"]
+                } == {("actionable", "ineligible")}
+            with monkeypatch.context() as m:
+                m.setattr(ServicoQualificacao, "em_lote", lambda servico, _: servico)
+                assert [c.servico.previa_de_rascunho(**r) for r in rascunhos] == previas
+    assert medidas[3] == medidas[12]
+
+
+def test_issue_499_a_previa_nao_segura_quem_grava(arm, monkeypatch):
+    c, _ = qualificado(arm)
+    rascunho = limiar(c, 2, 10)
+    banco = arm.tx.execute("PRAGMA database_list").fetchone()[2]
+    avaliar, gravou = qualificacao.avaliar_gates, []
+
+    def com_outro_gravando(*args, **opcoes):
+        with closing(sqlite3.connect(banco, timeout=0)) as outro:
+            outro.execute("BEGIN IMMEDIATE")
+            outro.rollback()
+        gravou.append(True)
+        return avaliar(*args, **opcoes)
+
+    monkeypatch.setattr(qualificacao, "avaliar_gates", com_outro_gravando)
+    assert c.servico.previa_de_rascunho(politica=rascunho)["estados"]
+    assert gravou
+
+
+@pytest.mark.skipif(
+    not os.environ.get("SIFT_MEDIR_PREVIA"),
+    reason="medição sob pedido (SIFT_MEDIR_PREVIA)",
+)
+def test_issue_499_medicao_da_previa(
+    arm,
+    monkeypatch,
+    ofertas_do_cenario,  # noqa: F811
+):
+    """`SIFT_MEDIR_PREVIA=1 uv run pytest -n0 -s <este arquivo> -k medicao_da_previa`.
+
+    200 Leads acionáveis, cada um com o seu site: mede a prévia com 50 e com 200 pares.
+    """
+    c = investigados(arm, monkeypatch, ofertas_do_cenario, 200)
+    prontos(c)
+    rascunho = limiar(c, 2, 10)
+    for pares in (50, 200):
+        monkeypatch.setattr(qualificacao, "TETO_DA_PREVIA", pares)
+        for rodada in (1, 2, 3):
+            relogio, cpu = time.perf_counter(), time.process_time()
+            previa = c.servico.previa_de_rascunho(politica=rascunho)
+            relogio, cpu = time.perf_counter() - relogio, time.process_time() - cpu
+            print(
+                f"MEDIDA {pares} pares, rodada {rodada}: CPU {cpu:.2f}s,"
+                f" relógio {relogio:.2f}s, carga {os.getloadavg()[0]:.2f}"
+            )
+            assert len(previa["estados"]) == pares
 
 
 def test_issue_440_a_rota_entrega_a_previa_ligada_pelo_cli(tmp_path, monkeypatch):

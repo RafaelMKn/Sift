@@ -234,7 +234,7 @@ class InvestigacaoDoDossie(BaseModel):
         description="Quando foi criada; na migrada, quando começou. Nulo sem data legível."
     )
     descartes: list[DescarteDaInvestigacao] = Field(
-        description="Leads descartados ou negados; vazia quando nada foi gravado."
+        description="Pistas descartadas ou negadas; vazia quando nada foi gravado."
     )
 
 
