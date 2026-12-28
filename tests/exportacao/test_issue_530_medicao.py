@@ -150,6 +150,14 @@ def test_issue_530_tempo_da_fila_com_100_bloqueios(tmp_path):
     assert resposta.status_code == 200
     lojas = resposta.json()["lojas"]
     assert len(lojas) == LOJAS
+    # O tempo vale para lojas já verificadas, o estado com mais texto a conferir.
+    completas = [
+        x
+        for x in lojas
+        if len(x["fit"]) == 4
+        and sum(len(d["evidencias"]) for d in x["dimensoes"].values()) == 8
+    ]
+    assert len(completas) == LOJAS
     ocultas = {
         int(x["id"]) for x in lojas if x["pendencias"][0]["motivo"] == TEXTO_BLOQUEADO
     }
