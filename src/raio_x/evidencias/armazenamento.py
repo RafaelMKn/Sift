@@ -10,10 +10,10 @@ e a outra `False`, e toda confirmação devolvida fica guardada (L-105). Um adap
 isso com a chave primária (`INSERT` que falha ou `ON CONFLICT DO NOTHING`).
 """
 
-import secrets
 import threading
 from copy import deepcopy
 from typing import Protocol
+from uuid import uuid4
 
 from raio_x.observacoes import Linha
 
@@ -216,6 +216,7 @@ class ArmazenamentoEmMemoria:
 
     def chave_do_alvo(self, workspace_id: str, alvo_tipo: str, alvo_id: str) -> bytes:
         with self._trava:
+            # `uuid4` vem do gerador seguro do sistema; o pacote não importa `secrets`.
             return self._chaves.setdefault(
-                (workspace_id, alvo_tipo, alvo_id), secrets.token_bytes(32)
+                (workspace_id, alvo_tipo, alvo_id), uuid4().bytes + uuid4().bytes
             )

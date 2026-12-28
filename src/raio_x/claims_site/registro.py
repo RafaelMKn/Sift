@@ -11,10 +11,14 @@ chave do alvo (#477), e um alvo com o contato apagado não aceita registro.
 """
 
 import hashlib
+import html
 import json
-from collections.abc import Callable
+import re
+import unicodedata
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
+from urllib.parse import unquote
 
 from raio_x.claims_site.proposta import (
     Descarte,
@@ -43,6 +47,28 @@ from raio_x.site.extracao import DadosDoSite
 
 
 VERSAO_EXTRACAO = VERSAO_SITE
+
+# Na dúvida, é contato (#477): e-mail, também por extenso, link de conversa ou oito dígitos ou
+# mais ligados como num telefone. Chavear um id a mais não custa; a menos, custa.
+_CONTATO = re.compile(
+    r"@|arroba|wa\.me|whatsapp|mailto:|tel:"
+    r"|[0-9](?:[\s.()+_/*\u00b7\u2022\u2013\u2014\u2212-]{0,3}[0-9]){7,}",
+    re.IGNORECASE,
+)
+_CNPJ_ESCRITO = re.compile(
+    r"(?<![0-9])[0-9]{2}\.?[0-9]{3}\.?[0-9]{3}/?[0-9]{4}-?[0-9]{2}(?![0-9])"
+)
+
+
+def tem_contato(campo: str, textos: Iterable[str]) -> bool:
+    """O campo é telefone ou e-mail, ou algum dos textos parece trazer um (#477)."""
+    if campo in ("telefone", "email"):
+        return True
+    for texto in textos:
+        lido = unicodedata.normalize("NFKC", html.unescape(unquote(texto)))
+        if _CONTATO.search(_CNPJ_ESCRITO.sub("|", lido)):
+            return True
+    return False
 
 
 def ler_origem(versao_extracao: str) -> str | None:
@@ -97,11 +123,10 @@ def _id_do_registro(
     não criar outro.
     """
     sem_chave = _id(*partes)
-    ws = origem.workspace_id
-    resumo = evidencias.resumo_de_contato(ws, alvo, campo, textos, partes)
-    if resumo is None or gravado(sem_chave):
+    if not tem_contato(campo, textos) or gravado(sem_chave):
         return sem_chave
-    return "site-" + resumo
+    ws = origem.workspace_id
+    return "site-" + evidencias.resumo_com_chave(ws, alvo, partes)
 
 
 def _texto_do_snapshot(

@@ -25,6 +25,7 @@ from raio_x.catalogo import (
     VersaoCatalogo,
     fonte_rfb,
 )
+from raio_x.claims_site.registro import tem_contato
 from raio_x.empresas import (
     Alvo,
     ResourceIdentity,
@@ -190,10 +191,9 @@ def _id_do_registro(
     não criar outro.
     """
     sem_chave = _id(*partes)
-    resumo = evidencias.resumo_de_contato(ws, alvo, campo, (valor,), partes)
-    if resumo is None or gravado(sem_chave):
+    if not tem_contato(campo, (valor,)) or gravado(sem_chave):
         return sem_chave
-    return "cadastro-" + resumo
+    return "cadastro-" + evidencias.resumo_com_chave(ws, alvo, partes)
 
 
 def _data_da_fonte(versao_fonte: object, agora: datetime) -> datetime | None:
