@@ -53,7 +53,11 @@ from raio_x.ranking.configuracao import ler_pesos_iniciais
 from raio_x.ranking.erros import RankingRecusado
 from raio_x.ranking.servico import POLITICA_INICIAL, HistoricoDeRankings
 from raio_x.ranking.tipos import Pesos, RankingPolicy
-from raio_x.web.empresas_leitura import CAMPOS_DA_LISTA, empresas_dos_alvos
+from raio_x.web.empresas_leitura import (
+    CAMPOS_DA_LISTA,
+    empresas_dos_alvos,
+    regras_de_contato,
+)
 from raio_x.web.formato_dos_criterios import formato_esperado
 
 __all__ = [
@@ -292,12 +296,15 @@ def completar_previa(
     *,
     ofertas: Iterable[OfertaAnalisada],
     agora: datetime,
+    nomes: ListasGravadas | None = None,
 ) -> dict[str, Any]:
     """Nomes da empresa e da oferta, e quem foi bloqueado depois do ranking gravado (#486).
 
     O nome é o da lista de empresas, lido de uma vez para todos os pares. Alvo que não é do
-    Workspace e oferta que saiu do Portfólio ficam sem nome.
+    Workspace e oferta que saiu do Portfólio ficam sem nome. Nome com contato bloqueado sai
+    substituído, como nas listas (#529); `nomes` é a leitura usada para isso.
     """
+    listas = ListasGravadas(armazenamento.listas, vigente=lambda *_: None)
     nomes_das_ofertas = {o.oferta_id: o.nome for o in ofertas}
     pares = [*previa["estados"], *previa["posicoes"]]
     alvos = sorted({(p["alvo_tipo"], p["alvo_id"]) for p in pares})
@@ -306,8 +313,17 @@ def completar_previa(
         linhas = armazenamento.listas.ler_empresas_dos_alvos(
             workspace_id, alvos, CAMPOS_DA_LISTA, fonte_restrita_por_politica
         )
+        regras = regras_de_contato(
+            nomes or listas,
+            workspace_id,
+            [x["company_id"] for x in linhas["companies"]],
+        )
         empresas = empresas_dos_alvos(
-            linhas, alvos, politica=PoliticaFrescor.ler(), agora=agora
+            linhas,
+            alvos,
+            politica=PoliticaFrescor.ler(),
+            agora=agora,
+            bloqueados=regras,
         )
 
     def nomeado(par: Mapping[str, Any]) -> dict[str, Any]:
@@ -319,10 +335,9 @@ def completar_previa(
         }
 
     # A regra e a leitura em lote da lista acionável: vale também para o Lead já desatualizado.
-    listas = ListasGravadas(armazenamento.listas, vigente=lambda *_: None)
     ordenados = [Alvo(p["alvo_tipo"], p["alvo_id"]) for p in previa["posicoes"]]
     with armazenamento.listas.lendo():
-        bloqueados = listas._bloqueados(workspace_id, ordenados)
+        bloqueados = listas.bloqueados(workspace_id, ordenados)
 
     return {
         **previa,

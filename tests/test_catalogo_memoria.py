@@ -152,9 +152,11 @@ def test_issue_184_as_outras_etapas_tambem_devolvem_a_memoria(
 # entradas sintéticas: `entrada_sha256` e o SHA-256 do conteúdo de cada tabela. Na
 # conferência de antes e depois, os arquivos Parquet, o manifesto e o `LICENCAS.md`
 # também saíram byte a byte iguais (a árvore inteira da versão publicada).
+# O `entrada_sha256` inclui o crédito das fontes, que mudou com o link da ODbL (#531); o
+# conteúdo das tabelas é o mesmo de antes.
 ESPERADO = {
     "cli": {
-        "entrada_sha256": "9501748a944392159f061064740ceae5e758deebd0364118ca7c83016db934e2",
+        "entrada_sha256": "1f7942404b1d5ff124a7fdf9ba78332538bcb45bbaa7b235996a06ae0de2003e",
         "linhas": {"estabelecimento": 5, "ponto_osm": 7},
         "tabelas": {
             "estabelecimento": "27fb83b8bd9b5d0573e4b1b5f4fe92245a650833c3302d78caa50e6f89462df1",
@@ -162,7 +164,7 @@ ESPERADO = {
         },
     },
     "sintetica": {
-        "entrada_sha256": "ec1f989408985a4130009021449926f875f0f12433a5494d473fbf60ec0f5176",
+        "entrada_sha256": "d654a56b446af39a7529cc77f31f3c0b9480eb685146e6a5223b16a28fd25d37",
         "linhas": {"estabelecimento": 3000, "ponto_osm": 341},
         "tabelas": {
             "estabelecimento": "52dc8e2a813b10ef22e260783297cf5ca1f9cb19a9742b605f3fe3450a919509",

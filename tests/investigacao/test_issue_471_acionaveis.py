@@ -55,7 +55,7 @@ def test_issue_471_mudar_so_os_nao_conferidos_recusa_o_cursor(
     c = tres()
     prontos(c)
     ilegivel = c.alvos[2]
-    original = ListasGravadas._contatos_dos
+    original = ListasGravadas.contatos_dos
 
     def com_contato_ilegivel(servico, ws, alvos):
         lidos_ = dict(original(servico, ws, alvos))
@@ -64,7 +64,7 @@ def test_issue_471_mudar_so_os_nao_conferidos_recusa_o_cursor(
             lidos_[ilegivel] = empresa, ContatosDoAlvo(telefones=("555-marcador",))
         return lidos_
 
-    monkeypatch.setattr(ListasGravadas, "_contatos_dos", com_contato_ilegivel)
+    monkeypatch.setattr(ListasGravadas, "contatos_dos", com_contato_ilegivel)
     cliente = cliente_com_varios(saida, c)
     primeira = lidos(cliente, limite=1)
     assert primeira["total"] == 2
