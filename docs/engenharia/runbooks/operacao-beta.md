@@ -83,7 +83,7 @@ Se responder `Reversão possível`, [pare](#parar) a aplicação e reverta:
 scripts/reverter.sh
 ```
 
-O script restaura o backup feito na última implantação e volta `atual` para a versão anterior. **O que foi gravado depois da atualização sai de `saida/`** e fica guardado em `saida.anterior-<UTC>-<id>`, ao lado dela. Suba e confira. Refaça também os bloqueios de contato criados ou desfeitos depois da atualização: essas mudanças não estão no backup.
+O script restaura o backup feito na última implantação e volta `atual` para a versão anterior. **O que foi gravado depois da atualização sai de `saida/`** e fica guardado em `saida.anterior-<UTC>-<id>`, ao lado dela. Antes de subir, repita as exclusões de contato pedidas depois da atualização ([Apagar um contato](#apagar-um-contato)). Suba e confira. Refaça também os bloqueios de contato criados ou desfeitos depois da atualização: essas mudanças não estão no backup.
 
 A reversão volta uma versão só e vale uma vez por implantação. Na primeira implantação não há versão anterior: o caminho de volta é [restaurar um backup](#restaurar) ou voltar ao clone. Mais casos no [runbook de rollback](rollback.md).
 

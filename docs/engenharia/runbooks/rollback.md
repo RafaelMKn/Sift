@@ -32,7 +32,7 @@ Nada é apagado:
 - `<raiz>/<tag-revertida>`: o código da versão revertida;
 - `<raiz>/backups/antes-<tag-revertida>-<UTC>.tar.gz`: o backup usado.
 
-Perde-se o que foi gravado em `saida/` **depois** do backup: o dado volta ao instante anterior à implantação. Se algo útil foi criado nesse intervalo, recupere-o em `saida.anterior-*`.
+Perde-se o que foi gravado em `saida/` **depois** do backup: o dado volta ao instante anterior à implantação. Se algo útil foi criado nesse intervalo, recupere-o em `saida.anterior-*`. As [exclusões de contato](operacao-beta.md#apagar-um-contato) pedidas depois da implantação também se perdem: repita-as depois da conferência abaixo e antes de abrir o app.
 
 ## Conferir
 
