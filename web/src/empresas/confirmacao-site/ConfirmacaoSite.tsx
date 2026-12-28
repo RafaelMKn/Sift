@@ -28,6 +28,8 @@ export interface Props {
   pendencias?: readonly string[];
   /** O resultado gravado do gate de identidade desta unidade, por oferta. */
   identidadeNosGates?: readonly string[];
+  /** Se a leitura de sites está ligada; nulo quando não se sabe. */
+  leitura?: boolean | null;
   /** A situação da empresa mudou: a página deve reler a dela. */
   aoMudar: () => void;
 }
@@ -312,24 +314,40 @@ function Pendencias({ itens }: { itens: readonly string[] }) {
   );
 }
 
+/** Sem confirmação, um destes também desmente o gate que diz "Passou". */
+const SEM_PROVA = new Set(["leitura_vencida", "sem_trecho"]);
+
+/** Quem grava os gates é a análise: sem a leitura de sites, ela não roda (issue 492). */
+function quandoMudam(leitura: boolean | null) {
+  if (leitura === null)
+    return "Com a leitura de sites ligada, a mudança pode levar até 30 segundos; com ela desligada, só depois de ligada.";
+  return leitura
+    ? "A mudança pode levar até 30 segundos: recarregue a página para conferir."
+    : "Eles só mudam depois que a leitura de sites for ligada.";
+}
+
 /** Os gates são gravados pela análise, que pode rodar depois da confirmação. */
 function Atraso({
   atual,
   identidades,
+  leitura,
 }: {
   atual: SituacaoDoSite;
   identidades: readonly string[];
+  leitura: boolean | null;
 }) {
+  const desmentido =
+    atual.pode_confirmar || SEM_PROVA.has(atual.impedimento ?? "");
   const atrasados = identidades.some((resultado) =>
     atual.confirmacao
       ? resultado !== "passou"
-      : atual.pode_confirmar && resultado === "passou",
+      : desmentido && resultado === "passou",
   );
   if (!atrasados) return null;
   return (
     <p className="muted">
-      Os gates acima ainda não refletem esta situação do site. Recarregue a
-      página para conferir.
+      Os gates acima ainda não refletem esta situação do site.{" "}
+      {quandoMudam(leitura)}
     </p>
   );
 }
@@ -352,7 +370,11 @@ function Painel(props: Props) {
         </>
       )}
       {atual && (
-        <Atraso atual={atual} identidades={props.identidadeNosGates ?? []} />
+        <Atraso
+          atual={atual}
+          identidades={props.identidadeNosGates ?? []}
+          leitura={props.leitura ?? null}
+        />
       )}
       <p
         ref={s.status}

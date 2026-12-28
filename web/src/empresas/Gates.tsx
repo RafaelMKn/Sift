@@ -15,9 +15,12 @@ type Dono = (id: string | null) => string;
 
 type UmGate = GatesDaOferta["gates"][number];
 
-// O gate é o gravado; a situação confere os bloqueios agora (issue 431).
-export const comBloqueioNovo = (estado: string, g: UmGate) =>
-  estado === "blocked" && g.gate === "bloqueios" && g.resultado === "passou";
+// O gate é o gravado; o bloqueio é o de agora, em qualquer situação (issues 431 e
+// 492). "Bloqueada" sem o sinal do servidor também vale: a situação já o diz.
+export const comBloqueioNovo = (o: GatesDaOferta, g: UmGate) =>
+  g.gate === "bloqueios" &&
+  g.resultado === "passou" &&
+  (o.bloqueio_ativo || o.estado === "blocked");
 
 function Gate({ g, bloqueioNovo }: { g: UmGate; bloqueioNovo: boolean }) {
   const { texto, classe } = bloqueioNovo
@@ -31,7 +34,7 @@ function Gate({ g, bloqueioNovo }: { g: UmGate; bloqueioNovo: boolean }) {
       </p>
       <p className="muted">
         {bloqueioNovo
-          ? "Há um bloqueio criado depois da última avaliação."
+          ? "Há um bloqueio criado depois da última avaliação. Ele vale até ser desfeito."
           : motivoDoGate(g.codigo)}
         {g.acao !== null && ` O que resolve: ${acaoDoGate(g.acao)}.`}
       </p>
@@ -67,11 +70,7 @@ export function ListaDeGates({
           </p>
           <ul className="emp-itens">
             {o.gates.map((g) => (
-              <Gate
-                key={g.gate}
-                g={g}
-                bloqueioNovo={comBloqueioNovo(o.estado, g)}
-              />
+              <Gate key={g.gate} g={g} bloqueioNovo={comBloqueioNovo(o, g)} />
             ))}
           </ul>
         </li>

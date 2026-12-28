@@ -1,4 +1,5 @@
 // Textos do dossiê. Código que a tela não conhece aparece como veio.
+import { ROTULO_ORIGEM } from "../execucoes/rotulos";
 
 export const GRUPOS: readonly [id: string, titulo: string][] = [
   ["presenca_institucional", "Presença"],
@@ -85,6 +86,40 @@ export const rotuloDoEvento = rotular({
   item_falhou: "Etapa falhou",
   item_cancelado: "Etapa cancelada",
   orquestracao_parada: "Investigação parada",
+});
+
+export const rotuloDoTipoDeInvestigacao = rotular({
+  ...ROTULO_ORIGEM,
+  atualizacao: "Atualização",
+});
+
+/** Por que a investigação deixou uma pista de lado (descartada ou negada). */
+export const rotuloDoDescarte = rotular({
+  sem_vinculo_com_alvo: "sem ligação com a empresa",
+  identidade_ambigua: "pode ser de mais de uma empresa",
+  cnpj_invalido: "CNPJ inválido",
+  duplicada: "repetida",
+  sem_adaptador: "nenhuma fonte consulta esse tipo de pista",
+  politica_negada: "negada pela política",
+  limite_do_adaptador: "limite da fonte atingido",
+  limite_de_passos: "limite de passos atingido",
+  origem_desconhecida: "veio de origem desconhecida",
+  origem_sem_direito: "a origem não permite repassar o dado",
+  destino_desconhecido: "destino desconhecido",
+  destino_sem_direito: "o destino não permite consulta",
+  esquema_nao_permitido: "tipo de endereço não permitido",
+  url_invalida: "endereço inválido",
+  host_privado_ou_reservado: "endereço privado ou reservado",
+  url_bloqueada_pelo_guardrail: "endereço bloqueado pelas regras de segurança",
+  url_exige_revisao: "endereço que exige revisão",
+  dns_nao_resolveu: "domínio não encontrado",
+  dns_resolve_para_interno: "domínio aponta para a rede interna",
+  dns_resposta_invalida: "resposta inválida ao procurar o domínio",
+  esquema_rebaixado: "trocava conexão segura por insegura",
+  redirect_para_fora: "redirecionava para fora do site",
+  subrecurso_fora_do_dominio: "arquivo de fora do domínio do site",
+  fonte_condicional_sem_contexto: "fonte com condição não cumprida",
+  negacao_nao_classificada: "negada sem motivo classificado",
 });
 
 /** O código do campo (`canal_de_atendimento`) lido como texto. */
