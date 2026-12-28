@@ -28,6 +28,7 @@ from catalogo_sintetico import estabelecimento, lote_pontos
 
 from raio_x.catalogo import Estabelecimento, abrir, fonte_osm, fonte_rfb, publicar
 from raio_x.db.sqlite import ArmazenamentoSqlite
+from raio_x.db.sqlite_exclusao import concluir, desfazer
 from raio_x.db.sqlite_exclusao import registrar as registrar_exclusao
 from raio_x.empresas import Alvo, ServicoEmpresas
 from raio_x.erros import (
@@ -583,7 +584,8 @@ def test_catalogo_so_com_osm_nao_tem_cadastro(arm, alvo, tmp_path: Path) -> None
 
 # ------------------------------------------------------------------ contato apagado (#477)
 def test_477_cadastro_recusa_alvo_com_contato_apagado(arm, alvo) -> None:
-    registrar_exclusao(arm.tx, WS_A, (alvo.tipo, alvo.id), "Pessoa", AGORA.isoformat())
+    par = (alvo.tipo, alvo.id)
+    registrar_exclusao(arm.tx, WS_A, par, "Pessoa", AGORA.isoformat())
     antes = _total(arm)
 
     with pytest.raises(ContatoApagado) as erro:
@@ -591,6 +593,12 @@ def test_477_cadastro_recusa_alvo_com_contato_apagado(arm, alvo) -> None:
 
     assert erro.value.codigo == "contato_apagado"
     assert _total(arm) == antes
+
+    # Desfeita a exclusão concluída, o cadastro volta a entrar.
+    concluir(arm.tx, WS_A, AGORA.isoformat())
+    assert desfazer(arm.tx, WS_A, par, "Pessoa", AGORA.isoformat()) == 1
+    feito = _registrar(arm, alvo, leitura(linha(1)))
+    assert feito.situacao is SituacaoDoCadastro.REGISTRADO
 
 
 def test_477_id_do_cadastro_com_telefone_no_nome_depende_da_chave(tmp_path) -> None:

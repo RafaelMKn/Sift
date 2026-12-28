@@ -19,6 +19,7 @@ from exclusao_suporte import (
     IMPRESSOES,
     MARCAS,
     OFERTA,
+    PAGINA_SOLTA,
     TEL,
     UNIDADE,
     WS_A,
@@ -156,10 +157,14 @@ def _conjunto(saida) -> set[str]:
 
 def test_varredura_apaga_o_contato_de_todas_as_tabelas(saida, alvo):
     assert onde_esta(saida / "banco") == ESPERADO
+    solta = sha(PAGINA_SOLTA.decode())  # tem o contato e nenhum Snapshot a cita
+    assert solta in _guardadas(saida)
+    assert not _consulta(saida, "SELECT 1 FROM snapshot WHERE sha256 = ?", solta)
 
     feito = apagar(saida, alvo)
 
     assert onde_esta(saida / "banco") == set()
+    assert solta not in _guardadas(saida)
     assert (feito.confirmado, feito.bloqueios) == (True, 0)
     assert feito.outros_alvos == (_UNIDADE,)
     assert feito.registros > 0 and feito.paginas >= 2
@@ -573,6 +578,20 @@ def test_desfazer_libera_e_nova_chave_nasce(saida, alvo):
     arm.fechar()
     assert nova != antiga
     assert onde_esta(saida / "banco") == set()
+
+
+def test_477_alvo_sem_contato_gravado_tambem_fica_excluido(saida):
+    sem = Alvo("company", "c-sem-contato")
+    with ArmazenamentoSqlite.abrir(saida / "banco") as arm:
+        ServicoEmpresas(arm.empresas).registrar_company(
+            WS_A, "Sem Contato Ltda", company_id=sem.id
+        )
+
+    feito = apagar(saida, sem)
+
+    assert (feito.registros, feito.outros_alvos, feito.ja_excluido) == (0, (), False)
+    assert [r["alvo_id"] for r in _registros(saida)] == [sem.id]
+    assert apagar(saida, sem).ja_excluido
 
 
 # ---------------------------------------------------------------- a página apagada
@@ -1164,6 +1183,51 @@ def test_477_carga_repetida_aceita_lote_e_oferta_que_perderam_o_contato(
 
     assert set(repetida.criados.values()) == {0}
     assert _valores_com(pasta, _DO_LEGADO) == []
+
+
+def test_477_no_texto_livre_so_o_contato_vira_o_marcador(saida, alvo):
+    # Coluna: o texto que `montar` grava e como ele fica.
+    textos = {
+        ("briefing_versao", "motivo"): ("Anotar o contato.", "Anotar o contato."),
+        ("briefing_versao", "texto_da_pessoa"): (
+            "Ligar em （１１）５５５５－０１９９ ou ATENDIMENTO@LOJA.EXAMPLE.NET.",
+            "Ligar em [contato apagado] ou [contato apagado].",
+        ),
+        ("claim_revision", "motivo"): (
+            "O certo não é 1155550199.",
+            "O certo não é [contato apagado].",
+        ),
+        ("lead_list", "nome"): (
+            f"Ligar para {TEL}",
+            "Ligar para [contato apagado]",
+        ),
+        ("oportunidade_contraindicacao", "descricao"): (
+            f"Pedem para não ligar no {TEL}.",
+            "Pedem para não ligar no [contato apagado].",
+        ),
+        ("oportunidade_proposicao", "hipotese"): (
+            f"Só atende pelo {TEL}.",
+            "Só atende pelo [contato apagado].",
+        ),
+        ("oportunidade_proposicao", "pergunta"): (
+            f"Respondem no {EMAIL}?",
+            "Respondem no [contato apagado]?",
+        ),
+    }
+
+    def gravados(tabela, coluna) -> list[str]:
+        sql = f"SELECT {coluna} FROM {tabela}"  # noqa: S608 (nomes fixos acima)
+        return [str(x[coluna]) for x in _consulta(saida, sql)]
+
+    antes = {onde: gravados(*onde) for onde in textos}
+    for onde, (original, _) in textos.items():
+        assert original in antes[onde]
+
+    apagar(saida, alvo)
+
+    for onde, (original, esperado) in textos.items():
+        trocados = [esperado if x == original else x for x in antes[onde]]
+        assert sorted(gravados(*onde)) == sorted(trocados)
 
 
 def test_477_texto_que_nao_cabe_ou_ainda_le_o_contato_vira_o_marcador_inteiro(
