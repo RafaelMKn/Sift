@@ -14,6 +14,7 @@ from typing import Any
 
 from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.empresas import Alvo, validar_workspace
+from raio_x.erros import ConteudoApagado
 from raio_x.evidencias import Evidence, ServicoEvidencias
 from raio_x.evidencias.servico import recortes_do_site
 from raio_x.execucao.confirmacao_de_site_modelo import (
@@ -110,7 +111,10 @@ class SiteLido:
         assert snapshot is not None  # noqa: S101 — o domínio veio dele
         ocorrencia = obs.obter_ocorrencia(ws, snapshot["occurrence_id"])
         assert ocorrencia is not None  # noqa: S101 — idem
-        conteudo = obs.ler_conteudo(ws, snapshot["sha256"])
+        try:
+            conteudo = obs.ler_conteudo(ws, snapshot["sha256"])
+        except ConteudoApagado:
+            return None  # A empresa segue legível; a página só não conta mais (#477).
         if (
             conteudo is None
             or hashlib.sha256(conteudo).hexdigest() != snapshot["sha256"]

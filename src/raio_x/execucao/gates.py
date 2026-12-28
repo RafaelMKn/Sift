@@ -17,7 +17,7 @@ from enum import StrEnum
 from typing import cast
 
 from raio_x.empresas import Alvo, IdentidadeInvalida, normalizar_cnpj
-from raio_x.erros import ErroSift
+from raio_x.erros import MARCADOR_DE_CONTATO_APAGADO, ErroSift
 from raio_x.evidencias.tipos import (
     EstadoClaim,
     Evidence,
@@ -123,6 +123,7 @@ class DadosDaMontagem:
     `claims_do_site` são os ids registrados pela regra da #326, que só guarda o que é da própria
     empresa. `bloqueios=None` diz que a conferência não foi feita; vazio, que não há bloqueio.
     `sem_site=True` diz que a empresa não tem site; sem isso, domínio ausente é "não sei".
+    `contato_apagado=True` diz que há uma exclusão de contato em vigor no alvo (#477).
     `oportunidade_vencida=None` diz que ninguém conferiu. `oferta_do_briefing` vazia: sem briefing.
     """
 
@@ -146,6 +147,7 @@ class DadosDaMontagem:
     confirmacao: ConfirmacaoDoSite | None = field(default=None, repr=False)
     # Trecho do CNPJ que uma pessoa corrigiu para outro no domínio atual do site (#372).
     correcao: Evidence | None = field(default=None, repr=False)
+    contato_apagado: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -440,6 +442,9 @@ def _contatos_do_alvo(m: _Montagem) -> tuple[ContatosDoAlvo, bool]:
         normalizar, destino = destinos[s.claim.campo]
         # O valor original também conta: a correção não libera um contato bloqueado.
         for bruto in (s.claim.valor, s.valor_vigente):
+            # Apagado a pedido (#477): não há o que conferir.
+            if bruto == MARCADOR_DE_CONTATO_APAGADO:
+                continue
             valor = _normalizado(normalizar, bruto)
             if valor is None:
                 ilegivel = True
@@ -460,6 +465,9 @@ def _contatos_do_alvo(m: _Montagem) -> tuple[ContatosDoAlvo, bool]:
 
 
 def _bloqueios(m: _Montagem) -> Dado:
+    if m.dados.contato_apagado:
+        # Até desfazer, o alvo não é acionável (#477).
+        return Dado(m.dados.oferta_id, None, bloqueado=True)
     if m.dados.bloqueios is None:
         return m.dado(None)
     contatos, ilegivel = _contatos_do_alvo(m)

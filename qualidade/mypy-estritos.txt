@@ -165,6 +165,7 @@ raio_x.execucao.confirmacao_de_site
 raio_x.execucao.confirmacao_de_site_modelo
 raio_x.execucao.criterios_icp
 raio_x.execucao.eventos
+raio_x.execucao.exclusao_contato
 raio_x.execucao.fila
 raio_x.execucao.gates
 raio_x.execucao.grafo

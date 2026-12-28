@@ -22,6 +22,8 @@ interface DaPrevia {
 interface Item {
   versao: number;
   resumo: ReactNode;
+  /** Vem depois do botão, em linha própria. */
+  detalhe?: ReactNode;
 }
 
 interface Props {
@@ -147,6 +149,7 @@ export function Versionado(props: Props) {
               >
                 Ativar
               </button>
+              {r.detalhe}
             </li>
           ))}
         </ul>

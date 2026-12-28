@@ -6,14 +6,19 @@ Evidence aponta para ela: a relevância sai pelo método `campo`. A FieldObserva
 (ADR 0010, regra 3); o alvo recebido é só o do Claim.
 
 Os ids são derivados do conteúdo, então repetir o mesmo Snapshot não cria registro novo, e uma
-execução interrompida se completa na seguinte.
+execução interrompida se completa na seguinte. Com telefone ou e-mail, o id novo é calculado com a
+chave do alvo (#477), e um alvo com o contato apagado não aceita registro.
 """
 
 import hashlib
+import html
 import json
-from collections.abc import Callable
+import re
+import unicodedata
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
+from urllib.parse import unquote
 
 from raio_x.claims_site.proposta import (
     Descarte,
@@ -23,7 +28,7 @@ from raio_x.claims_site.proposta import (
     propor,
 )
 from raio_x.empresas import Alvo, ResourceIdentity, ServicoEmpresas, validar_workspace
-from raio_x.erros import ReferenciaInexistente
+from raio_x.erros import ContatoApagado, ReferenciaInexistente
 from raio_x.evidencias import (
     ConteudoDivergente,
     EvidenciaInvalida,
@@ -42,6 +47,28 @@ from raio_x.site.extracao import DadosDoSite
 
 
 VERSAO_EXTRACAO = VERSAO_SITE
+
+# Na dúvida, é contato (#477): e-mail, também por extenso, link de conversa ou oito dígitos ou
+# mais ligados como num telefone. Chavear um id a mais não custa; a menos, custa.
+_CONTATO = re.compile(
+    r"@|arroba|wa\.me|whatsapp|mailto:|tel:"
+    r"|[0-9](?:[\s.()+_/*\u00b7\u2022\u2013\u2014\u2212-]{0,3}[0-9]){7,}",
+    re.IGNORECASE,
+)
+_CNPJ_ESCRITO = re.compile(
+    r"(?<![0-9])[0-9]{2}\.?[0-9]{3}\.?[0-9]{3}/?[0-9]{4}-?[0-9]{2}(?![0-9])"
+)
+
+
+def tem_contato(campo: str, textos: Iterable[str]) -> bool:
+    """O campo é telefone ou e-mail, ou algum dos textos parece trazer um (#477)."""
+    if campo in ("telefone", "email"):
+        return True
+    for texto in textos:
+        lido = unicodedata.normalize("NFKC", html.unescape(unquote(texto)))
+        if _CONTATO.search(_CNPJ_ESCRITO.sub("|", lido)):
+            return True
+    return False
 
 
 def ler_origem(versao_extracao: str) -> str | None:
@@ -79,6 +106,27 @@ class _Origem:
 
 def _id(*partes: str) -> str:
     return "site-" + hashlib.sha256(json.dumps(partes).encode()).hexdigest()
+
+
+def _id_do_registro(
+    evidencias: ServicoEvidencias,
+    origem: _Origem,
+    alvo: Alvo,
+    campo: str,
+    textos: tuple[str, ...],
+    partes: tuple[str, ...],
+    gravado: Callable[[str], bool],
+) -> str:
+    """Com telefone ou e-mail, o id é calculado com a chave do alvo (#477).
+
+    O registro sem chave que já existe com o mesmo conteúdo continua valendo, para a repetição
+    não criar outro.
+    """
+    sem_chave = _id(*partes)
+    if not tem_contato(campo, textos) or gravado(sem_chave):
+        return sem_chave
+    ws = origem.workspace_id
+    return "site-" + evidencias.resumo_com_chave(ws, alvo, partes)
 
 
 def _texto_do_snapshot(
@@ -154,16 +202,29 @@ def _gravar(
     observacoes: ServicoObservacoes,
 ) -> Registrada:
     ws, alvo, snapshot = origem.workspace_id, proposta.alvo, origem.snapshot
-    chave = (
-        alvo.tipo,
-        alvo.id,
-        proposta.campo,
-        proposta.valor,
-        proposta.dimensao.value,
-    )
+    valor, sha = proposta.valor.strip(), hashlib.sha256(recorte.encode()).hexdigest()
+
+    def observado(oid: str) -> bool:
+        gravada = observacoes.obter_observacao(ws, oid)
+        return gravada is not None and gravada.valor == valor
+
+    def afirmado(cid: str) -> bool:
+        gravado = evidencias.obter_claim(ws, cid)
+        return gravado is not None and gravado.valor == valor
+
+    def citado(eid: str) -> bool:
+        gravada = evidencias.obter_evidencia(ws, eid)
+        return gravada is not None and gravada.trecho_sha256 == sha
+
     versao = f"{VERSAO_EXTRACAO}/{proposta.origem}"
-    oid = _id(
-        "observacao", snapshot.snapshot_id, proposta.campo, proposta.valor, versao
+    oid = _id_do_registro(
+        evidencias,
+        origem,
+        alvo,
+        proposta.campo,
+        (proposta.valor,),
+        ("observacao", snapshot.snapshot_id, proposta.campo, proposta.valor, versao),
+        observado,
     )
     # Primeiro a observação: ela confere a coerência da origem antes de qualquer outro registro.
     observacoes.registrar_observacao(
@@ -185,7 +246,22 @@ def _gravar(
         valor=proposta.valor,
         dimensao=proposta.dimensao,
         natureza=proposta.natureza,
-        claim_id=_id("claim", *chave),
+        claim_id=_id_do_registro(
+            evidencias,
+            origem,
+            alvo,
+            proposta.campo,
+            (proposta.valor,),
+            (
+                "claim",
+                alvo.tipo,
+                alvo.id,
+                proposta.campo,
+                proposta.valor,
+                proposta.dimensao.value,
+            ),
+            afirmado,
+        ),
     )
     evidencia = evidencias.registrar_evidencia(
         ws,
@@ -194,7 +270,15 @@ def _gravar(
         url_origem=proposta.url,
         tipo=TipoEvidencia.OBSERVADO,
         observation_id=oid,
-        evidence_id=_id("evidencia", oid, proposta.url, recorte),
+        evidence_id=_id_do_registro(
+            evidencias,
+            origem,
+            alvo,
+            proposta.campo,
+            (proposta.valor, recorte, proposta.url),
+            ("evidencia", oid, proposta.url, recorte),
+            citado,
+        ),
     )
     cid, eid = claim.entidade.claim_id, evidencia.entidade.evidence_id
     vinculo = evidencias.vincular(ws, cid, eid)
@@ -233,6 +317,10 @@ def registrar(
             "A origem informada não pertence a este Workspace; nada foi gravado."
         )
     _conferir_alvo(empresas, ws, alvo)
+    if evidencias.contato_apagado(ws, alvo):
+        raise ContatoApagado(
+            "O contato deste alvo foi apagado a pedido; nada foi gravado."
+        )
     recusados = descartes(dados)
     origem = _origem_gravada(ws, observacoes, snapshot, ocorrencia, recurso, dados.url)
     if any(p.url != dados.url for p in propostas):

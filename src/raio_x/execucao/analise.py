@@ -22,7 +22,6 @@ from raio_x.db.sqlite import ArmazenamentoSqlite
 from raio_x.db.sqlite_analise import AnaliseSqlite
 from raio_x.db.sqlite_base import traduzir_erro
 from raio_x.db.sqlite_em_lote import ArmazenamentoEmLote
-from raio_x.db.sqlite_leituras import LeiturasSqlite
 from raio_x.db.sqlite_orcamento import OrcamentoSqlite
 from raio_x.db.sqlite_posse import PosseSqlite
 from raio_x.discovery import (
@@ -52,8 +51,9 @@ from raio_x.execucao.analise_modelo import (
 )
 from raio_x.execucao.ciclo import Ciclo
 from raio_x.execucao.eventos import agora_utc, instante_iso, novo_id
+from raio_x.execucao.exclusao_contato import descartar_lidas
 from raio_x.execucao.fila import Fila
-from raio_x.execucao.investigacao import ServicoInvestigacao
+from raio_x.execucao.investigacao import ServicoInvestigacao, paginas_reaproveitadas
 from raio_x.execucao.investigacao_modelo import (
     ExecucaoDaReanalise,
     ReanaliseDaProspeccao,
@@ -81,7 +81,6 @@ from raio_x.oportunidades.servico import (
 from raio_x.pistas import fonte_restrita_por_politica
 from raio_x.proposicao_ia import CodigoDaProposicao, ResultadoDaProposicao
 from raio_x.rubricas import TipoDeNegocio, rubrica_padrao
-from raio_x.site.manifesto import FONTE_SITES, MANIFESTO
 
 __all__ = ["ServicoAnalise", "fonte_restrita_por_politica"]
 
@@ -944,7 +943,9 @@ class ServicoAnalise:
         dados["origens"] = tuple(OrigemDoCandidato(**o) for o in dados["origens"])
         candidato = Candidato(**dados)
         tipo = candidato.tipo_negocio
-        reaproveitados = tuple(self._reaproveitados(investigacao))
+        reaproveitados = tuple(
+            paginas_reaproveitadas(self.arm, self.ws, self._db, investigacao)
+        )
         return analise_passos.Origem(
             candidato,
             (
@@ -956,31 +957,19 @@ class ServicoAnalise:
             reaproveitados,
         )
 
-    def _reaproveitados(self, investigacao: str) -> list[str]:
-        """As páginas que a investigação reaproveitou de outra, que o item dela não vincula.
-
-        A consulta é a mesma do reuso, e só vale a leitura da mesma data que o evento gravou:
-        uma captura mais nova ou mais velha não é a que esta investigação usou.
-        """
-        usadas = {
-            datetime.fromisoformat(e["carga"]["capturado_em"])
-            for e in self.arm.execucao.listar_eventos(
-                self.ws, "investigation_run", investigacao
+    def descartar_apagado(self, investigacao: str, plano: analise_passos.Plano) -> None:
+        """A análise reconheceu um alvo com exclusão em vigor: as páginas dela saem (#477)."""
+        apagados = self.arm.evidencias.listar_alvos_apagados(self.ws)
+        ligados = {(a.tipo, a.id) for a in plano.alvos_reconhecidos} & apagados
+        if ligados:
+            descartar_lidas(
+                self.arm,
+                self.ws,
+                ligados,
+                investigacao,
+                agora=self.agora,
+                reaproveitadas=plano.snapshot_ids,
             )
-            if e["evento"] == "leitura_do_site"
-            and e["carga"]["codigo"] == "reaproveitada"
-        }
-        ids: list[str] = []
-        if not usadas:
-            return ids
-        for dominio in self._db.dominios_sem_vinculo(investigacao):
-            linhas = LeiturasSqlite(self.arm).ultima(
-                self.ws, dominio, fonte=FONTE_SITES, politica=MANIFESTO.politica
-            )
-            datas = [datetime.fromisoformat(x["capturado_em"]) for x in linhas]
-            if datas and min(datas) in usadas:
-                ids.extend(str(x["snapshot_id"]) for x in linhas)
-        return ids
 
     @contextmanager
     def transacao(self) -> Iterator[None]:

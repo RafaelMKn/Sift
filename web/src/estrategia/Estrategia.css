@@ -92,6 +92,23 @@
 .estrategia .est-criterios dd {
   margin: 0;
 }
+/* O código gravado, ao lado da frase: discreto. */
+.estrategia .est-codigo {
+  color: var(--ds-text-muted);
+  font-size: var(--ds-text-sm);
+  font-weight: 400;
+}
+.estrategia .est-ajuda {
+  display: grid;
+  gap: var(--ds-space-2);
+  font-size: var(--ds-text-sm);
+}
+.estrategia .est-ajuda ul {
+  display: grid;
+  gap: var(--ds-space-1);
+  margin: 0;
+  padding-left: var(--ds-space-4);
+}
 .estrategia [aria-disabled="true"] {
   cursor: progress;
   opacity: 0.55;
@@ -116,4 +133,48 @@
   overflow-y: auto;
   margin: 0;
   font-size: var(--ds-text-sm);
+}
+
+.estrategia .est-tabela {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--ds-text-sm);
+}
+.estrategia .est-tabela th,
+.estrategia .est-tabela td {
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border-bottom: 1px solid var(--ds-line-default);
+  text-align: right;
+}
+.estrategia .est-tabela th:first-child {
+  text-align: left;
+}
+/* Nome de coluna, número, "Ganhos" e "Perdidos" não quebram no meio; o critério e a oferta, sim. */
+.estrategia .est-tabela :is(thead th, td),
+.estrategia .est-por-criterio th[scope="row"] {
+  overflow-wrap: normal;
+}
+.estrategia .est-teste {
+  flex-basis: 100%;
+}
+.estrategia .est-propostos {
+  display: grid;
+  gap: var(--ds-space-3);
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.estrategia .est-propostos li {
+  display: grid;
+  gap: var(--ds-space-2);
+  justify-items: start;
+}
+/* O campo de arquivo fica escondido: o foco dele aparece no rótulo. */
+.estrategia .est-arquivo input:focus-visible + label {
+  outline: 2px solid var(--ds-accent-focus);
+  outline-offset: 2px;
+}
+.estrategia .est-arquivo input[aria-disabled="true"] + label {
+  cursor: progress;
+  opacity: 0.55;
 }

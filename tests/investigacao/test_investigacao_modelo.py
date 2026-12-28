@@ -44,6 +44,7 @@ CODIGOS = {
     "candidato_nao_selecionado",
     "investigacao_ja_iniciada",
     "investigacao_indisponivel",
+    "contato_apagado",
 }
 
 

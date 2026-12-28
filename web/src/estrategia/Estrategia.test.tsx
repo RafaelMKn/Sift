@@ -1,3 +1,4 @@
+import { act, fireEvent } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MSG_FORMATO, MSG_SEM_REDE } from "../empresas/fonte";
 import { renderComRota, screen, userEvent, within } from "../test/render";
@@ -92,9 +93,25 @@ afterEach(() => {
   previa = null;
 });
 
+/** Sem histórico de vendas: a página pede, e estes testes não são sobre ele. */
+const SEM_HISTORICO = {
+  historico: null,
+  parametros: {
+    versao: "h1",
+    hipotese: true,
+    minimo_amostra: 10,
+    topo: 20,
+    maximo_de_linhas: 2000,
+    limite_de_tokens: 75000,
+  },
+  catalogo_ligado: true,
+  ia_configurada: false,
+};
+
 /** Responde a leitura com o estado atual e cada envio com o próximo da fila. */
 function servir(estado: () => Dados, ...envios: Array<() => Response>) {
   const pedido = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (_url === "/api/icp/historico") return json(SEM_HISTORICO);
     if (init?.method !== "POST")
       return _url.includes("/previa")
         ? (previa?.() ??
@@ -319,6 +336,43 @@ describe("pesos", () => {
       }),
     ).toBeVisible();
     expect(envios()).toEqual([["/api/estrategia/pesos/rascunho", OUTROS]]);
+  });
+
+  it("o Enter segurado que abre a confirmação não ativa os pesos", async () => {
+    const envios = servir(
+      () => COM_PESOS,
+      () => json(COM_PESOS),
+    );
+    abrir();
+    const ativar = await screen.findByRole("button", {
+      name: "Ativar a versão 2 dos pesos",
+    });
+    ativar.focus();
+    await userEvent.keyboard("{Enter>8/}");
+    expect(botao("Confirmar ativação")).toHaveFocus();
+    expect(envios()).toEqual([]);
+  });
+
+  it("o segundo clique do duplo clique não ativa os pesos", async () => {
+    const envios = servir(
+      () => COM_PESOS,
+      () => json(COM_PESOS),
+    );
+    abrir();
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Ativar a versão 2 dos pesos",
+      }),
+    );
+    fireEvent.click(botao("Confirmar ativação"), { detail: 2 });
+    // A ativação confere a prévia antes de enviar: espera essa volta.
+    await act(() => new Promise((ok) => setTimeout(ok)));
+    expect(envios()).toEqual([]);
+    await userEvent.click(botao("Confirmar ativação"));
+    expect(
+      await screen.findByText("Pesos na versão 2 ativados."),
+    ).toHaveFocus();
+    expect(envios()).toHaveLength(1);
   });
 
   it("ativa depois da confirmação, sem pedir nem enviar nome", async () => {
@@ -643,6 +697,61 @@ describe("cliente ideal e falhas de leitura", () => {
     expect(within(bloco).getByLabelText(/^Obrigatórios/)).toHaveValue(
       "uf:um_de:RJ",
     );
+  });
+
+  it("diz cada critério em palavras, antes do código gravado", async () => {
+    const longo = "municipio_codigo:um_de:9001,9002,9003";
+    const listas = { impeditivos: [], opcionais: [] };
+    servir(() => ({
+      ...VAZIA,
+      icp: {
+        ativa: {
+          ...listas,
+          versao: 1,
+          obrigatorios: ["uf:um_de:RJ", "campo_novo:um_de:x"],
+        },
+        rascunhos: [{ ...listas, versao: 2, obrigatorios: [longo] }],
+        ativacoes: [],
+      },
+    }));
+    abrir();
+    const bloco = await screen.findByRole("region", { name: "Cliente ideal" });
+    const item = (criterio: string) =>
+      within(bloco).getByText(criterio, { selector: "code" }).parentElement;
+    expect(item("uf:um_de:RJ")).toHaveTextContent(/^Estado: RJ uf:um_de:RJ$/);
+    // No rascunho também.
+    expect(item(longo)).toHaveTextContent(
+      `Município (código): 9001, 9002 ou 9003 ${longo}`,
+    );
+    // Fora da forma: só como está gravado.
+    expect(item("campo_novo:um_de:x")?.textContent).toBe("campo_novo:um_de:x");
+  });
+
+  it("a ajuda diz o que é cada operador e cada campo, com exemplo", async () => {
+    servir(() => VAZIA);
+    abrir();
+    const bloco = await screen.findByRole("region", { name: "Cliente ideal" });
+    const itens = (name: string) =>
+      within(within(bloco).getByRole("list", { name }))
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+    expect(itens("Operadores")).toEqual([
+      "um_de: é um destes; separe os valores com vírgula. Exemplo: uf:um_de:ES,RJ,SP",
+      "comeca_com: começa com. Exemplo: cnae_principal:comeca_com:86",
+      "presente: tem o dado informado, sem valor. Exemplo: email:presente",
+    ]);
+    expect(itens("Campos")).toEqual([
+      "uf: estado, pela sigla. Exemplo: uf:um_de:RJ,SP",
+      "municipio_codigo: município, pelo código. Exemplo: municipio_codigo:um_de:6001",
+      "cnae_principal: atividade principal, o CNAE sem ponto. Exemplo: cnae_principal:um_de:8630503",
+      "tipo_negocio: tipo de negócio (ecommerce, b2b_servicos, clinica, saas ou outro); não vale nos obrigatórios. Exemplo: tipo_negocio:um_de:ecommerce,saas",
+      "perfil_social: rede social, como rede/nome. Exemplo: perfil_social:um_de:instagram/loja",
+      "telefone: telefone; use presente ou o começo (país e DDD). Exemplo: telefone:comeca_com:5521",
+      "email: e-mail; use presente ou o começo (a parte antes do @). Exemplo: email:comeca_com:contato@",
+    ]);
+    expect(
+      within(bloco).getByLabelText(/^Obrigatórios/),
+    ).toHaveAccessibleDescription(/campo:operador:valor/);
   });
 
   it("salva o rascunho do cliente ideal, ativa e mostra o aviso", async () => {

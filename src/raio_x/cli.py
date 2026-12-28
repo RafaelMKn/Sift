@@ -10,6 +10,9 @@
     raio-x db importar saida/ [--lote planilha_kit:urls_exemplo.csv]
     raio-x evidencias claim ID --saida saida/ [--prazo-dias N] [--workspace W]   # claim, situação, evidências e revisões (JSON)
     raio-x retencao-paginas --saida saida/ [--workspace W] [--simular]
+    raio-x apagar-contato --saida saida/ [--workspace W] --alvo-tipo company|establishment --alvo-id ID
+                          --autor NOME [--confirmar]       # apaga telefone e e-mail do alvo (app parado)
+    raio-x desfazer-exclusao --saida saida/ [--workspace W] --alvo-tipo T --alvo-id ID --autor NOME
     raio-x backup saida/ destino/           # saida/ -> .tar.gz verificável (feche o app antes)
     raio-x restaurar arquivo.tar.gz saida/ [--substituir]
     raio-x web [--saida saida/] [--host 127.0.0.1] [--porta 8000] [--catalogo RAIZ] [--ler-sites]
@@ -46,7 +49,7 @@ from raio_x.arquivos import (
     motivo_versao_recusada,
 )
 from raio_x.empresas import ServicoEmpresas, validar_workspace
-from raio_x.erros import ErroSift, ReferenciaInexistente
+from raio_x.erros import ErroSift, ExclusaoIncompleta, ReferenciaInexistente
 from raio_x.migracao_beta import WORKSPACE_BETA
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.coleta import contar_erros_inesperados, texto_erros_inesperados
@@ -69,6 +72,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from raio_x.execucao.analise_passos import IA
     from datetime import datetime
+    from raio_x.execucao.exclusao_contato import Relatorio
     from raio_x.execucao.proposta_icp import HistoricoComProposta
     from raio_x.web.confirmacoes import Confirmacoes
     from raio_x.db.sqlite import ArmazenamentoSqlite
@@ -1465,6 +1469,108 @@ def _resumo_analise(resultados):
         )
 
 
+# Exclusão de contato (#477): `main` os atende antes do parse geral.
+_COMANDOS_DE_EXCLUSAO = {
+    "apagar-contato": "apaga telefones e e-mails de um alvo (sem --confirmar, só conta)",
+    "desfazer-exclusao": "libera leitura nova do alvo; não recupera o que foi apagado",
+}
+
+
+class _ParserSemEco(argparse.ArgumentParser):
+    """O erro padrão do argparse repete o valor recebido, que pode ser um contato."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(2, "Exclusão recusada: argumentos inválidos.\n")
+
+
+def _argumentos_da_exclusao(comando: str, args: list[str]) -> argparse.Namespace:
+    p = _ParserSemEco(
+        prog=f"sift {comando}",
+        description=_COMANDOS_DE_EXCLUSAO[comando],
+        allow_abbrev=False,
+    )
+    p.add_argument("--saida", required=True, help="pasta de saída com o banco")
+    p.add_argument(
+        "--workspace", default=WORKSPACE_BETA, help="Workspace (padrão: o do Beta)"
+    )
+    p.add_argument("--alvo-tipo", required=True, help="company ou establishment")
+    p.add_argument("--alvo-id", required=True, help="identificador do alvo")
+    p.add_argument("--autor", required=True, help="quem pede; fica no registro")
+    if comando == "apagar-contato":
+        p.add_argument(
+            "--confirmar", action="store_true", help="apaga (com a aplicação parada)"
+        )
+    return p.parse_args(args)
+
+
+def _imprimir_exclusao(r: "Relatorio") -> None:
+    """Só contagens, alvos e caminhos relativos: nunca o contato."""
+    if r.retomada:
+        print(
+            "Uma exclusão incompleta deste alvo foi terminada agora;"
+            " as contagens são só do que ainda faltava."
+        )
+    print(
+        f"registros={r.registros} sem_alvo={r.sem_alvo} paginas={r.paginas}"
+        f" outros_alvos={len(r.outros_alvos)} bloqueios={r.bloqueios}"
+    )
+    for alvo in r.outros_alvos:
+        print(f"outro alvo com o mesmo contato: {alvo.tipo} {alvo.id}")
+    for alvo in r.incompletas:
+        print(f"exclusão incompleta: {alvo.tipo} {alvo.id}")
+    if r.incompletas:
+        print("Para terminar, repita com --confirmar no alvo listado.")
+    for arquivo in r.arquivos:
+        print(f"arquivo com o contato, não apagado: {arquivo}")
+    for nome in r.nao_lidos:
+        print(f"não lido, confira à mão: {nome}")
+    if r.bloqueios:
+        print("O bloqueio desse contato continua valendo e guarda o valor.")
+    if r.sem_bloqueio and not r.confirmado:
+        print(
+            "Há contato do alvo sem bloqueio ativo: bloqueie antes de confirmar,"
+            " porque depois o valor não está mais no Sift."
+        )
+    sys.stdout.flush()  # a lista sai antes da primeira troca, mesmo num log
+
+
+def _exclusao(comando: str, args: list[str]) -> int:
+    from raio_x.empresas import Alvo
+    from raio_x.execucao import exclusao_contato
+
+    a = _argumentos_da_exclusao(comando, args)
+    saida, alvo = Path(a.saida), Alvo(a.alvo_tipo, a.alvo_id)
+    try:
+        if comando == "desfazer-exclusao":
+            exclusao_contato.desfazer_exclusao(saida, a.workspace, alvo, autor=a.autor)
+            print("Exclusão desfeita: o alvo aceita leitura nova. O apagado não volta.")
+            return 0
+        relatorio = exclusao_contato.apagar_contato(
+            saida,
+            a.workspace,
+            alvo,
+            autor=a.autor,
+            confirmar=a.confirmar,
+            mostrar=_imprimir_exclusao,
+        )
+    except ExclusaoIncompleta as exc:
+        print(f"Exclusão incompleta: {exc}", file=sys.stderr)
+        return 1
+    except ErroSift as exc:
+        print(f"Exclusão recusada: {exc}", file=sys.stderr)
+        return 1
+    if relatorio.impedimento:  # com --confirmar, o comando já recusou
+        print(f"Simulação: nada mudou. {relatorio.impedimento}")
+    elif relatorio.ja_excluido:
+        print("O alvo já está excluído: nada mudou.")
+    elif relatorio.confirmado:
+        print("Exclusão concluída.")
+    else:
+        print("Simulação: nada mudou. Para apagar, repita com --confirmar.")
+    return 0
+
+
 # Comandos que recebem o Namespace inteiro (os demais seguem em `main`).
 _COMANDOS_DIRETOS = {
     "db": _db,
@@ -1494,6 +1600,9 @@ def main(argv=None) -> int:
         from raio_x.catalogo.comandos import executar
 
         return executar(argumentos[1:])
+    if argumentos and argumentos[0] in _COMANDOS_DE_EXCLUSAO:
+        # Também antes do argparse, pelo mesmo motivo (#477).
+        return _exclusao(argumentos[0], argumentos[1:])
 
     p = argparse.ArgumentParser(
         description="Sift: coleta, guardrails e verificação de evidência"
@@ -1575,6 +1684,9 @@ def main(argv=None) -> int:
     rp.add_argument("--saida", required=True, help="pasta de saída com o banco")
     rp.add_argument("--workspace", default=WORKSPACE_BETA)
     rp.add_argument("--simular", action="store_true", help="só conta, sem apagar")
+    # Só para o `--help`: `main` atende os dois antes do parse.
+    sub.add_parser("apagar-contato", help=_COMANDOS_DE_EXCLUSAO["apagar-contato"])
+    sub.add_parser("desfazer-exclusao", help=_COMANDOS_DE_EXCLUSAO["desfazer-exclusao"])
     w = sub.add_parser("web", help="API e front do Sift")
     w.add_argument("--saida", default="saida")
     w.add_argument("--host", default="127.0.0.1")

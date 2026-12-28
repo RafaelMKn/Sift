@@ -25,7 +25,7 @@ Preenchido por:
   - Resultado:
 - [ ] **Limites medidos.** Quem: DevOps. Como verificar: [#51](https://github.com/RafaelMKn/Sift/issues/51) fechada; no [runbook de operação](operacao-beta.md) e nas [notas da versão](notas-beta.md), todo número tem o link da medição de onde saiu. A [medição do orquestrador](../../coleta/medicao-orquestrador.md) usa amostra sintética: não vira recomendação de máquina nem meta, e o que não foi medido continua escrito como não medido.
   - Resultado:
-- [ ] **Commit candidato verde.** Quem: QA. Como verificar: no commit candidato, as execuções do [CI](https://github.com/RafaelMKn/Sift/actions/workflows/ci.yml) e do [E2E](https://github.com/RafaelMKn/Sift/actions/workflows/e2e.yml) na `main` terminaram com sucesso e sem etapa pulada: nos jobs `python`, `web` e `jornadas`, o resumo do verificador mostra `0 PULADO`. A página `https://github.com/RafaelMKn/Sift/commit/<SHA>/checks` não tem check vermelho. O QA confere as execuções, sem repetir a bateria. O CI não roda na `main` num commit que só muda `docs/`: esse commit fica sem a prova.
+- [ ] **Commit candidato verde.** Quem: QA. Como verificar: no commit candidato, as execuções do [CI](https://github.com/RafaelMKn/Sift/actions/workflows/ci.yml) e do [E2E](https://github.com/RafaelMKn/Sift/actions/workflows/e2e.yml) na `main` terminaram com sucesso e sem etapa pulada: nos jobs `python`, `web` e `jornadas`, o resumo do verificador mostra `0 PULADO`. A página `https://github.com/RafaelMKn/Sift/commit/<SHA>/checks` não tem check vermelho. O QA confere as execuções, sem repetir a bateria. O CI não roda na `main` num commit que só muda `docs/`. Se o candidato só muda `docs/` em relação a um commit anterior da `main` com o CI verde, vale o CI desse commit, com o E2E do próprio candidato: anote no `Resultado:` o SHA desse commit e a saída de `git diff --name-only <SHA com o CI> <SHA candidato>`. Se mudar qualquer arquivo fora de `docs/`, o CI precisa passar no próprio candidato.
   - Resultado:
 - [ ] **Versão do pacote igual à tag.** Quem: DevOps, antes da tag. Como verificar: `grep -m1 '^version' pyproject.toml`, `grep -m1 '"version"' web/package.json` e `grep -n '"version"' docs/api/openapi.json` mostram `0.1.0`; em 28/12/2026 os três já dizem isso. Se algum divergir, corrija por PR antes da tag. O número do `pyproject.toml` é gravado como `versao_codigo` em cada rodada.
   - Resultado:
@@ -43,6 +43,8 @@ Preenchido por:
 - [ ] **Só as fontes permitidas.** Quem: QA. Como verificar: `.venv/bin/pytest -q tests/pistas/test_politica_direitos.py` passa, o que prova que os direitos no código seguem o [manifesto de fontes](../../coleta/politicas-fontes.md). Fonte de prioridade P1 indisponível não impede o release se os gates estiverem satisfeitos.
   - Resultado:
 - [ ] **Aviso ao operador nas notas.** Quem: DevOps. Como verificar: as [notas da versão](notas-beta.md), que viram o texto do release, trazem as duas frases da [política de fontes](operacao-beta.md#política-de-fontes-em-resumo) (termos de uso e coleta só HTTP), o link de [arquivos antigos com razão social e CPF](operacao-beta.md#arquivos-antigos-com-razão-social-e-cpf) e a informação de que a instalação foi ensaiada só em Linux.
+  - Resultado:
+- [ ] **Regras da exclusão de contato.** Quem: Tech Lead. Como verificar: antes da tag, as regras da exclusão de contato ([#562](https://github.com/RafaelMKn/Sift/issues/562)) estão no commit candidato e a issue está fechada como concluída.
   - Resultado:
 
 ## Marca, licença e atribuições
@@ -95,6 +97,8 @@ cd / && rm -rf -- "${ENSAIO:?}"
   - Resultado:
 - [ ] **Caminho de volta combinado.** Quem: DevOps. Como verificar: a issue do release diz qual versão e qual backup valem se algo der errado. No primeiro release não há versão anterior: o caminho é restaurar o backup e voltar ao clone.
   - Resultado:
+- [ ] **Exclusão de contato ensaiada.** Quem: QA. Como verificar: com um contato sintético, siga [Apagar um contato](operacao-beta.md#apagar-um-contato): faça um backup, apague, restaure esse backup numa pasta de ensaio e, antes de subir, apague de novo nela. A segunda vez termina em `Exclusão concluída.`, e uma nova simulação diz `O alvo já está excluído: nada mudou.`
+  - Resultado:
 
 ## Decisões do Rafael
 
@@ -123,7 +127,7 @@ Cada bloco vale no momento do seu título, mesmo que a tag já exista. A leitura
 
 ### Primeira leitura real de um site
 
-- [ ] **Pré-requisitos fechados.** Quem: Tech Lead. Como verificar: [#457](https://github.com/RafaelMKn/Sift/issues/457), [#458](https://github.com/RafaelMKn/Sift/issues/458), [#459](https://github.com/RafaelMKn/Sift/issues/459), [#467](https://github.com/RafaelMKn/Sift/issues/467), [#470](https://github.com/RafaelMKn/Sift/issues/470), [#475](https://github.com/RafaelMKn/Sift/issues/475), [#485](https://github.com/RafaelMKn/Sift/issues/485), [#489](https://github.com/RafaelMKn/Sift/issues/489), [#495](https://github.com/RafaelMKn/Sift/issues/495), [#332](https://github.com/RafaelMKn/Sift/issues/332), [#463](https://github.com/RafaelMKn/Sift/issues/463), [#518](https://github.com/RafaelMKn/Sift/issues/518), [#529](https://github.com/RafaelMKn/Sift/issues/529) e [#530](https://github.com/RafaelMKn/Sift/issues/530) fechadas como concluídas, com a correção no commit implantado. Regra esperada das duas últimas: contato bloqueado não sai no nome de empresa em nenhuma resposta da base, e a busca não confirma o que foi escondido (#529); a fila e a loja aplicam a mesma regra de bloqueio (#530).
+- [ ] **Pré-requisitos fechados.** Quem: Tech Lead. Valem para qualquer caminho que leia um site real: a investigação, a **Consulta** e a **Fila**. Como verificar: [#457](https://github.com/RafaelMKn/Sift/issues/457), [#458](https://github.com/RafaelMKn/Sift/issues/458), [#459](https://github.com/RafaelMKn/Sift/issues/459), [#467](https://github.com/RafaelMKn/Sift/issues/467), [#470](https://github.com/RafaelMKn/Sift/issues/470), [#475](https://github.com/RafaelMKn/Sift/issues/475), [#485](https://github.com/RafaelMKn/Sift/issues/485), [#489](https://github.com/RafaelMKn/Sift/issues/489), [#495](https://github.com/RafaelMKn/Sift/issues/495), [#332](https://github.com/RafaelMKn/Sift/issues/332), [#463](https://github.com/RafaelMKn/Sift/issues/463), [#518](https://github.com/RafaelMKn/Sift/issues/518), [#529](https://github.com/RafaelMKn/Sift/issues/529) e [#530](https://github.com/RafaelMKn/Sift/issues/530) fechadas como concluídas, com a correção no commit implantado. Regra esperada das duas últimas: contato bloqueado não sai no nome de empresa em nenhuma resposta da base, e a busca não confirma o que foi escondido (#529); a fila e a loja aplicam a mesma regra de bloqueio (#530). As regras da exclusão de contato ([#562](https://github.com/RafaelMKn/Sift/issues/562)) também precisam estar concluídas e no commit implantado.
   - Resultado:
 - [ ] **Ligar a leitura.** Quem: Rafael. Como verificar: siga [Ligar e desligar a leitura de sites](operacao-beta.md#ligar-e-desligar-a-leitura-de-sites) e reinicie.
   - Resultado:
@@ -149,7 +153,7 @@ Cada bloco vale no momento do seu título, mesmo que a tag já exista. A leitura
 
 ### Antes do primeiro dado real
 
-- [ ] **Apagar um contato e os backups antigos.** Quem: QA. Como verificar: [#477](https://github.com/RafaelMKn/Sift/issues/477) fechada, o teste dela passa no commit implantado, e o [runbook de operação](operacao-beta.md#apagar-um-contato) diz como apagar o contato (e a chave da marca) e o que fazer com os backups antigos.
+- [ ] **Apagar um contato e os backups antigos.** Quem: QA. Como verificar: [#477](https://github.com/RafaelMKn/Sift/issues/477) fechada, o teste dela passa no commit implantado, e o [runbook de operação](operacao-beta.md#apagar-um-contato) diz como apagar o contato e o que fazer com os backups antigos.
   - Resultado:
 
 ## Depois de publicar

@@ -8,7 +8,7 @@ sem repetir o valor recebido.
 """
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -81,7 +81,6 @@ MAX_CAMPO = 200
 MAX_URL = 2048
 MAX_REVISOR = 200
 MAX_MOTIVO = 2000
-
 
 VERSAO_SITE = "site-2"
 # Mesmo nome do manifesto (conferido no teste), sem importar o conector no domínio.
@@ -308,6 +307,29 @@ class ServicoEvidencias:
 
     def _instante(self) -> str:
         return _data("instante", self._agora())
+
+    # ------------------------------------------------------------------ Exclusão (#477)
+    def contato_apagado(self, workspace_id: str, alvo: Alvo) -> bool:
+        """Há uma exclusão de contato em vigor no alvo: nada novo entra para ele."""
+        ws = validar_workspace(workspace_id)
+        return (alvo.tipo, alvo.id) in self._arm.listar_alvos_apagados(ws)
+
+    def resumo_com_chave(
+        self, workspace_id: str, alvo: Alvo, partes: Sequence[str]
+    ) -> str:
+        """Resumo das `partes` com a chave do alvo, para o id de um registro com contato.
+
+        Apagada a chave na exclusão, o id não serve para conferir um palpite. A chave não sai
+        do serviço.
+        """
+        ws = validar_workspace(workspace_id)
+        chave = self._arm.chave_do_alvo(ws, alvo.tipo, alvo.id)
+        # Um resumo de tamanho fixo por parte: listas diferentes não dão a mesma entrada.
+        dados = b"".join(
+            hashlib.sha256(parte.encode("utf-8", "surrogatepass")).digest()
+            for parte in partes
+        )
+        return hashlib.blake2b(dados, key=chave, digest_size=32).hexdigest()
 
     # ------------------------------------------------------------------ Claim
     def registrar_claim(

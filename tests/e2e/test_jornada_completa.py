@@ -24,6 +24,19 @@ pytestmark = pytest.mark.e2e
 LARGURAS = [375, 1280]
 JORNADA = [("--jornada",)]
 SEM_IA = [("--jornada", "--sem-ia")]
+# As colunas do CSV que levam contato ou texto. As outras levam identificador, número ou
+# data, e um pedaço de telefone nelas é coincidência.
+COM_CONTATO_OU_TEXTO = (
+    "nome",
+    "segmento",
+    "telefones",
+    "emails",
+    "hipotese",
+    "pergunta",
+    "evidencia",
+    "fonte",
+    "atribuicao",
+)
 
 
 def _suporte():
@@ -63,6 +76,16 @@ def _nomes(s) -> dict[int, str]:
         s.REPROVADA: f"Empresa Sintética {s.REPROVADA:04d} Ltda",
         s.HOSTIL: f"Fantasia Sintética {s.HOSTIL:04d}",
     }
+
+
+def _leva_o_telefone(linhas: list[dict[str, str]], telefone: str) -> bool:
+    """Procura o telefone inteiro, só pelos dígitos, onde o CSV leva contato ou texto."""
+    numero = re.sub(r"\D", "", telefone)
+    return any(
+        numero in re.sub(r"\D", "", linha[coluna])
+        for linha in linhas
+        for coluna in COM_CONTATO_OU_TEXTO
+    )
 
 
 class Navegador:
@@ -300,8 +323,10 @@ def test_issue_56_do_objetivo_ao_csv_baixado(
         (s.CNPJ[s.BOA], "'" + nomes[s.BOA])
     ]
     conteudo = evento.value.path().read_text(encoding="utf-8-sig")
+    assert _leva_o_telefone(linhas, s.TELEFONE[s.BOA])
     for n in (s.REPROVADA, s.HOSTIL):
-        assert s.CNPJ[n] not in conteudo and s.TELEFONE[n][-4:] not in conteudo
+        assert s.CNPJ[n] not in conteudo
+        assert not _leva_o_telefone(linhas, s.TELEFONE[n])
     expect(pagina.get_by_role("heading", name="Arquivo gerado")).to_be_visible()
     _nada_executou(pagina, navegador)
 
@@ -313,6 +338,19 @@ def test_issue_56_do_objetivo_ao_csv_baixado(
     assert sorted(mundo["ia"]) == ["fit"] * 3 + ["proposta"] * 3
     assert navegador.fora == {_fonte_externa()}
     assert navegador.pedidos == PEDIDOS_DO_NAVEGADOR
+
+
+def test_issue_553_o_telefone_e_procurado_inteiro_e_onde_ha_contato_ou_texto():
+    telefone = "(11) 5555-0104"
+    linha = dict.fromkeys(COM_CONTATO_OU_TEXTO, "") | {
+        "alvo_id": "lead-7f0104c2",  # tem os quatro últimos dígitos do telefone
+        "telefones": "(11) 5555-0103",
+    }
+    assert not _leva_o_telefone([linha], telefone)
+    for escrito in (telefone, "1155550104", "+55 11 5555-0104"):
+        for coluna in COM_CONTATO_OU_TEXTO:
+            com_o_numero = linha | {coluna: f"Contato: {escrito}"}
+            assert _leva_o_telefone([com_o_numero], telefone), (coluna, escrito)
 
 
 def _pedidos_do_site(s) -> list[tuple[str, str]]:

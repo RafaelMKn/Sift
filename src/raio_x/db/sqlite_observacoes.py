@@ -24,8 +24,10 @@ from raio_x.db.sqlite_empresas import POLITICA_DA_MIGRACAO
 from raio_x.erros import (
     ConteudoVencido,
     ConteudoAusente,
+    ConteudoApagado,
     ConteudoIlegivel,
     ConteudoAlterado,
+    ContatoApagado,
     ErroPersistencia,
 )
 
@@ -54,6 +56,12 @@ _INTEGRIDADE = (
     "Falha de integridade: o conteúdo não confere com o SHA-256 ou o tamanho."
 )
 _AUSENTE = "O conteúdo do snapshot não foi encontrado no arquivo de snapshots."
+# A página está numa exclusão a pedido (#477) que ainda vale.
+_APAGADA_A_PEDIDO = (
+    "SELECT 1 FROM exclusao_de_contato_pagina AS p JOIN exclusao_de_contato AS e"
+    " ON e.workspace_id = p.workspace_id AND e.exclusao_id = p.exclusao_id"
+    " WHERE p.workspace_id = ? AND p.sha256 = ? AND e.desfeita_em IS NULL LIMIT 1"
+)
 
 
 def descomprimir_pagina(sha: str, tamanho: int, dados: bytes) -> bytes:
@@ -418,11 +426,14 @@ class ObservacoesSqlite:
         sobram bytes sem referência confirmada, que a leitura e o backup recusam (runbook de
         restauração).
         """
-        with escrita(self._c.tx):
+        with escrita(self._c.tx) as tx:
+            # Os mesmos bytes não voltam enquanto a exclusão valer (#477).
+            if tx.execute(_APAGADA_A_PEDIDO, (workspace_id, sha256)).fetchone():
+                raise ContatoApagado("Página apagada a pedido; nada foi gravado.")
             # Repetir a mesma ocorrência não é uma nova coleta. Não reponha os bytes
             # descartados sem uma nova referência que possa renovar o prazo.
             if self.obter_snapshot_por_chave(workspace_id, occurrence_id, sha256):
-                with suppress(ConteudoVencido):
+                with suppress(ConteudoVencido, ConteudoApagado):
                     self.ler_conteudo(workspace_id, sha256)
                 return False
 
@@ -536,11 +547,13 @@ class ObservacoesSqlite:
             if dados is not None:
                 return dados
             marca = self._marca(workspace_id, sha256)
-            if marca and _confere(
-                dict(_grupos(tx, workspace_id, [sha256])).get(sha256), marca
-            ):
-                raise ConteudoVencido("Página vencida. Faça uma nova leitura.")
-            raise ConteudoAusente(_AUSENTE)
+            grupo = dict(_grupos(tx, workspace_id, [sha256])).get(sha256)
+            if marca is None or grupo is None or not _confere(grupo, marca):
+                raise ConteudoAusente(_AUSENTE)
+            # Quem pediu para apagar não recebe o convite de ler de novo (#477).
+            if marca[3] == grupo.prova_de_exclusao(_instante(marca[2])):
+                raise ConteudoApagado("O conteúdo desta página foi apagado a pedido.")
+            raise ConteudoVencido("Página vencida. Faça uma nova leitura.")
 
     def _incoerencia(
         self, ws: str, sha: str, grupo: _Grupo, legado: bool
@@ -634,6 +647,19 @@ class ObservacoesSqlite:
         if falha:
             raise falha
         return total
+
+    @traduzindo
+    def listar_paginas_apagadas(self, workspace_id: str) -> frozenset[str]:
+        """O SHA-256 das páginas presas por uma exclusão a pedido (#477) que ainda vale."""
+        linhas = todos(
+            self._c.tx.execute(
+                "SELECT p.sha256 FROM exclusao_de_contato_pagina p"
+                " JOIN exclusao_de_contato e USING (workspace_id, exclusao_id)"
+                " WHERE e.workspace_id = ? AND e.desfeita_em IS NULL",
+                (workspace_id,),
+            )
+        )
+        return frozenset(x["sha256"] for x in linhas)
 
     @traduzindo
     def descartar_por_exclusao(

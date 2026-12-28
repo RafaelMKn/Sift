@@ -27,6 +27,7 @@ from evidencias_sqlite_suporte import abrir_backend, servico_sobre
 
 from raio_x import cli
 from raio_x.db import sqlite as banco_sqlite
+from raio_x.db import sqlite_observacoes
 from raio_x.db.sqlite import (
     ARQUIVO_SNAPSHOTS,
     ARQUIVO_TRANSACIONAL,
@@ -50,6 +51,13 @@ def saida(tmp_path, monkeypatch, request):
                 PASTA_MIGRACOES / "snapshots", target_is_directory=True
             )
             config.setattr(banco_sqlite, "PASTA_MIGRACOES", migracoes)
+            # A montagem grava com o código atual, que consulta a exclusão da 0020: a tabela
+            # não existe neste esquema. O comando testado roda depois, com o código real.
+            config.setattr(
+                sqlite_observacoes,
+                "_APAGADA_A_PEDIDO",
+                "SELECT 1 WHERE ? IS NULL AND ? IS NULL",
+            )
         return _preparar_saida(tmp_path)
 
 

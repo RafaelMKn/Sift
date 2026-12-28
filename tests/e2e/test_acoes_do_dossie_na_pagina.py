@@ -1,8 +1,9 @@
-"""Atualizar e Reanalisar no dossiê, pelo teclado e a 375 px (#492)."""
+"""Atualizar e Reanalisar no dossiê, pelo teclado, a 375 e 1280 px (#492, #537)."""
 
 from __future__ import annotations
 
 import re
+from time import monotonic
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -10,13 +11,16 @@ import pytest
 from test_confirmacao_de_site_na_pagina import _cabe_na_tela, _tab_ate
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Page
+    from playwright.sync_api import Page, Route
 
 pytestmark = pytest.mark.e2e
 
 
 @pytest.mark.parametrize("app_url", [("--confirmacao",)], indirect=True)
-def test_cada_acao_so_pede_depois_de_confirmada(pagina: Page, app_url: str):
+@pytest.mark.parametrize("largura", [375, 1280])
+def test_cada_acao_so_pede_depois_de_confirmada(
+    pagina: Page, app_url: str, largura: int
+):
     from playwright.sync_api import expect
 
     enviados: list[str] = []
@@ -24,7 +28,7 @@ def test_cada_acao_so_pede_depois_de_confirmada(pagina: Page, app_url: str):
         "request",
         lambda r: r.method == "POST" and enviados.append(urlsplit(r.url).path),
     )
-    pagina.set_viewport_size({"width": 375, "height": 812})
+    pagina.set_viewport_size({"width": largura, "height": 812})
     pagina.goto(f"{app_url}/empresas")
     tabela = pagina.get_by_role("table", name="Empresas da base")
     tabela.get_by_role("link").first.focus()
@@ -106,3 +110,42 @@ def test_cada_acao_so_pede_depois_de_confirmada(pagina: Page, app_url: str):
         "reanalise",
         "atualizacao",
     ], enviados
+
+
+@pytest.mark.parametrize("app_url", [("--confirmacao",)], indirect=True)
+def test_leitura_desligada_fecha_a_confirmacao_e_o_foco_volta(
+    pagina: Page, app_url: str
+):
+    from playwright.sync_api import expect
+
+    # A primeira leitura do limite é a do dossiê: fica presa até a confirmação abrir.
+    presas: list[Route] = []
+    pagina.route(
+        "**/api/prospeccoes/*/investigacao",
+        lambda rota: rota.fallback() if presas else presas.append(rota),
+    )
+    pagina.goto(f"{app_url}/empresas")
+    tabela = pagina.get_by_role("table", name="Empresas da base")
+    tabela.get_by_role("link").first.focus()
+    pagina.keyboard.press("Enter")
+
+    bloco = pagina.get_by_role("region", name="Atualizar ou reanalisar")
+    atualizar = bloco.get_by_role("button", name="Atualizar", exact=True)
+    atualizacao = bloco.get_by_role("region", name="Atualizar uma investigação")
+    atualizar.focus()
+    pagina.keyboard.press("Enter")
+    expect(atualizacao.get_by_role("heading")).to_be_focused()
+    limite = monotonic() + 5
+    while not presas:
+        assert monotonic() < limite, "o dossiê não leu o limite"
+        pagina.wait_for_timeout(50)
+
+    # Pela própria página: o `route.fetch` passaria pelo proxy bloqueado do harness.
+    corpo = pagina.evaluate(
+        "url => fetch(url).then(r => r.json())", presas[0].request.url
+    )
+    assert corpo["leitura_ativa"] is True, corpo
+    presas[0].fulfill(json={**corpo, "leitura_ativa": False})
+    expect(atualizacao).to_have_count(0)
+    expect(atualizar).to_be_focused()
+    expect(atualizar).to_have_attribute("aria-disabled", "true")

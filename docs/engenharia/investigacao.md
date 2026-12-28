@@ -96,7 +96,7 @@ Na [#395](https://github.com/RafaelMKn/Sift/issues/395), `ServicoInvestigacao._o
 
 O reuso reconstrói as arestas, custa uma ação e zero bytes e não cria Ocorrência de fonte, Snapshot, Observação de campo ou Evidência. A reserva prévia continua sendo o teto de bytes. O modo interno `atualizar` ignora a leitura guardada. A [atualização explícita](#atualizar-um-candidato) seleciona esse modo. A reanálise é outra operação.
 
-A carga de `leitura_do_site` traz somente `codigo` (`nova`, `reaproveitada` ou `falhou`), `motivo` da leitura nova (`sem_leitura`, `vencida`, `pedido_de_atualizacao`, `ilegivel` ou `relogio_anterior`, nulo no reuso), `paginas_lidas`, `paginas_com_falha` e `capturado_em` (UTC da captura mais antiga reaproveitada, início da nova leitura ou nulo se nenhuma página foi capturada). A carga omite domínio, URL e identificadores de contexto.
+A carga de `leitura_do_site` traz somente `codigo` (`nova`, `reaproveitada`, `falhou` ou `contato_apagado`), `motivo` da leitura nova (`sem_leitura`, `vencida`, `pedido_de_atualizacao`, `ilegivel` ou `relogio_anterior`, nulo no reuso), `paginas_lidas`, `paginas_com_falha` e `capturado_em` (UTC da captura mais antiga reaproveitada, início da nova leitura ou nulo se nenhuma página foi capturada). A carga omite domínio, URL e identificadores de contexto. `contato_apagado` sai quando a leitura chega a um alvo com exclusão de contato em vigor: o que essa leitura guardou é descartado, salvo o que já servia a outro alvo sem exclusão, a execução é cancelada, `motivo` e `capturado_em` vêm nulos, e `paginas_lidas` e `paginas_com_falha`, 0.
 
 ### Páginas da tentativa concluída
 
@@ -251,6 +251,7 @@ As recusas de prospecção usam `detail.codigo` e `detail.mensagem`. Prospecçã
 | `conflito_atualizacao` | 409 para origem em curso, sem sementes válidas, vínculo inconsistente ou divergência de limites durante uma atualização |
 | `corpo_invalido` | 422 para formato inválido do pedido de atualização, inclusive campo extra |
 | `investigacao_indisponivel` | A instalação não tem a investigação ligada |
+| `contato_apagado` | 422 em `iniciar`, `informar_sites` e `atualizar`: a empresa tem exclusão de contato em vigor. Nada do pedido é gravado; `sift desfazer-exclusao` libera |
 
 Cada parada tem um código do orquestrador e uma natureza, que a tela usa para explicar o fim:
 

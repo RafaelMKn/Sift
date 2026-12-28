@@ -13,7 +13,7 @@ O Sift avalia empresas pelos sites delas e mostra quais vale a pena abordar, com
 
 ## Antes de usar com empresas reais
 
-- **Pendente da rodada final:** ainda não há como apagar um contato ([#477](https://github.com/RafaelMKn/Sift/issues/477)). Até lá, não use dado real.
+- **Pedido para apagar um telefone ou e-mail:** há um comando, rodado no terminal com a aplicação parada. Primeiro ele mostra o que vai mudar e só apaga quando você confirma. Ele apaga todos os telefones e e-mails da empresa ou unidade escolhida, inclusive os de atendimento, e o mesmo contato das outras que o tenham; todas ficam fora das prontas para abordagem e da exportação enquanto a exclusão valer. **O que é apagado não volta**, e **os backups antigos ainda têm o contato**. Antes de apagar, bloqueie o contato, porque uma empresa lida depois pode trazê-lo de novo, e siga [Apagar um contato](operacao-beta.md#apagar-um-contato).
 - Siga a [checklist de leitura real, piloto e dado real](checklist-release-beta.md#leitura-real-piloto-e-dado-real).
 - A investigação só lê sites depois que você [liga a leitura](operacao-beta.md#ligar-e-desligar-a-leitura-de-sites). A **Consulta** e a **Fila** leem o site na hora, mesmo com ela desligada: informe só sites que você pode ler.
 - Leia o arquivo exportado antes de usar ou compartilhar.
@@ -28,7 +28,6 @@ O Sift avalia empresas pelos sites delas e mostra quais vale a pena abordar, com
 - Cada arquivo exportado leva até 500 Leads; uma lista maior precisa ser dividida ([medição](https://github.com/RafaelMKn/Sift/issues/509#issuecomment-8136338238)).
 - Depois de mudar uma oferta, espere a reavaliação terminar antes de mudar de novo ([limite conhecido](operacao-beta.md#durante-o-piloto)).
 - Ainda não foram medidos quanto leva coletar sites de verdade, quanto custa a IA e que máquina é necessária ([pendências](operacao-beta.md#pendências-do-beta)).
-- **Pendente da rodada final, só se entrar:** os critérios do cliente ideal aparecem no formato do sistema, como `uf:um_de:RJ`, e não em frases ([#560](https://github.com/RafaelMKn/Sift/issues/560)).
 
 ## Fontes e créditos
 

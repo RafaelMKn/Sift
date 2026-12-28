@@ -402,6 +402,55 @@ describe("gates e cobertura", () => {
     },
   );
 
+  const linhaDaSituacao = (escopo: ReturnType<typeof within>) =>
+    escopo.getByText(/^Situação:/).textContent;
+
+  // Com bloqueio ativo, a linha avisa dele e não diz "pronta"; sem ele, é a do
+  // servidor (issue 537).
+  it.each([
+    ["actionable", true, "Situação: Bloqueada · há um bloqueio novo"],
+    ["actionable", false, "Situação: Pronta para abordagem"],
+    ["pending", true, "Situação: Pendente · há um bloqueio novo"],
+    ["pending", false, "Situação: Pendente"],
+    ["ineligible", true, "Situação: Não elegível · há um bloqueio novo"],
+    ["blocked", true, "Situação: Bloqueada · há um bloqueio novo"],
+    ["blocked", false, "Situação: Bloqueada"],
+  ])(
+    "situação %s com bloqueio ativo %s: a linha é %j",
+    async (estado, ativo, linha) => {
+      abrir(() => json(comBloqueio(estado, ativo)));
+      expect(linhaDaSituacao(await regiao("Gates"))).toBe(linha);
+    },
+  );
+
+  it("desatualizada com bloqueio novo diz o motivo e o bloqueio", async () => {
+    const dossie = comBloqueio("stale", true);
+    const [oferta] = dossie.gates;
+    abrir(() =>
+      json({
+        ...dossie,
+        gates: [{ ...oferta, motivos_de_stale: ["icp_mudou"] }],
+      }),
+    );
+    expect(linhaDaSituacao(await regiao("Gates"))).toBe(
+      "Situação: Desatualizada (o ICP mudou) · há um bloqueio novo",
+    );
+  });
+
+  it.each([
+    ["blocked", "Situação: Bloqueada"],
+    ["actionable", "Situação: Bloqueada"],
+  ])(
+    "situação %s com o bloqueio já gravado no gate: não é novo",
+    async (estado, linha) => {
+      const dossie = comGates([["bloqueios", "bloqueado", "bloqueado"]]);
+      dossie.gates[0].estado = estado;
+      dossie.gates[0].bloqueio_ativo = true;
+      abrir(() => json(dossie));
+      expect(linhaDaSituacao(await regiao("Gates"))).toBe(linha);
+    },
+  );
+
   it("o bloqueio de uma oferta não passa para a outra", async () => {
     const um = comGates([
       ["fit", "passou", "atendido"],
@@ -429,6 +478,8 @@ describe("gates e cobertura", () => {
       );
     const a = cartao("Oferta A");
     const b = cartao("Oferta B");
+    expect(linhaDaSituacao(a)).toBe("Situação: Pendente · há um bloqueio novo");
+    expect(linhaDaSituacao(b)).toBe("Situação: Pendente");
     expect(
       gateDe(a, "Bloqueios").getByText("Bloqueio novo"),
     ).toBeInTheDocument();
@@ -624,7 +675,7 @@ describe("linha do tempo", () => {
               investigacao: 2,
               quando: QUANDO,
               evento: "execucao_falhou",
-              motivo: "motivo_exemplo",
+              motivo: "tempo_esgotado",
             },
             {
               investigacao: 3,
@@ -641,13 +692,14 @@ describe("linha do tempo", () => {
     const nova = cartao(r, "Investigação 3 · Atualização");
     expect(nova.getByText("Rodando")).toBeInTheDocument();
     expect(nova.getByText("20/12/2026")).toBeInTheDocument();
-    expect(nova.getByRole("listitem")).toHaveTextContent(
+    // Evento sem motivo não ganha "motivo:" nenhum.
+    expect(nova.getByRole("listitem").textContent).toBe(
       "21/12/2026, 23:30 UTC · Investigação iniciada",
     );
     const meio = cartao(r, "Investigação 2 · Prospecção");
     expect(meio.getByText("Falhou")).toBeInTheDocument();
     expect(meio.getByRole("listitem")).toHaveTextContent(
-      "Investigação falhou · motivo: motivo_exemplo",
+      "Investigação falhou · motivo: O tempo da leitura acabou.",
     );
     const migrada = cartao(r, "Investigação 1 · Migrada");
     expect(migrada.getByText("data não informada")).toBeInTheDocument();
@@ -655,6 +707,73 @@ describe("linha do tempo", () => {
     expect(migrada.getByText("Nenhum evento registrado.")).toBeInTheDocument();
     expect(r.queryByText(/que não aparec/)).not.toBeInTheDocument();
   });
+
+  // Os códigos que o servidor grava (issue 537): os 12 de `orquestracao_parada` e os
+  // 6 de `execucao_falhou`. A linha do tempo diz o motivo e não oferece uma ação.
+  const NAO_RECONHECIDO = "Motivo não reconhecido.";
+  const SITE = "O site não respondeu.";
+  const LIMITE = "O limite confirmado acabou antes da meta.";
+  const PARADAS_NA_LINHA = [
+    ["meta_atingida", "Meta atingida."],
+    ["sem_pistas", "As fontes permitidas acabaram. Isto não reprova o Lead."],
+    ["orcamento", LIMITE],
+    ["cancelada", "Cancelada por você."],
+    ["pausada", "Pausada por você."],
+    ["limite_de_passos", LIMITE],
+    ["gate_impeditivo", NAO_RECONHECIDO],
+    ["erro", "Falha interna."],
+    ["fonte_indisponivel", SITE],
+    ["nome_nao_resolvido", SITE],
+    ["reserva_expirada", SITE],
+    [
+      "lease_expirado",
+      "A leitura parou no meio, por exemplo porque o computador dormiu.",
+    ],
+  ];
+  const FALHAS_NA_LINHA = [
+    ["limite_de_tentativas", "O limite de tentativas acabou."],
+    ["fonte_indisponivel", SITE],
+    ["tempo_esgotado", "O tempo da leitura acabou."],
+    [
+      "recusado_pela_politica",
+      "A política de fontes não permite esta leitura.",
+    ],
+    ["erro_interno", "Falha interna."],
+    ["falha_nao_classificada", "Falha interna."],
+    ["codigo_novo", NAO_RECONHECIDO],
+    ["toString", NAO_RECONHECIDO],
+  ];
+
+  it.each([
+    ["orquestracao_parada", PARADAS_NA_LINHA],
+    ["execucao_falhou", FALHAS_NA_LINHA],
+  ] as const)(
+    "%s: cada motivo sai em palavras, sem o código",
+    async (evento, casos) => {
+      abrir(() =>
+        json(
+          comInvestigacoes(
+            [investigacao(1)],
+            1,
+            casos.map(([codigo]) => ({
+              investigacao: 1,
+              quando: QUANDO,
+              evento,
+              motivo: codigo,
+            })),
+          ),
+        ),
+      );
+      const r = await regiao(titulo);
+      const itens = cartao(r, "Investigação 1 · Prospecção").getAllByRole(
+        "listitem",
+      );
+      expect(
+        itens.map((li) => li.textContent?.split(" · motivo: ")[1]),
+      ).toEqual(casos.map(([, frase]) => frase));
+      for (const li of itens) expect(li.textContent).not.toContain("_");
+    },
+  );
 
   it("sem investigação, diz isso e mantém o aviso", async () => {
     abrir(() => json(comInvestigacoes([])));
