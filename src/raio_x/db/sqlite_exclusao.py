@@ -689,25 +689,26 @@ def _contatos_do_registro(texto: str) -> Iterator[tuple[str, str]]:
                     yield campo, valor
 
 
-def valores_de_contato(tabelas: Tabelas, alvo: Alvo) -> Iterator[tuple[str, str]]:
-    """(campo, valor) dos telefones e e-mails do alvo, com as revisões e os vínculos deles.
-
-    Os de uma empresa do Beta antigo também saem do registro legado dela.
-    """
-    donos = _Donos(tabelas)
-    campos: dict[str, str] = {}
+def _contatos_das_linhas(
+    tabelas: Tabelas, donos: _Donos, alvo: Alvo, campos: dict[str, str]
+) -> Iterator[tuple[str, str]]:
+    """Claims e observações de contato do alvo; anota em `campos` o campo de cada Claim."""
     for nome in ("claim", "field_observation"):
         for linha in _linhas(tabelas, nome):
-            if alvo not in donos.de(nome, linha):
+            if linha["campo"] not in _CAMPOS_DE_CONTATO or alvo not in donos.de(
+                nome, linha
+            ):
                 continue
-            if linha["campo"] in _CAMPOS_DE_CONTATO:
-                if nome == "claim":
-                    campos[linha["claim_id"]] = linha["campo"]
-                if linha["valor"] != MARCADOR:
-                    yield linha["campo"], linha["valor"]
-    for linha in _linhas(tabelas, "registro_legado"):
-        if alvo in donos.de("registro_legado", linha):
-            yield from _contatos_do_registro(linha["registro"])
+            if nome == "claim":
+                campos[linha["claim_id"]] = linha["campo"]
+            if linha["valor"] != MARCADOR:
+                yield linha["campo"], linha["valor"]
+
+
+def _contatos_das_claims(
+    tabelas: Tabelas, campos: dict[str, str]
+) -> Iterator[tuple[str, str]]:
+    """O valor corrigido e o evidenciado das Claims de contato anotadas em `campos`."""
     for nome, coluna in (
         ("claim_revision", "valor_corrigido"),
         ("claim_evidence_ref", "valor_evidenciado"),
@@ -716,6 +717,20 @@ def valores_de_contato(tabelas: Tabelas, alvo: Alvo) -> Iterator[tuple[str, str]
             campo = campos.get(linha["claim_id"])
             if campo and linha[coluna] not in (None, MARCADOR):
                 yield campo, linha[coluna]
+
+
+def valores_de_contato(tabelas: Tabelas, alvo: Alvo) -> Iterator[tuple[str, str]]:
+    """(campo, valor) dos telefones e e-mails do alvo, com as revisões e os vínculos deles.
+
+    Os de uma empresa do Beta antigo também saem do registro legado dela.
+    """
+    donos = _Donos(tabelas)
+    campos: dict[str, str] = {}
+    yield from _contatos_das_linhas(tabelas, donos, alvo, campos)
+    for linha in _linhas(tabelas, "registro_legado"):
+        if alvo in donos.de("registro_legado", linha):
+            yield from _contatos_do_registro(linha["registro"])
+    yield from _contatos_das_claims(tabelas, campos)
 
 
 def textos_do_alvo(tabelas: Tabelas, alvo: Alvo) -> Iterator[str]:

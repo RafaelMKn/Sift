@@ -844,6 +844,15 @@ class ServicoInvestigacao:
             lidas[p] = self._meta_atingida(p)
         return lidas[p]
 
+    def _cancelar_sem_ler(self, run: str, estado: str) -> bool:
+        """Cancela, sem ler o site, a leitura enfileirada antes de o contato ser apagado (#477)."""
+        if not self._sem_leitura([run]):
+            return False
+        if estado != "cancelando":
+            self.ciclo.pedir_cancelamento(self.ws, run)
+        self.ciclo.fechar_pedido(self.ws, run)
+        return True
+
     def executar(self, investigation_run_id: str) -> None:
         run = investigation_run_id
         if self.transporte is None:
@@ -869,11 +878,7 @@ class ServicoInvestigacao:
             dominios = self._dominios(run)
             if not confirmado or not self._livre(dominios):
                 return
-            if self._sem_leitura([run]):
-                # Entrou na fila antes de o contato ser apagado: cancela sem ler o site (#477).
-                if linha["estado"] != "cancelando":
-                    self.ciclo.pedir_cancelamento(self.ws, run)
-                self.ciclo.fechar_pedido(self.ws, run)
+            if self._cancelar_sem_ler(run, linha["estado"]):
                 return
             if linha["estado"] == "na_fila":
                 self.ciclo.iniciar(self.ws, run)
