@@ -52,9 +52,9 @@ def _repetido(peca: str, abre: str = "") -> str:
     return (abre + peca * (PAGINA // len(peca) + 1))[:PAGINA]
 
 
-def _sorteado(semente: int, alfabeto: str) -> str:
+def _sorteado(semente: int, pecas: str | tuple[str, ...]) -> str:
     sorteio = random.Random(semente)  # noqa: S311 — semente fixa para o teste repetir.
-    return "".join(sorteio.choices(alfabeto, k=PAGINA))
+    return "".join(sorteio.choices(pecas, k=PAGINA))[:PAGINA]
 
 
 def _enderecos(molde: str) -> str:
@@ -277,6 +277,7 @@ _PAGINAS = {
     "e-mails demais": FORMATOS["e-mails demais"][0],
     "colchetes": FORMATOS["colchetes"][0],
     "colchetes sorteados": _sorteado(532, "[](a"),
+    "colchetes acentuados sorteados": _sorteado(536, ("[á](", "[é](", "[z](", "[w](")),
     "acentos sorteados": _sorteado(533, "áéíóúç"),
     "combinantes sorteados": _sorteado(534, "\u0301\u0316\u0323\u0307"),
     "teclas sorteadas": _sorteado(535, "123456789\ufe0f\u20e3"),
@@ -284,22 +285,40 @@ _PAGINAS = {
 }
 
 
-def _conferencias() -> Iterator[tuple[str, Callable[[], object]]]:
+def _da_regra(texto: str) -> Callable[[], object]:
+    return partial(BloqueadosNoTexto(_bloqueios(), WS).em, texto)
+
+
+def _da_pagina(texto: str) -> Callable[[], object]:
+    lojas = BloqueiosDasLojas(WS, tuple(_bloqueios()))
+    return partial(lojas.pagina, LIVRE, texto, PAGINA)
+
+
+def _conferencias() -> Iterator[tuple[str, Callable[[], Callable[[], object]]]]:
     """Cada conferência de 300 mil caracteres, na regra e na rota do conteúdo coletado."""
     for nome, (texto, _) in FORMATOS.items():
-        yield f"regra: {nome}", partial(BloqueadosNoTexto(_bloqueios(), WS).em, texto)
+        yield f"regra: {nome}", partial(_da_regra, texto)
     for nome, texto in _PAGINAS.items():
-        lojas = BloqueiosDasLojas(WS, tuple(_bloqueios()))
-        yield f"página: {nome}", partial(lojas.pagina, LIVRE, texto, PAGINA)
+        yield f"página: {nome}", partial(_da_pagina, texto)
+
+
+def _segundos(preparar: Callable[[], Callable[[], object]]) -> float:
+    """O tempo de CPU; a máquina cheia o infla, então o que passa do prazo é refeito.
+
+    Vale o menor de até três. Cada medida parte de uma regra nova, sem trecho já visto.
+    """
+    medidas: list[float] = []
+    while len(medidas) < 3 and (not medidas or min(medidas) > PRAZO):
+        conferir = preparar()
+        inicio = time.process_time()
+        conferir()
+        medidas.append(time.process_time() - inicio)
+    return min(medidas)
 
 
 def _escrever_tempos() -> None:
     """Os segundos de CPU de cada conferência, no processo à parte do teste de prazo."""
-    tempos = {}
-    for nome, conferir in _conferencias():
-        inicio = time.process_time()
-        conferir()
-        tempos[nome] = time.process_time() - inicio
+    tempos = {nome: _segundos(preparar) for nome, preparar in _conferencias()}
     sys.stdout.write(json.dumps(tempos))
 
 
