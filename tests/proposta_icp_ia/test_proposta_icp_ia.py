@@ -87,6 +87,18 @@ def com_cnae(ganhos, perdidos):
     return valores
 
 
+def com_lugar(ganhos, perdidos):
+    """UF e município de cada empresa, na ordem g1 a g4 e p1 a p4; `None` é sem dado."""
+    return {
+        alvo: {
+            campo: [valor]
+            for campo, valor in zip(("uf", "municipio_codigo"), lugar, strict=True)
+            if valor is not None
+        }
+        for alvo, lugar in zip((*GANHOS, *PERDIDOS), (*ganhos, *perdidos), strict=True)
+    }
+
+
 FRIGORIFICO, PESCADO, OUTRO = "1011201", "1012101", "2000000"
 CENARIOS = {
     "padrao": observados,
@@ -99,6 +111,26 @@ CENARIOS = {
     "cnae_sobreposto": lambda: com_cnae(
         ([FRIGORIFICO], [PESCADO], [OUTRO], [OUTRO]),
         [[FRIGORIFICO, PESCADO]] * 2 + [[OUTRO]] * 2,
+    ),
+    # O impeditivo `comeca_com:10` barra os ganhos que o obrigatório escolhe.
+    "exclui_no_mesmo_campo": lambda: com_cnae(
+        ([FRIGORIFICO], [FRIGORIFICO], [OUTRO], [OUTRO]),
+        ([PESCADO], [PESCADO], [PESCADO], [OUTRO]),
+    ),
+    # Nenhum ganho é de RJ e do município 2222 ao mesmo tempo.
+    "exclui_em_campos_diferentes": lambda: com_lugar(
+        (("RJ", "1111"), ("RJ", "1111"), ("SP", "2222"), ("SP", "2222")),
+        (("MG", "3333"),) * 4,
+    ),
+    # Cada ganho atende a um dos dois e não tem o dado do outro.
+    "ganhos_sem_dado": lambda: com_lugar(
+        (("RJ", None), ("RJ", None), (None, "2222"), (None, "2222")),
+        (("SP", "3333"),) * 4,
+    ),
+    # A divisão é obrigatória e uma atividade dela é barrada: sobram os ganhos das outras.
+    "divisao_com_atividade_barrada": lambda: com_cnae(
+        ([FRIGORIFICO], [FRIGORIFICO], [FRIGORIFICO], [OUTRO]),
+        ([PESCADO], [PESCADO], [OUTRO], [OUTRO]),
     ),
 }
 
@@ -209,11 +241,8 @@ def test_eval_set_da_proposta_de_icp(nome):
     resultado = pedir(Simulado(caso["resposta"]), valores=cenario())
     assert resultado.codigo == caso["codigo"]
     assert (resultado.proposta is None) == (caso["codigo"] != "proposta")
-    assert contagem(por_criterio(resultado.contagens)["uf:um_de:RJ"].ganhos) == (
-        3,
-        0,
-        1,
-    )
+    # As contagens da regra saem iguais, com a resposta aceita ou recusada.
+    assert resultado.contagens == pedir(Simulado(), valores=cenario()).contagens
 
 
 @pytest.mark.parametrize("papel", ["obrigatorio", "impeditivo"])
@@ -594,6 +623,86 @@ def test_obrigatorios_um_de_do_mesmo_campo_viram_um_so():
     assert unido.ganhos.apoiadores == GANHOS[:3]
 
 
+def test_uniao_reconta_tambem_os_perdidos():
+    valores = com_cnae(
+        ([FRIGORIFICO], [FRIGORIFICO], [PESCADO], [PESCADO]),
+        ([FRIGORIFICO], [PESCADO], [OUTRO], [OUTRO]),
+    )
+    resultado = obrigatorios(valores, UM_DE_FRIGORIFICO, UM_DE_PESCADO)
+    (unido,) = resultado.proposta.criterios
+    assert contagem(unido.ganhos) == (4, 0, 0)
+    assert contagem(unido.perdidos) == (2, 2, 0)
+    assert unido.perdidos.apoiadores == PERDIDOS[:2]
+
+
+def escolhas_de(valores, *pares):
+    ids = ids_de(valores, *(criterio for criterio, _ in pares))
+    return escolher(*zip(ids, (papel for _, papel in pares), strict=True))
+
+
+DIVISAO_10 = "cnae_principal:comeca_com:10"
+EXCLUEM = {
+    "exclui_no_mesmo_campo": (
+        (UM_DE_FRIGORIFICO, "obrigatorio"),
+        (DIVISAO_10, "impeditivo"),
+    ),
+    "exclui_em_campos_diferentes": (
+        ("uf:um_de:RJ", "obrigatorio"),
+        ("municipio_codigo:um_de:2222", "obrigatorio"),
+    ),
+    "ganhos_sem_dado": (
+        ("uf:um_de:RJ", "obrigatorio"),
+        ("municipio_codigo:um_de:2222", "obrigatorio"),
+    ),
+}
+
+
+@pytest.mark.parametrize("cenario", EXCLUEM)
+def test_sem_ganho_que_passe_gasta_a_tentativa_e_a_seguinte_vale(cenario):
+    valores = CENARIOS[cenario]()
+    ruim = escolhas_de(valores, *EXCLUEM[cenario])
+    recusado = pedir(Simulado(ruim), valores=valores, tentativas=2)
+    assert recusado.codigo is CodigoDaPropostaICP.NENHUM_GANHO_PASSA
+    assert (recusado.proposta, recusado.tentativas) == (None, 2)
+
+    boa = escolhas_de(valores, EXCLUEM[cenario][0])
+    simulado = Simulado(ruim, boa)
+    aceito = pedir(simulado, valores=valores, tentativas=2)
+    assert aceito.codigo is CodigoDaPropostaICP.PROPOSTA
+    assert (aceito.tentativas, len(simulado.chamadas)) == (2, 2)
+
+
+def test_um_so_ganho_que_passe_basta():
+    valores = com_lugar(
+        (("RJ", "1111"), ("RJ", "2222"), ("SP", "2222"), ("SP", "2222")),
+        (("MG", "3333"),) * 4,
+    )
+    resultado = obrigatorios(valores, "uf:um_de:RJ", "municipio_codigo:um_de:2222")
+    assert resultado.codigo is CodigoDaPropostaICP.PROPOSTA
+
+
+def test_divisao_obrigatoria_com_uma_atividade_barrada_e_aceita():
+    valores = CENARIOS["divisao_com_atividade_barrada"]()
+    resposta = escolhas_de(
+        valores, (DIVISAO_10, "obrigatorio"), (UM_DE_PESCADO, "impeditivo")
+    )
+    resultado = pedir(Simulado(resposta), valores=valores)
+    assert resultado.codigo is CodigoDaPropostaICP.PROPOSTA
+
+
+@pytest.mark.parametrize(
+    "regra",
+    [
+        "No máximo um `obrigatorio` por campo",
+        "precisa atender a **todos** os `obrigatorio`",
+        "**qualquer** `impeditivo` atendido a barra",
+        "Não escolha juntos critérios que se excluem",
+    ],
+)
+def test_prompt_diz_como_os_papeis_valem(regra):
+    assert regra in PROMPT_SISTEMA
+
+
 @pytest.mark.parametrize(
     ("cenario", "criterios"),
     [
@@ -699,15 +808,24 @@ def test_cada_chamada_recebe_so_o_tempo_que_resta():
 
 
 def test_limite_de_tokens_do_arquivo_cobre_as_tentativas_no_pior_caso():
-    """40 candidatos com o critério mais longo e contagens no teto de linhas."""
+    """40 candidatos com o critério mais longo, dois papéis e contagens no teto."""
     limites = ler_parametros().parametros
     metade = limites.maximo_de_linhas // 2
     apoio = (GANHOS[0],) * metade
-    cheia = Contagem(apoio, metade, metade)
+    ganhos = Contagem(apoio, metade, metade)
+    # Um ausente a mais: a proporção entre ganhos fica maior e libera `obrigatorio`.
+    perdidos = Contagem(apoio, metade + 1, metade)
     ids = {
-        f"c{n}": Avaliacao(f"municipio_codigo:um_de:{6000000 + n}", cheia, cheia, None)
+        f"c{n}": Avaliacao(
+            f"municipio_codigo:um_de:{6000000 + n}", ganhos, perdidos, None
+        )
         for n in range(1, MAXIMO_DE_CANDIDATOS + 1)
     }
     amostra = Amostra(WS, None, metade, metade, None, tuple(ids.values()))
-    reserva = reserva_por_tentativa(mensagem(amostra, ids))
+    usuario = mensagem(amostra, ids)
+    assert all(
+        c["papeis_permitidos"] == ["obrigatorio", "opcional"]
+        for c in candidatos(usuario).values()
+    )
+    reserva = reserva_por_tentativa(usuario)
     assert limites.tentativas * reserva <= limites.limite_de_tokens

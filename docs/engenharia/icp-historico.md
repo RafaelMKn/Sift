@@ -146,9 +146,9 @@ verdadeiro, versão `h1`):
 | `prazo_s` | 120 | segundos para a soma das tentativas |
 | `maximo_de_linhas` | 2000 | linhas do histórico aceitas por quem chama |
 
-O limite de tokens cobre duas tentativas com 40 candidatos do critério mais longo, conferido
-por teste. É a reserva calculada antes da chamada, não um consumo medido. Os valores são
-entregues a quem chama: nenhuma função deste documento os aplica sozinha.
+O limite de tokens cobre duas tentativas com 40 candidatos do critério mais longo e dois papéis
+permitidos, conferido por teste. É a reserva calculada antes da chamada, não um consumo medido.
+Os valores são entregues a quem chama: nenhuma função deste documento os aplica sozinha.
 
 Arquivo ausente, JSON inválido, chave a mais, a menos ou repetida, tipo errado, texto em
 branco e número menor que 1 levantam `ErroHistorico` com `configuracao_invalida`, sem o
@@ -233,6 +233,11 @@ usar outro operador, a resposta é recusada com `campo_repetido`. A união pode 
 empresa tem mais de um valor observado num campo de um só valor: ela é desconhecida em cada
 valor e conhecida na soma. Impeditivos do mesmo campo continuam separados: qualquer um barra.
 
+Depois da união, o conjunto é conferido junto, com `validar_versao`: a empresa precisa atender
+a todos os obrigatórios e a nenhum impeditivo. A resposta só vira proposta se pelo menos um
+ganho da oferta passar. Ganho sem dado não conta como quem passa. Se nenhum passar, o código é
+`nenhum_ganho_passa`. Resposta só com opcionais não barra ninguém e segue aceita.
+
 Os limites de tokens, tentativas e prazo e o provedor aceito são os da
 [proposta de oportunidade](oportunidades.md#limites).
 
@@ -257,6 +262,7 @@ Os candidatos com amostra que a IA não escolheu ficam só em `contagens`.
 | `candidato_desconhecido` | identificador que não está na consulta | sim |
 | `candidato_repetido` | o mesmo identificador duas vezes | sim |
 | `campo_repetido` | obrigatórios do mesmo campo que não podem virar um | sim |
+| `nenhum_ganho_passa` | nenhum ganho atende aos obrigatórios e impeditivos juntos | sim |
 | `papel_nao_permitido` | obrigatório ou impeditivo que a regra não permite | sim |
 | `justificativa_recusada` | texto em branco, com número ou recusado pelo filtro | sim |
 

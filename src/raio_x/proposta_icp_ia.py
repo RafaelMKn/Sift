@@ -36,6 +36,7 @@ from raio_x.icp_historico import (
     avaliar_criterios,
     validar_observados,
     validar_recorte,
+    validar_versao,
 )
 
 # O filtro de texto e os limites de chamada são os mesmos da proposta de oportunidade (#314).
@@ -115,6 +116,7 @@ class CodigoDaPropostaICP(StrEnum):
     PAPEL_NAO_PERMITIDO = "papel_nao_permitido"
     JUSTIFICATIVA_RECUSADA = "justificativa_recusada"
     CAMPO_REPETIDO = "campo_repetido"
+    NENHUM_GANHO_PASSA = "nenhum_ganho_passa"
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,6 +350,15 @@ def _recusa(
 
 
 type Recontar = Callable[[str], Avaliacao]
+type PassaGanho = Callable[[list[CriterioProposto]], bool]
+
+
+@dataclass(frozen=True, slots=True)
+class _Regras:
+    """O que a leitura da resposta pergunta ao histórico."""
+
+    recontar: Recontar
+    passa_ganho: PassaGanho
 
 
 def _uniao(campo: str, criterios: list[str], recontar: Recontar) -> Avaliacao | None:
@@ -386,7 +397,7 @@ def _interpretar(
     bruta: object,
     ids: Mapping[str, Avaliacao],
     amostra: Amostra,
-    recontar: Recontar,
+    regras: _Regras,
 ) -> tuple[CodigoDaPropostaICP, PropostaICP | None]:
     resposta = _validada(bruta)
     if resposta is None:
@@ -401,10 +412,12 @@ def _interpretar(
             CriterioProposto(ids[e.candidato], Papel(e.papel), e.justificativa)
             for e in resposta.criterios
         ],
-        recontar,
+        regras.recontar,
     )
     if unidos is None:
         return CodigoDaPropostaICP.CAMPO_REPETIDO, None
+    if not regras.passa_ganho(unidos):
+        return CodigoDaPropostaICP.NENHUM_GANHO_PASSA, None
     escolhidos = tuple(sorted(unidos, key=lambda c: _ordem(c.avaliacao)))
     insuficientes = tuple(
         CriterioProposto(a) for a in amostra.criterios if a.aviso is not None
@@ -435,7 +448,7 @@ def _consultar(
     consulta: _Consulta,
     ids: Mapping[str, Avaliacao],
     amostra: Amostra,
-    recontar: Recontar,
+    regras: _Regras,
 ) -> ResultadoDaPropostaICP:
     """Tenta até o limite; limite de tokens e prazo valem para a soma das tentativas."""
     usuario = mensagem(amostra, ids)
@@ -465,7 +478,7 @@ def _consultar(
         except Exception:  # noqa: BLE001 — falha fechado: fora do esquema, recusa, tempo ou rede.
             codigo, proposta = CodigoDaPropostaICP.FALHA_DO_PROVEDOR, None
         else:
-            codigo, proposta = _interpretar(resposta, ids, amostra, recontar)
+            codigo, proposta = _interpretar(resposta, ids, amostra, regras)
         if consulta.relogio() - inicio > consulta.prazo:
             codigo, proposta = CodigoDaPropostaICP.PRAZO_ESGOTADO, None
             break
@@ -545,6 +558,23 @@ def propor_icp(
             historico, observados, atendido, (criterio,), oferta, minimo_amostra
         ).criterios[0]
 
+    def passa_ganho(escolhidos: list[CriterioProposto]) -> bool:
+        """Obrigatórios e impeditivos juntos: ganho sem dado não conta como quem passa."""
+        validacao = validar_versao(
+            historico,
+            observados,
+            atendido=atendido,
+            obrigatorios=[
+                c.criterio for c in escolhidos if c.papel is Papel.OBRIGATORIO
+            ],
+            impeditivos=[c.criterio for c in escolhidos if c.papel is Papel.IMPEDITIVO],
+            workspace_id=workspace_id,
+            minimo_amostra=minimo_amostra,
+            topo=1,  # sem `posicoes`, o topo não muda o resultado
+            oferta=oferta,
+        )
+        return validacao.ganhos.passam > 0
+
     avaliaveis = [a for a in amostra.criterios if a.aviso is None]
     if not avaliaveis:
         codigo = CodigoDaPropostaICP.AMOSTRA_INSUFICIENTE
@@ -552,6 +582,6 @@ def propor_icp(
         codigo = CodigoDaPropostaICP.PROVEDOR_SEM_TETO
     else:
         ids = {f"c{posicao}": a for posicao, a in enumerate(avaliaveis, start=1)}
-        resultado = _consultar(consulta, ids, amostra, recontar)
+        resultado = _consultar(consulta, ids, amostra, _Regras(recontar, passa_ganho))
         return _encerrar(resultado, amostra, omitidos)
     return _encerrar(ResultadoDaPropostaICP(codigo), amostra, omitidos)
