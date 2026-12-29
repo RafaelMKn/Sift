@@ -53,9 +53,9 @@ Preenchido por:
   - Resultado:
 - [ ] **Licença declarada nos pacotes.** Quem: DevOps. A declaração já está no repositório desde a [#435](https://github.com/RafaelMKn/Sift/issues/435); confira no commit candidato. Como verificar: `grep -nE '^license' pyproject.toml` e `grep -n '"license"' web/package.json` mostram `AGPL-3.0-only`, o que o `README.md` declara ("v3.0", sem "ou posterior").
   - Resultado:
-- [ ] **Código-fonte ao alcance de quem usa.** Quem: DevOps. Como verificar: a página do release oferece o código-fonte da tag. Se alguém servir uma versão **modificada** a outras pessoas pela rede, a seção 13 da AGPL-3.0 exige oferecer a elas o código dessa versão; hoje a interface não tem esse link (`git grep -n 'github.com/RafaelMKn/Sift' -- web/src` não acha nada). O Beta local, em `127.0.0.1`, não é esse caso.
+- [ ] **Código-fonte ao alcance de quem usa.** Quem: DevOps. Como verificar: o [runbook de operação](operacao-beta.md#antes-de-começar) mantém o Beta local, em `127.0.0.1`. Se alguém for servir uma versão **modificada** a outras pessoas pela rede, a seção 13 da AGPL-3.0 exige oferecer a elas o código dessa versão, e hoje a interface não tem esse link (`git grep -n 'github.com/RafaelMKn/Sift' -- web/src` não acha nada). O código-fonte na página do release se confere depois da tag, em [Release conferido](#depois-de-publicar).
   - Resultado:
-- [ ] **Licenças das dependências revistas.** Quem: DevOps lista; dúvida jurídica vai ao mantenedor. Como verificar: rode o [bloco de licenças](#listar-as-licenças-das-dependências) e confira cada licença nova desde o release anterior. Pacote sem licença declarada se confere na página dele.
+- [ ] **Licenças das dependências revistas.** Quem: DevOps lista; dúvida jurídica vai ao mantenedor. Como verificar: rode o [bloco de licenças](#listar-as-licenças-das-dependências) e confira cada licença nova desde o release anterior. Pacote sem licença declarada se confere na página dele. Depois compile a interface com `(cd web && npm ci && npm run build)` e confira o arquivo que o pacote leva: `grep '^## ' web/dist/LICENCAS-DE-TERCEIROS.md` lista os pacotes do npm que entram na interface, com versão e licença; no arquivo, cada um traz o texto da licença.
   - Resultado:
 - [ ] **Atribuição da Receita Federal.** Quem: QA. Como verificar: `sift catalogo situacao --raiz <raiz do catálogo>` mostra, na tabela da RFB, `atribuicao` igual a "Fonte: Receita Federal do Brasil, dados abertos do CNPJ", e o `LICENCAS.md` da versão do catálogo repete o texto. A versão da licença Creative Commons ainda está a confirmar ([pergunta P1](../../coleta/politicas-fontes.md#perguntas-a-confirmar)).
   - Resultado:
@@ -89,7 +89,7 @@ cd / && rm -rf -- "${ENSAIO:?}"
 
 - [ ] **Instalação do zero.** Quem: DevOps. Como verificar: siga a [instalação](../../instalacao.md) num `HOME` vazio; `/api/status` responde e `/` devolve `200`.
   - Resultado:
-- [ ] **Backup e restauração.** Quem: DevOps. Como verificar: siga [Fazer backup](operacao-beta.md#fazer-backup) e [Restaurar](operacao-beta.md#restaurar); o bloco de conferência imprime `igual`.
+- [ ] **Backup e restauração.** Quem: DevOps. Como verificar: siga [Fazer backup](operacao-beta.md#fazer-backup) e [Restaurar](operacao-beta.md#restaurar); o resultado esperado é `Restaurado em:`, e ele basta. O bloco de conferência é opcional, só no Linux e só para cópia sem página de site vencida; nela, imprime `igual`. Com página vencida na cópia, a conferência é `sift retencao-paginas --simular` ([detalhes](restore.md#restaurar-saida)).
   - Resultado:
 - [ ] **Atualização e volta de versão.** Quem: DevOps. Como verificar: num clone temporário, crie duas tags locais (sem enviar). Implante a primeira, suba e pare. Implante a segunda, suba-a sobre os mesmos dados e pare. Mude um dado e rode `scripts/reverter.sh`: `atual` volta à primeira, o dado volta ao valor anterior e a primeira versão sobe de novo. Se a segunda traz migração nova, a tabela `schema_migracao`, lida numa cópia de `saida/banco/`, ganha a migração quando a segunda sobe e a perde depois da reversão.
   - Resultado:
@@ -158,7 +158,7 @@ Cada bloco vale no momento do seu título, mesmo que a tag já exista. A leitura
 
 ## Depois de publicar
 
-- [ ] **Release conferido.** Quem: DevOps. Como verificar: o workflow `Release` está verde e a [página do release](https://github.com/RafaelMKn/Sift/releases) traz o `web-dist.tar.gz`. O release nasce só com as notas automáticas. Logo depois da tag, dentro da mesma autorização do mantenedor no GitHub, o DevOps gera o [texto das notas](#texto-das-notas-para-o-release), abre o release na página, escolhe **Edit**, troca as notas automáticas por esse texto e salva. Sem essa autorização, ninguém mexe no release. No fim, a página mostra o texto aprovado, com os links abrindo, e não marca o release como pré-release, porque `v0.1.0` não tem sufixo.
+- [ ] **Release conferido.** Quem: DevOps. Como verificar: o workflow `Release` está verde e a [página do release](https://github.com/RafaelMKn/Sift/releases) traz o `web-dist.tar.gz` e oferece o código-fonte da tag. No `web-dist.tar.gz` baixado dali, `tar -tzf web-dist.tar.gz | grep LICENCAS` mostra `dist/LICENCAS-DE-TERCEIROS.md`. O release nasce só com as notas automáticas. Logo depois da tag, dentro da mesma autorização do mantenedor no GitHub, o DevOps gera o [texto das notas](#texto-das-notas-para-o-release), abre o release na página, escolhe **Edit**, troca as notas automáticas por esse texto e salva. Sem essa autorização, ninguém mexe no release. No fim, a página mostra o texto aprovado, com os links abrindo, e não marca o release como pré-release, porque `v0.1.0` não tem sufixo.
   - Resultado:
 - [ ] **Guia atualizado.** Quem: DevOps, por PR. Como verificar: a [instalação](../../instalacao.md#escolher-o-modo) deixou de dizer que não há tag.
   - Resultado:

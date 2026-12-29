@@ -4,6 +4,8 @@ import { defineConfig } from "vitest/config";
 // Em desenvolvimento, /api vai para o back (raio-x web --porta 8000).
 export default defineConfig({
   plugins: [react()],
+  // O pacote do release leva os avisos de licença do que entra na interface.
+  build: { license: { fileName: "LICENCAS-DE-TERCEIROS.md" } },
   test: {
     environment: "jsdom",
     globals: false,

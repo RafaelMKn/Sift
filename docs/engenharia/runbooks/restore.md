@@ -33,9 +33,9 @@ sift restaurar ~/backups-sift/hoje.tar.gz saida/
 - No POSIX, a restauração preserva as permissões ordinárias, mas descarta setuid, setgid e sticky: o conteúdo do tar não deve conceder privilégios especiais aos arquivos ou diretórios restaurados.
 - O backup não tem os pedidos de [exclusão de contato](operacao-beta.md#apagar-um-contato) feitos depois dele. Se ele for anterior a um pedido, repita a exclusão antes de subir a aplicação.
 
-Para cópias com bancos, confirme a saída bem-sucedida da restauração. Rode `sift retencao-paginas --saida saida/ --workspace beta --simular` no destino isolado. Repita para cada Workspace. Se houver pendências, não libere acesso até regularizar. O descarte pode mudar os bytes de `snapshots.sqlite3` depois da validação. Sem páginas vencidas, os dois arquivos permanecem idênticos ao manifesto.
+O resultado esperado é `Restaurado em:`, e ele basta para a restauração: o comando só mostra essa linha depois de conferir cada arquivo com o manifesto. Com bancos, rode também `sift retencao-paginas --saida saida/ --workspace beta --simular` no destino isolado. Repita para cada Workspace. Se houver pendências, não libere acesso até regularizar.
 
-Use a comparação integral abaixo somente para cópias sem bancos SQLite.
+A comparação integral abaixo é opcional, só no Linux e só para cópia sem página de site vencida; nela, imprime `igual`. Com página vencida na cópia, a restauração a descarta depois de conferir o manifesto, e `snapshots.sqlite3` deixa de ter os mesmos bytes: a diferença é o descarte, e a conferência é o `--simular` acima. Sem página vencida, os dois bancos ficam idênticos ao manifesto.
 
 ```bash
 (

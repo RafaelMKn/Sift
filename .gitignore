@@ -7,6 +7,9 @@ __pycache__/
 .venv/
 *.egg-info/
 saida/
+# Sobras de `sift restaurar`: a pasta anterior e o preparo interrompido também têm dados.
+saida.anterior-*/
+.saida.restaurando-*/
 zona_abertura_resultado.json
 
 # Artefatos locais do front-end (inclusive dependências na raiz).

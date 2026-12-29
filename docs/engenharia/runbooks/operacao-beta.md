@@ -269,13 +269,23 @@ TESTE_RESTORE="$(mktemp -d "$HOME/ensaio-restauracao.XXXXXXXX")" &&
   "$SIFT" restaurar "$BACKUP" "$TESTE_RESTORE/saida"
 ```
 
-Apague a pasta criada para o ensaio com `rm -r -- "${TESTE_RESTORE:?}"`. Só prossiga se o ensaio terminou com `Restaurado em:`. Pare a aplicação e restaure os dados em uso.
+Deu certo quando o comando mostra `Restaurado em:`. Isso basta: o Sift só mostra essa linha depois de conferir cada arquivo com a lista guardada no backup. Se ela não aparecer, não restaure os dados em uso.
+
+Apague a pasta criada para o ensaio com `rm -r -- "${TESTE_RESTORE:?}"`. Depois pare a aplicação e restaure os dados em uso. O resultado esperado é o mesmo: `Restaurado em:`.
 
 ```bash
 "$SIFT" restaurar "$BACKUP" "$SAIDA" --substituir
 ```
 
-A pasta que estava em uso não é apagada: vira `saida.anterior-<UTC>-<id>`. Antes de subir, confira os arquivos com o bloco de conferência do [runbook de restore](restore.md#restaurar-saida), com `BACKUP` e `SAIDA` exportadas (`export BACKUP SAIDA`). O resultado esperado é `igual`.
+A pasta que estava em uso não é apagada: vira `saida.anterior-<UTC>-<id>`.
+
+**Conferência opcional, só no Linux.** Ela vale para cópia sem página de site lida há mais de 90 dias. Antes de subir, rode `export BACKUP SAIDA` e o bloco de conferência do [runbook de restore](restore.md#restaurar-saida). Ele mostra `igual`.
+
+Se a cópia tinha página vencida, o bloco acusa diferença: o Sift descartou essa página. Nesse caso, confira com o comando abaixo. Ele deve mostrar `elegiveis=0 removidos=0`.
+
+```bash
+"$SIFT" retencao-paginas --saida "$SAIDA" --workspace beta --simular
+```
 
 Use a mesma versão do Sift que fez o backup, ou uma mais nova. Antes de subir, repita as exclusões de contato pedidas depois do backup ([Apagar um contato](#apagar-um-contato)). Depois de subir, refaça os bloqueios de contato criados ou desfeitos depois do backup.
 
