@@ -3,8 +3,9 @@
 | Para fazer o quê | Runbook |
 | --- | --- |
 | Instalar o Sift do zero, pelo clone ou por tag | [Instalação](../../instalacao.md) |
-| Operar o Beta: subir, parar, atualizar, voltar de versão, backup, erros comuns e política de fontes | [Operação do Beta](operacao-beta.md) |
+| Operar o Beta: subir, parar, atualizar, voltar de versão, backup, leitura de sites, erros comuns e política de fontes | [Operação do Beta](operacao-beta.md) |
 | Preparar um release do Beta e registrar o que depende do mantenedor | [Checklist de release](checklist-release-beta.md) |
+| Ler ou aprovar o texto das notas da versão do Beta | [Notas da versão](notas-beta.md) |
 | Criar um worktree isolado e limpar worktrees já integrados | [Worktrees](worktrees.md) |
 | Gerar release SemVer e implantar em ambiente local ou staging | [Release e implantação local](release.md) |
 | Fazer backup e restaurar `saida/` ou recuperar uma migração de banco | [Backup e restore](restore.md) |
