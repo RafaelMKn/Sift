@@ -17,6 +17,7 @@ import io
 import json
 import os
 import re
+import sys
 import unicodedata
 import zipfile
 from collections.abc import Callable, Collection, Iterable, Iterator
@@ -24,9 +25,10 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cached_property
+from html import unescape
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from extruct.jsonld import JsonLdExtractor
 
@@ -74,6 +76,7 @@ from raio_x.qualificacao.servico import _impressao as _impressao_da_qualificacao
 from raio_x.site.extracao import (
     ExtracaoInvalida,
     _blocos_json_ld,
+    _compactar,
     _Leitura,
     _ler_arvore,
     _pedacos_da_pagina,
@@ -101,8 +104,22 @@ _CNPJ_ESCRITO = re.compile(
     r"|[0-9]{2}(?: *[.-] *| +)?[0-9]{3}(?: *[.-] *| +)?[0-9]{3}(?: *[/-] *| +)"
     r"[0-9]{4}(?: *- *| +)?[0-9]{2}"
 )
-# Um CNPJ escrito num texto lido, a partir de qualquer grupo de dígitos (#562).
+# Um CNPJ escrito num texto lido, a partir de qualquer grupo de dígitos (#562): os 14 corridos ou
+# separados por espaço, ponto, barra ou traço, em qualquer quantidade...
 _CNPJ_NA_PAGINA = re.compile(r"(?<![0-9])(?=([0-9](?:[ ./-]*+[0-9]){13})(?![0-9]))")
+# ...ou com até 3 caracteres quaisquer entre um dígito e outro, menos letra e dígito.
+_CNPJ_COM_SINAIS = re.compile(
+    r"(?<![0-9])(?=([0-9](?:[^0-9A-Za-z]{0,3}+[0-9]){13})(?![0-9]))"
+)
+# Sem as marcas, escritas como estão ou codificadas, o texto que a página mostra fica corrido.
+_MARCA = re.compile(r"<[^<>]*+>")
+# Um caractere escrito como em JSON e JavaScript, com uma barra ou várias.
+_ESCAPE = re.compile(
+    r"(?<!\\)\\++(?:u\{([0-9a-fA-F]++)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})"
+    r"|([nrtbfv])|([0-3][0-7]{0,2}|[4-7][0-7]?)|/)"
+)
+_REFERENCIA_DECIMAL = re.compile(r"&#([0-9]++);?")
+_CAMADAS = 5  # codificações uma dentro da outra
 _DDD_ANTES = re.compile(r"(?:\(0?[1-9][0-9]\) ?|(?<![0-9])0?[1-9][0-9][ -])$")
 _DDD_DEPOIS = re.compile(r" ?\(0?([1-9][0-9])\)(?! ?[0-9])")
 # O que pode vir antes do número no mesmo grupo de dígitos: país, tronco e operadora.
@@ -114,7 +131,9 @@ _EXTENSAO = re.compile(r"\.[A-Za-z]{2,5}$")
 # O export não lê texto grande demais (#530); uma página ou um arquivo são lidos por partes.
 _PARTE = 100_000
 _SOBRA = 1_000  # o contato partido na divisa aparece inteiro na parte anterior
-# Entre os textos lidos de uma página: nenhum reconhecedor junta o de antes com o de depois.
+# Entre os textos lidos de uma página: nenhum reconhecedor de contato junta o de antes com o de
+# depois. O CNPJ com sinais entre os dígitos pode atravessar (#562): só recusa a mais, e só com
+# os 14 dígitos dele em ordem.
 _ENTRE_TEXTOS = "\n|\n"
 AVISO_DO_HISTORICO = (
     "O contato do alvo está no histórico de vendas guardado. Abra o Sift, remova o histórico"
@@ -304,7 +323,10 @@ def _lidos_da_pagina(html: str) -> Iterator[str]:
     extrator = JsonLdExtractor()
     for bloco in _blocos_json_ld(arvore, _Leitura()):
         with suppress(ValueError, RecursionError):
-            yield from _valores(extrator.extract_items(bloco))
+            for valor in _valores(extrator.extract_items(bloco)):
+                yield valor
+                if (junto := _compactar(valor)) != valor:  # o produto lê assim (#562)
+                    yield junto
     limpar_arvore(arvore)
     yield from (p.texto for p in _pedacos_da_pagina(arvore, set())[0])
     # A análise lê com espaço entre as marcas; o extrator, sem.
@@ -611,17 +633,52 @@ def _separando_invisiveis(texto: str) -> str:
     return texto.translate({ord(c): " " for c in invisiveis})
 
 
+def _caractere(achado: re.Match[str]) -> str:
+    """O que um `_ESCAPE` escreve."""
+    if hexa := achado[1] or achado[2] or achado[3]:
+        numero = int(hexa, 16)
+        return chr(numero) if numero <= sys.maxunicode else " "
+    if achado[4]:  # \n, \r, \t, \b, \f e \v só separam
+        return " "
+    return chr(int(achado[5], 8)) if achado[5] else "/"
+
+
+def _sem_entidades(texto: str) -> str:
+    try:
+        return unescape(texto)
+    except ValueError:  # uma referência com dígitos demais para virar número
+        curtas = _REFERENCIA_DECIMAL.sub(
+            lambda r: f"&#{r[1].lstrip('0')[:8] or 0};", texto
+        )
+        return unescape(curtas)
+
+
+def _desfeito(texto: str) -> str:
+    """Sem as codificações de HTML, de endereço e de JSON, mesmo uma dentro da outra."""
+    for _ in range(_CAMADAS):
+        novo = _ESCAPE.sub(_caractere, _sem_entidades(unquote(texto)))
+        # O JSON escreve alguns caracteres em duas metades, que aqui voltam a ser um só.
+        novo = novo.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+        if novo == texto:
+            break
+        texto = novo
+    return _compactar(texto)
+
+
 def cnpjs_da_pagina(pagina: str) -> set[str]:
-    """Os CNPJs escritos em qualquer parte de uma página, lida como o contato é lido."""
-    textos = (pagina, _ENTRE_TEXTOS.join(_lidos_da_pagina(pagina)))
-    escritos = (
+    """Os CNPJs escritos em qualquer parte de uma página, como está e sem as codificações."""
+    textos = [pagina, _ENTRE_TEXTOS.join(_lidos_da_pagina(pagina))]
+    textos += [_desfeito(texto) for texto in textos]
+    textos += [_MARCA.sub("", texto) for texto in textos]
+    escritos = {
         escrito
-        for texto in textos
+        for texto in dict.fromkeys(textos)
         # O invisível vira espaço, em vez de sumir: não cola o CNPJ ao número do lado.
         for parte in _partes(_separando_invisiveis(texto))
         for lido in (parte, *(leituras(parte) or ()))  # como está e como se lê
-        for escrito in _CNPJ_NA_PAGINA.findall(lido)
-    )
+        for padrao in (_CNPJ_NA_PAGINA, _CNPJ_COM_SINAIS)
+        for escrito in padrao.findall(lido)
+    }
     return {d for e in escritos if _cnpj(d := re.sub(r"[^0-9]", "", e))}
 
 

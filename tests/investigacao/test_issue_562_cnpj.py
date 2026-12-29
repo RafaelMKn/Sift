@@ -5,11 +5,19 @@ Só dados sintéticos, sem rede.
 
 import sys
 import unicodedata
+from functools import cache
+from urllib.parse import quote
 
 import pytest
 from duravel_sintetico import WS
 from test_investigacao_servico import C, Servidor, servico, site
-from test_issue_477_leitura import do_run, empresa_de, ler_antes, recusada
+from test_issue_477_leitura import (
+    FILIAL,
+    do_run,
+    empresa_de,
+    ler_antes,
+    recusada,
+)
 from test_issue_477_pagina_apagada import apagadas, guardadas
 from test_issue_477_porta import P2, abrir, apagar, iniciar, nova_prospeccao
 from test_issue_562_descarte import com_o_telefone
@@ -20,21 +28,98 @@ from raio_x.execucao.exclusao_contato import cnpjs_da_pagina, desfazer_exclusao
 pytestmark = pytest.mark.integracao
 
 ESCRITO = f"{CNPJ[:2]}.{CNPJ[2:5]}.{CNPJ[5:8]}/{CNPJ[8:12]}-{CNPJ[12:]}"
-PARTES = [
-    f'<img src="/selo.png" alt="CNPJ {ESCRITO}">',
-    f'<meta name="cnpj" content="{CNPJ}">',
-    f'<a href="/empresas/{CNPJ}">ficha</a>',
-    f"<!-- CNPJ {ESCRITO} -->",
-    f'<p data-cnpj="{ESCRITO.replace("/", "%2F")}">Loja</p>',
-    f"<div title='{ESCRITO.replace('.', '&#46;')}'>Loja</div>",
-    f"<p><b>{CNPJ[:2]} {CNPJ[2:5]}</b> <i>{CNPJ[5:8]} {CNPJ[8:12]} {CNPJ[12:]}</i></p>",
-    f'<img src="/selo.png" alt="Sala 12 {ESCRITO}">',
-    "<p>" + "Atendimento de segunda a sexta. " * 12_000 + "</p>"
-    f'<p data-cnpj="{ESCRITO.replace("/", "%2F")}">Loja</p>',
-    f'<img src="/selo.png" alt="{ESCRITO}\xad0800 123 4567">',
-    f'<img src="/selo.png" alt="{ESCRITO}\xb9">',
+_BARRA = "\\"
+# Cada parte da página, com o lugar do CNPJ.
+MOLDES = {
+    "texto": "<p>CNPJ %s</p>",
+    "atributo": '<div title="%s"></div>',
+    "comentario": "<!-- %s -->",
+    "dado-estruturado": (
+        '<script type="application/ld+json">{"@type":"Store","taxID":"%s"}</script>'
+    ),
+    "script": '<script>var l={"cnpj":"%s"}</script>',
+    "meta": '<meta name="cnpj" content="%s">',
+    "link": '<a href="/empresas?c=%s">ficha</a>',
+    "json": '<script type="application/json">{"cnpj":"%s"}</script>',
+    "atributo-com-json": '<div data-l=\'{"cnpj":"%s"}\'></div>',
+}
+# Uma escrita por parte, que vai de ponta a ponta.
+POR_PARTE = {
+    "texto": MOLDES["texto"] % ESCRITO.replace(".", "\xb7"),
+    "atributo": MOLDES["atributo-com-json"] % ESCRITO.replace("/", _BARRA + "/"),
+    "comentario": MOLDES["comentario"] % ESCRITO.replace("/", _BARRA + "u002F"),
+    "dado-estruturado": MOLDES["dado-estruturado"]
+    % ESCRITO.replace("/", _BARRA * 2 + "/"),
+    "script": MOLDES["script"] % ESCRITO.replace("/", _BARRA + "/"),
+}
+# Um sinal do CNPJ como está e como HTML, endereço, JSON e JavaScript o escrevem.
+_FORMAS = [
+    "{c}",
+    _BARRA + "{c}",
+    _BARRA + "u{o:04x}",
+    _BARRA + "u{o:04X}",
+    _BARRA + "u{{{o:x}}}",
+    _BARRA + "u{{00{o:X}}}",
+    _BARRA + "x{o:02x}",
+    _BARRA + "{o:o}",
+    "%{o:02X}",
+    "&#{o};",
+    "&#x{o:x};",
 ]
-NOMES = [f"parte-{n}" for n in range(1, len(PARTES) + 1)]
+
+
+def _endereco(texto):
+    return quote(texto, safe="")
+
+
+def _entidades(texto):
+    return "".join(c if c.isalnum() else f"&#{ord(c)};" for c in texto)
+
+
+def _barras(texto):
+    return texto.replace(_BARRA, _BARRA * 2)
+
+
+# Codificações uma dentro da outra, aplicadas da esquerda para a direita.
+_CODIFICACOES = [
+    (),
+    (_endereco,),
+    (_entidades,),
+    (_barras,),
+    (_entidades, _endereco),
+    (_endereco, _entidades),
+    (_endereco, _barras),
+    (_barras, _entidades, _barras),
+    (_endereco,) * 3,
+    (_endereco,) * 4,
+]
+
+
+def _codificado(texto, codificacoes):
+    for codificar in codificacoes:
+        texto = codificar(texto)
+    return texto
+
+
+def _em_metades(escrito):
+    """Os dígitos em negrito matemático, cada um escrito pelo JSON em duas metades."""
+    return "".join(
+        f"{_BARRA}ud835{_BARRA}u{0xDFCE + int(c):04x}" if c.isdigit() else c
+        for c in escrito
+    )
+
+
+@cache
+def _categorias():
+    """Um caractere de cada categoria Unicode e todos os invisíveis (Cf)."""
+    um_de_cada, invisiveis = {}, set()
+    for i in range(sys.maxunicode + 1):
+        if not 0xD800 <= i <= 0xDFFF:
+            c = chr(i)
+            um_de_cada[unicodedata.category(c)] = c
+            if unicodedata.category(c) == "Cf":
+                invisiveis.add(c)
+    return um_de_cada, invisiveis
 
 
 class EmTexto(Servidor):
@@ -46,7 +131,7 @@ class EmTexto(Servidor):
         return resposta
 
 
-@pytest.mark.parametrize("parte", PARTES, ids=NOMES)
+@pytest.mark.parametrize("parte", POR_PARTE.values(), ids=list(POR_PARTE))
 def test_issue_562_leitura_nova_com_o_cnpj_do_alvo_na_pagina_e_recusada(
     tmp_path, parte
 ):
@@ -65,12 +150,13 @@ def test_issue_562_leitura_nova_com_o_cnpj_do_alvo_na_pagina_e_recusada(
         assert guardadas(arm) == antes and not com_o_telefone(arm)
 
 
+@pytest.mark.parametrize("parte", POR_PARTE.values(), ids=list(POR_PARTE))
 def test_issue_562_leitura_reaproveitada_com_o_cnpj_do_alvo_na_pagina_e_recusada(
-    tmp_path,
+    tmp_path, parte
 ):
     with abrir(tmp_path) as arm:
         c = Cenario(arm, com_ia=False)
-        rede = Servidor(**{C: f"{PARTES[0]}<p>Recepção: (11) 5555-0142</p>"})
+        rede = Servidor(**{C: f"{parte}<p>Recepção: (11) 5555-0142</p>"})
         lida = ler_antes(arm, c, 8, C, rede)
         [run] = nova_prospeccao(arm, P2, (7,))
     apagar(tmp_path, c.alvo)
@@ -85,7 +171,7 @@ def test_issue_562_leitura_reaproveitada_com_o_cnpj_do_alvo_na_pagina_e_recusada
         assert lida not in guardadas(arm) and lida in apagadas(arm)
 
 
-@pytest.mark.parametrize("parte", PARTES[:2], ids=NOMES[:2])
+@pytest.mark.parametrize("parte", ["atributo", "script"])
 def test_issue_562_outro_cnpj_em_pagina_que_cita_o_do_alvo_continua_aceito(
     tmp_path, parte
 ):
@@ -95,7 +181,7 @@ def test_issue_562_outro_cnpj_em_pagina_que_cita_o_do_alvo_continua_aceito(
     apagar(tmp_path, c.alvo)
     with abrir(tmp_path) as arm:
         dela = pagina(taxID=OUTRO_CNPJ, telephone="(11) 5555-0133")
-        rede = Servidor(**{C: parte + dela})
+        rede = Servidor(**{C: POR_PARTE[parte] + dela})
         s = servico(arm, rede, agora=c.agora, ia_com_limite=True)
         iniciar(s, P2, site(7, C))
         s.executar(run)
@@ -107,7 +193,8 @@ def test_issue_562_outro_cnpj_na_leitura_reaproveitada_continua_aceito(tmp_path)
     with abrir(tmp_path) as arm:
         c = Cenario(arm, com_ia=False)
         dela = pagina(taxID=OUTRO_CNPJ, telephone="(11) 5555-0133")
-        lida = ler_antes(arm, c, 8, C, Servidor(**{C: PARTES[0] + dela}))
+        rede = Servidor(**{C: POR_PARTE["script"] + dela})
+        lida = ler_antes(arm, c, 8, C, rede)
         [run] = nova_prospeccao(arm, P2, (7,), cnpj=OUTRO_CNPJ)
     apagar(tmp_path, c.alvo)
     with abrir(tmp_path) as arm:
@@ -128,12 +215,79 @@ def test_issue_562_empresa_liberada_com_o_cnpj_na_pagina_continua_aceita(tmp_pat
     apagar(tmp_path, empresa)
     desfazer_exclusao(tmp_path, WS, empresa, autor="Pessoa")
     with abrir(tmp_path) as arm:
-        rede = Servidor(**{C: PARTES[0] + "<p>Loja aberta.</p>"})
+        rede = Servidor(**{C: POR_PARTE["texto"] + "<p>Loja aberta.</p>"})
         s = servico(arm, rede, agora=c.agora, ia_com_limite=True)
         iniciar(s, P2, site(7, C))
         s.executar(run)
         assert s.ler(run).estado == "concluida"
         assert rede.pedidos and do_run(arm, run)
+
+
+def test_issue_562_empresa_liberada_na_leitura_reaproveitada_continua_aceita(tmp_path):
+    with abrir(tmp_path) as arm:
+        c = Cenario(arm, com_ia=False)
+        empresa = empresa_de(arm, c.alvo)
+        rede = Servidor(**{C: POR_PARTE["script"] + "<p>Loja aberta.</p>"})
+        lida = ler_antes(arm, c, 8, C, rede)
+        [run] = nova_prospeccao(arm, P2, (7,))
+    apagar(tmp_path, empresa)
+    desfazer_exclusao(tmp_path, WS, empresa, autor="Pessoa")
+    with abrir(tmp_path) as arm:
+        rede = Servidor()
+        s = servico(arm, rede, agora=c.agora)
+        iniciar(s, P2, site(7, C))
+        s.executar(run)
+        assert s.ler(run).estado == "concluida"
+        assert not rede.pedidos  # veio do reúso
+        assert lida in guardadas(arm)
+
+
+@pytest.mark.parametrize(
+    "cnpj, recusa",
+    [
+        pytest.param(FILIAL, True, id="verificador-certo"),
+        pytest.param(
+            FILIAL[:-1] + str((int(FILIAL[-1]) + 1) % 10),
+            False,
+            id="verificador-errado",
+        ),
+    ],
+)
+def test_issue_562_na_empresa_excluida_so_o_cnpj_com_verificador_certo_liga(
+    tmp_path, cnpj, recusa
+):
+    with abrir(tmp_path) as arm:
+        c = Cenario(arm, com_ia=False)
+        empresa = empresa_de(arm, c.alvo)
+        [run] = nova_prospeccao(arm, P2, (7,))
+    apagar(tmp_path, empresa)
+    with abrir(tmp_path) as arm:
+        rede = Servidor(**{C: f"<p>CNPJ {cnpj}</p><p>Loja aberta.</p>"})
+        s = servico(arm, rede, agora=c.agora, ia_com_limite=True)
+        iniciar(s, P2, site(7, C))
+        s.executar(run)
+        assert rede.pedidos
+        if recusa:
+            recusada(s, run)
+        else:
+            assert s.ler(run).estado == "concluida" and do_run(arm, run)
+
+
+def test_issue_562_o_cnpj_do_alvo_dividido_no_texto_da_pagina_liga_a_leitura(tmp_path):
+    dividido = (
+        f'<p>CNPJ <a href="/x">{ESCRITO[:3]}</a> <script>a()</script>'
+        f"{ESCRITO[3:7]} {ESCRITO[7:]}</p>"
+    )
+    with abrir(tmp_path) as arm:
+        c = Cenario(arm, com_ia=False)
+        [run] = nova_prospeccao(arm, P2, (7,))
+    apagar(tmp_path, c.alvo)
+    with abrir(tmp_path) as arm:
+        rede = Servidor(**{C: dividido + "<p>Loja aberta.</p>"})
+        s = servico(arm, rede, agora=c.agora, ia_com_limite=True)
+        iniciar(s, P2, site(7, C))
+        s.executar(run)
+        recusada(s, run)
 
 
 def test_issue_562_pagina_que_o_sift_nao_guarda_nao_liga_a_leitura(tmp_path):
@@ -142,7 +296,7 @@ def test_issue_562_pagina_que_o_sift_nao_guarda_nao_liga_a_leitura(tmp_path):
         [run] = nova_prospeccao(arm, P2, (7,))
     apagar(tmp_path, c.alvo)
     with abrir(tmp_path) as arm:
-        rede = EmTexto(**{C: PARTES[0]})
+        rede = EmTexto(**{C: f'<img alt="CNPJ {ESCRITO}">'})
         s = servico(arm, rede, agora=c.agora, ia_com_limite=True)
         iniciar(s, P2, site(7, C))
         s.executar(run)
@@ -150,10 +304,89 @@ def test_issue_562_pagina_que_o_sift_nao_guarda_nao_liga_a_leitura(tmp_path):
         assert rede.pedidos and not do_run(arm, run)
 
 
-def test_issue_562_cnpj_do_alvo_numa_pagina_longa_e_achado():
-    escrito = ESCRITO.replace("/", "%2F")
-    longa = f'<img alt="CNPJ {escrito}">' + "x" * 200_000 + "\ufdfa" * 20_000
-    assert cnpjs_da_pagina(longa) == {CNPJ}
+def test_issue_562_o_cnpj_do_alvo_e_achado_em_cada_parte_com_cada_escrita():
+    sumidos = []
+    for forma in _FORMAS:
+        escrito = "".join(
+            c if c.isdigit() else forma.format(c=c, o=ord(c)) for c in ESCRITO
+        )
+        for n, codificacoes in enumerate(_CODIFICACOES):
+            codificado = _codificado(escrito, codificacoes)
+            sumidos += [
+                (forma, n, parte)
+                for parte, molde in MOLDES.items()
+                if CNPJ not in cnpjs_da_pagina(molde % codificado)
+            ]
+
+    assert sumidos == []
+
+
+def test_issue_562_o_cnpj_do_alvo_com_ate_tres_sinais_entre_os_digitos_e_achado():
+    um_de_cada, _ = _categorias()
+    sinais = [c for categoria, c in um_de_cada.items() if categoria[0] not in "LN"]
+    sinais += " ./-_*,:|~\xb7\u2022\u2044\u2215\u2013\U0001f600"
+    sumidos = [
+        (ascii(c), k, parte)
+        for c in sinais
+        for k in (1, 2, 3)
+        for parte in ("texto", "atributo", "script")
+        if CNPJ not in cnpjs_da_pagina(MOLDES[parte] % (c * k).join(CNPJ))
+    ]
+    sumidos += [
+        (letra, parte)
+        for letra in "nrtbfv"
+        for parte, molde in MOLDES.items()
+        if CNPJ
+        not in cnpjs_da_pagina(molde % (_BARRA + letra).join((CNPJ[:8], CNPJ[8:])))
+    ]
+
+    assert sumidos == []
+
+
+@pytest.mark.parametrize(
+    "escrito",
+    [
+        pytest.param(OUTRO_CNPJ, id="outro-cnpj"),
+        pytest.param(
+            ESCRITO[:-1] + str((int(ESCRITO[-1]) + 1) % 10), id="verificador-errado"
+        ),
+        pytest.param("9" + ESCRITO, id="digito-antes"),
+        pytest.param(ESCRITO + "5", id="digito-depois"),
+        pytest.param(ESCRITO.replace("/", "a"), id="letra-no-meio"),
+        pytest.param("****".join(CNPJ), id="quatro-sinais"),
+    ],
+)
+def test_issue_562_so_os_14_digitos_do_alvo_em_ordem_contam(escrito):
+    achado_em = [
+        parte
+        for parte, molde in MOLDES.items()
+        if CNPJ in cnpjs_da_pagina(molde % escrito)
+    ]
+
+    assert achado_em == []
+
+
+@pytest.mark.parametrize(
+    "parte",
+    [
+        f"<p><b>{CNPJ[:2]} {CNPJ[2:5]}</b> <i>{CNPJ[5:8]} {CNPJ[8:12]} {CNPJ[12:]}</i></p>",
+        f'<img alt="Sala 12 {ESCRITO}">',
+        f'<img alt="{ESCRITO}\xb9">',
+        MOLDES["atributo"] % ESCRITO.replace("/", "&lt;b&gt;&lt;/b&gt;/"),
+        MOLDES["script"] % _em_metades(ESCRITO),
+        f'<img alt="CNPJ {ESCRITO.replace("/", "%2F")}">'
+        + "x" * 200_000
+        + "\ufdfa" * 20_000,
+        f"<p>\\u{{FFFFFF}} &#{'9' * 5_000}; {ESCRITO}</p>",
+        f"<p>CNPJ {'  ./- '.join(CNPJ)}</p>",
+        f"<p>{ESCRITO[:6]}<!-- > -->{ESCRITO[6:]}</p>",
+        MOLDES["texto"] % ESCRITO.replace("/", _BARRA + "u005C" * 4 + "u002F"),
+        f'<img alt="{ESCRITO[:6]}' + "\u200b" * 4 + f'{ESCRITO[6:]}\u200b5">',
+    ],
+    ids=[f"parte-{n}" for n in range(1, 12)],
+)
+def test_issue_562_o_cnpj_do_alvo_e_achado_na_pagina(parte):
+    assert CNPJ in cnpjs_da_pagina(parte)
 
 
 @pytest.mark.parametrize(
@@ -163,12 +396,11 @@ def test_issue_562_cnpj_do_alvo_numa_pagina_longa_e_achado():
         '<meta content="0800 123 4567{c}{n}">',
         '<meta content="0800 123 4567{c}{inicio}\u200b{fim}">',
     ],
-    ids=NOMES[:3],
+    ids=["parte-1", "parte-2", "parte-3"],
 )
 def test_issue_562_cnpj_do_alvo_e_achado_seja_qual_for_o_texto_ao_lado(molde):
-    todos = [chr(i) for i in range(sys.maxunicode + 1) if not 0xD800 <= i <= 0xDFFF]
-    um_de_cada = {unicodedata.category(c): c for c in todos}.values()
-    vizinhos = {c for c in todos if unicodedata.category(c) == "Cf"} | set(um_de_cada)
+    um_de_cada, invisiveis = _categorias()
+    vizinhos = invisiveis | set(um_de_cada.values())
 
     sumidos = [
         ascii(c)

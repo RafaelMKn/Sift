@@ -1,5 +1,6 @@
 """Exclusão de contato (#477): o que é o contato do alvo e o que só se parece. Só dados sintéticos."""
 
+import html
 import json
 import sqlite3
 import sys
@@ -12,7 +13,7 @@ from exclusao_suporte import EMAIL, SITE, TEL, WS_A, Banco, linhas, tem_contato
 
 from raio_x.contatos import extrair_contatos
 from raio_x.empresas import Alvo, ServicoEmpresas
-from raio_x.execucao.exclusao_contato import _Contatos, apagar_contato
+from raio_x.execucao.exclusao_contato import _Contatos, _na_pagina, apagar_contato
 from raio_x.exportar.texto import legivel
 from raio_x.listas.bloqueio import MotivoDoBloqueio, TipoDeBloqueio
 from raio_x.observacoes import ServicoObservacoes
@@ -543,8 +544,12 @@ def _lidos_na_pagina(html: str) -> set[str]:
 
 def test_issue_562_todo_contato_do_alvo_que_o_produto_le_conta():
     todos = [chr(i) for i in range(sys.maxunicode + 1) if not 0xD800 <= i <= 0xDFFF]
-    um_de_cada = {unicodedata.category(c): c for c in todos}.values()
-    vizinhos = {c for c in todos if legivel(c) != c} | set(um_de_cada)
+    # Um por classe: a categoria do caractere e as categorias do que ele vira quando lido.
+    classes = {
+        (unicodedata.category(c), *map(unicodedata.category, legivel(c))): c
+        for c in todos
+    }
+    vizinhos = set(classes.values()) | set(_AO_LADO)
     contatos = _Contatos()
     contatos.juntar("telefone", _CELULAR)
     contatos.juntar("telefone", "(11) 5555-0199")
@@ -666,3 +671,128 @@ def test_issue_562_o_que_o_produto_le_no_texto_inteiro_conta():
     assert _EMAIL_LIDO in _o_extrator_le(texto)
 
     assert contatos.tem(texto)
+
+
+_SITE_DA_EMPRESA = "https://empresa.example/"
+# Os campos do dado estruturado que o produto lê: o tipo de valor e como o campo o leva.
+_CAMPOS_DO_DADO = {
+    "telephone": ("fone", lambda v: v),
+    "email": ("email", lambda v: v),
+    "contactPoint": ("fone", lambda v: {"@type": "ContactPoint", "telephone": v}),
+    "sameAs": ("fone", lambda v: [f"https://wa.me/{v}"]),
+}
+# As outras partes da página que o produto lê.
+_NA_PAGINA = {
+    "texto": ("fone", "<p>Fone {}</p>"),
+    "texto-whatsapp": ("fone", "<p>WhatsApp: {}</p>"),
+    "link-tel": ("fone", '<a href="tel:{}">ligue</a>'),
+    "link-mailto": ("email", '<a href="mailto:{}">escreva</a>'),
+    "link-wa": ("zap", '<a href="https://wa.me/{}">zap</a>'),
+    "link-api": ("zap", '<a href="https://api.whatsapp.com/send?phone={}">zap</a>'),
+    "link-lista": ("zap", '<a href="https://zap.example.com/send?phone={}">zap</a>'),
+}
+
+
+def _paginas_de_cada_parte(valores):
+    """(parte, valor, página) de cada valor em cada parte, o dado nos três tipos de nó."""
+    for campo, (tipo, levar) in _CAMPOS_DO_DADO.items():
+        for n, site in enumerate((None, _SITE_DA_EMPRESA, "https://outra.example/")):
+            for valor in valores[tipo]:
+                no = {"@type": "Store", "name": "Loja", campo: levar(valor)}
+                no |= {"url": site} if site else {}
+                dado = json.dumps(no, ensure_ascii=False)
+                bloco = f'<script type="application/ld+json">{dado}</script>'
+                yield f"{campo}-{n}", valor, bloco
+    for parte, (tipo, molde) in _NA_PAGINA.items():
+        for valor in valores[tipo]:
+            yield parte, valor, molde.format(html.escape(valor))
+
+
+def _o_produto_le_o_alvo(pagina: str, contatos: _Contatos) -> bool:
+    lido = extrair(_SITE_DA_EMPRESA, pagina)
+    numeros = (*lido.telefones, *lido.whatsapps)
+    return (
+        any(c.valor.lstrip("+") == "5511955550199" for c in numeros)
+        or any(c.valor.casefold() == _EMAIL_LIDO for c in lido.emails)
+        or any(contatos.tem(c.valor) for c in lido.json_ld)
+    )
+
+
+def test_issue_562_em_cada_parte_da_pagina_o_contato_do_alvo_que_o_produto_le_conta(
+    monkeypatch,
+):
+    # Outro endereço de WhatsApp, em domínio reservado, posto na lista que o produto lê.
+    hosts = {"api.whatsapp.com", "zap.example.com"}
+    monkeypatch.setattr("raio_x.site.extracao._HOSTS_WHATSAPP", hosts)
+    contatos = _Contatos()
+    contatos.juntar("telefone", _CELULAR)
+    contatos.juntar("email", _EMAIL_LIDO)
+    todos = [chr(i) for i in range(sys.maxunicode + 1) if not 0xD800 <= i <= 0xDFFF]
+    um_de_cada = {unicodedata.category(c): c for c in todos}.values()
+    vizinhos = sorted(set(um_de_cada) | set(_AO_LADO))
+    espacos = (("  ", "-"), ("\u00a0 ", "\r\n "))
+    zap = "5511955550199"
+    valores = {
+        "fone": [
+            valor
+            for a, b in espacos
+            for fone in [f"(11){a}95555{b}0199"]
+            for c in vizinhos
+            for valor in (f"{fone}{c}24h", f"0800 123 4567{c}{fone}")
+        ],
+        "email": [
+            valor
+            for a, _ in espacos
+            for c in vizinhos
+            for valor in (f"{_EMAIL_LIDO}{c}x", f"x{a}{c}{_EMAIL_LIDO}")
+        ],
+        "zap": [
+            f"{mais}{zap}{fim}"
+            for mais in ("", "+")
+            for fim in ("", "/", "?text=oi", "&text=1")
+        ]
+        + [
+            f"{zap}{meio}{c}24h"
+            for meio in ("?text=oi", "&text=1", "#")
+            for c in vizinhos
+        ],
+    }
+
+    lidas, perdidas = set(), []
+    for parte, valor, trecho in _paginas_de_cada_parte(valores):
+        pagina = f"<html><body>{trecho}</body></html>"
+        if _o_produto_le_o_alvo(pagina, contatos):
+            lidas.add(parte)
+            if not _na_pagina(contatos, pagina):
+                perdidas.append((parte, ascii(valor)))
+
+    dos_dados = {f"{campo}-{n}" for campo in _CAMPOS_DO_DADO for n in range(3)}
+    assert lidas == dos_dados | set(_NA_PAGINA)
+    assert perdidas[:20] == []
+
+
+@pytest.mark.parametrize(
+    "fim, sai",
+    [
+        pytest.param("0199", True, id="do-alvo"),
+        pytest.param("0198", False, id="de-outro"),
+    ],
+)
+def test_issue_562_a_pagina_com_o_telefone_do_alvo_num_dado_do_site_sai(
+    tmp_path, fim, sai
+):
+    alvo = _so_o_alvo(tmp_path, telefone=_CELULAR)
+    campo = f'"telephone": "(11)  95555-{fim}\u200b24h"'
+    pagina = _com_pagina(tmp_path, alvo, _ld(campo))
+
+    apagar_contato(tmp_path, WS_A, alvo, autor="Pessoa", confirmar=True)
+
+    assert (pagina not in _paginas(tmp_path)) is sai
+
+
+def test_issue_562_o_telefone_do_alvo_depois_de_muitos_outros_conta():
+    contatos = _Contatos()
+    contatos.juntar("telefone", _CELULAR)
+    outros = " / ".join(f"(11) 9400{n}-000{n}" for n in range(1, 7))
+
+    assert contatos.tem(f"{outros} / {_CELULAR}\u200b0800 123 4567")
