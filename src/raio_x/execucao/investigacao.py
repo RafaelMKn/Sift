@@ -2,6 +2,7 @@
 
 import copy
 import json
+import logging
 import time
 from collections.abc import Callable, Sequence
 from contextlib import nullcontext, suppress
@@ -24,12 +25,19 @@ from raio_x.empresas import ServicoEmpresas
 from raio_x.erros import ReferenciaInexistente
 from raio_x.execucao.captura import (
     LeitorComCaptura,
+    conteudo_para_snapshot,
     limites_do_transporte,
     registrar_leitura,
 )
 from raio_x.execucao.ciclo import Ciclo
 from raio_x.execucao.eventos import agora_utc, instante_iso, novo_id
-from raio_x.execucao.exclusao_contato import Reconhecedor, descartar_lidas
+from raio_x.execucao.exclusao_contato import (
+    PrazoDaConferenciaVencido,
+    Reconhecedor,
+    cnpjs_da_pagina,
+    descartar_lidas,
+    retomar_descarte,
+)
 from raio_x.execucao.fila import Fila
 from raio_x.execucao.grafo import ServicoGrafo
 from raio_x.execucao.investigacao_limites import LimitesDaInvestigacao
@@ -70,6 +78,7 @@ from raio_x.execucao.prospeccao_modelo import (
     ProspeccaoInexistente,
 )
 from raio_x.guardrails_url import avaliar_url
+from raio_x.observabilidade import NOME_LOGGER
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.orquestracao import (
     BudgetLedger,
@@ -89,6 +98,8 @@ from raio_x.site.extracao import Campo
 from raio_x.site.manifesto import FONTE_SITES, MANIFESTO
 from raio_x.site.rede import Resolvedor, resolver_sistema
 from raio_x.site.transporte import EstadoPorDominio, Limites, Transporte
+
+_LOG = logging.getLogger(f"{NOME_LOGGER}.execucao")
 
 
 class _FilaInvestigacao(Fila):
@@ -608,18 +619,22 @@ class ServicoInvestigacao:
         linha = self._alvo(run) if reconhecedor.apagados else None
         if not linha:
             return False
-        paginas = leitura.paginas if leitura else ()
+        ligacao = reconhecedor.candidato(linha)
+        # Na página, só se procuram os CNPJs das empresas que ainda podem se ligar (#562).
+        das_excluidas = {cnpj for cnpj, _ in ligacao.outros.values() if cnpj}
+        raizes = {cnpj[:8] for cnpj in das_excluidas}
+        cnpjs: set[str] = set()
+        for p in leitura.paginas if leitura else ():
+            if p.dados:  # só a página que seria guardada, inteira
+                cnpjs.update(c.valor for c in p.dados.cnpjs if isinstance(c, Campo))
+                conteudo = conteudo_para_snapshot(p.pagina).decode()
+                try:
+                    cnpjs |= cnpjs_da_pagina(conteudo, raizes)
+                except PrazoDaConferenciaVencido:
+                    cnpjs |= das_excluidas  # página não conferida conta como dúvida
+                    break
         # Uma página só segue redirecionamento dentro do próprio domínio; os de fora estão em `vistos`.
-        alvos = reconhecedor.candidato(linha).alvos(
-            {dominio, *vistos},
-            {
-                c.valor
-                for p in paginas
-                if p.dados
-                for c in p.dados.cnpjs
-                if isinstance(c, Campo)
-            },
-        )
+        alvos = ligacao.alvos({dominio, *vistos}, cnpjs)
         if not alvos:
             return False
         analises = AnaliseSqlite(self.arm, self.ws)
@@ -920,6 +935,7 @@ class ServicoInvestigacao:
         )
 
     def proxima(self) -> str | None:
+        self._retomar_descarte()
         if self.transporte is None:
             return None
         agora = self.agora()
@@ -966,6 +982,16 @@ class ServicoInvestigacao:
             lidas[p] = self._meta_atingida(p)
         return lidas[p]
 
+    def _retomar_descarte(self) -> None:
+        """A falha fica no log, sem a mensagem, e não segura a fila: a volta seguinte tenta."""
+        try:
+            retomar_descarte(self.arm, self.ws, agora=self.agora)
+        except Exception as erro:  # noqa: BLE001 — a mensagem pode repetir o contato.
+            _LOG.warning(
+                "descarte_por_exclusao_pendente",
+                extra={"tipo_erro": type(erro).__name__},
+            )
+
     def _cancelar_sem_ler(self, run: str, alvos: set[tuple[str, str]]) -> None:
         """Cancela sem ler o site e descarta o que a investigação já tinha guardado (#477)."""
         analises = AnaliseSqlite(self.arm, self.ws)
@@ -975,6 +1001,7 @@ class ServicoInvestigacao:
 
     def executar(self, investigation_run_id: str) -> None:
         run = investigation_run_id
+        self._retomar_descarte()
         if self.transporte is None:
             return
         if self.analise is not None:

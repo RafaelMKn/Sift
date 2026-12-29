@@ -17,15 +17,20 @@ import io
 import json
 import os
 import re
+import sys
+import unicodedata
 import zipfile
 from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cached_property
+from html import unescape
+from itertools import batched
 from pathlib import Path
+from time import thread_time
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from extruct.jsonld import JsonLdExtractor
 
@@ -73,6 +78,7 @@ from raio_x.qualificacao.servico import _impressao as _impressao_da_qualificacao
 from raio_x.site.extracao import (
     ExtracaoInvalida,
     _blocos_json_ld,
+    _compactar,
     _Leitura,
     _ler_arvore,
     _pedacos_da_pagina,
@@ -94,6 +100,30 @@ _OUTRO_NUMERO = re.compile(
 )
 # CEP escrito sem a palavra; com um DDD antes, o mesmo formato é telefone.
 _CEP_SOLTO = re.compile(r"(?<![0-9])[0-9]{2}\.?[0-9]{3}-[0-9]{3}(?![0-9]|[.-][0-9])")
+# A escrita de um CNPJ: os 14 dígitos corridos, ou com a raiz separada da filial.
+_CNPJ_ESCRITO = re.compile(
+    r"[0-9]{14}"
+    r"|[0-9]{2}(?: *[.-] *| +)?[0-9]{3}(?: *[.-] *| +)?[0-9]{3}(?: *[/-] *| +)"
+    r"[0-9]{4}(?: *- *| +)?[0-9]{2}"
+)
+# No texto em que se procura o CNPJ (#562), o que não é letra de A a Z nem dígito vira espaço, e
+# os espaços seguidos viram um só. A troca é feita em bytes, que é o jeito rápido.
+_SINAIS = bytes(b if b < 128 and chr(b).isalnum() else ord(" ") for b in range(256))
+_ESPACOS = re.compile(rb"  ++")
+# A marca de HTML, do `<` ao `>` seguinte, conta como separador. Lê-se também a marca mais
+# curta, do último `<` ao `>`.
+_MARCA = re.compile(r"<[^>]*+>")
+_MARCA_CURTA = re.compile(r"<[^<>]*+>")
+# Um caractere escrito como em JSON e JavaScript. Cada volta tira uma camada de barras.
+_ESCAPE = re.compile(
+    r"\\(?:u\{([0-9a-fA-F]++)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})"
+    r"|([nrtbfv])|([0-3][0-7]{0,2}|[4-7][0-7]?)|(.))",
+    re.DOTALL,
+)
+# O endereço como o `escape()` do JavaScript também escreve.
+_PORCENTO_U = re.compile(r"%u([0-9a-fA-F]{4})")
+_REFERENCIA_DECIMAL = re.compile(r"&#([0-9]++);?")
+_CAMADAS = 5  # codificações uma dentro da outra
 _DDD_ANTES = re.compile(r"(?:\(0?[1-9][0-9]\) ?|(?<![0-9])0?[1-9][0-9][ -])$")
 _DDD_DEPOIS = re.compile(r" ?\(0?([1-9][0-9])\)(?! ?[0-9])")
 # O que pode vir antes do número no mesmo grupo de dígitos: país, tronco e operadora.
@@ -105,8 +135,13 @@ _EXTENSAO = re.compile(r"\.[A-Za-z]{2,5}$")
 # O export não lê texto grande demais (#530); uma página ou um arquivo são lidos por partes.
 _PARTE = 100_000
 _SOBRA = 1_000  # o contato partido na divisa aparece inteiro na parte anterior
-# Entre os textos lidos de uma página: nenhum reconhecedor junta o de antes com o de depois.
+# Entre os textos lidos de uma página: nenhum reconhecedor de contato junta o de antes com o de
+# depois. O CNPJ com sinais entre os dígitos pode atravessar (#562): só recusa a mais, e só com
+# os 14 dígitos dele em ordem.
 _ENTRE_TEXTOS = "\n|\n"
+# A conferência de uma página tem limite de tempo (#562): a que passa dele conta como dúvida.
+_LIMITE_DE_CPU_POR_PAGINA_S = 30
+_ACHADOS_POR_OLHADA = 2_000  # na busca, de quantos em quantos achados se olha o limite
 AVISO_DO_HISTORICO = (
     "O contato do alvo está no histórico de vendas guardado. Abra o Sift, remova o histórico"
     " de vendas, pare o Sift e repita o comando."
@@ -198,6 +233,15 @@ def _cnpj(digitos: str) -> bool:
     return True
 
 
+def _so_cnpj(escrito: str, digitos: str) -> bool:
+    """Confere, está escrito como CNPJ e o produto não lê telefone no trecho."""
+    return bool(
+        _CNPJ_ESCRITO.fullmatch(escrito.lstrip("("))
+        and _cnpj(digitos)
+        and not extrair_contatos(escrito)["telefones"]
+    )
+
+
 def _barras(achado: re.Match[str]) -> str:
     return "|" * len(achado[0])
 
@@ -286,7 +330,10 @@ def _lidos_da_pagina(html: str) -> Iterator[str]:
     extrator = JsonLdExtractor()
     for bloco in _blocos_json_ld(arvore, _Leitura()):
         with suppress(ValueError, RecursionError):
-            yield from _valores(extrator.extract_items(bloco))
+            for valor in _valores(extrator.extract_items(bloco)):
+                yield valor
+                if (junto := _compactar(valor)) != valor:  # o produto lê assim (#562)
+                    yield junto
     limpar_arvore(arvore)
     yield from (p.texto for p in _pedacos_da_pagina(arvore, set())[0])
     # A análise lê com espaço entre as marcas; o extrator, sem.
@@ -452,8 +499,8 @@ class _Contatos:
                 for g in _GRUPO.finditer(trecho[0])
             ]
             digitos = "".join(g for g, _, _ in grupos)
-            # Nenhum telefone conhecido tem menos de 8 dígitos; 14 válidos são um CNPJ.
-            if len(digitos) < 8 or (len(digitos) == 14 and _cnpj(digitos)):
+            # Nenhum telefone conhecido tem menos de 8 dígitos; um CNPJ não é telefone.
+            if len(digitos) < 8 or _so_cnpj(trecho[0], digitos):
                 continue
             yield from self._inteiros_em(texto, grupos)
             yield from self._locais_em(texto, grupos)
@@ -465,17 +512,44 @@ class _Contatos:
         return achados
 
     def tem(self, texto: str) -> bool:
-        """Lê como o export lê (#463). O que não dá para ler conta como contato."""
+        """Lê como o export lê (#463) e como o extrator lê (#562).
+
+        O que não dá para ler conta como contato.
+        """
         if not self:
             return False
         for parte in _partes(texto):
             lidas = leituras(parte)
-            if lidas is None or self._em_alguma(lidas):
+            if lidas is None or self._em_alguma(lidas) or self._o_extrator_le(parte):
                 return True
-        return self._em_alguma(map(legivel, _folhas(texto)))
+        folhas = [*_folhas(texto)]
+        return self._em_alguma(map(legivel, folhas)) or any(
+            map(self._o_extrator_le, folhas)
+        )
 
     def _em_alguma(self, lidas: Iterable[str]) -> bool:
         return any(self._trechos(c) or self._trechos(arroba_desfeita(c)) for c in lidas)
+
+    def _o_extrator_le(self, texto: str) -> bool:
+        """O extrator do produto, no texto como está, devolve um contato do alvo."""
+        # O texto inteiro é a leitura do produto; os lotes passam do limite dela.
+        for lote in dict.fromkeys((texto, *_em_lotes(_limpar(texto)))):
+            achados = extrair_contatos(lote)
+            if any(self._e_telefone(t["e164"]) for t in achados["telefones"]):
+                return True
+            if any(e["email"] in self._padroes for e in achados["emails"]):
+                return True
+        return False
+
+    def _e_telefone(self, e164: str) -> bool:
+        """O número que o extrator devolve é um dos telefones do alvo."""
+        if len(e164) in (12, 13) and e164.startswith("55"):
+            ddd, local = e164[2:4], e164[4:]
+            return any(
+                dele in ("", ddd) and local in {numero, _sem_o_nono(numero) or numero}
+                for dele, numero in self._telefones
+            )
+        return e164.lstrip("0") in self._outros
 
     # -------------------------------------------------------------- tirar
     def _trocar(self, texto: str) -> str:
@@ -558,6 +632,160 @@ def _na_pagina(contatos: _Contatos, pagina: str) -> bool:
     if contatos.tem(pagina):
         return True
     return contatos.tem(_ENTRE_TEXTOS.join(_lidos_da_pagina(pagina)))
+
+
+def _separando_invisiveis(texto: str) -> str:
+    """O texto com um espaço no lugar de cada caractere invisível."""
+    invisiveis = (c for c in set(texto) if unicodedata.category(c) == "Cf")
+    return texto.translate({ord(c): " " for c in invisiveis})
+
+
+def _caractere(achado: re.Match[str]) -> str:
+    """O que um `_ESCAPE` escreve."""
+    if hexa := achado[1] or achado[2] or achado[3]:
+        numero = int(hexa, 16)
+        return chr(numero) if numero <= sys.maxunicode else " "
+    if achado[4]:  # \n, \r, \t, \b, \f e \v só separam
+        return " "
+    return chr(int(achado[5], 8)) if achado[5] else achado[6]
+
+
+def _sem_entidades(texto: str) -> str:
+    try:
+        return unescape(texto)
+    except ValueError:  # uma referência com dígitos demais para virar número
+        curtas = _REFERENCIA_DECIMAL.sub(
+            lambda r: f"&#{r[1].lstrip('0')[:8] or 0};", texto
+        )
+        return unescape(curtas)
+
+
+def _em_inteiros(texto: str) -> str:
+    """O JSON escreve alguns caracteres em duas metades, que aqui voltam a ser um só."""
+    return texto.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def _sem_endereco(texto: str) -> str:
+    texto = _PORCENTO_U.sub(lambda achado: chr(int(achado[1], 16)), texto)
+    return _em_inteiros(unquote(texto))
+
+
+def _sem_barras(texto: str) -> str:
+    return _em_inteiros(_ESCAPE.sub(_caractere, texto))
+
+
+def _voltas(texto: str) -> Iterator[str]:
+    """O texto como está e depois de desfazer, em cada volta, cada codificação.
+
+    São as de endereço, de HTML e de JSON e JavaScript, mesmo uma dentro da outra.
+    """
+    yield texto
+    for _ in range(_CAMADAS):
+        antes = texto
+        for desfazer in (_sem_endereco, _sem_entidades, _sem_barras):
+            if (novo := desfazer(texto)) != texto:
+                texto = novo
+                yield texto
+        if texto == antes:
+            return
+
+
+def _com_e_sem_marcas(texto: str) -> Iterable[str]:
+    """O texto como está e com um espaço no lugar das marcas de HTML."""
+    # Só há marca até o último `>`; o que vem depois entra como está.
+    fim = texto.rfind(">") + 1
+    marcado, resto = texto[:fim], texto[fim:]
+    sem = (marca.sub(" ", marcado) + resto for marca in (_MARCA, _MARCA_CURTA))
+    return dict.fromkeys((texto, *sem))
+
+
+def _arvore_de(raizes: set[str]) -> str:
+    """O padrão das raízes, com os começos iguais escritos uma vez só."""
+    ramos = []
+    for digito in sorted({raiz[0] for raiz in raizes if raiz}):
+        resto = _arvore_de({raiz[1:] for raiz in raizes if raiz[:1] == digito})
+        ramos.append(f"{digito} ?{resto}" if resto else digito)
+    return f"(?:{'|'.join(ramos)})" if ramos else ""
+
+
+def _cnpj_das_raizes(raizes: set[str]) -> re.Pattern[bytes]:
+    """Um CNPJ de uma dessas raízes num texto lido, a partir de qualquer grupo de dígitos.
+
+    Os 14 dígitos em ordem, sem letra de A a Z nem outro dígito entre eles, com quaisquer outros
+    caracteres no meio, em qualquer quantidade: juntados os sinais, no máximo um espaço.
+    """
+    # Começar por um dos primeiros dígitos deixa saltar depressa o resto do texto. Dali o padrão
+    # volta um caractere e lê o CNPJ sem o consumir, para achar também os sobrepostos.
+    primeiros = "".join(sorted({raiz[0] for raiz in raizes}))
+    padrao = (
+        rf"[{primeiros}](?<![0-9].)"
+        rf"(?<=(?=({_arvore_de(raizes)}(?: ?[0-9]){{6}})(?![0-9])).)"
+    )
+    return re.compile(padrao.encode())
+
+
+class PrazoDaConferenciaVencido(Exception):
+    """A página não pôde ser conferida dentro do limite de tempo."""
+
+
+def _prazo_da_pagina() -> Callable[[], None]:
+    """Começa a contar o limite de uma página; o que devolve olha se ele venceu."""
+    inicio = thread_time()  # tempo de CPU desta thread, e não de relógio
+
+    def olhar() -> None:
+        if thread_time() - inicio > _LIMITE_DE_CPU_POR_PAGINA_S:
+            raise PrazoDaConferenciaVencido
+
+    return olhar
+
+
+def _achados_no_texto(
+    escrita: re.Pattern[bytes], texto: bytes, olhar_o_prazo: Callable[[], None]
+) -> Iterator[str]:
+    """Os CNPJs escritos num texto lido, com o limite olhado a cada lote de achados."""
+    for lote in batched(escrita.finditer(texto), _ACHADOS_POR_OLHADA):
+        olhar_o_prazo()
+        yield from (a[1].replace(b" ", b"").decode() for a in lote)
+
+
+def cnpjs_da_pagina(pagina: str, raizes: Collection[str]) -> set[str]:
+    """Os CNPJs dessas raízes escritos em qualquer parte de uma página, como está e sem as
+    codificações. Sem raiz, nada é procurado. Passando do limite de tempo, levanta
+    `PrazoDaConferenciaVencido`.
+    """
+    if not raizes:
+        return set()
+    olhar_o_prazo = _prazo_da_pagina()  # conta desde o começo da chamada
+    escrita = _cnpj_das_raizes(set(raizes))
+    achados: set[str] = set()
+    procurados: set[bytes] = set()  # o resumo de cada texto já procurado, nunca o texto
+
+    def procurar(lido: str) -> None:
+        olhar_o_prazo()
+        # Cada caractere fora do ASCII vira `?`, que é um sinal como os outros.
+        texto = _ESPACOS.sub(b" ", lido.encode("ascii", "replace").translate(_SINAIS))
+        resumo = hashlib.blake2b(texto, digest_size=16).digest()
+        if resumo not in procurados:
+            procurados.add(resumo)
+            achados.update(_achados_no_texto(escrita, texto, olhar_o_prazo))
+
+    como_o_export: dict[str, None] = {}  # o que também se lê como o export lê
+    for origem in (pagina, _ENTRE_TEXTOS.join(_lidos_da_pagina(pagina))):
+        for texto in _voltas(origem):
+            # Inteiro, sem partir: entre os dígitos cabe uma sequência de qualquer tamanho.
+            for lido in _com_e_sem_marcas(texto):
+                procurar(lido)
+        como_o_export[origem] = como_o_export[_compactar(texto)] = None
+    # O export também lê os dígitos escritos de outra forma, por partes.
+    for texto in dict.fromkeys(
+        lido for t in como_o_export for lido in _com_e_sem_marcas(t)
+    ):
+        # O invisível vira espaço, em vez de sumir: não cola o CNPJ ao número do lado.
+        for parte in _partes(_separando_invisiveis(texto)):
+            olhar_o_prazo()
+            for lido in leituras(parte) or ():
+                procurar(lido)
+    return {d for d in achados if _cnpj(d)}
 
 
 def _contatos_de(tabelas: banco.Tabelas, alvo: banco.Alvo) -> _Contatos:
@@ -810,6 +1038,13 @@ def _cnpj_do_candidato(dados: str) -> str | None:
         return None
 
 
+def _site_do_cadastro(dados: str) -> str | None:
+    try:
+        return _site(json.loads(dados)["candidato"].get("dominio") or "")
+    except (KeyError, ValueError):
+        return None
+
+
 def _mesmo_cnpj(alvo: banco.Alvo, do_alvo: str | None, cnpj: str) -> bool:
     """Se o CNPJ é o do alvo. Numa `company`, ou com só a raiz de um lado, vale a raiz."""
     if do_alvo is None:
@@ -843,8 +1078,9 @@ class Reconhecedor:
     """A que alvos com exclusão em vigor uma leitura se liga (#477, item 7).
 
     Ligam direto o CNPJ do candidato e o alvo que uma análise já resolveu para a mesma
-    identidade. O site do alvo e o CNPJ dele numa página ligam também, menos quando os CNPJs
-    provam que são empresas diferentes ou quando a da leitura foi liberada com o `desfazer`.
+    identidade. O site do alvo, lido ou trazido pelo cadastro (#562), e o CNPJ dele numa
+    página ligam também, menos quando os CNPJs provam que são empresas diferentes ou quando
+    a da leitura foi liberada com o `desfazer`.
     """
 
     def __init__(
@@ -876,6 +1112,8 @@ class Reconhecedor:
             comparavel = do_alvo and proprios  # sem CNPJ de um lado, na dúvida liga
             if not comparavel or any(_mesmo_cnpj(alvo, do_alvo, c) for c in proprios):
                 outros[alvo] = (do_alvo, self._sites[alvo])
+        do_cadastro = _site_do_cadastro(linha["dados"])
+        diretos |= {a for a, (_, sites) in outros.items() if do_cadastro in sites}
         return Ligacao(diretos, outros)
 
     def _preparacoes(self, alvo: banco.Alvo) -> list[tuple[str, str, Any]]:
@@ -971,16 +1209,49 @@ def descartar_lidas(
         for s in tabelas["snapshot"].linhas
         if s["snapshot_id"] in reaproveitadas
     }
-    donos = banco.donos_das_paginas(tabelas)
-    sobra = sorted(sha for sha in candidatas if not donos.get(sha, set()) - apagados)
+    sobra = _so_de_apagados(candidatas, tabelas, apagados)
     # Pela porta da execução: eventos e ciclo só entram numa transação aberta por ela.
     with arm.execucao.transacao():
         for alvo in sorted(alvos):
             exclusao = banco.em_vigor(arm.tx, ws, alvo)
             banco.registrar_paginas(arm.tx, ws, exclusao, sobra)
         anotar()
-    if sobra:
-        arm.observacoes.descartar_por_exclusao(ws, sobra, agora())
+    _apagar_paginas(arm, ws, sobra, agora)
+
+
+def retomar_descarte(
+    arm: ArmazenamentoSqlite, ws: str, *, agora: Callable[[], datetime]
+) -> None:
+    """Apaga as páginas já anotadas numa exclusão em vigor que continuam guardadas (#562).
+
+    Parte da anotação, seja qual for o estado da investigação que a gravou. Fica a que também
+    sustenta um alvo sem exclusão. Sem página anotada e guardada, para na consulta das anotadas,
+    sem ler o Workspace. Chame fora de qualquer transação.
+    """
+    pendentes = banco.anotadas_guardadas(arm.tx, arm.snap, ws)
+    if not pendentes:
+        return
+    apagados = arm.evidencias.listar_alvos_apagados(ws)
+    sobra = _so_de_apagados(pendentes, banco.ler(arm.tx, ws), apagados)
+    _apagar_paginas(arm, ws, sobra, agora)
+
+
+def _so_de_apagados(
+    hashes: set[str], tabelas: banco.Tabelas, apagados: frozenset[banco.Alvo]
+) -> list[str]:
+    """As páginas que não sustentam nenhum alvo sem exclusão."""
+    donos = banco.donos_das_paginas(tabelas)
+    return sorted(sha for sha in hashes if not donos.get(sha, set()) - apagados)
+
+
+def _apagar_paginas(
+    arm: ArmazenamentoSqlite,
+    ws: str,
+    hashes: list[str],
+    agora: Callable[[], datetime],
+) -> None:
+    if hashes:
+        arm.observacoes.descartar_por_exclusao(ws, hashes, agora())
         banco.zerar_wal(arm.snap)
 
 
