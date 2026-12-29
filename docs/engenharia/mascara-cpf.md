@@ -32,13 +32,14 @@ ao resultado mantém o texto.
 
 ## Conferência da carga
 
-Nos registros de empresário individual da Receita, a máscara é aplicada à razão
-social e ao nome fantasia antes da gravação temporária. `nomes_mascarados` conta
-os campos que mudaram. Essa contagem não mede quantos ainda contêm dados pessoais.
+Em todo registro da Receita, de qualquer natureza jurídica, a máscara é aplicada
+à razão social e ao nome fantasia antes da gravação temporária.
+`nomes_mascarados` conta os campos que mudaram. Essa contagem não mede quantos
+ainda contêm dados pessoais.
 
 O verificador externo da [carga de teste](https://github.com/RafaelMKn/Sift/issues/116)
 deve aplicar `tem_sequencia_sensivel(nome)` aos dois campos presentes de cada
-registro de empresário individual, depois da máscara. Cada campo que retorna
+registro, de qualquer natureza jurídica, depois da máscara. Cada campo que retorna
 `True` conta uma vez, mesmo com dois achados. O relatório traz o total, sem nomes
 ou trechos. Um total positivo impede a publicação.
 

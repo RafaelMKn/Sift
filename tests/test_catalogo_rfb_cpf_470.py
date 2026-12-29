@@ -63,27 +63,27 @@ def test_issue_470_vizinhos_e_repeticao(entrada, esperado):
     assert mascarar_cpf_no_nome(esperado) == esperado
 
 
-@pytest.mark.parametrize(
-    "nome",
-    [
-        "CNPJ 00.000.000/0001-00",
-        "CNPJ 00.000.000/****-**",
-        "CNPJ 00 000 000 ****-**",
-        "Fone (11) 5555-0177",
-        "Fone (11) 9****-0177",
-        "Fone 11 9xxxx-0177",
-        "Fone 119****0177",
-        "CEP 01000-000",
-        "CEP 01000-***",
-        "Loja 12345",
-        "Loja ***45",
-        "Loja *** 100 **",
-        "Exemplo *** Comércio ***",
-        "Exemplo ***.***.***-** Ltda",
-        "XXX Comércio 2000",
-        "Medida 100x200x30",
-    ],
-)
+PARES_OPOSTOS = [
+    "CNPJ 00.000.000/0001-00",
+    "CNPJ 00.000.000/****-**",
+    "CNPJ 00 000 000 ****-**",
+    "Fone (11) 5555-0177",
+    "Fone (11) 9****-0177",
+    "Fone 11 9xxxx-0177",
+    "Fone 119****0177",
+    "CEP 01000-000",
+    "CEP 01000-***",
+    "Loja 12345",
+    "Loja ***45",
+    "Loja *** 100 **",
+    "Exemplo *** Comércio ***",
+    "Exemplo ***.***.***-** Ltda",
+    "XXX Comércio 2000",
+    "Medida 100x200x30",
+]
+
+
+@pytest.mark.parametrize("nome", PARES_OPOSTOS)
 def test_issue_470_par_oposto_nao_muda(nome):
     assert mascarar_cpf_no_nome(nome) == nome
 

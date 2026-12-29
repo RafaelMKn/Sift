@@ -59,9 +59,10 @@ def test_issue_313_grafia_e_segunda_aplicacao(caso):
     assert mascarar_cpf_no_nome(saida) == saida
 
 
-@pytest.mark.parametrize(
-    "numero", ["", "24 Horas", "2026", "12345678", CNPJ, _cnpj_pontuado(CNPJ)]
-)
+CONTROLES = ["", "24 Horas", "2026", "12345678", CNPJ, _cnpj_pontuado(CNPJ)]
+
+
+@pytest.mark.parametrize("numero", CONTROLES)
 def test_issue_313_controles(numero):
     nome = f"Oficina {numero} Exemplo"
     assert mascarar_cpf_no_nome(nome) == nome
@@ -84,13 +85,13 @@ def test_issue_313_conta_cada_campo_e_preserva_cnpj(tmp_path, caplog):
 def _residuos(registros):
     """Conta resíduos do modo de teste (#116), um por campo, em uma passagem.
 
-    Recebe os registros finais do recorte, depois da máscara. Diferentemente
-    de nomes_mascarados, qualquer campo contado aqui impede a publicação.
+    Recebe os registros finais do recorte, depois da máscara, de toda natureza jurídica
+    (#572). Diferentemente de nomes_mascarados, qualquer campo contado aqui impede a
+    publicação.
     """
     return sum(
         mascara_cpf.tem_sequencia_sensivel(nome)
         for registro in registros
-        if registro["empresario_individual"]
         for nome in (registro["nome_empresarial"], registro["nome_fantasia"])
         if nome is not None
     )
@@ -104,7 +105,7 @@ def test_issue_313_modo_de_teste_detecta_escapes(caso, caplog):
     )
     assert _residuos(iter([registro])) == 1
     assert _residuos([dict(registro, nome_fantasia=f"{bruto} e {bruto}")]) == 2
-    assert _residuos([dict(registro, empresario_individual=False)]) == 0
+    assert _residuos([dict(registro, empresario_individual=False)]) == 1
     assert bruto not in caplog.text
 
 
@@ -119,11 +120,12 @@ def test_issue_313_temporarios_e_contagem_residual(tmp_path, monkeypatch):
     def conferir(con, comando, linhas):
         tabelas.add(comando.split("INTO ")[1].split()[0])
         assert bruto not in repr(linhas)
+        assert CPF not in repr(linhas)  # o da empresa que não é individual (#572)
         return gravar(con, comando, linhas)
 
     monkeypatch.setattr(rfb.disco, "gravar", conferir)
     with rfb.recorte_rfb_em_disco(**arquivos) as recorte:
-        assert recorte.nomes_mascarados == 2
+        assert recorte.nomes_mascarados == 3
         registros = list(recorte.registros())
         assert _residuos(registros) == 0
         registros[0]["nome_fantasia"] = bruto

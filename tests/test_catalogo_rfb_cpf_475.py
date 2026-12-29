@@ -130,21 +130,20 @@ NAO_MUDAM = [
 ]
 
 
-@pytest.mark.parametrize(
-    "nome",
-    NAO_MUDAM
-    + [
-        "(11) 9****-0177",
-        "11 9xxxx-0177",
-        "1195555****",
-        "R$ ***.200.300,00",
-        "R$ ***.200.300",
-        "MAX100200XX",
-        "** 000 111",
-        "⁰⁰⁰.¹¹¹",
-        "Exemplo A.N.Z. 100",
-    ],
-)
+PARES_OPOSTOS = NAO_MUDAM + [
+    "(11) 9****-0177",
+    "11 9xxxx-0177",
+    "1195555****",
+    "R$ ***.200.300,00",
+    "R$ ***.200.300",
+    "MAX100200XX",
+    "** 000 111",
+    "⁰⁰⁰.¹¹¹",
+    "Exemplo A.N.Z. 100",
+]
+
+
+@pytest.mark.parametrize("nome", PARES_OPOSTOS)
 def test_issue_475_par_oposto_nao_muda(nome):
     assert mascarar_cpf_no_nome(nome) == nome
 
@@ -173,7 +172,10 @@ def test_issue_475_texto_longo_termina_no_prazo(trecho):
     assert mascarar_cpf_no_nome(saida) == saida
 
 
-@pytest.mark.parametrize("nome", ["0001***111-x", "000112.x0001"])
+CODIGOS_PARECIDOS = ["0001***111-x", "000112.x0001"]
+
+
+@pytest.mark.parametrize("nome", CODIGOS_PARECIDOS)
 def test_issue_475_codigo_parecido_nao_muda(nome):
     # Dígito colado na frente, ou um ponto só num dos separadores: não é o desenho do CPF.
     assert mascarar_cpf_no_nome(nome) == nome

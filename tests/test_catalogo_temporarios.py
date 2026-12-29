@@ -1,18 +1,19 @@
 """Arquivos temporários da importação (#184): sem dado sem máscara e sem sobra (L-089).
 
-A leitura da RFB guarda o recorte em bancos SQLite numa pasta temporária. O nome do
-empresário individual traz o CPF e só é mascarado ao ser publicado (#129); se o banco
+A leitura da RFB guarda o recorte em bancos SQLite numa pasta temporária. Os nomes podem
+trazer o CPF e a máscara vale para toda natureza jurídica (#129, #572); se o banco
 temporário guardasse o nome bruto, a interrupção da importação deixaria o CPF no disco.
 Aqui a CLI real roda num processo novo, com um `TMPDIR` só do teste, e:
 
-- varre os arquivos temporários na transição entre a RFB e o OSM atrás de CPFs sintéticos
-  (o do empresário individual nunca pode aparecer; o de empresa comum é publicado como
-  está e por isso entra sem máscara no banco da junção, que some em seguida);
+- varre os arquivos temporários na transição entre a RFB e o OSM atrás de CPFs sintéticos,
+  do empresário individual e de empresa comum: nenhum pode aparecer;
 - encerra a própria importação nessa transição, com SIGTERM e com SIGINT, e confere que
   nada sobrou na pasta temporária;
 - simula falha de escrita no meio da junção e confere a recusa curta e a pasta limpa;
-- encerra com SIGKILL, que nenhum tratador pega: sobra o que já estava no disco, e isso não
-  tem CPF.
+- encerra com SIGKILL, que nenhum tratador pega, na transição e no meio da junção: sobra o
+  que já estava no disco, e isso não tem CPF.
+
+Cada varredura tem um controle positivo: a mesma busca acha um nome já mascarado.
 
 Só dados sintéticos: os CPFs saem de `cpf_sintetico` (verificadores inválidos de propósito).
 """
@@ -36,31 +37,39 @@ from raio_x.catalogo.rfb import CPF_MASCARA, recorte_rfb_em_disco
 
 CPF_RAZAO = cpf_sintetico(1)  # no nome empresarial do empresário individual
 CPF_FANTASIA = cpf_sintetico(2)  # no nome fantasia do mesmo empresário individual
-CPF_EMPRESA_COMUM = cpf_sintetico(
-    3
-)  # no nome fantasia de uma empresa que não é individual
-PROTEGIDOS = (CPF_RAZAO, CPF_FANTASIA)
+CPF_COMUM_FANTASIA = cpf_sintetico(3)  # no fantasia de uma empresa que não é individual
+CPF_COMUM_RAZAO = cpf_sintetico(4)  # no nome empresarial da mesma empresa
+PROTEGIDOS = (CPF_RAZAO, CPF_FANTASIA, CPF_COMUM_FANTASIA, CPF_COMUM_RAZAO)
+FANTASIA_MASCARADA = f"Filial {CPF_MASCARA}"  # controle positivo: fantasia da comum
+RAZAO_MASCARADA = f"Comércio Sintético {CPF_MASCARA}"  # razão da comum
 
 
 def _pontuado(cpf: str) -> str:
     return f"{cpf[:3]}.{cpf[3:6]}.{cpf[6:9]}-{cpf[9:]}"
 
 
+def _protegidos_nas_duas_formas() -> list[str]:
+    return [*PROTEGIDOS, *map(_pontuado, PROTEGIDOS)]
+
+
 def _rfb(pasta: Path) -> dict[str, Path]:
     """Três estabelecimentos do recorte: o individual (CPF nos dois nomes), uma empresa
-    comum com número de 11 dígitos no fantasia e um individual sem número."""
+    comum com número de 11 dígitos nos dois nomes e um individual sem número."""
     estabs = [_estab(1), _estab(2), _estab(3)]
     estabs[0][4] = f"Loja {_pontuado(CPF_FANTASIA)}"
-    estabs[1][4] = f"Filial {CPF_EMPRESA_COMUM}"
+    estabs[1][4] = f"Filial {CPF_COMUM_FANTASIA}"
     empresas = [_empresa(1, "2135"), _empresa(2, "2062"), _empresa(3, "2135")]
     empresas[0][1] = f"Empresário Sintético {CPF_RAZAO}"
+    empresas[1][1] = f"Comércio Sintético {_pontuado(CPF_COMUM_RAZAO)}"
     return _escrever_basicos(pasta, estabs, empresas)
 
 
 # ------------------------------------------------ o recorte publicado não muda de forma
 
 
-def test_issue_184_so_o_individual_tem_o_cpf_mascarado(tmp_path: Path) -> None:
+def test_issue_572_o_recorte_sai_com_o_cpf_mascarado_em_toda_natureza(
+    tmp_path: Path,
+) -> None:
     arquivos = _rfb(tmp_path / "rfb")
     with recorte_rfb_em_disco(**arquivos) as recorte:  # type: ignore[arg-type]
         registros = list(recorte.registros())
@@ -68,12 +77,13 @@ def test_issue_184_so_o_individual_tem_o_cpf_mascarado(tmp_path: Path) -> None:
     por_nome = {r["nome_empresarial"]: r for r in registros}
     individual = por_nome[f"Empresário Sintético {CPF_MASCARA}"]
     assert individual["nome_fantasia"] == f"Loja {CPF_MASCARA}"
-    comum = next(r for r in registros if r["natureza_juridica"] == "2062")
-    assert (
-        comum["nome_fantasia"] == f"Filial {CPF_EMPRESA_COMUM}"
-    )  # público, sem máscara
-    assert mascarados == 2  # razão e fantasia do individual
-    assert all(CPF_RAZAO not in json.dumps(r) for r in registros)
+    comum = por_nome[RAZAO_MASCARADA]
+    assert comum["natureza_juridica"] == "2062"
+    assert comum["nome_fantasia"] == FANTASIA_MASCARADA
+    assert mascarados == 4  # razão e fantasia do individual e da empresa comum
+    for protegido in _protegidos_nas_duas_formas():
+        assert all(protegido not in r["nome_empresarial"] for r in registros)
+        assert all(protegido not in (r["nome_fantasia"] or "") for r in registros)
 
 
 # ------------------------------------------------------------- processo novo e TMPDIR
@@ -86,30 +96,39 @@ sys.path[:0] = json.loads(sys.argv[1])
 modo, tmp = sys.argv[2], Path(sys.argv[3])
 protegidos = json.loads(sys.argv[4])
 argv = json.loads(sys.argv[5])
+controle = sys.argv[6].encode()
 from raio_x.catalogo import comandos, disco
 
 
 def varrer():
-    com_marcador, todos = [], []
+    com_marcador, com_controle, todos = [], [], []
     for pai, _, nomes in os.walk(tmp):
         for nome in nomes:
             todos.append(nome)
             dados = (Path(pai) / nome).read_bytes()
             if any(m.encode() in dados for m in protegidos):
                 com_marcador.append(nome)
-    return {"com_marcador": sorted(com_marcador), "arquivos": sorted(todos)}
+            if controle in dados:
+                com_controle.append(nome)
+    return {
+        "com_marcador": sorted(com_marcador),
+        "com_controle": sorted(com_controle),
+        "arquivos": sorted(todos),
+    }
 
 
 def anunciar(onde):
     print("VARREDURA " + json.dumps({"onde": onde, **varrer()}), flush=True)
 
 
-if modo == "escrita":
+if modo in ("escrita", "SIGKILL_juncao"):
     gravar = disco.gravar
 
     def gravar_falho(con, comando, linhas):
         if "INTO registro" in comando:
             anunciar("juncao")
+            if modo == "SIGKILL_juncao":
+                os.kill(os.getpid(), signal.SIGKILL)
             raise sqlite3.OperationalError("database or disk is full")
         return gravar(con, comando, linhas)
 
@@ -146,8 +165,9 @@ def _importar(
             json.dumps(caminhos),
             modo,
             str(tmp),
-            json.dumps([*PROTEGIDOS, _pontuado(CPF_RAZAO), _pontuado(CPF_FANTASIA)]),
+            json.dumps(_protegidos_nas_duas_formas()),
             json.dumps(argv),
+            FANTASIA_MASCARADA,
         ],
         check=False,
         capture_output=True,
@@ -178,6 +198,7 @@ def test_issue_184_importacao_nao_deixa_cpf_nem_pasta_temporaria(
     (varredura,) = _varreduras(processo)
     assert varredura["onde"] == "transicao"
     assert varredura["com_marcador"] == [], processo.stdout
+    assert "registros.db" in varredura["com_controle"]  # type: ignore[operator]
     # Os bancos da junção já foram apagados quando a leitura do OSM começa.
     assert "parciais.db" not in varredura["arquivos"]  # type: ignore[operator]
     assert "empresas.db" not in varredura["arquivos"]  # type: ignore[operator]
@@ -188,7 +209,7 @@ def test_issue_184_importacao_nao_deixa_cpf_nem_pasta_temporaria(
     }[modo]
     assert processo.returncode in esperado, processo.stderr[-400:]
     assert _sem_sobras(tmp) == []
-    for protegido in PROTEGIDOS:
+    for protegido in _protegidos_nas_duas_formas():
         assert protegido not in processo.stdout + processo.stderr
 
 
@@ -199,6 +220,7 @@ def test_issue_184_falha_de_escrita_na_juncao_recusa_curto_e_limpa(
     (varredura,) = _varreduras(processo)
     assert varredura["onde"] == "juncao"
     assert varredura["com_marcador"] == []
+    assert "parciais.db" in varredura["com_controle"]  # type: ignore[operator]
     assert processo.returncode == 1
     assert processo.stderr.startswith("Execução recusada: ")
     assert "Traceback" not in processo.stderr
@@ -214,10 +236,30 @@ def test_issue_184_encerramento_abrupto_deixa_so_dados_sem_cpf(tmp_path: Path) -
     for arquivo in tmp.rglob("*"):
         if arquivo.is_file():
             dados = arquivo.read_bytes()
-            assert not any(p.encode() in dados for p in PROTEGIDOS), arquivo.name
+            assert not any(
+                p.encode() in dados for p in _protegidos_nas_duas_formas()
+            ), arquivo.name
 
 
-def test_issue_184_o_banco_temporario_nao_guarda_nome_bruto_do_individual(
+def test_issue_572_encerramento_abrupto_na_juncao_deixa_os_bancos_sem_cpf(
+    tmp_path: Path,
+) -> None:
+    """SIGKILL no meio da junção: os bancos dos estabelecimentos e das empresas ficam."""
+    processo, tmp = _importar(tmp_path, "SIGKILL_juncao")
+    assert processo.returncode == -signal.SIGKILL
+    (varredura,) = _varreduras(processo)
+    assert varredura["onde"] == "juncao"
+    assert varredura["com_marcador"] == []
+    sobras = {p.name: p.read_bytes() for p in tmp.rglob("*") if p.is_file()}
+    assert {"parciais.db", "empresas.db"} <= set(sobras)
+    # Controle positivo: os nomes mascarados dos dois bancos estão no que sobrou.
+    assert FANTASIA_MASCARADA.encode() in sobras["parciais.db"]
+    assert RAZAO_MASCARADA.encode() in sobras["empresas.db"]
+    for nome, dados in sobras.items():
+        assert not any(p.encode() in dados for p in _protegidos_nas_duas_formas()), nome
+
+
+def test_issue_184_o_banco_temporario_nao_guarda_nome_bruto(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Na hora de gravar cada tabela temporária, nenhum texto gravado traz o CPF protegido."""
@@ -234,5 +276,5 @@ def test_issue_184_o_banco_temporario_nao_guarda_nome_bruto_do_individual(
         assert recorte.total == 3
     conjunto = "\n".join(gravados)
     assert gravados
-    assert not any(p in conjunto for p in PROTEGIDOS)
-    assert not any(_pontuado(p) in conjunto for p in PROTEGIDOS)
+    assert FANTASIA_MASCARADA in conjunto and RAZAO_MASCARADA in conjunto
+    assert not any(p in conjunto for p in _protegidos_nas_duas_formas())

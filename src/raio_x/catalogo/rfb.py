@@ -17,9 +17,10 @@ jurídicas), aplica o recorte do Beta e entrega o lote ao `publicar` do catálog
   (`codificacao_inesperada`): mais de 0,01% das linhas de uma tabela descartadas, ou NUL
   ou UTF-8 nas primeiras 1.000 linhas de um arquivo. O relatório só traz contagens.
 - Geolocalização indisponível até a #111 decidir a fonte dos centroides (P9).
-- LGPD (#129, #213, #313): a razão social e o nome fantasia do empresário individual
-  (natureza 2135) passam por mascarar_cpf_no_nome antes dos temporários. A conferência
-  do modo de teste reaplica a mesma regra ao recorte final, sem registrar os nomes.
+- LGPD (#129, #213, #313, #572): a razão social e o nome fantasia de todo estabelecimento
+  do recorte, em qualquer natureza jurídica, passam por mascarar_cpf_no_nome antes dos
+  temporários. A conferência do modo de teste reaplica a mesma regra ao recorte final, sem
+  registrar os nomes.
 
 Memória (#184): cada arquivo é lido em lotes de `tamanho_lote` registros e o que a leitura
 acha vai para um banco SQLite temporário em disco (`disco.py`), em lotes, sem acumular
@@ -162,8 +163,9 @@ class OcorrenciaCodificacao(NamedTuple):
 class RecorteRfb:
     """O recorte lido: registros prontos para `publicar` e contagens da leitura.
 
-    `nomes_mascarados` conta os campos de nome (empresarial e fantasia) em que a máscara
-    do CPF foi aplicada; cada campo conta uma vez. Codificação (#160):
+    `nomes_mascarados` conta os campos de nome (empresarial e fantasia) cujo texto a
+    máscara do CPF mudou, em qualquer natureza jurídica; cada campo de cada registro conta
+    uma vez. Codificação (#160):
     `codificacao_ignorada` traz os campos com problema que a leitura não usou (a linha
     segue); `codificacao_descartada` traz, por linha descartada, o campo que a descartou
     (um por linha); `estabelecimentos_sem_empresa_descartada` conta os estabelecimentos
@@ -597,14 +599,10 @@ def _converter(
 # Tabelas dos bancos temporários da leitura (#184): o registro parcial de cada
 # estabelecimento do recorte, a empresa de cada CNPJ básico e o registro final.
 #
-# Minimização (L-089): o nome do empresário individual traz o CPF e só se sabe que a empresa
-# é individual lendo o arquivo de empresas. Por isso a leitura faz uma primeira passada nas
-# empresas (`_ler_naturezas`) antes dos estabelecimentos e guarda, num conjunto de memória
-# fixa, quais CNPJ básicos têm empresa que não é individual. Só o nome fantasia dessas
-# empresas, que é publicado como veio, entra no banco sem máscara; o de qualquer outro
-# estabelecimento entra já mascarado, e a razão social do individual também. Nenhum texto é
-# guardado em memória por registro (L-097): o texto original nunca precisa ser lembrado.
-# `mascarada` do parcial diz se a máscara mudou o nome fantasia.
+# Minimização (L-089): a máscara do CPF vale para o nome empresarial e o nome fantasia em toda
+# natureza jurídica (#572), então os dois entram nos bancos já mascarados e o texto original
+# não fica guardado. Nenhum texto é guardado em memória por registro (L-097). `mascarada`,
+# do parcial e da empresa, diz se a máscara mudou o nome.
 ESQUEMA_PARCIAL = (
     "CREATE TABLE parcial (seq INTEGER PRIMARY KEY, basico TEXT NOT NULL, "
     "linha INTEGER NOT NULL, mascarada INTEGER NOT NULL, dados TEXT NOT NULL)"
@@ -623,17 +621,14 @@ class _Basicos:
     """Conjunto de CNPJ básicos em memória fixa (#184): um bit por número de 8 dígitos.
 
     São 12,5 MB, quantos forem os básicos. Um básico que não é de 8 algarismos ASCII
-    (campo corrompido que a leitura deixou passar) só tem lugar onde o conjunto é do
-    recorte (`com_reserva`): vai para um conjunto à parte, que cresce com o recorte e não
-    com o arquivo. Sem reserva (a primeira passada, que lê todas as empresas, inclusive as
-    de fora do recorte) esse básico é ignorado: não entra, e `in` o dá como ausente.
+    (campo corrompido que a leitura deixou passar) vai para um conjunto à parte. Só entram
+    básicos do recorte, então esse conjunto cresce com o recorte e não com o arquivo.
     """
 
     _TAMANHO = 10**8 // 8
 
-    def __init__(self, *, com_reserva: bool = True) -> None:
+    def __init__(self) -> None:
         self._bits = bytearray(self._TAMANHO)
-        self._com_reserva = com_reserva
         self._outros: set[str] = set()
 
     @staticmethod
@@ -645,17 +640,9 @@ class _Basicos:
     def adicionar(self, basico: str) -> None:
         numero = self._numero(basico)
         if numero is None:
-            if self._com_reserva:
-                self._outros.add(basico)
+            self._outros.add(basico)
         else:
             self._bits[numero >> 3] |= 1 << (numero & 7)
-
-    def retirar(self, basico: str) -> None:
-        numero = self._numero(basico)
-        if numero is None:
-            self._outros.discard(basico)
-        else:
-            self._bits[numero >> 3] &= ~(1 << (numero & 7))
 
     def __contains__(self, basico: str) -> bool:
         numero = self._numero(basico)
@@ -664,14 +651,10 @@ class _Basicos:
         return bool(self._bits[numero >> 3] & (1 << (numero & 7)))
 
 
-def _mascarar_fantasia(parcial: dict[str, Any], publicada_como_veio: bool) -> int:
-    """Põe no registro parcial o nome fantasia que vai para o banco; devolve 1 se mudou.
-
-    Só a empresa que se sabe não ser individual publica o nome como veio. Em qualquer outro
-    caso o nome já entra mascarado, e o original não fica em lugar nenhum.
-    """
+def _mascarar_fantasia(parcial: dict[str, Any]) -> int:
+    """Mascara o nome fantasia do registro parcial; devolve 1 se o texto mudou."""
     fantasia = parcial["nome_fantasia"]
-    if fantasia is None or publicada_como_veio:
+    if fantasia is None:
         return 0
     mascarada = mascarar_cpf_no_nome(fantasia)
     parcial["nome_fantasia"] = mascarada
@@ -685,13 +668,12 @@ def _ler_estabelecimentos(
     coleta: Coleta,
     parciais: sqlite3.Connection,
     basicos: _Basicos,
-    nao_individuais: _Basicos,
 ) -> int:
     """Grava no banco, em ordem de leitura, os estabelecimentos que passam no filtro.
 
     Devolve quantos estabelecimentos leu. O banco guarda o registro parcial (sem os dados
-    da empresa) em JSON. O nome fantasia sai mascarado, salvo o de quem está em
-    `nao_individuais`, que é publicado como veio. `basicos` recebe o CNPJ básico de cada um.
+    da empresa) em JSON, com o nome fantasia já mascarado. `basicos` recebe o CNPJ básico
+    de cada um.
     """
     lidos = 0
     seq = 0
@@ -714,7 +696,7 @@ def _ler_estabelecimentos(
                 parcial.pop("_linha")
                 basicos.adicionar(basico)
                 seq += 1
-                mascarada = _mascarar_fantasia(parcial, basico in nao_individuais)
+                mascarada = _mascarar_fantasia(parcial)
                 achados.append((seq, basico, linha, mascarada, json.dumps(parcial)))
         disco.gravar(
             parciais,
@@ -738,8 +720,8 @@ def _empresa_do_recorte(
 ) -> tuple[str, tuple[str, str, int, int]] | None:
     """Razão social, natureza, linha e se a máscara mudou a razão, da empresa do recorte.
 
-    Só entra a empresa que tem estabelecimento no recorte. A razão do empresário
-    individual sai já mascarada (L-089): o CPF não chega ao banco temporário.
+    Só entra a empresa que tem estabelecimento no recorte. A razão social sai já mascarada,
+    em qualquer natureza jurídica (L-089): o CPF não chega ao banco temporário.
     """
     basico = colunas[E_BASICO].strip()
     if basico not in basicos:
@@ -751,51 +733,8 @@ def _empresa_do_recorte(
     except _CampoRuim as causa:
         causa.chave = basico  # a chave de quem perde a empresa por causa do descarte
         raise
-    mascarada = 0
-    if natureza == NATUREZA_EMPRESARIO_INDIVIDUAL:
-        sem_cpf = mascarar_cpf_no_nome(razao)
-        mascarada, razao = int(sem_cpf != razao), sem_cpf
-    return basico, (razao, natureza, linha, mascarada)
-
-
-def _ler_naturezas(arquivos: Caminhos, tamanho_lote: int) -> _Basicos:
-    """CNPJ básicos das empresas que não são empresário individual (primeira passada).
-
-    A decisão de mascarar o nome fantasia é tomada ao ler o estabelecimento, e a natureza
-    jurídica está no arquivo de empresas: esta passada o lê antes e guarda um bit por
-    número de 8 dígitos (12,5 MB, quantas forem as empresas). Vale a mesma regra da leitura
-    que grava as empresas: a última linha aceita (sem campo com problema de codificação em
-    básico, razão ou natureza) decide. O que esta passada conta ou recusa não vale: a
-    contagem e as recusas vêm da leitura seguinte, que lê os mesmos arquivos, na ordem de
-    sempre; por isso uma recusa aqui só interrompe a passada.
-
-    Um básico que não é de 8 algarismos ASCII não é guardado (a passada lê as empresas de
-    fora do recorte, e guardá-lo faria a memória crescer com o arquivo, L-098): o
-    estabelecimento dele não é conhecido como de empresa não individual, então o nome
-    fantasia sai mascarado, o lado seguro (L-089).
-    """
-    nao_individuais = _Basicos(com_reserva=False)
-    try:
-        for _, lote in _lotes(
-            arquivos, T_EMPRESAS, N_COLUNAS_EMPRESAS, _Contagem(tamanho_lote)
-        ):
-            for colunas in lote:
-                try:
-                    # A razão só é lida para a linha valer como vale na leitura seguinte.
-                    basico, _razao, natureza = (
-                        colunas[E_BASICO].strip(),
-                        colunas[E_RAZAO],
-                        colunas[E_NATUREZA].strip(),
-                    )
-                except _CampoRuim:
-                    continue
-                if natureza == NATUREZA_EMPRESARIO_INDIVIDUAL:
-                    nao_individuais.retirar(basico)
-                else:
-                    nao_individuais.adicionar(basico)
-    except _Recusa:
-        pass
-    return nao_individuais
+    sem_cpf = mascarar_cpf_no_nome(razao)
+    return basico, (sem_cpf, natureza, linha, int(sem_cpf != razao))
 
 
 def _ler_empresas(
@@ -807,8 +746,8 @@ def _ler_empresas(
 ) -> set[str]:
     """Grava no banco só as empresas com estabelecimento no recorte (a última vale).
 
-    Guarda razão social (mascarada, se for individual), natureza jurídica e linha. Devolve
-    os CNPJ básicos do recorte cuja linha foi descartada por codificação.
+    Guarda razão social (já mascarada), natureza jurídica e linha. Devolve os CNPJ básicos
+    do recorte cuja linha foi descartada por codificação.
     """
     aceitas = _Basicos()
     descartadas: set[str] = set()
@@ -855,12 +794,10 @@ def _registro_final(
     fantasia_mascarada: int,
     juncao: _Juncao,
 ) -> dict[str, Any]:
-    """Registro publicável: os dois nomes já vêm do banco como serão publicados.
+    """Registro publicável: os dois nomes já vêm mascarados do banco.
 
-    A razão social do individual veio mascarada, o nome fantasia vem mascarado ou, para a
-    empresa que não é individual, como veio (`_mascarar_fantasia`). Conta todo campo em que
-    a máscara mudou o texto, inclusive o nome fantasia de empresa que não é individual mas
-    cujo CNPJ básico a primeira passada não guarda (sai mascarado por precaução).
+    Conta todo campo em que a máscara mudou o texto. A natureza jurídica só decide
+    `empresario_individual`.
     """
     razao, natureza, razao_mascarada = empresa
     individual = natureza == NATUREZA_EMPRESARIO_INDIVIDUAL
@@ -1027,7 +964,6 @@ def _ler_para_o_disco(
                 coleta,
                 parciais,
                 basicos,
-                _ler_naturezas(arquivos["empresas"], contagem.tamanho_lote),
             )
             with disco.banco(pasta / "empresas.db") as empresas:
                 disco.criar(empresas, ESQUEMA_EMPRESA)
