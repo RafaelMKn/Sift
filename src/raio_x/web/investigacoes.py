@@ -277,6 +277,19 @@ class InvestigacoesDuraveis:
             self._fim.clear()
             self._thread = Thread(target=self._rodar, name="sift-investigacoes")
             self._thread.start()
+        elif self.fabrica:
+            self._retomar_uma_vez()
+
+    def _retomar_uma_vez(self) -> None:
+        """Sem leitura de sites, uma passada na subida: `proxima` só retoma o descarte (#562)."""
+        try:
+            with self.abrir() as porta:
+                porta.proxima()
+        except Exception as erro:  # noqa: BLE001 — a subida segue, sem expor a causa.
+            _LOG.warning(
+                "descarte_por_exclusao_pendente",
+                extra={"tipo_erro": type(erro).__name__},
+            )
 
     def fechar(self) -> None:
         self._fim.set()

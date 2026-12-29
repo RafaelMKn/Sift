@@ -87,14 +87,14 @@ A hipótese é escrita pela [análise](engenharia/analise.md) que roda depois de
 
 ## Ligar a leitura de sites
 
-A leitura dos sites na investigação vem **desligada**. Sem ela, a aplicação deixa confirmar o limite e os sites, mas não abre conexão com nenhum deles.
+A leitura dos sites na investigação vem **desligada**. Sem ela, a aplicação deixa confirmar o limite e os sites, mas não abre conexão com nenhum deles. Isso vale só para a investigação: a **Consulta** e o envio na **Fila** leem o site na hora, com a leitura ligada ou não.
 
 **Para ligar**, escolha um dos dois e reinicie a aplicação:
 
 - ponha `SIFT_LER_SITES=1` no `.env` (o mesmo arquivo da chave de IA) ou no ambiente. É o caminho para quem sobe pelo `subir.sh`;
 - ou rode `raio-x web --ler-sites`.
 
-A variável aceita só o valor `1`. Qualquer outro, inclusive vazio, faz o servidor recusar a subida com uma mensagem. **Para desligar**, apague a variável, não use a opção e reinicie.
+A variável aceita só o valor `1`. Qualquer outro, inclusive vazio, faz o servidor recusar a subida com uma mensagem. **Para desligar**, espere terminar a investigação que está lendo (se ela foi interrompida, suba com a leitura ligada e deixe terminar); depois apague a variável, não use a opção e reinicie.
 
 Ao subir com a leitura ligada, o servidor diz quantas investigações já confirmadas estão na fila, e elas começam a ser lidas. A análise de cada uma roda em seguida e pode gastar tokens de IA, dentro do limite confirmado.
 
@@ -171,6 +171,8 @@ echo "SIFT_CATALOGO_RAIZ=$HOME/.local/share/sift-local/catalogo/rj-1" >> .env
 # modo B
 echo "SIFT_CATALOGO_RAIZ=$HOME/.local/share/sift-local/catalogo/rj-1" >> ~/.local/share/sift-local/.env
 ```
+
+Depois, abra o `.env` e confira que há uma só linha `SIFT_CATALOGO_RAIZ=`, sozinha: o `>>` acrescenta ao fim do arquivo, então repetir o comando repete a linha, e um arquivo sem quebra de linha no fim a cola na anterior.
 
 O caminho tem de ser absoluto, sem `~`: o Sift não o expande. No comando acima, o terminal já grava o caminho completo no lugar de `$HOME`. O `subir.sh` não tem opção para o catálogo. Quem sobe direto pelo comando pode usar `raio-x web --catalogo RAIZ`, que vence a variável.
 

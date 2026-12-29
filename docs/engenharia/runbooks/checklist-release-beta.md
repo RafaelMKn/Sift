@@ -2,7 +2,7 @@
 
 Este é o modelo. Para usar, copie o conteúdo para a issue do release e preencha lá: marque a caixa e escreva em `Resultado:` o que viu, com link ou saída. Não preencha neste arquivo e não cole dado real, chave ou nome de cliente. Item que não passou fica desmarcado, com o motivo.
 
-Quem faz: **Tech Lead**, **DevOps**, **QA** ou **Rafael** (mantenedor, `RafaelMKn`). Os itens da seção [Decisões do Rafael](#decisões-do-rafael) só acontecem depois da aprovação dele no GitHub. Preparar o resto não autoriza nenhum deles.
+Quem faz: **Tech Lead**, **DevOps**, **QA** ou **mantenedor** (a conta `RafaelMKn`). Os itens da seção [Decisões do mantenedor](#decisões-do-mantenedor) só acontecem depois da aprovação do mantenedor no GitHub. Preparar o resto não autoriza nenhum deles.
 
 A versão do Beta é `v0.1.0` ([decisão](https://github.com/RafaelMKn/Sift/issues/57#issuecomment-8158520041)). Rode os comandos na raiz do clone, no commit candidato, com o [ambiente de desenvolvimento](../../../README.md#preparar-o-ambiente) instalado.
 
@@ -25,7 +25,7 @@ Preenchido por:
   - Resultado:
 - [ ] **Limites medidos.** Quem: DevOps. Como verificar: [#51](https://github.com/RafaelMKn/Sift/issues/51) fechada; no [runbook de operação](operacao-beta.md) e nas [notas da versão](notas-beta.md), todo número tem o link da medição de onde saiu. A [medição do orquestrador](../../coleta/medicao-orquestrador.md) usa amostra sintética: não vira recomendação de máquina nem meta, e o que não foi medido continua escrito como não medido.
   - Resultado:
-- [ ] **Commit candidato verde.** Quem: QA. Como verificar: no commit candidato, as execuções do [CI](https://github.com/RafaelMKn/Sift/actions/workflows/ci.yml) e do [E2E](https://github.com/RafaelMKn/Sift/actions/workflows/e2e.yml) na `main` terminaram com sucesso e sem etapa pulada: nos jobs `python`, `web` e `jornadas`, o resumo do verificador mostra `0 PULADO`. A página `https://github.com/RafaelMKn/Sift/commit/<SHA>/checks` não tem check vermelho. O QA confere as execuções, sem repetir a bateria. O CI não roda na `main` num commit que só muda `docs/`. Se o candidato só muda `docs/` em relação a um commit anterior da `main` com o CI verde, vale o CI desse commit, com o E2E do próprio candidato: anote no `Resultado:` o SHA desse commit e a saída de `git diff --name-only <SHA com o CI> <SHA candidato>`. Se mudar qualquer arquivo fora de `docs/`, o CI precisa passar no próprio candidato.
+- [ ] **Commit candidato verde.** Quem: QA. Como verificar: no commit candidato, as execuções do [CI](https://github.com/RafaelMKn/Sift/actions/workflows/ci.yml) e do [E2E](https://github.com/RafaelMKn/Sift/actions/workflows/e2e.yml) na `main` terminaram com sucesso e sem etapa pulada: nos jobs `python`, `web` e `jornadas`, o resumo do verificador mostra `0 PULADO`. A página `https://github.com/RafaelMKn/Sift/commit/<SHA>/checks` não tem check vermelho. O QA confere as execuções, sem repetir a bateria. O CI não roda na `main` num commit que só muda `docs/`. Se o candidato só muda `docs/` em relação a um commit anterior da `main` com o CI verde, vale o CI desse commit, com o E2E do próprio candidato: anote no `Resultado:` o SHA desse commit e a saída de `git diff --name-only <SHA com o CI> <SHA candidato>`. Se mudar qualquer arquivo fora de `docs/`, o CI precisa passar no próprio candidato. Se ele não rodar, porque a mudança fora de `docs/` está só em `.githooks/`, `.semgrep/` ou `experiments/`, pastas que o [`ci.yml`](../../../.github/workflows/ci.yml) não vigia na `main`, escolha outro commit candidato.
   - Resultado:
 - [ ] **Versão do pacote igual à tag.** Quem: DevOps, antes da tag. Como verificar: `grep -m1 '^version' pyproject.toml`, `grep -m1 '"version"' web/package.json` e `grep -n '"version"' docs/api/openapi.json` mostram `0.1.0`; em 28/12/2026 os três já dizem isso. Se algum divergir, corrija por PR antes da tag. O número do `pyproject.toml` é gravado como `versao_codigo` em cada rodada.
   - Resultado:
@@ -55,7 +55,7 @@ Preenchido por:
   - Resultado:
 - [ ] **Código-fonte ao alcance de quem usa.** Quem: DevOps. Como verificar: a página do release oferece o código-fonte da tag. Se alguém servir uma versão **modificada** a outras pessoas pela rede, a seção 13 da AGPL-3.0 exige oferecer a elas o código dessa versão; hoje a interface não tem esse link (`git grep -n 'github.com/RafaelMKn/Sift' -- web/src` não acha nada). O Beta local, em `127.0.0.1`, não é esse caso.
   - Resultado:
-- [ ] **Licenças das dependências revistas.** Quem: DevOps lista; dúvida jurídica vai ao Rafael. Como verificar: rode o [bloco de licenças](#listar-as-licenças-das-dependências) e confira cada licença nova desde o release anterior. Pacote sem licença declarada se confere na página dele.
+- [ ] **Licenças das dependências revistas.** Quem: DevOps lista; dúvida jurídica vai ao mantenedor. Como verificar: rode o [bloco de licenças](#listar-as-licenças-das-dependências) e confira cada licença nova desde o release anterior. Pacote sem licença declarada se confere na página dele.
   - Resultado:
 - [ ] **Atribuição da Receita Federal.** Quem: QA. Como verificar: `sift catalogo situacao --raiz <raiz do catálogo>` mostra, na tabela da RFB, `atribuicao` igual a "Fonte: Receita Federal do Brasil, dados abertos do CNPJ", e o `LICENCAS.md` da versão do catálogo repete o texto. A versão da licença Creative Commons ainda está a confirmar ([pergunta P1](../../coleta/politicas-fontes.md#perguntas-a-confirmar)).
   - Resultado:
@@ -100,25 +100,25 @@ cd / && rm -rf -- "${ENSAIO:?}"
 - [ ] **Exclusão de contato ensaiada.** Quem: QA. Como verificar: com um contato sintético, siga [Apagar um contato](operacao-beta.md#apagar-um-contato): faça um backup, apague, restaure esse backup numa pasta de ensaio e, antes de subir, apague de novo nela. A segunda vez termina em `Exclusão concluída.`, e uma nova simulação diz `O alvo já está excluído: nada mudou.`
   - Resultado:
 
-## Decisões do Rafael
+## Decisões do mantenedor
 
-Cada item precisa de um comentário ou aprovação da conta `RafaelMKn`, escrito por ele e não por agente. Sem isso, pare aqui.
+Cada item precisa de um comentário ou aprovação da conta `RafaelMKn`, escrito pelo mantenedor e não por agente. Sem isso, pare aqui.
 
 > **Enviar a tag publica o release na hora, sem rascunho.** Antes de criar ou enviar qualquer tag, feche as seções anteriores, a aprovação da versão e a prova com IA real, que a [#513](https://github.com/RafaelMKn/Sift/issues/513) pede antes da tag.
 
-- [ ] **Aprovar a versão, o commit e as notas.** Quem: Rafael. Como verificar: antes de pedir a aprovação, `grep -n 'Pendente da rodada final' docs/engenharia/runbooks/notas-beta.md` não mostra nada no commit candidato. Depois, link do comentário dele citando `v0.1.0` e o SHA, com as [notas da versão](notas-beta.md) lidas nesse commit. A aprovação cobre também pôr esse texto no release, no lugar das notas automáticas, depois da tag.
+- [ ] **Aprovar a versão, o commit e as notas.** Quem: mantenedor. Como verificar: antes de pedir a aprovação, `grep -n 'Pendente da rodada final' docs/engenharia/runbooks/notas-beta.md` não mostra nada no commit candidato. Depois, link do comentário do mantenedor citando `v0.1.0` e o SHA, com as [notas da versão](notas-beta.md) lidas nesse commit. A aprovação cobre também pôr esse texto no release, no lugar das notas automáticas, depois da tag.
   - Resultado:
-- [ ] **Provar com IA real.** Quem: Rafael, na máquina dele e com a chave dele. Como verificar: siga a [#513](https://github.com/RafaelMKn/Sift/issues/513), que traz o comando dos testes `llm` e a consulta real, e registre lá o resultado. A chave precisa estar no ambiente do terminal: só no `.env` não basta para todos os testes. A consulta que lê um site real espera a [primeira leitura](#primeira-leitura-real-de-um-site) e usa uma pasta de dados separada, fora do clone e apagada no fim; o passo a passo está na #513.
+- [ ] **Provar com IA real.** Quem: mantenedor, na própria máquina e com a própria chave. Como verificar: siga a [#513](https://github.com/RafaelMKn/Sift/issues/513), que traz o comando dos testes `llm` e a consulta real, e registre lá o resultado. A chave precisa estar no ambiente do terminal: só no `.env` não basta para todos os testes. A consulta que lê um site real espera a [primeira leitura](#primeira-leitura-real-de-um-site) e usa uma pasta de dados separada, fora do clone e apagada no fim; o passo a passo está na #513.
   - Resultado:
-- [ ] **Criar a tag, o que já publica o release.** Quem: Rafael, ou quem ele autorizar por escrito. O envio da tag dispara o workflow [Release](../../../.github/workflows/release.yml), que cria o release na hora, sem rascunho ([passo a passo](release.md#gerar-o-release)). Como verificar: `git ls-remote --tags origin v0.1.0` mostra o SHA aprovado.
+- [ ] **Criar a tag, o que já publica o release.** Quem: mantenedor, ou quem o mantenedor autorizar por escrito. O envio da tag dispara o workflow [Release](../../../.github/workflows/release.yml), que cria o release na hora, sem rascunho ([passo a passo](release.md#gerar-o-release)). Como verificar: `git ls-remote --tags origin v0.1.0` mostra o SHA aprovado.
   - Resultado:
-- [ ] **Implantar na máquina de operação (deploy).** Quem: Rafael. Como verificar: `readlink ~/.local/share/sift-local/atual` mostra a tag e `/api/status` responde.
+- [ ] **Implantar na máquina de operação (deploy).** Quem: mantenedor. Como verificar: `readlink ~/.local/share/sift-local/atual` mostra a tag e `/api/status` responde.
   - Resultado:
-- [ ] **Fazer a carga real do catálogo.** Quem: Rafael decide. Como verificar: [#313](https://github.com/RafaelMKn/Sift/issues/313) (máscara de CPF) fechada antes; decisão e resultado registrados na [#116](https://github.com/RafaelMKn/Sift/issues/116).
+- [ ] **Fazer a carga real do catálogo.** Quem: o mantenedor decide. Como verificar: [#313](https://github.com/RafaelMKn/Sift/issues/313) (máscara de CPF) e [#562](https://github.com/RafaelMKn/Sift/issues/562) (regras da exclusão de contato) fechadas antes; decisão e resultado registrados na [#116](https://github.com/RafaelMKn/Sift/issues/116).
   - Resultado:
-- [ ] **Catálogo copiado e ligado.** Quem: Rafael, na máquina de uso, depois da carga real. Como verificar: siga [Catálogo de empresas](../../instalacao.md#catálogo-de-empresas): `sift catalogo situacao` passa na cópia, o `.env` tem `SIFT_CATALOGO_RAIZ` com caminho absoluto e a busca devolve empresas. O pacote e o SHA-256 ficam guardados à parte, porque o backup não cobre o catálogo.
+- [ ] **Catálogo copiado e ligado.** Quem: mantenedor, na máquina de uso, depois da carga real. Como verificar: siga [Catálogo de empresas](../../instalacao.md#catálogo-de-empresas): `sift catalogo situacao` passa na cópia, o `.env` tem `SIFT_CATALOGO_RAIZ` com caminho absoluto e a busca devolve empresas. O pacote e o SHA-256 ficam guardados à parte, porque o backup não cobre o catálogo.
   - Resultado:
-- [ ] **Usar dados reais no piloto.** Quem: Rafael. Como verificar: link do comentário dele. Dado real não entra no repositório, em issue nem neste checklist.
+- [ ] **Usar dados reais no piloto.** Quem: mantenedor. Como verificar: link do comentário do mantenedor. Dado real não entra no repositório, em issue nem neste checklist.
   - Resultado:
 
 ## Leitura real, piloto e dado real
@@ -127,13 +127,13 @@ Cada bloco vale no momento do seu título, mesmo que a tag já exista. A leitura
 
 ### Primeira leitura real de um site
 
-- [ ] **Pré-requisitos fechados.** Quem: Tech Lead. Valem para qualquer caminho que leia um site real: a investigação, a **Consulta** e a **Fila**. Como verificar: [#457](https://github.com/RafaelMKn/Sift/issues/457), [#458](https://github.com/RafaelMKn/Sift/issues/458), [#459](https://github.com/RafaelMKn/Sift/issues/459), [#467](https://github.com/RafaelMKn/Sift/issues/467), [#470](https://github.com/RafaelMKn/Sift/issues/470), [#475](https://github.com/RafaelMKn/Sift/issues/475), [#485](https://github.com/RafaelMKn/Sift/issues/485), [#489](https://github.com/RafaelMKn/Sift/issues/489), [#495](https://github.com/RafaelMKn/Sift/issues/495), [#332](https://github.com/RafaelMKn/Sift/issues/332), [#463](https://github.com/RafaelMKn/Sift/issues/463), [#518](https://github.com/RafaelMKn/Sift/issues/518), [#529](https://github.com/RafaelMKn/Sift/issues/529) e [#530](https://github.com/RafaelMKn/Sift/issues/530) fechadas como concluídas, com a correção no commit implantado. Regra esperada das duas últimas: contato bloqueado não sai no nome de empresa em nenhuma resposta da base, e a busca não confirma o que foi escondido (#529); a fila e a loja aplicam a mesma regra de bloqueio (#530). As regras da exclusão de contato ([#562](https://github.com/RafaelMKn/Sift/issues/562)) também precisam estar concluídas e no commit implantado.
+- [ ] **Pré-requisitos fechados.** Quem: Tech Lead. Valem para qualquer caminho que leia um site real: a investigação, a **Consulta** e a **Fila**. Como verificar: [#457](https://github.com/RafaelMKn/Sift/issues/457), [#458](https://github.com/RafaelMKn/Sift/issues/458), [#459](https://github.com/RafaelMKn/Sift/issues/459), [#467](https://github.com/RafaelMKn/Sift/issues/467), [#470](https://github.com/RafaelMKn/Sift/issues/470), [#475](https://github.com/RafaelMKn/Sift/issues/475), [#485](https://github.com/RafaelMKn/Sift/issues/485), [#489](https://github.com/RafaelMKn/Sift/issues/489), [#495](https://github.com/RafaelMKn/Sift/issues/495), [#332](https://github.com/RafaelMKn/Sift/issues/332), [#463](https://github.com/RafaelMKn/Sift/issues/463), [#518](https://github.com/RafaelMKn/Sift/issues/518), [#529](https://github.com/RafaelMKn/Sift/issues/529) e [#530](https://github.com/RafaelMKn/Sift/issues/530) fechadas como concluídas, com a correção no commit em uso (o clone da prova ou a versão implantada). Regra esperada das duas últimas: contato bloqueado não sai no nome de empresa em nenhuma resposta da base, e a busca não confirma o que foi escondido (#529); a fila e a loja aplicam a mesma regra de bloqueio (#530). As regras da exclusão de contato ([#562](https://github.com/RafaelMKn/Sift/issues/562)) também precisam estar concluídas e no commit em uso.
   - Resultado:
-- [ ] **Ligar a leitura.** Quem: Rafael. Como verificar: siga [Ligar e desligar a leitura de sites](operacao-beta.md#ligar-e-desligar-a-leitura-de-sites) e reinicie.
+- [ ] **Ligar a leitura.** Quem: mantenedor. Como verificar: siga [Ligar e desligar a leitura de sites](operacao-beta.md#ligar-e-desligar-a-leitura-de-sites) e reinicie.
   - Resultado:
-- [ ] **Primeira leitura de um site real.** Quem: Rafael, como prova manual, num site que ele pode ler. Como verificar: a investigação termina; anote o que viu, sem endereço, nome ou outro dado do site.
+- [ ] **Primeira leitura de um site real.** Quem: mantenedor, como prova manual, num site que o mantenedor pode ler. Como verificar: a investigação termina; anote o que viu, sem endereço, nome ou outro dado do site.
   - Resultado:
-- [ ] **Desligar a leitura.** Quem: Rafael. Como verificar: siga o mesmo trecho para desligar; depois de reiniciar, uma investigação nova fica na fila.
+- [ ] **Desligar a leitura.** Quem: mantenedor. Como verificar: antes, espere terminar a investigação que está lendo, ou, se ela foi interrompida, suba com a leitura ligada e deixe terminar. Então siga o mesmo trecho para desligar; depois de reiniciar, uma investigação nova fica na fila.
   - Resultado:
 
 ### Antes do piloto
@@ -153,16 +153,16 @@ Cada bloco vale no momento do seu título, mesmo que a tag já exista. A leitura
 
 ### Antes do primeiro dado real
 
-- [ ] **Apagar um contato e os backups antigos.** Quem: QA. Como verificar: [#477](https://github.com/RafaelMKn/Sift/issues/477) fechada, o teste dela passa no commit implantado, e o [runbook de operação](operacao-beta.md#apagar-um-contato) diz como apagar o contato e o que fazer com os backups antigos.
+- [ ] **Apagar um contato e os backups antigos.** Quem: QA. Como verificar: [#477](https://github.com/RafaelMKn/Sift/issues/477) e [#562](https://github.com/RafaelMKn/Sift/issues/562) fechadas como concluídas; no commit implantado, `.venv/bin/pytest -q tests/persistencia_sqlite/test_exclusao_de_contato_477*.py tests/investigacao/test_issue_477_*.py tests/investigacao/test_issue_562_*.py` passa; e o [runbook de operação](operacao-beta.md#apagar-um-contato) diz como apagar o contato e o que fazer com os backups antigos.
   - Resultado:
 
 ## Depois de publicar
 
-- [ ] **Release conferido.** Quem: DevOps. Como verificar: o workflow `Release` está verde e a [página do release](https://github.com/RafaelMKn/Sift/releases) traz o `web-dist.tar.gz`. O release nasce só com as notas automáticas. Logo depois da tag, dentro da mesma autorização do Rafael no GitHub, o DevOps gera o [texto das notas](#texto-das-notas-para-o-release), abre o release na página, escolhe **Edit**, troca as notas automáticas por esse texto e salva. Sem essa autorização, ninguém mexe no release. No fim, a página mostra o texto aprovado, com os links abrindo, e não marca o release como pré-release, porque `v0.1.0` não tem sufixo.
+- [ ] **Release conferido.** Quem: DevOps. Como verificar: o workflow `Release` está verde e a [página do release](https://github.com/RafaelMKn/Sift/releases) traz o `web-dist.tar.gz`. O release nasce só com as notas automáticas. Logo depois da tag, dentro da mesma autorização do mantenedor no GitHub, o DevOps gera o [texto das notas](#texto-das-notas-para-o-release), abre o release na página, escolhe **Edit**, troca as notas automáticas por esse texto e salva. Sem essa autorização, ninguém mexe no release. No fim, a página mostra o texto aprovado, com os links abrindo, e não marca o release como pré-release, porque `v0.1.0` não tem sufixo.
   - Resultado:
 - [ ] **Guia atualizado.** Quem: DevOps, por PR. Como verificar: a [instalação](../../instalacao.md#escolher-o-modo) deixou de dizer que não há tag.
   - Resultado:
-- [ ] **Primeiro backup guardado fora da máquina.** Quem: Rafael. Como verificar: o arquivo restaura numa pasta vazia ([ensaio](operacao-beta.md#restaurar)).
+- [ ] **Primeiro backup guardado fora da máquina.** Quem: mantenedor. Como verificar: o arquivo restaura numa pasta vazia ([ensaio](operacao-beta.md#restaurar)).
   - Resultado:
 
 Se algo der errado depois do deploy, siga [Voltar de versão](operacao-beta.md#voltar-de-versão). Tag publicada não se move nem se reaproveita: corrija por PR e lance outra versão.

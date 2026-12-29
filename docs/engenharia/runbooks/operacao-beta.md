@@ -87,7 +87,7 @@ O script restaura o backup feito na última implantação e volta `atual` para a
 
 A reversão volta uma versão só e vale uma vez por implantação. Na primeira implantação não há versão anterior: o caminho de volta é [restaurar um backup](#restaurar) ou voltar ao clone. Mais casos no [runbook de rollback](rollback.md).
 
-Este caminho foi ensaiado em 28/12/2026 num `HOME` temporário, com dados sintéticos: de `ebcbdb0` (banco na migração 0014) para `e7ac3fe` (0021) e de volta. A reversão restaurou o backup, e a versão antiga voltou a abrir os dados; sobre o banco já migrado, ela recusa subir. O ensaio completo, com as duas implantações, levou 145 s, e o `reverter.sh` levou 6 s ([PR #515](https://github.com/RafaelMKn/Sift/pull/515)). Ensaio no commit candidato: _a preencher_.
+Este caminho foi ensaiado em 29/12/2026 num `HOME` temporário, com dados sintéticos: de `ebcbdb0` (banco na migração 0014) para o código da `main` em `f290112` (0021) e de volta. A reversão restaurou o backup, e a versão antiga voltou a abrir os dados; sobre o banco já migrado, ela recusa subir. O ensaio completo, com as duas implantações, levou 137 s, e o `reverter.sh` levou 3 s. Com o mesmo código e um catálogo sintético, os passos do [catálogo de empresas](../../instalacao.md#catálogo-de-empresas) foram provados em Linux, nos modos A e B, em 180 s ([PR #515](https://github.com/RafaelMKn/Sift/pull/515)).
 
 ## Ligar e desligar a leitura de sites
 
@@ -95,11 +95,11 @@ A leitura vem **desligada**: a investigação confirma o limite e fica na fila, 
 
 **Ligar:** [pare](#parar), ponha a linha `SIFT_LER_SITES=1` no `.env` da raiz (`$SIFT_LOCAL_ROOT/.env`; no modo A, o `.env` do clone) e [suba](#subir). As investigações já confirmadas que estavam na fila começam a ser lidas, e a análise delas pode gastar tokens de IA.
 
-**Desligar:** [pare](#parar), apague a linha do `.env`, rode `unset SIFT_LER_SITES` no terminal em que vai subir e [suba](#subir) sem `--ler-sites`. Só o valor `1` é aceito: `0` ou vazio fazem o servidor recusar a subida.
+**Desligar:** espere terminar a investigação que está lendo; se ela foi interrompida, suba com a leitura ligada e deixe terminar. Depois [pare](#parar), apague a linha do `.env`, rode `unset SIFT_LER_SITES` no terminal em que vai subir e [suba](#subir) sem `--ler-sites`. Só o valor `1` é aceito: `0` ou vazio fazem o servidor recusar a subida.
 
 ## O que sai sozinho e o que fica
 
-**Sai sozinho:** o conteúdo das páginas de site, 90 dias depois da última coleta que o usou ([#353](https://github.com/RafaelMKn/Sift/issues/353)). É um prazo interno, sem medição. O servidor faz a limpeza ao subir e uma vez por dia, no Workspace `beta`. O trecho citado, a URL e a data continuam. Para conferir ou rodar à mão, ou para outro Workspace:
+**Sai sozinho:** o conteúdo das páginas de site, 90 dias depois da última coleta que o usou ([#353](https://github.com/RafaelMKn/Sift/issues/353)). É um prazo interno, sem medição. O servidor faz a limpeza ao subir e uma vez por dia, no Workspace `beta`. O trecho citado, a URL e a data continuam. Com a leitura de sites desligada, a investigação parada espera na fila, e as páginas que ela já guardou seguem esse mesmo prazo. Para conferir ou rodar à mão, ou para outro Workspace:
 
 ```bash
 "$SIFT" retencao-paginas --saida "$SAIDA" --workspace beta --simular
@@ -118,7 +118,7 @@ Para atender a um pedido de exclusão de telefone ou e-mail. O comando age por a
 
 Enquanto a exclusão vale, o alvo não é acionável, não entra em exportação e não aceita leitura nova nem contato do cadastro.
 
-Uma leitura que chega a ele (o site dele, um redirecionamento para esse site ou o CNPJ dele numa página) também é recusada, e as páginas que aquela investigação guardou são descartadas, salvo as que já serviam a outro alvo sem exclusão. A leitura de outra empresa segue quando ela tem um CNPJ diferente do CNPJ do alvo ou foi liberada com `desfazer-exclusao`. Uma leitura que o Sift não liga ao alvo é, para ele, outra empresa: a proteção aí é o bloqueio.
+O Sift liga uma leitura a ele pelo cadastro do candidato (CNPJ, identidade e site) e pelo que a leitura encontra: o site dele, um redirecionamento para esse site ou o CNPJ dele numa página. A leitura ligada a ele também é recusada, e as páginas que aquela investigação guardou são descartadas, salvo as que já serviam a outro alvo sem exclusão. Se o descarte for interrompido por queda ou falha, o Sift o retoma na volta seguinte da fila ou ao subir. Com a leitura de sites desligada, uma queda logo no começo do descarte pode deixar a página guardada até a leitura ser ligada de novo. A leitura de outra empresa segue quando ela tem um CNPJ diferente do CNPJ do alvo ou foi liberada com `desfazer-exclusao`. Uma leitura que o Sift não liga ao alvo é, para ele, outra empresa: a proteção aí é o bloqueio.
 
 ### Achar o alvo
 
@@ -186,6 +186,8 @@ Uma versão salva do cliente ideal não muda. Com o contato do alvo num critéri
 Se o `--confirmar` for interrompido ou responder com falha, a exclusão pode ter ficado pela metade, com o alvo já fora dos acionáveis. Até ela terminar, o banco aceita, naquele Workspace, trocar valores antigos pelo marcador, o que normalmente ele recusa: termine antes de subir a aplicação. Rode o comando **sem** `--confirmar`, com qualquer alvo do Workspace: ele lista cada `exclusão incompleta: <tipo> <id>`. Repita com `--confirmar` **num dos alvos listados**, o que termina todas as incompletas. Não confirme num alvo que não está na lista só para terminar outro: isso o exclui.
 
 Se nenhuma aparecer, simule o alvo do pedido. Sem a frase `O alvo já está excluído: nada mudou.`, confirme de novo.
+
+**Não confunda com o descarte de uma leitura recusada**, que não pede o comando. Se ele ficar pela metade, o Sift o retoma sozinho quando a investigação volta ou, com a leitura de sites desligada, uma vez a cada subida do servidor, sem ler site.
 
 ### Desfazer
 
@@ -290,8 +292,9 @@ Cópia com páginas lidas de sites tem prazo: descarte em até sete dias (168 ho
 | `.venv não existe. Rode sem --rapido na primeira vez.` | O ambiente da pasta não foi instalado | No clone, rode `./subir.sh`. No modo B, implante a tag de novo |
 | `Node.js 26.x (npm) não encontrado.` | npm fora do `PATH` | Instale o Node da `.nvmrc` ou rode `nvm use` |
 | `address already in use` | A porta está ocupada, talvez por outra janela do Sift | [Pare](#parar) a outra ou suba com outra `PORTA` |
+| O log do servidor traz `descarte_por_exclusao_pendente` | O descarte de páginas de uma leitura recusada falhou; a linha diz o tipo do erro em `tipo_erro` | Ele não segura a fila e é tentado de novo na volta seguinte (com a leitura de sites desligada, na próxima subida). Se a linha continuar saindo, abra uma issue com ela |
 | A investigação confirmada continua na fila | A leitura de sites está desligada | É o esperado; para ligar, veja [a leitura de sites](#ligar-e-desligar-a-leitura-de-sites) |
-| `SIFT_LER_SITES aceita só o valor 1.` | A variável tem outro valor, inclusive vazio | Apague a variável para desligar, ou use `1` para ligar |
+| `SIFT_LER_SITES aceita só o valor 1.` | A variável tem outro valor, inclusive vazio | Para ligar, use `1`; para desligar, veja [a leitura de sites](#ligar-e-desligar-a-leitura-de-sites) |
 | `provedor de IA ativo não confirmado` | Falta a chave do provedor ativo | Preencha o `.env` certo ([configurar a IA](../../instalacao.md#configurar-a-ia)) e reinicie. Sem chave, a verificação fica pendente |
 | A chave está no `.env` da raiz e o aviso continua | Há outro `.env` dentro da pasta da versão (versões anteriores o criavam ao subir sem `--rapido`) | Apague `"$SIFT_LOCAL_ROOT/atual/.env"` e reinicie com `--rapido` |
 | A busca de empresas diz `A prospecção não está ligada nesta instância do app` (503 `prospeccao_indisponivel`) | A aplicação não recebeu o caminho do catálogo | [Ligue o catálogo](../../instalacao.md#ligar-ao-app) e reinicie |
@@ -339,4 +342,4 @@ A única recomendação em números é a de [quantas empresas por prospecção](
 | Tempo e custo de IA por Lead | Não medidos ([lacunas](../../coleta/medicao-orquestrador.md#lacunas)) |
 | Limites definitivos de saltos, páginas e ações por investigação | Os [sugeridos](../investigacao.md#limites-sugeridos) são hipótese; calibração na [#339](https://github.com/RafaelMKn/Sift/issues/339) |
 | Tempo da prévia da estratégia e da exportação na máquina de uso | Medidos [antes do piloto](checklist-release-beta.md#antes-do-piloto) |
-| Carga real do catálogo do RJ | [#116](https://github.com/RafaelMKn/Sift/issues/116), com decisão do Rafael |
+| Carga real do catálogo do RJ | [#116](https://github.com/RafaelMKn/Sift/issues/116), com decisão do mantenedor |
