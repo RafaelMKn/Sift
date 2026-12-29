@@ -10,12 +10,14 @@ import sys
 import tracemalloc
 import unicodedata
 from functools import cache
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
 from duravel_sintetico import WS
 from test_investigacao_servico import B, C, Servidor, servico, site
 from test_issue_477_leitura import (
+    CRIADO_EM,
     FILIAL,
     do_run,
     empresa_de,
@@ -28,6 +30,8 @@ from test_issue_477_porta import P2, abrir, apagar, iniciar, nova_prospeccao
 from test_issue_562_descarte import com_o_telefone
 from test_qualificacao_servico import CNPJ, OUTRO_CNPJ, TELEFONE, Cenario, pagina
 
+from raio_x.db import sqlite_exclusao as banco
+from raio_x.empresas import Alvo
 from raio_x.execucao import exclusao_contato
 from raio_x.execucao.exclusao_contato import cnpjs_da_pagina, desfazer_exclusao
 
@@ -619,3 +623,244 @@ def test_issue_562_empresa_excluida_sem_cnpj_nao_interrompe_a_leitura_de_outra(
         s.executar(run)
         assert s.ler(run).estado == "concluida"
         assert rede.pedidos and do_run(arm, run)
+
+
+class Relogio:
+    """O tempo de CPU da conferência, que só anda quando o teste manda."""
+
+    agora = 0.0
+
+    def __call__(self):
+        return self.agora
+
+
+@pytest.fixture
+def relogio(monkeypatch):
+    falso = Relogio()
+    monkeypatch.setattr(exclusao_contato, "thread_time", falso)
+    return falso
+
+
+def _gastando(monkeypatch, relogio, segundos):
+    """Cada conferência de página gasta `segundos` já na leitura do produto; devolve as
+    páginas conferidas."""
+    ler = exclusao_contato._lidos_da_pagina
+    conferidas = []
+
+    def demorada(pagina):
+        conferidas.append(pagina)
+        relogio.agora += segundos
+        return ler(pagina)
+
+    monkeypatch.setattr(exclusao_contato, "_lidos_da_pagina", demorada)
+    return conferidas
+
+
+def _outra_excluida(arm):
+    """Uma segunda empresa com CNPJ, sem site conhecido, que também vai ser excluída."""
+    arm.empresas.inserir_company(
+        WS, "emp-outra", "Outra Loja", OUTRO_CNPJ[:8], CRIADO_EM
+    )
+    return Alvo("company", "emp-outra")
+
+
+@pytest.mark.parametrize("segundos, recusa", [(29, False), (31, True)])
+def test_issue_562_leitura_nova_nao_conferida_no_prazo_conta_como_duvida(
+    tmp_path, monkeypatch, relogio, segundos, recusa
+):
+    with abrir(tmp_path) as arm:
+        c = Cenario(arm, com_ia=False)
+        [run] = nova_prospeccao(arm, P2, (7,))
+    apagar(tmp_path, c.alvo)
+    conferidas = _gastando(monkeypatch, relogio, segundos)
+    with abrir(tmp_path) as arm:
+        antes = guardadas(arm)
+        rede = Servidor(**{C: "<p>Loja aberta.</p>"})
+        s = servico(arm, rede, agora=c.agora, ia_com_limite=True)
+        iniciar(s, P2, site(7, C))
+        s.executar(run)
+        assert rede.pedidos and conferidas
+        if recusa:
+            recusada(s, run)
+            assert guardadas(arm) == antes
+        else:
+            assert s.ler(run).estado == "concluida" and do_run(arm, run)
+
+
+@pytest.mark.parametrize("segundos, recusa", [(29, False), (31, True)])
+def test_issue_562_leitura_reaproveitada_nao_conferida_no_prazo_conta_como_duvida(
+    tmp_path, monkeypatch, relogio, segundos, recusa
+):
+    with abrir(tmp_path) as arm:
+        c = Cenario(arm, com_ia=False)
+        rede = Servidor(**{C: "<p>Loja aberta.</p>"})
+        lida = ler_antes(arm, c, 8, C, rede)
+        [run] = nova_prospeccao(arm, P2, (7,))
+    apagar(tmp_path, c.alvo)
+    conferidas = _gastando(monkeypatch, relogio, segundos)
+    with abrir(tmp_path) as arm:
+        rede = Servidor()
+        s = servico(arm, rede, agora=c.agora)
+        iniciar(s, P2, site(7, C))
+        s.executar(run)
+        assert not rede.pedidos and conferidas  # veio do reúso
+        if recusa:
+            recusada(s, run)
+            assert lida not in guardadas(arm) and lida in apagadas(arm)
+        else:
+            assert s.ler(run).estado == "concluida" and lida in guardadas(arm)
+
+
+def test_issue_562_o_prazo_da_conferencia_e_por_pagina(tmp_path, monkeypatch, relogio):
+    with abrir(tmp_path) as arm:
+        c = Cenario(arm, com_ia=False)
+        [run] = nova_prospeccao(arm, P2, (7,))
+    apagar(tmp_path, c.alvo)
+    conferidas = _gastando(monkeypatch, relogio, 29)
+    with abrir(tmp_path) as arm:
+        inicio = '<a href="/contato">Contato</a>'
+        rede = Servidor(**{C: {"/": inicio, "/contato": "<p>Loja aberta.</p>"}})
+        s = servico(arm, rede, agora=c.agora, ia_com_limite=True)
+        iniciar(s, P2, site(7, C))
+        s.executar(run)
+        assert s.ler(run).estado == "concluida" and len(do_run(arm, run)) == 2
+        assert len(conferidas) >= 2
+
+
+def test_issue_562_vencido_o_prazo_as_demais_paginas_nao_sao_conferidas(
+    tmp_path, monkeypatch, relogio
+):
+    with abrir(tmp_path) as arm:
+        c = Cenario(arm, com_ia=False)
+        [run] = nova_prospeccao(arm, P2, (7,))
+    apagar(tmp_path, c.alvo)
+    conferidas = _gastando(monkeypatch, relogio, 31)
+    with abrir(tmp_path) as arm:
+        inicio = '<a href="/contato">Contato</a>'
+        rede = Servidor(**{C: {"/": inicio, "/contato": "<p>Loja aberta.</p>"}})
+        s = servico(arm, rede, agora=c.agora, ia_com_limite=True)
+        iniciar(s, P2, site(7, C))
+        s.executar(run)
+        recusada(s, run)
+        assert any(u.endswith("/contato") for u in rede.pedidos)
+        assert len(conferidas) == 1
+
+
+def test_issue_562_sem_conferir_no_prazo_toda_excluida_possivel_conta(
+    tmp_path, monkeypatch, relogio
+):
+    with abrir(tmp_path) as arm:
+        c = Cenario(arm, com_ia=False)
+        excluidas = [empresa_de(arm, c.alvo), _outra_excluida(arm)]
+        rede = Servidor(**{C: "<p>Loja aberta.</p>"})
+        lida = ler_antes(arm, c, 8, C, rede)
+        [run] = nova_prospeccao(arm, P2, (7,))
+    for alvo in excluidas:
+        apagar(tmp_path, alvo)
+    _gastando(monkeypatch, relogio, 31)
+    with abrir(tmp_path) as arm:
+        s = servico(arm, Servidor(), agora=c.agora)
+        iniciar(s, P2, site(7, C))
+        s.executar(run)
+        recusada(s, run)
+        # A página descartada fica anotada na exclusão de cada uma.
+        for alvo in excluidas:
+            assert lida in banco.anotadas(arm.tx, WS, (alvo.tipo, alvo.id))
+
+
+@pytest.mark.parametrize("cnpj", [CNPJ, OUTRO_CNPJ], ids=["uma", "outra"])
+def test_issue_562_o_cnpj_de_cada_empresa_excluida_e_procurado_na_pagina(
+    tmp_path, cnpj
+):
+    with abrir(tmp_path) as arm:
+        c = Cenario(arm, com_ia=False)
+        excluidas = [empresa_de(arm, c.alvo), _outra_excluida(arm)]
+        [run] = nova_prospeccao(arm, P2, (7,))
+    for alvo in excluidas:
+        apagar(tmp_path, alvo)
+    with abrir(tmp_path) as arm:
+        antes = guardadas(arm)
+        rede = Servidor(**{C: MOLDES["comentario"] % cnpj + "<p>Loja aberta.</p>"})
+        s = servico(arm, rede, agora=c.agora, ia_com_limite=True)
+        iniciar(s, P2, site(7, C))
+        s.executar(run)
+        recusada(s, run)
+        assert rede.pedidos and guardadas(arm) == antes
+
+
+def test_issue_562_o_cnpj_do_alvo_na_segunda_pagina_do_site_recusa_a_leitura(tmp_path):
+    with abrir(tmp_path) as arm:
+        c = Cenario(arm, com_ia=False)
+        [run] = nova_prospeccao(arm, P2, (7,))
+    apagar(tmp_path, c.alvo)
+    with abrir(tmp_path) as arm:
+        antes = guardadas(arm)
+        inicio = '<a href="/contato">Contato</a>'
+        segunda = MOLDES["comentario"] % CNPJ + "<p>Fale conosco.</p>"
+        rede = Servidor(**{C: {"/": inicio, "/contato": segunda}})
+        s = servico(arm, rede, agora=c.agora, ia_com_limite=True)
+        iniciar(s, P2, site(7, C))
+        s.executar(run)
+        recusada(s, run)
+        assert any(u.endswith("/contato") for u in rede.pedidos)
+        assert guardadas(arm) == antes
+
+
+def test_issue_562_vencido_o_prazo_nenhum_texto_a_mais_e_procurado(
+    monkeypatch, relogio
+):
+    buscas = []
+
+    def busca(texto):
+        buscas.append(texto)
+        relogio.agora = 31
+        return iter(())
+
+    monkeypatch.setattr(
+        exclusao_contato,
+        "_cnpj_das_raizes",
+        lambda _: SimpleNamespace(finditer=busca),
+    )
+
+    with pytest.raises(exclusao_contato.PrazoDaConferenciaVencido):
+        cnpjs_da_pagina(f"<p>{ESCRITO}</p>", RAIZES)
+
+    assert len(buscas) == 1
+
+
+def test_issue_562_vencido_o_prazo_nenhuma_parte_a_mais_e_lida(monkeypatch, relogio):
+    partes = []
+
+    def le(parte):
+        partes.append(parte)
+        relogio.agora = 31
+
+    monkeypatch.setattr(exclusao_contato, "leituras", le)
+
+    with pytest.raises(exclusao_contato.PrazoDaConferenciaVencido):
+        cnpjs_da_pagina(f"<p>{ESCRITO}</p>", RAIZES)
+
+    assert len(partes) == 1
+
+
+def test_issue_562_vencido_o_prazo_a_busca_para_no_meio(monkeypatch, relogio):
+    achados = []
+    padrao = exclusao_contato._cnpj_das_raizes
+
+    def contando(raizes):
+        escrita = padrao(raizes)
+
+        def busca(texto):
+            for achado in escrita.finditer(texto):
+                achados.append(achado)
+                relogio.agora = 31
+                yield achado
+
+        return SimpleNamespace(finditer=busca)
+
+    monkeypatch.setattr(exclusao_contato, "_cnpj_das_raizes", contando)
+
+    with pytest.raises(exclusao_contato.PrazoDaConferenciaVencido):
+        cnpjs_da_pagina("<p>" + f"{ESCRITO} " * 6_000 + "</p>", RAIZES)
+
+    assert 0 < len(achados) < 5_000

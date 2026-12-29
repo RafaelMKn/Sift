@@ -32,6 +32,7 @@ from raio_x.execucao.captura import (
 from raio_x.execucao.ciclo import Ciclo
 from raio_x.execucao.eventos import agora_utc, instante_iso, novo_id
 from raio_x.execucao.exclusao_contato import (
+    PrazoDaConferenciaVencido,
     Reconhecedor,
     cnpjs_da_pagina,
     descartar_lidas,
@@ -620,13 +621,18 @@ class ServicoInvestigacao:
             return False
         ligacao = reconhecedor.candidato(linha)
         # Na página, só se procuram os CNPJs das empresas que ainda podem se ligar (#562).
-        raizes = {cnpj[:8] for cnpj, _ in ligacao.outros.values() if cnpj}
+        das_excluidas = {cnpj for cnpj, _ in ligacao.outros.values() if cnpj}
+        raizes = {cnpj[:8] for cnpj in das_excluidas}
         cnpjs: set[str] = set()
         for p in leitura.paginas if leitura else ():
             if p.dados:  # só a página que seria guardada, inteira
                 cnpjs.update(c.valor for c in p.dados.cnpjs if isinstance(c, Campo))
                 conteudo = conteudo_para_snapshot(p.pagina).decode()
-                cnpjs |= cnpjs_da_pagina(conteudo, raizes)
+                try:
+                    cnpjs |= cnpjs_da_pagina(conteudo, raizes)
+                except PrazoDaConferenciaVencido:
+                    cnpjs |= das_excluidas  # página não conferida conta como dúvida
+                    break
         # Uma página só segue redirecionamento dentro do próprio domínio; os de fora estão em `vistos`.
         alvos = ligacao.alvos({dominio, *vistos}, cnpjs)
         if not alvos:

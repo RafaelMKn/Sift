@@ -26,7 +26,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cached_property
 from html import unescape
+from itertools import batched
 from pathlib import Path
+from time import thread_time
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -137,6 +139,9 @@ _SOBRA = 1_000  # o contato partido na divisa aparece inteiro na parte anterior
 # depois. O CNPJ com sinais entre os dígitos pode atravessar (#562): só recusa a mais, e só com
 # os 14 dígitos dele em ordem.
 _ENTRE_TEXTOS = "\n|\n"
+# A conferência de uma página tem limite de tempo (#562): a que passa dele conta como dúvida.
+_LIMITE_DE_CPU_POR_PAGINA_S = 30
+_ACHADOS_POR_OLHADA = 2_000  # na busca, de quantos em quantos achados se olha o limite
 AVISO_DO_HISTORICO = (
     "O contato do alvo está no histórico de vendas guardado. Abra o Sift, remova o histórico"
     " de vendas, pare o Sift e repita o comando."
@@ -719,24 +724,50 @@ def _cnpj_das_raizes(raizes: set[str]) -> re.Pattern[bytes]:
     return re.compile(padrao.encode())
 
 
+class PrazoDaConferenciaVencido(Exception):
+    """A página não pôde ser conferida dentro do limite de tempo."""
+
+
+def _prazo_da_pagina() -> Callable[[], None]:
+    """Começa a contar o limite de uma página; o que devolve olha se ele venceu."""
+    inicio = thread_time()  # tempo de CPU desta thread, e não de relógio
+
+    def olhar() -> None:
+        if thread_time() - inicio > _LIMITE_DE_CPU_POR_PAGINA_S:
+            raise PrazoDaConferenciaVencido
+
+    return olhar
+
+
+def _achados_no_texto(
+    escrita: re.Pattern[bytes], texto: bytes, olhar_o_prazo: Callable[[], None]
+) -> Iterator[str]:
+    """Os CNPJs escritos num texto lido, com o limite olhado a cada lote de achados."""
+    for lote in batched(escrita.finditer(texto), _ACHADOS_POR_OLHADA):
+        olhar_o_prazo()
+        yield from (a[1].replace(b" ", b"").decode() for a in lote)
+
+
 def cnpjs_da_pagina(pagina: str, raizes: Collection[str]) -> set[str]:
     """Os CNPJs dessas raízes escritos em qualquer parte de uma página, como está e sem as
-    codificações. Sem raiz, nada é procurado.
+    codificações. Sem raiz, nada é procurado. Passando do limite de tempo, levanta
+    `PrazoDaConferenciaVencido`.
     """
     if not raizes:
         return set()
+    olhar_o_prazo = _prazo_da_pagina()  # conta desde o começo da chamada
     escrita = _cnpj_das_raizes(set(raizes))
     achados: set[str] = set()
     procurados: set[bytes] = set()  # o resumo de cada texto já procurado, nunca o texto
 
     def procurar(lido: str) -> None:
+        olhar_o_prazo()
         # Cada caractere fora do ASCII vira `?`, que é um sinal como os outros.
         texto = _ESPACOS.sub(b" ", lido.encode("ascii", "replace").translate(_SINAIS))
         resumo = hashlib.blake2b(texto, digest_size=16).digest()
         if resumo not in procurados:
             procurados.add(resumo)
-            escritos = escrita.findall(texto)
-            achados.update(e.replace(b" ", b"").decode() for e in escritos)
+            achados.update(_achados_no_texto(escrita, texto, olhar_o_prazo))
 
     como_o_export: dict[str, None] = {}  # o que também se lê como o export lê
     for origem in (pagina, _ENTRE_TEXTOS.join(_lidos_da_pagina(pagina))):
@@ -751,6 +782,7 @@ def cnpjs_da_pagina(pagina: str, raizes: Collection[str]) -> set[str]:
     ):
         # O invisível vira espaço, em vez de sumir: não cola o CNPJ ao número do lado.
         for parte in _partes(_separando_invisiveis(texto)):
+            olhar_o_prazo()
             for lido in leituras(parte) or ():
                 procurar(lido)
     return {d for d in achados if _cnpj(d)}
