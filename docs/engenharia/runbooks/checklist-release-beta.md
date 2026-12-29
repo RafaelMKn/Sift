@@ -89,7 +89,7 @@ cd / && rm -rf -- "${ENSAIO:?}"
 
 - [ ] **Instalação do zero.** Quem: DevOps. Como verificar: siga a [instalação](../../instalacao.md) num `HOME` vazio; `/api/status` responde e `/` devolve `200`.
   - Resultado:
-- [ ] **Backup e restauração.** Quem: DevOps. Como verificar: siga [Fazer backup](operacao-beta.md#fazer-backup) e [Restaurar](operacao-beta.md#restaurar); o resultado esperado é `Restaurado em:`, e ele basta. O bloco de conferência é opcional, só no Linux e só para cópia sem página de site vencida; nela, imprime `igual`. Com página vencida na cópia, a conferência é `sift retencao-paginas --simular` ([detalhes](restore.md#restaurar-saida)).
+- [ ] **Backup e restauração.** Quem: DevOps. Como verificar: siga [Fazer backup](operacao-beta.md#fazer-backup) e [Restaurar](operacao-beta.md#restaurar); o resultado esperado é `Restaurado em:`, e ele basta. O bloco de conferência é opcional, só no Linux e só para cópia sem página de site vencida; nela, imprime `igual`. Com página vencida na cópia, a conferência é `"$SIFT" retencao-paginas --saida "$SAIDA" --workspace beta --simular` ([detalhes](restore.md#restaurar-saida)).
   - Resultado:
 - [ ] **Atualização e volta de versão.** Quem: DevOps. Como verificar: num clone temporário, crie duas tags locais (sem enviar). Implante a primeira, suba e pare. Implante a segunda, suba-a sobre os mesmos dados e pare. Mude um dado e rode `scripts/reverter.sh`: `atual` volta à primeira, o dado volta ao valor anterior e a primeira versão sobe de novo. Se a segunda traz migração nova, a tabela `schema_migracao`, lida numa cópia de `saida/banco/`, ganha a migração quando a segunda sobe e a perde depois da reversão.
   - Resultado:
