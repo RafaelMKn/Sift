@@ -3,6 +3,8 @@
 Só dados sintéticos, sem rede.
 """
 
+import html
+import json
 import sys
 import unicodedata
 from functools import cache
@@ -29,6 +31,10 @@ pytestmark = pytest.mark.integracao
 
 ESCRITO = f"{CNPJ[:2]}.{CNPJ[2:5]}.{CNPJ[5:8]}/{CNPJ[8:12]}-{CNPJ[12:]}"
 _BARRA = "\\"
+GRUPOS = [CNPJ[:2], CNPJ[2:5], CNPJ[5:8], CNPJ[8:12], CNPJ[12:]]
+# Leva o que vem depois para além dos primeiros 100 mil caracteres.
+_LONGE = "x " * 49_000
+_COMPACTA = json.dumps(GRUPOS, separators=(",", ":"))
 # Cada parte da página, com o lugar do CNPJ.
 MOLDES = {
     "texto": "<p>CNPJ %s</p>",
@@ -43,6 +49,8 @@ MOLDES = {
     "json": '<script type="application/json">{"cnpj":"%s"}</script>',
     "atributo-com-json": '<div data-l=\'{"cnpj":"%s"}\'></div>',
 }
+# As partes em que o texto fica entre as aspas de um atributo.
+_DE_ATRIBUTO = {"atributo", "meta", "link", "atributo-com-json"}
 # Uma escrita por parte, que vai de ponta a ponta.
 POR_PARTE = {
     "texto": MOLDES["texto"] % ESCRITO.replace(".", "\xb7"),
@@ -51,6 +59,9 @@ POR_PARTE = {
     "dado-estruturado": MOLDES["dado-estruturado"]
     % ESCRITO.replace("/", _BARRA * 2 + "/"),
     "script": MOLDES["script"] % ESCRITO.replace("/", _BARRA + "/"),
+    "texto-2": MOLDES["texto"] % f"{_LONGE}{ESCRITO[:15]}{'-' * 3000}{CNPJ[12:]}",
+    "atributo-2": f'<div data-l="{html.escape(json.dumps({"c": _COMPACTA}))}"></div>',
+    "script-2": f"<script>var l={json.dumps(GRUPOS)}</script>",
 }
 # Um sinal do CNPJ como está e como HTML, endereço, JSON e JavaScript o escrevem.
 _FORMAS = [
@@ -63,6 +74,7 @@ _FORMAS = [
     _BARRA + "x{o:02x}",
     _BARRA + "{o:o}",
     "%{o:02X}",
+    "%u{o:04X}",
     "&#{o};",
     "&#x{o:x};",
 ]
@@ -78,6 +90,15 @@ def _entidades(texto):
 
 def _barras(texto):
     return texto.replace(_BARRA, _BARRA * 2)
+
+
+# Como um site escreve um texto: como está, pelo HTML, pelo endereço e pelo JSON.
+_CODIFICADORES = {
+    "como-esta": str,
+    "html": html.escape,
+    "endereco": _endereco,
+    "json": lambda texto: json.dumps(texto)[1:-1],
+}
 
 
 # Codificações uma dentro da outra, aplicadas da esquerda para a direita.
@@ -120,6 +141,27 @@ def _categorias():
             if unicodedata.category(c) == "Cf":
                 invisiveis.add(c)
     return um_de_cada, invisiveis
+
+
+@cache
+def _sinais():
+    """Cada ASCII que não é letra nem dígito, um de cada categoria Unicode que não é de
+    número e letras com acento."""
+    um_de_cada, _ = _categorias()
+    sinais = [c for c in map(chr, range(128)) if not c.isalnum()]
+    sinais += [c for categoria, c in um_de_cada.items() if categoria[0] != "N"]
+    # A barra invertida colada a um dígito é um código, pela regra: leva um espaço depois.
+    return [c + " " if c == _BARRA else c for c in [*sinais, "é", "ç"]]
+
+
+def _entre(lacunas):
+    """Os dígitos do CNPJ, com um texto de `lacunas` depois de cada um, menos do último."""
+    return "".join(d + s for d, s in zip(CNPJ, [*lacunas, ""], strict=True))
+
+
+def _largos(digitos):
+    """Os dígitos de largura cheia, como algumas páginas os escrevem."""
+    return "".join(chr(0xFF10 + int(c)) for c in digitos)
 
 
 class EmTexto(Servidor):
@@ -321,16 +363,14 @@ def test_issue_562_o_cnpj_do_alvo_e_achado_em_cada_parte_com_cada_escrita():
     assert sumidos == []
 
 
-def test_issue_562_o_cnpj_do_alvo_com_ate_tres_sinais_entre_os_digitos_e_achado():
-    um_de_cada, _ = _categorias()
-    sinais = [c for categoria, c in um_de_cada.items() if categoria[0] not in "LN"]
-    sinais += " ./-_*,:|~\xb7\u2022\u2044\u2215\u2013\U0001f600"
+def test_issue_562_o_cnpj_do_alvo_com_qualquer_quantidade_de_sinais_e_achado():
     sumidos = [
-        (ascii(c), k, parte)
-        for c in sinais
-        for k in (1, 2, 3)
-        for parte in ("texto", "atributo", "script")
-        if CNPJ not in cnpjs_da_pagina(MOLDES[parte] % (c * k).join(CNPJ))
+        (ascii(c), k, nome, parte)
+        for c in _sinais()
+        for k in (1, 3, 40)
+        for nome, codificar in _CODIFICADORES.items()
+        for parte, molde in MOLDES.items()
+        if CNPJ not in cnpjs_da_pagina(molde % codificar((c * k).join(CNPJ)))
     ]
     sumidos += [
         (letra, parte)
@@ -343,6 +383,57 @@ def test_issue_562_o_cnpj_do_alvo_com_ate_tres_sinais_entre_os_digitos_e_achado(
     assert sumidos == []
 
 
+def test_issue_562_o_cnpj_do_alvo_com_sinais_misturados_e_achado():
+    sinais = _sinais()
+    escritos = [
+        # Todos na mesma lacuna, e repartidos pelas treze.
+        CNPJ[:8] + "".join(sinais) + CNPJ[8:],
+        _entre(["".join(sinais[i::13]) for i in range(13)]),
+        # Uma letra com acento numa lacuna e a barra invertida em outra.
+        _entre(["ç", _BARRA, *[""] * 11]),
+        # As mesmas duas como o `escape()` do JavaScript escreve.
+        _entre(["%u00E7", "%u005C", *[""] * 11]),
+        # A barra escapada entre espaços, também em duas e em quatro camadas.
+        *[ESCRITO.replace("/", f" {_BARRA * n}/ ") for n in (1, 2, 4)],
+    ]
+    sumidos = [
+        (n, nome, parte)
+        for n, escrito in enumerate(escritos)
+        for nome, codificar in _CODIFICADORES.items()
+        for parte, molde in MOLDES.items()
+        # Aspas cruas fecham o atributo antes da hora: lá o texto entra pelo HTML.
+        if not (nome == "como-esta" and parte in _DE_ATRIBUTO)
+        and CNPJ not in cnpjs_da_pagina(molde % codificar(escrito))
+    ]
+
+    assert sumidos == []
+
+
+def test_issue_562_o_cnpj_do_alvo_numa_lista_json_dos_grupos_e_achado():
+    listas = [
+        json.dumps(GRUPOS),
+        json.dumps(GRUPOS, separators=(",", ":")),
+        json.dumps(GRUPOS, indent=2),
+    ]
+    listas += [json.dumps({"c": lista}) for lista in listas]  # JSON dentro de JSON
+    sumidos = [
+        (n, nome, parte)
+        for n, lista in enumerate(listas)
+        for nome, codificar in _CODIFICADORES.items()
+        for parte, molde in MOLDES.items()
+        if CNPJ not in cnpjs_da_pagina(molde % codificar(lista))
+    ]
+
+    assert sumidos == []
+
+
+@pytest.mark.parametrize("parte", ["texto", "atributo", "comentario"])
+def test_issue_562_o_cnpj_do_alvo_com_milhares_de_sinais_no_meio_e_achado(parte):
+    escrito = f"{_LONGE}{ESCRITO[:15]}{'·' * 3000}{CNPJ[12:]}"
+
+    assert CNPJ in cnpjs_da_pagina(MOLDES[parte] % escrito)
+
+
 @pytest.mark.parametrize(
     "escrito",
     [
@@ -353,7 +444,7 @@ def test_issue_562_o_cnpj_do_alvo_com_ate_tres_sinais_entre_os_digitos_e_achado(
         pytest.param("9" + ESCRITO, id="digito-antes"),
         pytest.param(ESCRITO + "5", id="digito-depois"),
         pytest.param(ESCRITO.replace("/", "a"), id="letra-no-meio"),
-        pytest.param("****".join(CNPJ), id="quatro-sinais"),
+        pytest.param(f"{ESCRITO[:10]}<b>a</b>{ESCRITO[10:]}", id="letra-entre-marcas"),
     ],
 )
 def test_issue_562_so_os_14_digitos_do_alvo_em_ordem_contam(escrito):
@@ -382,8 +473,17 @@ def test_issue_562_so_os_14_digitos_do_alvo_em_ordem_contam(escrito):
         f"<p>{ESCRITO[:6]}<!-- > -->{ESCRITO[6:]}</p>",
         MOLDES["texto"] % ESCRITO.replace("/", _BARRA + "u005C" * 4 + "u002F"),
         f'<img alt="{ESCRITO[:6]}' + "\u200b" * 4 + f'{ESCRITO[6:]}\u200b5">',
+        MOLDES["script"] % _barras(_em_metades(ESCRITO)),
+        "<!-- " + "".join(f"<h2>{g}</h2>" for g in ["37", *GRUPOS, "42"]) + " -->",
+        "<!-- " + "".join(f"<h2>{_largos(g)}</h2>" for g in GRUPOS) + " -->",
+        f"<script>x='{ESCRITO[:10]}<span title=\"<\">{ESCRITO[10:]}'</script>",
+        f'<script>if(a<b)x="{ESCRITO[:10]}<b></b>{ESCRITO[10:]}"</script>',
+        MOLDES["script"] % _em_metades(ESCRITO) + "<p>" + "x" * 400_000 + "</p>",
+        f"<p>{_BARRA}x{CNPJ[:2]}{_largos(CNPJ[2:])}</p>",
+        f'<img alt="{_largos(CNPJ)}\u200b5">',
+        f'<p><a href="/x">{ESCRITO[:6]}</a><script>a()</script>{ESCRITO[6:]}</p>',
     ],
-    ids=[f"parte-{n}" for n in range(1, 12)],
+    ids=[f"parte-{n}" for n in range(1, 21)],
 )
 def test_issue_562_o_cnpj_do_alvo_e_achado_na_pagina(parte):
     assert CNPJ in cnpjs_da_pagina(parte)

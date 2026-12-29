@@ -104,20 +104,24 @@ _CNPJ_ESCRITO = re.compile(
     r"|[0-9]{2}(?: *[.-] *| +)?[0-9]{3}(?: *[.-] *| +)?[0-9]{3}(?: *[/-] *| +)"
     r"[0-9]{4}(?: *- *| +)?[0-9]{2}"
 )
-# Um CNPJ escrito num texto lido, a partir de qualquer grupo de dígitos (#562): os 14 corridos ou
-# separados por espaço, ponto, barra ou traço, em qualquer quantidade...
-_CNPJ_NA_PAGINA = re.compile(r"(?<![0-9])(?=([0-9](?:[ ./-]*+[0-9]){13})(?![0-9]))")
-# ...ou com até 3 caracteres quaisquer entre um dígito e outro, menos letra e dígito.
-_CNPJ_COM_SINAIS = re.compile(
-    r"(?<![0-9])(?=([0-9](?:[^0-9A-Za-z]{0,3}+[0-9]){13})(?![0-9]))"
+# Um CNPJ escrito num texto lido, a partir de qualquer grupo de dígitos (#562): os 14 em ordem,
+# sem letra de A a Z nem outro dígito entre eles, com quaisquer outros caracteres no meio, em
+# qualquer quantidade.
+_CNPJ_NA_PAGINA = re.compile(
+    r"(?<![0-9])(?=([0-9](?:[^0-9A-Za-z]*+[0-9]){13})(?![0-9]))"
 )
-# Sem as marcas, escritas como estão ou codificadas, o texto que a página mostra fica corrido.
-_MARCA = re.compile(r"<[^<>]*+>")
-# Um caractere escrito como em JSON e JavaScript, com uma barra ou várias.
+# A marca de HTML, do `<` ao `>` seguinte, conta como separador. Lê-se também a marca mais
+# curta, do último `<` ao `>`.
+_MARCA = re.compile(r"<[^>]*+>")
+_MARCA_CURTA = re.compile(r"<[^<>]*+>")
+# Um caractere escrito como em JSON e JavaScript. Cada volta tira uma camada de barras.
 _ESCAPE = re.compile(
-    r"(?<!\\)\\++(?:u\{([0-9a-fA-F]++)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})"
-    r"|([nrtbfv])|([0-3][0-7]{0,2}|[4-7][0-7]?)|/)"
+    r"\\(?:u\{([0-9a-fA-F]++)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})"
+    r"|([nrtbfv])|([0-3][0-7]{0,2}|[4-7][0-7]?)|(.))",
+    re.DOTALL,
 )
+# O endereço como o `escape()` do JavaScript também escreve.
+_PORCENTO_U = re.compile(r"%u([0-9a-fA-F]{4})")
 _REFERENCIA_DECIMAL = re.compile(r"&#([0-9]++);?")
 _CAMADAS = 5  # codificações uma dentro da outra
 _DDD_ANTES = re.compile(r"(?:\(0?[1-9][0-9]\) ?|(?<![0-9])0?[1-9][0-9][ -])$")
@@ -640,7 +644,7 @@ def _caractere(achado: re.Match[str]) -> str:
         return chr(numero) if numero <= sys.maxunicode else " "
     if achado[4]:  # \n, \r, \t, \b, \f e \v só separam
         return " "
-    return chr(int(achado[5], 8)) if achado[5] else "/"
+    return chr(int(achado[5], 8)) if achado[5] else achado[6]
 
 
 def _sem_entidades(texto: str) -> str:
@@ -653,32 +657,63 @@ def _sem_entidades(texto: str) -> str:
         return unescape(curtas)
 
 
-def _desfeito(texto: str) -> str:
-    """Sem as codificações de HTML, de endereço e de JSON, mesmo uma dentro da outra."""
+def _em_inteiros(texto: str) -> str:
+    """O JSON escreve alguns caracteres em duas metades, que aqui voltam a ser um só."""
+    return texto.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def _sem_endereco(texto: str) -> str:
+    texto = _PORCENTO_U.sub(lambda achado: chr(int(achado[1], 16)), texto)
+    return _em_inteiros(unquote(texto))
+
+
+def _sem_barras(texto: str) -> str:
+    return _em_inteiros(_ESCAPE.sub(_caractere, texto))
+
+
+def _voltas(texto: str) -> Iterator[str]:
+    """O texto como está e depois de desfazer, em cada volta, cada codificação.
+
+    São as de endereço, de HTML e de JSON e JavaScript, mesmo uma dentro da outra.
+    """
+    yield texto
     for _ in range(_CAMADAS):
-        novo = _ESCAPE.sub(_caractere, _sem_entidades(unquote(texto)))
-        # O JSON escreve alguns caracteres em duas metades, que aqui voltam a ser um só.
-        novo = novo.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
-        if novo == texto:
-            break
-        texto = novo
-    return _compactar(texto)
+        antes = texto
+        for desfazer in (_sem_endereco, _sem_entidades, _sem_barras):
+            if (novo := desfazer(texto)) != texto:
+                texto = novo
+                yield texto
+        if texto == antes:
+            return
+
+
+def _com_e_sem_marcas(texto: str) -> Iterable[str]:
+    """O texto como está e com um espaço no lugar das marcas de HTML."""
+    # Só há marca até o último `>`; o que vem depois entra como está.
+    fim = texto.rfind(">") + 1
+    marcado, resto = texto[:fim], texto[fim:]
+    sem = (marca.sub(" ", marcado) + resto for marca in (_MARCA, _MARCA_CURTA))
+    return dict.fromkeys((texto, *sem))
 
 
 def cnpjs_da_pagina(pagina: str) -> set[str]:
     """Os CNPJs escritos em qualquer parte de uma página, como está e sem as codificações."""
-    textos = [pagina, _ENTRE_TEXTOS.join(_lidos_da_pagina(pagina))]
-    textos += [_desfeito(texto) for texto in textos]
-    textos += [_MARCA.sub("", texto) for texto in textos]
-    escritos = {
-        escrito
-        for texto in dict.fromkeys(textos)
+    escritos: set[str] = set()
+    como_o_export: dict[str, None] = {}  # o que também se lê como o export lê
+    for origem in (pagina, _ENTRE_TEXTOS.join(_lidos_da_pagina(pagina))):
+        for texto in _voltas(origem):
+            # Inteiro, sem partir: entre os dígitos cabe uma sequência de qualquer tamanho.
+            for lido in _com_e_sem_marcas(texto):
+                escritos.update(_CNPJ_NA_PAGINA.findall(lido))
+        como_o_export[origem] = como_o_export[_compactar(texto)] = None
+    # O export também lê os dígitos escritos de outra forma, por partes.
+    for texto in dict.fromkeys(
+        lido for t in como_o_export for lido in _com_e_sem_marcas(t)
+    ):
         # O invisível vira espaço, em vez de sumir: não cola o CNPJ ao número do lado.
-        for parte in _partes(_separando_invisiveis(texto))
-        for lido in (parte, *(leituras(parte) or ()))  # como está e como se lê
-        for padrao in (_CNPJ_NA_PAGINA, _CNPJ_COM_SINAIS)
-        for escrito in padrao.findall(lido)
-    }
+        for parte in _partes(_separando_invisiveis(texto)):
+            for lido in leituras(parte) or ():
+                escritos.update(_CNPJ_NA_PAGINA.findall(lido))
     return {d for e in escritos if _cnpj(d := re.sub(r"[^0-9]", "", e))}
 
 
