@@ -1,4 +1,4 @@
-"""CPF no nome empresarial do empresário individual: máscara antes de publicar (#129).
+"""CPF no nome empresarial e no nome fantasia: máscara antes de publicar (#129, #572).
 
 Só dados sintéticos: os CPFs saem de `cpf_sintetico`, que dá a eles dígitos
 verificadores inválidos de propósito (conferido pelo próprio teste), e os nomes são
@@ -239,16 +239,16 @@ def _cenario_cpf() -> dict[int, tuple[str, str, str]]:
             f"Titular Sintético 0014 {cpf_sintetico(42)}-5",
             f"Titular Sintético 0014 {m}-5",
         ),
-        # Outras naturezas: nada muda, nem com o número no nome.
+        # Outras naturezas: a mesma máscara (#572).
         9: (
             "2062",
             f"Empresa Sintética 0009 {FORA_DO_EI}",
-            f"Empresa Sintética 0009 {FORA_DO_EI}",
+            f"Empresa Sintética 0009 {m}",
         ),
         10: (
             "2305",
             f"Empresa Sintética 0010 {FORA_DO_EI}",
-            f"Empresa Sintética 0010 {FORA_DO_EI}",
+            f"Empresa Sintética 0010 {m}",
         ),
     }
 
@@ -287,14 +287,14 @@ def _cenario_fantasia() -> dict[int, tuple[str | None, str | None]]:
             f"Fantasia Sintética 0013 {_pontuado(cpf_sintetico(43))}-5",
             f"Fantasia Sintética 0013 {m}-5",
         ),
-        # Outras naturezas: nada muda.
+        # Outras naturezas: a mesma máscara (#572).
         9: (
             f"Fantasia Sintética 0009 {FORA_DO_EI_FANTASIA}",
-            f"Fantasia Sintética 0009 {FORA_DO_EI_FANTASIA}",
+            f"Fantasia Sintética 0009 {m}",
         ),
         10: (
             f"Fantasia Sintética 0010 {FORA_DO_EI_FANTASIA}",
-            f"Fantasia Sintética 0010 {FORA_DO_EI_FANTASIA}",
+            f"Fantasia Sintética 0010 {m}",
         ),
     }
 
@@ -387,13 +387,15 @@ def test_nenhum_digito_do_cpf_original_esta_nos_arquivos_publicados(
     raiz, _ = publicado
     # 1 a 4 e 8: nome empresarial; 41 e 42: nome com dígito de fora; 11, 12 e 43: fantasia.
     cpfs = {n: cpf_sintetico(n) for n in (1, 2, 3, 4, 8, 11, 12, 41, 42, 43)}
+    # 9 e 10 (outra natureza): nome empresarial e fantasia.
+    cpfs[90], cpfs[91] = FORA_DO_EI, FORA_DO_EI_FANTASIA
     procurados = set().union(*(_janelas(c) for c in cpfs.values()))
     # O CNPJ do nome 7/8 e os do catálogo não contêm janela de nenhum CPF sintético.
     assert _arquivos_com(raiz, procurados) == {}
 
-    # Controle positivo: a mesma busca enxerga um número que não foi mascarado (nome de
-    # outra natureza), então ela vê o texto dos nomes nos arquivos publicados.
-    inteiros = {FORA_DO_EI, FORA_DO_EI_FANTASIA}
+    # Controle positivo: a mesma busca enxerga um número que não é CPF pelo formato e por
+    # isso não é mascarado, então ela vê o texto dos nomes nos arquivos publicados.
+    inteiros = {DOZE_DIGITOS, TREZE_DIGITOS}
     controle = _arquivos_com(raiz, inteiros)
     assert any(a.startswith("versoes/") and "estabelecimento" in a for a in controle)
     assert set().union(*controle.values()) == inteiros
@@ -401,10 +403,9 @@ def test_nenhum_digito_do_cpf_original_esta_nos_arquivos_publicados(
 
 def test_o_recorte_conta_os_nomes_mascarados(tmp_path: Path) -> None:
     recorte = ler_recorte_rfb(**_arquivos(tmp_path, _cenario_cpf()))
-    # Nome empresarial: 1 a 4, 8, 13 e 14 trazem CPF; 5 a 7, 11, 12, 15 e 16 não; 9 e 10
-    # não são empresário individual. Nome fantasia: 1, 2 e 13 trazem CPF. Cada campo
-    # mascarado conta uma vez.
-    assert recorte.nomes_mascarados == 10
+    # Nome empresarial: 1 a 4, 8 a 10, 13 e 14 trazem CPF; 5 a 7, 11, 12, 15 e 16 não.
+    # Nome fantasia: 1, 2, 9, 10 e 13 trazem CPF. Cada campo mascarado conta uma vez.
+    assert recorte.nomes_mascarados == 14
 
 
 def test_nada_a_mascarar_conta_zero(tmp_path: Path) -> None:

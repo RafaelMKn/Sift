@@ -30,11 +30,13 @@ from typing import Any
 import pytest
 from catalogo_cli_sintetico import argumentos_importar, entradas
 from catalogo_memoria.sintetico import escrever_osm, escrever_rfb
+from catalogo_sintetico import cnpj_sintetico
 from test_catalogo_rfb import _empresa, _escrever_basicos, _estab
 from test_catalogo_rfb_cpf import cpf_sintetico
 
 from raio_x.catalogo import comandos, disco
 from raio_x.catalogo import rfb as modulo_rfb
+from raio_x.mascara_cpf import mascarar_cpf_no_nome
 
 ETAPAS = ("leitura_rfb", "leitura_osm", "publicacao")
 LOTE = 500  # lotes pequenos: a entrada de 4.500 linhas já passa de nove lotes
@@ -296,12 +298,12 @@ NUMERO_DE_11_DIGITOS = cpf_sintetico(7)  # verificadores errados (o gerador conf
 
 
 def _pico_da_leitura(pasta: Path, registros: int) -> tuple[int, int, int]:
-    """Pico das alocações Python da leitura e quantos nomes foram mascarados e publicados.
+    """Pico das alocações Python da leitura, quantos nomes a máscara mudou e quantos
+    registros saíram com o número no nome.
 
     Todo estabelecimento do recorte traz um número de 11 dígitos no nome fantasia, então
-    todo registro aciona a máscara: metade são empresários individuais (nome mascarado) e
-    metade empresas comuns (nome publicado como veio), a regra decidida só depois de ler as
-    empresas.
+    todo registro aciona a máscara: metade são empresários individuais e metade empresas
+    comuns, e a máscara vale para as duas (#572).
     """
     arquivos = escrever_rfb(
         pasta,
@@ -332,10 +334,10 @@ def test_issue_184_mascara_em_toda_linha_nao_cresce_a_memoria_da_leitura(
 ) -> None:
     medidas = {n: _pico_da_leitura(tmp_path / str(n), n) for n in PIOR_CASO}
     menor, maior = PIOR_CASO
-    # A regra do campo vale nos dois tamanhos: só o individual (metade dos registros) tem o
-    # nome mascarado e a empresa comum o publica como veio.
-    assert {n: m[1] for n, m in medidas.items()} == {n: n // 2 for n in PIOR_CASO}
-    assert {n: m[2] for n, m in medidas.items()} == {n: n // 2 for n in PIOR_CASO}
+    # A regra do campo vale nos dois tamanhos: todo registro tem o nome mascarado, nenhum
+    # sai com o número.
+    assert {n: m[1] for n, m in medidas.items()} == {n: n for n in PIOR_CASO}
+    assert {n: m[2] for n, m in medidas.items()} == {n: 0 for n in PIOR_CASO}
     pico = {n: m[0] for n, m in medidas.items()}
     assert pico[maior] - pico[menor] <= LIMITE_DO_PIOR_CASO, (
         f"pico de {pico[menor]} B com {menor} registros e {pico[maior]} B com {maior}"
@@ -395,7 +397,7 @@ def test_issue_184_empresas_fora_do_recorte_com_basico_malformado_nao_crescem_a_
     )
 
 
-# ------- a máscara não muda com a leitura da natureza antes dos estabelecimentos (#184)
+# ------- com números nos nomes, só a máscara muda em relação ao de antes (#184, #572)
 
 _CPF_DO_CASO = cpf_sintetico(3)  # verificadores errados (o gerador confere)
 NUMEROS_NO_NOME = (
@@ -409,31 +411,67 @@ NUMEROS_NO_NOME = (
     "123456789012",
 )
 NATUREZAS_DO_CASO = ("2135", "2062", "2135", "2062", "2062")
-# Gerado com a leitura de antes da #184 (a `main` ca54aac), sobre as mesmas entradas:
-# SHA-256 do JSON dos registros, em ordem, e `nomes_mascarados`.
-ESPERADO_COM_NUMEROS = (
+# SHA-256 do JSON dos registros, em ordem, e `nomes_mascarados`. `ANTES_DA_572` foi gerado
+# com a leitura de antes da #184 (a `main` ca54aac), quando a máscara valia só para a
+# natureza 2135; `ESPERADO_COM_NUMEROS`, com a máscara em toda natureza (#572).
+ANTES_DA_572 = (
     "70ff80be7bd7901dd922dddc834fe033f41cd5007856ef7b6bd854f7c50685bd",
     114,
 )
+ESPERADO_COM_NUMEROS = (
+    "a0769337c422e0faaa2363a9f69c9078c45d75c832c9422fa248f134fc17e5b2",
+    282,
+)
 
 
-def _leitura_com_numeros(pasta: Path) -> tuple[str, int]:
+def _sha(registros: list[dict[str, Any]]) -> str:
+    return hashlib.sha256(
+        json.dumps(registros, ensure_ascii=False).encode()
+    ).hexdigest()
+
+
+def _leitura_com_numeros(
+    pasta: Path,
+) -> tuple[list[dict[str, Any]], dict[str, tuple[str, str | None]], int]:
+    """Registros lidos, os nomes que vieram na entrada (por CNPJ) e `nomes_mascarados`."""
     estabelecimentos: list[list[str]] = []
     empresas: list[list[str]] = []
+    crus: dict[str, tuple[str, str | None]] = {}
     for n in range(1, 401):
         estabelecimento, empresa = _estab(n), _empresa(n, NATUREZAS_DO_CASO[n % 5])
         numero = NUMEROS_NO_NOME[(n // 5) % len(NUMEROS_NO_NOME)]
         estabelecimento[4] = f"Loja {numero} {n}" if n % 7 else ""
         empresa[1] = f"Razão {NUMEROS_NO_NOME[(n // 3) % len(NUMEROS_NO_NOME)]} {n}"
+        crus[cnpj_sintetico(n)] = (empresa[1], estabelecimento[4] or None)
         estabelecimentos.append(estabelecimento)
         empresas.append(empresa)
     arquivos = _escrever_basicos(pasta, estabelecimentos, empresas)
     recorte = modulo_rfb.ler_recorte_rfb(**arquivos, tamanho_lote=64)  # type: ignore[arg-type]
-    registros = json.dumps(recorte.estabelecimentos, ensure_ascii=False)
-    return hashlib.sha256(registros.encode()).hexdigest(), recorte.nomes_mascarados
+    return recorte.estabelecimentos, crus, recorte.nomes_mascarados
 
 
-def test_issue_184_registros_com_numeros_nos_nomes_sao_os_de_antes(
+def test_issue_572_registros_com_numeros_nos_nomes_mudam_so_na_mascara(
     tmp_path: Path,
 ) -> None:
-    assert _leitura_com_numeros(tmp_path) == ESPERADO_COM_NUMEROS
+    registros, crus, mascarados = _leitura_com_numeros(tmp_path)
+    assert (_sha(registros), mascarados) == ESPERADO_COM_NUMEROS
+    # Fora da 2135, devolver o nome que veio na entrada refaz, byte a byte, o de antes:
+    # nenhum outro campo mudou, e o nome que muda é o que a função da máscara devolve.
+    de_antes, devolvidos = [], 0
+    for registro in registros:
+        razao, fantasia = crus[registro["cnpj"]]
+        sem_cpf = (
+            mascarar_cpf_no_nome(razao),
+            mascarar_cpf_no_nome(fantasia) if fantasia else None,
+        )
+        assert (registro["nome_empresarial"], registro["nome_fantasia"]) == sem_cpf
+        if registro["natureza_juridica"] != "2135":
+            devolvidos += (sem_cpf[0] != razao) + (sem_cpf[1] != fantasia)
+            registro = {
+                **registro,
+                "nome_empresarial": razao,
+                "nome_fantasia": fantasia,
+            }
+        de_antes.append(registro)
+    assert devolvidos > 0
+    assert (_sha(de_antes), mascarados - devolvidos) == ANTES_DA_572

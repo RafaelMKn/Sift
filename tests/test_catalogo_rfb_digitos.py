@@ -1,4 +1,4 @@
-"""Máscara de 9, 10 e 11 dígitos no nome do empresário individual (#213, depois da #129).
+"""Máscara de 9, 10 e 11 dígitos nos nomes (#213, depois da #129; toda natureza desde a #572).
 
 A carga real do RJ em modo de teste mostrou nomes de empresário individual com sequência
 de 9 ou 10 dígitos que a máscara de 11 dígitos da #129 deixava passar. A regra nova: a
@@ -38,6 +38,7 @@ from raio_x.catalogo.rfb import (
 
 EI = "2135"
 NAO_EI = "2062"
+CONTROLE_CURTO = "31415926"  # 8 dígitos: fica como veio; prova que a busca enxerga
 TAMANHOS = (9, 10, 11)
 SEPARADORES = {"ponto": ".", "hifen": "-", "espaco": " ", "barra": "/"}
 
@@ -168,16 +169,16 @@ def test_issue_213_limite_exato_oito_intactos_e_nove_mascarados() -> None:
     assert mascarar_cpf_no_nome("Titular 1234 A 56789") == "Titular 1234 A 56789"
 
 
-@pytest.mark.parametrize(
-    "nome",
-    [
-        "Titular 24 Horas",
-        "Titular 2026",
-        "Titular 123 A 456 B 789",
-        "Titular 12.345.678",
-        "Loja 12 34 56 78",
-    ],
-)
+NUMEROS_CURTOS = [
+    "Titular 24 Horas",
+    "Titular 2026",
+    "Titular 123 A 456 B 789",
+    "Titular 12.345.678",
+    "Loja 12 34 56 78",
+]
+
+
+@pytest.mark.parametrize("nome", NUMEROS_CURTOS)
 def test_issue_213_numeros_curtos_do_nome_seguem_como_estao(nome: str) -> None:
     assert mascarar_cpf_no_nome(nome) == nome
 
@@ -354,14 +355,15 @@ def test_issue_213_o_contador_inclui_os_casos_novos_um_por_campo(
     assert recorte_ei.nomes_mascarados == 2 * len(CASOS)
 
 
-def test_issue_213_quem_nao_e_ei_nao_muda_e_conta_zero(recorte_nao_ei: Any) -> None:
+def test_issue_572_quem_nao_e_ei_sai_mascarado_como_o_ei(recorte_nao_ei: Any) -> None:
     por_cnpj = {e["cnpj"]: e for e in recorte_nao_ei.estabelecimentos}
     assert len(por_cnpj) == len(CASOS)
-    for n, (_id, entrada, _esperado) in enumerate(CASOS, start=1):
+    for n, (_id, _entrada, esperado) in enumerate(CASOS, start=1):
         registro = por_cnpj[cnpj_sintetico(n)]
-        assert registro["nome_empresarial"] == entrada, _id
-        assert registro["nome_fantasia"] == f"Loja {entrada}", _id
-    assert recorte_nao_ei.nomes_mascarados == 0
+        assert registro["nome_empresarial"] == esperado, _id
+        assert registro["nome_fantasia"] == f"Loja {esperado}", _id
+        assert _digitos(registro["nome_empresarial"] + registro["nome_fantasia"]) == ""
+    assert recorte_nao_ei.nomes_mascarados == 2 * len(CASOS)
 
 
 def _recorte(tmp_path: Path, nomes: list[tuple[str, str, str]]) -> Any:
@@ -486,6 +488,7 @@ def test_issue_213_nenhum_digito_do_numero_esta_nos_arquivos_publicados(
         1: ("x", EI, f"Titular {numero(40, 9)}", f"Loja {pontuado_10}"),
         2: ("x", EI, f"Titular {pontuado_9}", f"Loja {numero(43, 10)}"),
         3: ("x", NAO_EI, f"Empresa {numero(44, 9)}", f"Filial {numero(45, 10)}"),
+        4: ("x", NAO_EI, f"Empresa {CONTROLE_CURTO}", ""),
     }
     raiz = tmp_path / "catalogo"
     resultado = importar_rfb(
@@ -493,17 +496,20 @@ def test_issue_213_nenhum_digito_do_numero_esta_nos_arquivos_publicados(
     )
     assert resultado.gravou
     sumidos = {numero(40, 9), pontuado_10, pontuado_9, numero(43, 10)}
+    sumidos |= {numero(44, 9), numero(45, 10)}  # quem não é EI também (#572)
     # Janelas de 6 dígitos que incluem o fim do número (o começo é igual em todos eles).
-    sumidos |= {numero(n, 9)[i : i + 6] for n in (40, 41) for i in range(3, 4)}
-    sumidos |= {numero(43, 10)[i : i + 6] for i in range(3, 5)}
+    sumidos |= {numero(n, 9)[i : i + 6] for n in (40, 41, 44) for i in range(3, 4)}
+    sumidos |= {numero(n, 10)[i : i + 6] for n in (43, 45) for i in range(3, 5)}
     assert _arquivos_com(raiz, sumidos) == {}
-    # Controle positivo: a mesma busca enxerga o número de quem não é EI (público).
-    publicos = {numero(44, 9), numero(45, 10)}
-    assert set().union(*_arquivos_com(raiz, publicos).values()) == publicos
+    # Controle positivo: a mesma busca enxerga o número curto, que fica como veio.
+    assert set().union(*_arquivos_com(raiz, {CONTROLE_CURTO}).values()) == {
+        CONTROLE_CURTO
+    }
     with abrir(raiz) as catalogo:
         itens = {e.cnpj: e for e in catalogo.estabelecimentos(limite=10).itens}
     assert itens[cnpj_sintetico(1)].nome_empresarial == f"Titular {CPF_MASCARA}"
-    assert itens[cnpj_sintetico(3)].nome_empresarial == f"Empresa {numero(44, 9)}"
+    assert itens[cnpj_sintetico(3)].nome_empresarial == f"Empresa {CPF_MASCARA}"
+    assert itens[cnpj_sintetico(4)].nome_empresarial == f"Empresa {CONTROLE_CURTO}"
 
 
 # ------------- rodada 2 (QA, #214): limite da cadeia inteira também no caminho do CPF antigo
@@ -716,15 +722,17 @@ def test_issue_313_cadeia_de_12_digitos_conta_so_o_pontuado_no_ei(
     )
 
 
-def test_issue_213_r2_quem_nao_e_ei_nao_muda_nas_bordas(tmp_path: Path) -> None:
+def test_issue_572_quem_nao_e_ei_sai_como_o_ei_nas_bordas(tmp_path: Path) -> None:
     nomes = {
         n: (id_, NAO_EI, e, f"Loja {e}") for n, (id_, e, _x) in enumerate(BORDAS, 1)
     }
     recorte = ler_recorte_rfb(**_arquivos(tmp_path, nomes))
     por_cnpj = {e["cnpj"]: e for e in recorte.estabelecimentos}
-    for n, (id_, entrada, _esperado) in enumerate(BORDAS, start=1):
-        assert por_cnpj[cnpj_sintetico(n)]["nome_empresarial"] == entrada, id_
-    assert recorte.nomes_mascarados == 0
+    for n, (id_, _entrada, esperado) in enumerate(BORDAS, start=1):
+        assert por_cnpj[cnpj_sintetico(n)]["nome_empresarial"] == esperado, id_
+        assert por_cnpj[cnpj_sintetico(n)]["nome_fantasia"] == f"Loja {esperado}", id_
+    mudaram = sum(1 for _id, entrada, esperado in BORDAS if entrada != esperado)
+    assert recorte.nomes_mascarados == 2 * mudaram
 
 
 # ------------- rodada 3 (QA, #214): a fronteira do CPF antigo separado por espaço
@@ -853,7 +861,7 @@ def _confere_nos_dois_campos(
     registro = recorte.estabelecimentos[0]
     assert registro["nome_empresarial"] == esperado
     assert registro["nome_fantasia"] == f"Loja {esperado}"
-    mudou = natureza == EI and entrada != esperado
+    mudou = entrada != esperado
     assert recorte.nomes_mascarados == (
         2 if mudou else 0
     )  # um por campo, nunca por máscara
@@ -962,14 +970,15 @@ def test_issue_213_r3_a_matriz_da_fronteira_cobre_as_quatro_regras() -> None:
                 assert not _cpf_valido(trecho), _id
 
 
-def test_issue_213_r3_quem_nao_e_ei_nao_muda_na_fronteira(tmp_path: Path) -> None:
+def test_issue_572_quem_nao_e_ei_sai_como_o_ei_na_fronteira(tmp_path: Path) -> None:
     todos = FRONTEIRA_ESPACO + FRONTEIRA_SEM_CPF + FRONTEIRA_COLADO
     nomes = {
         n: (id_, NAO_EI, e, f"Loja {e}") for n, (id_, e, _x) in enumerate(todos, 1)
     }
     recorte = ler_recorte_rfb(**_arquivos(tmp_path, nomes))
     por_cnpj = {e["cnpj"]: e for e in recorte.estabelecimentos}
-    for n, (id_, entrada, _esperado) in enumerate(todos, start=1):
-        assert por_cnpj[cnpj_sintetico(n)]["nome_empresarial"] == entrada, id_
-        assert por_cnpj[cnpj_sintetico(n)]["nome_fantasia"] == f"Loja {entrada}", id_
-    assert recorte.nomes_mascarados == 0
+    for n, (id_, _entrada, esperado) in enumerate(todos, start=1):
+        assert por_cnpj[cnpj_sintetico(n)]["nome_empresarial"] == esperado, id_
+        assert por_cnpj[cnpj_sintetico(n)]["nome_fantasia"] == f"Loja {esperado}", id_
+    mudaram = sum(1 for _id, entrada, esperado in todos if entrada != esperado)
+    assert recorte.nomes_mascarados == 2 * mudaram

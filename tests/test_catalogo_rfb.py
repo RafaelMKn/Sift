@@ -277,10 +277,9 @@ def test_o_quadro_de_socios_nao_e_lido_nem_gravado(
     importar_rfb(raiz, versao_fonte="2026-11", **arquivos)
 
     assert "socios0.csv" not in abertos
-    # Cada arquivo uma vez, menos o de empresas: a primeira passada (#184) o lê antes dos
-    # estabelecimentos para saber a natureza de cada empresa e decidir a máscara do fantasia.
-    esperados = sorted(p.name for p in arquivos.values())
-    assert sorted(abertos) == sorted([*esperados, arquivos["empresas"].name])
+    # Cada arquivo uma vez, o de empresas também: a máscara do fantasia vale para toda
+    # natureza (#572), então não há leitura de empresas antes dos estabelecimentos.
+    assert sorted(abertos) == sorted(p.name for p in arquivos.values())
     assert all(
         b"Sentinela" not in p.read_bytes() for p in raiz.rglob("*") if p.is_file()
     )
