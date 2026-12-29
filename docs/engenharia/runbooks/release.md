@@ -15,7 +15,7 @@ git tag v1.2.3
 git push origin v1.2.3
 ```
 
-O workflow `Release` ([release.yml](../../../.github/workflows/release.yml)) roda no push da tag: confere o formato e que o commit está na `main`, compila `web/` e cria o release com notas automáticas (`--generate-notes`) e o artefato `web-dist.tar.gz` (conteúdo de `web/dist`). `contents: write` fica só no job `release`, porque criar release exige escrita; o restante do workflow é somente leitura. As actions seguem fixadas por SHA.
+O workflow `Release` ([release.yml](../../../.github/workflows/release.yml)) roda no push da tag: confere o formato e que o commit está na `main`, compila `web/` e cria o release com notas automáticas (`--generate-notes`) e o artefato `web-dist.tar.gz` (conteúdo de `web/dist`). O pacote traz `dist/LICENCAS-DE-TERCEIROS.md`, com os avisos de licença dos pacotes do npm que entram na interface e da Public Suffix List, que entra como texto; quem o gera é o build do Vite (`build.license` e um plugin em `web/vite.config.ts`). `contents: write` fica só no job `release`, porque criar release exige escrita; o restante do workflow é somente leitura. As actions seguem fixadas por SHA.
 
 Nenhuma tag foi criada pelo marco P0 (pendência remota): a primeira execução real do workflow acontece com a primeira tag.
 
