@@ -5,18 +5,21 @@ Só dados sintéticos, sem rede.
 
 import html
 import json
+import random
 import sys
+import tracemalloc
 import unicodedata
 from functools import cache
 from urllib.parse import quote
 
 import pytest
 from duravel_sintetico import WS
-from test_investigacao_servico import C, Servidor, servico, site
+from test_investigacao_servico import B, C, Servidor, servico, site
 from test_issue_477_leitura import (
     FILIAL,
     do_run,
     empresa_de,
+    empresa_do_beta_antigo,
     ler_antes,
     recusada,
 )
@@ -25,6 +28,7 @@ from test_issue_477_porta import P2, abrir, apagar, iniciar, nova_prospeccao
 from test_issue_562_descarte import com_o_telefone
 from test_qualificacao_servico import CNPJ, OUTRO_CNPJ, TELEFONE, Cenario, pagina
 
+from raio_x.execucao import exclusao_contato
 from raio_x.execucao.exclusao_contato import cnpjs_da_pagina, desfazer_exclusao
 
 pytestmark = pytest.mark.integracao
@@ -32,6 +36,7 @@ pytestmark = pytest.mark.integracao
 ESCRITO = f"{CNPJ[:2]}.{CNPJ[2:5]}.{CNPJ[5:8]}/{CNPJ[8:12]}-{CNPJ[12:]}"
 _BARRA = "\\"
 GRUPOS = [CNPJ[:2], CNPJ[2:5], CNPJ[5:8], CNPJ[8:12], CNPJ[12:]]
+RAIZES = {CNPJ[:8]}
 # Leva o que vem depois para além dos primeiros 100 mil caracteres.
 _LONGE = "x " * 49_000
 _COMPACTA = json.dumps(GRUPOS, separators=(",", ":"))
@@ -162,6 +167,23 @@ def _entre(lacunas):
 def _largos(digitos):
     """Os dígitos de largura cheia, como algumas páginas os escrevem."""
     return "".join(chr(0xFF10 + int(c)) for c in digitos)
+
+
+def _pagina_sintetica(tamanho):
+    """Página sintética de teste, sorteada com semente fixa."""
+    sorteio = random.Random(5)  # noqa: S311 - semente fixa, sem segredo
+
+    def digito():
+        return str(sorteio.randrange(10))
+
+    partes, total = [], 0
+    while total < tamanho:
+        parte = "".join(digito() + " " for _ in range(8))
+        parte += f"<{digito()}<{digito()}>%252525253{digito()} "
+        parte += f"&#38;#38;#38;#38;#4{sorteio.choice('89')}; "
+        partes.append(parte)
+        total += len(parte)
+    return "".join(partes)[:tamanho]
 
 
 class EmTexto(Servidor):
@@ -357,7 +379,7 @@ def test_issue_562_o_cnpj_do_alvo_e_achado_em_cada_parte_com_cada_escrita():
             sumidos += [
                 (forma, n, parte)
                 for parte, molde in MOLDES.items()
-                if CNPJ not in cnpjs_da_pagina(molde % codificado)
+                if CNPJ not in cnpjs_da_pagina(molde % codificado, RAIZES)
             ]
 
     assert sumidos == []
@@ -370,14 +392,16 @@ def test_issue_562_o_cnpj_do_alvo_com_qualquer_quantidade_de_sinais_e_achado():
         for k in (1, 3, 40)
         for nome, codificar in _CODIFICADORES.items()
         for parte, molde in MOLDES.items()
-        if CNPJ not in cnpjs_da_pagina(molde % codificar((c * k).join(CNPJ)))
+        if CNPJ not in cnpjs_da_pagina(molde % codificar((c * k).join(CNPJ)), RAIZES)
     ]
     sumidos += [
         (letra, parte)
         for letra in "nrtbfv"
         for parte, molde in MOLDES.items()
         if CNPJ
-        not in cnpjs_da_pagina(molde % (_BARRA + letra).join((CNPJ[:8], CNPJ[8:])))
+        not in cnpjs_da_pagina(
+            molde % (_BARRA + letra).join((CNPJ[:8], CNPJ[8:])), RAIZES
+        )
     ]
 
     assert sumidos == []
@@ -403,7 +427,7 @@ def test_issue_562_o_cnpj_do_alvo_com_sinais_misturados_e_achado():
         for parte, molde in MOLDES.items()
         # Aspas cruas fecham o atributo antes da hora: lá o texto entra pelo HTML.
         if not (nome == "como-esta" and parte in _DE_ATRIBUTO)
-        and CNPJ not in cnpjs_da_pagina(molde % codificar(escrito))
+        and CNPJ not in cnpjs_da_pagina(molde % codificar(escrito), RAIZES)
     ]
 
     assert sumidos == []
@@ -421,7 +445,7 @@ def test_issue_562_o_cnpj_do_alvo_numa_lista_json_dos_grupos_e_achado():
         for n, lista in enumerate(listas)
         for nome, codificar in _CODIFICADORES.items()
         for parte, molde in MOLDES.items()
-        if CNPJ not in cnpjs_da_pagina(molde % codificar(lista))
+        if CNPJ not in cnpjs_da_pagina(molde % codificar(lista), RAIZES)
     ]
 
     assert sumidos == []
@@ -431,7 +455,7 @@ def test_issue_562_o_cnpj_do_alvo_numa_lista_json_dos_grupos_e_achado():
 def test_issue_562_o_cnpj_do_alvo_com_milhares_de_sinais_no_meio_e_achado(parte):
     escrito = f"{_LONGE}{ESCRITO[:15]}{'·' * 3000}{CNPJ[12:]}"
 
-    assert CNPJ in cnpjs_da_pagina(MOLDES[parte] % escrito)
+    assert CNPJ in cnpjs_da_pagina(MOLDES[parte] % escrito, RAIZES)
 
 
 @pytest.mark.parametrize(
@@ -451,7 +475,7 @@ def test_issue_562_so_os_14_digitos_do_alvo_em_ordem_contam(escrito):
     achado_em = [
         parte
         for parte, molde in MOLDES.items()
-        if CNPJ in cnpjs_da_pagina(molde % escrito)
+        if CNPJ in cnpjs_da_pagina(molde % escrito, RAIZES)
     ]
 
     assert achado_em == []
@@ -486,7 +510,7 @@ def test_issue_562_so_os_14_digitos_do_alvo_em_ordem_contam(escrito):
     ids=[f"parte-{n}" for n in range(1, 21)],
 )
 def test_issue_562_o_cnpj_do_alvo_e_achado_na_pagina(parte):
-    assert CNPJ in cnpjs_da_pagina(parte)
+    assert CNPJ in cnpjs_da_pagina(parte, RAIZES)
 
 
 @pytest.mark.parametrize(
@@ -507,8 +531,91 @@ def test_issue_562_cnpj_do_alvo_e_achado_seja_qual_for_o_texto_ao_lado(molde):
         for c in sorted(vizinhos)
         if CNPJ
         not in cnpjs_da_pagina(
-            molde.format(n=ESCRITO, inicio=ESCRITO[:6], fim=ESCRITO[6:], c=c)
+            molde.format(n=ESCRITO, inicio=ESCRITO[:6], fim=ESCRITO[6:], c=c), RAIZES
         )
     ]
 
     assert sumidos == []
+
+
+def test_issue_562_sem_raiz_nada_e_procurado(monkeypatch):
+    def leu(*_):
+        raise AssertionError("a página foi lida")
+
+    monkeypatch.setattr(exclusao_contato, "_voltas", leu)
+
+    assert cnpjs_da_pagina(f"<p>{ESCRITO}</p>", set()) == set()
+
+
+def test_issue_562_so_voltam_os_cnpjs_das_raizes_pedidas():
+    longe = "11222333000181"  # sintético, com a raiz começando por outro dígito
+    todos = "".join(f"<p>{n}</p>" for n in (CNPJ, FILIAL, OUTRO_CNPJ, longe))
+    duas = RAIZES | {longe[:8]}
+
+    assert cnpjs_da_pagina(todos, RAIZES) == {CNPJ, FILIAL}
+    assert cnpjs_da_pagina(todos, {OUTRO_CNPJ[:8]}) == {OUTRO_CNPJ}
+    assert cnpjs_da_pagina(todos, duas) == {CNPJ, FILIAL, longe}
+    assert cnpjs_da_pagina(f"<p>{ESCRITO}</p>", duas) == {CNPJ}
+
+
+def test_issue_562_o_cnpj_do_alvo_depois_de_outro_numero_e_achado():
+    escrito = f"<p>Protocolo {CNPJ[:8]}0 {ESCRITO}</p>"
+
+    assert CNPJ in cnpjs_da_pagina(escrito, RAIZES)
+
+
+def test_issue_562_a_memoria_da_conferencia_e_proporcional_a_pagina():
+    pagina = _pagina_sintetica(40_000)
+    cnpjs_da_pagina("0", RAIZES)  # o que só se prepara na primeira vez fica fora
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        antes, _ = tracemalloc.get_traced_memory()
+        cnpjs_da_pagina(pagina, RAIZES)
+        pico = tracemalloc.get_traced_memory()[1] - antes
+    finally:
+        tracemalloc.stop()
+
+    assert pico < 100 * len(pagina.encode())
+
+
+@pytest.mark.parametrize(
+    "escrito, recusa",
+    [(ESCRITO, True), ("", False)],
+    ids=["com-o-cnpj", "sem-o-cnpj"],
+)
+def test_issue_562_pagina_extensa_e_conferida_ate_o_fim(tmp_path, escrito, recusa):
+    with abrir(tmp_path) as arm:
+        c = Cenario(arm, com_ia=False)
+        [run] = nova_prospeccao(arm, P2, (7,))
+    apagar(tmp_path, c.alvo)
+    with abrir(tmp_path) as arm:
+        extensa = (
+            f"<p>{_pagina_sintetica(40_000)}</p><p>{escrito}</p><p>Loja aberta.</p>"
+        )
+        rede = Servidor(**{C: extensa})
+        s = servico(arm, rede, agora=c.agora, ia_com_limite=True)
+        iniciar(s, P2, site(7, C))
+        s.executar(run)
+        assert rede.pedidos
+        if recusa:
+            recusada(s, run)
+        else:
+            assert s.ler(run).estado == "concluida" and do_run(arm, run)
+
+
+def test_issue_562_empresa_excluida_sem_cnpj_nao_interrompe_a_leitura_de_outra(
+    tmp_path,
+):
+    with abrir(tmp_path) as arm:
+        c = Cenario(arm, com_ia=False)
+        antiga = empresa_do_beta_antigo(arm, B)
+        [run] = nova_prospeccao(arm, P2, (7,))
+    apagar(tmp_path, antiga)
+    with abrir(tmp_path) as arm:
+        rede = Servidor(**{C: "<p>Loja aberta.</p>"})
+        s = servico(arm, rede, agora=c.agora, ia_com_limite=True)
+        iniciar(s, P2, site(7, C))
+        s.executar(run)
+        assert s.ler(run).estado == "concluida"
+        assert rede.pedidos and do_run(arm, run)

@@ -618,13 +618,17 @@ class ServicoInvestigacao:
         linha = self._alvo(run) if reconhecedor.apagados else None
         if not linha:
             return False
+        ligacao = reconhecedor.candidato(linha)
+        # Na página, só se procuram os CNPJs das empresas que ainda podem se ligar (#562).
+        raizes = {cnpj[:8] for cnpj, _ in ligacao.outros.values() if cnpj}
         cnpjs: set[str] = set()
         for p in leitura.paginas if leitura else ():
             if p.dados:  # só a página que seria guardada, inteira
                 cnpjs.update(c.valor for c in p.dados.cnpjs if isinstance(c, Campo))
-                cnpjs |= cnpjs_da_pagina(conteudo_para_snapshot(p.pagina).decode())
+                conteudo = conteudo_para_snapshot(p.pagina).decode()
+                cnpjs |= cnpjs_da_pagina(conteudo, raizes)
         # Uma página só segue redirecionamento dentro do próprio domínio; os de fora estão em `vistos`.
-        alvos = reconhecedor.candidato(linha).alvos({dominio, *vistos}, cnpjs)
+        alvos = ligacao.alvos({dominio, *vistos}, cnpjs)
         if not alvos:
             return False
         analises = AnaliseSqlite(self.arm, self.ws)

@@ -104,12 +104,10 @@ _CNPJ_ESCRITO = re.compile(
     r"|[0-9]{2}(?: *[.-] *| +)?[0-9]{3}(?: *[.-] *| +)?[0-9]{3}(?: *[/-] *| +)"
     r"[0-9]{4}(?: *- *| +)?[0-9]{2}"
 )
-# Um CNPJ escrito num texto lido, a partir de qualquer grupo de dígitos (#562): os 14 em ordem,
-# sem letra de A a Z nem outro dígito entre eles, com quaisquer outros caracteres no meio, em
-# qualquer quantidade.
-_CNPJ_NA_PAGINA = re.compile(
-    r"(?<![0-9])(?=([0-9](?:[^0-9A-Za-z]*+[0-9]){13})(?![0-9]))"
-)
+# No texto em que se procura o CNPJ (#562), o que não é letra de A a Z nem dígito vira espaço, e
+# os espaços seguidos viram um só. A troca é feita em bytes, que é o jeito rápido.
+_SINAIS = bytes(b if b < 128 and chr(b).isalnum() else ord(" ") for b in range(256))
+_ESPACOS = re.compile(rb"  ++")
 # A marca de HTML, do `<` ao `>` seguinte, conta como separador. Lê-se também a marca mais
 # curta, do último `<` ao `>`.
 _MARCA = re.compile(r"<[^>]*+>")
@@ -696,15 +694,56 @@ def _com_e_sem_marcas(texto: str) -> Iterable[str]:
     return dict.fromkeys((texto, *sem))
 
 
-def cnpjs_da_pagina(pagina: str) -> set[str]:
-    """Os CNPJs escritos em qualquer parte de uma página, como está e sem as codificações."""
-    escritos: set[str] = set()
+def _arvore_de(raizes: set[str]) -> str:
+    """O padrão das raízes, com os começos iguais escritos uma vez só."""
+    ramos = []
+    for digito in sorted({raiz[0] for raiz in raizes if raiz}):
+        resto = _arvore_de({raiz[1:] for raiz in raizes if raiz[:1] == digito})
+        ramos.append(f"{digito} ?{resto}" if resto else digito)
+    return f"(?:{'|'.join(ramos)})" if ramos else ""
+
+
+def _cnpj_das_raizes(raizes: set[str]) -> re.Pattern[bytes]:
+    """Um CNPJ de uma dessas raízes num texto lido, a partir de qualquer grupo de dígitos.
+
+    Os 14 dígitos em ordem, sem letra de A a Z nem outro dígito entre eles, com quaisquer outros
+    caracteres no meio, em qualquer quantidade: juntados os sinais, no máximo um espaço.
+    """
+    # Começar por um dos primeiros dígitos deixa saltar depressa o resto do texto. Dali o padrão
+    # volta um caractere e lê o CNPJ sem o consumir, para achar também os sobrepostos.
+    primeiros = "".join(sorted({raiz[0] for raiz in raizes}))
+    padrao = (
+        rf"[{primeiros}](?<![0-9].)"
+        rf"(?<=(?=({_arvore_de(raizes)}(?: ?[0-9]){{6}})(?![0-9])).)"
+    )
+    return re.compile(padrao.encode())
+
+
+def cnpjs_da_pagina(pagina: str, raizes: Collection[str]) -> set[str]:
+    """Os CNPJs dessas raízes escritos em qualquer parte de uma página, como está e sem as
+    codificações. Sem raiz, nada é procurado.
+    """
+    if not raizes:
+        return set()
+    escrita = _cnpj_das_raizes(set(raizes))
+    achados: set[str] = set()
+    procurados: set[bytes] = set()  # o resumo de cada texto já procurado, nunca o texto
+
+    def procurar(lido: str) -> None:
+        # Cada caractere fora do ASCII vira `?`, que é um sinal como os outros.
+        texto = _ESPACOS.sub(b" ", lido.encode("ascii", "replace").translate(_SINAIS))
+        resumo = hashlib.blake2b(texto, digest_size=16).digest()
+        if resumo not in procurados:
+            procurados.add(resumo)
+            escritos = escrita.findall(texto)
+            achados.update(e.replace(b" ", b"").decode() for e in escritos)
+
     como_o_export: dict[str, None] = {}  # o que também se lê como o export lê
     for origem in (pagina, _ENTRE_TEXTOS.join(_lidos_da_pagina(pagina))):
         for texto in _voltas(origem):
             # Inteiro, sem partir: entre os dígitos cabe uma sequência de qualquer tamanho.
             for lido in _com_e_sem_marcas(texto):
-                escritos.update(_CNPJ_NA_PAGINA.findall(lido))
+                procurar(lido)
         como_o_export[origem] = como_o_export[_compactar(texto)] = None
     # O export também lê os dígitos escritos de outra forma, por partes.
     for texto in dict.fromkeys(
@@ -713,8 +752,8 @@ def cnpjs_da_pagina(pagina: str) -> set[str]:
         # O invisível vira espaço, em vez de sumir: não cola o CNPJ ao número do lado.
         for parte in _partes(_separando_invisiveis(texto)):
             for lido in leituras(parte) or ():
-                escritos.update(_CNPJ_NA_PAGINA.findall(lido))
-    return {d for e in escritos if _cnpj(d := re.sub(r"[^0-9]", "", e))}
+                procurar(lido)
+    return {d for d in achados if _cnpj(d)}
 
 
 def _contatos_de(tabelas: banco.Tabelas, alvo: banco.Alvo) -> _Contatos:
