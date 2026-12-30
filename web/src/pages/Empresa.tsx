@@ -1,6 +1,6 @@
 import { type ReactNode, type RefObject, useEffect } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
-import { DossieDaEmpresa } from "../empresas/Dossie";
+import { DossieDaEmpresa } from "../empresas/DossieDaEmpresa";
 import { lerEmpresa } from "../empresas/fonte";
 import {
   Apelidos,

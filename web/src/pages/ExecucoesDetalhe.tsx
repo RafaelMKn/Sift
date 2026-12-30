@@ -4,7 +4,7 @@ import { AvisoDeErro, BarraDeAtualizacao } from "../execucoes/Avisos";
 import { Controles } from "../execucoes/Controles";
 import { useMonitor } from "../execucoes/contexto";
 import { Eventos } from "../execucoes/Eventos";
-import { Funil, OrcamentoDaExecucao } from "../execucoes/Funil";
+import { Funil, OrcamentoDaExecucao } from "../execucoes/FunilDaExecucao";
 import type { ConsultaDeItens, FonteDeExecucoes } from "../execucoes/fonte";
 import { type ControleDosItens, Itens } from "../execucoes/Itens";
 import { rotaDaEmpresa } from "../execucoes/investigacao";
