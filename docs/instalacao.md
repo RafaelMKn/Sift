@@ -21,7 +21,7 @@ O modo B precisa de uma tag de release. Em 23/12/2026 o repositório ainda não 
 - Rede para baixar o código e as dependências.
 - Só no modo B: Linux com GNU coreutils e util-linux, porque `scripts/implantar.sh` e `scripts/reverter.sh` usam `mv -T` e `flock`. O modo B também baixa o Chromium do Playwright para o teste de fumaça da implantação. A coleta não usa navegador.
 
-No Windows, o modo A usa `.\subir.ps1` no lugar de `./subir.sh` ([README](../README.md#executar-localmente)). Este guia foi ensaiado só em Linux.
+No Windows, o modo A usa `.\subir.ps1` no lugar de `./subir.sh` ([README](../README.md#executar-localmente)). Este guia foi ensaiado em Linux; no Mac (chip Apple) e no Windows Server, o ensaio cobriu só o modo A, em máquinas de teste.
 
 ## Baixar o código
 
