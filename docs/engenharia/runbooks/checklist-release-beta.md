@@ -42,7 +42,7 @@ Preenchido por:
   - Resultado:
 - [ ] **Só as fontes permitidas.** Quem: QA. Como verificar: `.venv/bin/pytest -q tests/pistas/test_politica_direitos.py` passa, o que prova que os direitos no código seguem o [manifesto de fontes](../../coleta/politicas-fontes.md). Fonte de prioridade P1 indisponível não impede o release se os gates estiverem satisfeitos.
   - Resultado:
-- [ ] **Aviso ao operador nas notas.** Quem: DevOps. Como verificar: as [notas da versão](notas-beta.md), que viram o texto do release, trazem as duas frases da [política de fontes](operacao-beta.md#política-de-fontes-em-resumo) (termos de uso e coleta só HTTP), o link de [arquivos antigos com razão social e CPF](operacao-beta.md#arquivos-antigos-com-razão-social-e-cpf) e a informação de que a instalação foi ensaiada só em Linux.
+- [ ] **Aviso ao operador nas notas.** Quem: DevOps. Como verificar: as [notas da versão](notas-beta.md), que viram o texto do release, trazem as duas frases da [política de fontes](operacao-beta.md#política-de-fontes-em-resumo) (termos de uso e coleta só HTTP), o link de [arquivos antigos com razão social e CPF](operacao-beta.md#arquivos-antigos-com-razão-social-e-cpf) e os sistemas em que a instalação foi ensaiada.
   - Resultado:
 - [ ] **Regras da exclusão de contato.** Quem: Tech Lead. Como verificar: antes da tag, as regras da exclusão de contato ([#562](https://github.com/RafaelMKn/Sift/issues/562)) estão no commit candidato e a issue está fechada como concluída.
   - Resultado:

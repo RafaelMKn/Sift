@@ -40,5 +40,5 @@ O Sift avalia empresas pelos sites delas e mostra quais vale a pena abordar, com
 ## Instalar, atualizar e voltar
 
 - [Instalar](../../instalacao.md), [atualizar](operacao-beta.md#atualizar) e [voltar de versão](operacao-beta.md#voltar-de-versão).
-- A instalação foi ensaiada só em Linux.
+- A instalação foi ensaiada em Linux e em máquinas de teste com Mac (chip Apple) e Windows Server, não no computador de uso.
 - Usou o comando da zona de abertura com `--cnpj` numa versão antiga? Pode haver no disco um arquivo com razão social e CPF, que o Sift não apaga: veja [arquivos antigos com razão social e CPF](operacao-beta.md#arquivos-antigos-com-razão-social-e-cpf).
