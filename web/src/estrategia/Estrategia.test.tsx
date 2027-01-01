@@ -280,6 +280,89 @@ describe("limiar de Fit", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("ocupado");
     expect(screen.getByLabelText(/Seu nome/)).toHaveValue("Pessoa");
   });
+
+  const DE_1_A_10 = Array.from({ length: 10 }, (_, i) => i + 1);
+
+  it.each([1, 3, 7, 10])(
+    "a política com limiar %i abre com ele marcado",
+    async (limiar) => {
+      servir(() => ({
+        ...VAZIA,
+        limiares: DE_1_A_10,
+        politica: {
+          ativa: { versao: 1, limiar_de_fit: limiar },
+          rascunhos: [],
+          ativacoes: [],
+        },
+      }));
+      abrir();
+      expect(
+        await screen.findByRole("radio", { name: String(limiar) }),
+      ).toBeChecked();
+      expect(screen.getAllByRole("radio", { checked: true })).toHaveLength(1);
+    },
+  );
+
+  it.each(DE_1_A_10)(
+    "grava o limiar %i, que volta marcado ao recarregar",
+    async (limiar) => {
+      const versao = { versao: 1, limiar_de_fit: limiar };
+      let atual: Dados = { ...VAZIA, limiares: DE_1_A_10 };
+      const envios = servir(
+        () => atual,
+        () => {
+          atual = {
+            ...atual,
+            politica: { ativa: null, rascunhos: [versao], ativacoes: [] },
+          };
+          return json({ ...versao, criada: true });
+        },
+        () => {
+          atual = {
+            ...atual,
+            politica: { ativa: versao, rascunhos: [], ativacoes: [] },
+          };
+          return json(atual);
+        },
+      );
+      const tela = abrir();
+      await userEvent.click(
+        await screen.findByRole("radio", { name: String(limiar) }),
+      );
+      await userEvent.click(salvarLimiar());
+      await userEvent.click(
+        await screen.findByRole("button", {
+          name: "Ativar a versão 1 do limiar",
+        }),
+      );
+      await userEvent.type(screen.getByLabelText(/Seu nome/), "Pessoa");
+      await userEvent.click(botao("Confirmar ativação"));
+      expect(
+        await screen.findByText(`Limiar ${limiar} ativado.`),
+      ).toBeVisible();
+      expect(envios()[0]).toEqual([
+        "/api/estrategia/politica/rascunho",
+        { limiar_de_fit: limiar },
+      ]);
+
+      tela.unmount();
+      abrir();
+      expect(
+        await screen.findByRole("radio", { name: String(limiar) }),
+      ).toBeChecked();
+    },
+  );
+
+  it("explica a nota mínima com o exemplo de 10 critérios", async () => {
+    servir(() => VAZIA);
+    abrir();
+    expect(
+      await screen.findByText(/Fit é a nota, de 0 a 10/),
+    ).toHaveTextContent(
+      "Só fica pronta para abordagem a empresa que alcança esta nota. Com 10 critérios, nota 5 pede 5 atendidos.",
+    );
+    expect(screen.queryByRole("radio", { checked: true })).toBeNull();
+  });
 });
 
 describe("pesos", () => {
