@@ -1,7 +1,10 @@
 import type { ReactNode } from "react";
 import type { FitProduto, LinhaFit, Produto } from "../../api";
 import { EstadoTag, Nota } from "./Celula";
+import { CriteriosDaOferta } from "./Criterios";
+import { contaDoRegistro } from "./conta";
 import {
+  criteriosDaOferta,
   descreverCelula,
   leadsDoProduto,
   nomeLoja,
@@ -14,9 +17,9 @@ type Abrir = (linha: LinhaFit, produto: Produto) => void;
 /** Resumo do sinal que fundamentou a nota: critério alcançado ou primeira evidência. */
 function sinal(c: FitProduto | null): string | null {
   if (!c) return null;
-  return (
-    c.criterio_alcancado || c.evidencias?.[0]?.trecho || c.o_que_falta || null
-  );
+  // Com resultado por critério, a conta já resume os critérios.
+  const alcancado = c.criterios?.length ? null : c.criterio_alcancado;
+  return alcancado || c.evidencias?.[0]?.trecho || c.o_que_falta || null;
 }
 
 function Item({
@@ -35,6 +38,7 @@ function Item({
   rotulo: string;
 }) {
   const s = sinal(celula);
+  const conta = celula && contaDoRegistro(celula);
   return (
     <li>
       <button
@@ -52,6 +56,7 @@ function Item({
         <span className="fit-item-txt">
           <b>{titulo}</b>
           <small className="muted">{sub}</small>
+          {conta && <small>{conta}</small>}
           {s && <span className="fit-sinal">{s}</span>}
         </span>
         <EstadoTag celula={celula} />
@@ -76,12 +81,7 @@ export function LeadsPorProduto({
         <header>
           <h2>{produto.nome}</h2>
           <p className="muted">{produto.descricao}</p>
-          <dl className="fit-crit">
-            <dt>3</dt>
-            <dd>{produto.criterio_3}</dd>
-            <dt>7</dt>
-            <dd>{produto.criterio_7}</dd>
-          </dl>
+          <CriteriosDaOferta criterios={criteriosDaOferta(produto)} />
         </header>
         <h3>
           Ranking <span className="muted num">({ranking.length})</span>
@@ -98,7 +98,7 @@ export function LeadsPorProduto({
                 titulo={nomeLoja(linha)}
                 celula={celula}
                 sub={`id ${linha.id} · ${resumoPerfil(linha)}`}
-                rotulo={`${i + 1}º ${nomeLoja(linha)}, nota ${celula.nota}`}
+                rotulo={`${i + 1}º ${nomeLoja(linha)}, ${descreverCelula(celula)}`}
                 aoAbrir={() => aoAbrir(linha, produto)}
               />
             ))}
@@ -165,8 +165,8 @@ export function ProdutosPorLead({
                 titulo={produto}
                 celula={celula}
                 // biome-ignore lint/style/noNonNullAssertion: produto vem das mesmas linhas usadas para montar porNome
-                sub={`Critério 3: ${porNome.get(produto)!.criterio_3}`}
-                rotulo={`${i + 1}º ${produto}, nota ${celula.nota}`}
+                sub={porNome.get(produto)!.categoria}
+                rotulo={`${i + 1}º ${produto}, ${descreverCelula(celula)}`}
                 // biome-ignore lint/style/noNonNullAssertion: produto vem das mesmas linhas usadas para montar porNome
                 aoAbrir={() => aoAbrir(linha, porNome.get(produto)!)}
               />

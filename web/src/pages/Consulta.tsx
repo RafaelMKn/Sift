@@ -13,14 +13,14 @@ const ETAPAS = [
       "G1 a G6: tipo de entrada, esquema, host, reputação, limpeza e duplicata. URL suspeita é barrada antes de qualquer acesso.",
   },
   {
-    titulo: "Coleta da página",
+    titulo: "Coleta das páginas",
     detalhe:
       "Um navegador real abre o site do lead e guarda o conteúdo como evidência. Costuma levar de 10 a 60 s.",
   },
   {
     titulo: "Verificação de evidência",
     detalhe:
-      "Cada afirmação é conferida contra um trecho literal da página coletada.",
+      "Cada afirmação é conferida contra um trecho literal das páginas lidas do site.",
   },
   {
     titulo: "Liberação por dimensão",
@@ -61,11 +61,11 @@ function erroClaro(erro: string): string {
   if (/timeout|timed out/i.test(erro))
     return "O site demorou demais para responder e a coleta foi interrompida.";
   if (/crawl4ai|playwright|browser|chromium/i.test(erro))
-    return "O navegador de coleta não conseguiu abrir a página no servidor.";
+    return "O navegador de coleta não conseguiu abrir as páginas do site no servidor.";
   if (/dns|name.?resolution|getaddrinfo|ERR_NAME/i.test(erro))
     return "O endereço não existe ou o domínio não responde (falha de DNS).";
   if (/ssl|certificate|tls/i.test(erro))
-    return "O certificado de segurança do site é inválido, então a página não foi aberta.";
+    return "O certificado de segurança do site é inválido, então as páginas não foram lidas.";
   if (/connection|refused|reset|unreachable/i.test(erro))
     return "Não foi possível conectar ao site.";
   return "O pipeline parou com um erro inesperado antes de gerar o Raio-X.";

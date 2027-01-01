@@ -9,14 +9,12 @@ export function Nota({
   celula: FitProduto | null;
   anunciar?: boolean;
 }) {
+  // Só o número é uma nota; "proib", "rev" e "—" ficam com o rótulo do estado.
+  const numero = celula?.estado === "pontuado" && celula.nota !== null;
   return (
     <span className="fit-nota" style={estiloCelula(celula)}>
-      {anunciar && celula?.nota != null && (
-        <span className="sr-only">Nota </span>
-      )}
-      <span aria-hidden={!anunciar || celula?.nota == null}>
-        {textoCelula(celula)}
-      </span>
+      {anunciar && numero && <span className="sr-only">Nota </span>}
+      <span aria-hidden={!anunciar || !numero}>{textoCelula(celula)}</span>
     </span>
   );
 }
@@ -27,11 +25,11 @@ export function EstadoTag({ celula }: { celula: FitProduto | null }) {
 }
 
 const LEGENDA: [keyof typeof CORES_FIT, string][] = [
-  [10, "Situação específica + demanda atual"],
-  [7, "Situação específica observada"],
-  [3, "Pré-requisito observado"],
-  [1, "Incompatibilidade observada"],
-  [0, "Proibido pela política"],
+  ["9–10", "Atende quase todos os critérios"],
+  ["6–8", "Atende a maioria dos critérios"],
+  ["3–5", "Atende parte dos critérios"],
+  ["0–2", "Atende poucos ou nenhum critério"],
+  ["proib", "Proibido pela política"],
   ["rev", "Revisão humana"],
   ["—", "Sem dados para pontuar"],
 ];

@@ -353,6 +353,10 @@ describe("um texto por código fixo", () => {
       "O provedor de IA não permite limitar o gasto, então não foi consultado.",
     ],
     ["limite_de_tokens", "O pedido ficou grande demais para o limite da IA."],
+    [
+      "criterios_demais",
+      "O portfólio tem produtos ou critérios demais para uma análise. Arquive produtos ou reduza critérios.",
+    ],
     ["prazo_esgotado", "A IA demorou demais para responder."],
     ["falha_do_provedor", "O serviço de IA falhou."],
     ["resposta_invalida", "A IA respondeu fora do formato esperado."],

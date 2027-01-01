@@ -2,7 +2,7 @@ import type { EvidenciaDoDossie } from "./dossie";
 import { dia, enderecoWeb, TEXTO_BLOQUEADO, TEXTO_RESTRITO } from "./rotulos";
 
 /** O endereço de origem inteiro; só `http` e `https` viram link. */
-function Endereco({ valor }: { valor: string }) {
+export function Endereco({ valor }: { valor: string }) {
   if (!enderecoWeb(valor)) return <span>{valor}</span>;
   return (
     <a href={valor} target="_blank" rel="noreferrer">
@@ -12,9 +12,10 @@ function Endereco({ valor }: { valor: string }) {
   );
 }
 
-function Item({ e }: { e: EvidenciaDoDossie }) {
+/** O trecho e a procedência; o bloqueado e o restrito dizem só isso. */
+export function ConteudoDaEvidencia({ e }: { e: EvidenciaDoDossie }) {
   return (
-    <li>
+    <>
       {e.contato_bloqueado ? (
         <p className="muted">{TEXTO_BLOQUEADO}</p>
       ) : e.restrita ? (
@@ -29,7 +30,7 @@ function Item({ e }: { e: EvidenciaDoDossie }) {
         {!e.sustenta && " · não sustenta a afirmação"}
         {e.substituida && " · substituída por uma coleta mais nova"}
       </p>
-    </li>
+    </>
   );
 }
 
@@ -51,7 +52,9 @@ export function Evidencias({
       </summary>
       <ul className="emp-itens">
         {evidencias.map((e) => (
-          <Item key={e.evidence_id} e={e} />
+          <li key={e.evidence_id}>
+            <ConteudoDaEvidencia e={e} />
+          </li>
         ))}
       </ul>
     </details>

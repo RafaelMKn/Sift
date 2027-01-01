@@ -1,6 +1,13 @@
 import { useLocation } from "react-router-dom";
-import { beforeEach, expect, it, vi } from "vitest";
-import { api, type LinhaFit, type Oferta } from "../../api";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { api, type FitProduto, type LinhaFit, type Oferta } from "../../api";
+import {
+  criterioSintetico,
+  LINHAS_DO_CONTRATO,
+  ROTULO_DA_SITUACAO,
+  registroDoFit,
+  situacoesDaLinha,
+} from "../../test/notaPorCriterio";
 import { renderComRota, screen, userEvent, within } from "../../test/render";
 import Fit from "../Fit";
 
@@ -193,4 +200,183 @@ it("filtra os cards de métrica junto com a busca", async () => {
       .closest("div")
       ?.querySelector("dd"),
   ).toHaveTextContent("0");
+});
+
+describe("nota por critério no Fit com portfólio (issue 589)", () => {
+  // O jsdom não tem o diálogo modal nativo: para o painel, basta abrir e fechar.
+  beforeEach(() => {
+    HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+      this.open = true;
+    };
+    HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+      this.open = false;
+      this.dispatchEvent(new Event("close"));
+    };
+  });
+  const comDez: Oferta = {
+    ...oferta,
+    criterios: Array.from(
+      { length: 10 },
+      (_, i) => `Critério sintético ${i + 1}`,
+    ),
+  };
+  const comCelulas = (...celulas: FitProduto[]) => {
+    vi.mocked(api.fit).mockResolvedValue({
+      produtos: [comDez],
+      linhas: celulas.map((celula, i) => ({
+        ...(linhas[i] as LinhaFit),
+        celulas: { Automação: celula },
+      })),
+      disponivel: true,
+      motivo: null,
+      produtos_desconhecidos: [],
+    });
+    vi.mocked(api.produtos).mockResolvedValue([comDez]);
+  };
+  const abrirMatriz = () =>
+    renderComRota(<Fit />, { rota: "/fit", caminho: "/fit" });
+  const cel = (lead: string, descricao: string) =>
+    screen.findByRole("button", {
+      name: `${lead} × Automação: ${descricao}`,
+    });
+  const painel = () =>
+    within(screen.getByRole("dialog", { name: "Automação" }));
+  const resultados = () =>
+    within(
+      painel().getByRole("list", { name: "Resultado por critério" }),
+    ).getAllByRole("listitem");
+
+  it.each(LINHAS_DO_CONTRATO)(
+    "$caso: matriz, painel e ranking dizem a nota e a conta",
+    async (linha) => {
+      comCelulas(registroDoFit("Automação", linha));
+      const user = userEvent.setup();
+      abrirMatriz();
+
+      const celula = await cel("clinica.example", linha.conta);
+      expect(celula).toHaveTextContent(String(linha.nota ?? "—"));
+      await user.click(celula);
+      expect(painel().getByText(linha.conta)).toBeInTheDocument();
+      const situacoes = situacoesDaLinha(linha);
+      const itens = resultados();
+      expect(itens).toHaveLength(situacoes.length);
+      for (const [i, situacao] of situacoes.entries()) {
+        const item = within(itens[i] as HTMLElement);
+        expect(
+          item.getByText(ROTULO_DA_SITUACAO[situacao]),
+        ).toBeInTheDocument();
+        expect(item.queryAllByRole("link")).toHaveLength(
+          situacao === "sem_informacao" ? 0 : 1,
+        );
+      }
+      await user.click(painel().getByRole("button", { name: "Fechar" }));
+
+      await user.click(
+        within(screen.getByRole("table")).getByRole("button", {
+          name: "Automação",
+        }),
+      );
+      const posicao = linha.estado === "pontuado" ? "1º " : "";
+      const item = screen.getByRole("button", {
+        name: `${posicao}clinica.example, ${linha.conta}. Ver justificativa`,
+      });
+      expect(within(item).getByText(linha.conta)).toBeInTheDocument();
+    },
+  );
+
+  it("separa a nota 0 do proibido, lado a lado e sem depender da cor", async () => {
+    const [, , , zero] = LINHAS_DO_CONTRATO;
+    comCelulas(registroDoFit("Automação", zero), {
+      produto: "Automação",
+      estado: "proibido",
+      nota: 0,
+      criterios: [],
+    });
+    const user = userEvent.setup();
+    abrirMatriz();
+
+    expect(await cel("clinica.example", zero.conta)).toHaveTextContent("0");
+    const proibido = await cel("contas.example", "proibido");
+    expect(proibido).toHaveTextContent("proib");
+    await user.click(proibido);
+    expect(
+      painel().getByText("Oferta proibida pela política de elegibilidade."),
+    ).toBeInTheDocument();
+    expect(painel().queryByText(/de 10 ·/)).not.toBeInTheDocument();
+    expect(painel().queryByRole("list")).not.toBeInTheDocument();
+    expect(painel().queryByText(/critérios antigos/)).not.toBeInTheDocument();
+  });
+
+  it("registro antigo abre com a frase dos critérios antigos", async () => {
+    const user = userEvent.setup();
+    abrirMatriz();
+    await user.click(await cel("clinica.example", "nota 7"));
+    expect(
+      painel().getByText(
+        "Nota calculada com os critérios antigos. Analise de novo para atualizar.",
+      ),
+    ).toBeInTheDocument();
+    // Como antes: o critério da nota 7 no alto e a lista do produto embaixo.
+    expect(painel().getAllByText("Processo recorrente")).toHaveLength(2);
+    expect(
+      painel().queryByRole("list", { name: "Resultado por critério" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("mostra trecho e endereço do site como texto, sem HTML nem link montado", async () => {
+    const trecho =
+      'Pedidos <em>on-line</em> <a href="https://empresa.example/x">aqui</a>';
+    comCelulas({
+      produto: "Automação",
+      estado: "pontuado",
+      nota: 10,
+      criterios: [
+        {
+          ...criterioSintetico(1, "atende"),
+          trecho,
+          fonte: "https://empresa.example/pedidos",
+        },
+        {
+          ...criterioSintetico(2, "atende"),
+          fonte: "empresa.example/<b>sem esquema</b>",
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    abrirMatriz();
+    await user.click(
+      await cel("clinica.example", "nota 10 de 10 · atende 2 de 2 critérios"),
+    );
+
+    const [primeiro, segundo] = resultados() as [HTMLElement, HTMLElement];
+    expect(within(primeiro).getByText(`“${trecho}”`)).toBeInTheDocument();
+    expect(primeiro.querySelector("em")).toBeNull();
+    const links = within(primeiro).getAllByRole("link");
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      "https://empresa.example/pedidos",
+    ]);
+    expect(
+      within(segundo).getByText("empresa.example/<b>sem esquema</b>"),
+    ).toBeInTheDocument();
+    expect(segundo.querySelector("b")).toBeNull();
+    expect(within(segundo).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  it("a legenda diz as faixas da nota e o rótulo do proibido", async () => {
+    abrirMatriz();
+    const legenda = within(
+      await screen.findByRole("list", { name: "Legenda das notas" }),
+    );
+    expect(
+      legenda.getAllByRole("listitem").map((li) => li.textContent),
+    ).toEqual([
+      "9–10Atende quase todos os critérios",
+      "6–8Atende a maioria dos critérios",
+      "3–5Atende parte dos critérios",
+      "0–2Atende poucos ou nenhum critério",
+      "proibProibido pela política",
+      "revRevisão humana",
+      "—Sem dados para pontuar",
+    ]);
+  });
 });

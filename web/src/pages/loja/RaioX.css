@@ -318,14 +318,15 @@
   font-size: var(--ds-text-xs);
   overflow-wrap: anywhere;
 }
-.rx-fit li {
+/* Só a linha do produto: a lista de critérios dentro dela tem o próprio leiaute. */
+.rx-fit > li {
   display: grid;
   grid-template-columns: calc(32 * var(--u)) minmax(0, 1fr);
   gap: var(--ds-space-3);
   padding: var(--ds-space-2) 0;
   border-top: 1px solid var(--ds-line-default);
 }
-.rx-fit li:first-child {
+.rx-fit > li:first-child {
   border-top: 0;
   padding-top: 0;
 }

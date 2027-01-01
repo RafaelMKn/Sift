@@ -4,9 +4,11 @@ import {
   type FitProduto,
   type LinhaFit,
   type Porte,
+  type Produto,
   ROTULO_PORTE,
   ROTULO_TIPO_NEGOCIO,
 } from "../../api";
+import { contaDoRegistro } from "./conta";
 
 export type PorteFiltro = Porte | "pendente";
 export const PORTES: PorteFiltro[] = [
@@ -57,28 +59,28 @@ export const pontuada = (
   !!c && c.estado === "pontuado" && c.nota !== null;
 
 export const CORES_FIT = {
-  10: {
+  "9–10": {
     backgroundColor:
       "color-mix(in oklab, var(--ds-success) 16%, var(--ds-bg-surface))",
     color: "var(--ds-success)",
     borderColor: "var(--ds-success-border)",
   },
-  7: {
+  "6–8": {
     backgroundColor: "var(--ds-success-bg)",
     color: "var(--ds-success)",
     borderColor: "var(--ds-success-border)",
   },
-  3: {
+  "3–5": {
     backgroundColor: "var(--ds-info-bg)",
     color: "var(--ds-info)",
     borderColor: "var(--ds-info-border)",
   },
-  1: {
+  "0–2": {
     backgroundColor: "var(--ds-warning-bg)",
     color: "var(--ds-warning)",
     borderColor: "var(--ds-warning-border)",
   },
-  0: {
+  proib: {
     backgroundColor: "var(--ds-danger-bg)",
     color: "var(--ds-danger)",
     borderColor: "var(--ds-danger-border)",
@@ -96,27 +98,38 @@ export const CORES_FIT = {
   },
 } satisfies Record<string, CSSProperties>;
 
+function faixa(nota: number) {
+  if (nota >= 9) return "9–10";
+  if (nota >= 6) return "6–8";
+  return nota >= 3 ? "3–5" : "0–2";
+}
+
+/** Proibido e sem nota saem do estado: nota 0 sozinha não quer dizer proibido. */
 export function estiloCelula(c: FitProduto | null): CSSProperties {
   if (!c || c.estado === "sem_dados") return CORES_FIT["—"];
-  if (c.estado === "proibido" || c.nota === 0) return CORES_FIT[0];
+  if (c.estado === "proibido") return CORES_FIT.proib;
   if (c.estado === "revisao") return CORES_FIT.rev;
-  if (c.nota === 1 || c.nota === 3 || c.nota === 7 || c.nota === 10)
-    return CORES_FIT[c.nota];
-  return CORES_FIT["—"];
+  return c.nota === null ? CORES_FIT["—"] : CORES_FIT[faixa(c.nota)];
 }
 
 export function textoCelula(c: FitProduto | null): string {
   if (!c || c.estado === "sem_dados") return "—";
   if (c.estado === "revisao") return "rev";
-  if (c.estado === "proibido") return "0";
+  if (c.estado === "proibido") return "proib";
   return c.nota === null ? "—" : String(c.nota);
 }
 
 export function descreverCelula(c: FitProduto | null): string {
   if (!c) return "sem dados";
+  const conta = contaDoRegistro(c);
+  if (conta) return conta;
   if (c.estado === "pontuado" && c.nota !== null) return `nota ${c.nota}`;
   return ROTULO_ESTADO[c.estado].texto.toLowerCase();
 }
+
+/** A lista da oferta; resposta sem ela traz os dois primeiros nos campos antigos. */
+export const criteriosDaOferta = (p: Produto): string[] =>
+  p.criterios ?? [p.criterio_3, p.criterio_7].filter(Boolean);
 
 const cmpId = (a: string, b: string) =>
   a.localeCompare(b, "pt-BR", { numeric: true });

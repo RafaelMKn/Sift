@@ -42,7 +42,7 @@ const MOTIVOS: Record<string, string> = {
   sem_referencia: "Falta uma prova que sustente a informação.",
   bloqueado: "Há um bloqueio ativo.",
   fit_nulo: "O Fit ficou sem resultado.",
-  fit_abaixo_do_limiar: "A nota do Fit está abaixo do mínimo.",
+  fit_abaixo_do_limiar: "A nota do Fit está abaixo da nota mínima em uso.",
   criterio_impeditivo: "Um critério impeditivo do ICP se aplica.",
   criterio_nao_atendido: "Um critério obrigatório do ICP não foi atendido.",
   criterio_sem_avaliacao: "Um critério do ICP ainda não pôde ser avaliado.",

@@ -2,7 +2,24 @@ import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import type { FitProduto, LinhaFit, Produto } from "../../api";
 import { EstadoTag, Nota } from "./Celula";
-import { ehLink, hostDe, nomeLoja, resumoPerfil } from "./escala";
+import {
+  CriteriosDaOferta,
+  doRegistro,
+  ResultadosDosCriterios,
+} from "./Criterios";
+import {
+  AVISO_DE_CRITERIOS_ANTIGOS,
+  contaDoRegistro,
+  deCriteriosAntigos,
+  evidenciasAParte,
+} from "./conta";
+import {
+  criteriosDaOferta,
+  ehLink,
+  hostDe,
+  nomeLoja,
+  resumoPerfil,
+} from "./escala";
 
 export interface Selecao {
   linha: LinhaFit;
@@ -28,6 +45,8 @@ export function PainelCelula({
   const celula: FitProduto | null = selecao
     ? (selecao.linha.celulas[selecao.produto.nome] ?? null)
     : null;
+  const criterios = celula?.criterios ?? [];
+  const evidencias = celula ? evidenciasAParte(celula) : [];
 
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: clique no fundo fecha o diálogo nativo; o teclado fecha por Esc
@@ -68,22 +87,38 @@ export function PainelCelula({
             <div>
               <EstadoTag celula={celula} />
               <p>
-                {celula?.criterio_alcancado ||
+                {(celula && contaDoRegistro(celula)) ||
+                  celula?.criterio_alcancado ||
                   criterioPadrao(celula, selecao.produto)}
               </p>
             </div>
           </div>
+          {celula && deCriteriosAntigos(celula.estado, criterios.length) && (
+            <p className="muted">{AVISO_DE_CRITERIOS_ANTIGOS}</p>
+          )}
+
+          {criterios.length > 0 && (
+            <section>
+              <h3>Resultado por critério</h3>
+              <ResultadosDosCriterios
+                rotulo="Resultado por critério"
+                resultados={doRegistro(criterios)}
+              />
+            </section>
+          )}
 
           <Bloco
             titulo="Por que essa nota"
             texto={celula?.por_que}
             vazio="O agente não registrou justificativa para este par."
           />
-          <Bloco
-            titulo="Por que não outra"
-            texto={celula?.por_que_nao}
-            vazio="Sem contraponto registrado."
-          />
+          {criterios.length === 0 && (
+            <Bloco
+              titulo="Por que não outra"
+              texto={celula?.por_que_nao}
+              vazio="Sem contraponto registrado."
+            />
+          )}
           <Bloco
             titulo="O que falta verificar"
             texto={celula?.o_que_falta}
@@ -94,41 +129,57 @@ export function PainelCelula({
             }
           />
 
-          <section>
-            <h3>Evidências</h3>
-            {celula?.evidencias?.length ? (
-              <ul className="fit-evid">
-                {celula.evidencias.map((ev, i) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: lista sem identificador estável, substituída por inteiro e sem reordenação
-                  <li key={i}>
-                    <blockquote>{ev.trecho}</blockquote>
-                    {ehLink(ev.fonte) ? (
-                      <a href={ev.fonte} target="_blank" rel="noreferrer">
-                        {hostDe(ev.fonte)}
-                      </a>
-                    ) : (
-                      <span className="muted">{ev.fonte}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="muted">Nenhuma evidência ligada a este par.</p>
-            )}
-          </section>
+          {(criterios.length === 0 || evidencias.length > 0) && (
+            <SecaoDeEvidencias
+              titulo={criterios.length ? "Outras evidências" : "Evidências"}
+              evidencias={evidencias}
+            />
+          )}
 
-          <section className="fit-painel-crit">
-            <h3>Critérios do produto</h3>
-            <dl className="fit-crit">
-              <dt>3</dt>
-              <dd>{selecao.produto.criterio_3}</dd>
-              <dt>7</dt>
-              <dd>{selecao.produto.criterio_7}</dd>
-            </dl>
-          </section>
+          {criterios.length === 0 && (
+            <section className="fit-painel-crit">
+              <h3>Critérios do produto</h3>
+              <CriteriosDaOferta
+                criterios={criteriosDaOferta(selecao.produto)}
+              />
+            </section>
+          )}
         </div>
       )}
     </dialog>
+  );
+}
+
+function SecaoDeEvidencias({
+  titulo,
+  evidencias,
+}: {
+  titulo: string;
+  evidencias: NonNullable<FitProduto["evidencias"]>;
+}) {
+  return (
+    <section>
+      <h3>{titulo}</h3>
+      {evidencias.length ? (
+        <ul className="fit-evid">
+          {evidencias.map((ev, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: lista sem identificador estável, substituída por inteiro e sem reordenação
+            <li key={i}>
+              <blockquote>{ev.trecho}</blockquote>
+              {ehLink(ev.fonte) ? (
+                <a href={ev.fonte} target="_blank" rel="noreferrer">
+                  {hostDe(ev.fonte)}
+                </a>
+              ) : (
+                <span className="muted">{ev.fonte}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">Nenhuma evidência ligada a este par.</p>
+      )}
+    </section>
   );
 }
 
@@ -155,7 +206,8 @@ function criterioPadrao(c: FitProduto | null, p: Produto): string {
   if (c.estado === "revisao") return "Nota suspensa até a revisão humana.";
   if (c.estado === "proibido")
     return "Oferta proibida pela política de elegibilidade.";
-  if (c.nota === 3) return p.criterio_3;
-  if (c.nota === 7) return p.criterio_7;
-  return "Critério não informado.";
+  // Só o registro antigo chega aqui: 3 e 7 apontavam o primeiro e o segundo critério.
+  const textos = criteriosDaOferta(p);
+  const doNumero = c.nota === 3 ? textos[0] : c.nota === 7 ? textos[1] : "";
+  return doNumero || "Critério não informado.";
 }

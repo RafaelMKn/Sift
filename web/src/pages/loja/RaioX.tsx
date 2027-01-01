@@ -19,6 +19,13 @@ import {
   ROTULO_TIPO_NEGOCIO,
 } from "../../api";
 import { StatusTag } from "../../components/StatusTag";
+import { doRegistro, ResultadosDosCriterios } from "../fit/Criterios";
+import {
+  AVISO_DE_CRITERIOS_ANTIGOS,
+  contaDoRegistro,
+  deCriteriosAntigos,
+  evidenciasAParte,
+} from "../fit/conta";
 import { dataHora, urlCurta } from "./formato";
 import "./RaioX.css";
 
@@ -554,7 +561,7 @@ function Fit({ fit }: { fit: FitProduto[] | null }) {
     <section className="card rx-sec" aria-labelledby="rx-fit-t">
       <div className="rx-sec-head">
         <h2 id="rx-fit-t">Fit por produto</h2>
-        <span className="muted rx-small">nota 0 · 1 · 3 · 7 · 10</span>
+        <span className="muted rx-small">nota de 0 a 10</span>
       </div>
       {!lista ? (
         <div className="rx-vazio">
@@ -568,6 +575,8 @@ function Fit({ fit }: { fit: FitProduto[] | null }) {
         <ul className="rx-fit">
           {lista.map((f) => {
             const e = ESTADO_FIT[f.estado] ?? ESTADO_FIT.sem_dados;
+            const criterios = f.criterios ?? [];
+            const conta = contaDoRegistro(f);
             return (
               <li key={f.produto}>
                 <span className="rx-n rx-nota">{f.nota ?? "–"}</span>
@@ -576,6 +585,14 @@ function Fit({ fit }: { fit: FitProduto[] | null }) {
                     <b>{f.produto}</b>
                     <span className={`tag ${e.classe}`}>{e.texto}</span>
                   </div>
+                  {conta && <p>{conta}</p>}
+                  {deCriteriosAntigos(f.estado, criterios.length) && (
+                    <p className="muted">{AVISO_DE_CRITERIOS_ANTIGOS}</p>
+                  )}
+                  <ResultadosDosCriterios
+                    rotulo={`Resultado por critério de ${f.produto}`}
+                    resultados={doRegistro(criterios)}
+                  />
                   {f.por_que && <p>{f.por_que}</p>}
                   {f.estado === "proibido" && f.por_que_nao && (
                     <p>{f.por_que_nao}</p>
@@ -585,7 +602,7 @@ function Fit({ fit }: { fit: FitProduto[] | null }) {
                       <b>O que falta:</b> {f.o_que_falta}
                     </p>
                   )}
-                  {f.evidencias?.map((ev, i) => (
+                  {evidenciasAParte(f).map((ev, i) => (
                     // biome-ignore lint/suspicious/noArrayIndexKey: lista sem identificador estável, substituída por inteiro e sem reordenação
                     <blockquote key={i} className="mono">
                       “{ev.trecho}”{" "}

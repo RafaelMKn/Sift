@@ -1,0 +1,39 @@
+/* Resultado por critério no Fit, na loja e na empresa. Só var(--ds-*); medidas em --u. */
+ol.criterios {
+  display: grid;
+  gap: var(--ds-space-3);
+  margin: var(--ds-space-2) 0 0;
+  padding-left: calc(20 * var(--u));
+}
+ol.criterios > li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.criterio-topo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ds-space-1) var(--ds-space-2);
+}
+.criterio-texto {
+  flex: 1 1 calc(160 * var(--u));
+  min-width: 0;
+}
+.criterio-topo .tag {
+  flex: none;
+}
+.criterio-topo .tag svg {
+  flex: none;
+  width: var(--ds-text-sm);
+  height: var(--ds-text-sm);
+}
+ol.criterios blockquote {
+  margin: var(--ds-space-1) 0 0;
+  padding-left: var(--ds-space-3);
+  border-left: calc(3 * var(--u)) solid var(--ds-line-strong);
+  white-space: pre-wrap;
+}
+.criterio-fonte {
+  font-size: var(--ds-text-xs);
+}
