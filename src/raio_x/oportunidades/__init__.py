@@ -20,6 +20,7 @@ from raio_x.oportunidades.entrada import (
     EntradaDaAnalise,
     FitDaOferta,
     OfertaAnalisada,
+    ResultadoDoCriterio,
     chave_de_entrada,
 )
 from raio_x.oportunidades.erros import CodigoDeRecusa, OportunidadeRecusada
@@ -84,6 +85,7 @@ __all__ = [
     "Registro",
     "RegistroDaProposicao",
     "RegistroDoFit",
+    "ResultadoDoCriterio",
     "ServicoOportunidades",
     "Sinal",
     "chave_de_entrada",

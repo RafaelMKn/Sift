@@ -24,6 +24,7 @@ const analise = (hipotese: string, criada_em = EM, fatos: unknown[] = []) => ({
   fit_estado: "avaliado",
   fit_nota: null,
   fit_evidencias: [],
+  fit_criterios: [],
   condicoes: [],
   contraindicacoes: [],
   briefing: {

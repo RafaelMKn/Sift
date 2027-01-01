@@ -7,9 +7,9 @@ O pacote [`raio_x.qualificacao`](../../src/raio_x/qualificacao/) (#306 e #319, p
 | Objeto | Chave | Conteúdo |
 | --- | --- | --- |
 | `Icp` | `(workspace_id, icp_id, versao)` | Critérios `obrigatorios` (ao menos um), `impeditivos` e `opcionais`, identificados por texto, sem repetição entre as listas. |
-| `QualificationPolicy` | `(workspace_id, policy_id, versao)` | `limiar_de_fit`: 1, 3, 7 ou 10. |
+| `QualificationPolicy` | `(workspace_id, policy_id, versao)` | `limiar_de_fit`: inteiro de 1 a 10. |
 
-Os dois são imutáveis: mudar é criar outra versão. `versao` é um inteiro a partir de 1. O limiar não tem valor padrão no código; o valor inicial de produto é 7, e quem cria a política o informa. O limiar 0 é recusado porque liberaria o Fit proibido.
+Os dois são imutáveis: mudar é criar outra versão. `versao` é um inteiro a partir de 1. O limiar não tem valor padrão no código; o da primeira política de um Workspace vem de `nota_minima_inicial`, em [`qualificacao.json`](../../src/raio_x/execucao/qualificacao.json), e quem cria outra versão o informa. O limiar 0 é recusado: liberaria o Fit proibido e o Fit sem nenhum critério atendido. Quem diz se o Fit é proibido é o estado, nunca a nota 0.
 
 ## Entrada
 

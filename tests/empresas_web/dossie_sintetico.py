@@ -10,6 +10,7 @@ from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.empresas import Alvo, ServicoEmpresas
 from raio_x.evidencias import Dimensao, Natureza, ServicoEvidencias
 from raio_x.execucao.ciclo import Ciclo
+from raio_x.nota_do_fit import SituacaoDoCriterio, nota_do_fit
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.oportunidades import (
     Contraindicacao,
@@ -19,6 +20,7 @@ from raio_x.oportunidades import (
     Proposicao,
     RegistroDaProposicao,
     RegistroDoFit,
+    ResultadoDoCriterio,
     ServicoOportunidades,
 )
 
@@ -234,8 +236,10 @@ class Dossie:
         *,
         condicoes: tuple[str, ...] = (),
         contraindicacoes: tuple[Contraindicacao, ...] = (),
+        criterios: tuple[tuple[str, SituacaoDoCriterio], ...] = (),
         **textos: str,
     ) -> str:
+        """Sem `criterios`, a análise sai como as de antes deles: nota 7 e lista vazia."""
         oferta = OfertaAnalisada(
             self.ws,
             OFERTA,
@@ -252,6 +256,11 @@ class Dossie:
             for c in claims
         )
         apoio = tuple(v.ref.evidence_id for v in situacoes[0].evidencias)
+        resultados = tuple(
+            ResultadoDoCriterio(t, s, None if s == "sem_informacao" else apoio[0])
+            for t, s in criterios
+        )
+        nota = nota_do_fit([s for _, s in criterios]) if criterios else 7
         servico = ServicoOportunidades(
             self.arm.oportunidades,
             self.evidencias,
@@ -263,7 +272,7 @@ class Dossie:
                 self.ws,
                 alvo,
                 oferta,
-                FitDaOferta(self.ws, alvo, OFERTA, "pontuado", 7),
+                FitDaOferta(self.ws, alvo, OFERTA, "pontuado", nota, resultados),
                 situacoes,
             ),
             fit=RegistroDoFit("c" * 64, "calculado", apoio),

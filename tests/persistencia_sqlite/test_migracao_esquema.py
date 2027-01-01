@@ -73,6 +73,7 @@ TABELAS_0017 = {"chave_de_marca"}
 TABELAS_0018 = {"confirmacao_de_site", "confirmacao_de_site_desfeita"}
 TABELAS_0020 = {"exclusao_de_contato", "exclusao_de_contato_pagina"}
 TABELAS_0021 = {"icp_historico", "icp_historico_linha", "icp_historico_proposta"}
+TABELAS_0022 = {"oportunidade_fit_criterio"}
 TABELAS_0015 = {
     "ranking_policy",
     "ranking_policy_ativacao",
@@ -127,6 +128,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             | TABELAS_0018
             | TABELAS_0020
             | TABELAS_0021
+            | TABELAS_0022
         )
         versoes = [
             r[0]
@@ -156,6 +158,7 @@ def test_a_migracao_0002_cria_so_as_tabelas_autorizadas_e_nao_toca_no_0001(tmp_p
             "0019_preparacao_por_empresa",
             "0020_exclusao_de_contato",
             "0021_icp_historico",
+            "0022_escala_e_criterios_do_fit",
         ]
         assert arm.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0002_migracao_beta'"

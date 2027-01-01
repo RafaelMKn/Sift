@@ -1,4 +1,4 @@
-"""Adaptador SQLite da porta `raio_x.oportunidades.ArmazenamentoOportunidades` (#315, migração 0012).
+"""Adaptador SQLite da porta `raio_x.oportunidades.ArmazenamentoOportunidades` (#315, migrações 0012 e 0022).
 
 Toda leitura e toda chave começam por `workspace_id`. A análise entra inteira numa transação
 `BEGIN IMMEDIATE` (`escrita`), e conferir a chave e gravar é uma operação indivisível: de duas
@@ -32,6 +32,7 @@ _TABELAS: dict[str, tuple[str, ...]] = {
     ),
     "oportunidade_fit": ("estado", "nota", "chave_do_fit", "codigo"),
     "oportunidade_fit_evidencia": ("evidence_id",),
+    "oportunidade_fit_criterio": ("posicao", "criterio", "situacao", "evidence_id"),
     "oportunidade_proposicao": ("codigo", "hipotese", "pergunta", "condicoes"),
     "oportunidade_claim": ("claim_id", "papel", "marca", "motivo", "citado"),
     "oportunidade_claim_evidencia": ("claim_id", "evidence_id"),

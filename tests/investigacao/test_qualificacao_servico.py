@@ -526,7 +526,7 @@ def test_rascunho_da_pessoa_fica_e_a_do_sistema_usa_o_proximo_numero(arm):
     rascunho = QualificationPolicy(WS, "politica", 1, 10)
     c.historico.gravar_politica(rascunho)
     usada = c.qualificar().qualificacao.politica
-    assert (usada.policy_id, usada.versao, usada.limiar_de_fit) == ("politica", 2, 7)
+    assert (usada.policy_id, usada.versao, usada.limiar_de_fit) == ("politica", 2, 5)
     assert c.historico.gravar_politica(rascunho) is False
     ativacoes = contar(arm, "qualification_policy_ativacao")
     c.qualificar()

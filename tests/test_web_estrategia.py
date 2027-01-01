@@ -81,7 +81,7 @@ def test_issue_329_workspace_novo_nao_tem_nada_em_uso(cliente):
         "politica": {"ativa": None, "rascunhos": [], "ativacoes": []},
         "icp": {"ativa": None, "rascunhos": [], "ativacoes": []},
         "pesos": {"ativa": None, "rascunhos": [], "ativacoes": []},
-        "limiares": [1, 3, 7, 10],
+        "limiares": list(range(1, 11)),
         "pesos_iniciais": VALIDOS,
     }
 
@@ -160,9 +160,19 @@ def test_issue_329_voltar_a_um_limiar_antigo_cria_versao_nova(cliente):
     assert rascunhar(cliente, 7).json()["versao"] == 3
 
 
-@pytest.mark.parametrize("limiar", [0, 2, 11, -1])
+@pytest.mark.parametrize("limiar", [0, 11, -1])
 def test_issue_329_limiar_fora_da_escala_e_recusado(cliente, limiar):
-    assert codigo(rascunhar(cliente, limiar)) == (422, "limiar_invalido")
+    resposta = rascunhar(cliente, limiar)
+    assert codigo(resposta) == (422, "limiar_invalido")
+    assert "1 a 10" in resposta.json()["detail"]["mensagem"]
+    assert politica(cliente)["rascunhos"] == []
+
+
+@pytest.mark.parametrize("limiar", [1, 2, 5, 9, 10])
+def test_issue_584_nota_minima_de_1_a_10_e_aceita_e_entra_em_uso(cliente, limiar):
+    assert rascunhar(cliente, limiar).json()["limiar_de_fit"] == limiar
+    assert ativar(cliente, 1).status_code == 200
+    assert politica(cliente)["ativa"] == {"versao": 1, "limiar_de_fit": limiar}
 
 
 @pytest.mark.parametrize(
