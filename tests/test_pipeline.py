@@ -334,6 +334,7 @@ def test_pipeline_usa_um_snapshot_do_portfolio_editado(
         dict(
             nome="Auditoria",
             descricao="Revisão do funil",
+            criterios=["Funil ativo", "Vários canais"],
             criterio_3="Funil ativo",
             criterio_7="Vários canais",
             categoria="",
@@ -342,6 +343,7 @@ def test_pipeline_usa_um_snapshot_do_portfolio_editado(
         dict(
             nome="Triagem comercial",
             descricao="Atendimento B2B",
+            criterios=["Canal digital", "Fila recorrente"],
             criterio_3="Canal digital",
             criterio_7="Fila recorrente",
             categoria="Serviços",

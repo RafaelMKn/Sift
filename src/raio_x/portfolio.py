@@ -19,8 +19,13 @@ from raio_x.arquivos import (
 
 
 _LOCK = Lock()  # Compartilhado por todas as instâncias no processo.
-_CAMPOS_OBRIGATORIOS = ("nome", "descricao", "criterio_3", "criterio_7")
+_CAMPOS_OBRIGATORIOS = ("nome", "descricao")
 _CAMPOS_TEXTO = (*_CAMPOS_OBRIGATORIOS, "categoria")
+# Os dois textos da versão 1, ainda aceitos na API como os dois primeiros critérios.
+_PAR_ANTIGO = ("criterio_3", "criterio_7")
+_MAX_CRITERIOS = 10
+_COLUNAS_DE_CRITERIO = tuple(f"criterio_{n}" for n in range(1, _MAX_CRITERIOS + 1))
+_COLUNA_NUMERADA = re.compile(r"criterio_[0-9]+")  # Inclui as que o arquivo recusa.
 _MAX_OFERTAS = 200
 _MAX_BYTES_CSV = 1_000_000
 
@@ -35,6 +40,30 @@ class ErroImportacao(ErroSift, ValueError):
 
 def _erro_csv(linha: int, erro: str) -> dict:
     return {"linha": linha, "erro": erro}
+
+
+def _colunas_preenchidas(linha: dict) -> list[str]:
+    return [c for c in _COLUNAS_DE_CRITERIO if (linha.get(c) or "").strip()]
+
+
+def criterios_das_colunas(linha: dict) -> list[str]:
+    """Células `criterio_1` a `criterio_10` preenchidas, na ordem do número."""
+    return [linha[coluna].strip() for coluna in _colunas_preenchidas(linha)]
+
+
+def par_da_ponte(criterios: list[str]) -> dict[str, str]:
+    """Os dois textos que a análise ainda pede: o 1º e o 2º itens (com um só, repete)."""
+    primeiro, segundo = (*criterios, criterios[0])[:2]
+    return {"criterio_3": primeiro, "criterio_7": segundo}
+
+
+def _conferir_colunas(colunas: list[str]) -> None:
+    if len(set(colunas)) != len(colunas):
+        raise ErroImportacao([_erro_csv(1, "Há colunas duplicadas no cabeçalho.")])
+    if any(
+        _COLUNA_NUMERADA.fullmatch(c) and c not in _COLUNAS_DE_CRITERIO for c in colunas
+    ):
+        raise ErroImportacao([_erro_csv(1, "Use de criterio_1 a criterio_10.")])
 
 
 def _abrir_csv(texto: str):
@@ -59,18 +88,17 @@ def _abrir_csv(texto: str):
             continue  # Um cabeçalho entre aspas pode depender do delimitador correto.
         if "nome" not in colunas and "produto" in colunas:
             colunas[colunas.index("produto")] = "nome"
-        if set(_CAMPOS_OBRIGATORIOS).issubset(colunas):
-            if len(set(colunas)) != len(colunas):
-                raise ErroImportacao(
-                    [_erro_csv(1, "Há colunas duplicadas no cabeçalho.")]
-                )
+        if set(_CAMPOS_OBRIGATORIOS).issubset(colunas) and any(
+            map(_COLUNA_NUMERADA.fullmatch, colunas)
+        ):
+            _conferir_colunas(colunas)
             return leitor, colunas
     raise ErroImportacao(
         [
             _erro_csv(
                 1,
                 "Colunas obrigatórias: nome ou produto, descrição "
-                "(descricao), criterio_3 e criterio_7.",
+                "(descricao) e ao menos uma de criterio_1 a criterio_10.",
             )
         ]
     )
@@ -107,22 +135,105 @@ class NomeDuplicado(OfertaInvalida):
     """Já existe uma oferta com o mesmo nome normalizado."""
 
 
+def _normalizar_texto(
+    rotulo: str, valor: object, limite: int = 2000, obrigatorio: bool = True
+) -> str:
+    if not isinstance(valor, str):
+        raise OfertaInvalida(f"{rotulo} deve ser texto.")
+    valor = valor.strip()
+    if not valor and obrigatorio:
+        raise OfertaInvalida(f"{rotulo} é obrigatório.")
+    if len(valor) > limite:
+        raise OfertaInvalida(f"{rotulo} deve ter no máximo {limite} caracteres.")
+    try:
+        valor.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise OfertaInvalida(f"{rotulo} deve ser texto UTF-8 válido.") from exc
+    return valor
+
+
+def _normalizar_criterios(
+    valores: object, rotulos: list[str] | tuple[str, ...] | None = None
+) -> list[str]:
+    """De 1 a 10 textos sem repetição; `rotulos` nomeia cada um nas mensagens."""
+    if not isinstance(valores, list):
+        raise OfertaInvalida("criterios deve ser uma lista de textos.")
+    if not 1 <= len(valores) <= _MAX_CRITERIOS:
+        raise OfertaInvalida(f"A oferta precisa de 1 a {_MAX_CRITERIOS} critérios.")
+    rotulos = rotulos or [f"critério {n}" for n in range(1, len(valores) + 1)]
+    textos: list[str] = []
+    vistos: dict[str, str] = {}
+    for rotulo, valor in zip(rotulos, valores, strict=True):
+        textos.append(_normalizar_texto(rotulo, valor))
+        anterior = vistos.setdefault(_norm_nome(textos[-1]), rotulo)
+        if anterior != rotulo:
+            raise OfertaInvalida(
+                f"Critérios repetidos: {anterior} e {rotulo} são iguais."
+            )
+    return textos
+
+
+def oferta_da_versao_1(oferta: dict) -> dict:
+    """A oferta da versão 1 no formato atual: o par antigo vira a lista `criterios`.
+
+    Textos iguais pela regra de repetição viram um só; os outros campos não mudam.
+    """
+    convertida = dict(oferta)
+    primeiro, segundo = (
+        _normalizar_texto(campo, convertida.pop(campo)) for campo in _PAR_ANTIGO
+    )
+    repetidos = _norm_nome(primeiro) == _norm_nome(segundo)
+    convertida["criterios"] = [primeiro] if repetidos else [primeiro, segundo]
+    return convertida
+
+
+def _criterios_da_criacao(
+    criterios: object, criterio_3: object, criterio_7: object
+) -> list[str]:
+    par = [v for v in (criterio_3, criterio_7) if v is not None]
+    if criterios is not None:
+        if par:
+            raise OfertaInvalida(
+                "Informe criterios ou criterio_3 e criterio_7, não os dois."
+            )
+        return _normalizar_criterios(criterios)
+    if len(par) != len(_PAR_ANTIGO):
+        raise OfertaInvalida("Informe criterios, ou criterio_3 e criterio_7 juntos.")
+    return _normalizar_criterios(par, _PAR_ANTIGO)
+
+
+def _aplicar_par_antigo(atuais: list[str], campos: dict) -> dict:
+    """`criterio_3` troca o 1º item; `criterio_7` troca o 2º, ou o acrescenta."""
+    if not campos.keys() & set(_PAR_ANTIGO):
+        return campos
+    if "criterios" in campos:
+        raise OfertaInvalida(
+            "Informe criterios ou criterio_3 e criterio_7, não os dois."
+        )
+    restantes = dict(campos)
+    criterios = list(atuais)
+    for posicao, campo in enumerate(_PAR_ANTIGO):
+        if campo in restantes:
+            texto = _normalizar_texto(campo, restantes.pop(campo))
+            criterios[posicao : posicao + 1] = [texto]
+    return {**restantes, "criterios": criterios}
+
+
+def _criterios_da_linha(linha: dict) -> list[str]:
+    """Os critérios de uma linha da planilha, com o nome da coluna nas mensagens."""
+    colunas = _colunas_preenchidas(linha)
+    if not colunas:
+        raise OfertaInvalida("Informe ao menos um critério (criterio_1 a criterio_10).")
+    return _normalizar_criterios([linha[c] for c in colunas], colunas)
+
+
 def _normalizar_campos(oferta: dict) -> None:
     for campo in _CAMPOS_TEXTO:
-        valor = oferta[campo]
-        if not isinstance(valor, str):
-            raise OfertaInvalida(f"{campo} deve ser texto.")
-        valor = valor.strip()
         limite = 120 if campo == "nome" else 2000
-        if not valor and campo in _CAMPOS_OBRIGATORIOS:
-            raise OfertaInvalida(f"{campo} é obrigatório.")
-        if len(valor) > limite:
-            raise OfertaInvalida(f"{campo} deve ter no máximo {limite} caracteres.")
-        try:
-            valor.encode("utf-8")
-        except UnicodeEncodeError as exc:
-            raise OfertaInvalida(f"{campo} deve ser texto UTF-8 válido.") from exc
-        oferta[campo] = valor
+        oferta[campo] = _normalizar_texto(
+            campo, oferta[campo], limite, campo in _CAMPOS_OBRIGATORIOS
+        )
+    oferta["criterios"] = _normalizar_criterios(oferta["criterios"])
     if type(oferta["ordem"]) is not int:
         raise OfertaInvalida("ordem deve ser um inteiro.")
     if type(oferta["ativo"]) is not bool:
@@ -143,7 +254,8 @@ def _slug(nome: str) -> str:
 
 
 # Grava `versao_esquema`; aceita na leitura o nome legado `versao_schema` (#5).
-VERSAO_ESQUEMA_PORTFOLIO = 1
+# A versão 1 (par `criterio_3`/`criterio_7`) é convertida na leitura, sem regravar.
+VERSAO_ESQUEMA_PORTFOLIO = 2
 
 
 def _versao_portfolio(dados: dict) -> object:
@@ -155,6 +267,34 @@ def _versao_portfolio(dados: dict) -> object:
     if type(legado) is not type(versao) or legado != versao:
         raise ValueError("versao_esquema e versao_schema divergentes")
     return versao
+
+
+def _e_versao_1(dados: dict, nome: str) -> bool:
+    """Diz se o arquivo é da versão 1; recusa a versão que este Sift não lê."""
+    versao = _versao_portfolio(dados)
+    if type(versao) is int and versao == 1:
+        return True
+    conferir_versao_esquema(versao, suportada=VERSAO_ESQUEMA_PORTFOLIO, nome=nome)
+    return False
+
+
+def _ler_oferta(gravada: object, versao_1: bool, ids: set, nomes: set) -> dict:
+    """Valida uma oferta do arquivo e registra o ID e o nome dela."""
+    if not isinstance(gravada, dict):
+        raise ValueError("oferta inválida")
+    oferta = oferta_da_versao_1(gravada) if versao_1 else gravada
+    id_, versao = oferta["id"], oferta["versao_matriz"]
+    if not isinstance(id_, str) or not id_ or id_ in ids:
+        raise ValueError("ID inválido ou duplicado")
+    if not isinstance(versao, str) or not re.fullmatch(r"v[1-9][0-9]*", versao):
+        raise ValueError("versão da matriz inválida")
+    _normalizar_campos(oferta)
+    nome = _norm_nome(oferta["nome"])
+    if nome in nomes:
+        raise ValueError("nome duplicado")
+    ids.add(id_)
+    nomes.add(nome)
+    return oferta
 
 
 class Portfolio:
@@ -177,8 +317,7 @@ class Portfolio:
                     "nome": linha["produto"],
                     "categoria": linha["categoria"],
                     "descricao": linha["descricao"],
-                    "criterio_3": linha["criterio_3"],
-                    "criterio_7": linha["criterio_7"],
+                    "criterios": criterios_das_colunas(linha),
                     "ativo": True,
                     "ordem": ordem,
                     "versao_matriz": linha["versao_matriz"],
@@ -196,32 +335,13 @@ class Portfolio:
             dados = json.loads(self._arquivo.read_text(encoding="utf-8"))
             if not isinstance(dados, dict):
                 raise ValueError("estrutura inválida")
-            conferir_versao_esquema(
-                _versao_portfolio(dados),
-                suportada=VERSAO_ESQUEMA_PORTFOLIO,
-                nome=self._arquivo.name,
-            )
+            versao_1 = _e_versao_1(dados, self._arquivo.name)
             ofertas = dados.get("ofertas")
             if not isinstance(ofertas, list) or len(ofertas) > _MAX_OFERTAS:
                 raise ValueError("lista de ofertas inválida")
-            ids, nomes = set(), set()
-            for oferta in ofertas:
-                if not isinstance(oferta, dict):
-                    raise ValueError("oferta inválida")
-                id_, versao = oferta["id"], oferta["versao_matriz"]
-                if not isinstance(id_, str) or not id_ or id_ in ids:
-                    raise ValueError("ID inválido ou duplicado")
-                if not isinstance(versao, str) or not re.fullmatch(
-                    r"v[1-9][0-9]*", versao
-                ):
-                    raise ValueError("versão da matriz inválida")
-                _normalizar_campos(oferta)
-                nome = _norm_nome(oferta["nome"])
-                if nome in nomes:
-                    raise ValueError("nome duplicado")
-                ids.add(id_)
-                nomes.add(nome)
-            return ofertas
+            ids: set = set()
+            nomes: set = set()
+            return [_ler_oferta(o, versao_1, ids, nomes) for o in ofertas]
         except (VersaoEsquemaNaoSuportada, VersaoEsquemaInvalida) as exc:
             # A mensagem cita só o nome do arquivo e o motivo fixo (nunca o valor nem o caminho).
             raise _RECUSA_DE_VERSAO[type(exc)](str(exc)) from None
@@ -239,10 +359,17 @@ class Portfolio:
             key=lambda o: o["ordem"],
         )
 
-    def produtos_ativos(self) -> list[dict[str, str]]:
-        """Expõe apenas os campos consumidos pela análise e pela API."""
-        campos = (*_CAMPOS_TEXTO, "versao_matriz")
-        return [{campo: oferta[campo] for campo in campos} for oferta in self.listar()]
+    def produtos_ativos(self) -> list[dict]:
+        """Os campos da análise e da API: `criterios` e o par que a análise ainda lê."""
+        return [
+            {
+                **{campo: oferta[campo] for campo in _CAMPOS_TEXTO},
+                "criterios": oferta["criterios"],
+                **par_da_ponte(oferta["criterios"]),
+                "versao_matriz": oferta["versao_matriz"],
+            }
+            for oferta in self.listar()
+        ]
 
     @staticmethod
     def _nova_oferta(ofertas: list[dict], campos: dict) -> dict:
@@ -272,18 +399,21 @@ class Portfolio:
         self,
         nome: str,
         descricao: str,
-        criterio_3: str,
-        criterio_7: str,
+        criterio_3: str | None = None,
+        criterio_7: str | None = None,
         *,
+        criterios: list[str] | None = None,
         categoria: str = "",
         ordem: int | None = None,
     ) -> dict:
-        """Cria uma oferta ativa com ID estável e versão v1."""
+        """Cria uma oferta ativa com ID estável e versão v1.
+
+        Recebe `criterios` ou o par antigo `criterio_3` e `criterio_7`, nunca os dois.
+        """
         campos: dict = dict(
             nome=nome,
             descricao=descricao,
-            criterio_3=criterio_3,
-            criterio_7=criterio_7,
+            criterios=_criterios_da_criacao(criterios, criterio_3, criterio_7),
             categoria=categoria,
         )
         if ordem is not None:
@@ -296,16 +426,14 @@ class Portfolio:
 
     @staticmethod
     def _oferta_editada(ofertas: list[dict], atual: dict, campos: dict) -> dict:
-        editaveis = (*_CAMPOS_TEXTO, "ordem", "ativo")
+        editaveis = (*_CAMPOS_TEXTO, "criterios", *_PAR_ANTIGO, "ordem", "ativo")
         if invalidos := campos.keys() - editaveis:
             raise OfertaInvalida(
                 f"Campos não editáveis: {', '.join(sorted(invalidos))}."
             )
+        campos = _aplicar_par_antigo(atual["criterios"], campos)
         oferta = _validar_oferta({**atual, **campos}, ofertas)
-        if any(
-            oferta[campo] != atual[campo]
-            for campo in ("nome", "criterio_3", "criterio_7")
-        ):
+        if any(oferta[campo] != atual[campo] for campo in ("nome", "criterios")):
             oferta["versao_matriz"] = f"v{int(atual['versao_matriz'][1:]) + 1}"
         return oferta
 
@@ -353,7 +481,7 @@ class Portfolio:
                         _erro_csv(linha, "Número de campos diferente do cabeçalho.")
                     )
                     continue
-                campos = {
+                campos: dict = {
                     c: v
                     for c, v in zip(colunas, valores, strict=False)
                     if c in _CAMPOS_TEXTO
@@ -366,6 +494,9 @@ class Portfolio:
                     continue
                 nomes_csv.add(nome)
                 try:
+                    campos["criterios"] = _criterios_da_linha(
+                        dict(zip(colunas, valores, strict=True))
+                    )
                     indice = por_nome.get(nome)
                     if indice is None:
                         oferta = self._nova_oferta(ofertas, campos)

@@ -101,6 +101,10 @@ def test_carregar_portfolio_padrao_com_as_quatro_ofertas_fluxmind():
         {
             "nome": "Automação de processos (n8n)",
             "descricao": "Orquestra fluxos operacionais, atendimento e rotinas repetitivas em n8n sem trabalho manual",
+            "criterios": [
+                "Operação possui processos digitais ou formulários de captação online",
+                "Operação evidencia volume de atendimentos, pedidos ou integrações entre canais",
+            ],
             "criterio_3": "Operação possui processos digitais ou formulários de captação online",
             "criterio_7": "Operação evidencia volume de atendimentos, pedidos ou integrações entre canais",
             "versao_matriz": "v1",
@@ -108,6 +112,10 @@ def test_carregar_portfolio_padrao_com_as_quatro_ofertas_fluxmind():
         {
             "nome": "Agentes de IA sob medida",
             "descricao": "Agentes conversacionais e de qualificação conectados aos canais e base de conhecimento da empresa",
+            "criterios": [
+                "Empresa atende clientes por canais digitais como WhatsApp, chat ou formulário",
+                "Página evidencia triagem comercial, agendamento, FAQ extenso ou atendimento recorrente",
+            ],
             "criterio_3": "Empresa atende clientes por canais digitais como WhatsApp, chat ou formulário",
             "criterio_7": "Página evidencia triagem comercial, agendamento, FAQ extenso ou atendimento recorrente",
             "versao_matriz": "v1",
@@ -115,6 +123,10 @@ def test_carregar_portfolio_padrao_com_as_quatro_ofertas_fluxmind():
         {
             "nome": "Integrações CRM/ERP",
             "descricao": "Conecta site, formulários, CRM, ERP e ferramentas internas com sincronização confiável de dados",
+            "criterios": [
+                "Empresa opera captação de leads, catálogo ou vendas online com potencial de integração",
+                "Operação menciona múltiplas unidades, múltiplos canais, área do cliente ou stack comercial/ERP",
+            ],
             "criterio_3": "Empresa opera captação de leads, catálogo ou vendas online com potencial de integração",
             "criterio_7": "Operação menciona múltiplas unidades, múltiplos canais, área do cliente ou stack comercial/ERP",
             "versao_matriz": "v1",
@@ -122,6 +134,10 @@ def test_carregar_portfolio_padrao_com_as_quatro_ofertas_fluxmind():
         {
             "nome": "Produção de vídeo em motion",
             "descricao": "Vídeos em motion para anúncios, páginas de produto e posicionamento digital",
+            "criterios": [
+                "Empresa possui oferta comercial clara e presença digital ativa para divulgação",
+                "Marca investe em lançamentos, campanhas, redes sociais ou demonstrações visuais de produto/serviço",
+            ],
             "criterio_3": "Empresa possui oferta comercial clara e presença digital ativa para divulgação",
             "criterio_7": "Marca investe em lançamentos, campanhas, redes sociais ou demonstrações visuais de produto/serviço",
             "versao_matriz": "v1",
