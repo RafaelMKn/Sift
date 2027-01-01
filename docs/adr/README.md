@@ -14,6 +14,7 @@
 | [0010](0010-glossario-e-fronteiras-de-dominio.md) | Glossário e fronteiras de domínio do Beta | Aceita |
 | [0011](0011-armazenamento-beta.md) | Armazenamento do Beta: transacional, catálogo e snapshots | Aceita |
 | [0012](0012-governanca-da-main-com-ruleset.md) | Governança da main com ruleset no repositório público | Aceita |
+| [0013](0013-criterios-da-oferta-e-fit-por-soma.md) | Até 10 Critérios por oferta e Fit calculado por soma | Proposta |
 
 Para uma decisão nova, copie o [template](template.md) para `NNNN-slug.md`, com o próximo número, e adicione uma linha ao índice. No cabeçalho (antes da primeira seção), use uma única linha `Status:` com exatamente `Proposta`, `Aceita`, `Substituída` ou `Adiada`. Ponha explicações e links para decisões sucessoras em parágrafos separados; o validador só preserva os qualificadores históricos dos ADRs 0001 a 0004. Não reescreva a decisão histórica para registrar sua substituição: indique o status e aponte para o registro novo.
 
