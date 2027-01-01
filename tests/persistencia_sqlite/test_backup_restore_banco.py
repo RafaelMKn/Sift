@@ -18,6 +18,7 @@ import tempfile
 import threading
 import zlib
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -27,7 +28,7 @@ from raio_x.db import backup_sqlite
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.empresas import ServicoEmpresas
 from raio_x.observacoes import ServicoObservacoes
-from sinteticos import CNPJ_MATRIZ, CNPJ_RAIZ_NORTE_SUL, INICIO, WS_A
+from sinteticos import CNPJ_MATRIZ, CNPJ_RAIZ_NORTE_SUL, WS_A
 
 TX = "banco/sift.sqlite3"
 SNAP = "banco/snapshots.sqlite3"
@@ -51,8 +52,11 @@ def _popular(armazenamento, ws=WS_A):
         execucao="exec-1",
         politica_fonte="politica-v1",
     ).entidade
+    # Ontem, e nunca uma data escrita no código: abrir o banco restaurado descarta
+    # a página com mais de 90 dias (#580).
+    ontem = datetime.now(UTC) - timedelta(days=1)
     snapshot = observacoes.registrar_snapshot(
-        ws, ocorrencia, PAGINA, capturado_em=INICIO
+        ws, ocorrencia, PAGINA, capturado_em=ontem
     ).entidade
     observacoes.registrar_observacao(
         ws,
@@ -62,7 +66,7 @@ def _popular(armazenamento, ws=WS_A):
         campo="telefone",
         valor="(11) 5555-0101",
         versao_extracao="1",
-        lido_em=INICIO,
+        lido_em=ontem,
     )
 
 
