@@ -14,20 +14,20 @@ dependencies = [
     "extruct==0.18.0",
     "httpx>=0.27",
     "lxml==6.2.1",
-    "lxml-html-clean==0.4.8",
+    "lxml-html-clean==0.4.9",
     "osmium>=4.4.0",
     "pydantic>=2.7",
-    "publicsuffixlist>=1.1.2.20261222",
+    "publicsuffixlist>=1.1.2.20261224",
     "pyparsing==3.3.4",
-    "python-dotenv>=1.0",
+    "python-dotenv>=1.2.5",
 ]
 
 [project.optional-dependencies]
-db = ["psycopg[binary]>=3.3.10"]
+db = ["psycopg[binary]>=3.3.11"]
 experimentos = [
     "extruct==0.18.0",
     "lxml==6.2.1",
-    "lxml-html-clean==0.4.8",
+    "lxml-html-clean==0.4.9",
     "pyparsing==3.3.4",
 ]
 dev = [
@@ -44,7 +44,7 @@ dev = [
     "ruff>=0.17.8",
 ]
 e2e = ["playwright>=1.66.1"]
-web = ["fastapi>=0.168.4", "uvicorn>=0.58.0", "python-multipart>=0.0.22"]
+web = ["fastapi>=0.170.1", "uvicorn>=0.58.0", "python-multipart>=0.0.22"]
 
 [project.scripts]
 raio-x = "raio_x.cli:main"
