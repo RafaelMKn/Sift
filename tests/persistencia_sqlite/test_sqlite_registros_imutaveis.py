@@ -67,6 +67,7 @@ GATILHOS_DE_DELETE = {
     "oportunidade_claim_imutavel_delete": "oportunidade_claim",
     "oportunidade_contraindicacao_claim_imutavel_delete": "oportunidade_contraindicacao_claim",
     "oportunidade_contraindicacao_imutavel_delete": "oportunidade_contraindicacao",
+    "oportunidade_fit_criterio_imutavel_delete": "oportunidade_fit_criterio",
     "oportunidade_fit_evidencia_imutavel_delete": "oportunidade_fit_evidencia",
     "oportunidade_fit_imutavel_delete": "oportunidade_fit",
     "oportunidade_imutavel_delete": "oportunidade",
@@ -466,6 +467,17 @@ LINHAS: list[tuple[str, dict[str, object], dict[str, object] | None]] = [
         {"nota": 10},
     ),
     ("oportunidade_fit_evidencia", {**_ANALISE, "evidence_id": "ce-1"}, {}),
+    (
+        "oportunidade_fit_criterio",
+        {
+            **_ANALISE,
+            "posicao": 1,
+            "criterio": "Atende por telefone.",
+            "situacao": "atende",
+            "evidence_id": "ce-1",
+        },
+        {"situacao": "nao_atende"},
+    ),
     (
         "oportunidade_proposicao",
         {**_ANALISE, "codigo": "proposta", "condicoes": "[]"},

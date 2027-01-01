@@ -37,7 +37,7 @@ O arquivo é recusado se faltar ou sobrar uma chave, se uma chave se repetir, se
 
 `ValorDoComponente` leva um `Decimal` de 0 a 100, com até quatro casas, e as referências (ids de Claim ou de Evidence) que o sustentam. `int`, `float` e texto são recusados. Valor sem referência é aceito, porque uma cobertura zero não tem evidência para citar. O pacote não confere se a referência existe.
 
-A conversão do dado de origem para a escala de 0 a 100 é de quem chama, inclusive o arredondamento de uma proporção como 2 de 3. Este pacote não define como medir a força da oportunidade.
+A conversão do dado de origem para a escala de 0 a 100 é de quem chama, inclusive o arredondamento de uma proporção como 2 de 3. No produto, o Fit entra como a nota de 0 a 10 vezes 10. Este pacote não define como medir a força da oportunidade.
 
 ## Conta
 
@@ -169,6 +169,7 @@ A tela `/estrategia` e as rotas `/api/estrategia` entregam a issue #329 e os pes
 | Ativar os pesos | `POST /api/estrategia/pesos/ativacao` | Troca os pesos em uso e registra o autor fixo e a data. |
 
 - A versão ativa não é editável: mudar o limiar, o ICP ou os pesos cria outra versão.
+- O limiar é um inteiro de 1 a 10. Outro valor é recusado (`limiar_invalido`), e a lista aceita vem em `limiares`.
 - Sem nenhuma ativação, valem os pesos iniciais. O primeiro rascunho grava antes os iniciais como versão 1, sem ativá-los; o rascunho fica na versão 2 em diante.
 - Ativar não apaga rankings: os anteriores continuam gravados e legíveis.
 - `tipo_negocio` obrigatório é recusado (`tipo_negocio_obrigatorio`): o gate `icp` ficaria sempre sem avaliação. A tela orienta usar `cnae_principal`.

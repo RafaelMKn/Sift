@@ -10,6 +10,9 @@ política da ADR 0008: o SHA-256 de cada uma fica em `schema_migracao` e qualque
 remoção depois de aplicada aborta; só para frente (sem `down`). As migrações do Postgres, em
 `migrations/*.sql`, não são lidas por aqui e este módulo não lê as delas.
 
+As migrações listadas em `_EDITAM_O_CATALOGO` regravam o texto de um `CHECK` no catálogo. Só
+durante elas o modo defensivo do SQLite fica desligado (`_catalogo_gravavel`).
+
 Uso: uma instância por processo e por thread (a conexão do `sqlite3` não é compartilhada).
 Local e backup (#103): os dois arquivos ficam em `<saida>/banco/` (`pasta_do_banco`). Copiar um
 arquivo com o WAL aberto não é backup; `sift backup` os copia pela API de backup online do SQLite e
@@ -22,7 +25,7 @@ import shutil
 import sqlite3
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
@@ -54,6 +57,7 @@ PASTA_MIGRACOES = Path(__file__).parent / "migrations" / "sqlite"
 ARQUIVO_TRANSACIONAL = "sift.sqlite3"
 ARQUIVO_SNAPSHOTS = "snapshots.sqlite3"
 _NOME_DE_MIGRACAO = re.compile(r"[0-9]{4}_[a-z0-9_]+")
+_EDITAM_O_CATALOGO = frozenset({"0022_escala_e_criterios_do_fit"})
 
 
 def pasta_do_banco(saida: Path | str) -> Path:
@@ -324,6 +328,30 @@ def aplicar_migracoes(conexao: sqlite3.Connection, pasta: Path) -> list[str]:
     return aplicadas
 
 
+@contextmanager
+def _catalogo_gravavel(conexao: sqlite3.Connection) -> Iterator[None]:
+    """Desliga o modo defensivo para a migração regravar o catálogo e devolve a conexão como estava.
+
+    Se a migração não terminar, a transação é desfeita aqui, inclusive numa interrupção (Ctrl+C).
+    `writable_schema` não é transacional, e o ROLLBACK não refaz o esquema em memória: o RESET fecha
+    o catálogo e faz esta conexão reler o que ficou no arquivo.
+    """
+    defensivo = conexao.getconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE)
+    conexao.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, False)
+    try:
+        if conexao.getconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE):
+            raise ErroPersistencia(
+                "A atualização do banco precisa desligar o modo defensivo do SQLite, e ele "
+                "continuou ligado. Nada foi alterado."
+            )
+        yield
+    finally:
+        if conexao.in_transaction:
+            conexao.execute("ROLLBACK")
+        conexao.execute("PRAGMA writable_schema = RESET")
+        conexao.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, defensivo)
+
+
 def _aplicar_uma(
     conexao: sqlite3.Connection,
     versao: str,
@@ -337,21 +365,26 @@ def _aplicar_uma(
     aplicar qualquer outra migração.
     """
     comandos = _comandos(arquivo.read_text(encoding="utf-8"))
+    catalogo = (
+        _catalogo_gravavel(conexao) if versao in _EDITAM_O_CATALOGO else nullcontext()
+    )
     try:
-        conexao.execute("BEGIN IMMEDIATE")
-        if versao in _conferir_registradas(conexao, arquivos):
-            conexao.execute("ROLLBACK")
-            return False
-        for comando in comandos:
-            conexao.execute(comando)
-        conexao.execute(
-            "INSERT INTO schema_migracao (versao, checksum, aplicada_em) VALUES (?, ?, ?)",
-            (versao, migracoes.checksum(arquivo), datetime.now(UTC).isoformat()),
-        )
-        conexao.execute("COMMIT")
-        return True
+        with catalogo:
+            conexao.execute("BEGIN IMMEDIATE")
+            if versao in _conferir_registradas(conexao, arquivos):
+                conexao.execute("ROLLBACK")
+                return False
+            for comando in comandos:
+                conexao.execute(comando)
+            conexao.execute(
+                "INSERT INTO schema_migracao (versao, checksum, aplicada_em) VALUES (?, ?, ?)",
+                (versao, migracoes.checksum(arquivo), datetime.now(UTC).isoformat()),
+            )
+            conexao.execute("COMMIT")
+            return True
     except MigracaoDivergente:
-        conexao.execute("ROLLBACK")
+        if conexao.in_transaction:
+            conexao.execute("ROLLBACK")
         raise
     except sqlite3.Error as erro:
         if conexao.in_transaction:

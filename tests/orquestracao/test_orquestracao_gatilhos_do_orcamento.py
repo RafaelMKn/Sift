@@ -110,6 +110,7 @@ def conexao(antiga: sqlite3.Connection) -> sqlite3.Connection:
         "0019_preparacao_por_empresa",
         "0020_exclusao_de_contato",
         "0021_icp_historico",
+        "0022_escala_e_criterios_do_fit",
     ]
     return antiga
 
@@ -354,6 +355,7 @@ def test_issue_262_0011_preserva_esquema_e_dados_e_nao_reaplica(antiga) -> None:
         "0019_preparacao_por_empresa",
         "0020_exclusao_de_contato",
         "0021_icp_historico",
+        "0022_escala_e_criterios_do_fit",
     ]
     assert sem_os_trocados(antes) <= set(antiga.iterdump())
     assert antiga.execute("PRAGMA foreign_key_check").fetchall() == []

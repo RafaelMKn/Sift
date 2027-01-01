@@ -24,7 +24,7 @@ class CodigoDeRecusa(StrEnum):
 _MENSAGENS: dict[CodigoDeRecusa, str] = {
     CodigoDeRecusa.ENTRADA_INVALIDA: "A entrada não segue o contrato.",
     CodigoDeRecusa.DATA_INVALIDA: "A data precisa ter fuso e a validade não pode ser anterior ao instante.",
-    CodigoDeRecusa.FIT_INVALIDO: "O Fit não segue a escala 0, 1, 3, 7 e 10.",
+    CodigoDeRecusa.FIT_INVALIDO: "O Fit não segue a escala de 0 a 10.",
     CodigoDeRecusa.ICP_INVALIDO: "O ICP não segue o contrato.",
     CodigoDeRecusa.POLITICA_INVALIDA: "A política de qualificação não segue o contrato.",
     CodigoDeRecusa.CRITERIO_FORA_DO_ICP: "Há um critério avaliado que o ICP não tem.",

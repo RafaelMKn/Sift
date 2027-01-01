@@ -4,13 +4,18 @@ Partes 1 e 3 da #44, em [`raio_x.oportunidades`](../../src/raio_x/oportunidades/
 
 ## Entrada
 
-`EntradaDaAnalise` reúne um `workspace_id`, um alvo, uma `OfertaAnalisada`, o `FitDaOferta` e as `SituacaoDoClaim` do alvo ([evidências](evidencias.md)). Quem chama escolhe os Claims pertinentes à oferta. O Fit usa a escala e os estados de `raio_x.analise.Fit`:
+`EntradaDaAnalise` reúne um `workspace_id`, um alvo, uma `OfertaAnalisada`, o `FitDaOferta` e as `SituacaoDoClaim` do alvo ([evidências](evidencias.md)). Quem chama escolhe os Claims pertinentes à oferta.
 
-| Estado do Fit | Nota |
-| --- | --- |
-| `pontuado` | 1, 3, 7 ou 10 |
-| `proibido` | 0 |
-| `revisao`, `sem_dados` | nula |
+O `FitDaOferta` traz o estado, a nota e o resultado de cada critério da oferta (`ResultadoDoCriterio`: texto de até 2000 caracteres, situação `atende`, `nao_atende` ou `sem_informacao` e, nas duas primeiras, uma evidência do próprio Fit; `sem_informacao` não aponta nenhuma):
+
+| Estado do Fit | Nota | Critérios |
+| --- | --- | --- |
+| `pontuado` | inteiro de 0 a 10 | de 1 a 10, e a nota é a de `nota_do_fit`; ou nenhum, e só as notas 1, 3, 7 e 10, como nas análises anteriores aos critérios e nas que a IA faz hoje |
+| `proibido` | 0 | nenhum |
+| `sem_dados` | nula | nenhum, ou todos `sem_informacao` |
+| `revisao` | nula | nenhum |
+
+[`raio_x.nota_do_fit`](../../src/raio_x/nota_do_fit.py) calcula `10 × atendidos ÷ total`, em número inteiro, com meio ponto para cima. O critério `sem_informacao` não soma, mas conta no total; se todos estão sem informação, não há nota. A nota 0 não quer dizer proibido: quem diz é o estado.
 
 Registro de outro Workspace, alvo ou oferta recusa a entrada inteira. A recusa é `OportunidadeRecusada`, com um `CodigoDeRecusa` e uma mensagem fixa que não repete o valor recebido.
 
@@ -101,14 +106,14 @@ A recusa de promessa é uma lista curta (formas de "garantir", "com certeza" e "
 
 ## Gravação e leitura (#315)
 
-`ServicoOportunidades` grava pela porta `ArmazenamentoOportunidades`. O adaptador é `raio_x.db.sqlite_oportunidades` (`ArmazenamentoSqlite.oportunidades`), com a migração `0012`. O adaptador só conhece linhas; o domínio não importa `db`.
+`ServicoOportunidades` grava pela porta `ArmazenamentoOportunidades`. O adaptador é `raio_x.db.sqlite_oportunidades` (`ArmazenamentoSqlite.oportunidades`), com as migrações `0012` e `0022`. O adaptador só conhece linhas; o domínio não importa `db`.
 
 `registrar_analise` recebe a entrada, e não uma oportunidade pronta: monta pelas regras e grava tudo numa transação.
 
 | Parte | O que guarda |
 | --- | --- |
 | Análise | alvo, oferta, `oferta_sha256`, `chave_de_entrada`, `chave_da_ia`, estado, motivos, versão das regras |
-| Fit | estado, nota, `chave_do_fit`, código do resultado, ids das evidências |
+| Fit | estado, nota, `chave_do_fit`, código do resultado, ids das evidências e cada critério (posição, texto, situação e evidência) |
 | Proposição | código do resultado, hipótese, pergunta, condições, contraindicações sustentadas, ids dos Claims citados |
 | Claim | id, papel (`sinal`, `contraindicacao` ou `lacuna`), marca ou motivo da lacuna, ids das evidências |
 | Edição do briefing | versão, autor, motivo, texto da pessoa, data |
@@ -116,7 +121,7 @@ A recusa de promessa é uma lista curta (formas de "garantir", "com certeza" e "
 - **Uma linha por entrada e IA.** A chave é Workspace, alvo, oferta, `chave_de_entrada` e `chave_da_ia` (`sem_ia` ou um SHA-256). Repetir a mesma análise devolve a gravada, com `criada` falso. Sem IA e depois com IA são duas linhas.
 - **A chave da IA é só de quem recebeu resposta.** Os códigos `proposta` e `sem_proposta` usam o SHA-256. Todos os outros (falha, prazo, resposta recusada, IA não configurada) usam `sem_ia`, com a proposição vazia. A gravação é uma só, depois da chamada. O código em `sem_ia` é o primeiro motivo, não o atual.
 - **`sem_ia` não passa à frente da IA.** Se a entrada já tem análise com IA, nada novo é gravado, e a última com IA dessa entrada fica vigente.
-- **Origem do Fit.** Tanto `registrar_analise` quanto `buscar_resposta(entrada, chave_da_ia, fit=registro)` exigem o mesmo tipo de registro, `RegistroDoFit`. A chave da entrada inclui estado, nota, chave do cálculo, código do Fit e o conjunto de `evidence_ids`. Reordenar ou repetir ids conserva a análise. Um cálculo diferente gera outra análise mesmo com nota igual.
+- **Origem do Fit.** Tanto `registrar_analise` quanto `buscar_resposta(entrada, chave_da_ia, fit=registro)` exigem o mesmo tipo de registro, `RegistroDoFit`. A chave da entrada inclui estado, nota, chave do cálculo, código do Fit, o conjunto de `evidence_ids` e, quando há, os critérios. Reordenar ou repetir ids conserva a análise. Um cálculo diferente gera outra análise mesmo com nota igual.
 - **Resposta que já existe.** A busca devolve uma `AnaliseGravada` da mesma entrada e IA ou `None`. Para pôr a resposta de volta em vigor, informe a mesma origem do Fit, a mesma chave da IA e a `proposicao` lida. A busca não muda a vigência.
 - **Comparação fora do serviço.** Para usar `oportunidade_vencida` com uma análise gravada, inclua o registro do cálculo atual em `EntradaDaAnalise.registro_do_fit`. Sem esse campo, as regras puras continuam usando só estado e nota para o Fit. Se a entrada já traz o registro e ele diverge de `fit`, o serviço recusa com `fit_invalido`.
 - **Vigente.** É a última gravada para o alvo e a oferta, pela ordem de gravação, não pela data. Se uma entrada antiga volta a valer (o Fit vai de 7 a 3 e volta a 7), a análise dela volta a ser a vigente, sem duplicar. Repetir uma análise da entrada que já está em vigor não troca a vigente, salvo se a vigente for a sem IA e a repetida tiver IA.

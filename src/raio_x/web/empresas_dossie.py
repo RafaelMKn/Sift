@@ -189,6 +189,13 @@ class ContraindicacaoDoDossie(BaseModel):
     claim_ids: list[str]
 
 
+class CriterioDoDossie(BaseModel):
+    posicao: int
+    criterio: str
+    situacao: str = Field(description="`atende`, `nao_atende` ou `sem_informacao`.")
+    evidencia: EvidenciaDoDossie | None = Field(description="Nula em `sem_informacao`.")
+
+
 class AnaliseDoDossie(BaseModel):
     oportunidade_id: str
     criada_em: str
@@ -197,6 +204,9 @@ class AnaliseDoDossie(BaseModel):
     fit_estado: str
     fit_nota: int | None
     fit_evidencias: list[EvidenciaDoDossie]
+    fit_criterios: list[CriterioDoDossie] = Field(
+        default_factory=list, description="Vazia nas análises antigas."
+    )
     condicoes: list[str]
     contraindicacoes: list[ContraindicacaoDoDossie]
     briefing: BriefingDoDossie
@@ -630,6 +640,17 @@ def _analise(analise: AnaliseGravada, lidas: _Lidas, regra: _Regra) -> AnaliseDo
             lidas.evidencias[i]
             for i in analise.fit.evidence_ids
             if i in lidas.evidencias
+        ],
+        fit_criterios=[
+            CriterioDoDossie(
+                posicao=posicao,
+                criterio=regra.texto(c.texto),
+                situacao=c.situacao,
+                evidencia=None
+                if c.evidence_id is None
+                else lidas.evidencias.get(c.evidence_id),
+            )
+            for posicao, c in enumerate(o.fit_criterios, 1)
         ],
         condicoes=[regra.texto(c) for c in o.condicoes],
         contraindicacoes=[

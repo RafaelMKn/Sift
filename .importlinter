@@ -228,7 +228,7 @@ layers =
     proposicao_ia
     oportunidades
     evidencias
-    analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : planejador_ia : site
+    analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : nota_do_fit : portfolio : verificacao_evidencia : planejador_ia : site
     orquestracao
     observacoes : pistas : discovery : frescor : reputacao : icp_historico
     empresas

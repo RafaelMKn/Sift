@@ -7,6 +7,7 @@ from contextlib import contextmanager
 
 import pytest
 from catalogo_sintetico import cnpj_sintetico
+from checks_da_0022 import com_os_checks_da_0022
 
 from raio_x.db import sqlite as sqlite_db
 from raio_x.db import sqlite_historico
@@ -142,7 +143,7 @@ def test_issue_543_banco_anterior_aceita_a_migracao_sem_perder_nada(tmp_path):
     sqlite_db.aplicar_migracoes(novo, PASTA)
     esquema = "SELECT type, name, tbl_name, sql FROM sqlite_master"
     assert set(antigo.execute(esquema)) == set(novo.execute(esquema))
-    assert antes <= set(antigo.iterdump())
+    assert com_os_checks_da_0022(antes) <= set(antigo.iterdump())
     assert antigo.execute("PRAGMA foreign_key_check").fetchall() == []
 
 

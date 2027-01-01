@@ -20,6 +20,7 @@ from raio_x.oportunidades import (
     Registro,
     RegistroDaProposicao,
     RegistroDoFit,
+    ResultadoDoCriterio,
     ServicoOportunidades,
 )
 
@@ -48,6 +49,7 @@ TABELAS = (
     "oportunidade",
     "oportunidade_fit",
     "oportunidade_fit_evidencia",
+    "oportunidade_fit_criterio",
     "oportunidade_proposicao",
     "oportunidade_claim",
     "oportunidade_claim_evidencia",
@@ -140,6 +142,7 @@ class Banco:
         *campos: str,
         nota: int | None = 7,
         da_oferta: OfertaAnalisada | None = None,
+        criterios: tuple[ResultadoDoCriterio, ...] = (),
     ) -> EntradaDaAnalise:
         da_oferta = da_oferta or oferta(ws)
         estado = "sem_dados" if nota is None else "pontuado" if nota else "proibido"
@@ -147,7 +150,9 @@ class Banco:
             ws,
             self.alvo(ws),
             da_oferta,
-            FitDaOferta(ws, self.alvo(ws), da_oferta.oferta_id, estado, nota),
+            FitDaOferta(
+                ws, self.alvo(ws), da_oferta.oferta_id, estado, nota, criterios
+            ),
             tuple(
                 self.evidencias.situacao(ws, f"claim-{c}", prazo=PRAZO)
                 for c in (campos or tuple(VALORES))
