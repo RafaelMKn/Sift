@@ -152,6 +152,20 @@ def _normalizar_texto(
     return valor
 
 
+def _chave_do_criterio(texto: str) -> str:
+    """Repetido é o mesmo texto, sem contar maiúsculas nem espaços a mais.
+
+    Sinal, pontuação e acento contam: "Nota > 4" e "Nota < 4" são dois critérios.
+    Por isso não vale o `_norm_nome`, que descarta os sinais.
+    """
+    return " ".join(texto.split()).casefold()
+
+
+def _comeco(texto: str) -> str:
+    """O começo de um critério, para a mensagem de recusa."""
+    return texto if len(texto) <= 60 else texto[:60] + "…"
+
+
 def _normalizar_criterios(
     valores: object, rotulos: list[str] | tuple[str, ...] | None = None
 ) -> list[str]:
@@ -165,10 +179,11 @@ def _normalizar_criterios(
     vistos: dict[str, str] = {}
     for rotulo, valor in zip(rotulos, valores, strict=True):
         textos.append(_normalizar_texto(rotulo, valor))
-        anterior = vistos.setdefault(_norm_nome(textos[-1]), rotulo)
+        anterior = vistos.setdefault(_chave_do_criterio(textos[-1]), rotulo)
         if anterior != rotulo:
             raise OfertaInvalida(
-                f"Critérios repetidos: {anterior} e {rotulo} são iguais."
+                f"Critérios repetidos: {anterior} e {rotulo} são iguais: "
+                f"{_comeco(textos[-1])!r}."
             )
     return textos
 
@@ -182,7 +197,7 @@ def oferta_da_versao_1(oferta: dict) -> dict:
     primeiro, segundo = (
         _normalizar_texto(campo, convertida.pop(campo)) for campo in _PAR_ANTIGO
     )
-    repetidos = _norm_nome(primeiro) == _norm_nome(segundo)
+    repetidos = _chave_do_criterio(primeiro) == _chave_do_criterio(segundo)
     convertida["criterios"] = [primeiro] if repetidos else [primeiro, segundo]
     return convertida
 

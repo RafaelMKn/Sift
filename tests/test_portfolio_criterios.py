@@ -1,15 +1,20 @@
 """Critérios por oferta: de 1 a 10, na API, na planilha e no `portfolio.json` (#585)."""
 
 import json
+from functools import partial
 
 import pytest
 
 pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
 
-from raio_x.analise import carregar_produtos  # noqa: E402
+from raio_x.analise import analisar, carregar_produtos  # noqa: E402
+from raio_x.pipeline import analisar_pasta  # noqa: E402
 from raio_x.portfolio import OfertaInvalida, Portfolio, PortfolioCorrompido  # noqa: E402
 from raio_x.web.app import criar_app  # noqa: E402
+
+from test_analise import ClienteFalso, fit_llm, resposta_llm  # noqa: E402
+from test_web import preparar_saida  # noqa: E402
 
 LIMITE = "A oferta precisa de 1 a 10 critérios."
 SEM_CRITERIO = "Informe ao menos um critério (criterio_1 a criterio_10)."
@@ -67,10 +72,17 @@ def test_api_aceita_de_1_a_10_criterios(cliente, tmp_path, quantos):
         ([""], "critério 1 é obrigatório."),
         (["Usa planilha", "   "], "critério 2 é obrigatório."),
         (
-            ["Usa planilha", "  USA, planilha! "],
-            "Critérios repetidos: critério 1 e critério 2 são iguais.",
+            ["Usa planilha", "  USA   planilha "],
+            "Critérios repetidos: critério 1 e critério 2 são iguais: 'USA   planilha'.",
         ),
-        (["a", "b", "A"], "Critérios repetidos: critério 1 e critério 3 são iguais."),
+        (
+            ["a", "b", "A"],
+            "Critérios repetidos: critério 1 e critério 3 são iguais: 'A'.",
+        ),
+        (
+            ["x" * 61, "X" * 61],
+            f"Critérios repetidos: critério 1 e critério 2 são iguais: '{'X' * 60}…'.",
+        ),
         (["x" * 2001], "critério 1 deve ter no máximo 2000 caracteres."),
     ],
 )
@@ -89,6 +101,23 @@ def test_api_aceita_criterio_de_2000_caracteres_e_tira_espacos_das_pontas(client
     oferta = criar(cliente, [f"  {'x' * 2000}  ", "  Tem equipe  "])
 
     assert oferta["criterios"] == ["x" * 2000, "Tem equipe"]
+
+
+@pytest.mark.parametrize(
+    "criterios",
+    [
+        ["Nota > 4", "Nota < 4"],
+        ["Faz entrega.", "Faz entrega?"],
+        ["Tem experiência", "Tem experiencia"],
+    ],
+    ids=["sinal", "pontuacao", "acento"],
+)
+def test_api_aceita_criterios_que_so_diferem_num_sinal(cliente, tmp_path, criterios):
+    oferta = criar(cliente, criterios)
+
+    assert oferta["criterios"] == criterios
+    assert [oferta["criterio_3"], oferta["criterio_7"]] == criterios
+    assert gravado(tmp_path)["criterios"] == criterios
 
 
 @pytest.mark.parametrize(
@@ -137,8 +166,8 @@ def test_api_ainda_cria_oferta_com_o_par_antigo(cliente, tmp_path):
         ({"criterio_3": " ", "criterio_7": "c"}, "criterio_3 é obrigatório."),
         ({"criterio_3": "b", "criterio_7": ""}, "criterio_7 é obrigatório."),
         (
-            {"criterio_3": "Mesmo texto", "criterio_7": "mesmo texto."},
-            "Critérios repetidos: criterio_3 e criterio_7 são iguais.",
+            {"criterio_3": "Mesmo texto", "criterio_7": "  mesmo   TEXTO "},
+            "Critérios repetidos: criterio_3 e criterio_7 são iguais: 'mesmo   TEXTO'.",
         ),
     ],
 )
@@ -204,7 +233,8 @@ def test_api_edita_a_lista_ou_os_dois_primeiros(cliente, quantos, campos, espera
         ({"criterio_3": "x" * 2001}, "criterio_3 deve ter no máximo 2000 caracteres."),
         (
             {"criterio_7": "critério sintético 3"},
-            "Critérios repetidos: critério 2 e critério 3 são iguais.",
+            "Critérios repetidos: critério 2 e critério 3 são iguais: "
+            "'Critério sintético 3'.",
         ),
     ],
 )
@@ -291,6 +321,37 @@ def test_portfolio_padrao_entrega_a_lista_e_o_par(tmp_path):
         assert [produto["criterio_3"], produto["criterio_7"]] == produto["criterios"]
 
 
+def test_analise_da_fila_funciona_com_ofertas_de_1_2_e_10_criterios(tmp_path):
+    saida = preparar_saida(tmp_path)
+    portfolio = Portfolio(saida)
+    for oferta in portfolio.listar():
+        portfolio.arquivar(oferta["id"])
+    nomes = [f"Oferta com {quantos}" for quantos in (1, 2, 10)]
+    for nome, quantos in zip(nomes, (1, 2, 10), strict=True):
+        portfolio.criar(nome, "Descrição sintética", criterios=lista(quantos))
+    trecho = "Frete grátis acima de R$ 199."
+    ia = ClienteFalso(
+        resposta_llm(fits=[fit_llm(n, "pontuado", 7, [trecho]) for n in nomes])
+    )
+
+    registros = analisar_pasta(saida, analisar_fn=partial(analisar, cliente=ia))
+
+    contexto = ia.chamadas[0][1].split("Contexto (gerado pelo sistema):\n", 1)[1]
+    um, dois = "Critério sintético 1", "Critério sintético 2"
+    assert json.JSONDecoder().raw_decode(contexto)[0]["produtos"] == [
+        {"nome": nomes[0], "criterio_3": um, "criterio_7": um},
+        {"nome": nomes[1], "criterio_3": um, "criterio_7": dois},
+        {"nome": nomes[2], "criterio_3": um, "criterio_7": dois},
+    ]
+    analisados = [r for r in registros if r["analise"]]
+    assert analisados
+    for registro in analisados:
+        assert registro["analise"]["erro"] is None
+        assert [(f["produto"], f["nota"]) for f in registro["fit"]] == [
+            (nome, 7) for nome in nomes
+        ]
+
+
 # ---------------------------------------------------------------- versão 1 do arquivo
 def oferta_v1(id_, criterio_3, criterio_7, **campos):
     return {
@@ -326,7 +387,8 @@ def test_versao_1_abre_sem_mudar_um_byte_e_a_proxima_gravacao_sai_na_2(
     ofertas = [
         oferta_v1("diferentes", " Tem loja ", "Vende online"),
         oferta_v1("iguais", "Tem loja", "Tem loja", ordem=2, ativo=False),
-        oferta_v1("so-a-grafia", "Tem loja.", "tem LOJA", ordem=3),
+        oferta_v1("so-a-grafia", "Tem  loja", "tem LOJA", ordem=3),
+        oferta_v1("so-um-sinal", "Nota > 4", "Nota < 4", ordem=4),
     ]
     escrever(tmp_path, {**versao, "ofertas": ofertas})
     antes = arquivo(tmp_path).read_bytes()
@@ -338,12 +400,14 @@ def test_versao_1_abre_sem_mudar_um_byte_e_a_proxima_gravacao_sai_na_2(
     assert [(o["id"], o["criterios"]) for o in lidas] == [
         ("diferentes", ["Tem loja", "Vende online"]),
         ("iguais", ["Tem loja"]),
-        ("so-a-grafia", ["Tem loja."]),
+        ("so-a-grafia", ["Tem  loja"]),
+        ("so-um-sinal", ["Nota > 4", "Nota < 4"]),
     ]
     assert [(o["ordem"], o["ativo"], o["versao_matriz"]) for o in lidas] == [
         (1, True, "v3"),
         (2, False, "v3"),
         (3, True, "v3"),
+        (4, True, "v3"),
     ]
 
     editar(cliente, "diferentes", categoria="Nova")
@@ -507,8 +571,18 @@ def test_recusa_no_meio_da_planilha_nao_grava_nada(cliente, tmp_path):
         {"linha": 3, "erro": SEM_CRITERIO},
         {
             "linha": 4,
-            "erro": "Critérios repetidos: criterio_1 e criterio_2 são iguais.",
+            "erro": "Critérios repetidos: criterio_1 e criterio_2 são iguais: 'mesmo'.",
         },
         {"linha": 5, "erro": "criterio_2 deve ter no máximo 2000 caracteres."},
     ]
     assert arquivo(tmp_path).read_bytes() == antes
+
+
+def test_planilha_aceita_criterios_que_so_diferem_num_sinal(cliente):
+    resposta = importar(
+        cliente,
+        "nome,descricao,criterio_1,criterio_2\nSinais,Descrição,Nota > 4,Nota < 4\n",
+    )
+
+    assert resposta.json() == {"criadas": 1, "atualizadas": 0, "inalteradas": 0}
+    assert por_nome(cliente, "Sinais")["criterios"] == ["Nota > 4", "Nota < 4"]
