@@ -47,6 +47,9 @@ const CRITERIOS_A_MOSTRA = 3;
 
 const AVISO_VERSAO =
   "As notas já calculadas usam os critérios antigos até uma nova análise.";
+// Só o formulário fala do nome: a planilha acha o produto pelo nome, e um nome
+// diferente cria outro produto.
+const AVISO_DO_FORMULARIO = `${AVISO_VERSAO} Se você mudar o nome, elas saem da matriz e dos rankings até lá.`;
 const carregarPortfolio = () => api.listarPortfolio(true);
 
 type Retorno = { sucesso: string } | { erro: Error };
@@ -276,7 +279,7 @@ function FormularioDaOferta({
   return (
     <form className="card portfolio-form" onSubmit={enviar}>
       <h3>{oferta ? `Editar ${oferta.nome}` : "Nova oferta"}</h3>
-      {oferta && <p className="muted">{AVISO_VERSAO}</p>}
+      {oferta && <p className="muted">{AVISO_DO_FORMULARIO}</p>}
       <fieldset disabled={indisponivel}>
         {CAMPOS.map(({ chave, rotulo, limite, obrigatorio, longo }) => {
           const props = {

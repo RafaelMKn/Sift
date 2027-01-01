@@ -43,6 +43,8 @@ const numerados = (total: number) =>
 
 const AVISO =
   "As notas já calculadas usam os critérios antigos até uma nova análise.";
+const AVISO_DO_NOME =
+  "Se você mudar o nome, elas saem da matriz e dos rankings até lá.";
 
 const botao = (name: string) => screen.getByRole("button", { name });
 const campo = (numero: number) =>
@@ -464,7 +466,9 @@ describe("oferta com vários critérios", () => {
     const { user } = await abrirEdicao(numerados(10));
     expect(textos()).toEqual(numerados(10));
     expect(botao("Adicionar critério")).toBeDisabled();
-    expect(screen.getAllByText(new RegExp(AVISO))).toHaveLength(2);
+    expect(screen.getByText(`${AVISO} ${AVISO_DO_NOME}`)).toBeVisible();
+    // Só o formulário: a ajuda da planilha fica na primeira frase.
+    expect(screen.getAllByText(new RegExp(AVISO_DO_NOME))).toHaveLength(1);
 
     await user.type(campo(10), " novo");
     await user.click(botao("Salvar oferta"));
@@ -516,5 +520,8 @@ describe("oferta com vários critérios", () => {
     expect(screen.getByText(/A importação mescla pelo nome/)).toHaveTextContent(
       `troca a lista inteira de critérios do produto e reativa ofertas arquivadas que constam no arquivo. ${AVISO}`,
     );
+    expect(
+      screen.queryByText(new RegExp(AVISO_DO_NOME)),
+    ).not.toBeInTheDocument();
   });
 });
