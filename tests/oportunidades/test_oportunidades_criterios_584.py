@@ -73,6 +73,7 @@ ACEITOS = {
     "um-de-tres": ("pontuado", 3, (ATENDE, NAO, SEM)),
     "nenhum-atende": ("pontuado", 0, (NAO,)),
     "dez-criterios": ("pontuado", 1, (ATENDE,) + (SEM,) * 9),
+    "evidencia-em-dois-criterios": ("pontuado", 10, (ATENDE,) * 4),  # o 1º e o 4º
     "antigo-1": ("pontuado", 1, ()),
     "antigo-3": ("pontuado", 3, ()),
     "antigo-7": ("pontuado", 7, ()),
