@@ -47,7 +47,7 @@ Fundação da #32 (parte 1). O local dos arquivos e o backup e restore verificad
 
 ## Descarte de páginas de site
 
-A [decisão da #353](https://github.com/RafaelMKn/Sift/issues/353#issuecomment-8081358871) abrange páginas de site no banco de conteúdo. A pasta `md/` do lote e da consulta avulsa fica fora. O catálogo e a limpeza de órfãos da #118 têm políticas próprias.
+A [decisão da #353](https://github.com/RafaelMKn/Sift/issues/353#issuecomment-8081358871) abrange páginas de site no banco de conteúdo. A pasta `md/` do lote e da consulta avulsa fica fora, inclusive o texto das páginas além da inicial (`md/pagina-*.txt`, [#586](site.md#texto-das-outras-páginas-na-coleta)): ele é gravado já sem contatos, e uma coleta nova do mesmo registro apaga os arquivos da anterior que ela não cita. O catálogo e a limpeza de órfãos da #118 têm políticas próprias.
 
 O prazo interno de 90 dias é uma hipótese sem medição. A configuração versionada fica em `PRAZO_PAGINA` no adaptador `sqlite_observacoes`. Para cada par de Workspace e SHA-256, vale o maior `capturado_em` entre os Snapshots. No limite exato os bytes permanecem. Um microssegundo depois já são elegíveis na próxima passada. É página de site a referência cuja origem gravada tem uma das duas fontes de site em `fonte` ou veio da migração do Beta (`politica_fonte` `legado-beta`, com a URL em `fonte`). O formato da URL não decide. Uma referência de outra origem, sem origem ou com data inválida ou sem fuso impede a remoção. Reusar uma leitura sem nova coleta não renova a data.
 
