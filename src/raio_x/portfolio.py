@@ -25,7 +25,6 @@ _CAMPOS_TEXTO = (*_CAMPOS_OBRIGATORIOS, "categoria")
 _PAR_ANTIGO = ("criterio_3", "criterio_7")
 _MAX_CRITERIOS = 10
 _COLUNAS_DE_CRITERIO = tuple(f"criterio_{n}" for n in range(1, _MAX_CRITERIOS + 1))
-_COLUNA_NUMERADA = re.compile(r"criterio_[0-9]+")  # Inclui as que o arquivo recusa.
 _MAX_OFERTAS = 200
 _MAX_BYTES_CSV = 1_000_000
 
@@ -57,13 +56,23 @@ def par_da_ponte(criterios: list[str]) -> dict[str, str]:
     return {"criterio_3": primeiro, "criterio_7": segundo}
 
 
+def _parece_criterio(coluna: str) -> bool:
+    """Começa por "criterio", contando só letras e números, sem acento nem maiúscula."""
+    letras = (c for c in unicodedata.normalize("NFKD", coluna) if c.isalnum())
+    return "".join(letras).casefold().startswith("criterio")
+
+
 def _conferir_colunas(colunas: list[str]) -> None:
     if len(set(colunas)) != len(colunas):
         raise ErroImportacao([_erro_csv(1, "Há colunas duplicadas no cabeçalho.")])
-    if any(
-        _COLUNA_NUMERADA.fullmatch(c) and c not in _COLUNAS_DE_CRITERIO for c in colunas
-    ):
-        raise ErroImportacao([_erro_csv(1, "Use de criterio_1 a criterio_10.")])
+    for coluna in colunas:
+        # Ignorar um nome parecido perderia o critério sem aviso.
+        if coluna not in _COLUNAS_DE_CRITERIO and _parece_criterio(coluna):
+            erro = (
+                f"Coluna {_comeco(coluna)!r} não reconhecida. "
+                "Use de criterio_1 a criterio_10."
+            )
+            raise ErroImportacao([_erro_csv(1, erro)])
 
 
 def _abrir_csv(texto: str):
@@ -88,9 +97,8 @@ def _abrir_csv(texto: str):
             continue  # Um cabeçalho entre aspas pode depender do delimitador correto.
         if "nome" not in colunas and "produto" in colunas:
             colunas[colunas.index("produto")] = "nome"
-        if set(_CAMPOS_OBRIGATORIOS).issubset(colunas) and any(
-            map(_COLUNA_NUMERADA.fullmatch, colunas)
-        ):
+        tem_criterio = any(c in _COLUNAS_DE_CRITERIO for c in colunas)
+        if tem_criterio and set(_CAMPOS_OBRIGATORIOS).issubset(colunas):
             _conferir_colunas(colunas)
             return leitor, colunas
     raise ErroImportacao(

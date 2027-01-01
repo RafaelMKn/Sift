@@ -18,7 +18,6 @@ from test_web import preparar_saida  # noqa: E402
 
 LIMITE = "A oferta precisa de 1 a 10 critérios."
 SEM_CRITERIO = "Informe ao menos um critério (criterio_1 a criterio_10)."
-COLUNA_INVALIDA = "Use de criterio_1 a criterio_10."
 OS_DOIS = "Informe criterios ou criterio_3 e criterio_7, não os dois."
 PAR_INCOMPLETO = "Informe criterios, ou criterio_3 e criterio_7 juntos."
 
@@ -497,8 +496,8 @@ def test_planilha_com_10_colunas_fora_de_ordem_entra_na_ordem_do_numero(
 def test_planilha_pula_celula_vazia_e_ignora_outras_colunas(cliente):
     resposta = importar(
         cliente,
-        "nome,descricao,criterio_1,criterio_2,criterio_3,criterio_x,observacao,criterio_\n"
-        "Furos,Descrição,primeiro,   ,terceiro,ignorado,ignorado,ignorado\n",
+        "nome,descricao,criterio_1,criterio_2,criterio_3,observacao,meu_criterio\n"
+        "Furos,Descrição,primeiro,   ,terceiro,ignorado,ignorado\n",
     )
 
     assert resposta.status_code == 200, resposta.text
@@ -517,23 +516,63 @@ def test_planilha_substitui_a_lista_inteira_da_oferta_existente(cliente):
     assert (atual["criterios"], atual["versao_matriz"]) == (["único"], "v2")
 
 
+def coluna_recusada(nome):
+    texto = f"Coluna '{nome}' não reconhecida. Use de criterio_1 a criterio_10."
+    return {"detail": {"erros": [{"linha": 1, "erro": texto}]}}
+
+
 @pytest.mark.parametrize(
-    "coluna", ["criterio_11", "criterio_0", "criterio_03", "criterio_100"]
+    "coluna",
+    [
+        "criterio_11",
+        "criterio_0",
+        "criterio_03",
+        "Criterio_3",
+        "critério_3",
+        "criterio 3",
+        "criterio3",
+        "criterios",
+        "Critério 3",
+        "criterio_100",
+        "criterio_l",
+        "criterio_obs",
+    ],
 )
-def test_planilha_com_numero_fora_de_1_a_10_recusa_o_arquivo(cliente, tmp_path, coluna):
+def test_planilha_com_coluna_de_criterio_de_nome_errado_recusa_o_arquivo(
+    cliente, tmp_path, coluna
+):
+    oferta = criar(cliente, ["Primeiro", "Segundo"])
     antes = cliente.get("/api/portfolio").json()
     bytes_antes = arquivo(tmp_path).read_bytes()
+
+    resposta = importar(
+        cliente, f"nome,descricao,criterio_7,{coluna}\n{oferta['nome']},Nova,a,b\n"
+    )
+
+    assert resposta.status_code == 422
+    assert resposta.json() == coluna_recusada(coluna)
+    assert arquivo(tmp_path).read_bytes() == bytes_antes
+    assert cliente.get("/api/portfolio").json() == antes
+
+
+def test_recusa_da_coluna_cita_so_o_comeco_do_nome(cliente):
+    coluna = "criterio_" + "x" * 100
 
     resposta = importar(
         cliente, f"nome,descricao,criterio_1,{coluna}\nNova,Descrição,a,b\n"
     )
 
-    assert resposta.status_code == 422
-    assert resposta.json() == {
-        "detail": {"erros": [{"linha": 1, "erro": COLUNA_INVALIDA}]}
-    }
-    assert arquivo(tmp_path).read_bytes() == bytes_antes
-    assert cliente.get("/api/portfolio").json() == antes
+    assert resposta.json() == coluna_recusada("criterio_" + "x" * 51 + "…")
+
+
+def test_planilha_com_ponto_e_virgula_que_comeca_por_criterio_1_importa(cliente):
+    # Lida com vírgula, a linha de cabeçalho inteira seria uma coluna só.
+    resposta = importar(
+        cliente, "criterio_1;nome;descricao\nPrimeiro;Invertida;Descrição\n"
+    )
+
+    assert resposta.status_code == 200, resposta.text
+    assert por_nome(cliente, "Invertida")["criterios"] == ["Primeiro"]
 
 
 @pytest.mark.parametrize(
@@ -542,6 +581,9 @@ def test_planilha_com_numero_fora_de_1_a_10_recusa_o_arquivo(cliente, tmp_path, 
         ("nome,descricao,categoria", "criterio_1 a criterio_10"),
         ("nome,criterio_1", "criterio_1 a criterio_10"),
         ("descricao,criterio_1", "criterio_1 a criterio_10"),
+        ("nome,descricao,criterio_11", "Colunas obrigatórias"),
+        ("nome,descricao,Critério 3", "Colunas obrigatórias"),
+        ("nome;descricao;criterio3", "Colunas obrigatórias"),
         ("nome,descricao,criterio_1,criterio_1", "colunas duplicadas"),
     ],
 )
