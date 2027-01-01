@@ -159,12 +159,16 @@ describe("lista de critérios", () => {
     expect(screen.getByRole("status")).toHaveTextContent("10 de 10 critérios");
     expect(botao("Adicionar critério")).toBeDisabled();
     expect(screen.getByText("Limite de 10 critérios")).toBeVisible();
+    expect(botao("Adicionar critério")).toHaveAccessibleDescription(
+      "Limite de 10 critérios",
+    );
 
     await user.click(botao("Adicionar critério"));
     expect(campos()).toHaveLength(10);
 
     await user.click(botao("Remover critério 10"));
     expect(botao("Adicionar critério")).toBeEnabled();
+    expect(botao("Adicionar critério")).not.toHaveAccessibleDescription();
     expect(
       screen.queryByText("Limite de 10 critérios"),
     ).not.toBeInTheDocument();
@@ -336,6 +340,60 @@ describe("conferência dos critérios ao salvar", () => {
     expect(api.atualizarOferta).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["maiúscula", "tem LOJA"],
+    ["espaço a mais", "tem  loja"],
+    ["quebra de linha", "Tem\nloja"],
+  ])("trata como repetido o texto que só difere em %s", async (_, outro) => {
+    const { user } = await abrirEdicao(["um", "Tem loja", "três", outro]);
+    await user.clear(campo(1));
+    await user.clear(campo(3));
+
+    await user.click(botao("Salvar oferta"));
+
+    // A numeração conta os campos vazios: é a que a pessoa vê na tela.
+    expect(campo(4)).toHaveFocus();
+    expect(campo(4)).toHaveAccessibleDescription(
+      "Este critério repete o critério 2.",
+    );
+    expect(api.atualizarOferta).not.toHaveBeenCalled();
+  });
+
+  it("aceita textos que diferem só num sinal ou num acento", async () => {
+    const criterios = ["Nota > 4", "Nota < 4", "Pública", "Publica"];
+    const { user } = await abrirEdicao(criterios);
+
+    await user.click(botao("Salvar oferta"));
+
+    expect(api.atualizarOferta).toHaveBeenCalledWith(
+      "automacao",
+      expect.objectContaining({ criterios }),
+    );
+  });
+
+  it("não mostra erro antes da primeira tentativa de salvar", async () => {
+    const { user } = await abrirNova();
+    expect(campo(1)).not.toBeInvalid();
+
+    await user.type(campo(1), "um");
+    await user.click(botao("Adicionar critério"));
+    await user.keyboard("um");
+
+    expect(campo(2)).not.toBeInvalid();
+    expect(
+      screen.queryByText(/Este critério|Escreva ao menos/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("envia cada critério sem os espaços das pontas", async () => {
+    const { user } = await preencherNova();
+    await user.type(campo(1), "  um  ");
+
+    await user.click(botao("Salvar oferta"));
+
+    expect(api.criarOferta).toHaveBeenCalledWith(enviado(["um"]));
+  });
+
   it("descarta o campo vazio do meio e envia o resto na ordem", async () => {
     const { user } = await abrirEdicao(["um", "dois", "três"]);
     await user.clear(campo(2));
@@ -393,6 +451,15 @@ describe("recusa do servidor", () => {
 });
 
 describe("oferta com vários critérios", () => {
+  it("abre a tela mesmo se o servidor não mandar a lista", async () => {
+    const { criterios: _, ...semLista } = existente;
+
+    await abrir(semLista as Oferta);
+
+    expect(screen.getByRole("heading", { name: "Automação" })).toBeVisible();
+    expect(botao("Editar Automação")).toBeEnabled();
+  });
+
   it("abre para editar com todos na ordem e envia a lista inteira", async () => {
     const { user } = await abrirEdicao(numerados(10));
     expect(textos()).toEqual(numerados(10));

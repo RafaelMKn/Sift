@@ -63,7 +63,10 @@ function errosDosCriterios(itens: Criterio[]) {
   for (const [indice, { id, texto }] of itens.entries()) {
     const limpo = texto.trim();
     if (!limpo) continue;
-    const anterior = vistos.get(limpo);
+    // Repetido como no contrato da API: sem contar maiúsculas nem
+    // espaços a mais. Os sinais contam: "Nota > 4" e "Nota < 4" são dois.
+    const chave = limpo.toLowerCase().replace(/\s+/g, " ");
+    const anterior = vistos.get(chave);
     // Conta caracteres como o servidor; `length` contaria um emoji duas vezes.
     const tamanho = [...limpo].length;
     if (tamanho > TAMANHO_DO_CRITERIO)
@@ -73,7 +76,7 @@ function errosDosCriterios(itens: Criterio[]) {
       );
     else if (anterior)
       erros.set(id, `Este critério repete o critério ${anterior}.`);
-    if (!anterior) vistos.set(limpo, indice + 1);
+    if (!anterior) vistos.set(chave, indice + 1);
   }
   const [primeiro] = itens;
   if (!vistos.size && primeiro)
@@ -174,6 +177,7 @@ function Criterios({
 }) {
   const { itens, idDoCampo, adicionar, remover, escrever } = criterios;
   const titulo = useId();
+  const limite = useId();
   const cheio = itens.length >= MAXIMO_DE_CRITERIOS;
   return (
     <div className="portfolio-criterios">
@@ -205,12 +209,15 @@ function Criterios({
         className="btn ghost sm"
         type="button"
         disabled={cheio}
+        aria-describedby={cheio ? limite : undefined}
         onClick={adicionar}
       >
         Adicionar critério
       </button>
       {cheio && (
-        <p className="muted">Limite de {MAXIMO_DE_CRITERIOS} critérios</p>
+        <p className="muted" id={limite}>
+          Limite de {MAXIMO_DE_CRITERIOS} critérios
+        </p>
       )}
     </div>
   );
@@ -372,7 +379,11 @@ function CartaoDaOferta({
         <span className="tag p">Matriz {oferta.versao_matriz}</span>
       </div>
       <p>{oferta.descricao}</p>
-      <CriteriosDoCartao nome={oferta.nome} criterios={oferta.criterios} />
+      {/* Servidor antigo não manda a lista; sem isto a tela fica em branco. */}
+      <CriteriosDoCartao
+        nome={oferta.nome}
+        criterios={oferta.criterios ?? []}
+      />
       <div className="portfolio-acoes portfolio-card-acoes">
         <button
           className="btn ghost sm"

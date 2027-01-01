@@ -353,6 +353,33 @@ describe("limiar de Fit", () => {
     },
   );
 
+  it("grava a nota escolhida, e não a que está em uso", async () => {
+    const envios = servir(
+      () => ({
+        ...VAZIA,
+        limiares: DE_1_A_10,
+        politica: {
+          ativa: { versao: 1, limiar_de_fit: 7 },
+          rascunhos: [],
+          ativacoes: [],
+        },
+      }),
+      () => json({ versao: 2, limiar_de_fit: 4, criada: true }),
+    );
+    abrir();
+
+    await userEvent.click(await screen.findByRole("radio", { name: "4" }));
+    expect(screen.getByRole("radio", { name: "4" })).toBeChecked();
+    await userEvent.click(salvarLimiar());
+
+    expect(
+      await screen.findByText("Rascunho com limiar 4 salvo. Nada mudou ainda."),
+    ).toBeVisible();
+    expect(envios()).toEqual([
+      ["/api/estrategia/politica/rascunho", { limiar_de_fit: 4 }],
+    ]);
+  });
+
   it("explica a nota mínima com o exemplo de 10 critérios", async () => {
     servir(() => VAZIA);
     abrir();
