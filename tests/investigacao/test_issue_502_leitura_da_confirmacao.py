@@ -55,7 +55,12 @@ PAGINAS = {
 
 @pytest.fixture
 def ambiente(monkeypatch):
-    """O mesmo Workspace e o mesmo Portfólio para o cenário e para o app."""
+    """O mesmo Workspace e o mesmo Portfólio para o cenário e para o app.
+
+    O app lê o relógio real e a leitura de um site tem prazo: por isso o cenário
+    parte de ontem, e nunca de uma data escrita no código (#580).
+    """
+    relogio_em(monkeypatch, 1)
     monkeypatch.setattr(migracao_beta, "WORKSPACE_BETA", WS)
     ofertas = [
         {
