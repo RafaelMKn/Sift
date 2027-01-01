@@ -6,6 +6,8 @@ Fluxo por linha da planilha:
     -> buscador do conector de site (`raio_x.site.conector.BuscadorSite`, HTTP, sem navegador)
     -> verifica redirecionamento para outro domínio (G3/G4 no destino)
     -> se 404 em página interna, recuperar_404 (uma tentativa na raiz, mesmas verificações)
+    -> páginas do site além da inicial que o buscador já trouxe: o texto é guardado em `md/`,
+       sem contatos, para a análise (nenhuma busca a mais)
 
 Um erro inesperado num site vira falha daquele site (`ERRO_INESPERADO`) e o lote continua;
 cancelamento e interrupção se propagam. `coletar_isolada` é o único ponto dessa regra, usado por
@@ -29,25 +31,31 @@ de abrir o buscador e não altera nada; o arquivo legado (sem envelope) é subst
 """
 
 import csv
+import hashlib
 import logging
+import os
+import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from raio_x.arquivos import (
     VersaoEsquemaNaoSuportada,
     conferir_resultado_gravavel,
+    gravar_bytes_atomico,
     gravar_json_resultado,
 )
+from raio_x.guardrails_crawl import analisar_conteudo
 from raio_x.guardrails_url import (
     DOMINIOS_SOCIAIS,
     _dominio_registravel,
     avaliar_lote,
     avaliar_url,
 )
+from raio_x.mascara_cpf import CPF_MASCARA, cortar_pagina, limpar_contatos
 from raio_x.observabilidade import (
     NOME_LOGGER,
     configurar_logging,
@@ -76,6 +84,18 @@ MARKETPLACES = {
     "shein.com",
     "magazinevoce.com.br",
 }
+
+# Páginas do site além da inicial que o registro guarda, uma por categoria do conector.
+MAX_PAGINAS_EXTRAS = 4
+# O que a limpeza deixa no lugar do que tira: sozinhas, essas marcas não são texto da página.
+_MARCAS = ("[contato]", "[número]", CPF_MASCARA, "[TRECHO REMOVIDO PELO GUARDRAIL]")
+# Nome em `md/` do texto de uma página extra, e o do temporário dele: registro e endereço
+# resumidos.
+_NOME_EXTRA = re.compile(
+    r"\.?pagina-([0-9a-f]{16})-[0-9a-f]{16}\.txt(?:\.[0-9a-f]{32}\.tmp)?"
+)
+# `%uXXXX`: o endereço como o `escape()` do JavaScript também escreve.
+_PORCENTO_U = re.compile(r"%u([0-9a-fA-F]{4})")
 
 
 # ------------------------------------------------------------------ 404
@@ -144,7 +164,123 @@ def recuperar_404(url: str, buscar) -> dict:
             "Raiz forneceu evidência da loja",
         )
         r["markdown"] = resp.get("markdown", "")
+        r["paginas"] = resp.get("paginas") or []
     return r
+
+
+# ---------------------------------------------------------- páginas além da inicial
+def _endereco(url: str) -> str:
+    """O endereço sem a âncora e a barra final: o que distingue uma página de outra."""
+    return url.split("#", 1)[0].rstrip("/")
+
+
+def _decodificado(texto: str) -> str:
+    """O endereço decodificado, como a exclusão de contatos o lê."""
+    texto = _PORCENTO_U.sub(lambda achado: chr(int(achado[1], 16)), texto)
+    return unquote(texto).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def _subdominio(url: str) -> str:
+    host = (urlsplit(url).hostname or "").removeprefix("www.")
+    return host.removesuffix(_dominio_registravel(host)).rstrip(".")
+
+
+def _contato_no_endereco(url: str, inicial: str) -> bool:
+    """A limpeza mudaria o endereço? Protocolo, `www.` e domínio não entram na conferência."""
+    partes = urlsplit(url)
+    resto = urlunsplit(("", "", partes.path, partes.query, partes.fragment))
+    conferidos = [resto, _decodificado(resto)]
+    if _subdominio(url) != _subdominio(inicial):
+        conferidos.append(_subdominio(url))
+    # Usuário ou senha antes do domínio também deixa a página de fora.
+    return "@" in partes.netloc or any(limpar_contatos(t) != t for t in conferidos)
+
+
+def _texto_da_extra(bruto: str) -> str:
+    """O texto de uma página extra pronto para guardar; "" deixa a página de fora."""
+    # Nesta ordem: corte, conferência, limpeza dos contatos e só então o que sobrou.
+    cortado = cortar_pagina(bruto)
+    if not cortado.strip():
+        return ""
+    sinais, limpo = analisar_conteudo(cortado)
+    if sinais["sinais_erro"]:
+        return ""
+    limpo = limpar_contatos(limpo)
+    sobra = limpo
+    for marca in _MARCAS:
+        sobra = sobra.replace(marca, "")
+    return limpo if any(c.isalnum() for c in sobra) else ""
+
+
+def _paginas_extras(resp: dict, inicial: str) -> list[dict]:
+    """As páginas da resposta além da inicial que o registro guarda, na ordem de leitura."""
+    vistos = {_endereco(inicial)}
+    extras: list[dict] = []
+    for pagina in resp.get("paginas") or []:
+        url, bruto = pagina["url"], pagina.get("markdown") or ""
+        if pagina.get("erro") or pagina.get("status") != 200:
+            continue
+        # Sem texto não há o que guardar, e o endereço da página nem é conferido.
+        if not bruto or bruto.isspace():
+            continue
+        if (
+            _endereco(url) in vistos
+            or not _mesmo_dominio(inicial, url)
+            or _contato_no_endereco(url, inicial)
+        ):
+            continue
+        texto = _texto_da_extra(bruto)
+        if texto:
+            vistos.add(_endereco(url))
+            extras.append({"fonte": url, "markdown": texto})
+        if len(extras) == MAX_PAGINAS_EXTRAS:
+            break
+    return extras
+
+
+def _evidencia(fonte: str, markdown: str, resp: dict) -> dict:
+    """A evidência do registro; `paginas` só existe quando alguma página extra é guardada."""
+    extras = _paginas_extras(resp, fonte)
+    return {
+        "fonte": fonte,
+        "markdown": markdown,
+        **({"paginas": extras} if extras else {}),
+    }
+
+
+def _resumo(valor: object) -> str:
+    return hashlib.sha256(str(valor).encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def gravar_paginas_extras(pasta: Path, registro: dict) -> None:
+    """Leva o texto das páginas extras para `md/`; no registro fica só o nome do arquivo."""
+    for pagina in (registro.get("evidencia") or {}).get("paginas") or []:
+        if "markdown" not in pagina:
+            continue
+        # `.txt`: não colide com o `.md` da página inicial de registro nenhum.
+        nome = f"md/pagina-{_resumo(registro['id'])}-{_resumo(pagina['fonte'])}.txt"
+        gravar_bytes_atomico(pasta / nome, pagina["markdown"].encode("utf-8"))
+        del pagina["markdown"]
+        pagina["arquivo"] = nome
+
+
+def remover_paginas_antigas(pasta: Path, registros: Iterable[dict]) -> None:
+    """Apaga, pelo nome, os extras de coletas anteriores destes registros (os não citados)."""
+    registros = list(registros)
+    donos = {_resumo(r["id"]) for r in registros}
+    citados = {
+        pagina.get("arquivo")
+        for r in registros
+        for pagina in (r.get("evidencia") or {}).get("paginas") or []
+    }
+    try:
+        nomes = os.listdir(pasta / "md")
+    except FileNotFoundError:
+        return
+    for nome in nomes:
+        achado = _NOME_EXTRA.fullmatch(nome)
+        if achado and achado[1] in donos and f"md/{nome}" not in citados:
+            (pasta / "md" / nome).unlink(missing_ok=True)
 
 
 # -------------------------------------------------------------- pipeline
@@ -202,10 +338,7 @@ def coletar_linha(item: dict, buscar) -> dict:
         reg["tentativas"] = rec["tentativas"]
         if rec["fonte"]:
             reg["status_coleta"] = "recuperada_pela_raiz"
-            reg["evidencia"] = {
-                "fonte": rec["fonte"],
-                "markdown": rec.get("markdown", ""),
-            }
+            reg["evidencia"] = _evidencia(rec["fonte"], rec.get("markdown", ""), rec)
         else:
             reg["status_coleta"] = "inconclusiva"
             reg["pendencia"] = rec["motivo"]
@@ -220,7 +353,7 @@ def coletar_linha(item: dict, buscar) -> dict:
         reg["tentativas"][0]["url_final"] = final
     elif resp["status"] == 200 and resp["evidencia_loja"]:
         reg["status_coleta"] = "ok"
-        reg["evidencia"] = {"fonte": final, "markdown": resp["markdown"]}
+        reg["evidencia"] = _evidencia(final, resp["markdown"], resp)
     else:
         reg["status_coleta"] = "inconclusiva"
         reg["pendencia"] = (
@@ -280,7 +413,9 @@ def _salvar(registros: list, pasta: Path) -> None:
             ev["arquivo"] = f"{r['id']:03d}.md"
         if ev:
             ev.pop("markdown", None)
+        gravar_paginas_extras(pasta, r)
     gravar_json_resultado(pasta / "resultado.json", registros)
+    remover_paginas_antigas(pasta, registros)
 
 
 _USO = "Uso: python -m raio_x.coleta entrada.csv pasta_saida"
