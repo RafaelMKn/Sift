@@ -11,6 +11,7 @@ from oportunidades_sqlite_suporte import (
     FIT,
     INICIO,
     PROPOSTA,
+    TABELAS,
     WS_A,
     Banco,
     adulterar,
@@ -19,6 +20,7 @@ from oportunidades_sqlite_suporte import (
 )
 
 from raio_x.db import sqlite as sqlite_db
+from raio_x.erros import ErroPersistencia
 from raio_x.oportunidades import (
     CodigoDaGravacao,
     CodigoDeRecusa,
@@ -218,6 +220,23 @@ def test_issue_584_mesma_analise_com_criterios_nao_duplica(banco):
     segunda = banco.gravar(entrada, fit=FIT_3)
     assert (primeira.criada, segunda.criada) == (True, False)
     assert segunda.analise == primeira.analise
+    assert banco.contar("oportunidade_fit_criterio") == 2
+
+
+def test_issue_584_falha_ao_gravar_um_criterio_nao_deixa_metade(banco):
+    # O banco recusa o segundo critério: o cabeçalho, o Fit e o primeiro já tinham entrado.
+    with sql_direto(banco.pasta, pragmas=True) as conexao:
+        conexao.execute(
+            "CREATE TRIGGER falha_sintetica BEFORE INSERT ON oportunidade_fit_criterio"
+            " WHEN NEW.posicao = 2 BEGIN SELECT RAISE(ABORT, 'falha sintetica'); END"
+        )
+    entrada = com_fit(banco, "pontuado", 5, criterios(ATENDE, NAO))
+    with pytest.raises(ErroPersistencia):
+        banco.gravar(entrada, fit=FIT_3)
+    assert [banco.contar(t) for t in TABELAS] == [0] * len(TABELAS)
+    with sql_direto(banco.pasta, pragmas=True) as conexao:
+        conexao.execute("DROP TRIGGER falha_sintetica")
+    assert banco.gravar(entrada, fit=FIT_3).criada
     assert banco.contar("oportunidade_fit_criterio") == 2
 
 
