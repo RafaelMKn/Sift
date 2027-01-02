@@ -145,8 +145,8 @@ def _ler(achado: re.Match[str]) -> str:
     return _ler_trecho(achado.lastgroup or "", achado.group())
 
 
-# São poucos e se repetem: escapes, entidades e caracteres fora do ASCII.
-@functools.lru_cache(maxsize=4096)
+# Escapes, entidades e caracteres fora do ASCII. A memória comporta uma página extra inteira.
+@functools.lru_cache(maxsize=16384)
 def _ler_trecho(tipo: str, trecho: str) -> str:
     if tipo == "url":
         trecho = unquote(trecho)
