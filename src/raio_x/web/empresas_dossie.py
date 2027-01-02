@@ -686,13 +686,23 @@ def _das_notas(
         e = lidas.gravadas.get(evidence_id) or servico.obter_evidencia(ws, evidence_id)
         if e is None:
             continue
-        saida[evidence_id] = _evidencia(
-            fontes.pela_politica(e),
-            sustenta=True,
-            oculta=evidence_id in ocultas or _trecho_na_pagina_de_origem(e) in trechos,
-            substituida=False,
-            regra=regra,
-        )
+        oculta = evidence_id in ocultas or _trecho_na_pagina_de_origem(e) in trechos
+        # Ligada a uma afirmação, a Evidence leva as marcas lidas lá.
+        lida = lidas.evidencias.get(evidence_id)
+        if lida is None:
+            saida[evidence_id] = _evidencia(
+                fontes.pela_politica(e),
+                sustenta=True,
+                oculta=oculta,
+                substituida=False,
+                regra=regra,
+            )
+        elif oculta:
+            saida[evidence_id] = lida.model_copy(
+                update={"trecho": None, "endereco": None, "restrita": True}
+            )
+        else:
+            saida[evidence_id] = lida
     return saida
 
 

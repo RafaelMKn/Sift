@@ -164,6 +164,25 @@ def test_trecho_oculto_numa_afirmacao_sai_oculto_na_nota(tmp_path, monkeypatch):
     assert "porte: pequeno" not in resposta.text
 
 
+def test_prova_ligada_tambem_sai_oculta_pelo_mesmo_trecho(tmp_path, monkeypatch):
+    d = Dossie(tmp_path / "saida")
+    try:
+        d.empresa("Nota Exemplo", "empresa-dossie")
+        run = d.investigacao()
+        aberta = d.afirmar("empresa-dossie", "porte", "pequeno", run=run)
+        d.afirmar(
+            "empresa-dossie", "porte", "pequeno", run=run, politica=POLITICA_RESTRITA
+        )
+        d.analisar("empresa-dossie", [aberta], criterios=NOTA)
+    finally:
+        d.fechar()
+    analise, _ = ler(tmp_path, monkeypatch)
+    lidas = provas(analise)
+    assert len(lidas) == 3
+    for e in lidas:
+        assert (e["trecho"], e["endereco"], e["restrita"]) == (None, None, True)
+
+
 def test_mesmo_trecho_de_outra_pagina_continua_visivel(tmp_path, monkeypatch):
     analisar(
         tmp_path / "saida",
