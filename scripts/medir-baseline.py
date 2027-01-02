@@ -154,9 +154,7 @@ def _criterios(user: str) -> dict[str, list[int]]:
     }
 
 
-def _analise(
-    dados: dict[str, Any], criterios: dict[str, list[int]]
-) -> dict[str, Any]:
+def _analise(dados: dict[str, Any], criterios: dict[str, list[int]]) -> dict[str, Any]:
     return {
         "tipo_negocio": dados["tipo_negocio"],
         "potencial": {"nota": 60, "justificativa": "Fixture sintética"},
