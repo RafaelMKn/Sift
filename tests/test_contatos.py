@@ -237,3 +237,19 @@ def test_numero_escolhido_no_link_de_envio(texto, e164):
 )
 def test_formas_da_leitura_com_resultado_fixo(texto, e164):
     assert _e164(texto) == e164
+
+
+@pytest.mark.parametrize(
+    ("texto", "e164"),
+    [
+        *(
+            (f"{_ENVIO}a=1{fim}&phone=5511922222222 11 91234-5678", ["5511912345678"])
+            for fim in ('"', "'", "<", ">", " ")
+        ),
+        (f"{_ENVIO}a=1&phone=119222222 11 91234-5678", ["5511912345678"]),
+        ("![a](b)![11 91234-5678](c)", []),
+    ],
+    ids=["aspas", "apostrofo", "menor", "maior", "espaco", "curto", "imagens"],
+)
+def test_issue_604_formas_com_resultado_fixo(texto, e164):
+    assert _e164(texto) == e164
