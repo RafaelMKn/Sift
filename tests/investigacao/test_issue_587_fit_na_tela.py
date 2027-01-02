@@ -90,6 +90,15 @@ def test_quatro_ofertas_de_dez_criterios_chegam_a_tela_com_uma_chamada(tmp_path)
         ]
         soma = [c["situacao"] for c in criterios].count("atende")
         assert soma == (atendidos or 0)
+        # Na tela, cada resposta mostra o trecho e o endereço; sem resposta, não há prova.
+        for c in criterios:
+            if c["situacao"] == "sem_informacao":
+                assert c["evidencia"] is None
+            else:
+                prova = c["evidencia"]
+                assert (prova["trecho"], prova["restrita"]) == (TRECHO, False)
+                assert prova["endereco"].startswith("https://example.com")
+                assert (prova["sustenta"], prova["substituida"]) == (True, False)
         assert feitas[oid]["fit_nota"] == atendidos
     # Os 40 resultados gravados: com evidência quando há resposta, sem ela quando não há.
     with ArmazenamentoSqlite.abrir(pasta_do_banco(tmp_path)) as arm:

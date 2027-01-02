@@ -237,6 +237,7 @@ class Dossie:
         condicoes: tuple[str, ...] = (),
         contraindicacoes: tuple[Contraindicacao, ...] = (),
         criterios: tuple[tuple[str, SituacaoDoCriterio], ...] = (),
+        prova: str | None = None,
         **textos: str,
     ) -> str:
         """Sem `criterios`, a análise sai como as de antes deles: nota 7 e lista vazia."""
@@ -255,6 +256,8 @@ class Dossie:
             for c in claims
         )
         apoio = tuple(v.ref.evidence_id for v in situacoes[0].evidencias)
+        if prova:  # a nota cita esta Evidence, ligada ou não a uma afirmação
+            apoio = (prova,)
         resultados = tuple(
             ResultadoDoCriterio(t, s, None if s == "sem_informacao" else apoio[0])
             for t, s in criterios
