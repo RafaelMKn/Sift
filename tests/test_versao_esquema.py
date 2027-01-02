@@ -341,7 +341,7 @@ def test_cli_coleta_recusa_versao_futura_antes_de_iniciar_o_buscador(
         ("verificar", "resultado.json", "resultado.json", 2),
         ("analisar", "resultado.json", "resultado.json", 2),
         ("verificar", "workspace/config_ia.json", "config_ia.json", 2),
-        ("analisar", "workspace/portfolio.json", "portfolio.json", 1),
+        ("analisar", "workspace/portfolio.json", "portfolio.json", 2),
     ],
 )
 def test_cli_verificar_e_analisar_recusam_versao_futura_com_exit_1(
@@ -469,29 +469,39 @@ def test_portfolio_grava_versao_esquema_e_le_de_volta(tmp_path):
 
     bruto = _ler(_portfolio(tmp_path))
     assert next(iter(bruto)) == "versao_esquema"
-    assert bruto["versao_esquema"] == 1
+    assert bruto["versao_esquema"] == 2
     assert "versao_schema" not in bruto
     assert criada in Portfolio(tmp_path).listar()
 
 
 def test_portfolio_legado_com_versao_schema_e_lido_e_regravado(tmp_path):
-    Portfolio(tmp_path)
-    bruto = _ler(_portfolio(tmp_path))
-    legado = {"versao_schema": 1, "ofertas": bruto["ofertas"]}
+    atuais = Portfolio(tmp_path).listar()
+    legado = {
+        "versao_schema": 1,
+        "ofertas": [
+            {
+                **{campo: v for campo, v in o.items() if campo != "criterios"},
+                "criterio_3": o["criterios"][0],
+                "criterio_7": o["criterios"][1],
+            }
+            for o in atuais
+        ],
+    }
     _escrever(_portfolio(tmp_path), legado)
 
-    assert len(Portfolio(tmp_path).listar()) == len(bruto["ofertas"])
+    assert Portfolio(tmp_path).listar() == atuais
     Portfolio(tmp_path).criar("Oferta Y", "Descrição", "c3", "c7")
     regravado = _ler(_portfolio(tmp_path))
-    assert regravado["versao_esquema"] == 1
+    assert regravado["versao_esquema"] == 2
     assert "versao_schema" not in regravado
+    assert regravado["ofertas"][:-1] == atuais
 
 
 @pytest.mark.parametrize(
     "versoes",
     [
-        {"versao_esquema": 2},
-        {"versao_schema": 2},
+        {"versao_esquema": 3},
+        {"versao_schema": 3},
         {"versao_esquema": 1, "versao_schema": 2},
         {},
     ],
@@ -595,5 +605,5 @@ def test_http_portfolio_de_versao_futura_explica_sem_sobrescrever(
     )
     resposta = cliente.request(metodo, rota, **kwargs)
     assert resposta.status_code == 500
-    assert resposta.json() == {"detail": _mensagem_versao_futura("portfolio.json", 1)}
+    assert resposta.json() == {"detail": _mensagem_versao_futura("portfolio.json", 2)}
     assert _portfolio(tmp_path).read_bytes() == original

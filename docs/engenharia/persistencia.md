@@ -11,7 +11,7 @@ Arquivos de `saida/` e o que carregam hoje:
 | Arquivo | Campo de versão | Observação |
 | --- | --- | --- |
 | `lotes/historico.json` | `versao_esquema: 1` | Arquivo sem o campo (legado) é lido como 1 e ganha o campo na próxima escrita. Versão diferente de 1 é recusada como histórico corrompido, sem sobrescrever. |
-| `workspace/portfolio.json` | `versao_esquema: 1` | A leitura aceita o nome legado `versao_schema`; se os dois campos vierem com valores diferentes, o arquivo é recusado. A próxima escrita grava só `versao_esquema`. Versão diferente de 1 é recusada sem sobrescrever: a versão mais nova (ou menor que 1) vira `PortfolioVersaoNaoSuportada` (subclasse de `PortfolioCorrompido`), com a mensagem de versão; o resto, portfólio corrompido. |
+| `workspace/portfolio.json` | `versao_esquema: 2` | Cada oferta guarda `criterios`, de 1 a 10 textos sem repetição (#585). Repetido é o mesmo texto, sem contar maiúsculas nem espaços a mais; sinal, pontuação e acento contam. A versão 1, com o par `criterio_3` e `criterio_7`, é lida já convertida para a lista (se o segundo repetir o primeiro, fica um só) sem mudar o arquivo; a próxima escrita grava a versão 2. A leitura aceita o nome legado `versao_schema`; se os dois campos vierem com valores diferentes, o arquivo é recusado. A próxima escrita grava só `versao_esquema`. Outra versão é recusada sem sobrescrever: a mais nova que 2 (ou menor que 1) vira `PortfolioVersaoNaoSuportada` (subclasse de `PortfolioCorrompido`), com a mensagem de versão; o resto, portfólio corrompido. |
 | `workspace/config_ia.json` | envelope, versão 2 | `{"versao_esquema": 2, "dados": {"provedor_ativo": ..., "modelos": ...}}`. O objeto sem envelope é a versão 1 legada: continua legível e ganha o envelope na próxima escrita. As chaves de `dados` seguem fechadas (`tests/test_provedores_ia.py`, `tests/test_web_config_ia.py`). |
 | `resultado.json` (e `<lote>/resultado.json`, `consultas/<id>/resultado.json`) | envelope, versão 2 | `{"versao_esquema": 2, "dados": [registros]}`. A lista na raiz é a versão 1 legada e continua legível em pipeline, web e `sift db importar`. |
 
@@ -31,6 +31,8 @@ Depois que uma versão nova grava `config_ia.json`, `resultado.json` ou `portfol
 - **Envelope** (`config_ia.json`, `resultado.json`): a versão anterior espera o formato sem envelope. Em `config_ia.json`, ela exige exatamente as chaves `provedor_ativo` e `modelos`; o objeto `{"versao_esquema": 2, "dados": ...}` tem outras, e o arquivo vira configuração corrompida (`ConfigIACorrompida`). Em `resultado.json`, ela espera uma lista de registros na raiz; o envelope é um objeto, e a verificação falha com erro de tipo, sem mensagem de versão.
 - **Campo renomeado** (`portfolio.json`): não há envelope, só o nome do campo de versão. A versão nova grava `versao_esquema` e descarta `versao_schema`; a anterior só reconhece `versao_schema` e recusa o arquivo como portfólio corrompido (`PortfolioCorrompido`, motivo "versão de esquema inválida").
 - **Sem efeito** (`lotes/historico.json`): o campo é `versao_esquema: 1` na versão anterior e na nova, e `lotes.py`, que lê e valida esse campo, não mudou entre elas.
+
+O mesmo vale para a versão 2 do `portfolio.json` (#585): um Sift anterior a ela recusa o arquivo como versão mais nova (`PortfolioVersaoNaoSuportada`), sem alterá-lo.
 
 O [rollback](runbooks/rollback.md) cobre isso: restaura o backup de `saida/` feito na implantação antes de voltar o código. Fora dele, restaure o backup à mão (veja [restore](runbooks/restore.md)).
 
