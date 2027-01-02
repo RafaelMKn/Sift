@@ -1,0 +1,163 @@
+Blocos colados no terminal. Cada um começa em "@@ sistema/nome" e vai até o próximo.
+Os commits são os do guia; blocos.py troca pelo commit em teste (e guarda o original em antigo/).
+Do guia de instalação (partes 2, 4 e 7): programas-*, p2-*, p4-*, p7-*.
+Só do ensaio (atualização, volta de versão e abrir a cópia restaurada): atualizar, reverter, reversao-verificar, antiga-recusa, restaurado-abrir.
+@@ fedora/programas-1.sh
+sudo dnf install -y git curl tar xz libatomic nss nspr atk at-spi2-atk cups-libs libdrm libxkbcommon libXcomposite libXdamage libXfixes libXrandr mesa-libgbm alsa-lib pango cairo
+curl -LsSf https://astral.sh/uv/install.sh | sh
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash
+@@ fedora/programas-2.sh
+nvm install 26.8.2
+uv --version
+node --version
+git --version
+@@ mac/programas-1.zsh
+touch ~/.zshrc
+curl -LsSf https://astral.sh/uv/install.sh | sh
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.42.0/install.sh | bash
+@@ mac/programas-2.zsh
+nvm install 26.8.2
+uv --version
+node --version
+git --version
+@@ windows/programas-1.ps1
+$ProgressPreference = 'SilentlyContinue'
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+$msi = "$HOME\node-v26.8.2-x64.msi"
+Invoke-WebRequest https://nodejs.org/dist/v26.8.2/node-v26.8.2-x64.msi -OutFile $msi -UseBasicParsing
+if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne '7dd9b5c9fb0d4f6ca0fffb1096108004034091372a8714be1244eb2c17724ed0') { 'Arquivo do Node diferente. Nao instalar.' } else { Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/passive' -Wait }
+@@ windows/programas-2.ps1
+uv --version
+node --version
+git --version
+@@ linux/p2-baixar.sh
+git clone https://github.com/RafaelMKn/Sift.git
+cd Sift
+git checkout 86ae1b80cb194f213f3bda307b9ba8303a0a4930
+nvm install && nvm use
+chmod 700 .
+./subir.sh
+@@ linux/p2-chave.sh
+printf 'Cole a chave e aperte Enter: '; read -rs ANTHROPIC_API_KEY; echo; export ANTHROPIC_API_KEY
+@@ linux/p2-testes.sh
+.venv/bin/pytest -q -m llm --force-enable-socket tests/proposicao_ia/test_proposicao_ia_llm.py tests/proposta_icp_ia/test_proposta_icp_ia_llm.py tests/test_verificacao_evidencia_llm.py tests/test_analise.py
+@@ linux/p2-consulta.sh
+SAIDA="$HOME/sift-prova" ./subir.sh
+@@ linux/p2-apagar.sh
+unset ANTHROPIC_API_KEY
+rm -rf "$HOME/sift-prova"
+@@ mac/p2-baixar.zsh
+git clone https://github.com/RafaelMKn/Sift.git
+cd Sift
+git checkout 86ae1b80cb194f213f3bda307b9ba8303a0a4930
+nvm install && nvm use
+chmod 700 .
+./subir.sh
+@@ mac/p2-chave.zsh
+printf 'Cole a chave e aperte Enter: '; read -rs ANTHROPIC_API_KEY; echo; export ANTHROPIC_API_KEY
+@@ mac/p2-testes.zsh
+.venv/bin/pytest -q -m llm --force-enable-socket tests/proposicao_ia/test_proposicao_ia_llm.py tests/proposta_icp_ia/test_proposta_icp_ia_llm.py tests/test_verificacao_evidencia_llm.py tests/test_analise.py
+@@ mac/p2-consulta.zsh
+SAIDA="$HOME/sift-prova" ./subir.sh
+@@ mac/p2-apagar.zsh
+unset ANTHROPIC_API_KEY
+rm -rf "$HOME/sift-prova"
+@@ windows/p2-politica-force.ps1
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned -Force
+@@ windows/p2-baixar.ps1
+git clone https://github.com/RafaelMKn/Sift.git
+cd Sift
+git checkout 86ae1b80cb194f213f3bda307b9ba8303a0a4930
+.\subir.ps1
+@@ windows/p2-chave.ps1
+$env:ANTHROPIC_API_KEY = [System.Net.NetworkCredential]::new('', (Read-Host -AsSecureString 'Cole a chave e aperte Enter')).Password
+@@ windows/p2-testes.ps1
+.venv\Scripts\python -m pytest -q -m llm --force-enable-socket tests/proposicao_ia/test_proposicao_ia_llm.py tests/proposta_icp_ia/test_proposta_icp_ia_llm.py tests/test_verificacao_evidencia_llm.py tests/test_analise.py
+@@ windows/p2-consulta.ps1
+.\subir.ps1 -Saida "$HOME\sift-prova"
+@@ windows/p2-apagar.ps1
+Remove-Item Env:ANTHROPIC_API_KEY
+Remove-Item -Recurse -Force "$HOME\sift-prova"
+@@ linux/p4-preparar.sh
+nvm use
+install -d -m 700 ~/.local/share/sift-local ~/.local/share/sift-local/saida &&
+  { [ -e ~/.local/share/sift-local/.env ] || install -m 600 .env.example ~/.local/share/sift-local/.env; }
+@@ linux/p4-instalar.sh
+git fetch --tags origin
+scripts/implantar.sh v0.1.0
+@@ linux/p4-abrir.sh
+SAIDA=~/.local/share/sift-local/saida PORTA=8000 ~/.local/share/sift-local/atual/subir.sh --rapido
+@@ mac/p4-instalar.zsh
+git fetch --tags origin
+git checkout v0.1.0
+nvm use
+./subir.sh
+@@ mac/p4-diario.zsh
+cd ~/Sift
+./subir.sh --rapido
+@@ windows/p4-instalar-novo.ps1
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned -Force
+git fetch --tags origin
+git checkout v0.1.0
+.\subir.ps1
+@@ windows/p4-diario.ps1
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned -Force
+cd "$HOME\Sift"
+.\subir.ps1 -Rapido
+@@ linux/p7-backup.sh
+export SIFT_LOCAL_ROOT=~/.local/share/sift-local
+export SAIDA="$SIFT_LOCAL_ROOT/saida" PORTA=8000
+SIFT="$SIFT_LOCAL_ROOT/atual/.venv/bin/sift"
+"$SIFT" backup "$SAIDA" ~/backups-sift/
+@@ linux/p7-restaurar.sh
+BACKUP=~/backups-sift/NOME-DO-ARQUIVO.tar.gz
+TESTE_RESTORE="$(mktemp -d "$HOME/ensaio-restauracao.XXXXXXXX")" &&
+  "$SIFT" restaurar "$BACKUP" "$TESTE_RESTORE/saida"
+@@ linux/p7-apagar.sh
+rm -r -- "${TESTE_RESTORE:?}"
+@@ mac/p7-backup.zsh
+~/Sift/.venv/bin/sift backup ~/Sift/saida ~/backups-sift/
+@@ mac/p7-restaurar.zsh
+BACKUP=~/backups-sift/NOME-DO-ARQUIVO.tar.gz
+TESTE_RESTORE="$(mktemp -d "$HOME/ensaio-restauracao.XXXXXXXX")" &&
+  ~/Sift/.venv/bin/sift restaurar "$BACKUP" "$TESTE_RESTORE/saida"
+@@ mac/p7-apagar.zsh
+rm -r -- "${TESTE_RESTORE:?}"
+@@ windows/p7-backup.ps1
+& "$HOME\Sift\.venv\Scripts\sift.exe" backup "$HOME\Sift\saida" "$HOME\backups-sift"
+@@ windows/p7-restaurar.ps1
+$BACKUP = "$HOME\backups-sift\NOME-DO-ARQUIVO.tar.gz"
+$TESTE_RESTORE = "$HOME\ensaio-restauracao." + [IO.Path]::GetRandomFileName()
+& "$HOME\Sift\.venv\Scripts\sift.exe" restaurar $BACKUP "$TESTE_RESTORE\saida"
+@@ windows/p7-apagar.ps1
+Remove-Item -Recurse -Force $TESTE_RESTORE
+@@ linux/atualizar.sh
+git fetch --tags origin
+scripts/implantar.sh v0.2.0
+@@ linux/restaurado-abrir.sh
+SAIDA="$TESTE_RESTORE/saida" PORTA=8000 "$SIFT_LOCAL_ROOT/atual/subir.sh" --rapido
+@@ linux/antiga-recusa.sh
+SAIDA=~/.local/share/sift-local/saida PORTA=8000 ~/.local/share/sift-local/v0.1.0/subir.sh --rapido
+@@ linux/reversao-verificar.sh
+cd ~/Sift
+scripts/reverter.sh --verificar
+@@ linux/reverter.sh
+cd ~/Sift
+scripts/reverter.sh
+@@ mac/atualizar.zsh
+git fetch --tags origin
+git checkout v0.2.0
+nvm use
+./subir.sh
+@@ mac/restaurado-abrir.zsh
+cd ~/Sift
+SAIDA="$TESTE_RESTORE/saida" ./subir.sh --rapido
+@@ windows/atualizar.ps1
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned -Force
+git fetch --tags origin
+git checkout v0.2.0
+.\subir.ps1
+@@ windows/restaurado-abrir.ps1
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned -Force
+cd "$HOME\Sift"
+.\subir.ps1 -Saida "$TESTE_RESTORE\saida" -Rapido

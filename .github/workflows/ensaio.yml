@@ -1,0 +1,773 @@
+name: ensaio
+
+# Ensaio de instalação, atualização e volta de versão. Ramo temporário: apagar no fim.
+# Mensagem do commit pode limitar a rodada: so:linux, so:mac, so:windows, item:instalar, item:atualizar.
+on:
+  push:
+    branches: [chore/599-ensaio-sistemas]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ensaio-${{ github.sha }}
+  cancel-in-progress: true
+
+env:
+  SHA: 0e97e9e9af5eee374ff28b50101df70448f65650
+  ANTIGO: 86ae1b80cb194f213f3bda307b9ba8303a0a4930
+
+jobs:
+  pacote:
+    if: ${{ !cancelled() && (!contains(github.event.head_commit.message, 'item:') || contains(github.event.head_commit.message, 'item:atualizar')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.ANTIGO }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ensaio
+          sparse-checkout: .github/ensaio
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.12.12'
+      - name: Dependências da versão anterior
+        run: uv sync --frozen --python 3.12 --extra web --extra db --extra dev
+      - name: Banco antigo com análises, feito pelo código da versão anterior
+        run: |
+          .venv/bin/python ensaio/.github/ensaio/gerar.py "$GITHUB_WORKSPACE" "$RUNNER_TEMP/saida-antiga" "$RUNNER_TEMP/trabalho"
+          python3 ensaio/.github/ensaio/conferir_banco.py "$RUNNER_TEMP/saida-antiga" antes
+      - name: Empacotar o catálogo sintético e o banco
+        run: |
+          mkdir -p "$RUNNER_TEMP/pacote"
+          tar -C "$RUNNER_TEMP/trabalho/catalogo" --exclude=./staging --exclude=./uso -czf "$RUNNER_TEMP/pacote/catalogo-jornada.tar.gz" .
+          tar -C "$RUNNER_TEMP/saida-antiga" -czf "$RUNNER_TEMP/pacote/saida-antiga-linux.tar.gz" .
+          ls -l "$RUNNER_TEMP/pacote"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pacote
+          path: ${{ runner.temp }}/pacote/
+          retention-days: 1
+          if-no-files-found: error
+
+  linux-instalar:
+    if: ${{ !cancelled() && (!contains(github.event.head_commit.message, 'so:') || contains(github.event.head_commit.message, 'so:linux')) && (!contains(github.event.head_commit.message, 'item:') || contains(github.event.head_commit.message, 'item:instalar')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    container:
+      image: registry.fedoraproject.org/fedora:44@sha256:b9f0e85b6a0a26f115299c7ec0449552699a759b12d06ae35caf170c0ebdcb31
+      options: --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      SO: fedora
+    steps:
+      - run: dnf install -y -q git tmux curl tar xz python3 sudo util-linux findutils procps-ng
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/ensaio
+          persist-credentials: false
+      - id: preparar
+        name: 'preparar o ensaio (sistema e versões)'
+        run: |
+          cat /etc/fedora-release; uname -m; tar --version | head -n1
+          useradd -m ensaio
+          echo 'ensaio ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/ensaio
+          chmod 440 /etc/sudoers.d/ensaio
+          echo "E=$GITHUB_WORKSPACE/.github/ensaio" >> "$GITHUB_ENV"
+          echo "ENSAIO_TMP=/tmp/ensaio-estado" >> "$GITHUB_ENV"
+          export E="$GITHUB_WORKSPACE/.github/ensaio" ENSAIO_TMP=/tmp/ensaio-estado
+          install -d -m 755 "$ENSAIO_TMP"
+          bash "$E/passos.sh" preparar
+      - id: prog_instalar
+        name: 'Programas: instalar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: bash "$E/passos.sh" prog_instalar
+      - id: prog_versoes
+        name: 'Programas: versões num terminal novo'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" prog_versoes
+      - id: navegador
+        name: 'ensaio: navegador para abrir a tela'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" navegador
+      - id: p2_baixar
+        name: 'a) Passo 2: baixar e preparar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: bash "$E/passos.sh" p2_baixar
+      - id: p2_chave
+        name: 'a) Passo 2: colar a chave (valor inventado)'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: bash "$E/passos.sh" p2_chave
+      - id: p2_consulta
+        name: 'a) Passo 2: subir na pasta de teste'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: bash "$E/passos.sh" p2_consulta
+      - id: p2_apagar
+        name: 'a) Passo 2: apagar chave e pasta'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: bash "$E/passos.sh" p2_apagar
+      - id: p2_testes
+        name: 'a) Passo 2: 13 testes sem chave'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" p2_testes
+      - id: p4_preparar
+        name: 'a) Passo 4: preparar a instalação'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: bash "$E/passos.sh" p4_preparar
+      - id: p4_instalar
+        name: 'a) Passo 4: instalar a v0.1.0'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 17
+        run: bash "$E/passos.sh" p4_instalar
+      - id: p4_abrir
+        name: 'a) Passo 4: abrir com o comando de todo dia (HEAD, status e tela)'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 7
+        run: bash "$E/passos.sh" p4_abrir
+      - id: c_criar
+        name: 'c) cadastrar produto com 10 critérios na tela'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" c_criar
+      - id: c_ler
+        name: 'c) reiniciar o app e ler os 10 de volta'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 7
+        run: bash "$E/passos.sh" c_ler
+      - id: p7_backup
+        name: 'Passo 7: backup'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: bash "$E/passos.sh" p7_backup
+      - id: p7_restaurar
+        name: 'Passo 7: restaurar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: bash "$E/passos.sh" p7_restaurar
+      - id: p7_apagar
+        name: 'Passo 7: apagar a pasta do teste'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: bash "$E/passos.sh" p7_apagar
+      - name: Tabela
+        if: ${{ !cancelled() }}
+        env:
+          PASSOS: ${{ toJSON(steps) }}
+        run: python3 "$E/tabela.py"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: fotos-linux-instalar
+          path: /tmp/ensaio-estado/fotos/
+          retention-days: 3
+          if-no-files-found: ignore
+
+  linux-atualizar:
+    needs: pacote
+    if: ${{ !cancelled() && (!contains(github.event.head_commit.message, 'so:') || contains(github.event.head_commit.message, 'so:linux')) && (!contains(github.event.head_commit.message, 'item:') || contains(github.event.head_commit.message, 'item:atualizar')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: registry.fedoraproject.org/fedora:44@sha256:b9f0e85b6a0a26f115299c7ec0449552699a759b12d06ae35caf170c0ebdcb31
+      options: --shm-size=1g
+    defaults:
+      run:
+        shell: bash
+    env:
+      SO: fedora
+    steps:
+      - run: dnf install -y -q git tmux curl tar xz python3 sudo util-linux findutils procps-ng
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/ensaio
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: pacote
+          path: ensaio-pacote
+      - id: preparar
+        name: 'preparar o ensaio (sistema e versões)'
+        run: |
+          cat /etc/fedora-release; uname -m; tar --version | head -n1
+          useradd -m ensaio
+          echo 'ensaio ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/ensaio
+          chmod 440 /etc/sudoers.d/ensaio
+          echo "E=$GITHUB_WORKSPACE/.github/ensaio" >> "$GITHUB_ENV"
+          echo "ENSAIO_TMP=/tmp/ensaio-estado" >> "$GITHUB_ENV"
+          export E="$GITHUB_WORKSPACE/.github/ensaio" ENSAIO_TMP=/tmp/ensaio-estado
+          install -d -m 755 "$ENSAIO_TMP"
+          bash "$E/passos.sh" preparar
+      - id: prog_instalar
+        name: 'Programas: instalar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: bash "$E/passos.sh" prog_instalar
+      - id: prog_versoes
+        name: 'Programas: versões num terminal novo'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" prog_versoes
+      - id: navegador
+        name: 'ensaio: navegador para abrir a tela'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" navegador
+      - id: b_antigo_baixar
+        name: 'b) versão anterior: baixar e preparar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: bash "$E/passos.sh" b_antigo_baixar
+      - id: b_antigo_instalar
+        name: 'b) versão anterior: instalar como v0.1.0'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: bash "$E/passos.sh" b_antigo_instalar
+      - id: b_gerar
+        name: 'b) versão anterior: banco com análises (IA falsa dos testes)'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: bash "$E/passos.sh" b_gerar
+      - id: b_antigo_ler
+        name: 'b) versão anterior: abrir e anotar as notas'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" b_antigo_ler
+      - id: b_atualizar
+        name: 'b) atualizar para o commit em teste'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 18
+        run: bash "$E/passos.sh" b_atualizar
+      - id: b_abrir
+        name: 'b) versão nova: mesmas notas e o aviso'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" b_abrir
+      - id: b_banco
+        name: 'b) integridade, chaves e migração 0022'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: bash "$E/passos.sh" b_banco
+      - id: b_backup
+        name: 'b) backup depois de atualizar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: bash "$E/passos.sh" b_backup
+      - id: b_restaurar
+        name: 'b) restaurar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: bash "$E/passos.sh" b_restaurar
+      - id: b_restaurado
+        name: 'b) abrir a cópia restaurada com a mesma análise'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: bash "$E/passos.sh" b_restaurado
+      - id: b_apagar
+        name: 'b) apagar a pasta do teste'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: bash "$E/passos.sh" b_apagar
+      - id: v_recusa
+        name: 'volta: a versão antiga recusa o banco migrado'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: bash "$E/passos.sh" v_recusa
+      - id: v_verificar
+        name: 'volta: reverter.sh --verificar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 7
+        run: bash "$E/passos.sh" v_verificar
+      - id: v_reverter
+        name: 'volta: reverter.sh'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: bash "$E/passos.sh" v_reverter
+      - id: v_abrir
+        name: 'volta: versão antiga abre com a mesma análise'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" v_abrir
+      - name: Tabela
+        if: ${{ !cancelled() }}
+        env:
+          PASSOS: ${{ toJSON(steps) }}
+        run: python3 "$E/tabela.py"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: fotos-linux-atualizar
+          path: /tmp/ensaio-estado/fotos/
+          retention-days: 3
+          if-no-files-found: ignore
+
+  mac-instalar:
+    if: ${{ !cancelled() && (!contains(github.event.head_commit.message, 'so:') || contains(github.event.head_commit.message, 'so:mac')) && (!contains(github.event.head_commit.message, 'item:') || contains(github.event.head_commit.message, 'item:instalar')) }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      SO: mac
+      E: ${{ github.workspace }}/.github/ensaio
+      ENSAIO_TMP: /tmp/ensaio-estado
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/ensaio
+          persist-credentials: false
+      - id: preparar
+        name: 'preparar o ensaio (sistema e versões)'
+        timeout-minutes: 8
+        run: |
+          uname -m; sw_vers; /bin/zsh --version; /bin/bash --version | head -n1; tar --version | head -n1
+          echo "já na máquina: $(git --version); node $(node --version 2>/dev/null || echo ausente); uv $(command -v uv || echo ausente)"
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet tmux
+          mkdir -p "$ENSAIO_TMP/casa"
+          bash "$E/passos.sh" preparar
+      - id: prog_instalar
+        name: 'Programas: instalar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: bash "$E/passos.sh" prog_instalar
+      - id: prog_versoes
+        name: 'Programas: versões num terminal novo'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" prog_versoes
+      - id: navegador
+        name: 'ensaio: navegador para abrir a tela'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" navegador
+      - id: p2_baixar
+        name: 'a) Passo 2: baixar e preparar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: bash "$E/passos.sh" p2_baixar
+      - id: p2_chave
+        name: 'a) Passo 2: colar a chave (valor inventado)'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: bash "$E/passos.sh" p2_chave
+      - id: p2_consulta
+        name: 'a) Passo 2: subir na pasta de teste'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: bash "$E/passos.sh" p2_consulta
+      - id: p2_apagar
+        name: 'a) Passo 2: apagar chave e pasta'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: bash "$E/passos.sh" p2_apagar
+      - id: p2_testes
+        name: 'a) Passo 2: 13 testes sem chave'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" p2_testes
+      - id: p4_instalar
+        name: 'a) Passo 4: instalar a v0.1.0'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: bash "$E/passos.sh" p4_instalar
+      - id: p4_abrir
+        name: 'a) Passo 4: abrir com o comando de todo dia (HEAD, status e tela)'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 7
+        run: bash "$E/passos.sh" p4_abrir
+      - id: c_criar
+        name: 'c) cadastrar produto com 10 critérios na tela'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" c_criar
+      - id: c_ler
+        name: 'c) reiniciar o app e ler os 10 de volta'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 7
+        run: bash "$E/passos.sh" c_ler
+      - id: p7_backup
+        name: 'Passo 7: backup'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: bash "$E/passos.sh" p7_backup
+      - id: p7_restaurar
+        name: 'Passo 7: restaurar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: bash "$E/passos.sh" p7_restaurar
+      - id: p7_apagar
+        name: 'Passo 7: apagar a pasta do teste'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: bash "$E/passos.sh" p7_apagar
+      - name: Tabela
+        if: ${{ !cancelled() }}
+        env:
+          PASSOS: ${{ toJSON(steps) }}
+        run: python3 "$E/tabela.py"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: fotos-mac-instalar
+          path: /tmp/ensaio-estado/fotos/
+          retention-days: 3
+          if-no-files-found: ignore
+
+  mac-atualizar:
+    needs: pacote
+    if: ${{ !cancelled() && (!contains(github.event.head_commit.message, 'so:') || contains(github.event.head_commit.message, 'so:mac')) && (!contains(github.event.head_commit.message, 'item:') || contains(github.event.head_commit.message, 'item:atualizar')) }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      SO: mac
+      E: ${{ github.workspace }}/.github/ensaio
+      ENSAIO_TMP: /tmp/ensaio-estado
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/ensaio
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: pacote
+          path: ensaio-pacote
+      - id: preparar
+        name: 'preparar o ensaio (sistema e versões)'
+        timeout-minutes: 8
+        run: |
+          uname -m; sw_vers; /bin/zsh --version; /bin/bash --version | head -n1; tar --version | head -n1
+          echo "já na máquina: $(git --version); node $(node --version 2>/dev/null || echo ausente); uv $(command -v uv || echo ausente)"
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet tmux
+          mkdir -p "$ENSAIO_TMP/casa"
+          bash "$E/passos.sh" preparar
+      - id: prog_instalar
+        name: 'Programas: instalar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: bash "$E/passos.sh" prog_instalar
+      - id: prog_versoes
+        name: 'Programas: versões num terminal novo'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" prog_versoes
+      - id: navegador
+        name: 'ensaio: navegador para abrir a tela'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" navegador
+      - id: b_antigo_baixar
+        name: 'b) versão anterior: baixar e preparar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: bash "$E/passos.sh" b_antigo_baixar
+      - id: b_antigo_instalar
+        name: 'b) versão anterior: instalar como v0.1.0'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: bash "$E/passos.sh" b_antigo_instalar
+      - id: b_gerar
+        name: 'b) versão anterior: banco com análises (IA falsa dos testes)'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: bash "$E/passos.sh" b_gerar
+      - id: b_antigo_ler
+        name: 'b) versão anterior: abrir e anotar as notas'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" b_antigo_ler
+      - id: b_backup_antes
+        name: 'b) backup antes de atualizar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: bash "$E/passos.sh" b_backup_antes
+      - id: b_atualizar
+        name: 'b) atualizar para o commit em teste'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 17
+        run: bash "$E/passos.sh" b_atualizar
+      - id: b_abrir
+        name: 'b) versão nova: mesmas notas e o aviso'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: bash "$E/passos.sh" b_abrir
+      - id: b_banco
+        name: 'b) integridade, chaves e migração 0022'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: bash "$E/passos.sh" b_banco
+      - id: b_backup
+        name: 'b) backup depois de atualizar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: bash "$E/passos.sh" b_backup
+      - id: b_restaurar
+        name: 'b) restaurar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: bash "$E/passos.sh" b_restaurar
+      - id: b_restaurado
+        name: 'b) abrir a cópia restaurada com a mesma análise'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: bash "$E/passos.sh" b_restaurado
+      - id: b_apagar
+        name: 'b) apagar a pasta do teste'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: bash "$E/passos.sh" b_apagar
+      - name: Tabela
+        if: ${{ !cancelled() }}
+        env:
+          PASSOS: ${{ toJSON(steps) }}
+        run: python3 "$E/tabela.py"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: fotos-mac-atualizar
+          path: /tmp/ensaio-estado/fotos/
+          retention-days: 3
+          if-no-files-found: ignore
+
+  windows-instalar:
+    if: ${{ !cancelled() && (!contains(github.event.head_commit.message, 'so:') || contains(github.event.head_commit.message, 'so:windows')) && (!contains(github.event.head_commit.message, 'item:') || contains(github.event.head_commit.message, 'item:instalar')) }}
+    runs-on: windows-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: powershell
+    env:
+      E: ${{ github.workspace }}\.github\ensaio
+      ENSAIO_TMP: C:\ensaio-estado
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/ensaio
+          persist-credentials: false
+      - id: preparar
+        name: 'preparar o ensaio (sistema e versões)'
+        timeout-minutes: 5
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo preparar; exit $LASTEXITCODE
+      - id: prog_instalar
+        name: 'Programas: instalar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo prog_instalar; exit $LASTEXITCODE
+      - id: prog_versoes
+        name: 'Programas: versões num terminal novo'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo prog_versoes; exit $LASTEXITCODE
+      - id: navegador
+        name: 'ensaio: navegador para abrir a tela'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo navegador; exit $LASTEXITCODE
+      - id: p2_politica_force
+        name: 'Passo 2: liberar o script, antes de baixar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo p2_politica_force; exit $LASTEXITCODE
+      - id: p2_baixar
+        name: 'a) Passo 2: baixar e preparar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo p2_baixar; exit $LASTEXITCODE
+      - id: p2_chave
+        name: 'a) Passo 2: colar a chave (valor inventado)'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo p2_chave; exit $LASTEXITCODE
+      - id: p2_consulta
+        name: 'a) Passo 2: subir na pasta de teste'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo p2_consulta; exit $LASTEXITCODE
+      - id: p2_apagar
+        name: 'a) Passo 2: apagar chave e pasta'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo p2_apagar; exit $LASTEXITCODE
+      - id: p2_testes
+        name: 'a) Passo 2: 13 testes sem chave'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo p2_testes; exit $LASTEXITCODE
+      - id: p4_instalar
+        name: 'a) Passo 4: instalar a v0.1.0'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo p4_instalar; exit $LASTEXITCODE
+      - id: p4_abrir
+        name: 'a) Passo 4: abrir com o comando de todo dia (HEAD, status e tela)'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo p4_abrir; exit $LASTEXITCODE
+      - id: c_criar
+        name: 'c) cadastrar produto com 10 critérios na tela'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo c_criar; exit $LASTEXITCODE
+      - id: c_ler
+        name: 'c) reiniciar o app e ler os 10 de volta'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 7
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo c_ler; exit $LASTEXITCODE
+      - id: p7_backup
+        name: 'Passo 7: backup'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo p7_backup; exit $LASTEXITCODE
+      - id: p7_restaurar
+        name: 'Passo 7: restaurar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo p7_restaurar; exit $LASTEXITCODE
+      - id: p7_apagar
+        name: 'Passo 7: apagar a pasta do teste'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo p7_apagar; exit $LASTEXITCODE
+      - name: Tabela
+        if: ${{ !cancelled() }}
+        env:
+          PASSOS: ${{ toJSON(steps) }}
+        run: python "$env:E\tabela.py"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: fotos-windows-instalar
+          path: C:\ensaio-estado\fotos\
+          retention-days: 3
+          if-no-files-found: ignore
+
+  windows-atualizar:
+    needs: pacote
+    if: ${{ !cancelled() && (!contains(github.event.head_commit.message, 'so:') || contains(github.event.head_commit.message, 'so:windows')) && (!contains(github.event.head_commit.message, 'item:') || contains(github.event.head_commit.message, 'item:atualizar')) }}
+    runs-on: windows-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: powershell
+    env:
+      E: ${{ github.workspace }}\.github\ensaio
+      ENSAIO_TMP: C:\ensaio-estado
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/ensaio
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: pacote
+          path: ensaio-pacote
+      - id: preparar
+        name: 'preparar o ensaio (sistema e versões)'
+        timeout-minutes: 5
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo preparar; exit $LASTEXITCODE
+      - id: prog_instalar
+        name: 'Programas: instalar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo prog_instalar; exit $LASTEXITCODE
+      - id: prog_versoes
+        name: 'Programas: versões num terminal novo'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo prog_versoes; exit $LASTEXITCODE
+      - id: navegador
+        name: 'ensaio: navegador para abrir a tela'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo navegador; exit $LASTEXITCODE
+      - id: p2_politica_force
+        name: 'Passo 2: liberar o script, antes de baixar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo p2_politica_force; exit $LASTEXITCODE
+      - id: b_antigo_baixar
+        name: 'b) versão anterior: baixar e preparar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo b_antigo_baixar; exit $LASTEXITCODE
+      - id: b_antigo_instalar
+        name: 'b) versão anterior: instalar como v0.1.0'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo b_antigo_instalar; exit $LASTEXITCODE
+      - id: b_gerar
+        name: 'b) versão anterior: banco com análises (IA falsa dos testes)'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo b_gerar; exit $LASTEXITCODE
+      - id: b_antigo_ler
+        name: 'b) versão anterior: abrir e anotar as notas'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo b_antigo_ler; exit $LASTEXITCODE
+      - id: b_backup_antes
+        name: 'b) backup antes de atualizar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo b_backup_antes; exit $LASTEXITCODE
+      - id: b_atualizar
+        name: 'b) atualizar para o commit em teste'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 17
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo b_atualizar; exit $LASTEXITCODE
+      - id: b_abrir
+        name: 'b) versão nova: mesmas notas e o aviso'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo b_abrir; exit $LASTEXITCODE
+      - id: b_banco
+        name: 'b) integridade, chaves e migração 0022'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo b_banco; exit $LASTEXITCODE
+      - id: b_backup
+        name: 'b) backup depois de atualizar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo b_backup; exit $LASTEXITCODE
+      - id: b_restaurar
+        name: 'b) restaurar'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo b_restaurar; exit $LASTEXITCODE
+      - id: b_restaurado
+        name: 'b) abrir a cópia restaurada com a mesma análise'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo b_restaurado; exit $LASTEXITCODE
+      - id: b_apagar
+        name: 'b) apagar a pasta do teste'
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:E\win.ps1" -Passo b_apagar; exit $LASTEXITCODE
+      - name: Tabela
+        if: ${{ !cancelled() }}
+        env:
+          PASSOS: ${{ toJSON(steps) }}
+        run: python "$env:E\tabela.py"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: fotos-windows-atualizar
+          path: C:\ensaio-estado\fotos\
+          retention-days: 3
+          if-no-files-found: ignore
