@@ -14,6 +14,9 @@ from raio_x.contatos import extrair_contatos
 _RAZAO_MAXIMA = 10
 # O par menor vem primeiro, para uma reprovação aparecer em segundos.
 _PARES = ((1_000, 4_000), (8_000, 32_000))
+# Há perdas que só aparecem acima do custo fixo da leitura, em textos bem maiores.
+_PARES_MEDIOS = (*_PARES, (64_000, 256_000))
+_PARES_GRANDES = (*_PARES, (500_000, 2_000_000))
 _TEXTOS = (
     "a ",
     ". ",
@@ -38,6 +41,19 @@ _TEXTOS = (
     "0800 123 4567 ",
     "sac@loja.example ",
 )
+# Texto que é uma peça repetida e, no caso dos pares, um final diferente do resto.
+_CASOS = (
+    *((peca, "", _PARES) for peca in _TEXTOS),
+    ("api.whatsapp.com/send?phone=1234567890 ", " sac@loja.example", _PARES),
+    ("api.whatsapp.com/send?phone=1234567890", " 11 91234-5678", _PARES),
+    ("api.whatsapp.com/send?a&", "", _PARES_MEDIOS),
+    ("api.whatsapp.com/send?phone=1234567890", "", _PARES_MEDIOS),
+    ("[", "", _PARES_GRANDES),
+    ("[", "]", _PARES_GRANDES),
+    ("![", "]", _PARES_GRANDES),
+    ("![](", "", _PARES_GRANDES),
+    ("[](", "", _PARES_GRANDES),
+)
 
 
 def _custo(texto: str) -> float:
@@ -51,12 +67,20 @@ def _custo(texto: str) -> float:
     return menor
 
 
-@pytest.mark.parametrize("peca", _TEXTOS, ids=[f"t{n}" for n in range(len(_TEXTOS))])
-def test_issue_601_leitura_em_tempo_proporcional(peca: str) -> None:
-    for menor, maior in _PARES:
+def _montar(peca: str, fim: str, tamanho: int) -> str:
+    return (peca * (tamanho // len(peca) + 1))[: tamanho - len(fim)] + fim
+
+
+@pytest.mark.serie
+@pytest.mark.parametrize(
+    ("peca", "fim", "pares"), _CASOS, ids=[f"t{n}" for n in range(len(_CASOS))]
+)
+def test_issue_601_leitura_em_tempo_proporcional(
+    peca: str, fim: str, pares: tuple[tuple[int, int], ...]
+) -> None:
+    for menor, maior in pares:
         base, quadruplo = (
-            _custo((peca * (tamanho // len(peca) + 1))[:tamanho])
-            for tamanho in (menor, maior)
+            _custo(_montar(peca, fim, tamanho)) for tamanho in (menor, maior)
         )
         assert quadruplo <= _RAZAO_MAXIMA * max(base, 1e-6), (
             f"{menor} para {maior}: {base:.6f} s para {quadruplo:.6f} s"

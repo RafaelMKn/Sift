@@ -215,3 +215,25 @@ def test_texto_limpo_igual_ao_da_referencia():
 )
 def test_numero_escolhido_no_link_de_envio(texto, e164):
     assert _e164(texto) == e164
+
+
+@pytest.mark.parametrize(
+    ("texto", "e164"),
+    [
+        ("api.whatsapp.com/send/?phone=5511912345678", ["5511912345678"]),
+        (
+            f"{_ENVIO}phone=5511911111111 {_ENVIO}phone=5511922222222",
+            ["5511911111111", "5511922222222"],
+        ),
+        (f"{_ENVIO}phone=5511911111111&phone=119222222", ["5511911111111"]),
+        (f'{_ENVIO}a=1"&phone=5511912345678', []),
+        (f"{_ENVIO}a=1<&phone=5511912345678", []),
+        (f"{_ENVIO}a=1>&phone=5511912345678", []),
+        ("[a](b)[11 91234-5678](c)", ["5511912345678"]),
+        ("![a](b)![c](d)11 91234-5678", ["5511912345678"]),
+        ("[11 91234-5678](a)[21 3333-4444](b)", ["5511912345678", "552133334444"]),
+        ("wa.me/551191234567890", ["551191234567890"]),
+    ],
+)
+def test_formas_da_leitura_com_resultado_fixo(texto, e164):
+    assert _e164(texto) == e164
