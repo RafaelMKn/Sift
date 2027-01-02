@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import re
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
@@ -43,7 +42,7 @@ from raio_x.execucao.analise_modelo import (
 )
 from raio_x.frescor import PoliticaFrescor, Situacao
 from raio_x.guardrails_crawl import analisar_conteudo
-from raio_x.mascara_cpf import mascarar_cpf_no_nome
+from raio_x.mascara_cpf import limpar_contatos
 from raio_x.observacoes import ServicoObservacoes, Snapshot, SourceOccurrence
 from raio_x.oportunidades import EntradaDaAnalise, FitDaOferta, OfertaAnalisada
 from raio_x.proposicao_ia import CodigoDaProposicao, ResultadoDaProposicao
@@ -525,21 +524,7 @@ class Passos:
         )
 
 
-# Não repassar destinos de links, usuários, contatos ou documentos, mesmo em texto livre.
-_LINK = re.compile(
-    r"\[[^\[\]\n]*\]\([^\n)]*\)|(?:https?://|www\.|mailto:|tel:)\S+|(?<!\S)\S*@\S+|\b(?:instagram|facebook|linkedin|tiktok|youtube|twitter|x)(?:\.\w+){0,2}/\S+",
-    re.I,
-)
-_NUMERO = re.compile(r"\+?\(?[0-9](?:[\s./()+–-]*[0-9]){7,}")
 _CONTATOS = frozenset({"telefone", "email", "perfil_social", "cnpj"})
-
-
-def _limpar(texto: str) -> str:
-    texto = _LINK.sub("[contato]", texto)
-    # O padrão é ASCII (#188). Dígitos decimais de outros alfabetos também são privados.
-    if not texto.isascii():
-        texto = "".join(str(int(c)) if c.isdecimal() else c for c in texto)
-    return _NUMERO.sub("[número]", mascarar_cpf_no_nome(texto))
 
 
 def escopo_fit(plano: Plano) -> str:
@@ -593,7 +578,7 @@ def _texto_inicial(p: Passos, pagina: _Pagina) -> str | CodigoDaAnalise:
     diagnostico, limpo = analisar_conteudo(texto)  # type: ignore[no-untyped-call]
     if diagnostico["sinais_erro"]:
         return CodigoDaAnalise.PAGINA_DE_ERRO
-    return _limpar(limpo).strip() or CodigoDaAnalise.SEM_PAGINA
+    return limpar_contatos(limpo).strip() or CodigoDaAnalise.SEM_PAGINA
 
 
 def _referencias(
@@ -606,7 +591,7 @@ def _referencias(
             not trecho
             or len(trecho) > MAX_TRECHO
             or trecho not in texto
-            or _limpar(trecho) != trecho
+            or limpar_contatos(trecho) != trecho
         ):
             continue
         sid = pagina.snapshot.snapshot_id
@@ -653,9 +638,10 @@ def _consultar(
     # distingue até nomes que a máscara ou a normalização tornam iguais.
     produtos = [
         {
-            "nome": (f"Oferta {i}: " if len(ofertas) > 1 else "") + _limpar(o.nome),
-            "criterio_3": _limpar(o.criterio_3),
-            "criterio_7": _limpar(o.criterio_7),
+            "nome": (f"Oferta {i}: " if len(ofertas) > 1 else "")
+            + limpar_contatos(o.nome),
+            "criterio_3": limpar_contatos(o.criterio_3),
+            "criterio_7": limpar_contatos(o.criterio_7),
         }
         for i, o in enumerate(ofertas, 1)
     ]
@@ -789,14 +775,15 @@ def _para_ia(entrada: EntradaDaAnalise) -> EntradaDaAnalise:
     o = entrada.oferta
     oferta = replace(
         o,
-        nome=_limpar(o.nome),
-        categoria=_limpar(o.categoria),
-        descricao=_limpar(o.descricao),
-        criterio_3=_limpar(o.criterio_3),
-        criterio_7=_limpar(o.criterio_7),
+        nome=limpar_contatos(o.nome),
+        categoria=limpar_contatos(o.categoria),
+        descricao=limpar_contatos(o.descricao),
+        criterio_3=limpar_contatos(o.criterio_3),
+        criterio_7=limpar_contatos(o.criterio_7),
     )
     claims = tuple(
-        replace(s, valor_vigente=_limpar(s.valor_vigente)) for s in entrada.claims
+        replace(s, valor_vigente=limpar_contatos(s.valor_vigente))
+        for s in entrada.claims
     )
     return replace(entrada, oferta=oferta, claims=claims)
 
