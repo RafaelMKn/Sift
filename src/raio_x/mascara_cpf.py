@@ -474,7 +474,11 @@ def limpar_contatos(texto: str) -> str:
     """Tira de um texto livre os links, usuários, contatos e documentos."""
     texto = _tirar_links(texto)
     # O padrão é ASCII (#188). Dígitos decimais de outros alfabetos também são privados.
-    return _NUMERO.sub("[número]", mascarar_cpf_no_nome(_copia_de_busca(texto)))
+    try:
+        return _NUMERO.sub("[número]", mascarar_cpf_no_nome(_copia_de_busca(texto)))
+    finally:
+        # Nada fica guardado de uma chamada para a outra; o resultado não muda.
+        _ler_trecho.cache_clear()
 
 
 def cortar_pagina(texto: str, limite: int = LIMITE_BYTES_PAGINA_EXTRA) -> str:

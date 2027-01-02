@@ -2,6 +2,7 @@
 
 import logging
 import tracemalloc
+from collections import Counter
 
 import pytest
 
@@ -227,19 +228,23 @@ def test_issue_586_limpeza_de_pagina_no_limite_usa_pouca_memoria():
     assert pico - antes < 3 * 1024 * 1024
 
 
-def test_issue_586_segunda_limpeza_da_mesma_pagina_nao_faz_leitura_nova():
+def test_issue_586_uma_leitura_por_caractere_e_nada_guardado_ao_fim(monkeypatch):
     candidatos = map(chr, range(0x4E00, 0xA000))
-    texto = "".join([c for c in candidatos if not c.isnumeric()][: LIMITE // 3])
+    caracteres = [c for c in candidatos if not c.isnumeric()][: LIMITE // 3 - 100]
+    serie = "".join(caracteres)
+    texto = f"CPF 111.111.111-11 do responsável. {serie}"
     assert len(texto.encode("utf-8")) <= LIMITE
-    assert len(set(texto)) > 4096
-    assert not any(c.isnumeric() for c in texto)
-    leituras = mascara_cpf._ler_trecho
-    leituras.cache_clear()
-    try:
-        assert mascara_cpf.limpar_contatos(texto) == texto
-        primeira = leituras.cache_info().misses
-        assert primeira > 4096
-        assert mascara_cpf.limpar_contatos(texto) == texto
-        assert leituras.cache_info().misses == primeira
-    finally:
-        leituras.cache_clear()
+    assert len(set(caracteres)) > 4096
+    lidas = Counter()
+    ler = mascara_cpf._ler_caractere
+
+    def contar(c):
+        lidas[c] += 1
+        return ler(c)
+
+    monkeypatch.setattr(mascara_cpf, "_ler_caractere", contar)
+    mascara_cpf._ler_trecho.cache_clear()
+    limpo = mascara_cpf.limpar_contatos(texto)
+    assert limpo == f"CPF ***.***.***-** do responsável. {serie}"
+    assert {lidas[c] for c in caracteres} == {1}
+    assert mascara_cpf._ler_trecho.cache_info().currsize == 0
