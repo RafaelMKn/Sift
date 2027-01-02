@@ -10,7 +10,7 @@ O `FitDaOferta` traz o estado, a nota e o resultado de cada critério da oferta 
 
 | Estado do Fit | Nota | Critérios |
 | --- | --- | --- |
-| `pontuado` | inteiro de 0 a 10 | de 1 a 10, e a nota é a de `nota_do_fit`; ou nenhum, e só as notas 1, 3, 7 e 10, como nas análises anteriores aos critérios e nas que a IA faz hoje |
+| `pontuado` | inteiro de 0 a 10 | de 1 a 10, e a nota é a de `nota_do_fit`; ou nenhum, e só as notas 1, 3, 7 e 10, como nas análises anteriores aos critérios |
 | `proibido` | 0 | nenhum |
 | `sem_dados` | nula | nenhum, ou todos `sem_informacao` |
 | `revisao` | nula | nenhum |
