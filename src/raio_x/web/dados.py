@@ -30,7 +30,6 @@ A posição na fila usa um critério provisório (CRITERIO_FILA), porque a prior
 oficial ainda está em aberto (ver migração 0001, view `fila`).
 """
 
-import re
 from collections.abc import Sequence, Mapping
 from pathlib import Path
 from typing import Any, cast
@@ -38,6 +37,7 @@ from urllib.parse import urlparse
 
 from raio_x.arquivos import ler_json_resultado
 from raio_x.contatos import extrair_contatos
+from raio_x.verificacao_evidencia import _sem_sintaxe
 
 DIMENSOES = ("comercial", "cs", "suporte", "risco")
 STATUS_VERIFICAVEIS = {"ok", "recuperada_pela_raiz"}
@@ -55,13 +55,11 @@ ORDEM_STATUS = {
     "duplicada": 5,
 }
 RAIZ = Path(__file__).resolve().parents[3]
-_IMG = re.compile(r"!\[[^\]]*\]\([^)]*\)")
-_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 
 
 def limpar_trecho(t: str) -> str:
     """Tira a sintaxe de imagem e link do markdown para exibir; o original segue em `trecho_original`."""
-    return " ".join(_LINK.sub(r"\1", _IMG.sub("", t or "")).split())
+    return " ".join(_sem_sintaxe(t or "").split())
 
 
 def ler_resultado(pasta: Path) -> list[dict[str, Any]]:
