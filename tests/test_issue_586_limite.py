@@ -225,3 +225,21 @@ def test_issue_586_limpeza_de_pagina_no_limite_usa_pouca_memoria():
         tracemalloc.stop()
     assert limpo == texto
     assert pico - antes < 3 * 1024 * 1024
+
+
+def test_issue_586_segunda_limpeza_da_mesma_pagina_nao_faz_leitura_nova():
+    candidatos = map(chr, range(0x4E00, 0xA000))
+    texto = "".join([c for c in candidatos if not c.isnumeric()][: LIMITE // 3])
+    assert len(texto.encode("utf-8")) <= LIMITE
+    assert len(set(texto)) > 4096
+    assert not any(c.isnumeric() for c in texto)
+    leituras = mascara_cpf._ler_trecho
+    leituras.cache_clear()
+    try:
+        assert mascara_cpf.limpar_contatos(texto) == texto
+        primeira = leituras.cache_info().misses
+        assert primeira > 4096
+        assert mascara_cpf.limpar_contatos(texto) == texto
+        assert leituras.cache_info().misses == primeira
+    finally:
+        leituras.cache_clear()
