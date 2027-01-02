@@ -85,7 +85,7 @@ CEDO = "2026-11-30T00:00:00+00:00"
 TARDE = "2026-12-27T00:00:00+00:00"
 DESCARTE = {"decisao": "descartada", "codigo": "sem_adaptador", "quantidade": 1}
 OFERTA_2 = OfertaAnalisada(
-    WS, "oferta-2", "Oferta dois", "", "Ordenar pedidos", "Equipe", "Pedidos", "v1"
+    WS, "oferta-2", "Oferta dois", "", "Ordenar pedidos", ("Equipe", "Pedidos"), "v1"
 )
 MIGRADA = {"tipo": "migrada", "origem": "o", "id_legado": "1", "migrado_em": CEDO}
 POSICAO_77 = {"atualizacao": {"posicao": 77, "n": 1}}

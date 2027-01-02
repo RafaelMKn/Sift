@@ -51,6 +51,7 @@ from raio_x.oportunidades.entrada import (
     conferir_alvo,
     conferir_claims,
     conferir_entrada,
+    identidade_da_oferta,
     marca_do_claim,
     recusar,
     texto,
@@ -208,7 +209,7 @@ def _json(conteudo: object) -> str:
 
 
 def _sha_da_oferta(oferta: OfertaAnalisada) -> str:
-    return _sha256(asdict(oferta))
+    return _sha256(identidade_da_oferta(oferta))
 
 
 def _impressao(linhas: LinhasDaAnalise) -> str:
@@ -516,7 +517,7 @@ def _decisao_confere(oportunidade: Oportunidade) -> bool:
     entrada = EntradaDaAnalise(
         ws,
         alvo,
-        OfertaAnalisada(ws, oferta_id, "", "", "", "", "", ""),
+        OfertaAnalisada(ws, oferta_id, "", "", "", (), ""),
         FitDaOferta(
             ws, alvo, oferta_id, oportunidade.fit_estado, oportunidade.fit_nota
         ),

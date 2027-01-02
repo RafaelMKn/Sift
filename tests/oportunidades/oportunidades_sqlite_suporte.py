@@ -65,8 +65,7 @@ def oferta(ws: str = WS_A, oferta_id: str = "oferta-1", **campos: str):
         "nome": "Oferta Sintética",
         "categoria": "",
         "descricao": "Descrição inventada.",
-        "criterio_3": "Critério três.",
-        "criterio_7": "Critério sete.",
+        "criterios": ("Critério três.", "Critério sete."),
         "versao_matriz": "v1",
     }
     return OfertaAnalisada(ws, oferta_id, **(base | campos))

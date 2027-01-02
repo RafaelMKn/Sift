@@ -238,6 +238,7 @@ class Dossie:
         contraindicacoes: tuple[Contraindicacao, ...] = (),
         criterios: tuple[tuple[str, SituacaoDoCriterio], ...] = (),
         oferta_id: str = OFERTA,
+        prova: str | None = None,
         **textos: str,
     ) -> str:
         """Sem `criterios`, a análise sai como as de antes deles: nota 7 e lista vazia."""
@@ -247,8 +248,7 @@ class Dossie:
             "Automação de processos (n8n)",
             "",
             "Descrição inventada.",
-            "Critério três.",
-            "Critério sete.",
+            ("Critério três.", "Critério sete."),
             "v1",
         )
         alvo = Alvo("company", company_id)
@@ -257,6 +257,8 @@ class Dossie:
             for c in claims
         )
         apoio = tuple(v.ref.evidence_id for v in situacoes[0].evidencias)
+        if prova:  # a nota cita esta Evidence, ligada ou não a uma afirmação
+            apoio = (prova,)
         resultados = tuple(
             ResultadoDoCriterio(t, s, None if s == "sem_informacao" else apoio[0])
             for t, s in criterios

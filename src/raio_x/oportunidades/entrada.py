@@ -23,6 +23,7 @@ from raio_x.evidencias import (
 )
 from raio_x.nota_do_fit import MAX_CRITERIOS, SituacaoDoCriterio, nota_do_fit
 from raio_x.oportunidades.erros import CodigoDeRecusa, OportunidadeRecusada
+from raio_x.portfolio import PAR_ANTIGO
 
 # Versão das regras de estado e de sinal. Entra na chave: mudou a regra, a oportunidade vence.
 VERSAO_REGRAS = "1"
@@ -43,9 +44,19 @@ class OfertaAnalisada:
     nome: str
     categoria: str
     descricao: str
-    criterio_3: str
-    criterio_7: str
+    criterios: tuple[str, ...]
     versao_matriz: str
+
+
+def identidade_da_oferta(oferta: OfertaAnalisada) -> dict[str, object]:
+    """A oferta como entra nas impressões: com 2 critérios, no formato do par antigo.
+
+    A análise gravada antes da lista de critérios continua sendo reconhecida.
+    """
+    dados = asdict(oferta)
+    if len(oferta.criterios) == 2:
+        dados.update(zip(PAR_ANTIGO, dados.pop("criterios"), strict=True))
+    return dados
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,8 +138,13 @@ def _conferir_oferta(oferta: object) -> OfertaAnalisada:
     if not isinstance(oferta, OfertaAnalisada):
         raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
     for nome, valor in asdict(oferta).items():
-        if nome != "categoria" or valor != "":
+        if nome != "criterios" and (nome != "categoria" or valor != ""):
             texto(valor)
+    criterios = oferta.criterios
+    if not isinstance(criterios, tuple) or not 1 <= len(criterios) <= MAX_CRITERIOS:
+        raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
+    for criterio in criterios:
+        texto(criterio, MAXIMO_DE_CRITERIO)
     return oferta
 
 
@@ -365,7 +381,7 @@ def chave_conferida(entrada: EntradaDaAnalise) -> str:
             "versao_regras": VERSAO_REGRAS,
             "workspace_id": entrada.workspace_id,
             "alvo": [entrada.alvo.tipo, entrada.alvo.id],
-            "oferta": asdict(entrada.oferta),
+            "oferta": identidade_da_oferta(entrada.oferta),
             "fit": _identidade_do_fit(entrada),
             "claims": [_dados_do_claim(s) for s in entrada.claims],
         }

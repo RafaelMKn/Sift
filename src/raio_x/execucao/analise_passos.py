@@ -2,12 +2,11 @@
 
 import hashlib
 import json
-import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 
 from raio_x import analise, claims_site, oportunidades, proposicao_ia
 from raio_x.discovery import Candidato, ResolvedorDeEmpresas
@@ -28,7 +27,7 @@ from raio_x.evidencias import (
     cita_so_a_unidade,
     situacao_do_site,
 )
-from raio_x.evidencias.servico import FONTES_SITE, MAX_TRECHO
+from raio_x.evidencias.servico import FONTES_SITE
 from raio_x.execucao import alvo, cadastro
 from raio_x.execucao.analise_modelo import (
     CodigoDaAnalise,
@@ -43,9 +42,15 @@ from raio_x.execucao.analise_modelo import (
 )
 from raio_x.frescor import PoliticaFrescor, Situacao
 from raio_x.guardrails_crawl import analisar_conteudo
-from raio_x.mascara_cpf import mascarar_cpf_no_nome
+from raio_x.mascara_cpf import LIMITE_BYTES_PAGINA_EXTRA, cortar_pagina, limpar_contatos
+from raio_x.nota_do_fit import SituacaoDoCriterio, nota_do_fit
 from raio_x.observacoes import ServicoObservacoes, Snapshot, SourceOccurrence
-from raio_x.oportunidades import EntradaDaAnalise, FitDaOferta, OfertaAnalisada
+from raio_x.oportunidades import (
+    EntradaDaAnalise,
+    FitDaOferta,
+    OfertaAnalisada,
+    ResultadoDoCriterio,
+)
 from raio_x.proposicao_ia import CodigoDaProposicao, ResultadoDaProposicao
 from raio_x.rubricas import (
     ResultadoDeCobertura,
@@ -241,6 +246,8 @@ class Passos:
     agora: Callable[[], datetime]
     tokens: Tokens
     ia: IA | None
+    # A nota mínima em uso: a proposta só roda a partir dela.
+    nota_minima: int
 
     @property
     def id(self) -> str:
@@ -525,36 +532,34 @@ class Passos:
         )
 
 
-# Não repassar destinos de links, usuários, contatos ou documentos, mesmo em texto livre.
-_LINK = re.compile(
-    r"\[[^\[\]\n]*\]\([^\n)]*\)|(?:https?://|www\.|mailto:|tel:)\S+|(?<!\S)\S*@\S+|\b(?:instagram|facebook|linkedin|tiktok|youtube|twitter|x)(?:\.\w+){0,2}/\S+",
-    re.I,
-)
-_NUMERO = re.compile(r"\+?\(?[0-9](?:[\s./()+–-]*[0-9]){7,}")
 _CONTATOS = frozenset({"telefone", "email", "perfil_social", "cnpj"})
 
 
-def _limpar(texto: str) -> str:
-    texto = _LINK.sub("[contato]", texto)
-    # O padrão é ASCII (#188). Dígitos decimais de outros alfabetos também são privados.
-    if not texto.isascii():
-        texto = "".join(str(int(c)) if c.isdecimal() else c for c in texto)
-    return _NUMERO.sub("[número]", mascarar_cpf_no_nome(texto))
-
-
 def escopo_fit(plano: Plano) -> str:
-    return _sha(sorted(o.oferta_id for o in plano.ofertas))
+    # A versão sobe com o formato do Fit gravado: o formato antigo é refeito.
+    return _sha("fit-v2", sorted(o.oferta_id for o in plano.ofertas))
 
 
 def _sem_contatos(p: Passos, plano: Plano) -> tuple[SituacaoDoClaim, ...]:
     return tuple(s for s in p._situacoes(plano) if s.claim.campo not in _CONTATOS)
 
 
+def _sem_resposta(oferta: OfertaAnalisada) -> tuple[ResultadoDoCriterio, ...]:
+    return tuple(ResultadoDoCriterio(c, "sem_informacao") for c in oferta.criterios)
+
+
 def _nulo(
     p: Passos, plano: Plano, oferta: OfertaAnalisada, chave: str, codigo: str
 ) -> FitAvaliado:
     return FitAvaliado(
-        FitDaOferta(p.workspace_id, plano.alvo, oferta.oferta_id, "sem_dados", None),
+        FitDaOferta(
+            p.workspace_id,
+            plano.alvo,
+            oferta.oferta_id,
+            "sem_dados",
+            None,
+            _sem_resposta(oferta),
+        ),
         RegistroDoFit(chave, codigo),
     )
 
@@ -565,16 +570,17 @@ def _chave_fit(
     oferta: OfertaAnalisada,
     claims: tuple[SituacaoDoClaim, ...],
 ) -> str:
-    fit = FitDaOferta(p.workspace_id, plano.alvo, oferta.oferta_id, "sem_dados", None)
+    fit = _nulo(p, plano, oferta, "", "").fit
     entrada = EntradaDaAnalise(p.workspace_id, plano.alvo, oferta, fit, claims)
     ia = p.ia
     return _sha(
         oportunidades.chave_de_entrada(entrada),
-        plano.snapshot_ids[:1],
+        plano.snapshot_ids,
+        (analise.LIMITES.bytes_texto_das_paginas, LIMITE_BYTES_PAGINA_EXTRA),
         plano.tipo_negocio,
         (ia.provedor, ia.modelo) if ia else None,
         analise.PROMPT_SISTEMA,
-        "fit-por-oferta-v2",
+        "fit-por-oferta-v3",
     )
 
 
@@ -586,81 +592,134 @@ def _impedimento(ia: IA | None) -> CodigoIA | None:
     return None
 
 
+def _preparar_texto(texto: str) -> str | CodigoDaAnalise:
+    """Os filtros da página que vai à IA: erro, ordens à IA e contatos."""
+    diagnostico, limpo = analisar_conteudo(texto)  # type: ignore[no-untyped-call]
+    if diagnostico["sinais_erro"]:
+        return CodigoDaAnalise.PAGINA_DE_ERRO
+    return limpar_contatos(limpo).strip() or CodigoDaAnalise.SEM_PAGINA
+
+
 def _texto_inicial(p: Passos, pagina: _Pagina) -> str | CodigoDaAnalise:
     if p.fonte_restrita(pagina.origem.politica_fonte) is not False:
         return CodigoDaAnalise.SEM_PAGINA
     texto = ler_pagina(pagina.origem.referencia_de_origem, pagina.html).markdown
-    diagnostico, limpo = analisar_conteudo(texto)  # type: ignore[no-untyped-call]
-    if diagnostico["sinais_erro"]:
-        return CodigoDaAnalise.PAGINA_DE_ERRO
-    return _limpar(limpo).strip() or CodigoDaAnalise.SEM_PAGINA
+    return _preparar_texto(texto)
 
 
-def _referencias(
-    p: Passos, pagina: _Pagina, fit: analise.Fit, texto: str
-) -> tuple[str, ...]:
-    ids = set()
-    for citacao in fit.evidencias:
-        trecho = citacao.trecho.strip()
-        if (
-            not trecho
-            or len(trecho) > MAX_TRECHO
-            or trecho not in texto
-            or _limpar(trecho) != trecho
-        ):
-            continue
-        sid = pagina.snapshot.snapshot_id
+def _extras(
+    p: Passos, plano: Plano, inicial: _Pagina, lidas: dict[str, _Pagina]
+) -> Iterator[tuple[str, str]]:
+    """As outras páginas do mesmo site, uma por vez e já cortadas; a que falha fica de fora."""
+    site = (inicial.origem.recurso_tipo, inicial.origem.recurso_valor)
+    do_site = 0
+    for sid in plano.snapshot_ids[1:]:
+        if do_site == analise.MAXIMO_DE_PAGINAS - 1:
+            return
         try:
-            gravada = p.evidencias.registrar_evidencia(
-                p.workspace_id,
-                snapshot_id=sid,
-                trecho=trecho,
-                url_origem=pagina.origem.referencia_de_origem,
-                tipo=TipoEvidencia.OBSERVADO,
-                evidence_id="fit-" + _sha(sid, trecho),
-            )
-        except TrechoNaoEncontrado:
-            continue  # O trecho mascarado também precisa existir no Snapshot.
-        ids.add(gravada.entidade.evidence_id)
-    return tuple(sorted(ids))
+            pagina = p._pagina(sid, plano.reaproveitados)
+            if (pagina.origem.recurso_tipo, pagina.origem.recurso_valor) != site:
+                continue
+            do_site += 1
+            if p.fonte_restrita(pagina.origem.politica_fonte) is not False or _venceu(
+                p, pagina.snapshot.capturado_em, p.agora()
+            ):
+                continue
+            url = pagina.origem.referencia_de_origem
+            texto = cortar_pagina(ler_pagina(url, pagina.html).markdown)
+        except ContatoApagado:
+            raise
+        except Exception:  # noqa: BLE001, S112 — a página extra que falha não derruba a análise.
+            continue
+        lidas[sid] = replace(pagina, html="")
+        yield sid, texto
+
+
+def _preparar_extra(texto: str) -> str | None:
+    pronto = _preparar_texto(texto)
+    return None if isinstance(pronto, CodigoDaAnalise) else pronto
+
+
+def _referencia(p: Passos, pagina: _Pagina, trecho: str) -> str | None:
+    sid = pagina.snapshot.snapshot_id
+    try:
+        gravada = p.evidencias.registrar_evidencia(
+            p.workspace_id,
+            snapshot_id=sid,
+            trecho=trecho,
+            url_origem=pagina.origem.referencia_de_origem,
+            tipo=TipoEvidencia.OBSERVADO,
+            evidence_id="fit-" + _sha(sid, trecho),
+        )
+    except TrechoNaoEncontrado:
+        return None  # O trecho mascarado também precisa existir no Snapshot.
+    return gravada.entidade.evidence_id
 
 
 def _registrar_fit(
     p: Passos,
     plano: Plano,
-    pagina: _Pagina,
+    paginas: dict[str, _Pagina],
     oferta: OfertaAnalisada,
     chave: str,
-    fit: analise.Fit,
-    texto: str,
+    fit: dict[str, Any],
 ) -> FitAvaliado:
-    if _venceu(p, pagina.snapshot.capturado_em, p.agora()):
+    estado, nota = fit["estado"], fit["nota"]
+    criterios: list[ResultadoDoCriterio] = []
+    # Em revisão não há nota, e o registro sem nota não aponta evidência.
+    apoios = [] if estado == "revisao" else fit["evidencias"]
+    em = p.agora()
+    if any(_venceu(p, paginas[a["fonte"]].snapshot.capturado_em, em) for a in apoios):
         return _nulo(p, plano, oferta, chave, CodigoDaAnalise.SEM_TRECHO)
-    ids = _referencias(p, pagina, fit, texto) if fit.nota is not None else ()
-    if fit.nota is not None and not ids:
+    gravadas = {
+        (a["trecho"], a["fonte"]): _referencia(p, paginas[a["fonte"]], a["trecho"])
+        for a in apoios
+    }
+    ids = tuple(sorted({eid for eid in gravadas.values() if eid}))
+    if estado in ("pontuado", "sem_dados"):
+        for texto, c in zip(oferta.criterios, fit["criterios"], strict=True):
+            eid = gravadas.get((c["trecho"], c["fonte"]))
+            situacao: SituacaoDoCriterio = c["situacao"] if eid else "sem_informacao"
+            criterios.append(ResultadoDoCriterio(texto, situacao, eid))
+        nota = nota_do_fit([c.situacao for c in criterios])
+    if nota is not None and not ids:
+        return _nulo(p, plano, oferta, chave, CodigoDaAnalise.SEM_TRECHO)
+    if estado == "pontuado" and nota is None:
         return _nulo(p, plano, oferta, chave, CodigoDaAnalise.SEM_TRECHO)
     valor = FitDaOferta(
-        p.workspace_id, plano.alvo, oferta.oferta_id, fit.estado, fit.nota
+        p.workspace_id,
+        plano.alvo,
+        oferta.oferta_id,
+        estado,
+        nota,
+        tuple(criterios),
     )
     codigo = CodigoDaAnalise.AVALIADO if ids else CodigoDaAnalise.SEM_DADOS
     return FitAvaliado(valor, RegistroDoFit(chave, codigo, ids))
 
 
 def _consultar(
-    p: Passos, ia: IA, plano: Plano, texto: str, ofertas: list[OfertaAnalisada]
-) -> list[analise.Fit] | CodigoIA:
+    p: Passos,
+    ia: IA,
+    plano: Plano,
+    paginas: list[tuple[str, str]],
+    ofertas: list[OfertaAnalisada],
+) -> list[dict[str, Any]] | CodigoIA:
     # O domínio associa a resposta pelo nome normalizado. A posição local
     # distingue até nomes que a máscara ou a normalização tornam iguais.
     produtos = [
         {
-            "nome": (f"Oferta {i}: " if len(ofertas) > 1 else "") + _limpar(o.nome),
-            "criterio_3": _limpar(o.criterio_3),
-            "criterio_7": _limpar(o.criterio_7),
+            "nome": (f"Oferta {i}: " if len(ofertas) > 1 else "")
+            + limpar_contatos(o.nome),
+            "criterios": [limpar_contatos(c) for c in o.criterios],
         }
         for i, o in enumerate(ofertas, 1)
     ]
+    # A fonte é o Snapshot: vale para a conferência e não vai à IA.
     entrada = {
-        "markdown": texto,
+        "markdown": paginas[0][1],
+        "paginas": [{"fonte": sid, "markdown": texto} for sid, texto in paginas],
+        "ocultar_fontes": True,
         "tipo_negocio": plano.tipo_negocio,
         "produtos": produtos,
     }
@@ -686,7 +745,8 @@ def _consultar(
     _acertar(p, feitas * unidade)
     if resposta["fit"] is None:
         return CodigoDaProposicao.FALHA_DO_PROVEDOR
-    return [analise.Fit.model_validate(f) for f in resposta["fit"]]
+    avaliados: list[dict[str, Any]] = resposta["fit"]
+    return avaliados
 
 
 def _acertar(p: Passos, gasto: int) -> None:
@@ -712,14 +772,18 @@ def _vigente(
     registro = calculo.registro_do_fit
     for eid in registro.evidence_ids:
         ev = p.evidencias.obter_evidencia(p.workspace_id, eid)
-        if not ev or ev.snapshot_id not in plano.snapshot_ids[:1] or ev.restrita:
+        if not ev or ev.snapshot_id not in plano.snapshot_ids or ev.restrita:
             raise ValueError("Evidência indisponível.")
         if _venceu(p, ev.coletada_em, em):
-            return FitAvaliado(
-                replace(calculo.fit, estado="sem_dados", nota=None),
-                RegistroDoFit(
-                    _sha(registro.chave_do_fit, "vencido"), CodigoDaAnalise.SEM_TRECHO
-                ),
+            oferta = next(
+                o for o in plano.ofertas if o.oferta_id == calculo.fit.oferta_id
+            )
+            return _nulo(
+                p,
+                plano,
+                oferta,
+                _sha(registro.chave_do_fit, "vencido"),
+                CodigoDaAnalise.SEM_TRECHO,
             )
     return calculo
 
@@ -742,6 +806,12 @@ def _avaliar(p: Passos, plano: Plano) -> tuple[FitAvaliado, ...]:
     faltam: list[OfertaAnalisada] = []
     claims = _sem_contatos(p, plano)
     chaves = {o.oferta_id: _chave_fit(p, plano, o, claims) for o in plano.ofertas}
+    # A soma vale para o portfólio inteiro, mesmo com o Fit de alguma oferta já gravado.
+    if analise.recusa_por_tamanho([{"criterios": o.criterios} for o in plano.ofertas]):
+        return tuple(
+            _nulo(p, plano, o, chaves[o.oferta_id], CodigoDaAnalise.CRITERIOS_DEMAIS)
+            for o in plano.ofertas
+        )
     for o in plano.ofertas:
         anterior = p.arm.buscar_fit(p.workspace_id, chaves[o.oferta_id])
         if anterior is None:
@@ -768,19 +838,22 @@ def _calcular(
         return nulos(bloqueio or CodigoDaAnalise.SEM_IA)
     if not plano.snapshot_ids:
         return nulos(CodigoDaAnalise.SEM_PAGINA)
-    pagina = p._pagina(plano.snapshot_ids[0], plano.reaproveitados)
-    if _venceu(p, pagina.snapshot.capturado_em, p.agora()):
+    inicial = p._pagina(plano.snapshot_ids[0], plano.reaproveitados)
+    if _venceu(p, inicial.snapshot.capturado_em, p.agora()):
         return nulos(CodigoDaAnalise.SEM_TRECHO)
-    texto = _texto_inicial(p, pagina)
+    texto = _texto_inicial(p, inicial)
     if isinstance(texto, CodigoDaAnalise):
         return nulos(texto)
-    resposta = _consultar(p, p.ia, plano, texto, ofertas)
+    sid = inicial.snapshot.snapshot_id
+    lidas = {sid: replace(inicial, html="")}
+    escolhidas = analise.escolher_paginas(
+        (sid, texto), _extras(p, plano, inicial, lidas), _preparar_extra
+    )
+    resposta = _consultar(p, p.ia, plano, escolhidas, ofertas)
     if not isinstance(resposta, list):
         return nulos(resposta)
     return {
-        o.oferta_id: _registrar_fit(
-            p, plano, pagina, o, chaves[o.oferta_id], fit, texto
-        )
+        o.oferta_id: _registrar_fit(p, plano, lidas, o, chaves[o.oferta_id], fit)
         for o, fit in zip(ofertas, resposta, strict=True)
     }
 
@@ -789,14 +862,14 @@ def _para_ia(entrada: EntradaDaAnalise) -> EntradaDaAnalise:
     o = entrada.oferta
     oferta = replace(
         o,
-        nome=_limpar(o.nome),
-        categoria=_limpar(o.categoria),
-        descricao=_limpar(o.descricao),
-        criterio_3=_limpar(o.criterio_3),
-        criterio_7=_limpar(o.criterio_7),
+        nome=limpar_contatos(o.nome),
+        categoria=limpar_contatos(o.categoria),
+        descricao=limpar_contatos(o.descricao),
+        criterios=tuple(limpar_contatos(c) for c in o.criterios),
     )
     claims = tuple(
-        replace(s, valor_vigente=_limpar(s.valor_vigente)) for s in entrada.claims
+        replace(s, valor_vigente=limpar_contatos(s.valor_vigente))
+        for s in entrada.claims
     )
     return replace(entrada, oferta=oferta, claims=claims)
 
@@ -810,12 +883,14 @@ def _propor(
     bloqueio = _impedimento(p.ia)
     if bloqueio or p.ia is None:
         return bloqueio or CodigoDaAnalise.SEM_IA, None
-    if calculo.fit.estado != "pontuado" or calculo.fit.nota not in (7, 10):
+    nota = calculo.fit.nota
+    if calculo.fit.estado != "pontuado" or nota is None or nota < p.nota_minima:
         for motivo in (
             CodigoDaAnalise.SEM_SALDO,
             CodigoDaProposicao.FALHA_DO_PROVEDOR,
             CodigoDaAnalise.PAGINA_DE_ERRO,
             CodigoDaAnalise.SEM_PAGINA,
+            CodigoDaAnalise.CRITERIOS_DEMAIS,
         ):
             if calculo.registro_do_fit.codigo == motivo:
                 return motivo, None

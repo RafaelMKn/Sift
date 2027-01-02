@@ -50,6 +50,8 @@ class CodigoDaAnalise(StrEnum):
     SEM_TRECHO = "sem_trecho_valido"
     SEM_DADOS = "sem_dados"
     AVALIADO = "avaliado"
+    # Ofertas ou critérios acima do teto: nada foi pedido à IA.
+    CRITERIOS_DEMAIS = "criterios_demais"
 
 
 type CodigoIA = CodigoDaAnalise | CodigoDaProposicao

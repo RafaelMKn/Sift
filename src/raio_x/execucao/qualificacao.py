@@ -584,6 +584,11 @@ class ServicoQualificacao:
                 )
             return previa
 
+    def nota_minima_em_uso(self) -> int:
+        """A da política vigente; sem política, a inicial da configuração."""
+        ativa = self._historico().politica_ativa(self.ws)
+        return self._nota_minima if ativa is None else ativa.limiar_de_fit
+
     def icp_ativo(self) -> bool:
         return self._historico().icp_ativo(self.ws) is not None
 

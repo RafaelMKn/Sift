@@ -362,8 +362,10 @@ def test_evidencia_de_outro_alvo_nao_sustenta_o_fit(
     for item, _, bruto in feitas:
         dados = json.loads(bruto)
         for fit in dados["conteudo"]:
-            if fit[5] and alheia not in fit[5]:
-                fit[5] = [alheia]
+            if fit["evidence_ids"] and alheia not in fit["evidence_ids"]:
+                fit["evidence_ids"] = [alheia]
+                for criterio in fit["criterios"]:
+                    criterio["evidence_id"] = alheia
                 trocadas += 1
                 arm.tx.execute(
                     "UPDATE work_item SET resultado_parcial=? WHERE work_item_id=?",

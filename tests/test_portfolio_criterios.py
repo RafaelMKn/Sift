@@ -18,7 +18,6 @@ from test_web import preparar_saida  # noqa: E402
 
 LIMITE = "A oferta precisa de 1 a 10 critérios."
 SEM_CRITERIO = "Informe ao menos um critério (criterio_1 a criterio_10)."
-COLUNA_INVALIDA = "Use de criterio_1 a criterio_10."
 OS_DOIS = "Informe criterios ou criterio_3 e criterio_7, não os dois."
 PAR_INCOMPLETO = "Informe criterios, ou criterio_3 e criterio_7 juntos."
 
@@ -299,7 +298,7 @@ def test_todas_as_respostas_trazem_a_lista_e_o_par_antigo(cliente):
         assert {campo: resposta[campo] for campo in esperado} == esperado
 
 
-def test_analise_recebe_a_lista_e_o_par_da_ponte(tmp_path):
+def test_analise_recebe_so_a_lista(tmp_path):
     portfolio = Portfolio(tmp_path)
     portfolio.criar("Um", "d", criterios=["só este"])
     portfolio.criar("Dez", "d", criterios=lista(10))
@@ -307,18 +306,14 @@ def test_analise_recebe_a_lista_e_o_par_da_ponte(tmp_path):
     produtos = {p["nome"]: p for p in portfolio.produtos_ativos()}
 
     assert produtos["Um"]["criterios"] == ["só este"]
-    assert (produtos["Um"]["criterio_3"], produtos["Um"]["criterio_7"]) == (
-        "só este",
-        "só este",
-    )
     assert produtos["Dez"]["criterios"] == lista(10)
-    assert produtos["Dez"]["criterio_7"] == "Critério sintético 2"
+    assert not {"criterio_3", "criterio_7"} & produtos["Dez"].keys()
 
 
-def test_portfolio_padrao_entrega_a_lista_e_o_par(tmp_path):
+def test_portfolio_padrao_entrega_so_a_lista(tmp_path):
     for produto in [*carregar_produtos(), *Portfolio(tmp_path).produtos_ativos()]:
         assert len(produto["criterios"]) == 2
-        assert [produto["criterio_3"], produto["criterio_7"]] == produto["criterios"]
+        assert not {"criterio_3", "criterio_7"} & produto.keys()
 
 
 def test_analise_da_fila_funciona_com_ofertas_de_1_2_e_10_criterios(tmp_path):
@@ -331,24 +326,33 @@ def test_analise_da_fila_funciona_com_ofertas_de_1_2_e_10_criterios(tmp_path):
         portfolio.criar(nome, "Descrição sintética", criterios=lista(quantos))
     trecho = "Frete grátis acima de R$ 199."
     ia = ClienteFalso(
-        resposta_llm(fits=[fit_llm(n, "pontuado", 7, [trecho]) for n in nomes])
+        resposta_llm(
+            fits=[
+                fit_llm(n, *[trecho] * quantos)
+                for n, quantos in zip(nomes, (1, 2, 10), strict=True)
+            ]
+        )
     )
 
     registros = analisar_pasta(saida, analisar_fn=partial(analisar, cliente=ia))
 
     contexto = ia.chamadas[0][1].split("Contexto (gerado pelo sistema):\n", 1)[1]
-    um, dois = "Critério sintético 1", "Critério sintético 2"
     assert json.JSONDecoder().raw_decode(contexto)[0]["produtos"] == [
-        {"nome": nomes[0], "criterio_3": um, "criterio_7": um},
-        {"nome": nomes[1], "criterio_3": um, "criterio_7": dois},
-        {"nome": nomes[2], "criterio_3": um, "criterio_7": dois},
+        {
+            "nome": nome,
+            "criterios": [
+                {"numero": n, "texto": texto}
+                for n, texto in enumerate(lista(quantos), 1)
+            ],
+        }
+        for nome, quantos in zip(nomes, (1, 2, 10), strict=True)
     ]
     analisados = [r for r in registros if r["analise"]]
     assert analisados
     for registro in analisados:
         assert registro["analise"]["erro"] is None
         assert [(f["produto"], f["nota"]) for f in registro["fit"]] == [
-            (nome, 7) for nome in nomes
+            (nome, 10) for nome in nomes
         ]
 
 
@@ -497,8 +501,8 @@ def test_planilha_com_10_colunas_fora_de_ordem_entra_na_ordem_do_numero(
 def test_planilha_pula_celula_vazia_e_ignora_outras_colunas(cliente):
     resposta = importar(
         cliente,
-        "nome,descricao,criterio_1,criterio_2,criterio_3,criterio_x,observacao,criterio_\n"
-        "Furos,Descrição,primeiro,   ,terceiro,ignorado,ignorado,ignorado\n",
+        "nome,descricao,criterio_1,criterio_2,criterio_3,observacao,meu_criterio\n"
+        "Furos,Descrição,primeiro,   ,terceiro,ignorado,ignorado\n",
     )
 
     assert resposta.status_code == 200, resposta.text
@@ -517,23 +521,63 @@ def test_planilha_substitui_a_lista_inteira_da_oferta_existente(cliente):
     assert (atual["criterios"], atual["versao_matriz"]) == (["único"], "v2")
 
 
+def coluna_recusada(nome):
+    texto = f"Coluna '{nome}' não reconhecida. Use de criterio_1 a criterio_10."
+    return {"detail": {"erros": [{"linha": 1, "erro": texto}]}}
+
+
 @pytest.mark.parametrize(
-    "coluna", ["criterio_11", "criterio_0", "criterio_03", "criterio_100"]
+    "coluna",
+    [
+        "criterio_11",
+        "criterio_0",
+        "criterio_03",
+        "Criterio_3",
+        "critério_3",
+        "criterio 3",
+        "criterio3",
+        "criterios",
+        "Critério 3",
+        "criterio_100",
+        "criterio_l",
+        "criterio_obs",
+    ],
 )
-def test_planilha_com_numero_fora_de_1_a_10_recusa_o_arquivo(cliente, tmp_path, coluna):
+def test_planilha_com_coluna_de_criterio_de_nome_errado_recusa_o_arquivo(
+    cliente, tmp_path, coluna
+):
+    oferta = criar(cliente, ["Primeiro", "Segundo"])
     antes = cliente.get("/api/portfolio").json()
     bytes_antes = arquivo(tmp_path).read_bytes()
+
+    resposta = importar(
+        cliente, f"nome,descricao,criterio_7,{coluna}\n{oferta['nome']},Nova,a,b\n"
+    )
+
+    assert resposta.status_code == 422
+    assert resposta.json() == coluna_recusada(coluna)
+    assert arquivo(tmp_path).read_bytes() == bytes_antes
+    assert cliente.get("/api/portfolio").json() == antes
+
+
+def test_recusa_da_coluna_cita_so_o_comeco_do_nome(cliente):
+    coluna = "criterio_" + "x" * 100
 
     resposta = importar(
         cliente, f"nome,descricao,criterio_1,{coluna}\nNova,Descrição,a,b\n"
     )
 
-    assert resposta.status_code == 422
-    assert resposta.json() == {
-        "detail": {"erros": [{"linha": 1, "erro": COLUNA_INVALIDA}]}
-    }
-    assert arquivo(tmp_path).read_bytes() == bytes_antes
-    assert cliente.get("/api/portfolio").json() == antes
+    assert resposta.json() == coluna_recusada("criterio_" + "x" * 51 + "…")
+
+
+def test_planilha_com_ponto_e_virgula_que_comeca_por_criterio_1_importa(cliente):
+    # Lida com vírgula, a linha de cabeçalho inteira seria uma coluna só.
+    resposta = importar(
+        cliente, "criterio_1;nome;descricao\nPrimeiro;Invertida;Descrição\n"
+    )
+
+    assert resposta.status_code == 200, resposta.text
+    assert por_nome(cliente, "Invertida")["criterios"] == ["Primeiro"]
 
 
 @pytest.mark.parametrize(
@@ -542,6 +586,9 @@ def test_planilha_com_numero_fora_de_1_a_10_recusa_o_arquivo(cliente, tmp_path, 
         ("nome,descricao,categoria", "criterio_1 a criterio_10"),
         ("nome,criterio_1", "criterio_1 a criterio_10"),
         ("descricao,criterio_1", "criterio_1 a criterio_10"),
+        ("nome,descricao,criterio_11", "Colunas obrigatórias"),
+        ("nome,descricao,Critério 3", "Colunas obrigatórias"),
+        ("nome;descricao;criterio3", "Colunas obrigatórias"),
         ("nome,descricao,criterio_1,criterio_1", "colunas duplicadas"),
     ],
 )

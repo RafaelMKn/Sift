@@ -263,7 +263,7 @@ class Banco:
             hipotese="Atendimento manual.", pergunta="Como atendem hoje?"
         )
         oferta = OfertaAnalisada(
-            ws, OFERTA, "Oferta Sintética", "", "Inventada.", "Três.", "Sete.", "v1"
+            ws, OFERTA, "Oferta Sintética", "", "Inventada.", ("Três.", "Sete."), "v1"
         )
         entrada = EntradaDaAnalise(
             ws,
