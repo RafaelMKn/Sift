@@ -3,6 +3,7 @@
 Etapas:
     coletar_csv     planilha (id, url_bruta) -> G1-G6 (guardrails_url) -> buscador do conector de site e 404 (coleta)
                     -> saida/resultado.json + saida/md/NNN.md            (sem LLM)
+                       + saida/md/pagina-*.txt: páginas do site além da inicial, sem contatos
     verificar_pasta saida/ -> G19-G21 (guardrails_crawl.analisar_conteudo) sobre o .md
                     -> verificação de evidência (LLM, ADR 0001) -> decidir_liberacao
                     -> análise (LLM: tipo_negocio, potencial 0-100, segmento/porte e fit por produto,
@@ -22,7 +23,11 @@ from pathlib import Path
 
 import raio_x
 
-from raio_x.coleta import coletar_isolada
+from raio_x.coleta import (
+    coletar_isolada,
+    gravar_paginas_extras,
+    remover_paginas_antigas,
+)
 from raio_x.contatos import extrair_contatos
 from raio_x.guardrails_crawl import analisar_conteudo
 from raio_x.guardrails_url import avaliar_lote
@@ -106,7 +111,9 @@ def salvar_coleta(registros: list[dict], pasta: Path) -> None:
             nome = f"md/{_nome_md(r['id'])}"
             (pasta / nome).write_text(ev.pop("markdown") or "", encoding="utf-8")
             ev["arquivo"] = nome
+        gravar_paginas_extras(pasta, r)
     _gravar(pasta / "resultado.json", registros)
+    remover_paginas_antigas(pasta, registros)
 
 
 # ------------------------------------------------------------ verificação
@@ -217,6 +224,27 @@ def verificar_pasta(pasta, verificar_fn=None, analisar_fn=None) -> list[dict]:
 
 
 # ---------------------------------------------------------------- análise
+def _paginas_extras_gravadas(ev: dict, pasta: Path) -> list[dict]:
+    """Texto das páginas extras do registro, na ordem gravada; a que não dá para ler fica fora."""
+    raiz = Path(pasta).resolve()
+    paginas = []
+    for pagina in ev.get("paginas") or []:
+        arquivo = pagina.get("arquivo")
+        if not isinstance(arquivo, str) or not arquivo:
+            continue
+        try:
+            caminho = (raiz / arquivo).resolve()
+            if not caminho.is_relative_to(raiz):
+                continue
+            texto = caminho.read_text(encoding="utf-8")
+        except (OSError, ValueError, RuntimeError):  # RuntimeError: atalho em círculo
+            continue
+        _, limpo = analisar_conteudo(texto)
+        if limpo.strip():
+            paginas.append({"fonte": pagina.get("fonte"), "markdown": limpo})
+    return paginas
+
+
 def _dominio(url: str | None) -> str | None:
     if not url:
         return None
@@ -254,18 +282,21 @@ def analisar_registro(
     }
     fonte = ev.get("fonte") or coleta.get("url_limpa")
     verificacao = reg.get("verificacao") or {}
-    saida = analisar_fn(
-        {
-            "id": reg.get("id"),
-            "url_bruta": reg.get("url_bruta"),
-            "fonte": fonte,
-            "dominio": _dominio(fonte or coleta.get("url_bruta")),
-            "tipo_negocio": verificacao.get("tipo_negocio"),
-            "markdown": limpo,
-            "dimensoes_liberadas": liberadas,
-            "produtos": produtos,
-        }
-    )
+    entrada = {
+        "id": reg.get("id"),
+        "url_bruta": reg.get("url_bruta"),
+        "fonte": fonte,
+        "dominio": _dominio(fonte or coleta.get("url_bruta")),
+        "tipo_negocio": verificacao.get("tipo_negocio"),
+        "markdown": limpo,
+        "dimensoes_liberadas": liberadas,
+        "produtos": produtos,
+    }
+    extras = _paginas_extras_gravadas(ev, pasta)
+    if extras:
+        # A inicial vem primeiro; sem extras, a entrada é a de sempre.
+        entrada["paginas"] = [{"fonte": fonte, "markdown": limpo}, *extras]
+    saida = analisar_fn(entrada)
     return {**reg, "analise": saida.get("analise"), "fit": saida.get("fit")}
 
 

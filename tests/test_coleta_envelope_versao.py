@@ -125,6 +125,17 @@ def _bruto(caminho: Path):
     return json.loads(caminho.read_text(encoding="utf-8"))
 
 
+def _citados_no_resultado(saida: Path):
+    """`resultado.json` e o que ele cita (inicial e páginas extras): nada mais fica na pasta."""
+    citados = {"resultado.json"}
+    for registro in arquivos.ler_json_resultado(saida / "resultado.json"):
+        evidencia = registro["evidencia"]
+        assert evidencia["paginas"]  # o site falso tem páginas além da inicial
+        citados.add(evidencia["arquivo"])
+        citados.update(pagina["arquivo"] for pagina in evidencia["paginas"])
+    return citados
+
+
 def _arvore(pasta: Path):
     return {
         str(p.relative_to(pasta)): p.read_bytes()
@@ -168,7 +179,7 @@ def test_issue_28_coleta_direta_sem_temporario_atomico_sobrando(tmp_path, ambien
     proc = _coletar_direto(tmp_path, ambiente, str(_entrada(tmp_path)), str(saida))
 
     assert proc.returncode == 0, proc.stderr
-    assert sorted(p.name for p in saida.iterdir()) == ["001.md", "resultado.json"]
+    assert set(_arvore(saida)) == _citados_no_resultado(saida)
 
 
 def test_issue_28_resultado_legado_v1_segue_legivel_e_e_regravado_com_envelope(
@@ -504,7 +515,7 @@ def test_issue_30_coleta_direta_substitui_resultado_aninhado(tmp_path, ambiente,
     assert bruto["versao_esquema"] == 2
     registros = arquivos.ler_json_resultado(saida / "resultado.json")
     assert [r["url_bruta"] for r in registros] == [URL]
-    assert sorted(p.name for p in saida.iterdir()) == ["001.md", "resultado.json"]
+    assert set(_arvore(saida)) == _citados_no_resultado(saida)
 
 
 @pytest.mark.parametrize("forma", FORMAS_ANINHADAS)
