@@ -316,10 +316,29 @@ describe("nota por critério no Fit com portfólio (issue 589)", () => {
         "Nota calculada com os critérios antigos. Analise de novo para atualizar.",
       ),
     ).toBeInTheDocument();
-    // Como antes: o critério da nota 7 no alto e a lista do produto embaixo.
-    expect(painel().getAllByText("Processo recorrente")).toHaveLength(2);
+    // Sem o texto guardado, a lista de hoje não o substitui: ela fica só embaixo.
+    expect(painel().getByText("Critério não informado.")).toBeInTheDocument();
+    expect(painel().getAllByText("Processo recorrente")).toHaveLength(1);
     expect(
       painel().queryByRole("list", { name: "Resultado por critério" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("registro antigo com o critério guardado mostra o texto dele", async () => {
+    comCelulas({
+      produto: "Automação",
+      estado: "pontuado",
+      nota: 7,
+      criterio_alcancado: "Critério guardado na análise",
+    });
+    const user = userEvent.setup();
+    abrirMatriz();
+    await user.click(await cel("clinica.example", "nota 7"));
+    expect(
+      painel().getByText("Critério guardado na análise"),
+    ).toBeInTheDocument();
+    expect(
+      painel().queryByText("Critério não informado."),
     ).not.toBeInTheDocument();
   });
 

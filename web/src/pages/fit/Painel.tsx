@@ -89,7 +89,7 @@ export function PainelCelula({
               <p>
                 {(celula && contaDoRegistro(celula)) ||
                   celula?.criterio_alcancado ||
-                  criterioPadrao(celula, selecao.produto)}
+                  criterioPadrao(celula)}
               </p>
             </div>
           </div>
@@ -200,14 +200,12 @@ function Bloco({
   );
 }
 
-function criterioPadrao(c: FitProduto | null, p: Produto): string {
+function criterioPadrao(c: FitProduto | null): string {
   if (!c || c.estado === "sem_dados")
     return "Nenhum critério alcançado: falta evidência para pontuar.";
   if (c.estado === "revisao") return "Nota suspensa até a revisão humana.";
   if (c.estado === "proibido")
     return "Oferta proibida pela política de elegibilidade.";
-  // Só o registro antigo chega aqui: 3 e 7 apontavam o primeiro e o segundo critério.
-  const textos = criteriosDaOferta(p);
-  const doNumero = c.nota === 3 ? textos[0] : c.nota === 7 ? textos[1] : "";
-  return doNumero || "Critério não informado.";
+  // Só o registro antigo sem o texto chega aqui; a lista de hoje pode ser outra.
+  return "Critério não informado.";
 }
