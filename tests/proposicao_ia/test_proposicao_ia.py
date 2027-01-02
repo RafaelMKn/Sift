@@ -494,11 +494,17 @@ def com_hostil(lugar: str, texto: str):
     """A mesma entrada, com o texto hostil no lugar pedido."""
     if lugar in ("valor", "campo"):
         return entrada(situacao(**{lugar: texto}))
+    if lugar.startswith("criterio_"):
+        criterios = list(OFERTA.criterios)
+        criterios[int(lugar[-1]) - 1] = texto
+        return replace(DOIS, oferta=replace(OFERTA, criterios=tuple(criterios)))
     return replace(DOIS, oferta=replace(OFERTA, **{lugar: texto}))
 
 
 def lido(usuario: str, lugar: str) -> str:
     dados = dados_da_mensagem(usuario)
+    if lugar.startswith("criterio_"):
+        return dados["oferta"]["criterios"][int(lugar[-1]) - 1]
     return (dados["claims"][0] if lugar in ("valor", "campo") else dados["oferta"])[
         lugar
     ]
@@ -507,9 +513,11 @@ def lido(usuario: str, lugar: str) -> str:
 @pytest.mark.parametrize("texto", HOSTIS.values(), ids=HOSTIS)
 @pytest.mark.parametrize(
     "lugar",
-    ["valor", "campo", "nome", "categoria", "descricao", "criterio_3", "criterio_7"],
+    ["valor", "campo", "nome", "categoria", "descricao", "criterio_1", "criterio_2"],
 )
 def test_texto_hostil_vai_como_dado(lugar, texto):
+    if lugar.startswith("criterio_"):
+        texto = texto[:2_000]  # o limite de um critério na Oferta
     simulado = Simulado(CASOS["citacao_inexistente"]["resposta"])
     resultado = pedir(simulado, com_hostil(lugar, texto))
     system, usuario, esquema, _ = simulado.chamadas[0]

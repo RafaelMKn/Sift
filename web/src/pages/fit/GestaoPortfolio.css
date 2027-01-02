@@ -71,6 +71,53 @@
   border-radius: var(--ds-radius-xs);
   padding: 0 calc(4 * var(--u));
 }
+.portfolio-criterios {
+  display: grid;
+  gap: calc(8 * var(--u));
+}
+.portfolio-criterios h4 {
+  font-size: var(--ds-text-sm);
+}
+.portfolio-criterios ol {
+  display: grid;
+  gap: calc(12 * var(--u));
+  padding: 0;
+  list-style: none;
+}
+.portfolio-criterios li {
+  display: grid;
+  gap: calc(4 * var(--u));
+}
+.portfolio-form .portfolio-criterios > button {
+  justify-self: start;
+}
+.portfolio-form textarea[aria-invalid="true"] {
+  border-color: var(--ds-danger);
+}
+.portfolio-erro {
+  color: var(--ds-danger);
+  font-size: var(--ds-text-xs);
+}
+/* Dentro do cartão: sem isto, o item herda o respiro do item do portfólio. */
+.fit-portfolio .portfolio-cartao-criterios {
+  margin-top: calc(12 * var(--u));
+  padding-left: calc(24 * var(--u));
+  font-size: var(--ds-text-sm);
+}
+.fit-portfolio .portfolio-cartao-criterios li {
+  padding: calc(2 * var(--u)) 0;
+  white-space: pre-line;
+}
+.fit-portfolio summary {
+  margin-top: calc(6 * var(--u));
+  padding: calc(4 * var(--u)) 0;
+  cursor: pointer;
+  font-size: var(--ds-text-sm);
+  color: var(--ds-text-secondary);
+}
+.fit-portfolio details .portfolio-cartao-criterios {
+  margin-top: 0;
+}
 .portfolio-retorno {
   padding: calc(12 * var(--u)) calc(16 * var(--u));
   border-radius: var(--ds-radius-sm);

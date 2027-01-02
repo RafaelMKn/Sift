@@ -27,7 +27,9 @@ from raio_x.listas import ContatosDoAlvo, TipoDeBloqueio, tipos_bloqueados
 from raio_x.listas.servico import BloqueioGravado, ListasGravadas
 from raio_x.oportunidades import FitDaOferta, OfertaAnalisada
 from raio_x.oportunidades.servico import AnaliseGravada, ServicoOportunidades
+from raio_x.orquestracao import ConfiguracaoInvalida
 from raio_x.qualificacao import (
+    ESCALA_DO_FIT,
     Estado,
     Gate,
     Icp,
@@ -76,12 +78,12 @@ __all__ = [
     "ServicoQualificacao",
     "Situacao",
     "candidato_da_qualificacao",
+    "nota_minima_inicial",
     "planejar_complemento",
 ]
 
-# A política criada na primeira vez (#327): limiar 7 na versão 1.
+# A política criada na primeira vez (#327). A nota mínima dela vem de `qualificacao.json` (#584).
 POLITICA_INICIAL = "politica"
-LIMIAR_INICIAL = 7
 # Pares que a prévia mostra (#440). Com a leitura em lote, 200 cabem em até 2 s (#499).
 TETO_DA_PREVIA = 200
 AUTOR_DO_SISTEMA = "sistema"
@@ -334,6 +336,20 @@ def _posicoes_com_outros_pesos(
     return "comparado", posicoes
 
 
+def nota_minima_inicial() -> int:
+    """A nota mínima de Fit da primeira política de um Workspace, lida de `qualificacao.json`."""
+    mensagem = "qualificacao.json: nota_minima_inicial deve ser um inteiro de 1 a 10."
+    try:
+        texto = _CONFIGURACAO.read_text(encoding="utf-8")
+        valor = json.loads(texto)["nota_minima_inicial"]
+    except (OSError, ValueError, KeyError, TypeError) as erro:
+        raise ConfiguracaoInvalida(mensagem) from erro
+    # `True` e `7.0` são iguais a números da escala: o tipo é conferido antes do valor.
+    if type(valor) is not int or valor not in ESCALA_DO_FIT[1:]:
+        raise ConfiguracaoInvalida(mensagem)
+    return valor
+
+
 class ServicoQualificacao:
     """Qualificação e ranking de um Workspace, a partir do que está no banco."""
 
@@ -374,6 +390,7 @@ class ServicoQualificacao:
         self._teto = int(
             json.loads(_CONFIGURACAO.read_text(encoding="utf-8"))["teto_de_sinais"]
         )
+        self._nota_minima = nota_minima_inicial()
 
     # ------------------------------------------------------------------ operações
     def qualificar(
@@ -567,6 +584,11 @@ class ServicoQualificacao:
                 )
             return previa
 
+    def nota_minima_em_uso(self) -> int:
+        """A da política vigente; sem política, a inicial da configuração."""
+        ativa = self._historico().politica_ativa(self.ws)
+        return self._nota_minima if ativa is None else ativa.limiar_de_fit
+
     def icp_ativo(self) -> bool:
         return self._historico().icp_ativo(self.ws) is not None
 
@@ -711,7 +733,7 @@ class ServicoQualificacao:
             montada.entrada,
             icp,
             politica
-            or QualificationPolicy(self.ws, POLITICA_INICIAL, 1, LIMIAR_INICIAL),
+            or QualificationPolicy(self.ws, POLITICA_INICIAL, 1, self._nota_minima),
             qualification_id="previa",
             em=self._agora(),
             valida_ate=montada.valida_ate or self._validade_sem_referencia(coleta),
@@ -1066,7 +1088,12 @@ class ServicoQualificacao:
             ]
             if oportunidade.fit_estado == "pontuado" and all(lidas):
                 fit = FitDaOferta(
-                    self.ws, alvo, oferta_id, "pontuado", oportunidade.fit_nota
+                    self.ws,
+                    alvo,
+                    oferta_id,
+                    "pontuado",
+                    oportunidade.fit_nota,
+                    criterios=oportunidade.fit_criterios,
                 )
                 evidencias_do_fit = tuple(e for e in lidas if e is not None)
         tipo = plano["tipo_negocio"]
@@ -1145,7 +1172,7 @@ class ServicoQualificacao:
         ):
             # Rascunho de uma pessoa fica como está.
             versao += 1
-        nova = QualificationPolicy(self.ws, POLITICA_INICIAL, versao, LIMIAR_INICIAL)
+        nova = QualificationPolicy(self.ws, POLITICA_INICIAL, versao, self._nota_minima)
         historico.gravar_politica(nova)
         historico.ativar_politica(
             self.ws, POLITICA_INICIAL, versao, autor=AUTOR_DO_SISTEMA

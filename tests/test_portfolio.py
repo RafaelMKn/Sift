@@ -39,16 +39,13 @@ def test_primeira_leitura_cria_seed_fluxmind_no_workspace(tmp_path):
     assert ofertas[0]["descricao"] == (
         "Orquestra fluxos operacionais, atendimento e rotinas repetitivas em n8n sem trabalho manual"
     )
-    assert (
-        ofertas[0]["criterio_3"]
-        == "Operação possui processos digitais ou formulários de captação online"
-    )
-    assert ofertas[0]["criterio_7"] == (
-        "Operação evidencia volume de atendimentos, pedidos ou integrações entre canais"
-    )
+    assert ofertas[0]["criterios"] == [
+        "Operação possui processos digitais ou formulários de captação online",
+        "Operação evidencia volume de atendimentos, pedidos ou integrações entre canais",
+    ]
     arq = tmp_path / "workspace" / "portfolio.json"
     assert json.loads(arq.read_text(encoding="utf-8")) == {
-        "versao_esquema": 1,
+        "versao_esquema": 2,
         "ofertas": ofertas,
     }
 
@@ -68,8 +65,7 @@ def test_criar_persiste_entre_instancias_e_slug_colidido_recebe_sufixo(tmp_path)
         "nome": "Café & Dados",
         "categoria": "",
         "descricao": "Diagnóstico",
-        "criterio_3": "Tem CRM",
-        "criterio_7": "Vende online",
+        "criterios": ["Tem CRM", "Vende online"],
         "ativo": True,
         "ordem": 5,
         "versao_matriz": "v1",
@@ -114,8 +110,9 @@ def test_editar_arquivar_e_reativar_preserva_id_e_versiona_apenas_a_matriz(tmp_p
         b"{",
         b"\xff",
         b"[]",
-        b'{"versao_schema": 2, "ofertas": []}',
+        b'{"versao_schema": 3, "ofertas": []}',
         b'{"versao_schema": 1, "ofertas": [{}]}',
+        b'{"versao_esquema": 2, "ofertas": [{}]}',
     ],
 )
 def test_json_corrompido_nao_e_sobrescrito(tmp_path, conteudo):
@@ -139,7 +136,7 @@ def test_csv_com_bom_mescla_por_nome_reativa_e_nao_remove_ausentes(tmp_path):
         'automação de processos / n8n;"Nova; descrição, em português";Tem fluxo;Integra canais\r\n'
         'Nova oferta;"Descrição\r\nem duas linhas";Tem site;Tem equipe\r\n'
         f"{original[1]['nome']};{original[1]['descricao']};"
-        f"{original[1]['criterio_3']};{original[1]['criterio_7']}\r\n"
+        f"{';'.join(original[1]['criterios'])}\r\n"
     )
 
     assert portfolio.importar_csv(texto) == {
@@ -153,8 +150,7 @@ def test_csv_com_bom_mescla_por_nome_reativa_e_nao_remove_ausentes(tmp_path):
         "nome": "automação de processos / n8n",
         "ativo": True,
         "descricao": "Nova; descrição, em português",
-        "criterio_3": "Tem fluxo",
-        "criterio_7": "Integra canais",
+        "criterios": ["Tem fluxo", "Integra canais"],
         "versao_matriz": "v2",
     }
     assert ofertas[1:4] == original[1:]
@@ -162,8 +158,7 @@ def test_csv_com_bom_mescla_por_nome_reativa_e_nao_remove_ausentes(tmp_path):
         "id": "nova-oferta",
         "nome": "Nova oferta",
         "descricao": "Descrição\r\nem duas linhas",
-        "criterio_3": "Tem site",
-        "criterio_7": "Tem equipe",
+        "criterios": ["Tem site", "Tem equipe"],
         "categoria": "",
         "ativo": True,
         "ordem": 5,
@@ -213,16 +208,14 @@ def test_produtos_ativos_expoe_so_campos_de_analise_na_ordem(tmp_path):
             "nome": "Oferta inicial",
             "categoria": "Serviço",
             "descricao": "Descrição inicial",
-            "criterio_3": "C",
-            "criterio_7": "D",
+            "criterios": ["C", "D"],
             "versao_matriz": "v1",
         },
         {
             "nome": "Oferta final",
             "categoria": "",
             "descricao": "Descrição final",
-            "criterio_3": "A",
-            "criterio_7": "B",
+            "criterios": ["A", "B"],
             "versao_matriz": "v1",
         },
     ]

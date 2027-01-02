@@ -83,7 +83,7 @@ def test_backup_apagar_restaurar_preserva_leituras_e_hashes(saida, tmp_path, cap
     for rel, versao in (
         ("resultado.json", 2),
         ("workspace/config_ia.json", 2),
-        ("workspace/portfolio.json", 1),
+        ("workspace/portfolio.json", 2),
     ):
         restaurado = json.loads((saida / rel).read_text(encoding="utf-8"))
         assert restaurado["versao_esquema"] == versao, rel

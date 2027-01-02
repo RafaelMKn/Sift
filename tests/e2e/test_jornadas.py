@@ -82,8 +82,11 @@ def test_portfolio_cria_le_edita_e_arquiva_oferta(pagina: Page, app_url: str):
     portfolio.get_by_role("button", name="Nova oferta").click()
     portfolio.get_by_label("Nome", exact=True).fill(nome)
     portfolio.get_by_label("Descrição").fill("Organiza catálogos de lojas.")
-    portfolio.get_by_label("Critério 3").fill("Loja tem catálogo público.")
-    portfolio.get_by_label("Critério 7").fill("Loja atualiza o catálogo semanalmente.")
+    portfolio.get_by_label("Critério 1", exact=True).fill("Loja tem catálogo público.")
+    portfolio.get_by_role("button", name="Adicionar critério").click()
+    portfolio.get_by_label("Critério 2", exact=True).fill(
+        "Loja atualiza o catálogo semanalmente."
+    )
     portfolio.get_by_role("button", name="Salvar oferta").click()
 
     titulo = portfolio.get_by_role("heading", name=nome, exact=True)
@@ -105,6 +108,53 @@ def test_portfolio_cria_le_edita_e_arquiva_oferta(pagina: Page, app_url: str):
     pagina.reload()
     portfolio.get_by_label("Incluir arquivadas").check()
     expect(oferta.get_by_text("Arquivada", exact=True)).to_be_visible()
+
+
+def test_portfolio_com_dez_criterios_volta_inteiro_e_perde_um(
+    pagina: Page, app_url: str
+):
+    from playwright.sync_api import expect
+
+    pagina.goto(app_url)
+    pagina.get_by_role("link", name="Fit com portfólio").click()
+    pagina.get_by_role("button", name="Portfólio", exact=True).click()
+    portfolio = pagina.get_by_role("region", name="Portfólio")
+    nome = "Oferta E2E - dez critérios"
+    portfolio.get_by_role("button", name="Nova oferta").click()
+    portfolio.get_by_label("Nome", exact=True).fill(nome)
+    portfolio.get_by_label("Descrição").fill("Oferta sintética com dez sinais.")
+    portfolio.get_by_label("Critério 1", exact=True).fill("Sinal sintético 1")
+    adicionar = portfolio.get_by_role("button", name="Adicionar critério")
+    for numero in range(2, 11):
+        adicionar.press("Enter")
+        campo = portfolio.get_by_label(f"Critério {numero}", exact=True)
+        expect(campo).to_be_focused()
+        campo.fill(f"Sinal sintético {numero}")
+    expect(adicionar).to_be_disabled()
+    portfolio.get_by_role("button", name="Salvar oferta").click()
+
+    oferta = portfolio.get_by_role("listitem").filter(
+        has=pagina.get_by_role("heading", name=nome, exact=True)
+    )
+    expect(oferta).to_be_visible()
+    pagina.reload()
+    oferta.get_by_text("Ver todos os critérios").click()
+    expect(oferta.get_by_role("listitem")).to_have_count(10)
+
+    portfolio.get_by_role("button", name=f"Editar {nome}").click()
+    campos = portfolio.get_by_role("textbox", name=re.compile(r"^Critério \d+$"))
+    expect(campos).to_have_count(10)
+    portfolio.get_by_role("button", name="Remover critério 5").press("Enter")
+    quinto = portfolio.get_by_label("Critério 5", exact=True)
+    expect(quinto).to_be_focused()
+    expect(quinto).to_have_value("Sinal sintético 6")
+    portfolio.get_by_role("button", name="Salvar oferta").click()
+
+    expect(oferta).to_be_visible()
+    pagina.reload()
+    oferta.get_by_text("Ver todos os critérios").click()
+    expect(oferta.get_by_role("listitem")).to_have_count(9)
+    expect(oferta.get_by_text("Sinal sintético 5", exact=True)).to_have_count(0)
 
 
 def _nada_passa_da_largura(pagina: Page):

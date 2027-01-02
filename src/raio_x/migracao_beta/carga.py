@@ -14,6 +14,7 @@ com zero ou mais de uma, fica sem alvo, com os três vínculos de origem.
 """
 
 import hashlib
+import json
 import re
 from collections import Counter
 from collections.abc import Callable
@@ -36,6 +37,7 @@ from raio_x.migracao_beta.leitura import (
 )
 from raio_x.migracao_beta.relatorio import CHAVES_DE_CONTAGEM
 from raio_x.observacoes import ServicoObservacoes
+from raio_x.portfolio import oferta_da_versao_1
 
 POLITICA_FONTE = (
     "legado-beta"  # política de fonte das ocorrências e observações migradas
@@ -180,6 +182,21 @@ def _registro_mudou(
     return anterior != origem.sha256 and not anterior.startswith(RESUMO_APAGADO)
 
 
+def _mesma_oferta(gravada: str, lida: str) -> bool:
+    """A cópia guardada com o par antigo é a mesma oferta lida agora com a lista (#585).
+
+    Só a comparação converte; a cópia guardada não é regravada.
+    """
+    if gravada == lida:
+        return True
+    anterior: dict[str, object] = json.loads(gravada)
+    if not {"criterio_3", "criterio_7"} <= anterior.keys():
+        return False
+    convertida: dict[str, object] = oferta_da_versao_1(anterior)
+    atual: dict[str, object] = json.loads(lida)
+    return convertida == atual
+
+
 def conferir_sem_divergencia(
     inventario: Inventario, workspace_id: str, porta: ArmazenamentoMigracao
 ) -> None:
@@ -203,7 +220,7 @@ def conferir_sem_divergencia(
         gravado = porta.obter_oferta(workspace_id, oferta.oferta_id)
         if gravado is None or MARCADOR in gravado["registro"]:
             continue
-        if gravado["registro"] != oferta.registro:
+        if not _mesma_oferta(gravado["registro"], oferta.registro):
             mudaram.append(f"oferta {oferta.oferta_id!r}")
     if mudaram:
         amostra = ", ".join(mudaram[:5])

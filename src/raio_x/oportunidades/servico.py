@@ -44,12 +44,14 @@ from raio_x.oportunidades.entrada import (
     FitDaOferta,
     OfertaAnalisada,
     RegistroDoFit as RegistroDoFit,
+    ResultadoDoCriterio,
     _conferir_oferta,
     _sha256,
     chave_conferida,
     conferir_alvo,
     conferir_claims,
     conferir_entrada,
+    identidade_da_oferta,
     marca_do_claim,
     recusar,
     texto,
@@ -207,11 +209,15 @@ def _json(conteudo: object) -> str:
 
 
 def _sha_da_oferta(oferta: OfertaAnalisada) -> str:
-    return _sha256(asdict(oferta))
+    return _sha256(identidade_da_oferta(oferta))
 
 
 def _impressao(linhas: LinhasDaAnalise) -> str:
-    """SHA-256 de todas as linhas da análise, fora a própria impressão; a ordem não conta."""
+    """SHA-256 de todas as linhas da análise, fora a própria impressão; a ordem não conta.
+
+    A tabela dos critérios, mais nova que as outras (#584), só conta quando tem linha: a análise
+    gravada antes dela continua com a mesma impressão.
+    """
     return _sha256(
         {
             tabela: sorted(
@@ -219,6 +225,7 @@ def _impressao(linhas: LinhasDaAnalise) -> str:
                 for linha in lista
             )
             for tabela, lista in linhas.items()
+            if lista or tabela != "oportunidade_fit_criterio"
         }
     )
 
@@ -385,6 +392,16 @@ def _linhas(
         "oportunidade_fit_evidencia": [
             {**chave, "evidence_id": e} for e in fit.evidence_ids
         ],
+        "oportunidade_fit_criterio": [
+            {
+                **chave,
+                "posicao": p,
+                "criterio": c.texto,
+                "situacao": c.situacao,
+                "evidence_id": c.evidence_id,
+            }
+            for p, c in enumerate(oportunidade.fit_criterios, start=1)
+        ],
         "oportunidade_proposicao": [
             {
                 **chave,
@@ -478,6 +495,12 @@ def _oportunidade(linhas: LinhasDaAnalise, claims: dict[str, Claim]) -> Oportuni
         versao_regras=cabeca["versao_regras"],
         chave_de_entrada=cabeca["chave_de_entrada"],
         criada_em=cabeca["criada_em"],
+        fit_criterios=tuple(
+            ResultadoDoCriterio(x["criterio"], x["situacao"], x["evidence_id"])
+            for x in sorted(
+                linhas["oportunidade_fit_criterio"], key=lambda x: x["posicao"]
+            )
+        ),
     )
 
 
@@ -494,7 +517,7 @@ def _decisao_confere(oportunidade: Oportunidade) -> bool:
     entrada = EntradaDaAnalise(
         ws,
         alvo,
-        OfertaAnalisada(ws, oferta_id, "", "", "", "", "", ""),
+        OfertaAnalisada(ws, oferta_id, "", "", "", (), ""),
         FitDaOferta(
             ws, alvo, oferta_id, oportunidade.fit_estado, oportunidade.fit_nota
         ),

@@ -19,6 +19,7 @@ from raio_x.erros import ErroSift
 from raio_x.evidencias import (
     ArmazenamentoEvidencias,
     EstadoClaim,
+    Evidence,
     EvidenciaDoClaim,
     LeituraDeObservacoes,
     ServicoEvidencias,
@@ -189,6 +190,13 @@ class ContraindicacaoDoDossie(BaseModel):
     claim_ids: list[str]
 
 
+class CriterioDoDossie(BaseModel):
+    posicao: int
+    criterio: str
+    situacao: str = Field(description="`atende`, `nao_atende` ou `sem_informacao`.")
+    evidencia: EvidenciaDoDossie | None = Field(description="Nula em `sem_informacao`.")
+
+
 class AnaliseDoDossie(BaseModel):
     oportunidade_id: str
     criada_em: str
@@ -197,6 +205,9 @@ class AnaliseDoDossie(BaseModel):
     fit_estado: str
     fit_nota: int | None
     fit_evidencias: list[EvidenciaDoDossie]
+    fit_criterios: list[CriterioDoDossie] = Field(
+        default_factory=list, description="Vazia nas análises antigas."
+    )
     condicoes: list[str]
     contraindicacoes: list[ContraindicacaoDoDossie]
     briefing: BriefingDoDossie
@@ -420,28 +431,41 @@ def _oculta(
     return any(v.evidencia.restrita for v in historico)
 
 
-def _pela_politica(
-    portas: PortasDoDossie,
-    ws: str,
-    vinculo: EvidenciaDoClaim,
-    fonte_restrita: Callable[[str], bool],
-) -> EvidenciaDoClaim:
-    """A Evidence cuja política não libera a fonte vale como restrita (#414)."""
-    snapshot = portas.observacoes.obter_snapshot(ws, vinculo.evidencia.snapshot_id)
-    origem = snapshot and portas.observacoes.obter_ocorrencia(
-        ws, snapshot["occurrence_id"]
-    )
-    # Só um `False` explícito libera; sem a origem, a fonte é desconhecida.
-    if origem and fonte_restrita(str(origem["politica_fonte"])) is False:
-        return vinculo
-    return replace(vinculo, evidencia=replace(vinculo.evidencia, restrita=True))
+class _Fontes:
+    """O que a política diz de cada página, lida uma vez por pedido."""
+
+    def __init__(
+        self,
+        portas: PortasDoDossie,
+        ws: str,
+        fonte_restrita: Callable[[str], bool],
+    ) -> None:
+        self._observacoes = portas.observacoes
+        self._ws = ws
+        self._fonte_restrita = fonte_restrita
+        self._liberadas: dict[str, bool] = {}
+
+    def pela_politica(self, evidencia: Evidence) -> Evidence:
+        """A Evidence cuja política não libera a fonte vale como restrita (#414)."""
+        snapshot_id = evidencia.snapshot_id
+        if snapshot_id not in self._liberadas:
+            snapshot = self._observacoes.obter_snapshot(self._ws, snapshot_id)
+            origem = snapshot and self._observacoes.obter_ocorrencia(
+                self._ws, snapshot["occurrence_id"]
+            )
+            # Só um `False` explícito libera; sem a origem, a fonte é desconhecida.
+            self._liberadas[snapshot_id] = origem is not None and (
+                self._fonte_restrita(str(origem["politica_fonte"])) is False
+            )
+        if self._liberadas[snapshot_id]:
+            return evidencia
+        return replace(evidencia, restrita=True)
 
 
 def _evidencia(
-    vinculo: EvidenciaDoClaim, oculta: bool, substituida: bool, regra: _Regra
+    e: Evidence, *, sustenta: bool, oculta: bool, substituida: bool, regra: _Regra
 ) -> EvidenciaDoDossie:
     """De um valor oculto, nem a leitura antiga sai: o trecho dela o repetiria."""
-    e = vinculo.evidencia
     aberta = not oculta and not e.restrita and e.trecho is not None
     aberta = aberta and not regra.veda(e.trecho) and not regra.veda(e.url_origem)
     bloqueada = regra.contato_na_prova(e.trecho, e.url_origem)
@@ -452,7 +476,7 @@ def _evidencia(
         endereco=mascarar_cpf_no_nome(e.url_origem) if aberta else None,
         coletada_em=e.coletada_em,
         restrita=not aberta,
-        sustenta=vinculo.ref.relevancia is Veredito.SUSTENTA,
+        sustenta=sustenta,
         substituida=substituida,
         contato_bloqueado=bloqueada,
     )
@@ -466,6 +490,8 @@ class _Lidas:
     ocultas: set[str]
     evidencias: dict[str, EvidenciaDoDossie]
     snapshots: set[str]
+    #: Cada Evidence lida neste pedido, como o banco a guarda.
+    gravadas: dict[str, Evidence] = field(default_factory=dict)
     #: As situações de cada alvo, para a cobertura por rubrica.
     situacoes: dict[Alvo, list[SituacaoDoClaim]] = field(default_factory=dict)
 
@@ -476,7 +502,7 @@ def _ler_afirmacoes(
     ws: str,
     alvos: list[Alvo],
     politica: PoliticaFrescor,
-    fonte_restrita: Callable[[str], bool],
+    fontes: _Fontes,
     *,
     regra: _Regra,
 ) -> _Lidas:
@@ -488,8 +514,11 @@ def _ler_afirmacoes(
             situacao = _situacao(servico, ws, claim_id, politica)
             lidas.situacoes.setdefault(alvo, []).append(situacao)
             vinculos = servico.evidencias_do_claim(ws, claim_id)
+            lidas.gravadas.update(
+                {v.evidencia.evidence_id: v.evidencia for v in vinculos}
+            )
             atuais, historico = (
-                [_pela_politica(portas, ws, v, fonte_restrita) for v in grupo]
+                [replace(v, evidencia=fontes.pela_politica(v.evidencia)) for v in grupo]
                 for grupo in (situacao.evidencias, vinculos)
             )
             _ler_afirmacao(situacao, atuais, historico, grupos, lidas, regra=regra)
@@ -552,7 +581,13 @@ def _ler_afirmacao(
         lidas.ocultas.add(claim_id)
     vigentes = {v.ref.evidence_id for v in atuais}
     evidencias = [
-        _evidencia(v, oculta, v.ref.evidence_id not in vigentes, regra)
+        _evidencia(
+            v.evidencia,
+            sustenta=v.ref.relevancia is Veredito.SUSTENTA,
+            oculta=oculta,
+            substituida=v.ref.evidence_id not in vigentes,
+            regra=regra,
+        )
         for v in vinculos
     ]
     lidas.evidencias.update({e.evidence_id: e for e in evidencias})
@@ -617,7 +652,66 @@ def _briefing(
     )
 
 
-def _analise(analise: AnaliseGravada, lidas: _Lidas, regra: _Regra) -> AnaliseDoDossie:
+def _trecho_na_pagina_de_origem(e: Evidence) -> tuple[str, str]:
+    """O mesmo trecho da mesma página, qualquer que seja o identificador."""
+    return (e.url_origem, e.trecho_sha256)
+
+
+def _das_notas(
+    servico: ServicoEvidencias,
+    ws: str,
+    analises: list[AnaliseGravada],
+    lidas: _Lidas,
+    fontes: _Fontes,
+    regra: _Regra,
+) -> dict[str, EvidenciaDoDossie]:
+    """As Evidences que a nota de cada análise cita, ligadas ou não a uma afirmação.
+
+    O que sai oculto numa afirmação sai oculto na nota.
+    """
+    ocultas = {i for i, e in lidas.evidencias.items() if e.restrita}
+    trechos = {_trecho_na_pagina_de_origem(lidas.gravadas[i]) for i in ocultas}
+    citadas: dict[str, None] = {}
+    for a in analises:
+        citadas.update(dict.fromkeys(a.fit.evidence_ids))
+        citadas.update(
+            dict.fromkeys(
+                c.evidence_id
+                for c in a.oportunidade.fit_criterios
+                if c.evidence_id is not None
+            )
+        )
+    saida = {}
+    for evidence_id in citadas:
+        e = lidas.gravadas.get(evidence_id) or servico.obter_evidencia(ws, evidence_id)
+        if e is None:
+            continue
+        oculta = evidence_id in ocultas or _trecho_na_pagina_de_origem(e) in trechos
+        # Ligada a uma afirmação, a Evidence leva as marcas lidas lá.
+        lida = lidas.evidencias.get(evidence_id)
+        if lida is None:
+            saida[evidence_id] = _evidencia(
+                fontes.pela_politica(e),
+                sustenta=True,
+                oculta=oculta,
+                substituida=False,
+                regra=regra,
+            )
+        elif oculta:
+            saida[evidence_id] = lida.model_copy(
+                update={"trecho": None, "endereco": None, "restrita": True}
+            )
+        else:
+            saida[evidence_id] = lida
+    return saida
+
+
+def _analise(
+    analise: AnaliseGravada,
+    notas: dict[str, EvidenciaDoDossie],
+    lidas: _Lidas,
+    regra: _Regra,
+) -> AnaliseDoDossie:
     o = analise.oportunidade
     return AnaliseDoDossie(
         oportunidade_id=o.oportunidade_id,
@@ -626,10 +720,15 @@ def _analise(analise: AnaliseGravada, lidas: _Lidas, regra: _Regra) -> AnaliseDo
         motivos=[m.value for m in o.motivos],
         fit_estado=o.fit_estado,
         fit_nota=o.fit_nota,
-        fit_evidencias=[
-            lidas.evidencias[i]
-            for i in analise.fit.evidence_ids
-            if i in lidas.evidencias
+        fit_evidencias=[notas[i] for i in analise.fit.evidence_ids if i in notas],
+        fit_criterios=[
+            CriterioDoDossie(
+                posicao=posicao,
+                criterio=regra.texto(c.texto),
+                situacao=c.situacao,
+                evidencia=None if c.evidence_id is None else notas.get(c.evidence_id),
+            )
+            for posicao, c in enumerate(o.fit_criterios, 1)
         ],
         condicoes=[regra.texto(c) for c in o.condicoes],
         contraindicacoes=[
@@ -644,32 +743,36 @@ def _analise(analise: AnaliseGravada, lidas: _Lidas, regra: _Regra) -> AnaliseDo
 
 
 def _ofertas(
-    portas: PortasDoDossie,
     servico: ServicoOportunidades,
+    evidencias: ServicoEvidencias,
     ws: str,
     alvos: list[Alvo],
     nomes: dict[str, str],
     lidas: _Lidas,
+    fontes: _Fontes,
     regra: _Regra,
 ) -> list[OfertaDoDossie]:
     """Só o que é desta empresa: um alvo e uma oferta do Portfólio por leitura (#431).
 
     O Portfólio arquiva e não apaga, então `nomes`, com as arquivadas, cobre toda oferta.
     """
-    saida = []
-    for alvo in alvos:
-        for oferta_id, nome in sorted(nomes.items()):
-            analises = servico.historico(ws, alvo, oferta_id)
-            if analises:
-                saida.append(
-                    OfertaDoDossie(
-                        oferta_id=oferta_id,
-                        nome=nome,
-                        establishment_id=_unidade(alvo),
-                        analises=[_analise(a, lidas, regra) for a in analises],
-                    )
-                )
-    return saida
+    historicos = [
+        (alvo, oferta_id, nome, analises)
+        for alvo in alvos
+        for oferta_id, nome in sorted(nomes.items())
+        if (analises := servico.historico(ws, alvo, oferta_id))
+    ]
+    todas = [a for *_, analises in historicos for a in analises]
+    notas = _das_notas(evidencias, ws, todas, lidas, fontes, regra)
+    return [
+        OfertaDoDossie(
+            oferta_id=oferta_id,
+            nome=nome,
+            establishment_id=_unidade(alvo),
+            analises=[_analise(a, notas, lidas, regra) for a in analises],
+        )
+        for alvo, oferta_id, nome, analises in historicos
+    ]
 
 
 def _bloqueio_ativo(
@@ -824,13 +927,14 @@ def montar(
             return None
         evidencias, oportunidades = _servicos(portas, agora)
         regra = _regra(base, portas, workspace_id, company_id, alvos, sem_endereco)
+        fontes = _Fontes(portas, workspace_id, base.fonte_restrita)
         lidas = _ler_afirmacoes(
             portas,
             evidencias,
             workspace_id,
             alvos,
             politica,
-            base.fonte_restrita,
+            fontes,
             regra=regra,
         )
         avaliacoes = base.avaliar and base.avaliar(portas, workspace_id, alvos, agora())
@@ -847,7 +951,14 @@ def montar(
             edicao_habilitada=base.edicao_habilitada,
             afirmacoes=lidas.afirmacoes,
             ofertas=_ofertas(
-                portas, oportunidades, workspace_id, alvos, nomes, lidas, regra
+                oportunidades,
+                evidencias,
+                workspace_id,
+                alvos,
+                nomes,
+                lidas,
+                fontes,
+                regra,
             ),
             linha_do_tempo=_linha_do_tempo(investigacoes),
             investigacoes=[

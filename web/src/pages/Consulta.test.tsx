@@ -160,7 +160,7 @@ it("acompanha a URL com um único disparo no StrictMode e exibe o Raio-X ao conc
     );
     // biome-ignore lint/style/noNonNullAssertion: asserção de teste: valor nulo falha o teste
     const etapa = screen
-      .getByText("Coleta da página")
+      .getByText("Coleta das páginas")
       .closest<HTMLElement>("li")!;
     expect(within(etapa).getByText("Em andamento")).toBeVisible();
     expect(etapa).toHaveAttribute("aria-current", "step");

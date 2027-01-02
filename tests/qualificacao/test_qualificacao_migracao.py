@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from checks_da_0022 import com_os_checks_da_0022
 from gatilhos_da_0020 import sem_os_trocados
 from qualificacao_gravada_suporte import (
     EMAIL,
@@ -107,6 +108,7 @@ def _anterior(tmp_path: Path, ultima: str) -> Path:
                 "0019_preparacao_por_empresa",
                 "0020_exclusao_de_contato",
                 "0021_icp_historico",
+                "0022_escala_e_criterios_do_fit",
             ],
         ),
         (
@@ -121,6 +123,7 @@ def _anterior(tmp_path: Path, ultima: str) -> Path:
                 "0019_preparacao_por_empresa",
                 "0020_exclusao_de_contato",
                 "0021_icp_historico",
+                "0022_escala_e_criterios_do_fit",
             ],
         ),
     ],
@@ -139,7 +142,7 @@ def test_issue_319_banco_anterior_chega_ao_esquema_do_banco_novo(
     assert sqlite_db.aplicar_migracoes(antigo, PASTA) == faltam
     sqlite_db.aplicar_migracoes(novo, PASTA)
     assert _esquema(antigo) == _esquema(novo)
-    assert sem_os_trocados(antes) <= set(antigo.iterdump())
+    assert com_os_checks_da_0022(sem_os_trocados(antes)) <= set(antigo.iterdump())
     assert antigo.execute("PRAGMA foreign_key_check").fetchall() == []
     assert sqlite_db.aplicar_migracoes(antigo, PASTA) == []
 
@@ -159,18 +162,34 @@ def test_issue_319_falha_no_meio_da_0013_desfaz_tudo(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("trecho", "membros"),
+    ("tabela", "trecho", "membros"),
     [
-        (r"gate IN \(([^)]*)\)", {g.value for g in Gate}),
-        (r"resultado IN \(([^)]*)\)", {r.value for r in Resultado}),
+        ("gate_result", r"gate IN \(([^)]*)\)", {g.value for g in Gate}),
+        ("gate_result", r"resultado IN \(([^)]*)\)", {r.value for r in Resultado}),
         # `stale` é calculado na leitura.
-        (r"estado IN \(([^)]*)\)", {e.value for e in Estado} - {"stale"}),
+        (
+            "qualification",
+            r"estado IN \(([^)]*)\)",
+            {e.value for e in Estado} - {"stale"},
+        ),
         # O limiar 0 liberaria o Fit proibido.
-        (r"limiar_de_fit IN \(([^)]*)\)", {str(n) for n in ESCALA_DO_FIT[1:]}),
+        (
+            "qualification_policy",
+            r"limiar_de_fit IN \(([^)]*)\)",
+            {str(n) for n in ESCALA_DO_FIT[1:]},
+        ),
     ],
 )
-def test_issue_319_dominios_fechados_do_banco_sao_os_das_regras(trecho, membros):
-    achado = re.search(trecho, ARQUIVO.read_text(encoding="utf-8"))
+def test_issue_319_dominios_fechados_do_banco_sao_os_das_regras(
+    tabela, trecho, membros
+):
+    # Vale o texto do banco migrado: a 0022 (#584) troca o `CHECK` do limiar.
+    conexao = sqlite3.connect(":memory:", isolation_level=None)
+    sqlite_db.aplicar_migracoes(conexao, PASTA)
+    (texto,) = conexao.execute(
+        "SELECT sql FROM sqlite_master WHERE name = ?", (tabela,)
+    ).fetchone()
+    achado = re.search(trecho, texto)
     assert achado is not None
     assert set(re.findall(r"[a-z_0-9]+", achado[1])) == membros
 
@@ -538,7 +557,7 @@ def test_issue_319_icp_fora_do_contrato_e_recusado(banco, troca, motivo):
         _inserir(conexao, "icp", icp)
 
 
-@pytest.mark.parametrize("limiar", [0, 2, 11, None])
+@pytest.mark.parametrize("limiar", [0, 11, 2.5, None])
 def test_issue_319_limiar_fora_da_escala_e_recusado_pelo_banco(banco, limiar):
     linha = {
         "workspace_id": WS_A,

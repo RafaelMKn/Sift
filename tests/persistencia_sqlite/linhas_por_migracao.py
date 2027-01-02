@@ -894,6 +894,67 @@ _HISTORICO_DO_ICP: list[Linha] = [
     ),
 ]
 
+_CRITERIOS = {"oportunidade_id": "opo-2"}
+# Uma análise com o resultado por critério (#584): atende, não atende e sem informação dão nota 3.
+_ESCALA_E_CRITERIOS: list[Linha] = [
+    (
+        "oportunidade",
+        {
+            **_CRITERIOS,
+            "alvo_tipo": "company",
+            "alvo_id": "emp-1",
+            "oferta_id": "of-1",
+            "oferta_sha256": _sha("oferta"),
+            "chave_de_entrada": _sha("entrada com critérios"),
+            "chave_da_ia": "sem_ia",
+            "versao_regras": "1",
+            "estado": "fundamentada",
+            "motivos": '["completa"]',
+            "criada_em": EM,
+            "conteudo_sha256": _sha("análise com critérios"),
+        },
+    ),
+    (
+        "oportunidade_fit",
+        {
+            **_CRITERIOS,
+            "estado": "pontuado",
+            "nota": 3,
+            "chave_do_fit": _sha("fit com critérios"),
+            "codigo": "fit_sintetico",
+        },
+    ),
+    ("oportunidade_fit_evidencia", {**_CRITERIOS, "evidence_id": "cev-1"}),
+    *(
+        (
+            "oportunidade_fit_criterio",
+            {
+                **_CRITERIOS,
+                "posicao": posicao,
+                "criterio": f"Critério sintético {posicao}. {TEXTO}",
+                "situacao": situacao,
+                "evidence_id": evidencia,
+            },
+        )
+        for posicao, situacao, evidencia in (
+            (1, "atende", "cev-1"),
+            (2, "nao_atende", "cev-1"),
+            (3, "sem_informacao", None),
+        )
+    ),
+    (
+        "oportunidade_proposicao",
+        {
+            **_CRITERIOS,
+            "codigo": "sem_ia",
+            "hipotese": TEXTO,
+            "pergunta": TEXTO,
+            "condicoes": "[]",
+        },
+    ),
+    ("oportunidade_vigencia", {**_CRITERIOS, "sequencia": 2, "em": DEPOIS}),
+]
+
 LINHAS: dict[str, list[Linha]] = {
     "0001_fundacao": _FUNDACAO,
     "0002_migracao_beta": _MIGRACAO_BETA,
@@ -933,6 +994,7 @@ LINHAS: dict[str, list[Linha]] = {
     "0018_confirmacao_de_site": _CONFIRMACOES,
     "0020_exclusao_de_contato": _EXCLUSOES,
     "0021_icp_historico": _HISTORICO_DO_ICP,
+    "0022_escala_e_criterios_do_fit": _ESCALA_E_CRITERIOS,
 }
 LINHAS_DE_SNAPSHOTS: dict[str, list[Linha]] = {
     "0001_conteudo": [

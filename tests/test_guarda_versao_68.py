@@ -816,7 +816,7 @@ def test_issue_68_sift_rodar_real_nao_ecoa_a_versao_de_config_ia(tmp_path, valor
         (
             "workspace/portfolio.json",
             "portfolio.json",
-            1,
+            2,
             lambda v: json.dumps({"versao_esquema": v, "ofertas": []}).encode(),
         ),
     ],

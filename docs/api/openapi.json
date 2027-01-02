@@ -106,6 +106,14 @@
             "title": "Estado",
             "type": "string"
           },
+          "fit_criterios": {
+            "description": "Vazia nas análises antigas.",
+            "items": {
+              "$ref": "#/components/schemas/CriterioDoDossie"
+            },
+            "title": "Fit Criterios",
+            "type": "array"
+          },
           "fit_estado": {
             "title": "Fit Estado",
             "type": "string"
@@ -1003,6 +1011,42 @@
         "title": "CriterioDaProposta",
         "type": "object"
       },
+      "CriterioDoDossie": {
+        "properties": {
+          "criterio": {
+            "title": "Criterio",
+            "type": "string"
+          },
+          "evidencia": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvidenciaDoDossie"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nula em `sem_informacao`."
+          },
+          "posicao": {
+            "title": "Posicao",
+            "type": "integer"
+          },
+          "situacao": {
+            "description": "`atende`, `nao_atende` ou `sem_informacao`.",
+            "title": "Situacao",
+            "type": "string"
+          }
+        },
+        "required": [
+          "posicao",
+          "criterio",
+          "situacao",
+          "evidencia"
+        ],
+        "title": "CriterioDoDossie",
+        "type": "object"
+      },
       "DescarteAgrupado": {
         "properties": {
           "codigo": {
@@ -1527,6 +1571,7 @@
       },
       "EdicaoOferta": {
         "additionalProperties": false,
+        "description": "`criterios` troca a lista inteira; `criterio_3` e `criterio_7`, o 1º e o 2º.",
         "properties": {
           "ativo": {
             "title": "Ativo",
@@ -1537,12 +1582,24 @@
             "type": "string"
           },
           "criterio_3": {
+            "description": "Mantido por compatibilidade: o 1º item de `criterios`. Não envie junto com `criterios`.",
             "title": "Criterio 3",
             "type": "string"
           },
           "criterio_7": {
+            "description": "Mantido por compatibilidade: o 2º item de `criterios`. Não envie junto com `criterios`.",
             "title": "Criterio 7",
             "type": "string"
+          },
+          "criterios": {
+            "description": "De 1 a 10 critérios, sem repetir.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Criterios",
+            "type": "array"
           },
           "descricao": {
             "title": "Descricao",
@@ -3336,18 +3393,31 @@
       },
       "NovaOferta": {
         "additionalProperties": false,
+        "description": "Informe `criterios` ou o par `criterio_3` e `criterio_7`, nunca os dois.",
         "properties": {
           "categoria": {
             "title": "Categoria",
             "type": "string"
           },
           "criterio_3": {
+            "description": "Mantido por compatibilidade: o 1º item de `criterios`. Não envie junto com `criterios`.",
             "title": "Criterio 3",
             "type": "string"
           },
           "criterio_7": {
+            "description": "Mantido por compatibilidade: o 2º item de `criterios`. Não envie junto com `criterios`.",
             "title": "Criterio 7",
             "type": "string"
+          },
+          "criterios": {
+            "description": "De 1 a 10 critérios, sem repetir.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Criterios",
+            "type": "array"
           },
           "descricao": {
             "title": "Descricao",
@@ -3364,9 +3434,7 @@
         },
         "required": [
           "nome",
-          "descricao",
-          "criterio_3",
-          "criterio_7"
+          "descricao"
         ],
         "title": "NovaOferta",
         "type": "object"

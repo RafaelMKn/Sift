@@ -147,8 +147,7 @@ def mensagem(entrada: EntradaDaAnalise, claim_ids: tuple[str, ...]) -> str:
             "nome": oferta.nome,
             "categoria": oferta.categoria,
             "descricao": oferta.descricao,
-            "criterio_3": oferta.criterio_3,
-            "criterio_7": oferta.criterio_7,
+            "criterios": list(oferta.criterios),
         },
         "claims": [
             {

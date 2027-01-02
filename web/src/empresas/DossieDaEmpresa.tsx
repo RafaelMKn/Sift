@@ -9,6 +9,12 @@ import {
   useState,
 } from "react";
 import { useCarregar } from "../hooks";
+import { ResultadosDosCriterios } from "../pages/fit/Criterios";
+import {
+  AVISO_DE_CRITERIOS_ANTIGOS,
+  contaDaNota,
+  deCriteriosAntigos,
+} from "../pages/fit/conta";
 import { Acoes } from "./acoes/Acoes";
 import { useLeituraAtiva } from "./acoes/useLeituraAtiva";
 import { Briefing } from "./BriefingDoDossie";
@@ -20,7 +26,7 @@ import {
   type Dossie,
   type OfertaDoDossie,
 } from "./dossie";
-import { Evidencias } from "./Evidencias";
+import { ConteudoDaEvidencia, Evidencias } from "./Evidencias";
 import { Cobertura, ListaDeGates } from "./Gates";
 import { LinhaDoTempo } from "./LinhaDoTempo";
 import { dia, TEXTO_BLOQUEADO } from "./rotulos";
@@ -125,15 +131,45 @@ function Rubricas({
   );
 }
 
-function Fit({ analise }: { analise: Analise }) {
+function Fit({ analise, de }: { analise: Analise; de: string }) {
+  const criterios = analise.fit_criterios;
+  const conta = contaDaNota(
+    analise.fit_estado,
+    analise.fit_nota,
+    criterios.map((c) => c.situacao),
+  );
+  const nota =
+    analise.fit_nota === null ? null : `nota ${analise.fit_nota} de 10`;
+  // O que já aparece no critério não se repete na gaveta de evidências.
+  const nosCriterios = new Set(criterios.map((c) => c.evidencia?.evidence_id));
+  const outras = analise.fit_evidencias.filter(
+    (e) => !nosCriterios.has(e.evidence_id),
+  );
   return (
     <div>
       <h4>Fit com a oferta</h4>
       <p>
-        {rotuloDoFit(analise.fit_estado)}
-        {analise.fit_nota !== null && ` · nota ${analise.fit_nota} de 10`}
+        {[rotuloDoFit(analise.fit_estado), conta ?? nota]
+          .filter(Boolean)
+          .join(" · ")}
       </p>
-      <Evidencias evidencias={analise.fit_evidencias} de="Fit com a oferta" />
+      {deCriteriosAntigos(analise.fit_estado, criterios.length) && (
+        <p className="muted">{AVISO_DE_CRITERIOS_ANTIGOS}</p>
+      )}
+      <ResultadosDosCriterios
+        rotulo={`Resultado por critério de ${de}`}
+        resultados={criterios.map((c) => ({
+          numero: c.posicao,
+          texto: c.criterio,
+          situacao: c.situacao,
+          prova: c.situacao !== "sem_informacao" && c.evidencia && (
+            <ConteudoDaEvidencia e={c.evidencia} />
+          ),
+        }))}
+      />
+      {(criterios.length === 0 || outras.length > 0) && (
+        <Evidencias evidencias={outras} de="Fit com a oferta" />
+      )}
     </div>
   );
 }
@@ -189,17 +225,16 @@ interface Contexto {
 function Oferta({ oferta, c }: { oferta: OfertaDoDossie; c: Contexto }) {
   const vigente = oferta.analises.at(-1);
   if (!vigente) return null;
+  const titulo = `${oferta.nome ?? oferta.oferta_id} · ${c.dono(oferta.establishment_id)}`;
   return (
     <li className="emp-analise">
-      <h3>
-        {oferta.nome ?? oferta.oferta_id} · {c.dono(oferta.establishment_id)}
-      </h3>
+      <h3>{titulo}</h3>
       <p>
         {rotuloDaOportunidade(vigente.estado)} · analisada em{" "}
         <time dateTime={vigente.criada_em}>{dia(vigente.criada_em)}</time>
       </p>
       <p className="muted">{vigente.motivos.map(rotuloDoMotivo).join("; ")}</p>
-      <Fit analise={vigente} />
+      <Fit analise={vigente} de={titulo} />
       <Ressalvas analise={vigente} afirmacoes={c.dossie.afirmacoes} />
       <Briefing
         empresa={c.id}

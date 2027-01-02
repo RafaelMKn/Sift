@@ -67,7 +67,7 @@ Campos: `uf`, `municipio_codigo`, `cnae_principal`, `perfil_social`, `telefone`,
 
 **Leitura em lote (#471).** A meta, a listagem, a lista de acionáveis e a contagem da prospecção leem por tabela o que todos os alvos pedidos consultam (`db/sqlite_em_lote.py`) e respondem dessa memória, que vale só para aquele pedido. O Domínio é o mesmo: o que não foi adiantado é lido na hora, uma vez. O número de consultas não cresce com o número de alvos.
 
-- **Política:** vale a ativa do Workspace, de quem quer que seja. Sem nenhuma, o serviço cria `politica` (limiar 7) na próxima versão livre, com autor `sistema`, e ativa. Rascunho de pessoa fica como está.
+- **Política:** vale a ativa do Workspace, de quem quer que seja. Sem nenhuma, o serviço cria `politica`, com o limiar de `nota_minima_inicial` (`qualificacao.json`), na próxima versão livre, com autor `sistema`, e ativa. Rascunho de pessoa fica como está, e mudar a configuração não muda a política que já existe.
 - **Domínio:** com vários domínios lidos, o bloqueado é o conferido.
 - **Sem site:** nada do que é gravado hoje diz que a empresa não tem site, então domínio ausente é desconhecido.
 - **Fit e abordagem:** só entram as Evidences do próprio registro de Fit, e só com Fit pontuado.

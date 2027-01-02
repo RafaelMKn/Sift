@@ -37,10 +37,24 @@ export interface Pendencia {
   dimensao: Dimensao | "linha";
   motivo: string;
 }
+export type SituacaoDoCriterio = "atende" | "nao_atende" | "sem_informacao";
+export interface CriterioDoFit {
+  /** Posição na oferta, de 1 a 10. */
+  numero: number;
+  texto: string;
+  situacao: SituacaoDoCriterio;
+  /** Nulos em `sem_informacao`. */
+  trecho: string | null;
+  fonte: string | null;
+  motivo: string | null;
+}
 export interface FitProduto {
   produto: string;
   estado: "pontuado" | "proibido" | "revisao" | "sem_dados";
-  nota: 0 | 1 | 3 | 7 | 10 | null;
+  /** De 0 a 10. Nota 0 não quer dizer proibido: quem decide é o `estado`. */
+  nota: number | null;
+  /** Um por critério da oferta. Vazia em proibido e revisão; ausente no registro antigo. */
+  criterios?: CriterioDoFit[] | null;
   criterio_alcancado?: string | null;
   por_que?: string | null;
   por_que_nao?: string | null;
@@ -148,17 +162,18 @@ export interface Produto {
   descricao: string;
   criterio_3: string;
   criterio_7: string;
+  /** Os critérios da oferta, na ordem dela. */
+  criterios?: string[];
   versao_matriz: string;
 }
 export interface Oferta extends Produto {
   id: string;
   ativo: boolean;
   ordem: number;
+  /** De 1 a 10, na ordem da oferta. O par antigo repete os dois primeiros. */
+  criterios: string[];
 }
-export type NovaOferta = Pick<
-  Oferta,
-  "nome" | "descricao" | "criterio_3" | "criterio_7"
-> &
+export type NovaOferta = Pick<Oferta, "nome" | "descricao" | "criterios"> &
   Partial<Pick<Oferta, "categoria" | "ordem">>;
 export type EdicaoOferta = Partial<NovaOferta & Pick<Oferta, "ativo">>;
 export interface ResultadoImportacaoPortfolio {

@@ -7,9 +7,12 @@ que o outro já ocultava.
 
 from __future__ import annotations
 
+import functools
 import html
+import itertools
 import re
 import unicodedata
+from array import array
 from collections.abc import Callable, Iterable, Iterator
 from urllib.parse import unquote
 
@@ -111,9 +114,16 @@ _ESCAPE = re.compile(
     r"|(?P<entidade>&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z]{2,8});)"
     r"|(?P<marca></?[A-Za-z][^<>]{0,40}>)"
     r"|(?P<espaco>\s+)"
+    # ASCII visível que não começa escape, entidade, marca nem máscara: lê-se como está,
+    # o trecho inteiro de uma vez.
+    rf"|(?P<simples>(?:[!-$'-)+-;=-~]++|\*(?!{re.escape(CPF_MASCARA[1:])}))++)"
     r"|(?P<outro>.)",
     re.S,
 )
+
+
+# Decimal que não é ASCII.
+_DECIMAL_DE_OUTRA_ESCRITA = re.compile(r"[^\D0-9]")
 
 
 def _copia_de_busca(nome: str) -> str:
@@ -121,21 +131,26 @@ def _copia_de_busca(nome: str) -> str:
     # continua correspondendo à original, inclusive em nomes com grafias mistas.
     if nome.isascii():
         return nome
-    return "".join(str(int(c)) if c.isdecimal() else c for c in nome)
+    return _DECIMAL_DE_OUTRA_ESCRITA.sub(lambda a: str(int(a[0])), nome)
 
 
 def _ler(achado: re.Match[str]) -> str:
     """O trecho como se lê: sem escape, largura cheia nem caractere invisível."""
-    trecho = achado.group()
     if achado.lastgroup == "mascara":
         return "¤"
     if achado.lastgroup == "marca":
         return ""
     if achado.lastgroup == "espaco":
         return " "
-    if achado.lastgroup == "url":
+    return _ler_trecho(achado.lastgroup or "", achado.group())
+
+
+# Escapes, entidades e caracteres fora do ASCII. A memória comporta uma página extra inteira.
+@functools.lru_cache(maxsize=16384)
+def _ler_trecho(tipo: str, trecho: str) -> str:
+    if tipo == "url":
         trecho = unquote(trecho)
-    elif achado.lastgroup == "entidade":
+    elif tipo == "entidade":
         trecho = html.unescape(trecho)
     return "".join(_ler_caractere(c) for c in trecho)
 
@@ -151,26 +166,42 @@ def _ler_caractere(c: str) -> str:
     )
 
 
-def _copia_legivel(nome: str) -> tuple[str, list[int], list[int]]:
+def _copia_legivel(nome: str) -> tuple[str, array[int], array[int]]:
     """A cópia e, para cada caractere dela, onde começa e termina no original."""
     partes: list[str] = []
-    inicios: list[int] = []
-    fins: list[int] = []
+    # Posições em vetor de inteiros: uma lista gastaria várias vezes mais memória.
+    inicios = array("I")
+    fins = array("I")
     for achado in _ESCAPE.finditer(nome):
-        lido = _ler(achado)
+        de, ate = achado.span()
+        simples = achado.lastgroup == "simples"
+        lido = achado.group() if simples else _ler(achado)
         partes.append(lido)
-        inicios.extend([achado.start()] * len(lido))
-        fins.extend([achado.end()] * len(lido))
+        if len(lido) == 1:
+            # O caso mais comum fora do trecho simples: sem criar um iterador por caractere.
+            inicios.append(de)
+            fins.append(ate)
+        elif simples:
+            # O trecho inteiro de uma vez, com uma posição por caractere.
+            inicios.extend(range(de, ate))
+            fins.extend(range(de + 1, ate + 1))
+        else:
+            inicios.extend(itertools.repeat(de, len(lido)))
+            fins.extend(itertools.repeat(ate, len(lido)))
     return "".join(partes), inicios, fins
+
+
+_ALGARISMOS = frozenset("0123456789")
 
 
 def _parcial_valido(achado: re.Match[str], sinais: str) -> bool:
     """Exige dígito e ocultação. Bloco misturado só vale com os pontos do CPF."""
     blocos = achado.group("a", "b", "c", "d")
     texto = "".join(blocos)
-    if not any(c in sinais for c in texto) or not any(c in "0123456789" for c in texto):
+    marcas = frozenset(sinais)
+    if marcas.isdisjoint(texto) or _ALGARISMOS.isdisjoint(texto):
         return False
-    inteiros = all(b.isdecimal() or all(c in sinais for c in b) for b in blocos)
+    inteiros = all(b.isdecimal() or marcas.issuperset(b) for b in blocos)
     return inteiros or ("." in achado["s1"] and "." in achado["s2"])
 
 
@@ -185,7 +216,7 @@ def _cpf_parcial(achado: re.Match[str]) -> bool:
 def _inicio_plausivel(achado: re.Match[str]) -> bool:
     """Um ou dois sinais no começo não podem ser o fim de uma palavra ou de um código."""
     a, b, c = achado.group("a", "b", "c")
-    if len(a) >= 3 or not all(x in _SINAIS for x in a):
+    if len(a) >= 3 or a.strip(_SINAIS):
         return True
     antes = achado.string[max(0, achado.start() - 1) : achado.start()]
     return (b + c).isdecimal() and not antes.isalpha()
@@ -275,26 +306,45 @@ def _substituir(nome: str, trechos: list[Trecho]) -> str:
     return "".join(partes)
 
 
-def _ocultos(nome: str, regras: tuple[Regra, ...]) -> list[Trecho]:
+def _ocultos(
+    nome: str, regras: tuple[Regra, ...], lidos: dict[tuple[Regra, str], list[Trecho]]
+) -> list[Trecho]:
     """Os trechos do texto original que um conjunto de regras oculta até estabilizar."""
     # Repete até estabilizar: trocar uma sequência pode deixar a vizinha como cadeia própria
     # (`<CPF> <9 dígitos>`). Cada volta relê o texto; sem limite, uma repetição longa
     # custaria o quadrado do tamanho. Passado o limite, oculta tudo.
     texto = nome
-    origem = [(i, i + 1) for i in range(len(nome))]
+    # Onde cada caractere de `texto` começa e termina no original. Só passam a existir na
+    # primeira troca: sem achado, o texto não muda.
+    comecos = array("I")
+    finais = array("I")
     ocultos: list[Trecho] = []
     for _ in range(_VOLTAS):
         antes = texto
         for regra in regras:
-            trechos = _juntar(regra(texto))
-            novas: list[Trecho] = []
+            trechos = lidos.get((regra, texto))
+            if trechos is None:
+                trechos = _juntar(regra(texto))
+                if len(texto) <= _MAIOR_TEXTO_LEMBRADO:
+                    lidos[regra, texto] = trechos
+            if not trechos:
+                continue
+            if not comecos:
+                comecos = array("I", range(len(texto)))
+                finais = array("I", range(1, len(texto) + 1))
+            novos_comecos = array("I")
+            novos_finais = array("I")
             inicio = 0
             for de, ate in trechos:
-                alvo = (origem[de][0], origem[ate - 1][1])
+                alvo = (comecos[de], finais[ate - 1])
                 ocultos.append(alvo)
-                novas += origem[inicio:de] + [alvo] * len(CPF_MASCARA)
+                novos_comecos += comecos[inicio:de]
+                novos_comecos.extend(itertools.repeat(alvo[0], len(CPF_MASCARA)))
+                novos_finais += finais[inicio:de]
+                novos_finais.extend(itertools.repeat(alvo[1], len(CPF_MASCARA)))
                 inicio = ate
-            origem = novas + origem[inicio:]
+            comecos = novos_comecos + comecos[inicio:]
+            finais = novos_finais + finais[inicio:]
             texto = _substituir(texto, trechos)
         if texto == antes:
             return ocultos
@@ -307,13 +357,21 @@ _DEMAIS: tuple[Regra, ...] = (_achados_documentos, _achados_curtos)
 _CONJUNTOS = (_DEMAIS, (_achados_470, *_DEMAIS), (_achados_475, *_DEMAIS))
 # Nome real estabiliza em duas ou três voltas.
 _VOLTAS = 16
+# Os conjuntos releem os mesmos textos. Acima deste tamanho, guardar as leituras pesaria
+# mais na memória do que relê-los.
+_MAIOR_TEXTO_LEMBRADO = 100_000
 
 
 def mascarar_cpf_no_nome(nome: str) -> str:
     """Protege CPF antes de gravar, exibir, buscar ou contar (#129, #213, #313)."""
     # A segunda aplicação não pode mudar o resultado.
     for _ in range(_VOLTAS):
-        trechos = [t for regras in _CONJUNTOS for t in _ocultos(nome, regras)]
+        lidos: dict[tuple[Regra, str], list[Trecho]] = {}
+        trechos: list[Trecho] = []
+        for regras in _CONJUNTOS:
+            trechos += _ocultos(nome, regras, lidos)
+            if (0, len(nome)) in trechos:
+                break  # Tudo oculto: os outros conjuntos não mudam a união.
         mascarado = _substituir(nome, _juntar(trechos))
         if mascarado == nome:
             return nome
@@ -359,5 +417,70 @@ def _serie_sensivel(achado: re.Match[str]) -> bool:
     """Uma janela basta para proteger a cadeia, inclusive janelas sobrepostas."""
     if rotulo_cpf(achado) or _BLOCOS_VISIVEIS.search(achado.group()):
         return True
-    digitos = re.sub(r"\D", "", achado.group())
-    return any(cpf_valido(digitos[i : i + 11]) for i in range(len(digitos) - 10))
+    return _tem_cpf_valido(re.sub(r"\D", "", achado.group()))
+
+
+def _tem_cpf_valido(digitos: str) -> bool:
+    """`cpf_valido` em alguma janela de 11 dígitos, com somas corridas."""
+    valores = [int(d) for d in digitos]
+    somas = list(itertools.accumulate(valores, initial=0))
+    pesadas = list(
+        itertools.accumulate((i * v for i, v in enumerate(valores)), initial=0)
+    )
+    for de in range(len(valores) - 10):
+        for ate in (de + 9, de + 10):
+            # Soma de valores[i] * (ate + 1 - i), para i de `de` até antes de `ate`.
+            soma = (ate + 1) * (somas[ate] - somas[de]) - (pesadas[ate] - pesadas[de])
+            if soma * 10 % 11 % 10 != valores[ate]:
+                break
+        else:
+            if len(set(digitos[de : de + 11])) > 1:
+                return True
+    return False
+
+
+# Texto de página antes de ser guardado ou enviado a uma IA: a prospecção e a coleta da Fila e
+# da Consulta (#586) usam a mesma limpeza e o mesmo corte por página.
+
+# Não repassar destinos de links, usuários, contatos ou documentos, mesmo em texto livre.
+_LINK = re.compile(
+    r"\[[^\[\]\n]*\]\([^\n)]*\)|(?:https?://|www\.|mailto:|tel:)\S+|(?<!\S)\S*@\S+|\b(?:instagram|facebook|linkedin|tiktok|youtube|twitter|x)(?:\.\w+){0,2}/\S+",
+    re.I,
+)
+_NUMERO = re.compile(r"\+?\(?[0-9](?:[\s./()+–-]*[0-9]){7,}")
+# Texto guardado de cada página do site além da inicial, em bytes de UTF-8.
+LIMITE_BYTES_PAGINA_EXTRA = 30_000
+
+
+def _tirar_links(texto: str) -> str:
+    """O mesmo resultado de `_LINK.sub`, com menos varreduras."""
+    linhas = texto.split("\n")
+    for i, linha in enumerate(linhas):
+        # Depois do último ")" da linha nenhum link de Markdown se completa. Ali o "(" vira
+        # NUL, que para o resto do padrão vale o mesmo: não é espaço, letra nem pontuação dele.
+        fim = linha.rfind(")") + 1
+        linhas[i] = linha[:fim] + linha[fim:].replace("](", "]\0")
+    # A troca não muda posições: os trechos achados na cópia valem no texto original.
+    partes: list[str] = []
+    inicio = 0
+    for achado in _LINK.finditer("\n".join(linhas)):
+        partes += (texto[inicio : achado.start()], "[contato]")
+        inicio = achado.end()
+    partes.append(texto[inicio:])
+    return "".join(partes)
+
+
+def limpar_contatos(texto: str) -> str:
+    """Tira de um texto livre os links, usuários, contatos e documentos."""
+    texto = _tirar_links(texto)
+    # O padrão é ASCII (#188). Dígitos decimais de outros alfabetos também são privados.
+    return _NUMERO.sub("[número]", mascarar_cpf_no_nome(_copia_de_busca(texto)))
+
+
+def cortar_pagina(texto: str, limite: int = LIMITE_BYTES_PAGINA_EXTRA) -> str:
+    """Corta no fim da última linha que cabe em `limite` bytes; "" se nem a primeira couber."""
+    # Cada caractere ocupa ao menos um byte: o começo basta, sem copiar a página inteira.
+    dados = texto[: limite + 1].encode("utf-8", "replace")
+    if len(dados) > limite:
+        dados = dados[: max(dados.rfind(b"\n", 0, limite + 1), 0)]
+    return dados.decode("utf-8")

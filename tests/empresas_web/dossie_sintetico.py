@@ -10,6 +10,7 @@ from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.empresas import Alvo, ServicoEmpresas
 from raio_x.evidencias import Dimensao, Natureza, ServicoEvidencias
 from raio_x.execucao.ciclo import Ciclo
+from raio_x.nota_do_fit import MAX_CRITERIOS, SituacaoDoCriterio, nota_do_fit
 from raio_x.observacoes import ServicoObservacoes
 from raio_x.oportunidades import (
     Contraindicacao,
@@ -19,6 +20,7 @@ from raio_x.oportunidades import (
     Proposicao,
     RegistroDaProposicao,
     RegistroDoFit,
+    ResultadoDoCriterio,
     ServicoOportunidades,
 )
 
@@ -234,16 +236,19 @@ class Dossie:
         *,
         condicoes: tuple[str, ...] = (),
         contraindicacoes: tuple[Contraindicacao, ...] = (),
+        criterios: tuple[tuple[str, SituacaoDoCriterio], ...] = (),
+        oferta_id: str = OFERTA,
+        prova: str | None = None,
         **textos: str,
     ) -> str:
+        """Sem `criterios`, a análise sai como as de antes deles: nota 7 e lista vazia."""
         oferta = OfertaAnalisada(
             self.ws,
-            OFERTA,
+            oferta_id,
             "Automação de processos (n8n)",
             "",
             "Descrição inventada.",
-            "Critério três.",
-            "Critério sete.",
+            ("Critério três.", "Critério sete."),
             "v1",
         )
         alvo = Alvo("company", company_id)
@@ -252,6 +257,14 @@ class Dossie:
             for c in claims
         )
         apoio = tuple(v.ref.evidence_id for v in situacoes[0].evidencias)
+        if prova:  # a nota cita esta Evidence, ligada ou não a uma afirmação
+            apoio = (prova,)
+        resultados = tuple(
+            ResultadoDoCriterio(t, s, None if s == "sem_informacao" else apoio[0])
+            for t, s in criterios
+        )
+        nota = nota_do_fit([s for _, s in criterios]) if criterios else 7
+        estado = "sem_dados" if nota is None else "pontuado"
         servico = ServicoOportunidades(
             self.arm.oportunidades,
             self.evidencias,
@@ -263,7 +276,7 @@ class Dossie:
                 self.ws,
                 alvo,
                 oferta,
-                FitDaOferta(self.ws, alvo, OFERTA, "pontuado", 7),
+                FitDaOferta(self.ws, alvo, oferta_id, estado, nota, resultados),
                 situacoes,
             ),
             fit=RegistroDoFit("c" * 64, "calculado", apoio),
@@ -280,9 +293,48 @@ class Dossie:
             chave_da_ia="a" * 64,
             prazo=timedelta(days=30),
         )
-        vigente = servico.vigente(self.ws, alvo, OFERTA)
+        vigente = servico.vigente(self.ws, alvo, oferta_id)
         assert vigente is not None, registro
         return vigente.oportunidade.oportunidade_id
+
+
+# Ofertas de fábrica do Portfólio, com quantos critérios cada uma atende e não atende;
+# os que faltam para o máximo ficam sem informação (#589).
+OFERTAS_COM_CRITERIOS = (
+    ("automacao-de-processos-n8n", 6, 4),
+    ("agentes-de-ia-sob-medida", 4, 0),
+    ("integracoes-crm-erp", 0, 3),
+    ("producao-de-video-em-motion", 0, 0),
+)
+
+
+def semear_com_criterios(saida: Path) -> None:
+    """Uma empresa com uma análise por oferta de fábrica, cada uma com todos os critérios."""
+    d = Dossie(saida, prefixo="c")
+    try:
+        company = d.empresa("Dossiê com Critérios", "empresa-criterios")
+        claim = d.afirmar(
+            company,
+            "canal_de_atendimento",
+            "somente por telefone",
+            run=d.investigacao(),
+            endereco=ENDERECO_LONGO,
+        )
+        for oferta_id, atende, nao_atende in OFERTAS_COM_CRITERIOS:
+            situacoes: list[SituacaoDoCriterio] = ["atende"] * atende
+            situacoes += ["nao_atende"] * nao_atende
+            situacoes += ["sem_informacao"] * (MAX_CRITERIOS - len(situacoes))
+            d.analisar(
+                company,
+                [claim],
+                oferta_id=oferta_id,
+                criterios=tuple(
+                    (f"Critério sintético {n} sobre o atendimento ao cliente", s)
+                    for n, s in enumerate(situacoes, 1)
+                ),
+            )
+    finally:
+        d.fechar()
 
 
 def semear_fonte_longa(saida: Path, company_id: str, nome: str) -> None:

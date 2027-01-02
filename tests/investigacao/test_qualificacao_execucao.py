@@ -22,6 +22,7 @@ from prospeccao_sintetica import (
 from test_analise_duravel import OFERTAS, Ia, contar, correr, relogio
 from test_investigacao_servico import A, B, C, P, Servidor, servico, site
 from test_qualificacao_servico import (
+    NotaCinco,
     CNPJ,
     TABELAS,
     TELEFONE,
@@ -176,7 +177,7 @@ def test_peso_novo_gera_outro_ranking_sem_mexer_na_qualificacao(arm):
 
 
 def test_politica_nova_requalifica(arm):
-    c = Cenario(arm, icp_antes=True)
+    c = Cenario(arm, icp_antes=True, ia=NotaCinco())
     analise = analise_de(c)
     correr(analise)
     c.historico.gravar_politica(QualificationPolicy(WS, "da-pessoa", 1, 10))

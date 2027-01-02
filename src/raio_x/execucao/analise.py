@@ -68,6 +68,7 @@ from raio_x.oportunidades import (
     FitDaOferta,
     MotivoDoEstado,
     OfertaAnalisada,
+    ResultadoDoCriterio,
 )
 from raio_x.oportunidades.entrada import RegistroDoFit as RegistroGravado
 from raio_x.oportunidades.servico import (
@@ -79,6 +80,7 @@ from raio_x.oportunidades.servico import (
     ServicoOportunidades,
 )
 from raio_x.pistas import fonte_restrita_por_politica
+from raio_x.portfolio import oferta_da_versao_1
 from raio_x.proposicao_ia import CodigoDaProposicao, ResultadoDaProposicao
 from raio_x.rubricas import TipoDeNegocio, rubrica_padrao
 
@@ -114,7 +116,11 @@ _EVENTO_DE_FALHA = "requalificacao_falhou"
 _DECISIVOS = (Passo.PREPARAR, Passo.OPORTUNIDADE)
 # Falhas que um novo pedido de reanálise tenta de novo, sem a oferta mudar.
 _PASSAGEIRAS = frozenset(
-    {str(CodigoDaAnalise.SEM_SALDO), str(CodigoDaProposicao.FALHA_DO_PROVEDOR)}
+    {
+        str(CodigoDaAnalise.SEM_SALDO),
+        str(CodigoDaAnalise.CRITERIOS_DEMAIS),
+        str(CodigoDaProposicao.FALHA_DO_PROVEDOR),
+    }
 )
 _SEM_PROVEDOR = frozenset(
     {str(CodigoDaAnalise.SEM_IA), str(CodigoDaProposicao.PROVEDOR_SEM_TETO)}
@@ -160,6 +166,13 @@ def _simples_na(entrada: EntradaDaAnalise) -> EntradaDaAnalise:
 
 
 # ------------------------------------------------------------------ resultado dos itens (JSON)
+def _oferta_de(dados: dict[str, Any]) -> OfertaAnalisada:
+    """A oferta do plano gravado; a do plano antigo lê o par pela regra do portfólio."""
+    if "criterios" not in dados:
+        dados = oferta_da_versao_1(dados)
+    return OfertaAnalisada(**{**dados, "criterios": tuple(dados["criterios"])})
+
+
 def _plano_de(dados: dict[str, Any]) -> analise_passos.Plano:
     r = dados["resolucao"]
     tipo = dados["tipo_negocio"]
@@ -174,7 +187,7 @@ def _plano_de(dados: dict[str, Any]) -> analise_passos.Plano:
             r["cnpj"],
         ),
         tuple(dados["snapshot_ids"]),
-        tuple(OfertaAnalisada(**o) for o in dados["ofertas"]),
+        tuple(_oferta_de(o) for o in dados["ofertas"]),
         None if tipo is None else TipoDeNegocio(tipo),
         tuple(dados["reaproveitados"]),
     )
@@ -215,14 +228,15 @@ def _serializar(conteudo: analise_passos.Conteudo) -> Any:
             }
         case tuple():
             return [
-                [
-                    c.fit.oferta_id,
-                    c.fit.estado,
-                    c.fit.nota,
-                    c.registro_do_fit.chave_do_fit,
-                    c.registro_do_fit.codigo,
-                    list(c.registro_do_fit.evidence_ids),
-                ]
+                {
+                    "oferta_id": c.fit.oferta_id,
+                    "estado": c.fit.estado,
+                    "nota": c.fit.nota,
+                    "criterios": [asdict(r) for r in c.fit.criterios],
+                    "chave_do_fit": c.registro_do_fit.chave_do_fit,
+                    "codigo": c.registro_do_fit.codigo,
+                    "evidence_ids": list(c.registro_do_fit.evidence_ids),
+                }
                 for c in conteudo
             ]
         case analise_passos.Montagem() | None:
@@ -838,6 +852,7 @@ class ServicoAnalise:
                     self.agora,
                     self,
                     self._ia,
+                    self._qualificacao.nota_minima_em_uso(),
                 )
                 consumidor = novo_id()
                 while posse.renovar(run, geracao, _LEASE_S):
@@ -873,6 +888,8 @@ class ServicoAnalise:
                     self.ciclo.concluir(self.ws, run)
                     return False
             return True
+        if item.acao == Passo.OPORTUNIDADE:
+            self._refazer_fit_antigo(run, consumidor, passos)
         self._item = item
         feito = self._fazer_item(run, item, passos)
         if feito.estado == "concluido":
@@ -886,6 +903,23 @@ class ServicoAnalise:
             self.ciclo.falhar(self.ws, run, "erro_interno")
             return False
         return True
+
+    def _refazer_fit_antigo(
+        self, run: str, consumidor: str, passos: analise_passos.Passos
+    ) -> None:
+        """A análise retomada com o Fit no formato antigo faz o Fit de novo antes da oferta."""
+        escopo = analise_passos.escopo_fit(self._plano(run))
+        if any(
+            i["acao"] == Passo.FIT and i["escopo"] == escopo for i in self._itens(run)
+        ):
+            return
+        self._enfileirar(run, Passo.FIT, escopo)
+        self._item = self._fila.tomar(
+            consumidor, duracao_lease_s=_LEASE_S, investigation_run_id=run
+        )
+        if self._item and passos.avaliar_fit().resultado.estado != "concluido":
+            self._fila.falhar(self._item)
+            self._cobrar_em_voo(run)
 
     def _fazer_item(
         self, run: str, item: WorkItem, passos: analise_passos.Passos
@@ -1040,7 +1074,7 @@ class ServicoAnalise:
                 )
             elif chave.passo == Passo.FIT:
                 alvo_do_plano = self._plano(chave.analise_id).alvo
-                conteudo = tuple(self._fit(alvo_do_plano, *c) for c in dados)
+                conteudo = tuple(self._fit(alvo_do_plano, c) for c in dados)
         return analise_passos.Item(
             ResultadoDoPasso(chave.passo, codigo=codigo), conteudo
         )
@@ -1054,19 +1088,19 @@ class ServicoAnalise:
             )
         )
 
-    def _fit(
-        self,
-        alvo_do_fit: Alvo,
-        oferta_id: str,
-        estado: str,
-        nota: int | None,
-        chave: str,
-        codigo: str,
-        evidence_ids: list[str],
-    ) -> FitAvaliado:
+    def _fit(self, alvo_do_fit: Alvo, dados: dict[str, Any]) -> FitAvaliado:
         return FitAvaliado(
-            FitDaOferta(self.ws, alvo_do_fit, oferta_id, estado, nota),
-            RegistroDoFit(chave, codigo, tuple(evidence_ids)),
+            FitDaOferta(
+                self.ws,
+                alvo_do_fit,
+                dados["oferta_id"],
+                dados["estado"],
+                dados["nota"],
+                tuple(ResultadoDoCriterio(**c) for c in dados["criterios"]),
+            ),
+            RegistroDoFit(
+                dados["chave_do_fit"], dados["codigo"], tuple(dados["evidence_ids"])
+            ),
         )
 
     def concluir(self, chave: analise_passos.Chave, item: analise_passos.Item) -> None:
@@ -1089,8 +1123,12 @@ class ServicoAnalise:
         plano = self._plano(self._run)
         for resultado in reversed(self._db.resultados(Passo.FIT)):
             for c in resultado["conteudo"]:
-                if c[3] == chave_do_fit and c[4] in ("avaliado", "sem_dados"):
-                    return self._fit(plano.alvo, *c)
+                if (
+                    isinstance(c, dict)  # a lista por posição é do formato antigo
+                    and c["chave_do_fit"] == chave_do_fit
+                    and c["codigo"] in ("avaliado", "sem_dados")
+                ):
+                    return self._fit(plano.alvo, c)
         return None
 
     # ------------------------------------------------------------------ oportunidade

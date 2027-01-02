@@ -443,6 +443,10 @@
   padding-bottom: calc(12 * var(--u));
   border-bottom: var(--u) solid var(--ds-line-default);
 }
+/* Nome longo de oferta ou de loja não espreme o "Fechar" até quebrar a palavra. */
+.fit-painel-corpo > header > .btn {
+  flex: none;
+}
 /* biome-ignore lint/style/noDescendingSpecificity: ordem da cascata legada preservada; reordenar mudaria o estilo */
 .fit-painel-corpo h2 {
   font-size: var(--ds-text-lg);

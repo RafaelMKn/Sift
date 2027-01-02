@@ -227,11 +227,10 @@ def test_chave_muda_com_oferta_fit_valor_e_prazo_e_ignora_a_ordem(sem_rede):
             "nome",
             "categoria",
             "descricao",
-            "criterio_3",
-            "criterio_7",
             "versao_matriz",
         )
     ]
+    mudancas.append(replace(base, oferta=replace(OFERTA, criterios=("outro",))))
     chaves = [chave_de_entrada(m) for m in mudancas]
     assert len({chave, *chaves}) == len(chaves) + 1
 

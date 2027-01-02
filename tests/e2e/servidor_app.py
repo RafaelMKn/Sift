@@ -143,7 +143,9 @@ def ligar_prospeccao_sintetica(workspace: Path, saida: Path):
     return ligar_prospeccao(banco, catalogo)
 
 
-def ligar_empresas_sinteticas(saida: Path, dossie: bool = False):
+def ligar_empresas_sinteticas(
+    saida: Path, dossie: bool = False, criterios: bool = False
+):
     """A base de empresas (#322) sobre o mesmo banco: 4 empresas sintéticas e as 3 da prospecção."""
     sys.path[:0] = [str(TESTES / "empresas_web")]
     from demonstracao import semear
@@ -156,6 +158,10 @@ def ligar_empresas_sinteticas(saida: Path, dossie: bool = False):
 
         ids = semear_completa(saida)
         semear_fonte_longa(saida, ids["company"], "Dossiê Exemplo")
+    if criterios:
+        from dossie_sintetico import semear_com_criterios
+
+        semear_com_criterios(saida)
     # Políticas sintéticas: só a Evidence restrita restringe.
     return ligar_empresas(saida, fonte_restrita=lambda _politica: False)
 
@@ -349,6 +355,11 @@ def main():
     parser.add_argument("--investigacao", action="store_true")
     parser.add_argument("--dossie", action="store_true", help="a empresa com dossiê")
     parser.add_argument(
+        "--criterios",
+        action="store_true",
+        help="a empresa com quatro ofertas e o resultado de cada critério (#589)",
+    )
+    parser.add_argument(
         "--gates",
         choices=("aprovado", "desconhecido"),
         help="só a base com uma empresa qualificada",
@@ -407,7 +418,7 @@ def main():
         elif args.gates:
             empresas = ligar_empresas_com_gates(patch, saida, args.gates)
         else:
-            empresas = ligar_empresas_sinteticas(saida, args.dossie)
+            empresas = ligar_empresas_sinteticas(saida, args.dossie, args.criterios)
         estrategia = ligar_estrategia(saida)
         if args.fila:
             from fila_sintetica import semear
