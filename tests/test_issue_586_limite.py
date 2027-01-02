@@ -195,9 +195,10 @@ def test_issue_586_pico_de_memoria_com_um_site_no_tamanho_maximo(tmp_path):
     assert pico - antes < 12 * 1024 * 1024
 
 
-def test_issue_586_registro_coletado_segura_pouco_mais_que_o_texto_das_extras():
+def test_issue_586_registro_coletado_segura_menos_que_o_texto_das_extras():
     # O lote mantém todos os registros na memória até gravar. Um caractere como o do começo
-    # faz o Python gastar 4 bytes por caractere no texto inteiro.
+    # faz o Python gastar 4 bytes por caractere no texto inteiro. Cada extra tem perto de
+    # 28 KB, e o registro segura menos que isso somado nas quatro.
     texto = "😀\n" + LINHA * 700
     valor = resposta(*[pagina(f"/{nome}", texto) for nome in CATEGORIAS])
     coletar_um(resposta(*quatro()))  # caches do processo fora da medida
@@ -209,7 +210,7 @@ def test_issue_586_registro_coletado_segura_pouco_mais_que_o_texto_das_extras():
     finally:
         tracemalloc.stop()
     assert len(registro["evidencia"]["paginas"]) == 4
-    assert guardado < 256 * 1024
+    assert guardado < 64 * 1024
 
 
 def test_issue_586_limpeza_de_pagina_no_limite_usa_pouca_memoria():
