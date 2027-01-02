@@ -43,8 +43,7 @@ class OfertaAnalisada:
     nome: str
     categoria: str
     descricao: str
-    criterio_3: str
-    criterio_7: str
+    criterios: tuple[str, ...]
     versao_matriz: str
 
 
@@ -127,8 +126,13 @@ def _conferir_oferta(oferta: object) -> OfertaAnalisada:
     if not isinstance(oferta, OfertaAnalisada):
         raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
     for nome, valor in asdict(oferta).items():
-        if nome != "categoria" or valor != "":
+        if nome != "criterios" and (nome != "categoria" or valor != ""):
             texto(valor)
+    criterios = oferta.criterios
+    if not isinstance(criterios, tuple) or not 1 <= len(criterios) <= MAX_CRITERIOS:
+        raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
+    for criterio in criterios:
+        texto(criterio, MAXIMO_DE_CRITERIO)
     return oferta
 
 

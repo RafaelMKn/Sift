@@ -8,7 +8,7 @@ from duravel_sintetico import WS
 from fastapi.testclient import TestClient
 from test_analise_duravel import OFERTAS
 from test_qualificacao_execucao import analise_de
-from test_qualificacao_servico import Cenario
+from test_qualificacao_servico import Cenario, NotaCinco
 
 from raio_x import cli
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
@@ -75,7 +75,7 @@ def test_issue_584_nota_minima_inicial_vem_da_configuracao(tmp_path, monkeypatch
 def test_issue_584_previa_sem_icp_usa_a_nota_minima_da_configuracao(
     arm, tmp_path, monkeypatch
 ):
-    c = Cenario(arm)
+    c = Cenario(arm, ia=NotaCinco())
     configuracao_com(tmp_path, monkeypatch, ', "nota_minima_inicial": 10')
     [oferta] = analise_de(c).qualificacao_de(c.run)["ofertas"]
     assert {g["gate"]: g["resultado"] for g in oferta["gates"]}["fit"] == "falhou"

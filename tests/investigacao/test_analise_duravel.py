@@ -23,7 +23,7 @@ PAGINA = (
 )
 OFERTAS = (
     OfertaAnalisada(
-        WS, "oferta", OFERTA.nome, "", "Ordenar pedidos", "Equipe", "Pedidos", "v1"
+        WS, "oferta", OFERTA.nome, "", "Ordenar pedidos", ("Equipe", "Pedidos"), "v1"
     ),
 )
 

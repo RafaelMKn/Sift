@@ -47,16 +47,18 @@ ENTRADA = {
 }
 
 
-def fit_llm(produto, estado="sem_dados", nota=None, trechos=()):
+def fit_llm(produto, *trechos, elegibilidade="avaliado", evidencias=()):
+    """A resposta da IA para uma oferta: o n-ésimo trecho apoia o n-ésimo critério."""
     return {
         "produto": produto,
-        "estado": estado,
-        "nota": nota,
-        "criterio_alcancado": "c",
-        "por_que": "p",
-        "por_que_nao": "pn",
+        "elegibilidade": elegibilidade,
+        "motivo": "motivo",
+        "evidencias": [{"trecho": t} for t in evidencias],
+        "criterios": [
+            {"numero": n, "situacao": "atende", "trecho": t, "motivo": "m"}
+            for n, t in enumerate(trechos, 1)
+        ],
         "o_que_falta": "of",
-        "evidencias": [{"trecho": t} for t in trechos],
     }
 
 
@@ -105,8 +107,6 @@ def test_carregar_portfolio_padrao_com_as_quatro_ofertas_fluxmind():
                 "Operação possui processos digitais ou formulários de captação online",
                 "Operação evidencia volume de atendimentos, pedidos ou integrações entre canais",
             ],
-            "criterio_3": "Operação possui processos digitais ou formulários de captação online",
-            "criterio_7": "Operação evidencia volume de atendimentos, pedidos ou integrações entre canais",
             "versao_matriz": "v1",
         },
         {
@@ -116,8 +116,6 @@ def test_carregar_portfolio_padrao_com_as_quatro_ofertas_fluxmind():
                 "Empresa atende clientes por canais digitais como WhatsApp, chat ou formulário",
                 "Página evidencia triagem comercial, agendamento, FAQ extenso ou atendimento recorrente",
             ],
-            "criterio_3": "Empresa atende clientes por canais digitais como WhatsApp, chat ou formulário",
-            "criterio_7": "Página evidencia triagem comercial, agendamento, FAQ extenso ou atendimento recorrente",
             "versao_matriz": "v1",
         },
         {
@@ -127,8 +125,6 @@ def test_carregar_portfolio_padrao_com_as_quatro_ofertas_fluxmind():
                 "Empresa opera captação de leads, catálogo ou vendas online com potencial de integração",
                 "Operação menciona múltiplas unidades, múltiplos canais, área do cliente ou stack comercial/ERP",
             ],
-            "criterio_3": "Empresa opera captação de leads, catálogo ou vendas online com potencial de integração",
-            "criterio_7": "Operação menciona múltiplas unidades, múltiplos canais, área do cliente ou stack comercial/ERP",
             "versao_matriz": "v1",
         },
         {
@@ -138,8 +134,6 @@ def test_carregar_portfolio_padrao_com_as_quatro_ofertas_fluxmind():
                 "Empresa possui oferta comercial clara e presença digital ativa para divulgação",
                 "Marca investe em lançamentos, campanhas, redes sociais ou demonstrações visuais de produto/serviço",
             ],
-            "criterio_3": "Empresa possui oferta comercial clara e presença digital ativa para divulgação",
-            "criterio_7": "Marca investe em lançamentos, campanhas, redes sociais ou demonstrações visuais de produto/serviço",
             "versao_matriz": "v1",
         },
     ]
@@ -151,9 +145,7 @@ def test_contrato_completo_com_um_item_por_produto_do_csv():
     fits = [fit_llm(n) for n in NOMES]
     fits[NOMES.index("Automação de processos (n8n)")] = fit_llm(
         "Automação de processos (n8n)",
-        "pontuado",
-        3,
-        ["Pague com Pix e ganhe 5% de desconto"],
+        "Pague com Pix e ganhe 5% de desconto",
     )
     res = analisar(dict(ENTRADA), cliente=ClienteFalso(resposta_llm(fits)))
     a = res["analise"]
@@ -179,6 +171,7 @@ def test_contrato_completo_com_um_item_por_produto_do_csv():
         "produto",
         "estado",
         "nota",
+        "criterios",
         "criterio_alcancado",
         "por_que",
         "por_que_nao",
@@ -187,7 +180,7 @@ def test_contrato_completo_com_um_item_por_produto_do_csv():
     }
     assert all(set(f) == chaves for f in res["fit"])
     automacao = res["fit"][NOMES.index("Automação de processos (n8n)")]
-    assert (automacao["estado"], automacao["nota"]) == ("pontuado", 3)
+    assert (automacao["estado"], automacao["nota"]) == ("pontuado", 5)
     assert automacao["evidencias"] == [
         {
             "trecho": "Pague com Pix e ganhe 5% de desconto",
@@ -231,7 +224,7 @@ def test_so_usa_portfolio_padrao_quando_a_chave_produtos_nao_vem(portfolio_expli
 
 
 def test_produto_desconhecido_descartado_e_faltante_sem_dados():
-    fits = [fit_llm("Produto Inventado", "pontuado", 7, ["Camiseta básica R$ 59,90"])]
+    fits = [fit_llm("Produto Inventado", "Camiseta básica R$ 59,90")]
     res = analisar(dict(ENTRADA), cliente=ClienteFalso(resposta_llm(fits)))
     assert [f["produto"] for f in res["fit"]] == NOMES
     assert all(f["estado"] == "sem_dados" and f["nota"] is None for f in res["fit"])
@@ -249,10 +242,8 @@ def test_fit_do_portfolio_editado_descarta_nome_antigo_e_exige_evidencia_literal
     )
     portfolio.atualizar(oferta["id"], nome="Atendimento comercial")
     fits = [
-        fit_llm("Atendimento", "pontuado", 7, ["Pague com Pix e ganhe 5% de desconto"]),
-        fit_llm(
-            "Atendimento comercial", "pontuado", 3, ["Atendimento via chat 24 horas"]
-        ),
+        fit_llm("Atendimento", "Pague com Pix e ganhe 5% de desconto"),
+        fit_llm("Atendimento comercial", "Atendimento via chat 24 horas"),
     ]
     entrada = {**ENTRADA, "produtos": portfolio.produtos_ativos()}
 
@@ -264,23 +255,22 @@ def test_fit_do_portfolio_editado_descarta_nome_antigo_e_exige_evidencia_literal
     ] == [
         ("Atendimento comercial", "sem_dados", None, []),
     ]
-    assert "literalmente" in res["fit"][0]["por_que_nao"]
+    assert res["fit"][0]["por_que_nao"].startswith("Sem informação:")
 
 
 def test_evidencia_fora_da_pagina_derruba_a_nota_para_sem_dados():
     fits = [fit_llm(n) for n in NOMES]
     fits[NOMES.index("Agentes de IA sob medida")] = fit_llm(
-        "Agentes de IA sob medida", "pontuado", 7, ["Renovação automática todo mês"]
+        "Agentes de IA sob medida", "Renovação automática todo mês"
     )
     # espaço e caixa diferentes ainda contam; link do markdown pode vir só com o texto
     fits[NOMES.index("Integrações CRM/ERP")] = fit_llm(
         "Integrações CRM/ERP",
-        "pontuado",
-        3,
-        ["parcele em até 12x   NO cartão de crédito", "Aceitamos Visa e Mastercard"],
+        "parcele em até 12x   NO cartão de crédito",
+        "Aceitamos Visa e Mastercard",
     )
     fits[NOMES.index("Produção de vídeo em motion")] = fit_llm(
-        "Produção de vídeo em motion", "pontuado", 3, ["Clube de assinatura mensal"]
+        "Produção de vídeo em motion", "Clube de assinatura mensal"
     )
     res = analisar(dict(ENTRADA), cliente=ClienteFalso(resposta_llm(fits)))
     por = {f["produto"]: f for f in res["fit"]}
@@ -290,26 +280,22 @@ def test_evidencia_fora_da_pagina_derruba_a_nota_para_sem_dados():
         None,
         [],
     )
-    assert (
-        "não foi encontrada" in agentes_ia["o_que_falta"]
-        or "nenhuma evidência" in agentes_ia["o_que_falta"]
-    )
     integracoes = por["Integrações CRM/ERP"]
-    assert integracoes["nota"] == 3 and [
+    assert integracoes["nota"] == 5 and [
         e["trecho"] for e in integracoes["evidencias"]
     ] == ["parcele em até 12x   NO cartão de crédito"]
-    assert por["Produção de vídeo em motion"]["nota"] == 3
+    assert por["Produção de vídeo em motion"]["nota"] == 5
 
 
 def test_proibido_sem_evidencia_vira_revisao_e_trecho_curto_nao_conta():
-    fits = [fit_llm(n, "proibido", 0, ["Pix"]) for n in NOMES]
+    fits = [fit_llm(n, elegibilidade="proibido", evidencias=["Pix"]) for n in NOMES]
     res = analisar(dict(ENTRADA), cliente=ClienteFalso(resposta_llm(fits)))
     assert all((f["estado"], f["nota"]) == ("revisao", None) for f in res["fit"])
 
 
 def test_g22_anula_segmento_porte_quando_trecho_ausente_ou_curto_mantendo_potencial_e_fit():
     fits = [fit_llm(n) for n in NOMES]
-    fits[0] = fit_llm(NOMES[0], "pontuado", 3, ["Pague com Pix e ganhe 5% de desconto"])
+    fits[0] = fit_llm(NOMES[0], "Pague com Pix e ganhe 5% de desconto")
     for trecho_ruim in ("Empresa líder nacional com 500 lojas", "   Pix   "):
         res = analisar(
             dict(ENTRADA),
@@ -321,7 +307,7 @@ def test_g22_anula_segmento_porte_quando_trecho_ausente_ou_curto_mantendo_potenc
         assert a["potencial"]["nota"] == 62
         assert a["segmento_porte"] is None
         assert a["segmento_porte_erro"] and "G22" in a["segmento_porte_erro"]
-        assert res["fit"][0]["estado"] == "pontuado" and res["fit"][0]["nota"] == 3
+        assert res["fit"][0]["estado"] == "pontuado" and res["fit"][0]["nota"] == 5
 
 
 def test_g22_aceita_segmento_porte_com_espacos_caixa_e_link_markdown():
@@ -347,13 +333,8 @@ def test_g22_analise_rejeita_links_e_imagens_curtos_em_segmento_porte_e_fit():
         "![a](https://cdn.example.com.br/banner.png)",
     ):
         fits = [fit_llm(n) for n in NOMES]
-        fits[0] = fit_llm(NOMES[0], "pontuado", 3, [trecho_curto])
-        fits[1] = fit_llm(
-            NOMES[1],
-            "pontuado",
-            7,
-            ["Veja [Pix e cartão em até 12x](https://example.com.br/pag)"],
-        )
+        fits[0] = fit_llm(NOMES[0], trecho_curto)
+        fits[1] = fit_llm(NOMES[1], "Pix e cartão em até 12x")
         res = analisar(
             entrada, cliente=ClienteFalso(resposta_llm(fits=fits, trecho=trecho_curto))
         )
@@ -367,7 +348,7 @@ def test_g22_analise_rejeita_links_e_imagens_curtos_em_segmento_porte_e_fit():
             res["fit"][0]["nota"],
             res["fit"][0]["evidencias"],
         ) == ("sem_dados", None, [])
-        assert (res["fit"][1]["estado"], res["fit"][1]["nota"]) == ("pontuado", 7)
+        assert (res["fit"][1]["estado"], res["fit"][1]["nota"]) == ("pontuado", 5)
 
 
 def test_analisar_cobre_quatro_perfis_de_negocio_via_fixtures():
@@ -393,7 +374,7 @@ def test_analisar_cobre_quatro_perfis_de_negocio_via_fixtures():
             "Clínica médica e odontológica",
             "medio",
             "3 unidades em São Paulo e corpo clínico com 18 especialistas registrados no CRM-SP e CRO-SP.",
-            "Agendamento online e confirmação pelo WhatsApp (11) 3344-5566",
+            "Agendamento online e confirmação pelo WhatsApp",
         ),
         (
             "b2b_servicos",
@@ -422,7 +403,7 @@ def test_analisar_cobre_quatro_perfis_de_negocio_via_fixtures():
         if tipo != "ecommerce":
             assert "R$" not in md and "frete" not in md.lower()
         fits = [fit_llm(n) for n in NOMES]
-        fits[1] = fit_llm(NOMES[1], "pontuado", 7, [trecho_fit])
+        fits[1] = fit_llm(NOMES[1], trecho_fit)
         resp = resposta_llm(
             fits=fits,
             potencial=74,
@@ -451,7 +432,7 @@ def test_analisar_cobre_quatro_perfis_de_negocio_via_fixtures():
             "justificativa": resp["segmento_porte"]["justificativa"],
             "trecho": trecho_sp,
         }
-        assert res["fit"][1]["estado"] == "pontuado" and res["fit"][1]["nota"] == 7
+        assert res["fit"][1]["estado"] == "pontuado" and res["fit"][1]["nota"] == 5
 
 
 def test_prompt_analise_raio_x_exemplo_json_valido_sem_termos_aposentados():
@@ -530,9 +511,7 @@ def test_analise_llm_rejeita_payload_legado_com_chave_aposentada():
 
 
 def test_estado_incoerente_com_nota_e_invalido_e_segunda_tentativa_vale():
-    ruim = resposta_llm(
-        [fit_llm(NOMES[0], "sem_dados", 0)]
-    )  # ausência de evidência nunca vira 0
+    ruim = resposta_llm([{**fit_llm(NOMES[0]), "nota": 0}])  # a nota é do código
     cli = ClienteFalso(ruim, resposta_llm())
     res = analisar(dict(ENTRADA), cliente=cli)
     assert len(cli.chamadas) == 2 and res["analise"]["erro"] is None
@@ -583,7 +562,7 @@ def test_analisar_delega_ao_executor_e_mantem_g22(monkeypatch, opcoes, roteament
     import raio_x.analise as mod
 
     dados = resposta_llm(
-        [fit_llm(NOMES[0], "pontuado", 7, ("Outra evidência inventada",))],
+        [fit_llm(NOMES[0], "Outra evidência inventada")],
         trecho="Trecho de segmento inventado",
     )
     chamadas = []

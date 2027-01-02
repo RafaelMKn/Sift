@@ -298,7 +298,7 @@ def test_todas_as_respostas_trazem_a_lista_e_o_par_antigo(cliente):
         assert {campo: resposta[campo] for campo in esperado} == esperado
 
 
-def test_analise_recebe_a_lista_e_o_par_da_ponte(tmp_path):
+def test_analise_recebe_so_a_lista(tmp_path):
     portfolio = Portfolio(tmp_path)
     portfolio.criar("Um", "d", criterios=["só este"])
     portfolio.criar("Dez", "d", criterios=lista(10))
@@ -306,18 +306,14 @@ def test_analise_recebe_a_lista_e_o_par_da_ponte(tmp_path):
     produtos = {p["nome"]: p for p in portfolio.produtos_ativos()}
 
     assert produtos["Um"]["criterios"] == ["só este"]
-    assert (produtos["Um"]["criterio_3"], produtos["Um"]["criterio_7"]) == (
-        "só este",
-        "só este",
-    )
     assert produtos["Dez"]["criterios"] == lista(10)
-    assert produtos["Dez"]["criterio_7"] == "Critério sintético 2"
+    assert not {"criterio_3", "criterio_7"} & produtos["Dez"].keys()
 
 
-def test_portfolio_padrao_entrega_a_lista_e_o_par(tmp_path):
+def test_portfolio_padrao_entrega_so_a_lista(tmp_path):
     for produto in [*carregar_produtos(), *Portfolio(tmp_path).produtos_ativos()]:
         assert len(produto["criterios"]) == 2
-        assert [produto["criterio_3"], produto["criterio_7"]] == produto["criterios"]
+        assert not {"criterio_3", "criterio_7"} & produto.keys()
 
 
 def test_analise_da_fila_funciona_com_ofertas_de_1_2_e_10_criterios(tmp_path):
@@ -330,24 +326,33 @@ def test_analise_da_fila_funciona_com_ofertas_de_1_2_e_10_criterios(tmp_path):
         portfolio.criar(nome, "Descrição sintética", criterios=lista(quantos))
     trecho = "Frete grátis acima de R$ 199."
     ia = ClienteFalso(
-        resposta_llm(fits=[fit_llm(n, "pontuado", 7, [trecho]) for n in nomes])
+        resposta_llm(
+            fits=[
+                fit_llm(n, *[trecho] * quantos)
+                for n, quantos in zip(nomes, (1, 2, 10), strict=True)
+            ]
+        )
     )
 
     registros = analisar_pasta(saida, analisar_fn=partial(analisar, cliente=ia))
 
     contexto = ia.chamadas[0][1].split("Contexto (gerado pelo sistema):\n", 1)[1]
-    um, dois = "Critério sintético 1", "Critério sintético 2"
     assert json.JSONDecoder().raw_decode(contexto)[0]["produtos"] == [
-        {"nome": nomes[0], "criterio_3": um, "criterio_7": um},
-        {"nome": nomes[1], "criterio_3": um, "criterio_7": dois},
-        {"nome": nomes[2], "criterio_3": um, "criterio_7": dois},
+        {
+            "nome": nome,
+            "criterios": [
+                {"numero": n, "texto": texto}
+                for n, texto in enumerate(lista(quantos), 1)
+            ],
+        }
+        for nome, quantos in zip(nomes, (1, 2, 10), strict=True)
     ]
     analisados = [r for r in registros if r["analise"]]
     assert analisados
     for registro in analisados:
         assert registro["analise"]["erro"] is None
         assert [(f["produto"], f["nota"]) for f in registro["fit"]] == [
-            (nome, 7) for nome in nomes
+            (nome, 10) for nome in nomes
         ]
 
 

@@ -10,6 +10,7 @@ from threading import Lock
 
 from raio_x.analise import ARQ_PRODUTOS, _norm_nome
 from raio_x.erros import ErroSift
+from raio_x.nota_do_fit import MAX_CRITERIOS
 from raio_x.arquivos import (
     VersaoEsquemaInvalida,
     VersaoEsquemaNaoSuportada,
@@ -23,8 +24,7 @@ _CAMPOS_OBRIGATORIOS = ("nome", "descricao")
 _CAMPOS_TEXTO = (*_CAMPOS_OBRIGATORIOS, "categoria")
 # Os dois textos da versão 1, ainda aceitos na API como os dois primeiros critérios.
 _PAR_ANTIGO = ("criterio_3", "criterio_7")
-_MAX_CRITERIOS = 10
-_COLUNAS_DE_CRITERIO = tuple(f"criterio_{n}" for n in range(1, _MAX_CRITERIOS + 1))
+_COLUNAS_DE_CRITERIO = tuple(f"criterio_{n}" for n in range(1, MAX_CRITERIOS + 1))
 _MAX_OFERTAS = 200
 _MAX_BYTES_CSV = 1_000_000
 
@@ -48,12 +48,6 @@ def _colunas_preenchidas(linha: dict) -> list[str]:
 def criterios_das_colunas(linha: dict) -> list[str]:
     """Células `criterio_1` a `criterio_10` preenchidas, na ordem do número."""
     return [linha[coluna].strip() for coluna in _colunas_preenchidas(linha)]
-
-
-def par_da_ponte(criterios: list[str]) -> dict[str, str]:
-    """Os dois textos que a análise ainda pede: o 1º e o 2º itens (com um só, repete)."""
-    primeiro, segundo = (*criterios, criterios[0])[:2]
-    return {"criterio_3": primeiro, "criterio_7": segundo}
 
 
 def _parece_criterio(coluna: str) -> bool:
@@ -180,8 +174,8 @@ def _normalizar_criterios(
     """De 1 a 10 textos sem repetição; `rotulos` nomeia cada um nas mensagens."""
     if not isinstance(valores, list):
         raise OfertaInvalida("criterios deve ser uma lista de textos.")
-    if not 1 <= len(valores) <= _MAX_CRITERIOS:
-        raise OfertaInvalida(f"A oferta precisa de 1 a {_MAX_CRITERIOS} critérios.")
+    if not 1 <= len(valores) <= MAX_CRITERIOS:
+        raise OfertaInvalida(f"A oferta precisa de 1 a {MAX_CRITERIOS} critérios.")
     rotulos = rotulos or [f"critério {n}" for n in range(1, len(valores) + 1)]
     textos: list[str] = []
     vistos: dict[str, str] = {}
@@ -383,12 +377,11 @@ class Portfolio:
         )
 
     def produtos_ativos(self) -> list[dict]:
-        """Os campos da análise e da API: `criterios` e o par que a análise ainda lê."""
+        """Os campos que a análise e a API leem de cada oferta ativa."""
         return [
             {
                 **{campo: oferta[campo] for campo in _CAMPOS_TEXTO},
                 "criterios": oferta["criterios"],
-                **par_da_ponte(oferta["criterios"]),
                 "versao_matriz": oferta["versao_matriz"],
             }
             for oferta in self.listar()

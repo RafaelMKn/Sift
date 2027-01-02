@@ -673,7 +673,9 @@ def test_issue_586_analise_recebe_as_paginas_com_a_inicial_primeiro(tmp_path):
     ]
     assert "paginas" not in sem
     assert {k: v for k, v in com.items() if k != "paginas"} == sem
-    assert analise.montar_user(com) == analise.montar_user(sem)
+    mensagem = analise.montar_user(com)
+    assert mensagem != analise.montar_user(sem)
+    assert all(frase.splitlines()[0] in mensagem for frase in FRASES.values())
 
 
 def test_issue_586_analise_confere_o_texto_lido_do_arquivo(tmp_path):

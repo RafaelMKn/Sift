@@ -14,7 +14,9 @@ segmento/porte, fit por produto) saem como `None` até o registro trazê-los:
         } | None,
         "segmento_porte_erro": str | None,
     }
-    reg["fit"] = [{"produto": str, "estado": "pontuado|proibido|revisao|sem_dados", "nota": 0|1|3|7|10|None,
+    reg["fit"] = [{"produto": str, "estado": "pontuado|proibido|revisao|sem_dados", "nota": 0..10|None,
+                   "criterios": [{"numero": int, "texto": str, "situacao": "atende|nao_atende|sem_informacao",
+                                  "trecho": str|None, "fonte": str|None, "motivo": str|None}],
                    "criterio_alcancado": str, "por_que": str, "por_que_nao": str, "o_que_falta": str,
                    "evidencias": [{"trecho": str, "fonte": str}]}]
 

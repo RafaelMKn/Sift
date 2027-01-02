@@ -28,9 +28,9 @@ def _dados() -> dict[str, Any]:
 def test_os_limites_versionados_sao_os_da_issue() -> None:
     limites = LimitesDaInvestigacao.ler()
     assert limites == LimitesDaInvestigacao(
-        versao="i1",
+        versao="i2",
         acoes_por_candidato=8,
-        tokens_com_teto_de_saida=200_000,
+        tokens_com_teto_de_saida=400_000,
         tokens_sem_teto_de_saida=0,
         paginas_por_site=5,
         bytes_por_site=10 * MIB,
@@ -45,7 +45,7 @@ def test_a_sugestao_multiplica_pelos_candidatos() -> None:
         24, 30 * MIB, 0
     )
     assert limites.sugestao(3, ia_com_teto_de_saida=True) == OrcamentoDaInvestigacao(
-        24, 30 * MIB, 600_000
+        24, 30 * MIB, 1_200_000
     )
 
 

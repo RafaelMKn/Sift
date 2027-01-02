@@ -15,6 +15,7 @@ from analise_sintetica import (
     MARCA,
     NOME,
     OFERTA,
+    resposta_da_oferta,
     OUTRO,
     PERFIL,
     TEL,
@@ -69,7 +70,7 @@ def test_quatro_segmentos(tipo, schema):
     p = criar(pagina(tipo=schema), tipo=TipoDeNegocio(tipo))
     plano, _, site, cobertura, (fit,), montagem = rodar(p)
     assert site.registro.registradas and cobertura.tipo_negocio == tipo
-    assert fit.fit.nota == 7 and montagem.entrada.alvo == plano.alvo
+    assert fit.fit.nota == 10 and montagem.entrada.alvo == plano.alvo
     assert montagem.leitura.estado == EstadoDaOportunidade.FUNDAMENTADA
     assert montagem.briefing.fatos and montagem.leitura.codigo_da_ia == "proposta"
 
@@ -225,17 +226,17 @@ def test_minimizacao_nos_dois_pedidos(caplog):
     sem_eco(repr(itens) + repr(p) + repr(p.arm.itens) + caplog.text)
 
 
-@pytest.mark.parametrize("nota", [0, 1, 3, None, 7, 10])
+@pytest.mark.parametrize("nota", [0, "nenhum", None, 5, 10])
 def test_corte_de_fit_sem_reserva(nota):
     p = criar(pagina())
     p.tokens.nota = nota
     *_, (fit,), montagem = rodar(p)
-    assert fit.fit.nota == nota
+    assert fit.fit.nota == (0 if nota == "nenhum" else nota)
     if nota == 0:
         assert (
             fit.fit.estado == "proibido" and montagem.leitura.estado == "contraindicada"
         )
-    chama = nota in (7, 10)
+    chama = nota in (5, 10)
     assert [a for a, _ in p.tokens.eventos] == ["reservar", "confirmar"] * (
         2 if chama else 1
     )
@@ -275,7 +276,7 @@ def test_bloqueio_antes_da_proposta(codigo):
     else:
         p.tokens.saldo = 0
     montagem = p.montar_oportunidade("oferta").conteudo
-    assert montagem.entrada.fit.nota == 7 and montagem.leitura.codigo_da_ia == codigo
+    assert montagem.entrada.fit.nota == 10 and montagem.leitura.codigo_da_ia == codigo
     assert len(p.tokens.pedidos) == 1 and not p.tokens.em_voo
 
 
@@ -290,7 +291,7 @@ def test_referencia_do_fit(valido):
         (eid,) = fit.registro_do_fit.evidence_ids
         ev = p.evidencias.obter_evidencia(WS, eid)
         assert ev.snapshot_id == p.arm.dados.snapshot_ids[0] and ev.trecho == TRECHO
-        assert fit.fit.nota == 7
+        assert fit.fit.nota == 10
     else:
         assert fit.fit.nota is None and fit.registro_do_fit.evidence_ids == ()
 
@@ -298,7 +299,7 @@ def test_referencia_do_fit(valido):
 def test_so_telefone():
     p = criar(f"<p>{TRECHO}</p><p>Telefone {TEL}</p>")
     montagem = rodar(p)[-1]
-    assert campos(p) == ["telefone"] and montagem.entrada.fit.nota == 7
+    assert campos(p) == ["telefone"] and montagem.entrada.fit.nota == 10
     # O contato entra na oportunidade como fato observado, mas não vai à IA.
     assert [f.campo for f in montagem.briefing.fatos] == ["telefone"]
     assert MotivoDoEstado.SEM_HIPOTESE in montagem.leitura.motivos
@@ -396,7 +397,7 @@ def test_proveniencia_e_versao_do_fit():
     p = replace(p, ia=replace(p.ia, modelo="outra-versao"))
     p.tokens.trecho = "outras equipes de atendimento"
     *_, (novo,), segunda = rodar(p)
-    assert antigo.fit == novo.fit
+    assert (antigo.fit.nota, antigo.fit.estado) == (novo.fit.nota, novo.fit.estado)
     assert primeira.registro_do_fit.chave_do_fit != segunda.registro_do_fit.chave_do_fit
     assert antigo.registro_do_fit.evidence_ids != novo.registro_do_fit.evidence_ids
     for registro in (primeira.registro_do_fit, segunda.registro_do_fit):
@@ -612,14 +613,12 @@ def test_issue_374_notas_por_oferta(tmp_path, nomes, inverter, inverter_resposta
     portfolio = Portfolio(tmp_path)
     ofertas = []
     for nome in nomes:
-        o = portfolio.criar(
-            nome, OFERTA.descricao, OFERTA.criterio_3, OFERTA.criterio_7
-        )
+        o = portfolio.criar(nome, OFERTA.descricao, *OFERTA.criterios)
         ofertas.append(replace(OFERTA, nome=o["nome"], oferta_id=o["id"]))
 
     p = criar(pagina())
     lote = ofertas[::-1] if inverter else ofertas
-    notas = {ofertas[0].oferta_id: 3, ofertas[1].oferta_id: 7}
+    notas = {ofertas[0].oferta_id: "nenhum", ofertas[1].oferta_id: 10}
     p.arm.dados = replace(p.arm.dados, ofertas=tuple(lote))
 
     def avaliar(sistema, usuario):
@@ -628,11 +627,7 @@ def test_issue_374_notas_por_oferta(tmp_path, nomes, inverter, inverter_resposta
             "produtos"
         ]
         resposta["fit"] = [
-            dict(
-                resposta["fit"][0],
-                produto=produto["nome"],
-                nota=notas[oferta.oferta_id],
-            )
+            resposta_da_oferta(produto["nome"], notas[oferta.oferta_id])
             for produto, oferta in zip(produtos, lote, strict=True)
         ]
         if inverter_resposta:
@@ -644,6 +639,7 @@ def test_issue_374_notas_por_oferta(tmp_path, nomes, inverter, inverter_resposta
         item = acao()
         assert item.resultado.estado == "concluido"
     assert len(item.conteudo) == 2
+    notas = dict(zip(notas, (0, 10), strict=True))
     assert {c.fit.oferta_id: c.fit.nota for c in item.conteudo} == notas
     resultados = [p.montar_oportunidade(o.oferta_id).conteudo for o in ofertas]
     assert [m.leitura.codigo_da_ia for m in resultados] == [
@@ -674,7 +670,7 @@ def test_issue_374_prazo_do_fit(caminho, atraso, dias):
         for acao in acoes(p)[:-1]:
             item = acao()
         (fit,) = item.conteudo
-        assert fit.fit.nota == 7
+        assert fit.fit.nota == 10
         if caminho == "salvo":
             p.arm.cache[WS, fit.registro_do_fit.chave_do_fit] = fit
             p.arm.itens.clear()
@@ -682,9 +678,9 @@ def test_issue_374_prazo_do_fit(caminho, atraso, dias):
         p.tokens.eventos.clear()
     p = replace(p, agora=lambda: AGORA + atraso)
     *_, (atual,), montagem = rodar(p)
-    nota = None if atraso else 7
+    nota = None if atraso else 10
     assert atual.fit.nota == montagem.entrada.fit.nota == nota
-    assert bool(atual.registro_do_fit.evidence_ids) == (nota == 7)
+    assert bool(atual.registro_do_fit.evidence_ids) == (nota == 10)
     assert montagem.registro_do_fit == atual.registro_do_fit
     if atraso:
         assert montagem.leitura.estado != "fundamentada"
@@ -722,7 +718,7 @@ def test_issue_374_politica_nova_na_releitura():
     for acao in acoes(p)[:-1]:
         item = acao()
     (fit,) = item.conteudo
-    assert fit.fit.nota == 7
+    assert fit.fit.nota == 10
     p.tokens.pedidos.clear()
     p.tokens.eventos.clear()
     politica = replace(p.politica, versao="sintetica", fontes={"site": 7})
@@ -732,4 +728,4 @@ def test_issue_374_politica_nova_na_releitura():
         montagem.entrada.fit.nota is None and not montagem.registro_do_fit.evidence_ids
     )
     assert not p.tokens.pedidos and not p.tokens.eventos
-    assert fit.fit.nota == 7 and fit.registro_do_fit.evidence_ids
+    assert fit.fit.nota == 10 and fit.registro_do_fit.evidence_ids

@@ -321,7 +321,7 @@ def test_issue_471_o_lote_responde_como_a_leitura_alvo_por_alvo(
         )
         # As ofertas mudam de critério: cada alvo ganha uma segunda análise (#326). O saldo dá
         # para todas: com pouco, quem fica sem a sua varia de uma rodada para outra.
-        c.ofertas = tuple(replace(o, criterio_3="Outro critério") for o in c.ofertas)
+        c.ofertas = tuple(replace(o, criterios=("Outro critério",)) for o in c.ofertas)
         assert len(c.analisador().reanalisar(P, tokens=10_000_000).execucoes) == 6
         c.analisar()
         c.ativar_icp("uf:um_de:RJ,SP")

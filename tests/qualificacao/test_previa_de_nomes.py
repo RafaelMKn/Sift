@@ -21,7 +21,7 @@ PREVIA = "/api/estrategia/pesos/previa"
 
 def ofertas(ws):
     nome = f"Oferta sintética de {ws}"
-    return (OfertaAnalisada(ws, OFERTA, nome, "servico", "c3", "c7", "v1", "v1"),)
+    return (OfertaAnalisada(ws, OFERTA, nome, "servico", "c3", ("c7", "v1"), "v1"),)
 
 
 def ordenar(banco: Banco, ws: str) -> None:

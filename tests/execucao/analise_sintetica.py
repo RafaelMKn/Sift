@@ -36,7 +36,7 @@ CIDADE = "Cidade Sintética"
 TRECHO = "Atendimento dedicado a equipes que controlam pedidos"
 MARCA = f"{CNPJ} {NOME} {TEL} {EMAIL} {TRECHO}"
 OFERTA = OfertaAnalisada(
-    WS, "oferta", "Organização", "", "Ordenar pedidos", "Equipe", "Pedidos", "v1"
+    WS, "oferta", "Organização", "", "Ordenar pedidos", ("Equipe", "Pedidos"), "v1"
 )
 AGORA = datetime(2026, 12, 15, tzinfo=UTC)
 
@@ -187,11 +187,38 @@ class Memoria:
         return self.observacoes.get((ws, oid))
 
 
+def resposta_da_oferta(produto, nota, trecho=TRECHO):
+    """A resposta da IA que leva à nota pedida numa oferta de dois critérios.
+
+    10 atende os dois, 5 atende um, `"nenhum"` não atende nenhum (nota 0), `None` não responde e
+    0 é a oferta proibida.
+    """
+    elegibilidade = "proibido" if nota == 0 else "avaliado"
+    atendidos = {10: 2, 5: 1}.get(nota, 0)
+    return {
+        "produto": produto,
+        "elegibilidade": elegibilidade,
+        "motivo": "Motivo sintético",
+        "evidencias": [{"trecho": trecho}] * 2 if nota == 0 else [],
+        "criterios": []
+        if nota in (0, None)
+        else [
+            {
+                "numero": n,
+                "situacao": "atende" if n <= atendidos else "nao_atende",
+                "trecho": trecho,
+                "motivo": "Motivo sintético",
+            }
+            for n in (1, 2)
+        ],
+    }
+
+
 class Simulador:
     def __init__(self):
         self.eventos = []
         self.pedidos = []
-        self.nota = 7
+        self.nota = 10
         self.trecho = TRECHO
         self.frase = "A equipe pode organizar melhor os pedidos"
         self.saldo = 1_000_000
@@ -219,7 +246,6 @@ class Simulador:
     def fit(self, sistema, usuario):
         assert self.em_voo
         self.pedidos.append(("fit", usuario))
-        estado = {0: "proibido", None: "sem_dados"}.get(self.nota, "pontuado")
         return json.dumps(
             {
                 "tipo_negocio": "saas",
@@ -230,14 +256,7 @@ class Simulador:
                     "justificativa": "Exemplo",
                     "trecho": TRECHO,
                 },
-                "fit": [
-                    {
-                        "produto": OFERTA.nome,
-                        "estado": estado,
-                        "nota": self.nota,
-                        "evidencias": [{"trecho": self.trecho}] * 2,
-                    }
-                ],
+                "fit": [resposta_da_oferta(OFERTA.nome, self.nota, self.trecho)],
             }
         )
 
@@ -315,4 +334,5 @@ def criar(*paginas, cnpj=CNPJ, tipo=TipoDeNegocio.SAAS, com_cadastro=False):
         agora,
         sim,
         IA("anthropic", "simulado", sim.fit, sim.propor),
+        5,
     )

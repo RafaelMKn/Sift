@@ -1,9 +1,9 @@
 {
-  "versao": "i1",
+  "versao": "i2",
   "situacao": "hipotese",
   "por_candidato": {
     "acoes": 8,
-    "tokens_com_teto_de_saida": 200000,
+    "tokens_com_teto_de_saida": 400000,
     "tokens_sem_teto_de_saida": 0
   },
   "por_site": {

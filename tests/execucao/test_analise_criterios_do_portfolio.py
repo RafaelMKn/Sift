@@ -1,4 +1,4 @@
-"""A prospecção analisa ofertas de 1, 2 e 10 critérios pela ponte até a #587 (#585).
+"""A prospecção analisa ofertas de 1, 2 e 10 critérios critério por critério (#585, #587).
 
 Portas em memória e IA simulada.
 """
@@ -14,8 +14,6 @@ from raio_x.execucao.analise_passos import IA
 from raio_x.portfolio import Portfolio
 
 pytestmark = pytest.mark.contrato
-
-UM, DOIS = "Critério sintético 1", "Critério sintético 2"
 
 
 def _ofertas_de_1_2_e_10(saida):
@@ -35,11 +33,13 @@ def _ofertas_de_1_2_e_10(saida):
 def test_prospeccao_analisa_ofertas_de_1_2_e_10_criterios(tmp_path):
     ids = _ofertas_de_1_2_e_10(tmp_path)
     ofertas = tuple(cli._ofertas_do_portfolio(tmp_path, WS)())
-    assert [(o.oferta_id, o.criterio_3, o.criterio_7) for o in ofertas] == [
-        (ids[0], UM, UM),
-        (ids[1], UM, DOIS),
-        (ids[2], UM, DOIS),
+    esperados = [
+        tuple(f"Critério sintético {n}" for n in range(1, quantos + 1))
+        for quantos in (1, 2, 10)
     ]
+    assert [(o.oferta_id, o.criterios) for o in ofertas] == list(
+        zip(ids, esperados, strict=True)
+    )
     enviados = []
 
     def fit(sistema, usuario):
@@ -59,9 +59,16 @@ def test_prospeccao_analisa_ofertas_de_1_2_e_10_criterios(tmp_path):
                 "fit": [
                     {
                         "produto": produto["nome"],
-                        "estado": "pontuado",
-                        "nota": 7,
-                        "evidencias": [{"trecho": TRECHO}] * 2,
+                        "elegibilidade": "avaliado",
+                        "criterios": [
+                            {
+                                "numero": c["numero"],
+                                "situacao": "atende",
+                                "trecho": TRECHO,
+                                "motivo": "Motivo sintético",
+                            }
+                            for c in produto["criterios"]
+                        ],
                     }
                     for produto in produtos
                 ],
@@ -83,10 +90,7 @@ def test_prospeccao_analisa_ofertas_de_1_2_e_10_criterios(tmp_path):
     itens = [acao() for acao in acoes]
 
     assert [i.resultado.estado for i in itens] == ["concluido"] * len(itens)
-    assert [(e["criterio_3"], e["criterio_7"]) for e in enviados] == [
-        (UM, UM),
-        (UM, DOIS),
-        (UM, DOIS),
-    ]
+    assert [tuple(c["texto"] for c in e["criterios"]) for e in enviados] == esperados
     fits = [item.conteudo.entrada.fit for item in itens[-3:]]
-    assert [(f.oferta_id, f.nota) for f in fits] == [(oid, 7) for oid in ids]
+    assert [(f.oferta_id, f.nota) for f in fits] == [(oid, 10) for oid in ids]
+    assert [tuple(c.texto for c in f.criterios) for f in fits] == esperados

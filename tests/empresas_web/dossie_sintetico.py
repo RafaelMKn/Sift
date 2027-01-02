@@ -246,8 +246,7 @@ class Dossie:
             "Automação de processos (n8n)",
             "",
             "Descrição inventada.",
-            "Critério três.",
-            "Critério sete.",
+            ("Critério três.", "Critério sete."),
             "v1",
         )
         alvo = Alvo("company", company_id)

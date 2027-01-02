@@ -516,7 +516,7 @@ def _decisao_confere(oportunidade: Oportunidade) -> bool:
     entrada = EntradaDaAnalise(
         ws,
         alvo,
-        OfertaAnalisada(ws, oferta_id, "", "", "", "", "", ""),
+        OfertaAnalisada(ws, oferta_id, "", "", "", (), ""),
         FitDaOferta(
             ws, alvo, oferta_id, oportunidade.fit_estado, oportunidade.fit_nota
         ),

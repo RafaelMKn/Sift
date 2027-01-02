@@ -209,8 +209,6 @@ def test_produtos_ativos_expoe_so_campos_de_analise_na_ordem(tmp_path):
             "categoria": "Serviço",
             "descricao": "Descrição inicial",
             "criterios": ["C", "D"],
-            "criterio_3": "C",
-            "criterio_7": "D",
             "versao_matriz": "v1",
         },
         {
@@ -218,8 +216,6 @@ def test_produtos_ativos_expoe_so_campos_de_analise_na_ordem(tmp_path):
             "categoria": "",
             "descricao": "Descrição final",
             "criterios": ["A", "B"],
-            "criterio_3": "A",
-            "criterio_7": "B",
             "versao_matriz": "v1",
         },
     ]
