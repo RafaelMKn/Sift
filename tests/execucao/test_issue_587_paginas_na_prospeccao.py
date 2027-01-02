@@ -307,6 +307,38 @@ def test_pagina_que_nao_cabe_nao_e_limpa_nem_enviada(monkeypatch):
     assert sorted(Counter(lidas).values()) == [1, 1, 2, 2]
 
 
+@pytest.mark.parametrize("no_teto", [False, True], ids=["com_espaco", "no_teto"])
+def test_cada_pagina_e_lida_uma_vez_e_preparada_antes_da_proxima(monkeypatch, no_teto):
+    if no_teto:
+        monkeypatch.setattr(
+            analise,
+            "LIMITES",
+            analise.LIMITES.model_copy(
+                update={"bytes_texto_das_paginas": len(TRECHO.encode())}
+            ),
+        )
+    p, _ = cenario(TRECHO, SOBRE, PRAZO)
+    assert p.preparar_analise().resultado.estado == "concluido"
+    passos = []
+    ler, preparar = analise_passos.ler_pagina, analise_passos._preparar_texto
+    monkeypatch.setattr(
+        analise_passos,
+        "ler_pagina",
+        lambda url, html: passos.append(("ler", url[-1])) or ler(url, html),
+    )
+    monkeypatch.setattr(
+        analise_passos,
+        "_preparar_texto",
+        lambda t: passos.append(("preparar", t)) or preparar(t),
+    )
+    assert p.avaliar_fit().resultado.estado == "concluido"
+    esperado = [("ler", "0"), ("preparar", TRECHO)]
+    if not no_teto:
+        esperado += [("ler", "1"), ("preparar", SOBRE)]
+        esperado += [("ler", "2"), ("preparar", PRAZO)]
+    assert passos == esperado
+
+
 def test_a_mesma_entrada_gera_a_mesma_chave_de_fit(monkeypatch):
     p, _ = cenario(TRECHO, SOBRE, PRAZO)
     p.preparar_analise()
