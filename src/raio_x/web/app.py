@@ -71,7 +71,7 @@ from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime, UTC
 from pathlib import Path, PureWindowsPath
 from time import perf_counter
-from typing import Any, NotRequired, TypedDict
+from typing import Annotated, Any, NotRequired, TypedDict
 from uuid import uuid4
 
 from dotenv import load_dotenv
@@ -79,7 +79,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, with_config
+from pydantic import BaseModel, ConfigDict, Field, with_config
 
 from raio_x.execucao.historico_icp_modelo import ServicoDoHistorico
 from raio_x.exportar import filtrar_lojas, gerar_csv
@@ -131,22 +131,52 @@ class PedidoLote(BaseModel):
     arquivo: str | None = None
 
 
+# Os limites ficam só no esquema: quem recusa é o portfólio, com a mensagem dele.
+_Criterios = Annotated[
+    list[str],
+    Field(
+        description="De 1 a 10 critérios, sem repetir.",
+        json_schema_extra={"minItems": 1, "maxItems": 10},
+    ),
+]
+_PrimeiroCriterio = Annotated[
+    str,
+    Field(
+        description="Mantido por compatibilidade: o 1º item de `criterios`. "
+        "Não envie junto com `criterios`."
+    ),
+]
+_SegundoCriterio = Annotated[
+    str,
+    Field(
+        description="Mantido por compatibilidade: o 2º item de `criterios`. "
+        "Não envie junto com `criterios`."
+    ),
+]
+
+
 @with_config(ConfigDict(strict=True, extra="forbid"))
 class NovaOferta(TypedDict):
+    """Informe `criterios` ou o par `criterio_3` e `criterio_7`, nunca os dois."""
+
     nome: str
     descricao: str
-    criterio_3: str
-    criterio_7: str
+    criterios: NotRequired[_Criterios]
+    criterio_3: NotRequired[_PrimeiroCriterio]
+    criterio_7: NotRequired[_SegundoCriterio]
     categoria: NotRequired[str]
     ordem: NotRequired[int]
 
 
 @with_config(ConfigDict(strict=True, extra="forbid"))
 class EdicaoOferta(TypedDict, total=False):
+    """`criterios` troca a lista inteira; `criterio_3` e `criterio_7`, o 1º e o 2º."""
+
     nome: str
     descricao: str
-    criterio_3: str
-    criterio_7: str
+    criterios: _Criterios
+    criterio_3: _PrimeiroCriterio
+    criterio_7: _SegundoCriterio
     categoria: str
     ordem: int
     ativo: bool
@@ -159,6 +189,12 @@ class EdicaoConfigIA(TypedDict, total=False):
     modelo_analise: str
     modelo: str
     modelos: dict[str, dict[str, str]]
+
+
+def _com_par_antigo(oferta: dict[str, Any]) -> dict[str, Any]:
+    """Resposta HTTP: `criterio_3` e `criterio_7` são o 1º e o 2º itens (`""` sem o 2º)."""
+    primeiro, segundo = (*oferta["criterios"], "")[:2]
+    return {**oferta, "criterio_3": primeiro, "criterio_7": segundo}
 
 
 def _request_id(recebido: str | None) -> str:
@@ -427,19 +463,20 @@ def criar_app(
 
     @app.get("/api/portfolio", response_model=None)
     def listar_portfolio(incluir_arquivadas: bool = False) -> list[dict[str, Any]]:
-        return Portfolio(saida).listar(incluir_arquivadas)
+        ofertas = Portfolio(saida).listar(incluir_arquivadas)
+        return [_com_par_antigo(oferta) for oferta in ofertas]
 
     @app.post("/api/portfolio", status_code=201, response_model=None)
     def criar_oferta(p: NovaOferta) -> dict[str, Any]:
-        return Portfolio(saida).criar(**p)
+        return _com_par_antigo(Portfolio(saida).criar(**p))
 
     @app.put("/api/portfolio/{id}", response_model=None)
     def atualizar_oferta(id: str, p: EdicaoOferta) -> dict[str, Any]:
-        return Portfolio(saida).atualizar(id, **p)
+        return _com_par_antigo(Portfolio(saida).atualizar(id, **p))
 
     @app.delete("/api/portfolio/{id}", response_model=None)
     def arquivar_oferta(id: str) -> dict[str, Any]:
-        return Portfolio(saida).arquivar(id)
+        return _com_par_antigo(Portfolio(saida).arquivar(id))
 
     def _importar_csv(texto: str) -> dict[str, int]:
         return Portfolio(saida).importar_csv(texto)
@@ -464,8 +501,8 @@ def criar_app(
         return await run_in_threadpool(_importar_csv, texto)
 
     @app.get("/api/produtos", response_model=None)
-    def produtos() -> list[dict[str, str]]:
-        return Portfolio(saida).produtos_ativos()
+    def produtos() -> list[dict[str, Any]]:
+        return [_com_par_antigo(p) for p in Portfolio(saida).produtos_ativos()]
 
     @app.get("/api/fit", response_model=None, responses=RECUSAS)
     def fit(lote_id: str | None = None) -> dict[str, Any]:

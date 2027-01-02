@@ -9,7 +9,9 @@ interface Props {
 
 export function Limiar({ estrategia, recarregar }: Props) {
   const { ativa, rascunhos, ativacoes } = estrategia.politica;
-  const [escolhido, setEscolhido] = useState<number | null>(null);
+  const [escolha, setEscolha] = useState<number | null>(null);
+  // Enquanto a pessoa não escolhe, o formulário mostra o limiar em uso.
+  const escolhido = escolha ?? ativa?.limiar_de_fit ?? null;
   const limiarDa = (versao: number) =>
     rascunhos.find((r) => r.versao === versao)?.limiar_de_fit;
 
@@ -23,8 +25,9 @@ export function Limiar({ estrategia, recarregar }: Props) {
       cabecalho={
         <>
           <p className="muted">
-            Fit é a nota de quanto uma oferta combina com a empresa (0, 1, 3, 7
-            ou 10). Só passa a empresa com nota igual ou maior que o limiar.
+            Fit é a nota, de 0 a 10, de quanto uma oferta combina com a empresa.
+            Só fica pronta para abordagem a empresa que alcança esta nota. Com
+            10 critérios, nota 5 pede 5 atendidos.
           </p>
           <p className="est-em-uso">
             {ativa ? (
@@ -59,7 +62,7 @@ export function Limiar({ estrategia, recarregar }: Props) {
                   type="radio"
                   name="limiar"
                   checked={escolhido === n}
-                  onChange={() => setEscolhido(n)}
+                  onChange={() => setEscolha(n)}
                 />
                 {n}
               </label>

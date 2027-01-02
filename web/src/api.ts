@@ -154,11 +154,10 @@ export interface Oferta extends Produto {
   id: string;
   ativo: boolean;
   ordem: number;
+  /** De 1 a 10, na ordem da oferta. O par antigo repete os dois primeiros. */
+  criterios: string[];
 }
-export type NovaOferta = Pick<
-  Oferta,
-  "nome" | "descricao" | "criterio_3" | "criterio_7"
-> &
+export type NovaOferta = Pick<Oferta, "nome" | "descricao" | "criterios"> &
   Partial<Pick<Oferta, "categoria" | "ordem">>;
 export type EdicaoOferta = Partial<NovaOferta & Pick<Oferta, "ativo">>;
 export interface ResultadoImportacaoPortfolio {

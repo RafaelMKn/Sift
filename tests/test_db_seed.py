@@ -49,8 +49,10 @@ def test_seed_produtos_carrega_quatro_ofertas_e_categoria_na_coluna_existente(co
     ).fetchone() == (
         "Orquestra fluxos operacionais, atendimento e rotinas repetitivas em n8n sem trabalho manual",
         {
-            "criterio_3": "Operação possui processos digitais ou formulários de captação online",
-            "criterio_7": "Operação evidencia volume de atendimentos, pedidos ou integrações entre canais",
+            "criterios": [
+                "Operação possui processos digitais ou formulários de captação online",
+                "Operação evidencia volume de atendimentos, pedidos ou integrações entre canais",
+            ]
         },
         "v1",
     )

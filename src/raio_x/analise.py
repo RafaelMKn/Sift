@@ -66,17 +66,24 @@ def carregar_produtos(arquivo: Path = ARQ_PRODUTOS) -> list[dict]:
     """Carrega o portfólio padrão para chamadas diretas sem `produtos` na entrada."""
     if not Path(arquivo).exists():
         return []
+    produtos = []
     with open(arquivo, encoding="utf-8-sig") as f:
-        return [
-            {
-                "nome": r["produto"],
-                "descricao": r.get("descricao", ""),
-                "criterio_3": r["criterio_3"],
-                "criterio_7": r["criterio_7"],
-                "versao_matriz": r.get("versao_matriz"),
-            }
-            for r in csv.DictReader(f)
-        ]
+        for r in csv.DictReader(f):
+            # Lido aqui porque o portfólio importa este módulo (sem ciclo).
+            celulas = ((r.get(f"criterio_{n}") or "").strip() for n in range(1, 11))
+            criterios = [texto for texto in celulas if texto]
+            primeiro, segundo = (*criterios, criterios[0])[:2]
+            produtos.append(
+                {
+                    "nome": r["produto"],
+                    "descricao": r.get("descricao", ""),
+                    "criterios": criterios,
+                    "criterio_3": primeiro,
+                    "criterio_7": segundo,
+                    "versao_matriz": r.get("versao_matriz"),
+                }
+            )
+    return produtos
 
 
 # ------------------------------------------------------------- schema da resposta do LLM

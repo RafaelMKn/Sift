@@ -33,13 +33,17 @@ def seed_kit(conn, caminho_csv) -> int:
 
 
 def seed_produtos(conn, caminho_csv) -> int:
-    """Carrega os produtos avaliáveis do fit (upsert por nome). Critérios 3 e 7 vão para `matriz`."""
+    """Carrega os produtos avaliáveis do fit (upsert por nome). Os critérios vão para `matriz`."""
     from psycopg.types.json import Jsonb
 
     with open(caminho_csv, encoding="utf-8-sig") as f:
         linhas = list(csv.DictReader(f))
     with conn.transaction():
         for row in linhas:
+            celulas = ((row.get(f"criterio_{n}") or "").strip() for n in range(1, 11))
+            criterios = [texto for texto in celulas if texto]
+            if not criterios:
+                raise ValueError(f"{row['produto']!r}: sem critério (criterio_1 a 10).")
             conn.execute(
                 "INSERT INTO produto (nome, card_kit, descricao, matriz, versao_matriz) VALUES (%s, %s, %s, %s, %s) "
                 "ON CONFLICT (nome) DO UPDATE SET card_kit = EXCLUDED.card_kit, descricao = EXCLUDED.descricao, "
@@ -48,12 +52,7 @@ def seed_produtos(conn, caminho_csv) -> int:
                     row["produto"],
                     row.get("categoria", row.get("card_kit")),
                     row.get("descricao", row.get("descricao_card")),
-                    Jsonb(
-                        {
-                            "criterio_3": row["criterio_3"],
-                            "criterio_7": row["criterio_7"],
-                        }
-                    ),
+                    Jsonb({"criterios": criterios}),
                     row["versao_matriz"],
                 ),
             )

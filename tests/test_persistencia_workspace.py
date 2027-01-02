@@ -91,7 +91,7 @@ def test_portfolio_preserva_o_anterior_se_a_escrita_falhar(tmp_path, monkeypatch
     monkeypatch.undo()
 
     assert arquivo.read_bytes() == antes
-    assert json.loads(antes)["versao_esquema"] == 1
+    assert json.loads(antes)["versao_esquema"] == 2
     assert _sobras(arquivo.parent) == []
 
 

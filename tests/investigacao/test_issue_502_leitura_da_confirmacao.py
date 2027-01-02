@@ -68,8 +68,7 @@ def ambiente(monkeypatch):
             "nome": o.nome,
             "categoria": o.categoria,
             "descricao": o.descricao,
-            "criterio_3": o.criterio_3,
-            "criterio_7": o.criterio_7,
+            "criterios": [o.criterio_3, o.criterio_7],
             "versao_matriz": o.versao_matriz,
         }
         for o in OFERTAS

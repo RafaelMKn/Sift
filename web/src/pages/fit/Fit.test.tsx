@@ -18,6 +18,7 @@ const oferta: Oferta = {
   descricao: "Automação de processos",
   criterio_3: "Processo manual",
   criterio_7: "Processo recorrente",
+  criterios: ["Processo manual", "Processo recorrente"],
   versao_matriz: "1",
 };
 const linhas: LinhaFit[] = [
