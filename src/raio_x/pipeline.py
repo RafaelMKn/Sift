@@ -237,7 +237,7 @@ def _paginas_extras_gravadas(ev: dict, pasta: Path) -> list[dict]:
             if not caminho.is_relative_to(raiz):
                 continue
             texto = caminho.read_text(encoding="utf-8")
-        except (OSError, ValueError):
+        except (OSError, ValueError, RuntimeError):  # RuntimeError: atalho em círculo
             continue
         _, limpo = analisar_conteudo(texto)
         if limpo.strip():

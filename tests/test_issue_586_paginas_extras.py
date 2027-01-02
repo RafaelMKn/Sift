@@ -3,6 +3,7 @@
 Só dados sintéticos; coletor e IA simulados.
 """
 
+import itertools
 import unicodedata
 from pathlib import Path
 from urllib.parse import quote
@@ -361,6 +362,9 @@ ENDERECOS_QUE_ENTRAM = {
     "espaco_codificado": (BASE, BASE + "/fale%20conosco"),
     "parametros": (BASE, BASE + "/servicos?pagina=2&ordem=nome"),
     "ancora": (BASE, BASE + "/servicos#equipe"),
+    # Codificações uma dentro da outra, sem contato: até cinco a página entra.
+    "codificado_duas_vezes": (BASE, BASE + "/servi%25C3%25A7os"),
+    "codificado_cinco_vezes": (BASE, BASE + "/sobre-%u0025u0025u0025u0025u0041"),
 }
 ENDERECOS_RECUSADOS = {
     "no_caminho": BASE + "/ligue-00-98765-4321",
@@ -380,6 +384,11 @@ ENDERECOS_RECUSADOS = {
     "codificado_7": BASE + "/contato%40example.com",
     "codificado_8": BASE + "/cpf/111%2E111%2E111%2D11",
     "codificado_9": BASE + "/contato/%30%30%39%38%37%36%35%34%33%32%31",
+    "segunda_camada": BASE + "/ruim?email=contato%2540example.com",
+    "segunda_camada_2": BASE + "/ruim#instagram.com%252Foficina.example",
+    "quinta_camada": BASE + "/ruim?email=contato%u0025u0025u0025u0025u0040example.com",
+    # Ainda muda depois da quinta decodificação: fica fora mesmo sem contato nenhum.
+    "mais_de_cinco_camadas": BASE + "/sobre-%u0025u0025u0025u0025u0025u0041",
     "no_subdominio": "https://0098765432.example-a.com.br/sobre",
     "no_subdominio_2": "https://fone-00987654321.example-a.com.br/sobre",
     "antes_do_dominio": "https://pessoa@example-a.com.br/sobre",
@@ -498,6 +507,36 @@ def test_issue_586_limpeza_nao_muda_caracteres_de_uso_privado(quantos):
     assert mascara_cpf.limpar_contatos(texto) == (
         f"{privados}\nVeja [contato] e [ali](sem fim"
     )
+
+
+def _verificador(corpo):
+    pesos = range(len(corpo) + 1, 1, -1)
+    return sum(int(d) * p for d, p in zip(corpo, pesos, strict=True)) * 10 % 11 % 10
+
+
+def test_issue_586_serie_longa_exige_os_dois_verificadores_do_cpf():
+    """Número sintético em que só o primeiro verificador está certo."""
+    corpo = "314159200"
+    primeiro = corpo + str(_verificador(corpo))
+    serie = "7" + primeiro + str((_verificador(primeiro) + 1) % 10)
+    assert mascara_cpf.limpar_contatos(f"Pedido {serie}") == "Pedido [número]"
+    assert mascara_cpf.mascarar_cpf_no_nome(serie) == serie
+    # Controle: com o rótulo, a mesma série é ocultada.
+    assert mascara_cpf.mascarar_cpf_no_nome(f"CPF: {serie}") == (
+        f"CPF: {mascara_cpf.CPF_MASCARA}"
+    )
+
+
+def test_issue_586_limpeza_de_links_tem_o_resultado_da_busca_direta():
+    """Todos os textos de até cinco peças: com o link aberto, fechado e em outra linha."""
+    pecas = ("[", "](", ")", "\n", " ", "a", "\x00", "@", "www.")
+    diferentes = [
+        texto
+        for quantas in range(1, 6)
+        for texto in map("".join, itertools.product(pecas, repeat=quantas))
+        if mascara_cpf._tirar_links(texto) != mascara_cpf._LINK.sub("[contato]", texto)
+    ]
+    assert not diferentes, diferentes[:5]
 
 
 # ------------------------------------------------------------------ coleta nova
@@ -699,8 +738,9 @@ def test_issue_586_arquivo_ausente_ou_fora_da_pasta_e_pulado(tmp_path):
     fora.write_text("texto de fora da pasta", encoding="utf-8")
     (pasta / "md" / "vazio.txt").write_text(" \n", encoding="utf-8")
     (pasta / "md" / "ilegivel.txt").write_bytes(b"\xff\xfe\xff")
+    (pasta / "md" / "circulo.txt").symlink_to("circulo.txt")  # atalho para si mesmo
     ruins = ["md/nao-existe.txt", "../fora.md", str(fora), "md/vazio.txt"]
-    ruins += ["md/ilegivel.txt", "md", "", None, 7, "md/a\x00b"]
+    ruins += ["md/ilegivel.txt", "md/circulo.txt", "md", "", None, 7, "md/a\x00b"]
 
     [registro] = ler_json_resultado(pasta / "resultado.json")
     boas = registro["coleta"]["evidencia"]["paginas"]
