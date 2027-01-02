@@ -23,7 +23,7 @@ _LOCK = Lock()  # Compartilhado por todas as instâncias no processo.
 _CAMPOS_OBRIGATORIOS = ("nome", "descricao")
 _CAMPOS_TEXTO = (*_CAMPOS_OBRIGATORIOS, "categoria")
 # Os dois textos da versão 1, ainda aceitos na API como os dois primeiros critérios.
-_PAR_ANTIGO = ("criterio_3", "criterio_7")
+PAR_ANTIGO = ("criterio_3", "criterio_7")
 _COLUNAS_DE_CRITERIO = tuple(f"criterio_{n}" for n in range(1, MAX_CRITERIOS + 1))
 _MAX_OFERTAS = 200
 _MAX_BYTES_CSV = 1_000_000
@@ -197,7 +197,7 @@ def oferta_da_versao_1(oferta: dict) -> dict:
     """
     convertida = dict(oferta)
     primeiro, segundo = (
-        _normalizar_texto(campo, convertida.pop(campo)) for campo in _PAR_ANTIGO
+        _normalizar_texto(campo, convertida.pop(campo)) for campo in PAR_ANTIGO
     )
     repetidos = _chave_do_criterio(primeiro) == _chave_do_criterio(segundo)
     convertida["criterios"] = [primeiro] if repetidos else [primeiro, segundo]
@@ -214,14 +214,14 @@ def _criterios_da_criacao(
                 "Informe criterios ou criterio_3 e criterio_7, não os dois."
             )
         return _normalizar_criterios(criterios)
-    if len(par) != len(_PAR_ANTIGO):
+    if len(par) != len(PAR_ANTIGO):
         raise OfertaInvalida("Informe criterios, ou criterio_3 e criterio_7 juntos.")
-    return _normalizar_criterios(par, _PAR_ANTIGO)
+    return _normalizar_criterios(par, PAR_ANTIGO)
 
 
 def _aplicar_par_antigo(atuais: list[str], campos: dict) -> dict:
     """`criterio_3` troca o 1º item; `criterio_7` troca o 2º, ou o acrescenta."""
-    if not campos.keys() & set(_PAR_ANTIGO):
+    if not campos.keys() & set(PAR_ANTIGO):
         return campos
     if "criterios" in campos:
         raise OfertaInvalida(
@@ -229,7 +229,7 @@ def _aplicar_par_antigo(atuais: list[str], campos: dict) -> dict:
         )
     restantes = dict(campos)
     criterios = list(atuais)
-    for posicao, campo in enumerate(_PAR_ANTIGO):
+    for posicao, campo in enumerate(PAR_ANTIGO):
         if campo in restantes:
             texto = _normalizar_texto(campo, restantes.pop(campo))
             criterios[posicao : posicao + 1] = [texto]
@@ -442,7 +442,7 @@ class Portfolio:
 
     @staticmethod
     def _oferta_editada(ofertas: list[dict], atual: dict, campos: dict) -> dict:
-        editaveis = (*_CAMPOS_TEXTO, "criterios", *_PAR_ANTIGO, "ordem", "ativo")
+        editaveis = (*_CAMPOS_TEXTO, "criterios", *PAR_ANTIGO, "ordem", "ativo")
         if invalidos := campos.keys() - editaveis:
             raise OfertaInvalida(
                 f"Campos não editáveis: {', '.join(sorted(invalidos))}."

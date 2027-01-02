@@ -23,6 +23,7 @@ from raio_x.evidencias import (
 )
 from raio_x.nota_do_fit import MAX_CRITERIOS, SituacaoDoCriterio, nota_do_fit
 from raio_x.oportunidades.erros import CodigoDeRecusa, OportunidadeRecusada
+from raio_x.portfolio import PAR_ANTIGO
 
 # Versão das regras de estado e de sinal. Entra na chave: mudou a regra, a oportunidade vence.
 VERSAO_REGRAS = "1"
@@ -54,7 +55,7 @@ def identidade_da_oferta(oferta: OfertaAnalisada) -> dict[str, object]:
     """
     dados = asdict(oferta)
     if len(oferta.criterios) == 2:
-        dados["criterio_3"], dados["criterio_7"] = dados.pop("criterios")
+        dados.update(zip(PAR_ANTIGO, dados.pop("criterios"), strict=True))
     return dados
 
 
