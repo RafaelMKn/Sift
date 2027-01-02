@@ -122,12 +122,16 @@ _ESCAPE = re.compile(
 )
 
 
+# Decimal que não é ASCII.
+_DECIMAL_DE_OUTRA_ESCRITA = re.compile(r"[^\D0-9]")
+
+
 def _copia_de_busca(nome: str) -> str:
     # Um decimal vira um dígito ASCII na cópia de busca (#188). Cada posição
     # continua correspondendo à original, inclusive em nomes com grafias mistas.
     if nome.isascii():
         return nome
-    return "".join(str(int(c)) if c.isdecimal() else c for c in nome)
+    return _DECIMAL_DE_OUTRA_ESCRITA.sub(lambda a: str(int(a[0])), nome)
 
 
 def _ler(achado: re.Match[str]) -> str:
@@ -170,26 +174,34 @@ def _copia_legivel(nome: str) -> tuple[str, array[int], array[int]]:
     fins = array("I")
     for achado in _ESCAPE.finditer(nome):
         de, ate = achado.span()
-        if achado.lastgroup == "simples":
+        simples = achado.lastgroup == "simples"
+        lido = achado.group() if simples else _ler(achado)
+        partes.append(lido)
+        if len(lido) == 1:
+            # O caso mais comum fora do trecho simples: sem criar um iterador por caractere.
+            inicios.append(de)
+            fins.append(ate)
+        elif simples:
             # O trecho inteiro de uma vez, com uma posição por caractere.
-            partes.append(achado.group())
             inicios.extend(range(de, ate))
             fins.extend(range(de + 1, ate + 1))
-            continue
-        lido = _ler(achado)
-        partes.append(lido)
-        inicios.extend(itertools.repeat(de, len(lido)))
-        fins.extend(itertools.repeat(ate, len(lido)))
+        else:
+            inicios.extend(itertools.repeat(de, len(lido)))
+            fins.extend(itertools.repeat(ate, len(lido)))
     return "".join(partes), inicios, fins
+
+
+_ALGARISMOS = frozenset("0123456789")
 
 
 def _parcial_valido(achado: re.Match[str], sinais: str) -> bool:
     """Exige dígito e ocultação. Bloco misturado só vale com os pontos do CPF."""
     blocos = achado.group("a", "b", "c", "d")
     texto = "".join(blocos)
-    if not any(c in sinais for c in texto) or not any(c in "0123456789" for c in texto):
+    marcas = frozenset(sinais)
+    if marcas.isdisjoint(texto) or _ALGARISMOS.isdisjoint(texto):
         return False
-    inteiros = all(b.isdecimal() or all(c in sinais for c in b) for b in blocos)
+    inteiros = all(b.isdecimal() or marcas.issuperset(b) for b in blocos)
     return inteiros or ("." in achado["s1"] and "." in achado["s2"])
 
 
@@ -204,7 +216,7 @@ def _cpf_parcial(achado: re.Match[str]) -> bool:
 def _inicio_plausivel(achado: re.Match[str]) -> bool:
     """Um ou dois sinais no começo não podem ser o fim de uma palavra ou de um código."""
     a, b, c = achado.group("a", "b", "c")
-    if len(a) >= 3 or not all(x in _SINAIS for x in a):
+    if len(a) >= 3 or a.strip(_SINAIS):
         return True
     antes = achado.string[max(0, achado.start() - 1) : achado.start()]
     return (b + c).isdecimal() and not antes.isalpha()
@@ -442,25 +454,27 @@ LIMITE_BYTES_PAGINA_EXTRA = 30_000
 
 def _tirar_links(texto: str) -> str:
     """O mesmo resultado de `_LINK.sub`, com menos varreduras."""
-    # Um caractere de uso privado que o texto não tenha: não é espaço nem letra, como o "(".
-    marca = next((c for c in map(chr, range(0xE000, 0xE100)) if c not in texto), None)
-    if marca is None:
-        return _LINK.sub("[contato]", texto)
     linhas = texto.split("\n")
     for i, linha in enumerate(linhas):
-        # Depois do último ")" da linha nenhum link de Markdown se completa.
+        # Depois do último ")" da linha nenhum link de Markdown se completa. Ali o "(" vira
+        # NUL, que para o resto do padrão vale o mesmo: não é espaço, letra nem pontuação dele.
         fim = linha.rfind(")") + 1
-        linhas[i] = linha[:fim] + linha[fim:].replace("](", "]" + marca)
-    return _LINK.sub("[contato]", "\n".join(linhas)).replace(marca, "(")
+        linhas[i] = linha[:fim] + linha[fim:].replace("](", "]\0")
+    # A troca não muda posições: os trechos achados na cópia valem no texto original.
+    partes: list[str] = []
+    inicio = 0
+    for achado in _LINK.finditer("\n".join(linhas)):
+        partes += (texto[inicio : achado.start()], "[contato]")
+        inicio = achado.end()
+    partes.append(texto[inicio:])
+    return "".join(partes)
 
 
 def limpar_contatos(texto: str) -> str:
     """Tira de um texto livre os links, usuários, contatos e documentos."""
     texto = _tirar_links(texto)
     # O padrão é ASCII (#188). Dígitos decimais de outros alfabetos também são privados.
-    if not texto.isascii():
-        texto = "".join(str(int(c)) if c.isdecimal() else c for c in texto)
-    return _NUMERO.sub("[número]", mascarar_cpf_no_nome(texto))
+    return _NUMERO.sub("[número]", mascarar_cpf_no_nome(_copia_de_busca(texto)))
 
 
 def cortar_pagina(texto: str, limite: int = LIMITE_BYTES_PAGINA_EXTRA) -> str:

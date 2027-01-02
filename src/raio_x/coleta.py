@@ -97,6 +97,9 @@ _NOME_EXTRA = re.compile(
 )
 # `%uXXXX`: o endereço como o `escape()` do JavaScript também escreve.
 _PORCENTO_U = re.compile(r"%u([0-9a-fA-F]{4})")
+# Codificações de endereço, uma dentro da outra, que são desfeitas e conferidas; o mesmo
+# número de `execucao/exclusao_contato.py`.
+_CAMADAS = 5
 
 
 # ------------------------------------------------------------------ 404
@@ -181,6 +184,17 @@ def _decodificado(texto: str) -> str:
     return unquote(texto).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
+def _decodificacoes(texto: str) -> list[str]:
+    """O texto como está e a cada decodificação, até parar de mudar ou passar de `_CAMADAS`."""
+    voltas = [texto]
+    while len(voltas) <= _CAMADAS + 1:
+        seguinte = _decodificado(voltas[-1])
+        if seguinte == voltas[-1]:
+            break
+        voltas.append(seguinte)
+    return voltas
+
+
 def _subdominio(url: str) -> str:
     host = (urlsplit(url).hostname or "").removeprefix("www.")
     return host.removesuffix(_dominio_registravel(host)).rstrip(".")
@@ -189,12 +203,20 @@ def _subdominio(url: str) -> str:
 def _contato_no_endereco(url: str, inicial: str) -> bool:
     """A limpeza mudaria o endereço? Protocolo, `www.` e domínio não entram na conferência."""
     partes = urlsplit(url)
-    resto = urlunsplit(("", "", partes.path, partes.query, partes.fragment))
-    conferidos = [resto, _decodificado(resto)]
-    if _subdominio(url) != _subdominio(inicial):
-        conferidos.append(_subdominio(url))
     # Usuário ou senha antes do domínio também deixa a página de fora.
-    return "@" in partes.netloc or any(limpar_contatos(t) != t for t in conferidos)
+    if "@" in partes.netloc:
+        return True
+    alheios = [urlunsplit(("", "", partes.path, partes.query, partes.fragment))]
+    if _subdominio(url) != _subdominio(inicial):
+        alheios.append(_subdominio(url))
+    for parte in alheios:
+        voltas = _decodificacoes(parte)
+        # Ainda muda depois da última volta aceita: a página fica de fora.
+        if len(voltas) > _CAMADAS + 1:
+            return True
+        if any(limpar_contatos(volta) != volta for volta in voltas):
+            return True
+    return False
 
 
 def _texto_da_extra(bruto: str) -> str:
