@@ -29,11 +29,15 @@ Classificação de mercado e maturidade operacional do Lead derivada de evidênc
 _Avoid_: Squad, squad de CS
 
 **Portfólio**:
-Conjunto configurável de ofertas (produtos ou serviços) de um Workspace, onde cada oferta define descrição e critérios objetivos para os níveis de Fit 3 e 7.
+Conjunto configurável de ofertas (produtos ou serviços) de um Workspace, onde cada oferta define descrição e de 1 a 10 Critérios da oferta.
 _Avoid_: Kit, produtos Appmax
 
+**Critério da oferta**:
+Condição que a empresa precisa mostrar no próprio site para combinar com uma oferta do Portfólio, numa destas situações: atende, não atende ou sem informação. Não é o critério do ICP.
+_Avoid_: Critério 3, critério 7, nível de Fit
+
 **Fit**:
-Grau de compatibilidade entre um Lead e uma oferta do Portfólio (escala discreta 0, 1, 3, 7, 10 ou nulo), obrigatoriamente ancorado em Evidência literal.
+Grau de compatibilidade entre um Lead e uma oferta do Portfólio, de 0 a 10, dado pela parcela dos Critérios da oferta que o Lead atende com Evidência literal. Critério sem informação não soma, e o Fit é nulo quando nenhum critério tem resposta.
 _Avoid_: Aderência solta
 
 **Workspace**:
