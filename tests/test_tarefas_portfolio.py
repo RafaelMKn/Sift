@@ -46,8 +46,7 @@ def test_tarefa_usa_portfolio_da_raiz_capturado_antes_da_coleta(
             nome="Agenda comercial",
             descricao="Atendimento",
             categoria="Serviços",
-            criterio_3="Agendamento online",
-            criterio_7="Fila recorrente",
+            criterios=["Agendamento online", "Fila recorrente"],
             versao_matriz="v2",
         )
     ]

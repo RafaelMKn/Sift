@@ -8,7 +8,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from analise_sintetica import TRECHO
+from analise_sintetica import TRECHO, resposta_da_oferta
 from duravel_sintetico import WS
 from fastapi.testclient import TestClient
 from prospeccao_sintetica import publicar_catalogo
@@ -44,7 +44,7 @@ B2 = "marca-oferta-b-nova"
 
 def oferta(oferta_id, marca, ws=WS):
     return OfertaAnalisada(
-        ws, oferta_id, f"Produto {oferta_id}", "", "Ordenar", marca, "Pedidos", "v1"
+        ws, oferta_id, f"Produto {oferta_id}", "", "Ordenar", (marca, "Pedidos"), "v1"
     )
 
 
@@ -53,7 +53,9 @@ class Portfolio:
         self.ofertas = [oferta("a", A, ws), oferta("b", B, ws)]
 
     def mudar(self, indice, marca):
-        self.ofertas[indice] = replace(self.ofertas[indice], criterio_3=marca)
+        self.ofertas[indice] = replace(
+            self.ofertas[indice], criterios=(marca, "Pedidos")
+        )
 
 
 class Ia:
@@ -81,15 +83,7 @@ class Ia:
                     "justificativa": "Exemplo",
                     "trecho": TRECHO,
                 },
-                "fit": [
-                    {
-                        "produto": p["nome"],
-                        "estado": "pontuado",
-                        "nota": 7,
-                        "evidencias": [{"trecho": TRECHO}] * 2,
-                    }
-                    for p in produtos
-                ],
+                "fit": [resposta_da_oferta(p["nome"], 10) for p in produtos],
             }
         )
 

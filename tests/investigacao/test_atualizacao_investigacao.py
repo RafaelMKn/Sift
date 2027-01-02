@@ -166,7 +166,7 @@ def test_contrato_recusas_sem_efeito_ou_eco(banco, tmp_path, caplog):
             enviar(c, corpo, 422, "corpo_invalido")
         for nome in ("url", "dominio", "sites", "workspace_id", "transporte"):
             enviar(c, {**valido, nome: marca}, 422, "corpo_invalido")
-        for campo, excesso in (("acoes", 9), ("bytes", 10485761), ("tokens", 200001)):
+        for campo, excesso in (("acoes", 9), ("bytes", 10485761), ("tokens", 400001)):
             enviar(
                 c, pedido(original, {**TETO, campo: excesso}), 422, "orcamento_invalido"
             )

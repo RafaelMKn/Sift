@@ -50,6 +50,7 @@ from raio_x.coleta import (
     ERRO_INESPERADO,
     STATUS_SEM_ACESSO,
     contar_erros_inesperados,
+    remover_paginas_antigas,
     texto_erros_inesperados,
 )
 from raio_x.execucao.ciclo import ArmazenamentoCiclo, Ciclo, PosseDaExecucao
@@ -563,6 +564,8 @@ class _Passada:
             self._coletas = self._linhas_coletadas()
         if not self._coleta_salva:
             _gravar(self.pasta / "resultado.json", list(self._coletas.values()))
+            # Também apaga os extras de uma linha que ficou sem coleta.
+            remover_paginas_antigas(self.pasta, self._coletas.values())
             self._coleta_salva = True
         return self._coletas
 

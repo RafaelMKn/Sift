@@ -59,6 +59,13 @@ export interface Contraindicacao {
   claim_ids: string[];
 }
 
+export interface CriterioDoDossie {
+  posicao: number;
+  criterio: string;
+  situacao: string;
+  evidencia: EvidenciaDoDossie | null;
+}
+
 export interface Analise {
   oportunidade_id: string;
   criada_em: string;
@@ -67,6 +74,7 @@ export interface Analise {
   fit_estado: string;
   fit_nota: number | null;
   fit_evidencias: EvidenciaDoDossie[];
+  fit_criterios: CriterioDoDossie[];
   condicoes: string[];
   contraindicacoes: Contraindicacao[];
   briefing: Briefing;
@@ -212,6 +220,13 @@ const contraindicacao = objeto<Contraindicacao>({
   claim_ids: textos,
 });
 
+const criterio = objeto<CriterioDoDossie>({
+  posicao: inteiro,
+  criterio: texto,
+  situacao: texto,
+  evidencia: ouNulo(evidencia),
+});
+
 const analise = objeto<Analise>({
   oportunidade_id: texto,
   criada_em: texto,
@@ -220,6 +235,7 @@ const analise = objeto<Analise>({
   fit_estado: texto,
   fit_nota: ouNulo(inteiro),
   fit_evidencias: lista(evidencia),
+  fit_criterios: lista(criterio),
   condicoes: textos,
   contraindicacoes: lista(contraindicacao),
   briefing,
@@ -303,6 +319,7 @@ export const CAMPOS_DO_DOSSIE: Record<string, string[]> = {
   CoberturaDoAlvo: coberturaDoAlvo.campos,
   CoberturaDoGrupo: grupoDaCobertura.campos,
   ContraindicacaoDoDossie: contraindicacao.campos,
+  CriterioDoDossie: criterio.campos,
   DescarteDaInvestigacao: descarte.campos,
   Dossie: lerDossie.campos,
   EdicaoDeBriefing: edicao.campos,

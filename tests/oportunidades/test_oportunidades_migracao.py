@@ -28,6 +28,7 @@ from raio_x.oportunidades import (
     MotivoDaLacuna,
     Proposicao,
     RegistroDaProposicao,
+    ResultadoDoCriterio,
 )
 
 PASTA = sqlite_db.PASTA_MIGRACOES / "transacional"
@@ -40,6 +41,11 @@ AGORA = "2026-01-15T12:00:00+00:00"
 def cheio(banco):
     """Uma análise com linha em cada tabela da 0012."""
     banco.gravar(
+        # Um critério que atende: a nota é 10.
+        banco.entrada(
+            nota=10,
+            criterios=(ResultadoDoCriterio("Tem telefone.", "atende", "ev-telefone"),),
+        ),
         fit=replace(FIT, evidence_ids=("ev-telefone",)),
         proposicao=RegistroDaProposicao(
             "proposta",
@@ -171,6 +177,7 @@ def test_issue_315_replace_pela_chave_da_analise_e_recusado(cheio, pragmas):
     ("tabela", "troca"),
     [
         ("oportunidade_fit_evidencia", {"evidence_id": "ev-agenda"}),
+        ("oportunidade_fit_criterio", {"posicao": 2}),
         ("oportunidade_claim", {"claim_id": "claim-novo"}),
         ("oportunidade_claim_evidencia", {"evidence_id": "ev-agenda"}),
         ("oportunidade_contraindicacao", {"posicao": 1}),
@@ -287,6 +294,20 @@ def test_issue_315_sql_direto_recusa_alvo_claim_e_evidence_de_outro_workspace(
             citada | {"evidence_id": "ev-telefone"},
             "INSERT",
         )
+        criterio = base | {"posicao": 1, "criterio": "Atende.", "situacao": "atende"}
+        with pytest.raises(sqlite3.IntegrityError, match="referencia_inexistente"):
+            _inserir(
+                conexao,
+                "oportunidade_fit_criterio",
+                criterio | {"evidence_id": "ev-do-b"},
+                "INSERT",
+            )
+        _inserir(
+            conexao,
+            "oportunidade_fit_criterio",
+            criterio | {"evidence_id": "ev-agenda"},
+            "INSERT",
+        )
 
 
 @pytest.mark.parametrize("pragmas", [True, False])
@@ -363,7 +384,14 @@ def test_issue_315_analise_incompleta_nao_entra_em_vigor(banco, pragmas):
 
 @pytest.mark.parametrize(
     ("estado", "nota"),
-    [("pontuado", None), ("pontuado", 5), ("proibido", None), ("sem_dados", 0)],
+    [
+        ("pontuado", None),
+        ("pontuado", 11),
+        ("proibido", None),
+        # O 5 entrou na escala (#584), mas o proibido continua sendo só o 0.
+        ("proibido", 5),
+        ("sem_dados", 0),
+    ],
 )
 def test_issue_315_fit_fora_da_escala_e_recusado_pelo_banco(banco, estado, nota):
     with sql_direto(banco.pasta, pragmas=True) as conexao:

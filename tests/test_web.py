@@ -84,6 +84,7 @@ def test_portfolio_lista_ofertas_completas_do_seed(tmp_path):
             "nome",
             "categoria",
             "descricao",
+            "criterios",
             "criterio_3",
             "criterio_7",
             "ativo",
@@ -113,6 +114,7 @@ def test_portfolio_cria_oferta_e_persiste_entre_apps(tmp_path, oferta_nova):
     oferta = {
         **oferta_nova,
         "id": "revisao-de-contratos",
+        "criterios": ["Há contratos", "Há revisão manual"],
         "ativo": True,
         "versao_matriz": "v1",
         "ordem": 0,
@@ -149,13 +151,17 @@ def test_portfolio_atualiza_parcialmente_e_preserva_id(tmp_path):
     mudanca = {"nome": "Automação de operações", "criterio_7": "Há tarefas repetitivas"}
     r = c.put(rota, json=mudanca)
     assert r.status_code == 200
-    assert r.json() == {**original, **mudanca, "versao_matriz": "v2"}
+    editada = {
+        **original,
+        **mudanca,
+        "criterios": [original["criterios"][0], mudanca["criterio_7"]],
+        "versao_matriz": "v2",
+    }
+    assert r.json() == editada
     r = c.put(rota, json={"descricao": "Descrição atualizada"})
     assert r.status_code == 200
     assert r.json() == {
-        **original,
-        **mudanca,
-        "versao_matriz": "v2",
+        **editada,
         "descricao": "Descrição atualizada",
     }
 
@@ -227,6 +233,7 @@ def test_portfolio_importa_csv_cru_reconciliando_ofertas(tmp_path, oferta_nova):
     assert ativas["revisao-de-contratos"] == {
         **arquivada,
         "ativo": True,
+        "criterios": ["Há contratos", "Há análise manual"],
         "criterio_7": "Há análise manual",
         "versao_matriz": "v2",
     }
@@ -331,6 +338,7 @@ def test_fit_e_api_produtos_expoem_portfolio_padrao_com_categoria(tmp_path):
             "nome",
             "categoria",
             "descricao",
+            "criterios",
             "criterio_3",
             "criterio_7",
             "versao_matriz",
@@ -391,7 +399,11 @@ def test_produtos_e_fit_refletem_portfolio_ativo_salvo(tmp_path, oferta_nova):
     assert c.delete(f"/api/portfolio/{arquivada['id']}").status_code == 200
 
     produtos = c.get("/api/produtos").json()
-    assert produtos[0] == {**oferta_nova, "versao_matriz": "v1"}
+    assert produtos[0] == {
+        **oferta_nova,
+        "criterios": ["Há contratos", "Há revisão manual"],
+        "versao_matriz": "v1",
+    }
     assert produtos[1]["criterio_3"] == "Há rotinas manuais"
     assert produtos[1]["versao_matriz"] == "v2"
     assert [p["nome"] for p in produtos] == [

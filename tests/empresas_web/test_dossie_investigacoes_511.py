@@ -16,6 +16,7 @@ import pytest
 from base_sintetica import AGORA, OUTRO_WS
 from catalogo_sintetico import cnpj_sintetico
 from dossie_sintetico import POLITICA, Dossie
+from checks_da_0022 import com_os_checks_da_0022
 from gatilhos_da_0020 import sem_os_trocados
 
 _TESTES = Path(__file__).resolve().parent.parent
@@ -84,7 +85,7 @@ CEDO = "2026-11-30T00:00:00+00:00"
 TARDE = "2026-12-27T00:00:00+00:00"
 DESCARTE = {"decisao": "descartada", "codigo": "sem_adaptador", "quantidade": 1}
 OFERTA_2 = OfertaAnalisada(
-    WS, "oferta-2", "Oferta dois", "", "Ordenar pedidos", "Equipe", "Pedidos", "v1"
+    WS, "oferta-2", "Oferta dois", "", "Ordenar pedidos", ("Equipe", "Pedidos"), "v1"
 )
 MIGRADA = {"tipo": "migrada", "origem": "o", "id_legado": "1", "migrado_em": CEDO}
 POSICAO_77 = {"atualizacao": {"posicao": 77, "n": 1}}
@@ -966,8 +967,9 @@ def test_banco_no_0018_recebe_o_indice_sem_perder_dado(tmp_path):
             "0019_preparacao_por_empresa",
             "0020_exclusao_de_contato",
             "0021_icp_historico",
+            "0022_escala_e_criterios_do_fit",
         ]
-        assert sem_os_trocados(antes) <= set(db.iterdump())
+        assert com_os_checks_da_0022(sem_os_trocados(antes)) <= set(db.iterdump())
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert aplicar_migracoes(db, transacional) == []

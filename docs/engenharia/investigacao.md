@@ -232,7 +232,7 @@ Um CNPJ diferente não reprova o candidato; a execução termina com a meta não
 | Ações por candidato | 8 |
 | Páginas por site | 5 |
 | Bytes por site | 10 MiB |
-| Tokens por candidato, com provedor que tem teto de saída | 200.000 |
+| Tokens por candidato, com provedor que tem teto de saída | 400.000 |
 | Tokens por candidato, sem esse provedor | 0 |
 
 `sugestao(candidatos, ia_com_teto_de_saida=...)` multiplica os valores pelo número de candidatos e conta um site por candidato. A pessoa pode reduzir a sugestão. O arquivo aceita até cinco páginas por site e até o limite padrão de 50 MiB do transporte. As quantidades por empresa devem caber no inteiro do banco mesmo com 10.000 selecionados. `OrcamentoDaInvestigacao` recusa zero ação ou zero byte, porque os limites não mudam depois de confirmados.

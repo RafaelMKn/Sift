@@ -228,7 +228,7 @@ layers =
     proposicao_ia
     oportunidades
     evidencias
-    analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : portfolio : verificacao_evidencia : planejador_ia : site
+    analise : contatos : guardrails_crawl : guardrails_lead : guardrails_url : liberacao : nota_do_fit : portfolio : verificacao_evidencia : planejador_ia : site
     orquestracao
     observacoes : pistas : discovery : frescor : reputacao : icp_historico
     empresas
@@ -238,6 +238,7 @@ layers =
 # Exceções não se aplicam aos contratos de ciclos nem de acesso ao db.
 ignore_imports =
     raio_x.coleta -> raio_x.guardrails_url
+    raio_x.coleta -> raio_x.guardrails_crawl
     raio_x.coleta -> raio_x.site.conector
     raio_x.db.importar -> raio_x.guardrails_url
     raio_x.db.importar -> raio_x.liberacao

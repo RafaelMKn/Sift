@@ -166,7 +166,7 @@ def test_issue_321_atualizacao_leva_a_leitura_nova_ao_lead(arm):
     assert analise.pendente() is None
 
     # A reanálise parte das páginas da atualização, não das da primeira leitura.
-    c.ofertas = (replace(c.ofertas[0], criterio_3="outro"),)
+    c.ofertas = (replace(c.ofertas[0], criterios=("outro", "Pedidos")),)
     depois = contatos(c, "telefone")
     s = investigacoes(c)
     (execucao,) = analise_de(c).reanalisar(P, tokens=400_000).execucoes
@@ -207,7 +207,7 @@ def test_issue_321_nova_busca_atualizacao_e_reanalise_encadeadas(arm):
     assert gate(c, "contato") == "passou"
     assert analise_de(c).acionaveis(P) == (1, 1)
 
-    c.ofertas = (replace(c.ofertas[0], criterio_3="outro"),)
+    c.ofertas = (replace(c.ofertas[0], criterios=("outro", "Pedidos")),)
     s = investigacoes(c)
     (execucao,) = analise_de(c).reanalisar(P, tokens=400_000).execucoes
     correr(s)
@@ -356,7 +356,7 @@ def test_issue_321_analise_da_atualizacao_gasta_o_orcamento_dela(arm):
         )
 
     antes = gastos()
-    nova = atualizar(c, orcamento=OrcamentoDaInvestigacao(8, 10 * 1024**2, 60_000))
+    nova = atualizar(c, orcamento=OrcamentoDaInvestigacao(8, 10 * 1024**2, 80_000))
     depois = gastos()
     assert depois.pop("atualizacao:" + nova) > 0
     assert depois == antes

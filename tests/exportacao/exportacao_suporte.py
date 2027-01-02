@@ -25,6 +25,7 @@ from raio_x.oportunidades import (
     Proposicao,
     RegistroDaProposicao,
     RegistroDoFit,
+    ResultadoDoCriterio,
     ServicoOportunidades,
 )
 from raio_x.qualificacao import (
@@ -141,8 +142,9 @@ class Banco:
         tudo é uma unidade dela.
 
         `trocas`: `dominio` do site, `valores` (campo -> valor), `politicas` (campo -> política de fonte) e
-        `razao` (nome da empresa), `cnpj_raiz`, `proposicao` (hipótese e pergunta), `citar_tudo` (a análise cita
-        todo Claim do alvo) e `ultimo` (campo com o trecho coletado por último).
+        `razao` (nome da empresa), `cnpj_raiz`, `proposicao` (hipótese e pergunta), `criterios` (resultado por
+        critério na análise, com nota 7), `citar_tudo` (a análise cita todo Claim do alvo) e `ultimo` (campo com
+        o trecho coletado por último).
         """
         alvo = self.alvo(ws, nome)
         valores = VALORES | trocas.get("valores", {})
@@ -230,6 +232,7 @@ class Banco:
             citar=tuple(valores)
             if trocas.get("citar_tudo")
             else ("canal_de_atendimento",),
+            criterios=trocas.get("criterios", ()),
         )
         self.qualificar(ws, alvo)
         return alvo
@@ -252,6 +255,7 @@ class Banco:
         proposicao: Proposicao | None = None,
         *,
         citar: tuple[str, ...] = ("canal_de_atendimento",),
+        criterios: tuple[ResultadoDoCriterio, ...] = (),
     ):
         claim_id = f"{alvo.id}-canal_de_atendimento"
         citados = tuple(f"{alvo.id}-{campo}" for campo in citar)
@@ -259,13 +263,13 @@ class Banco:
             hipotese="Atendimento manual.", pergunta="Como atendem hoje?"
         )
         oferta = OfertaAnalisada(
-            ws, OFERTA, "Oferta Sintética", "", "Inventada.", "Três.", "Sete.", "v1"
+            ws, OFERTA, "Oferta Sintética", "", "Inventada.", ("Três.", "Sete."), "v1"
         )
         entrada = EntradaDaAnalise(
             ws,
             alvo,
             oferta,
-            FitDaOferta(ws, alvo, OFERTA, "pontuado", 7),
+            FitDaOferta(ws, alvo, OFERTA, "pontuado", 7, criterios),
             tuple(self.evidencias.situacao(ws, i, prazo=VALIDADE) for i in citados),
         )
         return self.oportunidades.registrar_analise(

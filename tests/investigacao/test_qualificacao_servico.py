@@ -235,7 +235,7 @@ def _oferta_mudou(c):
     c.ativar_icp()
     c.ofertas = (
         type(OFERTAS[0])(
-            WS, "oferta", "Outra", "", "Outro problema", "Outra", "Outros", "v2"
+            WS, "oferta", "Outra", "", "Outro problema", ("Outra", "Outros"), "v2"
         ),
     )
 
@@ -255,6 +255,12 @@ def _contato_ilegivel(c):
         dimensao=list(Dimensao)[0],
         natureza=Natureza.FATO,
     )
+
+
+class NotaCinco(Ia):
+    def __init__(self):
+        super().__init__()
+        self.sim.nota = 5
 
 
 class SemDados(Ia):
@@ -285,7 +291,7 @@ CASOS = {
     ),
     "icp_falhou": ({}, _icp_de_outra_uf, "icp", "falhou"),
     "icp_desconhecido": ({}, _criterio_fora_da_forma, "icp", "desconhecido"),
-    "fit_falhou": ({}, _limiar_acima_da_nota, "fit", "falhou"),
+    "fit_falhou": ({"ia": NotaCinco}, _limiar_acima_da_nota, "fit", "falhou"),
     "fit_desconhecido": (
         {"ia": SemDados},
         _sem_cnpj_no_site,
@@ -526,7 +532,7 @@ def test_rascunho_da_pessoa_fica_e_a_do_sistema_usa_o_proximo_numero(arm):
     rascunho = QualificationPolicy(WS, "politica", 1, 10)
     c.historico.gravar_politica(rascunho)
     usada = c.qualificar().qualificacao.politica
-    assert (usada.policy_id, usada.versao, usada.limiar_de_fit) == ("politica", 2, 7)
+    assert (usada.policy_id, usada.versao, usada.limiar_de_fit) == ("politica", 2, 5)
     assert c.historico.gravar_politica(rascunho) is False
     ativacoes = contar(arm, "qualification_policy_ativacao")
     c.qualificar()
@@ -695,7 +701,7 @@ def test_oferta_de_outro_workspace_recusa_tudo(arm):
     c = Cenario(arm)
     c.ativar_icp()
     o = OFERTAS[0]
-    c.ofertas = (type(o)("ws-vizinho", o.oferta_id, "Outra", "", "x", "y", "z", "v1"),)
+    c.ofertas = (type(o)("ws-vizinho", o.oferta_id, "Outra", "", "x", ("y",), "v1"),)
     antes = contagens(arm)
     with pytest.raises(OportunidadeRecusada):
         c.qualificar()

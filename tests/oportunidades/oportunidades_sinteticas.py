@@ -35,8 +35,7 @@ OFERTA = OfertaAnalisada(
     "Oferta Sintética",
     "",
     "Descrição inventada.",
-    "Critério três inventado.",
-    "Critério sete inventado.",
+    ("Critério três inventado.", "Critério sete inventado."),
     "v1",
 )
 PROPOSICAO = Proposicao(hipotese="Atendimento manual.", pergunta="Como atendem hoje?")

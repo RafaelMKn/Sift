@@ -792,8 +792,7 @@ def _ofertas_do_portfolio(saida: Path, workspace_id: str):
                 o["nome"],
                 o["categoria"],
                 o["descricao"],
-                o["criterio_3"],
-                o["criterio_7"],
+                tuple(o["criterios"]),
                 o["versao_matriz"],
             )
             for o in Portfolio(saida).listar()

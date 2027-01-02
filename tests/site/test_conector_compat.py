@@ -71,6 +71,12 @@ def test_o_registro_da_coleta_tem_os_mesmos_campos_de_hoje():
     )
 
     assert pelo_site["status_coleta"] == pela_referencia["status_coleta"] == "ok"
+    # O único campo a mais é o das páginas além da inicial (#586), que a referência
+    # não traz.
+    extras = pelo_site["evidencia"].pop("paginas")
+    assert [p["fonte"] for p in extras] == [
+        f"{BASE}/{p}" for p in ("sobre", "servicos", "contato", "agendamento")
+    ]
     assert formato(pelo_site) == formato(pela_referencia)
     assert pelo_site["evidencia"]["fonte"] == URL
 

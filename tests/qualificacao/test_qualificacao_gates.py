@@ -140,6 +140,8 @@ def test_issue_306_sem_bloqueio_nao_exige_referencia():
         (0, 1, (Resultado.FALHOU, CodigoDoGate.FIT_ABAIXO_DO_LIMIAR)),
         (3, 3, (Resultado.PASSOU, CodigoDoGate.ATENDIDO)),
         (7, 10, (Resultado.FALHOU, CodigoDoGate.FIT_ABAIXO_DO_LIMIAR)),
+        (5, 5, (Resultado.PASSOU, CodigoDoGate.ATENDIDO)),
+        (4, 5, (Resultado.FALHOU, CodigoDoGate.FIT_ABAIXO_DO_LIMIAR)),
         (None, 1, (Resultado.DESCONHECIDO, CodigoDoGate.FIT_NULO)),
     ],
 )
@@ -154,12 +156,12 @@ def test_issue_306_fit_sem_referencia_e_desconhecido():
     assert resultado(q, Gate.FIT)[1] is CodigoDoGate.SEM_REFERENCIA
 
 
-@pytest.mark.parametrize("nota", [2, 8, 11, -1, 7.0, True, "segredo"])
+@pytest.mark.parametrize("nota", [11, -1, 7.0, True, "segredo"])
 def test_issue_306_fit_fora_da_escala_e_recusado(nota):
     recusa(CodigoDeRecusa.FIT_INVALIDO, lambda: DadoDeFit(OFERTA, nota))
 
 
-@pytest.mark.parametrize("limiar", [0, 2, 11, None, True, 7.0])
+@pytest.mark.parametrize("limiar", [0, 11, None, True, 7.0])
 def test_issue_306_limiar_fora_da_escala_e_recusado(limiar):
     recusa(
         CodigoDeRecusa.POLITICA_INVALIDA,

@@ -33,6 +33,8 @@ def semear(saida: Path):
         def fit(self, *args):
             resposta = json.loads(super().fit(*args))
             resposta["fit"][0]["produto"] = ofertas[0].nome
+            # Nota 5: passa no limiar em uso e deixa de passar no 10 que a jornada ativa.
+            resposta["fit"][0]["criterios"][1]["situacao"] = "nao_atende"
             return json.dumps(resposta)
 
     pasta = pasta_do_banco(saida)

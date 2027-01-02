@@ -11,6 +11,7 @@ from contextlib import closing
 from dataclasses import replace
 
 import pytest
+from analise_sintetica import Simulador
 from duravel_sintetico import WS
 from fastapi.testclient import TestClient
 from test_acionaveis_api import ofertas_do_cenario, prontos  # noqa: F401 — fixture
@@ -96,7 +97,9 @@ def estados_gravados(c):
 
 
 def test_issue_440_previa_do_limiar_bate_lead_por_lead_depois_de_ativar(arm):
-    c, analise = qualificado(arm, ofertas=DUAS_OFERTAS, ia=IaDeDuas())
+    ia = IaDeDuas()
+    ia.sim.nota = 5
+    c, analise = qualificado(arm, ofertas=DUAS_OFERTAS, ia=ia)
     rascunho = limiar(c, 2, 10)
     antes = retrato(arm)
     correr(analise)  # o rascunho sozinho não requalifica ninguém
@@ -259,6 +262,14 @@ def test_issue_499_a_previa_le_a_amostra_em_lote(
 ):
     """As leituras não crescem com os Leads, e o resultado é o de ler um por um."""
     medidas = {}
+    # Nota 5: passa na política em uso e falha no rascunho com mínima 10.
+    original = Simulador.__init__
+
+    def com_nota_cinco(simulador):
+        original(simulador)
+        simulador.nota = 5
+
+    monkeypatch.setattr(Simulador, "__init__", com_nota_cinco)
     for quantos in (3, 12):
         saida = tmp_path / f"saida-{quantos}"
         with ArmazenamentoSqlite.abrir(pasta_do_banco(saida)) as arm:

@@ -404,6 +404,7 @@ const comBriefing = (versao: number): Dossie => ({
           fit_estado: "sem_dados",
           fit_nota: null,
           fit_evidencias: [],
+          fit_criterios: [],
           condicoes: [],
           contraindicacoes: [],
           briefing: {

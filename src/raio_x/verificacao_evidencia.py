@@ -30,9 +30,6 @@ TIPOS_NEGOCIO = ("ecommerce", "b2b_servicos", "clinica", "saas", "outro")
 MODELO = "claude-haiku-5-5"
 MIN_TRECHO = 8
 
-_IMG = re.compile(r"!\[[^\]]*\]\([^)]*\)")
-_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
-
 PROMPT_SISTEMA = (
     Path(__file__).parent / "prompts" / "verificacao_evidencia.md"
 ).read_text(encoding="utf-8")
@@ -164,13 +161,46 @@ def _norm(t: str) -> str:
     return " ".join((t or "").casefold().split())
 
 
+def _tirar(texto: str, abre: str, com_rotulo: bool) -> str:
+    """Tira `abre rótulo](destino)`, em tempo proporcional ao tamanho do texto.
+
+    O resultado é o do padrão `abre [^\\]]* \\]\\( [^)]* \\)`, que volta a varrer o resto do texto a
+    cada abertura sem par.
+    """
+    partes: list[str] = []
+    copiado, i = 0, texto.find(abre)
+    while i >= 0:
+        fim_do_rotulo = texto.find("]", i + len(abre))
+        if fim_do_rotulo < 0:
+            break
+        if not texto.startswith("(", fim_do_rotulo + 1):
+            # As aberturas até aqui acabam no mesmo "]": nenhuma delas casa.
+            i = texto.find(abre, fim_do_rotulo + 1)
+            continue
+        fim = texto.find(")", fim_do_rotulo + 2)
+        if fim < 0:
+            break
+        partes.append(texto[copiado:i])
+        if com_rotulo:
+            partes.append(texto[i + len(abre) : fim_do_rotulo])
+        copiado = fim + 1
+        i = texto.find(abre, copiado)
+    partes.append(texto[copiado:])
+    return "".join(partes)
+
+
+def _sem_sintaxe(markdown: str) -> str:
+    """Sem as imagens e, nos links, só o rótulo."""
+    return _tirar(_tirar(markdown, "![", False), "[", True)
+
+
 def _textos_pagina(markdown: str) -> tuple[str, str]:
     """Página normalizada em duas versões: crua e sem a sintaxe de imagem/link do markdown."""
-    return _norm(markdown), _norm(_LINK.sub(r"\1", _IMG.sub("", markdown or "")))
+    return _norm(markdown), _norm(_sem_sintaxe(markdown or ""))
 
 
 def trecho_na_pagina(trecho: str, paginas: tuple[str, str]) -> bool:
-    sem_link = _norm(_LINK.sub(r"\1", _IMG.sub("", trecho or "")))
+    sem_link = _norm(_sem_sintaxe(trecho or ""))
     if len(sem_link) < MIN_TRECHO:
         return False
     t = _norm(trecho)
