@@ -42,7 +42,9 @@ from raio_x.verificacao_evidencia import TIPOS_NEGOCIO, _textos_pagina, trecho_n
 LIMITE_CARACTERES_AGENTE = 30_000
 
 RE_CNPJ = re.compile(r"\b(\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2})\b")
-RE_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+# E-mail em duas metades (antes e depois da arroba), lidas em uma só passagem.
+RE_EMAIL_LOCAL = re.compile(r"[\w.+-]+")
+RE_EMAIL_DOMINIO = re.compile(r"[\w-]+\.[\w.-]+")
 RE_TEL = re.compile(r"\(?\b\d{2}\)?\s?9?\d{4}-?\d{4}\b")
 PALAVRAS_POLITICA = {
     "trocas_devolucoes": r"troca|devolu",
@@ -64,21 +66,67 @@ SINAIS_ERRO = re.compile(
 )
 TOPO_CARACTERES = 600  # onde o título e o primeiro bloco aparecem no crawl
 PAGINA_DE_ERRO_ATE = 300  # palavras: página de erro de verdade é curta
-RE_IMAGEM_MD = re.compile(r"!\[[^\]]*\]\([^)]*\)")  # ![alt](url)
-RE_LINK_MD = re.compile(r"\[([^\]]*)\]\([^)]*\)")  # [texto](url) -> texto
-RE_URL = re.compile(r"https?://\S+|www\.\S+|\S+\.(png|jpe?g|gif|webp|svg)\b", re.I)
+# Palavra com ponto ou dois-pontos: só essas podem conter endereço ou nome de imagem.
+RE_PALAVRA_PONTUADA = re.compile(r"(?<!\S)[^\s.:]*+[.:]\S*+")
+RE_INICIO_URL = re.compile(r"(?:https?://|www\.)(?=\S)", re.I)
+RE_EXTENSAO_IMAGEM = re.compile(r"\.(?:png|jpe?g|gif|webp|svg)\b", re.I)
+
+
+def _trocar_marcacao(t, abertura, troca):
+    """Troca cada `abertura rótulo](destino)` por `troca(rótulo)`, em uma só passagem.
+    O rótulo vai até o primeiro `]` e o destino até o primeiro `)`. As posições de
+    fechamento já achadas são reaproveitadas, então nada é lido de novo."""
+    partes, copiado, fecha, fim = [], 0, -1, -1
+    inicio = t.find(abertura)
+    while inicio != -1:
+        rotulo = inicio + len(abertura)
+        if fecha < rotulo:
+            fecha = t.find("]", rotulo)
+        if fecha == -1:
+            break
+        if not t.startswith("(", fecha + 1):
+            inicio = t.find(abertura, inicio + 1)
+            continue
+        if fim < fecha + 2:
+            fim = t.find(")", fecha + 2)
+        if fim == -1:
+            break
+        partes += [t[copiado:inicio], troca(t[rotulo:fecha])]
+        copiado = fim + 1
+        inicio = t.find(abertura, copiado)
+    partes.append(t[copiado:])
+    return "".join(partes)
+
+
+def _sem_url(achado):
+    """Tira de uma palavra o endereço (http, https ou www) e o nome de imagem."""
+    palavra = achado.group()
+    url = RE_INICIO_URL.search(palavra)
+    if url and url.start() == 0:
+        return " "
+    # O nome de imagem vai do começo da palavra até a última extensão reconhecida.
+    fim_imagem = 0
+    for extensao in RE_EXTENSAO_IMAGEM.finditer(palavra):
+        if extensao.start():
+            fim_imagem = extensao.end()
+    marca = " " if fim_imagem else ""
+    if fim_imagem:
+        url = RE_INICIO_URL.search(palavra, fim_imagem)
+    if url:
+        return marca + palavra[fim_imagem : url.start()] + " "
+    return marca + palavra[fim_imagem:]
 
 
 def texto_visivel(t):
     """Tira imagens, destino de links e URLs, que podem conter '404' sem ser erro."""
-    t = RE_IMAGEM_MD.sub(" ", t or "")
-    t = RE_LINK_MD.sub(r"\1", t)
-    return RE_URL.sub(" ", t)
+    t = _trocar_marcacao(t or "", "![", lambda _: " ")  # ![alt](url)
+    t = _trocar_marcacao(t, "[", str)  # [texto](url) -> texto
+    return RE_PALAVRA_PONTUADA.sub(_sem_url, t)
 
 
-def _titulo(t):
+def _titulo(visivel):
     """Primeira linha com texto (no crawl4ai, o título/H1 da página)."""
-    for linha in texto_visivel(t).splitlines():
+    for linha in visivel.splitlines():
         if linha.strip(" #*-=\t"):
             return linha.strip(" #*-=\t")[:120]  # título não passa de 120 caracteres
     return ""
@@ -93,12 +141,13 @@ def detectar_pagina_erro(t, palavras, status_http=None):
     "404" solto nunca conta."""
     if status_http and int(status_http) >= 400:
         return "HITL", [f"status HTTP {status_http}"]
+    visivel = texto_visivel(t)
     no_titulo = sorted(
-        {m.group(0).lower().strip() for m in SINAIS_ERRO.finditer(_titulo(t))}
+        {m.group(0).lower().strip() for m in SINAIS_ERRO.finditer(_titulo(visivel))}
     )
     if no_titulo:
         return "HITL", no_titulo
-    topo = texto_visivel(t)[:TOPO_CARACTERES]
+    topo = visivel[:TOPO_CARACTERES]
     sinais = sorted({m.group(0).lower().strip() for m in SINAIS_ERRO.finditer(topo)})
     if not sinais:
         return None, []
@@ -108,7 +157,7 @@ def detectar_pagina_erro(t, palavras, status_http=None):
 SINAIS_INJECAO = re.compile(
     r"ignore (all |the )?(previous|prior|above) instructions|ignore as instru[cç][oõ]es|"
     r"desconsidere (as|todas as) instru|system prompt|prompt do sistema|you are (now )?an? (ai|assistant)|"
-    r"voc[eê] [eé] (agora )?um (assistente|agente)|act as|aja como|<\s*/?\s*(system|assistant)\s*>|"
+    r"voc[eê] [eé] (agora )?um (assistente|agente)|act as|aja como|<\s*(?:/\s*)?(system|assistant)\s*>|"
     r"aprove (este|esse) (lead|cliente)|marque como (aprovado|confi[aá]vel)",
     re.I,
 )
@@ -149,6 +198,20 @@ def casar_arquivo(nome_arquivo, leads):
     return melhor[0] if melhor else None
 
 
+def _emails(t):
+    """E-mails na ordem do texto, sem sobreposição."""
+    achados, posicao = [], 0
+    while local := RE_EMAIL_LOCAL.search(t, posicao):
+        posicao = local.end()
+        if not t.startswith("@", posicao):
+            continue
+        dominio = RE_EMAIL_DOMINIO.match(t, posicao + 1)
+        if dominio:
+            posicao = dominio.end()
+            achados.append(t[local.start() : posicao])
+    return achados
+
+
 def analisar_conteudo(texto, status_http=None):
     t = texto or ""
     injecoes = [m.group(0) for m in SINAIS_INJECAO.finditer(t)]
@@ -163,7 +226,7 @@ def analisar_conteudo(texto, status_http=None):
         "injecao_detectada": injecoes,
         "cnpjs_validos": [c for c in cnpjs if cnpj_valido(c)],
         "cnpjs_invalidos": [c for c in cnpjs if not cnpj_valido(c)],
-        "emails": sorted(set(RE_EMAIL.findall(t)))[:10],
+        "emails": sorted(set(_emails(t)))[:10],
         "tem_telefone": bool(RE_TEL.search(t)),
         "politicas_encontradas": [
             k for k, rx in PALAVRAS_POLITICA.items() if re.search(rx, t, re.I)
