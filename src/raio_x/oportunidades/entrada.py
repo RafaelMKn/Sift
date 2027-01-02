@@ -47,6 +47,17 @@ class OfertaAnalisada:
     versao_matriz: str
 
 
+def identidade_da_oferta(oferta: OfertaAnalisada) -> dict[str, object]:
+    """A oferta como entra nas impressões: com 2 critérios, no formato do par antigo.
+
+    A análise gravada antes da lista de critérios continua sendo reconhecida.
+    """
+    dados = asdict(oferta)
+    if len(oferta.criterios) == 2:
+        dados["criterio_3"], dados["criterio_7"] = dados.pop("criterios")
+    return dados
+
+
 @dataclass(frozen=True, slots=True)
 class ResultadoDoCriterio:
     """Um critério da oferta e o que se sabe dele; só o que teve resposta aponta evidência."""
@@ -369,7 +380,7 @@ def chave_conferida(entrada: EntradaDaAnalise) -> str:
             "versao_regras": VERSAO_REGRAS,
             "workspace_id": entrada.workspace_id,
             "alvo": [entrada.alvo.tipo, entrada.alvo.id],
-            "oferta": asdict(entrada.oferta),
+            "oferta": identidade_da_oferta(entrada.oferta),
             "fit": _identidade_do_fit(entrada),
             "claims": [_dados_do_claim(s) for s in entrada.claims],
         }

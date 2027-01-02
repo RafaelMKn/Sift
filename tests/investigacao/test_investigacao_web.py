@@ -97,7 +97,7 @@ def test_sugestao_so_le_selecionados_e_revalida_teto(cliente, tmp_path):
         inicial = cliente.get(rota).json()
         assert inicial == {
             "candidatos": 2,
-            "sugestao": {"acoes": 16, "bytes": 20971520, "tokens": 400000},
+            "sugestao": {"acoes": 16, "bytes": 20971520, "tokens": 800000},
             "ia_com_limite": True,
             "confirmado": None,
             "leitura_ativa": False,

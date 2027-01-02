@@ -146,7 +146,17 @@ def _veredito(dados: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _analise(dados: dict[str, Any]) -> dict[str, Any]:
+def _criterios(user: str) -> dict[str, list[int]]:
+    """Os números dos critérios de cada oferta, como o pedido os traz."""
+    contexto, _ = json.JSONDecoder().raw_decode(user, user.index("{"))
+    return {
+        p["nome"]: [c["numero"] for c in p["criterios"]] for p in contexto["produtos"]
+    }
+
+
+def _analise(
+    dados: dict[str, Any], criterios: dict[str, list[int]]
+) -> dict[str, Any]:
     return {
         "tipo_negocio": dados["tipo_negocio"],
         "potencial": {"nota": 60, "justificativa": "Fixture sintética"},
@@ -159,10 +169,19 @@ def _analise(dados: dict[str, Any]) -> dict[str, Any]:
         "fit": [
             {
                 "produto": produto,
-                "estado": "pontuado",
-                "nota": nota,
-                "criterio_alcancado": "Fixture sintética",
-                "evidencias": [{"trecho": trecho}],
+                "elegibilidade": "avaliado",
+                # A nota é a parte dos critérios atendidos; quem a calcula é o código.
+                "criterios": [
+                    {
+                        "numero": n,
+                        "situacao": "atende"
+                        if i < round(nota * len(criterios[produto]) / 10)
+                        else "nao_atende",
+                        "trecho": trecho,
+                        "motivo": "Fixture sintética",
+                    }
+                    for i, n in enumerate(criterios[produto])
+                ],
             }
             for produto, (nota, trecho) in dados["fit"].items()
         ],
@@ -180,7 +199,9 @@ def ia_falsa(pasta: Path = FIXTURES) -> Iterator[None]:
         return schema.model_validate(_veredito(_pagina_do_prompt(ia, user)))
 
     def analisar(_system: str, user: str, schema: Any, *_a: Any, **_k: Any) -> Any:
-        return schema.model_validate(_analise(_pagina_do_prompt(ia, user)))
+        return schema.model_validate(
+            _analise(_pagina_do_prompt(ia, user), _criterios(user))
+        )
 
     originais = (
         verificacao_evidencia.executar_estruturado,
