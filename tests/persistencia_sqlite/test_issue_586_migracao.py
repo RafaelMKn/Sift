@@ -9,7 +9,6 @@ import pytest
 
 from raio_x import empresas
 from raio_x.arquivos import gravar_json_resultado, ler_json_resultado
-from raio_x.coleta import gravar_paginas_extras
 from raio_x.db.sqlite import pasta_do_banco
 from raio_x.migracao_beta import dry_run, migrar
 from saida_sintetica import (
@@ -46,9 +45,11 @@ def saida_com(pasta, *, extras: bool, inicial: str = INICIAL):
     (pasta / "md").mkdir(parents=True)
     (pasta / "md" / "001.md").write_text(inicial, encoding="utf-8")
     if extras:
-        coleta = registro["coleta"]
-        coleta["evidencia"]["paginas"] = [{"fonte": URL + "sobre", "markdown": EXTRA}]
-        gravar_paginas_extras(pasta, coleta)
+        nome = "md/pagina-sobre.txt"
+        (pasta / nome).write_text(EXTRA, encoding="utf-8")
+        registro["coleta"]["evidencia"]["paginas"] = [
+            {"fonte": URL + "sobre", "arquivo": nome}
+        ]
     gravar_json_resultado(pasta / "resultado.json", [registro])
     return pasta
 

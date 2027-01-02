@@ -36,6 +36,7 @@ import logging
 import os
 import re
 import sys
+import zlib
 from collections.abc import Callable, Iterable
 from datetime import datetime, UTC
 from pathlib import Path
@@ -232,7 +233,10 @@ def _paginas_extras(resp: dict, inicial: str) -> list[dict]:
         texto = _texto_da_extra(bruto)
         if texto:
             vistos.add(_endereco(url))
-            extras.append({"fonte": url, "markdown": texto})
+            # Comprimido até ir para o arquivo: o lote mantém todos os registros na memória.
+            extras.append(
+                {"fonte": url, "markdown": zlib.compress(texto.encode("utf-8"), 1)}
+            )
         if len(extras) == MAX_PAGINAS_EXTRAS:
             break
     return extras
@@ -259,7 +263,7 @@ def gravar_paginas_extras(pasta: Path, registro: dict) -> None:
             continue
         # `.txt`: não colide com o `.md` da página inicial de registro nenhum.
         nome = f"md/pagina-{_resumo(registro['id'])}-{_resumo(pagina['fonte'])}.txt"
-        gravar_bytes_atomico(pasta / nome, pagina["markdown"].encode("utf-8"))
+        gravar_bytes_atomico(pasta / nome, zlib.decompress(pagina["markdown"]))
         del pagina["markdown"]
         pagina["arquivo"] = nome
 

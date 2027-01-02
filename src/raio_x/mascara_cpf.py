@@ -12,6 +12,7 @@ import html
 import itertools
 import re
 import unicodedata
+from array import array
 from collections.abc import Callable, Iterable, Iterator
 from urllib.parse import unquote
 
@@ -161,11 +162,12 @@ def _ler_caractere(c: str) -> str:
     )
 
 
-def _copia_legivel(nome: str) -> tuple[str, list[int], list[int]]:
+def _copia_legivel(nome: str) -> tuple[str, array[int], array[int]]:
     """A cópia e, para cada caractere dela, onde começa e termina no original."""
     partes: list[str] = []
-    inicios: list[int] = []
-    fins: list[int] = []
+    # Posições em vetor de inteiros: uma lista gastaria várias vezes mais memória.
+    inicios = array("I")
+    fins = array("I")
     for achado in _ESCAPE.finditer(nome):
         de, ate = achado.span()
         if achado.lastgroup == "simples":
@@ -176,8 +178,8 @@ def _copia_legivel(nome: str) -> tuple[str, list[int], list[int]]:
             continue
         lido = _ler(achado)
         partes.append(lido)
-        inicios.extend([de] * len(lido))
-        fins.extend([ate] * len(lido))
+        inicios.extend(itertools.repeat(de, len(lido)))
+        fins.extend(itertools.repeat(ate, len(lido)))
     return "".join(partes), inicios, fins
 
 
@@ -300,7 +302,10 @@ def _ocultos(
     # (`<CPF> <9 dígitos>`). Cada volta relê o texto; sem limite, uma repetição longa
     # custaria o quadrado do tamanho. Passado o limite, oculta tudo.
     texto = nome
-    origem = [(i, i + 1) for i in range(len(nome))]
+    # Onde cada caractere de `texto` começa e termina no original. Só passam a existir na
+    # primeira troca: sem achado, o texto não muda.
+    comecos = array("I")
+    finais = array("I")
     ocultos: list[Trecho] = []
     for _ in range(_VOLTAS):
         antes = texto
@@ -310,14 +315,24 @@ def _ocultos(
                 trechos = _juntar(regra(texto))
                 if len(texto) <= _MAIOR_TEXTO_LEMBRADO:
                     lidos[regra, texto] = trechos
-            novas: list[Trecho] = []
+            if not trechos:
+                continue
+            if not comecos:
+                comecos = array("I", range(len(texto)))
+                finais = array("I", range(1, len(texto) + 1))
+            novos_comecos = array("I")
+            novos_finais = array("I")
             inicio = 0
             for de, ate in trechos:
-                alvo = (origem[de][0], origem[ate - 1][1])
+                alvo = (comecos[de], finais[ate - 1])
                 ocultos.append(alvo)
-                novas += origem[inicio:de] + [alvo] * len(CPF_MASCARA)
+                novos_comecos += comecos[inicio:de]
+                novos_comecos.extend(itertools.repeat(alvo[0], len(CPF_MASCARA)))
+                novos_finais += finais[inicio:de]
+                novos_finais.extend(itertools.repeat(alvo[1], len(CPF_MASCARA)))
                 inicio = ate
-            origem = novas + origem[inicio:]
+            comecos = novos_comecos + comecos[inicio:]
+            finais = novos_finais + finais[inicio:]
             texto = _substituir(texto, trechos)
         if texto == antes:
             return ocultos
