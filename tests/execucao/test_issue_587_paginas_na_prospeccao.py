@@ -208,6 +208,8 @@ def test_trecho_da_terceira_pagina_leva_o_endereco_e_o_snapshot_dela():
     assert evidencia.snapshot_id == p.arm.dados.snapshot_ids[2]
     assert evidencia.url_origem == "https://empresa.example/2"
     assert calculo.fit.criterios[0].evidence_id == eid
+    # Na retomada, a prova de uma página extra continua valendo.
+    assert p.avaliar_fit().conteudo == (calculo,)
     # A IA só vê o número de cada página.
     assert "empresa.example/2" not in pedidos[0]
 
@@ -241,7 +243,13 @@ def _envelhecer(p, indice):
     p.arm.snapshots[WS, sid]["capturado_em"] = antigo
 
 
-@pytest.mark.parametrize("estrago", [_quebrar, _envelhecer])
+def _restringir(p, indice):
+    sid = p.arm.dados.snapshot_ids[indice]
+    ocorrencia = p.arm.snapshots[WS, sid]["occurrence_id"]
+    p.arm.fontes[WS, ocorrencia]["politica_fonte"] = "restrita"
+
+
+@pytest.mark.parametrize("estrago", [_quebrar, _envelhecer, _restringir])
 def test_pagina_extra_que_falha_fica_de_fora_sem_derrubar_a_analise(estrago):
     p, pedidos = cenario(
         TRECHO,

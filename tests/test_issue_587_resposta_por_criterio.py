@@ -43,6 +43,8 @@ def test_a_pagina_extra_entra_ate_o_teto(inicial, extra, entra):
 
 def test_o_teto_conta_bytes_e_nao_letras():
     assert len(analise.escolher_paginas(("a", "á" * 30_000), [("b", "y")])) == 1
+    # 59.990 bytes mais 6 letras de 2 bytes passam do teto.
+    assert len(analise.escolher_paginas(("a", "x" * 59_990), [("b", "á" * 6)])) == 1
 
 
 def test_a_pagina_que_nao_cabe_e_pulada_e_a_proxima_entra():
@@ -188,3 +190,48 @@ def test_nota_ou_endereco_escrito_pela_ia_reprova_o_schema(campo):
         {"markdown": "Texto sintético", "produtos": _produtos(1)}, cliente=cliente
     )
     assert len(cliente.chamadas) == 2 and saida["fit"] is None
+
+
+def _situacao_do_trecho(texto, trecho, **entrada):
+    resposta = resposta_llm(
+        [
+            {
+                "produto": "Oferta",
+                "elegibilidade": "avaliado",
+                "motivo": "Motivo sintético",
+                "evidencias": [],
+                "criterios": [
+                    {
+                        "numero": 1,
+                        "situacao": "atende",
+                        "trecho": trecho,
+                        "motivo": "Motivo sintético",
+                    }
+                ],
+            }
+        ]
+    )
+    saida = analise.analisar(
+        {
+            "markdown": texto,
+            "produtos": [{"nome": "Oferta", "criterios": ["Critério sintético"]}],
+            **entrada,
+        },
+        cliente=ClienteFalso(resposta),
+    )
+    return saida["fit"][0]["criterios"][0]["situacao"]
+
+
+def test_com_fontes_ocultas_o_trecho_precisa_ser_literal():
+    frase = "Atendimento dedicado a oficinas"
+    assert _situacao_do_trecho(frase, frase.upper()) == "atende"
+    assert (
+        _situacao_do_trecho(frase, frase.upper(), ocultar_fontes=True)
+        == "sem_informacao"
+    )
+
+
+@pytest.mark.parametrize("marca", analise.MARCAS_DA_LIMPEZA)
+def test_marca_posta_pela_limpeza_nao_serve_de_trecho(marca):
+    frase = f"Atendemos {marca} todos os dias"
+    assert _situacao_do_trecho(frase, frase) == "sem_informacao"
