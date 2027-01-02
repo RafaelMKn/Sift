@@ -13,37 +13,54 @@ Ordem de aparição preservada, sem duplicatas, no máximo LIMITE de cada.
 """
 
 import re
+from collections.abc import Callable, Iterator
+from typing import cast
 from urllib.parse import unquote
 
 from raio_x.mascara_cpf import cpf_valido, rotulo_cpf
 
 LIMITE = 5
 
-_IMG = re.compile(r"!\[[^\]]*\]\([^)]*\)")
-_LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]*)[^)]*\)")
 _ESCAPE = re.compile(r"\\([_.\-*@+()\[\]])")
+_DESTINO = re.compile(r"[^)\s]*")
 
 _SEP = r"[\s.\-]?"
-_PADRAO = re.compile(
-    r"(?P<wa>(?:wa\.me/|whatsapp\.com/send/?\?(?:[^\s\"'<>]*?&)?phone=)\+?(?P<wa_num>\d{10,15}))"
-    r"|(?P<email>(?<![\w.%+-])[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)"
-    r"|(?P<tel0800>(?<![\w/.,=@-])0800"
-    + _SEP
-    + r"\d{3}"
-    + _SEP
-    + r"\d{4}(?![\w/]|[.,\-]\d))"
-    r"|(?P<tel>(?<![\w/.,=@+-])(?:\+?55"
-    + _SEP
-    + r")?\(?0?(?P<ddd>[1-9]{2})\)?"
-    + _SEP
-    + r"(?P<loc>9"
-    + _SEP
-    + r"\d{4}"
-    + _SEP
-    + r"\d{4}|[2-5]\d{3}"
-    + _SEP
-    + r"\d{4})(?![\w/]|[.,\-]\d))"
-)
+_ENVIO_WA = r"whatsapp\.com/send/?\?"
+
+
+def _padrao(destinos_wa: str) -> re.Pattern[str]:
+    """Os formatos reconhecidos; só muda o que pode vir antes do número de um link."""
+    return re.compile(
+        r"(?P<wa>(?:" + destinos_wa + r")\+?(?P<wa_num>\d{10,15}))"
+        r"|(?P<email>(?<![\w.%+-])[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)"
+        r"|(?P<tel0800>(?<![\w/.,=@-])0800"
+        + _SEP
+        + r"\d{3}"
+        + _SEP
+        + r"\d{4}(?![\w/]|[.,\-]\d))"
+        r"|(?P<tel>(?<![\w/.,=@+-])(?:\+?55"
+        + _SEP
+        + r")?\(?0?(?P<ddd>[1-9]{2})\)?"
+        + _SEP
+        + r"(?P<loc>9"
+        + _SEP
+        + r"\d{4}"
+        + _SEP
+        + r"\d{4}|[2-5]\d{3}"
+        + _SEP
+        + r"\d{4})(?![\w/]|[.,\-]\d))"
+    )
+
+
+# A definição do que é reconhecido. Para percorrer um texto, use `_achados`.
+_PADRAO = _padrao(r"wa\.me/|" + _ENVIO_WA + r"(?:[^\s\"'<>]*?&)?phone=")
+# O mesmo padrão, repartido para cada trecho do texto ser percorrido uma vez só.
+_SEM_ENVIO = _padrao(r"wa\.me/")
+_ENVIO_DIRETO = _padrao(_ENVIO_WA + "phone=")
+_INICIO_DE_ENVIO = re.compile(_ENVIO_WA)
+_FONE_DIRETO = re.compile(r"phone=\+?\d{10}")
+_FONE_SEGUINTE = re.compile(r"&phone=\+?\d{10}")
+_FIM_DE_ENDERECO = re.compile(r"[\s\"'<>]")
 
 _EXT_ARQUIVO = {
     "png",
@@ -100,10 +117,100 @@ _LOCAIS_FALSOS = {
 }
 
 
+def _marcas(texto: str, abertura: str) -> Iterator[tuple[int, int, int]]:
+    """Posições da abertura, do `]` e do `)` de cada `abertura...](...)` do markdown."""
+    inicio = 0
+    while (comeco := texto.find(abertura, inicio)) >= 0:
+        meio = texto.find("]", comeco + len(abertura))
+        if meio < 0:
+            return
+        # Toda abertura antes deste `]` para nele, então a busca segue depois dele.
+        inicio = meio + 1
+        if not texto.startswith("(", inicio):
+            continue
+        fim = texto.find(")", inicio + 1)
+        if fim < 0:
+            return
+        yield comeco, meio, fim
+        inicio = fim + 1
+
+
+def _sem_imagens(texto: str) -> str:
+    partes: list[str] = []
+    resto = 0
+    for comeco, _, fim in _marcas(texto, "!["):
+        partes += (texto[resto:comeco], " ")
+        resto = fim + 1
+    partes.append(texto[resto:])
+    return "".join(partes)
+
+
+def _links_abertos(texto: str) -> str:
+    """Troca `[texto](destino)` pelo texto seguido do destino."""
+    partes: list[str] = []
+    resto = 0
+    for comeco, meio, fim in _marcas(texto, "["):
+        # O padrão aceita o vazio, então sempre há correspondência.
+        destino = cast(re.Match[str], _DESTINO.match(texto, meio + 2)).group()
+        partes += (
+            texto[resto:comeco],
+            f" {texto[comeco + 1 : meio]} {unquote(destino)} ",
+        )
+        resto = fim + 1
+    partes.append(texto[resto:])
+    return "".join(partes)
+
+
 def _limpar(texto: str) -> str:
-    t = _IMG.sub(" ", texto or "")
-    t = _LINK.sub(lambda m: f" {m.group(1)} {unquote(m.group(2))} ", t)
-    return _ESCAPE.sub(r"\1", t)
+    return _ESCAPE.sub(r"\1", _links_abertos(_sem_imagens(texto or "")))
+
+
+def _posicoes(padrao: re.Pattern[str], texto: str) -> Callable[[int], int]:
+    """A primeira posição do padrão a partir de `i`, para valores de `i` só crescentes."""
+    achado = -1
+
+    def a_partir_de(i: int) -> int:
+        nonlocal achado
+        if achado < i:
+            m = padrao.search(texto, i)
+            achado = m.start() if m else len(texto)
+        return achado
+
+    return a_partir_de
+
+
+def _envios(texto: str) -> Iterator[tuple[int, re.Pattern[str]]]:
+    """Cada link de envio que tem número, com o padrão que o lê."""
+    fone = _posicoes(_FONE_SEGUINTE, texto)
+    fim = _posicoes(_FIM_DE_ENDERECO, texto)
+    for envio in _INICIO_DE_ENVIO.finditer(texto):
+        parametros = envio.end()
+        # `&phone=` dentro do endereço tem prioridade sobre o `phone=` logo no começo.
+        if fone(parametros) < fim(parametros):
+            yield envio.start(), _PADRAO
+        elif _FONE_DIRETO.match(texto, parametros):
+            yield envio.start(), _ENVIO_DIRETO
+
+
+def _achados(texto: str) -> Iterator[re.Match[str]]:
+    """Os mesmos trechos de `_PADRAO.finditer`, em tempo proporcional ao texto."""
+    envios = _envios(texto)
+    envio = next(envios, None)
+    outro = _SEM_ENVIO.search(texto)
+    lido = 0
+    while True:
+        while envio and envio[0] < lido:
+            envio = next(envios, None)
+        if outro and outro.start() < lido:
+            outro = _SEM_ENVIO.search(texto, lido)
+        if envio and (not outro or envio[0] <= outro.start()):
+            achado = envio[1].match(texto, envio[0])
+        else:
+            achado = outro
+        if not achado:
+            return
+        yield achado
+        lido = achado.end()
 
 
 def _telefone_br(ddd: str, local: str) -> dict:
@@ -186,7 +293,7 @@ def extrair_contatos(texto: str) -> dict:
             vistos_tel.add(t["e164"])
             telefones.append(t)
 
-    for m in _PADRAO.finditer(_limpar(texto)):
+    for m in _achados(_limpar(texto)):
         if _cpf_rotulado(m):
             continue
         if m.group("wa"):

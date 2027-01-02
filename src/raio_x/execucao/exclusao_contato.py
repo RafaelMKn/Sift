@@ -34,7 +34,7 @@ from urllib.parse import unquote, urlsplit
 
 from extruct.jsonld import JsonLdExtractor
 
-from raio_x.contatos import _EXT_ARQUIVO, _PADRAO, LIMITE, _limpar, extrair_contatos
+from raio_x.contatos import _EXT_ARQUIVO, LIMITE, _achados, _limpar, extrair_contatos
 from raio_x.db import sqlite_exclusao as banco
 from raio_x.db.sqlite import ArmazenamentoSqlite, pasta_do_banco
 from raio_x.db.sqlite_analise import AnaliseSqlite
@@ -313,7 +313,7 @@ def _folhas(texto: str) -> Iterator[str]:
 
 def _em_lotes(texto: str) -> Iterator[str]:
     """Trechos com no máximo `LIMITE` achados: `extrair_contatos` para depois deles."""
-    achados = list(_PADRAO.finditer(texto))
+    achados = list(_achados(texto))
     inicio = 0
     for i in range(LIMITE, len(achados), LIMITE):
         yield texto[inicio : achados[i].start()]
