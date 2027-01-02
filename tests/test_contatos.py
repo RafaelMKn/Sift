@@ -1,9 +1,13 @@
 """Extração determinística de telefones e e-mails do markdown coletado (raio_x.contatos)."""
 
+import itertools
+import re
+from urllib.parse import unquote
+
 import pytest
 from test_catalogo_rfb_cpf import _dv, _pontuado
 
-from raio_x.contatos import LIMITE, extrair_contatos
+from raio_x.contatos import _PADRAO, LIMITE, _achados, _limpar, extrair_contatos
 
 
 def _e164(texto):
@@ -151,3 +155,63 @@ def test_issue_313_rotulo_pertence_ao_mesmo_contexto(corpo, contexto):
         extrair_contatos(f"Telefone da loja. CPF do titular: {numero}")["telefones"]
         == []
     )
+
+
+_ENVIO = "api.whatsapp.com/send?"
+_PECAS_DE_LINK = (
+    _ENVIO,
+    "phone=",
+    "&phone=",
+    "&",
+    " ",
+    "+",
+    "1234567890",
+    "wa.me/",
+    "x@loja.test",
+)
+_PECAS_DE_MARCA = ("!", "[", "]", "(", ")", "\\", " ", "%40", "a")
+
+
+def _combinacoes(pecas, maximo):
+    for tamanho in range(maximo + 1):
+        for escolha in itertools.product(pecas, repeat=tamanho):
+            yield "".join(escolha)
+
+
+def _trechos(achados):
+    return [(m.start(), m.end(), m.group(), m.groupdict()) for m in achados]
+
+
+def test_trechos_iguais_aos_do_padrao():
+    for texto in _combinacoes(_PECAS_DE_LINK, 4):
+        assert _trechos(_achados(texto)) == _trechos(_PADRAO.finditer(texto)), texto
+
+
+def _referencia(texto):
+    """O texto limpo descrito só com expressões regulares."""
+    t = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", texto)
+    t = re.sub(
+        r"\[([^\]]*)\]\(([^)\s]*)[^)]*\)",
+        lambda m: f" {m[1]} {unquote(m[2])} ",
+        t,
+    )
+    return re.sub(r"\\([_.\-*@+()\[\]])", r"\1", t)
+
+
+def test_texto_limpo_igual_ao_da_referencia():
+    for texto in _combinacoes(_PECAS_DE_MARCA, 5):
+        assert _limpar(texto) == _referencia(texto), texto
+
+
+@pytest.mark.parametrize(
+    ("texto", "e164"),
+    [
+        (f"{_ENVIO}phone=5511912345678", ["5511912345678"]),
+        (f"{_ENVIO}phone=5511911111111&phone=5511922222222", ["5511922222222"]),
+        (f"{_ENVIO}phone=5511911111111&phone=12", ["5511911111111"]),
+        (f"{_ENVIO}a=1 &phone=5511912345678", []),
+        (f"{_ENVIO}a=1&{_ENVIO}&phone=5511912345678", ["5511912345678"]),
+    ],
+)
+def test_numero_escolhido_no_link_de_envio(texto, e164):
+    assert _e164(texto) == e164
