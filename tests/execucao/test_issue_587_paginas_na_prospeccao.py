@@ -1,6 +1,7 @@
 """#587: a resposta por critério e as páginas, na Fila e na Prospecção. Dado e IA sintéticos."""
 
 import json
+from collections import Counter
 from dataclasses import replace
 from datetime import timedelta
 
@@ -262,6 +263,48 @@ def test_pagina_extra_que_falha_fica_de_fora_sem_derrubar_a_analise(estrago):
     (calculo,) = p.avaliar_fit().conteudo
     assert SOBRE not in pedidos[0] and PRAZO in pedidos[0]
     assert [c.situacao for c in calculo.fit.criterios] == ["atende", SI]
+
+
+def test_pagina_que_nao_cabe_nao_e_limpa_nem_enviada(monkeypatch):
+    grande = "Texto de oficina que passa do teto. " * 20
+    teto = sum(len(t.encode()) for t in (TRECHO, SOBRE, PRAZO))
+    monkeypatch.setattr(
+        analise,
+        "LIMITES",
+        analise.LIMITES.model_copy(update={"bytes_texto_das_paginas": teto}),
+    )
+    p, pedidos = cenario(
+        TRECHO,
+        grande,
+        SOBRE,
+        PRAZO,
+        fits=(responder(OFERTA.nome, (1, "atende", PRAZO), (2, "atende", SOBRE)),),
+    )
+    assert p.preparar_analise().resultado.estado == "concluido"
+    lidas, limpas, normalizadas = [], [], []
+    ler, limpar, normalizar = (
+        p.arm.ler_conteudo,
+        analise_passos._preparar_extra,
+        analise._textos_pagina,
+    )
+    monkeypatch.setattr(
+        p.arm, "ler_conteudo", lambda ws, sha: lidas.append(sha) or ler(ws, sha)
+    )
+    monkeypatch.setattr(
+        analise_passos,
+        "_preparar_extra",
+        lambda t: limpas.append(t) or limpar(t),
+    )
+    monkeypatch.setattr(
+        analise, "_textos_pagina", lambda t: normalizadas.append(t) or normalizar(t)
+    )
+    assert p.avaliar_fit().resultado.estado == "concluido"
+    assert limpas == [SOBRE, PRAZO]
+    assert normalizadas == [TRECHO, SOBRE, PRAZO]
+    assert len(pedidos) == 1 and "passa do teto" not in pedidos[0]
+    assert [e for e, _ in p.tokens.eventos] == ["reservar", "confirmar"]
+    # Cada página é lida uma vez; as duas citadas, mais uma ao gravar a evidência.
+    assert sorted(Counter(lidas).values()) == [1, 1, 2, 2]
 
 
 def test_a_mesma_entrada_gera_a_mesma_chave_de_fit(monkeypatch):
