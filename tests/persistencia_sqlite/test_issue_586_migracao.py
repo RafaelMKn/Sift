@@ -47,7 +47,8 @@ def saida_com(pasta, *, extras: bool, inicial: str = INICIAL):
     (pasta / "md" / "001.md").write_text(inicial, encoding="utf-8")
     if extras:
         coleta = registro["coleta"]
-        coleta["evidencia"]["paginas"] = [{"fonte": URL + "sobre", "markdown": EXTRA}]
+        extra = {"fonte": URL + "sobre", "markdown": EXTRA.encode("utf-8")}
+        coleta["evidencia"]["paginas"] = [extra]
         gravar_paginas_extras(pasta, coleta)
     gravar_json_resultado(pasta / "resultado.json", [registro])
     return pasta

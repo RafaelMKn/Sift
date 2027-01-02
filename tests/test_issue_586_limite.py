@@ -193,3 +193,34 @@ def test_issue_586_pico_de_memoria_com_um_site_no_tamanho_maximo(tmp_path):
         tracemalloc.stop()
     assert len(registro["evidencia"]["paginas"]) == 4
     assert pico - antes < 12 * 1024 * 1024
+
+
+def test_issue_586_registro_coletado_segura_pouco_mais_que_o_texto_das_extras():
+    # O lote mantém todos os registros na memória até gravar. Um caractere como o do começo
+    # faz o Python gastar 4 bytes por caractere no texto inteiro.
+    texto = "😀\n" + LINHA * 700
+    valor = resposta(*[pagina(f"/{nome}", texto) for nome in CATEGORIAS])
+    coletar_um(resposta(*quatro()))  # caches do processo fora da medida
+    tracemalloc.start()
+    try:
+        antes = tracemalloc.get_traced_memory()[0]
+        registro = coletar_um(valor)
+        guardado = tracemalloc.get_traced_memory()[0] - antes
+    finally:
+        tracemalloc.stop()
+    assert len(registro["evidencia"]["paginas"]) == 4
+    assert guardado < 256 * 1024
+
+
+def test_issue_586_limpeza_de_pagina_no_limite_usa_pouca_memoria():
+    texto = no_limite()
+    mascara_cpf.limpar_contatos(LINHA)  # caches do processo fora da medida
+    tracemalloc.start()
+    try:
+        antes = tracemalloc.get_traced_memory()[0]
+        limpo = mascara_cpf.limpar_contatos(texto)
+        pico = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert limpo == texto
+    assert pico - antes < 3 * 1024 * 1024

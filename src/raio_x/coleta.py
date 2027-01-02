@@ -232,7 +232,9 @@ def _paginas_extras(resp: dict, inicial: str) -> list[dict]:
         texto = _texto_da_extra(bruto)
         if texto:
             vistos.add(_endereco(url))
-            extras.append({"fonte": url, "markdown": texto})
+            # Em bytes até ir para o arquivo: o lote mantém todos os registros na memória, e
+            # um `str` pode gastar 4 bytes por caractere.
+            extras.append({"fonte": url, "markdown": texto.encode("utf-8")})
         if len(extras) == MAX_PAGINAS_EXTRAS:
             break
     return extras
@@ -259,7 +261,7 @@ def gravar_paginas_extras(pasta: Path, registro: dict) -> None:
             continue
         # `.txt`: não colide com o `.md` da página inicial de registro nenhum.
         nome = f"md/pagina-{_resumo(registro['id'])}-{_resumo(pagina['fonte'])}.txt"
-        gravar_bytes_atomico(pasta / nome, pagina["markdown"].encode("utf-8"))
+        gravar_bytes_atomico(pasta / nome, pagina["markdown"])
         del pagina["markdown"]
         pagina["arquivo"] = nome
 
