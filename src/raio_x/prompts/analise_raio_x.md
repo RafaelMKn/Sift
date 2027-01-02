@@ -96,8 +96,8 @@ Em `avaliado`, responda **todos** os critérios do produto, um item para cada `n
 
 Em `atende` e `nao_atende`:
 
-- `trecho`: **cópia literal** de um pedaço de uma única página, com 8 caracteres ou mais e no máximo 160, sem resumir, traduzir, juntar pedaços ou usar reticências. Não escolha trecho com e-mail, telefone, link, documento ou marca de remoção como `[TRECHO REMOVIDO PELO GUARDRAIL]`.
-- `motivo`: uma frase de no máximo 120 caracteres que liga o trecho ao critério.
+- `trecho`: **cópia literal** de um pedaço de uma única página, com 8 caracteres ou mais e no máximo 100, sem resumir, traduzir, juntar pedaços ou usar reticências. Não escolha trecho com e-mail, telefone, link, documento ou marca de remoção como `[TRECHO REMOVIDO PELO GUARDRAIL]`.
+- `motivo`: uma frase de no máximo 60 caracteres que liga o trecho ao critério.
 
 Em `sem_informacao`, `trecho` e `motivo` são `null`.
 
@@ -108,7 +108,7 @@ A automação confere cada trecho no texto das páginas e descobre de qual pági
 ### Campos de cada produto
 
 - `produto`, `elegibilidade`, `motivo`, `evidencias` (lista de `{"trecho": "..."}`, com as mesmas regras de cópia literal) e `criterios`.
-- `o_que_falta`: em até 200 caracteres, o dado específico que falta e onde ele poderia ser encontrado. Distinga dado ausente de evidência contrária.
+- `o_que_falta`: em até 100 caracteres, o dado específico que falta e onde ele poderia ser encontrado. Distinga dado ausente de evidência contrária.
 
 Não escreva nota, faixa nem endereço em nenhum produto ou critério: a resposta com campo a mais é recusada.
 
