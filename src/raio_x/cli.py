@@ -60,6 +60,7 @@ from raio_x.portfolio import (
     Portfolio,
     PortfolioVersaoInvalida,
     PortfolioVersaoNaoSuportada,
+    par_da_ponte,
 )
 from raio_x.provedores_ia import (
     VERSAO_ESQUEMA_CONFIG_IA,
@@ -792,9 +793,8 @@ def _ofertas_do_portfolio(saida: Path, workspace_id: str):
                 o["nome"],
                 o["categoria"],
                 o["descricao"],
-                o["criterio_3"],
-                o["criterio_7"],
-                o["versao_matriz"],
+                versao_matriz=o["versao_matriz"],
+                **par_da_ponte(o["criterios"]),
             )
             for o in Portfolio(saida).listar()
         ]

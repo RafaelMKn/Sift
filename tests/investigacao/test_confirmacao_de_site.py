@@ -1148,8 +1148,7 @@ def test_acao_adicional_e_a_rota_concordam_em_cada_situacao(
             "nome": o.nome,
             "categoria": o.categoria,
             "descricao": o.descricao,
-            "criterio_3": o.criterio_3,
-            "criterio_7": o.criterio_7,
+            "criterios": [o.criterio_3, o.criterio_7],
             "versao_matriz": o.versao_matriz,
         }
         for o in OFERTAS

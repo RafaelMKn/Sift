@@ -36,6 +36,7 @@ from raio_x.migracao_beta import (
     reverter,
 )
 from raio_x.observacoes import ServicoObservacoes
+from raio_x.portfolio import Portfolio
 from raio_x.web import dados as web_dados
 from saida_sintetica import (
     CONTAGENS_PREVISTAS,
@@ -320,6 +321,87 @@ def test_registro_que_mudou_depois_da_migracao_e_recusado_sem_gravar(s, tmp_path
         assert (
             bd.execute("SELECT count(*) FROM registro_legado").fetchone()[0] == linhas
         )
+
+
+# ------------------------------------------------------------------ oferta com o par antigo (#585)
+def _migrar_com_copias_antigas(saida: Path, backup: Path) -> list[dict]:
+    """Deixa o portfólio na versão 1 e o banco com as cópias do par `criterio_3`/`criterio_7`.
+
+    A primeira oferta tem os dois textos iguais, que na leitura viram um critério só.
+    """
+    arquivo = saida / "workspace" / "portfolio.json"
+    antigas = []
+    for oferta in json.loads(arquivo.read_text(encoding="utf-8"))["ofertas"]:
+        primeiro, segundo = oferta.pop("criterios")
+        antigas.append(oferta | {"criterio_3": primeiro, "criterio_7": segundo})
+    antigas[0]["criterio_7"] = antigas[0]["criterio_3"]
+    escrever_json(arquivo, {"versao_esquema": 1, "ofertas": antigas})
+    migrar(saida, backup=backup)
+    with _banco(saida) as bd, bd:
+        for oferta in antigas:
+            bd.execute(
+                "UPDATE oferta SET registro = ? WHERE oferta_id = ?",
+                (json.dumps(oferta, ensure_ascii=False), oferta["id"]),
+            )
+    return antigas
+
+
+def _copias_das_ofertas(saida: Path) -> dict[str, str]:
+    with _banco(saida) as bd:
+        return {
+            r["oferta_id"]: r["registro"] for r in bd.execute("SELECT * FROM oferta")
+        }
+
+
+@pytest.mark.parametrize("versao_no_arquivo", [1, 2])
+def test_oferta_guardada_com_o_par_antigo_nao_conta_como_mudanca(
+    s, tmp_path, versao_no_arquivo
+):
+    antigas = _migrar_com_copias_antigas(s.pasta, tmp_path / "b0.tar.gz")
+    arquivo = s.pasta / "workspace" / "portfolio.json"
+    if versao_no_arquivo == 2:  # uma gravação qualquer depois da atualização
+        portfolio = Portfolio(s.pasta)
+        portfolio.atualizar(antigas[1]["id"], ativo=False)
+        portfolio.atualizar(antigas[1]["id"], ativo=True)
+    lido = arquivo.read_bytes()
+    assert json.loads(lido)["versao_esquema"] == versao_no_arquivo
+    copias = _copias_das_ofertas(s.pasta)
+
+    segunda = migrar(s.pasta, backup=tmp_path / "b1.tar.gz")
+
+    assert segunda.criados == {k: 0 for k in CONTAGENS_PREVISTAS}  # 0 linhas novas
+    assert segunda.existentes == CONTAGENS_PREVISTAS
+    assert _copias_das_ofertas(s.pasta) == copias  # a cópia guardada não é regravada
+    assert arquivo.read_bytes() == lido
+
+
+@pytest.mark.parametrize(
+    "mudar",
+    [
+        lambda primeiro, segundo: [primeiro, "Critério sintético trocado."],
+        lambda primeiro, segundo: [primeiro, segundo, "Terceiro critério sintético."],
+        lambda primeiro, segundo: [segundo, primeiro],
+    ],
+    ids=["texto", "criterio-a-mais", "ordem"],
+)
+def test_oferta_com_o_par_antigo_que_mudou_de_verdade_continua_recusada(
+    s, tmp_path, mudar
+):
+    antigas = _migrar_com_copias_antigas(s.pasta, tmp_path / "b0.tar.gz")
+    oferta = antigas[1]
+    Portfolio(s.pasta).atualizar(
+        oferta["id"], criterios=mudar(oferta["criterio_3"], oferta["criterio_7"])
+    )
+    antes = arvore(s.pasta, sem_banco=True)
+    copias = _copias_das_ofertas(s.pasta)
+
+    with pytest.raises(MigracaoRecusada, match=f"oferta '{oferta['id']}'") as erro:
+        migrar(s.pasta, backup=tmp_path / "b1.tar.gz")
+
+    assert "mudaram na origem" in str(erro.value)
+    assert "1 item(ns)" in str(erro.value)  # só a oferta alterada
+    assert arvore(s.pasta, sem_banco=True) == antes
+    assert _copias_das_ofertas(s.pasta) == copias
 
 
 # ------------------------------------------------------------------ regras da #105
