@@ -11,8 +11,9 @@ from enum import StrEnum
 from raio_x.empresas import Alvo, IdentidadeInvalida, alvo_valido
 from raio_x.qualificacao.erros import CodigoDeRecusa, QualificacaoRecusada
 
-# Escala do Fit; a mesma de `raio_x.analise.Fit`. O limiar não mora aqui: é da política.
-ESCALA_DO_FIT = (0, 1, 3, 7, 10)
+# Escala do Fit (#584): inteiro de 0 a 10. As notas de `raio_x.analise.Fit`, que a IA ainda dá,
+# cabem nela. O limiar não mora aqui: é da política, de 1 a 10.
+ESCALA_DO_FIT = tuple(range(11))
 
 
 class Gate(StrEnum):

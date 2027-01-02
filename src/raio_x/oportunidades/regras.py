@@ -10,6 +10,7 @@ from raio_x.evidencias.relevancia import normalizar
 from raio_x.oportunidades.entrada import (
     VERSAO_REGRAS,
     EntradaDaAnalise,
+    ResultadoDoCriterio,
     chave_conferida,
     chave_de_entrada,
     conferir_entrada,
@@ -127,6 +128,7 @@ class Oportunidade:
     versao_regras: str
     chave_de_entrada: str
     criada_em: str
+    fit_criterios: tuple[ResultadoDoCriterio, ...] = ()
 
     def citacoes(self) -> tuple[Sinal, ...]:
         """Todos os Claims citados, de sinais e de contraindicações, sem repetição."""
@@ -280,6 +282,7 @@ def montar_oportunidade(
         versao_regras=VERSAO_REGRAS,
         chave_de_entrada=chave_conferida(conferida),
         criada_em=criada_em,
+        fit_criterios=conferida.fit.criterios,
     )
 
 

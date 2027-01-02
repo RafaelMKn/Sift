@@ -24,7 +24,7 @@ from raio_x.evidencias import EstadoClaim
 from raio_x.exportar import Finalidade, Unidade
 from raio_x.listas.lista import Chave, MotivoDoHistorico
 from raio_x.observacoes import ServicoObservacoes
-from raio_x.oportunidades import Contraindicacao, Proposicao
+from raio_x.oportunidades import Contraindicacao, Proposicao, ResultadoDoCriterio
 from raio_x.qualificacao import Referencia, TipoDeReferencia
 from raio_x.ranking import (
     Candidato,
@@ -75,6 +75,7 @@ ESPERADO = {
             "lote_legado": "registro",
             "oferta": "registro",
             "oportunidade_contraindicacao": "descricao",
+            "oportunidade_fit_criterio": "criterio",
             "oportunidade_proposicao": "hipotese pergunta",
             "prospecting_candidate": "dados identidade",
             "prospecting_run": "avisos",
@@ -342,8 +343,15 @@ def montar(saida: Path) -> Alvo:
     """O banco com o alvo `empresa`, com o contato em cada lugar, e o alvo `outra`, sem ele."""
     b = Banco(saida / "banco")
     alvo = b.alvo()
+    evidencia = f"ev-{alvo.id}-canal_de_atendimento"
     b.semear(
         valores={"telefone": TEL, "email": EMAIL},
+        # Dois atendem e um sem informação: a nota continua 7.
+        criterios=(
+            ResultadoDoCriterio(f"Tem o telefone {TEL}.", "atende", evidencia),
+            ResultadoDoCriterio("Atende o público.", "atende", evidencia),
+            ResultadoDoCriterio(f"Tem o e-mail {EMAIL}.", "sem_informacao"),
+        ),
         razao=f"Padaria Sintética, fone {TEL}",
         proposicao=Proposicao(
             hipotese=f"Só atende pelo {TEL}.",

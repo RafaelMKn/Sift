@@ -193,6 +193,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
             "0019_preparacao_por_empresa",
             "0020_exclusao_de_contato",  # a 0020 é da #539
             "0021_icp_historico",
+            "0022_escala_e_criterios_do_fit",
         ]
         assert _fotografia(tx) == antes
         objetos_depois = _objetos(tx)
@@ -249,7 +250,7 @@ def test_a_0005_aplica_sobre_a_0004_sem_alterar_nenhum_objeto_nem_dado_existente
     try:
         assert (
             de_novo.tx.execute("SELECT count(*) FROM schema_migracao").fetchone()[0]
-            == 21
+            == 22
         )
         assert de_novo.tx.execute(
             "SELECT checksum FROM schema_migracao WHERE versao = '0005_grafo_de_pistas'"

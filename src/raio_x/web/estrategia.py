@@ -656,7 +656,7 @@ def _estado(base: Estrategia, pesos: Pesos) -> EstadoDaEstrategia:
 def _rascunhar(base: Estrategia, limiar: int) -> RascunhoDaPolitica:
     if limiar not in _LIMIARES:
         raise ErroDaEstrategia(
-            422, "limiar_invalido", "O limiar de Fit precisa ser 1, 3, 7 ou 10."
+            422, "limiar_invalido", "O limiar de Fit precisa ser de 1 a 10."
         )
     ws = base.workspace_id
     with base.trava, base.abrir() as armazens:

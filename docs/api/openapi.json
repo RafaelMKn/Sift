@@ -106,6 +106,14 @@
             "title": "Estado",
             "type": "string"
           },
+          "fit_criterios": {
+            "description": "Vazia nas análises antigas.",
+            "items": {
+              "$ref": "#/components/schemas/CriterioDoDossie"
+            },
+            "title": "Fit Criterios",
+            "type": "array"
+          },
           "fit_estado": {
             "title": "Fit Estado",
             "type": "string"
@@ -1001,6 +1009,42 @@
           "perdidos"
         ],
         "title": "CriterioDaProposta",
+        "type": "object"
+      },
+      "CriterioDoDossie": {
+        "properties": {
+          "criterio": {
+            "title": "Criterio",
+            "type": "string"
+          },
+          "evidencia": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvidenciaDoDossie"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nula em `sem_informacao`."
+          },
+          "posicao": {
+            "title": "Posicao",
+            "type": "integer"
+          },
+          "situacao": {
+            "description": "`atende`, `nao_atende` ou `sem_informacao`.",
+            "title": "Situacao",
+            "type": "string"
+          }
+        },
+        "required": [
+          "posicao",
+          "criterio",
+          "situacao",
+          "evidencia"
+        ],
+        "title": "CriterioDoDossie",
         "type": "object"
       },
       "DescarteAgrupado": {

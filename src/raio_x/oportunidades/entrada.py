@@ -5,10 +5,8 @@ import json
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
+from typing import get_args
 
-from pydantic import ValidationError
-
-from raio_x.analise import Fit
 from raio_x.empresas import Alvo, IdentidadeInvalida, alvo_valido
 from raio_x.evidencias import (
     Claim,
@@ -23,12 +21,16 @@ from raio_x.evidencias import (
     TipoEvidencia,
     Veredito,
 )
+from raio_x.nota_do_fit import MAX_CRITERIOS, SituacaoDoCriterio, nota_do_fit
 from raio_x.oportunidades.erros import CodigoDeRecusa, OportunidadeRecusada
 
 # Versão das regras de estado e de sinal. Entra na chave: mudou a regra, a oportunidade vence.
 VERSAO_REGRAS = "1"
 
 MAXIMO_DE_TEXTO = 20_000
+MAXIMO_DE_CRITERIO = 2_000
+# A escala anterior à nota pela soma: só o registro antigo, sem critérios, a usa.
+_NOTAS_SEM_CRITERIOS = (1, 3, 7, 10)
 _UTILIZAVEIS = (EstadoClaim.OBSERVADO, EstadoClaim.ESTIMADO)
 
 
@@ -47,14 +49,24 @@ class OfertaAnalisada:
 
 
 @dataclass(frozen=True, slots=True)
+class ResultadoDoCriterio:
+    """Um critério da oferta e o que se sabe dele; só o que teve resposta aponta evidência."""
+
+    texto: str
+    situacao: SituacaoDoCriterio
+    evidence_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class FitDaOferta:
-    """Fit já calculado, na escala e nos estados de `raio_x.analise.Fit`."""
+    """Fit já calculado: nota de 0 a 10, ou nula, e o resultado de cada critério."""
 
     workspace_id: str
     alvo: Alvo
     oferta_id: str
     estado: str
     nota: int | None
+    criterios: tuple[ResultadoDoCriterio, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,18 +132,49 @@ def _conferir_oferta(oferta: object) -> OfertaAnalisada:
     return oferta
 
 
+def _conferir_criterios(criterios: object) -> tuple[ResultadoDoCriterio, ...]:
+    if not isinstance(criterios, tuple) or not all(
+        isinstance(c, ResultadoDoCriterio) for c in criterios
+    ):
+        raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
+    if len(criterios) > MAX_CRITERIOS:
+        raise recusar(CodigoDeRecusa.FIT_INVALIDO)
+    for criterio in criterios:
+        texto(criterio.texto, MAXIMO_DE_CRITERIO)
+        if criterio.situacao not in get_args(SituacaoDoCriterio):
+            raise recusar(CodigoDeRecusa.FIT_INVALIDO)
+        sem_resposta = criterio.situacao == "sem_informacao"
+        if sem_resposta is not (criterio.evidence_id is None):
+            raise recusar(CodigoDeRecusa.FIT_INVALIDO)
+        if not sem_resposta:
+            texto(criterio.evidence_id)
+    return criterios
+
+
+def _fit_coerente(
+    estado: object, nota: int | None, criterios: tuple[ResultadoDoCriterio, ...]
+) -> bool:
+    """O que cada estado aceita de nota e de critérios."""
+    situacoes = [c.situacao for c in criterios]
+    if estado == "pontuado":
+        if not situacoes:
+            return nota in _NOTAS_SEM_CRITERIOS
+        return nota is not None and nota == nota_do_fit(situacoes)
+    if estado == "sem_dados":
+        return nota is None and all(s == "sem_informacao" for s in situacoes)
+    if estado == "proibido":
+        return nota == 0 and not situacoes
+    return estado == "revisao" and nota is None and not situacoes
+
+
 def _conferir_fit(fit: object) -> FitDaOferta:
     if not isinstance(fit, FitDaOferta):
         raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
     # `7.0` e `True` são iguais a notas da escala, mas não são notas.
     if fit.nota is not None and type(fit.nota) is not int:
         raise recusar(CodigoDeRecusa.FIT_INVALIDO)
-    try:
-        Fit.model_validate(
-            {"produto": fit.oferta_id, "estado": fit.estado, "nota": fit.nota}
-        )
-    except ValidationError:
-        raise recusar(CodigoDeRecusa.FIT_INVALIDO) from None
+    if not _fit_coerente(fit.estado, fit.nota, _conferir_criterios(fit.criterios)):
+        raise recusar(CodigoDeRecusa.FIT_INVALIDO)
     texto(fit.workspace_id)
     texto(fit.oferta_id)
     conferir_alvo(fit.alvo)
@@ -293,17 +336,26 @@ def _dados_do_claim(situacao: SituacaoDoClaim) -> dict[str, object]:
 
 
 def _identidade_do_fit(entrada: EntradaDaAnalise) -> list[object]:
-    """A avaliação pura pode vir sem histórico. O serviço sempre informa a origem."""
+    """A avaliação pura pode vir sem histórico. O serviço sempre informa a origem.
+
+    Os critérios só entram quando há algum, para a chave de quem não tem não mudar.
+    """
+    criterios = entrada.fit.criterios
     dados: list[object] = [entrada.fit.estado, entrada.fit.nota]
     registro = entrada.registro_do_fit
-    if registro is None:
-        return dados
-    if not isinstance(registro, RegistroDoFit) or not isinstance(
-        registro.evidence_ids, tuple
-    ):
-        raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
-    ids = sorted({texto(v) for v in registro.evidence_ids})
-    return [*dados, texto(registro.chave_do_fit), texto(registro.codigo), ids]
+    if registro is not None:
+        if not isinstance(registro, RegistroDoFit) or not isinstance(
+            registro.evidence_ids, tuple
+        ):
+            raise recusar(CodigoDeRecusa.ENTRADA_INVALIDA)
+        ids = sorted({texto(v) for v in registro.evidence_ids})
+        # A evidência de cada critério é uma das do próprio Fit.
+        if any(c.evidence_id not in (None, *ids) for c in criterios):
+            raise recusar(CodigoDeRecusa.FIT_INVALIDO)
+        dados += [texto(registro.chave_do_fit), texto(registro.codigo), ids]
+    if criterios:
+        dados.append([[c.texto, c.situacao, c.evidence_id] for c in criterios])
+    return dados
 
 
 def chave_conferida(entrada: EntradaDaAnalise) -> str:

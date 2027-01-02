@@ -8,7 +8,7 @@ from typing import Protocol
 
 from raio_x.observacoes import Linha
 
-# As linhas de uma análise, por tabela da migração 0012. `oportunidade`, `oportunidade_fit` e
+# As linhas de uma análise, por tabela das migrações 0012 e 0022. `oportunidade`, `oportunidade_fit` e
 # `oportunidade_proposicao` têm uma linha; as demais, zero ou mais.
 type LinhasDaAnalise = dict[str, list[Linha]]
 
